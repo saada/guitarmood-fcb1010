@@ -301,6 +301,12 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    **SONG** or **BACKING** (the record with the guitar removed, where the Section has one).
    The library is `~/Music/fcb-rig/shorts/sections/*.json`; `uv run practice.py list`, `use ID` and
    `hear song|backing` do the same from a shell. Takes always play the song.
+   **How close was that pass?** `uv run coach.py score DI.wav SECTION.json SPEED` (experiments D59) scores it 0–100
+   against the record's own guitar (its Demucs stem): the notes you hit within ±60 ms of song time, on the right
+   pitch class, and how tight they were, with each bar's hit share and lean so the weak bars stand out. `clean` (≥ 93 %
+   of the notes, ≤ 10 % extra, ≥ 75 % within ±25 ms, ≥ 90 % on pitch) is the pass a speed trainer counts. So far it's
+   checked only on synthetic passes, where it finds the latency within ~10 ms and the notes within a few. It hasn't
+   heard your real playing yet, and in unisons any keyboard note Demucs left in the stem counts as one to play.
 4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
    and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
    with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.
