@@ -306,6 +306,11 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.
    Mid-Take, SW4 = stop + keep and SW5 = stop + discard. The last kept Take of a Section is its
    `keeper` (in `~/Music/fcb-rig/shorts/takes/<section>/`), the one the Short is made from.
+   **The cameras** are set in GuitarMood: SHORTS → CAMERAS. Add the USB camera it finds, and a phone
+   (type the `srt://…` address it shows into Moblin). Give each its job (FRETBOARD for fast runs,
+   PICKING for picked riffs, WIDE for big moments), turn it (⟳) and place the 9:16 frame; the card
+   shows a live frame as the Short will. A camera that drops mid-Take beeps twice in your
+   headphones and shows a red warning.
 
 The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
 over the Section so the guitar sits on top; GuitarMood shows the speed, the Take and any camera
