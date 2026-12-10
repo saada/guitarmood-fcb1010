@@ -495,3 +495,12 @@ def test_a_preset_picked_on_screen_still_gives_bank_9_its_tuner():
     r.inject(("preset_bank", 1))
     r._housekeeping(time.monotonic())
     assert press(r.translator, 9, 10)[1] == sw10
+
+
+def test_the_studio_preview_stops_the_loop_and_nothing_else(section):
+    p = make(section)
+    assert p.press("stop") == "Practice is off"
+    p.press("practice")
+    assert p.on
+    assert p.press("stop") == "Practice off" and not p.on
+    p.close()

@@ -13,6 +13,7 @@ Rectangle {
     readonly property var sections: s && s.sections ? s.sections : []
     readonly property string hear: s && s.hear ? s.hear : "song"
     signal close()
+    signal openStudio()
 
     color: Qt.rgba(c.darker_background.r, c.darker_background.g, c.darker_background.b, 0.92)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
@@ -87,7 +88,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: panel.sections.length === 0
                 wrapMode: Text.Wrap
-                text: "No Sections saved yet (~/Music/fcb-rig/shorts/sections/)."
+                text: "No Sections saved yet: open the STUDIO to add a song and mark one."
                 color: panel.c.dark_foreground
                 font { family: panel.fontFamily; pixelSize: 15 * panel.u }
             }
@@ -136,6 +137,7 @@ Rectangle {
                 spacing: 12 * panel.u
                 Btn { text: "▶ PRACTICE  (SW1)"; primary: true; hue: panel.c.cyan; onHit: rig.shortsAction("practice", "") }
                 Btn { text: "NEXT  (SW5)"; onHit: rig.shortsAction("next", "") }
+                Btn { text: "STUDIO  (⇧S)"; hue: panel.c.yellow; onHit: panel.openStudio() }
                 Text {
                     Layout.fillWidth: true
                     text: panel.s && panel.s.text ? panel.s.text : "Bank 9 on the pedal: SW2/SW3 change the speed."

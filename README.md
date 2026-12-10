@@ -280,9 +280,17 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
 The Shorts bank (bank 9, two UP from Legends) loops one part of a song in your headphones,
 slowed down with its pitch unchanged, and records nothing (`practice.py`, experiments D54).
 
-1. **Set the Section once:** `uv run practice.py section ~/Projects/shorts/records/as-i-am.flac 5:18 6:08 "As I Am solo"`.
-   The first time is where every pass starts (leave a bar or two of run-in), the second where it loops back.
-   The file is any song file you own (FLAC, MP3, WAV); `uv run practice.py show` prints the current one.
+1. **Make the Section in the STUDIO** (GuitarMood: `Shift+S`, or STUDIO in the SHORTS panel; experiments D57):
+   - **+ ADD SONG** (or drop a song file you own on the window). It's copied to `~/Projects/shorts/records/`,
+     and its **Backing** is queued: Demucs separates it while the rig is closed (about 2–5 minutes a song,
+     paused if you open the rig), and a notification says when it's ready.
+   - **Name the part** ("the unison, part 1") and **ASK CLAUDE**: in a minute or two it puts FIRST NOTE and END
+     on the waveform, with its reasons. The waveform shows the song (blue) and its guitar (orange).
+   - **Listen and adjust:** click the waveform to play from there (Space pauses), drag the markers, nudge them
+     ±0.1 s or set one at the playhead (◉ HERE). HEAR plays the song or a Backing. CUE (where each pass starts)
+     follows FIRST NOTE with a two-bar run-in.
+   - Pick what the Backing removes (guitar, or guitar + vocals) and **SAVE & PRACTICE**.
+   - From a shell: `uv run studio.py songs | add FILE | queue ID`, and `uv run studio_analysis.py overview ID`.
 2. **Pick the preset** as usual (e.g. bank 0, SW3 TRAIN OF THOUGHT), then go **UP to bank 9**.
    Only the bottom row changes: the preset keeps playing, SW6–10 are still that bank's
    wah / chorus / lead / delay / tuner, and both expression pedals work.

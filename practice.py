@@ -121,7 +121,8 @@ def library(section_path=None):
         except SectionError:
             continue
         raw = json.loads(f.read_text())
-        out.append({**s, "id": f.stem, "order": raw.get("order", 999)})
+        out.append({**s, "id": f.stem, "order": raw.get("order", 999),
+                    **{k: raw[k] for k in ("bpm", "backing") if raw.get(k)}})  # the studio's
     return sorted(out, key=lambda s: (s["order"], s["id"]))
 
 
@@ -343,7 +344,7 @@ class Practice:
     # ---- the switches (router thread: no waiting here)
     def press(self, action, arg=None):
         """SW1-5 ("practice", "slower", "faster", "record", "discard"), or from GuitarMood:
-        ("select", id), ("hear", "song"/"backing"), ("next",)."""
+        ("select", id), ("hear", "song"/"backing"), ("next",), ("stop",) (the studio previews)."""
         if action == "record":
             return self._record_press()
         if action == "discard":
@@ -352,6 +353,8 @@ class Practice:
             action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
+        if action == "stop":  # the studio's preview is about to play: the loop stops, nothing else changes
+            return self._toggle() if self.on else "Practice is off"
         if action == "practice":
             return self._toggle()
         if action == "next":

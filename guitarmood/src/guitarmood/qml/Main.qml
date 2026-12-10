@@ -28,7 +28,8 @@ Window {
     property bool searchOpen: false
     property bool vibeOpen: false
     property bool shortsOpen: false
-    readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing
+    property bool studioOpen: false
+    readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
     function openSearch() { searchOpen = true; searchPanel.open() }
     function retune(step) {  // [ and ]: one choice down / up
         if (!pitch) return
@@ -91,8 +92,9 @@ Window {
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: rig.toggleTuner() }
     Shortcut { sequences: ["/", "Ctrl+K", "Ctrl+F"]; enabled: !win.typing && !win.searchOpen; onActivated: win.openSearch() }
     Shortcut { sequence: "V"; enabled: !win.typing; onActivated: win.vibeOpen = !win.vibeOpen }
-    Shortcut { sequence: "S"; enabled: !win.typing; onActivated: win.shortsOpen = !win.shortsOpen }
-    Shortcut { sequence: "Escape"; enabled: win.shortsOpen; onActivated: win.shortsOpen = false }
+    Shortcut { sequence: "S"; enabled: !win.typing && !win.studioOpen; onActivated: win.shortsOpen = !win.shortsOpen }
+    Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: { win.shortsOpen = false; win.studioOpen = !win.studioOpen } }
+    Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen; onActivated: win.shortsOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
 
@@ -696,6 +698,18 @@ Window {
         visible: win.shortsOpen
         c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
         onClose: win.shortsOpen = false
+        onOpenStudio: { win.shortsOpen = false; win.studioOpen = true }
+    }
+
+    // ------------------------------------------------------------------ the song studio
+    StudioView {
+        id: studioView
+        anchors.fill: parent
+        visible: win.studioOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onVisibleChanged: visible ? studio.open() : studio.close()
+        onClose: win.studioOpen = false
+        onPractice: function (id) { rig.shortsAction("select", id); win.studioOpen = false; win.shortsOpen = true }
     }
 
     // ------------------------------------------------------------------ search
