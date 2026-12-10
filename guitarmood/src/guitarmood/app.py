@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|studio|cameras|takes|notes  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|studio|cameras|takes|notes|fcb  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -37,6 +37,7 @@ from .state import RigState
 from .cameras_bridge import Cameras
 from .takes_bridge import Takes
 from .notes_bridge import Notes
+from .fcb_setup import FcbSetup
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -77,6 +78,7 @@ class Bridge(QObject):
         self._restore = None  # (bank, switch) to press again after a retune restarts the rig
         self.closing = False
         self._event.connect(self._on_event)
+        self.fcb_setup = None  # main() sets it (fcb_setup.FcbSetup)
         self._status.connect(self._on_status)
         self._adopt.connect(self._on_adopt)
         self._calib.connect(self._on_calib)
@@ -594,6 +596,8 @@ class Bridge(QObject):
         pedal = pedal_event(ev) or (ev[0] == "cc" and ev[2] in self.rig.exp)
         if not pedal:  # rocking a pedal isn't a press
             self.rig.via = via
+        if ev[0] == "addr" and via == "pedal" and self.fcb_setup is not None:  # the pedal speaks the universal map
+            self.fcb_setup.pressed_live()
         armed = self.rig.whammy["armed"]
         if ev[0] == "shorts" and len(ev) == 2:  # Practice said something: the panel re-reads the library
             self._refresh_shorts(ev[1])
@@ -690,6 +694,10 @@ def run():
     engine.rootContext().setContextProperty("notesView", nv)
     app.aboutToQuit.connect(nv.close)
     bridge.shortsChanged.connect(nv.follow)
+    fs = FcbSetup(live_router=lambda: bridge.engine.router is not None)
+    bridge.fcb_setup = fs
+    engine.rootContext().setContextProperty("fcbSetup", fs)
+    app.aboutToQuit.connect(fs.shutdown)
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
@@ -709,6 +717,8 @@ def run():
         engine.rootObjects()[0].setProperty("vibeOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "shorts":  # tests / snapshots
         engine.rootObjects()[0].setProperty("shortsOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("fcbOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots
         engine.rootObjects()[0].setProperty("notesOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "takes":  # tests / snapshots

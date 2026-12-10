@@ -32,6 +32,7 @@ Window {
     property bool camerasOpen: false
     property bool takesOpen: false
     property bool notesOpen: false
+    property bool fcbOpen: false
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
@@ -101,6 +102,8 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen && !win.takesOpen && !win.notesOpen; onActivated: win.shortsOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.takesOpen; onActivated: win.takesOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.notesOpen; onActivated: win.notesOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.fcbOpen; onActivated: win.fcbOpen = false }
+    Shortcut { sequence: "F"; enabled: !win.typing && !win.studioOpen; onActivated: win.fcbOpen = !win.fcbOpen }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
     Shortcut { sequence: "Escape"; enabled: win.camerasOpen && !win.typing; onActivated: win.camerasOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
@@ -505,6 +508,33 @@ Window {
 
                 }
 
+                // Until the pedal is set up (the one-time flash): the guide, offered, not forced.
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: !!fcbSetup && !fcbSetup.state.done
+                    implicitHeight: setupRow.implicitHeight + 16 * win.u
+                    radius: 10 * win.u
+                    color: Qt.alpha(win.c.yellow, 0.12)
+                    border.width: Math.max(1, win.u); border.color: win.c.yellow
+                    RowLayout {
+                        id: setupRow
+                        anchors { fill: parent; leftMargin: 14 * win.u; rightMargin: 8 * win.u }
+                        spacing: 12 * win.u
+                        Text { Layout.fillWidth: true; elide: Text.ElideRight
+                               text: "<b>New FCB1010?</b> Put GuitarMood's layout on it, once: a five-minute guide."
+                               textFormat: Text.StyledText; color: win.c.bright_foreground; font { family: rig.font; pixelSize: 14 * win.u } }
+                        Text { text: "ALREADY DONE"; color: win.c.dark_foreground; font { family: rig.font; pixelSize: 12 * win.u; bold: true }
+                               MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: fcbSetup.markDone() } }
+                        Rectangle {
+                            implicitWidth: setupLabel.implicitWidth + 24 * win.u; implicitHeight: setupLabel.implicitHeight + 12 * win.u
+                            radius: 7 * win.u; color: Qt.alpha(win.c.yellow, 0.3); border.width: Math.max(1, win.u); border.color: win.c.yellow
+                            Text { id: setupLabel; anchors.centerIn: parent; text: "SET UP THE PEDAL"; color: win.c.bright_foreground
+                                   font { family: rig.font; pixelSize: 12 * win.u; bold: true; letterSpacing: 0.8 * win.u } }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.fcbOpen = true }
+                        }
+                    }
+                }
+
                 // Footer: the FCB link and how to turn the rig off.
                 RowLayout {
                     Layout.fillWidth: true
@@ -530,7 +560,7 @@ Window {
                         elide: Text.ElideRight
                     }
                     Text {
-                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · close to stop the rig"
+                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · close to stop the rig"
                         color: win.c.dark_foreground
                         font { family: rig.font; pixelSize: 14 * win.u }
                     }
@@ -728,6 +758,15 @@ Window {
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? notesView.open() : notesView.close()
         onClose: win.notesOpen = false
+    }
+
+    // ------------------------------------------------------------------ the one-time FCB1010 setup
+    FcbSetupPanel {
+        anchors.fill: parent
+        visible: win.fcbOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onVisibleChanged: visible ? fcbSetup.open() : fcbSetup.close()
+        onClose: win.fcbOpen = false
     }
 
     // ------------------------------------------------------------------ the cameras (angles.json)

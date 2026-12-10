@@ -257,12 +257,11 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
 ### Once
 
 1. **Install** the packages from "DAW rig" below and the Fretwise tuner (`omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable`). Run `./bootstrap.sh` to build every preset and the session, then `uv run --project guitarmood guitarmood install`.
-2. **Program the FCB1010:**
-   - Write the layout: `uv run rig.py syx ~/Music/fcb-rig/fcb1010-maiden.syx`.
-   - Put the pedal in receive mode: hold DOWN at power-on, tap UP to CONFIGURATION, then tap SW7 (SYSEX RCV).
-   - Send it: `amidi -p hw:2,0 -s ~/Music/fcb-rig/fcb1010-maiden.syx`.
-   - Hold DOWN to save.
-   - Recalibrate the pedals: hold SW1+SW5 at power-on, then heel and toe each pedal.
+2. **Set up the FCB1010, once:** open GuitarMood and press **SET UP THE PEDAL** on the banner (or **F**).
+   The guide takes you through it: pick the MIDI interface, put the pedal in receive mode, SEND, hold DOWN to save,
+   calibrate the expression pedals, then press every switch and rock both pedals to check it. It puts the
+   universal address map on the pedal; every layout change after that is software, so you never do this again.
+   (A pedal that was set up before is recognised the first time you press a switch.)
 3. **Real-time audio:** add your user to the `realtime` group (`realtime-privileges`) and log out and back in. `~/.config/pipewire/jack.conf` turns rtkit off for JACK apps, because rtkit's 200 ms cap kills Qtractor.
 4. **Gain staging:** set the Scarlett's monitor knob to your loudest comfortable level. The Linux output (sink) stays at 100 %. Play Spotify or YouTube at 100 %: the guitar is levelled to sit just above it.
 
@@ -459,7 +458,7 @@ uv run rig.py pull              # read back the device's memory and check it
 uv run fcb_router.py bench      # measure the router's added latency on test ports
 ```
 
-Upload flow (stock firmware, once): hold DOWN while powering on → tap UP until the
+Upload flow (stock firmware, once; GuitarMood's **F** guide does all of it, with a press test at the end): hold DOWN while powering on → tap UP until the
 CONFIGURATION LED lights → tap footswitch 7 (SYSEX RCV) → `rig.py send --port "USB Midi"` →
 **hold DOWN ~2.5 s to save** → recalibrate the expression pedals (hold 1+5
 while powering on). Full details in [RIG-NOTES.md](RIG-NOTES.md).
