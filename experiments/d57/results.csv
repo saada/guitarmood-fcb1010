@@ -1,0 +1,17 @@
+test,item,value,unit,note
+backing_adopt,as-i-am song duration,467.92,s,ffprobe of the mp3
+backing_adopt,as-i-am no-guitar duration,467.93,s,the mix of five Demucs stems (studio.adopt)
+backing_adopt,as-i-am solo song,-7.6,LUFS,5:20-6:10 integrated
+backing_adopt,as-i-am solo no-guitar,-11.7,LUFS,the guitar removed: -4.1 LU
+backing_adopt,as-i-am solo guitar stem,-12.4,LUFS,
+backing_adopt,adopt time,2.4,s,two FLAC Backings + three FLAC stems from Demucs WAVs
+demucs,as-i-am 7:48 separation,2.3,min,htdemucs_6s nice 19 ionice idle with the rig closed
+pause,progress while the rig was live,frozen,,fake Demucs under SIGSTOP from 0.3 s to 0.9 s (test_demucs_is_paused_while_the_rig_is_live)
+analysis,overview time ITNOG 14:15,15.5,s,studio_analysis.py first run (cached after)
+analysis,segment boundaries near the unisons,7:36.1 8:09.2 8:36.1 9:14.8 9:22.9,m:ss,owner's by ear: 7:50.6 8:36.6 9:15 (end of unison 2) and the solo at 9:22
+claude_blind,part asked,the unison part 1,,empty Section library: the owner's answer was not in the prompt
+claude_blind,proposed first note,488.3,s,owner's 470.6 (17.7 s late: it took the 8:08 boundary)
+claude_blind,proposed end,516.6,s,owner's 516.6 (exact)
+claude_blind,confidence,low,,it named 8:36 as the other candidate start
+claude_blind,time,1.2,min,
+claude_blind,cost,0.52,USD,opus

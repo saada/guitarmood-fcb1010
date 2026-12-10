@@ -402,29 +402,45 @@ def adopt(song_id, stems):
 
 
 # ---------------------------------------------------------------- the waveform
-def peaks(record, per_second=20, cache=None):
-    """The record's waveform: the loudest sample of every 1/per_second s, 0-255, normalised to the
-    loudest. Cached by file version. -> {"duration", "rate", "peaks": [...]}."""
+WAVE_RANGE_DB = 30.0  # the waveform shows the loudest 30 dB: a mastered song is a brick in peaks
+
+
+def _loudness(path, per_second, rate=4000):
+    """RMS of every 1/per_second s of a file, in dB."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", str(rate),
+                          "-f", "f32le", "-"], capture_output=True, timeout=300, check=True).stdout
+    x = np.frombuffer(raw, dtype="<f4").astype(np.float64)
+    step = rate // per_second
+    n = len(x) // step
+    rms = np.sqrt((x[: n * step].reshape(n, step) ** 2).mean(axis=1)) if n else np.zeros(0)
+    return 20 * np.log10(rms + 1e-9), len(x) / rate
+
+
+def peaks(record, per_second=20, cache=None, guitar=None):
+    """The song's loudness every 1/per_second s (RMS, 0-255 over the loudest WAVE_RANGE_DB), and its
+    guitar stem's on the same scale where the song has one (where the guitar plays shows).
+    Cached by file version. -> {"duration", "rate", "peaks": [...], "guitar": [...] or []}."""
+    import numpy as np
     record = Path(record)
     st = record.stat()
+    guitar = Path(guitar) if guitar else stems_dir(record.stem) / "guitar.flac"
+    gst = guitar.stat() if guitar.is_file() else None
     cache = Path(cache or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "guitarmood/peaks")
-    key = cache / f"{slug(record.stem)}-{st.st_size}-{st.st_mtime_ns}-{per_second}.json"
+    key = cache / (f"{slug(record.stem)}-{st.st_size}-{st.st_mtime_ns}-{per_second}"
+                   f"-{gst.st_mtime_ns if gst else 0}-rms.json")
     if key.exists():
         try:
             return json.loads(key.read_text())
         except ValueError:
             pass
-    rate = 4000
-    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(record), "-ac", "1", "-ar", str(rate),
-                          "-f", "f32le", "-"], capture_output=True, timeout=300, check=True).stdout
-    import numpy as np
-    x = np.abs(np.frombuffer(raw, dtype="<f4"))
-    step = rate // per_second
-    n = len(x) // step
-    p = x[: n * step].reshape(n, step).max(axis=1) if n else np.zeros(0)
-    top = float(p.max()) if n else 1.0
-    out = {"duration": round(len(x) / rate, 2), "rate": per_second,
-           "peaks": [int(v) for v in np.clip(p / (top or 1.0) * 255, 0, 255).round()]}
+    song_db, duration = _loudness(record, per_second)
+    top = float(song_db.max()) if len(song_db) else 0.0
+
+    def scale(db):
+        return [int(v) for v in np.clip((db - top + WAVE_RANGE_DB) / WAVE_RANGE_DB * 255, 0, 255).round()]
+    out = {"duration": round(duration, 2), "rate": per_second, "peaks": scale(song_db),
+           "guitar": scale(_loudness(guitar, per_second)[0][: len(song_db)]) if gst else []}
     cache.mkdir(parents=True, exist_ok=True)
     key.write_text(json.dumps(out))
     return out

@@ -2188,3 +2188,39 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The owner, asked by ear: only when slowed, and YouTube sounds better. In the browser, YouTube slows with Chromium's WSOLA, and mpv's `scaletempo2` is a port of it.
 - **Conclusion:** the pitch was never off; Rubber Band's phase vocoder smears attacks and chords at 50 %, and that reads as "out of tune". Practice now stretches with **scaletempo2** (`practice.STRETCH`; `SHORTS_STRETCH=rubberband` brings D54's back). D54's bench already showed scaletempo2 keeps 440.0 Hz and the right lengths at 50–100 %.
 - **Not measured yet:** the owner's ear on scaletempo2 at 50 % (the deciding test), and transients, where WSOLA can stutter on drums.
+
+## D57 — The song studio: Backings and Sections without an agent at the keyboard
+
+*Code:* `studio.py` (songs, the Backing queue, Sections), `studio_analysis.py` (what's where in a song), `guitarmood/.../suggest.py` (Ask Claude), `StudioView.qml`. *Data:* `d57/results.csv`.
+
+- **Question:** the owner wants everything in the UI. Can GuitarMood add a song, make its Backing and find a named part with no agent doing it by hand, and without Demucs ever running while the rig plays?
+- **Design** (the owner's choices):
+  - **Adding a song:** a file picker or drag-and-drop.
+  - **Backings:** queued, never run while the rig is live.
+  - **Finding a Section:** "auto-suggest, then adjust", by a Claude job built like VIBE's.
+- **Method:**
+  1. **The Backing worker (As I Am):**
+     - The worker is detached (`systemd-run`, nice 19, idle I/O). It holds a job while `pgrep -x qtractor` finds the rig, and freezes a running Demucs with SIGSTOP the moment the rig starts.
+     - As I Am's Demucs stems ran through `studio.adopt`, the worker's last step.
+  2. **The pause:** a fake Demucs that prints Demucs' progress bar, stopped while a fake rig was "live".
+  3. **Ask Claude, blind:** "the unison, part 1" of In the Name of God, with an empty Section library, so the owner's answer (7:50.6–8:36.6) wasn't in its prompt.
+- **Result:**
+  - **The As I Am Backing:** its length matches the song's (467.93 s vs 467.92 s). The solo drops from −7.6 to −11.7 LUFS without the guitar. Demucs took 2.3 min for the 7:48 song; the adopt step took 2.4 s.
+  - **The pause:** progress froze for exactly as long as the rig was live.
+  - **The analysis:** `studio_analysis.py overview` reads a 14-minute song in 15 s. Its segment boundaries fall at 7:36, 8:09, 8:36, 9:14 and 9:22, where the owner hears the unisons and the solo at 7:50, 8:37, 9:15 and 9:22.
+  - **Ask Claude:**
+    - The proposal: **8:08.3–8:36.6**, in 1.2 min, for $0.52.
+    - **The end is exact** (516.6 s, the owner's own).
+    - **The start is 17.7 s late:** it took the 8:08 boundary, where the tempo and mix change, for the unison's start.
+    - It said "low" confidence and named 8:36 as the alternative.
+  - **The job couldn't write its `result.json`** in this test: the test job folder sat under `~/.claude/`, which Claude Code protects. `suggest.result` now also reads the proposal from the job's last message.
+- **Conclusion:**
+  - **Backings work with the rig safe.** They need no agent and never compete with it for the CPU.
+  - **Claude is a placement aid, not an oracle.** It lands the markers within a phrase, and the studio is built for the second step: listen, drag, save.
+  - **The waveform helps the eye do the rest.** It shows the song's loudness (RMS over the loudest 30 dB; a mastered song is a brick in peaks), with the guitar stem's loudness on top.
+- **Not measured yet:**
+  - The owner using the studio.
+  - The native file picker on Hyprland and drag-and-drop from the file manager.
+  - The preview through the interface (the tests play to `--ao=null`).
+  - A real Demucs paused mid-run by a real rig start.
+  - More blind parts, enough for a hit rate.

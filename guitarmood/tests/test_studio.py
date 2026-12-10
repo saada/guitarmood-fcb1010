@@ -202,3 +202,123 @@ def test_the_shell_lists_songs(home, capsys):
     tone(studio.RECORDS / "song.flac", 1.0, title="My Song")
     assert studio.main(["studio.py", "songs"]) == 0
     assert "My Song (0:01.0) · no Backing" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- "Ask Claude" (suggest.py)
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, os, sys, time
+def emit(ev): print(json.dumps(ev), flush=True)
+system = sys.argv[sys.argv.index("--append-system-prompt") + 1]
+open("prompt.txt", "w").write(system)
+emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash",
+      "input": {"command": "nice -n 19 uv run studio_analysis.py overview song"}}]}})
+time.sleep(0.2)
+r = os.environ.get("FAKE_RESULT")
+if r:
+    open("result.json", "w").write(r)
+emit({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 900, "result": os.environ.get("FAKE_FINAL", "done")})
+"""
+
+
+@pytest.fixture
+def ask(home, tmp_path, monkeypatch):
+    import os
+
+    from guitarmood import suggest
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").write_text(FAKE_CLAUDE)
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setattr(suggest, "ROOT", tmp_path / "suggest")
+    tone(studio.RECORDS / "song.flac", 60.0, title="Song")
+    return suggest
+
+
+def wait(suggest, job_id, timeout=10):
+    for _ in range(int(timeout / 0.05)):
+        st = suggest.status(job_id)
+        if st["state"] != "running":
+            return st
+        time.sleep(0.05)
+    raise AssertionError("still running")
+
+
+def test_asking_claude_proposes_markers_without_saving(ask, monkeypatch):
+    studio.save_section("song", "intro", 4.0, 12.0)
+    monkeypatch.setenv("FAKE_RESULT", json.dumps({"name": "Song unison", "first_note": "20.5", "end": 41.2, "bpm": 129,
+                                                  "remove": "guitar+vocals", "confidence": "high", "why": "Keys and guitar."}))
+    job = ask.start("song", "  the unison ")
+    st = wait(ask, job["id"])
+    assert st["state"] == "done" and st["part"] == "the unison"
+    assert st["result"] == {"name": "Song unison", "first_note": 20.5, "end": 41.2, "bpm": 129.0, "remove": "guitar+vocals",
+                            "confidence": "high", "why": "Keys and guitar.", "sources": []}
+    prompt = (ask.ROOT / job["id"] / "prompt.txt").read_text()
+    assert '"the unison"' in prompt and "intro: first note 0:04.0, end 0:12.0" in prompt
+    assert ask.log(job["id"])[0]["text"].startswith("$ nice -n 19 uv run studio_analysis.py")
+    assert ask.latest("song")["id"] == job["id"]
+    assert [s["id"] for s in studio.sections_of("song")] == ["song-intro"]  # nothing saved
+
+
+@pytest.mark.parametrize("bad", ["", "not json", json.dumps({"first_note": 30, "end": 20}), json.dumps({"end": 5})])
+def test_a_job_without_a_usable_proposal_failed(ask, monkeypatch, bad):
+    monkeypatch.setenv("FAKE_RESULT", bad)
+    st = wait(ask, ask.start("song", "solo")["id"])
+    assert st["state"] == "failed" and st["result"] is None and st["error"]
+
+
+def test_a_part_needs_a_name(ask):
+    with pytest.raises(ValueError):
+        ask.start("song", "  ")
+
+
+def test_a_proposal_it_could_not_write_is_read_from_its_last_message(ask, monkeypatch):
+    monkeypatch.setenv("FAKE_FINAL", 'The write was blocked. It would have held:\n\n```json\n{"name": "Song solo", '
+                                     '"first_note": 488.3, "end": 516.6, "remove": "guitar"}\n```\n\nListen first.')
+    st = wait(ask, ask.start("song", "solo")["id"])
+    assert st["state"] == "done" and (st["result"]["first_note"], st["result"]["end"]) == (488.3, 516.6)
+
+
+# ---------------------------------------------------------------- the STUDIO view's backend (studio_bridge.py)
+@pytest.fixture
+def qapp():
+    from PySide6.QtCore import QCoreApplication
+    return QCoreApplication.instance() or QCoreApplication([])
+
+
+def spin(app, until, timeout=10):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        app.processEvents()
+        if until():
+            return
+        time.sleep(0.02)
+    raise AssertionError("timed out")
+
+
+def test_the_studio_previews_saves_and_never_plays_over_practice(home, qapp, monkeypatch, tmp_path):
+    from guitarmood import studio_bridge, suggest
+    monkeypatch.setattr(suggest, "ROOT", tmp_path / "suggest")
+    monkeypatch.setenv("GUITARMOOD_STUDIO_AO", "null")  # mpv plays in real time, to nowhere
+    tone(studio.RECORDS / "song.flac", 20.0, title="Song")
+    stopped, saved = [], []
+    st = studio_bridge.Studio(stop_practice=lambda: stopped.append(1), after_save=lambda: saved.append(1))
+    st.open()
+    assert [s["id"] for s in st.songs] == ["song"] and st.song["id"] == "song" and st.song["backing"] == "none"
+    spin(qapp, lambda: st.wave["peaks"])
+    assert len(st.wave["peaks"]) == 400 and st.wave["guitar"] == []
+    st.playRange(5.0, 8.0)
+    assert stopped == [1] and st.play["playing"]
+    spin(qapp, lambda: st.play["pos"] > 5.3)
+    st.toggle()  # pause
+    assert not st.play["playing"] and st._player is None
+    sid = st.saveSection({"name": "riff", "first_note": 6.0, "end": 12.0, "remove": "guitar+vocals", "bpm": 120})
+    assert sid == "song-riff" and saved == [1]
+    assert st.song["sections"] == [{"id": "song-riff", "name": "riff", "cue": 2.0, "first_note": 6.0, "end": 12.0,
+                                    "remove": "guitar+vocals", "bpm": 120.0}]
+    assert st.saveSection({"name": " ", "first_note": 1, "end": 2}) == "" and "name" in st.message
+    st.setSource("guitar")
+    st.playFrom(1.0)
+    assert "No Backing yet" in st.message and st.play["playing"]
+    st.close()
+    assert not st.play["playing"] and st._player is None

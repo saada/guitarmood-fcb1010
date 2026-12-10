@@ -218,7 +218,11 @@ def cancel(job_id):
 
 def log(job_id, n=80):
     """The job's last n events as display lines: what Opus said and what it ran."""
-    path = ROOT / job_id / "events.jsonl"
+    return event_lines(ROOT / job_id / "events.jsonl", n)
+
+
+def event_lines(path, n=80):
+    """A `claude -p --output-format stream-json` log -> display lines (also the studio's jobs)."""
     lines = []
     if not path.exists():
         return lines

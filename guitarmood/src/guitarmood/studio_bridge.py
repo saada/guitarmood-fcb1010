@@ -1,0 +1,354 @@
+"""The STUDIO view's backend (QML context property `studio`): songs (studio.py), their Backing
+queue, the waveform, a preview player in the headphones, Claude's proposed Section (suggest.py),
+and saving Sections into Practice's library.
+
+The preview plays through the same path as Practice (mpv on the rig's interface, levelled to
+practice.LEVEL_LUFS over the whole song) at full speed, and stops Practice's loop first so two
+players never overlap. GUITARMOOD_STUDIO_AO=null plays to nowhere (tests, snapshots).
+"""
+
+import os
+import threading
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+from . import suggest
+from .board import qr  # noqa: F401 - puts the rig repo on sys.path
+
+import practice  # noqa: E402
+import studio  # noqa: E402
+
+SOURCES = {"song": None, "guitar": "guitar", "guitar+vocals": "guitar+vocals"}  # what the preview plays
+
+
+def ao():
+    if os.environ.get("GUITARMOOD_STUDIO_AO") == "null":
+        return ["--ao=null"], {}
+    return practice.jack_ao()
+
+
+class Studio(QObject):
+    songsChanged = Signal()
+    songChanged = Signal()
+    peaksChanged = Signal()
+    playChanged = Signal()
+    askChanged = Signal()
+    messageChanged = Signal()
+    _peaks = Signal(str, object)
+    _gain = Signal(str, float)
+    _added = Signal(object, str)
+
+    def __init__(self, stop_practice=None, after_save=None):
+        super().__init__()
+        self.stop_practice = stop_practice or (lambda: None)
+        self.after_save = after_save or (lambda: None)
+        self._songs, self._song, self._peaksv = [], {}, {"id": "", "rate": 20, "duration": 0, "peaks": []}
+        self._play = {"playing": False, "pos": 0.0, "source": "song"}
+        self._ask, self._message = {}, ""
+        self._player, self._gains = None, {}
+        self._open = False
+        self._poll = QTimer(self, interval=2000, timeout=self._refresh)
+        self._clock = QTimer(self, interval=50, timeout=self._tick)
+        self._peaks.connect(self._on_peaks)
+        self._gain.connect(lambda sid, g: self._gains.__setitem__(sid, g))
+        self._added.connect(self._on_added)
+        self._refresh()
+
+    # ---------------------------------------------------------------- properties
+    @Property("QVariantList", notify=songsChanged)
+    def songs(self):
+        return self._songs
+
+    @Property("QVariantMap", notify=songChanged)
+    def song(self):
+        return self._song
+
+    @Property("QVariantMap", notify=peaksChanged)
+    def wave(self):
+        return self._peaksv
+
+    @Property("QVariantMap", notify=playChanged)
+    def play(self):
+        return self._play
+
+    @Property("QVariantMap", notify=askChanged)
+    def ask(self):
+        return self._ask
+
+    @Property(str, notify=messageChanged)
+    def message(self):
+        return self._message
+
+    def _say(self, text):
+        self._message = text
+        self.messageChanged.emit()
+
+    # ---------------------------------------------------------------- open / close, polling
+    @Slot()
+    def open(self):
+        self._open = True
+        self._refresh()
+        self._poll.start()
+        if not self._song and self._songs:
+            self.selectSong(self._songs[0]["id"])
+
+    @Slot()
+    def close(self):
+        self._open = False
+        self._poll.stop()
+        self.stop()
+
+    def _refresh(self):
+        try:
+            rows = studio.songs()
+        except (OSError, studio.StudioError) as e:
+            rows = []
+            self._say(f"Studio: {e}")
+        self._songs = [self._row(s) for s in rows]
+        self.songsChanged.emit()
+        if self._song.get("id"):
+            fresh = next((s for s in rows if s["id"] == self._song["id"]), None)
+            if fresh:
+                self._set_song(fresh)
+        self._refresh_ask()
+
+    @staticmethod
+    def _row(s):
+        j = s.get("job") or {}
+        ready = all(s["backings"].values())
+        if j.get("state") in ("waiting", "running", "paused", "failed") and not (ready and j["state"] == "failed"):
+            state = j["state"]
+        else:
+            state = "ready" if ready else "none"
+        label = {"ready": "Backing ready", "none": "no Backing", "failed": "Backing failed",
+                 "waiting": j.get("note") or "Backing queued",
+                 "running": f"separating {round(100 * j.get('progress', 0))} %",
+                 "paused": f"paused at {round(100 * j.get('progress', 0))} %: the rig is live"}[state]
+        return {"id": s["id"], "title": s["title"], "artist": s["artist"], "duration": s["duration"],
+                "backing": state, "backingText": label, "progress": j.get("progress", 0.0),
+                "error": j.get("error", "") if state == "failed" else ""}
+
+    def _set_song(self, s):
+        row = self._row(s)
+        try:
+            secs = [{"id": x["id"], "name": x["name"], "cue": x["cue"], "first_note": x.get("first_note", x["cue"]),
+                     "end": x["end"], "remove": studio.section_remove(x), "bpm": float(x.get("bpm") or 0)}
+                    for x in studio.sections_of(s["id"])]
+        except (OSError, studio.StudioError):
+            secs = []
+        new = {**row, "record": s["record"], "sections": secs,
+               "backings": {k: bool(v) for k, v in s["backings"].items()}}
+        if new != self._song:
+            self._song = new
+            self.songChanged.emit()
+
+    # ---------------------------------------------------------------- songs
+    @Slot(str)
+    def selectSong(self, song_id):
+        if song_id == self._song.get("id"):
+            return
+        self.stop()
+        try:
+            s = studio.song(song_id)
+        except studio.StudioError as e:
+            self._say(str(e))
+            return
+        self._song = {}
+        self._set_song(s)
+        self._peaksv = {"id": song_id, "rate": 20, "duration": s["duration"], "peaks": []}
+        self.peaksChanged.emit()
+        self._play = {**self._play, "pos": 0.0}
+        self.playChanged.emit()
+        self._refresh_ask()
+        threading.Thread(target=self._load_wave, args=(song_id, s["record"]), daemon=True, name="studio-peaks").start()
+
+    def _load_wave(self, song_id, record):
+        try:
+            p = studio.peaks(record)
+        except Exception as e:  # noqa: BLE001 - shown, not fatal
+            p = {"error": str(e)}
+        self._peaks.emit(song_id, p)
+        if song_id not in self._gains:
+            try:
+                lufs, peak = practice.measure(record, 0, studio.meta(record)["duration"] or 36000)
+                self._gain.emit(song_id, practice.gain_for(lufs, peak))
+            except Exception:  # noqa: BLE001 - the preview plays at a safe default instead
+                pass
+
+    def _on_peaks(self, song_id, p):
+        if song_id != self._song.get("id"):
+            return
+        if "error" in p:
+            self._say(f"Waveform: {p['error'][-200:]}")
+            return
+        self._peaksv = {"id": song_id, **p}
+        self.peaksChanged.emit()
+
+    @Slot(str)
+    def addSong(self, url):
+        """A file from the picker or a drop (a file:// URL or a path); copied and queued off the GUI thread."""
+        path = Path(unquote(urlparse(url).path) if url.startswith("file:") else url).expanduser()
+        self._say(f"Adding {path.name}…")
+
+        def work():
+            try:
+                self._added.emit(studio.add_song(path), "")
+            except (OSError, studio.StudioError) as e:
+                self._added.emit(None, str(e))
+        threading.Thread(target=work, daemon=True, name="studio-add").start()
+
+    def _on_added(self, s, error):
+        if error:
+            self._say(f"Couldn't add it: {error}")
+            return
+        self._refresh()
+        self.selectSong(s["id"])
+        self._say(f"Added {s['title']}." + (" Its Backing is queued: it's made while the rig is closed." if s.get("job") else ""))
+
+    @Slot(str)
+    def queueBacking(self, song_id):
+        try:
+            studio.queue_backing(song_id)
+            self._say("Backing queued: Demucs runs while the rig is closed (about 5 minutes a song).")
+        except (OSError, studio.StudioError) as e:
+            self._say(f"Couldn't queue it: {e}")
+        self._refresh()
+
+    @Slot(str)
+    def cancelBacking(self, song_id):
+        studio.cancel_backing(song_id)
+        self._refresh()
+
+    # ---------------------------------------------------------------- the preview
+    @Slot(float, float)
+    def playRange(self, start, end):
+        """Play from start to end (end <= 0: the song's end) at full speed."""
+        if not self._song.get("id"):
+            return
+        self.stop(keep_pos=True)
+        self.stop_practice()
+        dur = self._song.get("duration") or 0
+        start = max(0.0, min(float(start), dur - 0.1 if dur else float(start)))
+        end = float(end) if end > start else (dur or start + 600)
+        src = self._play["source"]
+        record = self._song["record"]
+        if SOURCES.get(src):
+            if not self._song["backings"].get(src):
+                self._say("No Backing yet: playing the song.")
+            else:
+                record = str(studio.backing_path(self._song["id"], src))
+        gain = self._gains.get(self._song["id"], -10.0)
+        try:
+            self._player = practice.Mpv(record, start, end, 1.0, gain, ao=ao(), loop=False)
+        except (RuntimeError, OSError) as e:
+            self._say(f"Preview: {e}")
+            return
+        self._play = {**self._play, "playing": True, "pos": start, "start": start, "end": end}
+        self.playChanged.emit()
+        self._clock.start()
+
+    @Slot(float)
+    def playFrom(self, t):
+        self.playRange(t, 0)
+
+    @Slot()
+    def toggle(self):
+        if self._play["playing"]:
+            self.stop(keep_pos=True)
+        else:
+            self.playFrom(self._play.get("pos", 0.0))
+
+    @Slot()
+    def stop(self, keep_pos=True):
+        self._clock.stop()
+        if self._player is not None:
+            self._player.close()
+            self._player = None
+        if self._play["playing"]:
+            self._play = {**self._play, "playing": False}
+            self.playChanged.emit()
+
+    @Slot(str)
+    def setSource(self, src):
+        if src not in SOURCES:
+            return
+        was = self._play["playing"]
+        self._play = {**self._play, "source": src}
+        self.playChanged.emit()
+        if was:
+            self.playRange(self._play["pos"], self._play.get("end", 0))
+
+    def _tick(self):
+        p = self._player
+        if p is None:
+            return
+        if not p.alive():
+            self.stop()
+            return
+        try:
+            pos = p.command("get_property", "time-pos")
+        except (RuntimeError, OSError, ValueError):
+            pos = None
+        if pos is not None:
+            self._play = {**self._play, "pos": float(pos)}
+            self.playChanged.emit()
+
+    # ---------------------------------------------------------------- Ask Claude
+    @Slot(str)
+    def askClaude(self, part):
+        sid = self._song.get("id")
+        if not sid:
+            return
+        try:
+            suggest.start(sid, part)
+        except (ValueError, RuntimeError, OSError, studio.StudioError) as e:
+            self._say(f"Ask Claude: {e}")
+            return
+        self._refresh_ask()
+        self._say(f"Claude is looking for \"{' '.join(part.split())}\": a few minutes.")
+
+    @Slot()
+    def cancelAsk(self):
+        if self._ask.get("id"):
+            suggest.cancel(self._ask["id"])
+            self._refresh_ask()
+
+    def _refresh_ask(self):
+        sid = self._song.get("id")
+        st = suggest.latest(sid) if sid else None
+        new = {}
+        if st:
+            new = {"id": st["id"], "part": st["part"], "state": st["state"], "error": st["error"],
+                   "elapsed": st["elapsed"] or 0, "result": st["result"] or {},
+                   "log": [x["text"] for x in suggest.log(st["id"], 6)]}
+        if new != self._ask:
+            self._ask = new
+            self.askChanged.emit()
+
+    # ---------------------------------------------------------------- Sections
+    @Slot("QVariantMap", result=str)
+    def saveSection(self, s):
+        """{name, cue, first_note, end, remove, id?, bpm?} -> the saved id ("" if refused)."""
+        sid = self._song.get("id")
+        if not sid:
+            return ""
+        try:
+            out = studio.save_section(sid, s.get("name", ""), s["first_note"], s["end"], cue=s.get("cue"),
+                                      remove=s.get("remove") or "guitar", section_id=s.get("id") or None,
+                                      bpm=s.get("bpm") or None)
+        except (KeyError, ValueError, OSError, studio.StudioError) as e:
+            self._say(f"Not saved: {e}")
+            return ""
+        self._refresh()
+        self.after_save()
+        self._say(f"Saved \"{out['name']}\" ({studio.fmt(out['end'] - out['first_note'])} from the first note).")
+        return out["id"]
+
+    @Slot(str)
+    def deleteSection(self, section_id):
+        studio.delete_section(section_id)
+        self._refresh()
+        self.after_save()
+        self._say("Section deleted.")

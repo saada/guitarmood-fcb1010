@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|studio  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -34,6 +34,7 @@ from . import calibrate, covers, retune, theme, tuner, vibe
 from .board import Board, qr
 from .engine import Engine, pedal_event
 from .state import RigState
+from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
 HERE = Path(__file__).resolve().parent
@@ -663,6 +664,9 @@ def run():
     app.setFont(QFont(bridge.font))
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("rig", bridge)
+    studio = Studio(stop_practice=lambda: bridge.shortsAction("stop", ""), after_save=lambda: bridge._refresh_shorts(""))
+    engine.rootContext().setContextProperty("studio", studio)
+    app.aboutToQuit.connect(studio.close)  # its preview player never outlives the window
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
@@ -682,6 +686,10 @@ def run():
         engine.rootObjects()[0].setProperty("vibeOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "shorts":  # tests / snapshots
         engine.rootObjects()[0].setProperty("shortsOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "studio":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("studioOpen", True)
+        if song := os.environ.get("GUITARMOOD_STUDIO_SONG"):
+            QTimer.singleShot(100, lambda: studio.selectSong(song))
     if os.environ.get("GUITARMOOD_SEARCH") is not None:  # tests / snapshots: open search with this query
         def search():
             win = engine.rootObjects()[0]
