@@ -84,6 +84,7 @@ class Engine:
         self.port = None
         self.fcb = None  # the aseqdump process (display-only and replay modes)
         self.router = None  # the in-process FCB router (when GuitarMood owns the rig)
+        self.preset_bank = None  # the bank of the preset picked on screen / found at start, for the router
         self.translator = None
         self._watching = False
         self.stopping = threading.Event()
@@ -187,6 +188,8 @@ class Engine:
         so loudly and keep retrying: without it the pedal does not reach the rig."""
         while not self.stopping.is_set():
             self.router = router_mod.Router(on_events=self._routed, on_status=self.on_status)
+            if self.preset_bank is not None:  # the start-up preset was found before the router existed
+                self.router.inject(("preset_bank", self.preset_bank))
             try:
                 self.router.run()
             except Exception as e:  # noqa: BLE001 - surface it, never die silently

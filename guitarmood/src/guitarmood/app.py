@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars          open the guitar panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -56,6 +56,7 @@ class Bridge(QObject):
     _calib = Signal(object)
     _noise = Signal(object)
     _tuned = Signal(object)
+    shortsChanged = Signal()
 
     def __init__(self):
         super().__init__()
@@ -93,6 +94,8 @@ class Bridge(QObject):
         self._calibv = None  # what the panel shows about it
         self._guitarsv = {}
         self._refresh_guitars()
+        self._shortsv = {}
+        self._refresh_shorts()
         self.engine = Engine(self._status.emit, self._event.emit, self._adopt.emit,
                              no_rig=bool(os.environ.get("GUITARMOOD_NO_RIG")),
                              source=os.environ.get("GUITARMOOD_MIDI_SOURCE"))
@@ -119,6 +122,44 @@ class Bridge(QObject):
     @Property(str, notify=themeChanged)
     def font(self):
         return self._font
+
+    # ---------------------------------------------------------------- Shorts (practice.py)
+    @Property("QVariantMap", notify=shortsChanged)
+    def shorts(self):
+        """The SHORTS panel: the Section library, the current one, song or Backing, the last word."""
+        return self._shortsv
+
+    def _refresh_shorts(self, text=None):
+        pm = qr.fcb_router.practice_mod
+        try:
+            lib = pm.library()
+        except OSError:
+            lib = []
+        sections = [{"id": x["id"], "name": x["name"], "seconds": round(x["end"] - x.get("first_note", x["cue"]), 1),
+                     "backing": bool(x.get("backing_record"))} for x in lib]
+        cur = pm.current_id()
+        self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(),
+                         "name": next((x["name"] for x in sections if x["id"] == cur), ""),
+                         "text": text if text is not None else self._shortsv.get("text", "")}
+        self.shortsChanged.emit()
+
+    @Slot(str, str)
+    def shortsAction(self, action, arg):
+        """The SHORTS panel: ("select", id), ("hear", "song"/"backing"), ("next", ""), ("practice", "").
+        Through the router (its thread owns Practice); with no router, the files only."""
+        if self.engine.router:
+            self.engine.router.inject(("shorts", action, arg or None))
+            return
+        pm = qr.fcb_router.practice_mod
+        try:
+            if action == "select":
+                pm.select(arg)
+            elif action == "hear":
+                pm.save_hearing(arg)
+        except (pm.SectionError, OSError) as e:
+            self._refresh_shorts(f"Shorts: {e}")
+            return
+        self._refresh_shorts("")
 
     # ---------------------------------------------------------------- tuner (SW10)
     @Property("QVariantMap", notify=tunerChanged)
@@ -503,10 +544,21 @@ class Bridge(QObject):
         if not events or self.closing:
             return
         self.engine.send(events)  # queued before the helper's reaction to them
+        if sw <= 5 and any(e[0] == "pc" for e in events):
+            self._tell_preset_bank(bank)
         for ev in events:
             self._on_event(ev)
         self.rig.via = "screen"
         self._flush()
+
+    def _tell_preset_bank(self, bank):
+        """A preset picked on screen (or found at start) skips the router's translator: tell it the
+        bank, so the Shorts bank's top row (SW6-10, the tuner) plays that bank's switches."""
+        if bank is None or bank == qr.fcb_router.SHORTS_BANK:
+            return
+        self.engine.preset_bank = bank  # a router made later picks it up
+        if self.engine.router:
+            self.engine.router.inject(("preset_bank", bank))
 
     @Slot()
     def shutdown(self):
@@ -535,6 +587,8 @@ class Bridge(QObject):
         if not pedal:  # rocking a pedal isn't a press
             self.rig.via = via
         armed = self.rig.whammy["armed"]
+        if ev[0] == "shorts" and len(ev) == 2:  # Practice said something: the panel re-reads the library
+            self._refresh_shorts(ev[1])
         if action := self.rig.feed(ev):
             self.engine.act(action)
             if action[0] == "tuner":
@@ -569,6 +623,7 @@ class Bridge(QObject):
 
     def _on_adopt(self, daw):
         self.rig.adopt(daw)
+        self._tell_preset_bank(self.rig.bank)  # the preset the rig was left on
         self._tuner(self.rig.tuning)  # a rig that was left in tuner mode
         self._dirty = True
 
@@ -625,6 +680,8 @@ def run():
         QTimer.singleShot(1000, install_when_live)
     if os.environ.get("GUITARMOOD_PANEL") == "vibe":  # tests / snapshots
         engine.rootObjects()[0].setProperty("vibeOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "shorts":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("shortsOpen", True)
     if os.environ.get("GUITARMOOD_SEARCH") is not None:  # tests / snapshots: open search with this query
         def search():
             win = engine.rootObjects()[0]

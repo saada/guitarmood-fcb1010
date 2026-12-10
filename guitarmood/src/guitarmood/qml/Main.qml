@@ -27,6 +27,7 @@ Window {
     property bool guitarsOpen: false
     property bool searchOpen: false
     property bool vibeOpen: false
+    property bool shortsOpen: false
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing
     function openSearch() { searchOpen = true; searchPanel.open() }
     function retune(step) {  // [ and ]: one choice down / up
@@ -90,6 +91,8 @@ Window {
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: rig.toggleTuner() }
     Shortcut { sequences: ["/", "Ctrl+K", "Ctrl+F"]; enabled: !win.typing && !win.searchOpen; onActivated: win.openSearch() }
     Shortcut { sequence: "V"; enabled: !win.typing; onActivated: win.vibeOpen = !win.vibeOpen }
+    Shortcut { sequence: "S"; enabled: !win.typing; onActivated: win.shortsOpen = !win.shortsOpen }
+    Shortcut { sequence: "Escape"; enabled: win.shortsOpen; onActivated: win.shortsOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
 
@@ -153,6 +156,31 @@ Window {
                             font { family: rig.font; pixelSize: 16 * win.u }
                             elide: Text.ElideRight
                         }
+                    }
+                    Rectangle {  // SHORTS: the Section practice loops, song or Backing (S)
+                        Layout.preferredWidth: shortsRow.implicitWidth + 22 * win.u
+                        Layout.preferredHeight: shortsRow.implicitHeight + 14 * win.u
+                        radius: 8 * win.u
+                        color: shortsHit.containsMouse ? win.c.lighter_background : Qt.rgba(win.c.cyan.r, win.c.cyan.g, win.c.cyan.b, 0.12)
+                        border.width: Math.max(1, win.u)
+                        border.color: win.c.cyan
+                        Row {
+                            id: shortsRow
+                            anchors.centerIn: parent
+                            spacing: 6 * win.u
+                            Text {
+                                text: "▶ SHORTS"
+                                color: win.c.cyan
+                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 1.5 * win.u }
+                            }
+                            Text {
+                                visible: rig.shorts.hear === "backing"
+                                text: "· BACKING"
+                                color: win.c.foreground
+                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 1.5 * win.u }
+                            }
+                        }
+                        MouseArea { id: shortsHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.shortsOpen = true }
                     }
                     Rectangle {  // VIBE: new presets / albums / banks from a prompt (V)
                         id: vibeBtn
@@ -660,6 +688,14 @@ Window {
         onVisibleChanged: rig.setVibeOpen(visible)
         c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
         onClose: win.vibeOpen = false
+    }
+
+    // ------------------------------------------------------------------ shorts
+    ShortsPanel {
+        anchors.fill: parent
+        visible: win.shortsOpen
+        c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
+        onClose: win.shortsOpen = false
     }
 
     // ------------------------------------------------------------------ search

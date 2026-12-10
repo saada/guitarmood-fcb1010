@@ -60,7 +60,7 @@ BANK 7  LEGENDS: 60s-80s guitar heroes, one song preset per switch (the last ban
           SW6 WAH      SW7 VIBE     SW8 BOOST        SW9 DELAY          SW10 TUNER
 
 BANK 9  SHORTS: practice a song's Section slowed down (two UP from Legends; the preset you picked keeps playing)
-          SW1 PRACTICE on/off   SW2 SPEED -5 %   SW3 SPEED +5 %   SW4 TAKE (then keep)   SW5 DISCARD
+          SW1 PRACTICE on/off   SW2 SPEED -5 %   SW3 SPEED +5 %   SW4 TAKE (then keep)   SW5 DISCARD / NEXT SECTION
           SW6-SW10: the top row of the bank your preset came from
 
 EVERY BANK:  EXP A = wah sweep (CC 27)    EXP B = volume (CC 7): heel silent, toe = 0 dB = YouTube level (rock it forward to reset)
@@ -288,6 +288,11 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    wah / chorus / lead / delay / tuner, and both expression pedals work.
 3. **SW1** starts the loop at **50 %**. **SW3** speeds it up 5 %, **SW2** slows it 5 %, up to 100 %.
    The speed is remembered per Section, so the next session picks up where you stopped. SW1 again stops it.
+   **SW5** (with no Take waiting) moves to the **next Section** of the library and keeps looping there.
+   In GuitarMood, **▶ SHORTS** (or `S`) lists the Sections: click one to practice it, and pick
+   **SONG** or **BACKING** (the record with the guitar removed, where the Section has one).
+   The library is `~/Music/fcb-rig/shorts/sections/*.json`; `uv run practice.py list`, `use ID` and
+   `hear song|backing` do the same from a shell. Takes always play the song.
 4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
    and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
    with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.

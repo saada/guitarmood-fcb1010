@@ -16,11 +16,19 @@ from (fcb_router.Translator), and both expression pedals keep their jobs.
        Section's end. Then SW4 keeps it, SW5 discards it; during the Take, SW4 = stop + keep,
        SW5 = stop + discard. Takes live in ~/Music/fcb-rig/shorts/takes/<section>/<time>/ with a
        take.json; `keeper` points at the Section's last kept one (experiments D55).
+       With no Take to keep or discard, SW5 = the next Section of the library (below).
 
 The Section is a small JSON file, ~/Music/fcb-rig/shorts/section.json (SHORTS_SECTION overrides):
 {"name": "As I Am solo", "record": "/abs/path/song.flac", "cue": 321.0, "end": 368.0}
 `cue` is where every pass starts (a couple of bars before the part, so there's a run-in) and `end`
 where it loops back. The Shorts pipeline writes it; by hand: `uv run practice.py section FILE CUE END`.
+Optional: "first_note" (where the Short starts), "backing_record" (the Record with the guitar
+removed, which Practice plays when GuitarMood's SHORTS panel says Backing; Takes always play the
+Record) and "backing" ({"remove": ["guitar", "vocals"]}, for the render).
+
+The library: sections/<id>.json beside section.json, each a Section plus its "order". SW5 (idle)
+and GuitarMood's SHORTS panel make one of them the current Section. Song or Backing, and each
+Section's speed, are remembered in practice-state.json; the speed is shared by song and Backing.
 
 The player is mpv on the JACK graph, beside Qtractor and at its quantum, wired to the interface
 Qtractor plays through: it never passes through the rig. Rubber Band does the time-stretch (D54:
@@ -29,6 +37,9 @@ loud master sits under the rig's -14/-15 LUFS presets, never above a -1 dBFS pea
 
   uv run practice.py section FILE CUE END [NAME]   set the Section (CUE/END: seconds or m:ss)
   uv run practice.py show                          print the Section and its Speed
+  uv run practice.py list                          the library, ">" = the current Section
+  uv run practice.py use ID                        make a library Section the current one
+  uv run practice.py hear song|backing             what Practice plays
 """
 
 import json
@@ -44,7 +55,7 @@ import time
 from pathlib import Path
 
 SHORTS_BANK = 9
-SWITCHES = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}
+SWITCHES = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}  # SW5 idle: the next Section
 SECTION = Path(os.environ.get("SHORTS_SECTION", "~/Music/fcb-rig/shorts/section.json")).expanduser()
 SPEED_MIN, SPEED_MAX, SPEED_STEP, SPEED_START = 0.50, 1.00, 0.05, 0.50
 LEVEL_LUFS = -16.0  # the Record in the headphones: 1-2 LU under the rig's levelled presets (D22)
@@ -80,11 +91,84 @@ def load_section(path=None):
         raise SectionError(f"the Record isn't there: {out['record']}")
     if not 0 <= out["cue"] < out["end"]:
         raise SectionError(f"the cue ({out['cue']} s) must come before the end ({out['end']} s)")
+    if s.get("id"):
+        out["id"] = str(s["id"])
+    if s.get("first_note") is not None:
+        out["first_note"] = seconds(s["first_note"])
+    if s.get("backing_record") and Path(s["backing_record"]).is_file():  # the Record minus the guitar (Demucs)
+        out["backing_record"] = str(s["backing_record"])
     return out
 
 
 def section_key(s):
     return f"{s['record']}|{s['cue']:.3f}|{s['end']:.3f}"
+
+
+# ---- the Section library: sections/<id>.json beside section.json, played in their "order"
+def library_dir(section_path=None):
+    return Path(section_path or SECTION).with_name("sections")
+
+
+def library(section_path=None):
+    """-> [Section, ...] in order; each with its "id" (the file's stem). Broken files are skipped."""
+    out = []
+    for f in sorted(library_dir(section_path).glob("*.json")):
+        try:
+            s = load_section(f)
+        except SectionError:
+            continue
+        raw = json.loads(f.read_text())
+        out.append({**s, "id": f.stem, "order": raw.get("order", 999)})
+    return sorted(out, key=lambda s: (s["order"], s["id"]))
+
+
+def current_id(section=None, section_path=None):
+    """The library id of the current Section: its "id", else the one with the same Record and times."""
+    try:
+        s = section or load_section(section_path)
+    except SectionError:
+        return None
+    if s.get("id"):
+        return s["id"]
+    return next((x["id"] for x in library(section_path) if section_key(x) == section_key(s)), None)
+
+
+def hearing(section_path=None):
+    """What Practice plays, as saved: "song" or "backing" (read-only; Practice writes it)."""
+    try:
+        return json.loads(Path(section_path or SECTION).with_name("practice-state.json").read_text()).get("hear", "song")
+    except (OSError, ValueError):
+        return "song"
+
+
+def save_hearing(mode, section_path=None):
+    """Set song/Backing with no Practice running (GuitarMood watching only). Practice uses its own
+    locked writer; both replace the file atomically."""
+    if mode not in ("song", "backing"):
+        raise SectionError(f"hear the song or the backing, not {mode!r}")
+    path = Path(section_path or SECTION).with_name("practice-state.json")
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        state = {}
+    state["hear"] = mode
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".hear.tmp")
+    tmp.write_text(json.dumps(state, indent=1))
+    tmp.replace(path)
+
+
+def select(section_id, section_path=None):
+    """Make a library Section the current one (section.json, written atomically). -> the Section."""
+    path = Path(section_path or SECTION)
+    src = library_dir(path) / f"{section_id}.json"
+    if not src.is_file():
+        raise SectionError(f"no Section {section_id!r} in {library_dir(path)}")
+    s = {**json.loads(src.read_text()), "id": section_id}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, indent=1) + "\n")
+    tmp.replace(path)
+    return load_section(path)
 
 
 def clamp_speed(x):
@@ -254,16 +338,46 @@ class Practice:
         self._jobs.put((self._open_angles, angles))
 
     # ---- the switches (router thread: no waiting here)
-    def press(self, action):
+    def press(self, action, arg=None):
+        """SW1-5 ("practice", "slower", "faster", "record", "discard"), or from GuitarMood:
+        ("select", id), ("hear", "song"/"backing"), ("next",)."""
         if action == "record":
             return self._record_press()
         if action == "discard":
-            return self._discard_press()
+            if self.take and self.take["state"] in ("recording", "pending"):
+                return self._discard_press()
+            action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
         if action == "practice":
             return self._toggle()
+        if action == "next":
+            return self._next()
+        if action == "select":
+            return self._select(arg)
+        if action == "hear":
+            return self._hear(arg)
         return self._nudge(-SPEED_STEP if action == "slower" else SPEED_STEP)
+
+    # ---- what plays: the song (the Record) or its Backing (the guitar removed), for every Section
+    def hearing(self):
+        return self._state().get("hear", "song")
+
+    def _playing(self, s):
+        """-> (the file to play, what to call it). A Section with no Backing yet plays the song."""
+        if self.hearing() == "backing":
+            if s.get("backing_record"):
+                return s["backing_record"], "Backing"
+            return s["record"], "song (no Backing yet)"
+        return s["record"], "song"
+
+    def _label(self, s):
+        lib = library(self.section_path)
+        ids = [x["id"] for x in lib]
+        sid = current_id(s, self.section_path)
+        where = f"{ids.index(sid) + 1}/{len(ids)} " if sid in ids else ""
+        what = self._playing(s)[1]
+        return f"{where}{s['name']}" + ("" if what == "song" else f" · {what}")
 
     def _toggle(self):
         if self.on:
@@ -277,7 +391,42 @@ class Practice:
         self.speed = self._saved().get(section_key(self.section), SPEED_START)
         self.on = True
         self._jobs.put((self._start, dict(self.section), self.speed))
-        return f"Practice {pct(self.speed)} · {self.section['name']}"
+        return f"Practice {pct(self.speed)} · {self._label(self.section)}"
+
+    def _switched(self, s):
+        """A new Section (or song/Backing): restart the loop on it if Practice is on."""
+        self.section = s
+        if not self.on:
+            return f"Section {self._label(s)} · SW1 practices it"
+        self.speed = self._saved().get(section_key(s), SPEED_START)
+        self._jobs.put((self._start, dict(s), self.speed))
+        return f"Practice {pct(self.speed)} · {self._label(s)}"
+
+    def _next(self):
+        lib = library(self.section_path)
+        if not lib:
+            return f"No Sections saved in {library_dir(self.section_path)}"
+        ids = [x["id"] for x in lib]
+        cur = current_id(section_path=self.section_path)
+        nxt = ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else ids[0]
+        return self._select(nxt)
+
+    def _select(self, section_id):
+        try:
+            s = select(section_id, self.section_path)
+        except (SectionError, OSError) as e:
+            return f"Section: {e}"
+        return self._switched(s)
+
+    def _hear(self, mode):
+        if mode not in ("song", "backing"):
+            return f"Hear: {mode!r}? (song or backing)"
+        self._remember_value("hear", mode)
+        try:
+            s = load_section(self.section_path)
+        except SectionError as e:
+            return f"Hear the {mode} · {e}"
+        return self._switched(s)
 
     def _nudge(self, step):
         if not self.on:
@@ -354,16 +503,22 @@ class Practice:
         return self._state().get("speeds", {})
 
     def _remember(self, kind, key, value):
+        self._write(lambda state: state.setdefault(kind, {}).__setitem__(key, value), kind[:-1])
+
+    def _remember_value(self, key, value):
+        self._write(lambda state: state.__setitem__(key, value), key)
+
+    def _write(self, change, what):
         with self._lock:
             state = self._state()
-            state.setdefault(kind, {})[key] = value
+            change(state)
             try:
                 self.state_path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.state_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(state, indent=1))
                 tmp.replace(self.state_path)
             except OSError as e:
-                self.notify(f"Practice: couldn't save the {kind[:-1]} ({e})")
+                self.notify(f"Practice: couldn't save the {what} ({e})")
 
     # ---- the worker
     def _work(self):
@@ -388,11 +543,13 @@ class Practice:
         for a in self.angles:
             a.close()
 
-    def _gain(self, s):
-        key = section_key(s)
+    def _gain(self, s, record=None):
+        """The level for one file over the Section (the song and its Backing each get their own)."""
+        record = record or s["record"]
+        key = section_key({**s, "record": record})
         gain = self._state().get("gains", {}).get(key)
         if gain is None:
-            gain = gain_for(*measure(s["record"], s["cue"], s["end"]))
+            gain = gain_for(*measure(record, s["cue"], s["end"]))
             self._remember("gains", key, gain)
         return gain
 
@@ -400,8 +557,9 @@ class Practice:
         self._stop()
         if not self.on:  # switched off again while this was queued
             return
-        gain = self._gain(s)
-        self.player = self.player_cls(s["record"], s["cue"], s["end"], speed, gain, ao=self.ao)
+        record = self._playing(s)[0]
+        gain = self._gain(s, record)
+        self.player = self.player_cls(record, s["cue"], s["end"], speed, gain, ao=self.ao)
         self.link()
         if not self.on:
             self._stop()
@@ -546,10 +704,24 @@ def main():
         print(f"Section: {s['name']}, {s['cue']:.1f}-{s['end']:.1f} s of {record.name} -> {SECTION}")
     elif args[:1] == ["show"]:
         s = load_section()
-        p = Practice(player=None)
+        p = Practice(player=None, angles=[])
         speed = p._saved().get(section_key(s), SPEED_START)
+        played, what = p._playing(s)
         p.close()
-        print(f"{s['name']}: {s['cue']:.1f}-{s['end']:.1f} s of {s['record']} · Speed {pct(speed)}")
+        print(f"{s['name']}: {s['cue']:.1f}-{s['end']:.1f} s of {played} ({what}) · Speed {pct(speed)}")
+    elif args[:1] == ["list"]:
+        cur = current_id()
+        for x in library():
+            back = "song + Backing" if x.get("backing_record") else "song"
+            print(f"{'>' if x['id'] == cur else ' '} {x['id']:18s} {x['name']} ({x['end'] - x.get('first_note', x['cue']):.0f} s, {back})")
+    elif args[:1] == ["use"] and len(args) == 2:
+        s = select(args[1])
+        print(f"Section: {s['name']} -> {SECTION}")
+    elif args[:1] == ["hear"] and len(args) == 2 and args[1] in ("song", "backing"):
+        p = Practice(player=None, angles=[])
+        p._remember_value("hear", args[1])
+        p.close()
+        print(f"Practice plays the {args[1]} (from the next SW1)")
     else:
         sys.exit(__doc__)
 
