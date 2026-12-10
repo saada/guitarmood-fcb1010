@@ -9,7 +9,7 @@ every sound, switch and session is generated from plain files.
   **`fcb_router.py`** maps its addresses live, so a layout change never needs a flash.
 - **`tone3000.py`** builds the presets from `rigs/*.json` and `rigs/tone.csv`;
   **`qtractor_rig.py`** generates the Qtractor session around them.
-- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged, and record Takes with **`angles.py`** (the cameras).
+- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged, and record Takes with **`angles.py`** (the cameras); **`render.py`** makes a kept Take's Short.
 - **`guitarmood/`** is the desktop app that starts, shows and closes the rig.
 
 The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine;
@@ -311,6 +311,15 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    PICKING for picked riffs, WIDE for big moments), turn it (⟳) and place the 9:16 frame; the card
    shows a live frame as the Short will. A camera that drops mid-Take beeps twice in your
    headphones and shows a red warning.
+5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
+   `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
+   each camera's sync, the loudness, any warning) and `thumb.jpg`. Its sound is the Backing, the
+   Rig Print and a little DI under it, with the guitar 3 dB over where the record had it. It
+   starts on the Section's first note and cuts between cameras on bar lines every 3–6 s, with no
+   text on screen. Renders wait in the Backing queue and run only while the rig is closed: an
+   encode in progress pauses the moment Qtractor starts. From a shell: `uv run render.py takes`,
+   `render TAKE_DIR` (queue it), `now TAKE_DIR` (render it here) and `preview TAKE_DIR` (just the
+   mastered sound, `preview.wav`).
 
 The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
 over the Section so the guitar sits on top; GuitarMood shows the speed, the Take and any camera
