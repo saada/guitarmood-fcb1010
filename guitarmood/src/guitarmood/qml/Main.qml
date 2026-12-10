@@ -31,6 +31,7 @@ Window {
     property bool studioOpen: false
     property bool camerasOpen: false
     property bool takesOpen: false
+    property bool notesOpen: false
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
@@ -97,8 +98,10 @@ Window {
     Shortcut { sequence: "V"; enabled: !win.typing; onActivated: win.vibeOpen = !win.vibeOpen }
     Shortcut { sequence: "S"; enabled: !win.typing && !win.studioOpen; onActivated: win.shortsOpen = !win.shortsOpen }
     Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: { win.shortsOpen = false; win.studioOpen = !win.studioOpen } }
-    Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen && !win.takesOpen; onActivated: win.shortsOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen && !win.takesOpen && !win.notesOpen; onActivated: win.shortsOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.takesOpen; onActivated: win.takesOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.notesOpen; onActivated: win.notesOpen = false }
+    Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
     Shortcut { sequence: "Escape"; enabled: win.camerasOpen && !win.typing; onActivated: win.camerasOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
@@ -706,6 +709,7 @@ Window {
         onOpenStudio: { win.shortsOpen = false; win.studioOpen = true }
         onOpenCameras: { win.shortsOpen = false; win.camerasOpen = true }
         onOpenTakes: { win.shortsOpen = false; win.takesOpen = true }
+        onOpenNotes: { win.shortsOpen = false; win.notesOpen = true }
     }
 
     // ------------------------------------------------------------------ the Takes and their Shorts
@@ -715,6 +719,15 @@ Window {
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? takes.open(rig.shorts && rig.shorts.current ? rig.shorts.current : "") : takes.close()
         onClose: win.takesOpen = false
+    }
+
+    // ------------------------------------------------------------------ the Section's notes, as tab
+    NotesPanel {
+        anchors.fill: parent
+        visible: win.notesOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onVisibleChanged: visible ? notesView.open() : notesView.close()
+        onClose: win.notesOpen = false
     }
 
     // ------------------------------------------------------------------ the cameras (angles.json)

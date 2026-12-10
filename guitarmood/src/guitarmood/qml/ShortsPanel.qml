@@ -16,6 +16,7 @@ Rectangle {
     signal openStudio()
     signal openCameras()
     signal openTakes()
+    signal openNotes()
 
     color: Qt.alpha(c.darker_background, 0.92)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
@@ -299,6 +300,7 @@ Rectangle {
                 Btn { text: "▶ PRACTICE  (SW1)"; primary: true; hue: panel.c.cyan; onHit: rig.shortsAction("practice", "") }
                 Btn { text: "NEXT  (SW5)"; onHit: rig.shortsAction("next", "") }
                 Btn { text: "STUDIO  (⇧S)"; hue: panel.c.yellow; onHit: panel.openStudio() }
+                Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
                 Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
                 Btn { text: "CAMERAS"; hue: panel.c.yellow; onHit: panel.openCameras() }
                 Text {

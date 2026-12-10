@@ -1,0 +1,31 @@
+passage,ghost_ratio,written,transcribed,dropped,precision,recall,f1
+"low riff, distorted",off,32,45,0,0.689,0.969,0.805
+"low riff, distorted",0.5,32,42,3,0.738,0.969,0.838
+"low riff, distorted",0.6,32,42,3,0.738,0.969,0.838
+"low riff, distorted",0.75,32,40,5,0.775,0.969,0.861
+"low riff, distorted",0.9,32,39,6,0.795,0.969,0.873
+"low riff, distorted",1.0,32,37,8,0.838,0.969,0.899
+"power chords, distorted",off,24,34,0,0.588,0.833,0.69
+"power chords, distorted",0.5,24,33,1,0.576,0.792,0.667
+"power chords, distorted",0.6,24,32,2,0.594,0.792,0.679
+"power chords, distorted",0.75,24,29,5,0.621,0.75,0.679
+"power chords, distorted",0.9,24,28,6,0.607,0.708,0.654
+"power chords, distorted",1.0,24,27,7,0.63,0.708,0.667
+"open chords, clean",off,42,62,0,0.581,0.857,0.692
+"open chords, clean",0.5,42,42,20,0.714,0.714,0.714
+"open chords, clean",0.6,42,35,27,0.714,0.595,0.649
+"open chords, clean",0.75,42,33,29,0.697,0.548,0.613
+"open chords, clean",0.9,42,32,30,0.688,0.524,0.595
+"open chords, clean",1.0,42,32,30,0.688,0.524,0.595
+"arpeggios, clean",off,32,110,0,0.291,1.0,0.451
+"arpeggios, clean",0.5,32,99,11,0.323,1.0,0.489
+"arpeggios, clean",0.6,32,91,19,0.352,1.0,0.52
+"arpeggios, clean",0.75,32,84,26,0.333,0.875,0.483
+"arpeggios, clean",0.9,32,82,28,0.329,0.844,0.474
+"arpeggios, clean",1.0,32,81,29,0.333,0.844,0.478
+"solo line, distorted",off,40,40,0,0.75,0.75,0.75
+"solo line, distorted",0.5,40,40,0,0.75,0.75,0.75
+"solo line, distorted",0.6,40,40,0,0.75,0.75,0.75
+"solo line, distorted",0.75,40,40,0,0.75,0.75,0.75
+"solo line, distorted",0.9,40,40,0,0.75,0.75,0.75
+"solo line, distorted",1.0,40,40,0,0.75,0.75,0.75

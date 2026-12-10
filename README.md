@@ -316,6 +316,15 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    passes only: it hasn't heard your real playing yet. In unisons, a keyboard note Demucs left in the
    stem counts as one to play. `uv run coach.py score DI.wav SECTION.json SPEED` scores a WAV from a shell, and
    the last 12 passes' DI are kept in `~/Music/fcb-rig/shorts/passes/`.
+   **What does the record play here?** **NOTES** (`N`, or SHORTS → NOTES; experiments D61) shows the Section as
+   seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, and while
+   Practice plays, the tab scrolls under a playhead at the loop's speed. Otherwise drag it to read ahead.
+   **TOP LINE** keeps only the highest part: a solo opens on it, so the rhythm guitar under it stays out of
+   the way. **ALL** shows every note in the stem. The fingering is a suggestion that keeps your hand in
+   position, not the record's own tab, and any keyboard Demucs left in the stem shows up as notes. A song's
+   first open transcribes it (`uv run notes.py transcribe SONG_ID`, about 20 s; the first run also
+   installs the model, about 1 GB) into `stems/<id>/notes.json`. `uv run notes.py show SECTION_ID [--top]`
+   prints the tab in a shell.
 4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
    and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
    with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.

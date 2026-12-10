@@ -2306,7 +2306,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
 
 *Code:* `coach.py` (`score()` and `uv run coach.py score DI.wav SECTION.json SPEED`), `studio_analysis.cached_features`. *Scripts:* `d59/synth.py` (the synthetic performances), `d59/bench.py` → `d59/results.csv` (the grid) and `d59/bias.csv`, `d59/pitch.py` → `d59/pitch.csv`, `d59/variants.py` → `d59/variants.csv`, `d59/sanity.py` → `d59/sanity.csv`, `d59/runtime.csv`. *Tests:* `guitarmood/tests/test_coach.py`.
 
-- **Question:** after each Practice pass, can the laptop say how close the owner's playing (his DI) was to the record's guitar part (the Demucs guitar stem), per bar, in a few seconds, and say when a pass is clean enough for a speed trainer to move on?
+- **Question:** after each Practice pass, can the laptop say how close the owner's playing (their DI) was to the record's guitar part (the Demucs guitar stem), per bar, in a few seconds, and say when a pass is clean enough for a speed trainer to move on?
 - **Design:**
   - **Time:** a DI moment `di_t` is song time `cue + di_t × speed + latency`. The latency (song time, ±400 ms) is the peak of the cross-correlation of the DI's and the stem's onset-strength envelopes on a 1 ms grid; then the matched notes' median offset moves it by at most 30 ms.
   - **The stem's own clock (D60):** Demucs stems of an mp3 run 25.06 ms late against the mp3 as mpv plays it, so stem times are read as `song_t = stem_t − stem_lag`: `studio.stem_lag(song)` once it lands on main, else 25.06 ms for an mp3 Record (`--stem-lag-ms` overrides). The bench below scores on the stem's own clock (`stem_lag = 0`), because its truth is the stem.
@@ -2364,7 +2364,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - Mean timing is relative to the player's own average unless the system latency is measured once and passed as `latency_ms`. Per-bar `mean_ms` still shows where he rushes or drags.
 - **Not measured yet:**
   - **The owner's real playing:** every pass here is synthetic. On a real pass, a perfect take may score under 100: stem transcription errors, Demucs artefacts, the ¼-weighted pitch.
-  - **The pitch reading on a real DI** (above): whether clean ever fires for him. If it doesn't, the first fix is to loosen `CLEAN["pitch_ok"]`, or to read pitch with pyin on the DI side.
+  - **The pitch reading on a real DI** (above): whether clean ever fires for them. If it doesn't, the first fix is to loosen `CLEAN["pitch_ok"]`, or to read pitch with pyin on the DI side.
   - **Unisons with keyboards:** Demucs leaves keys in the guitar stem, and a keys-only note there counts as expected. The synth stem's saw doubling only tests unison notes that land together.
   - **The real capture's latency** (its sign and size), and mpv scaletempo2's own delay at each speed.
   - **The As I Am bar grid:** its downbeats aren't cached until `studio_analysis.py overview as-i-am` runs, so it falls back to 2 s bars.
@@ -2450,11 +2450,91 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The Demucs encoder delay was a real 25 ms error in the render (now fixed) and would have been
     one in the click and the score.
   - Scoring a live pass works mechanically. Whether the score means anything on the owner's playing
-    waits for his first real passes, and so does the learned latency.
+    waits for the owner's first real passes, and so does the learned latency.
 - **Not measured yet:**
-  - The owner's real passes: the learned latency's value and spread, his scores, and whether
+  - The owner's real passes: the learned latency's value and spread, their scores, and whether
     `clean` fires at the right moments (and so whether pitch should gate it again).
   - The click's level against the song in the headphones (−9 dBFS peak, its own gain), by ear.
   - The pass cut's own precision. Neither stand-in could isolate it; the capture's arrival stamps
     are unit-tested to ±50 samples.
   - Count-in on Sections with no steady beat.
+
+## D61 — The NOTES view: the record's guitar part as seven-string tab, from its Demucs stem
+- **Question:** can GuitarMood show what the record's guitar plays in a Section, as tab for the
+  owner's seven-string (B E A D G B E), from the guitar stem the Backings already make?
+- **Hypothesis:** basic-pitch (Spotify's polyphonic note model) gives usable notes from a Demucs
+  guitar stem, about as well as the onsets coach.py already scores against. A fingering that keeps
+  the hand in one position turns them into tab worth reading.
+- **Method:**
+  - **Install:** basic-pitch 0.4.0 runs only on Python 3.11, with NumPy below 2 (TensorFlow's
+    bfloat16 breaks on NumPy 2) and setuptools below 81 (resampy imports `pkg_resources`). On Linux
+    it pulls in TensorFlow and prefers it over ONNX. So notes.py is its own uv script, like Demucs.
+  - **Real records, agreement rather than truth** (`d61/transcribe_bench.py`, `results.csv`). No
+    tab exists for these records, so each of the 6 Sections' stem spans was measured against what
+    coach.py hears in it:
+    - onset precision, recall and F1 against coach.notes_of's stem onsets (±50 ms);
+    - whether coach's pitch class is among basic-pitch's notes at each matched onset;
+    - the transcription drawn as a chroma roll against the stem's chroma_cqt (cosine per 46 ms
+      frame where the stem plays). Coach's one pitch per onset was drawn the same way, and
+      basic-pitch's roll shifted by 0.9 s gives the floor for one key by chance.
+    - Five threshold settings were compared.
+  - **Known notes** (`d61/ghost_bench.py`, `ghosts.csv`). Karplus-Strong plucked strings play
+    passages I wrote as MIDI, distorted (gain, tanh, a 5 kHz low-pass) or clean:
+    - a low riff, power chords, open chords, arpeggios and a high solo line.
+    - basic-pitch transcribed them, and its notes were scored by note F1 (exact pitch, start
+      within 50 ms) with and without a filter for distortion's harmonics at several ratios.
+  - **Fingering, by eye on the real tab:** a Viterbi path over each attack's possible shapes.
+- **Result:**
+  - **Speed:** about 0.4 s for a 40 s Section, and 17–24 s for a whole song with the model load.
+  - **Settings:** the "loose" setting is best: onset 0.45, frame 0.3, notes ≥ 40 ms, 58–1400 Hz.
+    Averaged over the 6 Sections:
+
+    | Setting | Precision | Recall | F1 | Pitch class | Chroma cosine |
+    |---|---|---|---|---|---|
+    | default | 0.86 | 0.42 | 0.55 | | |
+    | loose | 0.78 | 0.79 | 0.78 | 0.81 | 0.615 |
+    | looser | 0.73 | 0.86 | 0.79 | | |
+
+    For the chroma cosine, coach's one pitch per onset gets 0.536 and the shifted floor 0.39.
+    basic-pitch's roll beats coach's on all 6 Sections. The clean intro matches the stem at 0.88.
+  - **Harmonics:** on distorted Sections, most extra notes in an attack sit at +12, +19, +24 or
+    +28 over the loudest one, at a median of 0.64–0.73 of its level. Those are its 2nd to 5th
+    partials. Dropping a note at those intervals while it is under `ratio` × a louder ringing note:
+
+    | Passage | F1 with no filter | ratio 0.5 | ratio 0.75 |
+    |---|---|---|---|
+    | distorted riff | 0.805 | 0.838 | 0.861 |
+    | power chords | 0.690 | 0.667 | 0.679 |
+    | open chords | 0.692 | 0.714 | 0.613 |
+    | arpeggios | 0.451 | 0.489 | 0.483 |
+    | solo line | 0.750 | 0.750 | 0.750 |
+
+    The mean is 0.678 with no filter and 0.692 at 0.5. Ratios of 0.6 and up take real notes out of
+    open chords, whose strings ring at similar levels.
+  - **Under the solos:** the stem holds every guitar. In the As I Am solo, the rhythm part under the
+    lead pulled the fingering between frets 11–16 on high e and the low B. The TOP LINE part fixes
+    this. It uses a skyline: a note is dropped while one more than 2 semitones higher rings. Then it
+    drops what sits an octave or more under the line's 3 s median, where the lead rests. The solo then
+    reads as one line on e, B, G and D.
+  - **Fingering:** the first model set the hand at each note's own fret, so frets 5–8 counted as
+    constant moving. An open string also reset the hand for free. That put the main riff's C3s at
+    the 13th fret of the low B, and a pentatonic scale jumped to fret 14. The model now has an index
+    finger at fret p covering p to p+3, moving only as far as a shape needs, with open strings
+    leaving it where it was. With that, the riff's C3s are at A string fret 3, the low C2s at low B
+    fret 1, and the scale stays in one 7–10 box. Unit tests check a scale, chords and the low B.
+- **Conclusion:**
+  - basic-pitch at the loose setting, with the 0.5 harmonic filter, is the NOTES view's source.
+  - GuitarMood's NOTES view (`N`, or SHORTS → NOTES) shows the current Section as seven-string tab:
+    - its bars and loop;
+    - a playhead that follows Practice's player at any speed;
+    - ALL or TOP LINE, with TOP LINE the default for a Section named solo or lead.
+  - The first open of a song runs `notes.py transcribe` and caches `stems/<id>/notes.json` on the
+    Record's clock (the stem lag, D60, taken off).
+- **Not measured yet:**
+  - **Truth:** no record here has a tab to check against. The real-record numbers are agreement
+    with coach.py, which has its own errors.
+  - **The synthetic strings are crude:** the clean arpeggio's 110 notes for 32 written are mostly
+    ringing notes detected again, which these Karplus-Strong partials may exaggerate.
+  - **Keyboards:** a note Demucs left in the stem (In the Name of God has keyboards) shows as a note
+    to play, as in D59.
+  - **The fingering is a suggestion,** judged by eye on two records, not by the owner's hands.
