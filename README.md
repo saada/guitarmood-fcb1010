@@ -1,18 +1,20 @@
-# fcb1010-biasfx2
+# guitarmood-fcb1010
 
-End-to-end automation for a Behringer FCB1010 MIDI foot controller driving
-Positive Grid BIAS FX 2 — no front-panel foot-dance, no MIDI-learn clicking.
-Two scripts configure both ends from plain files:
+A free, Linux-native guitar rig that agents build and operate end to end: a Behringer FCB1010
+drives TONE3000 (NAM captures + IRs) inside a generated Qtractor session, and GuitarMood
+(`guitarmood/`) shows and drives the board. No front-panel foot-dance, no MIDI-learn clicking:
+every sound, switch and session is generated from plain files.
 
-- **`rig.py`** programs the FCB1010: generates its full 2352-byte SysEx memory
-  dump from a declarative layout and uploads it over MIDI.
-- **`biasfx2.py`** programs BIAS FX 2: builds a dedicated preset bank, maps
-  Program Changes to presets, wires footswitch CCs to specific pedals, and can
-  even insert missing pedals (wah / octaver / harmonizer / volume) directly
-  into preset chains.
+- **`rig.py`** declares the FCB1010 layout; the pedal holds one universal map and
+  **`fcb_router.py`** maps its addresses live, so a layout change never needs a flash.
+- **`tone3000.py`** builds the presets from `rigs/*.json` and `rigs/tone.csv`;
+  **`qtractor_rig.py`** generates the Qtractor session around them.
+- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged.
+- **`guitarmood/`** is the desktop app that starts, shows and closes the rig.
 
-Both are single-file [uv](https://docs.astral.sh/uv/) scripts — no install, no
-virtualenv: `uv run rig.py`.
+The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine;
+`biasfx2.py` and the BIAS FX 2 sections below are that retired rig, kept as history.
+Every script is a single-file [uv](https://docs.astral.sh/uv/) script: `uv run rig.py`.
 
 ## The layout: full pedal map
 
