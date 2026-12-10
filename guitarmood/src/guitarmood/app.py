@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|studio|cameras  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|studio|cameras|takes  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -35,6 +35,7 @@ from .board import Board, qr
 from .engine import Engine, pedal_event
 from .state import RigState
 from .cameras_bridge import Cameras
+from .takes_bridge import Takes
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -675,6 +676,9 @@ def run():
     cams = Cameras(reload_practice=lambda: bridge.shortsAction("angles", ""))
     engine.rootContext().setContextProperty("cameras", cams)
     app.aboutToQuit.connect(cams.close)
+    tk = Takes(stop_practice=lambda: bridge.shortsAction("stop", ""))
+    engine.rootContext().setContextProperty("takes", tk)
+    app.aboutToQuit.connect(tk.shutdown)
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
@@ -694,6 +698,8 @@ def run():
         engine.rootObjects()[0].setProperty("vibeOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "shorts":  # tests / snapshots
         engine.rootObjects()[0].setProperty("shortsOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "takes":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("takesOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "cameras":  # tests / snapshots
         engine.rootObjects()[0].setProperty("camerasOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "studio":  # tests / snapshots

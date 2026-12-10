@@ -335,6 +335,10 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    encode in progress pauses the moment Qtractor starts. From a shell: `uv run render.py takes`,
    `render TAKE_DIR` (queue it), `now TAKE_DIR` (render it here) and `preview TAKE_DIR` (just the
    mastered sound, `preview.wav`).
+   **In GuitarMood:** SHORTS → **TAKES** lists every Take with its cameras (a dropped one in red).
+   **HEAR** plays the Short's mastered sound in the headphones, **KEEP** makes the Take the Section's keeper,
+   **RENDER** queues its Short (with progress, and "paused while the rig plays"), **WATCH** plays the
+   finished Short in a window, **PUBLISH** uploads it (below) and **DELETE**, pressed twice, removes the Take.
 
 The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
 over the Section so the guitar sits on top; GuitarMood shows the speed, the Take and any camera
@@ -357,14 +361,14 @@ that drops in its status line.
 
 ### Publishing a Short
 
-`uv run youtube.py publish TAKE_DIR` uploads a rendered Keeper's `short.mp4` to your guitar channel as
+**PUBLISH** in GuitarMood's TAKES (or `uv run youtube.py publish TAKE_DIR`) uploads a rendered Keeper's `short.mp4` to your guitar channel as
 **private**, titled like `Dream Theater – In the Name of God (Unison, Part 1)` with `#guitar #dreamtheater
 #johnpetrucci` under it. It also sets `thumb.jpg` as the thumbnail, adds the Short to "Dream Theater playthroughs",
 comments "Which section next?", writes `youtube.json` and sends a notification. You make it public in the
 YouTube app, and pin the comment there with one tap (the API can't pin). `--dry-run` shows what it would send.
 **Once:** `uv run youtube.py setup-help` walks you through a Google Cloud OAuth client (Personal mode, Desktop
-app, about 10 minutes, free). Save its JSON as `~/.config/guitarmood/youtube/client_secret.json`, then run
-`uv run youtube.py auth` and check `status`. Since 2 November 2026 YouTube no longer locks uploads from
+app, about 10 minutes, free). Save its JSON as `~/.config/guitarmood/youtube/client_secret.json`, then press
+**SIGN IN** in TAKES (or `uv run youtube.py auth`): Google's sign-in opens in the browser. Since 2 November 2026 YouTube no longer locks uploads from
 unverified API projects to private, so private-then-public works. A custom thumbnail needs a verified channel.
 
 ### Song recipes
