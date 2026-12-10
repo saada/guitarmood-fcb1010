@@ -399,6 +399,11 @@ def show():
         for switch, cc, name in toggles(bank):
             print(f"  SW{switch:<2} -> CC {cc} (127)  {name}")
         print()
+    import practice
+    print(f"BANK 0{practice.SHORTS_BANK}  SHORTS (fcb_router + practice.py: the preset keeps playing)")
+    for switch, action in practice.SWITCHES.items():
+        print(f"  SW{switch:<2} -> {action}")
+    print("  SW6-10 -> the top row of the bank the playing preset came from\n")
 
 
 def pick_port(ports, wanted):

@@ -2104,3 +2104,34 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
 - **Conclusion:** nothing here changes the rig.
   - **Kept:** the reverb, the gate's place before the amp, and ToT's presence.
   - **Open:** the Boden's input level (+5 dB proposed), whether the charger is the hum, and which sound "hot electric" means (fizz on the notes, buzz under them, or hiss between them).
+
+## D54 — Practice: a Section looped slowed down, pitch unchanged (the Shorts bank)
+
+*Scripts:* `d54/speed_pitch.py` (offline, nothing plays) → `d54/speed_pitch.csv`. The tests are in `guitarmood/tests/test_practice.py`.
+
+- **Question:** the owner asked for "a practice mode that would allow me to also auto speed up hard parts. start at say 50% speed and slowly build up… No video recording at all until I choose so". Can the rig loop a song's Section at 50–100 % with the pitch unchanged, from the FCB, without touching the rig's audio graph?
+- **Design (the owner's choices):**
+  - Bank 9 is the **Shorts bank**. The owner: "pick say a preset from bank 0 and then turn on practice mode by going to bank 9… entire bottom switches change but preset stays and top switches stay too, expression pedals etc still work".
+  - SW1 is Practice on/off, SW2 and SW3 change the speed by −5 / +5 % (a footswitch nudges it; no automatic ramp), and SW4 and SW5 are reserved for Takes.
+  - The whole Section loops. Practice records nothing.
+- **Method:**
+  - `fcb_router.Translator` turns bank 9's SW1–5 into `("shorts", "press", action)`. Its SW6–10 replay the layout of the bank of the last preset switch pressed (or of the playing PC).
+  - `practice.Practice` runs **mpv** on JACK. mpv loops the Section with `--ab-loop-a/b`, changes the speed live over its IPC socket, and stretches time with Rubber Band.
+  - It joins Qtractor's quantum (512) and connects to the interface Qtractor plays through. Checked silently with digital silence: `Practice:out_0/1 → Scarlett playback_FL/FR`.
+  - The Record is levelled over the Section to −16 LUFS (ffmpeg ebur128), capped so its true peak stays at −1 dBFS or below.
+- **Result** (a 440 Hz tone, cue 1 s, end 3 s, one extra pass):
+
+  | speed | Rubber Band: s (expected) | peak | scaletempo2: s | peak |
+  |---|---|---|---|---|
+  | 50 % | 14.09 (14.00) | 440.0 Hz | 13.99 | 440.0 Hz |
+  | 75 % | 9.42 (9.33) | 440.0 Hz | 9.32 | 440.0 Hz |
+  | 100 % | 7.09 (7.00) | 440.0 Hz | 7.00 | 440.0 Hz |
+
+  - **Pitch** is exact at every speed.
+  - **Timing:** Rubber Band adds a constant 0.09 s (its latency), which doesn't matter for practice.
+  - **Live:** at 55 %, the player wraps from about 3 s back to the cue (test). The speed and gain are remembered per Section across restarts.
+- **Conclusion:** Practice uses Rubber Band, the higher-quality stretcher for music at 50 %. A tone can't tell it apart from scaletempo2 here.
+- **Not measured yet:**
+  - How a real Record sounds at 50 % (transients and reverb tails), by the owner's ear.
+  - Xruns on the rig with the player running (a JACK client at the same quantum; expected none).
+  - The click at the loop seam.

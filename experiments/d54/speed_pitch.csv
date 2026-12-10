@@ -1,0 +1,7 @@
+speed,chain,seconds,expected_s,peak_hz
+0.5,rubberband,14.09,14.00,440.0
+0.75,rubberband,9.42,9.33,440.0
+1.0,rubberband,7.09,7.00,440.0
+0.5,scaletempo2,13.99,14.00,440.0
+0.75,scaletempo2,9.32,9.33,440.0
+1.0,scaletempo2,7.00,7.00,440.0

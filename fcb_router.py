@@ -37,8 +37,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
+import practice as practice_mod  # noqa: E402
 import whammy as whammy_mod  # noqa: E402
 from whammy import Whammy  # noqa: E402
+
+SHORTS_BANK = practice_mod.SHORTS_BANK
 
 
 def fix_alsa_midi_poll():
@@ -303,6 +306,7 @@ class Translator:
         self.volume = Volume()
         self.heavy_pc = self.clean_pc = None
         self.clean_selected = False
+        self.preset_bank = None  # the bank of the last preset switch pressed: the Shorts bank's top row is its row
 
     # ---- whammy
     def set_exp_a(self, job, now=None):
@@ -348,10 +352,27 @@ class Translator:
                 return None, []
             return None, [ev] + self._status_if(self._follow([ev], now))
         events = list(self.table.get(addr, ()))
+        bank, sw = addr
+        if bank == SHORTS_BANK:  # practice.py: the bottom row is Practice, the top row the preset's own bank's
+            if sw <= 5:
+                return addr, [("shorts", "press", practice_mod.SWITCHES[sw])]
+            events = list(self.table.get((self.shorts_row_bank(), sw), ()))
+        elif sw <= 5 and any(e[0] == "pc" for e in events):
+            self.preset_bank = bank
         if w.mode and ("cc", 0, whammy_mod.WAH_TOGGLE_CC, 127) in events:  # SW6: arm, not the wah
             events = [e for e in events if e != ("cc", 0, whammy_mod.WAH_TOGGLE_CC, 127)] + w.toggle_arm(now)
         follow = self._follow(events, now)
         return addr, events + self._status_if(follow, force=w.mode and addr[1] == 6)
+
+    def shorts_row_bank(self):
+        """Whose SW6-10 the Shorts bank plays: the bank of the last preset switch pressed, else the
+        bank holding the playing preset (picked on screen), else none (the top row is silent)."""
+        if self.preset_bank is not None:
+            return self.preset_bank
+        for (b, s), events in self.table.items():
+            if s <= 5 and b != SHORTS_BANK and self.heavy_pc is not None and ("pc", 0, self.heavy_pc) in events:
+                return b
+        return None
 
     def _status_if(self, extra, force=False):
         return extra + [self.whammy.status()] if (extra or force) else []
@@ -382,6 +403,7 @@ class Router:
         self._stamp = layout_stamp() if watch else None
         self._inject = []  # ("arm",) / ("exp_a", job): handled in the router thread (thread-safe list ops)
         self._startup_at = None  # when to put the Whammy at rest (on or bypassed) after Qtractor appears
+        self.practice = None  # practice.Practice, made on the Shorts bank's first press
 
     # ---- lifecycle
     def stop(self):
@@ -443,7 +465,16 @@ class Router:
         if out:
             self._send(None, out)
 
+    def _shorts(self, action):
+        """A Shorts bank press -> ("shorts", what happened), for on_events (GuitarMood shows it)."""
+        if self.practice is None:
+            self.practice = practice_mod.Practice(notify=lambda text: self.on_events(None, [("shorts", text)]))
+        text = self.practice.press(action)
+        print(f"shorts: {text}", flush=True)
+        return ("shorts", text)
+
     def _send(self, addr, events):
+        events = [self._shorts(e[2]) if e[0] == "shorts" and len(e) == 3 else e for e in events]
         for e in events:
             if e[0] in ("pc", "cc", "pb", "c14"):  # ("whammy"/"volume", ...) status tuples are for on_events only
                 self.client.event_output(self._alsa_event(e), port=self.out)
@@ -555,6 +586,8 @@ class Router:
                     self.client.subscribe_port(src, dst)
         except Exception:  # noqa: BLE001 - best effort on the way out
             pass
+        if self.practice is not None:  # never leave the practice player looping
+            self.practice.close()
         self.client.close()
         self.closed.set()
         self.on_status({"router": False, "routerDetail": "stopped"})
