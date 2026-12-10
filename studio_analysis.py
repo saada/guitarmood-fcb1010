@@ -39,15 +39,28 @@ def secs(x):
     return float(parts[0]) * 60 + float(parts[1]) if len(parts) == 2 else float(parts[0])
 
 
+def cache_path(song_id):
+    st = studio.record_path(song_id).stat()
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "guitarmood/analysis"
+    return cache / f"{song_id}-{st.st_size}-{st.st_mtime_ns}.npz"
+
+
+def cached_features(song_id):
+    """features() if they're cached for this version of the song, else None (never computes)."""
+    key = cache_path(song_id)
+    if not key.exists():
+        return None
+    d = np.load(key)
+    return {k: d[k] for k in d.files}
+
+
 def features(song_id):
     import librosa
     rec = studio.record_path(song_id)
-    st = rec.stat()
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "guitarmood/analysis"
-    key = cache / f"{song_id}-{st.st_size}-{st.st_mtime_ns}.npz"
-    if key.exists():
-        d = np.load(key)
-        return {k: d[k] for k in d.files}
+    key = cache_path(song_id)
+    cache = key.parent
+    if (f := cached_features(song_id)) is not None:
+        return f
     y, _ = librosa.load(rec, sr=SR, mono=True)
     out = {"song": librosa.amplitude_to_db(librosa.feature.rms(y=y, hop_length=HOP)[0], ref=1.0)}
     stems = studio.stems_dir(song_id)

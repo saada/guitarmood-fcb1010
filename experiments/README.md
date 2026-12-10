@@ -2301,3 +2301,71 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The clock fallback's accuracy.
   - VAAPI encoding: not used.
   - GuitarMood's UI for Takes and Shorts: the interface is here, not wired.
+
+## D59 — "How close am I": scoring a slowed-down practice pass against the record's own guitar
+
+*Code:* `coach.py` (`score()` and `uv run coach.py score DI.wav SECTION.json SPEED`), `studio_analysis.cached_features`. *Scripts:* `d59/synth.py` (the synthetic performances), `d59/bench.py` → `d59/results.csv` (the grid) and `d59/bias.csv`, `d59/pitch.py` → `d59/pitch.csv`, `d59/variants.py` → `d59/variants.csv`, `d59/sanity.py` → `d59/sanity.csv`, `d59/runtime.csv`. *Tests:* `guitarmood/tests/test_coach.py`.
+
+- **Question:** after each Practice pass, can the laptop say how close the owner's playing (his DI) was to the record's guitar part (the Demucs guitar stem), per bar, in a few seconds, and say when a pass is clean enough for a speed trainer to move on?
+- **Design:**
+  - **Time:** a DI moment `di_t` is song time `cue + di_t × speed + latency`. The latency (song time, ±400 ms) is the peak of the cross-correlation of the DI's and the stem's onset-strength envelopes on a 1 ms grid; then the matched notes' median offset moves it by at most 30 ms.
+  - **The stem's own clock (D60):** Demucs stems of an mp3 run 25.06 ms late against the mp3 as mpv plays it, so stem times are read as `song_t = stem_t − stem_lag`: `studio.stem_lag(song)` once it lands on main, else 25.06 ms for an mp3 Record (`--stem-lag-ms` overrides). The bench below scores on the stem's own clock (`stem_lag = 0`), because its truth is the stem.
+  - **Notes:** the stem's onsets between `first_note` and `end` are expected, the DI's are played (librosa onset strength, 46 ms spectra, 5.8 ms frames). Each note's pitch is the harmonic-sum peak of its CQT in the 100 ms after the attack.
+  - **Matching:** one-to-one and in order, within ±60 ms of song time, by dynamic programming (fewest unmatched, then the least total timing error).
+  - **Score** `100 × N × (0.7 + 0.3 T)`: N = (right-pitch hits + ¼ wrong-pitch hits) / (expected + extra / 2); T = mean of max(0, 1 − |dt| / 60 ms) over hits.
+  - **Clean:** ≥ 93 % of the notes hit, ≤ 10 % extra, ≥ 75 % of hits within ±25 ms, ≥ 90 % right pitch class, latency confidence ≥ 0.05.
+  - **Bars:** from the song's cached downbeat grid (`studio_analysis`), else 2 s windows. A bar is weak under 80 % hits or past ±25 ms mean.
+- **Method (all synthetic: nothing here is the owner playing):**
+  - **Two kinds of truth:**
+    - **"synth":** a made-up 16-bar line at 130 bpm (16th runs, chugs, power chords, held notes, rests). Its stem is bright plucks through tanh distortion and a cab low-pass, with a saw "keyboard" doubling the unison bars. Both sides' notes are known.
+    - **Three real stems** (In the Name of God unison 1 and main riff, As I Am solo): the truth is coach's own transcription of the stem. So these test the DI side, the latency and the matching on a real record's envelope, not the stem transcription.
+  - **The passes:** a clean pluck DI (additive harmonics + a pick burst), re-synthesised at `(song_t + jitter − cue − latency) / speed` with latency +137 ms, at 50/75/100 %, σ = 0/10/30/60 ms (song time). Errors on/off: 10 % of notes dropped, 5 % moved 1–2 semitones, about 1 extra note in 40 in the gaps.
+  - **"owner-di":** the same passes built from 81 notes cut from the owner's own palm-muted DI (`di-palm-b.wav`, read-only), resampled to pitch. pyin agrees with the grains' pitch labels on 71 of 76 voiced grains.
+  - **Sanity on the real records:** each Section's stem as the "DI" (at 100 %, and at 50 % through ffmpeg's WSOLA `atempo`), and another part of the same song in its place.
+- **Result** (`d59/results.csv`, 112 passes; latency error = estimate − 137 ms; counts = scorer − truth):
+
+  | pass (pluck DI) | latency error, max | hit − truth, max | extra − truth, max | mean timing error, max | score: σ 0 / 10 / 30 / 60 ms | clean |
+  |---|---|---|---|---|---|---|
+  | σ ≤ 10 ms, no errors | 10.5 ms | 5 | 0 | 1.5 ms | 96–100 / 94–96 | 24/24 |
+  | σ ≤ 10 ms, errors | 10.5 ms | 4 | 0 | 1.5 ms | 83–87 / 81–84 | 0/24 |
+  | σ = 30 ms | 10.0 ms | 60 (the As I Am solo) | 14 | 4.5 ms | — / — / 62–82 | 0/24 |
+  | σ = 60 ms | 426 ms | 59 | 157 | 3.9 ms | 19–53 | 0/24 |
+
+  - **Latency within ±10.5 ms** wherever σ ≤ 30 ms: up to +10 ms on the synth stem, −10.5 to +5 ms on the real ones. It's the gap between where the onset detector lands on a clean DI and on a distorted mix. At σ = 60 ms it can lock onto the neighbouring 16th (−400 ms on unison 1), and its confidence doesn't always say so.
+  - **Notes:**
+    - At σ ≤ 10 ms, with or without errors: extras exact, hits within 5 of the truth (out of 164–524 notes).
+    - At σ = 30 ms: within 9 notes on synth and unison 1. The main riff reads 22–30 fewer hits, and the As I Am solo 41–60 fewer. The solo's runs are 52–64 ms apart, so a ±60 ms window can't tell a sloppy note from its neighbour.
+    - Fast notes resolve: the solo's 52 ms runs at σ = 10 ms come out 0–5 hits short.
+  - **Mean timing:**
+    - Within ±4.5 ms of the truth on every pass at σ ≤ 30 ms; abs_ms within 2.6 ms of the truth on average.
+    - A constant lean can't be measured (`d59/bias.csv`). A player 20 ms late on every note reads −2 to +2 ms with the latency estimated, and +12 to +29 ms when the true latency is passed in (the ±7–10 ms detector gap again).
+  - **Score:**
+    - Falls monotonically with jitter on every source (e.g. unison 1: 99.6 → 95.6 → 80.7 → 19.7).
+    - Errors cost 7–13 points at σ ≤ 30 ms. The one exception is synth at σ = 60, where a locked-wrong latency scored the clean pass lower (39.9 vs 42.1).
+    - Clean fires on 24/24 passes at σ ≤ 10 ms with no errors, and on none with errors or at σ ≥ 30 ms.
+  - **Pitch** (`d59/pitch.csv`, σ = 10 ms):
+    - The first rule ("the played class has ≥ 50 % of the stem's chroma") caught only 78 of 150 wrong notes, because the previous note still rings in the stem's window.
+    - The rule kept ("the stem note's class, or ≥ 80 % of its chroma") catches 139 of 150. It flags 80 of 2,983 right notes, 74 of them in the As I Am solo.
+    - A shorter CQT (filter scale 0.5) caught fewer (76 of 152).
+    - This run predates the final onset settings (below), so its note counts differ slightly from the grid's.
+  - **The owner's DI grains, a warning:**
+    - Timing and counts hold: latency within 10 ms, hits within 9, extras within 12.
+    - But pitch_ok reads only 0.63–0.82 with no wrong notes, so clean never fired (0/16). The grains are palm-muted B1–C#3 notes resampled up to three octaves, a 50 ms chirp by the top of the range. Either that makes them unrealistic, or the pitch reading fails on a real DI; this bench can't tell which.
+  - **Sanity on the real records** (`d59/sanity.csv`):
+    - **Each stem against itself at 100 %:** 98–100 % hits, latency within 1.2 ms, abs 0.9–3.9 ms, scores 82.5–90.8. Not 100, because the DI-tuned detector (30 ms minimum gap, 45 dB gate) finds 49–91 extra onsets in a distorted, Demucs-made signal.
+    - **Against another part of the same song:** 18.5–24.3. The hits alone would have said 59–89 %, since any onset in a dense riff lands within 60 ms of some note; pitch_ok (0.13–0.26) is what separates them. That is why a wrong-pitch hit counts ¼.
+    - **The stem at 50 % through atempo:** reads +19 to +23 ms of latency (WSOLA's own delay), with hundreds of extra onsets from its splices. The owner's live DI is never stretched, so this doesn't apply to real passes. It does say a time-stretcher's delay shows up as latency.
+  - **Speed of the scorer** (`d59/runtime.csv`): `nice -n 19 uv run coach.py score` takes 1.6–2.3 s of wall time for a 67 s pass (the As I Am solo at 75 %), import included. In process it's 0.2–1.2 s a pass.
+  - **The FFT size** (`d59/variants.csv`): 2048-point spectra lost 19–64 notes of the As I Am solo, and 512 split plucks into extras on synth, so 1024 it is. That run predates two later fixes: the DI's minimum onset gap of 30 ms, and pre-max at half the gap. In a check run, those took the solo's misses from 36–43 to 2.
+  - All 330 GuitarMood tests pass.
+- **Conclusion:**
+  - On synthetic passes the scorer does what the speed trainer needs: latency within ~10 ms, notes within a few, timing within 5 ms, and a score that falls with jitter and errors.
+  - A clean pass means "≥ 93 % of the notes, on pitch, mostly within ±25 ms". At σ = 10 ms it fires on every clean pass and never with 10 % of notes missed.
+  - Mean timing is relative to the player's own average unless the system latency is measured once and passed as `latency_ms`. Per-bar `mean_ms` still shows where he rushes or drags.
+- **Not measured yet:**
+  - **The owner's real playing:** every pass here is synthetic. On a real pass, a perfect take may score under 100: stem transcription errors, Demucs artefacts, the ¼-weighted pitch.
+  - **The pitch reading on a real DI** (above): whether clean ever fires for him. If it doesn't, the first fix is to loosen `CLEAN["pitch_ok"]`, or to read pitch with pyin on the DI side.
+  - **Unisons with keyboards:** Demucs leaves keys in the guitar stem, and a keys-only note there counts as expected. The synth stem's saw doubling only tests unison notes that land together.
+  - **The real capture's latency** (its sign and size), and mpv scaletempo2's own delay at each speed.
+  - **The As I Am bar grid:** its downbeats aren't cached until `studio_analysis.py overview as-i-am` runs, so it falls back to 2 s bars.
+  - **Legato** (hammer-ons, slides): the synthetic DI only picks.
