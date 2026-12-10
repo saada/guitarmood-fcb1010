@@ -32,6 +32,8 @@ import studio_analysis as sa  # noqa: E402
 
 CAP = 300 << 20
 
+if len(sys.argv) != 3:  # the first version took a length in seconds as a third argument (the runaway)
+    sys.exit("usage: [D60_TMP=dir] uv run experiments/d60/click_through_mpv.py SECTION_ID SPEED  (no length: it plays the Section twice)")
 sid, speed = sys.argv[1], float(sys.argv[2])
 s = json.loads((Path.home() / f"Music/fcb-rig/shorts/sections/{sid}.json").read_text())
 song = Path(s["record"]).stem
