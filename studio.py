@@ -1,5 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
+# dependencies = ["librosa>=0.10", "numpy", "soundfile"]
 # ///
 """Studio: the songs the Shorts are made from, their Backings, and their Sections (GuitarMood's
 STUDIO view drives all of it; this is also its shell).
@@ -18,6 +19,9 @@ while the rig plays (experiments D57): a job waits while Qtractor runs, and a ru
 (SIGSTOP) the moment Qtractor starts and continued when it stops. The queue is a folder of job
 files beside section.json (backing-queue/<id>.json); one worker at a time (a lock) works through
 it, detached from GuitarMood (systemd-run), and a desktop notification says when a Backing is ready.
+A job has a "kind": "backing" (the default, and every job file older than the kind) or "render"
+(render.py: a kept Take becomes its Short, experiments D58), which waits for the rig the same way.
+The worker runs with numpy and librosa (this file's script header) because a render needs them.
 
 A Section is saved into practice.py's library (sections/<id>.json) with its "first_note", its
 Backing ("backing_record" and "backing": {"remove": [...]}) and its cue: a run-in of two bars before
@@ -164,11 +168,16 @@ def add_song(src, queue=True, spawn=None):
 
 
 # ---------------------------------------------------------------- the Backing queue
+ACTIVE = ("waiting", "running", "paused")
+
+
 def job(song_id):
+    """A queued job by id (a Backing's is its song id). -> the job, with its "kind", or None."""
     try:
         j = json.loads((queue_dir() / f"{song_id}.json").read_text())
     except (OSError, ValueError):
         return None
+    j.setdefault("kind", "backing")  # job files from before the queue had kinds
     if j.get("state") in ("running", "paused") and not worker_alive():
         j["state"] = "waiting"  # its worker died: the next worker takes it from the start
     return j
@@ -194,16 +203,22 @@ def _write_job(song_id, **fields):
     return j
 
 
-def queue_backing(song_id, spawn=None):
-    """Queue a song's Backing (again: a failed or finished one starts over) and make sure a worker
-    is on it. -> the job."""
-    record = record_path(song_id)
-    j = job(song_id)
-    if not (j and j.get("state") in ("waiting", "running", "paused")):
-        j = _write_job(song_id, id=song_id, record=str(record), queued=time.time(), state="waiting",
+def queue_job(job_id, kind="backing", spawn=None, **fields):
+    """Queue a job of a kind (again: a failed or finished one starts over; a waiting or running one
+    stays as it is) and make sure a worker is on it. -> the job."""
+    j = job(job_id)
+    if not (j and j.get("state") in ACTIVE):
+        (queue_dir() / f"{job_id}.json").unlink(missing_ok=True)
+        j = _write_job(job_id, id=job_id, kind=kind, **fields, queued=time.time(), state="waiting",
                        progress=0.0, error="", note="")
     ensure_worker(spawn)
     return j
+
+
+def queue_backing(song_id, spawn=None):
+    """Queue a song's Backing (again: a failed or finished one starts over) and make sure a worker
+    is on it. -> the job."""
+    return queue_job(song_id, "backing", spawn, record=str(record_path(song_id)))
 
 
 def cancel_backing(song_id):
@@ -239,7 +254,7 @@ def ensure_worker(spawn=None):
 def _spawn_worker():
     uv = shutil.which("uv") or "uv"
     cmd = [uv, "run", "--quiet", str(REPO / "studio.py"), "worker"]
-    env = {k: os.environ[k] for k in ("PATH", "SHORTS_SECTION", "SHORTS_RECORDS", "HOME") if k in os.environ}
+    env = {k: os.environ[k] for k in ("PATH", "SHORTS_SECTION", "SHORTS_RECORDS", "HOME", "XDG_CACHE_HOME") if k in os.environ}
     if shutil.which("systemd-run"):  # its own unit: it outlives GuitarMood and the terminal
         r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit=shorts-backing-{int(time.time())}",
                             f"--working-directory={REPO}", *[f"--setenv={k}={v}" for k, v in env.items()],
@@ -262,8 +277,9 @@ def notify(title, body=""):
 
 
 def worker(rig_live=rig_live, separate=None, poll=5.0, notify=notify, once=False):
-    """Work through the queue, oldest first, one job at a time, never while the rig is live.
-    Returns when the queue is empty (or another worker holds the lock)."""
+    """Work through the queue, oldest first, one job at a time, never while the rig is live: a
+    "backing" job runs Demucs (`separate`), a "render" job render.py. Returns when the queue is
+    empty (or another worker holds the lock)."""
     separate = separate or demucs
     queue_dir().mkdir(parents=True, exist_ok=True)
     with _lock_path().open("a") as lock:
@@ -283,18 +299,27 @@ def worker(rig_live=rig_live, separate=None, poll=5.0, notify=notify, once=False
                 time.sleep(poll)
                 continue
             _write_job(sid, state="running", progress=0.0, note="", error="", started=time.time())
+            kind = j.get("kind", "backing")
             try:
-                made = make_backing(sid, separate=separate, rig_live=rig_live, poll=poll)
+                if kind == "render":
+                    made = _render_job(j, rig_live=rig_live, poll=poll)
+                else:
+                    made = make_backing(sid, separate=separate, rig_live=rig_live, poll=poll)
             except Cancelled:
                 continue
             except Exception as e:  # noqa: BLE001 - a job fails, the queue goes on
                 _write_job(sid, state="failed", error=str(e)[-400:])
-                notify("Backing failed", f"{sid}: {str(e)[-200:]}")
+                what = "The Short" if kind == "render" else "Backing"
+                notify(f"{what} failed", f"{j.get('name') or sid}: {str(e)[-200:]}")
             else:
                 if (queue_dir() / f"{sid}.json").exists():
-                    _write_job(sid, state="done", progress=1.0, finished=time.time(), made=made)
-                    title = song(sid)["title"]
-                    notify("Backing ready", f"{title}: practice it with the guitar removed (GuitarMood ▶ SHORTS)")
+                    _write_job(sid, state="done", progress=1.0, note="", finished=time.time(), made=made)
+                    if kind == "render":
+                        warn = "; ".join(made.get("warnings") or [])
+                        notify("Short ready", f"{j.get('name') or sid}: {made['short']}" + (f" ({warn[:200]})" if warn else ""))
+                    else:
+                        title = song(sid)["title"]
+                        notify("Backing ready", f"{title}: practice it with the guitar removed (GuitarMood ▶ SHORTS)")
                     done.append(sid)
             if once:
                 return f"{len(done)} done"
@@ -302,6 +327,14 @@ def worker(rig_live=rig_live, separate=None, poll=5.0, notify=notify, once=False
 
 class Cancelled(Exception):
     pass
+
+
+def _render_job(j, rig_live=rig_live, poll=5.0):
+    """A "render" job: render.py makes the Take's short.mp4 (its encode pauses while the rig is live)."""
+    import render
+    report = render.render(j["take"], progress=lambda p, note="": _progress(j["id"], p, note),
+                           rig_live=rig_live, poll=poll)
+    return {"short": report["short"], "report": report["report"], "warnings": report["warnings"]}
 
 
 def make_backing(song_id, separate, rig_live=rig_live, poll=5.0):
@@ -320,7 +353,8 @@ def make_backing(song_id, separate, rig_live=rig_live, poll=5.0):
 def _progress(song_id, fraction, note=""):
     if not (queue_dir() / f"{song_id}.json").exists():
         raise Cancelled(song_id)
-    _write_job(song_id, progress=round(fraction, 3), note=note, state="paused" if note else "running")
+    _write_job(song_id, progress=round(fraction, 3), note=note,
+               state="paused" if note.startswith("paused") else "running")
 
 
 def demucs(record, work, progress, rig_live=rig_live, poll=5.0):
@@ -328,7 +362,24 @@ def demucs(record, work, progress, rig_live=rig_live, poll=5.0):
     -> {stem: path}."""
     cmd = ["nice", "-n", "19", "ionice", "-c3", *DEMUCS, "-o", str(work), str(record)]
     log = (work / "demucs.log").open("w+b")
-    proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+    try:
+        proc = pausable(cmd, log, work, lambda paused: progress(_demucs_fraction(work / "demucs.log"),
+                                                                "paused: the rig is live" if paused else ""),
+                        rig_live=rig_live, poll=poll)
+    finally:
+        log.close()
+    if proc.returncode:
+        tail = (work / "demucs.log").read_bytes()[-600:].decode(errors="replace")
+        raise StudioError(f"Demucs failed ({proc.returncode}): {tail.splitlines()[-1] if tail else ''}")
+    out = work / "htdemucs_6s" / record.stem
+    return {s: out / f"{s}.wav" for s in STEMS}
+
+
+def pausable(cmd, log, cwd, tick, rig_live=rig_live, poll=5.0):
+    """Run cmd in its own process group (output to the open file `log`), SIGSTOP the group while the
+    rig is live and SIGCONT it after; tick(paused) every poll (it may raise to stop the job: the
+    group is terminated). -> the finished Popen."""
+    proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
     paused = False
     try:
@@ -341,7 +392,7 @@ def demucs(record, work, progress, rig_live=rig_live, poll=5.0):
             elif paused and not live:
                 os.killpg(proc.pid, signal.SIGCONT)
                 paused = False
-            progress(_demucs_fraction(work / "demucs.log"), "paused: the rig is live" if paused else "")
+            tick(paused)
     except BaseException:
         try:
             os.killpg(proc.pid, signal.SIGCONT)
@@ -350,13 +401,7 @@ def demucs(record, work, progress, rig_live=rig_live, poll=5.0):
             pass
         proc.wait(10)
         raise
-    finally:
-        log.close()
-    if proc.returncode:
-        tail = (work / "demucs.log").read_bytes()[-600:].decode(errors="replace")
-        raise StudioError(f"Demucs failed ({proc.returncode}): {tail.splitlines()[-1] if tail else ''}")
-    out = work / "htdemucs_6s" / record.stem
-    return {s: out / f"{s}.wav" for s in STEMS}
+    return proc
 
 
 def _demucs_fraction(log):

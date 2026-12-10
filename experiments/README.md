@@ -2224,3 +2224,80 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The preview through the interface (the tests play to `--ao=null`).
   - A real Demucs paused mid-run by a real rig start.
   - More blind parts, enough for a hit rate.
+
+## D58 — The render: a kept Take becomes a finished Short with no editing
+
+*Code:* `render.py`, plus a "render" job kind in `studio.py`'s queue. *Scripts:* `d58/synth_take.py` (a synthetic Take) and `d58/bench.py` → `d58/results.csv`, `d58/encode_speed.csv`. *Tests:* `guitarmood/tests/test_render.py`.
+
+- **Question:** the plan says "the owner presses record, plays well, and is done; Claude does every edit". Can a kept Take (several cameras + the rig's WAVs) become a 1080x1920, 60 fps, mastered Short, in sync and cut on phrases, with nobody editing and never while the rig plays?
+- **Design** (the plan's choices, `~/Projects/shorts/docs/plan.md`):
+  - **Sound:**
+    - The Short mixes the Backing, the stereo Rig Print, and a Dry Blend of the DI at −18 dB under the Rig Print (`DRY_BLEND_DB`).
+    - The guitar sits at the Record's guitar-vs-Backing ratio + 3 dB. The ratio is measured in LUFS over the Section, from the Demucs guitar stem against the Backing; with no stem it falls back to −3 dB.
+    - Mastering is a gain to −14 LUFS, then `alimiter` at 4x the rate to −1.5 dBFS, with one correction pass.
+    - The mix alone is cached as `preview.wav`.
+  - **Timing:**
+    - The Record Print, cross-correlated with the Record, places song time in the Take.
+    - The Short runs from `first_note` to `end`, in whole frames at 60 fps. Over 59.5 s is refused; outside 25–55 s gets a warning.
+  - **Sync:**
+    - Each Angle's own audio is cross-correlated (GCC, PHAT-0.8, 16 kHz, ±10 s) against the Take's Record Print, Rig Print and DI, and the most confident wins.
+    - An Angle with no usable audio is placed by its recorder's clock (file mtime minus length), and the render flags it.
+  - **The edit (`cut_list`, a pure function):**
+    - Phrases are a power-of-two number of bars that lasts 3–6 s, cut on downbeats. The bars come from `studio_analysis`, with bar 1 put on the first note; else from the Section's bpm.
+    - Each phrase gets an Angle from the DI's onsets:
+      - **Wide** for the first and last phrase, and for fewer than 2 onsets/s.
+      - **Fretboard** for 6 or more onsets/s, or for 2–6 when they're uneven.
+      - **Picking** for 2–6 steady onsets/s.
+    - The cut list falls back to another Angle that covers the phrase, never uses a dropped Angle, and cuts away from any shot longer than 9 s. With one Angle there are no cuts.
+  - **Picture:**
+    - Each shot is framed by `angles.vertical_filter`, exactly what the CAMERAS panel previews, then `fps=60`. The BRIO's 30 fps frames are doubled.
+    - Encoding is libx264 medium, crf 18, yuv420p (the BRIO's full range brought to TV range), AAC 320k at 48 kHz, `+faststart`.
+    - `thumb.jpg` is taken at the loudest 0.4 s, from the Wide or Fretboard Angle.
+  - **When:**
+    - `queue_render` puts a "render" job in the Backing queue. Old job files read as "backing".
+    - The worker waits while `qtractor` runs, and the encode's process group is SIGSTOPped whenever the rig goes live (`studio.pausable`, now shared with Demucs). Every ffmpeg runs at nice 19.
+- **Method (everything here is synthetic; no real Take exists yet):**
+  - `synth_take.py` writes a fake Record: drums and bass, plus a guitar part playing, per two bars, chords, fast 16ths, steady picked 8ths, then chords. It also writes the Record's Backing and guitar stem, a Section at 120 bpm with a 4 s run-in, and a Take:
+    - Qtractor's real file names (`rig-Rig_Print-1.wav`, `rig-DI-1.wav`, `rig-Record_Print-1.wav`).
+    - The Record Print starts `lat` s late.
+    - Two "phones": H.264 + AAC, MPEG-TS, 1080x1920 at 60 fps.
+    - A "BRIO": MJPEG + FLAC, Matroska, 1920x1080 at 30 fps.
+  - Each camera starts at a known offset. Its audio is a fake room mic: Record Print bleed, the strings (the DI, brightened) and noise. Its picture is a solid colour that flashes white for one frame at Short times 0.5, 1.5, 2.5 s and so on.
+  - `bench.py` renders four Takes at full size with the real settings (offsets −1.33 to +0.50 s, `lat` 0 to 0.31 s, 32 and 48 s Shorts, one with the room noise only 14 dB under). It then reads back the offsets, loudness, ffprobe and every flash in the output.
+  - The bench uses the Section's bpm. Separately, one `uv run render.py now` ran with librosa (`studio_analysis`).
+- **Result** (`d58/results.csv`):
+
+  | | result |
+  |---|---|
+  | Record Print offset error | 0.0 ms (every trial) |
+  | Angle sync error | −0.2 to +0.1 ms (12 of 12 camera-trials); confidence 313–333 σ, 46–48 σ in the noisy room |
+  | flashes in the output | 32/32, 32/32, 48/48, 32/32; phones on the exact frame, the BRIO 0 or 2 frames later (its 30 fps grid) |
+  | the edit | 0–4 wide, 4–8 fretboard, 8–12 picking, then wide; a 12 s wide run is cut at 9 s to fretboard |
+  | loudness | master −14.0/−14.1 LUFS, true peak −1.4 dBTP; the mp4 (AAC) −14.1 to −14.2 LUFS, −1.1 to −1.2 dBTP |
+  | guitar vs Backing | the Record −2.3 dB → the Short +0.7 dB |
+  | phones (mono sum) | 0.5 dB quieter; the low end (< 100 Hz) is 45 % of the energy (the fake kick and bass are pure lows) |
+  | shape | h264 1080x1920 60/1 yuv420p + AAC 48 kHz 315 kbit/s; length = end − first note to 0 frames (1920 and 2880 frames) |
+  | render time | 14–21 s wall for a 32 s Short, 30 s for 48 s (58–135 s of CPU); solid colours encode fast |
+  | x264 on a busy picture | 13.3 s per 10 s of 1080x1920 at 60 fps (`d58/encode_speed.csv`): about 1.3x the Short's length |
+
+  Found and fixed on the way:
+  - **Seeking in an MPEG-TS lands seconds off.** Its demuxer seeks by a byte estimate: `-ss 8.51` gave frames from 12.5 s, and a whole shot showed the wrong moment while the flashes didn't move. Each Angle is now stream-copied into Matroska first (no re-encode), and probed, synced and cut from that copy, which seeks through its index.
+  - **AAC priming:** a phone's audio starts 21.3 ms (1024 samples) before its first frame. Sync measures in file time, so it comes out right: offset + the video's start = the camera's true offset, within 0.2 ms.
+  - **librosa's bar 1 was two beats off** on the synthetic song: its kick plays on both 1 and 3, so the phase is ambiguous. The cuts fell at 3/7/11 s instead of 4/8/12. The studio snaps a Section's first note to a bar, so when the first note sits on one of the song's beats, that beat is bar 1. With that, the cuts fall within librosa's 23 ms beat step of the phrase starts (4.017/8.033/12.033 s).
+  - The BRIO's MJPEG is full-range (`yuvj420p`) and was carried into the output; now it is converted to TV range.
+  - GuitarMood's suite: 291 tests pass, 18 of them the render's. `test_practice.py::test_mpv_loops_the_section_at_speed_silently` failed once at nice 19 under load, then passed alone.
+- **Conclusion:**
+  - The render does what the plan asks on synthetic media. Every camera is in sync within a fraction of a millisecond, and a bar-cut edit follows the playing.
+  - The sound lands at −14 LUFS with its peaks under −1 dBTP, and the guitar sits at the record's ratio + 3 dB.
+  - It is length-exact and runs only while the rig is closed.
+  - A real 50 s Short should take a minute or two at nice 19.
+- **Not measured yet:**
+  - **A real Take:** the iPhones' HEVC over SRT, the BRIO's mic, and how much of the Record (headphone bleed) and the strings each really picks up. The real sync confidence is unknown; the noisy-room trial is the only stand-in.
+  - **Clock drift** between the cameras and the interface over 60 s: the synthetic clocks don't drift.
+  - The cut rules' **taste** (the thresholds of 6 and 2 onsets/s, steadiness 0.6, 9 s shots), and whether real DI onsets separate runs from riffs as cleanly.
+  - The Record-guitar-ratio + 3 dB and the −18 dB Dry Blend **by ear**, on a phone and in a car.
+  - Harmonics for phones and the car/subwoofer curve: still TODO (the report says so).
+  - A real Qtractor start pausing a real encode: the pause is Demucs' code, already tested.
+  - The clock fallback's accuracy.
+  - VAAPI encoding: not used.
+  - GuitarMood's UI for Takes and Shorts: the interface is here, not wired.
