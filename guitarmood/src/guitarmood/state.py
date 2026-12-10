@@ -79,8 +79,14 @@ class RigState:
             _, bank, sw = event
             if bank in self.board.banks:
                 self.bank = bank
+            elif bank == qr.fcb_router.SHORTS_BANK:  # practice.py: the board stays on the preset's bank
+                self.last_sw = None
             else:
                 self.last, self.last_sw = f"Bank {bank} SW{sw}: nothing on it in the layout", None
+            return None
+        if event[0] == "shorts":  # the router's Practice status: ("shorts", text); display-only: ("shorts", "press", action)
+            self.presses += 1
+            self.last = event[1] if len(event) == 2 else f"Shorts: {event[2]} (the router does it)"
             return None
         if event[0] == "volume":  # the router's volume status: (raw pedal, the stage's dB or None) (D51)
             _, raw, db = event

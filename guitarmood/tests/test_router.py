@@ -44,6 +44,8 @@ def test_every_address_sends_exactly_the_layout():
     tails = qr.load_tail_map()
     mapped = 0
     for bank in range(10):
+        if bank == router.SHORTS_BANK:  # Practice's bank: test_practice.py
+            continue
         for sw in range(1, 11):
             want = fcb.messages(f, bank, sw)
             pc = next((e[2] for e in want if e[0] == "pc" and e[1] == 0), None)

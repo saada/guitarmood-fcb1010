@@ -59,6 +59,10 @@ BANK 7  LEGENDS: 60s-80s guitar heroes, one song preset per switch (the last ban
           SW1 PRIDE AND JOY   SW2 VOODOO CHILD   SW3 BOHEMIAN RHAPSODY   SW4 WHOLE LOTTA LOVE   SW5 BACK IN BLACK
           SW6 WAH      SW7 VIBE     SW8 BOOST        SW9 DELAY          SW10 TUNER
 
+BANK 9  SHORTS: practice a song's Section slowed down (two UP from Legends; the preset you picked keeps playing)
+          SW1 PRACTICE on/off   SW2 SPEED -5 %   SW3 SPEED +5 %   SW4 (Take: not yet)   SW5 (discard: not yet)
+          SW6-SW10: the top row of the bank your preset came from
+
 EVERY BANK:  EXP A = wah sweep (CC 27)    EXP B = volume (CC 7): heel silent, toe = 0 dB = YouTube level (rock it forward to reset)
 ```
 
@@ -270,6 +274,24 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
 4. Play along with the track in Spotify or YouTube.
 5. **Record** a take: `uv run qtractor_rig.py record` / `stop`. It saves the full rig and the dry DI in `~/Music/fcb-rig/`, so you can re-amp later.
 6. When you're done, close GuitarMood (SUPER+W): it saves and stops the rig.
+
+### Practice a Section slowed down (the Shorts bank)
+
+The Shorts bank (bank 9, two UP from Legends) loops one part of a song in your headphones,
+slowed down with its pitch unchanged, and records nothing (`practice.py`, experiments D54).
+
+1. **Set the Section once:** `uv run practice.py section ~/Projects/shorts/records/as-i-am.flac 5:18 6:08 "As I Am solo"`.
+   The first time is where every pass starts (leave a bar or two of run-in), the second where it loops back.
+   The file is any song file you own (FLAC, MP3, WAV); `uv run practice.py show` prints the current one.
+2. **Pick the preset** as usual (e.g. bank 0, SW3 TRAIN OF THOUGHT), then go **UP to bank 9**.
+   Only the bottom row changes: the preset keeps playing, SW6–10 are still that bank's
+   wah / chorus / lead / delay / tuner, and both expression pedals work.
+3. **SW1** starts the loop at **50 %**. **SW3** speeds it up 5 %, **SW2** slows it 5 %, up to 100 %.
+   The speed is remembered per Section, so the next session picks up where you stopped. SW1 again stops it.
+4. SW4 and SW5 are for recording Takes (not built yet).
+
+The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
+over the Section so the guitar sits on top; GuitarMood shows the speed in its status line.
 
 ### Song recipes
 
