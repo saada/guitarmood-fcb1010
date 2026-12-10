@@ -1,0 +1,34 @@
+time_local,epoch,journal,class,key,message
+2026-12-08 16:35:00,1796765700.885,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: snd_pcm_drop: No such device
+2026-12-08 16:35:00,1796765700.885,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: close failed: No such device
+2026-12-09 10:39:48,1796830788.964,kernel,cut,hub:3-1.1.4,"usb 3-1.1.4: USB disconnect, device number 8"
+2026-12-09 10:39:48,1796830788.964,kernel,cut,hub:3-1.1.4.1,"usb 3-1.1.4.1: USB disconnect, device number 9"
+2026-12-09 10:39:48,1796830788.965,kernel,cut,gone:3-1.1.4.1.2,"usb 3-1.1.4.1.2: USB disconnect, device number 11"
+2026-12-09 10:39:48,1796830788.976,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: snd_pcm_status error: No such device
+2026-12-09 10:39:48,1796830788.979,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: snd_pcm_drop: No such device
+2026-12-09 10:39:48,1796830788.979,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: (0 suppressed) snd_pcm_avail after recover: No such device
+2026-12-09 10:39:48,1796830788.982,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: snd_pcm_drop: No such device
+2026-12-09 10:39:48,1796830788.982,pipewire,cut,pwgone:hw:USBp,spa.alsa: hw:USBp: close failed: No such device
+2026-12-09 10:39:49,1796830789.201,kernel,cut,gone:3-1.1.4.4,"usb 3-1.1.4.4: USB disconnect, device number 14"
+2026-12-09 10:39:51,1796830791.289,kernel,back,back:3-1.1.4.1.2,usb 3-1.1.4.1.2: new high-speed USB device number 19 using xhci_hcd
+2026-12-09 10:39:51,1796830791.559,kernel,back,back:3-1.1.4.4,usb 3-1.1.4.4: new full-speed USB device number 20 using xhci_hcd
+2026-12-09 10:39:52,1796830792.526,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 10:39:52,1796830792.693,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 10:39:52,1796830792.931,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 10:39:53,1796830793.098,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 10:39:54,1796830794.196,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device not accepting address 23, error -71"
+2026-12-09 10:39:54,1796830794.676,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device not accepting address 24, error -71"
+2026-12-09 11:19:14,1796833154.946,kernel,cut,hub:3-1,"usb 3-1: USB disconnect, device number 2"
+2026-12-09 11:19:14,1796833154.947,kernel,cut,hub:3-1.1,"usb 3-1.1: USB disconnect, device number 4"
+2026-12-09 11:19:14,1796833154.947,kernel,cut,hub:3-1.1.4,"usb 3-1.1.4: USB disconnect, device number 16"
+2026-12-09 11:19:14,1796833154.947,kernel,cut,hub:3-1.1.4.1,"usb 3-1.1.4.1: USB disconnect, device number 17"
+2026-12-09 11:19:14,1796833154.947,kernel,cut,gone:3-1.1.4.1.2,"usb 3-1.1.4.1.2: USB disconnect, device number 19"
+2026-12-09 11:19:15,1796833155.216,kernel,cut,gone:3-1.1.4.4,"usb 3-1.1.4.4: USB disconnect, device number 20"
+2026-12-09 18:14:15,1796858055.296,kernel,back,back:3-1.1.4.1.2,usb 3-1.1.4.1.2: new high-speed USB device number 34 using xhci_hcd
+2026-12-09 18:14:15,1796858055.540,kernel,back,back:3-1.1.4.4,usb 3-1.1.4.4: new full-speed USB device number 35 using xhci_hcd
+2026-12-09 18:14:16,1796858056.031,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 18:14:16,1796858056.204,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 18:14:16,1796858056.447,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 18:14:16,1796858056.612,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device descriptor read/64, error -32"
+2026-12-09 18:14:17,1796858057.707,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device not accepting address 38, error -71"
+2026-12-09 18:14:18,1796858058.179,kernel,usb,mate:3-1.1.4.1.3,"usb 3-1.1.4.1.3: device not accepting address 39, error -71"

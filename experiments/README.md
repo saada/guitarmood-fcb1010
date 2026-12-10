@@ -2538,3 +2538,57 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **Keyboards:** a note Demucs left in the stem (In the Name of God has keyboards) shows as a note
     to play, as in D59.
   - **The fingering is a suggestion,** judged by eye on two records, not by the owner's hands.
+
+## D62 — Drops and cuts: what the system already logs, read as incidents
+- **Question:** when the rig clicks or goes silent, can GuitarMood say when, what happened and why,
+  without adding anything to the audio graph?
+- **Hypothesis:** the evidence is already being written. `pw-top` counts each node's dropouts, the
+  kernel's journal records every USB disconnect and reset, and PipeWire logs when it loses an ALSA
+  device. Read together, with the moment's context, they explain most drops and cuts.
+- **Method:**
+  - **Passive only.** An always-on silence detector would tap the Scarlett's output, and a capture
+    stream on that monitor is what distorted every sound on 2026-11-29 (the OBS PulseAudio capture
+    at its own quantum). So nothing records audio here.
+  - **The USB layout from sysfs:** each USB sound card that isn't a camera (no video interface), its
+    port, and every hub above it.
+  - **Journal lines** (`journalctl _TRANSPORT=kernel` and the PipeWire and WirePlumber units, as
+    JSON) classified by `drops.py`. Raw: `d62/journal-usb-audio.csv` (33 lines since Dec 8).
+  - **Grouping:** trouble within 6 s is one incident, headed by the topmost hub that dropped. A
+    device coming back closes the cut and gives its length.
+- **Result:**
+  - **This rig's chain:** laptop → Genesys USB2.1 hub (3-1.1) → VIA USB2.0 hub (3-1.1.4) → Genesys
+    USB2.0 hub (3-1.1.4.1) → the Scarlett 2i2 (3-1.1.4.1.2). The FCB's USB-MIDI (3-1.1.4.4) and the
+    keyboard are on the VIA hub. The BRIO camera is on the first hub.
+  - **Four incidents in the 33 lines:**
+
+    | When | What | Length |
+    |---|---|---|
+    | Dec 8 16:35 | PipeWire lost `hw:USBp` (no kernel lines kept from that boot) | ? |
+    | Dec 9 10:39:48 | the VIA hub dropped, taking the Scarlett and the USB-MIDI | back after 3 s |
+    | Dec 9 11:19 | the whole chain from 3-1 dropped | back after 6 h 55 min (likely unplugged) |
+    | Dec 9 18:14 | a device on the Scarlett's hub (port 3-1.1.4.1.3) failed to connect, 6 tries | (no cut) |
+
+  - **Port 3-1.1.4.1.3**, right next to the Scarlett, fails to enumerate (error -32, then -71) every
+    time the hub comes up: a bad cable or device there. It failed again 4 s after the 10:39 cut.
+  - **No PipeWire xrun lines:** PipeWire doesn't log an xrun as a line, so drops come only from
+    pw-top's ERR, and only while GuitarMood watches.
+  - **Cost:** one CPU sample of /proc for a drop's busiest processes takes 6.5 ms, every 3 s, on
+    GuitarMood's UI thread (not the audio thread).
+- **Conclusion:**
+  - GuitarMood logs every **drop** (pw-top ERR, with the preset, Qtractor's load, the quantum, the
+    CPU temperature, the busiest processes and what joined the graph in the last 5 s), every **cut**
+    (the Scarlett or its hub leaving USB, or PipeWire losing it, with its length), USB trouble, and the
+    graph's quantum leaving the rig's. Each entry gets a likely cause.
+  - Where to see it: the footer's **USB** dot (red for 10 minutes after a cut), **LOG n**, and the
+    DROPS & CUTS panel (**D**). The log is `~/.local/state/guitarmood/drops.jsonl`. On start it
+    catches up from the journals since its last entry (a day on the first run).
+  - The 10:39 cut points at the hub chain. Port 3-1.1.4.1.3 is worth a look (unplug whatever's
+    there), and so is a shorter chain for the Scarlett (one hub, or straight into the laptop).
+- **Not measured yet:**
+  - **Silence that isn't USB:** a cut with the interface still up (a plugin, a preset load, a mute)
+    isn't seen. That needs an output tap, which has to be measured on the rig first for its own cost
+    and for the OBS-style distortion.
+  - **Live drops:** the drop path is tested with a stand-in pw-top, not yet on a playing rig.
+  - **The likely cause is a ranking of clues,** not a proof: a clue is what was true at the time.
+  - **Whether the hub chain or the failing port 1.3 device caused the 10:39 drop** is open: the log
+    only shows the order (the hub first, port 1.3 failing 4 s later).

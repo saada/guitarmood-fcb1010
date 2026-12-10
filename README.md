@@ -254,16 +254,30 @@ it again only focuses the window, so there is never a second rig.
   and the footer says why. `GUITARMOOD_NO_BUILD=1` skips it.
 - **Clean shutdown:** closing the window, logging out (SIGTERM) or Ctrl-C all close the
   tuner, save the session (SIGUSR1) and quit Qtractor.
-- **Health strip (footer):** while the rig runs, three dots show whether it's playing right
+- **Health strip (footer):** while the rig runs, four dots show whether it's playing right
   (`health.py`, from the same evidence as "Measure, then claim"):
   - **AUDIO** gives Qtractor's share of each cycle (B/Q) and its dropouts in the last minute,
     from one persistent `pw-top -b`. It turns amber at 70 % or 1 dropout, and red at 90 % or 5.
+  - **USB** turns red for 10 minutes after the audio interface (or a hub above it) drops off USB,
+    and amber after a reset or a device on its hub failing to connect.
   - **PRESET** turns amber when a preset change logs no `Loaded preset:` line in TONE3000's log
     within 2.5 s. GuitarMood reads only those lines, because the folder holds sign-in tokens.
   - **DISK** shows the space free for recordings, amber under 5 GB and red under 1 GB. It's shown
     even with the rig off when space is low.
 
   A problem's words show in the footer's status line, and hovering a dot shows its detail.
+- **Drops & cuts (D, or click the strip):** a log of every click and every silence, with when,
+  what was going on and the likely cause (`drops.py`, experiments D62). It's passive: journals,
+  sysfs, /proc and `pw-top`, with no audio node added.
+  - A **drop** is a dropout (pw-top's ERR rising). It's logged with the preset, Qtractor's load, the
+    quantum, the CPU temperature, the busiest processes and whatever joined the graph just before.
+  - A **cut** is the audio interface leaving USB (the kernel's journal, with the hub that took it)
+    or PipeWire losing the device. One hub dropping is one incident, and its length comes from when
+    the device is back.
+  - **USB** trouble that didn't cut (a reset, a device on the same hub failing to connect), and the
+    graph's quantum leaving the rig's (what an OBS PulseAudio capture did), are logged too.
+  - The log is `~/.local/state/guitarmood/drops.jsonl` (`GUITARMOOD_DROPS`). On start it catches up
+    from the journals since its last entry, so a cut while GuitarMood was closed still shows.
 
 Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.log`):
 `cd guitarmood && uv run --group dev pytest`.
