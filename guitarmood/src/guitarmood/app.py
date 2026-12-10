@@ -38,6 +38,7 @@ from .cameras_bridge import Cameras
 from .takes_bridge import Takes
 from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
+from .health import Health
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -117,6 +118,7 @@ class Bridge(QObject):
         self.closing = False
         self._event.connect(self._on_event)
         self.fcb_setup = None  # main() sets it (fcb_setup.FcbSetup)
+        self.health = None  # main() sets it (health.Health): the footer's health strip
         self._status.connect(self._on_status)
         self._adopt.connect(self._on_adopt)
         self._calib.connect(self._on_calib)
@@ -687,6 +689,8 @@ class Bridge(QObject):
             self.rig.via = via
         if ev[0] == "addr" and via == "pedal" and self.fcb_setup is not None:  # the pedal speaks the universal map
             self.fcb_setup.pressed_live()
+        if ev[0] == "pc" and self.health is not None and (r := self.board.rigs.get(ev[2])):
+            self.health.preset_sent(r["name"])  # TONE3000 should log it loading
         armed = self.rig.whammy["armed"]
         if ev[0] == "shorts" and len(ev) == 2:  # Practice said something: the panel re-reads the library
             self._refresh_shorts(ev[1])
@@ -788,6 +792,11 @@ def run():
     engine.rootContext().setContextProperty("fcbSetup", fs)
     app.aboutToQuit.connect(fs.shutdown)
     app.aboutToQuit.connect(bridge.vibeABStop)  # a tune's A/B in the headphones
+    hs = Health()
+    bridge.health = hs
+    engine.rootContext().setContextProperty("health", hs)
+    app.aboutToQuit.connect(hs.shutdown)  # its pw-top
+    hs.start()
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
