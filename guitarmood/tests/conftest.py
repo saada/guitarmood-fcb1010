@@ -12,3 +12,4 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("TONE3000_AUTH", str(base / "tone3000.json"))
     monkeypatch.setenv("GUITARMOOD_YOUTUBE", str(base / "youtube"))
     monkeypatch.setenv("GUITARMOOD_FCB_SETUP", str(base / "fcb-setup.json"))
+    monkeypatch.setenv("GUITARMOOD_DROPS", str(base / "drops.jsonl"))  # never the owner's drop log

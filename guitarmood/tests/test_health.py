@@ -1,23 +1,25 @@
 """The footer's health strip: dropouts and load from pw-top, did each preset load (TONE3000's log),
-is the rig up, and disk space for recordings. All with stand-ins: no pw-top, no rig."""
+is the rig up, disk space, and the drops & cuts it logs. All with stand-ins: no pw-top, no rig, no journal."""
 
 from collections import namedtuple
 
 import pytest
 
-from guitarmood import health
+from guitarmood import drops, health
 
 HEADER = "S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME \n"
-ROW = "R   61    256  48000  45.3us  1.2ms  0.01  0.46    3    F32P 2 48000 Qtractor\n"
-FOLLOWER = "R   88      0      0  12.1us 10.0us  0.00  0.00    0    F32P 2 48000  + TONE3000\n"
+DRIVER = "R   57    512  48000  80.1us 30.2us  0.01  0.01    2    S32LE 2 48000 alsa_output.usb-Focusrite\n"
+ROW = "R   61    512  48000  45.3us  1.2ms  0.01  0.46    3    F32P 2 48000  + Qtractor\n"
 
 
 def test_pwtop_rows_parse():
     assert health.parse_pwtop(HEADER) is None
-    assert health.parse_pwtop(ROW) == ("Qtractor", 3, 0.46, 256, 48000)
-    assert health.parse_pwtop(FOLLOWER)[:2] == ("TONE3000", 0)
-    assert health.parse_pwtop("C   29      0      0    ---     ---   ---   ---     0                  Dummy-Driver\n") == (
-        "Dummy-Driver", 0, None, 0, 0)
+    d = health.parse_pwtop(DRIVER)
+    assert (d["name"], d["err"], d["quant"], d["follower"], d["status"]) == ("alsa_output.usb-Focusrite", 2, 512, False, "R")
+    q = health.parse_pwtop(ROW)
+    assert (q["name"], q["err"], q["bq"], q["follower"]) == ("Qtractor", 3, 0.46, True)
+    idle = health.parse_pwtop("C   29      0      0    ---     ---   ---   ---     0                  Dummy-Driver\n")
+    assert (idle["name"], idle["bq"], idle["status"]) == ("Dummy-Driver", None, "C")
 
 
 def test_qtractor_running_reads_proc(tmp_path):
@@ -45,6 +47,10 @@ def test_the_log_follower_sees_only_new_preset_lines(tmp_path):
     assert f.new_presets() == ["After restart"]
 
 
+def node(err=0, bq=0.3, quant=512, status="R", driver="alsa_output.usb-Focusrite"):
+    return {"err": err, "bq": bq, "quant": quant, "rate": 48000, "status": status, "driver": driver}
+
+
 class FakePwTop:
     made = []
 
@@ -65,24 +71,32 @@ class FakePwTop:
         self.stopped = True
 
 
+class FakeSampler:
+    top = []
+
+    def sample(self, now=None):
+        return list(self.top)
+
+
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
-    """A Health on a stand-in rig: -> (health, world) where world sets the clock, the rig, pw-top, the log."""
+    """A Health on a stand-in rig: -> (health, world) where world sets the clock, the rig, the disk, the log."""
     FakePwTop.made = []
     log = tmp_path / "TONE3000.log"
     log.write_text("")
-    world = {"t": 100.0, "on": True}
+    world = {"t": 100.0, "wall": 1_800_000_000.0, "on": True, "free": 50e9, "temp": 70.0, "log": log}
     Disk = namedtuple("Disk", "total used free")
-    world["free"] = 50e9
     monkeypatch.setattr(health.shutil, "disk_usage", lambda p: Disk(0, 0, world["free"]))
+    monkeypatch.setattr(health, "rig_quantum", lambda: 512)
     h = health.Health(pwtop=FakePwTop, log=log, recordings=tmp_path, running=lambda: world["on"],
-                      clock=lambda: world["t"])
-    world["log"] = log
+                      clock=lambda: world["t"], wall=lambda: world["wall"], drop_log=drops.DropLog(tmp_path / "drops.jsonl"),
+                      journals=False, temp=lambda: world["temp"], sampler=FakeSampler())
     return h, world
 
 
 def tick(h, world, dt=1.0):
     world["t"] += dt
+    world["wall"] += dt
     h.tick()
     return h.state
 
@@ -91,15 +105,16 @@ def test_dropouts_count_over_the_last_minute(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": (7, 0.30, 256, 48000)}  # 7 from before we looked: not ours to count
+    pw.nodes = {"Qtractor": node(7)}  # 7 from before we looked: not ours to count
     s = tick(h, world)
     assert s["audio"]["level"] == "ok" and s["audio"]["xruns"] == 0 and s["audio"]["load"] == 30
-    pw.nodes = {"Qtractor": (9, 0.30, 256, 48000)}
+    pw.nodes = {"Qtractor": node(9), "alsa_output.usb-Focusrite": node(1, 0.01)}
     s = tick(h, world)
     assert s["audio"]["xruns"] == 2 and s["audio"]["level"] == "warn" and s["level"] == "warn"
     assert s["warning"].startswith("2 dropouts in the last minute")
-    pw.nodes = {"Qtractor": (14, 0.30, 256, 48000)}
-    assert tick(h, world)["audio"]["level"] == "bad"  # 7 in a minute
+    pw.nodes = {"Qtractor": node(14), "alsa_output.usb-Focusrite": node(6, 0.01)}  # one xrun, seen by both: 5, not 10
+    s = tick(h, world)
+    assert s["audio"]["xruns"] == 7 and s["audio"]["level"] == "bad"
     s = tick(h, world, dt=61)
     assert s["audio"]["xruns"] == 0 and s["audio"]["level"] == "ok" and s["warning"] == ""
 
@@ -108,11 +123,71 @@ def test_load_near_the_deadline_warns_before_dropouts(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": (0, 0.75, 256, 48000), "alsa_output.usb": (0, 0.99, 256, 48000)}  # only Qtractor's load
+    pw.nodes = {"Qtractor": node(0, 0.75), "alsa_output.usb": node(0, 0.99, driver="alsa_output.usb")}  # Qtractor's only
     s = tick(h, world)
     assert s["audio"]["load"] == 75 and s["audio"]["level"] == "warn"
-    pw.nodes = {"Qtractor": (0, 0.93, 256, 48000)}
+    pw.nodes = {"Qtractor": node(0, 0.93)}
     assert tick(h, world)["audio"]["level"] == "bad"
+
+
+def test_each_drop_is_logged_with_its_context_and_likely_cause(rig):
+    h, world = rig
+    h.tick()
+    pw = FakePwTop.made[-1]
+    pw.nodes = {"Qtractor": node(0, 0.4), "alsa_output.usb-Focusrite": node(0, 0.01, driver="")}
+    tick(h, world)
+    h.preset_sent("Train of Thought")
+    FakeSampler.top = [("obs", 84), ("qtractor", 22)]
+    world["temp"] = 93.0
+    pw.nodes["OBS Studio"] = node(0, 0.05)  # starts running in the rig's cycle...
+    tick(h, world)
+    pw.nodes["Qtractor"] = node(3, 0.4)  # ...and a second later, three dropouts
+    tick(h, world, dt=3.1)  # (a CPU sample is due)
+    ev = h.log.events[0]
+    assert ev["kind"] == "drop" and ev["count"] == 3 and ev["title"] == "3 dropouts on Qtractor"
+    assert ev["clues"][0].startswith("OBS Studio joined the audio graph")
+    assert "a preset was loading" not in " ".join(ev["clues"])  # 4 s after the PC: not the preset
+    assert "the CPU was hot (93 °C)" in " ".join(ev["clues"]) and "obs at 84 % CPU" in ev["clues"]
+    row = h.events[0]
+    assert row["kind"] == "drop" and "Train of Thought" in row["context"] and "busiest: obs 84 %" in row["context"]
+    assert (drops.LOG != h.log.path) and h.log.path.read_text().count('"kind": "drop"') == 1  # persisted
+
+
+def test_a_quantum_that_isnt_the_rigs_is_logged(rig):
+    h, world = rig
+    h.tick()
+    pw = FakePwTop.made[-1]
+    pw.nodes = {"Qtractor": node(0), "alsa_output.usb-Focusrite": node(0, 0.01, driver="")}
+    tick(h, world)
+    assert not h.log.events
+    pw.nodes["alsa_output.usb-Focusrite"] = node(0, 0.01, quant=1200, driver="")  # what OBS's Pulse capture did
+    tick(h, world)
+    ev = h.log.events[0]
+    assert ev["kind"] == "graph" and ev["title"] == "The audio graph's quantum changed to 1200"
+    tick(h, world)
+    assert len(h.log.events) == 1  # once per change
+    pw.nodes["Qtractor"] = node(2)
+    tick(h, world)
+    assert "quantum 1200, not the rig's 512" in h.log.events[0]["clues"][0]
+
+
+def test_a_live_usb_cut_turns_the_usb_dot_red_for_ten_minutes(rig, monkeypatch):
+    h, world = rig
+    monkeypatch.setattr(drops, "usb_audio_devices", lambda sys_root=None: {"3-1.4.2": "Scarlett 2i2 USB"})
+    h.watched = {"3-1.4.2": "Scarlett 2i2 USB"}
+    h.hubs = {"3-1.4": "USB2.0 Hub", "3-1": "USB2.1 Hub"}
+    h.tick()
+    for msg in ("usb 3-1.4: USB disconnect, device number 8", "usb 3-1.4.2: USB disconnect, device number 11"):
+        h.incoming.append({**h._classify_kernel(msg), "t": world["wall"]})
+    s = tick(h, world)
+    assert s["usb"]["level"] == "bad" and s["level"] == "bad"
+    assert s["warning"].startswith("Scarlett 2i2 USB dropped off USB with their hub")
+    assert len(h.log.events) == 1 and h.events[0]["length"] == "not back yet"
+    h.incoming.append({**h._classify_kernel("usb 3-1.4.2: new high-speed USB device number 12 using xhci_hcd"),
+                       "t": world["wall"] + 0.5})
+    s = tick(h, world, dt=3)
+    assert h.events[0]["length"] == "back after 2 s" and "back after 2 s" in s["usb"]["detail"]  # 1.5 s
+    assert tick(h, world, dt=601)["usb"]["level"] == "ok"
 
 
 def test_a_preset_that_never_loads_is_flagged(rig):

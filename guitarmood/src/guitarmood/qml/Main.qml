@@ -33,6 +33,7 @@ Window {
     property bool takesOpen: false
     property bool notesOpen: false
     property bool fcbOpen: false
+    property bool dropsOpen: false  // the drops & cuts log (health.py, drops.py)
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
@@ -104,6 +105,8 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.notesOpen; onActivated: win.notesOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.fcbOpen; onActivated: win.fcbOpen = false }
     Shortcut { sequence: "F"; enabled: !win.typing && !win.studioOpen; onActivated: win.fcbOpen = !win.fcbOpen }
+    Shortcut { sequence: "D"; enabled: !win.typing && !win.studioOpen; onActivated: win.dropsOpen = !win.dropsOpen }
+    Shortcut { sequence: "Escape"; enabled: win.dropsOpen; onActivated: win.dropsOpen = false }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
     Shortcut { sequence: "Escape"; enabled: win.camerasOpen && !win.typing; onActivated: win.camerasOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
@@ -570,10 +573,12 @@ Window {
                                                      : level === "ok" ? win.c.green : win.c.dark_foreground }
                         spacing: 12 * win.u
                         visible: (h.rig && h.rig.level !== "off") || (h.disk && h.disk.level !== "ok")
+                                 || (h.usb && h.usb.level !== "ok") || h.logged > 0
                         Repeater {
                             model: [
                                 { k: "audio", t: healthStrip.h.audio && healthStrip.h.audio.load !== null && healthStrip.h.audio.load !== undefined
                                                  ? "AUDIO " + healthStrip.h.audio.load + "%" + (healthStrip.h.audio.xruns ? " · " + healthStrip.h.audio.xruns + " drop" : "") : "AUDIO" },
+                                { k: "usb", t: "USB" },
                                 { k: "preset", t: "PRESET" },
                                 { k: "disk", t: healthStrip.h.disk && healthStrip.h.disk.free_gb !== undefined ? "DISK " + Math.round(healthStrip.h.disk.free_gb) + " GB" : "DISK" }
                             ]
@@ -581,15 +586,24 @@ Window {
                                 required property var modelData
                                 readonly property var part: healthStrip.h[modelData.k] || {}
                                 visible: modelData.k === "disk" || healthStrip.h.rig.level !== "off"
+                                         || (modelData.k === "usb" && part.level !== "ok")
                                 text: "● " + modelData.t
                                 color: healthStrip.hue(part.level)
                                 font { family: rig.font; pixelSize: 12 * win.u; bold: part.level === "bad" }
                                 HoverHandler { onHoveredChanged: healthStrip.hover = hovered ? (parent.part.detail || "") : "" }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.dropsOpen = true }
                             }
+                        }
+                        Text {  // the log: what happened today, one click (or D) away
+                            visible: (healthStrip.h.logged || 0) > 0
+                            text: "LOG " + healthStrip.h.logged
+                            color: win.c.dark_foreground
+                            font { family: rig.font; pixelSize: 12 * win.u; underline: true }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.dropsOpen = true }
                         }
                     }
                     Text {  // the key hints give way first when the footer is crowded
-                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · close to stop the rig"
+                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · D drops · close to stop the rig"
                         color: win.c.dark_foreground
                         font { family: rig.font; pixelSize: 14 * win.u }
                         Layout.fillWidth: true
@@ -795,6 +809,13 @@ Window {
     }
 
     // ------------------------------------------------------------------ the one-time FCB1010 setup
+    DropsPanel {
+        anchors.fill: parent
+        visible: win.dropsOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: win.dropsOpen = false
+    }
+
     FcbSetupPanel {
         anchors.fill: parent
         visible: win.fcbOpen
