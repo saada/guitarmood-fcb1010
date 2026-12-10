@@ -605,7 +605,8 @@ def _mix(info, tl, warnings, work):
     t0, dur, song0 = tl["take_start"], tl["duration"], tl["song_start"]
     rig = decode(tl["audio"]["rig"], t0, dur, 2)
     di = decode(tl["audio"]["di"], t0, dur, 1)[:, 0] if tl["audio"]["di"] else None
-    bk = decode(backing, song0, dur, 2)
+    # a Backing runs studio.stem_lag late against the Record the Take played along to (D60)
+    bk = decode(backing, song0 + studio.stem_lag(tl["song_id"]), dur, 2)
     l_bk, _ = loudness(bk)
     l_rig, _ = loudness(rig)
     if l_rig == float("-inf"):

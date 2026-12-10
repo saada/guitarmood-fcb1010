@@ -166,7 +166,7 @@ Window {
                         Layout.preferredWidth: shortsRow.implicitWidth + 22 * win.u
                         Layout.preferredHeight: shortsRow.implicitHeight + 14 * win.u
                         radius: 8 * win.u
-                        color: shortsHit.containsMouse ? win.c.lighter_background : Qt.rgba(win.c.cyan.r, win.c.cyan.g, win.c.cyan.b, 0.12)
+                        color: shortsHit.containsMouse ? win.c.lighter_background : Qt.alpha(win.c.cyan, 0.12)
                         border.width: Math.max(1, win.u)
                         border.color: win.c.cyan
                         Row {
@@ -194,7 +194,7 @@ Window {
                         radius: 8 * win.u
                         readonly property bool busy: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running")
                         readonly property bool ready: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "done")
-                        color: vibeHit.containsMouse ? win.c.lighter_background : Qt.rgba(win.c.magenta.r, win.c.magenta.g, win.c.magenta.b, 0.12)
+                        color: vibeHit.containsMouse ? win.c.lighter_background : Qt.alpha(win.c.magenta, 0.12)
                         border.width: Math.max(1, win.u)
                         border.color: win.c.magenta
                         Row {
@@ -726,7 +726,7 @@ Window {
         visible: opacity > 0
         opacity: 0
         z: 50
-        color: bad ? Qt.rgba(win.c.red.r, win.c.red.g, win.c.red.b, 0.92) : Qt.rgba(win.c.background.r, win.c.background.g, win.c.background.b, 0.95)
+        color: bad ? Qt.alpha(win.c.red, 0.92) : Qt.alpha(win.c.background, 0.95)
         border.width: Math.max(1, 2 * win.u); border.color: bad ? win.c.bright_red : win.c.cyan
         Behavior on opacity { NumberAnimation { duration: 180 } }
         Text { id: toastText; anchors.centerIn: parent; text: toast.text; color: toast.bad ? win.c.darker_background : win.c.bright_foreground

@@ -1,0 +1,273 @@
+"""Coaching in Practice (practice_coach.py, experiments D60): bar loops, the click, each pass heard
+and scored, and the speed trainer. Nothing plays aloud: fake players, or mpv into a file."""
+
+import json
+import shutil
+import subprocess
+import threading
+import time
+
+import numpy as np
+import pytest
+from test_practice import FakePlayer, drain, make, section, wait_for  # noqa: F401 - section is a fixture
+
+from guitarmood.board import qr  # noqa: F401 - puts the rig repo on sys.path
+
+import practice  # noqa: E402
+import practice_coach as pc  # noqa: E402
+
+# the fixture's Section: cue 321 (5:21), end 368; the first note two bars in
+BEATS = [round(321.0 + 0.5 * k, 3) for k in range(int((368 - 321) / 0.5))]
+GRID = {"beats": BEATS, "downbeats": BEATS[::4], "steady": True, "spread": 0.01, "snapped": 0.9,
+        "source": "drums", "stem_lag": 0.02506}
+
+
+def runner(grid=GRID, calls=None):
+    def run(cmd, **kw):
+        if calls is not None:
+            calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(grid) + "\n", "")
+    return run
+
+
+class ClickPlayer(FakePlayer):
+    """A player that takes a click track and says where it is (a loop of real time at its speed)."""
+
+    def __init__(self, record, cue, end, speed, gain_db, ao=None, loop=True, paused=False, click=None):
+        super().__init__(record, cue, end, speed, gain_db, ao=ao, loop=loop, paused=paused)
+        self.click, self.t0 = click, time.monotonic()
+
+    def set_speed(self, speed):
+        super().set_speed(speed)
+
+    def position(self):
+        a, b = self.args[1], self.args[2]
+        speed = self.speeds[-1]
+        return a + ((time.monotonic() - self.t0) * speed) % (b - a)
+
+
+class LoudCapture:
+    made = []
+
+    def __init__(self):
+        self.closed = False
+        LoudCapture.made.append(self)
+
+    def between(self, t0, t1):
+        return (0.1 * np.random.default_rng(0).standard_normal(int((t1 - t0) * pc.SR))).astype(np.float32)
+
+    def alive(self):
+        return not self.closed
+
+    def close(self):
+        self.closed = True
+
+
+def with_first_note(section, first=322.0, end=368):
+    s = json.loads(section.read_text())
+    section.write_text(json.dumps({**s, "first_note": first, "end": end}))
+
+
+# ---------------------------------------------------------------- bars and loops
+def test_bar_zero_holds_the_first_note_and_a_loop_starts_a_bar_early():
+    s = {"cue": 321.0, "first_note": 322.0, "end": 368.0}
+    bs = pc.bars(GRID, s)
+    assert bs[0] == 321.0 and bs[1] == 323.0  # the first note (322) is in the bar from 321
+    assert pc.loop_range(GRID, s, [0, 1]) == (321.0, 321.0, 325.0)  # bar 0: from the cue
+    assert pc.loop_range(GRID, s, [3, 4]) == (325.0, 327.0, 331.0)  # one bar of lead-in
+    last = len(bs) - 1
+    assert pc.loop_range(GRID, s, [last, last])[2] == 368.0  # the last bar ends at the Section's end
+    with pytest.raises(ValueError, match="this Section has"):
+        pc.loop_range(GRID, s, [last, last + 1])
+
+
+# ---------------------------------------------------------------- click and loop in Practice
+def test_the_grid_is_found_once_then_the_loop_restarts_with_its_click(section):
+    with_first_note(section)
+    calls, notes = [], []
+    p = make(section, player=ClickPlayer, grid_runner=runner(calls=calls), notify=notes.append)
+    assert p.press("click", "on") == "Click on"
+    p.press("practice")
+    wait_for(lambda: len(ClickPlayer.made) >= 2)  # without, then with the click
+    drain(p)
+    first, second = ClickPlayer.made[:2]
+    assert first.click is None and first.closed
+    assert second.click is not None and second.click.suffix == ".flac" and second.click.is_file()
+    assert calls[0][-4:-2] == ["grid", "song"] and "studio_analysis.py" in calls[0][-5]
+    assert any("Finding the beat" in n for n in notes)
+    p.press("practice")
+    p.press("practice")  # the grid is kept: no second analysis
+    drain(p)
+    assert len(calls) == 1 and ClickPlayer.made[-1].click is not None
+    p.close()
+
+
+def test_a_loop_plays_its_bars_and_survives_a_restart(section):
+    with_first_note(section)
+    pc.fetch_grid(practice.load_section(section), section.with_name("grids"), run=runner())
+    p = make(section, player=ClickPlayer)
+    assert p.press("loop", "3-4") == "Loop: bars 4–5"
+    p.press("practice")
+    drain(p)
+    assert ClickPlayer.made[-1].args[1:3] == (325.0, 331.0)
+    assert ClickPlayer.made[-1].click is None  # the click is off by default
+    p.close()
+    q = make(section, player=ClickPlayer)
+    q.press("practice")
+    drain(q)
+    assert ClickPlayer.made[-1].args[1:3] == (325.0, 331.0)
+    assert q.press("loop", "") == "Loop: all of As I Am solo"
+    drain(q)
+    assert ClickPlayer.made[-1].args[1:3] == (321.0, 368.0)
+    assert q.press("loop", "x") == "Loop: 'x'? (bars as 3-4)"
+    q.close()
+    st = practice.coach_status(section)
+    assert st["grid"] and st["steady"] and st["bars"][:2] == [321.0, 323.0] and st["loop"] is None
+
+
+def test_no_steady_beat_means_no_click(section):
+    with_first_note(section)
+    pc.fetch_grid(practice.load_section(section), section.with_name("grids"), run=runner({**GRID, "steady": False}))
+    notes = []
+    p = make(section, player=ClickPlayer, notify=notes.append)
+    p.press("click", "count-in")
+    p.press("practice")
+    drain(p)
+    assert ClickPlayer.made[-1].click is None
+    assert notes == ["No steady beat in this Section, so no click: its run-in counts you in"]
+    p.close()
+
+
+def test_the_click_track_sits_on_the_beats_and_moves_onto_a_backing(tmp_path):
+    g = {**GRID, "first_note": 322.0}
+    f = practice.click_track(g, 321.0, 330.0, tmp_path / "c.wav", "count-in", sr=44100)
+    import wave
+    with wave.open(str(f)) as w:
+        assert w.getframerate() == 44100
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    hits = np.flatnonzero(np.abs(x) > 3000)
+    starts = hits[np.insert(np.diff(hits) > 4410, 0, True)] / 44100
+    assert np.allclose(starts, [321.0, 321.5], atol=0.002)  # count-in: only the beats before the first note
+    f = practice.click_track(g, 321.0, 330.0, tmp_path / "d.wav", "on", sr=44100, shift=0.02506)
+    with wave.open(str(f)) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    hits = np.flatnonzero(np.abs(x) > 3000)
+    starts = hits[np.insert(np.diff(hits) > 4410, 0, True)] / 44100
+    assert len(starts) == 19 and abs(starts[0] - 321.02506) < 0.002  # 321 to 330 s, every beat
+
+
+# ---------------------------------------------------------------- passes, scores, the trainer
+def test_passes_are_scored_logged_and_the_trainer_speeds_up(section, monkeypatch):
+    # a 1 s Section (two 0.5 s bars), so a pass goes round every 2 s at half speed
+    s = json.loads(section.read_text())
+    section.write_text(json.dumps({**s, "cue": 321.0, "first_note": 321.0, "end": 322.0}))
+    scored, notes = [], []
+
+    def scorer(wav, sec, speed, latency_ms=None):
+        scored.append((wav, sec, speed, latency_ms))
+        return {"score": 91, "clean": True, "expected": 8, "hit": 8, "missed": 0, "extra": 0,
+                "timing": {"mean_ms": 3, "abs_ms": 9, "within_25ms": 1.0}, "bars": [],
+                "latency_ms": [-21.0, -27.0, -24.0][len(scored) % 3] if latency_ms is None else latency_ms,
+                "latency_confidence": 0.4}
+    LoudCapture.made = []
+    p = make(section, player=ClickPlayer, capture=LoudCapture, scorer=scorer, notify=notes.append)
+    assert p.press("trainer", "on").startswith("Speed trainer on")
+    p.press("practice")
+    wait_for(lambda: len(scored) >= 3, timeout=15)
+    wait_for(lambda: any("→" in n for n in notes), timeout=5)
+    assert "Pass · 91 · clean · 1/3 at 50 %" in notes
+    assert "Pass · 3 clean in a row · 50 % → 55 %" in notes
+    drain(p)
+    assert ClickPlayer.made[-1].speeds[-1] == 0.55
+    wav, sec, speed, lat = scored[0]
+    assert wav.suffix == ".wav" and (sec["cue"], sec["end"], speed, lat) == (321.0, 322.0, 0.5, None)
+    # three confident passes within 15 ms: the rig's latency is learned and given to the next scores
+    assert "Latency learned: -24 ms (every score uses it from now on)" in notes
+    wait_for(lambda: len(scored) >= 4, timeout=10)
+    assert scored[3][3] == -24.0 and practice.coach_status(section)["latency_ms"] == -24.0
+    assert p.press("latency", "") == "Latency: learning it again from the next passes"
+    assert practice.coach_status(section)["latency_ms"] is None
+    log = [json.loads(line) for line in section.with_name("practice-log.jsonl").read_text().splitlines()]
+    assert log[0]["score"] == 91 and log[0]["speed"] == 0.5 and log[0]["name"] == "As I Am solo"
+    assert practice.coach_status(section)["passes"][0]["score"] == 91
+    p.press("practice")
+    drain(p)
+    assert LoudCapture.made[-1].closed  # Practice off: nothing listens
+    p.close()
+
+
+def test_a_pass_listened_to_is_not_scored(section):
+    s = json.loads(section.read_text())
+    section.write_text(json.dumps({**s, "cue": 321.0, "end": 322.0}))
+
+    class Quiet(LoudCapture):
+        def between(self, t0, t1):
+            return np.zeros(int((t1 - t0) * pc.SR), dtype=np.float32)
+    scored = []
+    p = make(section, player=ClickPlayer, capture=Quiet, scorer=lambda *a, **k: scored.append(a) or {})
+    p.press("practice")
+    time.sleep(5)
+    assert scored == []
+    p.close()
+
+
+def test_passes_see_each_wrap_and_drop_one_the_speed_changed_in():
+    class Looping:
+        def __init__(self):
+            self.t0, self.speed = time.monotonic(), 1.0
+
+        def position(self):
+            return 10.0 + ((time.monotonic() - self.t0) * self.speed) % 0.6
+    got = []
+    w = pc.Passes(Looping(), 10.0, 1.0, lambda t0, t1, sp: got.append((t0, t1, sp)), poll=0.02)
+    time.sleep(1.5)
+    w.close()
+    assert len(got) == 2 and all(abs((t1 - t0) - 0.6) < 0.06 for t0, t1, _ in got)
+    got.clear()
+    w = pc.Passes(Looping(), 10.0, 1.0, lambda t0, t1, sp: got.append((t0, t1, sp)), poll=0.02)
+    time.sleep(0.3)
+    w.speed_changed(1.0)  # mid-pass: that pass doesn't count
+    time.sleep(0.6)
+    w.close()
+    assert got == []
+
+
+def test_the_capture_cuts_out_a_pass(tmp_path):
+    # 2 s of a ramp written in real time, as pw-record would
+    gen = tmp_path / "gen.py"
+    gen.write_text("import sys,time,numpy as np\nx=np.arange(96000,dtype=np.float32)/96000\n"
+                   "for i in range(0,96000,4800):\n sys.stdout.buffer.write(x[i:i+4800].tobytes()); sys.stdout.flush(); time.sleep(0.1)\n"
+                   "time.sleep(5)\n")
+    import sys
+    c = pc.Capture([sys.executable, str(gen)])
+    t_start = time.monotonic()
+    time.sleep(2.3)
+    x = c.between(t_start + 0.5, t_start + 1.0)
+    c.close()
+    assert abs(len(x) - 24000) < 50
+    assert 0.2 < x[0] < 0.32 and x[-1] - x[0] == pytest.approx(0.25, abs=0.01)
+
+
+# ---------------------------------------------------------------- the real player: the click is in the mix
+@pytest.mark.skipif(not shutil.which("mpv"), reason="needs mpv")
+def test_mpv_mixes_the_click_into_the_loop(tmp_path):
+    song = tmp_path / "song.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "6", str(song)], check=True)
+    g = {"beats": [1.0, 1.5, 2.0, 2.5, 3.0, 3.5], "downbeats": [1.0, 3.0], "first_note": 1.0}
+    click = practice.click_track(g, 1.0, 4.0, tmp_path / "click.flac", "on", sr=44100)
+    out = tmp_path / "out.wav"
+    # once through (--ao=pcm has no clock: a loop into it would race and grow the file)
+    p = practice.Mpv(song, 1.0, 4.0, 1.0, -6.0, ao=(["--ao=pcm", f"--ao-pcm-file={out}"], {}), click=click,
+                     sock=tmp_path / "mpv.sock", loop=False)
+    try:
+        p.proc.wait(20)
+    finally:
+        p.close()
+    sr = 44100
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    m = np.abs(np.frombuffer(raw, dtype=np.float32))
+    hits = np.flatnonzero(m > 0.1)
+    starts = hits[np.insert(np.diff(hits) > sr * 0.1, 0, True)] / sr
+    assert len(starts) >= 2 and np.allclose(np.diff(starts[:2]), 0.5, atol=0.005)
+    assert 0.3 < m.max() < 0.4  # the click at its own level: the song's gain undone

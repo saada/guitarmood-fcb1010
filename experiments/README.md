@@ -2369,3 +2369,92 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **The real capture's latency** (its sign and size), and mpv scaletempo2's own delay at each speed.
   - **The As I Am bar grid:** its downbeats aren't cached until `studio_analysis.py overview as-i-am` runs, so it falls back to 2 s bars.
   - **Legato** (hammer-ons, slides): the synthetic DI only picks.
+
+## D60 — Coaching in Practice: a click on the drummer, bar loops, every pass scored
+- **Question:** Can Practice click on the record's own beat at any speed, loop a few bars, hear
+  each pass from the guitar input and score it (D59) without the owner touching anything?
+- **Hypothesis:** studio_analysis's beat grid is good enough for a click. mpv can mix a click
+  track in before scaletempo2 (D56), so it stretches and loops with the song. A pass can be cut
+  out of a continuous capture by watching mpv's position wrap.
+- **Method:**
+  - `d60/grid_check.py` (`results.csv`): for each of the six Sections, every beat of the grid
+    against the nearest onset of the Demucs drum stem (hop 128). First the raw grid from
+    `features()`, then `studio_analysis.grid()`, which moves each beat onto the nearest strong
+    drum hit within ±50 ms and smooths over 7 beats (a metronome, not the drummer's every push).
+  - `d60/click_through_mpv.py` (`click_results.csv`): Practice's real mix, nothing aloud. mpv plays
+    the drum stem (left) and the click track (right) through `--audio-files` + `--lavfi-complex`,
+    then scaletempo2 and the A-B loop. The Section plays twice into a capped file (300 MB, 300 s).
+    Each click is compared with the nearest drum onset in the output, per pass.
+  - `d60/timeline_check.py` (`timeline_results.csv`): GCC-PHAT lag of the drum stem, the guitar
+    stem and the Backing against the mp3 as ffmpeg/mpv decode it. Five 30 s windows per song.
+  - `d60/live_loop.py` (`live_results.csv`): Practice end to end. The real mpv loops bars 5–6 of
+    Unison 2 at 75 % (click on) into `--ao=null`; the real pass watcher, capture cut and
+    `coach.py` score each pass. A stand-in plays the record's guitar stem as the "guitar".
+- **Result:**
+  - **The raw grid can't carry a click:** it runs 15–20 ms behind the drum hits, with 34–47 % of
+    beats within 20 ms and a median miss of 21–31 ms (23 ms frames). The phase of bar 1 is fixed
+    for the whole song, so one dropped beat moves every bar after it (3.92–4.16 beats a bar).
+  - **Snapped and smoothed:**
+    - The median offset is −2 to −9 ms and the beat-to-beat spread 0.9–3.9 % on As I Am solo, ITNOG
+      solo and Unison 2 ("steady": spread ≤ 4 % and ≥ 60 % of beats snapped).
+    - Unison 1 (5.0 %) and the Main Riff (4.9 %, 51 % snapped: the tracker breaks on its shifts)
+      aren't steady, and the Intro has no drums. Those three get no click: Practice says so, and the
+      Section's own run-in counts the owner in.
+    - Bar 1 is now picked per Section, from the kick.
+  - **Through mpv**, the click lands a median 9–14 ms before the detected drum onset at 50 %, 70 %
+    and 100 %. Pass 1 and pass 2 agree within 0.6 ms, and the click spacing is exact (478.0 vs
+    478.1 ms; 951 vs 955 ms at 50 %). The same files measured without mpv read −10 to −16 ms, so the
+    ~10 ms is mostly where the onset detector marks a hit, after its attack.
+  - **Two traps, found and fixed:**
+    - mpv mixes a track at another sample rate ~30 ms off (44.1 kHz stem with a 48 kHz click: +51 ms
+      on one Section, −45 ms on another). `--hr-seek=yes` and a WAV click changed nothing; a click
+      at the played file's own rate fixed it (`practice.sample_rate`).
+    - **The stems and Backings run 25.06 ms late against the mp3** on both songs, in every window,
+      for every track (1105 samples at 44.1 kHz: LAME's encoder delay, which Demucs keeps).
+      `studio.stem_lag(song)` measures it once per song (0.6 s, cached in the stems folder). The
+      grid is now on the Record's timeline. The click is moved back onto the Backing's when that's
+      what plays. coach.py reads stem times through it, and render.py cuts the Backing with it:
+      before, every Short's band sat 25 ms behind the owner's guitar.
+  - **A runaway, recorded so it isn't repeated:** the first `click_through_mpv.py` used `--length`
+    with an infinite A-B loop and `--untimed`. It never ended and wrote 13 GB into /tmp until the
+    quota stopped it (deleted). The script now loops a set number of times, and `--ao=pcm` renders
+    run under RLIMIT_FSIZE.
+  - **The live loop** (`live_results.csv`):
+    - Passes come round exactly every loop: 5.644 s ÷ 0.75, one every 7.5 s.
+    - The stand-in players don't validate scores. A free-running ffmpeg loop drifts against mpv's
+      loop (latency −78 to +351 ms, scores 27–87). One that follows mpv's reported position stutters,
+      most likely at each step of `time-pos` (not checked), and doubles every onset (46 extras on 46
+      notes, scores 16–22).
+    - What both show: on a riff that repeats every 16th, coach.py's free ±400 ms latency search
+      locks onto a different 16th almost every pass, while still "hitting" every note.
+    - `--ao=pcm` has no clock: a loop into it races, and its `time-pos` jumps between two values.
+      Real-time checks use `--ao=null`.
+  - **The latency is now learned once:** the rig's capture latency is one PipeWire graph at one
+    quantum, so it doesn't change between passes. Practice pins it after 3 confident passes
+    (confidence ≥ 0.1) agree within 15 ms, keeps it in practice-state.json, and gives it to every
+    later score (`coach.py --latency-ms`). The `("latency", "")` action learns it again.
+  - **`clean` no longer needs pitch_ok ≥ 0.90:** D59's real-DI bench read 0.63–0.82 with no
+    wrong notes, so the trainer could never have moved. Wrong notes still cost score (98 → 83 for
+    20 % wrong).
+  - **In GuitarMood** (SHORTS): CLICK off / count-in / on; the TRAINER (3 clean passes in a row:
+    +5 %); the Section's bars (tap two to loop them, ALL for the whole Section), each coloured by
+    the last pass (green ≥ 85 % hit, amber ≥ 60 %, red under); the last score; the scores and speed
+    over time. Each pass shows as a toast while the panel is closed.
+  - **Theme colours were black:** GuitarMood's theme colours are hex strings, so `Qt.rgba(c.x.r, …)`
+    got undefined, which is black at that alpha (checked on Qt 6.11: `#80000000`). 21 tints in 9
+    files did this, among them the tuner's in-tune glow, the Studio's highlights and the current
+    Section's row. They're now `Qt.alpha(c.x, a)`.
+- **Conclusion:**
+  - Three of the six Sections get a click that sits on the drummer at every speed and on every
+    pass. The other three get an honest "no steady beat", and every Section gets bar loops.
+  - The Demucs encoder delay was a real 25 ms error in the render (now fixed) and would have been
+    one in the click and the score.
+  - Scoring a live pass works mechanically. Whether the score means anything on the owner's playing
+    waits for his first real passes, and so does the learned latency.
+- **Not measured yet:**
+  - The owner's real passes: the learned latency's value and spread, his scores, and whether
+    `clean` fires at the right moments (and so whether pitch should gate it again).
+  - The click's level against the song in the headphones (−9 dBFS peak, its own gain), by ear.
+  - The pass cut's own precision. Neither stand-in could isolate it; the capture's arrival stamps
+    are unit-tested to ±50 samples.
+  - Count-in on Sections with no steady beat.

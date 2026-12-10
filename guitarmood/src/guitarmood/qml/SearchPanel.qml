@@ -13,7 +13,7 @@ Rectangle {
     property int pick: 0
     signal close()
 
-    color: Qt.rgba(c.darker_background.r, c.darker_background.g, c.darker_background.b, 0.9)
+    color: Qt.alpha(c.darker_background, 0.9)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
 
     function open() {

@@ -116,7 +116,10 @@ def test_wrong_pitches_cost_points_and_the_clean_pass():
     wrong[::5] = False  # 20 % wrong notes
     a, b = _score(ref, play, ok), _score(ref, play, wrong)
     assert b["pitch_ok"] == pytest.approx(0.8)
-    assert b["score"] < a["score"] and a["clean"] and not b["clean"]
+    assert b["score"] < a["score"] - 10 and a["clean"]
+    # pitch doesn't gate "clean" until a real pass shows what right notes read on the owner's DI
+    # (D59: 0.63-0.82 with none wrong); wrong notes cost the score instead
+    assert coach.CLEAN["pitch_ok"] == 0.0 and b["clean"]
 
 
 def test_bars_follow_the_downbeats_and_mark_the_weak_one():

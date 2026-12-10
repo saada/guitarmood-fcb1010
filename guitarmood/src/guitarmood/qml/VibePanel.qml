@@ -16,7 +16,7 @@ Rectangle {
     property string kind: "song"
     signal close()
 
-    color: Qt.rgba(c.darker_background.r, c.darker_background.g, c.darker_background.b, 0.92)
+    color: Qt.alpha(c.darker_background, 0.92)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
 
     function stateHue(st) {

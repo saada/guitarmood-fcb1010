@@ -39,7 +39,10 @@ How it works:
            another part of the same song still "hits" 60-90 % of the notes, at pitch_ok 0.13-0.26)
        T = mean over hits of max(0, 1 - |dt| / 60 ms)     timing tightness, song time
      clean (counts for the speed trainer) = hit >= 93 % of expected, extra <= 10 % of expected,
-     >= 75 % of hits within +-25 ms, pitch_ok >= 0.90 and latency_confidence >= 0.05 (CLEAN).
+     >= 75 % of hits within +-25 ms and latency_confidence >= 0.05 (CLEAN). Pitch doesn't gate it
+     yet: notes cut from the owner's real DI read pitch_ok 0.63-0.82 with none wrong (D59), so a
+     0.90 gate would never let the trainer move. Wrong notes still cost score. Re-set CLEAN
+     ["pitch_ok"] once a real pass shows what the owner's right notes read (D60 "not measured").
      D59 has the numbers behind both (synthetic passes: the owner's real playing isn't measured).
 Bars: per bar of the song's downbeat grid (studio_analysis, when that song's analysis is cached),
 else 2 s windows from first_note. "weak" marks a bar with under 80 % hits or |mean_ms| > 25.
@@ -74,7 +77,7 @@ STEM_GATE_DB = 30.0    # and in the stem, where Demucs leaves bleed in the gaps
 BAR_SECONDS = 2.0      # bars when the song has no downbeat grid
 WRONG_PITCH_HIT = 0.25  # a hit on the wrong pitch class counts this much of a note (D59: dense riffs)
 TIMING_WEIGHT = 0.30    # the share of the score that timing tightness can take away
-CLEAN = {"hit_share": 0.93, "extra_share": 0.10, "within_25ms": 0.75, "pitch_ok": 0.90, "latency_confidence": 0.05}
+CLEAN = {"hit_share": 0.93, "extra_share": 0.10, "within_25ms": 0.75, "pitch_ok": 0.0, "latency_confidence": 0.05}
 
 
 class CoachError(Exception):

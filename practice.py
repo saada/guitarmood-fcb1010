@@ -44,6 +44,7 @@ loud master sits under the rig's -14/-15 LUFS presets, never above a -1 dBFS pea
   uv run practice.py hear song|backing             what Practice plays
 """
 
+import hashlib
 import json
 import os
 import queue
@@ -55,6 +56,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+import practice_coach as pc  # noqa: E402 - beside this file, on sys.path with it
 
 SHORTS_BANK = 9
 SWITCHES = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}  # SW5 idle: the next Section
@@ -162,6 +165,45 @@ def save_hearing(mode, section_path=None):
     tmp.replace(path)
 
 
+def coach_status(section_path=None, history=40):
+    """What GuitarMood shows of the coaching, from the files (any thread): the click, the trainer,
+    the current Section's bars (once its grid is found) and loop, and its passes, newest last."""
+    path = Path(section_path or SECTION)
+    try:
+        state = json.loads(path.with_name("practice-state.json").read_text())
+    except (OSError, ValueError):
+        state = {}
+    out = {"click": state.get("click", "off"), "trainer": bool(state.get("trainer", False)),
+           "latency_ms": state.get("latency_ms"),
+           "clean_run": CLEAN_RUN, "bars": [], "steady": False, "grid": False, "loop": None, "passes": [],
+           "speed": None}
+    try:
+        s = load_section(path)
+    except SectionError:
+        return out
+    key = section_key(s)
+    out["speed"] = state.get("speeds", {}).get(key, SPEED_START)
+    out["loop"] = state.get("loops", {}).get(key)
+    g = pc.cached_grid(s, path.with_name("grids"))
+    if g is not None:
+        out.update(grid=True, steady=bool(g.get("steady")), bars=[round(b, 3) for b in pc.bars(g, s)])
+    try:
+        lines = path.with_name("practice-log.jsonl").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("key") == key:
+            out["passes"].insert(0, {k: e.get(k) for k in ("t", "speed", "loop", "score", "clean", "hit", "expected",
+                                                            "timing", "bars")})
+            if len(out["passes"]) >= history:
+                break
+    return out
+
+
 def select(section_id, section_path=None):
     """Make a library Section the current one (section.json, written atomically). -> the Section."""
     path = Path(section_path or SECTION)
@@ -200,6 +242,50 @@ def gain_for(lufs, peak):
     return round(min(LEVEL_LUFS - lufs, PEAK_CEILING_DB - peak), 1)
 
 
+CLICK_MODES = ("off", "count-in", "on")
+CLEAN_RUN = 3     # clean passes in a row at one speed before the trainer speeds it up a step
+LATENCY_AGREE, LATENCY_SPREAD_MS, LATENCY_CONFIDENCE = 3, 15.0, 0.1  # learning the rig's capture latency
+PASSES_KEPT = 12  # the last passes' DI kept per Section (shorts/passes/), to hear back
+CLICK_PEAK = 0.35  # -9 dBFS before the Section's gain: about as loud as the levelled song's beat
+
+
+def sample_rate(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=30).stdout.strip()
+    return int(out) if out.isdigit() and int(out) >= 8000 else 48000  # ffprobe says 0 for a non-audio file
+
+
+def click_track(grid, cue, end, path, mode="on", sr=48000, shift=0.0):
+    """A click on the song's own beats (studio_analysis.grid, experiments D60) as a FLAC on the
+    Record's timeline: silence, then a 25 ms blip on each beat, higher on bar 1. mpv mixes it in
+    before the time-stretch, so it stays on the drums at any speed and loops with the Section.
+    `sr` must be the played file's own rate: mpv mixes a track at another rate ~30 ms off (D60).
+    mode "count-in": only the beats before the first note (the Section's run-in). The grid is in
+    the Record's time; `shift` (s) moves it onto another file's (a Backing runs stem_lag late). -> path."""
+    import numpy as np
+    beats = [b for b in grid.get("beats", []) if cue - 0.01 <= b <= end]
+    if mode == "count-in":
+        first = grid.get("first_note", cue)
+        beats = [b for b in beats if b < first - 0.05]
+    downs = set(round(b, 3) for b in grid.get("downbeats", []))
+    n = int((end + 1.0) * sr)
+    y = np.zeros(n, dtype=np.int16)
+    t = np.arange(int(0.025 * sr)) / sr
+    for b in beats:
+        f = 1760.0 if round(b, 3) in downs else 1320.0
+        blip = (CLICK_PEAK * 32767 * np.sin(2 * np.pi * f * t) * np.exp(-t / 0.006)).astype(np.int16)
+        i = int(round((b + shift) * sr))
+        y[i:i + len(blip)] = blip[:max(0, min(len(blip), n - i))]
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp" + path.suffix)
+    codec = "flac" if path.suffix == ".flac" else "pcm_s16le"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(sr), "-ac", "1", "-i", "-",
+                    "-c:a", codec, str(tmp)], input=y.tobytes(), check=True, timeout=120)
+    tmp.replace(path)
+    return path
+
+
 def jack_ao():
     """mpv's output: the JACK graph at the rig's quantum, into the interface the rig plays through."""
     import qtractor_rig
@@ -228,8 +314,13 @@ class Mpv:
     """One player: loops the Section (Practice) or plays it once from the cue to the end (a Take).
     `ao`: (mpv args, extra env); tests pass a silent one."""
 
-    def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None, loop=True, paused=False):
+    def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None, loop=True, paused=False, click=None):
         args, env = ao if ao is not None else jack_ao()
+        if click:  # mixed in before the stretch, so it keeps to the beat at any speed (D60); its own level,
+            # not the Record's gain (that --af applies to the mix)
+            args = [*args, f"--audio-files={click}",
+                    f"--lavfi-complex=[aid2]volume={-gain_db}dB[c];[aid1][c]amix=inputs=2:normalize=0[ao]"]
+        self._cmd_lock = threading.Lock()
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
         self.sock = Path(sock or runtime / f"fcb-practice-{os.getpid()}.sock")
         self.sock.unlink(missing_ok=True)
@@ -254,6 +345,17 @@ class Mpv:
         raise RuntimeError(f"mpv didn't start{': ' + err[-1] if err else ''}")
 
     def command(self, *cmd):
+        with self._cmd_lock:  # the worker and the pass watcher both ask
+            return self._command(cmd)
+
+    def position(self):
+        """Where in the Record it is (s), or None."""
+        try:
+            return self.command("get_property", "time-pos")
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    def _command(self, cmd):
         self._conn.write((json.dumps({"command": list(cmd)}) + "\n").encode())
         self._conn.flush()
         while True:
@@ -339,7 +441,8 @@ class Practice:
     starting mpv, the transport and the Angles happen on a worker thread, in order.
     `notify(text)` reports what happens later: a Take ending, an Angle dropping, an error."""
 
-    def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None, cue=None):
+    def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None, cue=None,
+                 grid_runner=None, capture=None, scorer=None):
         self.section_path = Path(section or SECTION)
         # a camera dropping mid-Take is heard as well as shown (two beeps in the headphones); only
         # with the real player, so a test never beeps
@@ -353,6 +456,22 @@ class Practice:
         self.player = self.section = self.take = None
         self.on = False
         self.speed = SPEED_START
+        # coaching (D60): the beat grid, clicks, passes heard and scored. Only the real player
+        # listens to the guitar and scores by default (coach.py, D59); tests pass their own.
+        real = player is Mpv and ao is None
+        self.grids_dir = self.section_path.with_name("grids")
+        self.clicks_dir = self.section_path.with_name("clicks")  # a few small FLACs, pruned
+        self.passes_dir = self.section_path.with_name("passes")
+        self.log_path = self.section_path.with_name("practice-log.jsonl")
+        self.grid_runner = grid_runner or subprocess.run
+        self.capture_cls = capture or pc.Capture
+        self.scorer = scorer if scorer is not None else (pc.default_scorer if real and pc.scorer_available() else None)
+        self.passes = self.capture = None
+        self.now = {}
+        self._fetching, self._rates = set(), {}
+        self._scoring = threading.Lock()
+        self._clean_run, self._clean_at = 0, None
+        self._lat = []
         self._lock = threading.Lock()
         self._take_lock = threading.Lock()
         self._jobs = queue.Queue()
@@ -365,7 +484,8 @@ class Practice:
     def press(self, action, arg=None):
         """SW1-5 ("practice", "slower", "faster", "record", "discard"), or from GuitarMood:
         ("select", id), ("hear", "song"/"backing"), ("next",), ("stop",) (the studio previews),
-        ("angles",) (the CAMERAS panel saved angles.json)."""
+        ("angles",) (the CAMERAS panel saved angles.json), and the coaching: ("click", "off"/"count-in"/
+        "on"), ("loop", "i-j" bars from 0, or "" for the whole Section), ("trainer", "on"/"off")."""
         if action == "record":
             return self._record_press()
         if action == "discard":
@@ -374,6 +494,16 @@ class Practice:
             action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
+        if action in ("click", "loop", "trainer", "latency"):  # GuitarMood's coaching controls
+            return self._coach_press(action, arg)
+        if action == "grid":  # GuitarMood wants the current Section's bars, Practice on or not
+            try:
+                s = self.section or load_section(self.section_path)
+            except SectionError as e:
+                return f"Bars: {e}"
+            if pc.cached_grid(s, self.grids_dir) is None:
+                self._fetch_grid(s)
+            return f"Finding the bars in {s['name']}"
         if action == "angles":  # GuitarMood's CAMERAS panel saved angles.json
             self._jobs.put((self._close_angles,))
             self._jobs.put((self._open_angles, None))
@@ -590,19 +720,221 @@ class Practice:
             return
         record = self._playing(s)[0]
         gain = self._gain(s, record)
-        self.player = self.player_cls(record, s["cue"], s["end"], speed, gain, ao=self.ao)
+        a, first, b = s["cue"], s.get("first_note", s["cue"]), s["end"]
+        loop = self._loop_of(s)
+        mode = self.click_mode()
+        grid = pc.cached_grid(s, self.grids_dir)
+        if grid is None and (loop or mode != "off"):
+            self._fetch_grid(s)  # in the background; the loop restarts with them once it's here
+        note = None
+        if grid is not None and loop:
+            try:
+                a, first, b = pc.loop_range(grid, s, loop)
+            except ValueError as e:
+                note = f"Loop: {e}"
+        click = None
+        if grid is not None and mode != "off":
+            if grid.get("steady"):
+                click = self._click(s, grid, record, a, first, b, mode)
+            else:
+                note = "No steady beat in this Section, so no click: its run-in counts you in"
+        self.player = self.player_cls(record, a, b, speed, gain, ao=self.ao, **({"click": click} if click else {}))
         self.link()
         if not self.on:
             self._stop()
+            return
+        self.now = {"key": section_key(s), "section": s, "a": a, "first": first, "b": b, "loop": loop}
+        self._listen(speed)
+        if note:
+            self.notify(note)
 
     def _set_speed(self, speed):
         if self.player is not None and self.player.alive():
             self.player.set_speed(speed)
+            if self.passes is not None:
+                self.passes.speed_changed(speed)
 
     def _stop(self):
+        if self.passes is not None:
+            self.passes.close()
+            self.passes = None
         if self.player is not None:
             self.player.close()
             self.player = None
+        if not self.on and self.capture is not None:  # Practice is off (or a Take): stop listening too
+            self.capture.close()
+            self.capture = None
+
+    # ---- coaching (practice_coach, experiments D60): click, bar loops, each pass scored
+    def click_mode(self):
+        m = self._state().get("click", "off")
+        return m if m in CLICK_MODES else "off"
+
+    def trainer_on(self):
+        return bool(self._state().get("trainer", False))
+
+    def _loop_of(self, s):
+        loop = self._state().get("loops", {}).get(section_key(s))
+        return list(loop) if loop else None
+
+    def _fetch_grid(self, s):
+        key = section_key(s)
+        with self._lock:
+            if key in self._fetching:
+                return
+            self._fetching.add(key)
+
+        def run():
+            try:
+                self.notify(f"Finding the beat in {s['name']} (the first time takes a minute)")
+                g = pc.fetch_grid(s, self.grids_dir, run=self.grid_runner)
+                n = len(pc.bars(g, s))
+                self.notify(f"{n} bars in {s['name']}" + ("" if g.get("steady") else " · no steady beat for a click")
+                            if n else f"No bars found in {s['name']}")
+            except Exception as e:  # noqa: BLE001 - said, and Practice goes on without it
+                self.notify(f"Couldn't find the beat: {e}")
+                return
+            finally:
+                with self._lock:
+                    self._fetching.discard(key)
+            if self.on and self.section is not None and section_key(self.section) == key:
+                self._jobs.put((self._start, dict(self.section), self.speed))
+        threading.Thread(target=run, daemon=True, name="practice-grid").start()
+
+    def _click(self, s, grid, record, a, first, b, mode):
+        shift = grid.get("stem_lag", 0.0) if str(record) != str(s["record"]) else 0.0  # a Backing runs late (D60)
+        sr = self._rates.get(str(record)) or self._rates.setdefault(str(record), sample_rate(record))
+        name = hashlib.sha1(json.dumps([str(record), section_key(s), mode, a, first, b, shift, sr,
+                                        grid.get("beats", [])[:3]]).encode()).hexdigest()[:16]
+        path = self.clicks_dir / f"{name}.flac"
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            for old in sorted(path.parent.glob("*.flac"), key=lambda f: f.stat().st_mtime)[:-8]:
+                old.unlink(missing_ok=True)  # a few kept, not one per tweak forever
+            click_track({**grid, "first_note": first}, a, b, path, mode, sr=sr, shift=shift)
+        return path
+
+    def _listen(self, speed):
+        if self.scorer is None or not hasattr(self.player, "position"):
+            return
+        if self.capture is None or not self.capture.alive():
+            try:
+                self.capture = self.capture_cls()
+            except (OSError, RuntimeError, SystemExit) as e:
+                self.notify(f"Scoring off: can't hear the guitar ({e})")
+                self.scorer = None
+                return
+        now = dict(self.now)
+        self.passes = pc.Passes(self.player, now["a"], speed, lambda t0, t1, sp: self._pass_heard(now, t0, t1, sp))
+
+    def _pass_heard(self, now, t0, t1, speed):
+        """A pass went round (the watcher's thread): score it on its own thread, one at a time."""
+        if not self._scoring.acquire(blocking=False):
+            return  # still scoring the last one: this one goes unscored
+        threading.Thread(target=self._score, args=(now, t0, t1, speed), daemon=True, name="practice-score").start()
+
+    def _score(self, now, t0, t1, speed):
+        try:
+            time.sleep(0.4)  # the pass's last samples arrive
+            x = self.capture.between(t0, t1) if self.capture is not None else []
+            if len(x) < 0.8 * (t1 - t0) * pc.SR or pc.level_dbfs(x) < pc.QUIET_DBFS:
+                return  # not all heard, or listened to rather than played
+            s = now["section"]
+            folder = self.passes_dir / slug(s["name"])
+            wav = pc.write_wav(folder / f"{time.strftime('%Y%m%d-%H%M%S')}.wav", x)
+            for old in sorted(folder.glob("*.wav"))[:-PASSES_KEPT]:
+                old.unlink(missing_ok=True)
+            pinned = self._state().get("latency_ms")
+            r = self.scorer(wav, {**s, "cue": now["a"], "first_note": now["first"], "end": now["b"]}, speed,
+                            latency_ms=pinned)
+            if pinned is None:
+                self._learn_latency(r)
+            self._passed(now, speed, r)
+        except Exception as e:  # noqa: BLE001 - said; Practice goes on
+            self.notify(f"Score: {e}")
+        finally:
+            self._scoring.release()
+
+    def _learn_latency(self, r):
+        """The rig's capture latency is the same every pass (the player's sound out, the guitar back
+        in: one PipeWire graph, one quantum), but in a riff that repeats every 16th the scorer can
+        find it a 16th off (D60). So it's learned once: LATENCY_AGREE confident passes in a row that
+        agree within LATENCY_SPREAD_MS, then kept and given to every score after."""
+        lat, conf = r.get("latency_ms"), r.get("latency_confidence")
+        if lat is None or conf is None or conf < LATENCY_CONFIDENCE:
+            self._lat = []
+            return
+        self._lat = (self._lat + [float(lat)])[-LATENCY_AGREE:]
+        if len(self._lat) == LATENCY_AGREE and max(self._lat) - min(self._lat) <= LATENCY_SPREAD_MS:
+            pinned = round(sorted(self._lat)[LATENCY_AGREE // 2], 1)
+            self._remember_value("latency_ms", pinned)
+            self.notify(f"Latency learned: {pinned:+.0f} ms (every score uses it from now on)")
+
+    def _passed(self, now, speed, r):
+        """Log the pass; with the trainer on, CLEAN_RUN clean passes in a row speed it up a step."""
+        entry = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "section": current_id(now["section"], self.section_path),
+                 "name": now["section"]["name"], "key": now["key"], "speed": speed, "loop": now["loop"],
+                 **{k: r.get(k) for k in ("score", "clean", "expected", "hit", "missed", "extra", "timing", "pitch_ok",
+                                          "latency_ms", "bars")}}
+        try:
+            with self.log_path.open("a") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError as e:
+            self.notify(f"Practice: couldn't log the pass ({e})")
+        clean = bool(r.get("clean"))
+        self._clean_run = self._clean_run + 1 if clean and self._clean_at == (now["key"], speed) else int(clean)
+        self._clean_at = (now["key"], speed)
+        text = f"{r.get('score', '?')} · {'clean' if clean else 'not clean'}"
+        if self.trainer_on() and self.on and self.section is not None and section_key(self.section) == now["key"]:
+            if self._clean_run >= CLEAN_RUN and abs(self.speed - speed) < 1e-6:
+                new = clamp_speed(speed + SPEED_STEP)
+                self._clean_run = 0
+                if new > speed:
+                    self.speed = new
+                    self._jobs.put((self._set_speed, new))
+                    self._remember("speeds", now["key"], new)
+                    text = f"{CLEAN_RUN} clean in a row · {pct(speed)} → {pct(new)}"
+                else:
+                    text = f"{CLEAN_RUN} clean at full speed: SW4 records a Take"
+            else:
+                text += f" · {self._clean_run}/{CLEAN_RUN} at {pct(speed)}"
+        self.notify(f"Pass · {text}")
+
+    def _coach_press(self, action, arg):
+        if action == "click":
+            if arg not in CLICK_MODES:
+                return f"Click: {arg!r}? (off, count-in or on)"
+            self._remember_value("click", arg)
+            text = {"off": "Click off", "count-in": "Click: a count-in only", "on": "Click on"}[arg]
+        elif action == "latency":  # forget the learned latency: the next passes learn it again
+            self._write(lambda st: st.pop("latency_ms", None), "latency")
+            self._lat = []
+            return "Latency: learning it again from the next passes"
+        elif action == "trainer":
+            on = arg in ("on", True, "1", "true")
+            self._remember_value("trainer", on)
+            self._clean_run = 0
+            return f"Speed trainer {'on' if on else 'off'}" + (f": {CLEAN_RUN} clean passes speed it up {pct(SPEED_STEP)}" if on else "")
+        else:  # loop: "i-j" (bars, from 0), or "" for the whole Section
+            try:
+                s = self.section or load_section(self.section_path)
+            except SectionError as e:
+                return f"Loop: {e}"
+            key = section_key(s)
+            if not arg:
+                self._write(lambda st: st.setdefault("loops", {}).pop(key, None), "loop")
+                text = f"Loop: all of {s['name']}"
+            else:
+                try:
+                    i, j = (int(x) for x in str(arg).split("-"))
+                    assert 0 <= i <= j
+                except (ValueError, AssertionError):
+                    return f"Loop: {arg!r}? (bars as 3-4)"
+                self._remember("loops", key, [i, j])
+                text = f"Loop: bars {i + 1}–{j + 1}" if i != j else f"Loop: bar {i + 1}"
+        if self.on and self.section is not None:
+            self._jobs.put((self._start, dict(self.section), self.speed))
+        return text
 
     # ---- a Take (worker thread)
     def _record(self, t):
