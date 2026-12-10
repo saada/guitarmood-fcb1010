@@ -29,7 +29,9 @@ Window {
     property bool vibeOpen: false
     property bool shortsOpen: false
     property bool studioOpen: false
+    property bool camerasOpen: false
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
+                                   || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
     function retune(step) {  // [ and ]: one choice down / up
         if (!pitch) return
@@ -94,7 +96,8 @@ Window {
     Shortcut { sequence: "V"; enabled: !win.typing; onActivated: win.vibeOpen = !win.vibeOpen }
     Shortcut { sequence: "S"; enabled: !win.typing && !win.studioOpen; onActivated: win.shortsOpen = !win.shortsOpen }
     Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: { win.shortsOpen = false; win.studioOpen = !win.studioOpen } }
-    Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen; onActivated: win.shortsOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen; onActivated: win.shortsOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.camerasOpen && !win.typing; onActivated: win.camerasOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
 
@@ -699,6 +702,44 @@ Window {
         c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
         onClose: win.shortsOpen = false
         onOpenStudio: { win.shortsOpen = false; win.studioOpen = true }
+        onOpenCameras: { win.shortsOpen = false; win.camerasOpen = true }
+    }
+
+    // ------------------------------------------------------------------ the cameras (angles.json)
+    CamerasPanel {
+        anchors.fill: parent
+        visible: win.camerasOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onVisibleChanged: visible ? cameras.open() : cameras.close()
+        onClose: win.camerasOpen = false
+    }
+
+    // ------------------------------------------------------------------ what Practice says, while its panel is closed
+    Rectangle {
+        id: toast
+        property string text: ""
+        readonly property bool bad: /dropped|didn't start|isn't reaching|failed/i.test(text)
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 * win.u }
+        width: Math.min(parent.width - 40 * win.u, toastText.implicitWidth + 40 * win.u)
+        height: toastText.implicitHeight + 22 * win.u
+        radius: 10 * win.u
+        visible: opacity > 0
+        opacity: 0
+        z: 50
+        color: bad ? Qt.rgba(win.c.red.r, win.c.red.g, win.c.red.b, 0.92) : Qt.rgba(win.c.background.r, win.c.background.g, win.c.background.b, 0.95)
+        border.width: Math.max(1, 2 * win.u); border.color: bad ? win.c.bright_red : win.c.cyan
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Text { id: toastText; anchors.centerIn: parent; text: toast.text; color: toast.bad ? win.c.darker_background : win.c.bright_foreground
+               font { family: rig.font; pixelSize: 17 * win.u; bold: true } }
+        Timer { id: toastTimer; interval: toast.bad ? 7000 : 4000; onTriggered: toast.opacity = 0 }
+        Connections {
+            target: rig
+            function onShortsChanged() {
+                var t = rig.shorts && rig.shorts.text ? rig.shorts.text : ""
+                if (t && t !== toast.text && !win.shortsOpen) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
+                else if (!t) toast.text = ""
+            }
+        }
     }
 
     // ------------------------------------------------------------------ the song studio

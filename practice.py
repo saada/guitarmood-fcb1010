@@ -289,6 +289,23 @@ class Mpv:
         self.sock.unlink(missing_ok=True)
 
 
+def headphone_cue():
+    """Two short beeps in the headphones (the interface the rig plays through), not waited for."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "guitarmood/cue-dropped.wav"
+    try:
+        if not cache.exists():
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                            "aevalsrc='0.25*sin(2*PI*1320*t)*lt(mod(t\\,0.22)\\,0.11)':d=0.44:s=48000",
+                            "-ac", "2", str(cache)], check=True, timeout=10)
+        args, env = jack_ao()
+        subprocess.Popen(["mpv", "--no-config", "--no-video", "--no-terminal", *args, str(cache)],
+                         env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, subprocess.SubprocessError):
+        pass  # the warning is still on screen
+
+
 class QtractorTransport:
     """The rig's recorder: Qtractor's armed tracks (Rig Print, DI, Record Print) via MMC."""
 
@@ -322,8 +339,11 @@ class Practice:
     starting mpv, the transport and the Angles happen on a worker thread, in order.
     `notify(text)` reports what happens later: a Take ending, an Angle dropping, an error."""
 
-    def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None):
+    def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None, cue=None):
         self.section_path = Path(section or SECTION)
+        # a camera dropping mid-Take is heard as well as shown (two beeps in the headphones); only
+        # with the real player, so a test never beeps
+        self.cue = cue if cue is not None else (headphone_cue if player is Mpv and ao is None else (lambda: None))
         self.state_path = self.section_path.with_name("practice-state.json")
         self.takes_dir = self.section_path.with_name("takes")
         self.notify = notify or (lambda text: None)
@@ -344,7 +364,8 @@ class Practice:
     # ---- the switches (router thread: no waiting here)
     def press(self, action, arg=None):
         """SW1-5 ("practice", "slower", "faster", "record", "discard"), or from GuitarMood:
-        ("select", id), ("hear", "song"/"backing"), ("next",), ("stop",) (the studio previews)."""
+        ("select", id), ("hear", "song"/"backing"), ("next",), ("stop",) (the studio previews),
+        ("angles",) (the CAMERAS panel saved angles.json)."""
         if action == "record":
             return self._record_press()
         if action == "discard":
@@ -353,6 +374,10 @@ class Practice:
             action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
+        if action == "angles":  # GuitarMood's CAMERAS panel saved angles.json
+            self._jobs.put((self._close_angles,))
+            self._jobs.put((self._open_angles, None))
+            return "Cameras: reloading angles.json"
         if action == "stop":  # the studio's preview is about to play: the loop stops, nothing else changes
             return self._toggle() if self.on else "Practice is off"
         if action == "practice":
@@ -598,6 +623,7 @@ class Practice:
                 except OSError as e:
                     t["dropped"].append(a.name)
                     self.notify(f"Take {t['n']}: the {a.name} Angle didn't start ({e})")
+                    self.cue()
             self.player = self.player_cls(s["record"], s["cue"], s["end"], 1.0, gain, ao=self.ao, loop=False, paused=True)
             if not self.link():
                 self.notify(f"Take {t['n']}: the song isn't reaching the Record Print (is the rig up?)")
@@ -625,6 +651,7 @@ class Practice:
                 if a.name not in t["dropped"] and a.dropped():
                     t["dropped"].append(a.name)
                     self.notify(f"Take {t['n']}: the {a.name} Angle dropped (SW5 discards; the Short can do without it)")
+                    self.cue()
             if not player.alive():
                 with self._take_lock:
                     if t["state"] == "recording":
