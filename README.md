@@ -326,6 +326,18 @@ that drops in its status line.
 - **BRIO:** it sits on a USB 2.0 hub, so it gives 1920x1080 MJPEG at 30 fps at most (no 4K). Mount it on
   its side and the Wide Angle is a full 1080x1920 picture. Its mic is read from ALSA, only for sync.
 
+### Publishing a Short
+
+`uv run youtube.py publish TAKE_DIR` uploads a rendered Keeper's `short.mp4` to your guitar channel as
+**private**, titled like `Dream Theater – In the Name of God (Unison, Part 1)` with `#guitar #dreamtheater
+#johnpetrucci` under it. It also sets `thumb.jpg` as the thumbnail, adds the Short to "Dream Theater playthroughs",
+comments "Which section next?", writes `youtube.json` and sends a notification. You make it public in the
+YouTube app, and pin the comment there with one tap (the API can't pin). `--dry-run` shows what it would send.
+**Once:** `uv run youtube.py setup-help` walks you through a Google Cloud OAuth client (Personal mode, Desktop
+app, about 10 minutes, free). Save its JSON as `~/.config/guitarmood/youtube/client_secret.json`, then run
+`uv run youtube.py auth` and check `status`. Since 2 November 2026 YouTube no longer locks uploads from
+unverified API projects to private, so private-then-public works. A custom thumbnail needs a verified channel.
+
 ### Song recipes
 
 Maiden songs all play on bank 1, which has the Brave New World / Dance of Death tone.
