@@ -254,6 +254,16 @@ it again only focuses the window, so there is never a second rig.
   and the footer says why. `GUITARMOOD_NO_BUILD=1` skips it.
 - **Clean shutdown:** closing the window, logging out (SIGTERM) or Ctrl-C all close the
   tuner, save the session (SIGUSR1) and quit Qtractor.
+- **Health strip (footer):** while the rig runs, three dots show whether it's playing right
+  (`health.py`, from the same evidence as "Measure, then claim"):
+  - **AUDIO** gives Qtractor's share of each cycle (B/Q) and its dropouts in the last minute,
+    from one persistent `pw-top -b`. It turns amber at 70 % or 1 dropout, and red at 90 % or 5.
+  - **PRESET** turns amber when a preset change logs no `Loaded preset:` line in TONE3000's log
+    within 2.5 s. GuitarMood reads only those lines, because the folder holds sign-in tokens.
+  - **DISK** shows the space free for recordings, amber under 5 GB and red under 1 GB. It's shown
+    even with the rig off when space is low.
+
+  A problem's words show in the footer's status line, and hovering a dot shows its detail.
 
 Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.log`):
 `cd guitarmood && uv run --group dev pytest`.

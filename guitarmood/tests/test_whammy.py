@@ -357,9 +357,9 @@ def test_the_whammys_stream_only_moves_the_pedal_readouts():
 
     for ev in [("pb", 0, 4000),
                ("whammy", True, True, -3.0, -12.0, 80), ("cc", 0, qr.CC_WAH_SWEEP, 70)]:
-        b = SimpleNamespace(rig=Rig(), _pedal_dirty=False, _dirty=False)
+        b = SimpleNamespace(rig=Rig(), _pedal_dirty=False, _dirty=False, fcb_setup=None, health=None)
         gm_app.Bridge._on_event(b, ev)
         assert b._pedal_dirty and not b._dirty, ev
-    b = SimpleNamespace(rig=Rig(), _pedal_dirty=False, _dirty=False)
+    b = SimpleNamespace(rig=Rig(), _pedal_dirty=False, _dirty=False, fcb_setup=None, health=None)
     gm_app.Bridge._on_event(b, ("pc", 0, 3))
     assert b._dirty

@@ -551,18 +551,52 @@ Window {
                     }
                     Text {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: Math.min(implicitWidth, 380 * win.u)
                         text: win.status.warning ? "⚠ " + win.status.warning
                               : win.status.routerWarning ? "⚠ " + win.status.routerWarning
+                              : health.state.warning ? "⚠ " + health.state.warning
+                              : healthStrip.hover ? healthStrip.hover
                               : win.pitchLine() || win.status.detail || ""
-                        color: win.status.warning || win.status.routerWarning || (win.pitch && win.pitch.phase === "error") ? win.c.orange
+                        color: win.status.warning || win.status.routerWarning || health.state.warning || (win.pitch && win.pitch.phase === "error") ? win.c.orange
                                : win.pitch && win.pitch.phase === "applying" ? win.yellow : win.c.dark_foreground
                         font { family: rig.font; pixelSize: 14 * win.u }
                         elide: Text.ElideRight
                     }
-                    Text {
+                    Row {  // the health strip: audio dropouts and load, did the preset load, disk
+                        id: healthStrip
+                        readonly property var h: health.state
+                        property string hover: ""  // a dot's detail while the mouse is on it
+                        function hue(level) { return level === "bad" ? win.c.red : level === "warn" ? win.c.orange
+                                                     : level === "ok" ? win.c.green : win.c.dark_foreground }
+                        spacing: 12 * win.u
+                        visible: (h.rig && h.rig.level !== "off") || (h.disk && h.disk.level !== "ok")
+                        Repeater {
+                            model: [
+                                { k: "audio", t: healthStrip.h.audio && healthStrip.h.audio.load !== null && healthStrip.h.audio.load !== undefined
+                                                 ? "AUDIO " + healthStrip.h.audio.load + "%" + (healthStrip.h.audio.xruns ? " · " + healthStrip.h.audio.xruns + " drop" : "") : "AUDIO" },
+                                { k: "preset", t: "PRESET" },
+                                { k: "disk", t: healthStrip.h.disk && healthStrip.h.disk.free_gb !== undefined ? "DISK " + Math.round(healthStrip.h.disk.free_gb) + " GB" : "DISK" }
+                            ]
+                            Text {
+                                required property var modelData
+                                readonly property var part: healthStrip.h[modelData.k] || {}
+                                visible: modelData.k === "disk" || healthStrip.h.rig.level !== "off"
+                                text: "● " + modelData.t
+                                color: healthStrip.hue(part.level)
+                                font { family: rig.font; pixelSize: 12 * win.u; bold: part.level === "bad" }
+                                HoverHandler { onHoveredChanged: healthStrip.hover = hovered ? (parent.part.detail || "") : "" }
+                            }
+                        }
+                    }
+                    Text {  // the key hints give way first when the footer is crowded
                         text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · close to stop the rig"
                         color: win.c.dark_foreground
                         font { family: rig.font; pixelSize: 14 * win.u }
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: implicitWidth
+                        Layout.minimumWidth: 0
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideLeft
                     }
                 }
             }
