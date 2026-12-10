@@ -1,0 +1,17 @@
+test,variant,speed,value_cents,spread_cents,note
+spectrum_shift,rb_100,1.00,0.0,0.8,Rubber Band finer (Practice's D54 chain) vs plain decode; ITNOG Backing 8:36.6 +20 s
+spectrum_shift,rb_75,0.75,2.7,23.6,one stray 2 s window (+91 c) carries the spread
+spectrum_shift,rb_50,0.50,-0.5,1.0,
+spectrum_shift,rb_50_faster,0.50,-0.6,1.0,engine=faster
+spectrum_shift,rb_50_pitch-quality,0.50,-0.5,1.0,pitch=quality
+spectrum_shift,rb_50_smoothing_long,0.50,-0.5,1.0,smoothing=on window=long
+spectrum_shift,scaletempo2_50,0.50,-0.6,1.0,WSOLA (Chromium's)
+record_tuning,in-the-name-of-god.mp3,1.00,3.0,,whole song vs A440 (median of 30 s parts +4)
+record_tuning,as-i-am.mp3,1.00,1.0,,whole song vs A440 (median of 30 s parts +1)
+record_tuning,itnog.no-guitar-no-vocals.flac,1.00,3.0,,whole song vs A440 (median of 30 s parts 0)
+bass_flutter_p90,rb_100,1.00,0.00,,pyin on the Demucs bass stem; 10 c pitch resolution
+bass_flutter_p90,rb_50,0.50,3.20,,
+bass_flutter_p90,rb_50_window-short,0.50,4.00,,
+bass_flutter_p90,rb_50_faster,0.50,4.77,,
+bass_flutter_p90,scaletempo2_50,0.50,2.42,,
+bass_offset_from_ET,all,,-2.5,,every variant
