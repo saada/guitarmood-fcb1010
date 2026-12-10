@@ -2170,3 +2170,21 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **Real iPhones over Wi-Fi:** Moblin's HEVC bitrate, SRT loss and reconnects. The bench is localhost only.
   - **Sync of video to audio:** each Angle's clock against the rig's. The render step will align them from a sound both share: the BRIO mic, and each phone's own audio track, against the Record Print.
   - The BRIO through the recorder (not opened here: it may be in use).
+
+## D56 — "Slowed down it goes slightly out of tune": Rubber Band out, WSOLA (YouTube's) in
+
+*Scripts:* `d56/tune_bench.py` (renders through mpv offline: nothing plays), `d56/tune_shift.py`, `d56/flutter.py`, `d56/record_tuning.py` → `d56/results.csv`.
+
+- **Question:** the owner: Practice at 50 % sounds "slightly out of tune", and "YouTube does a better job when slowing down". Is the slowdown detuning?
+- **Method:**
+  - 20 s of the In the Name of God Backing (8:36.6), rendered through mpv at 100 / 75 / 50 %: Practice's chain (Rubber Band `finer`), its other settings (`faster`, `pitch=quality`, smoothing + long window), and `scaletempo2`.
+  - Each render's pitch shift: the lag that best aligns its long-term spectrum (CQT, 10 cents per bin) with a plain decode's.
+  - The records' own tuning against A440, over whole songs.
+  - Flutter on held notes of the Demucs bass stem (pyin).
+- **Result:**
+  - **No detune:** Rubber Band shifts by −0.5 c at 50 % (0.0 c at 100 %), whatever its settings; scaletempo2 −0.6 c.
+  - **No flat record:** In the Name of God is +3 c, As I Am +1 c. A single 20 s excerpt read −10 c, which a whole-song measure doesn't support.
+  - **Flutter** on the bass stays under the detector's 10-cent steps (90th percentile 2.4–4.8 c at 50 %).
+  - The owner, asked by ear: only when slowed, and YouTube sounds better. In the browser, YouTube slows with Chromium's WSOLA, and mpv's `scaletempo2` is a port of it.
+- **Conclusion:** the pitch was never off; Rubber Band's phase vocoder smears attacks and chords at 50 %, and that reads as "out of tune". Practice now stretches with **scaletempo2** (`practice.STRETCH`; `SHORTS_STRETCH=rubberband` brings D54's back). D54's bench already showed scaletempo2 keeps 440.0 Hz and the right lengths at 50–100 %.
+- **Not measured yet:** the owner's ear on scaletempo2 at 50 % (the deciding test), and transients, where WSOLA can stutter on drums.

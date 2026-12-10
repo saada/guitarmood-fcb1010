@@ -31,8 +31,10 @@ and GuitarMood's SHORTS panel make one of them the current Section. Song or Back
 Section's speed, are remembered in practice-state.json; the speed is shared by song and Backing.
 
 The player is mpv on the JACK graph, beside Qtractor and at its quantum, wired to the interface
-Qtractor plays through: it never passes through the rig. Rubber Band does the time-stretch (D54:
-a 440 Hz tone stays 440.0 Hz at 50 %). The Record is levelled to LEVEL_LUFS over the Section, so a
+Qtractor plays through: it never passes through the rig. scaletempo2 does the time-stretch: mpv's
+port of Chromium's WSOLA, what YouTube slows with in the browser. Rubber Band (D54) kept the pitch
+just as exactly, but the owner heard it go "slightly out of tune" slowed down, and YouTube didn't
+(D56: both within 1 cent; Rubber Band's phase vocoder smears, WSOLA splices). The Record is levelled to LEVEL_LUFS over the Section, so a
 loud master sits under the rig's -14/-15 LUFS presets, never above a -1 dBFS peak.
 
   uv run practice.py section FILE CUE END [NAME]   set the Section (CUE/END: seconds or m:ss)
@@ -60,6 +62,7 @@ SECTION = Path(os.environ.get("SHORTS_SECTION", "~/Music/fcb-rig/shorts/section.
 SPEED_MIN, SPEED_MAX, SPEED_STEP, SPEED_START = 0.50, 1.00, 0.05, 0.50
 LEVEL_LUFS = -16.0  # the Record in the headphones: 1-2 LU under the rig's levelled presets (D22)
 PEAK_CEILING_DB = -1.0
+STRETCH = os.environ.get("SHORTS_STRETCH", "scaletempo2")  # mpv's time-stretch filter (D56); "rubberband" was D54's
 
 
 class SectionError(Exception):
@@ -232,7 +235,7 @@ class Mpv:
         self.proc = subprocess.Popen(
             ["mpv", "--no-config", "--no-video", "--no-terminal", "--idle=no", f"--input-ipc-server={self.sock}",
              f"--start={cue}", *([f"--ab-loop-a={cue}", f"--ab-loop-b={end}", "--ab-loop-count=inf"] if loop else [f"--end={end}"]),
-             f"--speed={speed}", f"--af=rubberband,lavfi=[volume={gain_db}dB]", *(["--pause"] if paused else []),
+             f"--speed={speed}", f"--af={STRETCH},lavfi=[volume={gain_db}dB]", *(["--pause"] if paused else []),
              *args, str(record)],
             env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self._conn = None
