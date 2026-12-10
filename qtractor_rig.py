@@ -37,7 +37,9 @@ the vibe in the LEGENDS bank),
 and EXP B (CC 7, tapered by the router) to the Rig bus's Volume stage.
 
 Tracks for recording: "Rig Print" (the processed stereo rig, fed back from bus
-"Rig"), "DI" (dry guitar, muted, for re-amping) and "Backing" (drop a song here).
+"Rig"), "DI" (dry guitar, muted, for re-amping), "Record Print" (the song practice.py plays in
+the headphones, muted here because it already reaches the interface: recorded so a Take's song
+lines up sample for sample with its Rig Print and DI) and "Backing" (drop a song here).
 """
 
 import base64
@@ -64,6 +66,8 @@ import whammy
 
 SESSION_DIR = Path.home() / "Music/fcb-rig"
 SESSION = SESSION_DIR / "rig.qtr"
+RECORD_PRINT = "Record Print"  # practice.py's player (JACK client "Practice") -> an armed, muted track
+PRACTICE_PORTS = [("Practice", "out_0"), ("Practice", "out_1")]
 QTRACTOR_CONF = Path.home() / ".config/rncbc.org/Qtractor.conf"
 QUANTUM = 512  # 256 (the standalone's, L1–L4) burst xruns once OBS records alongside (experiments D36)
 
@@ -676,6 +680,7 @@ def session_xml(tails=None):
     audio_bus(audio, "Rig", "output", 2, outs=out, plugins=BUS_CHAIN)
     audio_bus(audio, "Rig Print", "input", 2, ins=[("Qtractor", "Rig/out_1"), ("Qtractor", "Rig/out_2")])
     audio_bus(audio, "Guitar In", "input", 1, ins=[GUITAR])
+    audio_bus(audio, RECORD_PRINT, "input", 2, ins=PRACTICE_PORTS)
     midi = el(devices, "midi-engine")
     fields(el(midi, "midi-control"), mmc_mode="input", mmc_device=127, spp_mode="none", clock_mode="none")
     fcb = el(midi, "midi-bus", name="FCB", mode="input")  # first MIDI input = control bus
@@ -707,7 +712,7 @@ def session_xml(tails=None):
         ps, "Clean In", [("Qtractor", "Selector/out_1"), ("Qtractor", "Selector/out_2")]), CLEAN_CHAIN, tails)
     # Armed but not monitored: silent until the transport records (MMC or the GUI).
     for name, in_bus, mute, armed in [("Rig Print", "Rig Print", False, True), ("DI", "Guitar In", True, True),
-                                      ("Backing", "Rig Print", False, False)]:
+                                      (RECORD_PRINT, RECORD_PRINT, True, True), ("Backing", "Rig Print", False, False)]:
         el(track(tracks, name, "audio", in_bus, "Master", mute=mute, record=armed), "plugins")
     ET.indent(root, " ")
     return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE qtractorSession>\n' + ET.tostring(root, encoding="unicode") + "\n"

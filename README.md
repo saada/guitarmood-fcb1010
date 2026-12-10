@@ -9,7 +9,7 @@ every sound, switch and session is generated from plain files.
   **`fcb_router.py`** maps its addresses live, so a layout change never needs a flash.
 - **`tone3000.py`** builds the presets from `rigs/*.json` and `rigs/tone.csv`;
   **`qtractor_rig.py`** generates the Qtractor session around them.
-- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged.
+- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged, and record Takes with **`angles.py`** (the cameras).
 - **`guitarmood/`** is the desktop app that starts, shows and closes the rig.
 
 The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine;
@@ -60,7 +60,7 @@ BANK 7  LEGENDS: 60s-80s guitar heroes, one song preset per switch (the last ban
           SW6 WAH      SW7 VIBE     SW8 BOOST        SW9 DELAY          SW10 TUNER
 
 BANK 9  SHORTS: practice a song's Section slowed down (two UP from Legends; the preset you picked keeps playing)
-          SW1 PRACTICE on/off   SW2 SPEED -5 %   SW3 SPEED +5 %   SW4 (Take: not yet)   SW5 (discard: not yet)
+          SW1 PRACTICE on/off   SW2 SPEED -5 %   SW3 SPEED +5 %   SW4 TAKE (then keep)   SW5 DISCARD
           SW6-SW10: the top row of the bank your preset came from
 
 EVERY BANK:  EXP A = wah sweep (CC 27)    EXP B = volume (CC 7): heel silent, toe = 0 dB = YouTube level (rock it forward to reset)
@@ -288,10 +288,30 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    wah / chorus / lead / delay / tuner, and both expression pedals work.
 3. **SW1** starts the loop at **50 %**. **SW3** speeds it up 5 %, **SW2** slows it 5 %, up to 100 %.
    The speed is remembered per Section, so the next session picks up where you stopped. SW1 again stops it.
-4. SW4 and SW5 are for recording Takes (not built yet).
+4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
+   and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
+   with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.
+   Mid-Take, SW4 = stop + keep and SW5 = stop + discard. The last kept Take of a Section is its
+   `keeper` (in `~/Music/fcb-rig/shorts/takes/<section>/`), the one the Short is made from.
 
 The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
-over the Section so the guitar sits on top; GuitarMood shows the speed in its status line.
+over the Section so the guitar sits on top; GuitarMood shows the speed, the Take and any camera
+that drops in its status line.
+
+**Cameras (once):** list them in `~/Music/fcb-rig/shorts/angles.json`; with no file a Take is audio only.
+
+```json
+[{"name": "fretboard", "kind": "srt", "port": 9001},
+ {"name": "picking",   "kind": "srt", "port": 9002},
+ {"name": "wide",      "kind": "v4l2", "device": "/dev/v4l/by-id/usb-046d_Logitech_BRIO_BFDE5894-video-index0",
+  "size": "1920x1080", "fps": 30, "audio": "hw:CARD=BRIO"}]
+```
+
+- **iPhones:** in Moblin, add an SRT stream to `srt://<this laptop's LAN IP>:9001` (the second phone 9002),
+  vertical 1080x1920 or 4K, 30 or 60 fps, HEVC, on 5/6 GHz Wi-Fi. Start streaming before you sit down:
+  the laptop listens from the Shorts bank's first press and records only during a Take.
+- **BRIO:** it sits on a USB 2.0 hub, so it gives 1920x1080 MJPEG at 30 fps at most (no 4K). Mount it on
+  its side and the Wide Angle is a full 1080x1920 picture. Its mic is read from ALSA, only for sync.
 
 ### Song recipes
 

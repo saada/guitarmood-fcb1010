@@ -11,7 +11,11 @@ from (fcb_router.Translator), and both expression pedals keep their jobs.
   SW1  Practice on/off: loop the Section from its Cue Point to its end, at the Speed it was left at
        (a new Section starts at 50 %)
   SW2  Speed -5 %   SW3  Speed +5 %   (50-100 %)
-  SW4  Record a Take / SW5 discard: not built yet (Takes are the next step of the Shorts plan)
+  SW4  Record a Take: the song from the Cue Point at full speed into the headphones, the rig's
+       Rig Print + DI + Record Print (qtractor_rig) and every Angle (angles.py), until the
+       Section's end. Then SW4 keeps it, SW5 discards it; during the Take, SW4 = stop + keep,
+       SW5 = stop + discard. Takes live in ~/Music/fcb-rig/shorts/takes/<section>/<time>/ with a
+       take.json; `keeper` points at the Section's last kept one (experiments D55).
 
 The Section is a small JSON file, ~/Music/fcb-rig/shorts/section.json (SHORTS_SECTION overrides):
 {"name": "As I Am solo", "record": "/abs/path/song.flac", "cue": 321.0, "end": 368.0}
@@ -31,6 +35,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -114,18 +119,37 @@ def jack_ao():
             {"PIPEWIRE_QUANTUM": f"{qtractor_rig.QUANTUM}/48000"})
 
 
-class Mpv:
-    """One looping player. `ao`: (mpv args, extra env); tests pass a silent one."""
+def link_record_print(timeout=3.0):
+    """Wire the player's JACK ports into Qtractor's "Record Print" bus (qtractor_rig.RECORD_PRINT),
+    so a Take records the song sample-aligned with the Rig Print and DI. Qtractor only makes its
+    bus connections at session load, before the player exists. -> True once both are linked."""
+    import qtractor_rig
+    want = [(f"{c}:{p}", f"Qtractor:{qtractor_rig.RECORD_PRINT}/in_{i + 1}")
+            for i, (c, p) in enumerate(qtractor_rig.PRACTICE_PORTS)]
+    deadline = time.monotonic() + timeout
+    while True:
+        done = [subprocess.run(["pw-link", src, dst], capture_output=True, text=True) for src, dst in want]
+        if all(r.returncode == 0 or "File exists" in r.stderr for r in done):
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
 
-    def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None):
+
+class Mpv:
+    """One player: loops the Section (Practice) or plays it once from the cue to the end (a Take).
+    `ao`: (mpv args, extra env); tests pass a silent one."""
+
+    def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None, loop=True, paused=False):
         args, env = ao if ao is not None else jack_ao()
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
         self.sock = Path(sock or runtime / f"fcb-practice-{os.getpid()}.sock")
         self.sock.unlink(missing_ok=True)
         self.proc = subprocess.Popen(
             ["mpv", "--no-config", "--no-video", "--no-terminal", "--idle=no", f"--input-ipc-server={self.sock}",
-             f"--start={cue}", f"--ab-loop-a={cue}", f"--ab-loop-b={end}", "--ab-loop-count=inf",
-             f"--speed={speed}", f"--af=rubberband,lavfi=[volume={gain_db}dB]", *args, str(record)],
+             f"--start={cue}", *([f"--ab-loop-a={cue}", f"--ab-loop-b={end}", "--ab-loop-count=inf"] if loop else [f"--end={end}"]),
+             f"--speed={speed}", f"--af=rubberband,lavfi=[volume={gain_db}dB]", *(["--pause"] if paused else []),
+             *args, str(record)],
             env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self._conn = None
         deadline = time.monotonic() + 5
@@ -157,6 +181,9 @@ class Mpv:
     def set_speed(self, speed):
         self.command("set_property", "speed", speed)
 
+    def play(self):
+        self.command("set_property", "pause", False)
+
     def alive(self):
         return self.proc.poll() is None
 
@@ -174,31 +201,69 @@ class Mpv:
         self.sock.unlink(missing_ok=True)
 
 
-class Practice:
-    """The Shorts bank's bottom row. press() decides and answers at once (it runs on the router's
-    thread); measuring the Record, starting mpv and talking to it happen on a worker thread, in order.
-    `notify(text)` reports what the worker found (a missing Record, mpv failing)."""
+class QtractorTransport:
+    """The rig's recorder: Qtractor's armed tracks (Rig Print, DI, Record Print) via MMC."""
 
-    def __init__(self, section=None, notify=None, player=Mpv, ao=None):
+    def record(self):
+        self._mmc("record", "play")
+
+    def stop(self):
+        self._mmc("stop", "record-exit")
+
+    @property
+    def session_dir(self):
+        import qtractor_rig
+        return qtractor_rig.SESSION_DIR
+
+    @staticmethod
+    def _mmc(*commands):
+        import qtractor_rig
+        try:
+            qtractor_rig.mmc(*commands)
+        except SystemExit as e:  # its CLI exits when Qtractor isn't running
+            raise RuntimeError(str(e)) from None
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "section"
+
+
+class Practice:
+    """The Shorts bank's bottom row: Practice (SW1-3) and Takes (SW4 record/keep, SW5 discard).
+    press() decides and answers at once (it runs on the router's thread); measuring the Record,
+    starting mpv, the transport and the Angles happen on a worker thread, in order.
+    `notify(text)` reports what happens later: a Take ending, an Angle dropping, an error."""
+
+    def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None):
         self.section_path = Path(section or SECTION)
         self.state_path = self.section_path.with_name("practice-state.json")
+        self.takes_dir = self.section_path.with_name("takes")
         self.notify = notify or (lambda text: None)
         self.player_cls, self.ao = player, ao
-        self.player = self.section = None
+        self.transport = transport or QtractorTransport()
+        self.link = link or (link_record_print if ao is None else (lambda: True))
+        self.player = self.section = self.take = None
         self.on = False
         self.speed = SPEED_START
         self._lock = threading.Lock()
+        self._take_lock = threading.Lock()
         self._jobs = queue.Queue()
         self._worker = threading.Thread(target=self._work, daemon=True, name="practice")
         self._worker.start()
+        self.angles = []
+        self._jobs.put((self._open_angles, angles))
 
     # ---- the switches (router thread: no waiting here)
     def press(self, action):
+        if action == "record":
+            return self._record_press()
+        if action == "discard":
+            return self._discard_press()
+        if self.take and self.take["state"] in ("recording", "stopping"):
+            return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
         if action == "practice":
             return self._toggle()
-        if action in ("slower", "faster"):
-            return self._nudge(-SPEED_STEP if action == "slower" else SPEED_STEP)
-        return "Takes aren't built yet: SW4 and SW5 do nothing for now"
+        return self._nudge(-SPEED_STEP if action == "slower" else SPEED_STEP)
 
     def _toggle(self):
         if self.on:
@@ -225,11 +290,58 @@ class Practice:
         self._remember("speeds", section_key(self.section), new)
         return f"Practice {pct(new)} · {self.section['name']}"
 
+    def _record_press(self):
+        with self._take_lock:
+            t = self.take
+            if t and t["state"] == "recording":
+                t["state"] = "stopping"
+                self._jobs.put((self._finish, t, "keep"))
+                return f"Take {t['n']} stopped · kept"
+            if t and t["state"] == "pending":
+                self.take = None
+                self._jobs.put((self._settle, t, "keep"))
+                return f"Take {t['n']} kept · {t['section']['name']}"
+            if t:
+                return f"Take {t['n']} is still closing"
+            try:
+                s = load_section(self.section_path)
+            except SectionError as e:
+                return f"Take: {e}"
+            if self.on:
+                self.on = False
+                self._jobs.put((self._stop,))
+            folder = self.takes_dir / slug(s["name"])
+            n = 1 + (sum(1 for d in folder.iterdir() if d.is_dir() and not d.is_symlink()) if folder.is_dir() else 0)
+            t = {"n": n, "section": s, "dir": folder / time.strftime("%Y%m%d-%H%M%S"), "state": "recording",
+                 "angles": [], "dropped": []}
+            self.take = t
+            self._jobs.put((self._record, t))
+            return f"Take {n} · recording · {s['name']}"
+
+    def _discard_press(self):
+        with self._take_lock:
+            t = self.take
+            if t and t["state"] == "recording":
+                t["state"] = "stopping"
+                self._jobs.put((self._finish, t, "discard"))
+                return f"Take {t['n']} stopped · discarded"
+            if t and t["state"] == "pending":
+                self.take = None
+                self._jobs.put((self._settle, t, "discard"))
+                return f"Take {t['n']} discarded"
+            return "No Take to discard"
+
     def close(self):
         self.on = False
+        with self._take_lock:
+            t = self.take
+            if t and t["state"] == "recording":  # shutting down mid-Take: keep the files, undecided
+                t["state"] = "stopping"
+                self._jobs.put((self._finish, t, None))
         self._jobs.put((self._stop,))
+        self._jobs.put((self._close_angles,))
         self._jobs.put(None)
-        self._worker.join(5)
+        self._worker.join(15)
 
     # ---- per-Section memory: {"speeds": {key: speed}, "gains": {key: dB}} (both threads write it)
     def _state(self):
@@ -262,6 +374,20 @@ class Practice:
                 self.on = self.on and self.player is not None
                 self.notify(f"Practice: {e}")
 
+    def _open_angles(self, given):
+        import angles as angles_mod
+        try:
+            self.angles = list(given) if given is not None else angles_mod.load(self.section_path.with_name("angles.json"))
+        except (OSError, ValueError) as e:
+            self.angles = []
+            self.notify(f"Angles: {e} (Takes record audio only)")
+        for a in self.angles:
+            a.open()
+
+    def _close_angles(self):
+        for a in self.angles:
+            a.close()
+
     def _gain(self, s):
         key = section_key(s)
         gain = self._state().get("gains", {}).get(key)
@@ -276,6 +402,7 @@ class Practice:
             return
         gain = self._gain(s)
         self.player = self.player_cls(s["record"], s["cue"], s["end"], speed, gain, ao=self.ao)
+        self.link()
         if not self.on:
             self._stop()
 
@@ -287,6 +414,124 @@ class Practice:
         if self.player is not None:
             self.player.close()
             self.player = None
+
+    # ---- a Take (worker thread)
+    def _record(self, t):
+        """Cameras first (they lose frames until a keyframe), the song paused and wired into the
+        Record Print, then the rig's transport and the song together."""
+        s = t["section"]
+        self._stop()
+        if t["state"] != "recording":  # stopped again before it started
+            self._abandon(t)
+            return
+        try:
+            gain = self._gain(s)
+            t["dir"].mkdir(parents=True, exist_ok=True)
+            for a in self.angles:
+                try:
+                    a.start(t["dir"])
+                    t["angles"].append(a)
+                except OSError as e:
+                    t["dropped"].append(a.name)
+                    self.notify(f"Take {t['n']}: the {a.name} Angle didn't start ({e})")
+            self.player = self.player_cls(s["record"], s["cue"], s["end"], 1.0, gain, ao=self.ao, loop=False, paused=True)
+            if not self.link():
+                self.notify(f"Take {t['n']}: the song isn't reaching the Record Print (is the rig up?)")
+            t["since"] = time.time()
+            self.transport.record()
+            self.player.play()
+        except Exception:
+            self._abandon(t)
+            raise
+        threading.Thread(target=self._watch, args=(t, self.player), daemon=True, name="take-watch").start()
+
+    def _abandon(self, t):
+        self._stop()
+        for a in t["angles"]:
+            a.stop()
+        shutil.rmtree(t["dir"], ignore_errors=True)
+        with self._take_lock:
+            if self.take is t:
+                self.take = None
+
+    def _watch(self, t, player):
+        """The song reaching the Section's end ends the Take; an Angle that stops is said at once."""
+        while t["state"] == "recording":
+            for a in t["angles"]:
+                if a.name not in t["dropped"] and a.dropped():
+                    t["dropped"].append(a.name)
+                    self.notify(f"Take {t['n']}: the {a.name} Angle dropped (SW5 discards; the Short can do without it)")
+            if not player.alive():
+                with self._take_lock:
+                    if t["state"] == "recording":
+                        t["state"] = "stopping"
+                        self._jobs.put((self._finish, t, None))
+                return
+            time.sleep(0.1)
+
+    def _finish(self, t, then):
+        """Stop everything, gather the Take's files and describe them in take.json; then keep or
+        discard it, or (the Section ran out) wait for SW4/SW5."""
+        if "since" not in t:  # never started (it failed, and _record cleaned up)
+            return
+        self._stop()
+        files = {a.name: a.stop() for a in t["angles"]}
+        try:
+            self.transport.stop()
+        except Exception as e:  # noqa: BLE001 - the cameras and song are still worth keeping
+            self.notify(f"Take {t['n']}: {e}")
+        audio = self._collect(t)
+        missing = sorted({k for k, v in files.items() if v is None} | set(t["dropped"]))
+        info = {"take": t["n"], "section": t["section"],
+                "recorded": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t["since"])),
+                "audio": [f.name for f in audio], "angles": {k: (v.name if v else None) for k, v in files.items()},
+                "dropped": missing, "keeper": False}
+        (t["dir"] / "take.json").write_text(json.dumps(info, indent=1) + "\n")
+        if then:
+            with self._take_lock:
+                if self.take is t:
+                    self.take = None
+            self._settle(t, then)
+            return
+        t["state"] = "pending"
+        note = f" · {', '.join(missing)} dropped" if missing else ""
+        self.notify(f"Take {t['n']} done{note} · SW4 keep · SW5 discard")
+
+    def _collect(self, t, wait=3.0):
+        """The rig's new WAVs (Rig Print, DI, Record Print), hard-linked into the Take: the session
+        keeps its own names, the Take costs no extra disk. Waits for Qtractor to finish writing."""
+        session = Path(self.transport.session_dir)
+        deadline, last, new = time.monotonic() + wait, None, []
+        while True:
+            new = sorted(f for f in session.glob("*.wav") if f.stat().st_mtime >= t["since"] - 1)
+            sizes = [f.stat().st_size for f in new]
+            if (new and sizes == last) or time.monotonic() > deadline:
+                break
+            last = sizes
+            time.sleep(0.3)
+        out = []
+        for f in new:
+            dst = t["dir"] / f.name
+            try:
+                os.link(f, dst)
+            except OSError:
+                shutil.copy2(f, dst)
+            out.append(dst)
+        return out
+
+    def _settle(self, t, verdict):
+        if verdict == "discard":
+            shutil.rmtree(t["dir"], ignore_errors=True)
+            return
+        info_path = t["dir"] / "take.json"
+        info = json.loads(info_path.read_text())
+        info["keeper"] = True
+        info_path.write_text(json.dumps(info, indent=1) + "\n")
+        link = t["dir"].parent / "keeper"
+        tmp = t["dir"].parent / ".keeper.tmp"
+        tmp.unlink(missing_ok=True)
+        tmp.symlink_to(t["dir"].name)
+        tmp.replace(link)  # the last Keeper of the Section wins
 
 
 def main():

@@ -2135,3 +2135,38 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - How a real Record sounds at 50 % (transients and reverb tails), by the owner's ear.
   - Xruns on the rig with the player running (a JACK client at the same quantum; expected none).
   - The click at the loop seam.
+
+## D55 — Takes: SW4 records the rig, the song and every Angle at once (the Shorts bank)
+
+*Scripts:* `d55/angles_bench.py` (a fake phone on localhost; nothing plays, no camera is opened) → `d55/angles_bench.csv`. The tests are in `guitarmood/tests/test_practice.py` and `guitarmood/tests/test_angles.py`.
+
+- **Question:** the owner: "fcb switch starts the song, the video recordings, and everything else at the same time. Then I press stop and it handles the pausing/stopping of all that." Can one footswitch start the rig's recording, the song from the Cue Point and every camera, with no encoding beside the rig, and notice a camera that drops?
+- **Design (the owner's choices, ~/Projects/shorts docs/plan.md):**
+  - **SW4** starts a Take. Practice stops, and the Section plays once at 100 % from the Cue Point. It ends by itself at the Section's end; then SW4 keeps the Take and SW5 discards it. Mid-Take, SW4 = stop + keep and SW5 = stop + discard.
+  - The rig records three things: Rig Print, DI and a new **Record Print** track. That track is a muted, armed bus fed by the player's JACK ports (`Practice:out_0/1`, linked with `pw-link` when the player starts), so the song lands sample-aligned with the guitar.
+  - **Angles** are copied, never re-encoded (docs/adr/0001). An iPhone runs Moblin and sends SRT to a listener that relays to local UDP and writes nothing; a Take's recorder copies the UDP stream to `<angle>.ts`. The BRIO's MJPEG and its ALSA mic go to `wide.mkv`.
+  - A Take is `~/Music/fcb-rig/shorts/takes/<section>/<time>/`. It holds the session's new WAVs hard-linked (no extra disk), the Angle files and `take.json`; `keeper` links to the Section's last kept Take.
+- **Method:**
+  - A controller test with fakes (player, transport, Angles) for every SW4/SW5 path, a dropped Angle and no rig.
+  - A real SRT round trip (test, and the bench below).
+  - A real mpv held paused at the cue, then played once to `--end`.
+  - The BRIO's modes, read with `v4l2-ctl --list-formats-ext`.
+- **Result** (`d55/angles_bench.csv`, 5 trials, 1080x1920 H.264 at 30 fps and 12 Mbit/s):
+
+  | | median | range |
+  |---|---|---|
+  | recorder's first bytes after SW4 | 0.95 s | 0.95–0.96 |
+  | a vanished phone counted as dropped | 1.51 s | 1.50–1.51 |
+  | CPU, relay + recorder (one core = 100 %) | 3.5 % | 3.3–4.0 |
+  | disk | 1.25 MB/s | |
+
+  - The file is as long as the Take (12.7 s over 12.7 s of wall time): the recorder's ~1 s of probing is buffered and written, not lost. The stream comes out untouched (`h264,1080,1920`).
+  - **The BRIO gives 1920x1080 MJPEG at 30 fps at most** on this laptop; its 4K modes are YUYV only, and too slow over USB 2.0. The plan assumed 4K30 cropped to 1215x2160. Mounted on its side, the Wide Angle is a full 1080x1920 instead.
+  - A paused mpv holds at the cue (within 0.05 s) until `play()`, then ends on its own at `--end`.
+  - All 232 GuitarMood tests pass.
+- **Conclusion:** a Take costs the laptop about 3.5 % of a core per phone, and about 4.5 MB/s of disk for three Angles. A dropped camera is said within 1.5 s, while the Take keeps going.
+- **Not measured yet:**
+  - **A real Take on the rig:** xruns with the player and three recorders running, and whether the Record Print WAV lines up sample-for-sample with the Rig Print.
+  - **Real iPhones over Wi-Fi:** Moblin's HEVC bitrate, SRT loss and reconnects. The bench is localhost only.
+  - **Sync of video to audio:** each Angle's clock against the rig's. The render step will align them from a sound both share: the BRIO mic, and each phone's own audio track, against the Record Print.
+  - The BRIO through the recorder (not opened here: it may be in use).

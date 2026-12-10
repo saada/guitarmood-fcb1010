@@ -59,18 +59,61 @@ def test_top_row_follows_a_preset_picked_on_screen():
 class FakePlayer:
     made = []
 
-    def __init__(self, record, cue, end, speed, gain_db, ao=None):
+    def __init__(self, record, cue, end, speed, gain_db, ao=None, loop=True, paused=False):
         self.args, self.speeds, self.closed = (record, cue, end, speed, gain_db), [speed], False
+        self.loop, self.paused, self.ended = loop, paused, False
         FakePlayer.made.append(self)
 
     def set_speed(self, speed):
         self.speeds.append(speed)
 
+    def play(self):
+        self.paused = False
+
     def alive(self):
-        return not self.closed
+        return not (self.closed or self.ended)
 
     def close(self):
         self.closed = True
+
+
+class FakeTransport:
+    """Qtractor: record() starts, stop() writes the armed tracks' WAVs into the session folder."""
+
+    def __init__(self, session_dir, fail=False):
+        self.session_dir, self.fail, self.log = session_dir, fail, []
+
+    def record(self):
+        if self.fail:
+            raise RuntimeError("Qtractor is not running")
+        self.log.append("record")
+
+    def stop(self):
+        self.log.append("stop")
+        n = sum(1 for _ in self.session_dir.glob("Rig Print-*.wav")) + 1
+        for track in ("Rig Print", "DI", "Record Print"):
+            (self.session_dir / f"{track}-{n}.wav").write_bytes(b"RIFF....WAVE")
+
+
+class FakeAngle:
+    def __init__(self, name, drop=False):
+        self.name, self.drop, self.opened, self.file = name, drop, False, None
+
+    def open(self):
+        self.opened = True
+
+    def start(self, take_dir):
+        self.file = take_dir / f"{self.name}.ts"
+        self.file.write_bytes(b"video")
+
+    def dropped(self):
+        return self.drop
+
+    def stop(self):
+        return self.file
+
+    def close(self):
+        self.opened = False
 
 
 def drain(p):
@@ -91,9 +134,19 @@ def section(tmp_path, monkeypatch):
     return path
 
 
+def make(section, **kw):
+    """A Practice that never touches the rig: fake player, transport and Angles, no pw-link."""
+    session = section.parent / "session"
+    session.mkdir(exist_ok=True)
+    kw.setdefault("player", FakePlayer)
+    kw.setdefault("transport", FakeTransport(session))
+    kw.setdefault("angles", [])
+    return practice.Practice(section, link=lambda: True, **kw)
+
+
 def test_practice_starts_at_half_speed_and_levels_the_record(section):
     notes = []
-    p = practice.Practice(section, notify=notes.append, player=FakePlayer)
+    p = make(section, notify=notes.append)
     assert p.press("practice") == "Practice 50 % · As I Am solo"
     drain(p)
     (player,) = FakePlayer.made
@@ -106,7 +159,7 @@ def test_practice_starts_at_half_speed_and_levels_the_record(section):
 
 
 def test_speed_steps_clamps_and_is_remembered(section):
-    p = practice.Practice(section, player=FakePlayer)
+    p = make(section)
     assert p.press("slower") == "Practice is off: SW1 starts it"
     p.press("practice")
     assert p.press("slower") == "Practice 50 % · the slowest"
@@ -123,13 +176,13 @@ def test_speed_steps_clamps_and_is_remembered(section):
         last = p.press("faster")
     assert last == "Practice 100 % · full speed"
     p.close()
-    q = practice.Practice(section, player=FakePlayer)  # and a restart of the router
+    q = make(section)  # and a restart of the router
     assert q.press("practice") == "Practice 100 % · As I Am solo"
     q.close()
 
 
 def test_a_new_section_starts_slow(section):
-    p = practice.Practice(section, player=FakePlayer)
+    p = make(section)
     p.press("practice")
     p.press("faster")
     p.press("practice")
@@ -139,16 +192,108 @@ def test_a_new_section_starts_slow(section):
     p.close()
 
 
-def test_takes_are_not_built_yet(section):
-    p = practice.Practice(section, player=FakePlayer)
-    for action in ("record", "discard"):
-        assert "aren't built yet" in p.press(action)
+# ---------------------------------------------------------------- Takes (SW4 / SW5)
+def wait_for(cond, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.02)
+
+
+def take_dirs(section):
+    folder = section.parent / "takes" / "as-i-am-solo"
+    return sorted(d for d in folder.iterdir() if d.is_dir() and not d.is_symlink()) if folder.is_dir() else []
+
+
+def test_a_take_runs_to_the_sections_end_then_waits_for_keep(section):
+    notes = []
+    angles = [FakeAngle("fretboard"), FakeAngle("wide")]
+    p = make(section, notify=notes.append, angles=angles)
+    p.press("practice")
+    drain(p)  # the practice loop is playing
+    assert p.press("record") == "Take 1 · recording · As I Am solo"
+    drain(p)
+    practice_player, take_player = FakePlayer.made
+    assert practice_player.closed  # Practice stops for the Take
+    assert (take_player.args[3], take_player.loop, take_player.paused) == (1.0, False, False)  # full speed, once
+    assert p.transport.log == ["record"] and all(a.opened for a in angles)
+    assert "Take 1 is recording" in p.press("faster")
+    take_player.ended = True  # the song reached the Section's end
+    wait_for(lambda: any("done" in n for n in notes))
+    assert notes[-1] == "Take 1 done · SW4 keep · SW5 discard"
+    (take,) = take_dirs(section)
+    info = json.loads((take / "take.json").read_text())
+    assert info["angles"] == {"fretboard": "fretboard.ts", "wide": "wide.ts"}
+    assert sorted(info["audio"]) == ["DI-1.wav", "Record Print-1.wav", "Rig Print-1.wav"]
+    assert (take / "Rig Print-1.wav").stat().st_nlink == 2  # hard-linked, not copied
+    assert info["keeper"] is False
+    assert p.press("record") == "Take 1 kept · As I Am solo"
+    drain(p)
+    assert json.loads((take / "take.json").read_text())["keeper"] is True
+    assert (take.parent / "keeper").resolve() == take.resolve()
     p.close()
-    assert FakePlayer.made == []
+    assert not any(a.opened for a in angles)
+
+
+def test_sw4_during_a_take_stops_and_keeps_and_sw5_discards(section):
+    p = make(section)
+    p.press("record")
+    drain(p)
+    assert p.press("record") == "Take 1 stopped · kept"
+    drain(p)
+    (first,) = take_dirs(section)
+    assert (first.parent / "keeper").resolve() == first.resolve()
+    time.sleep(1.1)  # the Take folders are named by the second
+    assert p.press("record") == "Take 2 · recording · As I Am solo"
+    drain(p)
+    assert p.press("discard") == "Take 2 stopped · discarded"
+    drain(p)
+    assert take_dirs(section) == [first]
+    assert p.press("discard") == "No Take to discard"
+    p.close()
+
+
+def test_a_finished_take_can_be_discarded(section):
+    notes = []
+    p = make(section, notify=notes.append)
+    p.press("record")
+    drain(p)
+    FakePlayer.made[-1].ended = True
+    wait_for(lambda: any("done" in n for n in notes))
+    assert p.press("discard") == "Take 1 discarded"
+    drain(p)
+    assert take_dirs(section) == []
+    p.close()
+
+
+def test_a_dropped_angle_is_said_at_once_and_noted(section):
+    notes = []
+    p = make(section, notify=notes.append, angles=[FakeAngle("picking", drop=True), FakeAngle("wide")])
+    p.press("record")
+    drain(p)
+    wait_for(lambda: any("dropped" in n for n in notes))
+    assert notes[0] == "Take 1: the picking Angle dropped (SW5 discards; the Short can do without it)"
+    FakePlayer.made[-1].ended = True
+    wait_for(lambda: any("done" in n for n in notes))
+    assert notes[-1] == "Take 1 done · picking dropped · SW4 keep · SW5 discard"
+    assert json.loads((take_dirs(section)[0] / "take.json").read_text())["dropped"] == ["picking"]
+    p.close()
+
+
+def test_no_rig_no_take(section):
+    notes = []
+    p = make(section, notify=notes.append, transport=FakeTransport(section.parent, fail=True))
+    p.press("record")
+    drain(p)
+    assert notes == ["Practice: Qtractor is not running"]
+    assert p.take is None and take_dirs(section) == []
+    assert FakePlayer.made[-1].closed
+    assert p.press("discard") == "No Take to discard"
+    p.close()
 
 
 def test_section_problems_say_what_is_wrong(tmp_path):
-    p = practice.Practice(tmp_path / "section.json", player=FakePlayer)
+    p = practice.Practice(tmp_path / "section.json", player=FakePlayer, link=lambda: True)
     assert p.press("practice").startswith("Practice: no Section yet")
     (tmp_path / "section.json").write_text(json.dumps({"record": str(tmp_path / "gone.flac"), "cue": 1, "end": 2}))
     assert "the Record isn't there" in p.press("practice")
