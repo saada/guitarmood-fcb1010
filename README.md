@@ -193,6 +193,12 @@ it again only focuses the window, so there is never a second rig.
       detached, so it keeps going if GuitarMood closes, and the panel shows its live log.
     - The agent works from a tool allowlist. It can never build, touch the live rig, send MIDI or
       merge.
+    - **Tune this sound** is tone by words for the preset you're playing ("the lead is too fizzy and
+      thin on the low strings"). The agent renders it with your DI first, tunes it with the
+      rigs/vocab.csv words (or tone.csv columns where no word fits), keeps the level within 0.3 LU,
+      and renders it again. **A · before** and **B · after** then play the two renders in your
+      headphones, looping at the same level, and switching keeps your place. Every job runs with
+      `TONE3000_NO_LIVE=1`, which makes `tone3000.py` refuse `build`, `configure` and `tune --apply`.
     - **Install & play it** merges the PR, closes the rig, updates this checkout and restarts
       GuitarMood on the new preset (the restart rebuilds presets and session). **Discard** closes the
       PR and removes the branch. One job runs at a time, and a song takes Opus roughly 10–25 minutes.

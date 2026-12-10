@@ -44,6 +44,44 @@ APP_ID = "guitarmood"
 HERE = Path(__file__).resolve().parent
 
 
+def current_preset(st):
+    """(a short name, the tune agent's description) of the preset the owner is playing."""
+    clean = st.clean_pc is not None and st.select > 63
+    pc = st.clean_pc if clean else st.heavy_pc
+    r = st.board.rigs.get(pc) or {}
+    if not r:
+        return "", ""
+    stem = Path(r.get("_file", "")).stem
+    where = f"bank {st.bank}" + (f" SW{st.song_sw}" if st.song_sw else "")
+    on = [k for k, v in st.daw.items() if v]
+    desc = (f'"{r["name"]}" (rigs/{Path(r.get("_file", "")).name}, its tone.csv row "{stem}", PC {pc}, {where}; '
+            f'{"its clean channel" if clean else "the heavy channel"}'
+            + (f", scene {st.scene}" if st.scene else "") + (f"; on now in the DAW: {', '.join(on)}" if on else "") + ")")
+    return r["name"], desc
+
+
+def ab_seek(player, pos, tries=40, wait=0.025):
+    """Move a just-started player to pos: mpv refuses a seek until the file has loaded (~25 ms here)."""
+    for _ in range(tries):
+        try:
+            player.command("seek", pos, "absolute")
+            return True
+        except (RuntimeError, OSError, ValueError):
+            if not player.alive():
+                return False
+            time.sleep(wait)
+    return False
+
+
+def practice_level_db(lufs, target=-16.0):
+    """The gain that puts a render at Practice's level (-16 LUFS, D54); 0 dB of change if unknown,
+    from the house level (-14) the presets are made at."""
+    try:
+        return round(target - float(lufs), 2)
+    except (TypeError, ValueError):
+        return target - (-14.0)
+
+
 class Bridge(QObject):
     stateChanged = Signal()
     statusChanged = Signal()
@@ -234,23 +272,28 @@ class Bridge(QObject):
         sel = self._vibev.get("selected") or (jobs[0]["id"] if jobs else "")
         rows = [{"id": j["id"], "prompt": j["prompt"], "kind": j["kind"], "state": j["state"],
                  "elapsed": round(j.get("elapsed") or 0), "cost": j.get("cost") or 0,
-                 "result": j.get("result") or {}, "error": j.get("error", "")} for j in jobs]
-        patch = {"jobs": rows, "selected": sel, "log": vibe.log(sel) if sel else []}
+                 "result": j.get("result") or {}, "error": j.get("error", ""),
+                 "ab": [k for k in ("before", "after") if k in vibe.ab_files(j.get("result"))] if j["kind"] == "tune" else []} for j in jobs]
+        patch = {"jobs": rows, "selected": sel, "log": vibe.log(sel) if sel else [], "current": self._current_preset()[0]}
         if any(self._vibev.get(k) != v for k, v in patch.items()):  # unchanged: no redraw (D44)
             self._on_vibe_patch(patch)
         # every second while a job runs or the panel is open, else every 15 s (the top-bar badge)
         busy = self.vibe_open or any(r["state"] == "running" for r in rows)
         self._vibeTimer.setInterval(1000 if busy else 15000)
 
+    def _current_preset(self):
+        return current_preset(self.rig)
+
     @Slot(str, str)
     def vibeStart(self, prompt, kind):
         prompt = prompt.strip()
         if not prompt:
             return
+        current = self._current_preset()[1] if kind == "tune" else ""
         def run():
             self._vibePatch.emit({"busy": "starting…", "error": ""})
             try:
-                job = vibe.start(prompt, kind)
+                job = vibe.start(prompt, kind, current=current)
                 self._vibePatch.emit({"selected": job["id"], "busy": ""})
             except Exception as e:  # noqa: BLE001
                 self._vibePatch.emit({"busy": "", "error": f"{type(e).__name__}: {e}"})
@@ -263,6 +306,52 @@ class Bridge(QObject):
         self.vibe_open = is_open
         if is_open:
             self._vibe_poll()
+        else:
+            self.vibeABStop()
+
+    _ab_player = None
+
+    @Slot(str, str)
+    def vibeAB(self, job_id, which):
+        """A tune's before or after render in the headphones, looping, both at -16 LUFS (from the
+        renders' own LUFS), and the other one picks up where this one was."""
+        try:
+            st = vibe.status(job_id)
+        except (OSError, ValueError):
+            return
+        files = vibe.ab_files(st.get("result"))
+        if which not in files:
+            return
+        ab = (st.get("result") or {}).get("ab") or {}
+        lufs = ab.get(f"lufs_{which}")
+        gain = practice_level_db(lufs)
+        pos = 0.0
+        if self._ab_player is not None:
+            try:
+                pos = float(self._ab_player.position() or 0.0)
+            except (TypeError, ValueError):
+                pos = 0.0
+        self.vibeABStop()
+        self.shortsAction("stop", "")  # one thing in the headphones at a time
+        pm = qr.fcb_router.practice_mod
+        try:
+            secs = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                         files[which]], capture_output=True, text=True, timeout=10).stdout.strip())
+            self._ab_player = pm.Mpv(files[which], 0.0, secs, 1.0, gain, ao=pm.jack_ao(), loop=True)
+            if pos > 0.05:
+                threading.Thread(target=ab_seek, args=(self._ab_player, pos), daemon=True, name="vibe-ab-seek").start()
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+            self._on_vibe_patch({"error": f"A/B: {e}"})
+            return
+        self._on_vibe_patch({"ab": {"job": job_id, "playing": which}})
+
+    @Slot()
+    def vibeABStop(self):
+        p, self._ab_player = self._ab_player, None
+        if p is not None:
+            p.close()
+        if (self._vibev.get("ab") or {}).get("playing"):
+            self._on_vibe_patch({"ab": {}})
 
     @Slot(str)
     def vibeSelect(self, job_id):
@@ -698,6 +787,7 @@ def run():
     bridge.fcb_setup = fs
     engine.rootContext().setContextProperty("fcbSetup", fs)
     app.aboutToQuit.connect(fs.shutdown)
+    app.aboutToQuit.connect(bridge.vibeABStop)  # a tune's A/B in the headphones
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")

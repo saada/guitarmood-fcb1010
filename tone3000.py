@@ -1450,6 +1450,8 @@ def cli_tune(args):
     up on its next Program Change (TONE3000 rereads the file on every PC, experiments D19)."""
     flags = {a for a in args if a in ("--apply", "--no-sim")}
     args = [a for a in args if a not in flags]
+    if "--apply" in flags:
+        refuse_live("tune --apply")
     history = json.loads(TUNE_HISTORY.read_text()) if TUNE_HISTORY.exists() else []
     before = {r["name"]: tone_settings(r) for r in load_rigs()}
     if args[:1] == ["--undo"]:
@@ -2239,8 +2241,18 @@ def cli_auth():
               "GuitarMood -> VIBE -> Connect TONE3000 enables downloads.")
 
 
+def refuse_live(what):
+    """GuitarMood's VIBE agents run with TONE3000_NO_LIVE=1: they change the repo and open a PR, and
+    the owner's INSTALL button builds the live rig. Anything that writes ~/.config/TONE3000 stops here."""
+    if os.environ.get("TONE3000_NO_LIVE"):
+        sys.exit(f"tone3000.py {what}: refused (TONE3000_NO_LIVE): the live rig is the owner's; "
+                 "change the repo and let INSTALL build it")
+
+
 if __name__ == "__main__":
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("map", [])
+    if cmd in ("build", "configure"):
+        refuse_live(cmd)
     commands = {
         "map": lambda: show_map(), "build": lambda: build(), "configure": lambda: configure(),
         "search": lambda: cli_search(args), "models": lambda: cli_models(args),

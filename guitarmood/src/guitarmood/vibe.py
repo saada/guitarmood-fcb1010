@@ -29,6 +29,7 @@ KINDS = {
     "song": "one new song preset (one switch)",
     "album": "one preset for a whole album, rhythm at load, its lead as the LEAD pedal and its solo delay as DELAY (like Dream Theater's, D41)",
     "bank": "a whole new bank: up to five song or album presets that belong together, a bank name and tagline",
+    "tune": "a change to the sound of the preset they're playing, in their words (tone by words)",
 }
 ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
            "Bash(uv run:*)", "Bash(nice:*)", "Bash(git:*)", "Bash(gh pr create:*)", "Bash(gh pr view:*)",
@@ -166,8 +167,47 @@ def status(job_id):
                      (d / "stderr.log").read_text()[-400:] if state == "failed" and (d / "stderr.log").exists() else ""}
 
 
-def start(prompt, kind="song"):
-    """Start a job: a worktree off origin/main and a detached `claude -p`. -> its status."""
+TUNE_SYSTEM = """You are GuitarMood's tone tuner, working in a worktree of the owner's guitar-rig repo.
+The owner is playing {current}.
+They want its sound changed. Their words: "{prompt}"
+
+Do it the way this repo tunes (AGENTS.md "Presets are code"; rigs/README.md, the tone.csv rules and the
+vocabulary): every number lives in rigs/tone.csv, and rigs/vocab.csv turns words into moves.
+
+1. Before changing anything, render the preset as it is now, with the owner's own DI:
+   `nice -n 19 uv run rigsim.py "<its stem>" --exact --wav {ab}/before`. Note its LUFS and band shares.
+2. Change it. Prefer the vocabulary: `uv run tone3000.py tune "<its stem>" <word> [xN] --no-sim` (see
+   rigs/vocab.csv; `tune --undo` steps back). Where no word fits, edit the preset's own row in rigs/tone.csv
+   by the rules in rigs/README.md. Touch only this preset's row, unless the owner asked for a group
+   (an @tag such as all the cleans): then say so. If what they asked is a general move with no word
+   yet, you may add one to rigs/vocab.csv. Never `--apply` and never build: both are refused here, and
+   the owner's INSTALL button rebuilds the live rig.
+3. Keep the level: the after renders within +-0.3 LU of the before (the preset's out_db), unless the
+   owner asked for louder or quieter. A louder take always sounds better, so the A/B must be level.
+4. Render the result the same way: `nice -n 19 uv run rigsim.py "<its stem>" --exact --wav {ab}/after`.
+   If the numbers don't move the way the words mean (fizz is the 3.5-8 kHz share, mud 200-400 Hz, ...),
+   try again before you stop.
+5. Check: `uv run tone3000.py check`, `uv run tone3000.py docs`, `cd guitarmood && uv run pytest -q`.
+6. Commit on this branch (the subject says what changed, e.g. "Tune Train of Thought lead: less fizz";
+   messages end with "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), `git push -u origin HEAD`,
+   `gh pr create` with the before -> after numbers (LUFS, band shares) in the body, which ends with
+   "🤖 Generated with [Claude Code](https://claude.com/claude-code)". Do not merge: the owner installs it.
+7. Last, write {result} as JSON: {{"pr_url": "...", "pr_number": N, "summary": "two sentences for the owner",
+   "changes": ["eq_3k5 -1.5 dB", ...], "presets": [{{"name": "...", "pc": N, "bank": B, "switch": S, "lufs": X}}],
+   "bank": B, "switch": S, "new_bank": false, "ab": {{"before": "<the before WAV's path>",
+   "after": "<the after WAV's path>", "lufs_before": X, "lufs_after": Y}}, "not_measured": "..."}}.
+   bank/switch = where the preset sits, so the owner lands on it after installing.
+
+Never commit audio. Hard rules: the owner's rig may be live. Never run `tone3000.py build`, `qtractor_rig.py`,
+anything that writes ~/.config/TONE3000 or ~/Music/fcb-rig/rig.qtr, sends MIDI or opens audio devices. Never
+print or log TONE3000 tokens. Leave nothing running. If the words can't be done well with this preset's
+blocks, say so in the summary rather than shipping something worse.
+"""
+
+
+def start(prompt, kind="song", current=""):
+    """Start a job: a worktree off origin/main and a detached `claude -p`. -> its status.
+    current: for "tune", the preset the owner is playing (GuitarMood's words for it)."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     if any(j["state"] == "running" for j in jobs()):
@@ -185,16 +225,24 @@ def start(prompt, kind="song"):
     if made.returncode:
         shutil.rmtree(d, ignore_errors=True)
         raise RuntimeError("git worktree add: " + (made.stderr or made.stdout).strip()[-300:])
-    system = SYSTEM.format(kind_text=KINDS[kind], prompt=prompt.replace('"', "'"), result=d / "result.json")
-    cmd = ["claude", "-p", f"Build this for the owner's rig: {prompt}", "--model", MODEL,
+    if kind == "tune":
+        if not current:
+            raise ValueError("tune needs the preset the owner is playing")
+        system = TUNE_SYSTEM.format(current=current, prompt=prompt.replace('"', "'"), result=d / "result.json", ab=d / "ab")
+        ask = f"Tune the preset I'm playing ({current.split(' (')[0]}): {prompt}"
+    else:
+        system = SYSTEM.format(kind_text=KINDS[kind], prompt=prompt.replace('"', "'"), result=d / "result.json")
+        ask = f"Build this for the owner's rig: {prompt}"
+    cmd = ["claude", "-p", ask, "--model", MODEL,
            "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
            "--append-system-prompt", system, "--add-dir", str(d),
            "--allowedTools", *ALLOWED, "--disallowedTools", *DENIED]
     with (d / "events.jsonl").open("w") as out, (d / "stderr.log").open("w") as err:
         proc = subprocess.Popen(cmd, cwd=tree, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                                env={**os.environ, "TONE3000_NO_LIVE": "1"},  # tone3000.py refuses build/--apply
                                 start_new_session=True)  # its own session: it outlives GuitarMood
     job = {"id": job_id, "prompt": prompt, "kind": kind, "created": time.time(), "pid": proc.pid,
-           "worktree": str(tree), "branch": branch, "model": MODEL}
+           "worktree": str(tree), "branch": branch, "model": MODEL, **({"current": current} if current else {})}
     (d / "job.json").write_text(json.dumps(job, indent=1))
     return status(job_id)
 
@@ -295,3 +343,17 @@ def discard(job_id):
         _git("worktree", "remove", "--force", st["worktree"], cwd=main_repo(), check=False)
     _git("branch", "-D", st["branch"], cwd=main_repo(), check=False)
     _update(job_id, discarded=True)
+
+
+def ab_files(result):
+    """A tune's before/after renders (result.json's "ab"): {"before": path, "after": path} of the WAVs
+    that exist; each may be a file or rigsim's --wav folder with one WAV in it."""
+    out = {}
+    for k in ("before", "after"):
+        p = Path(str((result or {}).get("ab", {}).get(k) or ""))
+        if p.is_dir():
+            wavs = sorted(p.glob("*.wav"))
+            p = wavs[0] if len(wavs) == 1 else Path("")
+        if p.suffix.lower() == ".wav" and p.is_file():
+            out[k] = str(p)
+    return out

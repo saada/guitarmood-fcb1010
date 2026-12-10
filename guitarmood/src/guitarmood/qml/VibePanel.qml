@@ -76,7 +76,8 @@ Rectangle {
                 Row {  // what to make
                     spacing: 8 * panel.u
                     Repeater {
-                        model: [{ k: "song", t: "Song" }, { k: "album", t: "Album preset" }, { k: "bank", t: "Whole bank" }]
+                        model: [{ k: "song", t: "Song" }, { k: "album", t: "Album preset" }, { k: "bank", t: "Whole bank" },
+                                { k: "tune", t: "Tune this sound" }]
                         Btn { text: modelData.t; primary: panel.kind === modelData.k; hue: panel.c.magenta; onHit: panel.kind = modelData.k }
                     }
                 }
@@ -102,7 +103,8 @@ Rectangle {
                             Text {
                                 visible: !prompt.text
                                 width: parent.width; wrapMode: Text.WordWrap
-                                text: panel.kind === "bank" ? "e.g. a Pink Floyd bank: Animals, Wish You Were Here, The Division Bell, PULSE"
+                                text: panel.kind === "tune" ? "e.g. the lead is too fizzy and a bit thin on the low strings"
+                                      : panel.kind === "bank" ? "e.g. a Pink Floyd bank: Animals, Wish You Were Here, The Division Bell, PULSE"
                                       : panel.kind === "album" ? "e.g. Metallica's Black Album, rhythm and the Hetfield/Hammett leads"
                                       : "e.g. Comfortably Numb, the PULSE solo"
                                 color: panel.c.dark_foreground; font: prompt.font
@@ -253,6 +255,13 @@ Rectangle {
                         }
                     }
                 }
+                Text {  // A tune works on what's playing now: say which preset
+                    visible: panel.kind === "tune"
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                    text: panel.v && panel.v.current ? "Tunes " + panel.v.current + ": say what to change. Claude renders it before and after with your DI, keeps the level, and opens a PR."
+                                                     : "Pick a preset first: Tune works on the one you're playing."
+                    color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 13 * panel.u }
+                }
                 Text {  // the result
                     visible: !!(panel.sel && panel.sel.result && panel.sel.result.summary)
                     Layout.fillWidth: true; wrapMode: Text.WordWrap
@@ -271,6 +280,16 @@ Rectangle {
                     spacing: 10 * panel.u
                     Btn { visible: !!panel.sel && panel.sel.state === "done"; text: "Install & play it"; primary: true; hue: panel.c.green
                           active: !(panel.v && panel.v.busy); onHit: rig.vibeInstall(panel.sel.id) }
+                    Repeater {  // a tune's A/B: before and after, the same take of your DI, at the same level
+                        model: panel.sel && panel.sel.ab ? panel.sel.ab : []
+                        Btn {
+                            required property var modelData
+                            readonly property bool on: !!(panel.v && panel.v.ab && panel.v.ab.job === panel.sel.id && panel.v.ab.playing === modelData)
+                            text: (on ? "■ " : "▶ ") + (modelData === "before" ? "A · before" : "B · after")
+                            primary: on; hue: modelData === "before" ? panel.c.cyan : panel.c.magenta
+                            onHit: on ? rig.vibeABStop() : rig.vibeAB(panel.sel.id, modelData)
+                        }
+                    }
                     Btn { visible: !!panel.sel && panel.sel.state === "running"; text: "Stop"; hue: panel.c.red; onHit: rig.vibeCancel(panel.sel.id) }
                     Btn { visible: !!panel.sel && ["done", "failed", "cancelled"].indexOf(panel.sel.state) >= 0; text: "Discard"; hue: panel.c.selection
                           onHit: rig.vibeDiscard(panel.sel.id) }
