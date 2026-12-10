@@ -120,6 +120,56 @@ def record_path(song_id):
     raise StudioError(f"no song {song_id!r} in {RECORDS}")
 
 
+LAG_SR = 44100
+
+
+def _decode_mono(path, start, dur):
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", str(start), "-t", str(dur), "-i", str(path),
+                          "-ac", "1", "-ar", str(LAG_SR), "-f", "f32le", "-"], capture_output=True, check=True, timeout=120).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
+def stem_lag(song_id):
+    """How late (s) the song's stems and Backings run against the song as ffmpeg and mpv decode it.
+    Demucs keeps an mp3's encoder delay (1105 samples, 25.06 ms at 44.1 kHz, experiments D60), so a
+    time read off a stem is song time + this, and a Backing is cut at song time + this. Measured
+    once (GCC-PHAT, the song against its drum stem or Backing over 30 s) and kept in the stems
+    folder; 0.0 when the song has no stems."""
+    import numpy as np
+    d = stems_dir(song_id)
+    rec = record_path(song_id)
+    other = next((f for f in (d / "drums.flac", d / "guitar.flac", *sorted((RECORDS / "backing").glob(f"{glob_escape(song_id)}.*.flac")))
+                  if f.is_file()), None)
+    if other is None:
+        return 0.0
+    cache = d / "timeline.json"
+    st = rec.stat()
+    stamp = [st.st_size, st.st_mtime_ns, other.stat().st_mtime_ns]
+    try:
+        c = json.loads(cache.read_text())
+        if c.get("stamp") == stamp:
+            return float(c["lag_s"])
+    except (OSError, ValueError, KeyError):
+        pass
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(rec)],
+                               capture_output=True, text=True, timeout=30).stdout.strip() or 0)
+    start = max(0.0, dur / 2 - 15)
+    a, b = _decode_mono(rec, start, 30), _decode_mono(other, start, 30)
+    n = 1 << int(np.ceil(np.log2(len(a) + len(b))))
+    r = np.fft.rfft(b, n) * np.conj(np.fft.rfft(a, n))
+    cc = np.fft.irfft(r / (np.abs(r) + 1e-12), n)
+    m = int(0.3 * LAG_SR)
+    cc = np.concatenate([cc[-m:], cc[:m + 1]])
+    lag = round((int(np.argmax(np.abs(cc))) - m) / LAG_SR, 5)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"lag_s": lag, "stamp": stamp, "against": other.name}))
+    except OSError:
+        pass
+    return lag
+
+
 def glob_escape(s):
     return re.sub(r"([*?\[])", r"[\1]", s)
 

@@ -8,6 +8,8 @@
                                                  the level of the song and of its guitar, vocals
                                                  and drums stems in each (dB, 0 = the song's loudest)
   uv run studio_analysis.py bars ID FROM TO      bar by bar between two times (m:ss or seconds)
+  uv run studio_analysis.py grid ID FROM TO      JSON: the beats and bar starts there, each beat moved
+                                                 onto the drummer's hit (Practice's click, bar loops)
 
 ID is a studio song (studio.py songs). The stems come from its Backing (RECORDS/stems/ID/); a song
 without them gets the song's own level only. Features are cached per song version, so the second
@@ -142,11 +144,86 @@ def bars(song_id, start, end):
         print(f"  {allbars.index(a) + 1:4d} {mmss(a):>7s}  {row(f, a, b)}")
 
 
+SNAP_MS = 50      # a beat moves onto a drum hit at most this far away (a 16th at 130 bpm is 115 ms)
+FINE_HOP = 128    # 5.8 ms at 22050 Hz
+
+
+STEADY = 0.04     # beat-to-beat spread (std / median) under which a click is worth hearing
+
+
+def smooth(beats, snapped, half=3):
+    """A metronome, not the drummer's every push and pull: each beat on the straight line fitted to
+    the snapped beats within `half` beats either side (unsnapped ones count a quarter)."""
+    out = beats.copy()
+    w_all = np.where(snapped, 1.0, 0.25)
+    for i in range(len(beats)):
+        j0, j1 = max(0, i - half), min(len(beats), i + half + 1)
+        k = np.arange(j0, j1)
+        if len(k) >= 3:
+            a, b = np.polyfit(k, beats[k], 1, w=w_all[k])
+            out[i] = a * i + b
+    return out
+
+
+def grid(song_id, start, end):
+    """The beats between start and end (s), each moved onto the drum stem's nearest strong hit
+    (the grid from features() runs ~20 ms late and in 23 ms steps, experiments D60), and the bar
+    starts: every 4th beat from the phase where the kick is strongest in this stretch (one phase
+    for the whole song drifts across a dropped or added beat). Beats with no hit near (a break,
+    no drum stem) stay where the tracker put them, less its median lag. Times are the Record's (as
+    mpv plays it): the stems run studio.stem_lag late. No beats: empty lists, steady False."""
+    import librosa
+    f = features(song_id)
+    beats = f["beats"][(f["beats"] >= start - 0.5) & (f["beats"] <= end + 0.5)].astype(float)
+    if len(beats) < 4:
+        return {"beats": [], "downbeats": [], "snapped": 0.0, "steady": False, "spread": 1.0, "source": "none", "stem_lag": 0.0}
+    drums_file = studio.stems_dir(song_id) / "drums.flac"
+    src = drums_file if drums_file.is_file() else studio.record_path(song_id)
+    off = max(0.0, beats[0] - 0.2)
+    y, sr = librosa.load(src, sr=SR, mono=True, offset=off, duration=beats[-1] - off + 0.4)
+    env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=FINE_HOP)
+    t_env = librosa.frames_to_time(np.arange(len(env)), sr=sr, hop_length=FINE_HOP) + off
+    peaks = librosa.util.peak_pick(env, pre_max=3, post_max=3, pre_avg=10, post_avg=10, delta=0.1 * env.max(), wait=5)
+    pt, ps = t_env[peaks], env[peaks]
+    snapped, moved = [], []
+    for b in beats:
+        near = np.abs(pt - b) <= SNAP_MS / 1000
+        if near.any():
+            w = ps[near] * np.exp(-0.5 * ((pt[near] - b) / 0.025) ** 2)  # strong and close
+            t = float(pt[near][np.argmax(w)])
+            moved.append(t - b)
+            snapped.append(True)
+        else:
+            t = float(b)
+            snapped.append(False)
+        beats[len(snapped) - 1] = t
+    lag = float(np.median(moved)) if moved else 0.0
+    beats = np.array([b if s else b + lag for b, s in zip(beats, snapped)])
+    beats = smooth(beats, np.array(snapped))
+    low = librosa.onset.onset_strength(y=y, sr=sr, hop_length=FINE_HOP, fmax=150)
+    at = np.clip(((beats - off) * sr / FINE_HOP).round().astype(int), 0, len(low) - 1)
+    inside = (beats >= start - 0.01) & (beats <= end)
+    idx = np.flatnonzero(inside)
+    phase = int(np.argmax([low[at[idx[p::4]]].mean() if len(idx[p::4]) else 0 for p in range(4)])) if len(idx) >= 4 else 0
+    ibi = np.diff(beats[inside])
+    spread = float(np.std(ibi) / np.median(ibi)) if len(ibi) > 2 else 1.0
+    shift = studio.stem_lag(song_id) if src == drums_file else 0.0  # on the Record's own timeline (D60)
+    beats = beats - shift
+    return {"beats": [round(float(b), 4) for b in beats[inside]],
+            "steady": bool(spread <= STEADY and np.mean(np.array(snapped)[inside]) >= 0.6),
+            "spread": round(spread, 3),
+            "downbeats": [round(float(b), 4) for b in beats[idx[phase::4]]],
+            "snapped": round(float(np.mean(np.array(snapped)[inside])), 3),
+            "source": "drums" if src == drums_file else "song", "stem_lag": shift}
+
+
 def main(argv):
     if len(argv) >= 3 and argv[1] == "overview":
         overview(argv[2])
     elif len(argv) >= 5 and argv[1] == "bars":
         bars(argv[2], secs(argv[3]), secs(argv[4]))
+    elif len(argv) >= 5 and argv[1] == "grid":
+        print(json.dumps(grid(argv[2], secs(argv[3]), secs(argv[4]))))
     else:
         print(__doc__)
         return 2

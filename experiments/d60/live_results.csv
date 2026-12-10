@@ -1,0 +1,11 @@
+player,section,speed,bars,pass,loop_s,score,clean,expected,hit,extra,latency_ms,timing_abs_ms
+free-running,itnog-unison-2,0.75,5-6,1,5.644,27.4,False,43,42,5,-77.7,15.0
+free-running,itnog-unison-2,0.75,5-6,2,5.644,35.6,False,46,44,12,280.8,14.8
+free-running,itnog-unison-2,0.75,5-6,3,5.644,86.9,False,46,46,10,204.6,4.2
+free-running,itnog-unison-2,0.75,5-6,4,5.644,39.6,False,46,44,8,222.0,15.8
+free-running,itnog-unison-2,0.75,5-6,5,5.644,35.0,False,46,45,12,351.3,13.2
+follower,itnog-unison-2,0.75,5-6,1,5.644,15.7,False,38,38,38,-389.0,11.9
+follower,itnog-unison-2,0.75,5-6,2,5.644,17.3,False,45,45,50,-172.8,9.5
+follower,itnog-unison-2,0.75,5-6,3,5.644,18.8,False,46,46,46,132.7,11.5
+follower,itnog-unison-2,0.75,5-6,4,5.644,22.4,False,46,46,43,-10.9,11.3
+follower,itnog-unison-2,0.75,5-6,5,5.644,18.8,False,46,46,47,210.4,10.2

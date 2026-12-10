@@ -18,7 +18,7 @@ Rectangle {
     readonly property bool typing: nameField.activeFocus
     signal close()
 
-    color: Qt.rgba(c.darker_background.r, c.darker_background.g, c.darker_background.b, 0.92)
+    color: Qt.alpha(c.darker_background, 0.92)
     MouseArea { anchors.fill: parent; onClicked: if (panel.phase !== "listening" && panel.noisePhase !== "listening") panel.close() }
 
     component Btn: Rectangle {
@@ -178,7 +178,7 @@ Rectangle {
                                                 readonly property bool cur: modelData.id === guitarRow.voiceOf
                                                 width: vt.implicitWidth + 16 * panel.u; height: vt.implicitHeight + 6 * panel.u
                                                 radius: height / 2
-                                                color: cur ? Qt.rgba(panel.c.accent.r, panel.c.accent.g, panel.c.accent.b, 0.25) : "transparent"
+                                                color: cur ? Qt.alpha(panel.c.accent, 0.25) : "transparent"
                                                 border.width: Math.max(1, panel.u); border.color: cur ? panel.c.accent : panel.c.selection
                                                 Text { id: vt; anchors.centerIn: parent; text: parent.modelData.name
                                                        color: parent.cur ? panel.c.bright_foreground : panel.c.foreground

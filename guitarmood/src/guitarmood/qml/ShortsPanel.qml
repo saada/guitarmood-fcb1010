@@ -16,7 +16,7 @@ Rectangle {
     signal openStudio()
     signal openCameras()
 
-    color: Qt.rgba(c.darker_background.r, c.darker_background.g, c.darker_background.b, 0.92)
+    color: Qt.alpha(c.darker_background, 0.92)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
 
     function secs(x) { return x >= 60 ? Math.floor(x / 60) + ":" + String(Math.round(x % 60)).padStart(2, "0") : Math.round(x) + " s" }
@@ -71,7 +71,7 @@ Rectangle {
                             width: hearLabel.implicitWidth + 28 * panel.u
                             height: hearLabel.implicitHeight + 14 * panel.u
                             radius: 8 * panel.u
-                            color: on ? Qt.rgba(panel.c.cyan.r, panel.c.cyan.g, panel.c.cyan.b, 0.28) : hearArea.containsMouse ? panel.c.lighter_background : "transparent"
+                            color: on ? Qt.alpha(panel.c.cyan, 0.28) : hearArea.containsMouse ? panel.c.lighter_background : "transparent"
                             border.width: Math.max(1, panel.u)
                             border.color: on ? panel.c.cyan : panel.c.selection
                             Text { id: hearLabel; anchors.centerIn: parent; text: modelData[1]
@@ -104,7 +104,7 @@ Rectangle {
                         width: parent.width
                         height: rowText.implicitHeight + 18 * panel.u
                         radius: 8 * panel.u
-                        color: current ? Qt.rgba(panel.c.cyan.r, panel.c.cyan.g, panel.c.cyan.b, 0.18) : rowArea.containsMouse ? panel.c.lighter_background : "transparent"
+                        color: current ? Qt.alpha(panel.c.cyan, 0.18) : rowArea.containsMouse ? panel.c.lighter_background : "transparent"
                         border.width: Math.max(1, panel.u)
                         border.color: current ? panel.c.cyan : panel.c.selection
                         RowLayout {
@@ -129,6 +129,165 @@ Rectangle {
                         }
                         MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: rig.shortsAction("select", modelData.id) }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- coaching (D59/D60)
+            Rectangle {
+                id: coachBox
+                Layout.fillWidth: true
+                visible: panel.sections.length > 0
+                implicitHeight: coachCol.implicitHeight + 24 * panel.u
+                radius: 10 * panel.u
+                color: panel.c.darker_background
+                border.width: Math.max(1, panel.u)
+                border.color: panel.c.selection
+                readonly property var co: panel.s && panel.s.coach ? panel.s.coach : ({})
+                readonly property var bars: co.bars || []
+                readonly property var passes: co.passes || []
+                readonly property var last: passes.length ? passes[passes.length - 1] : null
+                property int pick: -1  // the first bar tapped of a new loop
+
+                // the last pass's hit share in the bar starting nearest t, or -1
+                function hitAt(t) {
+                    if (!last || !last.bars) return -1
+                    var best = -1, d = 1e9
+                    for (var i = 0; i < last.bars.length; i++) {
+                        var e = Math.abs(last.bars[i].start - t)
+                        if (e < d) { d = e; best = i }
+                    }
+                    return best >= 0 && d < 0.4 ? last.bars[best].hit : -1
+                }
+
+                ColumnLayout {
+                    id: coachCol
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 * panel.u }
+                    spacing: 10 * panel.u
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8 * panel.u
+                        Text { text: "CLICK"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Repeater {
+                            model: [["off", "OFF"], ["count-in", "COUNT-IN"], ["on", "ON"]]
+                            Btn { required property var modelData; text: modelData[1]; primary: coachBox.co.click === modelData[0]
+                                  hue: panel.c.cyan; onHit: rig.shortsAction("click", modelData[0]) }
+                        }
+                        Item { width: 14 * panel.u }
+                        Text { text: "TRAINER"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Btn { text: coachBox.co.trainer ? "ON" : "OFF"; primary: !!coachBox.co.trainer; hue: panel.c.green
+                              onHit: rig.shortsAction("trainer", coachBox.co.trainer ? "off" : "on") }
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignRight
+                            text: coachBox.co.speed ? Math.round(coachBox.co.speed * 100) + " %" : ""
+                            color: panel.c.bright_foreground
+                            font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true }
+                        }
+                    }
+
+                    // the bars: tap two to loop them; coloured by the last pass
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8 * panel.u
+                        Text { text: "BARS"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 3 * panel.u
+                            visible: coachBox.bars.length > 0
+                            Repeater {
+                                model: coachBox.bars
+                                Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var lp: coachBox.co.loop
+                                    readonly property bool inLoop: !!lp && index >= lp[0] && index <= lp[1]
+                                    readonly property real hit: coachBox.hitAt(modelData)
+                                    width: 30 * panel.u; height: 30 * panel.u
+                                    radius: 5 * panel.u
+                                    color: panel.c.background
+                                    Rectangle {  // the last pass here: green = all hit, yellow = most, red = not
+                                        anchors { fill: parent; margins: Math.max(1, panel.u) }
+                                        radius: parent.radius
+                                        visible: parent.hit >= 0
+                                        opacity: 0.5
+                                        color: parent.hit >= 0.85 ? panel.c.green : parent.hit >= 0.6 ? panel.c.yellow : panel.c.red
+                                    }
+                                    border.width: Math.max(1, (inLoop || coachBox.pick === index ? 2 : 1) * panel.u)
+                                    border.color: coachBox.pick === index ? panel.c.yellow : inLoop ? panel.c.cyan : panel.c.selection
+                                    Text { anchors.centerIn: parent; text: index + 1; color: panel.c.foreground
+                                           font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: parent.inLoop } }
+                                    MouseArea {
+                                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (coachBox.pick < 0) { coachBox.pick = index; return }
+                                            var a = Math.min(coachBox.pick, index), b = Math.max(coachBox.pick, index)
+                                            coachBox.pick = -1
+                                            rig.shortsAction("loop", a + "-" + b)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: coachBox.bars.length === 0
+                            text: coachBox.co.grid ? "No bars found in this Section." : "The bars appear once the beat is found."
+                            color: panel.c.dark_foreground
+                            font { family: panel.fontFamily; pixelSize: 14 * panel.u }
+                        }
+                        Btn { visible: coachBox.bars.length === 0 && !coachBox.co.grid; text: "FIND BARS"; onHit: rig.shortsAction("grid", "") }
+                        Btn { visible: !!coachBox.co.loop || coachBox.pick >= 0; text: "ALL"
+                              onHit: { coachBox.pick = -1; rig.shortsAction("loop", "") } }
+                    }
+
+                    // progress: each pass's score, newest right; green = clean
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12 * panel.u
+                        visible: coachBox.passes.length > 0
+                        Column {
+                            spacing: 0
+                            Text { text: coachBox.last ? Math.round(coachBox.last.score) : ""; color: coachBox.last && coachBox.last.clean ? panel.c.green : panel.c.bright_foreground
+                                   font { family: panel.fontFamily; pixelSize: 34 * panel.u; bold: true } }
+                            Text { text: coachBox.last ? (coachBox.last.clean ? "clean" : "last pass") + " · " + Math.round(coachBox.last.speed * 100) + " %" : ""
+                                   color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                        }
+                        Canvas {
+                            id: spark
+                            Layout.fillWidth: true
+                            height: 56 * panel.u
+                            property var points: coachBox.passes
+                            onPointsChanged: requestPaint()
+                            onWidthChanged: requestPaint()
+                            onPaint: {
+                                var g = getContext("2d"), w = width, h = height, d = points || []
+                                g.reset()
+                                if (!d.length) return
+                                var x = function (i) { return d.length < 2 ? w / 2 : 6 + i * (w - 12) / (d.length - 1) }
+                                var y = function (v) { return h - 4 - (h - 8) * Math.max(0, Math.min(100, v)) / 100 }
+                                g.globalAlpha = 0.35
+                                g.strokeStyle = panel.c.muted
+                                g.lineWidth = 1
+                                g.beginPath()
+                                for (var i = 0; i < d.length; i++) {  // speed, as a step line
+                                    var sy = y((d[i].speed - 0.5) * 200)
+                                    if (i === 0) g.moveTo(x(i), sy); else { g.lineTo(x(i), y((d[i - 1].speed - 0.5) * 200)); g.lineTo(x(i), sy) }
+                                }
+                                g.stroke()
+                                g.globalAlpha = 1
+                                g.strokeStyle = panel.c.cyan
+                                g.lineWidth = 2 * panel.u
+                                g.beginPath()
+                                for (i = 0; i < d.length; i++) { if (i === 0) g.moveTo(x(i), y(d[i].score)); else g.lineTo(x(i), y(d[i].score)) }
+                                g.stroke()
+                                for (i = 0; i < d.length; i++) {
+                                    g.fillStyle = d[i].clean ? panel.c.green : panel.c.red
+                                    g.beginPath(); g.arc(x(i), y(d[i].score), 3.5 * panel.u, 0, 2 * Math.PI); g.fill()
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -1,0 +1,5 @@
+section,speed,seconds_out,clicks,beats_in_grid,steady,off_median_ms,pass1_off_ms,pass2_off_ms,abs_median_ms,within_20ms_pct,click_ibi_ms,expected_ibi_ms
+itnog-solo,1.0,89.8,190,95,True,-13.8,-13.5,-14.1,23.7,45.8,478.1,478.2
+itnog-unison-2,0.5,175.8,188,94,True,-8.6,-8.6,-8.5,16.1,54.8,951.4,955.4
+as-i-am-solo,0.7,143.4,216,108,True,-11.3,-11.3,-11.2,18.4,55.1,659.3,659.0
+as-i-am-solo,1.0,100.4,216,108,True,-9.8,-10.2,-9.8,15.6,63.4,461.3,461.3

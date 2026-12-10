@@ -9,11 +9,11 @@ Rectangle {
     required property var c
     required property real u
     required property string fontFamily
-    readonly property var st: cameras.state
+    readonly property var st: cameras ? cameras.state : ({})  // null while the app shuts down
     readonly property bool typing: false
     signal close()
 
-    color: Qt.rgba(c.darker_background.r, c.darker_background.g, c.darker_background.b, 0.94)
+    color: Qt.alpha(c.darker_background, 0.94)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
 
     component Btn: Rectangle {
@@ -170,7 +170,7 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10 * panel.u
-                Btn { text: "SAVE"; primary: true; hue: panel.c.yellow; enabledB: panel.st.dirty; onHit: cameras.save() }
+                Btn { text: "SAVE"; primary: true; hue: panel.c.yellow; enabledB: !!panel.st.dirty; onHit: cameras.save() }
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap

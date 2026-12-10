@@ -65,7 +65,7 @@ Rectangle {
             Rectangle {  // back to playing (the same as SW10)
                 width: doneText.implicitWidth + 24 * view.u; height: 34 * view.u
                 radius: 8 * view.u
-                color: doneHit.containsMouse ? Qt.rgba(view.c.green.r, view.c.green.g, view.c.green.b, 0.3) : "transparent"
+                color: doneHit.containsMouse ? Qt.alpha(view.c.green, 0.3) : "transparent"
                 border.width: Math.max(1, view.u)
                 border.color: view.c.green
                 Text {
@@ -121,7 +121,7 @@ Rectangle {
             Rectangle {  // in tune and held: a soft ring behind the note
                 anchors.centerIn: noteRow
                 width: noteBox.big * 1.18; height: width; radius: width / 2
-                color: Qt.rgba(view.c.green.r, view.c.green.g, view.c.green.b, 0.08)
+                color: Qt.alpha(view.c.green, 0.08)
                 border.width: 4 * view.u
                 border.color: view.c.green
                 opacity: view.pitched && view.t.held ? 0.7 : 0
@@ -198,7 +198,7 @@ Rectangle {
             Rectangle {  // the green zone, ±2 cents
                 x: meter.mid - 2 * meter.px; width: 4 * meter.px; height: parent.height * 0.62
                 radius: 3 * view.u
-                color: Qt.rgba(view.c.green.r, view.c.green.g, view.c.green.b, view.pitched && view.absC <= 2 ? 0.45 : 0.18)
+                color: Qt.alpha(view.c.green, view.pitched && view.absC <= 2 ? 0.45 : 0.18)
             }
             Repeater {
                 model: 21  // a tick every 5 cents

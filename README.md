@@ -301,12 +301,21 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    **SONG** or **BACKING** (the record with the guitar removed, where the Section has one).
    The library is `~/Music/fcb-rig/shorts/sections/*.json`; `uv run practice.py list`, `use ID` and
    `hear song|backing` do the same from a shell. Takes always play the song.
-   **How close was that pass?** `uv run coach.py score DI.wav SECTION.json SPEED` (experiments D59) scores it 0–100
-   against the record's own guitar (its Demucs stem): the notes you hit within ±60 ms of song time, on the right
-   pitch class, and how tight they were, with each bar's hit share and lean so the weak bars stand out. `clean` (≥ 93 %
-   of the notes, ≤ 10 % extra, ≥ 75 % within ±25 ms, ≥ 90 % on pitch) is the pass a speed trainer counts. So far it's
-   checked only on synthetic passes, where it finds the latency within ~10 ms and the notes within a few. It hasn't
-   heard your real playing yet, and in unisons any keyboard note Demucs left in the stem counts as one to play.
+   **How close was that pass?** While the loop plays, GuitarMood listens to your dry guitar, and each time round
+   it scores the pass 0–100 against the record's own guitar (its Demucs stem; `coach.py`, experiments D59/D60): the
+   notes you hit within ±60 ms, on the right pitch class, and how tight they were. A pass you only listened to
+   isn't scored. The score shows as a toast, and in the SHORTS panel:
+   - **BARS:** the Section's bars, each coloured by the last pass (green = nearly every note, amber = most,
+     red = many missed). Tap two bars to **loop just those** (from one bar before), **ALL** for the whole Section.
+   - **CLICK:** OFF, COUNT-IN (the beats before the first note), or ON. The click is on the record's own drummer,
+     so it stays on the beat at any speed. Sections without a steady beat get none, and say so.
+   - **TRAINER:** ON speeds the loop up 5 % after 3 **clean** passes in a row (≥ 93 % of the notes, ≤ 10 % extra,
+     ≥ 75 % within ±25 ms).
+   - The line under it is every pass's score over time, green dots clean, with the speed beneath.
+   The first few passes also learn your rig's latency, then keep it. All of this is checked on synthetic
+   passes only: it hasn't heard your real playing yet. In unisons, a keyboard note Demucs left in the
+   stem counts as one to play. `uv run coach.py score DI.wav SECTION.json SPEED` scores a WAV from a shell, and
+   the last 12 passes' DI are kept in `~/Music/fcb-rig/shorts/passes/`.
 4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
    and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
    with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.

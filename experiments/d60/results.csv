@@ -1,0 +1,7 @@
+section,song,seconds,beats,bars,bpm_median,ibi_spread_pct,off_median_ms,abs_median_ms,within_20ms_pct,within_40ms_pct,beats_per_bar,snapped_pct,snap_off_median_ms,snap_abs_median_ms,snap_within_20ms_pct,snap_ibi_spread_pct,snap_beats_per_bar,steady
+as-i-am-solo,as-i-am,50.2,108,27,129.2,3.2,-15.0,20.8,35.2,83.3,4.0,73.1,-3.4,12.1,66.7,0.9,4.0,True
+itnog-intro,in-the-name-of-god,30.0,0,0,nan,nan,nan,nan,nan,nan,0.0,0.0,,,,,0.0,
+itnog-main-riff,in-the-name-of-god,40.2,79,19,129.2,8.7,-19.5,31.1,34.2,50.6,4.16,50.6,-2.1,91.7,20.3,4.9,4.16,False
+itnog-solo,in-the-name-of-god,44.9,95,23,123.0,4.9,-18.2,24.0,38.9,75.8,4.13,74.7,-4.8,19.8,50.5,3.3,3.96,True
+itnog-unison-1,in-the-name-of-god,51.8,116,29,136.0,8.5,-18.6,24.4,47.4,75.0,4.0,72.4,-9.3,28.1,44.0,5.0,4.0,False
+itnog-unison-2,in-the-name-of-god,43.9,94,24,129.2,5.6,-20.2,23.1,39.4,76.6,3.92,75.5,-5.6,11.7,63.8,3.9,4.09,True

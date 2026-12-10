@@ -140,7 +140,11 @@ class Bridge(QObject):
         sections = [{"id": x["id"], "name": x["name"], "seconds": round(x["end"] - x.get("first_note", x["cue"]), 1),
                      "backing": bool(x.get("backing_record"))} for x in lib]
         cur = pm.current_id()
-        self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(),
+        try:
+            coach = pm.coach_status()
+        except Exception:  # noqa: BLE001 - the panel shows the rest
+            coach = {}
+        self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(), "coach": coach,
                          "name": next((x["name"] for x in sections if x["id"] == cur), ""),
                          "text": text if text is not None else self._shortsv.get("text", "")}
         self.shortsChanged.emit()

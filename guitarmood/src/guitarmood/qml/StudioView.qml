@@ -174,7 +174,7 @@ Rectangle {
                     width: songList.width
                     height: songCol.implicitHeight + 16 * view.u
                     radius: 8 * view.u
-                    color: current ? Qt.rgba(view.c.cyan.r, view.c.cyan.g, view.c.cyan.b, 0.16) : songArea.containsMouse ? view.c.lighter_background : "transparent"
+                    color: current ? Qt.alpha(view.c.cyan, 0.16) : songArea.containsMouse ? view.c.lighter_background : "transparent"
                     border.width: Math.max(1, view.u)
                     border.color: current ? view.c.cyan : view.c.selection
                     Column {
@@ -337,8 +337,8 @@ Rectangle {
                         visible: modelData.id !== view.editId && x + width > 0 && x < waveBox.width
                         x: waveBox.tx(modelData.first_note); width: waveBox.tx(modelData.end) - x
                         y: 0; height: waveBox.height
-                        color: Qt.rgba(view.c.magenta.r, view.c.magenta.g, view.c.magenta.b, 0.10)
-                        border.width: Math.max(1, view.u); border.color: Qt.rgba(view.c.magenta.r, view.c.magenta.g, view.c.magenta.b, 0.45)
+                        color: Qt.alpha(view.c.magenta, 0.10)
+                        border.width: Math.max(1, view.u); border.color: Qt.alpha(view.c.magenta, 0.45)
                         Rectangle {
                             x: Math.max(0, -parent.x) + 4 * view.u; y: 4 * view.u
                             width: Math.min(secLabel.implicitWidth + 12 * view.u, Math.max(0, parent.width - 8 * view.u)); height: secLabel.implicitHeight + 6 * view.u
@@ -353,12 +353,12 @@ Rectangle {
                 Rectangle {  // the run-in: cue -> first note
                     visible: view.hasDraft && view.cue >= 0
                     x: waveBox.tx(view.cue); width: Math.max(0, waveBox.tx(view.first) - x); height: waveBox.height
-                    color: Qt.rgba(view.c.cyan.r, view.c.cyan.g, view.c.cyan.b, 0.07)
+                    color: Qt.alpha(view.c.cyan, 0.07)
                 }
                 Rectangle {  // the Section: first note -> end
                     visible: view.hasDraft
                     x: waveBox.tx(view.first); width: Math.max(0, waveBox.tx(view.end) - x); height: waveBox.height
-                    color: Qt.rgba(view.c.cyan.r, view.c.cyan.g, view.c.cyan.b, 0.16)
+                    color: Qt.alpha(view.c.cyan, 0.16)
                 }
 
                 component Marker: Item {
@@ -529,7 +529,7 @@ Rectangle {
     Rectangle {  // the drop target lights up
         anchors.fill: parent
         visible: drop.containsDrag
-        color: Qt.rgba(view.c.cyan.r, view.c.cyan.g, view.c.cyan.b, 0.12)
+        color: Qt.alpha(view.c.cyan, 0.12)
         border.width: 3 * view.u; border.color: view.c.cyan
         Text { anchors.centerIn: parent; text: "Drop to add the song"; color: view.c.cyan; font { family: view.fontFamily; pixelSize: 24 * view.u; bold: true } }
     }
