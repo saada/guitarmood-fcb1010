@@ -446,7 +446,9 @@ class Router:
     # ---- the whammy's side jobs (router thread)
     def inject(self, item):
         """From another thread: ("arm",) = SW6 pressed on screen in whammy mode; ("exp_a", job) =
-        the guitar changed. Done in the router thread, which owns the translator's whammy."""
+        the guitar changed; ("shorts", action[, arg]) = GuitarMood's SHORTS panel (practice.py);
+        ("preset_bank", bank) = a preset picked on screen, which never passes the translator.
+        Done in the router thread, which owns the translator's whammy and the Practice."""
         self._inject.append(item)
 
     def _housekeeping(self, now):
@@ -457,6 +459,10 @@ class Router:
                 out += self.translator.whammy.toggle_arm(now) + [self.translator.whammy.status()]
             elif item[0] == "exp_a":
                 out += self.translator.set_exp_a(item[1], now)
+            elif item[0] == "preset_bank":  # a preset picked on screen: bank 9's top row is that bank's
+                self.translator.preset_bank = item[1]
+            elif item[0] == "shorts":  # GuitarMood's SHORTS panel: ("shorts", action[, arg])
+                out.append(self._shorts(*item[1:]))
         if self._startup_at is not None and now >= self._startup_at:
             self._startup_at = None
             w = self.translator.whammy
@@ -465,11 +471,12 @@ class Router:
         if out:
             self._send(None, out)
 
-    def _shorts(self, action):
-        """A Shorts bank press -> ("shorts", what happened), for on_events (GuitarMood shows it)."""
+    def _shorts(self, action, arg=None):
+        """A Shorts bank press (or GuitarMood's SHORTS panel) -> ("shorts", what happened), for
+        on_events (GuitarMood shows it)."""
         if self.practice is None:
             self.practice = practice_mod.Practice(notify=lambda text: self.on_events(None, [("shorts", text)]))
-        text = self.practice.press(action)
+        text = self.practice.press(action, arg)
         print(f"shorts: {text}", flush=True)
         return ("shorts", text)
 

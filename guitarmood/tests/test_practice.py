@@ -249,7 +249,7 @@ def test_sw4_during_a_take_stops_and_keeps_and_sw5_discards(section):
     assert p.press("discard") == "Take 2 stopped · discarded"
     drain(p)
     assert take_dirs(section) == [first]
-    assert p.press("discard") == "No Take to discard"
+    assert p.press("discard").startswith("No Sections saved")  # SW5 with no Take: the next Section
     p.close()
 
 
@@ -288,7 +288,7 @@ def test_no_rig_no_take(section):
     assert notes == ["Practice: Qtractor is not running"]
     assert p.take is None and take_dirs(section) == []
     assert FakePlayer.made[-1].closed
-    assert p.press("discard") == "No Take to discard"
+    assert p.press("discard").startswith("No Sections saved")  # SW5 with no Take: the next Section
     p.close()
 
 
@@ -353,6 +353,102 @@ def test_mpv_loops_the_section_at_speed_silently(tmp_path):
     p.close()
 
 
+# ---------------------------------------------------------------- the Section library, song or Backing
+@pytest.fixture
+def lib(section):
+    """Three saved Sections (in "order"), the first with a Backing; section.json is the first."""
+    d = section.parent / "sections"
+    d.mkdir()
+    song = section.parent.parent / "song.flac"
+    backing = section.parent.parent / "song.no-guitar.flac"
+    backing.write_bytes(b"not audio either")
+    rows = {"solo": (1, 321, 368, str(backing)), "intro": (2, 0, 30, None), "riff": (3, 26, 66, None)}
+    for sid, (order, cue, end, bk) in rows.items():
+        s = {"name": sid.title(), "record": str(song), "cue": cue, "end": end, "order": order}
+        if bk:
+            s["backing_record"] = bk
+        (d / f"{sid}.json").write_text(json.dumps(s))
+    practice.select("solo", section)
+    return {"song": str(song), "backing": str(backing)}
+
+
+def test_the_library_is_in_order_and_knows_the_current_section(section, lib):
+    assert [x["id"] for x in practice.library(section)] == ["solo", "intro", "riff"]
+    assert practice.current_id(section_path=section) == "solo"
+    section.write_text(json.dumps({"name": "x", "record": lib["song"], "cue": 0, "end": 30}))
+    assert practice.current_id(section_path=section) == "intro"  # no id: matched by Record and times
+
+
+def test_sw5_with_no_take_goes_to_the_next_section_and_wraps(section, lib):
+    p = make(section)
+    assert p.press("discard") == "Section 2/3 Intro · SW1 practices it"
+    assert p.press("discard").startswith("Section 3/3 Riff")
+    assert p.press("discard").startswith("Section 1/3 Solo")  # round again
+    assert practice.load_section(section)["id"] == "solo"
+    p.close()
+
+
+def test_sw5_still_discards_a_take(section, lib):
+    p = make(section)
+    p.press("record")
+    drain(p)
+    assert p.press("discard") == "Take 1 stopped · discarded"
+    drain(p)
+    assert practice.current_id(section_path=section) == "solo"  # it didn't move on
+    p.close()
+
+
+def test_selecting_a_section_while_practicing_restarts_the_loop_there(section, lib):
+    p = make(section)
+    p.press("practice")
+    drain(p)
+    assert p.press("select", "riff") == "Practice 50 % · 3/3 Riff"
+    drain(p)
+    first, second = FakePlayer.made
+    assert first.closed and second.args[1:3] == (26.0, 66.0)
+    assert p.press("select", "nope").startswith("Section: no Section 'nope'")
+    p.close()
+
+
+def test_backing_plays_the_backing_with_its_own_level_and_the_same_speed(section, lib, monkeypatch):
+    levels = {lib["song"]: (-9.0, -0.3), lib["backing"]: (-13.0, -2.0)}
+    monkeypatch.setattr(practice, "measure", lambda record, *a: levels[record])
+    p = make(section)
+    p.press("practice")
+    drain(p)
+    p.press("faster")
+    assert p.press("hear", "backing") == "Practice 55 % · 1/3 Solo · Backing"  # the speed carries over
+    drain(p)
+    song_player, backing_player = FakePlayer.made
+    assert song_player.args[0] == lib["song"] and backing_player.args[0] == lib["backing"]
+    assert backing_player.args[3] == 0.55
+    assert backing_player.args[4] == practice.gain_for(-13.0, -2.0) != song_player.args[4]
+    assert practice.hearing(section) == "backing"
+    assert p.press("select", "intro") == "Practice 50 % · 2/3 Intro · song (no Backing yet)"
+    assert p.press("hear", "loud").startswith("Hear: 'loud'?")
+    p.close()
+
+
+def test_takes_always_play_the_song(section, lib):
+    p = make(section)
+    p.press("hear", "backing")
+    p.press("record")
+    drain(p)
+    assert FakePlayer.made[-1].args[0] == lib["song"]
+    p.press("discard")
+    p.close()
+
+
+def test_the_board_reads_the_library_without_a_router(section, lib, monkeypatch):
+    """GuitarMood watching only (no router): the panel's clicks write the files themselves."""
+    monkeypatch.setattr(practice, "SECTION", section)
+    practice.save_hearing("backing", section)
+    assert practice.hearing(section) == "backing"
+    with pytest.raises(practice.SectionError):
+        practice.save_hearing("loud", section)
+    assert practice.select("riff", section)["name"] == "Riff"
+
+
 # ---------------------------------------------------------------- GuitarMood shows it
 def test_the_board_shows_practice():
     st = RigState(Board())
@@ -363,3 +459,39 @@ def test_the_board_shows_practice():
     assert st.last == "Practice 50 % · As I Am solo"
     st.feed(("shorts", "press", "faster"))  # display-only: the router (elsewhere) does it
     assert st.last == "Shorts: faster (the router does it)"
+
+
+def test_the_shorts_panel_goes_through_the_router_thread():
+    """GuitarMood's clicks are injected and run in the router's housekeeping, beside the pedal."""
+    seen = []
+
+    class Stub:
+        def press(self, action, arg=None):
+            return f"{action}:{arg}"
+
+    class Client:
+        def drain_output(self):
+            pass
+
+    r = qr.fcb_router.Router(on_events=lambda addr, ev: seen.extend(ev), watch=False)
+    r.practice, r.client = Stub(), Client()
+    r.inject(("shorts", "select", "riff"))
+    r.inject(("shorts", "practice", None))
+    r._housekeeping(time.monotonic())
+    assert ("shorts", "select:riff") in seen and ("shorts", "practice:None") in seen
+
+
+def test_a_preset_picked_on_screen_still_gives_bank_9_its_tuner():
+    """The bug: a preset picked on screen skips the translator, so bank 9's SW6-10 (SW10 = the tuner)
+    were silent. GuitarMood now tells the router the bank."""
+    class Client:
+        def drain_output(self):
+            pass
+
+    r = qr.fcb_router.Router(on_events=lambda addr, ev: None, watch=False)
+    r.client = Client()
+    sw10 = r.translator.table[(1, 10)]
+    assert press(r.translator, 9, 10)[1] == []  # before: nothing to replay
+    r.inject(("preset_bank", 1))
+    r._housekeeping(time.monotonic())
+    assert press(r.translator, 9, 10)[1] == sw10
