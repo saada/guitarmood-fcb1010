@@ -11,3 +11,4 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_COVERS", str(base / "covers"))
     monkeypatch.setenv("TONE3000_AUTH", str(base / "tone3000.json"))
     monkeypatch.setenv("GUITARMOOD_YOUTUBE", str(base / "youtube"))
+    monkeypatch.setenv("GUITARMOOD_FCB_SETUP", str(base / "fcb-setup.json"))

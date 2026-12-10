@@ -16,6 +16,8 @@ Usage:
   uv run rig.py send [--port S]     Upload the universal address map to the FCB1010 (the one-time flash)
   uv run rig.py send --legacy       Upload the old per-layout config instead (pre-router fallback)
   uv run rig.py monitor [--port S]  Print incoming MIDI to verify each pedal press
+  uv run rig.py ports               The MIDI ports as JSON (GuitarMood's FCB setup guide)
+  (send --yes skips the prompt and monitor --json prints one JSON object per message: the guide's)
   uv run rig.py pull [--port S]     Receive the device's current dump and check it
 """
 
@@ -435,6 +437,12 @@ def send(args):
     if not ports:
         sys.exit("No MIDI output ports. Is the USB MIDI interface plugged in?")
     index = pick_port(ports, arg_port(args))
+    if "--yes" in args:  # GuitarMood's setup guide: it showed the steps itself
+        out.open_port(index)
+        out.send_message(data)
+        out.close_port()
+        print(json.dumps({"sent": len(data), "port": ports[index]}), flush=True)
+        return
     print(f"Sending {len(data)} bytes ({'the old per-layout config' if legacy else 'the universal address map'}) to: {ports[index]}")
     print("Put the FCB1010 in receive mode first:")
     print("  1. Hold DOWN ~2.5s while powering on (global config)")
@@ -467,7 +475,8 @@ def monitor(args):
         sys.exit("No MIDI input ports. Connect FCB1010 MIDI OUT -> interface MIDI IN.")
     index = pick_port(ports, arg_port(args))
     inp.open_port(index)
-    print(f"Monitoring {ports[index]} — press pedals, Ctrl-C to stop.\n")
+    if "--json" not in args:
+        print(f"Monitoring {ports[index]} — press pedals, Ctrl-C to stop.\n")
 
     def describe(msg):
         status, *rest = msg
@@ -480,7 +489,25 @@ def monitor(args):
             return f"ch{channel}  CC {rest[0]} = {rest[1]}" + (f"   = bank {addr[0]} SW{addr[1]}" if addr else "")
         return f"raw {[hex(b) for b in msg]}"
 
-    inp.set_callback(lambda event, _: print(describe(event[0])))
+    def as_json(msg):
+        status, *rest = msg
+        kind, channel = status & 0xF0, status & 0x0F
+        if kind == 0xC0 and rest:
+            out = {"kind": "pc", "ch": channel + 1, "num": rest[0]}
+            addr = decode(("pc", channel, rest[0]))
+        elif kind == 0xB0 and len(rest) >= 2:
+            out = {"kind": "cc", "ch": channel + 1, "num": rest[0], "val": rest[1]}
+            addr = decode(("cc", channel, rest[0], rest[1]))
+        else:
+            return json.dumps({"kind": "other", "bytes": list(msg)})
+        if addr:
+            out.update(bank=addr[0], sw=addr[1])
+        return json.dumps(out)
+
+    if "--json" in args:
+        inp.set_callback(lambda event, _: print(as_json(event[0]), flush=True))
+    else:
+        inp.set_callback(lambda event, _: print(describe(event[0])))
     try:
         while True:
             time.sleep(0.5)
@@ -573,6 +600,9 @@ def main():
         send(args)
     elif command == "monitor":
         monitor(args)
+    elif command == "ports":
+        import rtmidi
+        print(json.dumps({"in": rtmidi.MidiIn().get_ports(), "out": rtmidi.MidiOut().get_ports()}))
     elif command == "pull":
         pull(args)
     else:
