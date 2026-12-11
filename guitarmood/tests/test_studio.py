@@ -23,6 +23,9 @@ def tone(path, seconds=2.0, freq=440, title=None):
     return path
 
 
+REAL = {}  # what the fixture stands in for
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """RECORDS and the Section library in tmp; no worker is ever spawned."""
@@ -34,6 +37,12 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(practice, "SECTION", section)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("SHORTS_NO_WORKER", "1")
+    from guitarmood import studio_bridge
+
+    def no_grid(song_id):  # never librosa in a test (the ones about the grid put in their own)
+        raise RuntimeError("no beat grid in tests")
+    REAL.setdefault("song_grid", studio_bridge.song_grid)
+    monkeypatch.setattr(studio_bridge, "song_grid", no_grid)
     return tmp_path
 
 
@@ -322,3 +331,117 @@ def test_the_studio_previews_saves_and_never_plays_over_practice(home, qapp, mon
     assert "No Backing yet" in st.message and st.play["playing"]
     st.close()
     assert not st.play["playing"] and st._player is None
+
+
+# ---------------------------------------------------------------- snapping markers onto the beat (D68)
+def grid_of(times, steady=None):
+    steady = steady if steady is not None else [True] * len(times)
+    return [[t, s] for t, s in zip(times, steady)]
+
+
+BEATS = grid_of([10.0, 10.5, 11.0, 11.5, 12.0, 12.5], [True, True, False, True, True, True])
+
+
+@pytest.mark.parametrize("t, want", [
+    (10.2, 10.0),    # within half a beat (0.25 s) of a steady beat: onto it
+    (10.3, 10.5),    # the nearest beat wins
+    (10.25, 10.0),   # exactly half a beat: still snaps (a tie goes to the earlier beat)
+    (11.1, 11.1),    # the nearest beat isn't steady: left where it was, never pulled onto the next one
+    (9.0, 9.0),      # before the grid: too far from any beat
+    (14.0, 14.0),    # after it
+    (12.5, 12.5),    # already on a beat
+])
+def test_a_marker_snaps_onto_a_near_steady_beat_or_stays(t, want):
+    import studio_analysis as sa
+    assert sa.snap_to_beat(t, BEATS) == pytest.approx(want)
+
+
+def test_snapping_never_moves_a_marker_further_than_max_s():
+    import studio_analysis as sa
+    slow = grid_of([10.0, 11.2, 12.4])  # 50 bpm: half a beat is 0.6 s, the cap is 0.3 s
+    assert sa.snap_to_beat(10.29, slow) == 10.0 and sa.snap_to_beat(10.31, slow) == 10.31
+    assert sa.snap_to_beat(10.31, slow, max_s=1.0) == 10.0
+    assert sa.snap_to_beat(5.0, []) == 5.0
+
+
+def test_what_sits_under_a_marker():
+    import studio_analysis as sa
+    g = {"beats": BEATS, "bars": [10.0]}
+    assert [sa.grid_place(t, g) for t in (10.0, 10.502, 11.0, 11.2)] == ["bar", "beat", "", ""]
+    assert sa.grid_place(10.0, {}) == ""
+
+
+def test_bar_one_follows_the_kick_and_a_dropped_beat_makes_one_short_bar():
+    import numpy as np
+
+    import studio_analysis as sa
+    bar = [4.0, 0.5, 1.0, 0.5]
+    starts, clear = sa.bar_starts(np.tile(bar, 12))  # bar 1 on beats 0, 4, 8, …
+    assert starts == list(range(0, 48, 4)) and all(clear)
+    dropped = np.concatenate([np.tile(bar, 6), bar[:3], np.tile(bar, 6)])
+    starts, _ = sa.bar_starts(dropped)  # the tracker missed a beat in bar 7: that bar is 3 beats, the rest 4
+    assert starts[:7] == list(range(0, 28, 4)) and starts[7] == 27 and np.diff(starts[7:]).tolist() == [4] * 5
+    _, clear = sa.bar_starts(np.ones(32))  # no kick to go by: no bar 1 is trusted
+    assert not any(clear)
+
+
+def test_the_song_grid_is_read_from_its_cache_without_running_librosa(home, monkeypatch):
+    from guitarmood import studio_bridge
+    import studio_analysis as sa
+    tone(studio.RECORDS / "song.flac", 5.0, title="Song")
+    monkeypatch.setattr(studio_bridge.subprocess, "run", lambda *a, **k: pytest.fail("ran studio_analysis"))
+    assert sa.cached_song_grid("song") is None
+    key = sa.song_grid_cache("song")
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_text(json.dumps({"beats": [[1.0, True]], "bars": [], "beat": 0.5}))
+    assert REAL["song_grid"]("song")["beats"] == [[1.0, True]]
+
+
+def test_markers_move_freely_until_the_grid_is_in_then_snap(home, qapp, monkeypatch, tmp_path):
+    from guitarmood import studio_bridge, suggest
+    monkeypatch.setattr(suggest, "ROOT", tmp_path / "suggest")
+    tone(studio.RECORDS / "a.flac", 20.0, title="A")
+    tone(studio.RECORDS / "b.flac", 20.0, title="B")
+    release, asked = threading.Event(), []
+
+    def fake_grid(song_id):
+        asked.append(song_id)
+        release.wait(10)
+        if song_id == "b":
+            raise RuntimeError("librosa fell over")
+        return {"beats": grid_of([4.0, 4.5, 5.0, 5.5, 6.0]), "bars": [4.0], "beat": 0.5, "steady_share": 1.0}
+    monkeypatch.setattr(studio_bridge, "song_grid", fake_grid)
+    st = studio_bridge.Studio()
+    st.selectSong("a")
+    assert st.grid["state"] == "loading" and st.snap(4.2) == pytest.approx(4.2) and st.place(4.0) == ""
+    release.set()
+    spin(qapp, lambda: st.grid["state"] == "ready")
+    assert st.grid["id"] == "a" and st.grid["bars"] == [4.0]
+    assert st.snap(4.2) == 4.0 and st.snap(8.0) == pytest.approx(8.0)
+    assert (st.place(4.0), st.place(4.5), st.place(4.2)) == ("bar", "beat", "")
+    st.selectSong("b")  # a grid that can't be made: said so, and nothing snaps
+    spin(qapp, lambda: st.grid["state"] == "failed")
+    assert "librosa" in st.grid["error"] and st.snap(4.2) == pytest.approx(4.2)
+    assert asked == ["a", "b"]
+
+
+def test_a_grid_that_lands_after_the_song_changed_is_dropped(home, qapp, monkeypatch, tmp_path):
+    from guitarmood import studio_bridge, suggest
+    monkeypatch.setattr(suggest, "ROOT", tmp_path / "suggest")
+    tone(studio.RECORDS / "a.flac", 20.0, title="A")
+    tone(studio.RECORDS / "b.flac", 20.0, title="B")
+    gates = {"a": threading.Event(), "b": threading.Event()}
+
+    def fake_grid(song_id):
+        gates[song_id].wait(10)
+        return {"beats": grid_of([1.0 if song_id == "a" else 2.0]), "bars": [], "beat": 0.5}
+    monkeypatch.setattr(studio_bridge, "song_grid", fake_grid)
+    st = studio_bridge.Studio()
+    st.selectSong("a")
+    st.selectSong("b")
+    gates["a"].set()
+    spin(qapp, lambda: "a" not in st._grids_running)
+    assert st.grid == {"id": "b", "state": "loading"}
+    gates["b"].set()
+    spin(qapp, lambda: st.grid["state"] == "ready")
+    assert st.grid["beats"] == [[2.0, True]]

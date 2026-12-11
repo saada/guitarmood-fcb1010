@@ -2,12 +2,18 @@
 queue, the waveform, a preview player in the headphones, Claude's proposed Section (suggest.py),
 and saving Sections into Practice's library.
 
+The markers snap onto the song's steady beats (studio_analysis.song_grid, experiments D68): the grid
+is worked out once per song in the background (nice 19, cached), and until it's there, or where the
+beat isn't steady, the markers go where they're put.
+
 The preview plays through the same path as Practice (mpv on the rig's interface, levelled to
 practice.LEVEL_LUFS over the whole song) at full speed, and stops Practice's loop first so two
 players never overlap. GUITARMOOD_STUDIO_AO=null plays to nowhere (tests, snapshots).
 """
 
+import json
 import os
+import subprocess
 import threading
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -19,8 +25,22 @@ from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
 import practice  # noqa: E402
 import studio  # noqa: E402
+import studio_analysis  # noqa: E402
 
 SOURCES = {"song": None, "guitar": "guitar", "guitar+vocals": "guitar+vocals"}  # what the preview plays
+
+
+def song_grid(song_id):
+    """The song's beat grid: cached, else studio_analysis.py song-grid (a minute or two the first
+    time, at nice 19). Raises RuntimeError. Runs off the GUI thread."""
+    if (g := studio_analysis.cached_song_grid(song_id)) is not None:
+        return g
+    out = subprocess.run(["nice", "-n", "19", "uv", "run", "--quiet", studio_analysis.__file__, "song-grid", song_id],
+                         capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL)
+    if out.returncode != 0:
+        lines = (out.stderr or "").strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else f"studio_analysis exited {out.returncode}")
+    return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 def ao():
@@ -36,7 +56,9 @@ class Studio(QObject):
     playChanged = Signal()
     askChanged = Signal()
     messageChanged = Signal()
+    gridChanged = Signal()
     _peaks = Signal(str, object)
+    _grid = Signal(str, object)
     _gain = Signal(str, float)
     _added = Signal(object, str)
 
@@ -49,9 +71,11 @@ class Studio(QObject):
         self._ask, self._message = {}, ""
         self._player, self._gains = None, {}
         self._open = False
+        self._gridv, self._grid_times, self._grids_running = {"id": "", "state": "none"}, [], set()
         self._poll = QTimer(self, interval=2000, timeout=self._refresh)
         self._clock = QTimer(self, interval=50, timeout=self._tick)
         self._peaks.connect(self._on_peaks)
+        self._grid.connect(self._on_grid)
         self._gain.connect(lambda sid, g: self._gains.__setitem__(sid, g))
         self._added.connect(self._on_added)
         self._refresh()
@@ -77,9 +101,19 @@ class Studio(QObject):
     def ask(self):
         return self._ask
 
+    @Property("QVariantMap", notify=gridChanged)
+    def grid(self):
+        """{id, state: none|loading|ready|failed, beats: [[t, steady], ...], bars: [t, ...], beat, steady_share}"""
+        return self._gridv
+
     @Property(str, notify=messageChanged)
     def message(self):
         return self._message
+
+    @Property(str, constant=True)
+    def startSection(self):
+        """GUITARMOOD_STUDIO_SECTION (tests / snapshots, with GUITARMOOD_STUDIO_SONG): load this saved Section."""
+        return os.environ.get("GUITARMOOD_STUDIO_SECTION", "")
 
     def _say(self, text):
         self._message = text
@@ -163,6 +197,10 @@ class Studio(QObject):
         self.playChanged.emit()
         self._refresh_ask()
         threading.Thread(target=self._load_wave, args=(song_id, s["record"]), daemon=True, name="studio-peaks").start()
+        self._set_grid({"id": song_id, "state": "loading"})
+        if song_id not in self._grids_running:
+            self._grids_running.add(song_id)
+            threading.Thread(target=self._load_grid, args=(song_id,), daemon=True, name="studio-grid").start()
 
     def _load_wave(self, song_id, record):
         try:
@@ -185,6 +223,41 @@ class Studio(QObject):
             return
         self._peaksv = {"id": song_id, **p}
         self.peaksChanged.emit()
+
+    # ---------------------------------------------------------------- the beat grid, and snapping onto it
+    def _load_grid(self, song_id):
+        try:
+            g = song_grid(song_id)
+        except Exception as e:  # noqa: BLE001 - shown; the markers just don't snap
+            g = {"error": str(e)}
+        self._grid.emit(song_id, g)
+
+    def _on_grid(self, song_id, g):
+        self._grids_running.discard(song_id)
+        if song_id != self._song.get("id"):
+            return
+        if "error" in g:
+            self._set_grid({"id": song_id, "state": "failed", "error": g["error"][-200:]})
+            return
+        self._set_grid({"id": song_id, "state": "ready", "beats": g.get("beats", []), "bars": g.get("bars", []),
+                        "beat": g.get("beat", 0.0), "steady_share": g.get("steady_share", 0.0)})
+
+    def _set_grid(self, g):
+        self._gridv = g
+        self._grid_times = [b[0] for b in g.get("beats", [])]
+        self.gridChanged.emit()
+
+    @Slot(float, result=float)
+    def snap(self, t):
+        """A marker at t onto the nearest steady beat, if one is near (studio_analysis.snap_to_beat); else t."""
+        if self._gridv.get("state") != "ready":
+            return float(t)
+        return float(studio_analysis.snap_to_beat(float(t), self._gridv["beats"], times=self._grid_times))
+
+    @Slot(float, result=str)
+    def place(self, t):
+        """"bar" (on a bar line the kick suggests), "beat" (on a steady beat) or ""."""
+        return studio_analysis.grid_place(float(t), self._gridv) if self._gridv.get("state") == "ready" else ""
 
     @Slot(str)
     def addSong(self, url):
