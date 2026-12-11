@@ -10,11 +10,12 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|studio|cameras|takes|notes|fcb|drops  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|phone|studio|cameras|takes|notes|fcb|drops  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
   GUITARMOOD_VIBE_INSTALL=<job id>  press a finished vibe's "Install & play it" once the rig is live
+  GUITARMOOD_REMOTE=1               turn the phone remote on at start (remote.py: _HOST, _PORT, _CACHE)
 """
 
 import os
@@ -36,6 +37,7 @@ from .engine import Engine, pedal_event
 from .state import RigState
 from .cameras_bridge import Cameras
 from .takes_bridge import Takes
+from .remote import Remote
 from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
 from .health import Health
@@ -777,6 +779,9 @@ def run():
     tk = Takes(stop_practice=lambda: bridge.shortsAction("stop", ""))
     engine.rootContext().setContextProperty("takes", tk)
     app.aboutToQuit.connect(tk.shutdown)
+    rm = Remote(bridge, tk, router=lambda: bridge.engine.router)  # the phone remote: off until SHORTS → PHONE (D67)
+    engine.rootContext().setContextProperty("remote", rm)
+    app.aboutToQuit.connect(rm.shutdown)
 
     def practice_pos():  # Practice's player, read from the UI thread (its IPC is locked)
         r = bridge.engine.router
@@ -818,6 +823,13 @@ def run():
         engine.rootObjects()[0].setProperty("vibeOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "shorts":  # tests / snapshots
         engine.rootObjects()[0].setProperty("shortsOpen", True)
+    if os.environ.get("GUITARMOOD_REMOTE"):  # tests / snapshots / benches: the phone remote on
+        rm.setOn(True)
+    if os.environ.get("GUITARMOOD_PANEL") == "phone":  # tests / snapshots: SHORTS → PHONE
+        win = engine.rootObjects()[0]
+        win.setProperty("shortsOpen", True)
+        shorts_panel = win.findChild(QObject, "shortsPanel")
+        shorts_panel.setProperty("phoneOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
         engine.rootObjects()[0].setProperty("dropsOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots

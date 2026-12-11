@@ -1,0 +1,8 @@
+check,how,result
+no token,GET /api/state on the real offscreen GuitarMood without ?t=,403
+select a Section,POST select unison -> GET /api/state; section.json,"ok; current = unison; section.json id = unison"
+song or Backing,POST hear song -> GET /api/state,ok; hear = song
+Practice with the rig off,POST practice (GUITARMOOD_NO_RIG: no router),"ok then (the press went nowhere); now refused: ""The rig isn't running"""
+a Take on the phone,GET /media/<Take 2> (Rig Print + Record Print),"200, 606645 B, audio/mp4, AAC, 30.0 s"
+QR code,zbarimg and OpenCV on the window's PNG (guitarmood-phone-card.png),both decode http://127.0.0.1:18079/?t=d67-screenshot-token
+page in Chrome,headless Chrome 390x844 @2x on both servers,"LIVE; rig off: Practice greyed, Section and SONG/BACKING active"

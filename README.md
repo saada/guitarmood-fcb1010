@@ -397,6 +397,34 @@ that drops in its status line.
 - **BRIO:** it sits on a USB 2.0 hub, so it gives 1920x1080 MJPEG at 30 fps at most (no 4K). Mount it on
   its side and the Wide Angle is a full 1080x1920 picture. Its mic is read from ALSA, only for sync.
 
+### Phone remote: Practice from the music stand
+
+GuitarMood can serve Practice to your phone, so you don't have to walk back to the laptop
+(`guitarmood/remote.py`, experiments D67). It's off until you turn it on:
+
+1. In GuitarMood, **SHORTS → PHONE → ON**. A QR code appears. Scan it with the phone's camera
+   on the same Wi-Fi. The button then reads **PHONE · ON**, and the card shows how many phones are connected.
+2. The page has two tabs, sized for thumbs and readable on a music stand:
+   - **PRACTICE:** the Section (SECTIONS lists them, NEXT moves on), SONG or BACKING, a big
+     **▶ PRACTICE / ■ STOP**, **−5 % / +5 %** with the speed, CLICK (OFF, COUNT-IN, ON), TRAINER,
+     the last pass's score (notes hit, timing within 25 ms, extras, pitch, what to work on next,
+     every pass as a line), the bars (tap two to loop them, ALL for the whole Section) and the Take
+     buttons (record, keep, discard: SW4/SW5's jobs).
+   - **TAKES:** the last 30 Takes. **▶ PLAY** plays one on the phone: the Short if it's rendered,
+     else its mastered sound, else the Rig Print mixed with the song as heard (a small AAC copy,
+     made once as quiet background work), else the guitar alone. **KEEP** makes it the keeper, and **DELETE**,
+     tapped twice, removes it.
+   - The top line is Practice's last word, as in the SHORTS panel. The dot says LIVE, RECONNECTING or OFFLINE.
+     The page follows the Omarchy theme.
+3. **OFF** (or closing GuitarMood) ends it. The next ON makes a new code, and the old link only gets
+   "this link has ended". Every request needs the code's random token, and the server listens on
+   the laptop's LAN address only (`http://<LAN IP>:8079`, or a free port if 8079 is taken). The
+   firewall must let the LAN in (ufw: `allow from 192.168.0.0/16 proto tcp`).
+
+The phone goes through the window's own objects: a tap does what the same click in SHORTS or TAKES
+(or the same switch on the pedal) does. With
+the rig off, the page can still pick the Section and SONG/BACKING, and it greys out the rest.
+
 ### Publishing a Short
 
 **PUBLISH** in GuitarMood's TAKES (or `uv run youtube.py publish TAKE_DIR`) uploads a rendered Keeper's `short.mp4` to your guitar channel as

@@ -1,0 +1,18 @@
+metric,n,median,p95,max,unit,note
+page bytes,1,25225,25225,25225,B,
+page bytes gzip,1,8393,8393,8393,B,for comparison; served uncompressed on the LAN
+state bytes,1,4008,4008,4008,B,"3 Sections, 12 passes (last with 16 bars), 3 Takes"
+GET /api/state round trip,300,0.522,0.685,0.942,ms,a new TCP connection each
+POST /api/action round trip,300,2.029,2.998,3.603,ms,hear song/backing: Practice's file written and re-read on the Qt thread
+tap -> event stream update,100,3.092,4.062,4.556,ms,from the POST leaving to the new state arriving on the open stream
+snapshot build + JSON (Qt thread),200,0.046,0.051,0.108,ms,
+Takes list refresh (Qt thread),50,0.345,0.7,0.922,ms,"3 Takes; on Practice's word, the Takes tab and keep/delete only"
+Take 'guitar only' cold (AAC copy made),1,301.64,301.64,301.64,ms,30 s; 11520044 B of WAV -> 606305 B
+Take 'guitar only' cached,1,1.272,1.272,1.272,ms,
+Take 'as heard' cold (AAC copy made),1,300.622,300.622,300.622,ms,30 s; 23040088 B of WAV -> 606645 B
+Take 'as heard' cached,1,1.06,1.06,1.06,ms,
+Take 'the Short's sound' cold (AAC copy made),1,313.566,313.566,313.566,ms,30 s; 8640044 B of WAV -> 606590 B
+Take 'the Short's sound' cached,1,1.235,1.235,1.235,ms,
+"process CPU, on, one phone, idle",1,0.042,0.042,0.042,% of a core,60 s; the whole bench process
+"server threads' CPU, on, one phone, idle",1,-0.0,-0.0,-0.0,% of a core,"remote-http + its request threads, from /proc/self/task (10 ms ticks)"
+"process CPU, off",1,0.0,0.0,0.0,% of a core,60 s; the whole bench process

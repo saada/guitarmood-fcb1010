@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1b26">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="referrer" content="no-referrer">
+<title>GuitarMood · Practice</title>
+<!-- GuitarMood's phone remote (remote.py, experiments D67): one file, no CDN, no build step. -->
+<style>
+:root {
+  --bg: #1a1b26; --bg2: #13141c; --bg3: #0e0e14; --hi: #24283b; --sel: #292e42; --muted: #414868;
+  --fg: #a9b1d6; --dim: #565f89; --bright: #c0caf5; --red: #f7768e; --yellow: #e0af68; --green: #9ece6a;
+  --cyan: #449dab; --magenta: #ad8ee6; --accent: #7aa2f7;
+  --pad: 14px; --r: 14px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg3); color: var(--fg); }
+body {
+  font: 17px/1.35 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, "Roboto Mono", monospace;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  min-height: 100vh; min-height: 100dvh;
+}
+button {
+  font: inherit; color: var(--fg); background: transparent; border: 2px solid var(--sel); border-radius: 12px;
+  min-height: 60px; padding: 8px 12px; font-weight: 700; letter-spacing: .06em; cursor: pointer;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: transform .06s, background .12s;
+}
+button:active { transform: scale(.97); background: var(--hi); }
+button:disabled { opacity: .35; }
+button.on { background: color-mix(in srgb, var(--hue, var(--cyan)) 30%, transparent); border-color: var(--hue, var(--cyan)); color: var(--bright); }
+button.busy { animation: busy .7s ease-in-out infinite alternate; }
+@keyframes busy { from { border-color: var(--hue, var(--cyan)); } to { border-color: var(--sel); } }
+header {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+  padding: 12px var(--pad); background: var(--bg3); border-bottom: 1px solid var(--sel);
+}
+header h1 { flex: 1; margin: 0; font-size: 16px; letter-spacing: .18em; color: var(--cyan); }
+#conn { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .1em; color: var(--dim); }
+#conn i { width: 12px; height: 12px; border-radius: 50%; background: var(--yellow); }
+#conn.ok i { background: var(--green); box-shadow: 0 0 8px var(--green); }
+#conn.bad i { background: var(--red); }
+#word { padding: 10px var(--pad); min-height: 46px; color: var(--bright); background: var(--bg2); border-bottom: 1px solid var(--sel); font-size: 16px; }
+#word.flash { animation: flash .8s; }
+@keyframes flash { from { background: color-mix(in srgb, var(--cyan) 35%, var(--bg2)); } }
+main { padding: var(--pad); padding-bottom: calc(96px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
+.card { background: var(--bg); border: 1px solid var(--sel); border-radius: var(--r); padding: var(--pad); display: grid; gap: 12px; }
+.label { font-size: 13px; font-weight: 700; letter-spacing: .15em; color: var(--dim); }
+.row { display: flex; gap: 10px; align-items: stretch; }
+.row > * { flex: 1; }
+.seg { display: flex; gap: 8px; }
+.seg button { flex: 1; min-height: 56px; font-size: 15px; }
+#secname { font-size: 26px; font-weight: 700; color: var(--bright); line-height: 1.15; }
+#secmeta { color: var(--dim); font-size: 15px; }
+#sections { display: none; gap: 8px; }
+#sections.open { display: grid; }
+#sections button { text-align: left; display: flex; gap: 10px; align-items: center; font-weight: 400; letter-spacing: 0; }
+#sections button b { color: var(--dim); min-width: 1.6em; }
+#sections button span { flex: 1; }
+#sections button.on b { color: var(--cyan); }
+#go { min-height: 96px; font-size: 26px; --hue: var(--cyan); border-color: var(--cyan); color: var(--bright); background: color-mix(in srgb, var(--cyan) 22%, transparent); }
+#go.playing { --hue: var(--red); border-color: var(--red); background: color-mix(in srgb, var(--red) 22%, transparent); }
+.speed { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 10px; align-items: center; }
+.speed button { min-height: 80px; font-size: 22px; }
+#speed { text-align: center; font-size: 44px; font-weight: 700; color: var(--bright); }
+#speed small { display: block; font-size: 12px; letter-spacing: .15em; color: var(--dim); font-weight: 700; }
+#score { display: flex; align-items: baseline; gap: 14px; }
+#score b { font-size: 64px; line-height: 1; color: var(--bright); }
+#score.clean b, #score.clean span { color: var(--green); }
+#score span { color: var(--dim); font-size: 14px; letter-spacing: .1em; font-weight: 700; }
+.lines { display: grid; gap: 6px; font-size: 16px; }
+.lines div { display: flex; justify-content: space-between; gap: 10px; }
+.lines div span:first-child { color: var(--dim); font-weight: 700; letter-spacing: .08em; }
+.lines .ok::after { content: " ✓"; color: var(--green); }
+#next { color: var(--cyan); font-size: 15px; }
+#spark { width: 100%; height: 64px; display: block; }
+#bars { display: flex; flex-wrap: wrap; gap: 6px; }
+#bars button { min-height: 46px; min-width: 46px; flex: 0 0 46px; padding: 0; font-size: 14px; position: relative; overflow: hidden; }
+#bars button.loop { border-color: var(--cyan); }
+#bars button.pick { border-color: var(--yellow); }
+#bars button i { position: absolute; inset: 0; opacity: .45; }
+#bars button em { position: relative; font-style: normal; }
+.hint { color: var(--dim); font-size: 14px; }
+.take button { --hue: var(--red); }
+#takes { display: grid; gap: 10px; }
+.trow { background: var(--bg); border: 1px solid var(--sel); border-radius: var(--r); padding: 12px; display: grid; gap: 10px; }
+.trow.keeper { border-color: var(--green); }
+.trow h3 { margin: 0; font-size: 18px; color: var(--bright); }
+.trow p { margin: 0; color: var(--dim); font-size: 14px; }
+.trow .badge { color: var(--green); font-weight: 700; font-size: 13px; letter-spacing: .1em; }
+.trow audio, .trow video { width: 100%; border-radius: 10px; background: #000; }
+.trow video { max-height: 62vh; }
+.trow .row button { min-height: 56px; }
+.del.armed { --hue: var(--red); border-color: var(--red); background: color-mix(in srgb, var(--red) 30%, transparent); color: var(--bright); }
+nav {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; gap: 10px;
+  padding: 10px var(--pad) calc(10px + env(safe-area-inset-bottom)); background: var(--bg3); border-top: 1px solid var(--sel);
+}
+nav button { flex: 1; min-height: 60px; }
+#toast {
+  position: fixed; left: var(--pad); right: var(--pad); bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 6;
+  padding: 14px; border-radius: 12px; background: var(--hi); border: 1px solid var(--red); color: var(--bright);
+  opacity: 0; pointer-events: none; transition: opacity .2s;
+}
+#toast.show { opacity: 1; }
+.tab { display: none; gap: 14px; }
+.tab.show { display: grid; }
+#offline { display: none; text-align: center; padding: 30px var(--pad); color: var(--bright); }
+body.expired #offline { display: block; }
+body.expired main, body.expired nav { display: none; }
+</style>
+</head>
+<body>
+<header><h1>GUITARMOOD · PRACTICE</h1><div id="conn"><i></i><span>CONNECTING</span></div></header>
+<div id="word">…</div>
+<div id="offline"><p style="font-size:22px">This link has ended.</p>
+  <p class="hint">Turn the phone remote on again in GuitarMood (SHORTS → PHONE) and scan its new code.</p></div>
+
+<main>
+<section class="tab show" id="tab-practice">
+  <div class="card">
+    <div class="label">SECTION</div>
+    <div id="secname">—</div>
+    <div id="secmeta"></div>
+    <div class="row">
+      <button id="secbtn" data-hue="cyan">SECTIONS ▾</button>
+      <button data-act="next">NEXT ▸</button>
+    </div>
+    <div id="sections"></div>
+    <div class="seg" id="hear">
+      <button data-act="hear" data-arg="song">SONG</button>
+      <button data-act="hear" data-arg="backing">BACKING</button>
+    </div>
+  </div>
+
+  <div id="rigoff" class="hint" style="display:none">The rig isn't running in GuitarMood: you can pick the Section, and Practice starts once the rig is up.</div>
+  <button id="go" data-act="practice">▶ PRACTICE</button>
+  <div class="speed">
+    <button data-act="slower" data-live>− 5 %</button>
+    <div id="speed">—<small>SPEED</small></div>
+    <button data-act="faster" data-live>+ 5 %</button>
+  </div>
+
+  <div class="card">
+    <div class="label">CLICK</div>
+    <div class="seg" id="click">
+      <button data-act="click" data-arg="off" data-live>OFF</button>
+      <button data-act="click" data-arg="count-in" data-live>COUNT-IN</button>
+      <button data-act="click" data-arg="on" data-live>ON</button>
+    </div>
+    <div class="label">TRAINER</div>
+    <div class="seg"><button id="trainer" data-act="trainer" data-live style="--hue:var(--green)">OFF</button></div>
+    <div class="hint" id="trainerhint"></div>
+  </div>
+
+  <div class="card" id="scorecard">
+    <div class="label">LAST PASS</div>
+    <div id="score"><b>—</b><span></span></div>
+    <div class="lines" id="lines"></div>
+    <div id="next"></div>
+    <svg id="spark" viewBox="0 0 300 64" preserveAspectRatio="none"></svg>
+    <div class="hint">Score: notes hit (a wrong note counts a quarter), scaled by timing. Clean = NOTES and TIMING ✓.</div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="align-items:center"><div class="label">BARS</div>
+      <button id="loopall" data-act="loop" data-arg="" data-live style="flex:0 0 auto;min-height:44px">ALL</button></div>
+    <div id="bars"></div>
+    <div class="hint" id="barshint">Tap two bars to loop them.</div>
+  </div>
+
+  <div class="card take">
+    <div class="label">TAKE</div>
+    <div class="row" id="takebtns"></div>
+    <div class="hint" id="takehint"></div>
+  </div>
+</section>
+
+<section class="tab" id="tab-takes">
+  <div id="takes"></div>
+</section>
+</main>
+
+<nav>
+  <button id="nav-practice" class="on" data-tab="practice">PRACTICE</button>
+  <button id="nav-takes" data-tab="takes" style="--hue:var(--magenta)">TAKES</button>
+</nav>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const T = new URLSearchParams(location.search).get("t") || "";
+const $ = (s) => document.querySelector(s);
+let S = null, lastV = 0, pick = -1, armed = "", playing = "", es = null, lastSeen = Date.now();
+const busy = new Set();
+
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+function secs(x) { x = Math.round(x || 0); return x >= 60 ? Math.floor(x / 60) + ":" + String(x % 60).padStart(2, "0") : x + " s"; }
+function pct(x) { return Math.round(x * 100) + " %"; }
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3000); }
+function conn(cls, text) { const c = $("#conn"); c.className = cls; c.querySelector("span").textContent = text; }
+
+// ------------------------------------------------------------------ talking to GuitarMood
+function act(action, arg, btn) {
+  if (btn) { btn.classList.add("busy"); busy.add(btn); }
+  if (navigator.vibrate) navigator.vibrate(12);
+  const done = () => { if (btn) { btn.classList.remove("busy"); busy.delete(btn); } };
+  setTimeout(done, 2500);
+  return fetch("/api/action?t=" + encodeURIComponent(T), {method: "POST", headers: {"Content-Type": "application/json"},
+                                                          body: JSON.stringify({action: action, arg: arg == null ? "" : arg})})
+    .then((r) => { if (r.status === 403) { expired(); throw new Error("expired"); } return r.json(); })
+    .then((res) => { if (!res.ok) toast(res.error || "didn't work"); if (S && S.v >= res.v) done(); else btn && (btn.dataset.wait = res.v); return res; })
+    .catch((e) => { done(); if (e.message !== "expired") toast("No answer from GuitarMood"); });
+}
+
+function expired() { document.body.classList.add("expired"); conn("bad", "ENDED"); if (es) es.close(); }
+
+function connect() {
+  if (es) es.close();
+  conn("", "CONNECTING");
+  es = new EventSource("/api/events?t=" + encodeURIComponent(T));
+  es.onopen = () => { conn("ok", "LIVE"); lastSeen = Date.now(); };
+  es.onmessage = (e) => { lastSeen = Date.now(); conn("ok", "LIVE"); render(JSON.parse(e.data)); };
+  es.addEventListener("ping", () => { lastSeen = Date.now(); });
+  es.onerror = () => {
+    conn("", "RECONNECTING");
+    fetch("/api/state?t=" + encodeURIComponent(T)).then((r) => { if (r.status === 403) expired(); }).catch(() => conn("bad", "OFFLINE"));
+  };
+}
+setInterval(() => { if (Date.now() - lastSeen > 40000 && !document.body.classList.contains("expired")) { conn("bad", "OFFLINE"); connect(); lastSeen = Date.now(); } }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && (!es || es.readyState === 2)) connect(); });
+
+// ------------------------------------------------------------------ drawing the state
+function theme(c) {
+  const map = {bg: "background", bg2: "dark_background", bg3: "darker_background", hi: "lighter_background", sel: "selection",
+               muted: "muted", fg: "foreground", dim: "dark_foreground", bright: "bright_foreground", red: "red", yellow: "yellow",
+               green: "green", cyan: "cyan", magenta: "magenta", accent: "accent"};
+  for (const k in map) if (c && c[map[k]]) document.documentElement.style.setProperty("--" + k, c[map[k]]);
+  if (c && c.darker_background) document.querySelector('meta[name="theme-color"]').content = c.darker_background;
+}
+
+function verdict(p, rule) {
+  rule = rule || {hit_share: 0.93, extra_share: null, within_25ms: 0.75};
+  const judged = rule.extra_share !== null && rule.extra_share !== undefined;  // D65: extras are only counted once measured
+  const hitPct = p.expected ? Math.round(100 * p.hit / p.expected) : 0;
+  const onBeat = p.timing ? Math.round(100 * p.timing.within_25ms) : 0;
+  const extraMax = p.expected && judged ? Math.floor(rule.extra_share * p.expected) : 0;
+  const lines = [["NOTES", p.hit + " of " + p.expected + " hit (" + hitPct + " %)", hitPct >= 100 * rule.hit_share]];
+  if (p.timing) lines.push(["TIMING", onBeat + " % within 25 ms", onBeat >= 100 * rule.within_25ms]);
+  if (p.extra !== undefined && p.extra !== null)
+    lines.push(judged ? ["EXTRAS", p.extra + " not in the record", p.extra <= extraMax] : ["EXTRAS", "~" + p.extra + " · rough, not scored", null]);
+  if (p.pitch_ok !== undefined && p.pitch_ok !== null) lines.push(["PITCH", Math.round(100 * p.pitch_ok) + " % right notes", null]);
+  let next = "";
+  if (!p.clean) {  // the clean rule's parts, worst first: what to work on next (as in SHORTS)
+    const gaps = [];
+    if (hitPct < 100 * rule.hit_share) gaps.push([(100 * rule.hit_share - hitPct) / 100, "hit more of the notes (" + hitPct + " → " + Math.round(100 * rule.hit_share) + " %)"]);
+    if (p.timing && onBeat < 100 * rule.within_25ms) gaps.push([(100 * rule.within_25ms - onBeat) / 100, "tighten the timing (" + onBeat + " → " + Math.round(100 * rule.within_25ms) + " % on the beat)"]);
+    if (judged && p.extra > extraMax) gaps.push([(p.extra - extraMax) / Math.max(1, p.expected), "cut the extra notes (" + p.extra + " → " + extraMax + " or fewer)"]);
+    gaps.sort((a, b) => b[0] - a[0]);
+    next = gaps.length ? "Next: " + gaps.map((g) => g[1]).join(", then ") : "";
+  }
+  return {lines: lines, next: next};
+}
+
+function spark(passes) {
+  const svg = $("#spark"), w = 300, h = 64;
+  if (!passes.length) { svg.innerHTML = ""; return; }
+  const x = (i) => passes.length < 2 ? w / 2 : 6 + i * (w - 12) / (passes.length - 1);
+  const y = (v) => h - 5 - (h - 10) * Math.max(0, Math.min(100, v || 0)) / 100;
+  const sp = passes.map((p, i) => x(i) + "," + y(((p.speed || 0.5) - 0.5) * 200)).join(" ");
+  const sc = passes.map((p, i) => x(i) + "," + y(p.score)).join(" ");
+  svg.innerHTML = '<polyline points="' + sp + '" fill="none" stroke="var(--muted)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>' +
+    '<polyline points="' + sc + '" fill="none" stroke="var(--cyan)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>' +
+    passes.map((p, i) => '<circle cx="' + x(i) + '" cy="' + y(p.score) + '" r="3.5" fill="' + (p.clean ? "var(--green)" : "var(--red)") + '"/>').join("");
+}
+
+function hitAt(last, t) {  // the last pass's hit share in the bar starting nearest t, or -1
+  if (!last || !last.bars) return -1;
+  let best = -1, d = 1e9;
+  last.bars.forEach((b, i) => { const e = Math.abs(b.start - t); if (e < d) { d = e; best = i; } });
+  return best >= 0 && d < 0.4 ? last.bars[best].hit : -1;
+}
+
+function render(s) {
+  const first = !S, textChanged = S && S.text !== s.text;
+  if (!S || JSON.stringify(S.colors) !== JSON.stringify(s.colors)) theme(s.colors);
+  S = s; lastV = s.v;
+  busy.forEach((b) => { if (b.dataset.wait && +b.dataset.wait <= s.v) { b.classList.remove("busy"); busy.delete(b); delete b.dataset.wait; } });
+  const w = $("#word"); w.textContent = s.text || (s.live ? "Ready." : "The rig is off in GuitarMood.");
+  if (textChanged) { w.classList.remove("flash"); void w.offsetWidth; w.classList.add("flash"); }
+  const co = s.coach || {};
+  // the Section
+  const secs_ = s.sections || [], idx = secs_.findIndex((x) => x.id === s.current), cur = secs_[idx];
+  $("#secname").textContent = s.name || (secs_.length ? "Pick a Section" : "No Sections yet: make one in the STUDIO");
+  $("#secmeta").textContent = cur ? (idx + 1) + " / " + secs_.length + " · " + secs(cur.seconds) + (cur.backing ? "" : " · no Backing yet") : "";
+  $("#sections").innerHTML = secs_.map((x, i) => '<button data-act="select" data-arg="' + esc(x.id) + '" class="' + (x.id === s.current ? "on" : "") +
+    '"><b>' + (i + 1) + '</b><span>' + esc(x.name) + '</span><small>' + secs(x.seconds) + '</small></button>').join("");
+  document.querySelectorAll("#hear button").forEach((b) => b.classList.toggle("on", b.dataset.arg === s.hear));
+  // Practice
+  $("#rigoff").style.display = s.live ? "none" : "block";
+  document.querySelectorAll("[data-live]").forEach((b) => { b.disabled = !s.live; });
+  const go = $("#go"), take = s.take;
+  go.disabled = !s.live || !!(take && (take.state === "recording" || take.state === "stopping"));
+  go.textContent = s.on ? "■ STOP" : "▶ PRACTICE";
+  go.classList.toggle("playing", !!s.on);
+  $("#speed").innerHTML = (co.speed ? pct(co.speed) : "—") + "<small>SPEED</small>";
+  document.querySelectorAll("#click button").forEach((b) => b.classList.toggle("on", b.dataset.arg === co.click));
+  const tr = $("#trainer"); tr.textContent = co.trainer ? "ON" : "OFF"; tr.classList.toggle("on", !!co.trainer);
+  tr.dataset.arg = co.trainer ? "off" : "on";
+  $("#trainerhint").textContent = co.trainer ? (co.clean_run || 3) + " clean passes in a row speed it up 5 %" : "";
+  // the last pass
+  const p = co.last, sc = $("#score");
+  $("#scorecard").style.display = p ? "grid" : "none";
+  if (p) {
+    sc.className = p.clean ? "clean" : "";
+    sc.innerHTML = "<b>" + Math.round(p.score) + "</b><span>" + (p.clean ? "CLEAN" : "SCORE") + "<br>at " + pct(p.speed || 0) + " speed</span>";
+    const v = verdict(p, co.clean_rule);
+    $("#lines").innerHTML = v.lines.map((l) => '<div><span>' + l[0] + '</span><span class="' + (l[2] ? "ok" : "") + '">' + esc(l[1]) + "</span></div>").join("");
+    $("#next").textContent = v.next;
+  }
+  spark(co.passes || []);
+  // the bars
+  const bars = co.bars || [], lp = co.loop;
+  $("#bars").innerHTML = bars.map((t, i) => {
+    const h = hitAt(p, t), col = h < 0 ? "" : h >= 0.85 ? "var(--green)" : h >= 0.6 ? "var(--yellow)" : "var(--red)";
+    const cls = (lp && i >= lp[0] && i <= lp[1] ? "loop " : "") + (pick === i ? "pick" : "");
+    return '<button class="' + cls + '" data-bar="' + i + '"' + (s.live ? "" : " disabled") + '>' + (col ? '<i style="background:' + col + '"></i>' : "") + "<em>" + (i + 1) + "</em></button>";
+  }).join("");
+  $("#loopall").style.display = lp || pick >= 0 ? "" : "none";
+  $("#barshint").textContent = bars.length ? (pick >= 0 ? "Now the last bar of the loop." : lp ? "Looping bars " + (lp[0] + 1) + "–" + (lp[1] + 1) + ". Tap two bars to change it." : "Tap two bars to loop them.")
+                                           : co.grid ? "No bars found in this Section." : "The bars appear once the beat is found.";
+  // the Take
+  let tb = "", th = "";
+  if (!take) { tb = '<button data-act="record" data-live>● RECORD A TAKE</button>'; th = "Plays the song once at full speed and records (SW4)."; }
+  else if (take.state === "recording") { tb = '<button class="on" data-act="record">■ STOP · KEEP</button><button data-act="discard">✕ STOP · DISCARD</button>'; th = "Take " + take.n + " is recording."; }
+  else if (take.state === "pending") { tb = '<button class="on" data-act="record" style="--hue:var(--green)">KEEP TAKE ' + take.n + '</button><button data-act="discard">DISCARD</button>'; th = "Take " + take.n + " ended: keep it or discard it."; }
+  else { th = "Take " + take.n + " is closing…"; }
+  $("#takebtns").innerHTML = tb; $("#takehint").textContent = th;
+  if (!s.live) document.querySelectorAll("#takebtns button").forEach((b) => { b.disabled = true; });
+  renderTakes();
+  if (first) document.body.classList.remove("expired");
+}
+
+function renderTakes() {
+  const ts = (S && S.takes) || [];
+  if (!ts.length) { $("#takes").innerHTML = '<div class="hint" style="padding:20px 4px">No Takes yet: RECORD A TAKE on the Practice tab (or SW4).</div>'; return; }
+  const keepOpen = playing && ts.some((t) => t.id === playing);
+  if (!keepOpen) playing = "";
+  // keep a playing player: redraw only the other rows' text
+  const html = ts.map((t) => {
+    const head = "Take " + t.take + " · " + esc(t.name);
+    return '<div class="trow' + (t.keeper ? " keeper" : "") + '" id="take-' + t.id + '">' +
+      '<h3>' + head + '</h3><p>' + esc(t.recorded) + " · " + secs(t.seconds) + " · " + esc(t.label) +
+      (t.keeper ? ' · <span class="badge">★ KEEPER</span>' : t.kept ? ' · <span class="badge">KEPT</span>' : "") + "</p>" +
+      '<div class="row">' +
+      '<button data-play="' + t.id + '" style="--hue:var(--cyan)"' + (t.media ? "" : " disabled") + ">" + (playing === t.id ? "■ STOP" : "▶ PLAY") + "</button>" +
+      (t.keeper ? "" : '<button data-act="take_keep" data-arg="' + t.id + '" style="--hue:var(--green)">KEEP</button>') +
+      '<button class="del' + (armed === t.id ? " armed" : "") + '" data-del="' + t.id + '">' + (armed === t.id ? "SURE? DELETE" : "DELETE") + "</button>" +
+      "</div>" + '<div class="player"></div></div>';
+  }).join("");
+  const box = $("#takes");
+  const keep = playing ? box.querySelector("#take-" + playing + " .player") : null;
+  const media = keep && keep.firstChild;
+  box.innerHTML = html;
+  if (media) box.querySelector("#take-" + playing + " .player").appendChild(media);
+}
+
+function play(id) {
+  const t = S.takes.find((x) => x.id === id);
+  document.querySelectorAll(".player").forEach((p) => { p.innerHTML = ""; });
+  if (playing === id || !t) { playing = ""; renderTakes(); return; }
+  playing = id; renderTakes();
+  const el = document.createElement(t.media === "short" ? "video" : "audio");
+  el.controls = true; el.autoplay = true; el.setAttribute("playsinline", ""); el.preload = "auto";
+  el.src = "/media/" + id + "?t=" + encodeURIComponent(T);
+  el.onerror = () => toast("Couldn't play this Take");
+  el.onended = () => { playing = ""; renderTakes(); };
+  document.querySelector("#take-" + id + " .player").appendChild(el);
+  el.play().catch(() => {});
+}
+
+// ------------------------------------------------------------------ taps
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  if (b.id === "secbtn") { $("#sections").classList.toggle("open"); b.textContent = $("#sections").classList.contains("open") ? "SECTIONS ▴" : "SECTIONS ▾"; return; }
+  if (b.dataset.tab) {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("show", t.id === "tab-" + b.dataset.tab));
+    document.querySelectorAll("nav button").forEach((n) => n.classList.toggle("on", n === b));
+    if (b.dataset.tab === "takes") act("refresh", "");
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (b.dataset.bar !== undefined) {
+    const i = +b.dataset.bar;
+    if (pick < 0) { pick = i; render(S); return; }
+    const a = Math.min(pick, i), z = Math.max(pick, i); pick = -1;
+    act("loop", a + "-" + z, b); return;
+  }
+  if (b.dataset.play) { play(b.dataset.play); return; }
+  if (b.dataset.del) {
+    const id = b.dataset.del;
+    if (armed !== id) { armed = id; renderTakes(); clearTimeout(play.h); play.h = setTimeout(() => { armed = ""; renderTakes(); }, 4000); return; }
+    armed = ""; if (playing === id) playing = "";
+    act("take_delete", id, b); return;
+  }
+  if (b.dataset.act !== undefined) {
+    if (b.dataset.act === "loop") pick = -1;
+    if (b.dataset.act === "select") { $("#sections").classList.remove("open"); $("#secbtn").textContent = "SECTIONS ▾"; }
+    act(b.dataset.act, b.dataset.arg || "", b);
+  }
+});
+
+if (!T) expired(); else connect();
+if (location.hash === "#takes") $("#nav-takes").click();  // a bookmark straight to the Takes
+</script>
+</body>
+</html>

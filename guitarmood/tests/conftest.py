@@ -14,3 +14,7 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_FCB_SETUP", str(base / "fcb-setup.json"))
     monkeypatch.setenv("GUITARMOOD_DROPS", str(base / "drops.jsonl"))  # never the owner's drop log
     monkeypatch.setenv("GUITARMOOD_SILENCE", "0")  # never a real pw-record tap on the rig
+    monkeypatch.setenv("GUITARMOOD_REMOTE_HOST", "127.0.0.1")  # the phone remote never listens on the LAN in a test
+    monkeypatch.setenv("GUITARMOOD_REMOTE_PORT", "0")
+    monkeypatch.setenv("GUITARMOOD_REMOTE_CACHE", str(base / "remote"))
+    monkeypatch.delenv("GUITARMOOD_REMOTE_TOKEN", raising=False)  # always a random one
