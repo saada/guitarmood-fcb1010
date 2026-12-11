@@ -3534,9 +3534,10 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **A bug the bench found:** a 30 fps Angle doubled to 60 repeats every other frame, and the first freeze
     mask merged those repeats into a whole-shot freeze (every clean Wide "froze"). Runs are now counted
     alone, a run +1 frame, black frames excluded; the clean case went from a false fail to 0 frozen.
-  - **Cost per Short** (32 s Short, 3 Angles, this laptop, idle priority): 6.2–11.0 s wall, 8.1–15.0 s CPU
-    (clean 8.2 s / 11.3 s), against about 40–50 s for the render itself. The one video decode (scan +
-    shot frames) is most of it.
+  - **Cost per Short** (32 s Short, 3 Angles, this laptop, idle priority, `qc_bench.csv`): QC took 7.1–14.6 s
+    wall and 9.9–19.3 s CPU (the clean case 14.6 s / 19.3 s on the first, cold run, 8.2 s / 11.3 s checked
+    again). The whole render job, QC included, took 33.5–47.9 s. The one video decode (the scan plus the
+    shot frames) is most of QC's cost.
   - **Real renders:** none exist yet, so there are no real-footage results.
   - **Renders of GuitarMood** (offscreen, `d77/snapshots.sh`, fake YouTube status): the preview with one
     fail and the UPLOAD ANYWAY confirm, and a clean one, at 900x600 and 1920x1080, fit inside the modal
@@ -3546,7 +3547,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     edits are what uploads, private only, confirm on fail, renderWithout, the phone). Full suite 553 passed.
 - **Conclusion:** QC ships in the render job, and nothing uploads without the owner pressing UPLOAD ·
   PRIVATE in the preview (or the phone), a failed Short only after UPLOAD ANYWAY. The bench catches
-  every planted defect with no false fail, at about a fifth of the render's time.
+  every planted defect with no false fail, for about a quarter of the render job's time.
 - **Not measured:**
   - **Every threshold is synthetic.** The first real Takes (iPhones over SRT in HEVC, the BRIO at 30 fps)
     should be checked by hand against `qc.json`, and the rule bumped if a threshold is wrong.
