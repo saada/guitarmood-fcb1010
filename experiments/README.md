@@ -2807,8 +2807,8 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     clearly, with 4-beat bars on both sides. The status line says "bar 1?", because the owner's ear
     decides that.
   - **The grid loads in the background:** cached in `~/.cache/guitarmood/analysis`, else
-    `studio_analysis.py song-grid` at nice 19. Until it's in, or if it fails, nothing snaps and the
-    ruler says so.
+    `studio_analysis.py song-grid` as quiet background work (D66: one thread, idle priority). Until
+    it's in, or if it fails, nothing snaps and the ruler says so.
   - **Claude's proposals** land on the beat, and the proposal line says how far each marker moved.
     Snapping can't fix a proposal that is a phrase off. That stays Claude's job (and the owner's
     ears).

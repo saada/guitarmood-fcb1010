@@ -397,6 +397,24 @@ def test_the_song_grid_is_read_from_its_cache_without_running_librosa(home, monk
     assert REAL["song_grid"]("song")["beats"] == [[1.0, True]]
 
 
+def test_an_uncached_song_grid_runs_as_quiet_background_work(home, monkeypatch):
+    from guitarmood import studio_bridge
+    tone(studio.RECORDS / "song.flac", 5.0, title="Song")
+    seen = {}
+
+    def run(cmd, **kw):
+        seen.update(cmd=cmd, env=kw["env"])
+        return subprocess.CompletedProcess(cmd, 0, stdout='noise\n{"beats": [[2.0, true]], "bars": []}\n', stderr="")
+    monkeypatch.setattr(studio_bridge.subprocess, "run", run)
+    assert REAL["song_grid"]("song")["beats"] == [[2.0, True]]
+    assert seen["cmd"][seen["cmd"].index("nice"):][:3] == ["nice", "-n", "19"] and seen["cmd"][-2:] == ["song-grid", "song"]
+    assert seen["env"]["OMP_NUM_THREADS"] == "1"  # one thread, D66
+    monkeypatch.setattr(studio_bridge.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="x\nlibrosa broke\n"))
+    with pytest.raises(RuntimeError, match="librosa broke"):
+        REAL["song_grid"]("song")
+
+
 def test_markers_move_freely_until_the_grid_is_in_then_snap(home, qapp, monkeypatch, tmp_path):
     from guitarmood import studio_bridge, suggest
     monkeypatch.setattr(suggest, "ROOT", tmp_path / "suggest")

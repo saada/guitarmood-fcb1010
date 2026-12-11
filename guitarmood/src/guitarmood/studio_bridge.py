@@ -3,7 +3,7 @@ queue, the waveform, a preview player in the headphones, Claude's proposed Secti
 and saving Sections into Practice's library.
 
 The markers snap onto the song's steady beats (studio_analysis.song_grid, experiments D68): the grid
-is worked out once per song in the background (nice 19, cached), and until it's there, or where the
+is worked out once per song as quiet background work (D66), and cached, and until it's there, or where the
 beat isn't steady, the markers go where they're put.
 
 The preview plays through the same path as Practice (mpv on the rig's interface, levelled to
@@ -24,6 +24,7 @@ from . import suggest
 from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
 import practice  # noqa: E402
+import practice_coach  # noqa: E402
 import studio  # noqa: E402
 import studio_analysis  # noqa: E402
 
@@ -31,12 +32,13 @@ SOURCES = {"song": None, "guitar": "guitar", "guitar+vocals": "guitar+vocals"}  
 
 
 def song_grid(song_id):
-    """The song's beat grid: cached, else studio_analysis.py song-grid (a minute or two the first
-    time, at nice 19). Raises RuntimeError. Runs off the GUI thread."""
+    """The song's beat grid: cached, else studio_analysis.py song-grid (15–20 s the first time, D68)
+    as quiet background work (one thread, idle priority: practice_coach.quiet, D66). Raises
+    RuntimeError. Runs off the GUI thread."""
     if (g := studio_analysis.cached_song_grid(song_id)) is not None:
         return g
-    out = subprocess.run(["nice", "-n", "19", "uv", "run", "--quiet", studio_analysis.__file__, "song-grid", song_id],
-                         capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL)
+    out = subprocess.run(practice_coach.quiet(["uv", "run", "--quiet", studio_analysis.__file__, "song-grid", song_id]),
+                         capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL, env=practice_coach.quiet_env())
     if out.returncode != 0:
         lines = (out.stderr or "").strip().splitlines()
         raise RuntimeError(lines[-1] if lines else f"studio_analysis exited {out.returncode}")
