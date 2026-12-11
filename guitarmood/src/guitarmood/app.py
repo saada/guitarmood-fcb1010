@@ -10,7 +10,8 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_FILM_SHOTS=DIR         FILM IT's camera snapshots are DIR/<angle>.jpg (no camera is opened)
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -41,6 +42,7 @@ from .remote import Remote
 from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
 from .health import Health
+from .filming_bridge import FilmIt
 from .history_bridge import History
 from .onboarding_bridge import GetStarted
 from .progress_bridge import Progress
@@ -124,6 +126,7 @@ class Bridge(QObject):
         self._event.connect(self._on_event)
         self.fcb_setup = None  # main() sets it (fcb_setup.FcbSetup)
         self.health = None  # main() sets it (health.Health): the footer's health strip
+        self.film = None  # main() sets it (filming_bridge.FilmIt): FILM IT (D76)
         self._status.connect(self._on_status)
         self._adopt.connect(self._on_adopt)
         self._calib.connect(self._on_calib)
@@ -221,6 +224,13 @@ class Bridge(QObject):
             return
         self._refresh_shorts("")
 
+    @Slot(str)
+    def filmIt(self, song_id):
+        """FILM IT for a song that's Ready to film (the pipeline board, D75): the pre-flight opens on
+        its Sections, then 3 Takes keep the best one (filming_bridge.FilmIt, D76)."""
+        if self.film is not None:
+            self.film.filmIt(song_id)
+
     # ---------------------------------------------------------------- tuner (SW10)
     @Property("QVariantMap", notify=tunerChanged)
     def tunerState(self):
@@ -243,6 +253,8 @@ class Bridge(QObject):
         self.tunerChanged.emit()
 
     def _on_tuned(self, reading):
+        if self.film is not None:  # FILM IT's tuning check hears SW10's tuner too (D76)
+            self.film.tuner_reading(reading)
         if self.tuner is None:
             return
         self._tunerv = {**self._tunerv, **reading, "on": True}
@@ -825,6 +837,11 @@ def run():
     engine.rootContext().setContextProperty("health", hs)
     app.aboutToQuit.connect(hs.shutdown)  # its pw-top
     hs.start()
+    film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
+    bridge.film = film
+    rm.set_film(film)
+    engine.rootContext().setContextProperty("filming", film)
+    app.aboutToQuit.connect(film.shutdown)
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
@@ -855,6 +872,8 @@ def run():
         win = engine.rootObjects()[0]
         win.setProperty("shortsOpen", True)
         win.findChild(QObject, "shortsPanel").setProperty("planOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "film":  # tests / snapshots: FILM IT on the current Section
+        film.filmSection("")
     if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
         engine.rootObjects()[0].setProperty("dropsOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots

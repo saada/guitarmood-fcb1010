@@ -397,6 +397,18 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    PICKING for picked riffs, WIDE for big moments), turn it (⟳) and place the 9:16 frame; the card
    shows a live frame as the Short will. A camera that drops mid-Take beeps twice in your
    headphones and shows a red warning.
+   **FILM IT** (SHORTS → ● FILM IT, the phone, or a song that's ready to film; experiments D76) is the
+   whole filming session behind one button. Its pre-flight shows every camera's fresh frame and checks
+   the Section (it must fit a Short), the rig, the disk, recent dropouts, your tuning (strum each open
+   string while it's open) and your input level, each with what to do about it. A camera with no
+   picture, too little disk, the rig not live or a string more than 10 cents off **blocks START**. A dim
+   picture, a framing that moved since the last keeper, recent dropouts or a level that clips only warn.
+   START (or **SW4**) then records **3 Takes** back to back at 100 %, count-in on and the trainer off,
+   with 8 s between them ("take 2 of 3 in 7 s"). Each is scored between Takes, never during one. On the
+   pedal: **SW1** stops the session, SW4 stops a Take (or starts the next one now), and SW5 discards one,
+   which then goes again. It keeps the best whole Take (clean first, then score, then timing), queues
+   its Short and opens TAKES on it. The other Takes are deleted only once that Short has rendered.
+   `uv run filming.py sessions` lists them, and `uv run filming.py settle` runs that clean-up by hand.
 5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
    `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
    each camera's sync, the loudness, any warning) and `thumb.jpg`. Its sound is the Backing, the

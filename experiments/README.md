@@ -3466,3 +3466,140 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The done fixture's passes are **simulated** log lines, for the render only.
   - The phone shots run under Chrome's virtual time, which stalls the event stream, so their badge reads
     OFFLINE. The page is live in use.
+
+## D76 — FILM IT: a pre-flight, 3 Takes back to back, the best kept and rendered by itself
+- **Question:** filming a Short takes a dozen steps: cameras up and framed, disk, rig, tuning, Practice at
+  100 % with the trainer off, a Take, SW4 keep, again, pick the best, render, clean up. Each step can ruin
+  the session and none of them says so in advance. Can one button check everything that can be checked
+  cheaply before a note is played, record the Takes, keep the best by itself, and never lose a Take
+  before its Short exists?
+- **Design** (`filming.py`, pure where possible; `practice.py` runs the session; `filming_bridge.py` and
+  `FilmItPanel.qml` are the panel; `remote.py` and `remote.html` are the phone):
+  - **The pre-flight.** Each check is `{id, label, level ok/warn/fail, detail, fix}`. All of them are
+    passive and run before the session, never during a Take (D66). One background thread takes every
+    camera's snapshot in parallel, under the same camera lock a Take holds.
+
+    | Check | Blocks START (fail) | Warns |
+    |---|---|---|
+    | Section | missing, or longer than 59.5 s (`render.LONGEST_S`) | outside 25–55 s |
+    | Rig | not live, or a Take recording or waiting for SW4/SW5 | TODAY'S PLAN running (FILM IT stops it) |
+    | Camera, one per Angle | no picture (with the fix for SRT phones or USB, and for busy or unplugged) | dim (mean luma < 55 of 255); framing moved since the last keeper (> 18 %) |
+    | Disk | free < 3 Takes + the render + 2 GB reserve | under 5 GB to spare after that |
+    | Dropouts | (never) | a drop, silence or USB cut in the last 10 min, or Qtractor ≥ 70 % of its cycle |
+    | Tuning | any string off by more than ±10 cents (median of its last 8 readings, ≥ 3 needed) | a string over ±5 cents, only some strings heard, or none yet |
+    | Guitar input | (never) | ≥ 3 samples at full scale, p95 50 ms RMS under −35 dBFS, or strums under −40 dBFS |
+    | Phone remote | (never: information only) | |
+
+    - **Disk estimate:** (Section + 3 s) × (DI, Rig Print and Record Print at 0.96 MB/s, + 1.6 MB/s per
+      SRT phone and 4.0 MB/s per USB camera) × 3 Takes, plus the keeper's video again and 300 MB for the
+      render, plus 2 GB reserve.
+    - **Framing** compares an 18×32 grey thumbnail with the one saved in `<keeper>/framing/<angle>.jpg`
+      when a FILM IT keeper was chosen. It takes the mean absolute difference after levelling the means,
+      so a lamp switched on isn't counted as a move. The **input level** comes from the newest pass DI
+      Practice kept (`shorts/passes/`, under 3 h old). Without one, it comes from the panel's tuner
+      strums, and "not measured" passes. The **tuning** check listens on GuitarMood's own tuner, only while
+      the panel is open and the rig is live, and stops once every string is heard or after 90 s. SW10's
+      tuner feeds it too.
+  - **Arming.** While the panel is open and nothing fails, Practice is armed: **SW4** (bank 9's RECORD)
+    starts the session, and every other switch keeps its meaning. No new switch, no flash. The phone's START
+    and the panel's START do the same.
+  - **The session** (`filming.Session`, its own thread): it stops a running plan and Practice, selects
+    the Section, and sets 100 %, trainer off and click COUNT-IN. Takes 1..3 then run back to back, each
+    a normal Practice Take (D55) that plays to the Section's end. It's scored between Takes by the same
+    scorer as a pass, with the latency and hint pinned (never during a Take, D66), and logged as a 100 %
+    pass, so PROGRESS and the pipeline (D75) see it. Takes are 8 s apart ("Take 2 of 3 in 7 s · SW4 now
+    · SW1 stops"). While filming: **SW1** stops the session, **SW4** stops a Take mid-way (kept on disk,
+    never the keeper) or starts the next one now, and **SW5** discards a Take (mid-Take, or the one
+    just recorded during the pause), which then goes again with the same number. Every other switch says
+    "FILM IT is filming X: SW1 stops it". The studio's preview "stop" doesn't end the session. The trainer
+    and click are restored afterwards.
+  - **The keeper:** only whole Takes (played to the end, not stopped) count. They rank by **every
+    Angle present** (none dropped), then **clean**, then **score**, then share **within ±25 ms**, then
+    lower mean |offset|, then the later Take. The "every Angle" tier is an addition to the brief: a Take
+    whose camera dropped can't make the Short it was filmed for. `render.keep()` then
+    `render.queue_render()`, "Kept take 2 (score 71, clean) · rendering". After 5 s, the panel emits
+    `keeperReady(dir, section)` and Main.qml opens TAKES. That is the seam where render QC, preview and
+    UPLOAD (D77) take over. With no whole Take (stopped early, all discarded), nothing is kept and
+    nothing is deleted.
+  - **Nothing lost before the render.** The session is written to `shorts/film/<started>.json`
+    (keeper, others, each Take's score). `filming.settle()` runs at GuitarMood start, every 30 s, and as
+    `uv run filming.py settle`. It deletes the others (through `render.delete`) only when the keeper's
+    `short.mp4` exists **and** its render job is no longer active. It skips a Take kept by hand in the
+    meantime. If the keeper itself was deleted, the record is "abandoned" and the rest stay.
+  - **Entry points:** the Bridge's `filmIt(song_id)` slot (D75's pipeline board: a song id opens its
+    first Section without a keeper, and a library Section id works too), SHORTS → ● FILM IT,
+    `GUITARMOOD_PANEL=film`, and the phone: a FILM IT card with the checks and fixes, START / CHECK AGAIN /
+    STOP / NEXT TAKE NOW, the takes' scores and the keeper. `("film", "open[:ID]|check|start|stop|next|close")`.
+- **Method:** everything is **simulated**. Offscreen, no rig, idle priority, no camera or audio device
+  opened, nothing sent to the FCB.
+  - `fixture.py`: a made-up Shorts folder with two Sections, three Angles (two SRT phones, one USB),
+    their "snapshots" as ffmpeg test-pattern JPEGs (`GUITARMOOD_FILM_SHOTS` stands in for the cameras),
+    an older keeper with saved framing, and a synthetic pass DI. `ready`: every camera answers, and the
+    fretboard frame is moved. `mixed`: also, the picking phone is dim and the USB camera isn't plugged in.
+  - `cameras.py` → `camera-checks.csv`: the camera checks on both fixtures.
+  - `bench.py` → `preflight-bench.csv`: every step of the pre-flight thread timed, 10 runs, 3 Angles.
+  - `di_levels.py` → `owner-di-levels.csv`: the input level of the owner's 13 kept pass DIs, read only.
+    These set the input check's limits.
+  - `shots.py`: the real `FilmItPanel.qml` with a fake `filming`, in the states ready, recording,
+    between and done, at 900x600 and 1920x1080. Also, the whole app offscreen on the `mixed` fixture
+    (`GUITARMOOD_NO_RIG=1 GUITARMOOD_PANEL=film`) at both sizes. `phone.py`: the phone card in headless
+    Chrome at 420 px (pre-flight, recording, done).
+  - `guitarmood/tests/test_filming.py` (26 tests):
+    - each check with fakes, and the block/warn rules
+    - tuning folds and medians, the DI on synthetic WAVs (normal, clipping, quiet), framing vs light,
+      and the disk estimate
+    - the ranking
+    - Practice end to end with fake players, transport, Angles and scorer: 3 Takes back to back
+      (scored never while recording, keeper chosen by clean over score, render job queued, nothing
+      deleted, the log, settings restored); SW1 mid-session; STOP with no whole Take; SW5 mid-Take and
+      between Takes, then SW4 "now"; a Take that can't record; a Section that doesn't exist
+    - `settle()` through running, failed, re-rendering and done jobs, a Take kept by hand, and a keeper
+      deleted by hand
+    - the bridge: a song's Sections, arming, a flat low B blocking and disarming, then a retune
+      unblocking, with the tuner stopped once all strings are heard; a missing camera and no rig; the
+      `filmIt` slot; the hand-off once, with framing saved; QML bindings on the live object
+    - the phone's snapshot and action
+- **Result:**
+  - **Pre-flight cost** (3 Angles, fake devices): **0.19–0.26 s** in all (median 0.20 s). The snapshot
+    reads take 56–62 ms in parallel, and the last keeper's framing 115–139 ms (three ffmpeg decodes, the
+    largest share). The DI stats take 11–60 ms (the first cold), and every check plus the verdict
+    under 0.3 ms. It re-runs every 15 s while the panel is open and idle, never while filming.
+  - **Camera checks** (`camera-checks.csv`): the moved fretboard frame reads 0.555 (warn, threshold
+    0.18). A frame identical to the keeper's reads 0.0. The dimmed picking frame reads luma 37.8 (warn)
+    with a framing difference of 0.144, so the levelling keeps a light change under the move threshold.
+    The unplugged USB camera fails with "Plug it in (and its USB hub), then CHECK AGAIN".
+  - **The owner's input level** (13 passes, Sterling JP70 DI): peak −8.3 to −1.6 dBFS, p95 50 ms RMS
+    −23.0 to −18.8 dBFS, **0 clipped samples**. The limits sit well outside that: clipping at ≥ 3
+    full-scale samples, quiet under −35 dBFS (12 dB below their quietest pass). None of the owner's
+    passes would warn.
+  - **Renders:** at 900x600 and 1920x1080, the modal keeps the header, Section chips, thumbnails, every
+    check with its fix, and the footer's CHECK AGAIN / START inside its border. The check list scrolls
+    if a window is shorter. The session view shows TAKE N OF 3, the three take cards with their scores,
+    and STOP / NEXT TAKE NOW / OPEN IN TAKES ▸ inside the modal. Two fixes came from reading the PNGs:
+    - The take cards had stretched to the modal's full height (a nested layout fills by default).
+    - "FRETBOARD CAMERA" was elided at 130 u. It now has 165 u.
+    The phone card fits at 420 px.
+  - **Tests:** 26 new. Two races they found are fixed:
+    - The session file is now written before the state reads "done", so `settle()` and the hand-off
+      never see a stale record.
+    - A discarded Take's folder name can come back within the same second, so a Take's result now goes
+      to the newest record with that folder.
+- **Conclusion:** FILM IT ships: SHORTS → ● FILM IT, the phone, and `filmIt(song_id)` for the pipeline.
+  The hard fails are the four in the brief, plus a Section too long for a Short and a Take already
+  waiting. The soft warnings are the brief's three, plus a disk with little to spare and a level that
+  clips or is quiet. The pedal keeps its meanings: SW4 starts, SW1 stops, and SW4/SW5 act on Takes as in
+  D55. The keeper is chosen by itself, and the other Takes outlive it until its Short exists.
+- **Not measured:**
+  - **No session has been filmed.** Everything above ran on fakes: players, transport, cameras (JPEGs),
+    tuner readings, scorer, and render jobs written by hand. The rig, Moblin/SRT phones and the BRIO
+    never ran under it.
+  - **A real camera's snapshot time** (SRT connect, USB open) isn't in the bench. `angles.snapshot`'s own
+    timeout bounds it, and the pre-flight runs them in parallel.
+  - **The count-in clicks** may land in each Take's Record Print run-in, before the first note, if the
+    click is in what the Record Print captures. Render's audio sync (xcorr of the Record Print with the
+    record) might then see them. That's untested on a real render, though the run-in is before the
+    Short's start.
+  - **The thresholds** (dim 55, framing 18 %, tuning ±5/±10 cents, quiet −35 dBFS) are first guesses
+    set on the fixtures and the owner's 13 passes. Real lighting and a re-framed phone may need them
+    moved.
+  - **8 s between Takes** is a guess. SW4 skips it, and the owner may want it longer.

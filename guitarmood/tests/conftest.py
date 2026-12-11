@@ -22,6 +22,9 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_HISTORY", str(base / "history"))  # never the owner's undo history
     monkeypatch.setenv("GUITARMOOD_ONBOARDING", str(base / "onboarding.json"))  # GET STARTED's chip flag
     monkeypatch.setenv("GUITARMOOD_RESCORE", "0")  # PROGRESS never starts coach.py on its own (D72)
+    monkeypatch.setenv("SHORTS_NO_WORKER", "1")  # a queued render (FILM IT keeps a Take, D76) never starts a worker
+    monkeypatch.setenv("GUITARMOOD_FILM_THUMBS", str(base / "film-thumbs"))  # FILM IT's snapshots (D76)
+    monkeypatch.delenv("GUITARMOOD_FILM_SHOTS", raising=False)
     # the songs, Sections, pass log and Takes GET STARTED reads (and any subprocess a test starts)
     monkeypatch.setenv("SHORTS_SECTION", str(base / "shorts" / "section.json"))
     monkeypatch.setenv("SHORTS_RECORDS", str(base / "records"))
