@@ -6,12 +6,14 @@ import QtQuick.Layouts
 // SW5 = the next Section whenever no Take is waiting to be kept or discarded.
 Rectangle {
     id: panel
+    objectName: "shortsPanel"
     required property var c
     required property real u
     required property string fontFamily
     readonly property var s: rig.shorts
     readonly property var sections: s && s.sections ? s.sections : []
     readonly property string hear: s && s.hear ? s.hear : "song"
+    property bool phoneOpen: false  // the phone remote's card (RemoteCard.qml)
     signal close()
     signal openStudio()
     signal openCameras()
@@ -357,6 +359,8 @@ Rectangle {
                 Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
                 Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
                 Btn { text: "CAMERAS"; hue: panel.c.yellow; onHit: panel.openCameras() }
+                Btn { text: remote && remote.state.on ? "PHONE · ON" : "PHONE"; hue: panel.c.green
+                      primary: !!(remote && remote.state.on); onHit: panel.phoneOpen = true }
             }
                 Text {
                     Layout.fillWidth: true
@@ -367,5 +371,12 @@ Rectangle {
                 }
             }
         }
+    }
+
+    RemoteCard {
+        anchors.fill: parent
+        visible: panel.phoneOpen
+        c: panel.c; u: panel.u; fontFamily: panel.fontFamily
+        onClose: panel.phoneOpen = false
     }
 }

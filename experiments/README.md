@@ -2824,6 +2824,69 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **GuitarMood's own UI** (QML repaints, the health strip) while practising.
   - **VIBE jobs** the owner starts run as they are; they don't pause for the rig.
 
+## D67 — A phone remote for Practice: what it costs GuitarMood, and how fast a tap lands
+- **Question:** the owner practises at the pedalboard, away from the laptop. Can a phone drive
+  Practice (start and stop, speed, Section, click, trainer, the last pass's score, the Takes)
+  through GuitarMood, without a second Practice, a build step or a cost the rig would notice?
+- **Hypothesis:** a stdlib HTTP server on its own threads that only queues jobs onto the Qt thread
+  answers a tap in a few milliseconds on the LAN, and with nothing changing it costs nothing measurable.
+  PySide6-Essentials has no QtHttpServer, and an event stream per phone wants a thread anyway.
+- **Method:**
+  - **The remote** (`guitarmood/remote.py`): off until SHORTS → PHONE → ON. It binds the LAN address
+    behind a random token, and the window shows the URL as a QR code. It serves one page
+    (`remote.html`, no CDN, no build), `/api/state`, `/api/action`, Server-Sent Events and the Takes
+    (with Range requests, because Safari needs them). An action is a job a queued signal runs on the
+    Qt thread, through the Bridge's `shortsAction` (so the router's one Practice) and the TAKES
+    view's `keep` and `remove`. The phone's state is a snapshot built on the Qt thread whenever
+    SHORTS changes, and once a second for what no signal tells (Practice on, a Take's state).
+  - **`d67/remote_bench.py`:** the Remote on localhost, on a made-up Shorts folder (`d67/fixture.py`:
+    3 Sections, a beat grid, 12 scored passes, three 30 s Takes in Qtractor's float WAV). The Bridge
+    is stood in for by its `_refresh_shorts` and the no-router select/hear, on the real practice.py
+    files. It measures 300 GET /api/state, 300 POST /api/action (hear song/backing: a file
+    written and re-read on the Qt thread), 100 taps until the open event stream shows them, the
+    snapshot's build, each Take's AAC copy (cold and cached), and the process's CPU over 60 s:
+    first on with one phone connected and idle, then off. It ran at `chrt -i 0 nice -n 19` with the rig down.
+  - **End to end** (`d67/checks.csv`): the real GuitarMood offscreen (`GUITARMOOD_NO_RIG`) on the
+    fixture, driven with curl. Then `d67/shots.sh` takes headless Chrome screenshots at 390x844 and a
+    window grab of the card, and the QR code is decoded from that PNG with zbarimg and OpenCV.
+  - **Raw:** `d67/latency.csv` (every request), `d67/bench.csv` (the summary), `d67/checks.csv`.
+- **Result:**
+
+  | | median | p95 | max |
+  |---|---|---|---|
+  | GET /api/state (a new TCP connection each) | 0.52 ms | 0.69 ms | 0.94 ms |
+  | POST /api/action, round trip through the Qt thread | 2.03 ms | 3.00 ms | 3.60 ms |
+  | tap → the new state on the phone's open event stream | 3.09 ms | 4.06 ms | 4.56 ms |
+  | snapshot build + JSON, on the Qt thread | 0.046 ms | 0.051 ms | 0.11 ms |
+  | Takes list refresh, on the Qt thread (3 Takes) | 0.35 ms | 0.70 ms | 0.92 ms |
+
+  - **Idle costs nothing measurable:** with one phone connected and nothing changing, the whole
+    process used 0.042 % of a core over 60 s (the 1 s poll and a ping every 15 s). The server's
+    threads didn't use one 10 ms tick in those 60 s, so under 0.02 %. Off, it used 0.0 %.
+  - **Page weight:** 25.2 KB for the whole page, styles and script included (8.4 KB gzipped, but
+    it's served as is on the LAN). A state message is 4.0 KB for 3 Sections, 12 passes and 3 Takes.
+  - **A Take on the phone:** the first PLAY makes a 160 kb/s AAC copy as D66's quiet work (idle
+    class, nice 19, `-threads 1`) in 301–314 ms for 30 s (8.6–23 MB of WAV → 0.6 MB). After that
+    it's served from the cache in 1.1–1.3 ms.
+  - **End to end, through the real Bridge:** a request without the token got a 403. SELECT unison
+    wrote section.json, and the next state said so. HEAR song took. A Take came back as 30.0 s of
+    AAC. PRACTICE with no router answered ok and did nothing, so the remote now refuses Practice's
+    presses with "the rig isn't running", and the page greys them out. Both decoders read the QR code
+    in the window's PNG.
+- **Conclusion:**
+  - GuitarMood has a **phone remote** (README "Phone remote"). It's off by default, and each ON makes
+    a new token. It listens on the LAN address only, at port 8079 (or a free one).
+  - A tap lands in ~2–4 ms plus the Wi-Fi's own round trip, and the remote costs nothing at idle.
+    The one real cost is a Take's first PLAY, about 0.3 s of one core, at idle priority, for 30 s of audio.
+- **Not measured yet:**
+  - **A real phone on the Wi-Fi:** every number here is localhost. The page was checked in headless
+    Chrome at a phone's size, not on mobile Safari. Safari's Range requests and EventSource are
+    standard, but the first real scan is the test.
+  - **With the rig live:** the bench ran with the rig down, so its xruns weren't counted. Idle is
+    0.04 % of a core. A Take's AAC copy is one ffmpeg thread at idle priority, as D66 runs the
+    scoring, but its first PLAY during a practice is still worth watching in `pw-top`.
+  - **Many phones, or a phone left open for hours:** each open phone is one thread blocked on a condition.
+
 ## D68 — Section markers in STUDIO: snap them to bars, or to beats?
 - **Question:** dragged Section markers land anywhere, and Claude's proposals often land off the part.
   Can STUDIO snap the cue, first note and end onto the song's bar lines, falling back gracefully
