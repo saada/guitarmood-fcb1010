@@ -364,6 +364,18 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    scored under an older rule is scored again from its kept DI, quietly, while the rig is up and Practice
    is idle (`practice-rescore.jsonl`, the log itself is never rewritten). One whose DI is gone counts in
    minutes and the streak only.
+   **What do I practise today?** **TODAY'S PLAN** (the chip at the top of SHORTS, or the phone; experiments
+   D74) is about 20 minutes built from your own passes, on the Section you practised last: a **WARM-UP** (a
+   Section that already came out clean, 10 % under that speed), **WEAK SPOTS** (exactly DRILL WEAK SPOTS; until
+   a bar has 4 scored passes, **FIND WEAK SPOTS** plays the whole Section so they can rank), a **SPEED LADDER**
+   (the trainer on, from your best clean speed), **PERFORM** (one whole pass at your best clean speed; at
+   100 % it's a Take that waits for SW4 keep or SW5 discard, never kept for you) and an optional **REVIEW** of
+   the Section you've played longest ago. Each step sets the Section, loop, speed and trainer, and moves on
+   when its time is up **and** the pass ends, never mid-pass. On the pedal, **SW5** (with no Take waiting) is
+   **NEXT STEP** while a plan runs, and SW1 pauses (time only counts while you play). A plan survives a
+   GuitarMood restart the same day: SW1 or RESUME picks it up. At the end it says what moved: minutes,
+   passes, the best clean speed before and after, and the drilled bars' share of notes missed before today
+   and today, with the caveat that one session is one point. A new user gets FIRST PASSES at 50 % instead.
    **What does the record play here?** **NOTES** (`N`, or SHORTS → NOTES; experiments D61) shows the Section as
    seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, your weakest
    bars shaded (WEAK 1–3), and a ▲ with a thick ring on each note you missed in at least half of your last

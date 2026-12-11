@@ -182,7 +182,8 @@ def test_the_window_gets_the_url_as_a_qr_code(rm):
 @pytest.mark.parametrize("action,arg", [("practice", ""), ("slower", ""), ("faster", ""), ("next", ""),
                                         ("record", ""), ("discard", ""), ("click", "off"), ("click", "count-in"),
                                         ("click", "on"), ("trainer", "on"), ("trainer", "off"), ("hear", "backing"),
-                                        ("select", "unison"), ("loop", "1-2"), ("loop", ""), ("drill", "")])
+                                        ("select", "unison"), ("loop", "1-2"), ("loop", ""), ("drill", ""),
+                                        ("plan", "start"), ("plan", "next"), ("plan", "resume"), ("plan", "stop")])
 def test_each_action_reaches_the_bridge_on_the_qt_thread(qapp, rm, action, arg):
     res = act(qapp, rm, action, arg)
     assert res["ok"], res
@@ -193,7 +194,8 @@ def test_each_action_reaches_the_bridge_on_the_qt_thread(qapp, rm, action, arg):
 
 
 @pytest.mark.parametrize("action,arg", [("click", "loud"), ("trainer", "maybe"), ("hear", "drums"), ("select", "nope"),
-                                        ("loop", "1-x"), ("loop", "../../etc"), ("rm -rf", ""), ("take_keep", "nope")])
+                                        ("loop", "1-x"), ("loop", "../../etc"), ("rm -rf", ""), ("take_keep", "nope"),
+                                        ("plan", "explode")])
 def test_anything_else_is_refused_and_reaches_nothing(qapp, rm, action, arg):
     res = act(qapp, rm, action, arg)
     assert not res["ok"] and res["error"]
@@ -248,6 +250,7 @@ def test_the_state_is_what_shorts_shows(qapp, rm):
     assert (one["take"], one["media"], one["label"], one["keeper"], one["kept"]) == (1, "heard", "as heard", True, True)
     assert "dir" not in one  # no paths go to the phone
     assert s["colors"] == {"background": "#101010", "cyan": "#00ffff"}
+    assert s["plan"]["steps"] == [] and abs(s["now"] - time.time()) < 5  # TODAY'S PLAN (D74), and the laptop's clock
 
 
 def test_no_rig_means_not_live(qapp, tmp_path):
@@ -255,7 +258,7 @@ def test_no_rig_means_not_live(qapp, tmp_path):
     s = r.snapshot()
     assert (s["live"], s["on"], s["take"], s["takes"]) == (False, False, None, [])
     # Practice needs the router: the phone hears so instead of a press that goes nowhere
-    for action, arg in (("practice", ""), ("faster", ""), ("click", "on"), ("trainer", "on"), ("loop", "")):
+    for action, arg in (("practice", ""), ("faster", ""), ("click", "on"), ("trainer", "on"), ("loop", ""), ("plan", "start")):
         assert not r.act(action, arg)["ok"]
     assert r.act("select", "unison")["ok"] and r.act("hear", "backing")["ok"]  # the files alone, as SHORTS does
     assert [c[:2] for c in r.bridge.calls] == [("select", "unison"), ("hear", "backing")]
