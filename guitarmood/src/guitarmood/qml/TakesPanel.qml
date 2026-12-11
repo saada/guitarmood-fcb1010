@@ -13,7 +13,8 @@ Rectangle {
     readonly property var list: st.takes || []
     readonly property var yt: st.youtube || null
     readonly property var busy: st.busy || ({})
-    readonly property bool typing: false
+    readonly property bool typing: preview.typing
+    readonly property bool previewOpen: preview.shown
     signal close()
 
     color: Qt.alpha(c.darker_background, 0.94)
@@ -178,6 +179,17 @@ Rectangle {
                             Text { visible: row.t.angles.length === 0; text: "audio only (no camera)"; color: panel.c.muted
                                    font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
                         }
+                        Text {  // the Short's QC verdict (qc.py, D77)
+                            Layout.fillWidth: true
+                            visible: !!row.t.qc && !row.rendering
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            text: !row.t.qc ? "" : (row.t.qc.state === "fail" ? "✕ QC: " : row.t.qc.state === "warn" ? "! QC: " : row.t.qc.state === "ok" ? "✓ QC: " : "QC: ") + row.t.qc.line
+                            color: !row.t.qc ? panel.c.muted : row.t.qc.state === "fail" ? panel.c.red : row.t.qc.state === "warn" ? panel.c.yellow
+                                 : row.t.qc.state === "ok" ? panel.c.green : panel.c.dark_foreground
+                            font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: true }
+                        }
                         // what's happening to it
                         Text {
                             Layout.fillWidth: true
@@ -207,9 +219,9 @@ Rectangle {
                                   onHit: takes.keep(row.t.dir) }
                             Btn { text: row.rendering ? "RENDERING…" : row.t.short ? "RENDER AGAIN" : "RENDER"; hue: panel.c.magenta
                                   primary: !row.t.short && !row.rendering; enabledB: !row.rendering; onHit: takes.renderShort(row.t.dir) }
-                            Btn { visible: !!row.t.short && !row.t.youtube; text: row.doing.indexOf("upload") === 0 || row.doing === "uploading…" ? "PUBLISHING…" : "PUBLISH"
-                                  hue: panel.c.red; primary: true; enabledB: !!panel.yt && panel.yt.signed_in && !row.doing
-                                  onHit: takes.publish(row.t.dir) }
+                            Btn { visible: (!!row.t.short || row.rendering) && !row.t.youtube
+                                  text: row.doing.indexOf("upload") === 0 || row.doing === "uploading…" ? "UPLOADING…" : "SHORT ▸ CHECK & UPLOAD"
+                                  hue: panel.c.red; primary: true; onHit: takes.openShort(row.t.dir) }
                             Btn { visible: !!row.t.youtube && !!row.t.youtube.url; text: "OPEN ON YOUTUBE"; hue: panel.c.red
                                   onHit: Qt.openUrlExternally(row.t.youtube.url) }
                             Btn { text: panel.st.confirm === row.t.dir ? "DELETE FOR GOOD" : "DELETE"; hue: panel.c.red
@@ -228,5 +240,12 @@ Rectangle {
                 font { family: panel.fontFamily; pixelSize: 13 * panel.u }
             }
         }
+    }
+
+    // SHORT: one Take's Short, its QC and UPLOAD (takes.openShort; D77)
+    ShortPreview {
+        id: preview
+        anchors.fill: parent
+        c: panel.c; u: panel.u; fontFamily: panel.fontFamily
     }
 }

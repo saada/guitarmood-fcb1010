@@ -9,7 +9,7 @@ every sound, switch and session is generated from plain files.
   **`fcb_router.py`** maps its addresses live, so a layout change never needs a flash.
 - **`tone3000.py`** builds the presets from `rigs/*.json` and `rigs/tone.csv`;
   **`qtractor_rig.py`** generates the Qtractor session around them.
-- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged, and record Takes with **`angles.py`** (the cameras); **`render.py`** makes a kept Take's Short.
+- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged, and record Takes with **`angles.py`** (the cameras); **`render.py`** makes a kept Take's Short and **`qc.py`** checks it before it can be uploaded.
 - **`guitarmood/`** is the desktop app that starts, shows and closes the rig.
 
 The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine;
@@ -376,6 +376,16 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    GuitarMood restart the same day: SW1 or RESUME picks it up. At the end it says what moved: minutes,
    passes, the best clean speed before and after, and the drilled bars' share of notes missed before today
    and today, with the caveat that one session is one point. A new user gets FIRST PASSES at 50 % instead.
+   **What's next for each song?** **PIPELINE** (`I`, SHORTS → PIPELINE, or GET STARTED's good to know;
+   experiments D75) shows every song you added in STUDIO as a card on its way to a public Short: imported,
+   Backing ready, Sections marked, practising, **ready to film**, filmed, rendered, checked, uploaded, public.
+   Each stage is read from the files, and each card has one button for what to do next (mark Sections, start
+   today's plan, practise a Section at a speed, FILM IT, render, check, upload, or make it public in the
+   YouTube app). NEXT UP at the top is the first of them. A song is ready to film when **every Section has 3
+   clean whole passes at 100 %** under today's score rule; until then its card says what each Section still
+   needs ("unison, part 1: 1 of 3 clean at 100 %; best clean 85 %"). TODAY'S PLAN centres on the song
+   closest to that gate (among the Sections played on your last day), and a filmed song's Sections come
+   back as its REVIEW once a day.
    **What does the record play here?** **NOTES** (`N`, or SHORTS → NOTES; experiments D61) shows the Section as
    seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, your weakest
    bars shaded (WEAK 1–3), and a ▲ with a thick ring on each note you missed in at least half of your last
@@ -397,6 +407,18 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    PICKING for picked riffs, WIDE for big moments), turn it (⟳) and place the 9:16 frame; the card
    shows a live frame as the Short will. A camera that drops mid-Take beeps twice in your
    headphones and shows a red warning.
+   **FILM IT** (SHORTS → ● FILM IT, the phone, or a song that's ready to film; experiments D76) is the
+   whole filming session behind one button. Its pre-flight shows every camera's fresh frame and checks
+   the Section (it must fit a Short), the rig, the disk, recent dropouts, your tuning (strum each open
+   string while it's open) and your input level, each with what to do about it. A camera with no
+   picture, too little disk, the rig not live or a string more than 10 cents off **blocks START**. A dim
+   picture, a framing that moved since the last keeper, recent dropouts or a level that clips only warn.
+   START (or **SW4**) then records **3 Takes** back to back at 100 %, count-in on and the trainer off,
+   with 8 s between them ("take 2 of 3 in 7 s"). Each is scored between Takes, never during one. On the
+   pedal: **SW1** stops the session, SW4 stops a Take (or starts the next one now), and SW5 discards one,
+   which then goes again. It keeps the best whole Take (clean first, then score, then timing), queues
+   its Short and opens TAKES on it. The other Takes are deleted only once that Short has rendered.
+   `uv run filming.py sessions` lists them, and `uv run filming.py settle` runs that clean-up by hand.
 5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
    `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
    each camera's sync, the loudness, any warning) and `thumb.jpg`. Its sound is the Backing, the
@@ -409,7 +431,19 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    **In GuitarMood:** SHORTS → **TAKES** lists every Take with its cameras (a dropped one in red).
    **HEAR** plays the Short's mastered sound in the headphones, **KEEP** makes the Take the Section's keeper,
    **RENDER** queues its Short (with progress, and "paused while the rig plays"), **WATCH** plays the
-   finished Short in a window, **PUBLISH** uploads it (below) and **DELETE**, pressed twice, removes the Take.
+   finished Short in a window, **SHORT ▸ CHECK & UPLOAD** opens its preview (below) and **DELETE**, pressed twice, removes the Take.
+6. **The Short checks itself** (`qc.py`, experiments D77). Right after a render, in the same quiet job,
+   QC looks for whatever would embarrass you on YouTube and writes `<take>/qc.json`: the loudness and
+   peaks, clipping on the guitar input, the guitar against the song, gaps and dropouts, the length
+   against the Section, the 1080x1920 60 fps format, and, for each camera on screen, its sync (measured
+   again on every shot), frozen or black pictures and frames that never arrived. The TAKES row says
+   "QC: ready" or what's wrong; the notification does too. From a shell: `uv run qc.py check TAKE_DIR`.
+   **The SHORT preview** shows the Short (▶ plays it), its shots, each problem in plain words with its fix
+   ("Fretboard camera froze for 2.0 s at 0:05: record again, or render again without the Fretboard
+   camera", with a **RENDER WITHOUT FRETBOARD** button where a render setting fixes it), the title,
+   description and tags filled from the song (edit any of them) and **UPLOAD · PRIVATE**. A Short that
+   failed QC, or wasn't checked since its last render, asks **UPLOAD ANYWAY** first. Nothing leaves the
+   laptop until you press it.
 
 The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
 over the Section so the guitar sits on top; GuitarMood shows the speed, the Take and any camera
@@ -447,7 +481,8 @@ GuitarMood can serve Practice to your phone, so you don't have to walk back to t
    - **TAKES:** the last 30 Takes. **▶ PLAY** plays one on the phone: the Short if it's rendered,
      else its mastered sound, else the Rig Print mixed with the song as heard (a small AAC copy,
      made once as quiet background work), else the guitar alone. **KEEP** makes it the keeper, and **DELETE**,
-     tapped twice, removes it.
+     tapped twice, removes it. A rendered Short shows its QC verdict and **UPLOAD · PRIVATE**; one that
+     didn't pass asks "upload anyway?" first, as in the window.
    - The top line is Practice's last word, as in the SHORTS panel. The dot says LIVE, RECONNECTING or OFFLINE.
      The page follows the Omarchy theme.
 3. **OFF** (or closing GuitarMood) ends it. The next ON makes a new code, and the old link only gets
@@ -461,11 +496,12 @@ the rig off, the page can still pick the Section and SONG/BACKING, and it greys 
 
 ### Publishing a Short
 
-**PUBLISH** in GuitarMood's TAKES (or `uv run youtube.py publish TAKE_DIR`) uploads a rendered Keeper's `short.mp4` to your guitar channel as
+**UPLOAD · PRIVATE** in GuitarMood's SHORT preview (or `uv run youtube.py publish TAKE_DIR`) uploads a rendered Keeper's `short.mp4` to your guitar channel as
 **private**, titled like `Dream Theater – In the Name of God (Unison, Part 1)` with `#guitar #dreamtheater
 #johnpetrucci` under it. It also sets `thumb.jpg` as the thumbnail, adds the Short to "Dream Theater playthroughs",
 comments "Which section next?", writes `youtube.json` and sends a notification. You make it public in the
 YouTube app, and pin the comment there with one tap (the API can't pin). `--dry-run` shows what it would send.
+Your edits to the title, description and tags in the SHORT preview are kept in `<take>/upload.json` and are what goes up.
 **Once:** `uv run youtube.py setup-help` walks you through a Google Cloud OAuth client (Personal mode, Desktop
 app, about 10 minutes, free). Save its JSON as `~/.config/guitarmood/youtube/client_secret.json`, then press
 **SIGN IN** in TAKES (or `uv run youtube.py auth`): Google's sign-in opens in the browser. Since 2 November 2026 YouTube no longer locks uploads from

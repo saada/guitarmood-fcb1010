@@ -20,6 +20,9 @@ from (fcb_router.Translator), and both expression pedals keep their jobs.
   TODAY'S PLAN (plan.py, D74): GuitarMood's SHORTS (or the phone) starts ~20 minutes built from the
        owner's data; each step sets the Section, loop, speed and trainer itself. While it runs, SW5
        (no Take waiting) is NEXT STEP and SW1 pauses it; after a restart the same day SW1 resumes it.
+  FILM IT (filming.py, D76): GuitarMood's pre-flight passes, then 3 Takes back to back keep the best
+       one by themselves. Armed, SW4 starts it; filming, SW4/SW5 stop a Take (kept/discarded), SW4
+       between Takes goes now, SW1 stops the session (filming.py has the whole map).
 
 The Section is a small JSON file, ~/Music/fcb-rig/shorts/section.json (SHORTS_SECTION overrides):
 {"name": "As I Am solo", "record": "/abs/path/song.flac", "cue": 321.0, "end": 368.0}
@@ -272,14 +275,21 @@ def today_plan(section_path=None, today=None):
     sections = [{"id": x["id"], "name": x["name"], "seconds": round(x["end"] - x["cue"], 2)} for x in lib]
     ps = progress.passes(path.with_name("practice-log.jsonl"))
     cur = current_id(section_path=path)
-    main = plans.pick_main(sections, plans.stats([p for p in ps if p["section"] in {x["id"] for x in sections}]), cur)
+    try:  # the TRACK PIPELINE's hints (D75): the song closest to its gate, filmed songs in REVIEW
+        import pipeline
+        hints = pipeline.plan_hints(path, lib, ps)
+    except Exception:  # noqa: BLE001 - without them, the plan is D74's
+        hints = {}
+    prio, filmed = hints.get("priority"), hints.get("filmed") or ()
+    main = plans.pick_main(sections, plans.stats([p for p in ps if p["section"] in {x["id"] for x in sections}]), cur,
+                           prio, filmed)
     weak = None
     s = _library_section(main, path) if main else None
     if s is not None:
         g = pc.cached_grid(s, path.with_name("grids"))
         if g is not None:
             weak = weak_status(s, g, path)
-    return plans.build(today, sections, ps, current=cur, weak=weak)
+    return plans.build(today, sections, ps, current=cur, weak=weak, priority=prio, filmed=filmed)
 
 
 def _files_stamp(path):
@@ -288,7 +298,8 @@ def _files_stamp(path):
     out = []
     for f in (path, path.with_name("practice-log.jsonl"), progress.rescore_path(path.with_name("practice-log.jsonl")),
               path.with_name("grids"), library_dir(path), *sorted(library_dir(path).glob("*.json")),
-              path.with_name("passes"), *sorted(path.with_name("passes").glob("*/"))):
+              path.with_name("passes"), *sorted(path.with_name("passes").glob("*/")),
+              path.with_name("takes"), *sorted(path.with_name("takes").glob("*/"))):  # a kept Take (D75)
         try:
             st = f.stat()
             out.append((str(f), st.st_mtime_ns, st.st_size))
@@ -679,6 +690,7 @@ class Practice:
         self._plan_on = False
         self._plan_ticker = None
         self._plan_quit = threading.Event()
+        self.film = None  # FILM IT (filming.Session, D76): armed or filming, it answers the switches first
 
     # ---- the switches (router thread: no waiting here)
     def press(self, action, arg=None):
@@ -688,7 +700,14 @@ class Practice:
         "on"), ("loop", "i-j" bars from 0, or "" for the whole Section), ("trainer", "on"/"off"),
         ("drill",) (loop the weak spots at a speed they come out clean at, the trainer on: D71), and
         ("plan", "start"/"next"/"resume"/"stop") (TODAY'S PLAN, D74). While a plan runs, SW5 (no Take
-        to keep or discard) and "next" are its NEXT STEP, and SW1 resumes one paused by a restart."""
+        to keep or discard) and "next" are its NEXT STEP, and SW1 resumes one paused by a restart.
+        ("film", "arm:ID"/"start:ID"/"next"/"stop"/"disarm") is FILM IT (filming.py, D76): while it's
+        armed or filming, its session answers the switches first."""
+        if action == "film":
+            import filming  # noqa: E402 - beside this file
+            return filming.press(self, arg)
+        if self.film is not None and (said := self.film.press(action, arg)) is not None:
+            return said
         if action == "record":
             return self._record_press()
         if action == "discard":
@@ -805,7 +824,9 @@ class Practice:
         self._remember("speeds", section_key(self.section), new)
         return f"Practice {pct(new)} · {self.section['name']}"
 
-    def _record_press(self):
+    def _record_press(self, film=None):
+        """SW4. film: a FILM IT session (filming.Session) records this Take: it gets the finished Take
+        (filming.Session.take_done) instead of SW4/SW5 deciding, and the Take counts in (D76)."""
         with self._take_lock:
             t = self.take
             if t and t["state"] == "recording":
@@ -829,6 +850,10 @@ class Practice:
             n = 1 + (sum(1 for d in folder.iterdir() if d.is_dir() and not d.is_symlink()) if folder.is_dir() else 0)
             t = {"n": n, "section": s, "dir": folder / time.strftime("%Y%m%d-%H%M%S"), "state": "recording",
                  "angles": [], "dropped": []}
+            if t["dir"].exists():  # two Takes in one second (FILM IT's back-to-back Takes, in a test)
+                t["dir"] = t["dir"].with_name(f"{t['dir'].name}-{n}")
+            if film is not None:
+                t["film"] = film
             self.take = t
             self._jobs.put((self._record, t))
             return f"Take {n} · recording · {s['name']}"
@@ -848,6 +873,8 @@ class Practice:
 
     def close(self):
         self._plan_quit.set()
+        if self.film is not None:  # FILM IT: its thread stops; a Take recording is kept, undecided
+            self.film.close()
         with self._plan_lock:  # a plan going on is saved as it is: it resumes after a restart today
             r = self.plan_run
             if r is not None and r["state"] == "running":
@@ -1026,6 +1053,19 @@ class Practice:
             click_track({**grid, "first_note": first}, a, b, path, mode, sr=sr, shift=shift)
         return path
 
+    def _count_in(self, s):
+        """The count-in click for a Take from the cue (FILM IT, D76): the Section's own, once its beat
+        grid is cached and steady; else None (its run-in counts you in)."""
+        grid = pc.cached_grid(s, self.grids_dir)
+        if grid is None or not grid.get("steady"):
+            return None
+        first = s.get("first_note", s["cue"])
+        try:
+            return self._click(s, grid, s["record"], s["cue"], first, s["end"], "count-in")
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            self.notify(f"FILM IT: no count-in ({e})")
+            return None
+
     def _listen(self, speed):
         """Watch the loop's passes: each is scored (with a scorer), and a plan step ends only as one does."""
         plan_on = self.plan_live()
@@ -1120,8 +1160,9 @@ class Practice:
         self._write(lambda st: st.update(latency_hints=((st.get("latency_hints") or []) + [float(lat)])[-HINT_KEPT:]),
                     "latency_hints")
 
-    def _passed(self, now, speed, r, wav=None):
-        """Log the pass; with the trainer on, CLEAN_RUN clean passes in a row speed it up a step."""
+    def _passed(self, now, speed, r, wav=None, say=True):
+        """Log the pass; with the trainer on, CLEAN_RUN clean passes in a row speed it up a step.
+        say=False: logged, not said (a FILM IT Take says its own score, D76). -> the personal best said, or ""."""
         entry = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "section": current_id(now["section"], self.section_path),
                  **({"pass": Path(wav).stem} if wav else {}),  # its DI and notes in passes/<section>/ (D71)
                  "name": now["section"]["name"], "key": now["key"], "speed": speed, "loop": now["loop"],
@@ -1155,7 +1196,9 @@ class Practice:
                     text = f"{CLEAN_RUN} clean at full speed: SW4 records a Take"
             else:
                 text += f" · {self._clean_run}/{CLEAN_RUN} at {pct(speed)}"
-        self.notify(f"Pass · {text}" + (f" · {best}" if best else ""))
+        if say:
+            self.notify(f"Pass · {text}" + (f" · {best}" if best else ""))
+        return best
 
     def _coach_press(self, action, arg):
         if action == "click":
@@ -1445,7 +1488,9 @@ class Practice:
                     t["dropped"].append(a.name)
                     self.notify(f"Take {t['n']}: the {a.name} Angle didn't start ({e})")
                     self.cue()
-            self.player = self.player_cls(s["record"], s["cue"], s["end"], 1.0, gain, ao=self.ao, loop=False, paused=True)
+            click = self._count_in(s) if t.get("film") is not None else None  # FILM IT counts you in (D76)
+            self.player = self.player_cls(s["record"], s["cue"], s["end"], 1.0, gain, ao=self.ao, loop=False, paused=True,
+                                          **({"click": click} if click else {}))
             if not self.link():
                 self.notify(f"Take {t['n']}: the song isn't reaching the Record Print (is the rig up?)")
             t["since"] = time.time()
@@ -1477,6 +1522,7 @@ class Practice:
                 with self._take_lock:
                     if t["state"] == "recording":
                         t["state"] = "stopping"
+                        t["reached_end"] = True  # played to the Section's end: a whole Take (FILM IT, D76)
                         self._jobs.put((self._finish, t, None))
                 return
             time.sleep(0.1)
@@ -1499,6 +1545,14 @@ class Practice:
                 "audio": [f.name for f in audio], "angles": {k: (v.name if v else None) for k, v in files.items()},
                 "dropped": missing, "keeper": False}
         (t["dir"] / "take.json").write_text(json.dumps(info, indent=1) + "\n")
+        if t.get("film") is not None:  # FILM IT's Take: the session decides, not SW4/SW5 (D76)
+            with self._take_lock:
+                if self.take is t:
+                    self.take = None
+            if then == "discard":
+                shutil.rmtree(t["dir"], ignore_errors=True)
+            t["film"].take_done(t, then)
+            return
         if then:
             with self._take_lock:
                 if self.take is t:

@@ -84,6 +84,7 @@ main { padding: var(--pad); padding-bottom: calc(96px + env(safe-area-inset-bott
 #bars button i { position: absolute; left: 0; right: 0; bottom: 0; opacity: .8; }
 #bars button em { position: relative; font-style: normal; }
 .hint { color: var(--dim); font-size: 14px; }
+.song { margin: 8px 0 0; font-size: 15px; } .song small { color: var(--dim); letter-spacing: .08em; }
 .take button { --hue: var(--red); }
 #takes { display: grid; gap: 10px; }
 .trow { background: var(--bg); border: 1px solid var(--sel); border-radius: var(--r); padding: 12px; display: grid; gap: 10px; }
@@ -91,6 +92,8 @@ main { padding: var(--pad); padding-bottom: calc(96px + env(safe-area-inset-bott
 .trow h3 { margin: 0; font-size: 18px; color: var(--bright); }
 .trow p { margin: 0; color: var(--dim); font-size: 14px; }
 .trow .badge { color: var(--green); font-weight: 700; font-size: 13px; letter-spacing: .1em; }
+.trow p.qc { font-weight: 700; color: var(--fg); }
+.trow p.qc.ok { color: var(--green); } .trow p.qc.warn { color: var(--yellow); } .trow p.qc.fail { color: var(--red); }
 .trow audio, .trow video { width: 100%; border-radius: 10px; background: #000; }
 .trow video { max-height: 62vh; }
 .trow .row button { min-height: 56px; }
@@ -121,6 +124,25 @@ nav button { flex: 1; min-height: 60px; }
 #plansteps li.done b { color: var(--green); }
 #planrecap { display: grid; gap: 6px; color: var(--fg); font-size: 15px; }
 #planrecap .best { color: var(--green); font-weight: 700; }
+/* FILM IT (D76) */
+#filmcard .label { color: var(--red); }
+#filmname { font-size: 20px; font-weight: 700; color: var(--bright); }
+#filmchecks { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+#filmchecks li { display: grid; grid-template-columns: 1.6em 1fr; gap: 4px 8px; font-size: 15px; color: var(--fg); }
+#filmchecks li b { grid-row: span 2; font-size: 17px; }
+#filmchecks li.ok b { color: var(--green); }
+#filmchecks li.warn b, #filmchecks li.warn em { color: var(--yellow); }
+#filmchecks li.fail b, #filmchecks li.fail em { color: var(--red); }
+#filmchecks li em { font-style: normal; font-size: 14px; }
+#filmchecks li span strong { color: var(--bright); letter-spacing: .06em; }
+#filmline { font-weight: 700; }
+#filmline.ok { color: var(--green); } #filmline.warn { color: var(--yellow); } #filmline.fail { color: var(--red); }
+#filmtakes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#filmtakes div { border: 1px solid var(--sel); border-radius: 10px; padding: 8px; text-align: center; color: var(--dim); font-size: 13px; }
+#filmtakes div b { display: block; font-size: 30px; color: var(--bright); }
+#filmtakes div.rec { border-color: var(--red); } #filmtakes div.rec b { color: var(--red); }
+#filmtakes div.keeper { border-color: var(--green); } #filmtakes div.keeper b, #filmtakes div.clean b { color: var(--green); }
+#filmbtns button { min-height: 64px; }
 #offline { display: none; text-align: center; padding: 30px var(--pad); color: var(--bright); }
 body.expired #offline { display: block; }
 body.expired main, body.expired nav { display: none; }
@@ -134,6 +156,14 @@ body.expired main, body.expired nav { display: none; }
 
 <main>
 <section class="tab show" id="tab-practice">
+  <div class="card" id="filmcard" style="display:none">
+    <div class="planhead"><div class="label">● FILM IT</div><div id="filmname"></div></div>
+    <div id="filmnow"></div>
+    <ol id="filmchecks"></ol>
+    <div id="filmtakes"></div>
+    <div id="filmline"></div>
+    <div class="row" id="filmbtns"></div>
+  </div>
   <div class="card" id="plancard" style="display:none">
     <div class="planhead"><div class="label">TODAY'S PLAN</div><div id="planleft"></div></div>
     <div id="plannow"></div>
@@ -204,6 +234,7 @@ body.expired main, body.expired nav { display: none; }
 </section>
 
 <section class="tab" id="tab-takes">
+  <div class="card" id="songscard" style="display:none"><div class="label">PIPELINE</div><div id="songs"></div></div>
   <div id="takes"></div>
 </section>
 </main>
@@ -382,7 +413,9 @@ function render(s) {
   if (!s.live) document.querySelectorAll("#takebtns button").forEach((b) => { b.disabled = true; });
   if (s.now) clockOff = s.now - Date.now() / 1000;
   renderPlan(s);
+  renderFilm(s);
   renderTakes();
+  renderSongs(s);
   if (first) document.body.classList.remove("expired");
 }
 
@@ -416,6 +449,64 @@ function renderPlan(s) {
 }
 setInterval(() => { if (S) $("#planleft").textContent = planLeft(); }, 1000);
 
+// ------------------------------------------------------------------ FILM IT (D76): the pre-flight, 3 Takes, the keeper
+function renderFilm(s) {
+  const f = s.film, card = $("#filmcard");
+  if (!f || (!f.open && !(s.sections || []).length)) { card.style.display = "none"; return; }
+  card.style.display = "grid";
+  const se = f.session, live = !!(se && se.live), active = live && ["starting", "recording", "scoring", "between", "deciding"].indexOf(se.state) >= 0;
+  const showSession = !!se && (live || f.view === "session");
+  const btn = (arg, text, hue, big) => '<button data-act="film" data-arg="' + esc(arg) + '" style="--hue:var(--' + hue + ')' + (big ? ";font-size:22px" : "") + '">' + text + "</button>";
+  $("#filmname").textContent = f.open ? f.name || "" : "";
+  if (!f.open) {
+    $("#filmnow").textContent = "Three Takes of the Section at 100 %, the best one kept and rendered.";
+    ["#filmchecks", "#filmtakes", "#filmline"].forEach((q) => { $(q).innerHTML = ""; });
+    $("#filmbtns").innerHTML = btn("open:" + (s.current || ""), "● FILM IT", "red");
+    return;
+  }
+  const marks = {ok: "✓", warn: "!", fail: "✕"};
+  if (showSession) {
+    const n = se.n, of = se.of, k = se.keeper;
+    $("#filmnow").textContent = se.state === "recording" ? "TAKE " + n + " OF " + of + " · RECORDING"
+      : se.state === "scoring" ? "TAKE " + n + " OF " + of + " · SCORING"
+      : se.state === "between" ? "TAKE " + n + " OF " + of + (se.left_s != null ? " IN " + Math.ceil(se.left_s) + " S" : "")
+      : se.state === "starting" ? "GETTING READY" : se.state === "deciding" ? "CHOOSING THE BEST TAKE"
+      : se.state === "done" && k ? "KEPT TAKE " + k.n + " (SCORE " + Math.round(k.score) + (k.clean ? ", CLEAN" : "") + ") · RENDERING"
+      : "STOPPED · NOTHING KEPT";
+    $("#filmchecks").innerHTML = "";
+    const ts = (se.takes || []).filter((t) => t.state !== "discarded");
+    let cells = "";
+    for (let i = 0; i < of; i++) {
+      const t = ts[i], keep = t && k && k.n === t.n;
+      cells += '<div class="' + (!t ? "" : t.state === "recording" ? "rec" : keep ? "keeper" : t.clean ? "clean" : "") + '"><b>'
+        + (!t ? "—" : t.state === "recording" ? "●" : t.score != null ? Math.round(t.score) : t.state === "stopped" ? "■" : "…") + "</b>"
+        + (keep ? "★ " : "") + "take " + (i + 1) + (t && t.clean ? " · clean" : "") + "</div>";
+    }
+    $("#filmtakes").innerHTML = cells;
+    const l = $("#filmline"); l.className = "";
+    l.textContent = se.state === "done" ? "Its Short renders once the rig is closed; the other Takes go only after it has rendered." : se.message || "";
+    $("#filmbtns").innerHTML = active ? (se.state === "between" ? btn("next", "NEXT TAKE NOW", "cyan") : "") + btn("stop", "■ STOP", "red", true)
+      : btn("open:" + (f.section || ""), "FILM AGAIN", "red") + btn("close", "CLOSE", "fg");
+    return;
+  }
+  $("#filmnow").textContent = f.checking && !(f.checks || []).length ? "Checking…" : "";
+  $("#filmchecks").innerHTML = (f.checks || []).map((c) => '<li class="' + esc(c.level) + '"><b>' + (marks[c.level] || "") + "</b><span><strong>"
+    + esc(String(c.label).toUpperCase()) + "</strong> · " + esc(c.detail) + "</span>" + (c.level !== "ok" && c.fix ? "<em>→ " + esc(c.fix) + "</em>" : "<span></span>") + "</li>").join("");
+  $("#filmtakes").innerHTML = "";
+  const v = f.verdict || {}, l = $("#filmline");
+  l.className = v.worst || ""; l.textContent = f.message || v.line || "";
+  $("#filmbtns").innerHTML = btn("check", f.checking ? "CHECKING…" : "CHECK AGAIN", "fg")
+    + '<button data-act="film" data-arg="start" style="--hue:var(--red);font-size:22px"' + (v.can_start && s.live ? "" : " disabled") + ">● START</button>"
+    + btn("close", "✕", "fg");
+}
+
+function renderSongs(s) {  // the PIPELINE (D75): each song, its stage, its next action (read only)
+  const ss = s.songs || [];
+  $("#songscard").style.display = ss.length ? "block" : "none";
+  $("#songs").innerHTML = ss.map((x) => '<p class="song"><b>' + esc(x.title) + '</b> <small>' + esc(x.stage) + "</small><br>" +
+    '<span style="color:var(--' + (x.enabled ? "cyan" : "dim") + ')">' + esc(x.next) + "</span></p>").join("");
+}
+
 function renderTakes() {
   const ts = (S && S.takes) || [];
   if (!ts.length) { $("#takes").innerHTML = '<div class="hint" style="padding:20px 4px">No Takes yet: RECORD A TAKE on the Practice tab (or SW4).</div>'; return; }
@@ -427,7 +518,10 @@ function renderTakes() {
     return '<div class="trow' + (t.keeper ? " keeper" : "") + '" id="take-' + t.id + '">' +
       '<h3>' + head + '</h3><p>' + esc(t.recorded) + " · " + secs(t.seconds) + " · " + esc(t.label) +
       (t.keeper ? ' · <span class="badge">★ KEEPER</span>' : t.kept ? ' · <span class="badge">KEPT</span>' : "") + "</p>" +
+      (t.qc ? '<p class="qc ' + esc(t.qc.state) + '">QC: ' + esc(t.qc.line) + "</p>" : "") +
+      (t.youtube ? '<p class="qc ok">Uploaded, private: make it public in the YouTube app</p>' : "") +
       '<div class="row">' +
+      (t.short && !t.youtube ? '<button data-up="' + t.id + '" style="--hue:var(--red)">UPLOAD · PRIVATE</button>' : "") +
       '<button data-play="' + t.id + '" style="--hue:var(--cyan)"' + (t.media ? "" : " disabled") + ">" + (playing === t.id ? "■ STOP" : "▶ PLAY") + "</button>" +
       (t.keeper ? "" : '<button data-act="take_keep" data-arg="' + t.id + '" style="--hue:var(--green)">KEEP</button>') +
       '<button class="del' + (armed === t.id ? " armed" : "") + '" data-del="' + t.id + '">' + (armed === t.id ? "SURE? DELETE" : "DELETE") + "</button>" +
@@ -473,6 +567,16 @@ document.addEventListener("click", (e) => {
     act("loop", a + "-" + z, b); return;
   }
   if (b.dataset.play) { play(b.dataset.play); return; }
+  if (b.dataset.up) {  // UPLOAD (private); a Short that didn't pass QC asks first, as in the window (D77)
+    const t = S.takes.find((x) => x.id === b.dataset.up);
+    const passed = t && t.qc && (t.qc.state === "ok" || t.qc.state === "warn");
+    if (!passed) {
+      const why = t && t.qc ? t.qc.line : "not checked";
+      if (!confirm("Upload anyway? QC: " + why + ". It goes up private either way.")) return;
+      act("take_upload_anyway", b.dataset.up, b); return;
+    }
+    act("take_upload", b.dataset.up, b); return;
+  }
   if (b.dataset.del) {
     const id = b.dataset.del;
     if (armed !== id) { armed = id; renderTakes(); clearTimeout(play.h); play.h = setTimeout(() => { armed = ""; renderTakes(); }, 4000); return; }

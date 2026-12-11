@@ -1,0 +1,11 @@
+plan,main,step,section,speed,minutes,why
+D74 (no hints),itnog-unison-1,WARM-UP,itnog-unison-1,0.75,3.0,"10 % under the slowest you've played it (85 %), to settle in."
+D74 (no hints),itnog-unison-1,FIND WEAK SPOTS,itnog-unison-1,0.85,6.0,"Weak spots rank once 4 scored passes cover a bar (0 so far): whole passes at 85 %, a speed you've played, so they compare."
+D74 (no hints),itnog-unison-1,SPEED LADDER,itnog-unison-1,0.75,6.5,Never clean yet: 10 % under the slowest you've played it (85 %); 3 clean passes in a row and the trainer adds 5 %.
+D74 (no hints),itnog-unison-1,PERFORM,itnog-unison-1,0.75,1.5,"One whole pass as a performance, at the speed the ladder reaches (no clean speed yet). At full speed it's a Take: SW4 keeps it, SW5 discards it."
+D74 (no hints),itnog-unison-1,REVIEW,as-i-am-solo,0.5,3.0,"Not played yet: a first slow pass, so it's started."
+D75 (pipeline hints),itnog-unison-1,WARM-UP,itnog-unison-1,0.75,3.0,"10 % under the slowest you've played it (85 %), to settle in."
+D75 (pipeline hints),itnog-unison-1,FIND WEAK SPOTS,itnog-unison-1,0.85,6.0,"Weak spots rank once 4 scored passes cover a bar (0 so far): whole passes at 85 %, a speed you've played, so they compare."
+D75 (pipeline hints),itnog-unison-1,SPEED LADDER,itnog-unison-1,0.75,6.5,Never clean yet: 10 % under the slowest you've played it (85 %); 3 clean passes in a row and the trainer adds 5 %.
+D75 (pipeline hints),itnog-unison-1,PERFORM,itnog-unison-1,0.75,1.5,"One whole pass as a performance, at the speed the ladder reaches (no clean speed yet). At full speed it's a Take: SW4 keeps it, SW5 discards it."
+D75 (pipeline hints),itnog-unison-1,REVIEW,as-i-am-solo,0.5,3.0,"Not played yet: a first slow pass, so it's started."

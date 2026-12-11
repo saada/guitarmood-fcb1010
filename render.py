@@ -23,7 +23,8 @@ first and last phrase and for sustained chords. No on-screen text.
 
 Encoding waits for the rig to close, like Demucs: a render is a "render" job of studio.py's queue,
 and its encode is paused (SIGSTOP) while Qtractor runs. Out: <take>/short.mp4, short.json (the
-report) and thumb.jpg (the loudest moment, from the Wide or Fretboard Angle).
+report) and thumb.jpg (the loudest moment, from the Wide or Fretboard Angle); then, in the same job,
+qc.py checks the Short and writes qc.json (D77). take.json "skip": [Angle names] leaves Angles out.
 
   uv run render.py takes [SECTION]      the Takes (newest first), their Shorts and jobs
   uv run render.py render TAKE_DIR      queue the Take's Short (made while the rig is closed)
@@ -717,6 +718,7 @@ def _angles(d, info, tl, warnings, work):
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     dropped = set(info.get("dropped") or [])
+    skip = set(info.get("skip") or [])  # left out by the owner (the SHORT preview's "render without", D77)
     refs, out = None, {}
     for name, fname in (info.get("angles") or {}).items():
         spec = {**specs.get(name, {}), "name": name}
@@ -725,6 +727,9 @@ def _angles(d, info, tl, warnings, work):
         path = d / fname if fname else None
         if name in dropped:
             a["reason"] = "dropped during the Take"
+            continue
+        if name in skip:
+            a["reason"] = "left out (render without it)"
             continue
         if not path or not path.is_file():
             a["reason"] = "no file"
@@ -842,9 +847,25 @@ def render(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live,
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     try:
-        return _render(d, info, Path(wav), tl, audio_rep, warnings, work, progress, rig_live, poll)
+        report = _render(d, info, Path(wav), tl, audio_rep, warnings, work, progress, rig_live, poll)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    report["qc"] = check_short(d, report, progress, rig_live, poll)
+    progress(1.0, "")
+    return report
+
+
+def check_short(d, report, progress=lambda f, note="": None, rig_live=studio.rig_live, poll=5.0):
+    """QC right after the render, in the same quiet job (qc.py, D77): <take>/qc.json. A QC that
+    can't run says so in qc.json (not ok), never fails the render. -> {"ok", "problems"}."""
+    import qc
+    try:
+        q = qc.check(d, progress=lambda f, note="": progress(0.97 + 0.03 * f, note or "checking the Short"),
+                     rig_live=rig_live, poll=poll)
+    except Exception as e:  # noqa: BLE001 - the Short is made; the verdict says it wasn't checked
+        qc.failed(d, e, report.get("rendered", ""))
+        q = qc.load(d) or {"ok": False, "problems": [str(e)]}
+    return {"ok": bool(q.get("ok")), "problems": list(q.get("problems") or [])}
 
 
 def _render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, poll):
@@ -898,7 +919,7 @@ def _render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, 
     tmp = d / ".short.json.tmp"
     tmp.write_text(json.dumps(report, indent=1) + "\n")
     tmp.replace(d / "short.json")
-    progress(1.0, "")
+    progress(0.97, "checking the Short")
     return report
 
 
@@ -918,7 +939,7 @@ def main(argv):
             print(f"Queued {j['id']}: {j['state']} (renders while the rig is closed)")
         elif cmd == "now" and len(argv) == 3:
             r = render(argv[2], progress=lambda f, note="": print(f"\r{round(100 * f):3d} % {note:30s}", end="", flush=True))
-            print(f"\n{r['short']}\n" + json.dumps({k: r[k] for k in ("duration", "cuts", "loudness", "warnings")}, indent=1))
+            print(f"\n{r['short']}\n" + json.dumps({k: r[k] for k in ("duration", "cuts", "loudness", "warnings", "qc")}, indent=1))
         elif cmd == "preview" and len(argv) == 3:
             print(mix_preview(argv[2]))
         elif cmd == "keep" and len(argv) == 3:

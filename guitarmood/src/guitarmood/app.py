@@ -10,7 +10,11 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
+                                    GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
+  GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
+  GUITARMOOD_FILM_SHOTS=DIR         FILM IT's camera snapshots are DIR/<angle>.jpg (no camera is opened)
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -36,14 +40,16 @@ from .board import Board, qr
 from .engine import Engine, pedal_event
 from .state import RigState
 from .cameras_bridge import Cameras
-from .takes_bridge import Takes
+from .takes_bridge import Takes, needs_confirm
 from .remote import Remote
 from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
 from .health import Health
+from .filming_bridge import FilmIt
 from .history_bridge import History
 from .onboarding_bridge import GetStarted
 from .progress_bridge import Progress
+from .pipeline_bridge import Pipeline
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -124,6 +130,7 @@ class Bridge(QObject):
         self._event.connect(self._on_event)
         self.fcb_setup = None  # main() sets it (fcb_setup.FcbSetup)
         self.health = None  # main() sets it (health.Health): the footer's health strip
+        self.film = None  # main() sets it (filming_bridge.FilmIt): FILM IT (D76)
         self._status.connect(self._on_status)
         self._adopt.connect(self._on_adopt)
         self._calib.connect(self._on_calib)
@@ -221,6 +228,13 @@ class Bridge(QObject):
             return
         self._refresh_shorts("")
 
+    @Slot(str)
+    def filmIt(self, song_id):
+        """FILM IT for a song that's Ready to film (the pipeline board, D75): the pre-flight opens on
+        its Sections, then 3 Takes keep the best one (filming_bridge.FilmIt, D76)."""
+        if self.film is not None:
+            self.film.filmIt(song_id)
+
     # ---------------------------------------------------------------- tuner (SW10)
     @Property("QVariantMap", notify=tunerChanged)
     def tunerState(self):
@@ -243,6 +257,8 @@ class Bridge(QObject):
         self.tunerChanged.emit()
 
     def _on_tuned(self, reading):
+        if self.film is not None:  # FILM IT's tuning check hears SW10's tuner too (D76)
+            self.film.tuner_reading(reading)
         if self.tuner is None:
             return
         self._tunerv = {**self._tunerv, **reading, "on": True}
@@ -818,6 +834,14 @@ def run():
     pg = Progress(router=lambda: bridge.engine.router)  # PROGRESS: the pass log, read as trends and bests (D72)
     engine.rootContext().setContextProperty("progressView", pg)
     app.aboutToQuit.connect(pg.shutdown)
+
+    def plan_hint():  # TODAY'S PLAN's main Section and state, for the PIPELINE's practise action
+        p = (bridge.shorts or {}).get("plan") or {}
+        return {"main": (p.get("plan") or {}).get("main"), "state": p.get("state")}
+    pl = Pipeline(plan=plan_hint)  # PIPELINE: every song toward a public Short (D75); FILM IT sets pl.film (D76)
+    engine.rootContext().setContextProperty("pipeline", pl)
+    app.aboutToQuit.connect(pl.shutdown)
+    rm.pipeline = pl.rows  # the phone's list of songs
     hs = Health()
     bridge.health = hs
     # a silence the owner made isn't a cut: SW10's tuner mutes the rig, EXP B at the heel (D64)
@@ -825,6 +849,13 @@ def run():
     engine.rootContext().setContextProperty("health", hs)
     app.aboutToQuit.connect(hs.shutdown)  # its pw-top
     hs.start()
+    film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
+    bridge.film = film
+    rm.set_film(film)
+    engine.rootContext().setContextProperty("filming", film)
+    pl.film = film.filmIt  # the PIPELINE's FILM IT opens D76's pre-flight on the song
+    pl.preview = tk.openShort  # its CHECK / FIX / UPLOAD open D77's SHORT preview
+    app.aboutToQuit.connect(film.shutdown)
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
@@ -855,12 +886,16 @@ def run():
         win = engine.rootObjects()[0]
         win.setProperty("shortsOpen", True)
         win.findChild(QObject, "shortsPanel").setProperty("planOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "film":  # tests / snapshots: FILM IT on the current Section
+        film.filmSection("")
     if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
         engine.rootObjects()[0].setProperty("dropsOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots
         engine.rootObjects()[0].setProperty("historyOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots
         engine.rootObjects()[0].setProperty("progressOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "pipeline":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("pipelineOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "getstarted":  # tests / snapshots
         engine.rootObjects()[0].setProperty("getStartedOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots
@@ -869,6 +904,10 @@ def run():
         engine.rootObjects()[0].setProperty("notesOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "takes":  # tests / snapshots
         engine.rootObjects()[0].setProperty("takesOpen", True)
+    if short_dir := os.environ.get("GUITARMOOD_SHORT"):  # tests / snapshots: a Take's SHORT preview (D77)
+        tk.openShort(short_dir)
+        if os.environ.get("GUITARMOOD_SHORT_CONFIRM") and tk.state.get("short") and needs_confirm(tk.state["short"]):
+            tk.upload(short_dir, False)  # only ever asks: a Short that needs no confirmation isn't pressed
     if os.environ.get("GUITARMOOD_PANEL") == "cameras":  # tests / snapshots
         engine.rootObjects()[0].setProperty("camerasOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "studio":  # tests / snapshots

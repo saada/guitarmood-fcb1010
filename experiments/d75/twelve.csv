@@ -1,0 +1,14 @@
+song,stage,next,enabled,why
+sweet-child,CHECKED,UPLOAD (PRIVATE),True,"Checked. Upload it as a private Short, then make it public in the app."
+photograph,RENDERED,FIX: THE GUITAR SITS 4 DB UNDER THE BACKING,True,The check found: the guitar sits 4 dB under the Backing; a camera froze for 0.4 s at 0:31.
+wingless-angels,RENDERED,CHECK THE SHORT,True,Rendered. Watch it once; the check looks for problems before upload.
+panic-attack,FILMED,RENDER THE SHORT,True,Filmed and kept: render it into a Short (made while the rig is closed).
+back-in-black,READY TO FILM,FILM IT,True,Every Section is clean 3 times at 100 %: film it.
+in-the-name-of-god,PRACTISING,"PRACTISE UNISON, PART 2 AT 65 %",True,"unison, part 2: 0 of 3 clean at 100 %; no clean pass yet (best score 58 at 80 %). 1 of 4 Sections through the gate (3 clean at 100 % each)."
+as-i-am,PRACTISING,PRACTISE SOLO AT 70 %,True,solo: 0 of 3 clean at 100 %; best clean 70 %. 0 of 1 Section through the gate (3 clean at 100 % each).
+hysteria,SECTIONS MARKED,PRACTISE RIFF AT 50 %,True,riff: not played yet. 0 of 2 Sections through the gate (3 clean at 100 % each).
+eruption,BACKING READY,MARK SECTIONS,True,Mark the bars you want to film in STUDIO.
+pull-me-under,IMPORTED,MARK SECTIONS,True,Mark the bars you want to film in STUDIO while the Backing renders.
+the-trooper,IMPORTED,MAKE THE BACKING AGAIN,True,"The Backing failed: Demucs failed (1): CUDA not available, and the CPU ran out of memory."
+metropolis,UPLOADED,MAKE IT PUBLIC IN THE YOUTUBE APP,True,Uploaded as private. Open it in the YouTube app and make it public there.
+endless-sacrifice,PUBLIC,WATCH IT,True,It's public. Done.

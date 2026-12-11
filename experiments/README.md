@@ -3466,3 +3466,327 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The done fixture's passes are **simulated** log lines, for the render only.
   - The phone shots run under Chrome's virtual time, which stalls the event stream, so their badge reads
     OFFLINE. The page is live in use.
+
+## D75 — TRACK PIPELINE: every song a card on its way to a public Short, with one next action
+- **Question:** a song now goes through ten things before it's a public Short (Backing, Sections,
+  practice, filming, render, check, upload, public), spread over STUDIO, SHORTS, TAKES and the YouTube
+  app. Can one board read where every song is from the files alone, give each song exactly one obvious
+  next action, and say exactly what blocks filming?
+- **Design** (`pipeline.py`, pure reads; `pipeline_bridge.py`; `PipelinePanel.qml`):
+  - **Stages, each from a file:** IMPORTED (audio in RECORDS) · BACKING READY (both
+    `backing/<id>.*.flac`; the `backing-queue/<id>.json` job says queued, rendering or failed, and a
+    running job whose worker died reads as queued, as `studio.job` does) · SECTIONS MARKED (a
+    `sections/*.json` whose `record` is the song) · PRACTISING (a pass of one of them in the log) ·
+    **READY TO FILM** (the gate) · FILMED (a kept Take of one of its Sections: `take.json` keeper or the
+    `keeper` link) · RENDERED (`<take>/short.mp4`; its `render--…` job) · CHECKED (`<take>/qc.json`
+    `{"ok": true}`, D77's; a missing one, or one older than `short.mp4`, is "not checked yet") ·
+    UPLOADED (`youtube.json`, always private) · PUBLIC (only if `youtube.json` says `"privacy":
+    "public"`). A card sits in the furthest stage it reached. The song's Short is its Take furthest along.
+  - **The gate:** every Section of the song has **3 clean whole passes at 100 %** under the current score
+    rule (`progress.passes`' `current`: rule 3, or an old-rule pass scored again from its DI, D72). Bar loops
+    and old-rule passes don't count. Until it's met, each Section says what it needs: "unison, part 1: 1 of 3
+    clean at 100 %; best clean 85 %", "not played yet", or "no pass scored under today's rule yet".
+  - **One next action** (`next_action`, one function): MAKE THE BACKING (again) · MARK SECTIONS (also while
+    the Backing renders) · START/RESUME TODAY'S PLAN when the plan's main Section is this song's, else
+    PRACTISE <the Section furthest from the gate> AT <its best clean speed, else 10 % under its slowest,
+    else 50 %> · FILM IT · RENDER THE SHORT (again) · CHECK THE SHORT · FIX: <the first QC problem> ·
+    UPLOAD (PRIVATE) · MAKE IT PUBLIC IN THE YOUTUBE APP · WATCH IT. While a Backing or a Short renders the
+    button is disabled and says so; filming and rendering wait for the Backing (the Short is mixed over it).
+  - **Order and NEXT UP:** actionable cards first, then the furthest along, then the closest to the gate.
+    A card whose step is in the YouTube app sorts after those, because nothing in code ever records that
+    it went public, so it would hold NEXT UP for good. NEXT UP is the first card's action.
+  - **Seams for the parallel work:** FILM IT calls `pipeline.filmIt(song)`: D76 sets `Pipeline.film`; until
+    then it selects the song's first Section, opens SHORTS and says "SW4 records a Take". CHECK, FIX and
+    UPLOAD call `pipeline.openShort(take)`: D77 sets `Pipeline.preview`; until then TAKES opens on that
+    Section.
+  - **TODAY'S PLAN** (small change to `plan.pick_main` and the REVIEW step, D74): with the pipeline's hints,
+    among the Sections played on the last day the song closest to the gate is the main one, and a filmed
+    song's Sections are never the main one but come back as the REVIEW once a day (not played today).
+    Without hints the plan is D74's exactly.
+  - **UI:** PIPELINE (`I`, free in Main.qml; SHORTS → PIPELINE; GET STARTED's good to know). A lane strip
+    counts the songs at each stage (click one to show only those), NEXT UP, then the cards: cover art (the
+    picture embedded in the song file, pulled out once by ffmpeg on a worker thread into
+    `covers/songs/`), title and artist (ffprobe, also on that thread), the ten-stage track, the action's
+    why, the gate per Section as three dots, and the button. The phone's TAKES tab lists song, stage, next.
+- **Method:** offscreen, no rig, one thread, idle priority, nothing near the FCB or a running rig.
+  - `guitarmood/tests/test_pipeline.py` (19 tests): one song walked through every stage on a tmp tree
+    (including a dead worker, a failed Backing, a failed render, a failing and a stale QC); the gate (old
+    rule, loops, under 100 %, not clean, a rescore that makes it); the action choice (the plan, the
+    bottleneck Section, Sections while the Backing renders, filming waiting for it); the order; the cache
+    (`pipeline.takes` re-read only when a stat moves; 50 cached reads under 10 ms each); the plan's hints
+    (`pick_main`, the REVIEW rotation, `practice.today_plan` from disk); the bridge to QML (FILM IT through
+    both the fallback and a wired-in `film`); the phone's snapshot; the cover extractor (a fake ffmpeg);
+    the key `I` unique among Main.qml's shortcuts.
+  - `experiments/d75/measure.py` → `real.csv` (the owner's songs, read only), `plan.csv` (TODAY'S PLAN today
+    with and without hints), `cost.csv`, `twelve.csv` (the fixture's board).
+  - `experiments/d75/fixture.py`: 13 songs, one per stage, as one-second silent mp3s with tags and cover
+    pictures, and **simulated** passes, Takes, QC and youtube.json files. `shots.sh`: PIPELINE at 900x600
+    and 1920x1080 over the owner's tree, the fixture and an empty tree, plus SHORTS and GET STARTED.
+- **Result:**
+  - **The owner's songs today:**
+
+    | Song | Stage | Gate | Next |
+    |---|---|---|---|
+    | In the Name of God | PRACTISING | 0 of 5 Sections | START TODAY'S PLAN (it centres on unison, part 1) |
+    | As I Am | SECTIONS MARKED | 0 of 1 | PRACTISE SOLO AT 50 % |
+
+    Unison, part 1 has 17 passes, 12 of them at 100 %, and unison, part 2 has 1. All 18 were scored under
+    rule 1 and none has been scored again yet, so none counts: "0 of 3 clean at 100 %; no pass scored
+    under today's rule yet". Intro, main riff, the solo and As I Am's solo were never played. Both songs
+    have their Backings, no Takes, and nothing is queued. Both records carry the same embedded picture
+    (the YouTube Music download), which the cards show.
+  - **TODAY'S PLAN** is unchanged for the owner today (`plan.csv`): every song's gate progress is 0, and
+    nothing is filmed.
+  - **Cost** (`cost.csv`): a cached board (a stat walk) is 0.22 ms for the owner's 2 songs and 1.0 ms for 13;
+    the first read 1.4 ms and 8.9 ms; a new pass line then a board 3.5 ms. The panel re-reads every 3 s
+    while open and every 20 s closed (for the phone).
+  - **Renders:** the board fits at both sizes. Buttons sit inside the modal, long FIX labels elide, the
+    13-song list scrolls under the lane strip and NEXT UP, and the empty tree shows ADD A SONG IN STUDIO.
+    SHORTS still fits at 1920x1080 with the extra PIPELINE button (two rows of buttons).
+  - **Tests:** 19 new; the full suite passes (546).
+- **Conclusion:** the PIPELINE ships as a panel and a list on the phone. Every stage is read from a file
+  another part already writes, except `qc.json`, which D77 will write. For the owner today it says one
+  thing: In the Name of God is the song to play, through today's plan. Its first clean passes at 100 %
+  under today's rule will start the gate.
+- **Not measured:**
+  - **FILM IT and the Short's preview are stubs here.** The buttons reach `filmIt` and `openShort`. What
+    they do once D76 and D77 plug in is theirs to test. The fallbacks (SHORTS for SW4, TAKES on the
+    Section) have only been rendered and unit-tested, not clicked by a person.
+  - **`qc.json`'s shape is assumed** (`{"ok", "problems"}`, problems as strings or `{"text"}`). If D77
+    writes something else, CHECKED stays "not checked yet".
+  - **PUBLIC never shows for a real upload:** `youtube.py` never records a Short going public (the owner
+    does it in the app), so a real card stops at UPLOADED with "make it public in the YouTube app". Reading
+    the privacy back from YouTube would need an API call, and none is made here.
+  - **The plan's tie-break hasn't changed a real plan yet:** with every gate at 0 it can't. It acts once
+    two songs are played on the same day and one is closer to its gate.
+  - The fixture's passes, Takes, QC results and uploads are **simulated** files, used only for the
+    renders and `twelve.csv`. The phone list is checked through its snapshot and the page's source, not
+    rendered in a browser.
+## D76 — FILM IT: a pre-flight, 3 Takes back to back, the best kept and rendered by itself
+- **Question:** filming a Short takes a dozen steps: cameras up and framed, disk, rig, tuning, Practice at
+  100 % with the trainer off, a Take, SW4 keep, again, pick the best, render, clean up. Each step can ruin
+  the session and none of them says so in advance. Can one button check everything that can be checked
+  cheaply before a note is played, record the Takes, keep the best by itself, and never lose a Take
+  before its Short exists?
+- **Design** (`filming.py`, pure where possible; `practice.py` runs the session; `filming_bridge.py` and
+  `FilmItPanel.qml` are the panel; `remote.py` and `remote.html` are the phone):
+  - **The pre-flight.** Each check is `{id, label, level ok/warn/fail, detail, fix}`. All of them are
+    passive and run before the session, never during a Take (D66). One background thread takes every
+    camera's snapshot in parallel, under the same camera lock a Take holds.
+
+    | Check | Blocks START (fail) | Warns |
+    |---|---|---|
+    | Section | missing, or longer than 59.5 s (`render.LONGEST_S`) | outside 25–55 s |
+    | Rig | not live, or a Take recording or waiting for SW4/SW5 | TODAY'S PLAN running (FILM IT stops it) |
+    | Camera, one per Angle | no picture (with the fix for SRT phones or USB, and for busy or unplugged) | dim (mean luma < 55 of 255); framing moved since the last keeper (> 18 %) |
+    | Disk | free < 3 Takes + the render + 2 GB reserve | under 5 GB to spare after that |
+    | Dropouts | (never) | a drop, silence or USB cut in the last 10 min, or Qtractor ≥ 70 % of its cycle |
+    | Tuning | any string off by more than ±10 cents (median of its last 8 readings, ≥ 3 needed) | a string over ±5 cents, only some strings heard, or none yet |
+    | Guitar input | (never) | ≥ 3 samples at full scale, p95 50 ms RMS under −35 dBFS, or strums under −40 dBFS |
+    | Phone remote | (never: information only) | |
+
+    - **Disk estimate:** (Section + 3 s) × (DI, Rig Print and Record Print at 0.96 MB/s, + 1.6 MB/s per
+      SRT phone and 4.0 MB/s per USB camera) × 3 Takes, plus the keeper's video again and 300 MB for the
+      render, plus 2 GB reserve.
+    - **Framing** compares an 18×32 grey thumbnail with the one saved in `<keeper>/framing/<angle>.jpg`
+      when a FILM IT keeper was chosen. It takes the mean absolute difference after levelling the means,
+      so a lamp switched on isn't counted as a move. The **input level** comes from the newest pass DI
+      Practice kept (`shorts/passes/`, under 3 h old). Without one, it comes from the panel's tuner
+      strums, and "not measured" passes. The **tuning** check listens on GuitarMood's own tuner, only while
+      the panel is open and the rig is live, and stops once every string is heard or after 90 s. SW10's
+      tuner feeds it too.
+  - **Arming.** While the panel is open and nothing fails, Practice is armed: **SW4** (bank 9's RECORD)
+    starts the session, and every other switch keeps its meaning. No new switch, no flash. The phone's START
+    and the panel's START do the same.
+  - **The session** (`filming.Session`, its own thread): it stops a running plan and Practice, selects
+    the Section, and sets 100 %, trainer off and click COUNT-IN. Takes 1..3 then run back to back, each
+    a normal Practice Take (D55) that plays to the Section's end. It's scored between Takes by the same
+    scorer as a pass, with the latency and hint pinned (never during a Take, D66), and logged as a 100 %
+    pass, so PROGRESS and the pipeline (D75) see it. Takes are 8 s apart ("Take 2 of 3 in 7 s · SW4 now
+    · SW1 stops"). While filming: **SW1** stops the session, **SW4** stops a Take mid-way (kept on disk,
+    never the keeper) or starts the next one now, and **SW5** discards a Take (mid-Take, or the one
+    just recorded during the pause), which then goes again with the same number. Every other switch says
+    "FILM IT is filming X: SW1 stops it". The studio's preview "stop" doesn't end the session. The trainer
+    and click are restored afterwards.
+  - **The keeper:** only whole Takes (played to the end, not stopped) count. They rank by **every
+    Angle present** (none dropped), then **clean**, then **score**, then share **within ±25 ms**, then
+    lower mean |offset|, then the later Take. The "every Angle" tier is an addition to the brief: a Take
+    whose camera dropped can't make the Short it was filmed for. `render.keep()` then
+    `render.queue_render()`, "Kept take 2 (score 71, clean) · rendering". After 5 s, the panel emits
+    `keeperReady(dir, section)` and Main.qml opens TAKES. That is the seam where render QC, preview and
+    UPLOAD (D77) take over. With no whole Take (stopped early, all discarded), nothing is kept and
+    nothing is deleted.
+  - **Nothing lost before the render.** The session is written to `shorts/film/<started>.json`
+    (keeper, others, each Take's score). `filming.settle()` runs at GuitarMood start, every 30 s, and as
+    `uv run filming.py settle`. It deletes the others (through `render.delete`) only when the keeper's
+    `short.mp4` exists **and** its render job is no longer active. It skips a Take kept by hand in the
+    meantime. If the keeper itself was deleted, the record is "abandoned" and the rest stay.
+  - **Entry points:** the Bridge's `filmIt(song_id)` slot (D75's pipeline board: a song id opens its
+    first Section without a keeper, and a library Section id works too), SHORTS → ● FILM IT,
+    `GUITARMOOD_PANEL=film`, and the phone: a FILM IT card with the checks and fixes, START / CHECK AGAIN /
+    STOP / NEXT TAKE NOW, the takes' scores and the keeper. `("film", "open[:ID]|check|start|stop|next|close")`.
+- **Method:** everything is **simulated**. Offscreen, no rig, idle priority, no camera or audio device
+  opened, nothing sent to the FCB.
+  - `fixture.py`: a made-up Shorts folder with two Sections, three Angles (two SRT phones, one USB),
+    their "snapshots" as ffmpeg test-pattern JPEGs (`GUITARMOOD_FILM_SHOTS` stands in for the cameras),
+    an older keeper with saved framing, and a synthetic pass DI. `ready`: every camera answers, and the
+    fretboard frame is moved. `mixed`: also, the picking phone is dim and the USB camera isn't plugged in.
+  - `cameras.py` → `camera-checks.csv`: the camera checks on both fixtures.
+  - `bench.py` → `preflight-bench.csv`: every step of the pre-flight thread timed, 10 runs, 3 Angles.
+  - `di_levels.py` → `owner-di-levels.csv`: the input level of the owner's 13 kept pass DIs, read only.
+    These set the input check's limits.
+  - `shots.py`: the real `FilmItPanel.qml` with a fake `filming`, in the states ready, recording,
+    between and done, at 900x600 and 1920x1080. Also, the whole app offscreen on the `mixed` fixture
+    (`GUITARMOOD_NO_RIG=1 GUITARMOOD_PANEL=film`) at both sizes. `phone.py`: the phone card in headless
+    Chrome at 420 px (pre-flight, recording, done).
+  - `guitarmood/tests/test_filming.py` (26 tests):
+    - each check with fakes, and the block/warn rules
+    - tuning folds and medians, the DI on synthetic WAVs (normal, clipping, quiet), framing vs light,
+      and the disk estimate
+    - the ranking
+    - Practice end to end with fake players, transport, Angles and scorer: 3 Takes back to back
+      (scored never while recording, keeper chosen by clean over score, render job queued, nothing
+      deleted, the log, settings restored); SW1 mid-session; STOP with no whole Take; SW5 mid-Take and
+      between Takes, then SW4 "now"; a Take that can't record; a Section that doesn't exist
+    - `settle()` through running, failed, re-rendering and done jobs, a Take kept by hand, and a keeper
+      deleted by hand
+    - the bridge: a song's Sections, arming, a flat low B blocking and disarming, then a retune
+      unblocking, with the tuner stopped once all strings are heard; a missing camera and no rig; the
+      `filmIt` slot; the hand-off once, with framing saved; QML bindings on the live object
+    - the phone's snapshot and action
+- **Result:**
+  - **Pre-flight cost** (3 Angles, fake devices): **0.19–0.26 s** in all (median 0.20 s). The snapshot
+    reads take 56–62 ms in parallel, and the last keeper's framing 115–139 ms (three ffmpeg decodes, the
+    largest share). The DI stats take 11–60 ms (the first cold), and every check plus the verdict
+    under 0.3 ms. It re-runs every 15 s while the panel is open and idle, never while filming.
+  - **Camera checks** (`camera-checks.csv`): the moved fretboard frame reads 0.555 (warn, threshold
+    0.18). A frame identical to the keeper's reads 0.0. The dimmed picking frame reads luma 37.8 (warn)
+    with a framing difference of 0.144, so the levelling keeps a light change under the move threshold.
+    The unplugged USB camera fails with "Plug it in (and its USB hub), then CHECK AGAIN".
+  - **The owner's input level** (13 passes, Sterling JP70 DI): peak −8.3 to −1.6 dBFS, p95 50 ms RMS
+    −23.0 to −18.8 dBFS, **0 clipped samples**. The limits sit well outside that: clipping at ≥ 3
+    full-scale samples, quiet under −35 dBFS (12 dB below their quietest pass). None of the owner's
+    passes would warn.
+  - **Renders:** at 900x600 and 1920x1080, the modal keeps the header, Section chips, thumbnails, every
+    check with its fix, and the footer's CHECK AGAIN / START inside its border. The check list scrolls
+    if a window is shorter. The session view shows TAKE N OF 3, the three take cards with their scores,
+    and STOP / NEXT TAKE NOW / OPEN IN TAKES ▸ inside the modal. Two fixes came from reading the PNGs:
+    - The take cards had stretched to the modal's full height (a nested layout fills by default).
+    - "FRETBOARD CAMERA" was elided at 130 u. It now has 165 u.
+    The phone card fits at 420 px.
+  - **Tests:** 26 new. Two races they found are fixed:
+    - The session file is now written before the state reads "done", so `settle()` and the hand-off
+      never see a stale record.
+    - A discarded Take's folder name can come back within the same second, so a Take's result now goes
+      to the newest record with that folder.
+- **Conclusion:** FILM IT ships: SHORTS → ● FILM IT, the phone, and `filmIt(song_id)` for the pipeline.
+  The hard fails are the four in the brief, plus a Section too long for a Short and a Take already
+  waiting. The soft warnings are the brief's three, plus a disk with little to spare and a level that
+  clips or is quiet. The pedal keeps its meanings: SW4 starts, SW1 stops, and SW4/SW5 act on Takes as in
+  D55. The keeper is chosen by itself, and the other Takes outlive it until its Short exists.
+- **Not measured:**
+  - **No session has been filmed.** Everything above ran on fakes: players, transport, cameras (JPEGs),
+    tuner readings, scorer, and render jobs written by hand. The rig, Moblin/SRT phones and the BRIO
+    never ran under it.
+  - **A real camera's snapshot time** (SRT connect, USB open) isn't in the bench. `angles.snapshot`'s own
+    timeout bounds it, and the pre-flight runs them in parallel.
+  - **The count-in clicks** may land in each Take's Record Print run-in, before the first note, if the
+    click is in what the Record Print captures. Render's audio sync (xcorr of the Record Print with the
+    record) might then see them. That's untested on a real render, though the run-in is before the
+    Short's start.
+  - **The thresholds** (dim 55, framing 18 %, tuning ±5/±10 cents, quiet −35 dBFS) are first guesses
+    set on the fixtures and the owner's 13 passes. Real lighting and a re-framed phone may need them
+    moved.
+  - **8 s between Takes** is a guess. SW4 skips it, and the owner may want it longer.
+## D77 — SHORT QC: check the Short before it can leave the laptop, then one UPLOAD · PRIVATE
+- **Question:** a rendered Short (D58) went straight to PUBLISH. What in a Short would embarrass the owner
+  on YouTube, can a machine find it in seconds right after the render, and can the preview say each
+  problem in plain words with its fix, so nothing uploads until the owner presses one button?
+- **Hypothesis:** every embarrassing defect leaves a number: loudness and peaks, clips on the DI, the
+  guitar against the song, holes in the sound, the length, the format, and per camera on screen its sync
+  (measured again per shot), frozen or black pictures and holes in its frame timestamps. One decode of
+  the Short plus reads of files the render already wrote cost about a quarter of the render.
+- **Method** (`qc.py`, run by `render.render` right after the encode in the same quiet "render" job of
+  studio.py, so it waits while Qtractor runs and its ffmpeg is SIGSTOPped if the rig starts):
+  - Writes `<take>/qc.json`: `{"ok", "rule", "checks": [{id, label, level ok|warn|fail, value, limit,
+    detail, fix, fix_kind}], "problems": [labels of fails], "warnings", "cost", "shots", "rendered"}`.
+    `ok` is false only on a fail; D75's pipeline reads `ok` and `problems`. A QC that crashes writes a
+    not-ok "The Short couldn't be checked" and never fails the render. A verdict older than `short.json`'s
+    `rendered`, or of an older `RULE`, reads as stale (the preview asks to check again).
+  - **Thresholds and where each comes from** (no real Take exists yet: `~/Music/fcb-rig/shorts/` has no
+    `takes/`, so every number is from D58's figures, the render's own targets or this entry's synthetic
+    bench; none is fitted to the owner's footage):
+
+    | Check | Warn | Fail | Source |
+    |---|---|---|---|
+    | Loudness | ±1 LU from −14 LUFS | ±2 LU | render lands within 0.2 LU (D58) |
+    | True peak | over −0.8 dBTP | over 0 dBTP | ceiling −1 dBTP, AAC adds ~0.3 (D58) |
+    | Sound clips (AAC) | | ≥1 sample at full scale | |
+    | DI clipping | 1 event (≥3 samples ≥0.998 in a row) | 10 events | an interface overload, not a peak |
+    | Guitar vs Backing | 1.5 dB off the render's intent (+3 dB over the record) | 3 dB, or under −4 / over +9 dB | measured by a least-squares fit of the Backing stem out of `preview.wav` |
+    | Silence | 0.1 s under −60 dBFS (10 ms blocks) | 0.3 s | |
+    | Dropout | | 1–200 ms of exact zeros between audio over −40 dBFS (Rig Print, DI) | an xrun's signature |
+    | Ends | the DI within 10 dB of its loud level in the last 0.1 s, or the first note late | | |
+    | Length | 0.1 s off first note → Section end | 0.5 s short (Take stopped early), over 60 s | render cuts whole frames; YouTube Shorts |
+    | Format | | not 1080x1920, 60 fps, H.264 + AAC | render's SIZE/FPS |
+    | Sync per Angle | under 20σ | under 8σ, a shot off by 2 frames (33 ms), placed by clock | D58: noisy room 46–48σ, clean 313–333σ, render needs 8σ |
+    | Drift per shot | 1 frame (17 ms) | 2 frames | xcorr of the Angle's sound per shot, ±0.25 s, 6 s windows |
+    | Black | a flash | 0.1 s of frames 98 % under luma 24 | TV black is 16; a solid blue reads 31.8 |
+    | Frozen | 0.5 s | 1.0 s of mean abs luma diff < 0.08 (270x480 scan) | `freeze_calib.csv` |
+    | Dropped frames | longest timestamp hole 0.1 s or 1 % missing | 0.25 s | a visible stutter |
+
+    Unshown Angles only warn ("Camera left out" with the render's reason); only Angles on screen get sync,
+    black, frozen and dropped checks.
+  - **Freeze calibration** (`d77/freeze_calib.py` → `freeze_calib.csv`): testsrc2 at 1080x1920 with
+    noise 0–8, still or drifting a pixel a frame, through render's x264 settings, with 1 s of one frame
+    repeated. Frozen frames read at most 0.058 (noise 8) and ≤0.007 otherwise; the slowest moving picture
+    reads at least 0.90. 0.08 sits between them, all frozen frames flagged and no moving one.
+  - **Bench** (`d77/qc_bench.py` → `qc_bench.csv`): D58's synthetic Take (three Angles, 32 s Section),
+    full size, the pictures moving test patterns with noise. Each case plants one defect and renders
+    the Take with QC; three more alter the clean Short and check again.
+  - **Preview** (`ShortPreview.qml`, `takes_bridge.short_view`): SHORT ▸ CHECK & UPLOAD in a TAKES row,
+    or `takes.openShort(take_dir)` (the seam FILM IT, D76, calls after keeping a take; it emits
+    `openRequested` and GuitarMood opens TAKES with the preview). The thumbnail with ▶ (the mpv window
+    TAKES already uses: PySide6-Essentials has no QtMultimedia), the verdict, each fail and warning with
+    its fix, RENDER AGAIN where a render setting fixes it and RENDER WITHOUT <ANGLE> for a bad camera
+    (take.json `skip`, honored by `render._angles`), a filmstrip of the shots, the title, description and
+    tags filled from the song and editable (`<take>/upload.json`, what `youtube.publish` sends), and
+    UPLOAD · PRIVATE. A Short that failed, wasn't checked or is stale asks UPLOAD ANYWAY · PRIVATE first.
+    After the upload: the link and "make it public in the YouTube app". The phone's TAKES rows show the
+    verdict and UPLOAD · PRIVATE, with the same confirm.
+- **Result:**
+  - **Bench verdicts** (rule 1): clean passes all 21 checks. Each planted defect is caught by its own
+    check and nothing else fails: quiet → Sound too quiet; hot → too loud + peaks clip + the sound clips;
+    fps30 → Wrong picture format; freeze → Fretboard froze 2.0 s at 0:05; black → Picking black 0.50 s at
+    0:09; drops → Picking 18 frames, a 300 ms hole at 0:09; drift (0.2 %) → Fretboard 32 ms off at 0:22,
+    a warning; clip → 1864 DI clips; early → 28.0 s of 32.0 s; dropout → one 20 ms cut in the Rig Print at
+    0:10. desync is ok with a warning: the render already left the clock-placed Wide out of the Short
+    (its clock put it outside), so QC warns "Camera left out" instead of failing a camera nobody sees.
+  - **A bug the bench found:** a 30 fps Angle doubled to 60 repeats every other frame, and the first freeze
+    mask merged those repeats into a whole-shot freeze (every clean Wide "froze"). Runs are now counted
+    alone, a run +1 frame, black frames excluded; the clean case went from a false fail to 0 frozen.
+  - **Cost per Short** (32 s Short, 3 Angles, this laptop, idle priority, `qc_bench.csv`): QC took 7.1–14.6 s
+    wall and 9.9–19.3 s CPU (the clean case 14.6 s / 19.3 s on the first, cold run, 8.2 s / 11.3 s checked
+    again). The whole render job, QC included, took 33.5–47.9 s. The one video decode (the scan plus the
+    shot frames) is most of QC's cost.
+  - **Real renders:** none exist yet, so there are no real-footage results.
+  - **Renders of GuitarMood** (offscreen, `d77/snapshots.sh`, fake YouTube status): the preview with one
+    fail and the UPLOAD ANYWAY confirm, and a clean one, at 900x600 and 1920x1080, fit inside the modal
+    with nothing clipped; the TAKES row shows the QC line and SHORT ▸ CHECK & UPLOAD.
+  - **Tests:** `test_qc.py`, 26 (each check on lavfi media with a planted defect, keys, auto-run after a
+    fake render and through studio's render job, a QC crash, waiting while the rig is live, openShort,
+    edits are what uploads, private only, confirm on fail, renderWithout, the phone). Full suite 553 passed.
+- **Conclusion:** QC ships in the render job, and nothing uploads without the owner pressing UPLOAD ·
+  PRIVATE in the preview (or the phone), a failed Short only after UPLOAD ANYWAY. The bench catches
+  every planted defect with no false fail, for about a quarter of the render job's time.
+- **Not measured:**
+  - **Every threshold is synthetic.** The first real Takes (iPhones over SRT in HEVC, the BRIO at 30 fps)
+    should be checked by hand against `qc.json`, and the rule bumped if a threshold is wrong.
+  - **A still scene reads as frozen:** with noise ≤4 a still picture through x264 reads 0 difference, the
+    same as a repeated frame (`freeze_calib.csv`, every still frame flagged). A playing guitarist is never
+    still, and real sensor noise reads higher, but a locked-off camera on an empty corner of the frame
+    could fail.
+  - Real clock drift and real dropped frames (Moblin, Wi-Fi) are planted, not recorded.
+  - Limiter distortion short of clipping, a bad mix choice, and picture content (framing, focus, the
+    owner in shot) aren't checked.
+  - The upload path is tested with a fake YouTube only; nothing was sent to Google.

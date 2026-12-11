@@ -366,7 +366,11 @@ def worker(rig_live=rig_live, separate=None, poll=5.0, notify=notify, once=False
                     _write_job(sid, state="done", progress=1.0, note="", finished=time.time(), made=made)
                     if kind == "render":
                         warn = "; ".join(made.get("warnings") or [])
-                        notify("Short ready", f"{j.get('name') or sid}: {made['short']}" + (f" ({warn[:200]})" if warn else ""))
+                        q = made.get("qc") or {}
+                        verdict = ("" if not q else " · QC: ready" if q.get("ok")
+                                   else " · QC: " + "; ".join(q.get("problems") or ["not ok"])[:200])
+                        notify("Short ready" if q.get("ok", True) else "Short ready: check it before uploading",
+                               f"{j.get('name') or sid}: {made['short']}{verdict}" + (f" ({warn[:200]})" if warn else ""))
                     else:
                         title = song(sid)["title"]
                         notify("Backing ready", f"{title}: practice it with the guitar removed (GuitarMood ▶ SHORTS)")
@@ -384,7 +388,7 @@ def _render_job(j, rig_live=rig_live, poll=5.0):
     import render
     report = render.render(j["take"], progress=lambda p, note="": _progress(j["id"], p, note),
                            rig_live=rig_live, poll=poll)
-    return {"short": report["short"], "report": report["report"], "warnings": report["warnings"]}
+    return {"short": report["short"], "report": report["report"], "warnings": report["warnings"], "qc": report.get("qc")}
 
 
 def make_backing(song_id, separate, rig_live=rig_live, poll=5.0):

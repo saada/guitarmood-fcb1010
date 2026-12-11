@@ -9,7 +9,8 @@ has no QtHttpServer, and an event stream per phone wants a thread anyway. Those 
 Qt, Practice or the Takes. An action becomes a job that a queued signal runs on the Qt thread,
 through the same objects the window uses: the Bridge's shortsAction (and so the router's one
 Practice), and the TAKES view's keep and remove. The phone's state is a snapshot built on the Qt
-thread, which the HTTP threads only serialize.
+thread, which the HTTP threads only serialize. FILM IT (filming_bridge, D76) adds its pre-flight and
+session ("film" in the state) and the ("film", open[:ID]/check/start/stop/next/close) action.
 
   GET  /?t=TOKEN              the page
   GET  /api/state?t=TOKEN     the snapshot (JSON)
@@ -42,7 +43,10 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
 import practice_coach  # noqa: E402
+import qc  # noqa: E402
 import render  # noqa: E402
+
+from .takes_bridge import qc_brief  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "remote.html"
@@ -118,6 +122,13 @@ def media_of(t):
     return None
 
 
+def _youtube_url(take_dir):
+    try:
+        return json.loads((Path(take_dir) / "youtube.json").read_text()).get("url", "") or ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def cache_dir():
     return Path(os.environ.get("GUITARMOOD_REMOTE_CACHE") or Path.home() / ".cache/guitarmood/remote")
 
@@ -180,6 +191,7 @@ class Remote(QObject):
         self._server = self._token = None
         self._snap, self._body, self._version = {}, None, 0
         self._takes, self._media = [], {}
+        self.pipeline = None  # () -> the PIPELINE's songs in brief (pipeline_bridge.Pipeline.rows, D75)
         self._cond = threading.Condition()
         self._streams = 0
         self._call.connect(self._run)
@@ -189,6 +201,12 @@ class Remote(QObject):
             bridge.themeChanged.connect(self._publish)
         # while it's on: once a second, what no signal tells (Practice on or off, a Take's state)
         self._poll = QTimer(self, interval=1000, timeout=self._publish)
+        self.film = None  # FILM IT's panel (filming_bridge.FilmIt, D76), once set_film() is called
+
+    def set_film(self, film):
+        """FILM IT's pre-flight and session go to the phone, and its ("film", ...) action to it."""
+        self.film = film
+        film.changed.connect(self._publish)
 
     # ---------------------------------------------------------------- the window's side
     @Property("QVariantMap", notify=changed)
@@ -262,10 +280,14 @@ class Remote(QObject):
             tid = take_id(t["dir"])
             m = media_of(t)
             media[tid] = {"dir": t["dir"], "media": m}
+            yt = _youtube_url(t["dir"])
             rows.append({"id": tid, "name": t["name"], "section": t["section"], "take": t.get("take") or 0,
                          "recorded": t.get("recorded") or Path(t["dir"]).name, "seconds": t.get("seconds") or 0,
                          "keeper": bool(t.get("is_current_keeper")), "kept": bool(t.get("keeper")),
-                         "media": m[0] if m else "", "label": m[2] if m else "nothing recorded"})
+                         "media": m[0] if m else "", "label": m[2] if m else "nothing recorded",
+                         # the Short's QC verdict and UPLOAD (D77): the same rule as the window's
+                         "short": bool(t.get("short")), "youtube": yt,
+                         "qc": qc_brief(qc.load(t["dir"])) if t.get("short") else None})
         self._takes, self._media = rows, media
 
     def snapshot(self):
@@ -292,9 +314,18 @@ class Remote(QObject):
                       "weak": {k: (co.get("weak") or {}).get(k) for k in ("top", "drill", "passes", "min_passes", "bars")},
                       "last": passes[-1] if passes else None},
             "plan": plan_brief(sh.get("plan")),
+            "film": self.film.brief() if self.film is not None else None,
             "takes": self._takes,
+            "songs": self._songs(),
             "colors": {k: colors[k] for k in COLOR_KEYS if k in colors},
         }
+
+    def _songs(self):
+        """The PIPELINE in brief: each song, its stage and its next action (D75)."""
+        try:
+            return self.pipeline() if self.pipeline else []
+        except Exception:  # noqa: BLE001 - the phone shows the rest
+            return []
 
     def _publish(self):
         """Build the snapshot; if it changed, it's the next version and every event stream sends it."""
@@ -356,6 +387,25 @@ class Remote(QObject):
                     self.takes.remove(m["dir"])
                 self.takes.remove(m["dir"])
             self._refresh_takes()
+        elif action in ("take_upload", "take_upload_anyway"):
+            # the phone asked "upload anyway?" itself before sending take_upload_anyway (D77)
+            m = self._media.get(arg)
+            if m is None:
+                return {"ok": False, "error": "no such Take"}
+            yt = (self.takes.state or {}).get("youtube") or {}
+            if not yt.get("signed_in"):
+                return {"ok": False, "error": "Sign in to YouTube in GuitarMood first (TAKES)"}
+            self.takes.upload(m["dir"], action == "take_upload_anyway")
+            st = self.takes.state or {}
+            if st.get("upload_confirm") == m["dir"]:
+                self.takes.cancelUpload()
+                return {"ok": False, "error": "It didn't pass QC: confirm to upload it anyway"}
+            if m["dir"] not in (st.get("busy") or {}):
+                return {"ok": False, "error": st.get("message") or "Couldn't upload it"}
+        elif action == "film":  # FILM IT (D76): the pre-flight and the session, through the window's panel
+            if self.film is None:
+                return {"ok": False, "error": "FILM IT isn't here"}
+            return self.film.act(arg)
         elif action == "refresh":
             self._refresh_takes()
         else:

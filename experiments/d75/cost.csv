@@ -1,0 +1,6 @@
+what,median_ms,max_ms,n
+real: first snapshot (imports warm),1.38,1.38,1
+real: cached snapshot (stat walk),0.223,0.569,200
+13 songs: first snapshot,8.92,8.92,1
+13 songs: cached snapshot (stat walk),1.011,1.646,200
+"13 songs: a new pass line, then snapshot",3.469,9.326,100

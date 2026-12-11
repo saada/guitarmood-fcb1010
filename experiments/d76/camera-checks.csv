@@ -1,0 +1,7 @@
+fixture,check,level,luma,moved,detail
+ready,camera:fretboard,warn,127.7,0.555,"Picture · framing changed since the last keeper (56 %)"
+ready,camera:picking,ok,129.8,0.0,"Picture · brightness 130 · framed as the last keeper"
+ready,camera:wide,ok,102.1,0.0,"Picture · brightness 102 · framed as the last keeper"
+mixed,camera:fretboard,warn,127.7,0.555,"Picture · framing changed since the last keeper (56 %)"
+mixed,camera:picking,warn,37.8,0.144,"Picture · dim (brightness 38 of 255)"
+mixed,camera:wide,fail,,,"No picture: not plugged in"
