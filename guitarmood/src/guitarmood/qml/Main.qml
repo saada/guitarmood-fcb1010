@@ -38,6 +38,31 @@ Window {
     property bool historyOpen: false  // every change, undoable (history.py, D69)
     property bool getStartedOpen: false  // GET STARTED: the first steps, ticked from disk (onboarding.py, D70)
     property bool progressOpen: false  // PROGRESS: trends and personal bests from the pass log (progress.py, D72)
+    property bool pipelineOpen: false  // PIPELINE: every song, from imported to a public Short (pipeline.py, D75)
+    function pipelineGo(a) {  // a PIPELINE card's one next action (pipeline.next_action's kinds)
+        if (!a || !a.enabled) return
+        if (a.kind === "studio") { pipelineOpen = false; shortsOpen = false; studioOpen = true; if (a.song) studio.selectSong(a.song) }
+        else if (a.kind === "backing") { studio.queueBacking(a.song); pipeline.refresh() }
+        else if (a.kind === "plan") {
+            pipelineOpen = false; shortsOpen = true; shortsPanel.planOpen = true
+            if (a.state === "ready") rig.shortsAction("plan", "start")
+            else if (a.state === "paused") rig.shortsAction("plan", "resume")
+        }
+        else if (a.kind === "practise") { rig.shortsAction("select", a.section); pipelineOpen = false; shortsOpen = true }
+        else if (a.kind === "film") pipeline.filmIt(a.song)  // FILM IT (D76) plugs in behind this
+        else if (a.kind === "render") { takes.renderShort(a.take); pipeline.refresh() }
+        else if (a.kind === "preview") pipeline.openShort(a.take)  // the Short's check and UPLOAD (D77) plug in behind this
+        else if (a.kind === "url" && a.url) Qt.openUrlExternally(a.url)
+    }
+    Connections {  // until FILM IT and the Short's preview are wired in: SHORTS for SW4's Take, TAKES for the Short
+        target: pipeline
+        function onFilmFallback(song, section) {
+            if (section) rig.shortsAction("select", section)
+            win.pipelineOpen = false; win.shortsOpen = true
+            toast.text = "FILM IT: SW4 records a Take at full speed, SW4 again keeps it"; toast.opacity = 1; toastTimer.restart()
+        }
+        function onPreviewFallback(take, folder) { win.pipelineOpen = false; win.takesOpen = true; takes.show(folder) }
+    }
     function openFromGuide(action) {  // a GET STARTED step's button: its panel instead of the guide
         getStartedOpen = false
         if (action === "fcb") fcbOpen = true
@@ -49,6 +74,7 @@ Window {
         else if (action === "cameras") camerasOpen = true
         else if (action === "history") historyOpen = true
         else if (action === "vibe") vibeOpen = true
+        else if (action === "pipeline") pipelineOpen = true
     }
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
@@ -129,6 +155,8 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.getStartedOpen; onActivated: win.getStartedOpen = false }
     Shortcut { sequence: "P"; enabled: !win.typing && !win.studioOpen; onActivated: { win.progressOpen = !win.progressOpen; if (win.progressOpen) win.shortsOpen = false } }
     Shortcut { sequence: "Escape"; enabled: win.progressOpen; onActivated: win.progressOpen = false }
+    Shortcut { sequence: "I"; enabled: !win.typing && !win.studioOpen; onActivated: { win.pipelineOpen = !win.pipelineOpen; if (win.pipelineOpen) win.shortsOpen = false } }
+    Shortcut { sequence: "Escape"; enabled: win.pipelineOpen; onActivated: win.pipelineOpen = false }
     Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
@@ -893,6 +921,7 @@ Window {
         onOpenTakes: { win.shortsOpen = false; win.takesOpen = true }
         onOpenNotes: { win.shortsOpen = false; win.notesOpen = true }
         onOpenProgress: { win.shortsOpen = false; win.progressOpen = true }
+        onOpenPipeline: { win.shortsOpen = false; win.pipelineOpen = true }
     }
 
     // ------------------------------------------------------------------ the Takes and their Shorts
@@ -933,6 +962,14 @@ Window {
         visible: win.progressOpen
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.progressOpen = false
+    }
+
+    PipelinePanel {
+        anchors.fill: parent
+        visible: win.pipelineOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: win.pipelineOpen = false
+        onGo: function (a) { win.pipelineGo(a) }
     }
 
     GetStartedPanel {

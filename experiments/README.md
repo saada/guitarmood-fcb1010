@@ -3466,3 +3466,99 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The done fixture's passes are **simulated** log lines, for the render only.
   - The phone shots run under Chrome's virtual time, which stalls the event stream, so their badge reads
     OFFLINE. The page is live in use.
+
+## D75 — TRACK PIPELINE: every song a card on its way to a public Short, with one next action
+- **Question:** a song now goes through ten things before it's a public Short (Backing, Sections,
+  practice, filming, render, check, upload, public), spread over STUDIO, SHORTS, TAKES and the YouTube
+  app. Can one board read where every song is from the files alone, give each song exactly one obvious
+  next action, and say exactly what blocks filming?
+- **Design** (`pipeline.py`, pure reads; `pipeline_bridge.py`; `PipelinePanel.qml`):
+  - **Stages, each from a file:** IMPORTED (audio in RECORDS) · BACKING READY (both
+    `backing/<id>.*.flac`; the `backing-queue/<id>.json` job says queued, rendering or failed, and a
+    running job whose worker died reads as queued, as `studio.job` does) · SECTIONS MARKED (a
+    `sections/*.json` whose `record` is the song) · PRACTISING (a pass of one of them in the log) ·
+    **READY TO FILM** (the gate) · FILMED (a kept Take of one of its Sections: `take.json` keeper or the
+    `keeper` link) · RENDERED (`<take>/short.mp4`; its `render--…` job) · CHECKED (`<take>/qc.json`
+    `{"ok": true}`, D77's; a missing one, or one older than `short.mp4`, is "not checked yet") ·
+    UPLOADED (`youtube.json`, always private) · PUBLIC (only if `youtube.json` says `"privacy":
+    "public"`). A card sits in the furthest stage it reached. The song's Short is its Take furthest along.
+  - **The gate:** every Section of the song has **3 clean whole passes at 100 %** under the current score
+    rule (`progress.passes`' `current`: rule 3, or an old-rule pass scored again from its DI, D72). Bar loops
+    and old-rule passes don't count. Until it's met, each Section says what it needs: "unison, part 1: 1 of 3
+    clean at 100 %; best clean 85 %", "not played yet", or "no pass scored under today's rule yet".
+  - **One next action** (`next_action`, one function): MAKE THE BACKING (again) · MARK SECTIONS (also while
+    the Backing renders) · START/RESUME TODAY'S PLAN when the plan's main Section is this song's, else
+    PRACTISE <the Section furthest from the gate> AT <its best clean speed, else 10 % under its slowest,
+    else 50 %> · FILM IT · RENDER THE SHORT (again) · CHECK THE SHORT · FIX: <the first QC problem> ·
+    UPLOAD (PRIVATE) · MAKE IT PUBLIC IN THE YOUTUBE APP · WATCH IT. While a Backing or a Short renders the
+    button is disabled and says so; filming and rendering wait for the Backing (the Short is mixed over it).
+  - **Order and NEXT UP:** actionable cards first, then the furthest along, then the closest to the gate.
+    A card whose step is in the YouTube app sorts after those, because nothing in code ever records that
+    it went public, so it would hold NEXT UP for good. NEXT UP is the first card's action.
+  - **Seams for the parallel work:** FILM IT calls `pipeline.filmIt(song)`: D76 sets `Pipeline.film`; until
+    then it selects the song's first Section, opens SHORTS and says "SW4 records a Take". CHECK, FIX and
+    UPLOAD call `pipeline.openShort(take)`: D77 sets `Pipeline.preview`; until then TAKES opens on that
+    Section.
+  - **TODAY'S PLAN** (small change to `plan.pick_main` and the REVIEW step, D74): with the pipeline's hints,
+    among the Sections played on the last day the song closest to the gate is the main one, and a filmed
+    song's Sections are never the main one but come back as the REVIEW once a day (not played today).
+    Without hints the plan is D74's exactly.
+  - **UI:** PIPELINE (`I`, free in Main.qml; SHORTS → PIPELINE; GET STARTED's good to know). A lane strip
+    counts the songs at each stage (click one to show only those), NEXT UP, then the cards: cover art (the
+    picture embedded in the song file, pulled out once by ffmpeg on a worker thread into
+    `covers/songs/`), title and artist (ffprobe, also on that thread), the ten-stage track, the action's
+    why, the gate per Section as three dots, and the button. The phone's TAKES tab lists song, stage, next.
+- **Method:** offscreen, no rig, one thread, idle priority, nothing near the FCB or a running rig.
+  - `guitarmood/tests/test_pipeline.py` (19 tests): one song walked through every stage on a tmp tree
+    (including a dead worker, a failed Backing, a failed render, a failing and a stale QC); the gate (old
+    rule, loops, under 100 %, not clean, a rescore that makes it); the action choice (the plan, the
+    bottleneck Section, Sections while the Backing renders, filming waiting for it); the order; the cache
+    (`pipeline.takes` re-read only when a stat moves; 50 cached reads under 10 ms each); the plan's hints
+    (`pick_main`, the REVIEW rotation, `practice.today_plan` from disk); the bridge to QML (FILM IT through
+    both the fallback and a wired-in `film`); the phone's snapshot; the cover extractor (a fake ffmpeg);
+    the key `I` unique among Main.qml's shortcuts.
+  - `experiments/d75/measure.py` → `real.csv` (the owner's songs, read only), `plan.csv` (TODAY'S PLAN today
+    with and without hints), `cost.csv`, `twelve.csv` (the fixture's board).
+  - `experiments/d75/fixture.py`: 13 songs, one per stage, as one-second silent mp3s with tags and cover
+    pictures, and **simulated** passes, Takes, QC and youtube.json files. `shots.sh`: PIPELINE at 900x600
+    and 1920x1080 over the owner's tree, the fixture and an empty tree, plus SHORTS and GET STARTED.
+- **Result:**
+  - **The owner's songs today:**
+
+    | Song | Stage | Gate | Next |
+    |---|---|---|---|
+    | In the Name of God | PRACTISING | 0 of 5 Sections | START TODAY'S PLAN (it centres on unison, part 1) |
+    | As I Am | SECTIONS MARKED | 0 of 1 | PRACTISE SOLO AT 50 % |
+
+    Unison, part 1 has 17 passes, 12 of them at 100 %, and unison, part 2 has 1. All 18 were scored under
+    rule 1 and none has been scored again yet, so none counts: "0 of 3 clean at 100 %; no pass scored
+    under today's rule yet". Intro, main riff, the solo and As I Am's solo were never played. Both songs
+    have their Backings, no Takes, and nothing is queued. Both records carry the same embedded picture
+    (the YouTube Music download), which the cards show.
+  - **TODAY'S PLAN** is unchanged for the owner today (`plan.csv`): every song's gate progress is 0, and
+    nothing is filmed.
+  - **Cost** (`cost.csv`): a cached board (a stat walk) is 0.22 ms for the owner's 2 songs and 1.0 ms for 13;
+    the first read 1.4 ms and 8.9 ms; a new pass line then a board 3.5 ms. The panel re-reads every 3 s
+    while open and every 20 s closed (for the phone).
+  - **Renders:** the board fits at both sizes. Buttons sit inside the modal, long FIX labels elide, the
+    13-song list scrolls under the lane strip and NEXT UP, and the empty tree shows ADD A SONG IN STUDIO.
+    SHORTS still fits at 1920x1080 with the extra PIPELINE button (two rows of buttons).
+  - **Tests:** 19 new; the full suite passes (546).
+- **Conclusion:** the PIPELINE ships as a panel and a list on the phone. Every stage is read from a file
+  another part already writes, except `qc.json`, which D77 will write. For the owner today it says one
+  thing: In the Name of God is the song to play, through today's plan. Its first clean passes at 100 %
+  under today's rule will start the gate.
+- **Not measured:**
+  - **FILM IT and the Short's preview are stubs here.** The buttons reach `filmIt` and `openShort`. What
+    they do once D76 and D77 plug in is theirs to test. The fallbacks (SHORTS for SW4, TAKES on the
+    Section) have only been rendered and unit-tested, not clicked by a person.
+  - **`qc.json`'s shape is assumed** (`{"ok", "problems"}`, problems as strings or `{"text"}`). If D77
+    writes something else, CHECKED stays "not checked yet".
+  - **PUBLIC never shows for a real upload:** `youtube.py` never records a Short going public (the owner
+    does it in the app), so a real card stops at UPLOADED with "make it public in the YouTube app". Reading
+    the privacy back from YouTube would need an API call, and none is made here.
+  - **The plan's tie-break hasn't changed a real plan yet:** with every gate at 0 it can't. It acts once
+    two songs are played on the same day and one is closer to its gate.
+  - The fixture's passes, Takes, QC results and uploads are **simulated** files, used only for the
+    renders and `twelve.csv`. The phone list is checked through its snapshot and the page's source, not
+    rendered in a browser.

@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|pipeline  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -44,6 +44,7 @@ from .health import Health
 from .history_bridge import History
 from .onboarding_bridge import GetStarted
 from .progress_bridge import Progress
+from .pipeline_bridge import Pipeline
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -818,6 +819,14 @@ def run():
     pg = Progress(router=lambda: bridge.engine.router)  # PROGRESS: the pass log, read as trends and bests (D72)
     engine.rootContext().setContextProperty("progressView", pg)
     app.aboutToQuit.connect(pg.shutdown)
+
+    def plan_hint():  # TODAY'S PLAN's main Section and state, for the PIPELINE's practise action
+        p = (bridge.shorts or {}).get("plan") or {}
+        return {"main": (p.get("plan") or {}).get("main"), "state": p.get("state")}
+    pl = Pipeline(plan=plan_hint)  # PIPELINE: every song toward a public Short (D75); FILM IT sets pl.film (D76)
+    engine.rootContext().setContextProperty("pipeline", pl)
+    app.aboutToQuit.connect(pl.shutdown)
+    rm.pipeline = pl.rows  # the phone's list of songs
     hs = Health()
     bridge.health = hs
     # a silence the owner made isn't a cut: SW10's tuner mutes the rig, EXP B at the heel (D64)
@@ -861,6 +870,8 @@ def run():
         engine.rootObjects()[0].setProperty("historyOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots
         engine.rootObjects()[0].setProperty("progressOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "pipeline":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("pipelineOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "getstarted":  # tests / snapshots
         engine.rootObjects()[0].setProperty("getStartedOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots

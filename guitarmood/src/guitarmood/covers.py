@@ -137,6 +137,60 @@ def fetch_missing(log=print):
     return got
 
 
+# ---------------------------------------------------------------- a song's own cover (TRACK PIPELINE, D75)
+def _song_key(record):
+    record = Path(record)
+    st = record.stat()
+    return folder() / "songs" / f"{record.stem}-{st.st_size}-{st.st_mtime_ns}"
+
+
+def song_cover(record):
+    """The cover art embedded in a song file (a YouTube Music or Bandcamp download carries one), as
+    extracted by extract_song_cover: its path, or None (not extracted yet, or the file has none)."""
+    try:
+        key = _song_key(record)
+    except OSError:
+        return None
+    hit = key.with_suffix(".jpg")
+    return hit if hit.is_file() else None
+
+
+def song_cover_tried(record):
+    try:
+        key = _song_key(record)
+    except OSError:
+        return True
+    return key.with_suffix(".jpg").is_file() or key.with_suffix(".none").is_file()
+
+
+def extract_song_cover(record, run=None):
+    """Pull the embedded picture out of a song, scaled to 320 px, once per file version (ffmpeg, at
+    idle priority). A file with none is remembered, so it isn't tried again. -> the path, or None."""
+    import subprocess
+    run = run or subprocess.run
+    try:
+        key = _song_key(record)
+    except OSError:
+        return None
+    out = key.with_suffix(".jpg")
+    if out.is_file():
+        return out
+    key.parent.mkdir(parents=True, exist_ok=True)
+    tmp = key.parent / (key.name + ".part.jpg")
+    try:
+        r = run(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(record), "-an", "-frames:v", "1",
+                 "-vf", "scale=320:-2", str(tmp)], capture_output=True, timeout=30)
+        ok = r.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 500
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    if ok:
+        tmp.replace(out)
+        return out
+    tmp.unlink(missing_ok=True)
+    key.with_suffix(".none").write_text("")
+    return None
+
+
 def main():
     todo = missing()
     print(f"{len(albums())} presets, {len(todo)} covers to fetch into {folder()}")

@@ -44,6 +44,7 @@ Rectangle {
     signal openTakes()
     signal openNotes()
     signal openProgress()
+    signal openPipeline()  // PIPELINE (D75)
 
     color: Qt.alpha(c.darker_background, 0.92)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
@@ -538,6 +539,7 @@ Rectangle {
                 Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
                 Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
                 Btn { text: "PROGRESS  (P)"; hue: panel.c.green; onHit: panel.openProgress() }
+                Btn { text: "PIPELINE  (I)"; hue: panel.c.red; onHit: panel.openPipeline() }
                 Btn { text: "CAMERAS"; hue: panel.c.yellow; onHit: panel.openCameras() }
                 Btn { text: remote && remote.state.on ? "PHONE · ON" : "PHONE"; hue: panel.c.green
                       primary: !!(remote && remote.state.on); onHit: panel.phoneOpen = true }
