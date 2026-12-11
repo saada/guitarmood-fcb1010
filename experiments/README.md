@@ -3379,3 +3379,90 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     (active pickups) aren't checked.
   - pyin's 10-cent grid is coarser than a cents-level tuning check needs. It's enough to rule out a
     semitone-scale offset.
+
+## D74 — TODAY'S PLAN: one button for ~20 minutes of practice, built from the owner's own data
+- **Question:** the pieces exist (Sections, the trainer, weak spots D71, PROGRESS D72, Takes D55), but
+  each session starts with "what now?". Can one button lay out about 20 minutes from the owner's own log,
+  run it hands-free from the pedal without cutting a pass, survive a GuitarMood restart, and end by
+  saying honestly what moved?
+- **Design** (`plan.py`, pure: data + date in, the same plan out; `practice.py` runs it):
+  - **The main Section** is the library Section practised last (else the current one). The steps, in order:
+    1. **WARM-UP** (3 min): a Section that already came out clean, another one first, 10 % under its best
+       clean speed. Else the best-scoring one, 10 % under its slowest played speed.
+    2. **WEAK SPOTS** (6 min): D71's drill exactly (its loop, speed and trainer on). Until 4 scored passes
+       cover a bar, **FIND WEAK SPOTS**: whole passes at a speed already played, trainer off, so they rank
+       and compare (6–10 min, the 4 passes it needs).
+    3. **SPEED LADDER** (the rest of ~20 min, at least 5): the whole Section, trainer on, from the best
+       clean speed (never clean: 10 % under the slowest played). Resolved when it starts, so a faster
+       clean pass earlier today raises it.
+    4. **PERFORM** (one pass): the whole Section at today's best clean speed, else where the ladder
+       left it. At 100 % it's a Take (SW4 semantics: it waits for SW4 keep or SW5 discard, never kept for
+       the owner); under 100 % it's one scored pass, because Takes always play at full speed (D55).
+    5. **REVIEW** (optional, 3 min): the Section played longest ago (≥ 3 days), else one never played, at 50 %.
+  - **No data:** no Section → GET STARTED (D70). Sections but no pass → FIRST PASSES at 50 % (≥ 4 passes,
+    ≥ 8 min), a LADDER from 50 %, PERFORM.
+  - **Running it:** each step sets the Section, loop, speed and trainer. Time counts only while Practice
+    plays or a Take records. A step moves on when its time is up **and** the loop wraps (the pass watcher's
+    wrap, tokenised by step so a stale watcher can't move the next one), after its passes (PERFORM), when
+    its Take is settled, or on NEXT. **Pedal:** no new switch and no flash. SW5 with no Take waiting is
+    NEXT STEP while a plan runs (the next Section otherwise), SW1 pauses and resumes. **Phone:** a TODAY'S
+    PLAN card with the steps, the current step's why, a ticking "m:ss left" (each message carries the
+    laptop's clock), NEXT STEP / STOP / RESUME / START.
+  - **Resume:** `practice-plan.json` beside `section.json` (the run: plan, step, seconds per step, wraps,
+    log), saved on change and every 15 s. Same day only: on a restart it's "paused" until SW1 or RESUME.
+    Another day's file is ignored and today's plan is built fresh.
+  - **The summary:** minutes played, passes scored in the run's window, best clean speed before → after
+    (PROGRESS's rule-3 passes), the drilled bars' share of notes missed before today vs today (D71's
+    aggregate: the usual half-life before, equal weights today; "too few to compare" under 4 passes;
+    "about the same" within 5 points; "timing and pitch are rough"), new bests, and "one session is one
+    point".
+- **Method:** offscreen, no rig, one thread, idle priority. Nothing touched the FCB or a running rig.
+  - `today.py` → `plan-real.csv`: the plan from the owner's real Shorts folder for 2026-12-10, read only.
+    `plan-rescored.csv`: the same on a copy with D72's `rescore.csv` as `practice-rescore.jsonl` and
+    D71's notes (`render_fixture.py rescored`), so the weak-spot step has data to rank.
+  - `cost.py` → `cost.csv`: `plan_status()` (run on every SHORTS refresh) timed 200× per fixture.
+  - `shots.sh`: SHORTS and the plan card at 900x600 and 1920x1080 for five fixtures (real, rescored,
+    new user, paused by a restart, done with **simulated** passes). `phone_shots.sh`: the phone page at
+    390 px, running and done.
+  - `guitarmood/tests/test_plan.py` (19 tests): plan building on synthetic logs (setup, new user, typical,
+    400 shuffled passes → the same plan, never clean, old-rule only), the run functions, the summary's
+    wording, and Practice end to end with fake players: a 1 s Section at half speed whose step is up after
+    3 s moves on within 0.3 s of a pass's start; SW5 skips; a 100 % PERFORM Take waits for SW4; a restart
+    resumes with its time; yesterday's run is ignored; STOP restores the trainer; the weak step is the
+    drill. Plus the SHORTS map and a QML binding on it, the phone's brief, and the remote's `plan` action.
+- **Result:**
+  - **The owner's plan today** (18 passes, all scored under rule 1, so none count as clean or best, D72):
+
+    | # | Step | What | Min | Why |
+    |---|---|---|---|---|
+    | 1 | WARM-UP | unison part 1, whole, 75 % | 3 | 10 % under the slowest played (85 %) |
+    | 2 | FIND WEAK SPOTS | unison part 1, whole, 85 % | 6 | weak spots need 4 scored passes, 0 so far |
+    | 3 | SPEED LADDER | unison part 1, whole, from 75 %, trainer | 6.5 | never clean yet |
+    | 4 | PERFORM | unison part 1, whole, where the ladder ends | one pass | not a Take unless at 100 % |
+    | 5 | REVIEW (optional) | As I Am solo, whole, 50 % | 3 | never played |
+
+    With the note "Your passes so far were scored under an older rule…". Total 20.0 min.
+  - **After the rescore with D71's notes** (`plan-rescored.csv`): step 2 becomes **WEAK SPOTS, bars 1–2 at
+    85 % with the trainer** ("most-missed bars 1–2 across your last 11 passes, 10 % under your slowest
+    there (95 %)"), the warm-up says "best score 67 at 100 %", the rest is the same.
+  - **Cost:** building a plan from the files is 1.8 ms (real) and 10.4 ms (rescored, with weak spots);
+    the summary 8.2 ms. Cached on the files' stats, a SHORTS refresh then costs 0.05–0.08 ms.
+  - **Renders:** the plan lives in a one-line chip in the SHORTS header (TODAY'S PLAN · ~20 MIN ▸ START,
+    then PLAN 2/5 · WEAK SPOTS 3:42 ▸ NEXT STEP), so SHORTS fits at both sizes as before. A first version
+    as a strip above the list pushed the bottom buttons off the 1920x1080 modal; the chip doesn't. The
+    card (ready, paused, done) and the phone card fit with nothing clipped.
+  - **Tests:** 19 new (and the plan action in `test_remote.py`), the full suite 527 passed.
+- **Conclusion:** TODAY'S PLAN ships in SHORTS and on the phone. The plan is deterministic and each step
+  says why it's there. The pedal needs no new switch: SW5 is NEXT STEP while a plan runs. A step never
+  cuts a pass, and PERFORM never keeps a Take for the owner. For the owner today, the useful parts are
+  FIND WEAK SPOTS and the summary's before/after. Their old-rule passes give no clean speed yet, so the
+  ladder starts 10 % under the slowest played.
+- **Not measured:**
+  - **No plan has been played.** Whether 20 minutes in this order helps, whether step times feel right,
+    and whether the ladder's start is too slow are open until the owner runs a few.
+  - **The drill's effect over one session** is what the summary reports, but a day's misses move with the
+    day (D71/D72): the summary says so. Only a week of plans would say if WEAK SPOTS pays off.
+  - **The PERFORM Take on the rig** (recording, cameras) is tested with fake players only, as D55's are.
+  - The done fixture's passes are **simulated** log lines, for the render only.
+  - The phone shots run under Chrome's virtual time, which stalls the event stream, so their badge reads
+    OFFLINE. The page is live in use.

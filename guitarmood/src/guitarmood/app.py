@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -193,7 +193,12 @@ class Bridge(QObject):
             coach = pm.coach_status()
         except Exception:  # noqa: BLE001 - the panel shows the rest
             coach = {}
-        self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(), "coach": coach,
+        router = getattr(getattr(self, "engine", None), "router", None)  # (none yet while __init__ runs)
+        try:  # TODAY'S PLAN (D74): the live run in the router's Practice, else the saved one, else today's
+            plan = pm.plan_status(practice=getattr(router, "practice", None))
+        except Exception as e:  # noqa: BLE001 - the panel shows the rest
+            plan = {"state": "error", "plan": {"steps": [], "note": f"Plan: {e}"}, "states": [], "step": -1}
+        self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(), "coach": coach, "plan": plan,
                          "name": next((x["name"] for x in sections if x["id"] == cur), ""),
                          "text": text if text is not None else self._shortsv.get("text", "")}
         self.shortsChanged.emit()
@@ -846,6 +851,10 @@ def run():
         win.setProperty("shortsOpen", True)
         shorts_panel = win.findChild(QObject, "shortsPanel")
         shorts_panel.setProperty("phoneOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "plan":  # tests / snapshots: SHORTS → TODAY'S PLAN
+        win = engine.rootObjects()[0]
+        win.setProperty("shortsOpen", True)
+        win.findChild(QObject, "shortsPanel").setProperty("planOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
         engine.rootObjects()[0].setProperty("dropsOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots

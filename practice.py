@@ -17,6 +17,9 @@ from (fcb_router.Translator), and both expression pedals keep their jobs.
        SW5 = stop + discard. Takes live in ~/Music/fcb-rig/shorts/takes/<section>/<time>/ with a
        take.json; `keeper` points at the Section's last kept one (experiments D55).
        With no Take to keep or discard, SW5 = the next Section of the library (below).
+  TODAY'S PLAN (plan.py, D74): GuitarMood's SHORTS (or the phone) starts ~20 minutes built from the
+       owner's data; each step sets the Section, loop, speed and trainer itself. While it runs, SW5
+       (no Take waiting) is NEXT STEP and SW1 pauses it; after a restart the same day SW1 resumes it.
 
 The Section is a small JSON file, ~/Music/fcb-rig/shorts/section.json (SHORTS_SECTION overrides):
 {"name": "As I Am solo", "record": "/abs/path/song.flac", "cue": 321.0, "end": 368.0}
@@ -55,8 +58,10 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import plan as plans  # noqa: E402 - TODAY'S PLAN (D74)
 import practice_coach as pc  # noqa: E402 - beside this file, on sys.path with it
 import progress  # noqa: E402 - PROGRESS's reading of the pass log (D72)
 import weak_spots as ws  # noqa: E402 - weak spots across passes (D71)
@@ -218,6 +223,152 @@ def weak_status(s, grid=None, section_path=None):
     starts = pc.bars(grid, s) if grid else None
     return ws.status(path.with_name("passes") / slug(s["name"]), starts, s["end"], (grid or {}).get("beats"),
                      clamp=clamp_speed, start=SPEED_START)
+
+
+# ---- TODAY'S PLAN (plan.py, experiments D74): built from the files, run by Practice
+PLAN_NAME = "practice-plan.json"  # today's run, only to resume it after a restart the same day
+PLAN_SAVE_S = 15.0                # while a step counts, its time is saved this often
+
+
+def plan_path(section_path=None):
+    return Path(section_path or SECTION).with_name(PLAN_NAME)
+
+
+def load_run(section_path=None, today=None):
+    """Today's plan run as saved, or None (none, another day's, another version, unreadable)."""
+    try:
+        run = json.loads(plan_path(section_path).read_text())
+    except (OSError, ValueError):
+        return None
+    day = (today or date.today()).isoformat()
+    if not isinstance(run, dict) or run.get("v") != plans.VERSION or run.get("day") != day or not run.get("plan"):
+        return None
+    return run
+
+
+def save_run(run, section_path=None):
+    path = plan_path(section_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(run, indent=1))
+    tmp.replace(path)
+
+
+def _library_section(section_id, section_path=None):
+    try:
+        return {**load_section(library_dir(section_path) / f"{section_id}.json"), "id": section_id}
+    except SectionError:
+        return None
+
+
+def today_plan(section_path=None, today=None):
+    """Today's plan from what's on disk: the library, PROGRESS's passes, the main Section's weak spots."""
+    path = Path(section_path or SECTION)
+    today = today or date.today()
+    try:
+        lib = library(path)
+    except OSError:
+        lib = []
+    sections = [{"id": x["id"], "name": x["name"], "seconds": round(x["end"] - x["cue"], 2)} for x in lib]
+    ps = progress.passes(path.with_name("practice-log.jsonl"))
+    cur = current_id(section_path=path)
+    main = plans.pick_main(sections, plans.stats([p for p in ps if p["section"] in {x["id"] for x in sections}]), cur)
+    weak = None
+    s = _library_section(main, path) if main else None
+    if s is not None:
+        g = pc.cached_grid(s, path.with_name("grids"))
+        if g is not None:
+            weak = weak_status(s, g, path)
+    return plans.build(today, sections, ps, current=cur, weak=weak)
+
+
+def _files_stamp(path):
+    """What a plan is built from, as stats: SHORTS refreshes on every word Practice says, and building
+    one reads the library, the log and the main Section's notes (~8 ms with weak spots, D74)."""
+    out = []
+    for f in (path, path.with_name("practice-log.jsonl"), progress.rescore_path(path.with_name("practice-log.jsonl")),
+              path.with_name("grids"), library_dir(path), *sorted(library_dir(path).glob("*.json")),
+              path.with_name("passes"), *sorted(path.with_name("passes").glob("*/"))):
+        try:
+            st = f.stat()
+            out.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((str(f), None, None))
+    return tuple(out)
+
+
+_plan_cache = {}
+
+
+def _cached(key, make):
+    hit = _plan_cache.get(key[0])
+    if hit is None or hit[0] != key:
+        hit = (key, make())
+        _plan_cache[key[0]] = hit
+    return hit[1]
+
+
+def _drilled_misses(run, section_path=None):
+    """The drilled bars' share of notes missed before the plan and during it (weak_spots, equal weights
+    today: a drill is many passes of the same bars), for the summary. None without a drill."""
+    path = Path(section_path or SECTION)
+    bars = run.get("drilled")
+    s = _library_section(run["plan"].get("main"), path) if run["plan"].get("main") else None
+    if not bars or s is None:
+        return None
+    g = pc.cached_grid(s, path.with_name("grids"))
+    if g is None:
+        return None
+    def stamp(t, slack=0):  # the log's local time -> a pass file's stamp
+        return (datetime.fromisoformat(t) + timedelta(seconds=slack)).strftime("%Y%m%d-%H%M%S")
+    starts, t0 = pc.bars(g, s), stamp(run["started"])
+    t1 = stamp(run["ended"], plans.SLACK_S) if run.get("ended") else None
+    recs = ws.load(path.with_name("passes") / slug(s["name"]))
+
+    def miss(rs, half_life):
+        agg = ws.aggregate(rs, starts, s["end"], g.get("beats"), half_life=half_life, min_passes=1,
+                           recent=ws.RECENT if half_life else 10_000)
+        sel = [b for b in agg["bars"] if bars[0] <= b["bar"] <= bars[1]]
+        n = sum(b["notes"] for b in sel)
+        return {"miss": round(sum(b["miss"] * b["notes"] for b in sel) / n, 3) if n else None,
+                "passes": min((b["passes"] for b in sel), default=0)}
+    before = [r for r in recs if str(r.get("pass", "")) < t0]
+    during = [r for r in recs if str(r.get("pass", "")) >= t0 and (t1 is None or str(r.get("pass", "")) <= t1)]
+    return {"bars": list(bars), "before": miss(before, ws.HALF_LIFE), "today": miss(during, 0)}
+
+
+def plan_status(section_path=None, practice=None, now=None, today=None):
+    """What SHORTS and the phone show of TODAY'S PLAN (any thread): the plan (today's, or the run's),
+    each step's state, the step playing, its time left, and the summary once it's over.
+    practice: the router's live Practice, else the saved run (paused until resumed) or a fresh plan."""
+    path = Path(section_path or SECTION)
+    now = time.time() if now is None else now
+    today = today or date.fromtimestamp(now)
+    live = practice is not None and practice.plan_live()
+    run = practice.plan_snapshot() if practice is not None else None
+    if run is None:
+        run = load_run(path, today)
+        if run is not None and run["state"] == "running":
+            plans.resumed(run, now)
+    if run is None:
+        p = _cached((("plan", str(path)), today, _files_stamp(path)), lambda: today_plan(path, today))
+        n = len(p["steps"])
+        return {"state": "ready" if n else "setup", "plan": p, "step": -1, "states": ["next"] + ["todo"] * (n - 1) if n else [],
+                "left_s": None, "ends_at": None, "counting": False, "recap": None, "played": 0.0}
+    state = run["state"] if run["state"] != "running" else ("running" if live else "paused")
+    counting = bool(live and practice.playing_now())
+    left = plans.left(run, now)
+    out = {"state": state, "plan": run["plan"], "step": run["step"] if run["state"] == "running" else -1,
+           "states": plans.step_states(run), "left_s": round(left), "ends_at": round(now + left, 1) if counting else None,
+           "counting": counting, "up": bool(run.get("up")), "take": run.get("take"), "played": round(sum(run["acc"]) / 60.0, 1),
+           "started": run["started"], "recap": None}
+    if run["state"] != "running":
+        try:
+            out["recap"] = _cached((("recap", str(path)), run["started"], run.get("ended"), _files_stamp(path)), lambda: plans.recap(
+                run, progress.passes(path.with_name("practice-log.jsonl")), _drilled_misses(run, path)))
+        except Exception as e:  # noqa: BLE001 - the card says the rest
+            out["recap"] = {"lines": [f"No summary: {e}"], "bests": []}
+    return out
 
 
 def select(section_id, section_path=None):
@@ -519,6 +670,15 @@ class Practice:
         self._worker.start()
         self.angles = []
         self._jobs.put((self._open_angles, angles))
+        # TODAY'S PLAN (D74): today's run, if one was going when GuitarMood closed. It waits, paused,
+        # until SW1 or RESUME sets its step up again; its time so far is kept.
+        self._plan_lock = threading.RLock()
+        self.plan_run = load_run(self.section_path)
+        if self.plan_run is not None and self.plan_run["state"] == "running":
+            plans.resumed(self.plan_run, time.time())
+        self._plan_on = False
+        self._plan_ticker = None
+        self._plan_quit = threading.Event()
 
     # ---- the switches (router thread: no waiting here)
     def press(self, action, arg=None):
@@ -526,7 +686,9 @@ class Practice:
         ("select", id), ("hear", "song"/"backing"), ("next",), ("stop",) (the studio previews),
         ("angles",) (the CAMERAS panel saved angles.json), and the coaching: ("click", "off"/"count-in"/
         "on"), ("loop", "i-j" bars from 0, or "" for the whole Section), ("trainer", "on"/"off"),
-        ("drill",) (loop the weak spots at a speed they come out clean at, the trainer on: D71)."""
+        ("drill",) (loop the weak spots at a speed they come out clean at, the trainer on: D71), and
+        ("plan", "start"/"next"/"resume"/"stop") (TODAY'S PLAN, D74). While a plan runs, SW5 (no Take
+        to keep or discard) and "next" are its NEXT STEP, and SW1 resumes one paused by a restart."""
         if action == "record":
             return self._record_press()
         if action == "discard":
@@ -535,6 +697,8 @@ class Practice:
             action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
+        if action == "plan":  # TODAY'S PLAN (D74)
+            return self._plan_press(arg)
         if action in ("click", "loop", "trainer", "latency", "drill"):  # GuitarMood's coaching controls
             return self._coach_press(action, arg)
         if action == "grid":  # GuitarMood wants the current Section's bars, Practice on or not
@@ -552,9 +716,9 @@ class Practice:
         if action == "stop":  # the studio's preview is about to play: the loop stops, nothing else changes
             return self._toggle() if self.on else "Practice is off"
         if action == "practice":
-            return self._toggle()
+            return self._plan_press("resume") if self._plan_paused() else self._toggle()
         if action == "next":
-            return self._next()
+            return self._plan_press("next") if self._plan_running() else self._next()
         if action == "select":
             return self._select(arg)
         if action == "hear":
@@ -683,6 +847,13 @@ class Practice:
             return "No Take to discard"
 
     def close(self):
+        self._plan_quit.set()
+        with self._plan_lock:  # a plan going on is saved as it is: it resumes after a restart today
+            r = self.plan_run
+            if r is not None and r["state"] == "running":
+                plans.count(r, False, time.time())
+        if r is not None:
+            self._plan_save()
         self.on = False
         with self._take_lock:
             t = self.take
@@ -856,20 +1027,28 @@ class Practice:
         return path
 
     def _listen(self, speed):
-        if self.scorer is None or not hasattr(self.player, "position"):
+        """Watch the loop's passes: each is scored (with a scorer), and a plan step ends only as one does."""
+        plan_on = self.plan_live()
+        if (self.scorer is None and not plan_on) or not hasattr(self.player, "position"):
             return
-        if self.capture is None or not self.capture.alive():
+        if self.scorer is not None and (self.capture is None or not self.capture.alive()):
             try:
                 self.capture = self.capture_cls()
             except (OSError, RuntimeError, SystemExit) as e:
                 self.notify(f"Scoring off: can't hear the guitar ({e})")
                 self.scorer = None
-                return
+                if not plan_on:
+                    return
         now = dict(self.now)
-        self.passes = pc.Passes(self.player, now["a"], speed, lambda t0, t1, sp: self._pass_heard(now, t0, t1, sp))
+        with self._plan_lock:  # this player's wraps count for the step it was set up for, and no other
+            at = self.plan_run["step"] if plan_on and self.plan_run is not None else None
+        self.passes = pc.Passes(self.player, now["a"], speed, lambda t0, t1, sp: self._pass_heard(now, t0, t1, sp),
+                                on_wrap=(lambda: self._wrapped(at)) if at is not None else None)
 
     def _pass_heard(self, now, t0, t1, speed):
         """A pass went round (the watcher's thread): score it on its own thread, one at a time."""
+        if self.scorer is None:
+            return
         if not self._scoring.acquire(blocking=False):
             return  # still scoring the last one: this one goes unscored
         threading.Thread(target=self._score, args=(now, t0, t1, speed), daemon=True, name="practice-score").start()
@@ -1049,6 +1228,202 @@ class Practice:
         else:
             self._toggle()
         return text
+
+    # ---- TODAY'S PLAN (plan.py, experiments D74)
+    def plan_live(self):
+        """A plan is running and set up (not paused by a restart)."""
+        with self._plan_lock:
+            r = self.plan_run
+            return r is not None and r["state"] == "running" and self._plan_on
+
+    def _plan_running(self):
+        r = self.plan_run
+        return r is not None and r["state"] == "running"
+
+    def _plan_paused(self):
+        return self._plan_running() and not self._plan_on
+
+    def plan_snapshot(self):
+        """A copy of the run, for another thread to read."""
+        with self._plan_lock:
+            return json.loads(json.dumps(self.plan_run)) if self.plan_run is not None else None
+
+    def playing_now(self):
+        """What a plan step's time counts: Practice on (its loop playing), or a Take recording."""
+        return bool(self.on) or self.recording()
+
+    def _plan_save(self):
+        with self._plan_lock:
+            r = self.plan_run
+            if r is None:
+                return
+            r["saved_at"] = time.time()
+            try:
+                save_run(r, self.section_path)
+            except OSError as e:
+                self.notify(f"Plan: couldn't save it ({e})")
+
+    def _plan_press(self, arg):
+        now = time.time()
+        if arg == "start":  # a new plan from today's data (one done, stopped or paused today is replaced)
+            try:
+                p = today_plan(self.section_path)
+            except Exception as e:  # noqa: BLE001 - said
+                return f"Plan: {e}"
+            if not p["steps"]:
+                return f"Plan: {p['note']}"
+            with self._plan_lock:
+                self.plan_run = plans.new_run(p, now, self.trainer_on())
+                self._plan_on = True
+            self._plan_save()
+            self._plan_ticking()
+            return self._plan_setup()
+        if not self._plan_running():
+            return "No plan running: TODAY'S PLAN in SHORTS starts one"
+        if arg == "resume":
+            if self._plan_on:
+                return "The plan is running"
+            self._plan_on = True
+            self._plan_ticking()
+            return self._plan_setup()
+        if arg == "next":
+            t = self.take
+            if t and t["state"] == "pending":  # the plan never keeps or discards a Take for the owner
+                return f"Take {t['n']} waits: SW4 keeps it, SW5 discards it"
+            return self._plan_advance("next", self.plan_run["step"])
+        if arg == "stop":
+            with self._plan_lock:
+                r = self.plan_run
+                plans.finish(r, now, "stopped")
+                self._plan_on = False
+            self._remember_value("trainer", bool(r.get("trainer_before")))
+            self._plan_save()
+            return f"Plan stopped · {sum(r['acc']) / 60:.0f} min played · the summary is in SHORTS"
+        return f"Plan: {arg!r}? (start, next, resume or stop)"
+
+    def _plan_advance(self, how, at):
+        """The step at `at` ends; the next one is set up, or the plan is done. -> what to say ("" if
+        that step had already moved on)."""
+        with self._plan_lock:
+            r = self.plan_run
+            if r is None or r["state"] != "running" or r["step"] != at:
+                return ""
+            nxt = plans.advance(r, time.time(), how)
+            self._plan_on = nxt is not None  # NEXT on a plan paused by a restart picks it up too
+        self._plan_save()
+        if nxt is None:
+            self._remember_value("trainer", bool(r.get("trainer_before")))
+            if self.on:
+                self._toggle()
+            return f"Today's plan done · {sum(r['acc']) / 60:.0f} min played · the summary is in SHORTS"
+        self._plan_ticking()
+        return self._plan_setup()
+
+    def _plan_job(self, how, at):
+        text = self._plan_advance(how, at)
+        if text:
+            self.notify(text)
+
+    def _plan_setup(self):
+        """Set the current step up (its Section, loop, speed and trainer) and play it, or record its Take."""
+        with self._plan_lock:
+            r = self.plan_run
+            step = plans.current(r) if r is not None else None
+            if step is None:
+                return ""
+            r.update(wraps=0, up=False, take=None)
+            head = f"Plan {r['step'] + 1}/{len(r['plan']['steps'])} · {step['title']}"
+        if _library_section(step["section"], self.section_path) is None:
+            return f"{head}: {step['name']} isn't in the library any more (NEXT STEP skips it)"
+        try:
+            s = (select(step["section"], self.section_path) if current_id(section_path=self.section_path) != step["section"]
+                 else load_section(self.section_path))
+        except (SectionError, OSError) as e:
+            return f"{head}: {e}"
+        self.section = s
+        key = section_key(s)
+        grid = pc.cached_grid(s, self.grids_dir)
+        if grid is None:
+            self._fetch_grid(s)  # the bars: weak spots and loops need them
+        if step.get("drill") and grid is not None and (d := weak_status(s, grid, self.section_path)["drill"]):
+            with self._plan_lock:
+                r["drilled"] = list(d["loop"])
+            return f"{head} · {self._drill()}"  # D71's drill, exactly
+        try:
+            best = max((p["speed"] for p in progress.passes(self.log_path) if p["section"] == step["section"]
+                        and p["current"] and p["clean"] and not p["loop"]), default=None)
+        except Exception:  # noqa: BLE001 - the plan's own speed then
+            best = None
+        speed, take = plans.resolve_speed(step, best, self._saved().get(key))
+        if take:  # PERFORM at full speed: a Take as SW4 records it, waiting for SW4 keep or SW5 discard
+            text = self._record_press()
+            with self._plan_lock:
+                r["take"] = "started" if self.take is not None else None
+            return f"{head} · {text}"
+        loop = None if step.get("drill") else step.get("loop")
+
+        def change(st):
+            loops = st.setdefault("loops", {})
+            if loop:
+                loops[key] = list(loop)
+            else:
+                loops.pop(key, None)
+            st.setdefault("speeds", {})[key] = speed
+            st["trainer"] = bool(step.get("trainer"))
+        self._write(change, "plan")
+        self._clean_run = 0
+        if self.on:
+            self.speed = speed
+            self._jobs.put((self._start, dict(s), speed))
+        else:
+            self._toggle()
+        return (f"{head} · {s['name']} · {plans.bars_words(loop)} · {pct(speed)}" + (" · trainer on" if step.get("trainer") else "")
+                + (" · one pass" if step.get("passes") == 1 else f" · {step['minutes']:g} min"))
+
+    def _plan_ticking(self):
+        if self._plan_ticker is not None and self._plan_ticker.is_alive():
+            return
+        self._plan_quit.clear()
+        self._plan_ticker = threading.Thread(target=self._plan_tick, daemon=True, name="practice-plan")
+        self._plan_ticker.start()
+
+    def _plan_tick(self, every=0.5):
+        """While a plan runs: count the step's time while Practice plays, say once when it's up, move on
+        when its Take is kept or discarded, and save the run now and then (to resume after a restart)."""
+        saved = time.monotonic()
+        while not self._plan_quit.wait(every):
+            now, say, go = time.time(), "", None
+            with self._plan_lock:
+                r = self.plan_run
+                if r is None or r["state"] != "running" or not self._plan_on:
+                    return
+                changed = plans.count(r, self.playing_now(), now)
+                step = plans.current(r)
+                if step.get("take"):
+                    if r.get("take") == "started" and self.take is None:
+                        go = ("take", r["step"])
+                elif not step.get("passes") and not r["up"] and plans.elapsed(r, now) >= step["minutes"] * 60:
+                    r["up"], changed = True, True
+                    say = f"Plan: time's up for {step['title']} · it moves on when this pass ends (SW5: now)"
+            if changed or time.monotonic() - saved >= PLAN_SAVE_S:
+                self._plan_save()
+                saved = time.monotonic()
+            if say:
+                self.notify(say)
+            if go:
+                self._jobs.put((self._plan_job, *go))
+
+    def _wrapped(self, at):
+        """A pass of plan step `at` just ended (the watcher's thread): the step moves on if it's due."""
+        with self._plan_lock:
+            r = self.plan_run
+            if r is None or r["state"] != "running" or not self._plan_on or r["step"] != at:
+                return
+            r["wraps"] += 1
+            go = plans.due(r, time.time())
+            how = "passes" if (plans.current(r) or {}).get("passes") else "time"
+        if go:
+            self._jobs.put((self._plan_job, how, at))
 
     # ---- a Take (worker thread)
     def _record(self, t):

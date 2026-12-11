@@ -32,6 +32,7 @@ import secrets
 import socket
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -56,7 +57,24 @@ COLOR_KEYS = ("accent", "background", "dark_background", "darker_background", "l
 
 # what the phone may ask: Practice's own presses (no argument), and those with a fixed set of answers
 PRESSES = ("practice", "slower", "faster", "next", "record", "discard", "drill")
-CHOICES = {"click": ("off", "count-in", "on"), "trainer": ("on", "off"), "hear": ("song", "backing")}
+CHOICES = {"click": ("off", "count-in", "on"), "trainer": ("on", "off"), "hear": ("song", "backing"),
+           "plan": ("start", "next", "resume", "stop")}  # TODAY'S PLAN (D74)
+
+
+def plan_brief(st):
+    """TODAY'S PLAN as the phone shows it (practice.plan_status, D74): the steps and their state, the
+    step playing and when it ends (the laptop's clock: each message carries its "now"), the summary."""
+    st = st or {}
+    p = st.get("plan") or {}
+    states = st.get("states") or []
+    steps = [{"title": s.get("title", ""), "what": s.get("what", ""), "why": s.get("why", ""), "minutes": s.get("minutes"),
+              "optional": bool(s.get("optional")), "take": bool(s.get("take")),
+              "state": states[i] if i < len(states) else "todo"} for i, s in enumerate(p.get("steps") or [])]
+    rc = st.get("recap") or {}
+    return {"state": st.get("state", ""), "step": st.get("step", -1), "steps": steps, "minutes": p.get("minutes"),
+            "main": p.get("main_name", ""), "note": p.get("note", ""), "left_s": st.get("left_s"), "ends_at": st.get("ends_at"),
+            "counting": bool(st.get("counting")), "up": bool(st.get("up")), "played": st.get("played"),
+            "recap": {"lines": rc.get("lines") or [], "bests": rc.get("bests") or []} if rc else None}
 
 
 def lan_address():
@@ -273,6 +291,7 @@ class Remote(QObject):
                       "passes": [{k: p.get(k) for k in ("score", "clean", "speed")} for p in passes[-PASSES_SHOWN:]],
                       "weak": {k: (co.get("weak") or {}).get(k) for k in ("top", "drill", "passes", "min_passes", "bars")},
                       "last": passes[-1] if passes else None},
+            "plan": plan_brief(sh.get("plan")),
             "takes": self._takes,
             "colors": {k: colors[k] for k in COLOR_KEYS if k in colors},
         }
@@ -310,7 +329,7 @@ class Remote(QObject):
         """One of the phone's actions, on the Qt thread -> {"ok", "error"}."""
         arg = "" if arg is None else str(arg)
         sh = self.bridge.shorts or {}
-        if action in (*PRESSES, "click", "trainer", "loop") and self.router() is None:
+        if action in (*PRESSES, "click", "trainer", "loop", "plan") and self.router() is None:
             return {"ok": False, "error": "The rig isn't running: open it in GuitarMood to practice"}
         if action in PRESSES:
             self.bridge.shortsAction(action, "")
@@ -428,7 +447,7 @@ def make_server(remote, host, port):
                 return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8",
                                   [("Content-Security-Policy", csp)])
             if path == "/api/state":
-                return self._send(200, json.dumps(remote.current()[1]))
+                return self._send(200, json.dumps({**remote.current()[1], "now": time.time()}))
             if path == "/api/events":
                 return self._events()
             if path.startswith("/media/"):
@@ -462,7 +481,7 @@ def make_server(remote, host, port):
             remote.stream_opened(+1)
             try:
                 seen, snap = remote.current()
-                self.wfile.write(f"retry: 1500\ndata: {json.dumps(snap)}\n\n".encode())
+                self.wfile.write(f"retry: 1500\ndata: {json.dumps({**snap, 'now': time.time()})}\n\n".encode())
                 self.wfile.flush()
                 while True:
                     got = remote.wait_change(seen, server)
@@ -472,7 +491,7 @@ def make_server(remote, host, port):
                         self.wfile.write(b": ping\n\n")
                     else:
                         seen, snap = got
-                        self.wfile.write(f"data: {json.dumps(snap)}\n\n".encode())
+                        self.wfile.write(f"data: {json.dumps({**snap, 'now': time.time()})}\n\n".encode())
                     self.wfile.flush()
             except OSError:  # the phone went away (BrokenPipe, reset)
                 return

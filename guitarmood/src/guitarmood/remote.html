@@ -108,6 +108,19 @@ nav button { flex: 1; min-height: 60px; }
 #toast.show { opacity: 1; }
 .tab { display: none; gap: 14px; }
 .tab.show { display: grid; }
+/* TODAY'S PLAN (D74) */
+.planhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+#planleft { font-size: 30px; font-weight: 700; color: var(--bright); }
+#planleft.up { color: var(--yellow); }
+#plannow { font-size: 20px; font-weight: 700; color: var(--bright); }
+#plansteps { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+#plansteps li { display: flex; gap: 10px; font-size: 15px; color: var(--dim); }
+#plansteps li b { min-width: 1.3em; }
+#plansteps li.now { color: var(--bright); }
+#plansteps li.now b { color: var(--cyan); }
+#plansteps li.done b { color: var(--green); }
+#planrecap { display: grid; gap: 6px; color: var(--fg); font-size: 15px; }
+#planrecap .best { color: var(--green); font-weight: 700; }
 #offline { display: none; text-align: center; padding: 30px var(--pad); color: var(--bright); }
 body.expired #offline { display: block; }
 body.expired main, body.expired nav { display: none; }
@@ -121,6 +134,14 @@ body.expired main, body.expired nav { display: none; }
 
 <main>
 <section class="tab show" id="tab-practice">
+  <div class="card" id="plancard" style="display:none">
+    <div class="planhead"><div class="label">TODAY'S PLAN</div><div id="planleft"></div></div>
+    <div id="plannow"></div>
+    <div class="hint" id="planwhy"></div>
+    <ol id="plansteps"></ol>
+    <div id="planrecap"></div>
+    <div class="row" id="planbtns"></div>
+  </div>
   <div class="card">
     <div class="label">SECTION</div>
     <div id="secname">—</div>
@@ -359,9 +380,41 @@ function render(s) {
   else { th = "Take " + take.n + " is closing…"; }
   $("#takebtns").innerHTML = tb; $("#takehint").textContent = th;
   if (!s.live) document.querySelectorAll("#takebtns button").forEach((b) => { b.disabled = true; });
+  if (s.now) clockOff = s.now - Date.now() / 1000;
+  renderPlan(s);
   renderTakes();
   if (first) document.body.classList.remove("expired");
 }
+
+// ------------------------------------------------------------------ TODAY'S PLAN (D74)
+let clockOff = 0;  // the laptop's clock minus this phone's (each message carries the laptop's "now")
+function planLeft() {
+  const pl = S && S.plan;
+  if (!pl || (pl.state !== "running" && pl.state !== "paused")) return "";
+  const left = pl.counting && pl.ends_at ? pl.ends_at - (Date.now() / 1000 + clockOff) : pl.left_s;
+  return left > 0 ? secs(left) + " left" : "time's up";
+}
+function renderPlan(s) {
+  const pl = s.plan || {}, steps = pl.steps || [], st = pl.state || "";
+  $("#plancard").style.display = steps.length || pl.note ? "grid" : "none";
+  const marks = {done: "✓", skipped: "–", stopped: "■", now: "▶"};
+  $("#plansteps").innerHTML = steps.map((x, i) => '<li class="' + esc(x.state) + '"><b>' + (marks[x.state] || (i + 1)) + "</b><span>" + esc(x.title)
+    + (x.optional ? " (optional)" : "") + " · " + esc(x.what) + " · " + (x.take ? "a Take" : x.minutes + " min") + "</span></li>").join("");
+  const cur = st === "running" || st === "paused" ? steps[pl.step] : null;
+  $("#plannow").textContent = cur ? (pl.step + 1) + "/" + steps.length + " · " + cur.title + (st === "paused" ? " · PAUSED" : "")
+    : st === "ready" ? "About " + Math.round(pl.minutes || 0) + " min" + (pl.main ? " · " + pl.main : "")
+    : st === "done" ? "Done" : st === "stopped" ? "Stopped" : "";
+  $("#planwhy").textContent = cur ? cur.why + (st === "paused" ? " GuitarMood restarted: RESUME (or SW1) picks it up." : "") : (pl.note || "");
+  const rc = pl.recap;
+  $("#planrecap").innerHTML = rc ? rc.bests.map((b) => '<div class="best">' + esc(b) + "</div>").join("") + rc.lines.map((l) => "<div>" + esc(l) + "</div>").join("") : "";
+  const btn = (arg, text, hue) => '<button data-act="plan" data-arg="' + arg + '" data-live style="--hue:var(--' + hue + ')">' + text + "</button>";
+  $("#planbtns").innerHTML = st === "running" ? btn("next", "NEXT STEP ▸", "cyan") + btn("stop", "■ STOP", "red")
+    : st === "paused" ? btn("resume", "▶ RESUME", "cyan") + btn("stop", "■ STOP", "red")
+    : steps.length ? btn("start", st === "ready" ? "▶ START TODAY'S PLAN" : "▶ A NEW PLAN", "cyan") : "";
+  if (!s.live) document.querySelectorAll("#planbtns button").forEach((b) => { b.disabled = true; });
+  const l = $("#planleft"); l.textContent = planLeft(); l.classList.toggle("up", !!pl.up);
+}
+setInterval(() => { if (S) $("#planleft").textContent = planLeft(); }, 1000);
 
 function renderTakes() {
   const ts = (S && S.takes) || [];

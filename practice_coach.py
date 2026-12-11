@@ -193,10 +193,12 @@ def level_dbfs(x):
 # ---------------------------------------------------------------- the passes
 class Passes:
     """Watches a looping player: on each wrap, on_pass(t0, t1, speed) with the monotonic times the
-    pass began and ended. A pass the speed changed during, or one heard only in part, isn't one."""
+    pass began and ended. A pass the speed changed during, or one heard only in part, isn't one.
+    on_wrap(): every wrap, whole pass or not (TODAY'S PLAN moves on only there, D74)."""
 
-    def __init__(self, player, a, speed, on_pass, poll=0.05):
+    def __init__(self, player, a, speed, on_pass, poll=0.05, on_wrap=None):
         self.player, self.a, self.speed, self.on_pass, self.poll = player, a, speed, on_pass, poll
+        self.on_wrap = on_wrap
         self._stop = threading.Event()
         self._dirty = False
         self._thread = threading.Thread(target=self._run, daemon=True, name="practice-passes")
@@ -217,6 +219,8 @@ class Passes:
                 if start is not None and not self._dirty:
                     self.on_pass(start, began, self.speed)
                 start, self._dirty = began, False
+                if self.on_wrap is not None:
+                    self.on_wrap()
             elif start is None and pos - self.a < 1.0:  # the first pass, from its start
                 start, self._dirty = began, False
             last = pos

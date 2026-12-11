@@ -14,6 +14,30 @@ Rectangle {
     readonly property var sections: s && s.sections ? s.sections : []
     readonly property string hear: s && s.hear ? s.hear : "song"
     property bool phoneOpen: false  // the phone remote's card (RemoteCard.qml)
+    property bool planOpen: false   // TODAY'S PLAN's card (PlanCard.qml, D74)
+    readonly property var planSt: s && s.plan ? s.plan : ({})
+    readonly property var plan: planSt.plan && planSt.plan.steps ? planSt.plan : ({ steps: [] })
+    readonly property bool planGoing: planSt.state === "running" || planSt.state === "paused"
+    property real nowS: Date.now() / 1000
+    Timer { interval: 1000; repeat: true; running: panel.visible && !!panel.planSt.counting; onTriggered: panel.nowS = Date.now() / 1000 }
+    readonly property string planLeft: {
+        if (!planGoing) return ""
+        var left = planSt.counting && planSt.ends_at ? planSt.ends_at - nowS : planSt.left_s
+        if (left === null || left === undefined) return ""
+        if (left <= 0) return "time's up"
+        left = Math.round(left)
+        return Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0")
+    }
+    readonly property string planLine: {
+        var st = planSt.state, steps = plan.steps
+        if (st === "running" || st === "paused") {
+            var cur = steps[planSt.step] || {}
+            return "PLAN " + (planSt.step + 1) + "/" + steps.length + " · " + (st === "paused" ? "PAUSED" : cur.title)
+        }
+        if (st === "done" || st === "stopped")
+            return "PLAN " + (st === "done" ? "DONE" : "STOPPED") + " · " + Math.round(planSt.played || 0) + " MIN"
+        return "TODAY'S PLAN · ~" + Math.round(plan.minutes || 0) + " MIN"
+    }
     signal close()
     signal openStudio()
     signal openCameras()
@@ -74,10 +98,61 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 12 * panel.u
                 Text {
-                    Layout.fillWidth: true
                     text: "SHORTS"
                     color: panel.c.cyan
                     font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 3 * panel.u }
+                }
+                // TODAY'S PLAN (D74): a chip in the header, so it takes no height; the card holds the rest
+                Rectangle {
+                    id: planChip
+                    objectName: "planChip"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    readonly property bool show: panel.sections.length > 0 && panel.plan.steps.length > 0
+                    opacity: show ? 1 : 0
+                    enabled: show
+                    implicitHeight: planGo.implicitHeight + 10 * panel.u
+                    radius: 8 * panel.u
+                    color: panel.planGoing ? Qt.alpha(panel.c.cyan, 0.16) : planArea.containsMouse ? panel.c.lighter_background : "transparent"
+                    border.width: Math.max(1, panel.u)
+                    border.color: panel.planGoing ? panel.c.cyan : panel.c.selection
+                    MouseArea { id: planArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: panel.planOpen = true }
+                    RowLayout {
+                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 10 * panel.u; rightMargin: 5 * panel.u }
+                        spacing: 8 * panel.u
+                        Text {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            text: panel.planLine
+                            color: panel.planGoing ? panel.c.bright_foreground : panel.c.cyan
+                            font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1 * panel.u }
+                        }
+                        Text { visible: text !== ""; text: panel.planLeft; color: panel.planSt.up ? panel.c.yellow : panel.c.bright_foreground
+                               font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true } }
+                        Rectangle {  // its one action: START, NEXT STEP, RESUME, or the summary
+                            id: planGo
+                            implicitWidth: goLabel.implicitWidth + 18 * panel.u
+                            implicitHeight: goLabel.implicitHeight + 10 * panel.u
+                            radius: 6 * panel.u
+                            color: Qt.alpha(panel.c.cyan, planGoArea.containsMouse ? 0.38 : 0.24)
+                            border.width: Math.max(1, panel.u)
+                            border.color: panel.c.cyan
+                            Text { id: goLabel; anchors.centerIn: parent; color: panel.c.bright_foreground
+                                   text: panel.planSt.state === "running" ? "NEXT STEP" : panel.planSt.state === "paused" ? "▶ RESUME"
+                                         : panel.planSt.state === "ready" ? "▶ START" : "SUMMARY"
+                                   font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
+                            MouseArea {
+                                id: planGoArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var st = panel.planSt.state
+                                    if (st === "running") rig.shortsAction("plan", "next")
+                                    else if (st === "paused") rig.shortsAction("plan", "resume")
+                                    else if (st === "ready") rig.shortsAction("plan", "start")
+                                    else panel.planOpen = true
+                                }
+                            }
+                        }
+                    }
                 }
                 Row {  // what Practice plays
                     spacing: 0
@@ -458,7 +533,7 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 12 * panel.u
                 Btn { text: "▶ PRACTICE  (SW1)"; primary: true; hue: panel.c.cyan; onHit: rig.shortsAction("practice", "") }
-                Btn { text: "NEXT  (SW5)"; onHit: rig.shortsAction("next", "") }
+                Btn { text: panel.planSt.state === "running" ? "NEXT STEP  (SW5)" : "NEXT  (SW5)"; onHit: rig.shortsAction("next", "") }
                 Btn { text: "STUDIO  (⇧S)"; hue: panel.c.yellow; onHit: panel.openStudio() }
                 Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
                 Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
@@ -476,6 +551,13 @@ Rectangle {
                 }
             }
         }
+    }
+
+    PlanCard {
+        anchors.fill: parent
+        visible: panel.planOpen
+        c: panel.c; u: panel.u; fontFamily: panel.fontFamily
+        onClose: panel.planOpen = false
     }
 
     RemoteCard {
