@@ -95,8 +95,8 @@ def slug(text, n=36):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:n].strip("-") or "vibe"
 
 
-def _git(*args, cwd=REPO, check=True):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=check)
+def _git(*args, cwd=None, check=True):
+    return subprocess.run(["git", *args], cwd=cwd or REPO, capture_output=True, text=True, check=check)
 
 
 def main_repo():
@@ -320,7 +320,75 @@ def install_steps(job_id):
     if merge.returncode:
         raise RuntimeError("gh pr merge: " + (merge.stderr or merge.stdout).strip()[-300:])
     _update(job_id, installed=True)
+    try:  # the merge is done: keeping it in the HISTORY must never fail the install
+        _remember_install(res["pr_number"], st.get("prompt") or res.get("title") or f"PR #{res['pr_number']}", job_id)
+    except Exception:  # noqa: BLE001
+        pass
     return res.get("bank"), res.get("switch")
+
+
+def _merge_commit(pr):
+    out = subprocess.run(["gh", "pr", "view", str(pr), "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], cwd=REPO,
+                         capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def _remember_install(pr, what, job_id="", **extra):
+    """An install in the HISTORY (D69): its squash commit on main is what an undo reverts."""
+    import history
+    sha = _merge_commit(pr)
+    if sha:
+        what = " ".join(str(what).split())
+        return history.record_install(f"Installed: {what[:120]}", pr, sha, job_id, **extra)
+    return None
+
+
+def revert_install(entry_id):
+    """Undo an install (D69): a PR that reverts its squash commit, opened from a fresh worktree off
+    origin/main and merged. The caller then restarts as after an install (the launcher is updated and
+    presets and session rebuilt). A later change that touched the same lines stops it, with nothing
+    changed. -> the new history entry's id."""
+    import tempfile
+
+    import history
+    m = history.get(entry_id)
+    if not m or m.get("kind") != "tone":
+        raise RuntimeError("not an install")
+    if m.get("undone_by"):
+        raise RuntimeError("already undone")
+    repo = main_repo()
+    _git("fetch", "-q", "origin", "main", cwd=repo)
+    branch = f"undo/{m['sha'][:8]}-{int(time.time())}"
+    wt = Path(tempfile.mkdtemp(prefix="guitarmood-undo-")) / "wt"
+    _git("worktree", "add", "-q", "-b", branch, str(wt), "origin/main", cwd=repo)
+    try:
+        r = _git("revert", "--no-edit", m["sha"], cwd=wt, check=False)
+        if r.returncode:
+            _git("revert", "--abort", cwd=wt, check=False)
+            raise RuntimeError("a later change touched the same lines: undo that one first "
+                               f"({(r.stderr or r.stdout).strip()[-200:]})")
+        _git("push", "-q", "-u", "origin", "HEAD", cwd=wt)
+        title = m["title"][len("Installed: "):] if m["title"].startswith("Installed: ") else m["title"]
+        body = (f"Undoes #{m.get('pr')} ({m['sha'][:8]}) from GuitarMood's HISTORY.\n\n"
+                "🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+        pr = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", branch, "--title", f"Undo: {title}"[:200],
+                             "--body", body], cwd=wt, capture_output=True, text=True)
+        if pr.returncode:
+            raise RuntimeError("gh pr create: " + (pr.stderr or pr.stdout).strip()[-300:])
+        url = pr.stdout.strip().splitlines()[-1]
+        merge = subprocess.run(["gh", "pr", "merge", url, "--squash", "--delete-branch"], cwd=wt,
+                               capture_output=True, text=True)
+        if merge.returncode:
+            raise RuntimeError("gh pr merge: " + (merge.stderr or merge.stdout).strip()[-300:])
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        new = _remember_install(number, title, undoes=entry_id)
+        if new:
+            history.mark(new, title=f"Undo: {title}"[:140])
+        history.mark(entry_id, undone_by=new or "?")
+        return new
+    finally:
+        _git("worktree", "remove", "--force", str(wt), cwd=repo, check=False)
+        _git("branch", "-D", branch, cwd=repo, check=False)
 
 
 def update_launcher():

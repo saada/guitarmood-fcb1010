@@ -18,3 +18,4 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_REMOTE_PORT", "0")
     monkeypatch.setenv("GUITARMOOD_REMOTE_CACHE", str(base / "remote"))
     monkeypatch.delenv("GUITARMOOD_REMOTE_TOKEN", raising=False)  # always a random one
+    monkeypatch.setenv("GUITARMOOD_HISTORY", str(base / "history"))  # never the owner's undo history

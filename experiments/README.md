@@ -2958,3 +2958,48 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     sit from beats is unknown.
   - **Songs with steadier meters, and songs without a Backing** (the grid then comes from the mix's
     onsets).
+
+## D69 — Undo for every change: Sections, guitars, and VIBE installs
+- **Question:** GuitarMood now changes things the owner cares about: Sections saved in STUDIO, guitar
+  profiles from calibration, and presets installed from VIBE. How can any one of them be taken back,
+  without git and without asking an agent?
+- **Design:** every change is already a file or a merged PR, so undo is the inverse of each.
+  - **Files** (`history.py`): just before `studio.save_section` / `delete_section` and `guitars.save` /
+    `delete` write, the file as it was is copied into an entry, or the entry notes it didn't exist. A
+    guitar delete also keeps `active`, because deleting the active guitar switches to the JP70.
+    - Undo records the files as they are now, as an entry of its own, then puts the copies back. So an
+      undo is itself undoable, which is redo.
+    - Ctrl+Z walks back over edits. Ctrl+Shift+Z (or Ctrl+Y) walks forward over undos. A fresh edit
+      after an undo ends redo, as in any editor.
+  - **Installs** (`vibe.install_steps`): after the squash merge, the merge commit is kept (`gh pr view
+    --json mergeCommit`). Undo (`vibe.revert_install`) works like this:
+    - `git revert` of that commit, in a throwaway worktree off origin/main;
+    - a PR "Undo: …", merged;
+    - the same restart as an install (`update_launcher`, re-exec), which rebuilds presets and session.
+    - If a later change touched the same lines, the revert stops and nothing changes: undo that one first.
+  - **Store:** `~/.local/state/guitarmood/history` (`GUITARMOOD_HISTORY`), one folder per entry. Names
+    sort by time to the nanosecond. The newest 300 are kept. A store that can't be written never
+    fails the edit.
+  - **UI:** the HISTORY panel (H) lists entries newest first, with a coloured kind, when, the PR, and
+    Undo / Redo. An undone entry is struck through. Ctrl+Z / Ctrl+Shift+Z work anywhere, and with the
+    panel closed a toast says what came back.
+- **Method:** `tests/test_history.py`, 8 tests:
+  - the store's undo / redo walk, and a fresh edit ending redo;
+  - pruning, and a store that can't be written;
+  - real `studio.save_section` / `delete_section` and `guitars.save` / `delete` with the active guitar;
+  - the panel bridge's refresh callbacks, and the restart after a tone undo;
+  - a real revert against a local bare origin with a fake `gh`: merged, worktree and branch cleaned up,
+    and a later change on the same line refusing with origin untouched.
+- **Result:** all pass, and the suite passes. The panel renders offscreen with section, guitar and tone
+  entries and an undone pair.
+- **Found on the way:** `vibe._git`'s default `cwd=REPO` was bound when the module loaded, so patching
+  `vibe.REPO` didn't move it. The first run of the revert test fetched into the real repository and
+  failed before its revert (nothing pushed; no worktree or branch left, checked). `_git` now reads
+  `REPO` at call time, and the test asserts `main_repo()` is its own clone before it runs.
+- **Not covered yet:**
+  - Takes, cameras and Practice's speed and loop aren't in the history. They're practice state, not
+    edits.
+  - A tone undo needs `gh` signed in and the network, like an install. It hasn't been run against
+    GitHub, only against the fake.
+  - Undo restores the saved Section. Markers dragged in STUDIO but not yet saved stay as they are.
+

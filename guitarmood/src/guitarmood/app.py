@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|phone|studio|cameras|takes|notes|fcb|drops  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|phone|studio|cameras|takes|notes|fcb|drops|history  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -41,6 +41,7 @@ from .remote import Remote
 from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
 from .health import Health
+from .history_bridge import History
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -772,6 +773,14 @@ def run():
     engine.rootContext().setContextProperty("rig", bridge)
     studio = Studio(stop_practice=lambda: bridge.shortsAction("stop", ""), after_save=lambda: bridge._refresh_shorts(""))
     engine.rootContext().setContextProperty("studio", studio)
+
+    def restart_after_undo():  # an undone install: the same restart as an install (vibeInstall)
+        bridge.restart_to = (None, None)
+        bridge._restartNow.emit()
+    hist = History(after_sections=lambda: (bridge._refresh_shorts(""), studio._refresh()),
+                   after_guitars=lambda: (bridge.engine.set_guitar(calibrate.guitars.active()), bridge._refresh_guitars()),
+                   restart=restart_after_undo)
+    engine.rootContext().setContextProperty("undoHistory", hist)
     app.aboutToQuit.connect(studio.close)  # its preview player never outlives the window
     cams = Cameras(reload_practice=lambda: bridge.shortsAction("angles", ""))
     engine.rootContext().setContextProperty("cameras", cams)
@@ -832,6 +841,8 @@ def run():
         shorts_panel.setProperty("phoneOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
         engine.rootObjects()[0].setProperty("dropsOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("historyOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots
         engine.rootObjects()[0].setProperty("fcbOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots
