@@ -97,11 +97,14 @@ Rectangle {
                 }
             }
 
+            Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: Math.min(list.contentHeight, 560 * panel.u)
+            ScrollMark { flick: list; u: panel.u; color: panel.c.accent; x: parent.width + 8 * panel.u - width / 2; height: parent.height }
             ListView {
                 id: list
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.preferredHeight: Math.min(contentHeight, 560 * panel.u)
+                anchors.fill: parent
                 clip: true
                 model: panel.hits
                 currentIndex: panel.pick
@@ -182,6 +185,7 @@ Rectangle {
                         }
                     }
                 }
+            }
             }
             Text {
                 Layout.fillWidth: true

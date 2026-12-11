@@ -62,6 +62,7 @@ Rectangle {
                 Text { text: "NOTES"; color: panel.c.cyan
                        font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 3 * panel.u } }
                 Text { text: panel.sec ? panel.sec.name : ""; color: panel.c.bright_foreground
+                       Layout.fillWidth: true; Layout.maximumWidth: implicitWidth; elide: Text.ElideRight  // gives way in a narrow window
                        font { family: panel.fontFamily; pixelSize: 17 * panel.u; bold: true } }
                 Text { visible: panel.live; text: "▶ " + Math.round((panel.sec ? panel.sec.speed : 0) * 100) + " %"; color: panel.c.green
                        font { family: panel.fontFamily; pixelSize: 14 * panel.u; bold: true } }

@@ -412,22 +412,33 @@ Rectangle {
                 Text { text: view.fmt(view.viewEnd); color: view.c.muted; font { family: view.fontFamily; pixelSize: 11 * view.u } }
             }
 
-            // the transport
-            RowLayout {
+            // the transport: HEAR goes on a line of its own in a narrow window
+            Item {
+                id: transport
                 Layout.fillWidth: true
+                readonly property bool oneLine: playRow.width + hearRow.width + 16 * view.u <= width
+                implicitHeight: oneLine ? Math.max(playRow.height, hearRow.height) : playRow.height + 6 * view.u + hearRow.height
+                Row {
+                id: playRow
                 spacing: 8 * view.u
                 Btn { text: view.play.playing ? "❚❚  PAUSE" : "▶  PLAY"; primary: true; hue: view.c.green; onHit: studio.toggle() }
-                Text { text: view.fmt(view.play.pos) + " / " + view.fmt(view.duration); color: view.c.foreground
+                Text { text: view.fmt(view.play.pos) + " / " + view.fmt(view.duration); color: view.c.foreground; anchors.verticalCenter: parent.verticalCenter
                        font { family: view.fontFamily; pixelSize: 14 * view.u; bold: true } }
                 Btn { text: "▶ FROM CUE"; enabledB: view.hasDraft; onHit: studio.playRange(view.cue >= 0 ? view.cue : view.first, view.end) }
                 Btn { text: "▶ LAST 4 s"; enabledB: view.hasDraft; onHit: studio.playRange(Math.max(view.first, view.end - 4), view.end + 1.5) }
-                Item { Layout.fillWidth: true }
-                Caption { text: "HEAR" }
+                }
+                Row {
+                id: hearRow
+                x: transport.width - width
+                y: transport.oneLine ? 0 : playRow.height + 6 * view.u
+                spacing: 8 * view.u
+                Caption { text: "HEAR"; anchors.verticalCenter: parent.verticalCenter }
                 Repeater {
                     model: [["song", "SONG"], ["guitar", "NO GUITAR"], ["guitar+vocals", "NO GUITAR/VOX"]]
                     Btn { required property var modelData; text: modelData[1]; on: view.play.source === modelData[0]; hue: view.c.cyan
                           enabledB: modelData[0] === "song" || !!(view.song.backings && view.song.backings[modelData[0]])
                           onHit: studio.setSource(modelData[0]) }
+                }
                 }
             }
 
@@ -489,17 +500,26 @@ Rectangle {
                 font { family: view.fontFamily; pixelSize: 12 * view.u }
             }
 
-            // save
-            RowLayout {
+            // save: the buttons go on a line of their own when the name box would get too narrow
+            Item {
+                id: saveBar
                 Layout.fillWidth: true
+                readonly property bool oneLine: width - saveRow.width - 8 * view.u >= 220 * view.u
+                implicitHeight: oneLine ? Math.max(nameBox.height, saveRow.height) : nameBox.height + 6 * view.u + saveRow.height
+                Field { id: nameBox; width: saveBar.oneLine ? saveBar.width - saveRow.width - 8 * view.u : saveBar.width
+                        hint: "Section name (\"In the Name of God unison, part 1\")" }
+                Row {
+                id: saveRow
+                x: saveBar.width - width
+                y: saveBar.oneLine ? 0 : nameBox.height + 6 * view.u
                 spacing: 8 * view.u
-                Field { id: nameBox; Layout.fillWidth: true; hint: "Section name (\"In the Name of God unison, part 1\")" }
-                Caption { text: "BACKING REMOVES" }
+                Caption { text: "BACKING REMOVES"; anchors.verticalCenter: parent.verticalCenter }
                 Btn { text: "GUITAR"; on: view.remove === "guitar"; hue: view.c.cyan; onHit: view.remove = "guitar" }
                 Btn { text: "GUITAR + VOCALS"; on: view.remove === "guitar+vocals"; hue: view.c.cyan; onHit: view.remove = "guitar+vocals" }
                 Btn { text: "SAVE"; enabledB: view.hasDraft; onHit: view.save(false) }
                 Btn { text: "SAVE & PRACTICE"; primary: true; hue: view.c.cyan; enabledB: view.hasDraft; onHit: view.save(true) }
                 Btn { visible: view.editId !== ""; text: "DELETE"; hue: view.c.red; onHit: { studio.deleteSection(view.editId); view.clearDraft() } }
+                }
             }
 
             Text {

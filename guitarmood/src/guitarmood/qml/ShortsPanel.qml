@@ -50,9 +50,13 @@ Rectangle {
         border.color: panel.c.cyan
         MouseArea { anchors.fill: parent }
 
+        Scroller {  // too short a window: the Sections and buttons scroll, never cut off
+            anchors { fill: parent; margins: 24 * panel.u }
+            u: panel.u; barColor: panel.c.cyan
+            contentHeight: col.implicitHeight
         ColumnLayout {
             id: col
-            anchors { fill: parent; margins: 24 * panel.u }
+            width: parent.width
             spacing: 16 * panel.u
 
             RowLayout {
@@ -170,18 +174,28 @@ Rectangle {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8 * panel.u
-                        Text { text: "CLICK"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Flow {  // wraps in a narrow window
+                            Layout.fillWidth: true
+                            spacing: 18 * panel.u
+                        Row {
+                        spacing: 8 * panel.u
+                        Text { anchors.verticalCenter: parent.verticalCenter
+                               text: "CLICK"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
                         Repeater {
                             model: [["off", "OFF"], ["count-in", "COUNT-IN"], ["on", "ON"]]
                             Btn { required property var modelData; text: modelData[1]; primary: coachBox.co.click === modelData[0]
                                   hue: panel.c.cyan; onHit: rig.shortsAction("click", modelData[0]) }
                         }
-                        Item { width: 14 * panel.u }
-                        Text { text: "TRAINER"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        }
+                        Row {
+                        spacing: 8 * panel.u
+                        Text { anchors.verticalCenter: parent.verticalCenter
+                               text: "TRAINER"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
                         Btn { text: coachBox.co.trainer ? "ON" : "OFF"; primary: !!coachBox.co.trainer; hue: panel.c.green
                               onHit: rig.shortsAction("trainer", coachBox.co.trainer ? "off" : "on") }
+                        }
+                        }
                         Text {
-                            Layout.fillWidth: true
                             horizontalAlignment: Text.AlignRight
                             text: coachBox.co.speed ? Math.round(coachBox.co.speed * 100) + " %" : ""
                             color: panel.c.bright_foreground
@@ -330,7 +344,7 @@ Rectangle {
                 }
             }
 
-            RowLayout {
+            Flow {  // wraps in a narrow window
                 Layout.fillWidth: true
                 spacing: 12 * panel.u
                 Btn { text: "▶ PRACTICE  (SW1)"; primary: true; hue: panel.c.cyan; onHit: rig.shortsAction("practice", "") }
@@ -339,6 +353,7 @@ Rectangle {
                 Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
                 Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
                 Btn { text: "CAMERAS"; hue: panel.c.yellow; onHit: panel.openCameras() }
+            }
                 Text {
                     Layout.fillWidth: true
                     text: panel.s && panel.s.text ? panel.s.text : "Bank 9 on the pedal: SW2/SW3 change the speed."

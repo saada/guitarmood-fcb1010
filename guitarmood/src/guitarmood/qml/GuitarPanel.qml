@@ -119,10 +119,10 @@ Rectangle {
                     color: panel.c.dark_foreground
                     font { family: panel.fontFamily; pixelSize: 13 * panel.u }
                 }
-                Flickable {
+                Scroller {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
+                    u: panel.u; barColor: panel.c.accent
                     contentHeight: list.implicitHeight
                     Column {
                         id: list
@@ -162,7 +162,7 @@ Rectangle {
                                     anchors { left: rowArt.right; right: parent.right; verticalCenter: parent.verticalCenter; margins: 12 * panel.u; leftMargin: 8 * panel.u }
                                     spacing: 2 * panel.u
                                     Text {
-                                        width: parent.width
+                                        width: parent.width - (delText.visible ? delText.width + 4 * panel.u : 0)  // clear of "delete"
                                         text: modelData.name
                                         color: on ? panel.c.bright_foreground : panel.c.foreground
                                         font { family: panel.fontFamily; pixelSize: 17 * panel.u; bold: true }
@@ -208,6 +208,7 @@ Rectangle {
                                     }
                                 }
                                 Text {  // delete a saved guitar (a shipped one goes back to its shipped profile)
+                                    id: delText
                                     visible: modelData.saved && !modelData.reference && panel.phase !== "listening"
                                     anchors { right: parent.right; top: parent.top; margins: 8 * panel.u }
                                     text: modelData.shipped ? "reset" : "delete"
@@ -230,9 +231,16 @@ Rectangle {
             Rectangle { Layout.fillHeight: true; width: Math.max(1, panel.u); color: panel.c.selection }
 
             // ---------------------------------------------------------- calibration
-            ColumnLayout {
+            Scroller {  // a short window scrolls it rather than cutting it off
+                id: calScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                u: panel.u; barColor: panel.c.accent
+                contentHeight: calCol.height
+            ColumnLayout {
+                id: calCol
+                width: parent.width
+                height: Math.max(calScroll.height, implicitHeight)
                 spacing: 12 * panel.u
 
                 RowLayout {
@@ -504,6 +512,7 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillHeight: true }
+            }
             }
         }
     }

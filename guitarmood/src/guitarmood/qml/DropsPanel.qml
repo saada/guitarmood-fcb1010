@@ -92,10 +92,14 @@ Rectangle {
                 color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 16 * panel.u }
             }
 
+            Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 80 * panel.u
+            ScrollMark { flick: list; u: panel.u; color: panel.c.foreground; x: parent.width + 11 * panel.u - width / 2; height: parent.height }
             ListView {
                 id: list
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
                 clip: true
                 spacing: 10 * panel.u
                 model: panel.events
@@ -166,6 +170,7 @@ Rectangle {
                         }
                     }
                 }
+            }
             }
         }
     }
