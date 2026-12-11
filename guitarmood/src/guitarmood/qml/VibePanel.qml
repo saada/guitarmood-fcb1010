@@ -58,10 +58,17 @@ Rectangle {
             spacing: 22 * panel.u
 
             // ---------------------------------------------------------- ask
-            ColumnLayout {
+            Scroller {  // a short window scrolls each column rather than cutting it off
+                id: askScroll
                 Layout.preferredWidth: parent.width * 0.42
                 Layout.maximumWidth: parent.width * 0.42
                 Layout.fillHeight: true
+                u: panel.u; barColor: panel.c.magenta; barOffset: 11 * panel.u
+                contentHeight: askCol.height
+            ColumnLayout {
+                id: askCol
+                width: parent.width
+                height: Math.max(askScroll.height, implicitHeight)
                 spacing: 12 * panel.u
                 RowLayout {
                     Text { text: "✦ VIBE"; color: panel.c.magenta; font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 3 * panel.u } }
@@ -73,7 +80,8 @@ Rectangle {
                     text: "Describe it. Claude Opus researches the record, picks captures, levels and scores the tone, puts it on the board and opens a PR. Then Install."
                     color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 13 * panel.u }
                 }
-                Row {  // what to make
+                Flow {  // what to make (wraps in a narrow window)
+                    Layout.fillWidth: true
                     spacing: 8 * panel.u
                     Repeater {
                         model: [{ k: "song", t: "Song" }, { k: "album", t: "Album preset" }, { k: "bank", t: "Whole bank" },
@@ -184,13 +192,21 @@ Rectangle {
                     }
                 }
             }
+            }
 
             Rectangle { Layout.fillHeight: true; width: Math.max(1, panel.u); color: panel.c.selection }
 
             // ---------------------------------------------------------- jobs
-            ColumnLayout {
+            Scroller {
+                id: jobScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                u: panel.u; barColor: panel.c.magenta; barOffset: 11 * panel.u
+                contentHeight: jobCol.height
+            ColumnLayout {
+                id: jobCol
+                width: parent.width
+                height: Math.max(jobScroll.height, implicitHeight)
                 spacing: 10 * panel.u
                 Text { text: "BUILDS"; color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 14 * panel.u; bold: true; letterSpacing: 3 * panel.u } }
                 Flow {
@@ -235,6 +251,7 @@ Rectangle {
                     visible: !!panel.sel
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumHeight: 140 * panel.u
                     radius: 10 * panel.u
                     color: panel.c.darker_background
                     ListView {
@@ -254,6 +271,8 @@ Rectangle {
                             font { family: panel.fontFamily; pixelSize: (modelData.kind === "say" ? 13 : 11.5) * panel.u }
                         }
                     }
+                    ScrollMark { flick: logView; u: panel.u; color: panel.c.magenta
+                                 anchors { top: logView.top; bottom: logView.bottom; right: parent.right } }
                 }
                 Text {  // A tune works on what's playing now: say which preset
                     visible: panel.kind === "tune"
@@ -294,6 +313,7 @@ Rectangle {
                     Btn { visible: !!panel.sel && ["done", "failed", "cancelled"].indexOf(panel.sel.state) >= 0; text: "Discard"; hue: panel.c.selection
                           onHit: rig.vibeDiscard(panel.sel.id) }
                 }
+            }
             }
         }
     }

@@ -17,9 +17,10 @@ Window {
     readonly property var sw: st.switches
     readonly property bool compact: width < 700 || height < 430
     readonly property bool wide: !compact && width > height * 1.45
-    // Everything is sized in u, so the board fills whatever tile Hyprland gives it.
-    readonly property real u: compact ? Math.max(0.55, Math.min(width / 560, height / 380))
-                                      : Math.max(0.45, Math.min(width / (wide ? 1760 : 1320), height / 820))
+    // Everything is sized in u, so the board fills whatever tile Hyprland gives it. Capped, so a
+    // big screen gets more room around the panels rather than ever larger ones.
+    readonly property real u: Math.min(1.6, compact ? Math.max(0.55, Math.min(width / 560, height / 380))
+                                                    : Math.max(0.45, Math.min(width / (wide ? 1760 : 1320), height / 820)))
     readonly property var active: sw.find(s => s.on && (s.kind === "scene" || s.kind === "song"))
     readonly property string engine: status.engine || "starting"
     readonly property var pitch: status.pitch
@@ -173,9 +174,43 @@ Window {
                             elide: Text.ElideRight
                         }
                     }
+                    // The rig's buttons and status: one line when it fits, else they wrap onto a second
+                    // line, always leaving the bank's name some room (each sits centred in its slot).
+                    Item {
+                    Layout.preferredWidth: topChips.width
+                    Layout.minimumWidth: topChips.width
+                    Layout.maximumWidth: topChips.width
+                    // its height from the widths alone, as the Flow will wrap them (the Flow's own
+                    // implicitHeight lands mid-layout and makes the bar rearrange twice)
+                    implicitHeight: {
+                        const ws = [shortsBtn.width, vibeBtn.width, searchBtn.width, guitarChip.width, tuningPicker.width, statusPill.width]
+                        let lines = 1, x = 0
+                        for (const w of ws) {
+                            if (x > 0 && x + w > topChips.width + 0.5) { lines++; x = 0 }
+                            x += w + topChips.spacing
+                        }
+                        return lines * topChips.rowH + (lines - 1) * topChips.spacing
+                    }
+                    Flow {
+                        id: topChips
+                        readonly property real rowH: Math.max(shortsBtn.height, vibeBtn.height, searchBtn.height, guitarChip.height,
+                                                              tuningPicker.height, statusPill.height)
+                        readonly property real natural: shortsBtn.width + vibeBtn.width + searchBtn.width + guitarChip.width
+                                                        + tuningPicker.width + statusPill.width + 5 * spacing
+                        // the bar's width from the window, not from the layout (that would loop):
+                        // the margins, the setlist when shown, the bank badge, and 220 for the name
+                        readonly property real room: Math.max(0, win.width - 2 * 22 * win.u - (win.wide ? (340 + 22) * win.u : 0)
+                                                                 - 78 * win.u - 2 * 16 * win.u - 220 * win.u)
+                        width: Math.max(Math.min(natural, room), guitarChip.width, tuningPicker.width)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 16 * win.u
+                    Item {
+                    width: shortsBtn.width; height: topChips.rowH
                     Rectangle {  // SHORTS: the Section practice loops, song or Backing (S)
-                        Layout.preferredWidth: shortsRow.implicitWidth + 22 * win.u
-                        Layout.preferredHeight: shortsRow.implicitHeight + 14 * win.u
+                        id: shortsBtn
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: shortsRow.implicitWidth + 22 * win.u
+                        height: shortsRow.implicitHeight + 14 * win.u
                         radius: 8 * win.u
                         color: shortsHit.containsMouse ? win.c.lighter_background : Qt.alpha(win.c.cyan, 0.12)
                         border.width: Math.max(1, win.u)
@@ -198,10 +233,14 @@ Window {
                         }
                         MouseArea { id: shortsHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.shortsOpen = true }
                     }
+                    }
+                    Item {
+                    width: vibeBtn.width; height: topChips.rowH
                     Rectangle {  // VIBE: new presets / albums / banks from a prompt (V)
                         id: vibeBtn
-                        Layout.preferredWidth: vibeRow.implicitWidth + 22 * win.u
-                        Layout.preferredHeight: vibeRow.implicitHeight + 14 * win.u
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: vibeRow.implicitWidth + 22 * win.u
+                        height: vibeRow.implicitHeight + 14 * win.u
                         radius: 8 * win.u
                         readonly property bool busy: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running")
                         readonly property bool ready: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "done")
@@ -228,9 +267,14 @@ Window {
                         }
                         MouseArea { id: vibeHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.vibeOpen = true }
                     }
+                    }
+                    Item {
+                    width: searchBtn.width; height: topChips.rowH
                     Rectangle {  // search every bank (/ or Ctrl+K)
-                        Layout.preferredWidth: searchRow.implicitWidth + 22 * win.u
-                        Layout.preferredHeight: searchRow.implicitHeight + 14 * win.u
+                        id: searchBtn
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: searchRow.implicitWidth + 22 * win.u
+                        height: searchRow.implicitHeight + 14 * win.u
                         radius: 8 * win.u
                         color: searchHit.containsMouse ? win.c.lighter_background : "transparent"
                         border.width: Math.max(1, win.u)
@@ -249,17 +293,32 @@ Window {
                         }
                         MouseArea { id: searchHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.openSearch() }
                     }
+                    }
+                    Item {
+                    width: guitarChip.width; height: topChips.rowH
                     GuitarChip {
+                        id: guitarChip
+                        anchors.verticalCenter: parent.verticalCenter
                         guitars: rig.guitars; c: win.c; u: win.u; fontFamily: rig.font
                         onClicked: win.guitarsOpen = true
                     }
+                    }
+                    Item {
+                    width: tuningPicker.width; height: topChips.rowH
                     TuningPicker {
+                        id: tuningPicker
+                        anchors.verticalCenter: parent.verticalCenter
                         pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
                         onPicked: st => rig.setTuning(st)
                     }
+                    }
+                    Item {
+                    width: statusPill.width; height: topChips.rowH
                     Rectangle {  // rig status pill
-                        Layout.preferredWidth: pillRow.implicitWidth + 26 * win.u
-                        Layout.preferredHeight: pillRow.implicitHeight + 14 * win.u
+                        id: statusPill
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: pillRow.implicitWidth + 26 * win.u
+                        height: pillRow.implicitHeight + 14 * win.u
                         radius: height / 2
                         color: Qt.rgba(win.engineColor.r, win.engineColor.g, win.engineColor.b, 0.15)
                         border.width: Math.max(1, win.u)
@@ -279,6 +338,9 @@ Window {
                                 font { family: rig.font; pixelSize: 14 * win.u; bold: true; letterSpacing: 1.5 * win.u }
                             }
                         }
+                    }
+                    }
+                    }
                     }
                 }
 
@@ -353,7 +415,9 @@ Window {
                                 text: "last · " + win.st.last
                                 color: win.c.dark_foreground
                                 elide: Text.ElideLeft
-                                Layout.maximumWidth: 420 * win.u
+                                horizontalAlignment: Text.AlignRight
+                                Layout.fillWidth: true  // gives way first in a narrow window
+                                Layout.maximumWidth: Math.min(implicitWidth, 420 * win.u)
                                 font { family: rig.font; pixelSize: 13 * win.u }
                             }
                         }
@@ -551,6 +615,10 @@ Window {
                                : win.status.fcb ? win.c.green : win.c.dark_foreground
                         font.bold: win.status.router === false
                         font { family: rig.font; pixelSize: 14 * win.u }
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: implicitWidth
+                        Layout.minimumWidth: Math.min(implicitWidth, 220 * win.u)
                     }
                     Text {
                         Layout.fillWidth: true

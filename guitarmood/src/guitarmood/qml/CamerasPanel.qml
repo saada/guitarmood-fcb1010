@@ -46,9 +46,13 @@ Rectangle {
         border.color: panel.c.yellow
         MouseArea { anchors.fill: parent }
 
+        Scroller {  // a short window scrolls the cards rather than cutting them off
+            anchors { fill: parent; margins: 22 * panel.u }
+            u: panel.u; barColor: panel.c.yellow
+            contentHeight: col.implicitHeight
         ColumnLayout {
             id: col
-            anchors { fill: parent; margins: 22 * panel.u }
+            width: parent.width
             spacing: 14 * panel.u
 
             RowLayout {
@@ -74,15 +78,13 @@ Rectangle {
                 font { family: panel.fontFamily; pixelSize: 14 * panel.u }
             }
 
-            Flickable {
+            Item {  // the cards wrap onto more rows in a narrow window
                 Layout.fillWidth: true
-                Layout.preferredHeight: cards.implicitHeight
-                Layout.maximumHeight: 560 * panel.u
-                contentWidth: cards.implicitWidth
-                clip: true
+                implicitHeight: cards.implicitHeight
                 visible: (panel.st.angles || []).length > 0
-                Row {
+                Flow {
                     id: cards
+                    width: parent.width
                     spacing: 14 * panel.u
                     Repeater {
                         model: panel.st.angles || []
@@ -179,6 +181,7 @@ Rectangle {
                     font { family: panel.fontFamily; pixelSize: 13 * panel.u }
                 }
             }
+        }
         }
     }
 }

@@ -65,9 +65,11 @@ Rectangle {
                 spacing: 8 * panel.u
                 Text { text: "TAKES"; color: panel.c.magenta
                        font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 3 * panel.u } }
-                Item { Layout.fillWidth: true }
-                // YouTube: who's signed in, or how to be
+                // YouTube: who's signed in, or how to be (right-aligned; elided in a narrow window)
                 Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
                     text: !panel.yt ? "YouTube: checking…"
                         : panel.yt.signed_in ? "YouTube: " + panel.yt.channel
                         : panel.yt.client_secret ? "YouTube: not signed in"
@@ -100,10 +102,14 @@ Rectangle {
                 font { family: panel.fontFamily; pixelSize: 14 * panel.u }
             }
 
+            Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 80 * panel.u
+            ScrollMark { flick: lv; u: panel.u; color: panel.c.magenta; x: parent.width + 11 * panel.u - width / 2; height: parent.height }
             ListView {
                 id: lv
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
                 clip: true
                 spacing: 10 * panel.u
                 model: panel.list
@@ -141,6 +147,7 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: 10 * panel.u
                             Text { text: (row.t.keeper ? "★ " : "") + "Take " + row.t.take + " · " + row.t.name
+                                   Layout.fillWidth: true; Layout.maximumWidth: implicitWidth; elide: Text.ElideRight
                                    color: row.t.keeper ? panel.c.yellow : panel.c.bright_foreground
                                    font { family: panel.fontFamily; pixelSize: 17 * panel.u; bold: true } }
                             Text { text: panel.when(row.t.recorded) + " · " + panel.secs(row.t.seconds); color: panel.c.dark_foreground
@@ -210,6 +217,7 @@ Rectangle {
                         }
                     }
                 }
+            }
             }
 
             Text {

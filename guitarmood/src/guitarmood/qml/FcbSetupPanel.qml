@@ -133,8 +133,15 @@ Rectangle {
         border.width: Math.max(1, 2 * panel.u)
         border.color: panel.c.yellow
 
-        ColumnLayout {
+        Scroller {  // a short window scrolls the guide rather than cutting off its buttons
+            id: scroll
             anchors { fill: parent; margins: 26 * panel.u }
+            u: panel.u; barColor: panel.c.yellow; barOffset: 13 * panel.u
+            contentHeight: guide.height
+        ColumnLayout {
+            id: guide
+            width: parent.width
+            height: Math.max(scroll.height, implicitHeight)
             spacing: 14 * panel.u
 
             RowLayout {
@@ -259,6 +266,7 @@ Rectangle {
                          : panel.step === "test" ? fcbSetup.goto("done") : panel.close()
                 }
             }
+        }
         }
     }
 }
