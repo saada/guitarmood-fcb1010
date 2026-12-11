@@ -9,7 +9,8 @@ has no QtHttpServer, and an event stream per phone wants a thread anyway. Those 
 Qt, Practice or the Takes. An action becomes a job that a queued signal runs on the Qt thread,
 through the same objects the window uses: the Bridge's shortsAction (and so the router's one
 Practice), and the TAKES view's keep and remove. The phone's state is a snapshot built on the Qt
-thread, which the HTTP threads only serialize.
+thread, which the HTTP threads only serialize. FILM IT (filming_bridge, D76) adds its pre-flight and
+session ("film" in the state) and the ("film", open[:ID]/check/start/stop/next/close) action.
 
   GET  /?t=TOKEN              the page
   GET  /api/state?t=TOKEN     the snapshot (JSON)
@@ -199,6 +200,12 @@ class Remote(QObject):
             bridge.themeChanged.connect(self._publish)
         # while it's on: once a second, what no signal tells (Practice on or off, a Take's state)
         self._poll = QTimer(self, interval=1000, timeout=self._publish)
+        self.film = None  # FILM IT's panel (filming_bridge.FilmIt, D76), once set_film() is called
+
+    def set_film(self, film):
+        """FILM IT's pre-flight and session go to the phone, and its ("film", ...) action to it."""
+        self.film = film
+        film.changed.connect(self._publish)
 
     # ---------------------------------------------------------------- the window's side
     @Property("QVariantMap", notify=changed)
@@ -306,6 +313,7 @@ class Remote(QObject):
                       "weak": {k: (co.get("weak") or {}).get(k) for k in ("top", "drill", "passes", "min_passes", "bars")},
                       "last": passes[-1] if passes else None},
             "plan": plan_brief(sh.get("plan")),
+            "film": self.film.brief() if self.film is not None else None,
             "takes": self._takes,
             "colors": {k: colors[k] for k in COLOR_KEYS if k in colors},
         }
@@ -385,6 +393,10 @@ class Remote(QObject):
                 return {"ok": False, "error": "It didn't pass QC: confirm to upload it anyway"}
             if m["dir"] not in (st.get("busy") or {}):
                 return {"ok": False, "error": st.get("message") or "Couldn't upload it"}
+        elif action == "film":  # FILM IT (D76): the pre-flight and the session, through the window's panel
+            if self.film is None:
+                return {"ok": False, "error": "FILM IT isn't here"}
+            return self.film.act(arg)
         elif action == "refresh":
             self._refresh_takes()
         else:

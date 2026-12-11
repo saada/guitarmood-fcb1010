@@ -893,6 +893,7 @@ Window {
         onOpenTakes: { win.shortsOpen = false; win.takesOpen = true }
         onOpenNotes: { win.shortsOpen = false; win.notesOpen = true }
         onOpenProgress: { win.shortsOpen = false; win.progressOpen = true }
+        onOpenFilm: { win.shortsOpen = false; filming.filmSection(rig.shorts && rig.shorts.current ? rig.shorts.current : "") }
     }
 
     // ------------------------------------------------------------------ the Takes and their Shorts
@@ -954,6 +955,19 @@ Window {
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? fcbSetup.open() : fcbSetup.close()
         onClose: win.fcbOpen = false
+    }
+
+    // ------------------------------------------------------------------ FILM IT: pre-flight, 3 Takes, the best kept (D76)
+    FilmItPanel {
+        anchors.fill: parent
+        visible: !!filming && !!filming.state.open
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: filming.close()
+    }
+    Shortcut { sequence: "Escape"; enabled: !!filming && !!filming.state.open && !win.takesOpen; onActivated: filming.close() }
+    Connections {  // the hand-off seam: the keeper goes to TAKES (render QC, preview and UPLOAD take over, D77)
+        target: filming
+        function onKeeperReady(takeDir, section) { filming.close(); win.takesOpen = true }
     }
 
     // ------------------------------------------------------------------ the cameras (angles.json)
