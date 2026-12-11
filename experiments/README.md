@@ -3145,7 +3145,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     keep the playing preset's top row (`rig.py show`). No switch is free, so none was added.
   - The SHORTS modal gets 16 u more of the window's height: at 1920x1080 its last line was cut by a few
     pixels before this change too. Renders (`d71/shots.sh`) at 900x600 and 1920x1080, ready and not
-    ready, show nothing clipped.
+    ready, show nothing clipped (with D72's PROGRESS button). The suite passes (503, 13 of them new here).
 - **Simulated / not measured:**
   - **One Section, one evening, 11 passes, all at 95–100 %.** "At any speed" and weak spots that move as
     the owner improves are untested. The newest passes weigh most (half-life 8) to follow improvement,

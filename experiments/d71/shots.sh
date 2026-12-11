@@ -10,7 +10,7 @@ python3 "$HERE/render_fixture.py" "$OUT/few/shorts" 2 || exit 1
 cd "$HERE/../../guitarmood" || exit 1
 shot() {  # panel size png section
   GUITARMOOD_HISTORY=$OUT/history GUITARMOOD_ONBOARDING=$OUT/onboarding.json GUITARMOOD_DROPS=$OUT/drops.jsonl \
-  GUITARMOOD_SILENCE=0 GUITARMOOD_REMOTE_HOST=127.0.0.1 GUITARMOOD_REMOTE_PORT=0 GUITARMOOD_REMOTE_CACHE=$OUT/remote \
+  GUITARMOOD_RESCORE=0 GUITARMOOD_SILENCE=0 GUITARMOOD_REMOTE_HOST=127.0.0.1 GUITARMOOD_REMOTE_PORT=0 GUITARMOOD_REMOTE_CACHE=$OUT/remote \
   GUITARMOOD_FCB_SETUP=$OUT/fcb-setup.json SHORTS_SECTION=$4 GUITARMOOD_PANEL=$1 GUITARMOOD_NO_RIG=1 \
   GUITARMOOD_MIDI_SOURCE="head -2 tests/fixtures/fcb-live.log" QT_QPA_PLATFORM=offscreen GUITARMOOD_SNAPSHOT=$3,$2 \
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 chrt -i 0 nice -n 19 timeout 120 uv run --quiet guitarmood 2>&1 | grep -iv warning | tail -3
