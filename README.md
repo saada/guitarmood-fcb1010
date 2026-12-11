@@ -376,6 +376,16 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    GuitarMood restart the same day: SW1 or RESUME picks it up. At the end it says what moved: minutes,
    passes, the best clean speed before and after, and the drilled bars' share of notes missed before today
    and today, with the caveat that one session is one point. A new user gets FIRST PASSES at 50 % instead.
+   **What's next for each song?** **PIPELINE** (`I`, SHORTS → PIPELINE, or GET STARTED's good to know;
+   experiments D75) shows every song you added in STUDIO as a card on its way to a public Short: imported,
+   Backing ready, Sections marked, practising, **ready to film**, filmed, rendered, checked, uploaded, public.
+   Each stage is read from the files, and each card has one button for what to do next (mark Sections, start
+   today's plan, practise a Section at a speed, FILM IT, render, check, upload, or make it public in the
+   YouTube app). NEXT UP at the top is the first of them. A song is ready to film when **every Section has 3
+   clean whole passes at 100 %** under today's score rule; until then its card says what each Section still
+   needs ("unison, part 1: 1 of 3 clean at 100 %; best clean 85 %"). TODAY'S PLAN centres on the song
+   closest to that gate (among the Sections played on your last day), and a filmed song's Sections come
+   back as its REVIEW once a day.
    **What does the record play here?** **NOTES** (`N`, or SHORTS → NOTES; experiments D61) shows the Section as
    seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, your weakest
    bars shaded (WEAK 1–3), and a ▲ with a thick ring on each note you missed in at least half of your last

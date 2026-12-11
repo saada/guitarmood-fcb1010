@@ -84,6 +84,7 @@ main { padding: var(--pad); padding-bottom: calc(96px + env(safe-area-inset-bott
 #bars button i { position: absolute; left: 0; right: 0; bottom: 0; opacity: .8; }
 #bars button em { position: relative; font-style: normal; }
 .hint { color: var(--dim); font-size: 14px; }
+.song { margin: 8px 0 0; font-size: 15px; } .song small { color: var(--dim); letter-spacing: .08em; }
 .take button { --hue: var(--red); }
 #takes { display: grid; gap: 10px; }
 .trow { background: var(--bg); border: 1px solid var(--sel); border-radius: var(--r); padding: 12px; display: grid; gap: 10px; }
@@ -233,6 +234,7 @@ body.expired main, body.expired nav { display: none; }
 </section>
 
 <section class="tab" id="tab-takes">
+  <div class="card" id="songscard" style="display:none"><div class="label">PIPELINE</div><div id="songs"></div></div>
   <div id="takes"></div>
 </section>
 </main>
@@ -413,6 +415,7 @@ function render(s) {
   renderPlan(s);
   renderFilm(s);
   renderTakes();
+  renderSongs(s);
   if (first) document.body.classList.remove("expired");
 }
 
@@ -495,6 +498,13 @@ function renderFilm(s) {
   $("#filmbtns").innerHTML = btn("check", f.checking ? "CHECKING…" : "CHECK AGAIN", "fg")
     + '<button data-act="film" data-arg="start" style="--hue:var(--red);font-size:22px"' + (v.can_start && s.live ? "" : " disabled") + ">● START</button>"
     + btn("close", "✕", "fg");
+}
+
+function renderSongs(s) {  // the PIPELINE (D75): each song, its stage, its next action (read only)
+  const ss = s.songs || [];
+  $("#songscard").style.display = ss.length ? "block" : "none";
+  $("#songs").innerHTML = ss.map((x) => '<p class="song"><b>' + esc(x.title) + '</b> <small>' + esc(x.stage) + "</small><br>" +
+    '<span style="color:var(--' + (x.enabled ? "cyan" : "dim") + ')">' + esc(x.next) + "</span></p>").join("");
 }
 
 function renderTakes() {

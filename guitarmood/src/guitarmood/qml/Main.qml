@@ -38,6 +38,31 @@ Window {
     property bool historyOpen: false  // every change, undoable (history.py, D69)
     property bool getStartedOpen: false  // GET STARTED: the first steps, ticked from disk (onboarding.py, D70)
     property bool progressOpen: false  // PROGRESS: trends and personal bests from the pass log (progress.py, D72)
+    property bool pipelineOpen: false  // PIPELINE: every song, from imported to a public Short (pipeline.py, D75)
+    function pipelineGo(a) {  // a PIPELINE card's one next action (pipeline.next_action's kinds)
+        if (!a || !a.enabled) return
+        if (a.kind === "studio") { pipelineOpen = false; shortsOpen = false; studioOpen = true; if (a.song) studio.selectSong(a.song) }
+        else if (a.kind === "backing") { studio.queueBacking(a.song); pipeline.refresh() }
+        else if (a.kind === "plan") {
+            pipelineOpen = false; shortsOpen = true; shortsPanel.planOpen = true
+            if (a.state === "ready") rig.shortsAction("plan", "start")
+            else if (a.state === "paused") rig.shortsAction("plan", "resume")
+        }
+        else if (a.kind === "practise") { rig.shortsAction("select", a.section); pipelineOpen = false; shortsOpen = true }
+        else if (a.kind === "film") { pipelineOpen = false; pipeline.filmIt(a.song) }  // FILM IT's pre-flight (D76)
+        else if (a.kind === "render") { takes.renderShort(a.take); pipeline.refresh() }
+        else if (a.kind === "preview") { pipelineOpen = false; pipeline.openShort(a.take) }  // the Short's check and UPLOAD (D77)
+        else if (a.kind === "url" && a.url) Qt.openUrlExternally(a.url)
+    }
+    Connections {  // only if FILM IT or the Short's preview isn't there (app.py sets pipeline.film / .preview)
+        target: pipeline
+        function onFilmFallback(song, section) {
+            if (section) rig.shortsAction("select", section)
+            win.pipelineOpen = false; win.shortsOpen = true
+            toast.text = "FILM IT: SW4 records a Take at full speed, SW4 again keeps it"; toast.opacity = 1; toastTimer.restart()
+        }
+        function onPreviewFallback(take, folder) { win.pipelineOpen = false; win.takesOpen = true; takes.show(folder) }
+    }
     function openFromGuide(action) {  // a GET STARTED step's button: its panel instead of the guide
         getStartedOpen = false
         if (action === "fcb") fcbOpen = true
@@ -49,6 +74,7 @@ Window {
         else if (action === "cameras") camerasOpen = true
         else if (action === "history") historyOpen = true
         else if (action === "vibe") vibeOpen = true
+        else if (action === "pipeline") pipelineOpen = true
     }
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
@@ -129,6 +155,8 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.getStartedOpen; onActivated: win.getStartedOpen = false }
     Shortcut { sequence: "P"; enabled: !win.typing && !win.studioOpen; onActivated: { win.progressOpen = !win.progressOpen; if (win.progressOpen) win.shortsOpen = false } }
     Shortcut { sequence: "Escape"; enabled: win.progressOpen; onActivated: win.progressOpen = false }
+    Shortcut { sequence: "I"; enabled: !win.typing && !win.studioOpen; onActivated: { win.pipelineOpen = !win.pipelineOpen; if (win.pipelineOpen) win.shortsOpen = false } }
+    Shortcut { sequence: "Escape"; enabled: win.pipelineOpen; onActivated: win.pipelineOpen = false }
     Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
@@ -894,6 +922,7 @@ Window {
         onOpenNotes: { win.shortsOpen = false; win.notesOpen = true }
         onOpenProgress: { win.shortsOpen = false; win.progressOpen = true }
         onOpenFilm: { win.shortsOpen = false; filming.filmSection(rig.shorts && rig.shorts.current ? rig.shorts.current : "") }
+        onOpenPipeline: { win.shortsOpen = false; win.pipelineOpen = true }
     }
 
     // ------------------------------------------------------------------ the Takes and their Shorts
@@ -941,6 +970,14 @@ Window {
         onClose: win.progressOpen = false
     }
 
+    PipelinePanel {
+        anchors.fill: parent
+        visible: win.pipelineOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: win.pipelineOpen = false
+        onGo: function (a) { win.pipelineGo(a) }
+    }
+
     GetStartedPanel {
         anchors.fill: parent
         visible: win.getStartedOpen
@@ -967,7 +1004,7 @@ Window {
     Shortcut { sequence: "Escape"; enabled: !!filming && !!filming.state.open && !win.takesOpen; onActivated: filming.close() }
     Connections {  // the hand-off seam: the keeper goes to TAKES (render QC, preview and UPLOAD take over, D77)
         target: filming
-        function onKeeperReady(takeDir, section) { filming.close(); win.takesOpen = true }
+        function onKeeperReady(takeDir, section) { filming.close(); takes.openShort(takeDir) }  // its SHORT preview: QC, then UPLOAD
     }
 
     // ------------------------------------------------------------------ the cameras (angles.json)

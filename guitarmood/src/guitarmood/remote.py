@@ -191,6 +191,7 @@ class Remote(QObject):
         self._server = self._token = None
         self._snap, self._body, self._version = {}, None, 0
         self._takes, self._media = [], {}
+        self.pipeline = None  # () -> the PIPELINE's songs in brief (pipeline_bridge.Pipeline.rows, D75)
         self._cond = threading.Condition()
         self._streams = 0
         self._call.connect(self._run)
@@ -315,8 +316,16 @@ class Remote(QObject):
             "plan": plan_brief(sh.get("plan")),
             "film": self.film.brief() if self.film is not None else None,
             "takes": self._takes,
+            "songs": self._songs(),
             "colors": {k: colors[k] for k in COLOR_KEYS if k in colors},
         }
+
+    def _songs(self):
+        """The PIPELINE in brief: each song, its stage and its next action (D75)."""
+        try:
+            return self.pipeline() if self.pipeline else []
+        except Exception:  # noqa: BLE001 - the phone shows the rest
+            return []
 
     def _publish(self):
         """Build the snapshot; if it changed, it's the next version and every event stream sends it."""

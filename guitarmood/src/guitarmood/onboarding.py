@@ -206,7 +206,9 @@ STEPS = [
 ]
 
 GOOD_TO_KNOW = [
-    {"key": "H", "title": "HISTORY", "why": "Every change GuitarMood makes can be undone (Ctrl+Z).", "action": "history"},
+    {"key": "I", "title": "PIPELINE", "why": "Every song from imported to a public Short, and the one thing to do next for each.",
+     "action": "pipeline"},
+    {"key": "H","title": "HISTORY", "why": "Every change GuitarMood makes can be undone (Ctrl+Z).", "action": "history"},
     {"key": "V", "title": "VIBE", "why": "Describe a tone in words, or tune the one you're playing.", "action": "vibe"},
     {"key": "", "title": "CAMERAS", "why": "Add camera angles, and every Take films the Section too.", "action": "cameras"},
 ]

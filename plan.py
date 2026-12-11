@@ -18,10 +18,11 @@ off, and target minutes):
                   ladder counts). At full speed it's a Take (SW4's: it waits for SW4 keep or SW5
                   discard, never kept on its own). A Take always plays at full speed, so under it this
                   is one scored pass.
-  5. REVIEW       optional: the Section played longest ago (LATELY days or more), else one never
-                  played, at a speed it's comfortable at.
+  5. REVIEW       optional: the Section played longest ago (LATELY days or more, or a filmed song's
+                  not played today: D75), else one never played, at a speed it's comfortable at.
 A brand-new user (no passes) gets FIRST PASSES at 50 %, a SPEED LADDER from there and a PERFORM pass;
-no Section at all, a pointer to GET STARTED. The main Section is the one practised last.
+no Section at all, a pointer to GET STARTED. The main Section is the one practised last; with the
+TRACK PIPELINE's hints (D75), among that day's the song closest to its gate, and never a filmed song's.
 
 A step moves on when its time is up and the pass playing ends (never mid-pass), after its passes
 (PERFORM: one), when its Take is kept or discarded, or on NEXT STEP (SW5). Time counts only while
@@ -95,16 +96,32 @@ def stats(passes):
     return out
 
 
-def pick_main(sections, st, current=None):
+def pick_main(sections, st, current=None, priority=None, filmed=()):
     """The Section being worked on: the library Section practised last (ties: library order); with
-    none played, the current one; else the library's first."""
+    none played, the current one; else the library's first.
+    With the TRACK PIPELINE's hints (pipeline.plan_hints, D75): a filmed song's Sections are never the
+    main one while another Section was played (they stay in the REVIEW rotation), and among the
+    Sections last played on the same day, the song closest to the gate wins (priority: section id ->
+    its song's progress, 0..1), then the one played last. With none played, the current one, else the
+    closest to the gate."""
     ids = [x["id"] for x in sections]
+    filmed = set(filmed or ())
     played = [i for i in ids if i in st]
+    played = [i for i in played if i not in filmed] or played
     if played:
+        if priority:
+            day = max(st[i]["last_day"] for i in played)
+            played = [i for i in played if st[i]["last_day"] == day]
+            return max(played, key=lambda i: (priority.get(i, 0.0), st[i]["last_t"], -ids.index(i)))
         return max(played, key=lambda i: (st[i]["last_t"], -ids.index(i)))
+    if current in ids and current not in filmed:
+        return current
+    open_ = [i for i in ids if i not in filmed] or ids
+    if priority and open_:
+        return max(open_, key=lambda i: (priority.get(i, 0.0), -ids.index(i)))
     if current in ids:
         return current
-    return ids[0] if ids else None
+    return open_[0] if open_ else None
 
 
 def pass_minutes(section, speed):
@@ -135,11 +152,12 @@ def _step(kind, section, speed, why, loop=None, trainer=False, minutes=None, **e
 
 
 # ---------------------------------------------------------------- the plan
-def build(today, sections, passes, current=None, weak=None, target=TARGET):
+def build(today, sections, passes, current=None, weak=None, target=TARGET, priority=None, filmed=()):
     """Today's plan. today: a date (or ISO string); sections: the library in order, each {"id", "name",
     "seconds" (cue to end at full speed)}; passes: progress.passes() rows, oldest first; current: the
     current Section's id; weak: weak_spots.status() of the main Section on its bars (its "drill",
-    "need", "passes"), or None. Deterministic: the same inputs give the same plan.
+    "need", "passes"), or None; priority, filmed: the TRACK PIPELINE's hints (pick_main; a filmed
+    song's Sections are due a REVIEW once a day, D75). Deterministic: the same inputs give the same plan.
     -> {"v", "day", "kind": "setup"|"new"|"plan", "main", "main_name", "steps": [...], "minutes", "note"}."""
     day = today.isoformat() if isinstance(today, date) else str(today)
     base = {"v": VERSION, "day": day, "steps": [], "main": None, "main_name": "", "minutes": 0.0}
@@ -148,7 +166,8 @@ def build(today, sections, passes, current=None, weak=None, target=TARGET):
                 "note": "No Section yet. GET STARTED (? or F1) walks you to your first: a song in STUDIO, a Section marked."}
     by = {x["id"]: x for x in sections}
     st = stats([p for p in passes if p["section"] in by])
-    main_id = pick_main(sections, st, current)
+    filmed = set(filmed or ())
+    main_id = pick_main(sections, st, current, priority, filmed)
     main = by[main_id]
     ms = st.get(main_id)
     if not ms:  # nothing played on any Section in the library: a first session
@@ -217,7 +236,9 @@ def build(today, sections, passes, current=None, weak=None, target=TARGET):
     # 5. review (optional): played longest ago, LATELY days or more; else one never played
     used = {main_id, w}
     t0 = date.fromisoformat(day)
-    stale = [i for i in by if i not in used and i in st and (t0 - date.fromisoformat(st[i]["last_day"])).days >= LATELY]
+    # a filmed song's Sections (D75) are due once a day, so the song stays ready to film again
+    stale = [i for i in by if i not in used and i in st and ((t0 - date.fromisoformat(st[i]["last_day"])).days >= LATELY
+                                                           or (i in filmed and st[i]["last_day"] < day))]
     fresh = [i for i in by if i not in used and i not in st]
     review = None
     if stale:
@@ -225,8 +246,9 @@ def build(today, sections, passes, current=None, weak=None, target=TARGET):
         rs = st[r]
         sp = clamp(rs["best_clean"] - COMFORT) if rs["best_clean"] else clamp(rs["slowest"] - BACKOFF)
         ago = (t0 - date.fromisoformat(rs["last_day"])).days
-        review = _step("review", by[r], sp, f"Last played {ago} days ago: a pass or two so it doesn't fade.",
-                       optional=True, speed_from="fixed")
+        why = (f"Filmed, last played {ago} day{'' if ago == 1 else 's'} ago: a pass or two so it stays ready."
+               if r in filmed else f"Last played {ago} days ago: a pass or two so it doesn't fade.")
+        review = _step("review", by[r], sp, why, optional=True, speed_from="fixed")
     elif fresh:
         r = fresh[0]
         review = _step("review", by[r], SPEED_START, "Not played yet: a first slow pass, so it's started.",

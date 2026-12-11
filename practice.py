@@ -275,14 +275,21 @@ def today_plan(section_path=None, today=None):
     sections = [{"id": x["id"], "name": x["name"], "seconds": round(x["end"] - x["cue"], 2)} for x in lib]
     ps = progress.passes(path.with_name("practice-log.jsonl"))
     cur = current_id(section_path=path)
-    main = plans.pick_main(sections, plans.stats([p for p in ps if p["section"] in {x["id"] for x in sections}]), cur)
+    try:  # the TRACK PIPELINE's hints (D75): the song closest to its gate, filmed songs in REVIEW
+        import pipeline
+        hints = pipeline.plan_hints(path, lib, ps)
+    except Exception:  # noqa: BLE001 - without them, the plan is D74's
+        hints = {}
+    prio, filmed = hints.get("priority"), hints.get("filmed") or ()
+    main = plans.pick_main(sections, plans.stats([p for p in ps if p["section"] in {x["id"] for x in sections}]), cur,
+                           prio, filmed)
     weak = None
     s = _library_section(main, path) if main else None
     if s is not None:
         g = pc.cached_grid(s, path.with_name("grids"))
         if g is not None:
             weak = weak_status(s, g, path)
-    return plans.build(today, sections, ps, current=cur, weak=weak)
+    return plans.build(today, sections, ps, current=cur, weak=weak, priority=prio, filmed=filmed)
 
 
 def _files_stamp(path):
@@ -291,7 +298,8 @@ def _files_stamp(path):
     out = []
     for f in (path, path.with_name("practice-log.jsonl"), progress.rescore_path(path.with_name("practice-log.jsonl")),
               path.with_name("grids"), library_dir(path), *sorted(library_dir(path).glob("*.json")),
-              path.with_name("passes"), *sorted(path.with_name("passes").glob("*/"))):
+              path.with_name("passes"), *sorted(path.with_name("passes").glob("*/")),
+              path.with_name("takes"), *sorted(path.with_name("takes").glob("*/"))):  # a kept Take (D75)
         try:
             st = f.stat()
             out.append((str(f), st.st_mtime_ns, st.st_size))
