@@ -269,6 +269,7 @@ class Remote(QObject):
             "coach": {"click": co.get("click", "off"), "trainer": bool(co.get("trainer")), "speed": co.get("speed"),
                       "loop": co.get("loop"), "grid": bool(co.get("grid")), "steady": bool(co.get("steady")),
                       "bars": co.get("bars") or [], "clean_rule": co.get("clean_rule"), "clean_run": co.get("clean_run"),
+                      "progress": co.get("progress") or {"best": "", "streak": 0},
                       "passes": [{k: p.get(k) for k in ("score", "clean", "speed")} for p in passes[-PASSES_SHOWN:]],
                       "last": passes[-1] if passes else None},
             "takes": self._takes,

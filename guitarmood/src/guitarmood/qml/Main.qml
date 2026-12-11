@@ -37,6 +37,7 @@ Window {
     property bool dropsOpen: false  // the drops & cuts log (health.py, drops.py)
     property bool historyOpen: false  // every change, undoable (history.py, D69)
     property bool getStartedOpen: false  // GET STARTED: the first steps, ticked from disk (onboarding.py, D70)
+    property bool progressOpen: false  // PROGRESS: trends and personal bests from the pass log (progress.py, D72)
     function openFromGuide(action) {  // a GET STARTED step's button: its panel instead of the guide
         getStartedOpen = false
         if (action === "fcb") fcbOpen = true
@@ -126,6 +127,8 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.historyOpen; onActivated: win.historyOpen = false }
     Shortcut { sequences: ["?", "F1"]; enabled: !win.typing && !win.studioOpen; onActivated: win.getStartedOpen = !win.getStartedOpen }
     Shortcut { sequence: "Escape"; enabled: win.getStartedOpen; onActivated: win.getStartedOpen = false }
+    Shortcut { sequence: "P"; enabled: !win.typing && !win.studioOpen; onActivated: { win.progressOpen = !win.progressOpen; if (win.progressOpen) win.shortsOpen = false } }
+    Shortcut { sequence: "Escape"; enabled: win.progressOpen; onActivated: win.progressOpen = false }
     Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
@@ -889,6 +892,7 @@ Window {
         onOpenCameras: { win.shortsOpen = false; win.camerasOpen = true }
         onOpenTakes: { win.shortsOpen = false; win.takesOpen = true }
         onOpenNotes: { win.shortsOpen = false; win.notesOpen = true }
+        onOpenProgress: { win.shortsOpen = false; win.progressOpen = true }
     }
 
     // ------------------------------------------------------------------ the Takes and their Shorts
@@ -924,6 +928,13 @@ Window {
         onClose: win.historyOpen = false
     }
 
+    ProgressPanel {
+        anchors.fill: parent
+        visible: win.progressOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: win.progressOpen = false
+    }
+
     GetStartedPanel {
         anchors.fill: parent
         visible: win.getStartedOpen
@@ -954,6 +965,7 @@ Window {
         id: toast
         property string text: ""
         readonly property bool bad: /dropped|didn't start|isn't reaching|failed|couldn't/i.test(text)
+        readonly property bool best: /New best/.test(text)  // a personal best (progress.best_news, D72)
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 * win.u }
         width: Math.min(parent.width - 40 * win.u, toastText.implicitWidth + 40 * win.u)
         height: toastText.implicitHeight + 22 * win.u
@@ -962,7 +974,7 @@ Window {
         opacity: 0
         z: 50
         color: bad ? Qt.alpha(win.c.red, 0.92) : Qt.alpha(win.c.background, 0.95)
-        border.width: Math.max(1, 2 * win.u); border.color: bad ? win.c.bright_red : win.c.cyan
+        border.width: Math.max(1, 2 * win.u); border.color: bad ? win.c.bright_red : best ? win.c.green : win.c.cyan
         Behavior on opacity { NumberAnimation { duration: 180 } }
         Text { id: toastText; anchors.centerIn: parent; text: toast.text; color: toast.bad ? win.c.darker_background : win.c.bright_foreground
                font { family: rig.font; pixelSize: 17 * win.u; bold: true } }

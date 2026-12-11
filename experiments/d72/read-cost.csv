@@ -1,0 +1,4 @@
+passes,bytes,first_read_and_summary_ms,unchanged_passes_ms,unchanged_passes_and_summary_ms,one_pass_appended_read_ms,one_pass_appended_refresh_ms,full_parse_ms,simulated
+18,77278,1.025,0.014,0.104,0.043,0.161,0.484,False
+1000,3867955,40.853,0.014,0.371,0.063,0.458,27.638,True
+10000,38611955,350.68,0.014,3.454,0.216,3.809,306.635,True

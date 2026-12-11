@@ -87,6 +87,13 @@ WRONG_PITCH_HIT = 0.25  # a hit on the wrong pitch class counts this much of a n
 TIMING_WEIGHT = 0.30    # the share of the score that timing tightness can take away
 CLEAN = {"hit_share": 0.93, "extra_share": None, "within_25ms": 0.75, "pitch_ok": 0.0, "latency_confidence": 0.05}
 EXTRA_COST = 0.0       # missed notes an extra costs (D59: 0.5). 0 until extras are measured reliably (D65)
+# The score rule's version, in every score and so in every logged pass (D72). PROGRESS compares scores
+# only under one rule. Bump it whenever a change here moves the score or "clean" of the same pass, and
+# keep progress.RULE equal (a test checks).
+#   1  D59/D60: one cross-correlation peak; an extra cost half a missed note; clean judged extras
+#   2  D63: five candidate alignments, pitch-checked, and the latency hint
+#   3  D65: extras cost nothing, and clean no longer judges them
+RULE = 3
 
 
 class CoachError(Exception):
@@ -474,7 +481,7 @@ def score(di_path, section, speed, stem_path=None, song_id=None, latency_ms=None
     out = summarize(rt, pt, pairs, pok, first_note=first, end=end, downbeats=grid)
     if conf is not None and conf < CLEAN["latency_confidence"]:
         out["clean"] = False
-    out.update({"stem_lag_ms": round(stem_lag * 1000, 2), "latency_ms": round(lat * 1000, 1), "latency_confidence": None if conf is None else round(conf, 3),
+    out.update({"rule": RULE, "stem_lag_ms": round(stem_lag * 1000, 2), "latency_ms": round(lat * 1000, 1), "latency_confidence": None if conf is None else round(conf, 3),
                 "speed": speed, "seconds": round(seconds, 2), "section": [first, end],
                 "bar_grid": "downbeats" if grid is not None and len(grid) >= 2 else f"{BAR_SECONDS:g}s"})
     if detail:
