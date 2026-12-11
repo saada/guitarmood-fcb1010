@@ -16,7 +16,7 @@ Rectangle {
     MouseArea { anchors.fill: parent }
 
     function hue(kind) {
-        return kind === "cut" ? c.red : kind === "drop" ? c.orange : kind === "usb" ? c.yellow : c.cyan
+        return kind === "cut" ? c.red : kind === "silence" ? c.magenta : kind === "drop" ? c.orange : kind === "usb" ? c.yellow : c.cyan
     }
     function levelHue(level) {
         return level === "bad" ? c.red : level === "warn" ? c.orange : level === "ok" ? c.green : c.dark_foreground

@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from . import drops
+from . import drops, silence
 
 LOG = Path(os.environ.get("TONE3000_LOG", "~/.config/TONE3000/TONE3000.log")).expanduser()
 RECORDINGS = Path(os.environ.get("GUITARMOOD_RECORDINGS", "~/Music/fcb-rig")).expanduser()
@@ -196,8 +196,13 @@ class Health(QObject):
     eventsChanged = Signal()
 
     def __init__(self, pwtop=PwTop, log=LOG, recordings=RECORDINGS, running=qtractor_running, clock=time.monotonic,
-                 wall=time.time, drop_log=None, journals=True, temp=drops.cpu_temp, sampler=None, parent=None):
+                 wall=time.time, drop_log=None, journals=True, temp=drops.cpu_temp, sampler=None, parent=None,
+                 watch=None):
         super().__init__(parent)
+        # the silence watch (D64), while the rig runs: watch(on_silence, excused) -> a thread with stop()
+        self._watch_cls = watch if watch is not None else (silence.Watch if silence.enabled() else None)
+        self.watch = None
+        self.excused = lambda: False  # the app says when a silence is the owner's (the tuner, the volume pedal)
         self._pwtop_cls, self._running, self._clock, self._wall = pwtop, running, clock, wall
         self._temp, self._sampler = temp, sampler if sampler is not None else drops.CpuSampler()
         self.recordings = Path(recordings)
@@ -257,6 +262,7 @@ class Health(QObject):
     @Slot()
     def shutdown(self):
         self._timer.stop()
+        self._silence_watch(False)
         for j in self.journals:
             j.stop()
         self.journals = []
@@ -294,7 +300,16 @@ class Health(QObject):
         self.log.add({**ev, "t": ev.get("t") or self._wall(), "ctx": ctx, "clues": clues})
         self._events_dirty = True
 
+    def _silence_watch(self, on):
+        if on and self.watch is None and self._watch_cls is not None:
+            self.watch = self._watch_cls(self.incoming.append, lambda: self.excused())
+            self.watch.start()
+        elif not on and self.watch is not None:
+            self.watch.stop()
+            self.watch = None
+
     def _audio(self, now, on):
+        self._silence_watch(on)
         if not on:
             if self.pwtop is not None:  # the rig went down: stop watching until it's back
                 self.pwtop.stop()

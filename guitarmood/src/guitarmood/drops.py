@@ -278,6 +278,8 @@ def likely_cause(ev, ctx, rig_quantum):
     if not clues and ev["kind"] == "drop":
         nodes = ctx.get("nodes") or []
         clues.append("no clear cause" + (f": dropouts on {', '.join(nodes[:3])}" if nodes else ""))
+    if not clues and ev["kind"] == "silence":
+        clues.append("no clear cause: the guitar came in, the rig's output didn't (a plugin, a bypass, a level?)")
     return clues
 
 

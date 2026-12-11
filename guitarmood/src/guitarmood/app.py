@@ -794,6 +794,8 @@ def run():
     app.aboutToQuit.connect(bridge.vibeABStop)  # a tune's A/B in the headphones
     hs = Health()
     bridge.health = hs
+    # a silence the owner made isn't a cut: SW10's tuner mutes the rig, EXP B at the heel (D64)
+    hs.excused = lambda: bool(bridge.rig.tuning) or bridge.rig.volume_db is None or bridge.rig.volume_db < -40
     engine.rootContext().setContextProperty("health", hs)
     app.aboutToQuit.connect(hs.shutdown)  # its pw-top
     hs.start()
