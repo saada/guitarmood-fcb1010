@@ -2749,3 +2749,75 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     drop out less, and by how much is open.
   - **GuitarMood's own UI** (QML repaints, the health strip) while practising.
   - **VIBE jobs** the owner starts run as they are; they don't pause for the rig.
+
+## D68 — Section markers in STUDIO: snap them to bars, or to beats?
+- **Question:** dragged Section markers land anywhere, and Claude's proposals often land off the part.
+  Can STUDIO snap the cue, first note and end onto the song's bar lines, falling back gracefully
+  where the grid isn't trustworthy (D63: syncopated parts, tempo changes)?
+- **Hypothesis:** D60's grid (beats moved onto the drum stem's hits) holds for a whole song if bar 1
+  is picked locally from the kick and only steady stretches are trusted. The saved Sections' markers
+  then sit near bar lines, and snapping moves them a little.
+- **Method:**
+  - `studio_analysis.song_grid(song)`: D60's snapped and smoothed beats over the whole song. A beat
+    is steady when it lands within 25 ms of a drum hit and the 8 beats before or after it are even
+    (spread ≤ 4 %). Bar 1 is picked from the kick over ±16 beats, with a 3-, 5- or 6-beat bar
+    where the kick's phase clearly moves for three bars running.
+  - `d68/snap_check.py`, read-only on the 6 saved Sections (18 markers):
+    - each marker against the nearest beat and the kick's nearest bar 1;
+    - what a snap onto the nearest steady beat (within half a beat, at most 0.3 s) moves;
+    - what the first plan would have moved: a snap onto the kick's bar 1 within a quarter bar;
+    - bar 1 from the song-wide kick against Practice's per-Section grid (D60, one phase per
+      Section, 111 downbeats);
+    - the share of steady beats inside each Section.
+  - **Raw:** `d68/markers.csv`, `d68/phase.csv`, `d68/song_grid.csv` (every beat, steady or not, and
+    whether a bar line is drawn there).
+- **Result:**
+  - **The beats hold, but bar 1 doesn't.** The song-wide kick and the per-Section grid agree on bar 1
+    for 60 of 111 bars (54 %). Of the other 51 they are a beat apart on 34 and two beats apart on 17.
+    No Section agrees throughout (42–65 %). These are Dream Theater records: the kick often lands on
+    beats 1 and 3, and the meter changes.
+  - **The saved markers sit on beats, not bars.** Of the 15 markers inside the grid, 12 are within
+    100 ms of a beat (median 53 ms), and they land on every beat of the bar, 168–995 ms from the
+    kick's bar 1. The other 3 are before the first tracked beat: the intro's cue and first note at
+    0:00 and the main riff's cue, where there are no drums before 0:30.2.
+  - **A snap onto bar 1 would undo the owner's choices.** It would move 5 of 18 markers. Three of
+    those moves are by most of a beat (411–429 ms): Unison 1's first note and end, and Unison 2's
+    first note.
+  - **A snap onto steady beats moves 8 markers, by 22–168 ms (median 49 ms), and leaves 10 alone.**
+    Seven of those sit on beats that aren't steady, and 3 are before the grid. The two 168 ms moves
+    are 0:30.0 → 0:30.17: the intro's end and the main riff's first note, on the song's first beat
+    where the drums come in.
+  - **Steady beats inside each Section** match D60/D63's verdicts:
+    - steady Sections: As I Am solo 73 %, Unison 2 69 %, ITNOG solo 62 %;
+    - unsteady ones: Unison 1 43 % (D63: no pulse), main riff 23 %;
+    - the intro: no beats at all (no drums).
+    - Song-wide: As I Am 69 %, ITNOG 60 %.
+  - **Cost:** from nothing cached (`--cold`, nice 19), each song took 16–18 s: 8–11 s for the
+    features and 5–10 s for the grid. With the features already cached (any Practice grid or Claude
+    job makes them), the grid alone took 3–11 s across four runs, some under another job's load.
+    The result is 16–32 KiB of JSON, cached per song and drum-stem version.
+- **Conclusion:**
+  - **STUDIO's markers snap onto steady beats, not bars.** A drag, ◉ HERE and Claude's proposal
+    all move to the nearest steady beat within half a beat (at most 0.3 s). Elsewhere a marker stays
+    where it is put.
+  - **The owner's controls:** Shift while dragging places a marker freely, and − / + nudge 0.1 s
+    without snapping. A marker on the grid reads "on the beat" under its time.
+  - **Bar lines are drawn, never enforced.** Steady beats are short ticks at the waveform's top and
+    bottom edges. A tall tick and a faint line mark a likely bar 1: a steady beat that the kick picks
+    clearly, with 4-beat bars on both sides. The status line says "bar 1?", because the owner's ear
+    decides that.
+  - **The grid loads in the background:** cached in `~/.cache/guitarmood/analysis`, else
+    `studio_analysis.py song-grid` at nice 19. Until it's in, or if it fails, nothing snaps and the
+    ruler says so.
+  - **Claude's proposals** land on the beat, and the proposal line says how far each marker moved.
+    Snapping can't fix a proposal that is a phrase off. That stays Claude's job (and the owner's
+    ears).
+- **Not measured yet:**
+  - **Where bar 1 really is:** no ground truth was listened to. The 54 % agreement only says the two
+    estimates can't both be right.
+  - **The owner dragging:** whether snapping within half a beat feels right, or should leave a dead
+    zone between beats.
+  - **Claude's proposals:** none were saved (the suggest cache was empty), so how far real proposals
+    sit from beats is unknown.
+  - **Songs with steadier meters, and songs without a Backing** (the grid then comes from the mix's
+    onsets).
