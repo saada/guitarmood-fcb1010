@@ -35,6 +35,7 @@ Window {
     property bool notesOpen: false
     property bool fcbOpen: false
     property bool dropsOpen: false  // the drops & cuts log (health.py, drops.py)
+    property bool historyOpen: false  // every change, undoable (history.py, D69)
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
@@ -108,6 +109,10 @@ Window {
     Shortcut { sequence: "F"; enabled: !win.typing && !win.studioOpen; onActivated: win.fcbOpen = !win.fcbOpen }
     Shortcut { sequence: "D"; enabled: !win.typing && !win.studioOpen; onActivated: win.dropsOpen = !win.dropsOpen }
     Shortcut { sequence: "Escape"; enabled: win.dropsOpen; onActivated: win.dropsOpen = false }
+    Shortcut { sequence: "H"; enabled: !win.typing && !win.studioOpen; onActivated: win.historyOpen = !win.historyOpen }
+    Shortcut { sequence: "Escape"; enabled: win.historyOpen; onActivated: win.historyOpen = false }
+    Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
+    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
     Shortcut { sequence: "Escape"; enabled: win.camerasOpen && !win.typing; onActivated: win.camerasOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
@@ -671,7 +676,7 @@ Window {
                         }
                     }
                     Text {  // the key hints give way first when the footer is crowded
-                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · D drops · close to stop the rig"
+                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · D drops · H history · Ctrl+Z undo · close to stop the rig"
                         color: win.c.dark_foreground
                         font { family: rig.font; pixelSize: 14 * win.u }
                         Layout.fillWidth: true
@@ -884,6 +889,13 @@ Window {
         onClose: win.dropsOpen = false
     }
 
+    HistoryPanel {
+        anchors.fill: parent
+        visible: win.historyOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: win.historyOpen = false
+    }
+
     FcbSetupPanel {
         anchors.fill: parent
         visible: win.fcbOpen
@@ -905,7 +917,7 @@ Window {
     Rectangle {
         id: toast
         property string text: ""
-        readonly property bool bad: /dropped|didn't start|isn't reaching|failed/i.test(text)
+        readonly property bool bad: /dropped|didn't start|isn't reaching|failed|couldn't/i.test(text)
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 * win.u }
         width: Math.min(parent.width - 40 * win.u, toastText.implicitWidth + 40 * win.u)
         height: toastText.implicitHeight + 22 * win.u
@@ -925,6 +937,12 @@ Window {
                 var t = rig.shorts && rig.shorts.text ? rig.shorts.text : ""
                 if (t && t !== toast.text && !win.shortsOpen) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
                 else if (!t) toast.text = ""
+            }
+        }
+        Connections {  // Ctrl+Z with the HISTORY panel closed: say what came back
+            target: undoHistory
+            function onSaid(t) {
+                if (!win.historyOpen) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
             }
         }
     }

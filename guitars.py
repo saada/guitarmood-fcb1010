@@ -219,7 +219,10 @@ def save(guitar):
         g = {k: v for k, v in g.items() if k not in ("match", "setting", *VOICE_KEYS)}
         g["voices"] = voices
     g["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    _write(user_dir() / f"{g['id']}.json", json.dumps(g, indent=2) + "\n")
+    import history  # undo (D69): the profile as it was, kept before it changes
+    path = user_dir() / f"{g['id']}.json"
+    history.record("guitar", f"{'Changed' if path.exists() else 'New'} guitar “{g.get('name', g['id'])}”", [path], guitar=g["id"])
+    _write(path, json.dumps(g, indent=2) + "\n")
     return get(g["id"])
 
 
@@ -237,6 +240,12 @@ def delete(gid):
     path = user_dir() / f"{gid}.json"
     if not path.exists():
         raise KeyError(f"'{gid}' has no saved file to delete")
+    import history  # undo (D69): the profile, and which guitar was active (a delete can change it)
+    try:
+        name = json.loads(path.read_text()).get("name", gid)
+    except (OSError, ValueError):
+        name = gid
+    history.record("guitar", f"Deleted guitar “{name}”", [path, user_dir() / "active"], guitar=gid)
     path.unlink()
     if active_id() == gid and not get(gid):
         set_active(REFERENCE)

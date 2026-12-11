@@ -585,6 +585,8 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
     if bpm:
         s["bpm"] = round(float(bpm), 1)
     path = lib_dir / f"{section_id}.json"
+    import history  # undo (D69): the Section as it was, kept before it changes
+    history.record("section", f"{'Edited' if path.exists() else 'New'} Section “{name}”", [path], section=section_id)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(s, indent=1) + "\n")
     tmp.replace(path)
@@ -592,7 +594,15 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
 
 
 def delete_section(section_id):
-    (practice.library_dir() / f"{section_id}.json").unlink(missing_ok=True)
+    path = practice.library_dir() / f"{section_id}.json"
+    if path.exists():
+        import history  # undo (D69)
+        try:
+            name = json.loads(path.read_text()).get("name", section_id)
+        except (OSError, ValueError):
+            name = section_id
+        history.record("section", f"Deleted Section “{name}”", [path], section=section_id)
+    path.unlink(missing_ok=True)
 
 
 def section_remove(s):
