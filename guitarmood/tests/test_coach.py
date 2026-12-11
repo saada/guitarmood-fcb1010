@@ -77,6 +77,19 @@ def test_a_strictly_periodic_riff_has_no_latency_confidence():
     assert conf < 0.05
 
 
+def test_a_repeating_riff_offers_the_aliases_as_candidates():
+    """D63: in a riff that repeats every 0.115 s, lags a note apart line up the onsets about as well;
+    every one of them is a candidate (the scorer picks by pitch), the true one among them."""
+    notes = np.arange(5, 25, 0.115)
+    t = np.arange(0, 30, 0.005)
+    lat = -0.24
+    cands = coach.latency_candidates(t, _train(notes, t), t, _train(notes - lat, t), 5.0, 25.0)
+    lags = [L for L, _ in cands]
+    assert len(lags) == coach.CANDIDATES and min(abs(L - lat) for L in lags) < 0.003
+    assert all(abs(a - b) >= coach.CANDIDATE_GAP for i, a in enumerate(lags) for b in lags[i + 1:])
+    assert cands[0][1] == pytest.approx(1.0)
+
+
 # ---------------------------------------------------------------- the score
 def _pass(jitter, miss=0.0, extra=0, seed=0, n=200):
     rng = np.random.default_rng(seed)

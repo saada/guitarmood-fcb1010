@@ -175,7 +175,7 @@ def coach_status(section_path=None, history=40):
         state = {}
     out = {"click": state.get("click", "off"), "trainer": bool(state.get("trainer", False)),
            "latency_ms": state.get("latency_ms"),
-           "clean_run": CLEAN_RUN, "bars": [], "steady": False, "grid": False, "loop": None, "passes": [],
+           "clean_run": CLEAN_RUN, "clean_rule": CLEAN_RULE, "bars": [], "steady": False, "grid": False, "loop": None, "passes": [],
            "speed": None}
     try:
         s = load_section(path)
@@ -198,7 +198,7 @@ def coach_status(section_path=None, history=40):
             continue
         if e.get("key") == key:
             out["passes"].insert(0, {k: e.get(k) for k in ("t", "speed", "loop", "score", "clean", "hit", "expected",
-                                                            "timing", "bars")})
+                                                            "extra", "pitch_ok", "timing", "bars")})
             if len(out["passes"]) >= history:
                 break
     return out
@@ -244,9 +244,13 @@ def gain_for(lufs, peak):
 
 CLICK_MODES = ("off", "count-in", "on")
 CLEAN_RUN = 3     # clean passes in a row at one speed before the trainer speeds it up a step
+CLEAN_RULE = {"hit_share": 0.93, "extra_share": 0.10, "within_25ms": 0.75}  # coach.CLEAN's, for the panel
 LATENCY_AGREE, LATENCY_SPREAD_MS, LATENCY_CONFIDENCE = 3, 15.0, 0.1  # learning the rig's capture latency
+HINT_PITCH, HINT_KEPT = 0.5, 7  # passes this well aligned (pitch_ok) feed the latency hint, the last few (D63)
 PASSES_KEPT = 12  # the last passes' DI kept per Section (shorts/passes/), to hear back
 CLICK_PEAK = 0.35  # -9 dBFS before the Section's gain: about as loud as the levelled song's beat
+COUNT_IN = 4       # beats counted in before the first note
+CLICK_VERSION = 2  # 2: the count-in is the played part's tempo, counted back from the first note (D63)
 
 
 def sample_rate(path):
@@ -255,19 +259,39 @@ def sample_rate(path):
     return int(out) if out.isdigit() and int(out) >= 8000 else 48000  # ffprobe says 0 for a non-audio file
 
 
+def count_in(grid, cue, first, n=COUNT_IN):
+    """The count-in: n beats at the tempo of the part you're about to play, counted back from the beat
+    your first note lands on, so "1 2 3 4" puts you on it. Not the tracker's beats before the first
+    note: a run-in is often the end of the part before, in another tempo, and its beats then drift
+    off the drums 140-370 ms (In the Name of God's unison, experiments D63). Beats before the cue are
+    left out. -> (times, the first played beat)."""
+    import numpy as np
+    after = [b for b in grid.get("beats", []) if b >= first - 0.12][:9]
+    if len(after) < 3:
+        return [], None
+    period = float(np.median(np.diff(after)))
+    anchor = after[0] if abs(after[0] - first) <= 0.35 * period else first
+    return [round(anchor - k * period, 4) for k in range(n, 0, -1) if anchor - k * period >= cue - 0.01], anchor
+
+
 def click_track(grid, cue, end, path, mode="on", sr=48000, shift=0.0):
     """A click on the song's own beats (studio_analysis.grid, experiments D60) as a FLAC on the
     Record's timeline: silence, then a 25 ms blip on each beat, higher on bar 1. mpv mixes it in
     before the time-stretch, so it stays on the drums at any speed and loops with the Section.
     `sr` must be the played file's own rate: mpv mixes a track at another rate ~30 ms off (D60).
-    mode "count-in": only the beats before the first note (the Section's run-in). The grid is in
-    the Record's time; `shift` (s) moves it onto another file's (a Backing runs stem_lag late). -> path."""
+    Before the first note it's the count-in (count_in: the played part's tempo, the first count high);
+    mode "count-in" stops there, "on" carries on with every beat. The grid is in the Record's time;
+    `shift` (s) moves it onto another file's (a Backing runs stem_lag late). -> path."""
     import numpy as np
-    beats = [b for b in grid.get("beats", []) if cue - 0.01 <= b <= end]
-    if mode == "count-in":
-        first = grid.get("first_note", cue)
-        beats = [b for b in beats if b < first - 0.05]
+    first = grid.get("first_note", cue)
+    counts, anchor = count_in(grid, cue, first)
+    beats = list(counts)
+    if mode != "count-in":
+        start = anchor - 0.05 if anchor is not None else first - 0.05
+        beats += [b for b in grid.get("beats", []) if start <= b <= end]
     downs = set(round(b, 3) for b in grid.get("downbeats", []))
+    if len(counts) == COUNT_IN:
+        downs.add(round(counts[0], 3))  # "one"
     n = int((end + 1.0) * sr)
     y = np.zeros(n, dtype=np.int16)
     t = np.arange(int(0.025 * sr)) / sr
@@ -804,7 +828,7 @@ class Practice:
     def _click(self, s, grid, record, a, first, b, mode):
         shift = grid.get("stem_lag", 0.0) if str(record) != str(s["record"]) else 0.0  # a Backing runs late (D60)
         sr = self._rates.get(str(record)) or self._rates.setdefault(str(record), sample_rate(record))
-        name = hashlib.sha1(json.dumps([str(record), section_key(s), mode, a, first, b, shift, sr,
+        name = hashlib.sha1(json.dumps([CLICK_VERSION, str(record), section_key(s), mode, a, first, b, shift, sr,
                                         grid.get("beats", [])[:3]]).encode()).hexdigest()[:16]
         path = self.clicks_dir / f"{name}.flac"
         if not path.is_file():
@@ -845,10 +869,13 @@ class Practice:
             for old in sorted(folder.glob("*.wav"))[:-PASSES_KEPT]:
                 old.unlink(missing_ok=True)
             pinned = self._state().get("latency_ms")
+            hints = self._state().get("latency_hints") or []
+            hint = round(sorted(hints)[len(hints) // 2], 1) if hints and pinned is None else None
             r = self.scorer(wav, {**s, "cue": now["a"], "first_note": now["first"], "end": now["b"]}, speed,
-                            latency_ms=pinned)
+                            latency_ms=pinned, **({"hint_ms": hint} if hint is not None else {}))
             if pinned is None:
                 self._learn_latency(r)
+                self._learn_hint(r)
             self._passed(now, speed, r)
         except Exception as e:  # noqa: BLE001 - said; Practice goes on
             self.notify(f"Score: {e}")
@@ -869,6 +896,15 @@ class Practice:
             pinned = round(sorted(self._lat)[LATENCY_AGREE // 2], 1)
             self._remember_value("latency_ms", pinned)
             self.notify(f"Latency learned: {pinned:+.0f} ms (every score uses it from now on)")
+
+    def _learn_hint(self, r):
+        """A pass whose notes line up with the right pitches (pitch_ok >= HINT_PITCH) found the real
+        latency, not one a note off: its latency joins the hint the next scores also try (D63)."""
+        lat, pok = r.get("latency_ms"), r.get("pitch_ok")
+        if lat is None or pok is None or pok < HINT_PITCH:
+            return
+        self._write(lambda st: st.update(latency_hints=((st.get("latency_hints") or []) + [float(lat)])[-HINT_KEPT:]),
+                    "latency_hints")
 
     def _passed(self, now, speed, r):
         """Log the pass; with the trainer on, CLEAN_RUN clean passes in a row speed it up a step."""
@@ -907,7 +943,7 @@ class Practice:
             self._remember_value("click", arg)
             text = {"off": "Click off", "count-in": "Click: a count-in only", "on": "Click on"}[arg]
         elif action == "latency":  # forget the learned latency: the next passes learn it again
-            self._write(lambda st: st.pop("latency_ms", None), "latency")
+            self._write(lambda st: (st.pop("latency_ms", None), st.pop("latency_hints", None)), "latency")
             self._lat = []
             return "Latency: learning it again from the next passes"
         elif action == "trainer":
