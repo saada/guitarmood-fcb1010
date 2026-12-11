@@ -65,6 +65,8 @@ N_BINS = 72            # six octaves
 MIDI_LO, MIDI_HI = 34, 90  # where a guitar note's fundamental may be
 TOL = 0.060            # s of song time: a played note within this of an expected one is a hit
 SEARCH = 0.400         # s of song time: the latency search, either way
+CANDIDATES = 5         # cross-correlation peaks tried as the latency; pitch picks among them (D63)
+CANDIDATE_GAP = 0.030  # s: peaks closer than this are one candidate
 MP3_STEM_LAG = 0.02506 # s: Demucs stems of an mp3 run this late against the mp3 as mpv plays it (D60)
 REFINE = 0.030         # s: the most the matched notes may move the cross-correlation's latency
 MIN_GAP = 0.045        # s of song time between two onsets in the stem (a 32nd at 166 bpm)
@@ -122,6 +124,37 @@ def gaussian_smooth(x, sigma):
     r = int(4 * sigma)
     k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
     return np.convolve(x, k / k.sum(), mode="same")
+
+
+def latency_candidates(ref_t, ref_env, di_song_t, di_env, lo, hi, n=CANDIDATES, search=SEARCH, step=0.001, smooth=0.008):
+    """The n strongest local peaks of the onset cross-correlation (|L| <= search), strongest first,
+    as (L s, strength relative to the best). In a fast, repeating riff a lag one or two notes off
+    lines up nearly as many onsets as the true one (In the Name of God's unison: -390 to +231 ms
+    from pass to pass, D63), so the caller checks each against the notes' pitches."""
+    t = np.arange(lo, hi, step)
+    if len(t) < 10:
+        return [(0.0, 0.0)]
+    r = np.interp(t, ref_t, ref_env, left=0, right=0)
+    k = int(round(search / step))
+    td = np.arange(lo - search, hi + search, step)
+    d = np.interp(td, di_song_t, di_env, left=0, right=0)
+    sm = smooth / step
+    r = gaussian_smooth(r - r.mean(), sm)
+    d = gaussian_smooth(d - d.mean(), sm)
+    nn = len(td) + len(r)
+    nfft = 1 << (nn - 1).bit_length()
+    full = np.fft.irfft(np.fft.rfft(d, nfft) * np.conj(np.fft.rfft(r, nfft)), nfft)
+    xc = full[k - np.arange(-k, k + 1)]
+    lags = np.arange(-k, k + 1) * step
+    peaks = [i for i in range(1, len(xc) - 1) if xc[i] >= xc[i - 1] and xc[i] >= xc[i + 1] and xc[i] > 0]
+    peaks.sort(key=lambda i: -xc[i])
+    out = []
+    for i in peaks:
+        if all(abs(lags[i] - L) >= CANDIDATE_GAP for L, _ in out):
+            out.append((float(lags[i]), float(xc[i] / xc[peaks[0]])))
+        if len(out) >= n:
+            break
+    return out or [(0.0, 0.0)]
 
 
 def estimate_latency(ref_t, ref_env, di_song_t, di_env, lo, hi, search=SEARCH, step=0.001, smooth=0.008):
@@ -335,9 +368,11 @@ def default_stem_lag(section, song_id=None):
     return MP3_STEM_LAG if Path(section["record"]).suffix.lower() == ".mp3" else 0.0
 
 
-def score(di_path, section, speed, stem_path=None, song_id=None, latency_ms=None, detail=False, stem_lag=None):
+def score(di_path, section, speed, stem_path=None, song_id=None, latency_ms=None, detail=False, stem_lag=None,
+          hint_ms=None):
     """Score one pass. section: a Section dict or its JSON path. stem_lag: s the stem runs late
-    against the Record (None = default_stem_lag). -> dict (see the module doc)."""
+    against the Record (None = default_stem_lag). hint_ms: where recent well-aligned passes put the
+    latency (Practice keeps it): tried as one more candidate, never forced. -> dict (see the module doc)."""
     if not isinstance(section, dict):
         section = json.loads(Path(section).read_text())
     speed = float(speed)
@@ -355,29 +390,39 @@ def score(di_path, section, speed, stem_path=None, song_id=None, latency_ms=None
     ref = notes_of(stem, MIN_GAP, gate_db=STEM_GATE_DB)
     play = notes_of(di, DI_MIN_GAP / speed, rise_db=RISE_DB)
     ref_t = ref["times"] + a
-    if latency_ms is None:
-        lat, conf = estimate_latency(ref["env_t"] + a, ref["env"], cue + play["env_t"] * speed, play["env"],
-                                     max(first - 0.2, a), end)
+    def align(lat, refine):
+        lat0 = lat
+        for it in range(3 if refine else 1):
+            play_t = cue + play["times"] * speed + lat
+            covered = cue + seconds * speed + lat
+            rsel = (ref_t >= first) & (ref_t <= min(end, covered))
+            psel = (play_t >= first - TOL) & (play_t <= end + TOL)
+            rt, pt = ref_t[rsel], play_t[psel]
+            pairs = match(rt, pt)
+            if it == 2 or not refine or len(pairs) < 3:
+                break
+            shift = float(np.median([pt[j] - rt[i] for i, j in pairs]))  # centre the hits: the onset detectors'
+            new = float(np.clip(lat - shift, lat0 - REFINE, lat0 + REFINE))  # lag differs on a clean DI and a mix
+            if abs(new - lat) < 0.0005:
+                break
+            lat = new
+        rc, pm, rm = ref["chroma"][rsel], play["midi"][psel], ref["midi"][rsel]
+        pok = [bool(pm[j] % 12 == rm[i] % 12 or rc[i][pm[j] % 12] >= PITCH_SHARE) for i, j in pairs]
+        right = sum(pok)
+        fit = (right + WRONG_PITCH_HIT * (len(pairs) - right)) / max(1, len(rt) + 0.5 * (len(pt) - len(pairs)))
+        return fit, lat, rsel, psel, rt, pt, pairs, rc, pm, pok
+
+    if latency_ms is None:  # each candidate lag, matched and pitch-checked: the best notes win (D63)
+        env_args = (ref["env_t"] + a, ref["env"], cue + play["env_t"] * speed, play["env"], max(first - 0.2, a), end)
+        _, conf = estimate_latency(*env_args)
+        cands = [L for L, _ in latency_candidates(*env_args)]
+        if hint_ms is not None and all(abs(hint_ms / 1000 - L) >= CANDIDATE_GAP for L in cands):
+            cands.append(hint_ms / 1000)
+        tries = [align(L, True) for L in cands]
+        fit, lat, rsel, psel, rt, pt, pairs, rc, pm, pok = max(tries, key=lambda x: x[0])
     else:
-        lat, conf = latency_ms / 1000, None
-    lat0 = lat
-    for it in range(3 if latency_ms is None else 1):
-        play_t = cue + play["times"] * speed + lat
-        covered = cue + seconds * speed + lat
-        rsel = (ref_t >= first) & (ref_t <= min(end, covered))
-        psel = (play_t >= first - TOL) & (play_t <= end + TOL)
-        rt, pt = ref_t[rsel], play_t[psel]
-        pairs = match(rt, pt)
-        if it == 2 or latency_ms is not None or len(pairs) < 3:
-            break
-        shift = float(np.median([pt[j] - rt[i] for i, j in pairs]))  # centre the hits: the onset detectors'
-        new = float(np.clip(lat - shift, lat0 - REFINE, lat0 + REFINE))  # lag differs on a clean DI and a mix
-        if abs(new - lat) < 0.0005:
-            break
-        lat = new
-    rc, pm = ref["chroma"][rsel], play["midi"][psel]
-    rm = ref["midi"][rsel]
-    pok = [bool(pm[j] % 12 == rm[i] % 12 or rc[i][pm[j] % 12] >= PITCH_SHARE) for i, j in pairs]
+        conf = None
+        fit, lat, rsel, psel, rt, pt, pairs, rc, pm, pok = align(latency_ms / 1000, False)
     grid = downbeats_for(section, song_id)
     out = summarize(rt, pt, pairs, pok, first_note=first, end=end, downbeats=grid)
     if conf is not None and conf < CLEAN["latency_confidence"]:
@@ -401,7 +446,7 @@ def main(argv):
     if len(args) < 4 or args[0] != "score":
         print(__doc__)
         return 2
-    opts = {"--stem": None, "--song-id": None, "--latency-ms": None, "--stem-lag-ms": None}
+    opts = {"--stem": None, "--song-id": None, "--latency-ms": None, "--stem-lag-ms": None, "--hint-ms": None}
     detail = "--notes" in args
     args = [x for x in args if x != "--notes"]
     rest = []
@@ -415,7 +460,8 @@ def main(argv):
     try:
         out = score(di, sec, float(speed), stem_path=opts["--stem"], song_id=opts["--song-id"],
                     latency_ms=None if opts["--latency-ms"] is None else float(opts["--latency-ms"]), detail=detail,
-                    stem_lag=None if opts["--stem-lag-ms"] is None else float(opts["--stem-lag-ms"]) / 1000)
+                    stem_lag=None if opts["--stem-lag-ms"] is None else float(opts["--stem-lag-ms"]) / 1000,
+                    hint_ms=None if opts["--hint-ms"] is None else float(opts["--hint-ms"]))
     except (CoachError, OSError, ValueError, KeyError) as e:
         print(f"coach: {e}", file=sys.stderr)
         return 1

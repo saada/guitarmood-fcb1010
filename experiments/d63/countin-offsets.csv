@@ -1,0 +1,20 @@
+section,part,grid,click_s,nearest_drum_hit_ms,note
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,464.821,-10,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,465.330,+15,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,465.841,+3,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,466.353,-3,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,466.868,-25,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,467.379,-3,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,467.885,+2,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,468.380,+36,drums change to ~0.38 s hits from 469.3
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,468.860,+73,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,469.316,-7,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,469.756,+59,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,470.189,+9,
+itnog-unison-1,run-in (464.8-470.6),D60 song-wide,470.622,-46,
+itnog-unison-2,run-in (510.8-516.6),D60 song-wide,run-in clicks,+287 -7 +141 -1 +2 -11 +8 +142 +144 +154 -284 +373 -84 +6,drums ~138 bpm (the part before); grid 125.5
+itnog-unison-2,played (516.6-524),D60 song-wide,played clicks,+22 +10 +2 +6 +7 -8 -12 -10 +9 +9 -3 -2 +1 +11 -2,drums 126 bpm: the grid is right here
+itnog-unison-1,played (470.6-516.6),D60 song-wide,110 clicks,"mean |off| 99 ms, 39 % within 25 ms",drums ~152 bpm; grid ~135
+itnog-unison-1,played (470.6-516.6),per-Section tracking (tried),110 clicks,"mean |off| 105 ms, 26 % within 25 ms",not better: dropped
+itnog-unison-2,played (516.6-554.75),D60 song-wide,80 clicks,"mean |off| 50 ms, 66 % within 25 ms",
+itnog-unison-2,played (516.6-554.75),per-Section tracking (tried),81 clicks,"mean |off| 54 ms, 41 % within 25 ms",not better: dropped

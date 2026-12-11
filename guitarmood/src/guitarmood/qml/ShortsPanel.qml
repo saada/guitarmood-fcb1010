@@ -249,12 +249,48 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 12 * panel.u
                         visible: coachBox.passes.length > 0
-                        Column {
-                            spacing: 0
-                            Text { text: coachBox.last ? Math.round(coachBox.last.score) : ""; color: coachBox.last && coachBox.last.clean ? panel.c.green : panel.c.bright_foreground
-                                   font { family: panel.fontFamily; pixelSize: 34 * panel.u; bold: true } }
-                            Text { text: coachBox.last ? (coachBox.last.clean ? "clean" : "last pass") + " · " + Math.round(coachBox.last.speed * 100) + " %" : ""
-                                   color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                        Column {  // the last pass in plain words: what it's made of and what counts as clean (D63)
+                            id: verdict
+                            spacing: 2 * panel.u
+                            readonly property var p: coachBox.last
+                            readonly property var rule: coachBox.co.clean_rule || ({ hit_share: 0.93, extra_share: 0.10, within_25ms: 0.75 })
+                            readonly property int hitPct: p && p.expected ? Math.round(100 * p.hit / p.expected) : 0
+                            readonly property int onBeat: p && p.timing ? Math.round(100 * p.timing.within_25ms) : 0
+                            readonly property int extraMax: p && p.expected ? Math.floor(rule.extra_share * p.expected) : 0
+                            // the clean rule's parts, worst first: what to work on next
+                            readonly property string next: {
+                                if (!p || p.clean) return ""
+                                var gaps = []
+                                if (hitPct < 100 * rule.hit_share) gaps.push([(100 * rule.hit_share - hitPct) / 100, "hit more of the notes (" + hitPct + " → " + Math.round(100 * rule.hit_share) + " %)"])
+                                if (onBeat < 100 * rule.within_25ms) gaps.push([(100 * rule.within_25ms - onBeat) / 100, "tighten the timing (" + onBeat + " → " + Math.round(100 * rule.within_25ms) + " % on the beat)"])
+                                if (p.extra > extraMax) gaps.push([(p.extra - extraMax) / Math.max(1, p.expected), "cut the extra notes (" + p.extra + " → " + extraMax + " or fewer)"])
+                                gaps.sort(function (a, b) { return b[0] - a[0] })
+                                return gaps.length ? "Next: " + gaps.map(function (g) { return g[1] }).join(", then ") : ""
+                            }
+                            function line(label, value, ok) { return label + "  " + value + (ok ? "  ✓" : "") }
+                            Row {
+                                spacing: 10 * panel.u
+                                Text { text: verdict.p ? Math.round(verdict.p.score) : ""; color: verdict.p && verdict.p.clean ? panel.c.green : panel.c.bright_foreground
+                                       font { family: panel.fontFamily; pixelSize: 30 * panel.u; bold: true } }
+                                Text { anchors.verticalCenter: parent.verticalCenter
+                                       text: verdict.p ? (verdict.p.clean ? "CLEAN" : "SCORE") + "\nat " + Math.round(verdict.p.speed * 100) + " % speed" : ""
+                                       color: verdict.p && verdict.p.clean ? panel.c.green : panel.c.muted; font { family: panel.fontFamily; pixelSize: 11 * panel.u } }
+                            }
+                            Text { text: verdict.p ? verdict.line("NOTES ", verdict.p.hit + " of " + verdict.p.expected + " hit (" + verdict.hitPct + " %)", verdict.hitPct >= 100 * verdict.rule.hit_share) : ""
+                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                            Text { text: verdict.p && verdict.p.timing ? verdict.line("TIMING", verdict.onBeat + " % within 25 ms of the beat", verdict.onBeat >= 100 * verdict.rule.within_25ms) : ""
+                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                            Text { visible: !!verdict.p && verdict.p.extra !== undefined && verdict.p.extra !== null
+                                   text: verdict.p ? verdict.line("EXTRAS", verdict.p.extra + " notes the record doesn't have", verdict.p.extra <= verdict.extraMax) : ""
+                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                            Text { visible: !!verdict.p && verdict.p.pitch_ok !== undefined && verdict.p.pitch_ok !== null
+                                   text: verdict.p && verdict.p.pitch_ok !== null && verdict.p.pitch_ok !== undefined ? "PITCH   " + Math.round(100 * verdict.p.pitch_ok) + " % of hits on the right note" : ""
+                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                            Text { visible: verdict.next !== ""; text: verdict.next; width: 360 * panel.u; wrapMode: Text.WordWrap
+                                   color: panel.c.cyan; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                            Text { text: "Score: notes hit (wrong notes count a quarter, extras cost half), scaled by timing. Clean = all ✓."
+                                   width: 360 * panel.u; wrapMode: Text.WordWrap
+                                   color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 10 * panel.u } }
                         }
                         Canvas {
                             id: spark

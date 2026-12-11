@@ -2592,3 +2592,55 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **The likely cause is a ranking of clues,** not a proof: a clue is what was true at the time.
   - **Whether the hub chain or the failing port 1.3 device caused the 10:39 drop** is open: the log
     only shows the order (the hub first, port 1.3 failing 4 s later).
+
+## D63 — The count-in and the score, on the owner's first real practice (In the Name of God's unison)
+- **Question:** the owner's first real practice round (18 passes of the unison, Dec 10) left two
+  complaints: "the count-in is totally off from the track, like it has its own bpm", and "I don't
+  really understand the scores". Are both real, and what causes them?
+- **Hypothesis:** the count-in clicks the beat tracker's beats in the run-in, and a run-in is often the
+  end of the part before, in another tempo. The scores are hard to read because one number mixes four
+  things, and they swing with an alignment that isn't stable.
+- **Method:**
+  - **Count-in:** each grid's clicks against the drum stem's hits (`librosa` onset peaks, the stem lag
+    taken off), in the run-in and in the played part (`d63/countin-offsets.csv`).
+  - **A per-Section beat tracker** (the run-in and the played part tracked apart, each at its own
+    tempo) was tried against the song-wide D60 grid on the same measure.
+  - **Scores:** the 12 kept pass DIs of unison part 1 re-scored by the D60 coach.py and by a new one
+    (`d63/rescore-unison-1.csv`), and the new one again in order with the latency hint
+    (`d63/rescore-unison-1-hint.csv`).
+- **Result:**
+  - **The count-in was off.** Part 2's run-in (510.8–516.6 s) plays the part before at ~138 bpm. The
+    grid's clicks there were 140–370 ms off the drums, at a tempo (125.5) that was neither. Part 2's
+    own grid is right from the first note (±12 ms at 126 bpm). In part 1 the drums change from 0.505 s
+    to ~0.38 s hits in the last second before the unison, and the clicks slide across both, 36–73 ms off.
+  - **Per-Section tracking is not better:** 26 % and 41 % of clicks within 25 ms of a drum hit, against
+    39 % and 66 % for the song-wide grid. Part 1's unison is syncopated enough that neither finds a
+    pulse; its grid is marked unsteady and gets no click, as before.
+  - **The scores were a coin flip on alignment.** Each pass's latency came out anywhere from −390 to
+    +231 ms. The riff repeats so fast that a lag a note or two off still lines up 85–90 % of onsets,
+    but compares each note with its neighbour, so pitch_ok fell from ~0.65 to ~0.15 and the score from
+    ~45 to ~22. The learned latency never pinned, because no three passes agreed within 15 ms.
+  - **Trying the 5 strongest cross-correlation peaks and keeping the one with the best pitch-weighted
+    notes:** 10 of 12 passes score 40.7–50.8 (the D60 scorer: 19.9–50.8 in two clusters), all at
+    pitch_ok 0.56–0.73 and latencies −204 to −274 ms. With the **hint** (the median latency of the
+    last well-aligned passes, pitch_ok ≥ 0.5, tried as one more candidate), the last outlier (+231 ms)
+    lines up too (−239 ms, 31.6 at pitch_ok 0.38): every pass at −204 to −274 ms.
+  - **What holds the score down after that:** ~190 extra notes a pass (55 % of the 342 expected),
+    each costing half a missed note. Whether they're played or the stem's transcription missing notes
+    under the keyboards is open.
+- **Conclusion:**
+  - The count-in is now four beats at the played part's tempo, counted back from the beat the first
+    note lands on, with "one" high (`practice.count_in`). Click "on" uses it for the run-in too. The
+    grid stays the song-wide D60 one. Old click files are rebuilt (`CLICK_VERSION`).
+  - coach.py tries the candidates and the hint; Practice keeps the hint (`latency_hints` in
+    practice-state.json, cleared with the learned latency).
+  - The SHORTS panel shows the last pass in parts: NOTES (hit of expected), TIMING (within 25 ms),
+    EXTRAS, PITCH, a ✓ on each clean rule met, and "Next:" naming the furthest-off rule first.
+- **Not measured yet:**
+  - **The new count-in, by ear on the rig:** checked against the drums and in unit tests only.
+  - **The extras:** which of the ~190 are the owner's notes and which are the stem transcription's
+    misses. That decides whether extras should cost what they do on dense records.
+  - **Logged passes keep the scores they got:** the log isn't rewritten; the 12 kept passes' new
+    scores are in the CSVs.
+  - **Other songs:** the candidate alignment is checked on one dense riff; a sparse one gives one
+    strong peak and nothing changes.

@@ -271,3 +271,61 @@ def test_mpv_mixes_the_click_into_the_loop(tmp_path):
     starts = hits[np.insert(np.diff(hits) > sr * 0.1, 0, True)] / sr
     assert len(starts) >= 2 and np.allclose(np.diff(starts[:2]), 0.5, atol=0.005)
     assert 0.3 < m.max() < 0.4  # the click at its own level: the song's gain undone
+
+
+def _starts(path):
+    import wave
+    with wave.open(str(path)) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    hits = np.flatnonzero(np.abs(x) > 3000)
+    return x, hits[np.insert(np.diff(hits) > 4410, 0, True)] / 44100
+
+
+def test_the_count_in_counts_the_part_you_play_not_the_run_in(tmp_path):
+    """D63: In the Name of God's unison part 2 runs in on the part before, ~138 bpm, while the part
+    played is 126. The count-in is four beats at the played part's tempo, landing on the first note."""
+    run_in = [319.0 + 0.6 * i for i in range(5)]  # 100 bpm, ends 321.4
+    played = [322.0 + 0.5 * i for i in range(12)]  # 120 bpm from the first note
+    g = {"beats": run_in + played, "downbeats": played[::4], "first_note": 322.01}
+    counts, anchor = practice.count_in(g, 319.0, 322.01)
+    assert anchor == 322.0 and counts == [320.0, 320.5, 321.0, 321.5]
+    x, starts = _starts(practice.click_track(g, 319.0, 328.0, tmp_path / "c.wav", "count-in", sr=44100))
+    assert np.allclose(starts, counts, atol=0.002)
+
+    def crossings(t):
+        seg = x[int(round(t * 44100)):][:1000]
+        return np.count_nonzero(np.diff(np.sign(seg)) != 0)
+    assert crossings(320.0) > crossings(320.5) * 1.2  # "one" is the high click (1760 Hz, then 1320)
+    x, starts = _starts(practice.click_track(g, 319.0, 328.0, tmp_path / "d.wav", "on", sr=44100))
+    assert np.allclose(starts, counts + played, atol=0.002)  # no run-in tracker beats at all
+    assert practice.count_in(g, 321.2, 322.01)[0] == [321.5]  # a short run-in: the counts that fit
+
+
+def test_a_count_in_on_the_real_unison_grid_keeps_its_tempo():
+    """The cached grid for the unison's part 2 (its beats after the first note are within 24 ms of the
+    drums, D63): the count-in is 4 beats at ~126 bpm ending on the first beat."""
+    played = [516.6198, 517.0965, 517.5689, 518.0508, 518.5332, 519.0103, 519.4858, 519.9613, 520.4379]
+    g = {"beats": [510.88, 511.31, 511.74, 512.18] + played, "first_note": 516.6}
+    counts, anchor = practice.count_in(g, 510.8, 516.6)
+    period = np.diff(counts + [anchor])
+    assert len(counts) == 4 and np.allclose(period, period[0], atol=1e-3) and abs(60 / period[0] - 125.9) < 0.5
+
+
+def test_well_aligned_passes_feed_the_latency_hint(section):
+    """D63: a pass with pitch_ok >= 0.5 found the real latency; its value joins the hint that the next
+    scores try too. Badly aligned passes (pitch_ok 0.15) don't."""
+    seen = []
+
+    def scorer(wav, s, speed, latency_ms=None, hint_ms=None):
+        seen.append(hint_ms)
+        return {"score": 40.0, "clean": False, "hit": 9, "expected": 10, "extra": 1, "timing": {"within_25ms": 0.8},
+                "pitch_ok": [0.66, 0.15, 0.7][len(seen) - 1] if len(seen) <= 3 else 0.6,
+                "latency_ms": [-250.0, 231.0, -240.0][len(seen) - 1] if len(seen) <= 3 else -245.0}
+    p = make(section, scorer=scorer)
+    for _ in range(4):
+        p._learn_hint(p.scorer(None, {}, 1.0, hint_ms=(lambda h: sorted(h)[len(h) // 2] if h else None)(
+            p._state().get("latency_hints") or [])))
+    assert seen == [None, -250.0, -250.0, -240.0]
+    assert p._state()["latency_hints"] == [-250.0, -240.0, -245.0]
+    p.press("latency", "")
+    assert "latency_hints" not in p._state()
