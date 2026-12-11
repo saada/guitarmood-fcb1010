@@ -1,5 +1,6 @@
 """Every test runs against its own empty saved-guitars, covers and YouTube sign-in folders: never the owner's
-~/.config/guitarmood (a test that reads the active guitar must not depend on, or migrate, theirs)."""
+~/.config/guitarmood (a test that reads the active guitar must not depend on, or migrate, theirs). Songs,
+Sections, the pass log and Takes are tmp too: never ~/Projects/shorts/records or ~/Music/fcb-rig/shorts."""
 
 import pytest
 
@@ -19,3 +20,12 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_REMOTE_CACHE", str(base / "remote"))
     monkeypatch.delenv("GUITARMOOD_REMOTE_TOKEN", raising=False)  # always a random one
     monkeypatch.setenv("GUITARMOOD_HISTORY", str(base / "history"))  # never the owner's undo history
+    monkeypatch.setenv("GUITARMOOD_ONBOARDING", str(base / "onboarding.json"))  # GET STARTED's chip flag
+    # the songs, Sections, pass log and Takes GET STARTED reads (and any subprocess a test starts)
+    monkeypatch.setenv("SHORTS_SECTION", str(base / "shorts" / "section.json"))
+    monkeypatch.setenv("SHORTS_RECORDS", str(base / "records"))
+    from guitarmood.board import qr  # noqa: F401 - the rig repo on sys.path
+    import practice
+    import studio
+    monkeypatch.setattr(practice, "SECTION", base / "shorts" / "section.json")
+    monkeypatch.setattr(studio, "RECORDS", base / "records")

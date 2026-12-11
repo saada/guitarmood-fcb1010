@@ -36,6 +36,19 @@ Window {
     property bool fcbOpen: false
     property bool dropsOpen: false  // the drops & cuts log (health.py, drops.py)
     property bool historyOpen: false  // every change, undoable (history.py, D69)
+    property bool getStartedOpen: false  // GET STARTED: the first steps, ticked from disk (onboarding.py, D70)
+    function openFromGuide(action) {  // a GET STARTED step's button: its panel instead of the guide
+        getStartedOpen = false
+        if (action === "fcb") fcbOpen = true
+        else if (action === "guitars") guitarsOpen = true
+        else if (action === "studio") { shortsOpen = false; studioOpen = true }
+        else if (action === "shorts") shortsOpen = true
+        else if (action === "phone") { shortsOpen = true; shortsPanel.phoneOpen = true }
+        else if (action === "takes") takesOpen = true
+        else if (action === "cameras") camerasOpen = true
+        else if (action === "history") historyOpen = true
+        else if (action === "vibe") vibeOpen = true
+    }
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
@@ -111,6 +124,8 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.dropsOpen; onActivated: win.dropsOpen = false }
     Shortcut { sequence: "H"; enabled: !win.typing && !win.studioOpen; onActivated: win.historyOpen = !win.historyOpen }
     Shortcut { sequence: "Escape"; enabled: win.historyOpen; onActivated: win.historyOpen = false }
+    Shortcut { sequences: ["?", "F1"]; enabled: !win.typing && !win.studioOpen; onActivated: win.getStartedOpen = !win.getStartedOpen }
+    Shortcut { sequence: "Escape"; enabled: win.getStartedOpen; onActivated: win.getStartedOpen = false }
     Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
@@ -611,6 +626,18 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 16 * win.u
+                    Rectangle {  // GET STARTED, until its steps are done (or the chip is hidden)
+                        visible: !!getStarted && getStarted.chip
+                        implicitWidth: gsLabel.implicitWidth + 20 * win.u; implicitHeight: gsLabel.implicitHeight + 8 * win.u
+                        radius: height / 2
+                        color: Qt.alpha(win.c.accent, gsArea.containsMouse ? 0.32 : 0.18)
+                        border.width: Math.max(1, win.u); border.color: win.c.accent
+                        Text { id: gsLabel; anchors.centerIn: parent
+                               text: "GET STARTED " + (getStarted ? getStarted.done + "/" + getStarted.total : "")
+                               color: win.c.bright_foreground; font { family: rig.font; pixelSize: 12 * win.u; bold: true; letterSpacing: 0.8 * win.u } }
+                        MouseArea { id: gsArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.getStartedOpen = true }
+                    }
                     Text {
                         // No router = the pedal does not reach the rig: the loudest thing in the footer.
                         text: win.status.router === false ? "● FCB ROUTER DOWN: the pedal is not reaching the rig · " + (win.status.routerDetail || "")
@@ -676,7 +703,7 @@ Window {
                         }
                     }
                     Text {  // the key hints give way first when the footer is crowded
-                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · D drops · H history · Ctrl+Z undo · close to stop the rig"
+                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · D drops · H history · Ctrl+Z undo · ? get started · close to stop the rig"
                         color: win.c.dark_foreground
                         font { family: rig.font; pixelSize: 14 * win.u }
                         Layout.fillWidth: true
@@ -853,6 +880,7 @@ Window {
 
     // ------------------------------------------------------------------ shorts
     ShortsPanel {
+        id: shortsPanel
         anchors.fill: parent
         visible: win.shortsOpen
         c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
@@ -894,6 +922,14 @@ Window {
         visible: win.historyOpen
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.historyOpen = false
+    }
+
+    GetStartedPanel {
+        anchors.fill: parent
+        visible: win.getStartedOpen
+        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
+        onClose: win.getStartedOpen = false
+        onOpen: function (action) { win.openFromGuide(action) }
     }
 
     FcbSetupPanel {
