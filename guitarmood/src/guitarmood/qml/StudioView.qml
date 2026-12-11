@@ -5,7 +5,8 @@ import QtQuick.Layouts
 
 // STUDIO: add a song (picker or drop), its Backing is made while the rig is closed, and its Sections
 // are marked on the waveform: name the part and Claude proposes where it is, listen, drag the
-// markers, save. Saved Sections are Practice's library (SHORTS panel, bank 9 SW5).
+// markers, save. Saved Sections are Practice's library (SHORTS panel, bank 9 SW5). The markers snap onto
+// the song's steady beats once its grid is in (D68); Shift while dragging places one freely.
 Rectangle {
     id: view
     required property var c
@@ -19,6 +20,7 @@ Rectangle {
     readonly property var wave: studio.wave
     readonly property var play: studio.play
     readonly property var ask: studio.ask
+    readonly property var grid: studio.grid
     readonly property real duration: wave.duration > 0 ? wave.duration : (song.duration || 0)
 
     // the Section being edited ("" id = a new one)
@@ -30,6 +32,7 @@ Rectangle {
     property string remove: "guitar"
     readonly property bool hasDraft: first >= 0 && end > first
     property string appliedAsk: ""
+    property string proposalNote: ""  // how far Claude's markers moved onto the beat
 
     // the visible stretch of the song
     property real viewStart: 0
@@ -49,10 +52,17 @@ Rectangle {
         editId = s.id; nameBox.input.text = s.name; cue = s.cue; first = s.first_note; end = s.end
         bpm = s.bpm || 0; remove = s.remove || "guitar"; zoomToDraft()
     }
-    function useProposal(r) {
-        editId = ""; nameBox.input.text = r.name || ""; first = r.first_note; end = r.end; bpm = r.bpm || 0
-        cue = Math.max(0, first - runIn()); remove = r.remove || "guitar"; zoomToDraft()
+    function useProposal(r) {  // onto the beat where it's steady, like a dragged marker
+        editId = ""; nameBox.input.text = r.name || ""; bpm = r.bpm || 0
+        first = studio.snap(r.first_note); end = studio.snap(r.end)
+        cue = studio.snap(Math.max(0, first - runIn())); remove = r.remove || "guitar"
+        var moved = []
+        if (first !== r.first_note) moved.push("first note " + signed(first - r.first_note))
+        if (end !== r.end) moved.push("end " + signed(end - r.end))
+        proposalNote = moved.length ? "moved onto the beat: " + moved.join(", ") : ""
+        zoomToDraft()
     }
+    function signed(d) { return (d >= 0 ? "+" : "−") + Math.abs(d).toFixed(2) + " s" }
     function zoomTo(a, b) {
         var span = Math.max(3, b - a)
         viewStart = Math.max(0, a); viewEnd = Math.min(Math.max(duration, 1), viewStart + span)
@@ -61,10 +71,12 @@ Rectangle {
         if (hasDraft) { var a = Math.max(0, cue >= 0 ? cue : first) ; var pad = (end - a) * 0.12 + 2; zoomTo(a - pad, end + pad) }
     }
     function wholeSong() { viewStart = 0; viewEnd = Math.max(1, duration) }
-    function setMarker(which, t) {
+    // free: exactly at t (Shift-drag, − / +); else onto the nearest steady beat if one is near
+    function setMarker(which, t, free) {
         t = Math.max(0, Math.min(duration, t))
+        if (!free) t = studio.snap(t)
         if (which === "cue") cue = Math.min(t, first >= 0 ? first : t)
-        else if (which === "first") { first = t; if (cue < 0 || cue > t) cue = Math.max(0, t - runIn()); if (end >= 0 && end <= t) end = Math.min(duration, t + 1) }
+        else if (which === "first") { first = t; if (cue < 0 || cue > t) cue = studio.snap(Math.max(0, t - runIn())); if (end >= 0 && end <= t) end = Math.min(duration, t + 1) }
         else { end = Math.max(t, first >= 0 ? first + 0.5 : t) }
     }
     function save(thenPractice) {
@@ -75,7 +87,12 @@ Rectangle {
     onWaveChanged: if (wave.id && viewEnd <= 1.01) wholeSong()
     Connections {
         target: studio
-        function onSongChanged() { if (studio.song.id !== view.lastSong) { view.lastSong = studio.song.id; view.clearDraft(); view.wholeSong() } }
+        function onSongChanged() {
+            if (studio.song.id === view.lastSong) return
+            view.lastSong = studio.song.id; view.clearDraft(); view.wholeSong()
+            var start = (studio.song.sections || []).filter(function (s) { return s.id === studio.startSection })
+            if (start.length) Qt.callLater(view.load, start[0])  // once the song's wave (and duration) is in
+        }
         function onAskChanged() {  // a fresh proposal fills an empty draft by itself
             var a = studio.ask
             if (a.state === "done" && a.id !== view.appliedAsk) {
@@ -268,7 +285,10 @@ Rectangle {
                     property var peaks: view.wave.peaks || []
                     property var guitar: view.wave.guitar || []
                     property real rate: view.wave.rate || 20
+                    property var beats: view.grid.beats || []
+                    property var bars: view.grid.bars || []
                     onPeaksChanged: requestPaint()
+                    onBeatsChanged: requestPaint()
                     onWidthChanged: requestPaint()
                     onHeightChanged: requestPaint()
                     Connections { target: view; function onViewStartChanged() { canvas.requestPaint() } function onViewEndChanged() { canvas.requestPaint() } }
@@ -285,9 +305,32 @@ Rectangle {
                             if (h > 0.5) ctx.fillRect(x, mid - h, 1, 2 * h)
                         }
                     }
+                    function ticks(ctx) {  // the steady beats (short ticks) and the kick's likely bar 1s, where there's room
+                        var span = view.viewEnd - view.viewStart, px = width / Math.max(0.001, span)
+                        var beat = view.grid.beat || 0, tick = 6 * view.u
+                        if (!beats.length || beat * px < 4) return
+                        ctx.fillStyle = view.c.foreground
+                        ctx.globalAlpha = 0.45
+                        for (var i = 0; i < beats.length; i++) {
+                            var t = beats[i][0]
+                            if (t < view.viewStart || !beats[i][1]) continue
+                            if (t > view.viewEnd) break
+                            var x = Math.round((t - view.viewStart) * px)
+                            ctx.fillRect(x, 0, 1, tick); ctx.fillRect(x, height - tick, 1, tick)
+                        }
+                        for (var j = 0; j < bars.length; j++) {
+                            if (bars[j] < view.viewStart) continue
+                            if (bars[j] > view.viewEnd) break
+                            var bx = Math.round((bars[j] - view.viewStart) * px), w = Math.max(1, Math.round(view.u))
+                            ctx.globalAlpha = 0.10; ctx.fillRect(bx, 0, 1, height)
+                            ctx.globalAlpha = 0.55; ctx.fillRect(bx, 0, w, 2 * tick); ctx.fillRect(bx, height - 2 * tick, w, 2 * tick)
+                        }
+                        ctx.globalAlpha = 1
+                    }
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.reset()
+                        ticks(ctx)
                         ctx.globalAlpha = guitar.length ? 0.45 : 0.85
                         envelope(ctx, peaks, view.c.accent, 1)
                         ctx.globalAlpha = 0.85
@@ -297,7 +340,7 @@ Rectangle {
                 Text { anchors.centerIn: parent; visible: !(view.wave.peaks || []).length; text: "reading the waveform…"; color: view.c.muted
                        font { family: view.fontFamily; pixelSize: 13 * view.u } }
                 Row {  // the legend
-                    anchors { right: parent.right; bottom: parent.bottom; margins: 8 * view.u }
+                    anchors { right: parent.right; bottom: parent.bottom; margins: 8 * view.u; bottomMargin: 14 * view.u }
                     spacing: 10 * view.u
                     visible: (view.wave.guitar || []).length > 0
                     Repeater {
@@ -386,7 +429,7 @@ Rectangle {
                         anchors.margins: -4 * view.u
                         cursorShape: Qt.SizeHorCursor
                         preventStealing: true
-                        onPositionChanged: function (m) { if (pressed) view.setMarker(mk.which, waveBox.xt(mapToItem(waveBox, m.x, 0).x)) }
+                        onPositionChanged: function (m) { if (pressed) view.setMarker(mk.which, waveBox.xt(mapToItem(waveBox, m.x, 0).x), !!(m.modifiers & Qt.ShiftModifier)) }
                     }
                 }
                 Marker { which: "cue"; t: view.cue; hue: view.c.muted; label: "CUE" }
@@ -405,10 +448,20 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 8 * view.u
                 Text { text: view.fmt(view.viewStart); color: view.c.muted; font { family: view.fontFamily; pixelSize: 11 * view.u } }
-                Item { Layout.fillWidth: true }
+                Text {  // the beat grid: what snapping does here
+                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                    elide: Text.ElideRight
+                    text: ({ loading: "finding the beat… (markers snap once it's in)",
+                             failed: "no beat grid: markers go where they're put",
+                             ready: (view.grid.beats || []).length
+                                    ? "snaps to steady beats (" + Math.round(100 * (view.grid.steady_share || 0)) + " %) · tall tick = bar 1? · Shift-drag: free"
+                                    : "no steady beat found: markers go where they're put" })[view.grid.state] || ""
+                    color: view.c.muted
+                    font { family: view.fontFamily; pixelSize: 11 * view.u }
+                }
                 Btn { text: "WHOLE SONG"; onHit: view.wholeSong() }
                 Btn { text: "ZOOM TO SECTION"; enabledB: view.hasDraft; onHit: view.zoomToDraft() }
-                Item { Layout.fillWidth: true }
+                Item { Layout.fillWidth: true; Layout.preferredWidth: 1 }
                 Text { text: view.fmt(view.viewEnd); color: view.c.muted; font { family: view.fontFamily; pixelSize: 11 * view.u } }
             }
 
@@ -454,15 +507,21 @@ Rectangle {
                     RowLayout {
                         required property var modelData
                         readonly property real t: modelData[0] === "cue" ? view.cue : modelData[0] === "first" ? view.first : view.end
+                        readonly property string place: view.grid.state === "ready" && t >= 0 ? studio.place(t) : ""
                         Layout.fillWidth: true
                         spacing: 4 * view.u
                         Column {
                             Layout.fillWidth: true
                             Caption { text: modelData[1]; color: view.c[modelData[2]]; width: parent.width; elide: Text.ElideRight }
-                            Text { text: view.fmt(t); color: view.c.bright_foreground; font { family: view.fontFamily; pixelSize: 16 * view.u; bold: true } }
+                            Row {
+                                spacing: 6 * view.u
+                                Text { id: tVal; text: view.fmt(t); color: view.c.bright_foreground; font { family: view.fontFamily; pixelSize: 16 * view.u; bold: true } }
+                                Text { anchors.baseline: tVal.baseline; text: place === "bar" ? "on the beat · bar 1?" : place === "beat" ? "on the beat" : ""
+                                       color: view.c.green; font { family: view.fontFamily; pixelSize: 11 * view.u } }
+                            }
                         }
-                        Btn { text: "−"; enabledB: t >= 0; onHit: view.setMarker(modelData[0], t - 0.1) }
-                        Btn { text: "+"; enabledB: t >= 0; onHit: view.setMarker(modelData[0], t + 0.1) }
+                        Btn { text: "−"; enabledB: t >= 0; onHit: view.setMarker(modelData[0], t - 0.1, true) }
+                        Btn { text: "+"; enabledB: t >= 0; onHit: view.setMarker(modelData[0], t + 0.1, true) }
                         Btn { text: "◉ HERE"; hue: view.c[modelData[2]]; onHit: view.setMarker(modelData[0], view.play.pos) }
                     }
                 }
@@ -492,7 +551,7 @@ Rectangle {
                     if (a.state === "running") return "Claude is looking for \"" + a.part + "\" · " + Math.floor(a.elapsed / 60) + ":" + String(a.elapsed % 60).padStart(2, "0")
                                                    + (a.log && a.log.length ? " · " + a.log[a.log.length - 1] : "")
                     if (a.state === "done") return "\"" + a.part + "\" (" + (a.result.confidence || "?") + "): " + fmt(a.result.first_note) + "–" + fmt(a.result.end)
-                                                   + " · " + (a.result.why || "")
+                                                   + (view.proposalNote ? " (" + view.proposalNote + ")" : "") + " · " + (a.result.why || "")
                     if (a.state === "failed") return "Claude couldn't place \"" + a.part + "\": " + a.error
                     return "Cancelled."
                 }
