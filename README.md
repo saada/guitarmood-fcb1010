@@ -348,6 +348,14 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    passes only: it hasn't heard your real playing yet. In unisons, a keyboard note Demucs left in the
    stem counts as one to play. `uv run coach.py score DI.wav SECTION.json SPEED` scores a WAV from a shell, and
    the last 12 passes' DI are kept in `~/Music/fcb-rig/shorts/passes/`.
+   **Am I getting better?** **PROGRESS** (`P`, or SHORTS → PROGRESS; experiments D72) reads the pass log: your
+   day streak, minutes played a day over four weeks, and each Section's personal bests (the fastest clean
+   pass, the best score). Per Section it charts score, timing and pitch a day, as the median at the speed
+   you played most that day. A pass that sets a best says so in the toast ("New best: clean at 85 %"), and
+   the phone shows the Section's best and the streak. Scores only compare under one score rule. A pass
+   scored under an older rule is scored again from its kept DI, quietly, while the rig is up and Practice
+   is idle (`practice-rescore.jsonl`, the log itself is never rewritten). One whose DI is gone counts in
+   minutes and the streak only.
    **What does the record play here?** **NOTES** (`N`, or SHORTS → NOTES; experiments D61) shows the Section as
    seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, and while
    Practice plays, the tab scrolls under a playhead at the loop's speed. Otherwise drag it to read ahead.

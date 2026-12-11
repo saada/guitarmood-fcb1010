@@ -19,6 +19,7 @@ Rectangle {
     signal openCameras()
     signal openTakes()
     signal openNotes()
+    signal openProgress()
 
     color: Qt.alpha(c.darker_background, 0.92)
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
@@ -306,6 +307,8 @@ Rectangle {
                             Text { visible: !!verdict.p && verdict.p.pitch_ok !== undefined && verdict.p.pitch_ok !== null
                                    text: verdict.p && verdict.p.pitch_ok !== null && verdict.p.pitch_ok !== undefined ? "PITCH   " + Math.round(100 * verdict.p.pitch_ok) + " % of hits on the right note" : ""
                                    color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
+                            Text { visible: !!verdict.p && !!verdict.p.best; text: verdict.p && verdict.p.best ? verdict.p.best : ""
+                                   color: panel.c.green; font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: true } }
                             Text { visible: verdict.next !== ""; text: verdict.next; width: 360 * panel.u; wrapMode: Text.WordWrap
                                    color: panel.c.cyan; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
                             Text { text: "Score: notes hit (a wrong note counts a quarter), scaled by timing. Clean = NOTES and TIMING ✓."
@@ -358,6 +361,7 @@ Rectangle {
                 Btn { text: "STUDIO  (⇧S)"; hue: panel.c.yellow; onHit: panel.openStudio() }
                 Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
                 Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
+                Btn { text: "PROGRESS  (P)"; hue: panel.c.green; onHit: panel.openProgress() }
                 Btn { text: "CAMERAS"; hue: panel.c.yellow; onHit: panel.openCameras() }
                 Btn { text: remote && remote.state.on ? "PHONE · ON" : "PHONE"; hue: panel.c.green
                       primary: !!(remote && remote.state.on); onHit: panel.phoneOpen = true }

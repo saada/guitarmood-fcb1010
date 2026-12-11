@@ -3050,3 +3050,115 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - "Picked" means `active` was written. A user who keeps the JP70 never writes it until they click
     the JP70 in GUITARS.
 
+## D72 — PROGRESS: is practice paying off, per Section and overall, under one score rule
+- **Question:** Practice logs every scored pass (`practice-log.jsonl`), but nothing shows the owner
+  whether they're getting better. Can GuitarMood show it per Section (best clean speed, score, timing and
+  pitch over days, passes and minutes) and overall (minutes a day, a streak, personal bests), and say so
+  the moment a pass sets a best? The catch: the score rule changed twice on the owner's first day (D63's
+  alignment, D65's free extras), the log lines don't say which rule scored them, and old and new scores
+  aren't comparable.
+- **Design:**
+  - **The rule is recorded from now on.** `coach.RULE = 3` (1 = D59/D60, 2 = D63, 3 = D65) is in every
+    score, and Practice logs it with the pass's length (`"rule"`, `"seconds"`), and `"best"` when the
+    pass set one. All three are additive. `progress.RULE` must equal `coach.RULE` (a test parses coach.py).
+  - **Old-rule passes are scored again from their kept DI, not shown as "old rule" and dropped.** The
+    owner's whole history so far is old-rule, and it's the baseline every later day is compared with.
+    Dropping it would leave the trends empty and make the first pass under the new rule a "best" against
+    nothing. The DI of the last 12 passes per Section is kept, so most of it can be scored again for
+    about 1.2 s of quiet CPU a pass. `progress.rescore` does it with Practice's own background scorer
+    (`practice_coach.default_scorer`: one math thread, idle class, D66) and Practice's latency hint
+    (D63), oldest first, one pass at a time. It writes `practice-rescore.jsonl` beside the log, and the
+    log is never rewritten. It runs only while GuitarMood runs the rig and Practice is idle: not while
+    the loop plays, a pass is being scored or a Take records, checked before each pass. With no router
+    (an offscreen render, `GUITARMOOD_NO_RIG`) it never runs. A pass whose DI is gone stays old-rule:
+    it counts in passes, minutes and the streak, never in a trend or a best. A pass that can't be scored
+    again (its Section deleted or marked again, a bar loop with no cached grid) is noted and not retried.
+  - **Which DI is which pass:** Practice writes a pass's DI just before scoring it and scores one pass
+    at a time, so a line's DI is the newest WAV of its Section stamped after the line before it.
+  - **Personal bests** (`progress.best_news`), only against passes of the same Section and bar loop
+    under the same rule: clean at a speed no clean pass reached ("New best: clean at 85 %"), or the top
+    score at a speed played before ("New best at 85 %: 62 (was 58)"). The toast's border turns green, SHORTS'
+    verdict shows it, and the phone shows the Section's best and the streak.
+  - **Days** are the local date of each line's `t` (Practice writes local time), so a session over
+    midnight counts on both days. The streak runs up to today, or up to yesterday until today has a pass.
+  - **A trend point** is a day's median at the speed most of that day's passes were played at (a tie
+    goes to the faster one), labelled with that speed. A median over mixed speeds would show moving up
+    a speed as getting worse. Whole-Section passes only: a bar loop counts in passes and minutes.
+  - **Reading is incremental:** `progress.JsonLines` re-reads a file only when its size or mtime moved,
+    and then only the bytes it hasn't read (a half-written line waits). A replaced or shrunk file is read
+    from the top. The merge with the rescores converts only new passes.
+  - **UI:** the PROGRESS panel (`P`, SHORTS → PROGRESS, `GUITARMOOD_PANEL=progress`). Three tiles (day
+    streak, last 7 days, all time), minutes a day over four weeks as columns, a PERSONAL BESTS line per
+    Section, then per Section its tiles and three small line charts (score, timing within 25 ms, pitch),
+    each one series on a 0–100 axis with hairline gridlines and a hover readout. The rescoring status and
+    which passes are left out are said in words at the top.
+- **Method:**
+  - **The owner's real log, read only:** `progress.summary` and `progress.pending` on
+    `~/Music/fcb-rig/shorts/practice-log.jsonl`.
+  - **Rescoring the owner's passes** as GuitarMood would (`d72/rescore_bench.py`), on a copy of the
+    shorts folder in /tmp, with the rig down, at idle priority on one thread. Raw: `d72/rescore.csv`.
+  - **The cost of reading** (`d72/read_cost.py`): the real log, and its lines repeated to 1,000 and
+    10,000 passes (simulated sizes). Raw: `d72/read-cost.csv`.
+  - **Tests:** `tests/test_progress.py`, 15 tests on synthetic logs in tmp: incremental reading (a
+    half-written line, a replaced file), days and streaks over midnight in local time, mixed speeds, bests
+    per rule version and scope, the best-news wording, rescoring (matching DI to lines, the hint,
+    stopping while busy, errors not retried), Practice logging the rule and saying a best, `coach_status`
+    and the bridge as QML reads it, and the bridge rescoring only with a rig and Practice idle.
+    `conftest.py` sets `GUITARMOOD_RESCORE=0`.
+  - **Offscreen renders** at 900x600 and 1920x1080: the real log as it is, the real log with the
+    13 rescores applied (a copy in /tmp), and a simulated 150-pass, 14-day log (`d72/demo_log.py`).
+- **Result:**
+  - **The owner's log:** 18 passes, all on Dec 10 between 19:51 and 20:13, all scored under rule 1
+    (D63 merged at 20:30). 17 are unison part 1 (4 at 85 %, 1 at 95 %, 12 at 100 %) and 1 is unison part 2
+    at 80 %. 16.2 minutes of scored passes, a 1-day streak. 13 of the 18 still have their DI; the 5 oldest
+    (19:55–20:00) were pruned when the 12-per-Section limit was reached. The matching paired all 13
+    correctly (each WAV stamped 2–4 s before its line).
+  - **Rescored:** 13 passes, 14.9 s of CPU in all (1.12–1.27 s each), 15.1 s wall. Unison part 1 under
+    rule 1 scored 19.9–50.8 (median 23.2 at 100 %); under rule 3 it scores 38.3–66.8 (median 58.0 at 100 %).
+    The two clusters of the old scores were alignment, not playing (D63). Part 2's one pass: 26.6 → 30.0.
+    The scores match D65's `rescore-final.csv` within 0.5 except 20261210-200930, which D65 scored without the hint
+    (27.5) and the hint lifts to 38.3 (pitch_ok 0.18 → 0.38).
+  - **What the trend shows:** one day only, so no trend across days yet. Within the evening the score was
+    flat: a median of 58.1 over the first five passes at 100 % and 57.8 over the last six. No pass was
+    clean. The nearest was 20:10:24 (hit 91.8 % against 93 %, 74.7 % within 25 ms against 75 %), and the
+    best hit share was 92.9 %. So the first clean pass at 100 % is close, and when it comes it will be
+    announced as a best.
+  - **The cost of reading:**
+
+    | Passes | Log | First read + summary | Refresh, nothing changed | Refresh after one more pass | Full json parse |
+    |---|---|---|---|---|---|
+    | 18 (real) | 77 kB | 0.7–1.0 ms | 0.014 ms (a stat) | 0.16 ms | 0.5 ms |
+    | 1,000 (simulated) | 3.9 MB | 33–41 ms | 0.014 ms | 0.46 ms | 28 ms |
+    | 10,000 (simulated) | 39 MB | 351–367 ms | 0.014 ms | 3.8 ms | 307 ms |
+
+    Before the merge was made incremental, a refresh after one more pass took 56 ms at 10,000 passes.
+    Practice's best check runs on its scoring thread, not the UI's.
+  - **Renders:** at both sizes nothing is clipped, and the Close button sits inside the modal. At
+    900x600 the content scrolls and the three trend charts stay side by side. The real log reads "18
+    passes from an older rule … 13 are waiting to be scored again, 5 no longer have their recording".
+    With the rescores applied it reads part 1's best score 67 at 100 % and a single day's point per chart.
+  - Tests: 15 new, and the suite passes (490). One of three full runs at idle priority failed only
+    `test_tuner.py::test_the_live_tuner_reads_a_capture`, the flake D65 noted.
+- **Conclusion:**
+  - PROGRESS ships, with old-rule passes scored again from their kept DI. The owner's first evening
+    becomes the baseline: 58 at 100 %, not clean yet. The 5 passes with no DI are only minutes.
+  - Bump `coach.RULE` and `progress.RULE` together whenever the score or "clean" changes. The kept DI of
+    the last passes is then rescored the same way, and the rest drop out of the trends.
+  - The log stays append-only. New fields are additive (`rule`, `seconds`, `best`).
+- **Not measured yet:**
+  - **Rescoring on the live rig:** the bench ran with the rig down. D66 measured the same scorer, one
+    pass at a time, as costing the rig nothing measurable. It starts 30 s after GuitarMood does and looks
+    again every 2 minutes.
+  - **A trend across days:** the owner has practised on one day. The charts were checked on simulated
+    data only (`demo_log.py`: drawn scores, not playing).
+  - **Is the median at the day's main speed the right summary?** A day split evenly between two speeds
+    shows only the faster. Days with too few passes (1–2) give a noisy point. Each point says how many
+    passes it is.
+  - **Minutes** are scored passes only. A pass listened to, skipped while the last one was still being
+    scored, or played during a Take isn't counted, so practice time reads low.
+  - **SHORTS still shows the logged score** of an old-rule pass (its last pass reads 22 while PROGRESS
+    reads the same pass's rescore). It's right from the next pass on.
+  - **A 10,000-pass log** takes ~0.35 s on the UI thread when GuitarMood starts. That's years away at
+    today's pace, but `practice.coach_status` already parses the whole log on each SHORTS refresh
+    (307 ms at that size) and would need the same incremental reader.
+  - **The `P` key** was checked by the renders and the shortcut list, not by a key pressed offscreen.

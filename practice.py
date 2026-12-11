@@ -58,6 +58,7 @@ import time
 from pathlib import Path
 
 import practice_coach as pc  # noqa: E402 - beside this file, on sys.path with it
+import progress  # noqa: E402 - PROGRESS's reading of the pass log (D72)
 
 SHORTS_BANK = 9
 SWITCHES = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}  # SW5 idle: the next Section
@@ -176,7 +177,7 @@ def coach_status(section_path=None, history=40):
     out = {"click": state.get("click", "off"), "trainer": bool(state.get("trainer", False)),
            "latency_ms": state.get("latency_ms"),
            "clean_run": CLEAN_RUN, "clean_rule": CLEAN_RULE, "bars": [], "steady": False, "grid": False, "loop": None, "passes": [],
-           "speed": None}
+           "speed": None, "progress": {"best": "", "streak": 0}}
     try:
         s = load_section(path)
     except SectionError:
@@ -198,9 +199,14 @@ def coach_status(section_path=None, history=40):
             continue
         if e.get("key") == key:
             out["passes"].insert(0, {k: e.get(k) for k in ("t", "speed", "loop", "score", "clean", "hit", "expected",
-                                                            "extra", "pitch_ok", "timing", "bars")})
+                                                            "extra", "pitch_ok", "timing", "bars", "best")})
             if len(out["passes"]) >= history:
                 break
+    try:  # the Section's best and the day streak, under the current score rule (PROGRESS, D72)
+        out["progress"] = progress.section_brief(progress.passes(path.with_name("practice-log.jsonl")),
+                                                 current_id(s, path) or key)
+    except Exception:  # noqa: BLE001 - the panel shows the rest
+        out["progress"] = {"best": "", "streak": 0}
     return out
 
 
@@ -917,7 +923,13 @@ class Practice:
         entry = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "section": current_id(now["section"], self.section_path),
                  "name": now["section"]["name"], "key": now["key"], "speed": speed, "loop": now["loop"],
                  **{k: r.get(k) for k in ("score", "clean", "expected", "hit", "missed", "extra", "timing", "pitch_ok",
-                                          "latency_ms", "bars")}}
+                                          "latency_ms", "bars", "rule", "seconds")}}
+        try:  # a personal best under the same score rule, said with the score (D72)
+            best = progress.best_news(progress.passes(self.log_path), entry)
+        except Exception:  # noqa: BLE001 - a nicety: the pass is logged either way
+            best = ""
+        if best:
+            entry["best"] = best
         try:
             with self.log_path.open("a") as f:
                 f.write(json.dumps(entry) + "\n")
@@ -940,7 +952,7 @@ class Practice:
                     text = f"{CLEAN_RUN} clean at full speed: SW4 records a Take"
             else:
                 text += f" · {self._clean_run}/{CLEAN_RUN} at {pct(speed)}"
-        self.notify(f"Pass · {text}")
+        self.notify(f"Pass · {text}" + (f" · {best}" if best else ""))
 
     def _coach_press(self, action, arg):
         if action == "click":

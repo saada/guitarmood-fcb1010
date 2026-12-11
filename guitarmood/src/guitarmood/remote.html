@@ -161,6 +161,7 @@ body.expired main, body.expired nav { display: none; }
     <div id="score"><b>—</b><span></span></div>
     <div class="lines" id="lines"></div>
     <div id="next"></div>
+    <div class="hint" id="best"></div>
     <svg id="spark" viewBox="0 0 300 64" preserveAspectRatio="none"></svg>
     <div class="hint">Score: notes hit (a wrong note counts a quarter), scaled by timing. Clean = NOTES and TIMING ✓.</div>
   </div>
@@ -321,6 +322,12 @@ function render(s) {
     $("#lines").innerHTML = v.lines.map((l) => '<div><span>' + l[0] + '</span><span class="' + (l[2] ? "ok" : "") + '">' + esc(l[1]) + "</span></div>").join("");
     $("#next").textContent = v.next;
   }
+  // the Section's best and the day streak (PROGRESS, D72); a best this pass set, said first
+  const pg = co.progress || {}, bits = [];
+  if (p && p.best) bits.push(p.best);
+  if (pg.best) bits.push("Best: " + pg.best);
+  if (pg.streak) bits.push(pg.streak + "-day streak");
+  $("#best").textContent = bits.join(" · ");
   spark(co.passes || []);
   // the bars
   const bars = co.bars || [], lp = co.loop;
