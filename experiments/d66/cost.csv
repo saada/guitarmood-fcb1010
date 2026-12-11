@@ -1,0 +1,18 @@
+label,exit,wall_s,cpu_s,cores_avg,peak_threads,peak_rss_mb
+as practice runs it,0,4.22,8.18,1.94,19,322
+1 thread,0,1.36,1.33,0.98,3,298
+as practice runs it,0,1.51,5.68,3.76,3,301
+1 thread,0,1.31,1.28,0.98,3,298
+start + import librosa only,0,0.5,0.51,1.02,19,43
+score: old (nice 19),0,3.72,7.67,2.06,19,322
+score: quiet (D66),0,1.21,1.18,0.98,3,297
+grid: old (nice 19),0,3.47,7.58,2.18,19,345
+grid: quiet (D66),0,1.06,1.04,0.99,3,315
+score: old (nice 19),0,1.26,5.66,4.49,3,300
+score: quiet (D66),0,1.16,1.13,0.98,3,297
+grid: old (nice 19),0,1.16,5.53,4.78,3,320
+grid: quiet (D66),0,1.06,1.0,0.95,3,316
+score: old (nice 19),0,1.36,5.7,4.19,3,301
+score: quiet (D66),0,1.31,1.25,0.96,3,297
+grid: old (nice 19),0,1.41,4.95,3.5,3,320
+grid: quiet (D66),0,1.11,1.08,0.97,3,316

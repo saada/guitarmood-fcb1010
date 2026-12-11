@@ -329,3 +329,55 @@ def test_well_aligned_passes_feed_the_latency_hint(section):
     assert p._state()["latency_hints"] == [-250.0, -240.0, -245.0]
     p.press("latency", "")
     assert "latency_hints" not in p._state()
+
+
+def test_a_pass_waits_while_a_take_records_then_is_scored(section):
+    """D66: a Take alone runs while it records. The pass's audio is saved at once (the capture keeps only
+    a rolling window), its score waits until the Take is done."""
+    scored = []
+
+    def scorer(wav, sec, speed, latency_ms=None, hint_ms=None):
+        scored.append(wav)
+        return {"score": 50, "clean": False, "expected": 8, "hit": 7, "missed": 1, "extra": 0,
+                "timing": {"mean_ms": 3, "abs_ms": 9, "within_25ms": 0.8}, "bars": [], "latency_ms": -24.0,
+                "latency_confidence": 0.01, "pitch_ok": 0.2}
+    p = make(section, scorer=scorer)
+    p.capture = LoudCapture()
+    p.take = {"n": 1, "state": "recording"}
+    s = json.loads(section.read_text())
+    now = {"section": {**s, "cue": 321.0, "end": 322.0}, "a": 321.0, "first": 321.0, "b": 322.0}
+    assert p._scoring.acquire(blocking=False)
+    t = threading.Thread(target=p._score, args=(now, 0.0, 1.0, 0.5), daemon=True)
+    t.start()
+    wait_for(lambda: any(p.passes_dir.rglob("*.wav")), timeout=5)
+    time.sleep(1.2)
+    assert scored == []  # saved, not scored: the Take is still recording
+    p.take["state"] = "stopping"
+    time.sleep(1.0)
+    assert scored == []
+    p.take = None
+    wait_for(lambda: len(scored) == 1, timeout=5)
+    t.join(5)
+    assert p._scoring.acquire(blocking=False)  # released for the next pass
+    p.close()
+
+
+def test_background_analysis_runs_on_one_thread_at_idle_priority(monkeypatch, tmp_path):
+    """D66: the scorer and the grid run as quiet background work: one math thread, nice 19, and the
+    idle scheduling class where chrt exists."""
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append((cmd, kw.get("env") or {}))
+        out = json.dumps(GRID) + "\n" if "grid" in cmd else json.dumps({"score": 1})
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(pc.subprocess, "run", run)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/" + name)
+    pc.default_scorer(tmp_path / "x.wav", {"cue": 1.0, "end": 2.0}, 1.0)
+    pc.fetch_grid({"record": "/x/song.flac", "cue": 1.0, "end": 2.0}, tmp_path, run=run)
+    assert len(seen) == 2
+    for cmd, env in seen:
+        assert cmd[:6] == ["chrt", "-i", "0", "nice", "-n", "19"]
+        assert all(env.get(k) == "1" for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS"))
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert pc.quiet(["x"]) == ["nice", "-n", "19", "x"]  # no chrt: nice alone

@@ -857,6 +857,10 @@ class Practice:
             return  # still scoring the last one: this one goes unscored
         threading.Thread(target=self._score, args=(now, t0, t1, speed), daemon=True, name="practice-score").start()
 
+    def recording(self):
+        t = self.take
+        return bool(t) and t["state"] in ("recording", "stopping")
+
     def _score(self, now, t0, t1, speed):
         try:
             time.sleep(0.4)  # the pass's last samples arrive
@@ -868,6 +872,8 @@ class Practice:
             wav = pc.write_wav(folder / f"{time.strftime('%Y%m%d-%H%M%S')}.wav", x)
             for old in sorted(folder.glob("*.wav"))[:-PASSES_KEPT]:
                 old.unlink(missing_ok=True)
+            while self.recording():  # a Take started: it alone runs until it's done; the pass waits, saved (D66)
+                time.sleep(0.5)
             pinned = self._state().get("latency_ms")
             hints = self._state().get("latency_hints") or []
             hint = round(sorted(hints)[len(hints) // 2], 1) if hints and pinned is None else None
