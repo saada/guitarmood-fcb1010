@@ -292,6 +292,9 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
    calibrate the expression pedals, then press every switch and rock both pedals to check it. It puts the
    universal address map on the pedal; every layout change after that is software, so you never do this again.
    (A pedal that was set up before is recognised the first time you press a switch.)
+   The rest of the way to a first scored pass and a kept Take is **GET STARTED** (the footer chip, **?** or **F1**):
+   pick your guitar, add a song, let its Backing render, save a Section, play a pass, keep a Take. Each step
+   ticks itself off from what GuitarMood finds on disk, and its button opens the panel that does it (experiments D70).
 3. **Real-time audio:** add your user to the `realtime` group (`realtime-privileges`) and log out and back in. `~/.config/pipewire/jack.conf` turns rtkit off for JACK apps, because rtkit's 200 ms cap kills Qtractor.
 4. **Gain staging:** set the Scarlett's monitor knob to your loudest comfortable level. The Linux output (sink) stays at 100 %. Play Spotify or YouTube at 100 %: the guitar is levelled to sit just above it.
 

@@ -3003,3 +3003,50 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     GitHub, only against the fake.
   - Undo restores the saved Section. Markers dragged in STUDIO but not yet saved stay as they are.
 
+## D70 — GET STARTED: from nothing to a scored pass and a kept Take, ticked from disk
+- **Question:** GuitarMood has grown a dozen panels: the pedal setup, GUITARS, STUDIO, SHORTS, TAKES,
+  the phone remote. A new user (or the owner after a reinstall) has no path through them. Can a guide
+  show where they are, from what is on disk alone, so it never asks "did you do this?" and never lies?
+- **Design:** `onboarding.py` turns the rig's own files into eight steps, each with a title, a one-line
+  why, a detail, and the panel that does it. Seven are required, and the phone remote is optional:
+  - pedal: `fcb-setup.json` exists (the guide's press test, ALREADY DONE, or the router decoding the
+    universal map);
+  - guitar: `guitars/active` is written, and it's the JP70 reference or its profile (its selected
+    voice) has a calibration. With no `active`, the JP70 plays by default, which isn't a choice;
+  - song, Backing, Section: audio in RECORDS, a `backing/<song>.*.flac` for a song still there (queued
+    jobs shown), and `sections/*.json`;
+  - pass: `practice-log.jsonl` has an entry with a numeric score;
+  - Take: a Section folder under `takes/` has a `keeper` link. A Take recorded but not kept sends the
+    button to TAKES instead of SHORTS;
+  - phone: a phone connected now, or a phone copy of a Take in the remote cache.
+  - Only globs, stats and small JSON reads. The pass log is re-read only when its size or mtime changes.
+  - **UI:** the GET STARTED panel (`?` or F1, `GUITARMOOD_PANEL=getstarted`) has a tick or number per
+    step, highlights the next required one, and each button opens that step's panel and closes the
+    guide. Below the steps, GOOD TO KNOW lists HISTORY, VIBE and CAMERAS. A footer chip "GET STARTED
+    3/7" shows until every required step is done. When they are, the panel says so and offers to hide
+    the chip for good, so it stays gone if a step un-ticks later. That choice is the only flag
+    stored, as `onboarding.json` beside `fcb-setup.json` (`GUITARMOOD_ONBOARDING`).
+- **Method:** `tests/test_onboarding.py`, 13 tests over a tmp tree:
+  - empty means nothing done and the pedal next;
+  - adding each artefact in turn ticks exactly its step and moves "next" on;
+  - the edge cases: an uncalibrated guitar, a Backing for a deleted song, an unscored pass, a Take
+    not kept, a live phone, an unreadable folder;
+  - the flag's path, env override and a broken file;
+  - the bridge (redraws only on change, the chip rule), and a QML component reading the steps.
+  - `conftest.py` now also points `SHORTS_SECTION`, `SHORTS_RECORDS`, `practice.SECTION` and
+    `studio.RECORDS` at tmp, so no test reads the owner's songs, Sections or Takes.
+  - Offscreen renders at 900x600 and 1920x1080 over tmp trees: empty, partial (3 done, a Backing
+    queued) and complete. Then `steps()` on the owner's real tree, read only, timed over 200 runs.
+- **Result:** all pass, and the suite passes (475). The renders fit at both sizes: the buttons sit
+  inside the modal and the list scrolls when it's longer than the window. On the owner's tree it
+  reads 6 of 7, with "no Takes yet" next, which matches what they've done. `steps()` takes 0.15 ms
+  (median) with the pass log cached and 0.54 ms re-reading it. The first call takes 37 ms, imports
+  included. `d70-get-started.csv` has each step, its source and the owner's reading.
+- **Not covered yet:**
+  - A 10,000-pass log (synthetic) takes 21 ms to re-read on the UI thread, once per new pass. That's
+    fine today (18 passes) but worth a tail-only read if logs grow that big.
+  - The `?` and F1 keys and the button routing haven't been driven by real key presses offscreen.
+    Only the renders and the QML property read were checked.
+  - "Picked" means `active` was written. A user who keeps the JP70 never writes it until they click
+    the JP70 in GUITARS.
+

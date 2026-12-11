@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|phone|studio|cameras|takes|notes|fcb|drops|history  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -42,6 +42,7 @@ from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
 from .health import Health
 from .history_bridge import History
+from .onboarding_bridge import GetStarted
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
@@ -806,6 +807,8 @@ def run():
     engine.rootContext().setContextProperty("fcbSetup", fs)
     app.aboutToQuit.connect(fs.shutdown)
     app.aboutToQuit.connect(bridge.vibeABStop)  # a tune's A/B in the headphones
+    gs = GetStarted(phones=lambda: rm.state.get("clients", 0))  # GET STARTED: the steps, from what's on disk (D70)
+    engine.rootContext().setContextProperty("getStarted", gs)
     hs = Health()
     bridge.health = hs
     # a silence the owner made isn't a cut: SW10's tuner mutes the rig, EXP B at the heel (D64)
@@ -843,6 +846,8 @@ def run():
         engine.rootObjects()[0].setProperty("dropsOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots
         engine.rootObjects()[0].setProperty("historyOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "getstarted":  # tests / snapshots
+        engine.rootObjects()[0].setProperty("getStartedOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots
         engine.rootObjects()[0].setProperty("fcbOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots

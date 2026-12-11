@@ -1,0 +1,10 @@
+step,required,ticked_from,panel,owner_done_2026_12_10,owner_detail_2026_12_10
+pedal,yes,fcb-setup.json exists (guide press test / ALREADY DONE / router decoded the universal map),fcb,yes,the pedal speaks GuitarMood's layout
+guitar,yes,guitars/active written and it is jp70 or its profile (selected voice) has a calibration,guitars,yes,"Strandberg Boden Original N2.7, calibrated (voice2)"
+song,yes,an audio file in RECORDS,studio,yes,2 songs
+backing,yes,RECORDS/backing/<song>.*.flac for a song still in RECORDS (queue shown from backing-queue/),studio,yes,2 of 2 songs ready
+section,yes,sections/*.json beside section.json,studio,yes,6 Sections
+pass,yes,practice-log.jsonl has an entry with a numeric score,shorts,yes,18 scored passes · best 50.8
+take,yes,takes/<section>/keeper symlink (a kept Take),shorts (takes if recorded but none kept),no,no Takes yet
+phone,no,a phone connected now or a phone copy (*.m4a) in the remote cache,phone,no,not used yet
+timing,,steps() on the owner's tree: 0.15 ms median with the pass log cached / 0.54 ms re-reading it (200 runs); 37 ms first call incl. imports; 21 ms re-reading a synthetic 10000-pass log,,,
