@@ -13,3 +13,4 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_YOUTUBE", str(base / "youtube"))
     monkeypatch.setenv("GUITARMOOD_FCB_SETUP", str(base / "fcb-setup.json"))
     monkeypatch.setenv("GUITARMOOD_DROPS", str(base / "drops.jsonl"))  # never the owner's drop log
+    monkeypatch.setenv("GUITARMOOD_SILENCE", "0")  # never a real pw-record tap on the rig

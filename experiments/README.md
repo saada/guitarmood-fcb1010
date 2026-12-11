@@ -2644,3 +2644,59 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     scores are in the CSVs.
   - **Other songs:** the candidate alignment is checked on one dense riff; a sparse one gives one
     strong peak and nothing changes.
+
+## D64 — An output tap for silences: its cost on the live rig, and whether it catches a cut
+- **Question:** D62 sees a cut only when the Scarlett leaves USB. A silence with the interface still up
+  (a plugin, a preset load, a mute nobody meant) needs ears on the sound, but a capture stream on the
+  Scarlett's monitor is what distorted every sound on 2026-11-29. Can GuitarMood listen to the rig's
+  input and output all the time without costing the rig anything, and does that catch a cut?
+- **Hypothesis:** the OBS capture hurt because it ran at its own, smaller quantum and pulled the graph
+  down to it. A `pw-record` node with autoconnect off and a latency of 1024/48000 (above the rig's 512)
+  can't do that, and two of them cost nothing measurable.
+- **Method:**
+  - **The rig:** `qtractor_rig.py up` (quantum 512), with the Scarlett muted in software (`wpctl
+    set-mute`) and every Qtractor → playback link cut and kept cut for the run (Qtractor re-patches,
+    D13). The DI (`di-ref.wav`) looped through one persistent `pw-play` node into Guitar/in_1+2 (D10).
+  - **`d64/tap_bench.py`:** three 120 s phases from one persistent `pw-top`, A (no taps), B (two taps),
+    A2 (no taps again). The taps are on the DI feeding the Guitar insert (the guitar) and on
+    Qtractor:Rig/out_1+2 (the sound; Master carries the backing). Each keeps a 50 ms RMS level.
+  - **The rule, tested inside B:** the sound tap unlinked for 2 s at the phase's middle. A cut is the
+    guitar ≥ −45 dBFS while the sound is < −70 dBFS (or sends no blocks) for 300 ms.
+  - **`d64/watch_check.py`:** GuitarMood's own `silence.Watch`, as the app runs it, on a second rig run.
+    After 20 s the DI is unlinked from Qtractor's Guitar input for 2 s: the rig goes quiet, while the
+    watch's guitar tap (on the DI) still hears it.
+  - **Raw:** `d64/phases.csv`, `d64/levels.csv` (phase B, both taps), `d64/cuts.csv`, `d64/watch-check.csv`.
+- **Result:**
+
+  | Phase | Qtractor ERR | Driver ERR | Driver quantum | Qtractor B/Q mean / p95 | Taps' CPU |
+  |---|---|---|---|---|---|
+  | A, no taps | 0 | 0 | 512 | 0.463 / 0.52 | — |
+  | B, two taps | 0 | 0 | 512 | 0.419 / 0.50 | 0.51 % |
+  | A2, no taps | 0 | 0 | 512 | 0.453 / 0.50 | — |
+
+  - **No cost found:** no xrun in 360 s, the quantum held at 512 throughout, and the taps used half a
+    percent of one core between them. Their own B/Q read 0.0.
+  - **The rule found the cut it was given, and only it:** 60.32–62.33 s, for one made at 60.3–62.3 s.
+    The guitar tap's median was −24.1 dBFS (≥ −45 for 92 % of blocks) and the sound's −16.9 dBFS.
+  - **The live watch logged exactly one silence:** starting 0.94 s after the input went (the preset's
+    tail fading below −70 dBFS) and ending when the sound was back (1.15 s), logged 0.6 s after that.
+    There was no false one in the 35 s of playing around it.
+  - **Load during the runs:** another job's offscreen GuitarMood renders ran during 35 %, 99 % and 99 %
+    of the samples of A, B and A2 (`render_share`). If anything, the taps were measured under more
+    load than the rig usually has.
+- **Conclusion:**
+  - GuitarMood runs the **silence watch** (`guitarmood/silence.py`) while the rig is up, on by default.
+    `GUITARMOOD_SILENCE=0` turns it off, and tests never start it.
+  - A silence is logged in DROPS & CUTS as a **SILENCE** (magenta), with the usual clues: a preset
+    loading, a node joining the graph, the load.
+  - **The live thresholds are stricter than the bench's:** the guitar ≥ −40 dBFS (the gates sit at
+    −60 dB) and the sound < −70 dBFS for 0.5 s.
+  - **Silences the owner makes are excused:** SW10's tuner mute, and EXP B below −40 dB or at the heel.
+  - A silence still going after 60 s is logged without waiting for it to end.
+- **Not measured yet:**
+  - **An hour of real playing,** for false alarms. These checks used one DI and two made cuts. Long
+    clean fades and the whammy's silent dive are the likely edge cases.
+  - **The Scarlett's real input:** in both runs the guitar tap was on the DI player, not the Scarlett's
+    capture port, which is what the watch links from in normal use.
+  - **The watch's first seconds:** whether a tap joining the graph makes its own xrun (D10's churn).
+    Neither run saw one, but each counted only from its first look.

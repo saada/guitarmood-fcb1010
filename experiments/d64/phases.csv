@@ -1,0 +1,4 @@
+phase,secs,qtractor_err,driver,driver_err,bq_mean,bq_p95,driver_quanta,tap_in_bq,tap_out_bq,render_share,taps_cpu_pct,cuts_found,cut_made
+A,120.1,0,alsa_input.hw_USB_0,0,0.463,0.52,512,,,0.35,,,
+B,120.5,0,alsa_input.hw_USB_0,0,0.419,0.5,512,0.0,0.0,0.99,0.51,1,60.3-62.3
+A2,120.5,0,alsa_input.hw_USB_0,0,0.453,0.5,512,0.0,0.0,0.99,,,
