@@ -2701,6 +2701,80 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - **The watch's first seconds:** whether a tap joining the graph makes its own xrun (D10's churn).
     Neither run saw one, but each counted only from its first look.
 
+## D65 — The ~190 "extra" notes a pass: what the DI's onset detector hears that isn't a note
+- **Question:** after D63 aligned the passes, the owner's takes of the unison still carried ~190 extra
+  notes each, 55 % of the 342 expected, and those held the score down. Are they notes the owner plays,
+  notes the stem's transcription misses, or the detector?
+- **Hypothesis:** the stem's transcription misses notes in the dense mix.
+- **Method:**
+  - **Probes** on the best-aligned pass (20261210-201022), with `pairs_probe.py`, `pairs_plot.py` and
+    `peak_offset.py` here:
+    - the gaps between consecutive notes, in the stem and in the DI;
+    - for each extra, how far it sits from a hit, and how its onset strength and level rise compare;
+    - six close pairs plotted as waveform plus onset envelope (`di-onset-pairs.png`);
+    - where the waveform's sharpest level jump sits relative to each onset, for hits and for extras.
+  - **Filters** in `coach.attacks`, run by `eval.py` over three kinds of take:
+    - the owner's 13 kept passes;
+    - D59's bench with the truth known: synth, As I Am solo, main riff and unison 1, each as a
+      synthetic pluck and as grains of the owner's palm-muted DI, at 50 % and 100 %, with jitter and
+      errors.
+    - **Round 1**, on a peak envelope of 3 ms blocks:
+      - an onset whose level falls ≥ 3 dB across it is a note ending (also tried at 0 and 6 dB);
+      - an onset followed within 65 ms by an attack ≥ 8 dB louder is the pick touching the string.
+    - **Round 2:** an onset is an attack if, within −25 to +5 ms of it, the level jumps ≥ 6 dB over the
+      9 ms before (also tried at 3 and 9 dB), with and without the pick rule.
+  - **Raw:** `passes-round1.csv`, `bench-round1.csv`, `passes-round2.csv`, `bench-round2.csv`,
+    `rescore-final.csv`. Round 1's rule was replaced in the code by round 2's; its numbers stay in the
+    CSVs.
+- **Result:**
+  - **Not the stem.** The stem's notes are 16ths about 140 ms apart (median gap 139 ms, at ~107 bpm),
+    with only 16 gaps under 60 ms. The DI has 203 gaps under 60 ms, mostly 40–60 ms apart. Extras sit
+    35–64 ms from a hit, 130 before it and 84 after.
+  - **Mostly the detector** (`di-onset-pairs.png`). It fires where a note stops (a palm mute or
+    staccato release changes the spectrum as the string goes quiet), inside a ringing note, and on a
+    small blip ~35 ms before an attack (the pick touching the string).
+  - **D59's level-rise check can't see it:** 46 ms RMS frames span both sides of a pair. On 3 ms
+    peaks, the owner's real attacks jump a median 12.6 ms *before* the detector's onset time, because
+    the detector's 46 ms spectra land it late. A window after the onset misreads real notes.
+  - **No filter is safe:**
+
+    | Variant | Owner's passes: hit % / extras (median) | Bench: sum \|hit − truth\| / sum \|extra − truth\| (16 cases) |
+    |---|---|---|
+    | off | 87 % / 191 | 39 / 30 |
+    | round 1: fall 3 dB + pick | 73 % / 87 | 737 / 11 |
+    | round 1: pick only | 83 % / 128 | 50 / 29 |
+    | round 2: attack 3 dB | 66 % / 38 | 659 / 16 |
+    | round 2: attack 6 dB | 61 % / 28 | 1927 / 7 |
+    | round 2: attack 6 dB + pick | 60 % / 25 | 1938 / 7 |
+
+    - Every rule that removes most extras also removes a quarter or more of the owner's hits.
+    - On the bench, the synthetic pluck's soft attack loses up to 415 notes. The owner's DI grains
+      lose 12–38.
+    - With the filter off, the bench already gets extras nearly right (30 too many across 16 cases).
+      Its synthetic takes have no note endings or pick touches, so it can't reproduce the problem.
+- **Conclusion:**
+  - No filter ships: `DI_CLEAN = False`. `attacks()` and `eval.py` stay for the next try.
+  - **Extras aren't scored until they can be measured:** `EXTRA_COST = 0` (D59 had half a missed note)
+    and `CLEAN["extra_share"] = None`. The score is notes hit (a wrong pitch counts a quarter) scaled by
+    timing, and "clean" is NOTES and TIMING ✓.
+  - SHORTS shows extras as "~N beyond the record's · rough: pick and mute noise counts too, not scored",
+    and "Next:" never asks to cut them.
+  - **The owner's 13 passes under the new rule** (`rescore-final.csv`): the 11 well-aligned ones score
+    50.6–66.8, against 40.7–50.8 before. The 2 aligned a note off read pitch_ok 0.18–0.23 and stay
+    low (27.5, 30.0).
+  - **Cost:** a pass that plays wrong extra notes no longer loses for them. Pitch checking still
+    counts a wrong-pitch hit as a quarter.
+- **Not measured yet:**
+  - **Ground truth on a real DI:** which onsets of a real pass are notes. The way to it is a take with
+    a known note count (a slow, counted phrase), or onsets hand-labelled from the waveform.
+  - **Legato, hammer-ons and slides,** the cases an attack rule would hurt most.
+  - **The 2 passes aligned a note off** were scored here without Practice's latency hint (D63), which
+    fixes 20261210-200930 in Practice. Unison part 2's one pass wasn't checked with it.
+- **Seen on the way:**
+  - `test_tuner.py::test_the_live_tuner_reads_a_capture` fails about 1 run in 6 at idle priority. Its
+    last reading can come from the note's decay (C# at 1116 Hz), which is timing, not this change. It
+    always passes at normal priority.
+
 ## D66 — Practice's background work slowed the laptop: one thread, idle priority, nothing during a Take
 - **Question:** the owner noticed that scoring slows the computer down while they practise. What does
   one score cost, does that reach the rig, and what can go?

@@ -33,12 +33,14 @@ How it works:
   3. Matching. Played to expected, one-to-one and in order, within +-TOL (60 ms song time), by
      dynamic programming (fewest unmatched notes, then the least total timing error).
   4. Score, 0-100:   100 * N * (0.70 + 0.30 * T)
-       N = (right-pitch hits + wrong-pitch hits / 4) / (expected + extra / 2)
-           the notes: extras cost half a missed note, and a hit on the wrong pitch class counts
-           a quarter, because in a dense riff any onset lands within 60 ms of some note (D59:
-           another part of the same song still "hits" 60-90 % of the notes, at pitch_ok 0.13-0.26)
+       N = (right-pitch hits + wrong-pitch hits / 4) / (expected + EXTRA_COST * extra)
+           the notes: a hit on the wrong pitch class counts a quarter, because in a dense riff any
+           onset lands within 60 ms of some note (D59: another part of the same song still "hits"
+           60-90 % of the notes, at pitch_ok 0.13-0.26). Extras cost nothing for now (D65): on the
+           owner's real DI most of them are the detector firing on note endings, ringing and the
+           pick touching the string, and no filter yet removes those without losing real notes.
        T = mean over hits of max(0, 1 - |dt| / 60 ms)     timing tightness, song time
-     clean (counts for the speed trainer) = hit >= 93 % of expected, extra <= 10 % of expected,
+     clean (counts for the speed trainer) = hit >= 93 % of expected (extras aren't judged: D65),
      >= 75 % of hits within +-25 ms and latency_confidence >= 0.05 (CLEAN). Pitch doesn't gate it
      yet: notes cut from the owner's real DI read pitch_ok 0.63-0.82 with none wrong (D59), so a
      0.90 gate would never let the trainer move. Wrong notes still cost score. Re-set CLEAN
@@ -74,12 +76,17 @@ DI_MIN_GAP = 0.030     # and in the DI, where a sloppy fast run brings two notes
 PITCH_SHARE = 0.8      # or a played pitch class is right at >= this share of the stem's loudest class (D59)
 DELTA = 0.10           # onset peak picking: a peak this far over its local mean (envelope / its 98th percentile)
 RISE_DB = None         # (off: D59) a played onset must rise this many dB over the 30 ms before it
+DI_CLEAN = False       # attacks() on the DI's onsets: tried in D65, off (it lost the owner's real notes too)
+ATTACK_DB = 6.0        # an attack: the 3 ms peak level jumps this much over the 9 ms before it ...
+ATTACK_WINDOW = (-0.025, 0.005)  # ... within this of the onset (the detector's 46 ms spectra land it after the jump)
+PICK_GAP, PICK_DB = 0.065, 8.0   # an onset with an attack this much louder this soon after it is the pick touching
 GATE_DB = 45.0         # DI onsets this far under the pass's loudest moment are noise
 STEM_GATE_DB = 30.0    # and in the stem, where Demucs leaves bleed in the gaps
 BAR_SECONDS = 2.0      # bars when the song has no downbeat grid
 WRONG_PITCH_HIT = 0.25  # a hit on the wrong pitch class counts this much of a note (D59: dense riffs)
 TIMING_WEIGHT = 0.30    # the share of the score that timing tightness can take away
-CLEAN = {"hit_share": 0.93, "extra_share": 0.10, "within_25ms": 0.75, "pitch_ok": 0.0, "latency_confidence": 0.05}
+CLEAN = {"hit_share": 0.93, "extra_share": None, "within_25ms": 0.75, "pitch_ok": 0.0, "latency_confidence": 0.05}
+EXTRA_COST = 0.0       # missed notes an extra costs (D59: 0.5). 0 until extras are measured reliably (D65)
 
 
 class CoachError(Exception):
@@ -223,7 +230,7 @@ def summarize(ref_t, play_t, pairs, pitch_ok=None, tol=TOL, first_note=None, end
     extra = m - h
     P = float(pok.mean()) if h else 0.0
     right = int(pok.sum()) if h else 0
-    N = (right + WRONG_PITCH_HIT * (h - right)) / (n + 0.5 * extra) if n + extra else 0.0
+    N = (right + WRONG_PITCH_HIT * (h - right)) / (n + EXTRA_COST * extra) if n + EXTRA_COST * extra else 0.0
     T = float(np.mean(np.maximum(0, 1 - np.abs(dt) / tol))) if h else 0.0
     score = 100 * N * (1 - TIMING_WEIGHT + TIMING_WEIGHT * T)
     timing = {"mean_ms": round(float(dt.mean()) * 1000, 1) if h else None,
@@ -232,7 +239,8 @@ def summarize(ref_t, play_t, pairs, pitch_ok=None, tol=TOL, first_note=None, end
               "within_25ms": round(float(np.mean(np.abs(dt) <= 0.025)), 3) if h else 0.0}
     out = {"score": round(float(score), 1), "expected": n, "played": m, "hit": h, "missed": n - h, "extra": extra,
            "timing": timing, "pitch_ok": round(P, 3) if h else None, "parts": {"N": round(N, 3), "T": round(T, 3), "P": round(P, 3)}}
-    out["clean"] = bool(n and h >= CLEAN["hit_share"] * n and extra <= CLEAN["extra_share"] * n
+    out["clean"] = bool(n and h >= CLEAN["hit_share"] * n
+                        and (CLEAN["extra_share"] is None or extra <= CLEAN["extra_share"] * n)
                         and timing["within_25ms"] >= CLEAN["within_25ms"] and P >= CLEAN["pitch_ok"])
     # bars
     bars = []
@@ -296,7 +304,44 @@ def load_audio(path, offset=0.0, duration=None):
     return y
 
 
-def notes_of(y, min_gap, rise_db=None, gate_db=GATE_DB):
+def attacks(y, times, attack_db=None, pick_gap=None, pick_db=None):
+    """Which onsets of a clean DI are attacks (D65). The spectral-flux detector also fires where a note
+    stops (a palm mute, a staccato release), inside a ringing note, and on the pick touching the string
+    30-50 ms before the note. A real attack is a jump in the waveform's 3 ms peak level, ATTACK_DB over
+    the 9 ms before it, within ATTACK_WINDOW of the onset; a pick touch is followed within pick_gap by an
+    attack pick_db louder. -> bool mask over times."""
+    attack_db = ATTACK_DB if attack_db is None else attack_db
+    pick_gap = PICK_GAP if pick_gap is None else pick_gap
+    pick_db = PICK_DB if pick_db is None else pick_db
+    times = np.asarray(times, float)
+    if not len(times):
+        return np.zeros(0, bool)
+    blk = max(1, int(0.003 * SR))
+    nb = len(y) // blk
+    if nb < 8:
+        return np.ones(len(times), bool)
+    pk = np.abs(np.asarray(y[: nb * blk], float)).reshape(nb, blk).max(axis=1)
+    db = 20 * np.log10(pk + 1e-6)
+    jump = np.full(nb, -99.0)
+    jump[3:] = db[3:] - np.maximum.reduce([db[2:-1], db[1:-2], db[:-3]])
+
+    def span(t, a, b):
+        return max(0, int((t + a) * SR / blk)), min(nb, int((t + b) * SR / blk) + 1)
+
+    keep = np.ones(len(times), bool)
+    level = np.zeros(len(times))
+    for k, t in enumerate(times):
+        i, j = span(t, *ATTACK_WINDOW)
+        keep[k] = j > i and jump[i:j].max() >= attack_db
+        i, j = span(t, -0.005, 0.015)
+        level[k] = db[i:j].max() if j > i else -120.0
+    for k in range(len(times) - 1):
+        if times[k + 1] - times[k] <= pick_gap and level[k + 1] - level[k] >= pick_db:
+            keep[k] = False
+    return keep
+
+
+def notes_of(y, min_gap, rise_db=None, gate_db=GATE_DB, clean=False):
     """Onsets and pitch of a signal, in its own time. -> dict: times (s), env_t, env (onset
     strength), midi per onset, chroma per onset (12, max 1), strength per onset."""
     import librosa
@@ -321,6 +366,8 @@ def notes_of(y, min_gap, rise_db=None, gate_db=GATE_DB):
         before = np.array([rms_db[max(0, f - b): max(1, f - 1)].mean() for f in frames])
         keep &= after - before >= rise_db
     frames = frames[keep] if len(frames) else frames
+    if clean and len(frames):
+        frames = frames[attacks(y, env_t[frames])]
     times = env_t[frames] if len(frames) else np.zeros(0)
     C = np.abs(librosa.cqt(y, sr=SR, hop_length=CQT_HOP, fmin=librosa.midi_to_hz(FMIN_MIDI), n_bins=N_BINS,
                            bins_per_octave=12, filter_scale=CQT_SCALE))
@@ -388,7 +435,7 @@ def score(di_path, section, speed, stem_path=None, song_id=None, latency_ms=None
         stem_lag = default_stem_lag(section, song_id)
     stem = load_audio(stem_file, offset=a + stem_lag, duration=end + 1.0 - a)  # song time a = stem time a + lag
     ref = notes_of(stem, MIN_GAP, gate_db=STEM_GATE_DB)
-    play = notes_of(di, DI_MIN_GAP / speed, rise_db=RISE_DB)
+    play = notes_of(di, DI_MIN_GAP / speed, rise_db=RISE_DB, clean=DI_CLEAN)
     ref_t = ref["times"] + a
     def align(lat, refine):
         lat0 = lat

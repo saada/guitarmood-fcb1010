@@ -244,7 +244,7 @@ def gain_for(lufs, peak):
 
 CLICK_MODES = ("off", "count-in", "on")
 CLEAN_RUN = 3     # clean passes in a row at one speed before the trainer speeds it up a step
-CLEAN_RULE = {"hit_share": 0.93, "extra_share": 0.10, "within_25ms": 0.75}  # coach.CLEAN's, for the panel
+CLEAN_RULE = {"hit_share": 0.93, "extra_share": None, "within_25ms": 0.75}  # coach.CLEAN's, for the panel (D65)
 LATENCY_AGREE, LATENCY_SPREAD_MS, LATENCY_CONFIDENCE = 3, 15.0, 0.1  # learning the rig's capture latency
 HINT_PITCH, HINT_KEPT = 0.5, 7  # passes this well aligned (pitch_ok) feed the latency hint, the last few (D63)
 PASSES_KEPT = 12  # the last passes' DI kept per Section (shorts/passes/), to hear back
