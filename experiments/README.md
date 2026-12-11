@@ -3271,3 +3271,111 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     today's pace, but `practice.coach_status` already parses the whole log on each SHORTS refresh
     (307 ms at that size) and would need the same incremental reader.
   - **The `P` key** was checked by the renders and the shortcut list, not by a key pressed offscreen.
+
+## D73 — A third of the owner's hits read as the wrong pitch: the scorer, or the playing?
+- **Question:** on the owner's kept passes of In the Name of God (unison part 1), coach.py reads 32–42 %
+  of the hit notes as the wrong pitch class in every register (D71), while the record's own guitar stem
+  played as the DI reads 2–8 %. A wrong-pitch hit counts a quarter in the score and feeds pitch_ok. Is
+  that the scorer misreading a real DI, or what the owner played?
+- **Hypotheses**, cheapest first:
+  1. a tuning or reference offset (the record off A440 or a semitone, the owner in standard);
+  2. octave and harmonic reads (a fifth or a fourth off) on low, palm-muted or distorted notes;
+  3. the pitch window: read too early (the pick) or too late (the next note), since real attacks sit
+     ~12.6 ms before the detected onset (D65);
+  4. the expected side: the stem's transcription has the wrong note (keys in the stem, D61), or the
+     matching pairs the expected note with the wrong DI onset (a real DI has ~190 extra onsets, D65);
+  5. polyphony: a ringing note under the new one, read as one pitch.
+- **Method** (11 usable passes of unison part 1, 3,287 hits; the owner's DIs and the stem read only; rig
+  down, one thread, idle priority, D66). Scripts and raw data in `d73/`:
+  - `hits.py` → `hits.csv`: every hit with today's coach.py (`--notes` detail, its free alignment):
+    expected note, the DI's read, the verdict, the DI time. Plus the stem played as the DI.
+  - `analyze.py` (CSVs only) → `confusion.csv` (expected × read class), `intervals.csv`, and the tables
+    below.
+  - `pyin_check.py` → `pyin.csv`: a second, independent reader (librosa pyin, a time-domain f0) in
+    the same window on both sides, for every hit, and the stem's tuning.
+  - `windows.py` → `windows.csv`, `windows-extra.csv`: each pass re-scored at the latency coach gave it
+    (the same hits), with the DI's pitch read in 10 other windows and CQT lengths, and 4 "new energy"
+    reads (the CQT after the onset less the CQT before it, for a note ringing underneath).
+  - `neighbours.py` → `neighbours.csv`: for each hit, other DI onsets within ±60 ms that read the right
+    class (the matching's choice), and how loud the expected class is in the DI's own chroma (polyphony).
+  - `grains_check.py` → `grains.csv`: D59's "owner-di" grain pass of unison 1 (no wrong note) read by
+    coach and pyin, to see why D59 read pitch_ok 0.63–0.82 there.
+- **Result:**
+  - **1, tuning: no.** The read minus the expected class is 0 on 58.8 % of hits, then −1 on 7.5 %, +1 on
+    5.4 %, ±3 on 3.6–4.2 %: no constant offset. pyin puts the owner's DI at +0 cents and the stem at
+    +10 cents (pyin's grid is 10 cents), far inside a CQT semitone bin. The record is C standard
+    (Train of Thought preset notes), which the B-standard seven-string plays at pitch; no `eb` retune.
+  - **2, harmonics: no.** Of 1,128 wrong hits, 81 read a fifth off and 87 a fourth, against 320 a
+    semitone and 214 a minor third. Whole octaves (214 hits) already count as right. Notes under G3 read
+    wrong a little more (43.6 % of 346) than the rest (33.2 % of 2,941).
+  - **3, the window: no.** At the same hits, every other window reads the same or worse (pitch_ok
+    median over the 11 passes; `windows*.csv`):
+
+    | DI pitch read | pitch_ok, median (range) |
+    |---|---|
+    | coach: 20–120 ms after the onset, cut at the next | **0.660** (0.560–0.734) |
+    | 0–60 / 20–60 ms, cut | 0.660 / 0.660 |
+    | −10–50 ms, cut | 0.646 |
+    | 40–120 ms, cut | 0.640 |
+    | 20–120 ms, not cut | 0.645 |
+    | 20–200 ms, not cut | 0.505 |
+    | CQT filter scale 0.5 (3 windows) | 0.623–0.635 |
+    | new energy (after less before, 4 variants) | 0.424–0.559 |
+
+  - **4, the expected side and the matching: a small part.**
+    - **Two readers agree on the DI.** Where coach reads a hit wrong, pyin reads the same wrong class
+      65 % of the time (689 of 1,062 voiced). Both sides read alike by both readers on 2,323 hits, and
+      of those the DI's class differs from the stem's on **25.7 %**. pyin on both sides, coach not used
+      at all, calls 35.5 % of voiced hits a different class; coach calls 34.3 %.
+    - **The reader's own share is at most ~5 %:** coach says wrong while pyin says the DI and the stem
+      agree on 172 hits (5.2 %). pyin disagrees the other way on 260 (coach right, pyin different), so
+      it isn't the better reader, only a second one.
+    - **The stem's read:** coach and pyin agree on 288 of 327 stem notes. Two notes (497.40 and
+      497.98 s) are a clear misread: coach hears D, pyin hears C, and the owner plays C every pass
+      (20 hits).
+    - **The matching's choice:** 127 wrong hits (3.9 % of hits) have another, unmatched DI onset within
+      ±60 ms that reads the right class.
+    - **Notes the owner plays another way every pass:** 31 of 319 notes read the same wrong class in
+      ≥ 60 % of passes (153 wrong hits). Those are the stem misreads above, or the owner's own version
+      of the line; nothing here says which.
+  - **5, polyphony: no.** On wrong hits the expected class is at ≥ 0.8 of the DI chroma's loudest class
+    13.8 % of the time, the same as a class a fourth away (14.1 %) and less than a semitone away (19.2 %).
+    A right note hidden under a ringing one would stand out; it doesn't.
+  - **What the wrong reads look like** (`confusion.csv`): neighbours in the line and in the scale.
+    449 of 1,128 wrong reads are the previous or the next expected note's class (216 when the reads are
+    shuffled among the wrong hits), and the reads are other notes of the riff's C–Db–E–F–G–Ab–Bb.
+    - **Scattered, not systematic:** 607 wrong hits fall on 105 notes where no class comes back in 60 %
+      of passes. pyin reads the same wrong class as coach on 61 % of those, as often as on the notes that
+      read alike every pass (61 %).
+    - **Harder where the playing is harder:** wrong on 48.2 % of hits less than 100 ms after the last
+      note, 29.3 % at 100–160 ms (the riff's 16ths), and 39.0 % after a gap over 160 ms (phrase entries).
+    - **It improved through the evening:** the right share per pass in order runs 0.63 0.62 0.56 0.66
+      0.66 0.71 0.61 0.73 0.64 0.66 0.73 (Spearman rho with the order +0.55).
+  - **D59's grain warning was the bench, not the reader** (`grains.csv`): on its grain pass (no wrong
+    note) coach reads 111 of 343 hits wrong, and pyin reads coach's wrong class on only 17. 83 reads
+    land 20 or more semitones low, on high notes (median G#4/72, the pass's median is F4/65) that pyin
+    finds nearly unpitched (voicing probability 0.02, against 0.34 on right hits): palm-muted low notes
+    resampled up two to three octaves. Notes from G#4 up read wrong 47 % of the time, the rest 25 %.
+    Two readers that fail on a bad signal fail differently. On the owner's passes they agree.
+- **Conclusion:**
+  - **Mostly the playing, not the scorer.** No hypothesis explains the 32–42 %. Two unrelated pitch
+    readers agree the DI sounds another class at about a quarter of the hits. The wrong reads are
+    neighbouring notes of the riff, vary from pass to pass, rise on fast notes and fall over the evening.
+    The scorer's own errors (reader, stem misreads, matching) add at most ~10 of the 34 points between
+    them, and no one fix takes back more than ~5.
+  - **Nothing ships in coach.py,** and RULE stays 3. Each candidate fix (a second reader that can say
+    "right", octave or neighbour leniency, a pitch-aware matching) would give back at most ~4–5 points
+    of pitch_ok and make some wrong notes free. pyin would also cost more than the 1.2 s a pass D66
+    allows.
+  - **The pitch numbers in SHORTS and weak spots can be taken as read**, with D71's "(rough)" label kept
+    until a labelled take exists.
+- **Not measured** (what would settle it):
+  - **Ground truth on a real DI.** There is no label of what the owner played. The take that settles
+    it: the unison at 50–70 % read off the NOTES tab, or a counted phrase with a few wrong notes played
+    on purpose. If the wrong share drops a lot at the slow speed, it's the playing at tempo.
+  - **The guitar-only line:** a tab of the unison would say whether the 31 notes the owner plays
+    another way every pass are stem misreads, keys in the stem, or the owner's version.
+  - **One Section, one evening, all passes at 95–100 %.** Other songs, slower passes and the Boden
+    (active pickups) aren't checked.
+  - pyin's 10-cent grid is coarser than a cents-level tuning check needs. It's enough to rule out a
+    semitone-scale offset.
