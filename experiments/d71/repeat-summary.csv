@@ -1,0 +1,9 @@
+level,metric,items,odd_even_rho,perm_p,odd_even_top3_shared,random_halves_rho_median,random_halves_rho_p10,random_halves_top3_shared_mean
+bar,trouble,26,0.826,0.0,2,0.808,0.68,1.627
+bar,miss,26,0.711,0.0,2,0.646,0.552,2.273
+bar,abs_ms,26,0.637,0.0,1,0.72,0.628,1.603
+bar,wrong,26,0.833,0.0,2,0.808,0.699,1.687
+note,trouble,340,0.701,,,0.685,0.613,
+note,miss,340,0.432,,,0.417,0.358,
+note,abs_ms,340,0.213,,,0.222,0.17,
+note,wrong,340,0.628,,,0.597,0.547,

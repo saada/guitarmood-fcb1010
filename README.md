@@ -337,8 +337,16 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    it scores the pass 0–100 against the record's own guitar (its Demucs stem; `coach.py`, experiments D59/D60): the
    notes you hit within ±60 ms, on the right pitch class, and how tight they were. A pass you only listened to
    isn't scored. The score shows as a toast, and in the SHORTS panel:
-   - **BARS:** the Section's bars, each coloured by the last pass (green = nearly every note, amber = most,
-     red = many missed). Tap two bars to **loop just those** (from one bar before), **ALL** for the whole Section.
+   - **BARS:** the Section's bars, each coloured and filled by the notes you **missed** there (blue under 5 %,
+     light blue 5–15 %, orange 15–30 %, vermillion 30 % or more): across your last passes once a bar has 4 scored
+     passes over it, the last pass until then. Your three weakest bars carry a small 1, 2, 3. Tap two bars to
+     **loop just those** (from one bar before), **ALL** for the whole Section.
+   - **DRILL WEAK SPOTS** (experiments D71): loops your weakest bar (and the bar beside it, if that one is weak
+     too) with its usual run-in, at the fastest speed it ever came out clean (else 10 % under the slowest you
+     played it), and turns the TRAINER on, so it speeds up as it comes out clean. It ranks bars by notes missed
+     only: that's what repeated between halves of your real passes. Timing (±ms) and pitch ("rough") are shown
+     beside it, not ranked. A pass that lined up a note off (pitch under 50 %) is left out. The FCB has no
+     switch for it: bank 9's bottom row is full and SW6–10 keep your preset's effects.
    - **CLICK:** OFF, COUNT-IN (the beats before the first note), or ON. The click is on the record's own drummer,
      so it stays on the beat at any speed. Sections without a steady beat get none, and say so.
    - **TRAINER:** ON speeds the loop up 5 % after 3 **clean** passes in a row (≥ 93 % of the notes, ≤ 10 % extra,
@@ -357,7 +365,9 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    is idle (`practice-rescore.jsonl`, the log itself is never rewritten). One whose DI is gone counts in
    minutes and the streak only.
    **What does the record play here?** **NOTES** (`N`, or SHORTS → NOTES; experiments D61) shows the Section as
-   seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, and while
+   seven-string tab, transcribed from the record's guitar stem. It shows the bars and your loop, your weakest
+   bars shaded (WEAK 1–3), and a ▲ with a thick ring on each note you missed in at least half of your last
+   passes (more than half of those marks come back in your next passes: D71). While
    Practice plays, the tab scrolls under a playhead at the loop's speed. Otherwise drag it to read ahead.
    **TOP LINE** keeps only the highest part: a solo opens on it, so the rhythm guitar under it stays out of
    the way. **ALL** shows every note in the stem. The fingering is a suggestion that keeps your hand in
@@ -419,7 +429,8 @@ GuitarMood can serve Practice to your phone, so you don't have to walk back to t
    - **PRACTICE:** the Section (SECTIONS lists them, NEXT moves on), SONG or BACKING, a big
      **▶ PRACTICE / ■ STOP**, **−5 % / +5 %** with the speed, CLICK (OFF, COUNT-IN, ON), TRAINER,
      the last pass's score (notes hit, timing within 25 ms, extras, pitch, what to work on next,
-     every pass as a line), the bars (tap two to loop them, ALL for the whole Section) and the Take
+     every pass as a line), the bars (coloured by notes missed, as in SHORTS; tap two to loop them, ALL for
+     the whole Section), **DRILL WEAK SPOTS** and the Take
      buttons (record, keep, discard: SW4/SW5's jobs).
    - **TAKES:** the last 30 Takes. **▶ PLAY** plays one on the phone: the Short if it's rendered,
      else its mastered sound, else the Rig Print mixed with the song as heard (a small AAC copy,

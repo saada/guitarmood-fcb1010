@@ -81,7 +81,7 @@ main { padding: var(--pad); padding-bottom: calc(96px + env(safe-area-inset-bott
 #bars button { min-height: 46px; min-width: 46px; flex: 0 0 46px; padding: 0; font-size: 14px; position: relative; overflow: hidden; }
 #bars button.loop { border-color: var(--cyan); }
 #bars button.pick { border-color: var(--yellow); }
-#bars button i { position: absolute; inset: 0; opacity: .45; }
+#bars button i { position: absolute; left: 0; right: 0; bottom: 0; opacity: .8; }
 #bars button em { position: relative; font-style: normal; }
 .hint { color: var(--dim); font-size: 14px; }
 .take button { --hue: var(--red); }
@@ -171,6 +171,8 @@ body.expired main, body.expired nav { display: none; }
       <button id="loopall" data-act="loop" data-arg="" data-live style="flex:0 0 auto;min-height:44px">ALL</button></div>
     <div id="bars"></div>
     <div class="hint" id="barshint">Tap two bars to loop them.</div>
+    <button id="drill" data-act="drill" data-live style="--hue:#D55E00;margin-top:10px">DRILL WEAK SPOTS</button>
+    <div class="hint" id="weakhint"></div>
   </div>
 
   <div class="card take">
@@ -330,15 +332,25 @@ function render(s) {
   $("#best").textContent = bits.join(" · ");
   spark(co.passes || []);
   // the bars
-  const bars = co.bars || [], lp = co.loop;
+  const bars = co.bars || [], lp = co.loop, wk = co.weak || {}, ready = (wk.top || []).length > 0;
+  const wb = {}; (wk.bars || []).forEach((b) => { if (b.ready) wb[b.bar] = b.miss; });
+  const HUES = ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"];  // notes missed: under 5 %, 5-15, 15-30, 30 %+ (D71, as in SHORTS)
   $("#bars").innerHTML = bars.map((t, i) => {
-    const h = hitAt(p, t), col = h < 0 ? "" : h >= 0.85 ? "var(--green)" : h >= 0.6 ? "var(--yellow)" : "var(--red)";
+    const h = hitAt(p, t), m = ready ? (i in wb ? wb[i] : -1) : (h < 0 ? -1 : 1 - h);
+    const lv = m < 0 ? -1 : m >= 0.30 ? 3 : m >= 0.15 ? 2 : m >= 0.05 ? 1 : 0;
+    const col = lv < 0 ? "" : HUES[lv] + ";height:" + (25 * (lv + 1)) + "%";
     const cls = (lp && i >= lp[0] && i <= lp[1] ? "loop " : "") + (pick === i ? "pick" : "");
     return '<button class="' + cls + '" data-bar="' + i + '"' + (s.live ? "" : " disabled") + '>' + (col ? '<i style="background:' + col + '"></i>' : "") + "<em>" + (i + 1) + "</em></button>";
   }).join("");
   $("#loopall").style.display = lp || pick >= 0 ? "" : "none";
   $("#barshint").textContent = bars.length ? (pick >= 0 ? "Now the last bar of the loop." : lp ? "Looping bars " + (lp[0] + 1) + "–" + (lp[1] + 1) + ". Tap two bars to change it." : "Tap two bars to loop them.")
                                            : co.grid ? "No bars found in this Section." : "The bars appear once the beat is found.";
+  $("#drill").disabled = !s.live || !wk.drill;
+  $("#weakhint").textContent = (ready ? "Colour: notes missed across your last " + wk.passes + " passes (blue under 5 %, orange 30 %+). Weakest: "
+      + wk.top.map((b) => "bar " + (b + 1)).join(", ") + "." : "Colour: notes missed in the last pass. Weak spots once a bar has "
+      + (wk.min_passes || 4) + " scored passes.")
+      + (wk.drill ? " Drill loops " + (wk.drill.loop[0] === wk.drill.loop[1] ? "bar " + (wk.drill.loop[0] + 1) : "bars " + (wk.drill.loop[0] + 1) + "–" + (wk.drill.loop[1] + 1))
+                    + " at " + Math.round(wk.drill.speed * 100) + " % with the trainer on." : "");
   // the Take
   let tb = "", th = "";
   if (!take) { tb = '<button data-act="record" data-live>● RECORD A TAKE</button>'; th = "Plays the song once at full speed and records (SW4)."; }

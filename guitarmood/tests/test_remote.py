@@ -182,7 +182,7 @@ def test_the_window_gets_the_url_as_a_qr_code(rm):
 @pytest.mark.parametrize("action,arg", [("practice", ""), ("slower", ""), ("faster", ""), ("next", ""),
                                         ("record", ""), ("discard", ""), ("click", "off"), ("click", "count-in"),
                                         ("click", "on"), ("trainer", "on"), ("trainer", "off"), ("hear", "backing"),
-                                        ("select", "unison"), ("loop", "1-2"), ("loop", "")])
+                                        ("select", "unison"), ("loop", "1-2"), ("loop", ""), ("drill", "")])
 def test_each_action_reaches_the_bridge_on_the_qt_thread(qapp, rm, action, arg):
     res = act(qapp, rm, action, arg)
     assert res["ok"], res

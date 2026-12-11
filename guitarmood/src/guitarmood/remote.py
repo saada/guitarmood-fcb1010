@@ -55,7 +55,7 @@ COLOR_KEYS = ("accent", "background", "dark_background", "darker_background", "l
               "magenta", "orange")
 
 # what the phone may ask: Practice's own presses (no argument), and those with a fixed set of answers
-PRESSES = ("practice", "slower", "faster", "next", "record", "discard")
+PRESSES = ("practice", "slower", "faster", "next", "record", "discard", "drill")
 CHOICES = {"click": ("off", "count-in", "on"), "trainer": ("on", "off"), "hear": ("song", "backing")}
 
 
@@ -271,6 +271,7 @@ class Remote(QObject):
                       "bars": co.get("bars") or [], "clean_rule": co.get("clean_rule"), "clean_run": co.get("clean_run"),
                       "progress": co.get("progress") or {"best": "", "streak": 0},
                       "passes": [{k: p.get(k) for k in ("score", "clean", "speed")} for p in passes[-PASSES_SHOWN:]],
+                      "weak": {k: (co.get("weak") or {}).get(k) for k in ("top", "drill", "passes", "min_passes", "bars")},
                       "last": passes[-1] if passes else None},
             "takes": self._takes,
             "colors": {k: colors[k] for k in COLOR_KEYS if k in colors},

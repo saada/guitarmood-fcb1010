@@ -147,3 +147,18 @@ def test_no_stem_says_how_to_get_one(qapp, section, records):
     nv.open()
     assert "Backing" in nv.state["status"]
     nv.close()
+
+
+def test_the_tab_marks_the_notes_missed_and_shades_the_weak_bars(records):
+    """Weak spots (D71) on the tab: a tab note within 50 ms of a note the scorer saw missed in half the
+    passes is marked, and the worst bars come with their level and rank."""
+    from guitarmood import notes_bridge
+    s = {"name": "Riff", "record": str(records / "song.mp3"), "cue": 8.0, "first_note": 10.0, "end": 20.0}
+    weak = {"passes": 6, "top": [1, 0], "marks": [{"t": 10.03, "bar": 0}, {"t": 12.0, "bar": 1}],
+            "bars": [{"bar": 0, "level": 2, "ready": True}, {"bar": 1, "level": 3, "ready": True},
+                     {"bar": 2, "level": 0, "ready": False}]}
+    v = notes_bridge.section_view(s, {"bars": [10.0, 12.0, 14.0], "weak": weak})
+    assert [x["missed"] for x in v["notes"]] == [False, True, False]  # 9.5, 10.0 (30 ms off a mark), 10.5
+    assert v["marks"] == [10.03, 12.0] and v["weak_passes"] == 6
+    assert v["weak"] == [{"bar": 1, "level": 3, "rank": 1}, {"bar": 0, "level": 2, "rank": 2}]
+    assert notes_bridge.section_view(s, {"bars": []})["weak"] == []  # no weak spots yet: nothing marked
