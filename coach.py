@@ -486,8 +486,10 @@ def score(di_path, section, speed, stem_path=None, song_id=None, latency_ms=None
                 "bar_grid": "downbeats" if grid is not None and len(grid) >= 2 else f"{BAR_SECONDS:g}s"})
     if detail:
         hit = {i: j for i, j in pairs}
+        ok = {i: o for (i, _), o in zip(pairs, pok)}
         out["notes"] = [{"t": round(float(t), 3), "midi": int(ref["midi"][rsel][i]),
                          "ms": round(float(pt[hit[i]] - t) * 1000, 1) if i in hit else None,
+                         "ok": bool(ok[i]) if i in hit else None,  # the pitch class judged right (step 2)
                          "played_midi": int(pm[hit[i]]) if i in hit else None,
                          "share": round(float(rc[i][pm[hit[i]] % 12]), 2) if i in hit else None} for i, t in enumerate(rt)]
         used = {j for _, j in pairs}

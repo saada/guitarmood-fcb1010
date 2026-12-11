@@ -20,6 +20,9 @@ Rectangle {
     readonly property real pps: 240 * u * zoom  // pixels per second of the Record
     readonly property var names: ["e", "B", "G", "D", "A", "E", "B"]
     readonly property var hues: [c.red, c.yellow, c.green, c.cyan, c.accent, c.magenta, c.foreground]
+    // the weak spots (D71), in SHORTS' colours: a missed note is vermillion, a weak bar shaded by how much it misses
+    readonly property var weakHues: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"]
+    readonly property color missHue: weakHues[3]
     signal close()
 
     color: Qt.alpha(c.darker_background, 0.94)
@@ -106,6 +109,32 @@ Rectangle {
                         color: Qt.alpha(panel.c.cyan, 0.08)
                         border.width: Math.max(1, panel.u); border.color: Qt.alpha(panel.c.cyan, 0.4)
                     }
+                    Repeater {  // the weakest bars (D71), shaded and ranked
+                        model: panel.sec && panel.sec.weak ? panel.sec.weak : []
+                        Rectangle {
+                            required property var modelData
+                            readonly property var bs: panel.sec.bars
+                            readonly property real a: bs[modelData.bar] || 0
+                            readonly property real b: modelData.bar + 1 < bs.length ? bs[modelData.bar + 1] : panel.sec.to
+                            x: strip.at(a); width: (b - a) * panel.pps
+                            y: lane.row(0.5); height: lane.row(7.5) - lane.row(0.5)
+                            color: Qt.alpha(panel.weakHues[modelData.level], 0.12)
+                            border.width: Math.max(1, panel.u); border.color: Qt.alpha(panel.weakHues[modelData.level], 0.5)
+                            Text { anchors { left: parent.left; top: parent.top; leftMargin: 22 * panel.u; topMargin: 3 * panel.u }
+                                   text: "WEAK " + modelData.rank; color: panel.weakHues[modelData.level]
+                                   font { family: panel.fontFamily; pixelSize: 10 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
+                        }
+                    }
+                    Repeater {  // the notes missed in at least half of the last passes (D71), under the strings
+                        model: panel.sec && panel.sec.marks ? panel.sec.marks : []
+                        Text {
+                            required property var modelData
+                            x: strip.at(modelData) - width / 2
+                            y: lane.row(7) + lane.gap * 0.15
+                            text: "▲"; color: panel.missHue
+                            font { pixelSize: Math.min(14 * panel.u, lane.gap * 0.6) }
+                        }
+                    }
                     Repeater {  // the bars
                         model: panel.sec ? panel.sec.bars : []
                         Item {
@@ -136,7 +165,8 @@ Rectangle {
                                 width: Math.max(fret.implicitWidth + 6 * panel.u, height); height: Math.min(lane.gap * 0.62, 22 * panel.u)
                                 radius: height / 2
                                 color: sounding ? parent.hue : panel.c.background
-                                border.width: Math.max(1, 1.5 * panel.u); border.color: parent.hue
+                                border.width: Math.max(1, (modelData.missed ? 3 : 1.5) * panel.u)
+                                border.color: modelData.missed ? panel.missHue : parent.hue
                                 Text { id: fret; anchors.centerIn: parent; text: modelData.fret
                                        color: sounding ? panel.c.background : panel.c.bright_foreground
                                        font { family: panel.fontFamily; pixelSize: Math.min(13 * panel.u, lane.gap * 0.4); bold: true } }
@@ -181,6 +211,8 @@ Rectangle {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: (panel.list.length && panel.st.status ? panel.st.status + " · " : "")
+                      + (panel.sec && panel.sec.marks && panel.sec.marks.length
+                         ? "▲ and a thick ring: a note you missed in at least half of your last " + panel.sec.weak_passes + " passes; WEAK 1–3: your weakest bars (SHORTS → DRILL WEAK SPOTS). " : "")
                       + (panel.live ? "Following Practice. " : "SW1 in bank 9 plays it; drag to read ahead. ")
                       + "Transcribed from the record's guitar stem with a suggested fingering, not the record's tab: keyboards Demucs left in the stem show up as notes."
                 color: panel.c.dark_foreground

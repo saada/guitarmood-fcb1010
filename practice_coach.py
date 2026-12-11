@@ -227,13 +227,14 @@ class Passes:
 
 
 def default_scorer(di_wav, section, speed, latency_ms=None, hint_ms=None):
-    """coach.py (D59) on one pass; latency_ms: the rig's, once learned (else coach.py finds it). -> its JSON."""
+    """coach.py (D59) on one pass; latency_ms: the rig's, once learned (else coach.py finds it). -> its JSON,
+    with each expected note's result (--notes: the pairing it already made, for the weak spots, D71)."""
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(section, f)
     try:
         out = subprocess.run(quiet(["uv", "run", "--quiet", str(ROOT / "coach.py"), "score", str(di_wav),
-                                    f.name, str(speed), *([] if latency_ms is None else ["--latency-ms", str(latency_ms)]),
+                                    f.name, str(speed), "--notes", *([] if latency_ms is None else ["--latency-ms", str(latency_ms)]),
                                     *([] if hint_ms is None else ["--hint-ms", str(hint_ms)])]),
                              capture_output=True, text=True, timeout=120, env=quiet_env())
     finally:

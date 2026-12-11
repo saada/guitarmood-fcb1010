@@ -59,6 +59,7 @@ from pathlib import Path
 
 import practice_coach as pc  # noqa: E402 - beside this file, on sys.path with it
 import progress  # noqa: E402 - PROGRESS's reading of the pass log (D72)
+import weak_spots as ws  # noqa: E402 - weak spots across passes (D71)
 
 SHORTS_BANK = 9
 SWITCHES = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}  # SW5 idle: the next Section
@@ -188,6 +189,7 @@ def coach_status(section_path=None, history=40):
     g = pc.cached_grid(s, path.with_name("grids"))
     if g is not None:
         out.update(grid=True, steady=bool(g.get("steady")), bars=[round(b, 3) for b in pc.bars(g, s)])
+    out["weak"] = weak_status(s, g, path)
     try:
         lines = path.with_name("practice-log.jsonl").read_text().splitlines()
     except OSError:
@@ -208,6 +210,14 @@ def coach_status(section_path=None, history=40):
     except Exception:  # noqa: BLE001 - the panel shows the rest
         out["progress"] = {"best": "", "streak": 0}
     return out
+
+
+def weak_status(s, grid=None, section_path=None):
+    """The Section's weak spots (weak_spots.status, D71) from its passes' notes, on its bars now."""
+    path = Path(section_path or SECTION)
+    starts = pc.bars(grid, s) if grid else None
+    return ws.status(path.with_name("passes") / slug(s["name"]), starts, s["end"], (grid or {}).get("beats"),
+                     clamp=clamp_speed, start=SPEED_START)
 
 
 def select(section_id, section_path=None):
@@ -515,7 +525,8 @@ class Practice:
         """SW1-5 ("practice", "slower", "faster", "record", "discard"), or from GuitarMood:
         ("select", id), ("hear", "song"/"backing"), ("next",), ("stop",) (the studio previews),
         ("angles",) (the CAMERAS panel saved angles.json), and the coaching: ("click", "off"/"count-in"/
-        "on"), ("loop", "i-j" bars from 0, or "" for the whole Section), ("trainer", "on"/"off")."""
+        "on"), ("loop", "i-j" bars from 0, or "" for the whole Section), ("trainer", "on"/"off"),
+        ("drill",) (loop the weak spots at a speed they come out clean at, the trainer on: D71)."""
         if action == "record":
             return self._record_press()
         if action == "discard":
@@ -524,7 +535,7 @@ class Practice:
             action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
-        if action in ("click", "loop", "trainer", "latency"):  # GuitarMood's coaching controls
+        if action in ("click", "loop", "trainer", "latency", "drill"):  # GuitarMood's coaching controls
             return self._coach_press(action, arg)
         if action == "grid":  # GuitarMood wants the current Section's bars, Practice on or not
             try:
@@ -888,11 +899,23 @@ class Practice:
             if pinned is None:
                 self._learn_latency(r)
                 self._learn_hint(r)
-            self._passed(now, speed, r)
+            self._keep_notes(now, wav, r)
+            self._passed(now, speed, r, wav)
         except Exception as e:  # noqa: BLE001 - said; Practice goes on
             self.notify(f"Score: {e}")
         finally:
             self._scoring.release()
+
+    def _keep_notes(self, now, wav, r):
+        """Each expected note's result beside the pass's DI, for the weak spots (D71)."""
+        if not r.get("notes"):
+            return
+        s = now["section"]
+        try:
+            ws.save(wav, ws.pass_notes(r, pc.cached_grid(s, self.grids_dir), s,
+                                       {"pass": Path(wav).stem, "key": now["key"], "loop": now["loop"]}))
+        except OSError as e:
+            self.notify(f"Practice: couldn't keep the pass's notes ({e})")
 
     def _learn_latency(self, r):
         """The rig's capture latency is the same every pass (the player's sound out, the guitar back
@@ -918,9 +941,10 @@ class Practice:
         self._write(lambda st: st.update(latency_hints=((st.get("latency_hints") or []) + [float(lat)])[-HINT_KEPT:]),
                     "latency_hints")
 
-    def _passed(self, now, speed, r):
+    def _passed(self, now, speed, r, wav=None):
         """Log the pass; with the trainer on, CLEAN_RUN clean passes in a row speed it up a step."""
         entry = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "section": current_id(now["section"], self.section_path),
+                 **({"pass": Path(wav).stem} if wav else {}),  # its DI and notes in passes/<section>/ (D71)
                  "name": now["section"]["name"], "key": now["key"], "speed": speed, "loop": now["loop"],
                  **{k: r.get(k) for k in ("score", "clean", "expected", "hit", "missed", "extra", "timing", "pitch_ok",
                                           "latency_ms", "bars", "rule", "seconds")}}
@@ -960,6 +984,8 @@ class Practice:
                 return f"Click: {arg!r}? (off, count-in or on)"
             self._remember_value("click", arg)
             text = {"off": "Click off", "count-in": "Click: a count-in only", "on": "Click on"}[arg]
+        elif action == "drill":
+            return self._drill()
         elif action == "latency":  # forget the learned latency: the next passes learn it again
             self._write(lambda st: (st.pop("latency_ms", None), st.pop("latency_hints", None)), "latency")
             self._lat = []
@@ -988,6 +1014,40 @@ class Practice:
                 text = f"Loop: bars {i + 1}–{j + 1}" if i != j else f"Loop: bar {i + 1}"
         if self.on and self.section is not None:
             self._jobs.put((self._start, dict(self.section), self.speed))
+        return text
+
+    def _drill(self):
+        """DRILL WEAK SPOTS (D71): loop the worst bar (and its neighbour if that's weak too), with the
+        loop's usual run-in, at the fastest speed it came out clean at (else 10 % under the slowest it
+        was played at), and the speed trainer on to ramp it up as it comes out clean."""
+        try:
+            s = self.section or load_section(self.section_path)
+        except SectionError as e:
+            return f"Drill: {e}"
+        grid = pc.cached_grid(s, self.grids_dir)
+        if grid is None:
+            self._fetch_grid(s)
+            return f"Drill: finding the bars in {s['name']} first"
+        st = weak_status(s, grid, self.section_path)
+        d = st["drill"]
+        if d is None:
+            return (f"Drill: weak spots need {ws.MIN_PASSES} scored passes over a bar"
+                    f" ({st['passes']} so far): play the whole Section a few times")
+        key = section_key(s)
+        lo, hi = d["loop"]
+        self._remember("loops", key, [lo, hi])
+        self._remember("speeds", key, d["speed"])
+        self._remember_value("trainer", True)
+        self._clean_run = 0
+        bars = f"bar {lo + 1}" if lo == hi else f"bars {lo + 1}–{hi + 1}"
+        why = (f"clean at {pct(d['clean_at'])} before" if d["clean_at"] else
+               f"not clean yet at {pct(d['played_at'])}" if d["played_at"] else "new")
+        text = f"Drill: {bars} at {pct(d['speed'])} ({why}) · trainer on"
+        if self.on and self.section is not None and section_key(self.section) == key:
+            self.speed = d["speed"]
+            self._jobs.put((self._start, dict(self.section), self.speed))
+        else:
+            self._toggle()
         return text
 
     # ---- a Take (worker thread)

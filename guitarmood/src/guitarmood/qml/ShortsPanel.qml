@@ -25,13 +25,20 @@ Rectangle {
     MouseArea { anchors.fill: parent; onClicked: panel.close() }
 
     function secs(x) { return x >= 60 ? Math.floor(x / 60) + ":" + String(Math.round(x % 60)).padStart(2, "0") : Math.round(x) + " s" }
+    // weak spots (D71): a bar's missed notes in four steps, blue to vermillion (Okabe-Ito: apart for
+    // every common colour blindness), and the tile filled a quarter more each step, so it reads in grey too
+    readonly property var weakHues: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"]
+    readonly property var weakNames: ["under 5 %", "5–15 %", "15–30 %", "30 % +"]
+    function weakLevel(miss) { return miss >= 0.30 ? 3 : miss >= 0.15 ? 2 : miss >= 0.05 ? 1 : 0 }
 
     component Btn: Rectangle {
         id: btn
         property string text
         property color hue: panel.c.accent
         property bool primary: false
+        property bool active: true
         signal hit()
+        opacity: active ? 1 : 0.45
         implicitWidth: label.implicitWidth + 30 * panel.u
         implicitHeight: label.implicitHeight + 16 * panel.u
         radius: 8 * panel.u
@@ -40,13 +47,14 @@ Rectangle {
         border.color: hue
         Text { id: label; anchors.centerIn: parent; text: btn.text; color: btn.primary ? panel.c.bright_foreground : panel.c.foreground
                font { family: panel.fontFamily; pixelSize: 16 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: btn.hit() }
+        MouseArea { id: area; anchors.fill: parent; hoverEnabled: btn.active; cursorShape: btn.active ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: if (btn.active) btn.hit() }
     }
 
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - 40 * panel.u, 760 * panel.u)
-        height: Math.min(parent.height - 40 * panel.u, col.implicitHeight + 48 * panel.u)
+        height: Math.min(parent.height - 24 * panel.u, col.implicitHeight + 48 * panel.u)  // a 1080p window holds it all (D71)
         radius: 16 * panel.u
         color: panel.c.background
         border.width: Math.max(1, 2 * panel.u)
@@ -157,6 +165,47 @@ Rectangle {
                 readonly property var passes: co.passes || []
                 readonly property var last: passes.length ? passes[passes.length - 1] : null
                 property int pick: -1  // the first bar tapped of a new loop
+                readonly property var weak: co.weak || ({})
+                readonly property var weakTop: weak.top || []
+                readonly property bool weakReady: weakTop.length > 0
+                // bar index -> its weak-spot numbers (once ranked), else nothing
+                readonly property var weakBars: {
+                    var m = {}
+                    var bs = weak.bars || []
+                    for (var i = 0; i < bs.length; i++) if (bs[i].ready) m[bs[i].bar] = bs[i]
+                    return m
+                }
+                // the share of notes missed in bar i: across passes once weak spots are ranked, else the last pass's
+                function missOf(i, t) {
+                    if (weakReady) return weakBars[i] ? weakBars[i].miss : -1
+                    var h = hitAt(t)
+                    return h >= 0 ? 1 - h : -1
+                }
+                function barName(lo, hi) { return lo === hi ? "bar " + (lo + 1) : "bars " + (lo + 1) + "–" + (hi + 1) }
+                readonly property string weakText: {
+                    if (!weakReady) {
+                        var n = weak.passes || 0, need = weak.min_passes || 4
+                        return (last ? "The bars show the last pass's missed notes. " : "")
+                               + "Weak spots, across passes, once a bar has " + need + " scored passes (" + n + " so far)."
+                               + ((weak.skipped || []).length ? " " + weak.skipped.length + " left out: aligned a note off." : "")
+                    }
+                    var parts = []
+                    for (var k = 0; k < weakTop.length; k++) {
+                        var b = weakBars[weakTop[k]]
+                        if (!b) continue
+                        parts.push("bar " + (b.bar + 1) + " " + Math.round(100 * b.miss) + (k === 0 ? " % missed" : " %")
+                                   + (k === 0 && b.abs_ms !== null ? ", ±" + Math.round(b.abs_ms) + " ms"
+                                      + (b.wrong !== null ? ", pitch off " + Math.round(100 * b.wrong) + " % (rough)" : "") : ""))
+                    }
+                    return "Weakest: " + parts.join(" · ")
+                }
+                readonly property string drillText: {
+                    var d = weak.drill
+                    if (!d) return ""
+                    return "Drill: " + barName(d.loop[0], d.loop[1]) + " at " + Math.round(d.speed * 100) + " %"
+                           + (d.clean_at ? ", clean there before" : d.played_at ? ", 10 % under your slowest there" : "")
+                           + ", then the trainer speeds it up."
+                }
 
                 // the last pass's hit share in the bar starting nearest t, or -1
                 function hitAt(t) {
@@ -222,21 +271,32 @@ Rectangle {
                                     required property int index
                                     readonly property var lp: coachBox.co.loop
                                     readonly property bool inLoop: !!lp && index >= lp[0] && index <= lp[1]
-                                    readonly property real hit: coachBox.hitAt(modelData)
+                                    readonly property real miss: coachBox.missOf(index, modelData)
+                                    readonly property int lvl: miss >= 0 ? panel.weakLevel(miss) : -1
+                                    readonly property int rank: coachBox.weakTop.indexOf(index)
                                     width: 30 * panel.u; height: 30 * panel.u
                                     radius: 5 * panel.u
                                     color: panel.c.background
-                                    Rectangle {  // the last pass here: green = all hit, yellow = most, red = not
-                                        anchors { fill: parent; margins: Math.max(1, panel.u) }
+                                    Rectangle {  // notes missed here: the colour and how full the tile is (D71)
+                                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Math.max(1, panel.u) }
+                                        height: (parent.height - 2 * Math.max(1, panel.u)) * (parent.lvl + 1) / 4
                                         radius: parent.radius
-                                        visible: parent.hit >= 0
-                                        opacity: 0.5
-                                        color: parent.hit >= 0.85 ? panel.c.green : parent.hit >= 0.6 ? panel.c.yellow : panel.c.red
+                                        visible: parent.lvl >= 0
+                                        opacity: 0.8
+                                        color: parent.lvl >= 0 ? panel.weakHues[parent.lvl] : "transparent"
+                                    }
+                                    Text {  // the worst three, ranked
+                                        visible: parent.rank >= 0
+                                        anchors { right: parent.right; top: parent.top; margins: 1 * panel.u }
+                                        text: parent.rank + 1
+                                        color: panel.c.bright_foreground
+                                        font { family: panel.fontFamily; pixelSize: 8 * panel.u; bold: true }
                                     }
                                     border.width: Math.max(1, (inLoop || coachBox.pick === index ? 2 : 1) * panel.u)
                                     border.color: coachBox.pick === index ? panel.c.yellow : inLoop ? panel.c.cyan : panel.c.selection
-                                    Text { anchors.centerIn: parent; text: index + 1; color: panel.c.foreground
-                                           font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: parent.inLoop } }
+                                    Text { anchors.centerIn: parent; text: index + 1; color: panel.c.bright_foreground
+                                           style: Text.Outline; styleColor: panel.c.background
+                                           font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: parent.inLoop || parent.rank >= 0 } }
                                     MouseArea {
                                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                         onClicked: {
@@ -247,6 +307,31 @@ Rectangle {
                                         }
                                     }
                                 }
+                            }
+                            Row {  // the legend (D71): notes missed, across the last passes once a bar has enough
+                                spacing: 8 * panel.u
+                                height: 30 * panel.u
+                                leftPadding: 10 * panel.u
+                                Repeater {
+                                    model: 4
+                                    Row {
+                                        required property int index
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 3 * panel.u
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 14 * panel.u; height: 14 * panel.u; radius: 3 * panel.u
+                                            color: panel.c.background; border.width: Math.max(1, panel.u); border.color: panel.c.selection
+                                            Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Math.max(1, panel.u) }
+                                                        height: (parent.height - 2 * Math.max(1, panel.u)) * (index + 1) / 4; opacity: 0.8
+                                                        color: panel.weakHues[index] }
+                                        }
+                                        Text { anchors.verticalCenter: parent.verticalCenter; text: panel.weakNames[index]; color: panel.c.foreground
+                                               font { family: panel.fontFamily; pixelSize: 11 * panel.u } }
+                                    }
+                                }
+                                Text { anchors.verticalCenter: parent.verticalCenter; text: "missed"; color: panel.c.dark_foreground
+                                       font { family: panel.fontFamily; pixelSize: 11 * panel.u } }
                             }
                         }
                         Text {
@@ -315,39 +400,55 @@ Rectangle {
                                    width: 360 * panel.u; wrapMode: Text.WordWrap
                                    color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 10 * panel.u } }
                         }
-                        Canvas {
-                            id: spark
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            height: 56 * panel.u
-                            property var points: coachBox.passes
-                            onPointsChanged: requestPaint()
-                            onWidthChanged: requestPaint()
-                            onPaint: {
-                                var g = getContext("2d"), w = width, h = height, d = points || []
-                                g.reset()
-                                if (!d.length) return
-                                var x = function (i) { return d.length < 2 ? w / 2 : 6 + i * (w - 12) / (d.length - 1) }
-                                var y = function (v) { return h - 4 - (h - 8) * Math.max(0, Math.min(100, v)) / 100 }
-                                g.globalAlpha = 0.35
-                                g.strokeStyle = panel.c.muted
-                                g.lineWidth = 1
-                                g.beginPath()
-                                for (var i = 0; i < d.length; i++) {  // speed, as a step line
-                                    var sy = y((d[i].speed - 0.5) * 200)
-                                    if (i === 0) g.moveTo(x(i), sy); else { g.lineTo(x(i), y((d[i - 1].speed - 0.5) * 200)); g.lineTo(x(i), sy) }
-                                }
-                                g.stroke()
-                                g.globalAlpha = 1
-                                g.strokeStyle = panel.c.cyan
-                                g.lineWidth = 2 * panel.u
-                                g.beginPath()
-                                for (i = 0; i < d.length; i++) { if (i === 0) g.moveTo(x(i), y(d[i].score)); else g.lineTo(x(i), y(d[i].score)) }
-                                g.stroke()
-                                for (i = 0; i < d.length; i++) {
-                                    g.fillStyle = d[i].clean ? panel.c.green : panel.c.red
-                                    g.beginPath(); g.arc(x(i), y(d[i].score), 3.5 * panel.u, 0, 2 * Math.PI); g.fill()
+                            Layout.alignment: Qt.AlignTop
+                            spacing: 10 * panel.u
+                            Canvas {
+                                id: spark
+                                Layout.fillWidth: true
+                                height: 56 * panel.u
+                                property var points: coachBox.passes
+                                onPointsChanged: requestPaint()
+                                onWidthChanged: requestPaint()
+                                onPaint: {
+                                    var g = getContext("2d"), w = width, h = height, d = points || []
+                                    g.reset()
+                                    if (!d.length) return
+                                    var x = function (i) { return d.length < 2 ? w / 2 : 6 + i * (w - 12) / (d.length - 1) }
+                                    var y = function (v) { return h - 4 - (h - 8) * Math.max(0, Math.min(100, v)) / 100 }
+                                    g.globalAlpha = 0.35
+                                    g.strokeStyle = panel.c.muted
+                                    g.lineWidth = 1
+                                    g.beginPath()
+                                    for (var i = 0; i < d.length; i++) {  // speed, as a step line
+                                        var sy = y((d[i].speed - 0.5) * 200)
+                                        if (i === 0) g.moveTo(x(i), sy); else { g.lineTo(x(i), y((d[i - 1].speed - 0.5) * 200)); g.lineTo(x(i), sy) }
+                                    }
+                                    g.stroke()
+                                    g.globalAlpha = 1
+                                    g.strokeStyle = panel.c.cyan
+                                    g.lineWidth = 2 * panel.u
+                                    g.beginPath()
+                                    for (i = 0; i < d.length; i++) { if (i === 0) g.moveTo(x(i), y(d[i].score)); else g.lineTo(x(i), y(d[i].score)) }
+                                    g.stroke()
+                                    for (i = 0; i < d.length; i++) {
+                                        g.fillStyle = d[i].clean ? panel.c.green : panel.c.red
+                                        g.beginPath(); g.arc(x(i), y(d[i].score), 3.5 * panel.u, 0, 2 * Math.PI); g.fill()
+                                    }
                                 }
                             }
+                            Text {  // the weak spots (D71) and what DRILL does
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.StyledText
+                                text: (coachBox.weakReady ? "<b>NOTES MISSED, LAST " + coachBox.weak.passes + " PASSES</b> · " : "")
+                                      + coachBox.weakText + (coachBox.drillText ? " <font color='" + panel.c.dark_foreground + "'>" + coachBox.drillText + "</font>" : "")
+                                color: coachBox.weakReady ? panel.c.foreground : panel.c.dark_foreground
+                                font { family: panel.fontFamily; pixelSize: 12 * panel.u }
+                            }
+                            Btn { text: "DRILL WEAK SPOTS"; primary: coachBox.weakReady; active: !!coachBox.weak.drill; hue: panel.weakHues[3]
+                                  onHit: { coachBox.pick = -1; rig.shortsAction("drill", "") } }
                         }
                     }
                 }

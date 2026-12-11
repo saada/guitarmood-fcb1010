@@ -3050,6 +3050,115 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - "Picked" means `active` was written. A user who keeps the JP70 never writes it until they click
     the JP70 in GUITARS.
 
+## D71 — Weak spots: the bars the owner keeps missing, and a drill for them
+- **Question:** across a Section's passes, can Practice find the exact bars (or notes) the owner keeps
+  missing, show them, and drill them with one button? That's only honest if the weak spots repeat: the
+  same bars come out worst in one half of the passes and in the other.
+- **Hypothesis:** what D65 left reliable (expected notes missed, the timing of hits, the pitch class of
+  hits; never extras) repeats per bar across the owner's real passes, and needs only a few passes to
+  find the worst bars. Single notes are too noisy to rank.
+- **Code:**
+  - `coach.py --notes` adds each expected note's pitch verdict (`ok`) to the per-note detail it already
+    had. Practice now scores with it (`practice_coach.default_scorer`) and keeps each pass's notes beside
+    its DI as `<stamp>.notes.json`: song time, bar and beat on the Section's grid, the stem's pitch, the
+    timing error (null = missed) and the pitch verdict. That's about 10 KB for 340 notes, and the newest
+    200 are kept (the DIs stop at 12). The log line only gains `"pass"`, the file's stamp.
+  - `weak_spots.py` folds the newest passes per note (16 at most, so a drilled loop doesn't push the
+    other bars' history out), weights each pass by its age (a half-life of 8 passes), and gives each bar
+    its miss share, mean |timing error|, wrong-pitch share, and the scorer's own per-note credit. It
+    leaves out a pass under pitch_ok 0.5, one aligned a note off (D63).
+- **Method** (the owner's kept passes of In the Name of God, unison part 1; read only, quiet, rig down):
+  - `d71/rescore.py` scored the 12 kept pass DIs with today's coach.py and the Section's practice grid
+    (`passes.csv`, `notes.csv`: one row per expected note per pass). Two controls:
+    - `--pinned` scored every pass at one latency, the usable passes' median (−238.7 ms), as Practice
+      does once it has learned the rig's latency (`*-pinned.csv`);
+    - the record's guitar stem played as the DI, the scorer's floor (`pass = stem-self`).
+  - `d71/repeat.py` worked from the CSVs only, with weak_spots.aggregate at equal weights:
+    - **split-half:** odd against even passes in order, plus 300 random halves. Spearman's rho over the
+      26 bars and the 340 notes, for each measure, with a permutation p, and how many of the worst 3
+      bars the halves share (chance: 9/26 = 0.35).
+    - **passes needed:** two disjoint random sets of n passes (n = 1–5, 300 draws each): is the worst
+      bar of one set among the other set's worst three (chance 3/26 = 0.12)? Also: of the notes missed
+      in at least half of one set, how many are missed in at least half of the other?
+    - **pitch by register:** does the wrong-pitch share follow the note's pitch?
+  - `d71/cost.py` (`cost.csv`): `coach.py score` with and without `--notes`, alternating, 3 runs each,
+    run the quiet way (D66).
+- **Result:**
+  - **Usable passes:** 11 of 12 free, 10 of 12 pinned. 20261210-200930 reads pitch_ok 0.18 free and
+    0.37 pinned. 20261210-200230 reads 0.62 at its own −76 ms but 0.20 at the pinned −238.7 ms, so one
+    of those two alignments is a note off, and nothing here says which. Part 2's single pass (0.23) is
+    out, so everything below is part 1 only. Latency confidence is under 0.05 on 9 of the 11 usable
+    passes, so it can't be the filter.
+  - **Per bar, the halves agree** (`repeat-summary*.csv`; free / pinned):
+
+    | measure | odd vs even rho (p) | random halves rho, median (10th pct) | worst 3 shared, random halves |
+    |---|---|---|---|
+    | notes missed | 0.71 / 0.73 (< 0.001) | 0.65 (0.55) / 0.67 (0.61) | **2.27 / 2.15** of 3 |
+    | scorer's credit (trouble) | 0.83 / 0.80 | 0.81 (0.68) / 0.74 (0.56) | 1.63 / 1.59 |
+    | wrong pitch | 0.83 / 0.75 | 0.81 (0.70) / 0.71 (0.57) | 1.69 / 1.29 |
+    | mean \|timing\| | 0.64 / 0.42 (0.012) | 0.72 (0.63) / 0.38 (0.21) | 1.60 / **0.59** |
+
+  - **Which bars:** missed notes rank bars 1, 2 and 4 worst under both alignments: 47 %, 29 % and 25 % of
+    their notes missed. The Section's other 23 bars run 1–20 %. The stem as the DI misses no note in any
+    bar, so these bars aren't hard for the scorer on the record itself. Bar 1 is the entry, a run with
+    notes a median 81 ms apart (the Section's median is 139 ms, D65). That's close to D59's ±60 ms
+    window, so part of its misses may be the scorer splitting a fast run. Only 2 of 340 notes were
+    missed in every pass, so the misses aren't phantom notes in the stem.
+  - **Passes needed** (`repeat-passes-needed*.csv`, missed notes, free / pinned):
+
+    | n passes each side | 1 | 2 | 3 | 4 | 5 |
+    |---|---|---|---|---|---|
+    | worst bar in the other side's worst 3 | 52 / 49 % | 72 / 81 % | 89 / 94 % | **98 / 98 %** | 100 / 100 % |
+    | notes missed in ≥ half, also so on the other side | 37 / 36 % | 44 / 45 % | 52 / 49 % | 55 / 55 % | 65 / 61 % |
+
+    The first 1–2 passes in order already name the same worst three bars as all 11. On the odd/even
+    split, a note missed in at least half of one side is missed in at least half of the other 57–80 % of
+    the time, against a base rate of 6–8 %.
+  - **Per note:** missed rho 0.43 / 0.36, wrong pitch 0.63 / 0.54, timing 0.21 / 0.08. Single-note
+    timing doesn't repeat at all.
+  - **The pitch reading:** right notes reading wrong can't be told from wrong notes here. Wrong-pitch
+    shares are 32–42 % of hits in every register (rho with the note's pitch: −0.01; the stem as the DI:
+    2–8 %). The per-note wrong flags repeat (59–79 % against 29–39 %), but a bias in reading a real DI
+    (D59: the owner's grains read 0.63–0.82 with none wrong) would repeat the same way.
+  - **Cost:** 1.22–1.28 s with `--notes`, 1.17–1.28 s without (`cost.csv`). The output grows from
+    4.7 to 43 KB, most of it the extras' times, which aren't kept.
+- **Conclusion:**
+  - **Weak spots repeat per bar, so they ship per bar, ranked by notes missed.** Misses are the measure
+    D65 trusts, they share the most of the worst three (2.2 of 3), and they hold under both alignments.
+    The scorer's credit and the pitch reading repeat as much but carry the unverified pitch reading.
+    Timing per bar only repeats under the alignment it was scored with. So those two are shown for the
+    worst bar ("±26 ms, pitch off 84 % (rough)"), not ranked.
+  - **A bar is ranked once 4 usable passes cover it** (`MIN_PASSES`): by then its worst bar is in the
+    other passes' worst three 98 % of the time.
+  - **Single notes aren't ranked.** A note missed in at least half of 4 or more passes is marked on the
+    NOTES tab (▲ and a thick ring): 55–65 % of those marks come back.
+  - **SHORTS:** each BARS tile is coloured and filled by its missed share in four steps (Okabe-Ito blue,
+    sky, orange and vermillion; a quarter more fill each step, so it reads without colour too). That's
+    across the last passes once ranked, else the last pass, and the old red/green is gone. The worst
+    three carry 1-2-3, with a legend beside the tiles.
+  - **DRILL WEAK SPOTS** (`("drill",)` on Practice): loops the worst bar, plus the bar beside it if that
+    one is in the worst three too, with Practice's usual one-bar run-in. Its speed is the fastest one
+    those bars came out clean at (coach's clean rule on their notes alone), else 10 % under the slowest
+    they were played at. It turns the speed trainer on, so the trainer's own rule (3 clean in a row,
+    +5 %) ramps it. On the owner's passes it picks bars 1–2 at 85 %. The phone remote has the button too.
+  - **No FCB switch for it:** bank 9's SW1–5 are practice, slower, faster, record and discard, and SW6–10
+    keep the playing preset's top row (`rig.py show`). No switch is free, so none was added.
+  - The SHORTS modal gets 16 u more of the window's height: at 1920x1080 its last line was cut by a few
+    pixels before this change too. Renders (`d71/shots.sh`) at 900x600 and 1920x1080, ready and not
+    ready, show nothing clipped (with D72's PROGRESS button). The suite passes (503, 13 of them new here).
+- **Simulated / not measured:**
+  - **One Section, one evening, 11 passes, all at 95–100 %.** "At any speed" and weak spots that move as
+    the owner improves are untested. The newest passes weigh most (half-life 8) to follow improvement,
+    but that isn't measured.
+  - **Whether the bars that repeat are the owner's or the scorer's.** Repeating rules out noise, not a
+    systematic scorer error. Bar 1's fast run sits near the matching window, and the stem-as-DI control
+    can't test the DI's own detector. The way to it, as in D65, is a pass with known errors (a counted
+    phrase with notes left out on purpose).
+  - **Whether drilling helps:** no drill has been played yet. Its speed rule and the trainer hand-off
+    are unit-tested against fakes (`tests/test_weak_spots.py`), not heard.
+  - The per-note output's correctness on audio is checked on a synthetic pass (3 notes dropped, 2 late
+    by 30 ms, 2 a fourth off), not on a labelled real DI.
+
 ## D72 — PROGRESS: is practice paying off, per Section and overall, under one score rule
 - **Question:** Practice logs every scored pass (`practice-log.jsonl`), but nothing shows the owner
   whether they're getting better. Can GuitarMood show it per Section (best clean speed, score, timing and

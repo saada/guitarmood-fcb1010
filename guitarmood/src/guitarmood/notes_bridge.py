@@ -27,8 +27,12 @@ def default_part(section):
     return "top" if re.search(r"\b(solo|lead)", section.get("name", ""), re.I) else "all"
 
 
+MARK_NEAR = 0.05  # s: a tab note this close to a missed note of the scorer's is marked (two transcriptions, D61)
+
+
 def section_view(section, coach, part="all"):
-    """The view's data for one Section: notes (or None), bars and loop, plain values."""
+    """The view's data for one Section: notes (or None), bars and loop, and the weak spots (D71):
+    the worst bars' levels and the notes missed in at least half of the last passes, plain values."""
     sn = notes.section_notes(section, lead=LEAD, part=part)
     bars = list(coach.get("bars") or [])
     loop = coach.get("loop")
@@ -37,10 +41,18 @@ def section_view(section, coach, part="all"):
         i, j = int(loop[0]), int(loop[1])
         if 0 <= i <= j < len(bars):
             span = [bars[i], bars[j + 1] if j + 1 < len(bars) else float(section["end"])]
+    weak = coach.get("weak") or {}
+    marks = sorted(float(m["t"]) for m in weak.get("marks") or [])
+    tab = sn["notes"] if sn else None
+    if tab is not None:
+        tab = [{**x, "missed": any(abs(x["t"] - t) <= MARK_NEAR for t in marks)} for x in tab]
+    levels = {b["bar"]: b["level"] for b in weak.get("bars") or [] if b.get("ready")}
     return {"id": section.get("id", ""), "name": section.get("name", ""),
             "from": float(section.get("first_note", section["cue"])) - LEAD, "to": float(section["end"]),
             "first_note": float(section.get("first_note", section["cue"])),
-            "notes": sn["notes"] if sn else None, "bars": bars, "loop": span, "speed": coach.get("speed") or 0}
+            "notes": tab, "bars": bars, "loop": span, "speed": coach.get("speed") or 0,
+            "marks": marks, "weak": [{"bar": b, "level": levels[b], "rank": k + 1} for k, b in enumerate(weak.get("top") or [])
+                                     if b in levels], "weak_passes": weak.get("passes") or 0}
 
 
 class Notes(QObject):
