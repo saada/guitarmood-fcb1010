@@ -2700,3 +2700,52 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     capture port, which is what the watch links from in normal use.
   - **The watch's first seconds:** whether a tap joining the graph makes its own xrun (D10's churn).
     Neither run saw one, but each counted only from its first look.
+
+## D66 — Practice's background work slowed the laptop: one thread, idle priority, nothing during a Take
+- **Question:** the owner noticed that scoring slows the computer down while they practise. What does
+  one score cost, does that reach the rig, and what can go?
+- **Hypothesis:** `nice 19` only changes who waits for a core. numpy's and librosa's math libraries
+  start a thread per core, so one score still fills several cores, heats the laptop and lowers its
+  clock, and the audio thread then has less headroom.
+- **Method:**
+  - **`d66/cost.py`** runs one command and reads its children's CPU time, wall time, peak threads and
+    peak memory. It measured Practice's score of a real pass (unison part 1, 46 s) and the Section's beat
+    grid, as Practice ran them (`nice -n 19 uv run …`) and as background work: one math thread
+    (`OMP/OPENBLAS/MKL/NUMBA/… _NUM_THREADS=1`) in the idle scheduling class (`chrt -i 0`). Raw:
+    `d66/cost.csv`.
+  - **`d66/rig_bench.py`** ran on the live rig (quantum 512, the DI looping into the Guitar insert,
+    speakers cut and the Scarlett muted for the run), 90 s per phase: idle, scores back to back the old
+    way, a cool-down, the quiet way, a cool-down, the old way again. Back to back is far harsher than
+    practice (one score per pass), and it shows the difference. Qtractor's dropouts and B/Q came from one
+    persistent `pw-top`. Raw: `d66/rig.csv`.
+- **Result:**
+  - **One score:** the old way took 5.7–8.2 s of CPU on 2–4.5 cores; the quiet way took 1.1–1.3 s on
+    one, and finished as fast or faster (1.2–1.3 s against 1.3–4.2 s). The beat grid (features cached)
+    went from 5.0–7.6 s of CPU to 1.0–1.1 s. About 0.5 s of each is starting Python and librosa.
+  - **The live rig:**
+
+    | Phase (90 s) | Scores done | Qtractor dropouts | Qtractor B/Q p95 / max | Mean clock |
+    |---|---|---|---|---|
+    | idle | 0 | 5 | 0.64 / 0.78 | 3281 MHz |
+    | old: nice 19 | 56 | 28 | 0.84 / 1.01 | 3064 MHz |
+    | quiet: 1 thread, idle class | 62 | 1 | 0.73 / 0.74 | 3138 MHz |
+    | old again | 54 | 307 | 0.96 / 1.00 | 2976 MHz |
+
+  - The old way pushed Qtractor's cycle to its deadline (B/Q 1.0) and dropped out 28 and 307 times. The
+    quiet way did more scores in the same time with 1 dropout, fewer than the idle phase's 5.
+  - **The laptop was already hot:** 88–100 °C in every phase, idle included, with a load average of 2–4
+    from other work (two agents' tests and offscreen renders, and this entry's own evaluation). Every
+    phase saw the same conditions, so the comparison holds, but the idle phase's 5 dropouts are that
+    load's.
+  - **Already quiet:** Demucs and video renders pause whenever the rig is live (`studio.pausable`), and
+    camera recording copies the cameras' MJPEG without encoding (`angles.py`).
+- **Conclusion:**
+  - Practice runs its scorer and the beat grid as background work (`practice_coach.quiet` and
+    `quiet_env`: one math thread, nice 19, the idle scheduling class).
+  - While a Take records, nothing else runs: a pass that went round just before is saved straight away
+    (the capture keeps only a rolling window) and scored once the Take is done.
+- **Not measured yet:**
+  - **A cool laptop:** every phase ran at 88–100 °C under outside load. On a quiet machine both ways
+    drop out less, and by how much is open.
+  - **GuitarMood's own UI** (QML repaints, the health strip) while practising.
+  - **VIBE jobs** the owner starts run as they are; they don't pause for the rig.

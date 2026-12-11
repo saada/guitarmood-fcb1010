@@ -40,12 +40,31 @@ def cached_grid(s, cache_dir):
         return None
 
 
+# Background analysis while the owner plays (D66): numpy's and librosa's math libraries start a thread
+# per core, so one score at nice 19 still ran 2-4 cores flat out (5.7-8.2 s of CPU) and heated the
+# laptop; on one thread it takes 1.3 s of CPU and no longer. SCHED_IDLE runs it only when nothing else
+# wants the CPU (the audio threads always do first), and an unprivileged process may ask for it.
+QUIET_ENV = {k: "1" for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS",
+                               "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS")}
+
+
+def quiet(cmd):
+    """cmd as background analysis: idle scheduling class (if chrt is there) and nice 19. Run it with
+    env=quiet_env()."""
+    import shutil
+    return (["chrt", "-i", "0"] if shutil.which("chrt") else []) + ["nice", "-n", "19", *cmd]
+
+
+def quiet_env():
+    return {**os.environ, **QUIET_ENV}
+
+
 def fetch_grid(s, cache_dir, run=subprocess.run):
     """studio_analysis.py grid for the Section (its first run per song analyses the whole song: up
-    to a minute or two, at nice 19). -> the grid, kept for next time. Raises RuntimeError."""
+    to a minute or two, as quiet background work). -> the grid, kept for next time. Raises RuntimeError."""
     song = Path(s["record"]).stem
-    out = run(["nice", "-n", "19", "uv", "run", "--quiet", str(ROOT / "studio_analysis.py"), "grid", song,
-               str(s["cue"]), str(s["end"])], capture_output=True, text=True, timeout=900)
+    out = run(quiet(["uv", "run", "--quiet", str(ROOT / "studio_analysis.py"), "grid", song,
+                     str(s["cue"]), str(s["end"])]), capture_output=True, text=True, timeout=900, env=quiet_env())
     if out.returncode != 0:
         lines = (out.stderr or "").strip().splitlines()
         raise RuntimeError(lines[-1] if lines else f"studio_analysis exited {out.returncode}")
@@ -213,10 +232,10 @@ def default_scorer(di_wav, section, speed, latency_ms=None, hint_ms=None):
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(section, f)
     try:
-        out = subprocess.run(["nice", "-n", "19", "uv", "run", "--quiet", str(ROOT / "coach.py"), "score", str(di_wav),
-                              f.name, str(speed), *([] if latency_ms is None else ["--latency-ms", str(latency_ms)]),
-                              *([] if hint_ms is None else ["--hint-ms", str(hint_ms)])],
-                             capture_output=True, text=True, timeout=120)
+        out = subprocess.run(quiet(["uv", "run", "--quiet", str(ROOT / "coach.py"), "score", str(di_wav),
+                                    f.name, str(speed), *([] if latency_ms is None else ["--latency-ms", str(latency_ms)]),
+                                    *([] if hint_ms is None else ["--hint-ms", str(hint_ms)])]),
+                             capture_output=True, text=True, timeout=120, env=quiet_env())
     finally:
         os.unlink(f.name)
     if out.returncode != 0:
