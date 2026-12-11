@@ -11,6 +11,9 @@ Environment, for testing without the rig:
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
   GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
+                                    GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
+  GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
   GUITARMOOD_NOISE=1                measure the active guitar's noise for its gate (with the panel)
   GUITARMOOD_TUNER=1                press the tuner switch at start (the tuner reads GUITARMOOD_CAPTURE_SOURCE)
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
@@ -36,7 +39,7 @@ from .board import Board, qr
 from .engine import Engine, pedal_event
 from .state import RigState
 from .cameras_bridge import Cameras
-from .takes_bridge import Takes
+from .takes_bridge import Takes, needs_confirm
 from .remote import Remote
 from .notes_bridge import Notes
 from .fcb_setup import FcbSetup
@@ -869,6 +872,10 @@ def run():
         engine.rootObjects()[0].setProperty("notesOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "takes":  # tests / snapshots
         engine.rootObjects()[0].setProperty("takesOpen", True)
+    if short_dir := os.environ.get("GUITARMOOD_SHORT"):  # tests / snapshots: a Take's SHORT preview (D77)
+        tk.openShort(short_dir)
+        if os.environ.get("GUITARMOOD_SHORT_CONFIRM") and tk.state.get("short") and needs_confirm(tk.state["short"]):
+            tk.upload(short_dir, False)  # only ever asks: a Short that needs no confirmation isn't pressed
     if os.environ.get("GUITARMOOD_PANEL") == "cameras":  # tests / snapshots
         engine.rootObjects()[0].setProperty("camerasOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "studio":  # tests / snapshots

@@ -50,7 +50,7 @@ Window {
         else if (action === "history") historyOpen = true
         else if (action === "vibe") vibeOpen = true
     }
-    readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing
+    readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
     function retune(step) {  // [ and ]: one choice down / up
@@ -117,7 +117,7 @@ Window {
     Shortcut { sequence: "S"; enabled: !win.typing && !win.studioOpen; onActivated: win.shortsOpen = !win.shortsOpen }
     Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: { win.shortsOpen = false; win.studioOpen = !win.studioOpen } }
     Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen && !win.takesOpen && !win.notesOpen; onActivated: win.shortsOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.takesOpen; onActivated: win.takesOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.takesOpen; onActivated: takesPanel.previewOpen ? takes.closeShort() : win.takesOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.notesOpen; onActivated: win.notesOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.fcbOpen; onActivated: win.fcbOpen = false }
     Shortcut { sequence: "F"; enabled: !win.typing && !win.studioOpen; onActivated: win.fcbOpen = !win.fcbOpen }
@@ -897,11 +897,16 @@ Window {
 
     // ------------------------------------------------------------------ the Takes and their Shorts
     TakesPanel {
+        id: takesPanel
         anchors.fill: parent
         visible: win.takesOpen
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? takes.open(rig.shorts && rig.shorts.current ? rig.shorts.current : "") : takes.close()
         onClose: win.takesOpen = false
+    }
+    Connections {  // takes.openShort (FILM IT's hand-off, TAKES' SHORT button): TAKES opens on the SHORT preview (D77)
+        target: takes
+        function onOpenRequested() { win.shortsOpen = false; win.camerasOpen = false; win.takesOpen = true }
     }
 
     // ------------------------------------------------------------------ the Section's notes, as tab

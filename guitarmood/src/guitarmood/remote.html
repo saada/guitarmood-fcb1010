@@ -91,6 +91,8 @@ main { padding: var(--pad); padding-bottom: calc(96px + env(safe-area-inset-bott
 .trow h3 { margin: 0; font-size: 18px; color: var(--bright); }
 .trow p { margin: 0; color: var(--dim); font-size: 14px; }
 .trow .badge { color: var(--green); font-weight: 700; font-size: 13px; letter-spacing: .1em; }
+.trow p.qc { font-weight: 700; color: var(--fg); }
+.trow p.qc.ok { color: var(--green); } .trow p.qc.warn { color: var(--yellow); } .trow p.qc.fail { color: var(--red); }
 .trow audio, .trow video { width: 100%; border-radius: 10px; background: #000; }
 .trow video { max-height: 62vh; }
 .trow .row button { min-height: 56px; }
@@ -427,7 +429,10 @@ function renderTakes() {
     return '<div class="trow' + (t.keeper ? " keeper" : "") + '" id="take-' + t.id + '">' +
       '<h3>' + head + '</h3><p>' + esc(t.recorded) + " · " + secs(t.seconds) + " · " + esc(t.label) +
       (t.keeper ? ' · <span class="badge">★ KEEPER</span>' : t.kept ? ' · <span class="badge">KEPT</span>' : "") + "</p>" +
+      (t.qc ? '<p class="qc ' + esc(t.qc.state) + '">QC: ' + esc(t.qc.line) + "</p>" : "") +
+      (t.youtube ? '<p class="qc ok">Uploaded, private: make it public in the YouTube app</p>' : "") +
       '<div class="row">' +
+      (t.short && !t.youtube ? '<button data-up="' + t.id + '" style="--hue:var(--red)">UPLOAD · PRIVATE</button>' : "") +
       '<button data-play="' + t.id + '" style="--hue:var(--cyan)"' + (t.media ? "" : " disabled") + ">" + (playing === t.id ? "■ STOP" : "▶ PLAY") + "</button>" +
       (t.keeper ? "" : '<button data-act="take_keep" data-arg="' + t.id + '" style="--hue:var(--green)">KEEP</button>') +
       '<button class="del' + (armed === t.id ? " armed" : "") + '" data-del="' + t.id + '">' + (armed === t.id ? "SURE? DELETE" : "DELETE") + "</button>" +
@@ -473,6 +478,16 @@ document.addEventListener("click", (e) => {
     act("loop", a + "-" + z, b); return;
   }
   if (b.dataset.play) { play(b.dataset.play); return; }
+  if (b.dataset.up) {  // UPLOAD (private); a Short that didn't pass QC asks first, as in the window (D77)
+    const t = S.takes.find((x) => x.id === b.dataset.up);
+    const passed = t && t.qc && (t.qc.state === "ok" || t.qc.state === "warn");
+    if (!passed) {
+      const why = t && t.qc ? t.qc.line : "not checked";
+      if (!confirm("Upload anyway? QC: " + why + ". It goes up private either way.")) return;
+      act("take_upload_anyway", b.dataset.up, b); return;
+    }
+    act("take_upload", b.dataset.up, b); return;
+  }
   if (b.dataset.del) {
     const id = b.dataset.del;
     if (armed !== id) { armed = id; renderTakes(); clearTimeout(play.h); play.h = setTimeout(() => { armed = ""; renderTakes(); }, 4000); return; }

@@ -9,6 +9,8 @@ uploads short.mp4 as a private Short (category Music, not made for kids), sets t
 thumbnail, adds it to the band's playlist ("Dream Theater playthroughs", made private if missing),
 posts the comment "Which section next?", writes <take dir>/youtube.json and sends a desktop
 notification. The owner makes it public in the YouTube app: nothing goes public from code.
+The title, description and tags are filled from the song; <take dir>/upload.json (GuitarMood's
+SHORT preview writes it, D77) holds the owner's edits to them.
 
 The YouTube Data API can't pin a comment (no method or field for it), so the notification says
 pinning is one tap in the app.
@@ -102,6 +104,63 @@ def metadata(section, tags):
     return {"title": title, "description": f"{title}\n\n{' '.join(hashtags)}", "tags": keywords,
             "playlist": f"{artist} playthroughs", "artist": artist, "song": song, "part": part,
             "hashtags": hashtags}
+
+
+EDITABLE = ("title", "description", "tags")  # what the SHORT preview lets the owner change (D77)
+
+
+def apply_edits(meta, edits):
+    """The owner's edits (<take>/upload.json: title, description, tags) over the auto-filled metadata,
+    held to YouTube's limits. -> the metadata to send."""
+    out = dict(meta)
+    for k in EDITABLE:
+        v = (edits or {}).get(k)
+        if v is None:
+            continue
+        if k == "tags":
+            v = [t.strip() for t in (v.split(",") if isinstance(v, str) else v) if str(t).strip()]
+        else:
+            v = str(v).strip()
+        out[k] = v
+    t = out["title"]
+    if not t or len(t) > 100 or "<" in t or ">" in t:
+        raise YouTubeError(f"title not allowed by YouTube (empty, over 100 characters or has < >): {t!r}")
+    if len(out["description"]) > 5000 or "<" in out["description"] or ">" in out["description"]:
+        raise YouTubeError("description not allowed by YouTube (over 5000 characters or has < >)")
+    if sum(len(x) + (2 if " " in x else 0) for x in out["tags"]) + max(0, len(out["tags"]) - 1) > 500:
+        raise YouTubeError("tags over YouTube's 500 characters")
+    return out
+
+
+def fill(take_dir):
+    """What a Take's Short would be published with: the song's metadata with the owner's edits.
+    -> (metadata, the auto-fill's error or ""). With no artist/title tag and no edited title, the
+    metadata is blank and the error says what to add."""
+    take_dir, take = load_take(take_dir)
+    section = take["section"]
+    try:
+        auto, error = metadata(section, record_tags(section.get("record", ""))), ""
+    except YouTubeError as e:
+        auto, error = {"title": "", "description": "", "tags": [], "playlist": "Guitar playthroughs", "artist": "",
+                       "song": "", "part": None, "hashtags": ["#guitar"]}, str(e)
+    edits = load_edits(take_dir)
+    if error and not edits.get("title"):
+        return auto, error
+    try:
+        return apply_edits(auto, edits), ""
+    except YouTubeError as e:  # the owner's words as they typed them, and what YouTube won't take
+        raw = {**auto, **{k: v for k, v in edits.items() if k != "tags"}}
+        if "tags" in edits:
+            raw["tags"] = [t.strip() for t in str(edits["tags"]).split(",") if t.strip()]
+        return raw, str(e)
+
+
+def load_edits(take_dir):
+    try:
+        e = json.loads((Path(take_dir) / "upload.json").read_text())
+        return {k: e[k] for k in EDITABLE if k in e}
+    except (OSError, ValueError, TypeError):
+        return {}
 
 
 def notification(record):
@@ -393,7 +452,9 @@ def publish(take_dir, progress=None, dry_run=False, again=False, youtube=None, s
         raise YouTubeError(f"{video.name} is {seconds:.1f} s: a Short over {MAX_SECONDS:.0f} s is blocked "
                            "worldwide by any Content ID claim")
     section = take["section"]
-    meta = metadata(section, record_tags(section.get("record", "")))
+    meta, error = fill(take_dir)
+    if error:
+        raise YouTubeError(error)
     thumb = take_dir / "thumb.jpg"
     if dry_run:
         return {"dry_run": True, "video": str(video), "seconds": seconds, "thumbnail": str(thumb) if thumb.is_file() else None,

@@ -42,7 +42,10 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
 import practice_coach  # noqa: E402
+import qc  # noqa: E402
 import render  # noqa: E402
+
+from .takes_bridge import qc_brief  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "remote.html"
@@ -116,6 +119,13 @@ def media_of(t):
     if audio.get("rig"):
         return "guitar", [audio["rig"]], "guitar only"
     return None
+
+
+def _youtube_url(take_dir):
+    try:
+        return json.loads((Path(take_dir) / "youtube.json").read_text()).get("url", "") or ""
+    except (OSError, ValueError, AttributeError):
+        return ""
 
 
 def cache_dir():
@@ -262,10 +272,14 @@ class Remote(QObject):
             tid = take_id(t["dir"])
             m = media_of(t)
             media[tid] = {"dir": t["dir"], "media": m}
+            yt = _youtube_url(t["dir"])
             rows.append({"id": tid, "name": t["name"], "section": t["section"], "take": t.get("take") or 0,
                          "recorded": t.get("recorded") or Path(t["dir"]).name, "seconds": t.get("seconds") or 0,
                          "keeper": bool(t.get("is_current_keeper")), "kept": bool(t.get("keeper")),
-                         "media": m[0] if m else "", "label": m[2] if m else "nothing recorded"})
+                         "media": m[0] if m else "", "label": m[2] if m else "nothing recorded",
+                         # the Short's QC verdict and UPLOAD (D77): the same rule as the window's
+                         "short": bool(t.get("short")), "youtube": yt,
+                         "qc": qc_brief(qc.load(t["dir"])) if t.get("short") else None})
         self._takes, self._media = rows, media
 
     def snapshot(self):
@@ -356,6 +370,21 @@ class Remote(QObject):
                     self.takes.remove(m["dir"])
                 self.takes.remove(m["dir"])
             self._refresh_takes()
+        elif action in ("take_upload", "take_upload_anyway"):
+            # the phone asked "upload anyway?" itself before sending take_upload_anyway (D77)
+            m = self._media.get(arg)
+            if m is None:
+                return {"ok": False, "error": "no such Take"}
+            yt = (self.takes.state or {}).get("youtube") or {}
+            if not yt.get("signed_in"):
+                return {"ok": False, "error": "Sign in to YouTube in GuitarMood first (TAKES)"}
+            self.takes.upload(m["dir"], action == "take_upload_anyway")
+            st = self.takes.state or {}
+            if st.get("upload_confirm") == m["dir"]:
+                self.takes.cancelUpload()
+                return {"ok": False, "error": "It didn't pass QC: confirm to upload it anyway"}
+            if m["dir"] not in (st.get("busy") or {}):
+                return {"ok": False, "error": st.get("message") or "Couldn't upload it"}
         elif action == "refresh":
             self._refresh_takes()
         else:

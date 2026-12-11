@@ -3466,3 +3466,95 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The done fixture's passes are **simulated** log lines, for the render only.
   - The phone shots run under Chrome's virtual time, which stalls the event stream, so their badge reads
     OFFLINE. The page is live in use.
+
+## D77 — SHORT QC: check the Short before it can leave the laptop, then one UPLOAD · PRIVATE
+- **Question:** a rendered Short (D58) went straight to PUBLISH. What in a Short would embarrass the owner
+  on YouTube, can a machine find it in seconds right after the render, and can the preview say each
+  problem in plain words with its fix, so nothing uploads until the owner presses one button?
+- **Hypothesis:** every embarrassing defect leaves a number: loudness and peaks, clips on the DI, the
+  guitar against the song, holes in the sound, the length, the format, and per camera on screen its sync
+  (measured again per shot), frozen or black pictures and holes in its frame timestamps. One decode of
+  the Short plus reads of files the render already wrote cost about a quarter of the render.
+- **Method** (`qc.py`, run by `render.render` right after the encode in the same quiet "render" job of
+  studio.py, so it waits while Qtractor runs and its ffmpeg is SIGSTOPped if the rig starts):
+  - Writes `<take>/qc.json`: `{"ok", "rule", "checks": [{id, label, level ok|warn|fail, value, limit,
+    detail, fix, fix_kind}], "problems": [labels of fails], "warnings", "cost", "shots", "rendered"}`.
+    `ok` is false only on a fail; D75's pipeline reads `ok` and `problems`. A QC that crashes writes a
+    not-ok "The Short couldn't be checked" and never fails the render. A verdict older than `short.json`'s
+    `rendered`, or of an older `RULE`, reads as stale (the preview asks to check again).
+  - **Thresholds and where each comes from** (no real Take exists yet: `~/Music/fcb-rig/shorts/` has no
+    `takes/`, so every number is from D58's figures, the render's own targets or this entry's synthetic
+    bench; none is fitted to the owner's footage):
+
+    | Check | Warn | Fail | Source |
+    |---|---|---|---|
+    | Loudness | ±1 LU from −14 LUFS | ±2 LU | render lands within 0.2 LU (D58) |
+    | True peak | over −0.8 dBTP | over 0 dBTP | ceiling −1 dBTP, AAC adds ~0.3 (D58) |
+    | Sound clips (AAC) | | ≥1 sample at full scale | |
+    | DI clipping | 1 event (≥3 samples ≥0.998 in a row) | 10 events | an interface overload, not a peak |
+    | Guitar vs Backing | 1.5 dB off the render's intent (+3 dB over the record) | 3 dB, or under −4 / over +9 dB | measured by a least-squares fit of the Backing stem out of `preview.wav` |
+    | Silence | 0.1 s under −60 dBFS (10 ms blocks) | 0.3 s | |
+    | Dropout | | 1–200 ms of exact zeros between audio over −40 dBFS (Rig Print, DI) | an xrun's signature |
+    | Ends | the DI within 10 dB of its loud level in the last 0.1 s, or the first note late | | |
+    | Length | 0.1 s off first note → Section end | 0.5 s short (Take stopped early), over 60 s | render cuts whole frames; YouTube Shorts |
+    | Format | | not 1080x1920, 60 fps, H.264 + AAC | render's SIZE/FPS |
+    | Sync per Angle | under 20σ | under 8σ, a shot off by 2 frames (33 ms), placed by clock | D58: noisy room 46–48σ, clean 313–333σ, render needs 8σ |
+    | Drift per shot | 1 frame (17 ms) | 2 frames | xcorr of the Angle's sound per shot, ±0.25 s, 6 s windows |
+    | Black | a flash | 0.1 s of frames 98 % under luma 24 | TV black is 16; a solid blue reads 31.8 |
+    | Frozen | 0.5 s | 1.0 s of mean abs luma diff < 0.08 (270x480 scan) | `freeze_calib.csv` |
+    | Dropped frames | longest timestamp hole 0.1 s or 1 % missing | 0.25 s | a visible stutter |
+
+    Unshown Angles only warn ("Camera left out" with the render's reason); only Angles on screen get sync,
+    black, frozen and dropped checks.
+  - **Freeze calibration** (`d77/freeze_calib.py` → `freeze_calib.csv`): testsrc2 at 1080x1920 with
+    noise 0–8, still or drifting a pixel a frame, through render's x264 settings, with 1 s of one frame
+    repeated. Frozen frames read at most 0.058 (noise 8) and ≤0.007 otherwise; the slowest moving picture
+    reads at least 0.90. 0.08 sits between them, all frozen frames flagged and no moving one.
+  - **Bench** (`d77/qc_bench.py` → `qc_bench.csv`): D58's synthetic Take (three Angles, 32 s Section),
+    full size, the pictures moving test patterns with noise. Each case plants one defect and renders
+    the Take with QC; three more alter the clean Short and check again.
+  - **Preview** (`ShortPreview.qml`, `takes_bridge.short_view`): SHORT ▸ CHECK & UPLOAD in a TAKES row,
+    or `takes.openShort(take_dir)` (the seam FILM IT, D76, calls after keeping a take; it emits
+    `openRequested` and GuitarMood opens TAKES with the preview). The thumbnail with ▶ (the mpv window
+    TAKES already uses: PySide6-Essentials has no QtMultimedia), the verdict, each fail and warning with
+    its fix, RENDER AGAIN where a render setting fixes it and RENDER WITHOUT <ANGLE> for a bad camera
+    (take.json `skip`, honored by `render._angles`), a filmstrip of the shots, the title, description and
+    tags filled from the song and editable (`<take>/upload.json`, what `youtube.publish` sends), and
+    UPLOAD · PRIVATE. A Short that failed, wasn't checked or is stale asks UPLOAD ANYWAY · PRIVATE first.
+    After the upload: the link and "make it public in the YouTube app". The phone's TAKES rows show the
+    verdict and UPLOAD · PRIVATE, with the same confirm.
+- **Result:**
+  - **Bench verdicts** (rule 1): clean passes all 21 checks. Each planted defect is caught by its own
+    check and nothing else fails: quiet → Sound too quiet; hot → too loud + peaks clip + the sound clips;
+    fps30 → Wrong picture format; freeze → Fretboard froze 2.0 s at 0:05; black → Picking black 0.50 s at
+    0:09; drops → Picking 18 frames, a 300 ms hole at 0:09; drift (0.2 %) → Fretboard 32 ms off at 0:22,
+    a warning; clip → 1864 DI clips; early → 28.0 s of 32.0 s; dropout → one 20 ms cut in the Rig Print at
+    0:10. desync is ok with a warning: the render already left the clock-placed Wide out of the Short
+    (its clock put it outside), so QC warns "Camera left out" instead of failing a camera nobody sees.
+  - **A bug the bench found:** a 30 fps Angle doubled to 60 repeats every other frame, and the first freeze
+    mask merged those repeats into a whole-shot freeze (every clean Wide "froze"). Runs are now counted
+    alone, a run +1 frame, black frames excluded; the clean case went from a false fail to 0 frozen.
+  - **Cost per Short** (32 s Short, 3 Angles, this laptop, idle priority): 6.2–11.0 s wall, 8.1–15.0 s CPU
+    (clean 8.2 s / 11.3 s), against about 40–50 s for the render itself. The one video decode (scan +
+    shot frames) is most of it.
+  - **Real renders:** none exist yet, so there are no real-footage results.
+  - **Renders of GuitarMood** (offscreen, `d77/snapshots.sh`, fake YouTube status): the preview with one
+    fail and the UPLOAD ANYWAY confirm, and a clean one, at 900x600 and 1920x1080, fit inside the modal
+    with nothing clipped; the TAKES row shows the QC line and SHORT ▸ CHECK & UPLOAD.
+  - **Tests:** `test_qc.py`, 26 (each check on lavfi media with a planted defect, keys, auto-run after a
+    fake render and through studio's render job, a QC crash, waiting while the rig is live, openShort,
+    edits are what uploads, private only, confirm on fail, renderWithout, the phone). Full suite 553 passed.
+- **Conclusion:** QC ships in the render job, and nothing uploads without the owner pressing UPLOAD ·
+  PRIVATE in the preview (or the phone), a failed Short only after UPLOAD ANYWAY. The bench catches
+  every planted defect with no false fail, at about a fifth of the render's time.
+- **Not measured:**
+  - **Every threshold is synthetic.** The first real Takes (iPhones over SRT in HEVC, the BRIO at 30 fps)
+    should be checked by hand against `qc.json`, and the rule bumped if a threshold is wrong.
+  - **A still scene reads as frozen:** with noise ≤4 a still picture through x264 reads 0 difference, the
+    same as a repeated frame (`freeze_calib.csv`, every still frame flagged). A playing guitarist is never
+    still, and real sensor noise reads higher, but a locked-off camera on an empty corner of the frame
+    could fail.
+  - Real clock drift and real dropped frames (Moblin, Wi-Fi) are planted, not recorded.
+  - Limiter distortion short of clipping, a bad mix choice, and picture content (framing, focus, the
+    owner in shot) aren't checked.
+  - The upload path is tested with a fake YouTube only; nothing was sent to Google.
