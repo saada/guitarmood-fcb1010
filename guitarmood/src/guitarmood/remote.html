@@ -205,6 +205,16 @@ body.expired main, body.expired nav { display: none; }
     <div class="label">TRAINER</div>
     <div class="seg"><button id="trainer" data-act="trainer" data-live style="--hue:var(--green)">OFF</button></div>
     <div class="hint" id="trainerhint"></div>
+    <div class="label">GUIDE GUITAR</div>
+    <div class="seg" id="guide">
+      <button data-act="guide" data-arg="0" data-live>OFF</button>
+      <button data-act="guide" data-arg="25" data-live>25 %</button>
+      <button data-act="guide" data-arg="50" data-live>50 %</button>
+      <button data-act="guide" data-arg="100" data-live>FULL</button>
+    </div>
+    <div class="label">HEAR, THEN PLAY</div>
+    <div class="seg"><button id="hearfirst" data-act="hearfirst" data-live>OFF</button></div>
+    <div class="hint" id="guidehint"></div>
   </div>
 
   <div class="card" id="scorecard">
@@ -366,6 +376,11 @@ function render(s) {
   const tr = $("#trainer"); tr.textContent = co.trainer ? "ON" : "OFF"; tr.classList.toggle("on", !!co.trainer);
   tr.dataset.arg = co.trainer ? "off" : "on";
   $("#trainerhint").textContent = co.trainer ? (co.clean_run || 3) + " clean passes in a row speed it up 5 %" : "";
+  document.querySelectorAll("#guide button").forEach((b) => b.classList.toggle("on", Number(b.dataset.arg) === (co.guide || 0)));
+  const hf = $("#hearfirst"); hf.textContent = co.hear_first ? "ON" : "OFF"; hf.classList.toggle("on", !!co.hear_first);
+  hf.dataset.arg = co.hear_first ? "off" : "on";
+  $("#guidehint").textContent = co.guide_ok ? (co.hear_first ? "One pass the record's guitar, the next yours (only yours is scored)" : "")
+    : "Both play under the Backing: switch to BACKING to use them";
   // the last pass
   const p = co.last, sc = $("#score");
   $("#scorecard").style.display = p ? "grid" : "none";

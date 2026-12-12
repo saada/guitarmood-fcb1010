@@ -3847,3 +3847,39 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The listen check's audio wasn't heard (no rig was running). Keyboard editing was checked offscreen
     with real key presses: with a note selected, 1, 2, ↑, T and Del reached the editor and no pedal or
     bank shortcut fired; with none selected, 1 pressed the pedal as before.
+
+## D79 — The guide guitar and HEAR, THEN PLAY: the record's guitar under the Backing, at a level, live
+- **Question:** the "Live Tab and Practice Coach" spec asks for a level for the record's own guitar
+  instead of Song or Backing only, and for a loop that plays the part once and then leaves it to the
+  owner. Can Practice's single mpv do both without restarting the loop, and does the guitar stem line up
+  with the Backing it plays under?
+- **Design** (`practice.py`): under the Section's Backing, the song's Demucs guitar stem is one more
+  input of mpv's `lavfi-complex` (beside the click, D60), at the GUIDE level (0, 25, 50, 100 % of its
+  own level in the record), mixed before the time-stretch and the Section's gain. A level change sets
+  `lavfi-complex` again over mpv's IPC. HEAR, THEN PLAY starts each loop on a heard pass (guide at full)
+  and flips at every wrap the pass watcher sees (D60): heard passes aren't scored, played ones are, at
+  the owner's level. The stem is only added when it's wanted (a level above 0, or HEAR, THEN PLAY on),
+  so a plain Backing plays exactly as before. GuitarMood's SHORTS panel and the phone remote (D67) both
+  have the controls.
+- **Method and result:**
+  - **A live mix change:** mpv 0.42 playing two sines at 0.8×, `lavfi-complex` set six times over IPC
+    while playing. Song time lost against the wall clock per change: −4 to 4 ms in five changes and 42 ms
+    in one (`time-pos` read before and 0.4 s after). At the loop's wrap, where HEAR, THEN PLAY makes it,
+    the loop's own jump back hides it.
+  - **Alignment:** cross-correlating 12 s of In the Name of God (8 kHz) put the Backing on its drum
+    stem at 0 ms and the stems 25 ms behind the mp3 (D60's 25.06 ms encoder delay). The Backing and the
+    guitar stem share their clock, so the guide needs no shift of its own.
+  - **The real files:** mpv played the song's Backing (FLAC), a click and the guitar stem together
+    (`[aid2]…[c];[aid3]volume=0.250[g];[aid1][c][g]amix=inputs=3`) into `--ao=null` and took a live change
+    to full while time-pos kept moving.
+  - **Renders of GuitarMood** (offscreen, 1400x800): the SHORTS panel's coaching row fits GUIDE and
+    HEAR, THEN PLAY on a second line.
+  - **Tests:** `test_guide.py` (5: the mix graph, mpv taking a live change, the guide only under the
+    Backing and changed with no restart, HEAR, THEN PLAY alternating 0.25/1.0 and scoring only played
+    passes, the note without a Backing). Full suite 615 passed.
+- **Conclusion:** the guide guitar and HEAR, THEN PLAY ship in Practice's own player, with no second
+  player and no restart when the level changes.
+- **Not measured:** nothing was heard in the headphones (no rig running). Whether a live change clicks
+  audibly mid-pass on the rig's JACK output isn't known; a change from the panel mid-pass may, a change at
+  the wrap is masked. Drums, bass and vocals levels (the spec's other faders) aren't built: each would be
+  one more stem in the same mix.
