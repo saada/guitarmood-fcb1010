@@ -62,7 +62,8 @@ COLOR_KEYS = ("accent", "background", "dark_background", "darker_background", "l
 # what the phone may ask: Practice's own presses (no argument), and those with a fixed set of answers
 PRESSES = ("practice", "slower", "faster", "next", "record", "discard", "drill")
 CHOICES = {"click": ("off", "count-in", "on"), "trainer": ("on", "off"), "hear": ("song", "backing"),
-           "plan": ("start", "next", "resume", "stop")}  # TODAY'S PLAN (D74)
+           "plan": ("start", "next", "resume", "stop"),  # TODAY'S PLAN (D74)
+           "guide": ("0", "25", "50", "100"), "hearfirst": ("on", "off")}  # the guide guitar, hear then play (D79)
 
 
 def plan_brief(st):
@@ -307,6 +308,7 @@ class Remote(QObject):
             "current": sh.get("current", ""), "name": sh.get("name", ""), "hear": sh.get("hear", "song"),
             "text": sh.get("text", ""),
             "coach": {"click": co.get("click", "off"), "trainer": bool(co.get("trainer")), "speed": co.get("speed"),
+                      "guide": co.get("guide", 0), "hear_first": bool(co.get("hear_first")), "guide_ok": bool(co.get("guide_ok")),
                       "loop": co.get("loop"), "grid": bool(co.get("grid")), "steady": bool(co.get("steady")),
                       "bars": co.get("bars") or [], "clean_rule": co.get("clean_rule"), "clean_run": co.get("clean_run"),
                       "progress": co.get("progress") or {"best": "", "streak": 0},
@@ -360,7 +362,7 @@ class Remote(QObject):
         """One of the phone's actions, on the Qt thread -> {"ok", "error"}."""
         arg = "" if arg is None else str(arg)
         sh = self.bridge.shorts or {}
-        if action in (*PRESSES, "click", "trainer", "loop", "plan") and self.router() is None:
+        if action in (*PRESSES, "click", "trainer", "loop", "plan", "guide", "hearfirst") and self.router() is None:
             return {"ok": False, "error": "The rig isn't running: open it in GuitarMood to practice"}
         if action in PRESSES:
             self.bridge.shortsAction(action, "")

@@ -333,6 +333,10 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    **SONG** or **BACKING** (the record with the guitar removed, where the Section has one).
    The library is `~/Music/fcb-rig/shorts/sections/*.json`; `uv run practice.py list`, `use ID` and
    `hear song|backing` do the same from a shell. Takes always play the song.
+   **Lean on the record's guitar, then fade it out** (experiments D79): with BACKING playing, **GUIDE**
+   (OFF, 25 %, 50 %, FULL) plays the record's own guitar stem under it at that level, and changes it live
+   with no restart. **HEAR, THEN PLAY** alternates the loop: one pass with the guide at full to listen,
+   the next at your level to play, and only your passes are scored. Both need the Section's Backing.
    **How close was that pass?** While the loop plays, GuitarMood listens to your dry guitar, and each time round
    it scores the pass 0–100 against the record's own guitar (its Demucs stem; `coach.py`, experiments D59/D60): the
    notes you hit within ±60 ms, on the right pitch class, and how tight they were. A pass you only listened to
@@ -485,7 +489,8 @@ GuitarMood can serve Practice to your phone, so you don't have to walk back to t
    on the same Wi-Fi. The button then reads **PHONE · ON**, and the card shows how many phones are connected.
 2. The page has two tabs, sized for thumbs and readable on a music stand:
    - **PRACTICE:** the Section (SECTIONS lists them, NEXT moves on), SONG or BACKING, a big
-     **▶ PRACTICE / ■ STOP**, **−5 % / +5 %** with the speed, CLICK (OFF, COUNT-IN, ON), TRAINER,
+     **▶ PRACTICE / ■ STOP**, **−5 % / +5 %** with the speed, CLICK (OFF, COUNT-IN, ON), TRAINER, GUIDE GUITAR,
+     HEAR, THEN PLAY,
      the last pass's score (notes hit, timing within 25 ms, extras, pitch, what to work on next,
      every pass as a line), the bars (coloured by notes missed, as in SHORTS; tap two to loop them, ALL for
      the whole Section), **DRILL WEAK SPOTS** and the Take

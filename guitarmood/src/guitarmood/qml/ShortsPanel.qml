@@ -323,6 +323,31 @@ Rectangle {
                         Btn { text: coachBox.co.trainer ? "ON" : "OFF"; primary: !!coachBox.co.trainer; hue: panel.c.green
                               onHit: rig.shortsAction("trainer", coachBox.co.trainer ? "off" : "on") }
                         }
+                        Row {  // the record's guitar under the Backing, at a level (D79)
+                        spacing: 8 * panel.u
+                        Text { anchors.verticalCenter: parent.verticalCenter
+                               text: "GUIDE"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Repeater {
+                            model: [[0, "OFF"], [25, "25 %"], [50, "50 %"], [100, "FULL"]]
+                            Btn { required property var modelData; text: modelData[1]; primary: (coachBox.co.guide || 0) === modelData[0]
+                                  hue: panel.c.yellow; opacity: coachBox.co.guide_ok ? 1 : 0.5
+                                  onHit: rig.shortsAction("guide", String(modelData[0])) }
+                        }
+                        }
+                        Row {  // one pass the record's guitar, the next yours (D79)
+                        spacing: 8 * panel.u
+                        Text { anchors.verticalCenter: parent.verticalCenter
+                               text: "HEAR, THEN PLAY"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Btn { text: coachBox.co.hear_first ? "ON" : "OFF"; primary: !!coachBox.co.hear_first; hue: panel.c.yellow
+                              opacity: coachBox.co.guide_ok ? 1 : 0.5
+                              onHit: rig.shortsAction("hearfirst", coachBox.co.hear_first ? "off" : "on") }
+                        }
+                        Text {
+                            visible: !coachBox.co.guide_ok
+                            text: "guide and hear-then-play: with the Backing"
+                            color: panel.c.dark_foreground
+                            font { family: panel.fontFamily; pixelSize: 11 * panel.u }
+                        }
                         }
                         Text {
                             horizontalAlignment: Text.AlignRight

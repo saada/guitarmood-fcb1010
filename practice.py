@@ -48,6 +48,12 @@ loud master sits under the rig's -14/-15 LUFS presets, never above a -1 dBFS pea
   uv run practice.py list                          the library, ">" = the current Section
   uv run practice.py use ID                        make a library Section the current one
   uv run practice.py hear song|backing             what Practice plays
+
+The guide guitar and hear, then play (experiments D79): with the Backing playing, the record's own
+guitar stem can play under it at a level (GUIDE: off, quiet, half, full), so the owner leans on it,
+then fades it out as the part comes. HEAR, THEN PLAY alternates the loop's passes: one with the guide
+at full, the next at the owner's level for them to play, and only those are scored. The stem is one
+more input of mpv's mix, so a level changes live (lavfi-complex, set at the loop's wrap) with no restart.
 """
 
 import hashlib
@@ -184,7 +190,8 @@ def coach_status(section_path=None, history=40):
     except (OSError, ValueError):
         state = {}
     out = {"click": state.get("click", "off"), "trainer": bool(state.get("trainer", False)),
-           "latency_ms": state.get("latency_ms"),
+           "latency_ms": state.get("latency_ms"), "guide": int(state.get("guide", 0) or 0),
+           "hear_first": bool(state.get("hear_first", False)), "guide_ok": False, "guide_levels": list(GUIDE_LEVELS),
            "clean_run": CLEAN_RUN, "clean_rule": CLEAN_RULE, "bars": [], "steady": False, "grid": False, "loop": None, "passes": [],
            "speed": None, "progress": {"best": "", "streak": 0}}
     try:
@@ -192,6 +199,7 @@ def coach_status(section_path=None, history=40):
     except SectionError:
         return out
     key = section_key(s)
+    out["guide_ok"] = bool(s.get("backing_record")) and guide_stem(s) is not None and state.get("hear", "song") == "backing"
     out["speed"] = state.get("speeds", {}).get(key, SPEED_START)
     out["loop"] = state.get("loops", {}).get(key)
     g = pc.cached_grid(s, path.with_name("grids"))
@@ -429,6 +437,7 @@ PASSES_KEPT = 12  # the last passes' DI kept per Section (shorts/passes/), to he
 CLICK_PEAK = 0.35  # -9 dBFS before the Section's gain: about as loud as the levelled song's beat
 COUNT_IN = 4       # beats counted in before the first note
 CLICK_VERSION = 2  # 2: the count-in is the played part's tempo, counted back from the first note (D63)
+GUIDE_LEVELS = (0, 25, 50, 100)  # the guide guitar's steps, % of the record's own level (0: the Backing alone)
 
 
 def sample_rate(path):
@@ -516,12 +525,18 @@ class Mpv:
     """One player: loops the Section (Practice) or plays it once from the cue to the end (a Take).
     `ao`: (mpv args, extra env); tests pass a silent one."""
 
-    def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None, loop=True, paused=False, click=None):
+    def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None, loop=True, paused=False, click=None,
+                 guide=None):
+        """guide: (the guitar stem, its level 0-1) to play under a Backing (D79)."""
         args, env = ao if ao is not None else jack_ao()
+        self._mix = (bool(click), gain_db, guide is not None)
         if click:  # mixed in before the stretch, so it keeps to the beat at any speed (D60); its own level,
             # not the Record's gain (that --af applies to the mix)
-            args = [*args, f"--audio-files={click}",
-                    f"--lavfi-complex=[aid2]volume={-gain_db}dB[c];[aid1][c]amix=inputs=2:normalize=0[ao]"]
+            args = [*args, f"--audio-files={click}"]
+        if guide is not None:  # the record's guitar stem, the Backing's own clock (both Demucs, D60)
+            args = [*args, f"--audio-files-append={guide[0]}"]
+        if click or guide is not None:
+            args = [*args, f"--lavfi-complex={mix_graph(bool(click), gain_db, guide[1] if guide is not None else None)}"]
         self._cmd_lock = threading.Lock()
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
         self.sock = Path(sock or runtime / f"fcb-practice-{os.getpid()}.sock")
@@ -573,6 +588,15 @@ class Mpv:
     def set_speed(self, speed):
         self.command("set_property", "speed", speed)
 
+    def set_guide(self, level):
+        """The guide guitar's level (0-1), live: mpv rebuilds its mix in a few ms (D79). False if this
+        player has no guide input."""
+        click, gain_db, has = self._mix
+        if not has:
+            return False
+        self.command("set_property", "lavfi-complex", mix_graph(click, gain_db, level))
+        return True
+
     def play(self):
         self.command("set_property", "pause", False)
 
@@ -591,6 +615,31 @@ class Mpv:
             self.proc.kill()
             self.proc.wait(2)
         self.sock.unlink(missing_ok=True)
+
+
+def mix_graph(click, gain_db, guide=None):
+    """mpv's lavfi-complex: the main file (aid1), the click (aid2, its own level: the Record's gain is
+    applied to the mix after) and the guide guitar stem (next aid, at `guide` 0-1, D79)."""
+    parts, ins, k = [], ["[aid1]"], 2
+    if click:
+        parts.append(f"[aid{k}]volume={-gain_db}dB[c]")
+        ins.append("[c]")
+        k += 1
+    if guide is not None:
+        parts.append(f"[aid{k}]volume={max(0.0, min(1.0, float(guide))):.3f}[g]")
+        ins.append("[g]")
+    parts.append(f"{''.join(ins)}amix=inputs={len(ins)}:normalize=0[ao]")
+    return ";".join(parts)
+
+
+def guide_stem(s):
+    """The guitar stem a Section's guide plays, if its song has one (studio's stems, D57)."""
+    try:
+        import studio
+        p = studio.stems_dir(Path(s["record"]).stem) / "guitar.flac"
+    except Exception:  # noqa: BLE001 - no studio song: no guide
+        return None
+    return p if p.is_file() else None
 
 
 def headphone_cue():
@@ -674,6 +723,7 @@ class Practice:
         self._scoring = threading.Lock()
         self._clean_run, self._clean_at = 0, None
         self._lat = []
+        self._turn = None  # HEAR, THEN PLAY (D79): "hear" or "play", the pass going round now; None: off
         self._lock = threading.Lock()
         self._take_lock = threading.Lock()
         self._jobs = queue.Queue()
@@ -718,7 +768,7 @@ class Practice:
             return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
         if action == "plan":  # TODAY'S PLAN (D74)
             return self._plan_press(arg)
-        if action in ("click", "loop", "trainer", "latency", "drill"):  # GuitarMood's coaching controls
+        if action in ("click", "loop", "trainer", "latency", "drill", "guide", "hearfirst"):  # GuitarMood's coaching controls
             return self._coach_press(action, arg)
         if action == "grid":  # GuitarMood wants the current Section's bars, Practice on or not
             try:
@@ -977,7 +1027,14 @@ class Practice:
                 click = self._click(s, grid, record, a, first, b, mode)
             else:
                 note = "No steady beat in this Section, so no click: its run-in counts you in"
-        self.player = self.player_cls(record, a, b, speed, gain, ao=self.ao, **({"click": click} if click else {}))
+        guide = self._guide_input(s, record)
+        self._turn = ("hear" if self.hear_first() else None) if guide is not None else None
+        if self.hear_first() and guide is None:
+            note = "Hear, then play needs the Backing and the song's guitar stem (STUDIO makes them)"
+        if guide is not None:
+            guide = (guide, 1.0 if self._turn == "hear" else self.guide_level() / 100)
+        self.player = self.player_cls(record, a, b, speed, gain, ao=self.ao, **({"click": click} if click else {}),
+                                      **({"guide": guide} if guide is not None else {}))
         self.link()
         if not self.on:
             self._stop()
@@ -1011,6 +1068,35 @@ class Practice:
 
     def trainer_on(self):
         return bool(self._state().get("trainer", False))
+
+    def guide_level(self):
+        """The guide guitar's level, % (D79)."""
+        try:
+            return max(0, min(100, int(self._state().get("guide", 0) or 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    def hear_first(self):
+        return bool(self._state().get("hear_first", False))
+
+    def _guide_input(self, s, record):
+        """The guitar stem to mix under this file, or None: only under the Section's Backing, and only
+        when wanted (a level above 0, or HEAR, THEN PLAY on), so a plain Backing plays as before."""
+        if str(record) != str(s.get("backing_record") or "") or not (self.guide_level() or self.hear_first()):
+            return None
+        return guide_stem(s)
+
+    def _turn_wrap(self):
+        """HEAR, THEN PLAY: the loop went round, so the other turn starts: the guide up full to hear it,
+        or down to the owner's level to play it (the watcher's thread; mpv's mix changes live)."""
+        if self._turn is None or self.player is None:
+            return
+        self._turn = "play" if self._turn == "hear" else "hear"
+        try:
+            self.player.set_guide(1.0 if self._turn == "hear" else self.guide_level() / 100)
+        except (OSError, RuntimeError, ValueError):
+            return
+        self.notify("Your turn: play it" if self._turn == "play" else "Listen: the record's guitar")
 
     def _loop_of(self, s):
         loop = self._state().get("loops", {}).get(section_key(s))
@@ -1069,7 +1155,7 @@ class Practice:
     def _listen(self, speed):
         """Watch the loop's passes: each is scored (with a scorer), and a plan step ends only as one does."""
         plan_on = self.plan_live()
-        if (self.scorer is None and not plan_on) or not hasattr(self.player, "position"):
+        if (self.scorer is None and not plan_on and self._turn is None) or not hasattr(self.player, "position"):
             return
         if self.scorer is not None and (self.capture is None or not self.capture.alive()):
             try:
@@ -1082,12 +1168,19 @@ class Practice:
         now = dict(self.now)
         with self._plan_lock:  # this player's wraps count for the step it was set up for, and no other
             at = self.plan_run["step"] if plan_on and self.plan_run is not None else None
+        turns = self._turn is not None
+
+        def wrapped():
+            if at is not None:
+                self._wrapped(at)
+            if turns:
+                self._turn_wrap()
         self.passes = pc.Passes(self.player, now["a"], speed, lambda t0, t1, sp: self._pass_heard(now, t0, t1, sp),
-                                on_wrap=(lambda: self._wrapped(at)) if at is not None else None)
+                                on_wrap=wrapped if at is not None or turns else None)
 
     def _pass_heard(self, now, t0, t1, speed):
         """A pass went round (the watcher's thread): score it on its own thread, one at a time."""
-        if self.scorer is None:
+        if self.scorer is None or self._turn == "hear":  # a pass heard, not played (D79): not scored
             return
         if not self._scoring.acquire(blocking=False):
             return  # still scoring the last one: this one goes unscored
@@ -1208,6 +1301,27 @@ class Practice:
             text = {"off": "Click off", "count-in": "Click: a count-in only", "on": "Click on"}[arg]
         elif action == "drill":
             return self._drill()
+        elif action == "guide":  # the guide guitar's level under the Backing, % (D79)
+            try:
+                level = max(0, min(100, int(float(arg))))
+            except (TypeError, ValueError):
+                return f"Guide guitar: {arg!r}? (0-100)"
+            had = self._guide_input(self.section, self._playing(self.section)[0]) if self.on and self.section else None
+            self._remember_value("guide", level)
+            text = f"Guide guitar {level} %" if level else "Guide guitar off"
+            if self.hearing() != "backing":
+                return text + " (it plays under the Backing: hear the Backing to use it)"
+            if had is not None and self.player is not None and hasattr(self.player, "set_guide"):
+                if self._turn != "hear":  # on a heard pass it's at full; the level is for the played ones
+                    try:
+                        self.player.set_guide(level / 100)
+                    except (OSError, RuntimeError, ValueError):
+                        pass
+                return text  # live, no restart
+        elif action == "hearfirst":
+            on = arg in ("on", True, "1", "true")
+            self._remember_value("hear_first", on)
+            text = "Hear, then play: on (one pass the record's guitar, the next yours)" if on else "Hear, then play: off"
         elif action == "latency":  # forget the learned latency: the next passes learn it again
             self._write(lambda st: (st.pop("latency_ms", None), st.pop("latency_hints", None)), "latency")
             self._lat = []
