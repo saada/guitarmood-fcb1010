@@ -76,7 +76,7 @@ Window {
         else if (action === "vibe") vibeOpen = true
         else if (action === "pipeline") pipelineOpen = true
     }
-    readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing
+    readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing || notesPanel.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
     function retune(step) {  // [ and ]: one choice down / up
@@ -129,8 +129,8 @@ Window {
             }
         }
     }
-    Shortcut { sequences: ["Up", "PgUp"]; onActivated: if (win.st.up) rig.loadBank(win.st.up.number) }
-    Shortcut { sequences: ["Down", "PgDown"]; onActivated: if (win.st.down) rig.loadBank(win.st.down.number) }
+    Shortcut { sequences: ["Up", "PgUp"]; enabled: !notesPanel.typing; onActivated: if (win.st.up) rig.loadBank(win.st.up.number) }
+    Shortcut { sequences: ["Down", "PgDown"]; enabled: !notesPanel.typing; onActivated: if (win.st.down) rig.loadBank(win.st.down.number) }
     Shortcut { sequence: "["; enabled: !win.typing; onActivated: win.retune(-1) }
     Shortcut { sequence: "]"; enabled: !win.typing; onActivated: win.retune(1) }
     Shortcut {
@@ -144,7 +144,7 @@ Window {
     Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: { win.shortsOpen = false; win.studioOpen = !win.studioOpen } }
     Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen && !win.takesOpen && !win.notesOpen; onActivated: win.shortsOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.takesOpen; onActivated: takesPanel.previewOpen ? takes.closeShort() : win.takesOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.notesOpen; onActivated: win.notesOpen = false }
+    Shortcut { sequence: "Escape"; enabled: win.notesOpen && !notesPanel.typing; onActivated: win.notesOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.fcbOpen; onActivated: win.fcbOpen = false }
     Shortcut { sequence: "F"; enabled: !win.typing && !win.studioOpen; onActivated: win.fcbOpen = !win.fcbOpen }
     Shortcut { sequence: "D"; enabled: !win.typing && !win.studioOpen; onActivated: win.dropsOpen = !win.dropsOpen }
@@ -941,6 +941,7 @@ Window {
 
     // ------------------------------------------------------------------ the Section's notes, as tab
     NotesPanel {
+        id: notesPanel
         anchors.fill: parent
         visible: win.notesOpen
         c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font

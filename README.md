@@ -397,6 +397,18 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    first open transcribes it (`uv run notes.py transcribe SONG_ID`, about 20 s; the first run also
    installs the model, about 1 GB) into `stems/<id>/notes.json`. `uv run notes.py show SECTION_ID [--top]`
    prints the tab in a shell.
+   **The live tab** (experiments D78): after each scored pass, the notes it covered are marked **hit**
+   (green), **early** (blue, E), **late** (orange, L), **wrong** (purple, W: rough, since a third of hits
+   read wrong, D73) or **missed** (vermillion, M), with the two passes before it as small fading dots.
+   Each bar's head shows how much of it was missed, early or late (longer means more), and **LAST PASS**
+   says what to fix in two or three lines, worked out from the marks (no AI). **Tap a bar's number to loop
+   it**, tap again inside the loop to widen it a bar each side, **WHOLE** goes back to the whole Section.
+   **Correct the tab:** click a note, then type its fret, ↑↓ moves it a semitone, Shift+↑↓ puts the same
+   note on another string, T steps through techniques (h p b b½ b1½ r / \\ ~ pm), ←→ the next note, Del
+   deletes it; double-click a string to add a note. ♪ on a bar plays it as the tab says (a plucked string),
+   then the record's guitar, at your Practice speed; ✓ marks a bar checked by ear, and the Section reads
+   VERIFIED once every bar is. Corrections go to `stems/<id>/notes.corrections.json`, win over the model
+   (a re-transcription keeps them), and Ctrl+Z or HISTORY (TAB) undoes them.
 4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
    and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
    with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.

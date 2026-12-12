@@ -1,5 +1,5 @@
 """The HISTORY panel's bridge (experiments D69): every edit GuitarMood made, newest first, each
-one undoable. Sections and guitar profiles are files put back in place (history.py); a VIBE install
+one undoable. Sections, guitar profiles and tab corrections (D78) are files put back in place (history.py); a VIBE install
 is a revert PR, merged, then the same restart as an install."""
 
 import threading
@@ -12,7 +12,7 @@ from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
 import history  # noqa: E402
 
-KIND_LABEL = {"section": "SECTION", "guitar": "GUITAR", "tone": "TONE"}
+KIND_LABEL = {"section": "SECTION", "guitar": "GUITAR", "tone": "TONE", "tab": "TAB"}
 
 
 def ago(t, now=None):

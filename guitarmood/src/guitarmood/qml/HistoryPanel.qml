@@ -17,7 +17,7 @@ Rectangle {
     onVisibleChanged: if (visible && undoHistory) undoHistory.refresh()
 
     function hue(kind) {
-        return kind === "section" ? c.cyan : kind === "guitar" ? c.green : kind === "tone" ? c.magenta : c.foreground
+        return kind === "section" ? c.cyan : kind === "guitar" ? c.green : kind === "tone" ? c.magenta : kind === "tab" ? c.yellow : c.foreground
     }
 
     component Btn: Rectangle {
