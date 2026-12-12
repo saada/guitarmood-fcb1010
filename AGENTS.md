@@ -98,3 +98,8 @@ to close until the rig is down.
 Commit and push every iteration on a branch, so the owner can follow and roll back. Push
 with `git push origin HEAD`, because branches here may track `main`. Changes reach `main`
 by PR, and the owner merges.
+
+Once your PR merges, remove its worktree and branch: `git worktree remove <path>` (never
+`--force`; it refuses uncommitted work) and `git branch -D <branch>`. Leave locked worktrees
+and ones another session is working in. Each stale worktree keeps a ~300 MB `.venv` alive,
+and 66 of them once filled the laptop's disk.
