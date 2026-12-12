@@ -1,0 +1,7 @@
+pass,usable,score,pitch_ok,expected,hit,early,late,wrong,missed,wrong_share_of_hits,tab_notes,tab_marked,bars_with_red,bars_red_if_wrong_counted,lines
+20261210-200839,True,50.6,0.613,340,119,30,16,104,71,0.387,520,462,26,26,"Bar 13: you missed 12 of 12 notes, from beat 1. Loop it slower until it's all there. | Bar 1, beat 3: it sounded like B, the tab has C# (pitch reads are rough)."
+20261210-200930,False,27.5,0.176,343,33,6,10,230,64,0.824,520,464,22,26,"Bar 1: you missed seven of 14 notes, from beat 2. Loop it slower until it's all there. | Bar 1, beat 2: it sounded like D#, the tab has G (pitch reads are rough)."
+20261210-201022,True,66.8,0.734,340,183,26,20,83,28,0.266,520,462,25,25,"Bar 1: you missed six of 14 notes, from beat 2. Loop it slower until it's all there. | Bar 1, beat 2: it sounded like G#, the tab has C (pitch reads are rough)."
+20261210-201114,True,57.5,0.64,340,148,18,24,107,43,0.36,520,462,25,26,"Bar 2: you missed seven of 14 notes, from beat 1. Loop it slower until it's all there. | Bar 1, beat 2: it sounded like G#, the tab has A# (pitch reads are rough)."
+20261210-201206,True,58.0,0.662,340,138,22,34,99,47,0.338,520,462,26,26,"Bar 1: you missed nine of 14 notes, from beat 2. Loop it slower until it's all there. | Bar 1, beat 2: it sounded like A#, the tab has C# (pitch reads are rough)."
+20261210-201258,True,63.7,0.729,340,163,33,25,82,37,0.271,520,462,26,26,"Bar 1: you missed seven of 14 notes, from beat 2. Loop it slower until it's all there. | Bar 1, beat 2: it sounded like G#, the tab has G (pitch reads are rough)."

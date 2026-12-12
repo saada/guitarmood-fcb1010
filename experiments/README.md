@@ -3790,3 +3790,60 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - Limiter distortion short of clipping, a bad mix choice, and picture content (framing, focus, the
     owner in shot) aren't checked.
   - The upload path is tested with a fake YouTube only; nothing was sent to Google.
+
+## D78 — The live tab: every note marked after each pass, the tab corrected by hand, and free notes on what to fix
+- **Question:** the GuitarMood spec "Live Tab and Practice Coach" (Phase 1) asks for marks on the NOTES tab
+  after each pass (hit, early, late, wrong, missed), a way to correct the transcribed tab, and plain
+  feedback with no AI call. Can those come from what each scored pass already keeps (D71's notes files),
+  and what do they show on the owner's real passes?
+- **Design:**
+  - **Marks** (`pass_marks.py`, pure): each note coach.py expected gets one mark from its timing and pitch
+    read: missed (no hit within ±60 ms), wrong (a hit on the wrong pitch class), early or late (past
+    ±25 ms, coach.CLEAN's on-time line), else hit. A tab note (notes.py's own transcription of the same
+    stem, D61) takes the mark of the scorer's note within 50 ms, else none. The tab shows the newest
+    pass on each note, the two before it as fading dots, each mark with a letter as well as an Okabe-Ito
+    colour. Each pass's notes file now also keeps what the DI read (`played`), for the wrong-note line.
+  - **Bars:** each bar's head carries a bar as long as the share of its notes missed, early or late in the
+    last pass, and their counts. Wrong isn't in the share: it's rough (D73). Tapping a bar's number loops
+    it in Practice; tapping a bar already in the loop widens it a bar each side.
+  - **Free notes** (`pass_marks.feedback`): at most three lines, from the marks alone. The bar with the
+    most misses ("Bar 12: you missed three of 8 notes, from beat 2"), the bar whose hits average 25 ms or
+    more late or early over 3+ hits ("four notes late, about 40 ms: you drag here"), and the first wrong
+    note with what the DI read and what the tab has, labelled rough. Extras are never mentioned (D65).
+  - **Corrections** (`notes.py`): `stems/<id>/notes.corrections.json` holds edits keyed by the model note's
+    time and pitch (string and fret, technique, delete), added notes, and the bars checked by ear. They win
+    over the model and survive a re-transcription: an edit finds its note again at the same pitch within
+    20 ms. A pinned note keeps its string and fret, and the Viterbi fingering (D61) places the notes around
+    it to fit, rather than overwriting it afterwards. Every edit is a HISTORY entry (kind TAB, D69), so
+    Ctrl+Z undoes it. The listen check renders a bar's notes as a plucked string (Karplus-Strong), then
+    plays the record's stem over the same bar, both levelled to one peak, at the Practice speed.
+- **Method:** the owner's last six passes of In the Name of God's unison, part 1 (Dec 10, 100 %, whole
+  Section) re-scored with today's coach.py `--notes` into a scratch copy of the shorts folder (the owner's
+  own files untouched), then marked against the song's cached transcription (520 tab notes). Raw per-pass
+  numbers in `d78/marks.csv`.
+- **Result:**
+  - Five of the six passes are usable; one aligned a note off (pitch read 18 %) and is left out, as D71 does.
+  - Of 340 expected notes per usable pass: 119–183 hit, 16–34 late, 18–33 early, 28–71 missed, and 82–107
+    wrong, which is 27–39 % of hits (D73's third). 462 of the 520 tab notes (89 %) get a mark; the rest sit
+    over no note the scorer expected (mostly the second guitar's notes in the stem, D61).
+  - On this dense unison riff nearly every bar has something not right in every pass (25–26 of 27 bars), so
+    the bar's length, not its presence, is what reads. Leaving wrong out of the share changed which bars
+    show any red in 0–1 of 27 bars here; it matters on a sparser part.
+  - The last pass's lines: "Bar 1: you missed seven of 14 notes, from beat 2" and "Bar 1, beat 2: it sounded
+    like G#, the tab has G (pitch reads are rough)". No bar averaged 25 ms or more late or early in any of
+    the five, so no drag line.
+  - Renders of GuitarMood (offscreen, 1400x800, the scratch passes): the marks, the bar heads with their red
+    bars, LAST PASS and its lines fit the NOTES modal.
+  - **Tests:** `test_pass_marks.py` (6) and `test_notes.py` (+6: pinned fingering, corrections that win and
+    survive a re-transcription, the synth, the view's marks, an edit-undo round trip through HISTORY, bar
+    loops). Full suite 610 passed.
+- **Conclusion:** Phase 1's marks and corrections ship on data the passes already keep; the free lines come
+  from the marks, with no AI call. The marks are only as true as the scorer. Missed and early/late follow
+  coach.py's matching. Wrong stays labelled rough until labelled takes measure the pitch read.
+- **Not measured:**
+  - Whether the marks agree with what the owner actually played: the spec's Phase 0 (labelled DI takes,
+    exercises with known notes) is the gate for that, and it needs the owner to record them.
+  - How long correcting a 16-bar solo takes (the spec's gate: under 10 minutes).
+  - The listen check's audio wasn't heard (no rig was running). Keyboard editing was checked offscreen
+    with real key presses: with a note selected, 1, 2, ↑, T and Del reached the editor and no pedal or
+    bank shortcut fired; with none selected, 1 pressed the pedal as before.

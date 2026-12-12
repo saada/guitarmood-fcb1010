@@ -75,7 +75,7 @@ def pass_notes(result, grid=None, section=None, meta=None):
     end = float(section["end"]) if section else None
     out = {"v": NOTES_VERSION, **(meta or {}),
            **{k: result.get(k) for k in ("speed", "score", "clean", "pitch_ok", "latency_ms", "latency_confidence")},
-           "t": [], "bar": [], "beat": [], "midi": [], "ms": [], "ok": []}
+           "t": [], "bar": [], "beat": [], "midi": [], "ms": [], "ok": [], "played": []}
     for n in notes:
         b = bar_of(n["t"], starts, end)
         out["t"].append(n["t"])
@@ -84,6 +84,7 @@ def pass_notes(result, grid=None, section=None, meta=None):
         out["midi"].append(n.get("midi"))  # the stem's note (coach's pitch reading)
         out["ms"].append(n.get("ms"))
         out["ok"].append(n.get("ok"))
+        out["played"].append(n.get("played_midi"))  # what the DI read as (rough: D73), for the per-pass notes
     return out
 
 

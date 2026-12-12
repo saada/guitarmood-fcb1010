@@ -820,7 +820,8 @@ def run():
         pm = r.practice if r is not None else None
         pl = pm.player if pm is not None else None
         return pl.position() if pl is not None and pl.alive() else None
-    nv = Notes(position=practice_pos)
+    nv = Notes(position=practice_pos, act=bridge.shortsAction)
+    hist.after["tab"] = nv.refresh  # an undone tab correction (D78)
     engine.rootContext().setContextProperty("notesView", nv)
     app.aboutToQuit.connect(nv.close)
     bridge.shortsChanged.connect(nv.follow)
@@ -890,6 +891,8 @@ def run():
         film.filmSection("")
     if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
         engine.rootObjects()[0].setProperty("dropsOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots: the live tab (D78)
+        engine.rootObjects()[0].setProperty("notesOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots
         engine.rootObjects()[0].setProperty("historyOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots

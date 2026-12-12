@@ -2,7 +2,7 @@
 
 Every change the owner makes through GuitarMood is a file or a merged PR, so each one is kept as an
 entry they can take back from the HISTORY panel (H), or the last one with Ctrl+Z:
-  - a file edit ("section", "guitar"): `record()` copies each file as it was, just before the write
+  - a file edit ("section", "guitar", "tab": a correction on the NOTES tab, D78): `record()` copies each file as it was, just before the write
     (or notes that it didn't exist). Undo puts those copies back, after recording the files as they
     are now as an entry of its own, so an undo can be undone too (redo).
   - a VIBE install ("tone"): `record_install()` keeps the PR and its squash commit on main. Undo is a
@@ -135,12 +135,12 @@ def undo_files(entry_id):
     return new
 
 
-def last_undoable(kinds=("section", "guitar")):
+def last_undoable(kinds=("section", "guitar", "tab")):
     """Ctrl+Z: the newest edit (or redo) not yet undone, so pressing it again walks further back."""
     return next((m for m in entries() if m["kind"] in kinds and not m.get("undone_by") and not m.get("is_undo")), None)
 
 
-def last_redoable(kinds=("section", "guitar")):
+def last_redoable(kinds=("section", "guitar", "tab")):
     """Ctrl+Shift+Z: the newest undo not yet redone, walking back over redos; a fresh edit after the
     undos ends redo, as in any editor."""
     for m in entries():
