@@ -50,7 +50,7 @@ def save_done(how, port=""):
 
 def pick_port(ports):
     """The FCB's interface among rtmidi's port names: not ALSA's loopback, not software ports."""
-    skip = ("midi through", "fcb router", "qtractor", "tone3000", "rtmidi", "guitarmood")
+    skip = ("midi through", "fcb router", "qtractor", "rigd", "tone3000", "rtmidi", "guitarmood")
     hw = [p for p in ports if not any(s in p.lower() for s in skip)]
     usb = [p for p in hw if "usb" in p.lower() or "fcb" in p.lower()]
     return (usb or hw or [""])[0]

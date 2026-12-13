@@ -11,6 +11,7 @@
 //! it, which clears its buffers, as Qtractor does. A mono plugin on the stereo track runs as two
 //! instances, one per channel, as Qtractor does.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
@@ -139,6 +140,7 @@ impl Host {
             insts,
             ports,
             active: cfg.activated,
+            mirror: None,
             reset: false,
             binds,
             scratch: [vec![0.0; self.features.max_block_length()], vec![0.0; self.features.max_block_length()]],
@@ -278,6 +280,8 @@ pub struct Slot {
     atoms_out: Vec<Vec<LV2AtomSequence>>,
     ports: Vec<PortMeta>,
     pub active: bool,
+    /// Where the state file reads `active` from (main thread), when somebody asked.
+    pub mirror: Option<Arc<AtomicBool>>,
     /// Re-activate before the next run (switched back on).
     reset: bool,
     binds: Vec<Bind>,
@@ -306,6 +310,9 @@ impl Slot {
                         self.reset = true;
                     }
                     self.active = on;
+                    if let Some(m) = &self.mirror {
+                        m.store(on, Ordering::Relaxed);
+                    }
                 }
                 Target::Port(i) => {
                     for inst in &mut self.insts {

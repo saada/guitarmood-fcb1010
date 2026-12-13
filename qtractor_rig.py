@@ -12,6 +12,10 @@ Usage:
   uv run qtractor_rig.py record   start recording (MMC): the rig in stereo + the dry DI
   uv run qtractor_rig.py stop     stop the transport and list the new takes
   uv run qtractor_rig.py map      Show the chain and the footswitch map
+  uv run qtractor_rig.py host [qtractor|rigd]
+                                   Show or choose what hosts the rig's audio (rig_host.py). With rigd,
+                                   up/down/record/stop run rig-host/'s rigd on this same session's
+                                   plugins (experiments D83-D85) instead of Qtractor.
 
 Signal flow. The rigs sit on MIDI tracks because Qtractor only feeds MIDI to plugins on
 MIDI tracks/buses, and only the CLAP build of TONE3000 gets raw Program Change:
@@ -44,6 +48,7 @@ lines up sample for sample with its Rig Print and DI) and "Backing" (drop a song
 
 import base64
 import html
+import json
 import math
 import os
 import re
@@ -61,6 +66,7 @@ from queue import Queue
 
 import fcb_router
 import guitars
+import rig_host
 import tone3000 as t3k
 import whammy
 
@@ -76,6 +82,10 @@ OUTPUT = t3k.AUDIO["audioOutputDeviceName"]
 FCB = ("USB Midi", t3k.MIDI_PORT)
 ROUTER = (fcb_router.CLIENT, fcb_router.OUT_PORT)  # what the FCB bus listens to (the router feeds it)
 TONE3000_CLAP = Path.home() / ".clap/TONE3000.clap"
+RIG_HOST_DIR = Path(__file__).resolve().parent / "rig-host"
+RIGD_BIN = RIG_HOST_DIR / "target/release/rigd"
+RIGD_DIR = SESSION_DIR / "rigd"  # its config (rig-host/export.py) and state.json
+RIGD_STATE = RIGD_DIR / "state.json"
 
 # FCB1010 row (rig.py): SW6 wah, SW7 octaver, SW8 boost, SW9 drive, SW10 echo,
 # EXP A wah sweep, EXP B volume. The DAW takes back SW6/SW7/EXP A for real pedals, and EXP B
@@ -749,13 +759,14 @@ def patch_conf():
 
 
 def pid():
-    out = subprocess.run(["pgrep", "-x", "qtractor"], capture_output=True, text=True).stdout.split()
+    """The rig host's process (Qtractor or rigd, rig_host.HOST), or None."""
+    out = subprocess.run(["pgrep", "-x", rig_host.PROCESS], capture_output=True, text=True).stdout.split()
     return int(out[0]) if out else None
 
 
 def build():
     if pid():
-        sys.exit("Qtractor is running — `qtractor_rig.py down` first (it rewrites its config).")
+        sys.exit(f"{rig_host.NAME} is running — `qtractor_rig.py down` first (it rewrites its config).")
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
     tails = build_tails()
     check_presets_match_tails()
@@ -765,8 +776,9 @@ def build():
 
 
 def qtractor_port():
+    """The rig host's MIDI input on the ALSA sequencer (Qtractor's FCB bus, or rigd's FCB port)."""
     out = subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout
-    m = re.search(r"client (\d+): 'Qtractor'", out)
+    m = re.search(rf"client (\d+): '{re.escape(rig_host.CLIENT)}'", out)
     return f"{m.group(1)}:0" if m else None
 
 
@@ -916,8 +928,62 @@ def tuner_off(proc):
         proc.terminate()
 
 
+def build_rigd():
+    """rigd's config from the session just built (rig-host/export.py), and the binary, rebuilt if
+    the source moved on (cargo does nothing when it's current). A failed cargo build keeps the
+    binary already there."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rigd_export", RIG_HOST_DIR / "export.py")
+    export = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(export)
+    RIGD_DIR.mkdir(parents=True, exist_ok=True)
+    (RIGD_DIR / "config.json").write_text(json.dumps(export.config(RIGD_DIR), indent=1) + "\n")
+    cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+    r = subprocess.run([cargo, "build", "--release", "--quiet"], cwd=RIG_HOST_DIR, capture_output=True, text=True) \
+        if Path(cargo).exists() else None
+    if r is not None and r.returncode and RIGD_BIN.exists():
+        print(f"note: rigd didn't rebuild, starting the last build ({(r.stderr.strip().splitlines() or ['?'])[-1]})")
+    if not RIGD_BIN.exists():
+        sys.exit("no rigd binary: install Rust (rustup) and run `cargo build --release` in rig-host/")
+
+
+def up_rigd(helper):
+    build()
+    build_rigd()
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd",
+                    f"--setenv=PIPEWIRE_QUANTUM={QUANTUM}/48000", str(RIGD_BIN), "run", str(RIGD_DIR / "config.json")],
+                   check=True)
+    for i in range(120):  # TONE3000 loads its models: a few seconds
+        p = pid()
+        if p and RIGD_STATE.exists() and (rigd_state() or {}).get("pid") == p and qtractor_port():
+            start_helper(helper)
+            print(f"rigd up (pid {p}, quantum {QUANTUM})" + (" + FCB router and per-song helper" if helper else ""))
+            return
+        if i > 4 and not p:
+            break  # it exited
+        time.sleep(0.5)
+    sys.exit("rigd did not come up — journalctl --user -u rigd")
+
+
+def start_helper(helper):
+    if helper:
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=qtractor-rig-helper",
+                        "-p", "Restart=always", "-p", "RestartSec=2", f"--setenv=RIG_HOST={rig_host.HOST}",
+                        sys.executable, str(Path(__file__).resolve()), "helper"])  # the router sends to this host
+
+
+def rigd_state():
+    """What the running rigd says is on: {"plugins": {label: on}, "armed", "recording", "take"}, or None."""
+    try:
+        return json.loads(RIGD_STATE.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def up(helper=True):
     """build + launch. GuitarMood passes helper=False: it runs the helper's job itself."""
+    if rig_host.RIGD:
+        return up_rigd(helper)
     build()
     if subprocess.run(["pgrep", "-x", "TONE3000"], capture_output=True).stdout:
         print("note: the TONE3000 standalone is running too — quit it or you'll hear both")
@@ -925,10 +991,7 @@ def up(helper=True):
                     f"--setenv=PIPEWIRE_QUANTUM={QUANTUM}/48000", "qtractor", str(SESSION)], check=True)
     for _ in range(60):
         if pid() and "Qtractor" in subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout:
-            if helper:
-                subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=qtractor-rig-helper",
-                                "-p", "Restart=always", "-p", "RestartSec=2",
-                                sys.executable, str(Path(__file__).resolve()), "helper"])
+            start_helper(helper)
             print(f"Qtractor up (pid {pid()}, quantum {QUANTUM})" + (" + FCB router and per-song helper" if helper else ""))
             return
         time.sleep(0.5)
@@ -938,7 +1001,16 @@ def up(helper=True):
 def down():
     subprocess.run(["systemctl", "--user", "stop", "qtractor-rig-helper"], capture_output=True)
     if not (p := pid()):
-        return print("Qtractor is not running")
+        return print(f"{rig_host.NAME} is not running")
+    if rig_host.RIGD:  # SIGTERM: rigd closes a take's files, then its clients; it has no session to save
+        subprocess.run(["systemctl", "--user", "stop", "rigd"], capture_output=True)
+        if pid():
+            os.kill(p, signal.SIGTERM)
+        for _ in range(40):
+            if not pid():
+                return print("rigd stopped")
+            time.sleep(0.25)
+        sys.exit("rigd still running — journalctl --user -u rigd")
     before = SESSION.stat().st_mtime if SESSION.exists() else 0
     os.kill(p, signal.SIGUSR1)  # save first, so SIGTERM never asks
     for _ in range(60):  # the save is several MB (plugin states): wait until it has landed
@@ -958,13 +1030,11 @@ MMC = {"stop": "01", "play": "02", "record": "06", "record-exit": "07"}
 
 
 def mmc(*commands):
-    """MIDI Machine Control into Qtractor's control bus (the FCB input port)."""
-    out = subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout
-    m = re.search(r"client (\d+): 'Qtractor'", out)
-    if not m:
-        sys.exit("Qtractor is not running — `qtractor_rig.py up`")
+    """MIDI Machine Control into the rig host's MIDI input (Qtractor's control bus, or rigd's port)."""
+    if not (port := qtractor_port()):
+        sys.exit(f"{rig_host.NAME} is not running — `qtractor_rig.py up`")
     for c in commands:
-        subprocess.run(["aseqsend", "-p", f"{m.group(1)}:0", "F0", "7F", "7F", "06", MMC[c], "F7"], check=True)
+        subprocess.run(["aseqsend", "-p", port, "F0", "7F", "7F", "06", MMC[c], "F7"], check=True)
         time.sleep(0.1)
 
 
@@ -977,6 +1047,20 @@ def stop():
     mmc("stop", "record-exit")
     takes = sorted(SESSION_DIR.glob("*.wav"), key=lambda f: f.stat().st_mtime)[-2:]
     print("stopped" + "".join(f"\n  {f}" for f in takes))
+
+
+def choose_host(name=None):
+    """Show or set what hosts the rig's audio (rig_host.HOST_FILE). The rig must be down to switch."""
+    if name is None:
+        src = "RIG_HOST" if os.environ.get("RIG_HOST") else str(rig_host.HOST_FILE) if rig_host.HOST_FILE.is_file() else "default"
+        return print(f"{rig_host.HOST} ({src})")
+    if name not in rig_host.HOSTS:
+        sys.exit(f"host: one of {', '.join(rig_host.HOSTS)}")
+    if pid() or any(subprocess.run(["pgrep", "-x", p], capture_output=True).stdout for p in ("qtractor", "rigd")):
+        sys.exit("the rig is running — `qtractor_rig.py down` (or close GuitarMood) first")
+    rig_host.HOST_FILE.parent.mkdir(parents=True, exist_ok=True)
+    rig_host.HOST_FILE.write_text(name + "\n")
+    print(f"the rig's host is {name}: `up` and GuitarMood start it from now on")
 
 
 def show_map():
@@ -1003,4 +1087,7 @@ def show_map():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "map"
+    if cmd == "host":
+        choose_host(sys.argv[2] if len(sys.argv) > 2 else None)
+        sys.exit()
     {"build": build, "up": up, "down": down, "record": record, "stop": stop, "map": show_map, "helper": helper}.get(cmd, lambda: sys.exit(__doc__))()

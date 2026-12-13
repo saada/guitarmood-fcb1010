@@ -100,7 +100,8 @@ def config(out):
         "plugin": str(qr.TONE3000_CLAP),
         "guitar_port": f"{qr.GUITAR[0]}:{qr.GUITAR[1]}",
         "out_ports": [f"{qr.OUTPUT}:playback_FL", f"{qr.OUTPUT}:playback_FR"],
-        "midi_source": f"{fcb_router.CLIENT}:",
+        "seq_client": "rigd",  # the router finds it by name (rig_host.MIDI_DEST)
+        "record_dir": str(qr.SESSION_DIR),  # takes land where Qtractor's did (practice.py, render.py)
         "ccs": {"control_channel": 0, "select": t3k.SCENE_SELECT_CC, "tuner_mute": qr.CC_TUNER_MUTE,
                 "harmony": qr.CC_HARMONY, "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
         "front": lv2["front"],

@@ -509,8 +509,8 @@ def link_record_print(timeout=3.0):
     so a Take records the song sample-aligned with the Rig Print and DI. Qtractor only makes its
     bus connections at session load, before the player exists. -> True once both are linked."""
     import qtractor_rig
-    want = [(f"{c}:{p}", f"Qtractor:{qtractor_rig.RECORD_PRINT}/in_{i + 1}")
-            for i, (c, p) in enumerate(qtractor_rig.PRACTICE_PORTS)]
+    import rig_host
+    want = [(f"{c}:{p}", dst) for (c, p), dst in zip(qtractor_rig.PRACTICE_PORTS, rig_host.RECORD_PRINT_IN)]
     deadline = time.monotonic() + timeout
     while True:
         done = [subprocess.run(["pw-link", src, dst], capture_output=True, text=True) for src, dst in want]
@@ -660,7 +660,8 @@ def headphone_cue():
 
 
 class QtractorTransport:
-    """The rig's recorder: Qtractor's armed tracks (Rig Print, DI, Record Print) via MMC."""
+    """The rig's recorder: Qtractor's armed tracks (Rig Print, DI, Record Print) via MMC, or rigd's
+    recorder, which takes the same MMC and writes the same three files (rig_host.py)."""
 
     def record(self):
         self._mmc("record", "play")

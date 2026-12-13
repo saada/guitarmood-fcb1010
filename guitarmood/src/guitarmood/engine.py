@@ -52,7 +52,10 @@ def save_session():
 
 
 def read_daw_toggles():
-    """Ask the running Qtractor to save and read which DAW plugins are on."""
+    """Which DAW plugins are on: rigd's state file, or ask the running Qtractor to save and read it."""
+    if qr.rig_host.RIGD:
+        plugins = (qr.rigd_state() or {}).get("plugins", {})
+        return {DAW_LABELS[k]: bool(v) for k, v in plugins.items() if k in DAW_LABELS}
     if (root := save_session()) is None:
         return {}
     out = {}
@@ -128,7 +131,7 @@ class Engine:
             self.port = qr.qtractor_port()
             return self.status("live", "Joined the running rig")
         self.build_presets()
-        self.status("starting", "Building the session and starting Qtractor…")
+        self.status("starting", f"Building the session and starting {qr.rig_host.NAME}…")
         qr.up(helper=False)
         for _ in range(40):
             self.port = qr.qtractor_port()
@@ -138,7 +141,7 @@ class Engine:
         first = next((pc for pc in sorted(self.settings)), None)
         if first is not None and self.port:
             qr.send_song(self.port, first, self.settings)  # the session starts on the first scene bank
-        self.status("live", f"Qtractor up · quantum {qr.QUANTUM}")
+        self.status("live", f"{qr.rig_host.NAME} up · quantum {qr.QUANTUM}")
 
     def build_presets(self):
         """A fresh start installs the presets rigs/ + tone.csv describe (tone3000.build), so a
@@ -331,7 +334,8 @@ class Engine:
         except SystemExit as e:  # qtractor_rig reports with sys.exit: keep the action loop alive
             self.status("error", str(e) or "the rig did not restart")
             raise RuntimeError(str(e) or "the rig did not restart") from None
-        root = save_session()
+        # rigd has no session to save: it started from the one just built, so read that
+        root = ET.parse(qr.SESSION).getroot() if qr.rig_host.RIGD else save_session()
         if root is None:
             self.pitch_status(st, "saved", "restarted, but Qtractor didn't save its session to confirm")
         elif bad := retune.mismatches(retune.instances(root)):
@@ -351,7 +355,8 @@ class Engine:
             self.router.closed.wait(2)
         if self.no_rig:
             return
-        self.status("stopping", "Saving the session and closing Qtractor…")
+        self.status("stopping", f"Saving the session and closing {qr.rig_host.NAME}…" if not qr.rig_host.RIGD
+                    else "Stopping rigd…")
         if self.tuning:
             qr.tuner_off(self.tuner_proc)
         subprocess.run(["systemctl", "--user", "stop", HELPER_UNIT], capture_output=True)

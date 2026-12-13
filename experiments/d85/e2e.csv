@@ -1,0 +1,52 @@
+check,expected,got,pass
+up: seconds to ready,< 30,3.0,True
+up: sequencer port rigd:FCB,True,True,True
+up: state.json names rigd's pid,807644,807644,True
+up: linked guitar -> rigd-front:in,True,True,True
+up: linked guitar -> rigd-bus:di,True,True,True
+up: linked rigd-bus:out_l -> the interface,True,True,True
+up: linked rigd-bus:out_r -> the interface,True,True,True
+record: state says recording,True,True,True
+record: stopped and disarmed,"(False, False)","(False, False)",True
+record: frames lost,0,0,True
+record: three new files,3,3,True
+record: one length,1,1,True
+record: channels rig/di/print,"(2, 1, 2)","(2, 1, 2)",True
+align: Rig Print and DI at one lag against the render (samples),36064,36064,True
+"align: the DI file is the DI played (null, dB)",< -60,-217.6,True
+sound: Rig Print RMS against the render (dB),within 0.5,0.05,True
+sound: Rig Print (left) nulls against the render (dB),< -40,-50.0,True
+"control: two offline renders null (left, right dB)",left < -100,"(-129.2, -4.2)",True
+record: Record Print is the sine (RMS dB),-23.0,-23.0,True
+record: rigd dropouts while recording,0,0,True
+record: critical path max (B/Q),< 0.5,0.34,True
+switch: Chorus (ch 1 CC 31 = 127),True,True,True
+switch: Chorus (ch 1 CC 31 = 127),False,False,True
+switch: Clean Chorus (ch 1 CC 96 = 127),True,True,True
+switch: Clean Chorus (ch 1 CC 96 = 0),False,False,True
+switch: Harmony In (ch 1 CC 25 = 127),True,True,True
+switch: Harmony In (ch 1 CC 25 = 127),False,False,True
+switch: Octaver (ch 1 CC 21 = 127),True,True,True
+switch: Octaver (ch 1 CC 21 = 127),False,False,True
+switch: Selector (ch 1 CC 81 = 127),True,True,True
+switch: Selector (ch 1 CC 81 = 0),False,False,True
+switch: Solo (ch 1 CC 80 = 127),True,True,True
+switch: Solo (ch 1 CC 80 = 0),False,False,True
+switch: Tuner Mute (ch 1 CC 29 = 127),True,True,True
+switch: Tuner Mute (ch 1 CC 29 = 0),False,False,True
+switch: Vibe (ch 1 CC 92 = 127),True,True,True
+switch: Vibe (ch 1 CC 92 = 127),False,False,True
+switch: Wah (ch 1 CC 20 = 127),True,True,True
+switch: Wah (ch 1 CC 20 = 127),False,False,True
+switch: Whammy (ch 1 CC 118 = 127),True,True,True
+switch: Whammy (ch 1 CC 118 = 0),False,False,True
+router: its destination is rigd's port,"('rigd', 'FCB')","('rigd', 'FCB')",True
+router: bank 0 SW6 switches rigd's wah,True,True,True
+down: rigd gone,,,True
+down: state.json gone,False,False,True
+engine: a fresh start brings rigd up,rigd up,rigd up,True
+engine: the board's switch reaches rigd (Wah on),True,True,True
+engine: stop brings rigd down,,,True
+engine: joins the running rigd,Joined the running rig,Joined the running rig,True
+engine: adopts its switches (wah on),True,True,True
+engine: stop after a join brings rigd down,,,True

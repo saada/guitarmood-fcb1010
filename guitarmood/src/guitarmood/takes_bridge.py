@@ -310,7 +310,7 @@ class Takes(QObject):
         except (OSError, render.RenderError, ValueError) as e:
             self._say(f"Render: {e}")
             return
-        self._say("Rendering: it runs while the rig is closed (it pauses whenever Qtractor starts)")
+        self._say("Rendering: it runs while the rig is closed (it pauses whenever the rig starts)")
         self.refresh()
 
     # ---------------------------------------------------------------- the SHORT preview (D77)

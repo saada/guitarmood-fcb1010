@@ -1,4 +1,4 @@
-# rigd: a prototype audio host for the rig
+# rigd: the rig's Rust audio host (opt-in, `qtractor_rig.py host rigd`)
 
 Qtractor runs the three TONE3000 instances one after another in one realtime thread (experiments D25).
 `rigd` makes each instance its own audio client, so PipeWire runs them on separate cores in the
@@ -14,9 +14,27 @@ guitar → rigd-front   gate, guitar match, whammy (once, as the Heavy track's f
        → rigd-bus     compressor, volume (EXP B), x42 dpl limiter → outputs
 ```
 
-It covers the whole audio path, and every client listens to the FCB router. It is a bench, not yet
-the rig: GuitarMood, recording/MMC and the per-song helper still need Qtractor.
+It covers the whole audio path, and it stands in for Qtractor everywhere the rig talks to it (D85):
+- MIDI comes in on the ALSA sequencer port `rigd:FCB` (`src/midi.rs`), where the FCB router connects and
+  GuitarMood and `qtractor_rig.py` send with `aseqsend`, as they did to Qtractor's FCB bus.
+- MMC records a take as Qtractor's armed tracks did (`src/recorder.rs`). The take is three float WAVs in
+  `~/Music/fcb-rig/`, named the way Qtractor named them: `rig-Rig_Print-N.wav` (the bus, stereo),
+  `rig-DI-N.wav` (the guitar, mono) and `rig-Record_Print-N.wav` (practice.py's player, stereo, into
+  `rigd-bus:print_l/r`). The three parts are sample-aligned.
+- `~/Music/fcb-rig/rigd/state.json` says which session plugins and inserts are on, and whether it's
+  recording. GuitarMood reads it when it joins a running rigd, where it asked Qtractor to save its session.
 
+## Choosing it
+`rig_host.py` decides what hosts the rig: `RIG_HOST` in the environment, else `~/Music/fcb-rig/host`,
+else Qtractor. With the rig down (GuitarMood closed):
+```
+uv run qtractor_rig.py host rigd       # or: host qtractor (back to the session); host (show)
+```
+From then on `qtractor_rig.py up/down/record/stop`, GuitarMood and the FCB router use rigd. `up` builds the
+session as before, writes rigd's config from it (`export.py`), rebuilds the binary if the source moved on,
+and starts the `rigd` user unit (`journalctl --user -u rigd`).
+
+By hand:
 ```
 uv run rig-host/export.py                 # ~/Music/fcb-rig/rigd/{config.json, heavy,clean,harmony.t3kb}
 cd rig-host && cargo build --release
@@ -38,7 +56,12 @@ take the guitar input. `--silent` leaves the outputs unlinked, for a bench with 
   - What the inserts' MIDI does, and which instance hears the guitar (`input_open`).
   - Gain ramps over one block.
   - The tails: a uniform 512-frame FFT convolution, so each cycle does the same work.
-- `src/main.rs`: the JACK clients (`rigd-front`, one per instance, `rigd-bus`) and the offline `render`.
+- `src/midi.rs`: the sequencer port, and a lock-free broadcast of its messages to every audio client.
+  `rigd-front` marks each cycle's messages, so a switch lands in the same cycle on every client. Unit tested.
+- `src/recorder.rs`: MMC takes. The bus hands each cycle's five channels to a lock-free ring, and a writer
+  thread writes the WAVs. Unit tested.
+- `src/main.rs`: the JACK clients (`rigd-front`, one per instance, `rigd-bus`), the state file and the
+  offline `render`.
 - `export.py`: the config from the rig's own sources (`qtractor_rig`, `fcb_router`).
 
 ## Checked
@@ -54,6 +77,16 @@ take the guitar input. `--silent` leaves the outputs unlinked, for a bench with 
   and in three bands within 0.3 dB (`experiments/d84/parity.py`). The live capture's resampling
   wanders a few samples, so it can't null; rigd live against its own render sits at the same floor.
 
+- D85, as the rig: `experiments/d85/e2e.py`, 51 checks, all passing.
+  - Up in 3 s through `qtractor_rig.py`.
+  - Every DAW switch and insert reaches it, and state.json follows.
+  - A take by MMC holds three files of one length, with no frames lost and no dropouts. Its DI is the
+    DI played, bit for bit, and its Rig Print sits at the same lag against an offline render. The Rig
+    Print's left channel nulls against the render to −50 dB; TONE3000 varies its right from run to run.
+  - The FCB router reaches it.
+  - GuitarMood's engine starts it, joins it (adopting its switches) and stops it.
+
 ## Not yet
-- Recording/MMC, the per-song helper's CCs, GuitarMood, a systemd unit.
+- A played guitar. The owner's own session with rigd chosen is the test that can make it the default.
 - The LSP plugins' saved UI state (`configs`) isn't restored: rigd sets their ports only.
+- Qtractor's "Backing" track (a song dropped on it in the GUI) has no counterpart.
