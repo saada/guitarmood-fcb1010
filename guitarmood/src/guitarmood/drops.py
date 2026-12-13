@@ -26,7 +26,7 @@ LOG = Path(os.environ.get("GUITARMOOD_DROPS", "~/.local/state/guitarmood/drops.j
 MERGE_S = 20.0      # the same thing again within this long is one event, counted
 INCIDENT_S = 6.0    # USB and device trouble this close together is one incident (a hub takes its devices with it)
 KEEP = 300          # events kept in view
-HOT_C = 90.0        # CPU package temperature that throttles this laptop (memory: thinkpad thermal limits)
+HOT_C = 90.0        # CPU package temperature worth naming; this laptop throttles at ~100 °C (experiments D48)
 BUSY_PCT = 50.0     # a process using this much CPU is worth naming
 OURS = {"qtractor", "pipewire", "pipewire-pulse", "wireplumber", "TONE3000", "guitarmood", "python3", "pw-top"}
 
@@ -219,6 +219,19 @@ def cpu_temp(sys_root=Path("/sys")):
     return round(max(temps.values()), 1) if temps else None
 
 
+def throttle_count(sys_root=Path("/sys")):
+    """How many times the CPU has throttled for heat since boot (the kernel's package and core counters,
+    summed over the CPUs), or None where the kernel doesn't count it (not Intel, a VM)."""
+    total, seen = 0, False
+    for f in (Path(sys_root) / "devices/system/cpu").glob("cpu[0-9]*/thermal_throttle/*_throttle_count"):
+        try:
+            total += int(f.read_text())
+            seen = True
+        except (OSError, ValueError):
+            continue
+    return total if seen else None
+
+
 class CpuSampler:
     """Per-process CPU % from /proc between two calls (cheap: one read of each stat)."""
 
@@ -270,7 +283,10 @@ def likely_cause(ev, ctx, rig_quantum):
         clues.append(f"a preset was loading ({p['name']}, {p['ago']:.1f} s before)")
     if (load := ctx.get("load")) is not None and load >= 70:
         clues.append(f"Qtractor was near its deadline ({load} % of each cycle)")
-    if (t := ctx.get("temp")) is not None and t >= HOT_C:
+    t = ctx.get("temp")
+    if ctx.get("throttled"):  # the kernel counted it: a fact, not a guess from the temperature
+        clues.append("the CPU throttled for heat" + (f" ({t:.0f} °C)" if t is not None else ""))
+    elif ctx.get("throttled") is None and t is not None and t >= HOT_C:  # no counter to ask
         clues.append(f"the CPU was hot ({t:.0f} °C) and may have throttled")
     busy = [(n, p) for n, p in ctx.get("top", []) if p >= BUSY_PCT and n not in OURS]
     if busy:

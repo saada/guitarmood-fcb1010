@@ -81,16 +81,17 @@ class FakeSampler:
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
     """A Health on a stand-in rig: -> (health, world) where world sets the clock, the rig, the disk, the log."""
-    FakePwTop.made = []
+    FakePwTop.made, FakeSampler.top = [], []
     log = tmp_path / "TONE3000.log"
     log.write_text("")
-    world = {"t": 100.0, "wall": 1_800_000_000.0, "on": True, "free": 50e9, "temp": 70.0, "log": log}
+    world = {"t": 100.0, "wall": 1_800_000_000.0, "on": True, "free": 50e9, "temp": 70.0, "log": log, "throttle": 40}
     Disk = namedtuple("Disk", "total used free")
     monkeypatch.setattr(health.shutil, "disk_usage", lambda p: Disk(0, 0, world["free"]))
     monkeypatch.setattr(health, "rig_quantum", lambda: 512)
     h = health.Health(pwtop=FakePwTop, log=log, recordings=tmp_path, running=lambda: world["on"],
                       clock=lambda: world["t"], wall=lambda: world["wall"], drop_log=drops.DropLog(tmp_path / "drops.jsonl"),
-                      journals=False, temp=lambda: world["temp"], sampler=FakeSampler())
+                      journals=False, temp=lambda: world["temp"], sampler=FakeSampler(),
+                      throttle=lambda: world["throttle"])
     return h, world
 
 
@@ -139,6 +140,7 @@ def test_each_drop_is_logged_with_its_context_and_likely_cause(rig):
     h.preset_sent("Train of Thought")
     FakeSampler.top = [("obs", 84), ("qtractor", 22)]
     world["temp"] = 93.0
+    world["throttle"] += 12  # the kernel counted the CPU throttling for heat
     pw.nodes["OBS Studio"] = node(0, 0.05)  # starts running in the rig's cycle...
     tick(h, world)
     pw.nodes["Qtractor"] = node(3, 0.4)  # ...and a second later, three dropouts
@@ -147,10 +149,46 @@ def test_each_drop_is_logged_with_its_context_and_likely_cause(rig):
     assert ev["kind"] == "drop" and ev["count"] == 3 and ev["title"] == "3 dropouts on Qtractor"
     assert ev["clues"][0].startswith("OBS Studio joined the audio graph")
     assert "a preset was loading" not in " ".join(ev["clues"])  # 4 s after the PC: not the preset
-    assert "the CPU was hot (93 °C)" in " ".join(ev["clues"]) and "obs at 84 % CPU" in ev["clues"]
+    assert "the CPU throttled for heat (93 °C)" in ev["clues"] and "obs at 84 % CPU" in ev["clues"]
     row = h.events[0]
     assert row["kind"] == "drop" and "Train of Thought" in row["context"] and "busiest: obs 84 %" in row["context"]
     assert (drops.LOG != h.log.path) and h.log.path.read_text().count('"kind": "drop"') == 1  # persisted
+
+
+def test_another_apps_late_stream_in_the_rigs_cycle_isnt_a_dropout(rig):
+    """D80: the Omarchy bar's peak meter listens to the Scarlett, runs async in the rig's cycle and counts
+    dozens of late cycles a second in its own ERR, while Qtractor and the Scarlett play clean."""
+    h, world = rig
+    h.tick()
+    pw = FakePwTop.made[-1]
+    drv = "alsa_input.hw_USB_0"
+    pw.nodes = {drv: node(1, driver=drv), "Qtractor": node(0, driver=drv), "quickshell": node(600, driver=drv),
+                "guitarmood-silence-in": node(3, driver=drv)}
+    tick(h, world)
+    pw.nodes = {drv: node(1, driver=drv), "Qtractor": node(0, driver=drv), "quickshell": node(650, driver=drv),
+                "guitarmood-silence-in": node(9, driver=drv)}
+    s = tick(h, world)
+    assert s["audio"]["xruns"] == 0 and s["audio"]["level"] == "ok" and h.log.events == []
+    pw.nodes[drv] = node(2, driver=drv)  # the device itself missed one: that is heard
+    tick(h, world)
+    assert h.log.events[0]["title"] == f"1 dropout on {drv}"
+
+
+def test_a_hot_cpu_that_didnt_throttle_isnt_named_a_cause(rig):
+    h, world = rig
+    h.tick()
+    pw = FakePwTop.made[-1]
+    pw.nodes = {"Qtractor": node(0)}
+    tick(h, world)
+    world["temp"] = 91.0  # hot, but the kernel's throttle counter stays put
+    pw.nodes = {"Qtractor": node(2)}
+    tick(h, world)
+    assert h.log.events[0]["clues"] == ["no clear cause: dropouts on Qtractor"]
+
+
+def test_pwtop_marks_async_followers():
+    row = health.parse_pwtop("R  141      0      0 206.9us  80.7us  0.02  0.01  636    F32LE 1 48000  = quickshell\n")
+    assert (row["name"], row["err"], row["follower"], row["async"]) == ("quickshell", 636, True, True)
 
 
 def test_a_quantum_that_isnt_the_rigs_is_logged(rig):

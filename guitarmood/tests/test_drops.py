@@ -113,5 +113,19 @@ def test_clues_name_the_likeliest_cause_first():
     assert drops.likely_cause(ev, {"nodes": ["Qtractor"]}, 512) == ["no clear cause: dropouts on Qtractor"]
 
 
+def test_heat_is_named_a_cause_only_when_the_cpu_throttled(tmp_path):
+    ev = {"kind": "drop"}
+    assert drops.likely_cause(ev, {"temp": 95, "throttled": True}, 512) == ["the CPU throttled for heat (95 °C)"]
+    assert drops.likely_cause(ev, {"temp": 95, "throttled": False}, 512) == ["no clear cause"]
+    assert drops.likely_cause(ev, {"temp": 95}, 512) == ["the CPU was hot (95 °C) and may have throttled"]  # no counter
+    cpu = tmp_path / "devices/system/cpu"
+    assert drops.throttle_count(tmp_path) is None
+    for c, pkg, core in (("cpu0", "6496", "4652"), ("cpu1", "6496", "0")):
+        (cpu / c / "thermal_throttle").mkdir(parents=True)
+        (cpu / c / "thermal_throttle/package_throttle_count").write_text(pkg + "\n")
+        (cpu / c / "thermal_throttle/core_throttle_count").write_text(core + "\n")
+    assert drops.throttle_count(tmp_path) == 6496 * 2 + 4652
+
+
 def test_spans_read_like_people_talk():
     assert [health.span(s) for s in (2.4, 95, 24900)] == ["2 s", "1 min", "6 h 55 min"]
