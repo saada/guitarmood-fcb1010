@@ -1,0 +1,21 @@
+[package]
+name = "rigd"
+version = "0.1.0"
+edition = "2021"
+description = "The rig's audio host: each TONE3000 instance as its own audio client, in parallel (experiments D82, D83)"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap-sys = "0.6"
+fft-convolver = "0.4"
+hound = "3"
+jack = "0.14"
+libloading = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+signal-hook = "0.3"
+
+[profile.release]
+debug = 1
