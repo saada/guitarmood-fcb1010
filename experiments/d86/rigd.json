@@ -1,0 +1,53 @@
+{
+ "host": "rigd",
+ "minutes": 10.0,
+ "start_temp": 66.0,
+ "end_temp": 66.0,
+ "presses": 297,
+ "sent": {
+  "pc": 158,
+  "cc": 2524,
+  "other": 2
+ },
+ "loaded_preset_lines": 158,
+ "dropouts": 0,
+ "dropouts_by_node": {
+  "rigd-bus": 0,
+  "rigd-clean": 0,
+  "rigd-front": 0,
+  "rigd-harmony": 0,
+  "rigd-heavy": 0
+ },
+ "load_mean": 0.196,
+ "load_p99": 0.39,
+ "load_max": 0.43,
+ "rss_mb_first": 306.59375,
+ "rss_mb_last": 331.76171875,
+ "rss_mb_max": 360.3359375,
+ "takes": [
+  {
+   "files": 3,
+   "seconds": [
+    30.14,
+    30.14,
+    30.14
+   ]
+  },
+  {
+   "files": 3,
+   "seconds": [
+    30.13,
+    30.13,
+    30.13
+   ]
+  },
+  {
+   "files": 3,
+   "seconds": [
+    30.12,
+    30.12,
+    30.12
+   ]
+  }
+ ]
+}

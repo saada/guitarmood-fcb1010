@@ -1,9 +1,9 @@
-"""The rig's lifetime: start Qtractor (or join the one already running), run the FCB router
+"""The rig's lifetime: start the rig's host, rigd or Qtractor (or join the one already running), run the FCB router
 and do the helper's job (per-song echo + harmony key, the SW10 tuner), and shut everything
 down cleanly.
 
 GuitarMood replaces the `qtractor-rig-helper` user unit while it runs: one process owns the
-FCB router (fcb_router.py: the pedal's addresses -> rig.py's layout -> Qtractor), and the board
+FCB router (fcb_router.py: the pedal's addresses -> rig.py's layout -> the host), and the board
 reads the router's translated stream, so what's on screen is what the rig got.
 """
 
@@ -49,6 +49,12 @@ def save_session():
                 and qr.SESSION.read_bytes().rstrip().endswith(b"</session>"):
             return ET.parse(qr.SESSION).getroot()
     return None
+
+
+def running_session():
+    """The session the running rig plays: Qtractor saves its own (save_session); rigd started from the
+    one `up` built and has nothing to save, so that one. None if Qtractor didn't save."""
+    return ET.parse(qr.SESSION).getroot() if qr.rig_host.RIGD else save_session()
 
 
 def read_daw_toggles():
@@ -334,8 +340,7 @@ class Engine:
         except SystemExit as e:  # qtractor_rig reports with sys.exit: keep the action loop alive
             self.status("error", str(e) or "the rig did not restart")
             raise RuntimeError(str(e) or "the rig did not restart") from None
-        # rigd has no session to save: it started from the one just built, so read that
-        root = ET.parse(qr.SESSION).getroot() if qr.rig_host.RIGD else save_session()
+        root = running_session()
         if root is None:
             self.pitch_status(st, "saved", "restarted, but Qtractor didn't save its session to confirm")
         elif bad := retune.mismatches(retune.instances(root)):

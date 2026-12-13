@@ -2,20 +2,24 @@
 # requires-python = ">=3.10"
 # dependencies = ["alsa-midi>=1.0.4", "numpy"]
 # ///
-"""Run the FCB1010 + TONE3000 rig inside Qtractor — generated, never clicked.
+"""Run the FCB1010 + TONE3000 rig from a generated session — never clicked.
+
+The session (rig.qtr) is what this file generates. Its host is rigd (rig-host/, the default since
+experiments D87) or Qtractor (the fallback): rig_host.py, chosen with `host` below. The commands
+below drive whichever is chosen.
 
 Usage:
   uv run qtractor_rig.py build    Write ~/Music/fcb-rig/rig.qtr and patch Qtractor.conf
                                    (Qtractor must NOT be running: it rewrites its config)
-  uv run qtractor_rig.py up       build + launch Qtractor on the session (quantum 512)
-  uv run qtractor_rig.py down     save (SIGUSR1) and quit Qtractor
+  uv run qtractor_rig.py up       build + launch the host on the session (quantum 512)
+  uv run qtractor_rig.py down     stop the host (Qtractor saves first: SIGUSR1)
   uv run qtractor_rig.py record   start recording (MMC): the rig in stereo + the dry DI
   uv run qtractor_rig.py stop     stop the transport and list the new takes
   uv run qtractor_rig.py map      Show the chain and the footswitch map
-  uv run qtractor_rig.py host [qtractor|rigd]
-                                   Show or choose what hosts the rig's audio (rig_host.py). With rigd,
-                                   up/down/record/stop run rig-host/'s rigd on this same session's
-                                   plugins (experiments D83-D85) instead of Qtractor.
+  uv run qtractor_rig.py host [rigd|qtractor]
+                                   Show or choose what hosts the rig's audio (rig_host.py): rigd (the
+                                   default, rig-host/, experiments D83-D87) runs this same session's
+                                   plugins; qtractor opens the session in Qtractor.
 
 Signal flow. The rigs sit on MIDI tracks because Qtractor only feeds MIDI to plugins on
 MIDI tracks/buses, and only the CLAP build of TONE3000 gets raw Program Change:
@@ -980,8 +984,17 @@ def rigd_state():
         return None
 
 
+def other_host_running():
+    """The host that isn't chosen, if it's running: both would take the guitar and play at once."""
+    other = "qtractor" if rig_host.RIGD else "rigd"
+    return other if subprocess.run(["pgrep", "-x", other], capture_output=True).stdout else None
+
+
 def up(helper=True):
     """build + launch. GuitarMood passes helper=False: it runs the helper's job itself."""
+    if other := other_host_running():
+        sys.exit(f"{other} is running too (the rig's host is {rig_host.HOST} now): close it first, "
+                 f"or `qtractor_rig.py host {other}` to keep it")
     if rig_host.RIGD:
         return up_rigd(helper)
     build()

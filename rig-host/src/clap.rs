@@ -7,9 +7,10 @@
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap_sys::audio_buffer::clap_audio_buffer;
@@ -22,10 +23,15 @@ use clap_sys::ext::audio_ports::{clap_audio_port_info, clap_host_audio_ports, cl
 use clap_sys::ext::latency::{clap_host_latency, CLAP_EXT_LATENCY};
 use clap_sys::ext::log::{clap_host_log, clap_log_severity, CLAP_EXT_LOG, CLAP_LOG_DEBUG};
 use clap_sys::ext::note_ports::{clap_host_note_ports, clap_note_dialect, CLAP_EXT_NOTE_PORTS, CLAP_NOTE_DIALECT_MIDI};
+use clap_sys::ext::posix_fd_support::{
+    clap_host_posix_fd_support, clap_plugin_posix_fd_support, clap_posix_fd_flags, CLAP_EXT_POSIX_FD_SUPPORT,
+    CLAP_POSIX_FD_ERROR, CLAP_POSIX_FD_READ, CLAP_POSIX_FD_WRITE,
+};
 use clap_sys::ext::params::{clap_host_params, clap_param_clear_flags, clap_param_rescan_flags, CLAP_EXT_PARAMS};
 use clap_sys::ext::state::{clap_host_state, clap_plugin_state, CLAP_EXT_STATE};
 use clap_sys::ext::tail::{clap_host_tail, CLAP_EXT_TAIL};
 use clap_sys::ext::thread_check::{clap_host_thread_check, CLAP_EXT_THREAD_CHECK};
+use clap_sys::ext::timer_support::{clap_host_timer_support, clap_plugin_timer_support, CLAP_EXT_TIMER_SUPPORT};
 use clap_sys::factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID};
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
@@ -38,6 +44,11 @@ use clap_sys::version::CLAP_VERSION;
 pub struct HostShared {
     pub callback_requested: AtomicBool,
     pub restart_requested: AtomicBool,
+    /// The plugin's timers and file descriptors: a JUCE plugin runs its message loop on them (a Program
+    /// Change's preset load goes through it). The main loop services them in `Plugin::idle`.
+    timers: Mutex<Vec<Timer>>,
+    next_timer: AtomicU32,
+    fds: Mutex<Vec<(i32, clap_posix_fd_flags)>>,
     main_thread: ThreadId,
     pub name: String,
     pub verbose: bool,
@@ -45,11 +56,17 @@ pub struct HostShared {
 
 // ---------------------------------------------------------------- the host side (callbacks)
 
+struct Timer {
+    id: clap_id,
+    period: Duration,
+    due: Instant,
+}
+
 unsafe fn shared<'a>(host: *const clap_host) -> &'a HostShared {
     &*((*host).host_data as *const HostShared)
 }
 
-unsafe extern "C" fn get_extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) -> *const c_void {
     if id.is_null() {
         return ptr::null();
     }
@@ -70,10 +87,62 @@ unsafe extern "C" fn get_extension(_host: *const clap_host, id: *const c_char) -
         &NOTE_PORTS as *const _ as *const c_void
     } else if id == CLAP_EXT_TAIL {
         &TAIL as *const _ as *const c_void
+    } else if id == CLAP_EXT_TIMER_SUPPORT {
+        &TIMER_SUPPORT as *const _ as *const c_void
+    } else if id == CLAP_EXT_POSIX_FD_SUPPORT {
+        &POSIX_FD_SUPPORT as *const _ as *const c_void
     } else {
+        if shared(host).verbose {
+            eprintln!("[{}] host extension not offered: {}", shared(host).name, id.to_string_lossy());
+        }
         ptr::null()
     }
 }
+
+unsafe extern "C" fn register_timer(host: *const clap_host, period_ms: u32, timer_id: *mut clap_id) -> bool {
+    let s = shared(host);
+    let id = s.next_timer.fetch_add(1, Ordering::Relaxed);
+    let period = Duration::from_millis(period_ms.max(1) as u64);
+    s.timers.lock().unwrap().push(Timer { id, period, due: Instant::now() + period });
+    *timer_id = id;
+    true
+}
+unsafe extern "C" fn unregister_timer(host: *const clap_host, timer_id: clap_id) -> bool {
+    let mut t = shared(host).timers.lock().unwrap();
+    let n = t.len();
+    t.retain(|x| x.id != timer_id);
+    t.len() != n
+}
+static TIMER_SUPPORT: clap_host_timer_support =
+    clap_host_timer_support { register_timer: Some(register_timer), unregister_timer: Some(unregister_timer) };
+
+unsafe extern "C" fn register_fd(host: *const clap_host, fd: i32, flags: clap_posix_fd_flags) -> bool {
+    let mut f = shared(host).fds.lock().unwrap();
+    f.retain(|x| x.0 != fd);
+    f.push((fd, flags));
+    true
+}
+unsafe extern "C" fn modify_fd(host: *const clap_host, fd: i32, flags: clap_posix_fd_flags) -> bool {
+    let mut f = shared(host).fds.lock().unwrap();
+    match f.iter_mut().find(|x| x.0 == fd) {
+        Some(x) => {
+            x.1 = flags;
+            true
+        }
+        None => false,
+    }
+}
+unsafe extern "C" fn unregister_fd(host: *const clap_host, fd: i32) -> bool {
+    let mut f = shared(host).fds.lock().unwrap();
+    let n = f.len();
+    f.retain(|x| x.0 != fd);
+    f.len() != n
+}
+static POSIX_FD_SUPPORT: clap_host_posix_fd_support = clap_host_posix_fd_support {
+    register_fd: Some(register_fd),
+    modify_fd: Some(modify_fd),
+    unregister_fd: Some(unregister_fd),
+};
 
 unsafe extern "C" fn request_restart(host: *const clap_host) {
     shared(host).restart_requested.store(true, Ordering::Release);
@@ -160,6 +229,9 @@ impl Plugin {
         let shared = Arc::new(HostShared {
             callback_requested: AtomicBool::new(false),
             restart_requested: AtomicBool::new(false),
+            timers: Mutex::new(vec![]),
+            next_timer: AtomicU32::new(1),
+            fds: Mutex::new(vec![]),
             main_thread: std::thread::current().id(),
             name: name.to_string(),
             verbose,
@@ -266,10 +338,55 @@ impl Plugin {
         Ok(())
     }
 
-    /// Run what the plugin asked for on the main thread (call this often from the main loop).
+    /// Run what the plugin asked for on the main thread (call this often from the main loop): its
+    /// callback, its due timers, and its file descriptors that are ready (never blocks).
     pub fn idle(&self) {
         if self.shared.callback_requested.swap(false, Ordering::AcqRel) {
             unsafe { ((*self.plugin).on_main_thread.unwrap())(self.plugin) }
+        }
+        let now = Instant::now();
+        let due: Vec<clap_id> = {
+            let mut timers = self.shared.timers.lock().unwrap();
+            timers.iter_mut().filter(|t| t.due <= now).map(|t| {
+                t.due = (t.due + t.period).max(now); // a late loop doesn't fire a burst
+                t.id
+            }).collect()
+        };
+        if !due.is_empty() {
+            let ext = unsafe { self.ext::<clap_plugin_timer_support>(CLAP_EXT_TIMER_SUPPORT) };
+            if let Some(on_timer) = unsafe { ext.as_ref() }.and_then(|e| e.on_timer) {
+                for id in due {
+                    unsafe { on_timer(self.plugin, id) };
+                }
+            }
+        }
+        let fds = self.shared.fds.lock().unwrap().clone();
+        if fds.is_empty() {
+            return;
+        }
+        let mut polls: Vec<libc::pollfd> = fds.iter().map(|&(fd, f)| libc::pollfd {
+            fd,
+            events: (if f & CLAP_POSIX_FD_READ != 0 { libc::POLLIN } else { 0 })
+                | (if f & CLAP_POSIX_FD_WRITE != 0 { libc::POLLOUT } else { 0 }),
+            revents: 0,
+        }).collect();
+        if unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, 0) } <= 0 {
+            return;
+        }
+        let ext = unsafe { self.ext::<clap_plugin_posix_fd_support>(CLAP_EXT_POSIX_FD_SUPPORT) };
+        let Some(on_fd) = (unsafe { ext.as_ref() }).and_then(|e| e.on_fd) else { return };
+        for p in polls.iter().filter(|p| p.revents != 0) {
+            let mut flags = 0;
+            if p.revents & libc::POLLIN != 0 {
+                flags |= CLAP_POSIX_FD_READ;
+            }
+            if p.revents & libc::POLLOUT != 0 {
+                flags |= CLAP_POSIX_FD_WRITE;
+            }
+            if p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                flags |= CLAP_POSIX_FD_ERROR;
+            }
+            unsafe { on_fd(self.plugin, p.fd, flags) };
         }
     }
 

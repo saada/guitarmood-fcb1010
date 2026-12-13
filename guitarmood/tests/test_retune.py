@@ -114,7 +114,7 @@ def restart_fakes(monkeypatch, sheet, st, after, down=None):
     monkeypatch.setattr(t3k, "load_rigs", lambda sheet=None: rigs)
     monkeypatch.setattr(qr, "down", down or (lambda: steps.append("down")))
     monkeypatch.setattr(engine_mod.Engine, "_bring_up", lambda self: steps.append("up"))
-    monkeypatch.setattr(engine_mod, "save_session", lambda: steps.append("save") or session(after))
+    monkeypatch.setattr(engine_mod, "running_session", lambda: steps.append("save") or session(after))
     eng = engine_mod.Engine(statuses.append, lambda ev: None, lambda daw: None, no_rig=True)
     return eng, steps, statuses
 

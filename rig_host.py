@@ -1,25 +1,28 @@
 """Which program hosts the rig's audio, and its names on the audio and MIDI graphs.
 
-- qtractor: the generated Qtractor session (qtractor_rig.py), the rig since the move off Wine.
-- rigd:     rig-host/, the Rust host that runs the same session's plugins with each TONE3000 on
-            its own core (experiments D83-D85). Its MIDI port, recorder and state file stand in
+- rigd:     rig-host/, the Rust host (the default since D87). It runs the generated session's
+            plugins with each TONE3000 on its own core, using about a third less of each cycle
+            than Qtractor (experiments D83-D86). Its MIDI port, recorder and state file stand in
             for Qtractor's, so the FCB router, GuitarMood and practice.py work with either.
+- qtractor: the generated Qtractor session (qtractor_rig.py), the rig from the move off Wine until
+            D87, kept as the fallback.
 
 The choice: RIG_HOST in the environment, else ~/Music/fcb-rig/host (one word, written by
-`uv run qtractor_rig.py host rigd`), else qtractor. It's read once, at import: restart the rig
-and GuitarMood after changing it.
+`uv run qtractor_rig.py host qtractor|rigd`), else rigd. It's read once, at import: restart the
+rig and GuitarMood after changing it.
 """
 
 import os
 from pathlib import Path
 
 HOST_FILE = Path.home() / "Music/fcb-rig/host"
-HOSTS = ("qtractor", "rigd")
+HOSTS = ("rigd", "qtractor")
+DEFAULT = "rigd"
 
 
 def chosen():
-    name = os.environ.get("RIG_HOST") or (HOST_FILE.read_text().strip() if HOST_FILE.is_file() else "") or "qtractor"
-    return name if name in HOSTS else "qtractor"
+    name = os.environ.get("RIG_HOST") or (HOST_FILE.read_text().strip() if HOST_FILE.is_file() else "") or DEFAULT
+    return name if name in HOSTS else DEFAULT
 
 
 HOST = chosen()

@@ -9,7 +9,8 @@
 # 3. `tone3000.py configure` — audio/MIDI/calibration/oversampling for this rig.
 # 4. `tone3000.py build`     — every rigs/*.json preset, PC order, FCB MIDI map.
 # 5. If BIAS FX 2 is installed, `biasfx2.py wire` for the BIAS side too.
-# 6. If Qtractor is installed, `qtractor_rig.py build` — the DAW rig session.
+# 6. `qtractor_rig.py build` — the rig's session — and rigd (rig-host/, the rig's host: needs Rust and
+#    lilv) built with cargo. Qtractor, the fallback host, is optional.
 #
 # Hardware-specific values (interface names, guitar input, MIDI port) live at
 # the top of tone3000.py (AUDIO, MIDI_PORT, CALIBRATION_DBU) — edit for your gear.
@@ -90,14 +91,19 @@ if [[ -d "$HOME/Documents/PositiveGrid/BIAS_FX2/GlobalPresets" ]]; then
   fi
 fi
 
-# 6. DAW rig (optional): generated Qtractor session with pedals, dynamics, recording
-if command -v qtractor >/dev/null; then
-  if pgrep -x qtractor >/dev/null; then
-    echo "Qtractor is running — skipping (run: uv run qtractor_rig.py down && uv run qtractor_rig.py build)"
-  else
-    say "Generating the Qtractor rig session"
-    python3 "$HERE/qtractor_rig.py" build
-  fi
+# 6. The DAW rig: the generated session (pedals, dynamics, recording) and its host, rigd
+if pgrep -x qtractor >/dev/null || pgrep -x rigd >/dev/null; then
+  echo "The rig is running — skipping (run: uv run qtractor_rig.py down && uv run qtractor_rig.py build)"
+else
+  say "Generating the rig session"
+  uv run "$HERE/qtractor_rig.py" build
+fi
+CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+if [[ -x "$CARGO" ]]; then
+  say "Building rigd, the rig's audio host"
+  (cd "$HERE/rig-host" && "$CARGO" build --release)
+else
+  echo "No Rust: install it (sudo pacman -S rustup && rustup default stable), then: cd rig-host && cargo build --release"
 fi
 
-say "Done. Launch TONE3000 from the app menu (256-sample buffer), or the DAW rig: uv run qtractor_rig.py up"
+say "Done. Open GuitarMood, or start the rig by hand: uv run qtractor_rig.py up"
