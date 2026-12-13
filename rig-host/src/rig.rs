@@ -1,6 +1,7 @@
 //! The rig around each TONE3000 instance, as qtractor_rig.py builds it in Qtractor, minus Qtractor:
-//! which instance hears the guitar (the Selector, the tuner mute, the harmony switch), the instance's
-//! DAW tails (experiments D25), and the shared volume pedal (EXP B, D51).
+//! which instance hears the guitar (the Selector, the tuner mute, the harmony switch) and the
+//! instance's DAW tails (experiments D25). The session's LV2 plugins, the volume pedal and the
+//! limiter among them, are lv2.rs.
 //!
 //! Every instance runs in its own audio client and keeps its own copy of these controls, fed by the
 //! same MIDI stream, so no two clients share state and the three run in parallel (experiments D82).
@@ -10,6 +11,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use fft_convolver::FFTConvolver;
 use serde::Deserialize;
+
+use crate::lv2::SlotCfg;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,8 +31,6 @@ pub struct Ccs {
     pub select: u8,
     pub tuner_mute: u8,
     pub harmony: u8,
-    pub volume_msb: u8,
-    pub volume_lsb: u8,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,6 +49,11 @@ pub struct InstanceCfg {
     pub state: String,
     #[serde(default)]
     pub tails: Vec<TailCfg>,
+    /// The session's plugins between the track's last insert and TONE3000, and after its tails.
+    #[serde(default)]
+    pub pre: Vec<SlotCfg>,
+    #[serde(default)]
+    pub post: Vec<SlotCfg>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,7 +64,13 @@ pub struct Config {
     #[serde(default)]
     pub midi_source: Option<String>,
     pub ccs: Ccs,
+    /// The Heavy track's plugins before its Tuner Mute: once, for every instance.
+    #[serde(default)]
+    pub front: Vec<SlotCfg>,
     pub instances: Vec<InstanceCfg>,
+    /// The Rig bus: compressor, volume, limiter.
+    #[serde(default)]
+    pub bus: Vec<SlotCfg>,
 }
 
 impl Config {
@@ -75,14 +87,12 @@ pub struct Controls {
     pub selector: bool,
     pub tuner: bool,
     pub harmony: bool,
-    vol_msb: u8,
-    vol_lsb: u8,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        // The session's start: Selector off, tuner off, harmony off, volume at the toe (0 dB).
-        Controls { selector: false, tuner: false, harmony: false, vol_msb: 127, vol_lsb: 127 }
+        // The session's start: Selector off, tuner off, harmony off.
+        Controls { selector: false, tuner: false, harmony: false }
     }
 }
 
@@ -112,13 +122,8 @@ impl Controls {
                     self.selector = v >= 64; // absolute (latch), like the Selector insert
                 } else if cc == ccs.tuner_mute {
                     self.tuner = v >= 64;
-                } else if cc == ccs.harmony && v >= 64 {
-                    self.harmony = !self.harmony; // SW7 toggles the harmony's input
-                } else if cc == ccs.volume_msb {
-                    self.vol_msb = v.min(127);
-                    self.vol_lsb = 0; // a 14-bit pair sends its LSB after the MSB
-                } else if cc == ccs.volume_lsb {
-                    self.vol_lsb = v.min(127);
+                } else if cc == ccs.harmony && v > 0 {
+                    self.harmony = !self.harmony; // SW7: Harmony In unlatched, any non-zero value flips it
                 }
             }
             if ch == tail_channel {
@@ -126,14 +131,6 @@ impl Controls {
             }
         }
         fx
-    }
-
-    /// The volume pedal's gain: 14-bit (CC 7 + 39) linear, toe = 1.0 (the Volume stage, D51).
-    pub fn volume(&self) -> f32 {
-        if self.vol_msb >= 127 && self.vol_lsb >= 127 {
-            return 1.0;
-        }
-        ((self.vol_msb as f32) * 128.0 + self.vol_lsb as f32) / 16383.0
     }
 
     /// Does this instance hear the guitar now?
@@ -228,56 +225,6 @@ impl Tail {
     }
 }
 
-// ---------------------------------------------------------------- the Rig bus's limiter
-
-/// A linked-stereo lookahead brickwall: each sample's gain is the smallest the next `lookahead`
-/// samples need to stay under `limit_db`, released exponentially. The same as rigsim.limiter_gain
-/// (the offline stand-in for x42 dpl at -1 dBTP on the Rig bus), streamed: the output is the input
-/// `lookahead` samples late.
-pub struct Limiter {
-    thr: f32,
-    rel: f32,
-    cur: f32,
-    l: Vec<f32>,
-    r: Vec<f32>,
-    need: Vec<f32>,
-    pos: usize,
-}
-
-impl Limiter {
-    pub fn new(limit_db: f32, release_s: f32, lookahead_s: f32, rate: f32) -> Self {
-        let len = (lookahead_s * rate) as usize + 1;
-        Limiter {
-            thr: 10f32.powf(limit_db / 20.0),
-            rel: (-1.0 / (release_s * rate)).exp(),
-            cur: 1.0,
-            l: vec![0.0; len],
-            r: vec![0.0; len],
-            need: vec![1.0; len],
-            pos: 0,
-        }
-    }
-
-    pub fn latency(&self) -> usize {
-        self.need.len() - 1
-    }
-
-    pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
-        let len = self.need.len();
-        for (a, b) in l.iter_mut().zip(r.iter_mut()) {
-            let pk = a.abs().max(b.abs());
-            self.l[self.pos] = *a;
-            self.r[self.pos] = *b;
-            self.need[self.pos] = if pk > self.thr { self.thr / pk } else { 1.0 };
-            self.pos = (self.pos + 1) % len;
-            let g = self.need.iter().fold(1.0f32, |m, v| m.min(*v)); // the window: now and the lookahead
-            self.cur = if g < self.cur { g } else { g + (self.cur - g) * self.rel };
-            *a = self.l[self.pos] * self.cur; // the oldest sample, `lookahead` late
-            *b = self.r[self.pos] * self.cur;
-        }
-    }
-}
-
 /// A WAV file as float channels, and its rate.
 pub fn read_wav(path: &Path) -> Result<(Vec<Vec<f32>>, u32)> {
     let mut r = hound::WavReader::open(path).with_context(|| format!("reading {}", path.display()))?;
@@ -302,7 +249,7 @@ mod tests {
     use super::*;
 
     fn ccs() -> Ccs {
-        Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25, volume_msb: 7, volume_lsb: 39 }
+        Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25 }
     }
 
     #[test]
@@ -326,6 +273,8 @@ mod tests {
         c.handle(&[0xB0, 29, 0], &ccs(), 2, 10);
         c.handle(&[0xB0, 25, 127], &ccs(), 2, 10);
         assert!(!c.input_open(Role::Harmony));
+        c.handle(&[0xB0, 25, 30], &ccs(), 2, 10); // unlatched: any non-zero value flips it
+        assert!(c.input_open(Role::Harmony));
     }
 
     #[test]
@@ -338,18 +287,6 @@ mod tests {
         assert_eq!(c.handle(&[0xB9, 3, 0], &ccs(), 1, 9).tail, Some((3, false)));
         assert_eq!(c.handle(&[0xB8, 3, 127], &ccs(), 1, 9).tail, None); // the heavy's tail channel
         assert!(!c.handle(&[0xF8], &ccs(), 1, 9).forward); // clock and sysex aren't passed on
-    }
-
-    #[test]
-    fn the_volume_pedal_is_14_bit_and_starts_at_the_toe() {
-        let mut c = Controls::default();
-        assert_eq!(c.volume(), 1.0);
-        c.handle(&[0xB0, 7, 64], &ccs(), 0, 8);
-        assert!((c.volume() - 64.0 * 128.0 / 16383.0).abs() < 1e-6);
-        c.handle(&[0xB0, 39, 100], &ccs(), 0, 8);
-        assert!((c.volume() - (64.0 * 128.0 + 100.0) / 16383.0).abs() < 1e-6);
-        c.handle(&[0xB0, 7, 0], &ccs(), 0, 8);
-        assert_eq!(c.volume(), 0.0);
     }
 
     #[test]
@@ -377,31 +314,5 @@ mod tests {
         let mut l = vec![0.3; 4];
         t.process(&mut l, &mut vec![0.0; 4]);
         assert_eq!(l, vec![0.3; 4]);
-    }
-
-    #[test]
-    fn the_limiter_is_rigsims_limiter_streamed() {
-        // rigsim.limiter_gain, written out: g[i] = min(need[i..=i+la]) then the release, on y[i].
-        let (rate, la) = (48000.0f32, 72usize);
-        let x: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.07).sin() * if (1000..1100).contains(&i) { 3.0 } else { 0.5 }).collect();
-        let thr = 10f32.powf(-1.0 / 20.0);
-        let need: Vec<f32> = x.iter().map(|v| if v.abs() > thr { thr / v.abs() } else { 1.0 }).collect();
-        let a = (-1.0 / (0.01 * rate)).exp();
-        let (mut cur, mut want) = (1.0f32, vec![]);
-        for i in 0..x.len() {
-            let g = need[i..(i + la + 1).min(x.len())].iter().fold(1.0f32, |m, v| m.min(*v));
-            cur = if g < cur { g } else { g + (cur - g) * a };
-            want.push(x[i] * cur);
-        }
-        let mut lim = Limiter::new(-1.0, 0.01, 0.0015, rate);
-        assert_eq!(lim.latency(), la);
-        let (mut l, mut r) = (x.clone(), x.clone());
-        for (bl, br) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
-            lim.process(bl, br);
-        }
-        for i in 0..x.len() - la {
-            assert!((l[i + la] - want[i]).abs() < 1e-5, "sample {i}: {} vs {}", l[i + la], want[i]);
-        }
-        assert!(l.iter().all(|v| v.abs() <= thr + 1e-6));
     }
 }
