@@ -398,6 +398,7 @@ dependencies = [
  "fft-convolver",
  "hound",
  "jack",
+ "libc",
  "libloading",
  "livi",
  "rtrb",
