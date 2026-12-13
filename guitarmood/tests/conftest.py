@@ -2,7 +2,13 @@
 ~/.config/guitarmood (a test that reads the active guitar must not depend on, or migrate, theirs). Songs,
 Sections, the pass log and Takes are tmp too: never ~/Projects/shorts/records or ~/Music/fcb-rig/shorts."""
 
+import os
+
 import pytest
+
+# The rig's host is the owner's choice (~/Music/fcb-rig/host): tests run against the default, Qtractor,
+# whatever is chosen on this machine. rig_host reads it once, at import, so before any test imports it.
+os.environ["RIG_HOST"] = "qtractor"
 
 
 @pytest.fixture(autouse=True)

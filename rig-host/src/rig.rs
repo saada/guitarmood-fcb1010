@@ -61,8 +61,12 @@ pub struct Config {
     pub plugin: String,
     pub guitar_port: String,
     pub out_ports: [String; 2],
+    /// The ALSA sequencer client's name (its port is `FCB`).
+    #[serde(default = "seq_client")]
+    pub seq_client: String,
+    /// Where takes are recorded: the session folder (default: the config folder's parent).
     #[serde(default)]
-    pub midi_source: Option<String>,
+    pub record_dir: Option<String>,
     pub ccs: Ccs,
     /// The Heavy track's plugins before its Tuner Mute: once, for every instance.
     #[serde(default)]
@@ -71,6 +75,10 @@ pub struct Config {
     /// The Rig bus: compressor, volume, limiter.
     #[serde(default)]
     pub bus: Vec<SlotCfg>,
+}
+
+fn seq_client() -> String {
+    "rigd".into()
 }
 
 impl Config {

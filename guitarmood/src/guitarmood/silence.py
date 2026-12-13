@@ -26,8 +26,10 @@ SR, BLOCK = 48000, 2400                 # 50 ms blocks
 IN_DB, OUT_DB, CUT_S = -40.0, -70.0, 0.5  # playing (the gates sit at -60), silent, for this long
 STALE_S = 0.25                          # a tap with no block this long is silent
 TAP_LATENCY = "1024/48000"
-GUITAR_IN = "Qtractor:Guitar/in_1"
-RIG_OUT = ("Qtractor:Rig/out_1", "Qtractor:Rig/out_2")
+from .board import qr  # noqa: E402 - the rig repo's modules (rig_host: Qtractor's ports or rigd's)
+
+GUITAR_IN = qr.rig_host.GUITAR_IN
+RIG_OUT = qr.rig_host.RIG_OUT
 RELINK_S = 3.0                          # Qtractor re-patches and devices come back: link again this often
 PREFIX = "guitarmood-silence"
 LONGEST_S = 60.0                        # a silence still going after this long is logged without waiting

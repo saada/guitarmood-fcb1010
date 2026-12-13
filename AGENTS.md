@@ -12,6 +12,9 @@ the same way every time and nobody clicks.
   `rigs/tone.csv` and wins over the JSON. Tune by words with `tone3000.py tune @tag <word>`
   (rigs/vocab.csv); rigs/README.md has the rules.
 - The session is an output of `qtractor_rig.py`: change the generator and rebuild `rig.qtr`.
+  rigd (`rig-host/`) can host the same session instead of Qtractor, chosen by `rig_host.py`
+  (`qtractor_rig.py host`); code that names the rig's ports, process or MIDI client reads them from
+  `rig_host`, so both hosts keep working.
 - The FCB layout lives in `rig.py`'s tables and changes often, so read it fresh each time from
   `uv run rig.py show` and the README practice guide.
 - Layout changes never need a flash. The pedal holds the universal address map for good, and
@@ -57,7 +60,7 @@ TONE3000's MIDI map (experiments D22).
 ## Shared hardware
 The rig is the owner's instrument, and they may be playing it right now.
 - Before any `up`, `down`, `build` or GuitarMood launch, check what's live:
-  `pgrep -a qtractor; pgrep -a TONE3000; pgrep -af '[g]uitarmood'`.
+  `pgrep -a qtractor; pgrep -a rigd; pgrep -a TONE3000; pgrep -af '[g]uitarmood'`.
   If it's running, adopt it or wait for the owner; the owner's processes stay untouched.
 - `tone3000.py build` and `qtractor_rig.py build` overwrite the live `~/.config/TONE3000`
   and `~/Music/fcb-rig/`, whichever worktree runs them.

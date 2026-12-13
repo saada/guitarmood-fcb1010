@@ -317,8 +317,8 @@ def _spawn_worker():
 
 
 def rig_live():
-    """Qtractor runs: the rig may be playing, so Demucs waits."""
-    return subprocess.run(["pgrep", "-x", "qtractor"], capture_output=True).returncode == 0
+    """The rig runs (Qtractor or rigd, whichever hosts it: rig_host.py): it may be playing, so Demucs waits."""
+    return subprocess.run(["pgrep", "-x", "qtractor|rigd"], capture_output=True).returncode == 0
 
 
 def notify(title, body=""):

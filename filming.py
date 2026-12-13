@@ -137,7 +137,7 @@ def check_drops(events, now, load_pct=None, window=DROPS_WINDOW_S):
         parts.append(f"{n} {' / '.join(what[k] for k in kinds)}{'s' if n != 1 else ''} in the last {window / 60:.0f} min "
                      f"(the last {_ago(ago)} ago)")
     if loaded:
-        parts.append(f"Qtractor at {load_pct} % of its cycle")
+        parts.append(f"the rig at {load_pct} % of its cycle")
     return check("drops", "Dropouts", WARN, " · ".join(parts),
                  "Close what's busy (browser tabs, renders, OBS); DROPS & CUTS (D) says what was running")
 

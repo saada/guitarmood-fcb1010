@@ -73,21 +73,29 @@ def parse_pwtop(line):
             "follower": parts[-2] in ("+", "="), "async": parts[-2] == "="}
 
 
+def _host():
+    from .board import qr
+    return qr.rig_host
+
+
 def rig_nodes(nodes):
     """The nodes whose dropouts are heard on the rig: Qtractor, the driver its cycle runs in, and the audio
     devices in that cycle. Another app's stream there (the Omarchy bar's peak meter on the Scarlett, our own
     silence watch) counts its own late cycles in ERR, dozens a second, while the rig plays clean (D80)."""
-    qt = [r for k, r in nodes.items() if k.startswith("Qtractor")]
+    prefix = _host().NODE_PREFIX
+    qt = [r for k, r in nodes.items() if k.startswith(prefix)]
     drivers = {r.get("driver") for r in qt}
-    return {k for k, r in nodes.items() if k.startswith("Qtractor") or k in drivers
+    return {k for k, r in nodes.items() if k.startswith(prefix) or k in drivers
             or (k.startswith("alsa_") and (not drivers or r.get("driver") in drivers))}
 
 
-def qtractor_running(proc=Path("/proc")):
+def qtractor_running(proc=Path("/proc"), name=None):
+    """Is the rig's host (Qtractor, or rigd: rig_host.PROCESS) running?"""
+    name = name or _host().PROCESS
     for d in proc.iterdir() if proc.is_dir() else []:
         if d.name.isdigit():
             try:
-                if (d / "comm").read_text().strip() == "qtractor":
+                if (d / "comm").read_text().strip() == name:
                     return True
             except OSError:
                 continue
@@ -193,7 +201,7 @@ def context_line(ctx):
     if ctx.get("preset"):
         bits.append(ctx["preset"]["name"])
     if ctx.get("load") is not None:
-        bits.append(f"Qtractor {ctx['load']} %")
+        bits.append(f"{_host().NAME} {ctx['load']} %")
     if ctx.get("quantum"):
         bits.append(f"quantum {ctx['quantum']}")
     if ctx.get("temp") is not None:
@@ -359,8 +367,9 @@ class Health(QObject):
             self.running_nodes = running
         while self.joins and now - self.joins[0][0] > JOIN_WINDOW:
             self.joins.popleft()
-        qt = [r for k, r in nodes.items() if k.startswith("Qtractor")]
-        load = max((r["bq"] for r in qt if r["bq"] is not None), default=None)
+        host = _host()
+        qt = [r for k, r in nodes.items() if k.startswith(host.NODE_PREFIX)]
+        load = host.load(nodes)  # Qtractor's node, or rigd's critical path (front + slowest instance + bus)
         drv = nodes.get(qt[0]["driver"]) if qt else None
         quant = (drv or {}).get("quant") or next((r["quant"] for r in qt if r["quant"]), 0)
         rate = (drv or {}).get("rate") or next((r["rate"] for r in qt if r["rate"]), 0)
@@ -381,7 +390,7 @@ class Health(QObject):
         level = "bad" if recent >= XRUN_BAD or (load or 0) >= LOAD_BAD else \
                 "warn" if recent >= XRUN_WARN or (load or 0) >= LOAD_WARN else "ok"
         detail = (f"{recent} dropout{'s' if recent != 1 else ''} in the last minute"
-                  + (f", Qtractor at {load_pct} % of each {quant}-frame cycle" if load is not None and quant else ""))
+                  + (f", {host.NAME} at {load_pct} % of each {quant}-frame cycle" if load is not None and quant else ""))
         return {"level": level, "xruns": recent, "load": load_pct, "quantum": quant, "rate": rate, "detail": detail}
 
     def _sample_throttle(self, now):

@@ -4203,3 +4203,72 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     - the LSP plugins' saved UI state (`configs`), which rigd doesn't restore.
   - **Performance:** a played guitar, every effect switched on, and a run long or hot enough to catch
     a clock collapse.
+
+## D85 — rigd as the rig: GuitarMood, the FCB and takes work with it, chosen by one switch
+- **Question:** can rigd stand in for Qtractor everywhere the rig talks to its host? That means
+  starting and stopping it, the FCB router, GuitarMood's switches, joining a running rig, MMC takes
+  for practice.py and render.py, the health strip, and the job queue that pauses while the rig plays.
+- **Hypothesis:** the rig reaches Qtractor through a few names: an ALSA sequencer client, MMC on that
+  port, a recorder writing three named WAVs, a saved session to read its switches from, and audio port
+  names. If rigd offers the same names, everything above works unchanged except where the names are written.
+- **Method:**
+  - **rigd's side:**
+    - **MIDI (`src/midi.rs`):** an ALSA sequencer client, `rigd`, with a port `FCB`. A lock-free
+      broadcast takes its messages to every audio client. `rigd-front` runs first in each cycle and
+      marks the cycle's messages, so a switch lands in the same cycle on every client.
+    - **Takes (`src/recorder.rs`):** MMC record, play, stop and record exit. The bus hands its five
+      channels (Rig Print L/R, DI, Record Print L/R) to a lock-free ring, and a writer thread writes them
+      as `rig-Rig_Print-N.wav`, `rig-DI-N.wav` and `rig-Record_Print-N.wav`.
+    - **State (`state.json`):** which plugins and inserts are on, and the recorder's state.
+  - **The repo's side:**
+    - `rig_host.py` holds the host and its names. The choice is `RIG_HOST`, else
+      `~/Music/fcb-rig/host` (`qtractor_rig.py host rigd`), else Qtractor.
+    - `qtractor_rig.py` up/down/mmc/pid/port, the FCB router's destination, practice.py's Record Print
+      links, and GuitarMood's engine, health strip, silence watch and FCB setup read the names from it.
+    - The engine's join reads `state.json`. Its retune check reads the session rigd started from.
+    - `studio.rig_live` pauses jobs for either host. Its load figure for rigd is the critical path:
+      front + the slowest instance + bus.
+  - **The bench:** `experiments/d85/e2e.py`, with `RIG_HOST=rigd` and nobody playing. Raw:
+    `d85/e2e.csv` and `d85/pwtop.txt`.
+    1. `qtractor_rig.up(helper=False)`; the guitar and speakers are then unlinked.
+    2. A take by MMC: the DI into `rigd-front:in` and `rigd-bus:di`, and a −20 dBFS sine into the Record
+       Print. Both live and in the render, the whammy is off: its splices depend on when it started (D84).
+    3. Every Activate binding and insert, switched with `aseqsend`.
+    4. The FCB router (`fcb_router.Router`, its default destination) fed one pedal address from a stand-in port.
+    5. `down`.
+    6. GuitarMood's engine without a window: a fresh start, a switch from the board, a stop, then a join
+       of a running rigd and a stop.
+- **Result:** all 51 checks pass.
+
+  | | Result |
+  |---|---|
+  | Up, through `qtractor_rig.py` (build, export, cargo, unit) | 3.0 s |
+  | Switches (11 plugins and inserts, both ways) | state.json follows each |
+  | Take: files, frames lost | three of one length, 0 |
+  | Take: rigd dropouts, critical path max | 0, 0.34 |
+  | DI file against the DI played | null −218 dB (bit for bit) |
+  | Rig Print against `rigd render` of the same DI: lag | 36064 samples, as the DI's |
+  | Rig Print against the render: RMS | +0.05 dB |
+  | Rig Print against the render: null, left channel | −50 dB |
+  | Record Print | the sine at −23.0 dB RMS |
+  | FCB router → rigd | bank 0 SW6 switched the wah |
+  | GuitarMood engine | starts, switches, joins (adopts the wah), stops |
+
+  - **Right channel:** heavy's TONE3000 sets its right channel differently on every run. Two offline
+    renders of the same DI null at −129 dB on the left and only −4 dB on the right. The same holds for
+    TONE3000 alone, with no LV2 plugins and no tails (−4.3 dB), so it's the plugin or its preset, not
+    rigd, and Qtractor plays the same plugin.
+  - **Left channel:** the take's left nulls to −126 dB for most seconds, but to about −40 dB in a few.
+    Those seconds pull the whole-take figure down to −50 dB. The likely cause is state the live rig
+    carries into the take that the render starts without, such as tails ringing from the guitar input
+    linked before the bench unlinked it. This is a guess, not measured.
+- **Conclusion:**
+  - rigd can be the rig. Every path the rig uses to reach Qtractor reaches rigd, and its takes are what
+    the render says they should be, sample-aligned with the DI.
+  - It's opt-in (`uv run qtractor_rig.py host rigd`). Qtractor stays the default until the owner has
+    played a session on rigd.
+- **Not measured:**
+  - a played guitar and a real FCB;
+  - a Shorts-bank Take with the practice player and the cameras;
+  - the SW10 tuner and a retune on rigd (both go through the paths checked here);
+  - a long session.

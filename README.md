@@ -718,6 +718,11 @@ uv run qtractor_rig.py stop
 uv run qtractor_rig.py down     # save + quit
 ```
 
+The same plugins can run in **rigd** instead, a Rust host that puts each TONE3000 on its own core and
+uses about a third less of each cycle (experiments D83–D85, `rig-host/README.md`). It's opt-in: with
+GuitarMood closed, `uv run qtractor_rig.py host rigd` (and `host qtractor` to go back). Everything above,
+GuitarMood, the FCB and the takes work the same with either.
+
 ```
 Scarlett In 2 ─► Wah ─► TONE3000 (CLAP) ─► Octaver ─► Compressor ─► Volume ─► Limiter ─► Scarlett out
 FCB1010 ─► PC/CC straight into TONE3000; Qtractor binds SW6 wah, SW7 octaver, EXP A wah sweep,

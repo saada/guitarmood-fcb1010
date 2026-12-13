@@ -8,7 +8,9 @@
 //!          → rigd-bus (the Rig bus: compressor, volume, limiter) → the outputs
 //!
 //!   rigd run CONFIG [-v] [--silent]
-//!       the live rig. Every client listens to the FCB router. Ctrl+C or SIGTERM stops it.
+//!       the live rig. MIDI comes in on the ALSA sequencer port `rigd:FCB` (midi.rs), where the FCB
+//!       router connects, as it did to Qtractor's FCB bus. MMC there records takes (recorder.rs).
+//!       state.json beside CONFIG says what's on, for GuitarMood. Ctrl+C or SIGTERM stops it.
 //!       --silent: the bus isn't linked to the outputs (a bench with nobody playing).
 //!   rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...]
 //!       offline, one instance: the DI (after 0.75 s of silence, as rigsim) through the front, the
@@ -19,6 +21,8 @@
 
 mod clap;
 mod lv2;
+mod midi;
+mod recorder;
 mod rig;
 
 use std::path::{Path, PathBuf};
@@ -41,7 +45,7 @@ fn main() -> Result<()> {
     let silent = args.iter().any(|a| a == "--silent");
     let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "-v" && *a != "--silent").collect();
     match args.as_slice() {
-        ["run", cfg] => run(&Config::load(Path::new(cfg))?, verbose, silent),
+        ["run", cfg] => run(Path::new(cfg), &Config::load(Path::new(cfg))?, verbose, silent),
         ["render", cfg, inst, di, out, midi @ ..] => {
             let midi = midi.iter().map(|m| {
                 m.split(':').map(|b| u8::from_str_radix(b, 16)).collect::<Result<Vec<u8>, _>>()
@@ -95,6 +99,8 @@ struct Chain {
     gate: Ramp,
     in_l: Vec<f32>,
     in_r: Vec<f32>,
+    /// The state file's view of the inserts (Selector, Tuner Mute, Harmony In), on one instance.
+    inserts: Option<[Arc<AtomicBool>; 3]>,
 }
 
 impl Chain {
@@ -113,6 +119,7 @@ impl Chain {
             gate: Ramp { value: open },
             in_l: vec![0.0; MAX_FRAMES],
             in_r: vec![0.0; MAX_FRAMES],
+            inserts: None,
         })
     }
 
@@ -128,6 +135,11 @@ impl Chain {
         }
         self.pre.midi(bytes);
         self.post.midi(bytes);
+        if let Some([sel, tuner, harmony]) = &self.inserts {
+            sel.store(self.controls.selector, Ordering::Relaxed);
+            tuner.store(self.controls.tuner, Ordering::Relaxed);
+            harmony.store(self.controls.harmony, Ordering::Relaxed);
+        }
     }
 
     /// `open`: None = as the controls say (live); Some = forced (offline).
@@ -178,21 +190,23 @@ fn block_for(c: &jack::Client) -> usize {
 // ---------------------------------------------------------------- live
 
 /// rigd-front: the guitar (mono, on both channels as on the Heavy track) through the shared plugins.
+/// It runs first in each cycle (every instance hears it), so it marks the cycle's MIDI.
 struct FrontHandler {
     stage: Stage,
     input: jack::Port<jack::AudioIn>,
     out_l: jack::Port<jack::AudioOut>,
     out_r: jack::Port<jack::AudioOut>,
-    midi: jack::Port<jack::MidiIn>,
+    bus: Arc<midi::Broadcast>,
+    midi: midi::Reader,
     block: usize,
 }
 
 impl jack::ProcessHandler for FrontHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
         no_denormals();
-        for ev in self.midi.iter(ps) {
-            self.stage.midi(ev.bytes);
-        }
+        self.bus.mark();
+        let stage = &mut self.stage;
+        self.midi.each(false, |m| stage.midi(m));
         let l = self.out_l.as_mut_slice(ps);
         l.copy_from_slice(self.input.as_slice(ps));
         let r = self.out_r.as_mut_slice(ps);
@@ -210,7 +224,7 @@ struct InstanceHandler {
     in_r: jack::Port<jack::AudioIn>,
     out_l: jack::Port<jack::AudioOut>,
     out_r: jack::Port<jack::AudioOut>,
-    midi: jack::Port<jack::MidiIn>,
+    midi: midi::Reader,
     quit: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     /// A longer cycle is processed in blocks of this size (no plugin allows more than its maximum).
@@ -229,9 +243,8 @@ impl jack::ProcessHandler for InstanceHandler {
             self.out_r.as_mut_slice(ps).fill(0.0);
             return jack::Control::Continue;
         }
-        for ev in self.midi.iter(ps) {
-            self.chain.midi(ev.time.min(self.block as u32 - 1), ev.bytes); // events go with the first block
-        }
+        let chain = &mut self.chain;
+        self.midi.each(false, |m| chain.midi(0, m)); // the cycle's events go with its first block
         let (il, ir) = (self.in_l.as_slice(ps), self.in_r.as_slice(ps));
         let l = self.out_l.as_mut_slice(ps);
         let r = self.out_r.as_mut_slice(ps);
@@ -243,22 +256,26 @@ impl jack::ProcessHandler for InstanceHandler {
     }
 }
 
+/// rigd-bus: the Rig bus's plugins, then the recorder's tap (Rig Print, DI, Record Print).
 struct BusHandler {
     stage: Stage,
     in_l: jack::Port<jack::AudioIn>,
     in_r: jack::Port<jack::AudioIn>,
+    di: jack::Port<jack::AudioIn>,
+    print_l: jack::Port<jack::AudioIn>,
+    print_r: jack::Port<jack::AudioIn>,
     out_l: jack::Port<jack::AudioOut>,
     out_r: jack::Port<jack::AudioOut>,
-    midi: jack::Port<jack::MidiIn>,
+    midi: midi::Reader,
+    tap: recorder::Tap,
     block: usize,
 }
 
 impl jack::ProcessHandler for BusHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
         no_denormals();
-        for ev in self.midi.iter(ps) {
-            self.stage.midi(ev.bytes);
-        }
+        let stage = &mut self.stage;
+        self.midi.each(false, |m| stage.midi(m));
         let l = self.out_l.as_mut_slice(ps);
         l.copy_from_slice(self.in_l.as_slice(ps));
         let r = self.out_r.as_mut_slice(ps);
@@ -266,6 +283,7 @@ impl jack::ProcessHandler for BusHandler {
         for (l, r) in l.chunks_mut(self.block).zip(r.chunks_mut(self.block)) {
             self.stage.process(l, r);
         }
+        self.tap.write([l, r, self.di.as_slice(ps), self.print_l.as_slice(ps), self.print_r.as_slice(ps)]);
         jack::Control::Continue
     }
 }
@@ -284,23 +302,70 @@ fn link(c: &jack::Client, a: &str, b: &str) {
     }
 }
 
-fn link_midi(c: &jack::Client, cfg: &Config, to: &str) {
-    let Some(src) = &cfg.midi_source else { return };
-    let found: Vec<_> =
-        c.ports(None, Some("midi"), jack::PortFlags::IS_OUTPUT).into_iter().filter(|p| p.contains(src.as_str())).collect();
-    if found.is_empty() {
-        eprintln!("rigd: no MIDI port matching {src:?} for {to} (is the FCB router running?)");
+/// What GuitarMood reads when it joins a running rig: which session plugins are on, the inserts'
+/// switches, and the recorder. Each a flag the audio threads keep up to date.
+struct Status {
+    path: PathBuf,
+    plugins: Vec<(String, Arc<AtomicBool>)>,
+    inserts: [Arc<AtomicBool>; 3], // Selector, Tuner Mute, Harmony In
+    rec: Arc<recorder::Shared>,
+    last: String,
+}
+
+impl Status {
+    fn watch(&mut self, stage: &mut Stage) {
+        for s in &mut stage.0 {
+            let f = Arc::new(AtomicBool::new(s.active));
+            s.mirror = Some(f.clone());
+            self.plugins.push((s.label.clone(), f));
+        }
     }
-    for p in found {
-        link(c, &p, to);
+
+    /// Write the state file when something changed (atomically: a reader never sees half of it).
+    fn write(&mut self) {
+        let mut plugins = serde_json::Map::new();
+        for (label, f) in &self.plugins {
+            plugins.insert(label.clone(), f.load(Ordering::Relaxed).into());
+        }
+        for (label, f) in ["Selector", "Tuner Mute", "Harmony In"].iter().zip(&self.inserts) {
+            plugins.insert(label.to_string(), f.load(Ordering::Relaxed).into());
+        }
+        let files: Vec<String> = self.rec.files.lock().unwrap().iter().map(|p| p.display().to_string()).collect();
+        let v = serde_json::json!({
+            "pid": std::process::id(),
+            "plugins": plugins,
+            "armed": self.rec.armed.load(Ordering::Relaxed),
+            "recording": self.rec.writing.load(Ordering::Relaxed),
+            "take": files,
+            "lost": self.rec.lost.load(Ordering::Relaxed),
+        });
+        let text = serde_json::to_string_pretty(&v).unwrap() + "\n";
+        if text != self.last {
+            let tmp = self.path.with_extension("json.tmp");
+            if std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &self.path)).is_ok() {
+                self.last = text;
+            }
+        }
     }
 }
 
-fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
+fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())?;
     let quit = Arc::new(AtomicBool::new(false)); // asks the audio threads to stop processing
+
+    let bus_midi = midi::Broadcast::new();
+    let (mmc_tx, mmc_rx) = std::sync::mpsc::channel();
+    midi::spawn(&cfg.seq_client, "FCB", bus_midi.clone(), mmc_tx.clone())?;
+    let rec = Arc::new(recorder::Shared::default());
+    let record_dir = cfg.record_dir.as_ref().map(PathBuf::from)
+        .unwrap_or_else(|| cfg_path.parent().and_then(Path::parent).unwrap_or(Path::new(".")).to_path_buf());
+    let tap = recorder::spawn(record_dir, RATE, mmc_rx, rec.clone())?;
+    let inserts = [(); 3].map(|_| Arc::new(AtomicBool::new(false)));
+    let mut status = Status {
+        path: cfg_path.with_file_name("state.json"), plugins: vec![], inserts: inserts.clone(), rec: rec.clone(), last: String::new(),
+    };
 
     let front_client = client("rigd-front")?;
     let block = block_for(&front_client);
@@ -310,13 +375,19 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
     if verbose {
         println!("rigd: rigd-bus");
     }
+    let mut stage = Stage::new(&host, &cfg.bus, verbose)?;
+    status.watch(&mut stage);
     let handler = BusHandler {
-        stage: Stage::new(&host, &cfg.bus, verbose)?,
+        stage,
         in_l: bus_client.register_port("in_l", jack::AudioIn::default())?,
         in_r: bus_client.register_port("in_r", jack::AudioIn::default())?,
+        di: bus_client.register_port("di", jack::AudioIn::default())?,
+        print_l: bus_client.register_port("print_l", jack::AudioIn::default())?,
+        print_r: bus_client.register_port("print_r", jack::AudioIn::default())?,
         out_l: bus_client.register_port("out_l", jack::AudioOut::default())?,
         out_r: bus_client.register_port("out_r", jack::AudioOut::default())?,
-        midi: bus_client.register_port("midi_in", jack::MidiIn::default())?,
+        midi: bus_midi.reader(),
+        tap,
         block,
     };
     let bus = bus_client.activate_async((), handler)?;
@@ -324,27 +395,29 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
         link(bus.as_client(), "rigd-bus:out_l", &cfg.out_ports[0]);
         link(bus.as_client(), "rigd-bus:out_r", &cfg.out_ports[1]);
     }
-    link_midi(bus.as_client(), cfg, "rigd-bus:midi_in");
+    link(bus.as_client(), &cfg.guitar_port, "rigd-bus:di");
 
     if verbose {
         println!("rigd: rigd-front");
     }
+    let mut stage = Stage::new(&host, &cfg.front, verbose)?;
+    status.watch(&mut stage);
     let handler = FrontHandler {
-        stage: Stage::new(&host, &cfg.front, verbose)?,
+        stage,
         input: front_client.register_port("in", jack::AudioIn::default())?,
         out_l: front_client.register_port("out_l", jack::AudioOut::default())?,
         out_r: front_client.register_port("out_r", jack::AudioOut::default())?,
-        midi: front_client.register_port("midi_in", jack::MidiIn::default())?,
+        bus: bus_midi.clone(),
+        midi: bus_midi.reader(),
         block,
     };
     let front = front_client.activate_async((), handler)?;
     link(front.as_client(), &cfg.guitar_port, "rigd-front:in");
-    link_midi(front.as_client(), cfg, "rigd-front:midi_in");
 
     let mut plugins = vec![];
     let mut clients = vec![];
     let mut stopped_flags = vec![];
-    for inst in &cfg.instances {
+    for (k, inst) in cfg.instances.iter().enumerate() {
         let me = format!("rigd-{}", inst.name);
         let c = client(&me)?;
         let mut plugin = load_plugin(cfg, inst, verbose)?;
@@ -353,13 +426,19 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
             println!("rigd: {me}");
         }
         let stopped = Arc::new(AtomicBool::new(false));
+        let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
+        status.watch(&mut chain.pre);
+        status.watch(&mut chain.post);
+        if k == 0 {
+            chain.inserts = Some(inserts.clone()); // every instance follows the same switches
+        }
         let handler = InstanceHandler {
-            chain: Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?,
+            chain,
             in_l: c.register_port("in_l", jack::AudioIn::default())?,
             in_r: c.register_port("in_r", jack::AudioIn::default())?,
             out_l: c.register_port("out_l", jack::AudioOut::default())?,
             out_r: c.register_port("out_r", jack::AudioOut::default())?,
-            midi: c.register_port("midi_in", jack::MidiIn::default())?,
+            midi: bus_midi.reader(),
             quit: quit.clone(),
             stopped: stopped.clone(),
             block,
@@ -370,20 +449,32 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
         link(c, "rigd-front:out_r", &format!("{me}:in_r"));
         link(c, &format!("{me}:out_l"), "rigd-bus:in_l");
         link(c, &format!("{me}:out_r"), "rigd-bus:in_r");
-        link_midi(c, cfg, &format!("{me}:midi_in"));
         println!("rigd: {me} up ({} plugins before TONE3000, {} tails, {} after)", inst.pre.len(), inst.tails.len(), inst.post.len());
         plugins.push(plugin);
         clients.push(active);
         stopped_flags.push(stopped);
     }
-    println!("rigd: front ({} plugins) → {} instances in parallel → bus ({} plugins); Ctrl+C stops",
-             cfg.front.len(), plugins.len(), cfg.bus.len());
+    status.write();
+    println!("rigd: front ({} plugins) → {} instances in parallel → bus ({} plugins); MIDI on {}:FCB; Ctrl+C stops",
+             cfg.front.len(), plugins.len(), cfg.bus.len(), cfg.seq_client);
+    let mut tick = 0u32;
     while !stop.load(Ordering::Acquire) {
         for p in &plugins {
             p.idle();
         }
         host.run_workers();
+        tick += 1;
+        if tick % 10 == 0 {
+            status.write();
+        }
         std::thread::sleep(Duration::from_millis(10));
+    }
+    if rec.writing.load(Ordering::Acquire) {
+        let _ = mmc_tx.send(recorder::STOP); // close the take's files before the audio stops
+        let t0 = Instant::now();
+        while rec.writing.load(Ordering::Acquire) && t0.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     quit.store(true, Ordering::Release);
     let t0 = Instant::now();
@@ -396,6 +487,7 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
     let _ = front.deactivate();
     let _ = bus.deactivate();
     drop(plugins);
+    let _ = std::fs::remove_file(&status.path);
     println!("rigd: stopped");
     Ok(())
 }

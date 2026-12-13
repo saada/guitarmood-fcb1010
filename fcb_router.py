@@ -38,6 +38,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
 import practice as practice_mod  # noqa: E402
+import rig_host  # noqa: E402
 import whammy as whammy_mod  # noqa: E402
 from whammy import Whammy  # noqa: E402
 
@@ -87,7 +88,7 @@ SWITCH_BY_CC = {cc: sw for sw, cc in ADDRESS_CC.items()}
 CLIENT = "FCB Router"
 IN_PORT, OUT_PORT = "from FCB", "to rig"
 FCB_CLIENT = "USB Midi"  # the FCB1010's USB-MIDI interface
-DEST = ("Qtractor", "FCB")  # Qtractor's first MIDI input bus
+DEST = rig_host.MIDI_DEST  # Qtractor's first MIDI input bus, or rigd's port (rig_host.py)
 # Files the layout is generated from: any mtime change reloads it.
 WATCH = [REPO / "rig.py", REPO / "tone3000.py", REPO / "lib/fcb1010.py", REPO / "rigs", REPO / "whammy.py"]
 
