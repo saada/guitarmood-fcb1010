@@ -35,7 +35,8 @@ take the guitar input. `--silent` leaves the outputs unlinked, for a bench with 
 
 ## Checked
 - Offline (`render`): heavy and harmony null against rigsim at −126 dB. Clean matches it in RMS and
-  bands; its null is −49 dB because the alignment wobbles, while two rigd renders of clean null at −129 dB.
+  bands to 0.0 dB, but its null is only −49 dB. Two rigd renders of clean differ by −51 dB too, so
+  something in the clean preset varies from run to run.
 - Live (D83, quantum 512, nobody playing): the cycle's critical path is 0.20 mean and 0.22 max. Qtractor's
   full rig reads 0.46–0.48 mean and 0.53–0.58 max. Each instance costs the same as under Carla, but only
   since TONE3000 is activated with the real cycle: activated at an 8192-frame maximum, it cost about
