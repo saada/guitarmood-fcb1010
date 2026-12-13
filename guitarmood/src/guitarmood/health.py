@@ -35,6 +35,7 @@ LOAD_WARN, LOAD_BAD = 0.70, 0.90  # Qtractor's share of the cycle (B/Q)
 DISK_WARN_GB, DISK_BAD_GB = 5.0, 1.0
 USB_RECENT = 600.0          # s a USB cut keeps the USB dot red
 JOIN_WINDOW = 5.0           # s: a node that started running this recently is a suspect for a drop
+THROTTLE_WINDOW = 5.0       # s: the CPU throttling this recently is a suspect for a drop
 SAMPLE_EVERY = 3.0          # s between CPU samples (for a drop's busiest processes)
 HISTORY_S = 86400.0         # on first start, the journals' last day
 WORST = {"off": 0, "ok": 1, "warn": 2, "bad": 3}
@@ -51,7 +52,8 @@ def rig_quantum():
 def parse_pwtop(line):
     """One `pw-top -b` row -> {"status", "name", "err", "bq", "quant", "rate", "follower"}, or None.
     Columns: S ID QUANT RATE WAIT BUSY W/Q B/Q ERR [FORMAT...] NAME; a follower's name comes after "+ "
-    and it runs in the cycle of the driver row above it."""
+    ("= " for an async one, which the driver doesn't wait for) and it runs in the cycle of the driver row
+    above it."""
     parts = line.split()
     if len(parts) < 10 or not parts[1].isdigit():
         return None
@@ -68,7 +70,17 @@ def parse_pwtop(line):
     except ValueError:
         quant = rate = 0
     return {"status": parts[0], "name": parts[-1], "err": err, "bq": bq, "quant": quant, "rate": rate,
-            "follower": len(parts) >= 2 and parts[-2] == "+"}
+            "follower": parts[-2] in ("+", "="), "async": parts[-2] == "="}
+
+
+def rig_nodes(nodes):
+    """The nodes whose dropouts are heard on the rig: Qtractor, the driver its cycle runs in, and the audio
+    devices in that cycle. Another app's stream there (the Omarchy bar's peak meter on the Scarlett, our own
+    silence watch) counts its own late cycles in ERR, dozens a second, while the rig plays clean (D80)."""
+    qt = [r for k, r in nodes.items() if k.startswith("Qtractor")]
+    drivers = {r.get("driver") for r in qt}
+    return {k for k, r in nodes.items() if k.startswith("Qtractor") or k in drivers
+            or (k.startswith("alsa_") and (not drivers or r.get("driver") in drivers))}
 
 
 def qtractor_running(proc=Path("/proc")):
@@ -197,7 +209,7 @@ class Health(QObject):
 
     def __init__(self, pwtop=PwTop, log=LOG, recordings=RECORDINGS, running=qtractor_running, clock=time.monotonic,
                  wall=time.time, drop_log=None, journals=True, temp=drops.cpu_temp, sampler=None, parent=None,
-                 watch=None):
+                 watch=None, throttle=drops.throttle_count):
         super().__init__(parent)
         # the silence watch (D64), while the rig runs: watch(on_silence, excused) -> a thread with stop()
         self._watch_cls = watch if watch is not None else (silence.Watch if silence.enabled() else None)
@@ -205,6 +217,7 @@ class Health(QObject):
         self.excused = lambda: False  # the app says when a silence is the owner's (the tuner, the volume pedal)
         self._pwtop_cls, self._running, self._clock, self._wall = pwtop, running, clock, wall
         self._temp, self._sampler = temp, sampler if sampler is not None else drops.CpuSampler()
+        self._throttle, self.throttle_last, self.throttled_at = throttle, None, None
         self.recordings = Path(recordings)
         self.follower = LogFollower(log)
         self.log = drop_log if drop_log is not None else drops.DropLog()
@@ -287,7 +300,10 @@ class Health(QObject):
 
     # ---------------------------------------------------------------- the checks
     def _context(self, now, nodes=(), load=None):
+        known = self.throttle_last is not None
+        throttled = (self.throttled_at is not None and now - self.throttled_at <= THROTTLE_WINDOW) if known else None
         ctx = {"load": load, "quantum": self.quantum or None, "temp": self._temp(), "top": self.top,
+               "throttled": throttled,
                "nodes": list(nodes),
                "joined": [(n, round(now - t, 1)) for t, n in self.joins if now - t <= JOIN_WINDOW]}
         if self.preset_at:
@@ -325,11 +341,12 @@ class Health(QObject):
         nodes = self.pwtop.snapshot()
         if self.sampled is None or now - self.sampled >= SAMPLE_EVERY:
             self.top, self.sampled = self._sampler.sample(now), now
-        # dropouts: the biggest rise on any node (a driver and its followers count the same xrun)
-        rises = {}
+        self._sample_throttle(now)
+        # dropouts: the biggest rise on the rig's nodes (a driver and its followers count the same xrun)
+        rises, ours = {}, rig_nodes(nodes)
         for name, row in nodes.items():
             base = self.base_err.setdefault(name, row["err"])
-            if row["err"] > base:
+            if row["err"] > base and name in ours:
                 rises[name] = row["err"] - base
             self.base_err[name] = row["err"]  # also after a restart (lower)
         new = max(rises.values(), default=0)
@@ -366,6 +383,12 @@ class Health(QObject):
         detail = (f"{recent} dropout{'s' if recent != 1 else ''} in the last minute"
                   + (f", Qtractor at {load_pct} % of each {quant}-frame cycle" if load is not None and quant else ""))
         return {"level": level, "xruns": recent, "load": load_pct, "quantum": quant, "rate": rate, "detail": detail}
+
+    def _sample_throttle(self, now):
+        n = self._throttle()
+        if n is not None and self.throttle_last is not None and n > self.throttle_last:
+            self.throttled_at = now
+        self.throttle_last = n
 
     def _usb(self):
         now = self._wall()

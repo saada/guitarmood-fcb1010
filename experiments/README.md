@@ -3883,3 +3883,38 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   audibly mid-pass on the rig's JACK output isn't known; a change from the panel mid-pass may, a change at
   the wrap is masked. Drums, bass and vocals levels (the spec's other faders) aren't built: each would be
   one more stem in the same mix.
+
+## D80 — The drops log's nonstop "dropouts": the Omarchy bar's peak meter, and "throttled" was a guess
+- **Question:** with the rig live, the drops log showed one dropout event merging every second
+  ("4 dropouts on quickshell", count 1 146 in about 20 min), each with the clue "the CPU was hot (91 °C)
+  and may have throttled". Were these heard dropouts, real thermal throttling, or the log miscounting?
+- **Hypothesis:** health.py counts an ERR rise on *any* pw-top node as a rig dropout, and names heat from
+  the temperature alone.
+- **Method:** the live rig (quantum 512, Qtractor + the Scarlett 2i2), read passively: `pw-cli info` of
+  the node, `pw-top -b` for 16 s and for 90 s, and once a second the package temperature, cpu0's
+  `thermal_throttle/package_throttle_count` and its clock (raw: `d80/pwtop-90s.csv`,
+  `d80/thermal-90s.csv`).
+- **Result:**
+  - `quickshell` is the Omarchy bar's "Quickshell Peak Detect": a monitor stream on the Scarlett's Mic1
+    (the guitar input), an *async* follower (`=` in pw-top) in the rig's cycle. The driver doesn't wait
+    for an async node, so its late cycles are its own. Its ERR rose 779 in 16 s and 1 349 in 90 s
+    (about 15 a second). In the same 16 s, Qtractor rose 0 and the Scarlett driver 0–1. The log took the
+    largest rise on any node, so every log entry was the bar's meter.
+  - The heat clue was `temp ≥ 90 °C`, and this laptop throttles at 100 °C. The kernel counts every real
+    throttle: in the 16 s at 82 °C the counter didn't move. In the 90 s it rose by 24 within one second
+    (reading 75 °C at 4.1 GHz: a turbo spike on the `performance` profile, faster than a 1 s reading).
+  - Qtractor's own dropouts in the 90 s: 3, all in its 2nd second, as the sampling pw-top and the reader
+    loop started (graph churn, as in D10), with B/Q peaking at 0.55. They were 7 s away from the throttle
+    burst. Qtractor B/Q otherwise sat around 0.34.
+- **Fix** (`health.py`, `drops.py`): a dropout is an ERR rise on Qtractor, the driver its cycle runs in,
+  or an audio device (`alsa_*`) in that cycle (`rig_nodes`). Any other stream's ERR is ignored, and
+  pw-top's `=` rows now parse as (async) followers. Heat is named a cause only when the kernel's throttle
+  counter rose in the last 5 s ("the CPU throttled for heat (95 °C)"). Where there is no counter (not
+  Intel, a VM), the temperature guess stays. Tests: `test_health.py` (+3), `test_drops.py` (+1).
+- **Conclusion:** the nonstop entries were a counting bug, not heard dropouts: the rig played clean
+  while the bar's meter lagged. Real throttling happens in short turbo spikes on the `performance`
+  power profile (this boot's counter: about 800 events in 5 h). A drop that coincides with one now says
+  so, from the kernel's count.
+- **Not measured:** whether the throttle spikes ever cause a heard dropout (none lined up here), or how
+  `balanced` or a capped turbo changes Qtractor's B/Q and the throttle count. That needs a bench run
+  with the owner off the rig.
