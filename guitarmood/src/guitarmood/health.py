@@ -2,12 +2,12 @@
 "Measure, then claim": the same evidence, read live), and its log of drops and cuts (drops.py).
 
 - audio:  one persistent `pw-top -b`: each node's dropouts (ERR, cumulative) and how much of the cycle
-          it uses (B/Q). Shown: dropouts in the last minute, and Qtractor's share of the cycle.
+          it uses (B/Q). Shown: dropouts in the last minute, and the rig's share of the cycle (rig_host.load).
 - usb:    the audio interface and the FCB's MIDI on USB (the kernel's journal): red for ten minutes
           after one dropped off, amber after hub trouble.
 - preset: every Program Change the rig sends must show up as a "Loaded preset:" line in TONE3000's
           log within PRESET_WAIT s (only those lines are ever read: the folder holds sign-in tokens).
-- rig:    is Qtractor running (from /proc, no subprocess).
+- rig:    is the rig's host running (rigd or Qtractor) (from /proc, no subprocess).
 - disk:   free space where Takes and recordings go.
 
 Levels: "ok", "warn", "bad", or "off" (nothing to watch: the rig isn't running).
@@ -31,7 +31,7 @@ RECORDINGS = Path(os.environ.get("GUITARMOOD_RECORDINGS", "~/Music/fcb-rig")).ex
 PRESET_WAIT = 2.5           # s from a PC to its "Loaded preset:" line
 XRUN_WINDOW = 60.0          # s: dropouts are counted over the last minute
 XRUN_WARN, XRUN_BAD = 1, 5  # dropouts in the window
-LOAD_WARN, LOAD_BAD = 0.70, 0.90  # Qtractor's share of the cycle (B/Q)
+LOAD_WARN, LOAD_BAD = 0.70, 0.90  # the rig's share of the cycle (B/Q; rigd: its critical path)
 DISK_WARN_GB, DISK_BAD_GB = 5.0, 1.0
 USB_RECENT = 600.0          # s a USB cut keeps the USB dot red
 JOIN_WINDOW = 5.0           # s: a node that started running this recently is a suspect for a drop

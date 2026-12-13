@@ -6,9 +6,9 @@ import os
 
 import pytest
 
-# The rig's host is the owner's choice (~/Music/fcb-rig/host): tests run against the default, Qtractor,
+# The rig's host is the owner's choice (~/Music/fcb-rig/host): tests run against the default, rigd,
 # whatever is chosen on this machine. rig_host reads it once, at import, so before any test imports it.
-os.environ["RIG_HOST"] = "qtractor"
+os.environ["RIG_HOST"] = "rigd"
 
 
 @pytest.fixture(autouse=True)

@@ -4272,3 +4272,76 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - a Shorts-bank Take with the practice player and the cameras;
   - the SW10 tuner and a retune on rigd (both go through the paths checked here);
   - a long session.
+
+## D86 — A long session on each host: rigd plays the pedal's presets clean; Qtractor drops thousands
+- **Question:** does rigd hold up over a session's worth of pedal presses, preset loads and takes,
+  and how does Qtractor do under the same load?
+- **Found on the way:** a Program Change did nothing in rigd. A render with PC 5 nulled at −129 dB
+  against one without, and the soak's first run logged no "Loaded preset:" line.
+  - The cause: TONE3000 is a JUCE plugin. On Linux, its message loop runs on the host's
+    `clap.timer-support` and `clap.posix-fd-support`, and a preset load goes through that loop.
+    rigd offered neither; Qtractor offers both.
+  - The fix: rigd now offers both, and its main loop runs the plugin's due timers and ready file
+    descriptors. With it, PC 5 changes the render from its first second, and the log names the preset.
+  - D84 and D85 only played the start-up preset, so neither could catch this.
+- **Method:** `experiments/d86/soak.py`, 10 minutes per host, one after the other, nobody playing,
+  starting below 66 °C.
+  - **Input:** the owner's DI on a loop into the host's guitar inputs; speakers unlinked.
+  - **Pedal:** a press every 2 s through the real `fcb_router.Router` (its default destination), from a
+    stand-in FCB port. The presses are every address of rig.py's layout except the Shorts bank, in a
+    seeded order, so both hosts get the same 297 presses: 158 Program Changes and 2,524 CCs.
+  - **Takes:** an MMC take (30 s) every 3 minutes.
+  - **Measured:**
+    - `pw-top -b`: the biggest ERR rise of one host node, and the load per table (Qtractor's node,
+      or rigd's front + slowest instance + bus);
+    - resident memory every 10 s;
+    - TONE3000's "Loaded preset:" lines (only those are read).
+  - Raw: `d86/{rigd,qtractor}.json` (summaries), `.csv` (load and ERR per table) and `-rss.csv`.
+- **Result:**
+
+  | 10 min, the same presses | rigd | Qtractor |
+  |---|---|---|
+  | Dropouts | **0** | **2,898** |
+  | Load: mean / p99 / max | 0.20 / 0.39 / 0.43 | 0.46 / 1.32 / 1.50 |
+  | Presets loaded (of 158 PCs) | 158 | 158 |
+  | Takes, asked for 30 s | 30.1, 30.1, 30.1 s | 15.1, 22.4, 21.9 s |
+  | Memory: first / peak / last | 307 / 360 / 332 MB | 340 / 430 / 417 MB |
+
+  - **Qtractor's dropouts and short takes:** its p99 above 1.0 means whole cycles missed. The likely
+    cause, not measured here: whatever a preset load costs the audio thread lands in Qtractor's one
+    thread, where the three instances already run in series (D25). Its takes stop early, as its
+    recorder did in D84.
+  - **rigd:** its worst cycle stays under half the cycle, with the same presses, because each instance
+    runs on its own client (D82). Which press made the 0.43 isn't measured.
+- **Conclusion:**
+  - With Program Changes working, rigd plays a long, busy session clean. Qtractor, under the same
+    presses, drops out every few cycles and cuts its takes short.
+  - The press rate here is far above a player's, so these are stress figures, not a gig's.
+- **Not measured:** a played guitar; a session longer than 10 minutes.
+
+## D87 — Cutover: rigd is the rig's host, Qtractor the fallback
+- **Question:** with D83–D86 behind it, can rigd be the default host?
+- **Method:**
+  - **The default:** `rig_host.DEFAULT` is now rigd, and `qtractor_rig.py host qtractor` brings
+    Qtractor back. `up` refuses while the other host is running, since both would take the guitar
+    and play at once.
+  - **Setup:** `bootstrap.sh` builds the session, then rigd with cargo (it needs `rustup` and `lilv`).
+    Qtractor becomes optional.
+  - **Checks:**
+    - GuitarMood's tests now run on rigd, the default. Their node names are rigd's, and the engine
+      reads the session rigd started from (`engine.running_session`).
+    - D85's end-to-end bench, rerun with D86's fix. Raw: `d87/e2e.csv`.
+- **Result:**
+  - The tests pass: 625 in GuitarMood and 13 in Rust.
+  - The bench passes all 51 checks:
+    - up in 3.0 s;
+    - every switch reaches rigd;
+    - the take has no dropouts and a worst cycle of 0.38;
+    - its DI is bit for bit the DI played, and its Rig Print sits at the DI's lag against the render,
+      within 0.05 dB;
+    - the FCB router and GuitarMood's engine both drive rigd.
+- **Conclusion:** rigd is the rig. Qtractor stays installed as the fallback, one command away.
+- **Not measured:**
+  - a played guitar and a real FCB on rigd;
+  - a Shorts-bank Take with the practice player and the cameras (`practice.QtractorTransport`'s
+    MMC and Record Print links are checked in D85, the player and cameras are not).

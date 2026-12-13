@@ -703,25 +703,25 @@ spread, CC 27 treble sweep. Toggles flip on any value ≥ 64 (and on a
 value < 64 that doesn't follow one ≥ 64, i.e. isn't a release),
 so the stock FCB1010's constant 127 works. The tuner isn't MIDI-mappable.
 
-## DAW rig (Qtractor, Linux)
+## DAW rig (rigd, Linux)
 
-`qtractor_rig.py` puts the same TONE3000 presets inside Qtractor. It adds real
-pedals, a compressor and limiter after the amp, and recording. The whole session
-is generated, so there is nothing to click:
+`qtractor_rig.py` generates the rig's session around the same TONE3000 presets. It adds real
+pedals, a compressor and limiter after the amp, and recording, so there is nothing to click.
+**rigd** (`rig-host/`, Rust) hosts it: each TONE3000 runs on its own core, using about a third
+less of each cycle than Qtractor did (experiments D83–D87).
 
 ```
-sudo pacman -S --needed qtractor x42-plugins-lv2 lsp-plugins-lv2 guitarix uv
+sudo pacman -S --needed rustup lilv x42-plugins-lv2 lsp-plugins-lv2 guitarix uv && rustup default stable
 omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable   # the SW10 tuner
-uv run qtractor_rig.py up       # write ~/Music/fcb-rig/rig.qtr, launch at quantum 512 (GuitarMood does this for you)
+uv run qtractor_rig.py up       # write ~/Music/fcb-rig/rig.qtr + rigd's config, build rigd, start it at quantum 512 (GuitarMood does this for you)
 uv run qtractor_rig.py record   # take: processed stereo rig + dry DI
 uv run qtractor_rig.py stop
-uv run qtractor_rig.py down     # save + quit
+uv run qtractor_rig.py down
 ```
 
-The same plugins can run in **rigd** instead, a Rust host that puts each TONE3000 on its own core and
-uses about a third less of each cycle (experiments D83–D85, `rig-host/README.md`). It's opt-in: with
-GuitarMood closed, `uv run qtractor_rig.py host rigd` (and `host qtractor` to go back). Everything above,
-GuitarMood, the FCB and the takes work the same with either.
+Qtractor can still host the same session (`sudo pacman -S qtractor`, then, with GuitarMood closed,
+`uv run qtractor_rig.py host qtractor`; `host rigd` goes back). GuitarMood, the FCB and the takes
+work the same with either.
 
 ```
 Scarlett In 2 ─► Wah ─► TONE3000 (CLAP) ─► Octaver ─► Compressor ─► Volume ─► Limiter ─► Scarlett out

@@ -6,7 +6,7 @@
   uv run guitarmood covers          fetch the presets' album covers (Cover Art Archive; kept locally)
 
 Environment, for testing without the rig:
-  GUITARMOOD_NO_RIG=1               display only: never start or stop Qtractor
+  GUITARMOOD_NO_RIG=1               display only: never start or stop the rig
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)

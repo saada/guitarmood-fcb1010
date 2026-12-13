@@ -1,4 +1,4 @@
-# rigd: the rig's Rust audio host (opt-in, `qtractor_rig.py host rigd`)
+# rigd: the rig's audio host (Rust)
 
 Qtractor runs the three TONE3000 instances one after another in one realtime thread (experiments D25).
 `rigd` makes each instance its own audio client, so PipeWire runs them on separate cores in the
@@ -25,12 +25,12 @@ It covers the whole audio path, and it stands in for Qtractor everywhere the rig
   recording. GuitarMood reads it when it joins a running rigd, where it asked Qtractor to save its session.
 
 ## Choosing it
-`rig_host.py` decides what hosts the rig: `RIG_HOST` in the environment, else `~/Music/fcb-rig/host`,
-else Qtractor. With the rig down (GuitarMood closed):
+rigd is the rig's host since D87. `rig_host.py` decides: `RIG_HOST` in the environment, else
+`~/Music/fcb-rig/host`, else rigd. With the rig down (GuitarMood closed):
 ```
-uv run qtractor_rig.py host rigd       # or: host qtractor (back to the session); host (show)
+uv run qtractor_rig.py host qtractor   # Qtractor hosts the session instead; host rigd (back); host (show)
 ```
-From then on `qtractor_rig.py up/down/record/stop`, GuitarMood and the FCB router use rigd. `up` builds the
+`qtractor_rig.py up/down/record/stop`, GuitarMood and the FCB router use the chosen host. `up` builds the
 session as before, writes rigd's config from it (`export.py`), rebuilds the binary if the source moved on,
 and starts the `rigd` user unit (`journalctl --user -u rigd`).
 

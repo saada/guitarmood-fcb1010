@@ -1,0 +1,49 @@
+{
+ "host": "qtractor",
+ "minutes": 10.0,
+ "start_temp": 64.0,
+ "end_temp": 72.0,
+ "presses": 297,
+ "sent": {
+  "pc": 158,
+  "cc": 2524,
+  "other": 2
+ },
+ "loaded_preset_lines": 158,
+ "dropouts": 2898,
+ "dropouts_by_node": {
+  "Qtractor": 2898
+ },
+ "load_mean": 0.457,
+ "load_p99": 1.32,
+ "load_max": 1.5,
+ "rss_mb_first": 339.8984375,
+ "rss_mb_last": 417.12890625,
+ "rss_mb_max": 429.56640625,
+ "takes": [
+  {
+   "files": 3,
+   "seconds": [
+    15.08,
+    15.08,
+    15.08
+   ]
+  },
+  {
+   "files": 3,
+   "seconds": [
+    22.37,
+    22.37,
+    22.37
+   ]
+  },
+  {
+   "files": 3,
+   "seconds": [
+    21.94,
+    21.94,
+    21.94
+   ]
+  }
+ ]
+}

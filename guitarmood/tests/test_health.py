@@ -28,7 +28,7 @@ def test_qtractor_running_reads_proc(tmp_path):
     (tmp_path / "self").mkdir()
     assert not health.qtractor_running(tmp_path)
     (tmp_path / "456").mkdir()
-    (tmp_path / "456" / "comm").write_text("qtractor\n")
+    (tmp_path / "456" / "comm").write_text("rigd\n")
     assert health.qtractor_running(tmp_path)
 
 
@@ -106,14 +106,14 @@ def test_dropouts_count_over_the_last_minute(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": node(7)}  # 7 from before we looked: not ours to count
+    pw.nodes = {"rigd-heavy": node(7)}  # 7 from before we looked: not ours to count
     s = tick(h, world)
     assert s["audio"]["level"] == "ok" and s["audio"]["xruns"] == 0 and s["audio"]["load"] == 30
-    pw.nodes = {"Qtractor": node(9), "alsa_output.usb-Focusrite": node(1, 0.01)}
+    pw.nodes = {"rigd-heavy": node(9), "alsa_output.usb-Focusrite": node(1, 0.01)}
     s = tick(h, world)
     assert s["audio"]["xruns"] == 2 and s["audio"]["level"] == "warn" and s["level"] == "warn"
     assert s["warning"].startswith("2 dropouts in the last minute")
-    pw.nodes = {"Qtractor": node(14), "alsa_output.usb-Focusrite": node(6, 0.01)}  # one xrun, seen by both: 5, not 10
+    pw.nodes = {"rigd-heavy": node(14), "alsa_output.usb-Focusrite": node(6, 0.01)}  # one xrun, seen by both: 5, not 10
     s = tick(h, world)
     assert s["audio"]["xruns"] == 7 and s["audio"]["level"] == "bad"
     s = tick(h, world, dt=61)
@@ -124,10 +124,10 @@ def test_load_near_the_deadline_warns_before_dropouts(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": node(0, 0.75), "alsa_output.usb": node(0, 0.99, driver="alsa_output.usb")}  # Qtractor's only
+    pw.nodes = {"rigd-heavy": node(0, 0.75), "alsa_output.usb": node(0, 0.99, driver="alsa_output.usb")}  # rigd's only
     s = tick(h, world)
     assert s["audio"]["load"] == 75 and s["audio"]["level"] == "warn"
-    pw.nodes = {"Qtractor": node(0, 0.93)}
+    pw.nodes = {"rigd-heavy": node(0, 0.93)}
     assert tick(h, world)["audio"]["level"] == "bad"
 
 
@@ -135,7 +135,7 @@ def test_each_drop_is_logged_with_its_context_and_likely_cause(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": node(0, 0.4), "alsa_output.usb-Focusrite": node(0, 0.01, driver="")}
+    pw.nodes = {"rigd-heavy": node(0, 0.4), "alsa_output.usb-Focusrite": node(0, 0.01, driver="")}
     tick(h, world)
     h.preset_sent("Train of Thought")
     FakeSampler.top = [("obs", 84), ("qtractor", 22)]
@@ -143,10 +143,10 @@ def test_each_drop_is_logged_with_its_context_and_likely_cause(rig):
     world["throttle"] += 12  # the kernel counted the CPU throttling for heat
     pw.nodes["OBS Studio"] = node(0, 0.05)  # starts running in the rig's cycle...
     tick(h, world)
-    pw.nodes["Qtractor"] = node(3, 0.4)  # ...and a second later, three dropouts
+    pw.nodes["rigd-heavy"] = node(3, 0.4)  # ...and a second later, three dropouts
     tick(h, world, dt=3.1)  # (a CPU sample is due)
     ev = h.log.events[0]
-    assert ev["kind"] == "drop" and ev["count"] == 3 and ev["title"] == "3 dropouts on Qtractor"
+    assert ev["kind"] == "drop" and ev["count"] == 3 and ev["title"] == "3 dropouts on rigd-heavy"
     assert ev["clues"][0].startswith("OBS Studio joined the audio graph")
     assert "a preset was loading" not in " ".join(ev["clues"])  # 4 s after the PC: not the preset
     assert "the CPU throttled for heat (93 °C)" in ev["clues"] and "obs at 84 % CPU" in ev["clues"]
@@ -157,15 +157,15 @@ def test_each_drop_is_logged_with_its_context_and_likely_cause(rig):
 
 def test_another_apps_late_stream_in_the_rigs_cycle_isnt_a_dropout(rig):
     """D80: the Omarchy bar's peak meter listens to the Scarlett, runs async in the rig's cycle and counts
-    dozens of late cycles a second in its own ERR, while Qtractor and the Scarlett play clean."""
+    dozens of late cycles a second in its own ERR, while rigd and the Scarlett play clean."""
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
     drv = "alsa_input.hw_USB_0"
-    pw.nodes = {drv: node(1, driver=drv), "Qtractor": node(0, driver=drv), "quickshell": node(600, driver=drv),
+    pw.nodes = {drv: node(1, driver=drv), "rigd-heavy": node(0, driver=drv), "quickshell": node(600, driver=drv),
                 "guitarmood-silence-in": node(3, driver=drv)}
     tick(h, world)
-    pw.nodes = {drv: node(1, driver=drv), "Qtractor": node(0, driver=drv), "quickshell": node(650, driver=drv),
+    pw.nodes = {drv: node(1, driver=drv), "rigd-heavy": node(0, driver=drv), "quickshell": node(650, driver=drv),
                 "guitarmood-silence-in": node(9, driver=drv)}
     s = tick(h, world)
     assert s["audio"]["xruns"] == 0 and s["audio"]["level"] == "ok" and h.log.events == []
@@ -178,12 +178,12 @@ def test_a_hot_cpu_that_didnt_throttle_isnt_named_a_cause(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": node(0)}
+    pw.nodes = {"rigd-heavy": node(0)}
     tick(h, world)
     world["temp"] = 91.0  # hot, but the kernel's throttle counter stays put
-    pw.nodes = {"Qtractor": node(2)}
+    pw.nodes = {"rigd-heavy": node(2)}
     tick(h, world)
-    assert h.log.events[0]["clues"] == ["no clear cause: dropouts on Qtractor"]
+    assert h.log.events[0]["clues"] == ["no clear cause: dropouts on rigd-heavy"]
 
 
 def test_pwtop_marks_async_followers():
@@ -195,7 +195,7 @@ def test_a_quantum_that_isnt_the_rigs_is_logged(rig):
     h, world = rig
     h.tick()
     pw = FakePwTop.made[-1]
-    pw.nodes = {"Qtractor": node(0), "alsa_output.usb-Focusrite": node(0, 0.01, driver="")}
+    pw.nodes = {"rigd-heavy": node(0), "alsa_output.usb-Focusrite": node(0, 0.01, driver="")}
     tick(h, world)
     assert not h.log.events
     pw.nodes["alsa_output.usb-Focusrite"] = node(0, 0.01, quant=1200, driver="")  # what OBS's Pulse capture did
@@ -204,7 +204,7 @@ def test_a_quantum_that_isnt_the_rigs_is_logged(rig):
     assert ev["kind"] == "graph" and ev["title"] == "The audio graph's quantum changed to 1200"
     tick(h, world)
     assert len(h.log.events) == 1  # once per change
-    pw.nodes["Qtractor"] = node(2)
+    pw.nodes["rigd-heavy"] = node(2)
     tick(h, world)
     assert "quantum 1200, not the rig's 512" in h.log.events[0]["clues"][0]
 
