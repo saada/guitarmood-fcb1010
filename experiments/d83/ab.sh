@@ -30,6 +30,6 @@ for host in "$@"; do
   if [ $host = q ]; then uv run qtractor_rig.py down >> $OUT/$L.log 2>&1
   elif [ $host = c ]; then touch $OUT/$L.stop; for i in $(seq 1 30); do grep -q "^closed" $OUT/$L.log && break; sleep 1; done; sleep 2
   else kill -TERM $RP; sleep 2; fi
-  kill -0 ${RP:-0} 2>/dev/null && echo "WARN rigd still running"; pgrep -x qtractor > /dev/null && echo "WARN qtractor still running"; pgrep -f "[d]82/host.py" > /dev/null && echo "WARN carla still running"
+  [ -n "$RP" ] && kill -0 $RP 2>/dev/null && echo "WARN rigd still running"; RP=; pgrep -x qtractor > /dev/null && echo "WARN qtractor still running"; pgrep -f "[d]82/host.py" > /dev/null && echo "WARN carla still running"
 done
 exit 0

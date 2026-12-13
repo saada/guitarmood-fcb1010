@@ -4072,3 +4072,134 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - What caused run 5's clock collapse (PL1/PL2 power limits, read through RAPL), and whether a turbo
     cap stops it.
   - Recording, MMC, GuitarMood with rigd, and a longer run for rare dropouts.
+
+## D84 — rigd runs the whole chain: the session's LV2 plugins, sounding like Qtractor, on a third less of the cycle than Qtractor
+- **Questions:**
+  1. Does Qtractor give TONE3000 an oversized maximum block, as rigd did in D83?
+  2. What pulled the clock to 1.3 GHz in D83's run 5?
+  3. Can rigd run the rest of the chain (gate, guitar match, whammy, wah, vibe, octaver, choruses,
+     solo echo, the harmony's pitch stages, the bus), sound like the rig, and stay ahead of Qtractor?
+- **Method:**
+  - **1, the block size:**
+    - Qtractor's source (`qtractorAudioEngine.cpp`, `qtractorClapPlugin.cpp`, git `c34136b`) activates a
+      CLAP plugin with the buffer as the minimum and `bufferSizeEx` as the maximum: max(1024, 2 × buffer).
+      At quantum 512 that maximum is 1024.
+    - rigd with `RIGD_MAX_FRAMES=1024` against 512, two alternating pairs (`d83/ab.sh`, 60 s each).
+      Raw: `d84/block-pwtop.csv`, `d84/block-thermal.csv`.
+  - **2, the clock:** `d84/clocklog.sh` reads, four times a second, everything a user can read about
+    why the CPU is slow:
+    - the busiest core's clock and the mean clock;
+    - the package temperature;
+    - the kernel's thermal throttle counts and throttled milliseconds;
+    - the battery's power and status (does the adapter run short on AC?);
+    - the MMIO RAPL long- and short-term limits (the embedded controller can move them);
+    - the fan.
+
+    `d84/sustain.sh` ran the rig (`qtractor_rig.py up`) for 5 minutes with it, plus `pw-top`
+    (raw: `d84/sustain-clock.csv`, `d84/sustain-pwtop.csv`). The RAPL energy counters and the MSR's perf-limit reasons need root.
+  - **3, the chain:**
+    - **Config:** `rig-host/export.py` reads `qtractor_rig.session_xml` and splits it into stages:
+      - the Heavy track's plugins before its Tuner Mute insert become `rigd-front`, run once for every
+        instance, as the session's inserts send them;
+      - each track's plugins between its last insert and TONE3000, and after its tails, run in that
+        instance's client;
+      - the Rig bus's chain runs in `rigd-bus`.
+    - **Hosting:** `rig-host/src/lv2.rs` runs each through lilv (livi 0.9) with the session's port
+      values and MIDI bindings, following Qtractor's `qtractorMidiControlObserver::setMidiValue` and
+      `qtractorSubject::safeValue`:
+      - linear or cubic-log over the lilv range;
+      - latch or toggle (Activate is index 1001, matched by name);
+      - hook or soft takeover;
+      - integer truncation;
+      - 14-bit CC pairs as `qtractorMidiRpn` assembles them;
+      - pitch bend;
+      - a mono plugin runs as two instances on the stereo track, as Qtractor does;
+      - a plugin switched back on is re-activated, which clears its buffers.
+    - **Parity** (`d84/parity.py`):
+      - The owner's DI goes through live Qtractor (`up(helper=False)`, speakers and guitar unlinked),
+        played by one `pw-play` node and recorded from `Qtractor:Rig/out_*` by one `pw-record` node.
+      - It is compared with rigd's offline render of the same DI under the same switches.
+      - Scenes:
+        - heavy and clean;
+        - "-dry" variants with the whammy and the clean chorus off, the two effects whose output depends
+          on when they started.
+      - A control: rigd live (`rigd run`, recorded the same way) against its own render.
+      - The session's own recorder isn't used: it stopped its take at about 9 s here.
+      - Raw: `d84/parity.csv`.
+    - **Performance:** `d83/ab.sh`, Qtractor (the full rig) and rigd (the full chain, `--silent`)
+      alternating, six 60 s runs. rigd's critical path is `rigd-front` + the slowest instance +
+      `rigd-bus`. Raw: `d84/pwtop.csv`, `d84/thermal.csv`.
+- **Result:**
+  - **1, the block size:** 1024 costs the same as 512. Critical path 0.21 and 0.27 at 1024, against
+    0.29 and 0.28 at 512. Clean B/Q 0.19–0.25 against 0.27. Qtractor's maximum isn't what makes it slow.
+    These runs also show rigd's run-to-run spread, about 0.20–0.29 for the TONE3000-only build, wider
+    than D83's two 0.20s.
+  - **2, the clock:** no collapse in 5 minutes.
+
+    | | Result |
+    |---|---|
+    | Qtractor dropouts | 0 |
+    | Qtractor B/Q (mean / max) | 0.46 / 0.59 |
+    | Busiest core below 2.5 GHz | never |
+    | Temperature max | 87 °C |
+    | Throttle events | 0 |
+    | RAPL limits | steady at 42 / 55 W |
+    | Battery on AC | never discharged |
+
+    D83's collapse came in a run that started at 73 °C after back-to-back runs; this one started cooler.
+  - **3, the sound:** against rigd's render (RMS in dB; bands < 250 Hz, 250 Hz–2.5 kHz, > 2.5 kHz):
+
+    | take | RMS diff | worst band diff | correlation |
+    |---|---|---|---|
+    | rigd live, heavy (control) | 0.01 | 0.06 | 0.93 |
+    | Qtractor heavy | 0.08 | 0.23 | 0.92 |
+    | Qtractor heavy-dry | 0.08 | 0.22 | 0.93 |
+    | Qtractor clean | 0.04 | 0.17 | 0.47 |
+    | Qtractor clean-dry | 0.14 | 0.31 | 0.78 |
+
+    - Nothing nulls deeper than −8.7 dB, the control included.
+    - Aligned to 1/16 sample, the residual is −24 dB below 250 Hz but as loud as the signal above 1 kHz.
+    - The best lag wanders by about 5 samples across a take (16606–16612 for Qtractor, 16090–16105 for
+      rigd live): the `pw-play`/`pw-record` streams resample adaptively.
+    - With the chorus on, clean's correlation falls to 0.47 (its LFO starts at a different phase).
+  - **3, the performance:** six alternating runs, no dropouts in any.
+
+    | run | host | critical path mean / max | temp mean / max | throttle count rise |
+    |---|---|---|---|---|
+    | 1 | Qtractor | 0.48 / 0.51 | 67 / 74 °C | 0 |
+    | 2 | rigd | 0.30 / 0.33 | 69 / 73 °C | 0 |
+    | 3 | Qtractor | 0.46 / 0.50 | 70 / 79 °C | 0 |
+    | 4 | rigd | 0.32 / 0.33 | 70 / 78 °C | 0 |
+    | 5 | rigd | 0.30 / 0.35 | 83 / 100 °C | 16586 |
+    | 6 | Qtractor | 0.46 / 0.51 | 76 / 83 °C | 14 |
+
+    - rigd's stages (B/Q mean / max):
+      - front 0.01 / 0.04 and bus 0.01 / 0.01;
+      - heavy 0.13–0.16 / 0.24, clean 0.27 / 0.33 and harmony 0.09–0.13 / 0.16.
+
+      The clean instance is still the critical path, and the LV2 chain adds about 0.03–0.10 to D83's
+      TONE3000-only figure.
+    - Run 5 is a stress test nobody planned. Some load outside the rig held every core near 3.9 GHz. The package
+      reached 100 °C, and the kernel's throttle count rose by 16586. The mean clock dipped to 1.8 GHz for
+      a second. rigd held a 0.35 worst cycle and dropped nothing.
+- **Conclusion:**
+  - Qtractor's 1024 maximum isn't an easy win.
+  - The clock collapse didn't come back in 5 calm minutes, nor in performance run 5's
+    100 °C burst, so its cause is still open. The logger is
+    ready for a hot run.
+  - rigd now runs the whole audio path from the session itself, and sounds like the rig within what
+    this capture resolves. Against Qtractor it lands at the same distance as against its own render.
+  - It does so on 0.30–0.32 of the cycle (worst 0.35) against Qtractor's 0.46–0.48 (worst 0.51).
+    That leaves about 0.65 of the cycle as headroom against Qtractor's 0.5, and it held through a 100 °C
+    throttling burst.
+  - Next: record and MMC in rigd, then GuitarMood driving it, so rigd can replace Qtractor on stage.
+- **Not measured:**
+  - **Parity:**
+    - a sample-exact null: that needs a capture that doesn't resample, such as a JACK file player
+      and recorder;
+    - harmony, which plays mixed with heavy behind a non-linear limiter;
+    - the switches' behaviour live (rigd's live MIDI from the FCB router; only `render`'s messages and
+      unit tests cover it);
+    - the LSP plugins' saved UI state (`configs`), which rigd doesn't restore.
+  - **Performance:** a played guitar, every effect switched on, and a run long or hot enough to catch
+    a clock collapse.
