@@ -14,7 +14,7 @@ from the FCB router. It is a bench, not the rig: GuitarMood, recording and the r
 uv run rig-host/export.py                 # ~/Music/fcb-rig/rigd/{config.json, heavy,clean,harmony.t3kb}
 cd rig-host && cargo build --release
 target/release/rigd run ~/Music/fcb-rig/rigd/config.json [--silent] [-v]
-target/release/rigd render ~/Music/fcb-rig/rigd/config.json heavy di.wav out.wav [PC]
+target/release/rigd render ~/Music/fcb-rig/rigd/config.json heavy di.wav out.wav [B0:76:00 ...]  # MIDI first
 cargo test
 ```
 

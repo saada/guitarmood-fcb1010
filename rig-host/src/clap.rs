@@ -368,18 +368,19 @@ impl Processor {
         }
     }
 
-    /// Process one block: `input` (mono) goes to both channels of the main input, the main output's
-    /// first two channels come back in `out_l` / `out_r`. Events must be queued in time order.
-    pub fn process(&mut self, input: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-        let n = input.len();
+    /// Process one block: the stereo pair goes to the main input (its first two channels; any more
+    /// get the left), the main output's first two channels come back in `out_l` / `out_r`. Events
+    /// must be queued in time order.
+    pub fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+        let n = in_l.len();
         unsafe {
             if !self.started {
                 self.started = ((*self.plugin).start_processing.unwrap())(self.plugin);
             }
             for (i, port) in self.bufs.iter_mut().enumerate() {
-                for ch in port.iter_mut() {
+                for (c, ch) in port.iter_mut().enumerate() {
                     if i == 0 {
-                        ch[..n].copy_from_slice(input);
+                        ch[..n].copy_from_slice(if c == 1 { in_r } else { in_l });
                     } else if i < self.n_in {
                         ch[..n].fill(0.0);
                     }
