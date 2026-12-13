@@ -3947,3 +3947,33 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   root), a lighter NAM capture, external cooling, and a run with the guitar played (NAM's cost doesn't
   depend on the signal, but GuitarMood's UI adds load). Each would add headroom against the rare
   dropout that remains.
+
+## D82 — The three TONE3000s in parallel: one client each nearly halves the cycle's worst case
+- **Question:** D25 found every TONE3000 instance runs one after another in Qtractor's one realtime
+  thread, with 11 cores idle. If each instance is its own audio client, PipeWire runs them on separate
+  cores in the same cycle. How much of the cycle does that give back?
+- **Method:** Carla 2.5.10 driven headless from its Python API (`d82/host.py`). Carla 2.5 has no CLAP,
+  so TONE3000 runs as VST3. Its state is the rig's own: `qtractor_rig.tone3000_state` for heavy (Maiden
+  Heavy), clean (Maiden Clean) and harmony (Maiden Harmony) (`d82/states.py`), wrapped as JUCE's VST3
+  chunk (`VC2!`, `<VST3PluginState><IComponent>`, JUCE base64: `d82/wrap.py`, checked by a round
+  trip). The plugin returns a state of the size it was given (the default is 5.5 kB). Quantum 512,
+  `performance` profile, no GuitarMood, no Qtractor. The Scarlett input is linked to each instance's
+  input, the outputs are left unlinked, and nothing is played. Two runs: 10 s settle, then 60 s (`d82/bench.sh`).
+  Carla mode 0 is one client, so the instances run in series like Qtractor. Mode 1 is one client per
+  plugin. "Finish" is W/Q + B/Q, when a client is done within the cycle (raw: `d82/pwtop.csv`,
+  `d82/thermal.csv`).
+- **Result:**
+
+  | 60 s | dropouts | B/Q mean / max (per client) | worst finish | temp mean / max | throttle events |
+  |---|---|---|---|---|---|
+  | one client (series) | 0 | 0.26 / 0.42 | **0.42** | 78.0 / 84 °C | 350 |
+  | one client each (parallel) | 0 | heavy 0.10 / 0.14, clean 0.17 / 0.22, harmony 0.09 / 0.12 | **0.23** | 77.7 / 84 °C | 280 |
+
+- **Conclusion:** in parallel the cycle is done when the slowest instance (the clean one) is done: the
+  worst case falls from 0.42 to 0.23 of the cycle, and the mean from 0.26 to about 0.17. That is
+  roughly twice the headroom against a clock dip, the failure D81 found on `balanced`. The parallel
+  clients' means add up to 0.36, more than the series 0.26, so the total work grows (more cores awake,
+  colder caches). The temperature didn't change in 60 s.
+- **Not measured:** the rig's other DSP (DAW tails, EQ, gate, the whammy) in either layout. Qtractor
+  with only these three instances, so Qtractor's own overhead against Carla's series 0.26 is unknown
+  (the full rig reads 0.46–0.51 in D81). A guitar played through it. A longer run for rare dropouts.
