@@ -3918,3 +3918,32 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
 - **Not measured:** whether the throttle spikes ever cause a heard dropout (none lined up here), or how
   `balanced` or a capped turbo changes Qtractor's B/Q and the throttle count. That needs a bench run
   with the owner off the rig.
+
+## D81 — Power profile for the rig: `performance` stays, `balanced` misses the deadline
+- **Question:** D80 saw the CPU throttle in turbo spikes on the `performance` profile. Would `balanced`
+  (15 W, 62–68 °C in games) give the rig zero dropouts by keeping it cool?
+- **Method:** the rig alone (`qtractor_rig.py up`: Qtractor and the helper, no GuitarMood, no input
+  played), quantum 512. One `pw-top -b` with a timestamp per row, and once a second the package
+  temperature, the sum of the kernel's `thermal_throttle` counters and the mean clock. 15 s settle,
+  60 s on `performance`, switch, 15 s settle, 60 s on `balanced`, then back. The throttle column of that
+  run was lost (no `bc`), so a second 60 s on `performance` after a 10 s settle reads it (raw:
+  `d81/pwtop.csv`, `d81/thermal.csv`).
+- **Result:**
+
+  | 60 s | Qtractor dropouts | B/Q mean / max | temp mean / max | mean clock | throttle events |
+  |---|---|---|---|---|---|
+  | performance | 0 | 0.46 / 0.58 | 86.7 / 97 °C | 3 361 MHz | (not read) |
+  | balanced | 370 | 0.72 / 1.28 | 68.2 / 72 °C | 2 210 MHz | (not read) |
+  | performance, again | 1 | 0.51 / 0.58 | 83.5 / 90 °C | ~3 300 MHz | 224, in 10 of 59 s |
+
+  The one dropout of the second `performance` run fell 3 s before one throttle burst and 11 s after the
+  last, with Qtractor at 0.57: it doesn't line up with a throttle.
+- **Conclusion:** keep `performance`. On `balanced` the clock drops to about 2.2 GHz and Qtractor needs
+  more than its whole cycle (B/Q above 1), so it drops out constantly. The rig's real margin is clock:
+  Qtractor uses about half of each 10.7 ms cycle at about 3.4 GHz, so anything that holds the clock
+  near 2.2 GHz breaks it. Short throttle bursts on `performance` happen every few seconds without lining
+  up with a dropout.
+- **Not measured:** a turbo cap between the two (say 3.0 GHz through `scaling_max_freq`, which needs
+  root), a lighter NAM capture, external cooling, and a run with the guitar played (NAM's cost doesn't
+  depend on the signal, but GuitarMood's UI adds load). Each would add headroom against the rare
+  dropout that remains.
