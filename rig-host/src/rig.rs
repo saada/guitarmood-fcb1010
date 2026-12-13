@@ -383,7 +383,7 @@ mod tests {
     fn the_limiter_is_rigsims_limiter_streamed() {
         // rigsim.limiter_gain, written out: g[i] = min(need[i..=i+la]) then the release, on y[i].
         let (rate, la) = (48000.0f32, 72usize);
-        let x: Vec<f32> = (0..4000).map(|i| ((i as f32 * 0.07).sin() * if (1000..1100).contains(&i) { 3.0 } else { 0.5 })).collect();
+        let x: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.07).sin() * if (1000..1100).contains(&i) { 3.0 } else { 0.5 }).collect();
         let thr = 10f32.powf(-1.0 / 20.0);
         let need: Vec<f32> = x.iter().map(|v| if v.abs() > thr { thr / v.abs() } else { 1.0 }).collect();
         let a = (-1.0 / (0.01 * rate)).exp();

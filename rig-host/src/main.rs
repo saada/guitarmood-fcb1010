@@ -25,6 +25,7 @@ use anyhow::{bail, Context, Result};
 use rig::{Ccs, Config, Controls, InstanceCfg, Limiter, Ramp, Tail};
 
 const MAX_FRAMES: usize = 8192;
+const RENDER_BLOCK: usize = 512; // the rig's quantum
 const TAIL_BLOCK: usize = 512; // uniform partitions: the same work every cycle, no bursts (D25)
 const RATE: u32 = 48000;
 // The Rig bus's limiter: x42 dpl at -1 dBTP, 10 ms release in the session; rigsim's stand-in looks
@@ -164,6 +165,9 @@ struct InstanceHandler {
     midi: jack::Port<jack::MidiIn>,
     quit: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
+    /// The block TONE3000 was activated with: the client's buffer size. A longer cycle is processed
+    /// in blocks of this size (CLAP allows no more than the activated maximum).
+    block: usize,
 }
 
 impl jack::ProcessHandler for InstanceHandler {
@@ -179,12 +183,14 @@ impl jack::ProcessHandler for InstanceHandler {
             return jack::Control::Continue;
         }
         for ev in self.midi.iter(ps) {
-            self.chain.midi(ev.time, ev.bytes);
+            self.chain.midi(ev.time.min(self.block as u32 - 1), ev.bytes); // events go with the first block
         }
         let input = self.input.as_slice(ps);
         let l = self.out_l.as_mut_slice(ps);
         let r = self.out_r.as_mut_slice(ps);
-        self.chain.process(input, l, r, None);
+        for ((i, l), r) in input.chunks(self.block).zip(l.chunks_mut(self.block)).zip(r.chunks_mut(self.block)) {
+            self.chain.process(i, l, r, None);
+        }
         jack::Control::Continue
     }
 }
@@ -268,7 +274,10 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
         let me = format!("rigd-{}", inst.name);
         let c = client(&me)?;
         let mut plugin = load_plugin(cfg, inst, verbose)?;
-        plugin.activate(RATE as f64, MAX_FRAMES as u32)?;
+        // Activate with the real cycle, not MAX_FRAMES: TONE3000 sizes its work by the maximum block,
+        // and 8192 cost the clean instance about twice its B/Q (experiments D83).
+        let block = (c.buffer_size() as usize).clamp(32, MAX_FRAMES);
+        plugin.activate(RATE as f64, block as u32)?;
         let stopped = Arc::new(AtomicBool::new(false));
         let handler = InstanceHandler {
             chain: Chain::new(inst, &cfg.ccs, &plugin)?,
@@ -278,6 +287,7 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
             midi: c.register_port("midi_in", jack::MidiIn::default())?,
             quit: quit.clone(),
             stopped: stopped.clone(),
+            block,
         };
         let active = c.activate_async((), handler)?;
         let c = active.as_client();
@@ -316,7 +326,7 @@ fn run(cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
 fn render(cfg: &Config, name: &str, di: &str, out: &str, pc: Option<u8>, verbose: bool) -> Result<()> {
     let inst = cfg.instances.iter().find(|i| i.name == name).with_context(|| format!("no instance {name}"))?;
     let mut plugin = load_plugin(cfg, inst, verbose)?;
-    plugin.activate(RATE as f64, MAX_FRAMES as u32)?;
+    plugin.activate(RATE as f64, RENDER_BLOCK as u32)?; // the live rig's cycle, as `run` does
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin)?;
     let mut bus = Bus::new(&cfg.ccs);
     let (chans, rate) = rig::read_wav(Path::new(di))?;
@@ -339,8 +349,8 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, pc: Option<u8>, verbose
         let worker = s.spawn(|| {
             no_denormals();
             let (mut l, mut r) = (vec![0.0f32; input.len()], vec![0.0f32; input.len()]);
-            for (i, src) in input.chunks(512).enumerate() {
-                let at = i * 512;
+            for (i, src) in input.chunks(RENDER_BLOCK).enumerate() {
+                let at = i * RENDER_BLOCK;
                 let (bl, br) = (&mut l[at..at + src.len()], &mut r[at..at + src.len()]);
                 chain.process(src, bl, br, Some(true)); // offline it always hears the DI, whatever its role
                 bus.process(bl, br);

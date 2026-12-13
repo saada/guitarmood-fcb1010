@@ -3977,3 +3977,98 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
 - **Not measured:** the rig's other DSP (DAW tails, EQ, gate, the whammy) in either layout. Qtractor
   with only these three instances, so Qtractor's own overhead against Carla's series 0.26 is unknown
   (the full rig reads 0.46–0.51 in D81). A guitar played through it. A longer run for rare dropouts.
+
+## D83 — rigd, a Rust host for the three TONE3000s: 0.20 of the cycle against Qtractor's 0.47
+- **Question:** D82 showed the three TONE3000 instances in parallel nearly halve the cycle's worst
+  case, but through Carla (VST3) and without the rig's tails, volume or limiter. Can a small native
+  host, `rig-host/` (`rigd`), carry the rig's audio path that way, sound the same, and beat Qtractor live?
+- **Method:**
+  - **rigd** (Rust) loads `~/.clap/TONE3000.clap`, with each instance's state built by
+    `qtractor_rig.tone3000_state` (`rig-host/export.py`). Each instance is its own JACK client,
+    `rigd-heavy`, `rigd-clean` and `rigd-harmony`, carrying the DAW tails (uniform 512-frame FFT
+    convolution).
+  - The FCB router's CCs drive the scene select, tuner mute, harmony toggle and tails. A `rigd-bus`
+    client after the instances applies the EXP volume and rigsim's −1 dBFS limiter.
+  - **Offline:** `rigd render` against rigsim on `di-ref.wav`.
+  - **Live:** `d83/ab.sh` runs hosts one after another, on `performance` at quantum 512, with nobody playing.
+    Each run first cools the CPU to under 65 °C (3 minutes at most), settles 10 s, then records
+    60 s of `pw-top -b` and, every second, the temperature, the kernel's throttle counters and the
+    mean clock.
+    - Qtractor is the full rig, `qtractor_rig.py up` with the helper.
+    - rigd runs `--silent`, its outputs unlinked.
+    - Carla is D82's harness, one client per VST3 instance.
+  - **Critical path:** the work that must finish within the cycle. For Qtractor it's its W/Q + B/Q.
+    For Carla it's its slowest client's. For rigd it's the slowest instance's plus the bus's, because
+    the bus waits for the instances. pw-top's WAIT counts from when a node is woken, so the chain is summed.
+  - `d83/summ.py` turns the logs into `d83/pwtop.csv` and `d83/thermal.csv`. A run is named
+    `set/n-host`; host `q` is Qtractor, `r` rigd, `c` Carla.
+- **Result:**
+  - **Offline:** heavy and harmony null against rigsim at −126 dB. Clean matches rigsim's RMS and
+    three bands to 0.0 dB. Its null is only −49 dB, and two renders from the same binary differ by
+    −51 dB too, so something in the clean preset varies run to run.
+  - **Qtractor against rigd, alternating**, the first rigd build, which activated TONE3000 with an
+    8192-frame maximum block:
+
+    | 60 s (set `ab`) | dropouts | critical path mean / max | temp mean / max | throttle events |
+    |---|---|---|---|---|
+    | 1 Qtractor | 0 | 0.48 / 0.58 | 82 / 97 °C | 364 |
+    | 2 rigd | 0 | 0.40 / 0.46 | 80 / 93 °C | 210 |
+    | 3 Qtractor | 0 | 0.47 / 0.53 | 78 / 88 °C | 14 |
+    | 4 rigd | 0 | 0.32 / 0.46 | 83 / 92 °C | 280 |
+    | 5 rigd (started at 73 °C) | 14 | 0.38 / 0.84 | 86 / 95 °C | 2514 |
+    | 6 Qtractor (started at 70 °C) | 1 | 0.46 / 0.56 | 85 / 99 °C | 2558 |
+
+    - Run 5's 14 dropouts all came at 55–56 s. The mean clock fell from about 3.8 GHz to
+      1.3–1.6 GHz for four seconds (53–56 s), and all three instances slowed together, heavy and clean
+      from 0.25–0.30 to 0.81.
+    - The kernel's throttle counters didn't move during that dip, so it was most likely a power
+      limit, not a thermal throttle. The drops log (D80) reads only those counters, so it wouldn't
+      name this cause.
+    - Run 6's one Qtractor dropout, at 54 s, has no clock dip around it. pw-top samples one cycle a
+      second, so it can't show the cycle that dropped.
+  - **Carla against rigd, alternating** (set `abc`): Carla's critical path was 0.12 and 0.17, and
+    rigd's 0.39 and 0.28. Per instance, rigd took about twice Carla's B/Q: clean 0.36 and 0.26 against
+    0.11 and 0.16.
+  - **What it isn't:**
+    - **The input:** Carla's script links the Scarlett's input 1, the rig input 2. rigd on input 1
+      read the same as on input 2 (sets `in1`, `in2`: clean 0.36 and 0.29).
+    - **TONE3000's `multiCore` worker pool:** off, in a sandboxed copy of its preferences, rigd got
+      worse (set `multicore-off`).
+      - The critical path was 0.61 mean, and there were 78 dropouts.
+      - Two cells read `+++`, B/Q over 1.
+      - Each instance thread ran at about 60 % CPU.
+      - The sound is the same: a harmony render with `multiCore` off nulls at −182 dB.
+      - So the pool stays on.
+    - **The tails:** set `tails-off` read heavier than `tails-on` (0.48 against 0.33), but it ran
+      straight after it, at 84 °C mean against 75 °C. The tails' cost is lost in the heat.
+  - **It is the maximum block:** rigd activated TONE3000 with `max_frames_count` 8192, while Carla
+    passes the real 512. With the client's buffer size instead (sets `max8192-n` against `maxq-n`,
+    alternating, both pairs alike):
+
+    | 60 s | critical path mean / max | heavy | clean | harmony |
+    |---|---|---|---|---|
+    | activated at 8192 | 0.36–0.37 / 0.42–0.43 | 0.22 | 0.33–0.35 | 0.14–0.18 |
+    | activated at 512 | **0.20 / 0.22** | 0.15 | 0.18 | 0.08–0.10 |
+
+    The heavy, clean and harmony columns are the B/Q means. Renders at 8192 and at 512 null at
+    −128 dB (heavy) and −182 dB (harmony). Clean differs at −52 dB, inside its own run-to-run spread.
+- **Conclusion:**
+  - rigd now carries the three TONE3000s, their tails, the volume pedal and the limiter in 0.20 of the
+    cycle (max 0.22), where Qtractor's full rig takes 0.46–0.48 (max 0.53–0.58). That's about 2.4× the
+    headroom, at Carla's per-instance cost.
+  - **TONE3000 sizes its work by the host's maximum block,** so a host must activate it with the real
+    cycle. Carla does that, and Qtractor's activation is unknown.
+  - The dropouts that remain on this laptop come from the clock, not from any host. A dip to 1.3 GHz
+    took every instance past 0.8. At 0.20 rigd has room for a dip about twice as deep as at 0.40, but
+    a long enough collapse would still drop.
+- **Not measured:**
+  - rigd's 0.20 against Qtractor in alternating runs: the 512 build ran only against the 8192 build,
+    whose Qtractor comparison was set `ab`.
+  - The rig's other DSP in rigd: the heavy track's gate, guitar-match EQ, whammy, wah, vibe, octaver,
+    chorus and solo echo; the clean chorus; the harmony pitch stages; the bus compressor.
+  - A guitar played through it, so NAM working on signal. Every run here is the input's noise floor.
+  - Whether Qtractor gives TONE3000 an oversized maximum block, which would be an easy win for the
+    current rig.
+  - What caused run 5's clock collapse (PL1/PL2 power limits, read through RAPL), and whether a turbo
+    cap stops it.
+  - Recording, MMC, GuitarMood with rigd, and a longer run for rare dropouts.
