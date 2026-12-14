@@ -110,10 +110,14 @@ it again only focuses the window, so there is never a second rig.
   tile (or pressing **↑/↓**) loads that bank's SW1. The FCB1010 itself can't be told what
   happened, so its display keeps its own bank, and GuitarMood marks the press "on screen".
   Toggles work from any bank on the pedal.
-- **Tuning:** the **TUNING A · A# · B · C · C#** buttons in the header (or **[ / ]**) shift the
-  whole rig from the guitar's B standard: TONE3000's input pitch shifter, −2 to +2 semitones,
-  on every preset and all three instances. The guitar stays in B and you play the same shapes.
-  A press writes the `*` row's `pitch_st` in `rigs/tone.csv` (so `tone3000.py build` and the
+- **Tuning:** **TUNING − 0 st +** in the header (or **[ / ]**) shifts the whole rig a semitone
+  per press, −12 to +12, from whatever the guitar is tuned to: TONE3000's input pitch shifter, on
+  every preset and all three instances. **0 is the shifter off**; click the number to go back
+  there. The guitar stays as it is and you play the same shapes: a C-standard six-string song on
+  the seven-string's top six strings (E standard) is **−4** (experiments D88). Presses add up
+  while the number pulses, and the total applies once they stop for a moment, so stepping to −4
+  restarts the rig once, not four times.
+  Applying it writes the `*` row's `pitch_st` in `rigs/tone.csv` (so `tone3000.py build` and the
   next rig start keep it), sets the two pitch params in every live preset and nothing else, then
   restarts the rig (the STARTING overlay, as at launch). The shifter is global and no Program
   Change moves it, so a rig start is the one thing that sets it (experiments D33). The FCB router
@@ -121,8 +125,8 @@ it again only focuses the window, so there is never a second rig.
   (wah, chorus, harmony, vibe) come back off, as at any start.
   GuitarMood then saves the session and checks each instance's pitch shifter: the button goes
   back to steady only when all three match, and the footer says which one missed if not. While
-  shifted, a yellow "C standard · pitch shifted" chip sits next to the key: the shifter adds
-  11–31 ms. B turns it off. A preset or `@tag` row with its own `pitch_st` keeps it.
+  shifted, a yellow "−4 semitones · pitch shifted" chip sits next to the key: the shifter adds
+  11–31 ms. 0 turns it off. A preset or `@tag` row with its own `pitch_st` keeps it.
 - **Whammy (a guitar with no tremolo):** a guitar profile with `"exp_a": "whammy"` (both Boden
   profiles) turns EXP A into a pitch pedal and SW6 into its on/off, in every bank. Picking the
   guitar switches it live, and the board shows SW6 as WHAMMY and EXP A as the pitch ("-7.0 st").

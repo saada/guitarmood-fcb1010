@@ -1,11 +1,13 @@
 """Guitar tuning for the whole rig: TONE3000's input pitch shifter, set from GuitarMood.
 
-The guitar stays in its own tuning (the JP70, B E A D G B E: rigs/README.md "Voicing, low B and
-tuning") and the rig shifts it, so A# standard is -1 semitone and C standard +1. The setting is
-the `*` row's `pitch_st` cell in rigs/tone.csv, so `tone3000.py build`, rigsim and the next rig
-start all agree with the button. A preset or @tag row with its own `pitch_st` keeps it (the "set"
-rule), as tone.csv does everywhere. The shifter adds 11-31 ms while it is on; B standard (0)
-turns it off.
+The guitar stays in its own tuning (seven strings, B E A D G B E: rigs/README.md "Voicing, low B
+and tuning") and the rig shifts it, in semitones: the TUNING − / + buttons step it one at a time,
+anywhere in tone.csv's -12..+12, and 0 is the shifter off. No note names: the owner thinks of a
+song's tuning against whatever the guitar is in (D88: "C standard" read as a six-string's is
+-4 from the seven-string's top six strings, where a button named C had moved the low B up to C).
+The setting is the `*` row's `pitch_st` cell in rigs/tone.csv, so `tone3000.py build`, rigsim and
+the next rig start all agree with the button. A preset or @tag row with its own `pitch_st` keeps
+it (the "set" rule), as tone.csv does everywhere. The shifter adds 11-31 ms while it is on.
 
 Applying it: the shifter is global in TONE3000 (an input stage before both chains), and no
 Program Change touches it: rewriting the presets and reloading them left every instance at its
@@ -23,25 +25,15 @@ from pathlib import Path
 
 from .board import qr, t3k
 
-NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-HOME = "B"  # the guitar's own low string: 0 semitones
-CHOICES = (-2, -1, 0, 1, 2)  # A, A#, B, C, C# standard: the shifter's sweet spot
 LOWEST, HIGHEST = -12, 12  # tone.csv's pitch_st range
 # TONE3000 instance label in the Qtractor session -> its MIDI channel (qtractor_rig.T3K_CHANNEL).
 INSTANCES = {"TONE3000 Heavy": qr.T3K_CHANNEL["heavy"], "TONE3000 Clean": qr.T3K_CHANNEL["clean"],
              "TONE3000 Harmony": qr.T3K_CHANNEL["harmony"]}
 
 
-def note(st):
-    return NOTES[(NOTES.index(HOME) + st) % 12]
-
-
 def name(st):
-    return f"{note(st)} standard"
-
-
-def choices():
-    return [{"st": st, "note": note(st), "name": name(st)} for st in CHOICES]
+    """The rig's shift, for the status line and the pitch-shifted chip."""
+    return "no pitch shift" if not st else f"{st:+d} semitone{'' if abs(st) == 1 else 's'}"
 
 
 def current(path=None):

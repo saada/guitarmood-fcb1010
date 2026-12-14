@@ -7,10 +7,11 @@ from guitarmood import retune
 from guitarmood.board import qr, t3k
 
 
-def test_names_count_from_the_guitars_b():
-    assert [c["name"] for c in retune.choices()] == \
-        ["A standard", "A# standard", "B standard", "C standard", "C# standard"]
-    assert retune.name(-1) == "A# standard" and retune.name(1) == "C standard"
+def test_the_shift_is_named_in_semitones():
+    """No note names (D88): the TUNING buttons step semitones from the guitar's own tuning."""
+    assert retune.name(0) == "no pitch shift" and retune.name(-1) == "-1 semitone"
+    assert retune.name(-4) == "-4 semitones" and retune.name(12) == "+12 semitones"
+    assert (retune.LOWEST, retune.HIGHEST) == (-12, 12)
 
 
 @pytest.fixture
@@ -126,7 +127,7 @@ def test_retune_restarts_the_rig_and_checks_it(sheet, monkeypatch):
     eng._retune(-1)
     assert steps == [("set", -1), "down", "up", "save"]
     pitch = [s["pitch"] for s in statuses if "pitch" in s]
-    assert pitch[0]["phase"] == "applying" and (pitch[-1]["phase"], pitch[-1]["name"]) == ("live", "A# standard")
+    assert pitch[0]["phase"] == "applying" and (pitch[-1]["phase"], pitch[-1]["name"]) == ("live", "-1 semitone")
     assert any(s.get("engine") == "starting" for s in statuses), "the overlay says the rig is restarting"
     assert "rigRestarted" in statuses[-1]
 

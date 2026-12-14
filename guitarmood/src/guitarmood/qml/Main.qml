@@ -79,11 +79,23 @@ Window {
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing || notesPanel.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
-    function retune(step) {  // [ and ]: one choice down / up
-        if (!pitch) return
-        const sts = pitch.choices.map(c => c.st)
-        const i = sts.indexOf(pitch.st) + step
-        if (i >= 0 && i < sts.length) rig.setTuning(sts[i])
+    // TUNING − / + and [ / ]: each press moves the shift a semitone, and the total goes to the rig
+    // once the presses settle (every change restarts the rig, so never one restart per press)
+    property var pendingSt: null
+    function retuneTo(st) {
+        if (!pitch || pitch.phase === "applying") return
+        pendingSt = Math.max(pitch.lowest, Math.min(pitch.highest, st))
+        retuneTimer.restart()
+    }
+    function retune(step) { if (pitch) retuneTo((pendingSt !== null ? pendingSt : pitch.st) + step) }
+    Timer {
+        id: retuneTimer
+        interval: 900
+        onTriggered: {
+            const st = win.pendingSt
+            win.pendingSt = null
+            if (st !== null && st !== win.pitch.st) rig.setTuning(st)
+        }
     }
     function pitchLine() {
         if (!pitch) return ""
@@ -359,8 +371,9 @@ Window {
                     TuningPicker {
                         id: tuningPicker
                         anchors.verticalCenter: parent.verticalCenter
-                        pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
-                        onPicked: st => rig.setTuning(st)
+                        pitch: win.pitch; pending: win.pendingSt; c: win.c; u: win.u; fontFamily: rig.font
+                        onStepped: d => win.retune(d)
+                        onReset: win.retuneTo(0)
                     }
                     }
                     Item {
@@ -864,9 +877,10 @@ Window {
             Layout.fillWidth: true
             spacing: 8 * win.u
             TuningPicker {
-                pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
+                pitch: win.pitch; pending: win.pendingSt; c: win.c; u: win.u; fontFamily: rig.font
                 showLabel: false
-                onPicked: st => rig.setTuning(st)
+                onStepped: d => win.retune(d)
+                onReset: win.retuneTo(0)
             }
             GuitarChip {
                 guitars: rig.guitars; c: win.c; u: win.u; fontFamily: rig.font
