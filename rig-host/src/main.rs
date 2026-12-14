@@ -69,6 +69,9 @@ impl Stage {
         if verbose {
             for s in &slots {
                 println!("rigd:   {} ({})", s.label, if s.active { "on" } else { "off" });
+                for b in s.bindings() {
+                    println!("rigd:     {b}");
+                }
             }
         }
         Ok(Stage(slots))

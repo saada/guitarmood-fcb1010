@@ -97,8 +97,12 @@ impl Host {
             m.toggled = lp.has_property(&toggled);
             m.integer = lp.has_property(&integer);
             let r = lp.range();
-            m.min = r.minimum.as_ref().and_then(|n| n.as_float()).unwrap_or(0.0);
-            m.max = r.maximum.as_ref().and_then(|n| n.as_float()).unwrap_or(1.0);
+            // A bound may be an integer literal (`lv2:minimum -24`), which lilv 0.3's `as_float`
+            // reads as None: that left such a port at 0..1, and the Whammy's centre pitch bend set
+            // +0.5 st, a quarter tone sharp (experiments D88). lilv's C API reads both, as Qtractor does.
+            let number = |n: &livi::lilv::node::Node| n.as_float().or_else(|| n.as_int().map(|i| i as f32));
+            m.min = r.minimum.as_ref().and_then(number).unwrap_or(0.0);
+            m.max = r.maximum.as_ref().and_then(number).unwrap_or(1.0);
         }
         let mut insts = Vec::new();
         for _ in 0..n {
@@ -290,6 +294,17 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// "port 2 (pitchbend) -24..24" for each MIDI-bound port: what a controller spans (`-v`).
+    pub fn bindings(&self) -> Vec<String> {
+        self.binds
+            .iter()
+            .filter_map(|b| match b.target {
+                Target::Port(i) => Some(format!("port {i} ({:?}) {}..{}", b.kind, self.ports[i].min, self.ports[i].max)),
+                Target::Activate => None,
+            })
+            .collect()
+    }
+
     /// One MIDI message: whatever bindings it drives. Realtime-safe.
     pub fn midi(&mut self, msg: &[u8]) {
         for k in 0..self.binds.len() {
@@ -387,6 +402,26 @@ mod tests {
             target: Target::Activate, kind: Kind::Cc, channel: 0, cc: 20, log: false, invert: false, hook, latch,
             midi_value: 0.0, synced: false, msb: None, lsb: None,
         }
+    }
+
+    /// D88: a range written as integers (`lv2:minimum -24`) is that range, not 0..1. The Whammy
+    /// read 0..1 and sat a quarter tone sharp at its centre pitch bend. Needs the plugin installed.
+    #[test]
+    fn an_integer_range_is_read_as_its_numbers() {
+        let host = Host::new(512).unwrap();
+        let cfg: SlotCfg = serde_json::from_value(serde_json::json!({
+            "uri": "http://moddevices.com/plugins/mod-devel/SpliceShifter", "label": "Whammy", "activated": true,
+            "bindings": [{"port": 2, "kind": "pitchbend", "channel": 0, "cc": 0, "hook": true}]
+        }))
+        .unwrap();
+        let Ok(mut slot) = host.slot(&cfg, 48000.0) else {
+            eprintln!("SpliceShifter isn't installed: skipped");
+            return;
+        };
+        assert_eq!(slot.bindings(), ["port 2 (PitchBend) -24..24"]);
+        slot.midi(&[0xE0, 0x00, 0x40]); // the router's rest: the centre
+        let pitch = slot.insts[0].control_input(PortIndex(2)).unwrap();
+        assert!(pitch.abs() < 0.01, "centre pitch bend set {pitch} st");
     }
 
     #[test]

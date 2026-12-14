@@ -4345,3 +4345,48 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - a played guitar and a real FCB on rigd;
   - a Shorts-bank Take with the practice player and the cameras (`practice.QtractorTransport`'s
     MMC and Record Print links are checked in D85, the player and cameras are not).
+
+## D88 — rigd read integer port ranges as 0..1: the Whammy sat a quarter tone sharp
+
+**Question.** With the Boden plugged in, the owner said the rig sounded off in every tuning,
+even after retuning the strings to B and picking B in GuitarMood. Is the rig shifting the pitch?
+
+**Hypothesis.** TONE3000's pitch shifter was off in all 97 presets, so the shift, if any, comes
+from somewhere before the amps: the front stage (Guitar Gate, Guitar Match, Whammy).
+
+**Method.**
+- Live, without touching the rig: 20 s of the Scarlett input, `rigd-front`'s output and the rig
+  output, recorded side by side with three `pw-record` nodes linked by hand (removed after). The
+  pitch of each 512-sample hop came from GuitarMood's tuner estimator, front against input
+  (`d88/pitchcmp.py`).
+- Offline, `rigd render` of `di-ref.wav` through the live config, clean instance: the Whammy on
+  and off with no MIDI; the Pitch port set to fixed values; the router's rest messages
+  (pitch bend centre `E0 00 40`, CC 118 127, CC 115 127); a half-way pitch bend (4096).
+- Every MIDI-bound port's range as rigd reads it (`rigd render … -v` now prints them), with the
+  old reading built from the same commit, and diffed.
+
+**Result** (`d88/pitch.csv`, `d88/ranges.csv`).
+- Live, the front raised the input by **+50.0 cents** (p10 +49.8, p90 +50.5, 609 hops): a steady
+  quarter tone sharp.
+- The splice shifter is clean and linear: on and off match to 0.0 cents with no MIDI; Pitch
+  ±0.003 st gives ±0.2 cents, 0.25 st gives +25.6, 1.0 st gives +100.3.
+- The router's rest messages gave **+50.8 cents** offline: reproduced.
+- The cause: lilv 0.3's `Node::as_float` returns None for an integer literal, so a port whose
+  range is written `lv2:minimum -24; lv2:maximum 24` fell back to 0..1. The centre pitch bend
+  (8192 of 16383) then set the Pitch port to 0.5 st instead of 0. Qtractor reads either kind of
+  literal, which is why the Qtractor rig never did this.
+- The same fallback hit the harmony: x42 fat1's Scale port (0..24) read as 0..1 on all three
+  harmony stages, so the song's scale CC could only pick scale 0 or 1 and the harmony played in
+  the wrong key. The Wah's 0..1 range reads the same either way. Every other bound port has
+  decimal literals and was right.
+- Fixed (an integer bound reads as its number): rest is **+0.1 cents**, and a half-way pitch
+  bend dives **−11.9 st** (−12 expected). The Rust test `an_integer_range_is_read_as_its_numbers`
+  loads the splice shifter and checks both.
+
+**Conclusion.** The rig was a quarter tone sharp whenever the Whammy stage was on (a guitar
+whose EXP A is a whammy, like the Boden) on rigd, so since rigd became the host (D87). The D85 end-to-end ran with
+the whammy off and never sent a harmony scale CC, so it couldn't see this. The tuning buttons
+(PR #102) were a real but separate fault: they changed what GuitarMood assumed, never the sound.
+
+**Not measured.** The harmony's key after the fix, played (only the range it reads now);
+a played session on the fixed rigd.
