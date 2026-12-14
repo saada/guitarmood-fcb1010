@@ -79,16 +79,15 @@ Window {
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing || notesPanel.typing
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
-    function retune(step) {  // [ and ]: the guitar's tuning, one standard down / up
-        const t = rig.guitars.tuning
-        if (!t) return
-        const sts = t.choices.map(c => c.st)
-        const i = t.st == null ? (step > 0 ? 0 : sts.length - 1) : sts.indexOf(t.st) + step
+    function retune(step) {  // [ and ]: one choice down / up
+        if (!pitch) return
+        const sts = pitch.choices.map(c => c.st)
+        const i = sts.indexOf(pitch.st) + step
         if (i >= 0 && i < sts.length) rig.setTuning(sts[i])
     }
     function pitchLine() {
         if (!pitch) return ""
-        if (pitch.phase === "error") return "⚠ pitch shift: " + pitch.detail
+        if (pitch.phase === "error") return "⚠ tuning: " + pitch.detail
         if (pitch.phase === "applying" || pitch.phase === "saved") return pitch.detail
         return ""
     }
@@ -360,9 +359,8 @@ Window {
                     TuningPicker {
                         id: tuningPicker
                         anchors.verticalCenter: parent.verticalCenter
-                        tuning: rig.guitars.tuning; pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
+                        pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
                         onPicked: st => rig.setTuning(st)
-                        onShiftOff: rig.setShift(0)
                     }
                     }
                     Item {
@@ -458,7 +456,7 @@ Window {
                                 Text {
                                     id: shiftText
                                     anchors.centerIn: parent
-                                    text: win.pitch ? "rig " + win.pitch.name + " · pitch shifted" : ""
+                                    text: win.pitch ? win.pitch.name + " · pitch shifted" : ""
                                     color: win.yellow
                                     font { family: rig.font; pixelSize: 13 * win.u; bold: true }
                                 }
@@ -866,10 +864,9 @@ Window {
             Layout.fillWidth: true
             spacing: 8 * win.u
             TuningPicker {
-                tuning: rig.guitars.tuning; pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
+                pitch: win.pitch; c: win.c; u: win.u; fontFamily: rig.font
                 showLabel: false
                 onPicked: st => rig.setTuning(st)
-                onShiftOff: rig.setShift(0)
             }
             GuitarChip {
                 guitars: rig.guitars; c: win.c; u: win.u; fontFamily: rig.font

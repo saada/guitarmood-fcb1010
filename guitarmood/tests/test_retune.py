@@ -7,30 +7,10 @@ from guitarmood import retune
 from guitarmood.board import qr, t3k
 
 
-def test_the_buttons_count_from_the_string_counts_own_standard():
-    t = retune.guitar_tuning({"strings": 7, "tuning": "B E A D G B E"})
-    assert [c["note"] for c in t["choices"]] == ["A", "A#", "B", "C", "C#"]
-    assert (t["st"], t["name"]) == (0, "B standard")
-    six = retune.guitar_tuning({"strings": 6, "tuning": "D G C F A D"})
-    assert [c["note"] for c in six["choices"]] == ["D", "D#", "E", "F", "F#"] and six["st"] == -2
-
-
-def test_c_standard_on_a_seven_string():
-    assert retune.standard(1, 7) == "C F A# D# G# C F"
-    t = retune.guitar_tuning({"strings": 7, "tuning": "C F A# D# G# C F"})
-    assert (t["st"], t["name"]) == (1, "C standard")
-    assert retune.offset("C F Bb Eb Ab C F") == 1  # flats read the same
-    assert retune.standard(0, 8) == "F# B E A D G B E" and retune.standard(0, 6) == "E A D G B E"
-
-
-def test_a_tuning_that_isnt_standard_lights_no_button():
-    t = retune.guitar_tuning({"strings": 7, "tuning": "A E A D G B E"})  # drop A
-    assert t["st"] is None and t["name"] == "A E A D G B E"
-    assert retune.guitar_tuning({})["tuning"] == "B E A D G B E"  # no tuning yet: plain standard
-
-
-def test_the_shifter_names_say_semitones():
-    assert retune.name(0) == "no pitch shift" and retune.name(-1) == "-1 semitone" and retune.name(2) == "+2 semitones"
+def test_names_count_from_the_guitars_b():
+    assert [c["name"] for c in retune.choices()] == \
+        ["A standard", "A# standard", "B standard", "C standard", "C# standard"]
+    assert retune.name(-1) == "A# standard" and retune.name(1) == "C standard"
 
 
 @pytest.fixture
@@ -146,7 +126,7 @@ def test_retune_restarts_the_rig_and_checks_it(sheet, monkeypatch):
     eng._retune(-1)
     assert steps == [("set", -1), "down", "up", "save"]
     pitch = [s["pitch"] for s in statuses if "pitch" in s]
-    assert pitch[0]["phase"] == "applying" and (pitch[-1]["phase"], pitch[-1]["name"]) == ("live", "-1 semitone")
+    assert pitch[0]["phase"] == "applying" and (pitch[-1]["phase"], pitch[-1]["name"]) == ("live", "A# standard")
     assert any(s.get("engine") == "starting" for s in statuses), "the overlay says the rig is restarting"
     assert "rigRestarted" in statuses[-1]
 
@@ -186,26 +166,3 @@ def test_a_fresh_start_installs_the_presets_first(monkeypatch):
     steps.clear()
     eng._bring_up()
     assert steps == ["up"] and any("presets not rebuilt" in s.get("warning", "") for s in statuses)
-
-
-def test_a_tuning_button_saves_the_guitars_tuning_and_moves_no_sound(monkeypatch):
-    """The owner tuned the strings to C: the button says so in the profile, the tuner restarts
-    on the new targets, and the rig is neither shifted nor restarted."""
-    from guitarmood import app as app_mod
-    calls = []
-    fake = type("Fake", (), {})()
-    fake.closing, fake.tuner = False, object()
-    fake._tuner = lambda on: calls.append(("tuner", on))
-    fake._refresh_guitars = lambda: calls.append("refresh")
-    fake._on_status = lambda patch: calls.append(patch)
-    fake.engine = type("E", (), {"retune": lambda self, st: calls.append(("retune", st))})()
-    guitars = app_mod.calibrate.guitars
-    guitars.save({"id": "boden", "name": "Boden", "strings": 7, "tuning": "B E A D G B E", "match": guitars.flat_match()})
-    guitars.set_active("boden")
-    app_mod.Bridge.setTuning(fake, 1)
-    assert guitars.active()["tuning"] == "C F A# D# G# C F"
-    assert retune.guitar_tuning(guitars.active())["name"] == "C standard"
-    assert calls == [("tuner", False), ("tuner", True), "refresh"]  # no ("retune", …): nothing restarts
-    calls.clear()
-    app_mod.Bridge.setTuning(fake, 1)  # already there: nothing at all
-    assert calls == []

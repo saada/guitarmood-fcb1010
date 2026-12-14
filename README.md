@@ -110,21 +110,19 @@ it again only focuses the window, so there is never a second rig.
   tile (or pressing **↑/↓**) loads that bank's SW1. The FCB1010 itself can't be told what
   happened, so its display keeps its own bank, and GuitarMood marks the press "on screen".
   Toggles work from any bank on the pedal.
-- **Tuning:** the **TUNING A · A# · B · C · C#** buttons in the header (or **[ / ]**) say what
-  the guitar plugged in is tuned to. Tune the strings, then press the matching button: it saves
-  that standard tuning (a seven-string in C: `C F A# D# G# C F`) as the guitar profile's
-  `tuning`, and the SW10 tuner and FILM IT's tuning check aim at it from then on. It moves no
-  sound, restarts nothing, and Ctrl+Z undoes it like any guitar change. A tuning that isn't a
-  standard (a drop tuning set in the profile) shows by name, with no button lit.
-- **Pitch shifter:** TONE3000's input pitch shifter is separate, and off unless something turns
-  it on: `pitch_st` in `rigs/tone.csv`, in semitones from whatever the guitar is in. A preset or
-  `@tag` row (the `eb` records, -1) keeps its own. The `*` row shifts the whole rig; while it
-  isn't 0, a yellow **shift +1 ✕** chip sits after the tuning buttons and a "pitch shifted" chip
-  next to the key, because the shifter adds 11–31 ms. Clicking the chip turns it off: GuitarMood
-  writes the `*` row and the two pitch params in every live preset, then restarts the rig (the
-  shifter is global and no Program Change moves it, experiments D33), presses the scene or song
-  you were on again, and checks each instance's shifter from the saved session. DAW toggles come
-  back off, as at any start.
+- **Tuning:** the **TUNING A · A# · B · C · C#** buttons in the header (or **[ / ]**) shift the
+  whole rig from the guitar's B standard: TONE3000's input pitch shifter, −2 to +2 semitones,
+  on every preset and all three instances. The guitar stays in B and you play the same shapes.
+  A press writes the `*` row's `pitch_st` in `rigs/tone.csv` (so `tone3000.py build` and the
+  next rig start keep it), sets the two pitch params in every live preset and nothing else, then
+  restarts the rig (the STARTING overlay, as at launch). The shifter is global and no Program
+  Change moves it, so a rig start is the one thing that sets it (experiments D33). The FCB router
+  reconnects by itself and GuitarMood presses the scene or song you were on again. DAW toggles
+  (wah, chorus, harmony, vibe) come back off, as at any start.
+  GuitarMood then saves the session and checks each instance's pitch shifter: the button goes
+  back to steady only when all three match, and the footer says which one missed if not. While
+  shifted, a yellow "C standard · pitch shifted" chip sits next to the key: the shifter adds
+  11–31 ms. B turns it off. A preset or `@tag` row with its own `pitch_st` keeps it.
 - **Whammy (a guitar with no tremolo):** a guitar profile with `"exp_a": "whammy"` (both Boden
   profiles) turns EXP A into a pitch pedal and SW6 into its on/off, in every bank. Picking the
   guitar switches it live, and the board shows SW6 as WHAMMY and EXP A as the pitch ("-7.0 st").

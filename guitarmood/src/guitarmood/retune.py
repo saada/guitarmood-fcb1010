@@ -1,15 +1,13 @@
-"""Guitar tuning: the tuning the guitar is in, and TONE3000's input pitch shifter.
+"""Guitar tuning for the whole rig: TONE3000's input pitch shifter, set from GuitarMood.
 
-The TUNING buttons say what the guitar plugged in is tuned to (its profile's `tuning`: the
-owner retunes the strings). They move no sound: the tuner, FILM IT's tuning check and the
-buttons follow the profile, and nothing restarts.
+The guitar stays in its own tuning (the JP70, B E A D G B E: rigs/README.md "Voicing, low B and
+tuning") and the rig shifts it, so A# standard is -1 semitone and C standard +1. The setting is
+the `*` row's `pitch_st` cell in rigs/tone.csv, so `tone3000.py build`, rigsim and the next rig
+start all agree with the button. A preset or @tag row with its own `pitch_st` keeps it (the "set"
+rule), as tone.csv does everywhere. The shifter adds 11-31 ms while it is on; B standard (0)
+turns it off.
 
-The pitch shifter is separate and off unless something turns it on: tone.csv's `pitch_st`, in
-semitones from whatever the guitar is in (a record tuned off standard, the `eb` tag, gets -1 as
-opt-in). The `*` row's cell shifts the whole rig; when it isn't 0 the buttons show it with an
-off button. The shifter adds 11-31 ms while it is on.
-
-Applying a shift: the shifter is global in TONE3000 (an input stage before both chains), and no
+Applying it: the shifter is global in TONE3000 (an input stage before both chains), and no
 Program Change touches it: rewriting the presets and reloading them left every instance at its
 old pitch (D33). Each instance takes the value when it starts, from the preset the session starts
 on, so GuitarMood restarts the rig (engine.Engine._retune) and then reads every instance's pitch
@@ -26,73 +24,24 @@ from pathlib import Path
 from .board import qr, t3k
 
 NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-FLATS = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
-STANDARD = (5, 5, 5, 4, 5)  # E A D G B E, each string's step up from the one below
-CHOICES = (-2, -1, 0, 1, 2)  # the buttons, from the string count's own standard (seven: A..C#)
+HOME = "B"  # the guitar's own low string: 0 semitones
+CHOICES = (-2, -1, 0, 1, 2)  # A, A#, B, C, C# standard: the shifter's sweet spot
 LOWEST, HIGHEST = -12, 12  # tone.csv's pitch_st range
 # TONE3000 instance label in the Qtractor session -> its MIDI channel (qtractor_rig.T3K_CHANNEL).
 INSTANCES = {"TONE3000 Heavy": qr.T3K_CHANNEL["heavy"], "TONE3000 Clean": qr.T3K_CHANNEL["clean"],
              "TONE3000 Harmony": qr.T3K_CHANNEL["harmony"]}
 
 
-# ---------------------------------------------------------------- the guitar's own tuning
-def pitch_class(note):
-    return NOTES.index(FLATS.get(note, note))
+def note(st):
+    return NOTES[(NOTES.index(HOME) + st) % 12]
 
 
-def steps(strings):
-    """Standard tuning's steps for `strings` strings (seven: 5 5 5 5 4 5, low B up)."""
-    return ((5,) * max(0, strings - 6) + STANDARD)[-(strings - 1):] if strings > 1 else ()
-
-
-def home(strings):
-    """The low string's pitch class in plain standard: six E, seven B, eight F#."""
-    return (40 - 5 * (strings - 6)) % 12
-
-
-def strings_of(guitar):
-    return int(guitar.get("strings") or len((guitar.get("tuning") or "").split()) or 7)
-
-
-def standard(st, strings=7):
-    """"C F A# D# G# C F": standard tuning `st` semitones from the string count's own."""
-    pc = (home(strings) + st) % 12
-    out = [NOTES[pc]]
-    for step in steps(strings):
-        pc = (pc + step) % 12
-        out.append(NOTES[pc])
-    return " ".join(out)
-
-
-def offset(tuning, strings=None):
-    """Semitones from the string count's own standard (-6..5), or None for a tuning that isn't
-    standard (drop D and the like)."""
-    names = (tuning or "").split()
-    strings = strings or len(names)
-    try:
-        pcs = [pitch_class(n) for n in names]
-    except ValueError:
-        return None
-    if len(pcs) != strings or any((b - a) % 12 != s for a, b, s in zip(pcs, pcs[1:], steps(strings))):
-        return None
-    return (pcs[0] - home(strings) + 6) % 12 - 6
-
-
-def guitar_tuning(guitar):
-    """What the TUNING buttons show for this guitar profile."""
-    strings = strings_of(guitar)
-    tuning = guitar.get("tuning") or standard(0, strings)
-    st = offset(tuning, strings)
-    name = f"{tuning.split()[0]} standard" if st is not None else tuning
-    choices = [{"st": c, "note": NOTES[(home(strings) + c) % 12], "tuning": standard(c, strings),
-                "name": f"{NOTES[(home(strings) + c) % 12]} standard"} for c in CHOICES]
-    return {"st": st, "name": name, "tuning": tuning, "strings": strings, "choices": choices}
-
-
-# ---------------------------------------------------------------- the pitch shifter
 def name(st):
-    """The rig's shift, for the status line."""
-    return "no pitch shift" if not st else f"{st:+d} semitone{'' if abs(st) == 1 else 's'}"
+    return f"{note(st)} standard"
+
+
+def choices():
+    return [{"st": st, "note": note(st), "name": name(st)} for st in CHOICES]
 
 
 def current(path=None):
