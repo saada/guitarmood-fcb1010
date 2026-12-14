@@ -477,6 +477,7 @@ class Bridge(QObject):
             self.rig.guitar = g.active()
             self._dirty = True
         self._guitarsv = {"active": active, "current": cur, "items": rows, "toneReference": tone_ref,
+                          "tuning": retune.guitar_tuning(next((it for it in items if it["id"] == active), items[0] if items else {})),
                           "calibration": self._calibv, "instructions": calibrate.INSTRUCTIONS, "error": error,
                           "noise": self._noisev, "noiseInstructions": calibrate.NOISE_INSTRUCTIONS,
                           "bands": calibrate.guitars.BAND_LABELS}
@@ -645,7 +646,28 @@ class Bridge(QObject):
 
     @Slot(int)
     def setTuning(self, st):
-        """A tuning button (or [ / ]): shift the whole rig st semitones from the guitar's own tuning."""
+        """A tuning button (or [ / ]): the guitar plugged in is now tuned to that standard, `st`
+        semitones from its string count's own. It goes into the guitar's profile, so the tuner,
+        FILM IT's check and the buttons follow. The sound doesn't move: no pitch shift, no restart."""
+        if self.closing or not retune.LOWEST <= st <= retune.HIGHEST:
+            return
+        guitar = calibrate.guitars.active()
+        want = retune.standard(st, retune.strings_of(guitar))
+        if guitar.get("tuning") == want:
+            return
+        try:
+            calibrate.guitars.save({**guitar, "tuning": want})
+        except Exception as e:  # noqa: BLE001 - a read-only folder: say so, keep playing
+            return self._on_status({"warning": f"saving the tuning: {e}"})
+        if self.tuner is not None:  # the tuner's targets follow at once
+            self._tuner(False)
+            self._tuner(True)
+        self._refresh_guitars()
+
+    @Slot(int)
+    def setShift(self, st):
+        """The pitch shifter (tone.csv's `*` row): shift the whole rig `st` semitones from the
+        guitar's own tuning. The buttons only offer 0 (off); it restarts the rig."""
         pitch = self._statusv["pitch"]
         if self.closing or pitch["phase"] == "applying" or not retune.LOWEST <= st <= retune.HIGHEST:
             return
@@ -653,7 +675,7 @@ class Bridge(QObject):
             return
         self._restore = self.where()  # the restart starts the session over: come back here after
         self._on_status({"pitch": {**pitch, "st": st, "name": retune.name(st), "phase": "applying",
-                                   "detail": f"retuning to {retune.name(st)}…"}})
+                                   "detail": f"pitch shift {retune.name(st)}…"}})
         self.engine.retune(st)
 
     def where(self):
@@ -735,7 +757,7 @@ class Bridge(QObject):
             st, phase, detail = retune.current(), "live", ""
         except Exception as e:  # noqa: BLE001 - a broken tone.csv: say so, never fail to open
             st, phase, detail = 0, "error", f"tone.csv: {e}"
-        return {"st": st, "name": retune.name(st), "phase": phase, "detail": detail, "choices": retune.choices()}
+        return {"st": st, "name": retune.name(st), "phase": phase, "detail": detail}
 
     def _on_status(self, patch):
         self._statusv = {**self._statusv, **patch}
