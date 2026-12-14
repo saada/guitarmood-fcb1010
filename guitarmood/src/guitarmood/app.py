@@ -737,7 +737,7 @@ class Bridge(QObject):
         except Exception as e:  # noqa: BLE001 - a broken tone.csv: say so, never fail to open
             st, phase, detail = 0, "error", f"tone.csv: {e}"
         return {"st": st, "name": retune.name(st), "phase": phase, "detail": detail,
-                "lowest": retune.LOWEST, "highest": retune.HIGHEST}
+                "lowest": retune.LOWEST, "highest": retune.HIGHEST, "instant": qr.rig_host.RIGD}
 
     def _on_status(self, patch):
         self._statusv = {**self._statusv, **patch}
@@ -747,6 +747,8 @@ class Bridge(QObject):
             self._goto = ""
             if bank.isdigit() and sw.isdigit():
                 QTimer.singleShot(1500, lambda: self.press(int(bank), int(sw)))
+        if "retunedLive" in patch:  # rigd retuned in place (D89): nothing restarted, nothing to go back to
+            self._restore = None
         if "rigRestarted" in patch:  # a fresh session: fresh board state, then back to where we were
             self.rig = RigState(self.board)
             self._dirty = True

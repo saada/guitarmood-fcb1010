@@ -16,8 +16,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::{
-    clap_event_header, clap_event_midi, clap_input_events, clap_output_events, CLAP_CORE_EVENT_SPACE_ID,
-    CLAP_EVENT_MIDI,
+    clap_event_header, clap_event_midi, clap_event_param_value, clap_input_events, clap_output_events, CLAP_CORE_EVENT_SPACE_ID,
+    CLAP_EVENT_MIDI, CLAP_EVENT_PARAM_VALUE,
 };
 use clap_sys::ext::audio_ports::{clap_audio_port_info, clap_host_audio_ports, clap_plugin_audio_ports, CLAP_EXT_AUDIO_PORTS};
 use clap_sys::ext::latency::{clap_host_latency, CLAP_EXT_LATENCY};
@@ -277,6 +277,37 @@ impl Plugin {
         }
     }
 
+    /// The plugin's parameters: (id, name, min, max, value now).
+    pub fn params(&self) -> Vec<(u32, String, f64, f64, f64)> {
+        use clap_sys::ext::params::{clap_param_info, clap_plugin_params};
+        unsafe {
+            let params = self.ext::<clap_plugin_params>(CLAP_EXT_PARAMS);
+            if params.is_null() {
+                return vec![];
+            }
+            (0..((*params).count.unwrap())(self.plugin))
+                .filter_map(|i| {
+                    let mut info: clap_param_info = std::mem::zeroed();
+                    if !((*params).get_info.unwrap())(self.plugin, i, &mut info) {
+                        return None;
+                    }
+                    let mut v = 0.0;
+                    ((*params).get_value.unwrap())(self.plugin, info.id, &mut v);
+                    let name = CStr::from_ptr(info.name.as_ptr()).to_string_lossy().into_owned();
+                    Some((info.id, name, info.min_value, info.max_value, v))
+                })
+                .collect()
+        }
+    }
+
+    /// The pitch shifter as the plugin has it now, in semitones (0 = off), if it has one.
+    pub fn pitch_st(&self) -> Option<i32> {
+        let params = self.params();
+        let get = |name: &str| params.iter().find(|q| q.1 == name).map(|q| q.4);
+        let (on, v) = (get("pitchEnabled")?, get("pitchSemitones")?);
+        Some(if on > 0.5 { (v * 48.0 - 24.0).round() as i32 } else { 0 })
+    }
+
     unsafe fn ext<T>(&self, id: &CStr) -> *const T {
         ((*self.plugin).get_extension.unwrap())(self.plugin, id.as_ptr()) as *const T
     }
@@ -391,7 +422,11 @@ impl Plugin {
     }
 
     pub fn processor(&self, max_frames: usize) -> Processor {
-        Processor::new(self.plugin, &self.inputs, &self.outputs, max_frames)
+        let mut p = Processor::new(self.plugin, &self.inputs, &self.outputs, max_frames);
+        let params = self.params();
+        let id = |name: &str| params.iter().find(|q| q.1 == name).map(|q| q.0);
+        p.pitch_ids = id("pitchEnabled").zip(id("pitchSemitones"));
+        p
     }
 }
 
@@ -411,19 +446,24 @@ impl Drop for Plugin {
 
 // ---------------------------------------------------------------- the audio side
 
-/// MIDI events for one process call, as CLAP sees them. Preallocated: pushing never allocates.
+/// Events for one process call, as CLAP sees them: parameter values (at frame 0, so first), then
+/// MIDI. Preallocated: pushing never allocates.
 struct EventList {
+    params: Vec<clap_event_param_value>,
     events: Vec<clap_event_midi>,
 }
 
 unsafe extern "C" fn events_size(list: *const clap_input_events) -> u32 {
-    (*((*list).ctx as *const EventList)).events.len() as u32
+    let l = &*((*list).ctx as *const EventList);
+    (l.params.len() + l.events.len()) as u32
 }
 unsafe extern "C" fn events_get(list: *const clap_input_events, index: u32) -> *const clap_event_header {
     let l = &*((*list).ctx as *const EventList);
-    match l.events.get(index as usize) {
-        Some(e) => &e.header,
-        None => ptr::null(),
+    let i = index as usize;
+    match (l.params.get(i), l.events.get(i.wrapping_sub(l.params.len()))) {
+        (Some(p), _) => &p.header,
+        (None, Some(e)) => &e.header,
+        _ => ptr::null(),
     }
 }
 unsafe extern "C" fn events_push(_list: *const clap_output_events, _e: *const clap_event_header) -> bool {
@@ -438,6 +478,8 @@ pub struct Processor {
     ptrs: Vec<Vec<*mut f32>>,
     n_in: usize,
     events: Box<EventList>,
+    /// TONE3000's `pitchEnabled` and `pitchSemitones` parameter ids, when the plugin has them.
+    pitch_ids: Option<(u32, u32)>,
     started: bool,
     steady: i64,
     pub errors: u64,
@@ -455,13 +497,40 @@ impl Processor {
             bufs,
             ptrs: vec![],
             n_in: inputs.len(),
-            events: Box::new(EventList { events: Vec::with_capacity(MAX_EVENTS) }),
+            events: Box::new(EventList { params: Vec::with_capacity(8), events: Vec::with_capacity(MAX_EVENTS) }),
+            pitch_ids: None,
             started: false,
             steady: 0,
             errors: 0,
         };
         p.ptrs = p.bufs.iter_mut().map(|port| port.iter_mut().map(|ch| ch.as_mut_ptr()).collect()).collect();
         p
+    }
+
+    /// Set the pitch shifter for the next `process`, live: on and at `st` semitones, or off at 0.
+    /// TONE3000's parameters are normalised: -24..24 st is 0..1. Realtime-safe.
+    pub fn pitch(&mut self, st: i32) {
+        let Some((enabled, semitones)) = self.pitch_ids else { return };
+        for (id, value) in [(semitones, (st as f64 + 24.0) / 48.0), (enabled, if st != 0 { 1.0 } else { 0.0 })] {
+            if self.events.params.len() < self.events.params.capacity() {
+                self.events.params.push(clap_event_param_value {
+                    header: clap_event_header {
+                        size: std::mem::size_of::<clap_event_param_value>() as u32,
+                        time: 0,
+                        space_id: CLAP_CORE_EVENT_SPACE_ID,
+                        type_: CLAP_EVENT_PARAM_VALUE,
+                        flags: 0,
+                    },
+                    param_id: id,
+                    cookie: ptr::null_mut(),
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key: -1,
+                    value: value.clamp(0.0, 1.0),
+                });
+            }
+        }
     }
 
     /// Queue one MIDI message (status, data1, data2) at a frame offset for the next `process`.
@@ -537,6 +606,7 @@ impl Processor {
             }
         }
         self.events.events.clear();
+        self.events.params.clear();
         self.steady += n as i64;
         let out = &self.bufs[self.n_in];
         out_l[..n].copy_from_slice(&out[0][..n]);

@@ -1,0 +1,9 @@
+recording_s_from,recording_s_to,median_cents_output_vs_front,hops,shift_set
+0,2,-394.0,24,-4 (rigd started there)
+2,4,-383.2,12,-4
+4,6,-188.4,40,-4 then 0 (sent at T0+5.013 s)
+6,8,+6.8,24,0
+8,10,-1.7,52,0
+10,12,+201.1,23,+2 (sent at T0+10.050 s)
+12,14,+199.4,32,+2
+14,16,+197.4,25,+2

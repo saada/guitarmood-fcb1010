@@ -80,7 +80,8 @@ Window {
                                    || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
     // TUNING − / + and [ / ]: each press moves the shift a semitone, and the total goes to the rig
-    // once the presses settle (every change restarts the rig, so never one restart per press)
+    // once the presses settle: within 200 ms on rigd, which retunes live (D89); after 900 ms on
+    // Qtractor, where every change restarts the rig (so never one restart per press)
     property var pendingSt: null
     function retuneTo(st) {
         if (!pitch || pitch.phase === "applying") return
@@ -90,7 +91,7 @@ Window {
     function retune(step) { if (pitch) retuneTo((pendingSt !== null ? pendingSt : pitch.st) + step) }
     Timer {
         id: retuneTimer
-        interval: 900
+        interval: win.pitch && win.pitch.instant ? 200 : 900
         onTriggered: {
             const st = win.pendingSt
             win.pendingSt = null

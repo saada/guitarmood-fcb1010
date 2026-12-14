@@ -1,0 +1,5 @@
+case,median_cents,p10_cents,p90_cents,hops
+clean starts at 0; retune -4 sent before the render,-401.7,-416.4,-385.2,65
+clean starts at -4 (state); retune 0 sent,+0.0,-0.0,+0.0,154
+clean starts at 0; retune -4 then PC 33 (I&W Clean) on its channel: 3rd quarter,-401.5,,,25
+clean state at -4 (restart path; D88),-401.7,-416.4,-385.2,65

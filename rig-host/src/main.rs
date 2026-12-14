@@ -26,7 +26,7 @@ mod recorder;
 mod rig;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -53,8 +53,17 @@ fn main() -> Result<()> {
             }).collect::<Result<Vec<_>>>()?;
             render(&Config::load(Path::new(cfg))?, inst, di, out, &midi, verbose)
         }
+        ["params", cfg, inst] => {
+            let cfg = Config::load(Path::new(cfg))?;
+            let inst = cfg.instances.iter().find(|i| i.name == *inst).with_context(|| format!("no instance {inst}"))?;
+            let plugin = load_plugin(&cfg, inst, verbose)?;
+            for (id, name, min, max, v) in plugin.params() {
+                println!("{id}\t{name}\t{min}..{max}\t{v}");
+            }
+            Ok(())
+        }
         _ => {
-            eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...]");
+            eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE");
             std::process::exit(2)
         }
     }
@@ -104,6 +113,8 @@ struct Chain {
     in_r: Vec<f32>,
     /// The state file's view of the inserts (Selector, Tuner Mute, Harmony In), on one instance.
     inserts: Option<[Arc<AtomicBool>; 3]>,
+    /// The state file's view of the pitch shifter (semitones, 0 = off), on one instance.
+    pitch: Option<Arc<AtomicI32>>,
 }
 
 impl Chain {
@@ -123,10 +134,19 @@ impl Chain {
             in_l: vec![0.0; MAX_FRAMES],
             in_r: vec![0.0; MAX_FRAMES],
             inserts: None,
+            pitch: None,
         })
     }
 
     fn midi(&mut self, time: u32, bytes: &[u8]) {
+        if let [midi::PITCH, v] = bytes {
+            let st = *v as i32 - 64;
+            self.proc.pitch(st); // GuitarMood's retune: TONE3000's shifter, live, no restart
+            if let Some(p) = &self.pitch {
+                p.store(st, Ordering::Relaxed);
+            }
+            return;
+        }
         let fx = self.controls.handle(bytes, &self.ccs, self.cfg.channel, self.cfg.tail_channel);
         if fx.forward {
             self.proc.midi(time, bytes);
@@ -311,6 +331,8 @@ struct Status {
     path: PathBuf,
     plugins: Vec<(String, Arc<AtomicBool>)>,
     inserts: [Arc<AtomicBool>; 3], // Selector, Tuner Mute, Harmony In
+    /// TONE3000's pitch shifter, in semitones (0 = off): what a retune confirms against.
+    pitch: Arc<AtomicI32>,
     rec: Arc<recorder::Shared>,
     last: String,
 }
@@ -337,6 +359,7 @@ impl Status {
         let v = serde_json::json!({
             "pid": std::process::id(),
             "plugins": plugins,
+            "pitch": self.pitch.load(Ordering::Relaxed),
             "armed": self.rec.armed.load(Ordering::Relaxed),
             "recording": self.rec.writing.load(Ordering::Relaxed),
             "take": files,
@@ -367,7 +390,8 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let tap = recorder::spawn(record_dir, RATE, mmc_rx, rec.clone())?;
     let inserts = [(); 3].map(|_| Arc::new(AtomicBool::new(false)));
     let mut status = Status {
-        path: cfg_path.with_file_name("state.json"), plugins: vec![], inserts: inserts.clone(), rec: rec.clone(), last: String::new(),
+        path: cfg_path.with_file_name("state.json"), plugins: vec![], inserts: inserts.clone(),
+        pitch: Arc::new(AtomicI32::new(0)), rec: rec.clone(), last: String::new(),
     };
 
     let front_client = client("rigd-front")?;
@@ -434,6 +458,8 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         status.watch(&mut chain.post);
         if k == 0 {
             chain.inserts = Some(inserts.clone()); // every instance follows the same switches
+            status.pitch.store(plugin.pitch_st().unwrap_or(0), Ordering::Relaxed); // as its state starts it
+            chain.pitch = Some(status.pitch.clone());
         }
         let handler = InstanceHandler {
             chain,

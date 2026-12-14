@@ -294,7 +294,7 @@ class Engine:
                     else:
                         self.tuner_proc = qr.set_tuning(arg, port, self.tuner_proc)
                 elif kind == "retune":
-                    self._retune(arg)
+                    self._retune(arg, port)
                 elif kind == "guitar":  # Guitar Gate + Guitar Match to this guitar, live (guitars.input_ccs)
                     for cc, value in qr.guitars.input_ccs(arg):
                         subprocess.run(["aseqsend", "-p", port, *midi_hex(("cc", 0, cc, value))], check=True)
@@ -315,18 +315,23 @@ class Engine:
     # ---------------------------------------------------------------- guitar tuning
     def pitch_status(self, st, phase, detail=""):
         self.on_status({"pitch": {"st": st, "name": retune.name(st), "phase": phase, "detail": detail,
-                                  "lowest": retune.LOWEST, "highest": retune.HIGHEST}})
+                                  "lowest": retune.LOWEST, "highest": retune.HIGHEST, "instant": qr.rig_host.RIGD}})
 
     def retune(self, st):
         """The tuning buttons: shift the whole rig `st` semitones from the guitar's own tuning."""
         self.actions.put(("retune", st))
 
-    def _retune(self, st):
+    def _retune(self, st, port=None):
         """TONE3000's pitch shifter is global (input stage): no Program Change touches it, so
-        reloading presets can't retune a running rig (D33). Each instance takes it when it
-        starts, from the preset the session starts on (qtractor_rig.tone3000_state). So: write
-        tone.csv + the presets, restart the rig the way closing and reopening GuitarMood does,
-        then check every instance in the saved session. The FCB router reconnects by itself."""
+        reloading presets can't retune a running rig (D33). rigd hosts TONE3000 itself and sets
+        the shifter's parameters live (D89): send it the retune, wait for its state file to say
+        so, then write tone.csv + the presets so the next start comes up there too. Qtractor
+        can't: each instance takes the shifter when it starts, from the preset the session starts
+        on (qtractor_rig.tone3000_state), so write the files, restart the rig the way closing and
+        reopening GuitarMood does, then check every instance in the saved session. The FCB router
+        reconnects by itself."""
+        if port and qr.rig_host.RIGD and "pitch" in (qr.rigd_state() or {}):
+            return self._retune_live(st, port)
         name = retune.name(st)
         self.pitch_status(st, "applying", f"retuning to {name}: restarting the rig…")
         retune.set_tuning(st)
@@ -348,6 +353,22 @@ class Engine:
         else:
             self.pitch_status(st, "live")
         self.on_status({"rigRestarted": time.monotonic()})
+
+    def _retune_live(self, st, port, timeout=2.0):
+        """rigd: the shifter moves within a cycle or two, no restart (D89). The sound changes
+        first; the files follow, so a press is heard as soon as rigd has it."""
+        self.pitch_status(st, "applying", f"retuning to {retune.name(st)}…")
+        subprocess.run(["aseqsend", "-p", port, *retune.sysex(st)], check=True)
+        end = time.monotonic() + timeout
+        while (got := (qr.rigd_state() or {}).get("pitch")) != st and time.monotonic() < end:
+            time.sleep(0.02)
+        retune.set_tuning(st)
+        if got == st:
+            self.pitch_status(st, "live")
+        else:
+            self.pitch_status(st, "error", f"rigd didn't take it (at {got:+d} st): it applies at the next start"
+                              if isinstance(got, int) else "rigd didn't answer: it applies at the next start")
+        self.on_status({"retunedLive": time.monotonic()})
 
     # ---------------------------------------------------------------- stop
     def stop(self):
