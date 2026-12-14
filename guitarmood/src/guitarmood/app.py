@@ -645,7 +645,8 @@ class Bridge(QObject):
 
     @Slot(int)
     def setTuning(self, st):
-        """A tuning button (or [ / ]): shift the whole rig st semitones from the guitar's own tuning."""
+        """TUNING − / + (or [ / ]), once the presses settle: shift the whole rig st semitones from the
+        guitar's own tuning (0 = off). It restarts the rig, so Main.qml sends the total, not each step."""
         pitch = self._statusv["pitch"]
         if self.closing or pitch["phase"] == "applying" or not retune.LOWEST <= st <= retune.HIGHEST:
             return
@@ -735,7 +736,8 @@ class Bridge(QObject):
             st, phase, detail = retune.current(), "live", ""
         except Exception as e:  # noqa: BLE001 - a broken tone.csv: say so, never fail to open
             st, phase, detail = 0, "error", f"tone.csv: {e}"
-        return {"st": st, "name": retune.name(st), "phase": phase, "detail": detail, "choices": retune.choices()}
+        return {"st": st, "name": retune.name(st), "phase": phase, "detail": detail,
+                "lowest": retune.LOWEST, "highest": retune.HIGHEST}
 
     def _on_status(self, patch):
         self._statusv = {**self._statusv, **patch}

@@ -4391,6 +4391,14 @@ itself works on rigd: the clean instance started from a state with the shifter a
 retune's rebuild makes it) renders **+100.1 cents** against the same state at 0 (p10 +91.1,
 p90 +107.7). PR #102 had turned the buttons into a "guitar is tuned to" setting on a misreading
 of the complaint; it is reverted, and the buttons shift the rig again (B = off).
+- Then, live after the fix, with the C button pressed: the front matched the input (−0.1 cents)
+  and the output sat **+102.2 cents** above it (p10 +97.4, p90 +113.3): the button did exactly
+  what it was built to. But the owner meant C standard *for a six-string*, 4 semitones below the
+  seven-string's top six strings (E standard), where the button moved the low B up to C (+1).
+  The note names were the trouble, so the buttons are now **TUNING − n st +**: a semitone per
+  press, −12..+12 from whatever the guitar is in, 0 = off, presses added up and applied once they
+  settle (four quick presses sent one −4 to the rig, offscreen). The shifter at −4 renders
+  **−401.7 cents** (p10 −416.4, p90 −385.2) offline.
 
 **Not measured.** The harmony's key after the fix, played (only the range it reads now);
 a played session on the fixed rigd; a retune pressed in GuitarMood on the live rig (the restart

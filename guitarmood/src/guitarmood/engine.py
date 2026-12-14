@@ -315,7 +315,7 @@ class Engine:
     # ---------------------------------------------------------------- guitar tuning
     def pitch_status(self, st, phase, detail=""):
         self.on_status({"pitch": {"st": st, "name": retune.name(st), "phase": phase, "detail": detail,
-                                  "choices": retune.choices()}})
+                                  "lowest": retune.LOWEST, "highest": retune.HIGHEST}})
 
     def retune(self, st):
         """The tuning buttons: shift the whole rig `st` semitones from the guitar's own tuning."""

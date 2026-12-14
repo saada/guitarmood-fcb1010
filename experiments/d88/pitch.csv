@@ -11,3 +11,6 @@ router rest E0 00 40 + CC118 127 + CC115 127,render (old ranges),render whammy o
 router rest E0 00 40 + CC118 127 + CC115 127,render (fixed),render whammy off,+0.1,-1.0,+0.8,141
 pitch bend 4096 (half dive) + CC118 127,render (fixed),render whammy off,-1191.0,-1217.9,-1178.5,25
 TONE3000 clean starting state pitchEnabled 1 / pitchSemitones +1 vs 0,render (fixed),same state at 0,+100.1,+91.1,+107.7,114
+live C button (+1) output vs dry input,rigd live (fixed),Scarlett input,+102.2,+97.4,+113.3,105
+live C button (+1) front vs dry input,rigd live (fixed),Scarlett input,-0.1,-3.7,+1.7,129
+TONE3000 clean starting state pitchSemitones -4 vs 0,render (fixed),same state at 0,-401.7,-416.4,-385.2,65

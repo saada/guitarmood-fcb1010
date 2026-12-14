@@ -1,17 +1,22 @@
 import QtQuick
 
-// The rig's tuning: one button per choice (A, A#, B, C, C# standard). The guitar stays in B;
-// TONE3000's pitch shifter moves the whole rig. While a retune runs, the target pulses and
-// the rest wait.
+// The rig's tuning in semitones from the guitar's own: − and + step it, the number is the shift
+// (0 = the shifter off; click it to go back there). Each change restarts the rig, so presses add
+// up in `pending` and Main.qml applies the total once they settle; meanwhile, and while the rig
+// restarts, the number pulses.
 Row {
     id: picker
-    required property var pitch  // rig.status.pitch: {st, name, phase, detail, choices}
+    required property var pitch  // rig.status.pitch: {st, name, phase, detail, lowest, highest}
+    property var pending: null  // the shift the presses so far add up to, not applied yet
     required property var c
     required property real u
     required property string fontFamily
     property bool showLabel: true
-    readonly property bool busy: pitch && pitch.phase === "applying"
-    signal picked(int st)
+    readonly property bool busy: !!pitch && pitch.phase === "applying"
+    readonly property int shown: pending !== null ? pending : pitch ? pitch.st : 0
+    readonly property bool moving: busy || pending !== null
+    signal stepped(int delta)
+    signal reset()
 
     spacing: 6 * u
 
@@ -24,46 +29,73 @@ Row {
         font { family: picker.fontFamily; pixelSize: 13 * picker.u; bold: true; letterSpacing: 2 * picker.u }
     }
 
-    Repeater {
-        model: picker.pitch ? picker.pitch.choices : []
-        Rectangle {
-            id: chip
-            readonly property bool current: picker.pitch.st === modelData.st
-            readonly property bool target: current && picker.busy
-            readonly property color hue: modelData.st === 0 ? picker.c.accent : picker.c.yellow
-            width: Math.max(label.implicitWidth + 18 * picker.u, 40 * picker.u)
-            height: label.implicitHeight + 12 * picker.u
-            radius: 8 * picker.u
-            color: current ? Qt.rgba(hue.r, hue.g, hue.b, target ? 0.12 : 0.25)
-                           : hit.containsMouse && !picker.busy ? picker.c.lighter_background : "transparent"
-            border.width: Math.max(1, (current ? 2 : 1) * picker.u)
-            border.color: current ? hue : picker.c.selection
-            property real pulse: 1
-            opacity: picker.busy && !current ? 0.4 : target ? pulse : 1
-
-            SequentialAnimation on pulse {
-                running: chip.target
-                loops: Animation.Infinite
-                alwaysRunToEnd: true
-                NumberAnimation { to: 0.35; duration: 450 }
-                NumberAnimation { to: 1; duration: 450 }
-            }
-
-            Text {
-                id: label
-                anchors.centerIn: parent
-                text: modelData.note
-                color: chip.current ? picker.c.bright_foreground : picker.c.foreground
-                font { family: picker.fontFamily; pixelSize: 16 * picker.u; bold: chip.current }
-            }
-            MouseArea {
-                id: hit
-                anchors.fill: parent
-                hoverEnabled: true
-                enabled: !picker.busy
-                cursorShape: Qt.PointingHandCursor
-                onClicked: picker.picked(modelData.st)
-            }
+    component Step: Rectangle {
+        id: step
+        property int delta
+        readonly property bool can: !picker.busy && !!picker.pitch
+                                    && picker.shown + delta >= picker.pitch.lowest && picker.shown + delta <= picker.pitch.highest
+        width: Math.max(sign.implicitWidth + 18 * picker.u, 36 * picker.u)
+        height: sign.implicitHeight + 12 * picker.u
+        radius: 8 * picker.u
+        color: hit.containsMouse && step.can ? picker.c.lighter_background : "transparent"
+        border.width: Math.max(1, picker.u)
+        border.color: picker.c.selection
+        opacity: step.can ? 1 : 0.35
+        Text {
+            id: sign
+            anchors.centerIn: parent
+            text: step.delta < 0 ? "−" : "+"
+            color: picker.c.foreground
+            font { family: picker.fontFamily; pixelSize: 16 * picker.u; bold: true }
+        }
+        MouseArea {
+            id: hit
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: step.can
+            cursorShape: Qt.PointingHandCursor
+            onClicked: picker.stepped(step.delta)
         }
     }
+
+    Step { delta: -1 }
+
+    Rectangle {  // the shift: accent at 0 (off), yellow when shifted; click for 0
+        id: value
+        readonly property color hue: picker.shown === 0 ? picker.c.accent : picker.c.yellow
+        width: Math.max(num.implicitWidth + 18 * picker.u, 64 * picker.u)
+        height: num.implicitHeight + 12 * picker.u
+        radius: 8 * picker.u
+        color: Qt.rgba(hue.r, hue.g, hue.b, valueHit.containsMouse && picker.shown !== 0 ? 0.35 : 0.2)
+        border.width: Math.max(1, 2 * picker.u)
+        border.color: hue
+        property real pulse: 1
+        opacity: picker.moving ? pulse : 1
+
+        SequentialAnimation on pulse {
+            running: picker.moving
+            loops: Animation.Infinite
+            alwaysRunToEnd: true
+            NumberAnimation { to: 0.35; duration: 450 }
+            NumberAnimation { to: 1; duration: 450 }
+        }
+
+        Text {
+            id: num
+            anchors.centerIn: parent
+            text: (picker.shown > 0 ? "+" : picker.shown < 0 ? "−" : "") + Math.abs(picker.shown) + " st"
+            color: picker.c.bright_foreground
+            font { family: picker.fontFamily; pixelSize: 16 * picker.u; bold: true }
+        }
+        MouseArea {
+            id: valueHit
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: !picker.busy && picker.shown !== 0
+            cursorShape: Qt.PointingHandCursor
+            onClicked: picker.reset()
+        }
+    }
+
+    Step { delta: 1 }
 }
