@@ -1,0 +1,12 @@
+plugin,label,port,binding,range_read_before,range_read_after,literal
+mod SpliceShifter,Whammy,2 Pitch,pitch bend ch1,0..1,-24..24,xsd:integer
+x42 fat1 scales,Harmony Step 1,12 Scale,CC 86,0..1,0..24,xsd:integer
+x42 fat1 scales,Harmony Step 2,12 Scale,CC 87,0..1,0..24,xsd:integer
+x42 fat1 scales,Harmony Snap,12 Scale,CC 88,0..1,0..24,xsd:integer
+gxautowah,Wah,3,CC 27,0..1,0..1,xsd:integer (same either way)
+lsp gate_stereo,Guitar Gate,29,CC 119,0.000016..1,0.000016..1,decimal
+x42 fil4,Guitar Match,3/15/19/23/27/31/35,CC 108-114,-18..18,-18..18,decimal
+lsp phaser_stereo,Vibe,12/13/41,CC 93-95,0.01..20 / 0..10 / 0..100,same,decimal
+lsp chorus_stereo,Chorus / Clean Chorus,13/21/47,CC 89-91 / 97-99,0.01..20 / 0.1..20 / 0..100,same,decimal
+lsp slap_delay_stereo,Solo,29,CC 85,0..1000,0..1000,decimal
+lsp slap_delay_stereo,Volume,15,CC14 7/39,0..10,0..10,decimal
