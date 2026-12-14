@@ -4385,8 +4385,13 @@ from somewhere before the amps: the front stage (Guitar Gate, Guitar Match, Wham
 
 **Conclusion.** The rig was a quarter tone sharp whenever the Whammy stage was on (a guitar
 whose EXP A is a whammy, like the Boden) on rigd, so since rigd became the host (D87). The D85 end-to-end ran with
-the whammy off and never sent a harmony scale CC, so it couldn't see this. The tuning buttons
-(PR #102) were a real but separate fault: they changed what GuitarMood assumed, never the sound.
+the whammy off and never sent a harmony scale CC, so it couldn't see this. It also made the
+TUNING retune look stuck on: every button sounded a quarter tone off, B included. The retune
+itself works on rigd: the clean instance started from a state with the shifter at +1 st (as a
+retune's rebuild makes it) renders **+100.1 cents** against the same state at 0 (p10 +91.1,
+p90 +107.7). PR #102 had turned the buttons into a "guitar is tuned to" setting on a misreading
+of the complaint; it is reverted, and the buttons shift the rig again (B = off).
 
 **Not measured.** The harmony's key after the fix, played (only the range it reads now);
-a played session on the fixed rigd.
+a played session on the fixed rigd; a retune pressed in GuitarMood on the live rig (the restart
+and preset rewrite run on the owner's files, so only the offline half was measured).

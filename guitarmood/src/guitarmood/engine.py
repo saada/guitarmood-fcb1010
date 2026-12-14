@@ -273,12 +273,12 @@ class Engine:
             kind, arg = self.actions.get()
             if self.no_rig:
                 if kind == "retune":  # display only: never touch tone.csv or the presets
-                    self.pitch_status(retune.current(), "error", "display only: the pitch shift wasn't changed")
+                    self.pitch_status(retune.current(), "error", "display only: the tuning wasn't changed")
                 continue
             port = qr.qtractor_port() or self.port
             if not port or (kind == "retune" and not qr.pid()):
                 if kind == "retune":
-                    self.pitch_status(retune.current(), "error", "the rig isn't running: the pitch shift wasn't changed")
+                    self.pitch_status(retune.current(), "error", "the rig isn't running: the tuning wasn't changed")
                 continue
             try:
                 if kind == "send":
@@ -312,12 +312,13 @@ class Engine:
         if self.router:
             self.router.inject(("exp_a", qr.guitars.exp_a(guitar)))
 
-    # ---------------------------------------------------------------- pitch shifter
+    # ---------------------------------------------------------------- guitar tuning
     def pitch_status(self, st, phase, detail=""):
-        self.on_status({"pitch": {"st": st, "name": retune.name(st), "phase": phase, "detail": detail}})
+        self.on_status({"pitch": {"st": st, "name": retune.name(st), "phase": phase, "detail": detail,
+                                  "choices": retune.choices()}})
 
     def retune(self, st):
-        """The pitch shifter's off button: shift the whole rig `st` semitones from the guitar's own tuning."""
+        """The tuning buttons: shift the whole rig `st` semitones from the guitar's own tuning."""
         self.actions.put(("retune", st))
 
     def _retune(self, st):
@@ -327,9 +328,9 @@ class Engine:
         tone.csv + the presets, restart the rig the way closing and reopening GuitarMood does,
         then check every instance in the saved session. The FCB router reconnects by itself."""
         name = retune.name(st)
-        self.pitch_status(st, "applying", f"pitch shift {name}: restarting the rig…")
+        self.pitch_status(st, "applying", f"retuning to {name}: restarting the rig…")
         retune.set_tuning(st)
-        self.status("starting", f"Pitch shift {name}: restarting the rig…")
+        self.status("starting", f"Retuning to {name}: restarting the rig…")
         if self.tuning:
             qr.tuner_off(self.tuner_proc)
             self.tuning, self.tuner_proc = False, None
