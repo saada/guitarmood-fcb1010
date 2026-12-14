@@ -153,7 +153,7 @@ class Tuner:
     def _run(self):
         try:
             self.proc = subprocess.Popen(calibrate.capture_command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            last_emit = 0.0
+            last_emit, held = 0.0, None
             while not self._stop.is_set():
                 raw = self.proc.stdout.read(HOP * 4)
                 if not raw:
@@ -162,8 +162,12 @@ class Tuner:
                     r = self.reading(hz, level, time.monotonic())
                     now = time.monotonic()
                     if now - last_emit >= 1 / 30:
-                        last_emit = now
+                        last_emit, held = now, None
                         self.on_reading(r)
+                    else:
+                        held = r  # throttled: sent if the input ends before the next one goes
+            if held is not None and not self._stop.is_set():
+                self.on_reading(held)  # the latest reading, not one from before the throttle
             if not self._stop.is_set():
                 self.on_reading({"error": "the guitar input stopped"})
         except Exception as e:  # noqa: BLE001 - on screen, never silent
