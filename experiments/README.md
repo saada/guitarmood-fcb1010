@@ -4403,3 +4403,46 @@ of the complaint; it is reverted, and the buttons shift the rig again (B = off).
 **Not measured.** The harmony's key after the fix, played (only the range it reads now);
 a played session on the fixed rigd; a retune pressed in GuitarMood on the live rig (the restart
 and preset rewrite run on the owner's files, so only the offline half was measured).
+
+## D89 — rigd retunes live: TONE3000's pitch shifter set as parameters, no restart
+
+**Question.** A TUNING press took 5–7 s, because it restarted the rig (D33: no Program Change
+moves TONE3000's global pitch shifter, so under Qtractor only a fresh start set it). rigd hosts
+TONE3000 itself: can it set the shifter while running?
+
+**Hypothesis.** TONE3000 exposes the shifter as CLAP parameters, and a parameter-value event
+moves it within a cycle, as host automation does.
+
+**Method.**
+- `rigd params CONFIG INSTANCE` (new) lists the plugin's CLAP parameters: `d89/t3k_pitch_params.tsv`.
+- The restart path is a stop, a full rig start (TONE3000 loading three instances), the router
+  and the scene pressed again: 5–7 s a press, plus GuitarMood's 0.9 s press window.
+- rigd: a retune SysEx `F0 7D 01 <st + 64> F7` (7D = non-commercial) goes on the MIDI broadcast
+  as `[F4, st + 64]`, and every instance turns it into `pitchSemitones` = (st + 24) / 48 and
+  `pitchEnabled` = st ≠ 0, at frame 0 of the same cycle. The state file reports `pitch`.
+- Offline renders of the clean instance (`d89/offline.csv`): the retune sent with no restart,
+  against the same state started at that pitch; then a Program Change after the retune.
+- Live: rigd from this branch, `--silent`, on a scratch copy of the config with no guitar input,
+  `di-ref.wav` played into `rigd-front:in`. One two-channel recorder took `rigd-front:out_l`
+  (unshifted) and `rigd-bus:out_l` on the same clock. The retune went out with `aseqsend` at
+  +5.0 s (to 0) and +10.05 s (to +2), from a start at −4; the state file was polled for the value.
+
+**Result.**
+- TONE3000 has `pitchEnabled` and `pitchSemitones`, normalised 0..1 over −24..+24 st (the
+  owner's −4 start read 0.4167).
+- Offline, a live retune matches a start at that pitch: −401.7 cents both ways; back to 0 is
+  +0.0. A Program Change after it loads the preset (`Loaded preset: I&W Clean`) and the shift
+  holds (−401.5).
+- Live (`d89/live_retune.csv`): −394 / −383 cents, then +6.8 / −1.7 after the switch to 0, then
+  +201 / +199 / +197 after the switch to +2: each switch in the 2-second window holding its send.
+  The state file confirmed each in **33 and 55 ms** (it is rewritten about every 100 ms).
+- Writing tone.csv and the presets for the next start takes 0.07–0.08 s (39 presets carry a
+  pitch). GuitarMood sends the retune first and writes them after.
+
+**Conclusion.** On rigd a TUNING press is live: no restart, no lost scene, no DAW toggles
+reset. GuitarMood waits 200 ms for more presses instead of 900, then the sound moves within a
+cycle or two. A rigd whose state file has no `pitch` (older than this) and Qtractor still
+restart, as before.
+
+**Not measured.** A press on the owner's live rig with the guitar (the bench used the DI);
+the shifter's glide when the value jumps mid-note (TONE3000's own behaviour).

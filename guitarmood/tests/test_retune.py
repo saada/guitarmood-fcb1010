@@ -167,3 +167,50 @@ def test_a_fresh_start_installs_the_presets_first(monkeypatch):
     steps.clear()
     eng._bring_up()
     assert steps == ["up"] and any("presets not rebuilt" in s.get("warning", "") for s in statuses)
+
+
+def test_the_retune_sysex():
+    assert retune.sysex(-4) == ["F0", "7D", "01", "3C", "F7"] and retune.sysex(0)[3] == "40"
+    with pytest.raises(ValueError):
+        retune.sysex(13)
+
+
+def live_fakes(monkeypatch, sheet, answer):
+    """A fake rigd for Engine._retune: `answer(sent)` is the pitch its state file shows."""
+    steps, statuses, sent = [], [], []
+    monkeypatch.setattr(retune, "set_tuning", lambda s: steps.append(("set", s)) or 39)
+    monkeypatch.setattr(qr, "down", lambda: steps.append("down"))
+    monkeypatch.setattr(engine_mod.Engine, "_bring_up", lambda self: steps.append("up"))
+    monkeypatch.setattr(qr.rig_host, "RIGD", True)
+    monkeypatch.setattr(qr, "rigd_state", lambda: {"pitch": answer(sent)})
+    monkeypatch.setattr(engine_mod.subprocess, "run", lambda cmd, check=False: sent.append(cmd) or steps.append("sysex"))
+    eng = engine_mod.Engine(statuses.append, lambda ev: None, lambda daw: None, no_rig=True)
+    return eng, steps, statuses, sent
+
+
+def test_rigd_retunes_live_without_a_restart(sheet, monkeypatch):
+    """D89: rigd sets TONE3000's shifter parameters live: the retune goes out first, the files
+    follow (the next start comes up there too), and nothing goes down or comes up."""
+    eng, steps, statuses, sent = live_fakes(monkeypatch, sheet, lambda sent: -4 if sent else 0)
+    eng._retune(-4, "128:0")
+    assert sent == [["aseqsend", "-p", "128:0", "F0", "7D", "01", "3C", "F7"]]
+    assert steps == ["sysex", ("set", -4)], "no down, no up: no restart"
+    pitch = [s["pitch"] for s in statuses if "pitch" in s]
+    assert (pitch[0]["phase"], pitch[-1]["phase"], pitch[-1]["st"]) == ("applying", "live", -4)
+    assert "retunedLive" in statuses[-1] and not any("rigRestarted" in s for s in statuses)
+
+
+def test_a_retune_rigd_never_takes_says_so(sheet, monkeypatch):
+    eng, steps, statuses, _ = live_fakes(monkeypatch, sheet, lambda sent: 0)
+    eng._retune_live(-4, "128:0", timeout=0.05)
+    last = [s["pitch"] for s in statuses if "pitch" in s][-1]
+    assert last["phase"] == "error" and "next start" in last["detail"] and ("set", -4) in steps
+
+
+def test_an_older_rigd_still_restarts(sheet, monkeypatch):
+    """A rigd whose state file has no `pitch` can't retune live: the restart, as before."""
+    eng, steps, _, _ = live_fakes(monkeypatch, sheet, lambda sent: 0)
+    monkeypatch.setattr(qr, "rigd_state", lambda: {"plugins": {}})
+    monkeypatch.setattr(engine_mod, "running_session", lambda: None)
+    eng._retune(-1, "128:0")
+    assert steps[:3] == [("set", -1), "down", "up"]

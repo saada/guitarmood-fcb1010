@@ -13,7 +13,8 @@ Applying it: the shifter is global in TONE3000 (an input stage before both chain
 Program Change touches it: rewriting the presets and reloading them left every instance at its
 old pitch (D33). Each instance takes the value when it starts, from the preset the session starts
 on, so GuitarMood restarts the rig (engine.Engine._retune) and then reads every instance's pitch
-shifter back from the saved session.
+shifter back from the saved session. rigd hosts TONE3000 itself, so it sets the shifter's
+parameters live instead, within a cycle, with no restart (D89: `sysex`).
 """
 
 import base64
@@ -29,6 +30,13 @@ LOWEST, HIGHEST = -12, 12  # tone.csv's pitch_st range
 # TONE3000 instance label in the Qtractor session -> its MIDI channel (qtractor_rig.T3K_CHANNEL).
 INSTANCES = {"TONE3000 Heavy": qr.T3K_CHANNEL["heavy"], "TONE3000 Clean": qr.T3K_CHANNEL["clean"],
              "TONE3000 Harmony": qr.T3K_CHANNEL["harmony"]}
+
+
+def sysex(st):
+    """The retune rigd sets live (D89): `F0 7D 01 <st + 64> F7`, as aseqsend's hex bytes."""
+    if not LOWEST <= st <= HIGHEST:
+        raise ValueError(f"{st} semitones is outside {LOWEST}..{HIGHEST}")
+    return ["F0", "7D", "01", f"{st + 64:02X}", "F7"]
 
 
 def name(st):

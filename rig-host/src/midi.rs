@@ -7,6 +7,8 @@
 //! (every instance hears its output), so it fixes the cycle's messages with `Broadcast::mark`, and
 //! every client takes them up to that mark: a switch lands in the same cycle everywhere.
 //! MIDI Machine Control (SysEx `F0 7F <dev> 06 <cmd> F7`) goes to the recorder instead.
+//! GuitarMood's retune (SysEx `F0 7D 01 <semitones + 64> F7`, 7D = non-commercial) goes on the
+//! broadcast as `[PITCH, semitones + 64]`, so every TONE3000 instance takes it in the same cycle.
 
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -98,6 +100,20 @@ pub fn split(bytes: &[u8]) -> Vec<&[u8]> {
     out
 }
 
+/// The broadcast's retune message: `[PITCH, semitones + 64]`. 0xF4 is an undefined System Common
+/// status, so nothing from the sequencer (`split` keeps channel messages only) can look like it.
+pub const PITCH: u8 = 0xF4;
+/// The pitch shifter's range, in semitones (TONE3000's `pitchSemitones`).
+pub const PITCH_RANGE: i32 = 24;
+
+/// GuitarMood's retune (`F0 7D 01 <semitones + 64> F7`) -> semitones, clamped to the shifter's range.
+pub fn pitch(sysex: &[u8]) -> Option<i32> {
+    match sysex {
+        [0xF0, 0x7D, 0x01, v, 0xF7] => Some((*v as i32 - 64).clamp(-PITCH_RANGE, PITCH_RANGE)),
+        _ => None,
+    }
+}
+
 /// An MMC command (`F0 7F <device> 06 <command> F7`), any device id.
 pub fn mmc(sysex: &[u8]) -> Option<u8> {
     match sysex {
@@ -120,8 +136,11 @@ pub fn spawn(client: &str, port: &str, bus: Arc<Broadcast>, mmc_to: Sender<u8>) 
         loop {
             let Ok(mut ev) = input.event_input() else { continue };
             if ev.get_type() == EventType::Sysex {
-                if let Some(cmd) = ev.get_ext().and_then(mmc) {
+                let ext = ev.get_ext();
+                if let Some(cmd) = ext.and_then(mmc) {
                     let _ = mmc_to.send(cmd);
+                } else if let Some(st) = ext.and_then(pitch) {
+                    bus.push(&[PITCH, (st + 64) as u8]);
                 }
                 continue;
             }
@@ -180,5 +199,9 @@ mod tests {
         assert_eq!(msgs, vec![&[0xB0, 7, 100][..], &[0xB0, 39, 5], &[0xC2, 3]]);
         assert_eq!(mmc(&[0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7]), Some(6));
         assert_eq!(mmc(&[0xF0, 0x7E, 0x7F, 0x06, 0x06, 0xF7]), None);
+        assert_eq!(pitch(&[0xF0, 0x7D, 0x01, 60, 0xF7]), Some(-4));
+        assert_eq!(pitch(&[0xF0, 0x7D, 0x01, 127, 0xF7]), Some(24)); // clamped to the shifter
+        assert_eq!(pitch(&[0xF0, 0x7D, 0x02, 60, 0xF7]), None);
+        assert_eq!(mmc(&[0xF0, 0x7D, 0x01, 60, 0xF7]), None);
     }
 }

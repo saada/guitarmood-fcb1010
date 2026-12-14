@@ -115,15 +115,19 @@ it again only focuses the window, so there is never a second rig.
   every preset and all three instances. **0 is the shifter off**; click the number to go back
   there. The guitar stays as it is and you play the same shapes: a C-standard six-string song on
   the seven-string's top six strings (E standard) is **−4** (experiments D88). Presses add up
-  while the number pulses, and the total applies once they stop for a moment, so stepping to −4
-  restarts the rig once, not four times.
-  Applying it writes the `*` row's `pitch_st` in `rigs/tone.csv` (so `tone3000.py build` and the
-  next rig start keep it), sets the two pitch params in every live preset and nothing else, then
-  restarts the rig (the STARTING overlay, as at launch). The shifter is global and no Program
-  Change moves it, so a rig start is the one thing that sets it (experiments D33). The FCB router
-  reconnects by itself and GuitarMood presses the scene or song you were on again. DAW toggles
-  (wah, chorus, harmony, vibe) come back off, as at any start.
-  GuitarMood then saves the session and checks each instance's pitch shifter: the button goes
+  while the number pulses, and the total applies once they stop for a moment.
+  **On rigd (the default host) it's live:** a 0.2 s pause after the last press, then GuitarMood
+  sends a retune message (SysEx `F0 7D 01 <st+64> F7`) to rigd's `FCB` port and rigd moves
+  TONE3000's two pitch params on all three instances within a cycle. No restart, the scene and
+  DAW toggles stay where they are, and rigd's state file confirms it in about 50 ms (experiments
+  D89). It then writes the `*` row's `pitch_st` in `rigs/tone.csv` and the pitch params in every
+  live preset, so `tone3000.py build` and the next start keep it.
+  **On Qtractor** (and a rigd older than D89) it writes the same files, then restarts the rig
+  (the STARTING overlay, as at launch): the shifter is global, no Program Change moves it, and
+  there a rig start is the one thing that sets it (experiments D33). The FCB router reconnects
+  by itself and GuitarMood presses the scene or song you were on again. DAW toggles (wah,
+  chorus, harmony, vibe) come back off, as at any start.
+  After that restart GuitarMood saves the session and checks each instance's pitch shifter: the button goes
   back to steady only when all three match, and the footer says which one missed if not. While
   shifted, a yellow "−4 semitones · pitch shifted" chip sits next to the key: the shifter adds
   11–31 ms. 0 turns it off. A preset or `@tag` row with its own `pitch_st` keeps it.
