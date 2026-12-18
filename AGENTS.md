@@ -8,6 +8,8 @@ each TONE3000 on its own core), and GuitarMood (`guitarmood/`) shows and drives 
 The owner plays and agents change the rig, through files and generators, so the rig rebuilds
 the same way every time and nobody clicks.
 - Sounds live in `rigs/*.json`: edit, then `uv run tone3000.py check`, `build`, `docs` (RIGS.md is generated).
+- GuitarMood's pedalboard knobs are `knobs.py` (`uv run knobs.py STEM delay.mix=0.12 hicut.freq=6000`):
+  turn the same knob the owner would, so every change is one they can see and turn back.
 - Every number we tune (levels, EQ, drive, switches, echo, gate, tone stack) lives in
   `rigs/tone.csv` and wins over the JSON. Tune by words with `tone3000.py tune @tag <word>`
   (rigs/vocab.csv); rigs/README.md has the rules.

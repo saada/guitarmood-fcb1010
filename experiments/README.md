@@ -4509,3 +4509,64 @@ bench and should be fine.
 **Not measured.** The knob on the owner's live rig with the guitar: how long the reload's load
 mute is heard with each preset's models (the renders load from a cold start), and the owner's ear
 on −9.2 dB for the lead delays. The MIX knob is there to move a song off the house level by taste.
+
+## D91 — A High Cut on every pedalboard, and one set of knobs for the owner and Vibe
+
+**Question.** The owner: "I think everything needs some low pass filter btw. Like every pedal board
+needs one", and "the knobs are just extras… good for the vibe feature to use the same knobs so a
+human or an agent basically do the same things". Where should a rig-wide low-pass sit so it takes
+the fizz off without dulling any preset, and how do the owner and an agent turn the same knob?
+
+**Hypothesis.** The harsh part of a high-gain capture through a cab IR is 8–12 kHz, an octave
+above the guitar's presence (2–5 kHz). A steep low-pass between them cuts the first and leaves the
+second; a gentle one can't do both. Cleans and the acoustic keep more top, which is their sound.
+
+**Method.**
+- `rigsim.py --exact --wav` renders of all 39 presets (before the High Cut existed), 4–14.5 s of
+  `di-ref.wav`. `d91/hicut_bench.py`: each preset's 2–5k / 5–8k / 8–12k / 12–20k energy against its
+  100 Hz–8 kHz (`d91/bands.csv`), then a digital Butterworth grid, 12 and 24 dB/oct at 6–12 kHz:
+  presence (2–5 kHz) lost by the median and worst preset, 8–12 kHz cut on the five fizziest
+  (`d91/grid.csv`); and each preset at its chosen cutoff: BS.1770 loudness and band changes
+  (`d91/loudness.csv`).
+- The stage: LSP Filter Stereo (IIR, no latency), low-pass, Butterworth (BWC), slope ×2, last on
+  each TONE3000 track (heavy, clean, harmony), after the DAW tails. `d91/response.py`: `rigd render`
+  of the heavy instance from a config exported with this branch, the stage opened (its CC = 127)
+  against its CC at 37 (7 kHz) and 53 (10 kHz), next to 2nd- and 4th-order digital Butterworths
+  (`d91/response.csv`).
+- `rigsim.py "*" --exact --before HEAD` with the stage modelled (rigsim's `high_cut`: the
+  bilinear 4th-order Butterworth applied as its exact response; it matches scipy's `sosfilt` to
+  −285 dB): `d91/rigsim-before-after.txt` (the table), `d91/rigsim-after.csv`.
+
+**Result.**
+- Fizz spans 53 dB: 8–12 kHz sits at −21 dB of the body on Satan 50 Modern, −30 to −35 on Satan
+  50 Low Tuned, the Van Halens and Eruption, and under −60 on the cleans.
+- Grid: 24 dB/oct at 7 kHz takes **10.3 dB** off the fizziest five's 8–12 kHz for **0.02 dB**
+  (worst 0.03) of any preset's presence. 12 dB/oct at 7 kHz: 6.4 dB for 0.17 (worst 0.26). 24 at
+  6 kHz: 15.9 dB for 0.06 (worst 0.12). 24 at 10 kHz: 1.7 dB, no presence change.
+- Chosen: 24 dB/oct, house 7 kHz, `@clean` 10 kHz, `@acoustic` 16 kHz (28 / 10 / 1 presets).
+  Loudness moves 0.16 LU at most (Satan 50 Modern), 0.05 or less on every other preset: no
+  re-level. Satan 50 Modern's 8–12 kHz −9.9 dB, 12–20 kHz −28 dB.
+- The real stage: −3.2 dB at fc and −33.5 dB at 2·fc for 7 kHz (4th order: −3.0 / −33.8; 2nd:
+  −17.0), −3.3 / −55.5 for 10 kHz (−3.0 / −55.3). 2–5 kHz within ±0.16 dB, the renders' own wobble.
+  So LSP's slope ×2 with BWC is 24 dB/oct with −3 dB at the cutoff.
+- rigsim, the whole rig before → after: loudness unchanged (0.0 LU) on 38 presets, −0.2 on Satan
+  50 Modern; 2–5 kHz within ±0.1 dB everywhere. The centroid drops where the fizz was: Satan 50
+  Modern −102 Hz (crest +0.4 dB: the rasp on top of the pick was filling the peaks in), Comfortably
+  Numb and Satan 50 Low Tuned −28, the Van Halens and Eruption −18 to −23; cleans and the acoustic
+  move under 10 Hz.
+
+**Conclusion.**
+- Every pedalboard ends with a High Cut (rigs/README.md "High Cut"). Each preset's cutoff is tone.csv
+  `hicut_hz`, the first column of a DAW stage rather than a TONE3000 param (`rig["daw"]`), sent as an
+  absolute CC after its Program Change: CC 102 heavy, 103 clean, 104 harmony (which follows its
+  heavy), all in MIDI's undefined range, clear of the (N)RPN selectors 98–101. `less fizz` now
+  takes it 1 kHz lower (+5.6 dB more off 8–12 kHz for 0.04 dB of presence); `more air` opens it 2 kHz.
+- One set of knobs: the repo's `knobs.py` names each pedalboard knob over its tone.csv column
+  (`delay.mix`, `delay.time`, `delay.feedback`, `delay2.mix`, `room.mix`, `hicut.freq`) with the
+  D90 verb_db solve. GuitarMood's turnable knobs are those (`guitarmood/turns.py`, which makes a turn
+  heard: a reload for a MIX, the CC for the High Cut), and the Vibe tuner is told to turn them with
+  `uv run knobs.py STEM knob=value`. So what an agent changes is a knob the owner can see and turn back.
+
+**Not measured.** The stage under Qtractor (rigd only; the session XML is the same plugin and port
+the export reads). The owner's ear on 7 kHz, especially on the dual-amp and lead presets, where
+some of the record's top may be in that 8–12 kHz; FREQ is there to move it by taste.

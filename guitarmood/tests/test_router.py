@@ -52,6 +52,7 @@ def test_every_address_sends_exactly_the_layout():
             if pc is not None:
                 want = want + fcb.extras(pc, chorus)
             want = want + [cc for e in want if e[0] == "pc" for cc in qr.tail_ccs(e[1], e[2], tails)]  # D25
+            want = want + [("cc", 0, cc, v) for e in want if e[0] == "pc" for cc, v in qr.hicut_ccs(e[1], e[2])]  # D91
             clean = next((e[2] for e in want if e[0] == "pc" and e[1] == fcb.CLEAN_CHANNEL), None)
             if clean is not None:  # D31
                 want = want + [("cc", 0, cc, v) for cc, v in qr.clean_chorus_ccs(clean)]
@@ -60,13 +61,18 @@ def test_every_address_sends_exactly_the_layout():
     assert mapped == len(LAYOUT) >= 50
 
 
+def hicut(pc):
+    return [("cc", 0, cc, v) for cc, v in qr.hicut_ccs(0, pc)]
+
+
 def test_song_switch_carries_its_chorus():
     t = router.Translator(LAYOUT)
     _, events = t.translate(router.address(3, 1))  # 80s Clean SW1
     pc = events[0][2]
     assert events[0] == ("pc", 0, pc)
     chorus = [("cc", 0, cc, v) for cc, v in qr.chorus_ccs(pc)]
-    assert events[-3 - len(qr.tail_ccs(0, pc)):len(events) - len(qr.tail_ccs(0, pc))] == chorus  # then the DAW tails (D25)
+    after = len(qr.tail_ccs(0, pc)) + len(qr.hicut_ccs(0, pc))  # then the DAW tails (D25) and the High Cut (D91)
+    assert events[-3 - after:len(events) - after] == chorus
 
 
 def test_bank_6_80s_leads_translates():
@@ -80,7 +86,7 @@ def test_bank_6_80s_leads_translates():
         (bank_sw, events) = t.translate(addr)
         assert bank_sw == (6, sw)
         assert events == [("pc", 0, pc), *reset, *[("cc", 0, cc, v) for cc, v in qr.chorus_ccs(pc)],
-                          *qr.tail_ccs(0, pc)]  # then the DAW tail switches (D25)
+                          *qr.tail_ccs(0, pc), *hicut(pc)]  # then the DAW tail switches (D25), the High Cut (D91)
     assert [router.address(6, sw)[2:] for sw in range(6, 11)] == [(cc, 6) for cc in range(102, 107)]  # ch16 CC 102-106 = 6
     toggles = {sw: t.translate(router.address(6, sw))[1] for sw in range(6, 11)}
     assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 0, qr.CC_CHORUS, 127)], 8: [("cc", 0, 22, 127)],
@@ -104,7 +110,7 @@ def test_bank_7_legends_translates_with_its_vibe():
         vibe = qr.vibe_ccs(pc)
         assert pc in vibes and [cc for cc, _ in vibe] == [qr.CC_VIBE_RATE, qr.CC_VIBE_DEPTH, qr.CC_VIBE_MIX]
         assert events == [("pc", 0, pc), *reset, *[("cc", 0, cc, v) for cc, v in qr.chorus_ccs(pc)],
-                          *[("cc", 0, cc, v) for cc, v in vibe], *qr.tail_ccs(0, pc)]
+                          *[("cc", 0, cc, v) for cc, v in vibe], *qr.tail_ccs(0, pc), *hicut(pc)]
     assert [router.address(7, sw)[2:] for sw in range(6, 11)] == [(cc, 7) for cc in range(102, 107)]
     toggles = {sw: t.translate(router.address(7, sw))[1] for sw in range(6, 11)}
     assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 0, qr.CC_VIBE, 127)], 8: [("cc", 0, 22, 127)],

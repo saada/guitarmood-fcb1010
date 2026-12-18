@@ -64,7 +64,7 @@ REPO = Path(os.environ.get("FCB_REPO", Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO))
 import tone3000 as t3k  # noqa: E402  (reads rigs/, the model cache and the saved state; writes nothing)
 
-SIM_VERSION = 5  # bump when rendering or measuring changes, to invalidate cached results
+SIM_VERSION = 6  # bump when rendering or measuring changes, to invalidate cached results
 REAL_HOME = os.environ["HOME"]
 VST3 = Path.home() / ".vst3/TONE3000.vst3"
 CACHE = Path(os.environ.get("RIGSIM_CACHE", t3k.CACHE / "sim"))
@@ -192,7 +192,7 @@ def rig_key(rig, mode, di_hash, base):
     # the same rig, and a key without it served the render from before the fix.
     builder = t3k._source_digest() if hasattr(t3k, "_source_digest") else None
     return _digest(SIM_VERSION, builder, getattr(t3k, "DAW_TAILS", False), getattr(t3k, "ECHO_TRIM_GUARD", None), norm(rig.get("left", [])), norm(rig.get("right", [])),
-                   rig.get("split_after"), {k: float(v) for k, v in effective_params(rig).items()}, files, mode,
+                   rig.get("split_after"), rig.get("daw"), {k: float(v) for k, v in effective_params(rig).items()}, files, mode,
                    di_hash, hashlib.sha1(base).hexdigest(), _stat(VST3 / "Contents/x86_64-linux/TONE3000.so"))
 
 
@@ -256,6 +256,26 @@ def daw_tails(y, stages):
             nfft = 1 << (n - 1).bit_length()
             wet = np.fft.irfft(np.fft.rfft(y[:, ch], nfft) * np.fft.rfft(h, nfft), nfft)[:len(y)]
             y[:, ch] = (1 - m) * y[:, ch] + m * wet
+    return y
+
+
+def high_cut(y, hz):
+    """The High Cut after the tails (qtractor_rig.hicut_stage, LSP Filter Stereo, experiments D91):
+    a 24 dB/oct Butterworth low-pass, bilinear, applied as its exact response on a padded FFT grid
+    (its impulse response is gone within milliseconds). None = no High Cut (a rig from before D91)."""
+    if not hz:
+        return y
+    n = len(y) + RATE // 10
+    nfft = 1 << (n - 1).bit_length()
+    z = np.exp(-1j * np.pi * np.arange(nfft // 2 + 1) / (nfft // 2))  # z^-1 on the rfft grid
+    k, h = math.tan(math.pi * float(hz) / RATE), np.ones(nfft // 2 + 1, complex)
+    for q in (1 / (2 * math.cos(math.pi / 8)), 1 / (2 * math.cos(3 * math.pi / 8))):  # Butterworth 4th order
+        norm = 1 + k / q + k * k
+        b = k * k / norm * (1 + 2 * z + z * z)
+        a = 1 + 2 * (k * k - 1) / norm * z + (1 - k / q + k * k) / norm * z * z
+        h *= b / a
+    for ch in range(y.shape[1]):
+        y[:, ch] = np.fft.irfft(np.fft.rfft(y[:, ch], nfft) * h, nfft)[:len(y)]
     return y
 
 
@@ -395,7 +415,7 @@ def render(job):
     t_load = time.monotonic() - t1
     t2 = time.monotonic()
     y = plugin.process(x, RATE, buffer_size=BLOCK, reset=False).T.astype(np.float64)
-    y = daw_tails(y, stages)
+    y = high_cut(daw_tails(y, stages), job["rig"].get("daw", {}).get("hicut_hz"))
     t_render = time.monotonic() - t2
     del plugin
     pre = dict(pre_peak_dbfs=round(20 * math.log10(float(np.abs(y[a:b]).max()) + 1e-20), 2),

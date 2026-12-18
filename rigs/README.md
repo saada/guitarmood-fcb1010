@@ -312,6 +312,7 @@ non-numbers and out-of-range cells, and names the line, row and column.
 | `gate_db` `gate_hold` `gate_release` `gate_range` | `gateThreshold` (beats `GLOBAL_PARAMS`), `gateHold`, `gateRelease`, `gateRange` | set |
 | `bass` `mid` `treble` | the TONE3000 tone stack, 0–10, 5 = flat | set |
 | `pitch_st` | opt-in retune in semitones (`pitchEnabled` + `pitchSemitones`); empty or 0 = off; adds 11–31 ms while on | set |
+| `hicut_hz` | the High Cut's cutoff (2000–20000 Hz): the DAW low-pass after each TONE3000 ("High Cut" below), not a preset param; `rig["daw"]` | set |
 
 A preset cell overrides its blocks on both chains. Where the two chains differ today (U2 and
 Radiohead echoes, Van Halen I ambience, the acoustic's cab EQ), `csv --init` left the cell empty
@@ -360,9 +361,41 @@ repeats 1.4–3 dB under the dry, and Purple Rain's (35 %) 2.9 dB over it.
   always-on clean delays, −10 to −12 dB).
 - GuitarMood's pedalboard turns a Delay's or Room's MIX knob live (drag or scroll, Shift = fine):
   it writes the preset's `echo_mix`, `echo2_mix` or `amb_mix` cell (solved through `verb_db`
-  where that rescales the block), patches the live preset and reloads it (`guitarmood/mixes.py`).
+  where that rescales the block), patches the live preset and reloads it (`guitarmood/turns.py`).
+  An agent turns the same knob with `uv run knobs.py STEM delay.mix=0.12` ("Knobs" below).
   A taste that ends up hotter than the house level is the owner's call; check new presets with
   `uv run experiments/echo_ratio.py STEM`.
+
+### High Cut (`hicut_hz`, experiments D91)
+
+Every pedalboard ends with a High Cut: a 24 dB/oct Butterworth low-pass (LSP Filter Stereo, IIR,
+no latency) last on each TONE3000's track, after its DAW tails, so it darkens the delays and
+reverbs too. House 7 kHz, `@clean` 10 kHz, `@acoustic` 16 kHz.
+- Why 7 kHz at 24 dB/oct: over all 39 presets it takes 10.3 dB off the five fizziest presets'
+  8–12 kHz (Satan 50 Modern and Low Tuned, Van Halen I and 1984, Eruption) and 0.02 dB (worst
+  0.03) off any preset's 2–5 kHz presence; loudness moves 0.16 LU at most. A 12 dB/oct slope at
+  7 kHz cuts less fizz (6.4 dB) and more presence (0.17 dB); 6 kHz at 24 dB/oct cuts 15.9 dB for
+  0.06 dB of presence, so it stays a per-preset move (`less fizz`). `experiments/d91/`.
+- The cell's cutoff goes out as an absolute CC right after the preset's Program Change (rig.py
+  `layout()`, `qtractor_rig.hicut_ccs`): CC 102 heavy, 103 clean, 104 harmony (which follows its
+  heavy), linear over the stage's 10 Hz–24 kHz, 189 Hz a step. rigsim plays the same filter.
+- Words: `less fizz` takes it 1 kHz lower (with the 8 kHz shelf), `more air` 2 kHz higher.
+- GuitarMood's pedalboard shows it as the last pedal, and its FREQ knob turns live (its CC, no
+  reload); `uv run knobs.py STEM hicut.freq=6000` is the same turn.
+
+### Knobs (`knobs.py`)
+
+The pedalboard's knobs and the columns they turn, in one table, so the owner (GuitarMood) and an
+agent (Vibe, the CLI) turn the same knob the same way:
+
+| knob | column | GuitarMood plays a turn |
+|---|---|---|
+| `delay.mix` `delay2.mix` `room.mix` | `echo_mix` `echo2_mix` `amb_mix` (solved through `verb_db`) | the preset reloads with the block patched (D90) |
+| `delay.time` `delay.feedback` | `echo_ms` `echo_fb` | at the next build |
+| `hicut.freq` | `hicut_hz` | its CC, no reload (D91) |
+
+`uv run knobs.py STEM` lists a preset's knobs and values, `uv run knobs.py STEM delay.mix=0.12
+hicut.freq=6500` turns them (tone.csv only, the preset's own row), `--list` shows the table.
 
 ### "More attack"
 

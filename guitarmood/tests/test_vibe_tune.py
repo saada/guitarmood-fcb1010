@@ -38,6 +38,7 @@ def test_a_tune_knows_the_preset_and_how_to_tune_it(started):
     system = cmd[cmd.index("--append-system-prompt") + 1]
     assert cmd[cmd.index("-p") + 1] == 'Tune the preset I\'m playing ("Train of Thought"): the lead is too fizzy'
     assert current in system and "tone3000.py tune" in system and "rigs/vocab.csv" in system
+    assert "knobs.py" in system and "hicut.freq" in system  # the same knobs the owner turns
     assert f"--wav {vibe.ROOT / job['id'] / 'ab'}/before" in system and "+-0.3 LU" in system
     assert job["kind"] == "tune" and job["current"] == current
     assert kw["env"]["TONE3000_NO_LIVE"] == "1"  # every job: tone3000.py refuses build and --apply

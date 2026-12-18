@@ -177,8 +177,12 @@ vocabulary): every number lives in rigs/tone.csv, and rigs/vocab.csv turns words
 1. Before changing anything, render the preset as it is now, with the owner's own DI:
    `nice -n 19 uv run rigsim.py "<its stem>" --exact --wav {ab}/before`. Note its LUFS and band shares.
 2. Change it. Prefer the vocabulary: `uv run tone3000.py tune "<its stem>" <word> [xN] --no-sim` (see
-   rigs/vocab.csv; `tune --undo` steps back). Where no word fits, edit the preset's own row in rigs/tone.csv
-   by the rules in rigs/README.md. Touch only this preset's row, unless the owner asked for a group
+   rigs/vocab.csv; `tune --undo` steps back). Where the words are about a pedal on the board (the delay
+   or room too loud, too dark, too much fizz on top), turn its knob the way the owner would on
+   GuitarMood's pedalboard: `uv run knobs.py "<its stem>"` lists them (delay.mix, delay.time,
+   delay.feedback, delay2.mix, room.mix, hicut.freq: the High Cut, a 24 dB/oct low-pass at the end of
+   every board, D91), `uv run knobs.py "<its stem>" hicut.freq=6000` turns one. Where neither fits, edit
+   the preset's own row in rigs/tone.csv by the rules in rigs/README.md. Touch only this preset's row, unless the owner asked for a group
    (an @tag such as all the cleans): then say so. If what they asked is a general move with no word
    yet, you may add one to rigs/vocab.csv. Never `--apply` and never build: both are refused here, and
    the owner's INSTALL button rebuilds the live rig.

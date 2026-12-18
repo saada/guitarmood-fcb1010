@@ -786,7 +786,8 @@ def harmony_rig(heavy, pc):
             "notes": "Generated: right-hand (partner) chain of the heavy preset, no echo/ambience.",
             "left": [{"role": "boost", "type": "insert"}, {"role": "drive", "type": "insert"}, *core],
             "params": {k: v for k, v in heavy.get("params", {}).items() if not k.startswith(("chain", "align"))},
-            "tone_params": dict(heavy.get("tone_params", {})), "levels": heavy.get("levels", {})}
+            "tone_params": dict(heavy.get("tone_params", {})), "levels": heavy.get("levels", {}),
+            "daw": dict(heavy.get("daw", {}))}  # the partner plays through the same High Cut
 
 
 # --- tone sheet: rigs/tone.csv, every number we tune in one sheet (rigs/README.md) -------------
@@ -803,6 +804,7 @@ EQ_COLUMNS = ("eq_100", "eq_250", "eq_650", "eq_1k6", "eq_3k5", "eq_8k")  # = EQ
 CAPTURE = ("nam", "ir")
 END = "end"  # a chain's end block: its cab, or its amp when the cab slot is empty (full rigs)
 VERB = "verb"  # every always-on reverb of a preset: ambience IRs and the reverb of an echo on at load
+DAW = "daw"  # a setting of the DAW stages after TONE3000 (qtractor_rig), not of the preset: rig["daw"][field]
 
 # column: (rule, unit, lo, hi, chains, role, block types, field). chains "L" = left/mono chain,
 # "R" = right chain, "LR" = both. A param column has role None and its TONE3000 param id as field.
@@ -838,7 +840,11 @@ TONE_COLUMNS = {
     # Opt-in retune for records not in standard tuning (tag `eb`, rigs/README.md "Tuning"): 0 or empty
     # = off; -1 = Eb. Turns on TONE3000's input pitch shifter, which adds 11-31 ms of latency.
     "pitch_st": ("set", "semitones", -12, 12, "", None, (), "pitchSemitones"),
+    # The High Cut at the end of every instance (qtractor_rig.HICUT, experiments D91): a 24 dB/oct
+    # low-pass after the delays and reverbs, sent as a CC after the preset's Program Change.
+    "hicut_hz": ("set", "Hz", 2000, 20000, "", DAW, (), "hicut_hz"),
 }
+DAW_DEFAULTS = {"hicut_hz": 7000.0}  # the `*` row csv --init writes (experiments D91)
 FIELD_DEFAULTS = {"out_db": 0.0, "verb_db": 0.0, "in_db": 0.0, "tight_db": 0.0, "enabled": True, "mix": 1.0, "delay_ms": 0,
                   "feedback": 0.5, "cutoff_hz": 3500.0}  # what build_block assumes when a field is absent
 TAG_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -1149,6 +1155,10 @@ def apply_tone(rig, sheet):
         offset = round(sum(inherited), 6)  # "add" rule
         if col == "out_db":
             rig["_out_db"] = round((cell or 0) + offset, 6)
+        if role == DAW:
+            if default is not None:
+                rig.setdefault("daw", {})[field] = float(default)
+            continue
         if role is None:
             if default is not None:
                 params[field] = float(default)
@@ -1201,6 +1211,9 @@ def tone_settings(rig):
     chains differ, and None where the preset has no such block."""
     params, out = preset_params(rig), {}
     for col, (_, _, _, _, _, role, _, field) in TONE_COLUMNS.items():
+        if role == DAW:
+            out[col] = rig.get("daw", {}).get(field)
+            continue
         if role is None:
             out[col] = params[field]
             continue
@@ -1286,7 +1299,7 @@ def tone_csv_init(force=False):
     rigs = [apply_tone(json.loads(f.read_text()) | {"_file": f.name}, empty_sheet()) for f in RIGS.glob("*.json")]
     rigs.sort(key=lambda r: r["pc"])
     plain = preset_params({})
-    star = {c: (0 if rule == "add" else plain[f] if role is None else None)
+    star = {c: (0 if rule == "add" else plain[f] if role is None else DAW_DEFAULTS.get(f) if role == DAW else None)
             for c, (rule, _, _, _, _, role, _, f) in TONE_COLUMNS.items()}
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")

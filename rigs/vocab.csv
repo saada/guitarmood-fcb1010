@@ -9,9 +9,9 @@ more attack,eq_3k5 +1.5; eq_1k6 +0.5; in_db -1,the pick click sits at 2-5 kHz; 1
 less attack,eq_3k5 -1.5; eq_1k6 -0.5; in_db +1,the reverse of more attack: a softer pick edge and a little more saturation
 more gain,in_db +3; out_db -1,3 dB harder into each amp capture; a saturated capture puts out roughly 1 dB of that (estimate) so the fader takes 1 dB back
 less gain,in_db -3; out_db +1,the reverse of more gain; the fader makes up part of the level a cleaner capture loses
-less fizz,eq_8k -2.5; eq_3k5 -0.5,fizz is the 5-10 kHz rasp of high-gain amps through a cab IR; the shelf does most of the work
+less fizz,hicut_hz -1000; eq_8k -1.5; eq_3k5 -0.5,"fizz is the 5-10 kHz rasp of high-gain amps through a cab IR: 1 kHz lower on the High Cut takes ~5 dB more off 8-12 kHz for 0.04 dB of presence (D91), the shelf the rest"
 warmer,eq_250 +1; eq_8k -1.5,a little low-mid body and a softer top
-more air,eq_8k +2,the high shelf alone: openness without harder pick attack (3.5 kHz untouched)
+more air,eq_8k +2; hicut_hz +2000,"the high shelf alone (3.5 kHz untouched), with the High Cut opened so the top it lifts gets through (D91)"
 scooped,eq_650 -2.5; eq_100 +1; eq_8k +1,the classic mid scoop at 650 Hz with lows and highs nudged up
 mid-forward,eq_650 +2; eq_1k6 +1; eq_100 -0.5,650 Hz-1.6 kHz is where a guitar cuts through a band mix; less low end keeps it from honking
 drier,verb_db -3,"every always-on reverb (ambience IRs, an always-on echo's reverb, their DAW tails) 3 dB lower against the dry sound; footswitched delays untouched (experiments D30)"

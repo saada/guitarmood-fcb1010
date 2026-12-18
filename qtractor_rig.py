@@ -286,6 +286,62 @@ def whammy_stage(guitar=None):
 # TONE3000: (label, "tone3000", scene its startup preset comes from, MIDI map)
 HEAVY_T3K = ("TONE3000 Heavy", "tone3000", "heavy", HEAVY_MIDI_MAP)
 CLEAN_T3K = ("TONE3000 Clean", "tone3000", "clean", TONE3000_MIDI_MAP)
+# HIGH CUT = the low-pass every pedalboard ends with (experiments D91): LSP Filter Stereo, IIR (no
+# latency), Butterworth low-pass, 24 dB/oct, last on each TONE3000's track, so it also darkens the
+# delays and reverbs that track plays. At 7 kHz it takes ~10 dB off the fizziest presets' 8-12 kHz
+# and under 0.03 dB off any preset's 2-5 kHz presence. Each preset's cutoff is tone.csv `hicut_hz`
+# (house 7 kHz, @clean 10 kHz, @acoustic 16 kHz), sent as an absolute CC after its Program Change
+# (hicut_ccs) and turned live by GuitarMood's High Cut knob. Qtractor maps the CC linearly over the
+# port's 10 Hz-24 kHz: 189 Hz a step. One observer per CC, so each instance has its own, on ch 1 in
+# MIDI's undefined range (not 98-101, the (N)RPN selectors; the FCB's 102-106 addresses are on ch 16).
+CC_HICUT, CC_CLEAN_HICUT, CC_HARMONY_HICUT = 102, 103, 104
+HICUT_URI = "http://lsp-plug.in/plugins/lv2/filter_stereo"
+HICUT_PORT = 23
+HICUT_RANGE = (10.0, 24000.0)  # the Frequency port's range, which a CC 0-127 spans linearly
+HICUT_SLOPE = 1  # LSP's slope x2: with BWC, 24 dB/oct (D91 measured it)
+
+
+def hicut_cc(hz):
+    lo, hi = HICUT_RANGE
+    return max(0, min(127, round((float(hz) - lo) / (hi - lo) * 127)))
+
+
+def hicut_hz(cc):
+    """The cutoff a CC value lands on (what the stage plays: the session starts there too)."""
+    lo, hi = HICUT_RANGE
+    return round(lo + (hi - lo) * cc / 127, 1)
+
+
+def hicut_stage(label, cc, hz):
+    return (label, HICUT_URI, True,
+            {4: ("Enabled", 1), 5: ("Input gain", 1.0), 6: ("Output gain", 1.0), 7: ("Filter mode", 0),
+             20: ("Filter type", 0), 21: ("Filter mode", 2), 22: ("Filter slope", HICUT_SLOPE),
+             HICUT_PORT: ("Frequency", hicut_hz(hicut_cc(hz))), 26: ("Quality factor", 0.0)},
+            {cc: (HICUT_PORT, "hook")})
+
+
+def hicut_settings(rigs=None):
+    """{PC: cutoff Hz} for every preset (tone.csv hicut_hz)."""
+    return {r["pc"]: float(r.get("daw", {}).get("hicut_hz", t3k.DAW_DEFAULTS["hicut_hz"])) for r in rigs or t3k.load_rigs()}
+
+
+def hicut_ccs(channel, pc, settings=None):
+    """The absolute CCs (MIDI ch 1) that set instance `channel`'s High Cut to preset `pc`'s cutoff,
+    sent after that PC. The heavy preset sets the harmony's too: the partner plays its bank's tone."""
+    hz = (settings or hicut_settings()).get(pc)
+    if hz is None or channel not in (0, 1):
+        return []
+    v = hicut_cc(hz)
+    return [(CC_HICUT, v), (CC_HARMONY_HICUT, v)] if channel == 0 else [(CC_CLEAN_HICUT, v)]
+
+
+def start_hicut(scene):
+    """The cutoff the session starts an instance at: its startup preset's (as tone3000_state)."""
+    rigs = t3k.load_rigs()
+    rig = next((r for r in rigs if r.get("scene") == scene), None)
+    return hicut_settings(rigs).get(rig["pc"]) if rig else t3k.DAW_DEFAULTS["hicut_hz"]
+
+
 HEAVY_CHAIN = [WAH, VIBE, HEAVY_T3K, OCTAVER, CHORUS, SOLO]
 CLEAN_CHAIN = [CLEAN_T3K, CLEAN_CHORUS]
 BUS_CHAIN = [COMPRESSOR, VOLUME, LIMITER]  # on bus "Rig": every rig shares the volume and the dynamics
@@ -719,14 +775,17 @@ def session_xml(tails=None):
         # Insert stayed silent (experiments D13).
         insert(ps, "Tuner Mute", [], send=1, wet=0, active=False, activate_cc=CC_TUNER_MUTE),  # latch, like the Selector
         insert(ps, "Selector", [], send=1, wet=0, active=False, activate_cc=t3k.SCENE_SELECT_CC),
-        insert(ps, "Harmony Tap", [], send=1, dry=1, wet=0)), HEAVY_CHAIN, tails)  # passes on + sends the DI
+        insert(ps, "Harmony Tap", [], send=1, dry=1, wet=0)),
+        HEAVY_CHAIN + [hicut_stage("High Cut", CC_HICUT, start_hicut("heavy"))], tails)  # passes on + sends the DI
     # Harmony (PC ch 3: the bank's light partner-side preset): SW7 opens its input; silent otherwise.
     rig_track(tracks, "Harmony", 2, lambda ps: insert(
         ps, "Harmony In", [("Qtractor", "Harmony Tap/out_1"), ("Qtractor", "Harmony Tap/out_2")],
-        active=False, activate_cc=CC_HARMONY, activate_mode="toggle"), HARMONY_CHAIN, tails)
+        active=False, activate_cc=CC_HARMONY, activate_mode="toggle"),
+        HARMONY_CHAIN + [hicut_stage("Harmony High Cut", CC_HARMONY_HICUT, start_hicut("heavy"))], tails)
     # Clean (PC ch 2): hears the guitar only through the Selector's send.
     rig_track(tracks, "Clean", 1, lambda ps: insert(
-        ps, "Clean In", [("Qtractor", "Selector/out_1"), ("Qtractor", "Selector/out_2")]), CLEAN_CHAIN, tails)
+        ps, "Clean In", [("Qtractor", "Selector/out_1"), ("Qtractor", "Selector/out_2")]),
+        CLEAN_CHAIN + [hicut_stage("Clean High Cut", CC_CLEAN_HICUT, start_hicut("clean"))], tails)
     # Armed but not monitored: silent until the transport records (MMC or the GUI).
     for name, in_bus, mute, armed in [("Rig Print", "Rig Print", False, True), ("DI", "Guitar In", True, True),
                                       (RECORD_PRINT, RECORD_PRINT, True, True), ("Backing", "Rig Print", False, False)]:

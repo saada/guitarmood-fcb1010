@@ -28,7 +28,9 @@ def test_write_star_touches_one_cell(sheet):
     old, new = before.decode().splitlines(), sheet.read_text().splitlines()
     changed = [(a, b) for a, b in zip(old, new) if a != b]
     assert len(old) == len(new) and len(changed) == 1
-    assert changed[0][0].startswith("*,") and changed[0][1].endswith(",-1")
+    col = old[0].split(",").index("pitch_st")
+    a, b = changed[0][0].split(","), changed[0][1].split(",")
+    assert a[0] == "*" and b[col] == "-1" and a[:col] + a[col + 1:] == b[:col] + b[col + 1:]
     assert not t3k.tone_sheet(sheet)["errors"]
     retune.write_star(0, sheet)
     assert sheet.read_bytes() == before  # back to B: byte for byte what it was

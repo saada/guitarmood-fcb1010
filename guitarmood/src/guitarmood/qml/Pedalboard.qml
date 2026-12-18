@@ -21,35 +21,45 @@ Item {
     clip: true
 
     // ---------------------------------------------------------------- parts
-    // A knob shows a setting the preset records. A MIX knob (spec.mix = the block's role) also
-    // turns: drag up/down or scroll (Shift: fine), and on release the playing preset's delay or room
-    // takes that wet/dry live and keeps it in tone.csv (rig.setMix, mixes.py, experiments D90).
+    // A knob shows a setting the preset records. A live knob (spec.live: a knob of the repo's
+    // knobs.py, which Vibe turns too) also turns: drag up/down or scroll (Shift: fine), and once the
+    // turn settles the playing preset takes it live and keeps it in tone.csv (rig.setKnob, turns.py):
+    // a delay's or room's MIX (experiments D90), the High Cut's FREQ (D91).
     component Knob: Item {
         id: knob
-        objectName: turns ? "mix-" + spec.mix : ""  // tests find a MIX knob by its block's role
+        objectName: turns ? "knob-" + spec.live.knob : ""  // tests find a live knob by its name
         property var spec: ({})
         property real value: spec.value !== undefined ? spec.value : 5     // 0..10
         property string name: (spec.name || "").toUpperCase()
         property color cap: "#111"
         property color ink: "#eee"
         property real size: 22 * board.u
-        readonly property bool turns: !!spec.mix
-        readonly property real scale: spec.scale || 10
-        property real turned: -1   // the mix while it's being turned (-1 = the preset's)
-        readonly property real mix: turned >= 0 ? turned : (spec.mixValue || 0)
-        readonly property real shown: turns ? Math.min(10, mix * scale) : value
-        readonly property bool applying: turns && rig.status.mix && rig.status.mix.role === spec.mix
-                                         && rig.status.mix.phase === "applying"
+        readonly property bool turns: !!spec.live
+        readonly property var live: spec.live || ({})
+        property real turned: NaN   // the value while it's being turned (NaN = the preset's)
+        readonly property real cur: isNaN(turned) ? (live.v || 0) : turned
+        readonly property real shown: turns ? Math.max(0, Math.min(10, (cur - live.lo) * live.dial)) : value
+        readonly property bool applying: turns && rig.status.knob && rig.status.knob.knob === live.knob
+                                         && rig.status.knob.phase === "applying"
         width: Math.max(size, label.implicitWidth); height: size + label.implicitHeight + 2 * board.u
-        onSpecChanged: if (!send.running && !drag.pressed) turned = -1  // the rig's answer
-        function nudge(d) {
-            turned = Math.max(0, Math.min(1, Math.round((mix + d) * 1000) / 1000))
+        onSpecChanged: if (!send.running && !drag.pressed) turned = NaN  // the rig's answer
+        function clamp(v) {
+            const q = live.step / 10  // a tenth of a notch: the finest a turn lands on
+            return Math.max(live.lo, Math.min(live.hi, Math.round(v / q) * q))
+        }
+        function nudge(notches) {
+            turned = clamp(cur + notches * live.step)
             send.restart()
         }
-        Timer {  // a turn settles before the preset reloads
+        function readout(v) {
+            return live.unit === "%" ? (v * 100).toFixed(1) + "%"
+                 : live.unit === "Hz" ? (v >= 1000 ? (v / 1000).toFixed(2) + "k" : Math.round(v) + "Hz")
+                 : (Math.round(v * 100) / 100) + (live.unit || "")
+        }
+        Timer {  // a turn settles before the rig applies it (a MIX reloads the preset)
             id: send
             interval: 350
-            onTriggered: rig.setMix(knob.spec.mix, knob.mix)
+            onTriggered: rig.setKnob(knob.live.knob, knob.cur)
         }
         MouseArea {
             id: drag
@@ -59,17 +69,17 @@ Item {
             cursorShape: enabled ? Qt.SizeVerCursor : Qt.ArrowCursor
             preventStealing: true
             property real y0: 0
-            property real m0: 0
-            onPressed: mouse => { y0 = mouse.y; m0 = knob.mix; send.stop() }
+            property real v0: 0
+            onPressed: mouse => { y0 = mouse.y; v0 = knob.cur; send.stop() }
             onPositionChanged: mouse => {
                 if (!pressed) return
-                const k = (mouse.modifiers & Qt.ShiftModifier) ? 0.0005 : 0.002  // mix per pixel
-                knob.turned = Math.max(0, Math.min(1, Math.round((m0 + (y0 - mouse.y) * k) * 1000) / 1000))
+                const k = (mouse.modifiers & Qt.ShiftModifier) ? 0.05 : 0.2  // notches per pixel
+                knob.turned = knob.clamp(v0 + (y0 - mouse.y) * k * knob.live.step)
             }
-            onReleased: if (knob.turned >= 0 && Math.abs(knob.turned - m0) > 0.0005) send.restart()
+            onReleased: if (!isNaN(knob.turned) && Math.abs(knob.turned - v0) > knob.live.step / 20) send.restart()
             onWheel: wheel => {
                 const notch = (wheel.angleDelta.y || wheel.angleDelta.x) / 120
-                knob.nudge(notch * ((wheel.modifiers & Qt.ShiftModifier) ? 0.002 : 0.01))
+                knob.nudge(notch * ((wheel.modifiers & Qt.ShiftModifier) ? 0.2 : 1))
                 wheel.accepted = true
             }
         }
@@ -83,10 +93,10 @@ Item {
             }
             border.width: Math.max(1, board.u)
             border.color: Qt.darker(knob.cap, 1.6)
-            Rectangle {  // the pointer: 7 o'clock (0) to 5 o'clock (10)
+            Rectangle {  // the pointer: 7 o'clock (0) to 5 o'clock (10), light on a dark cap whatever the pedal's ink
                 width: Math.max(1.5, 2 * board.u); height: dial.height * 0.42
                 radius: width / 2
-                color: knob.ink
+                color: knob.cap.hslLightness < 0.5 ? "#eeeeee" : "#111111"
                 x: dial.width / 2 - width / 2; y: dial.height * 0.08
                 transform: Rotation { origin.x: width / 2; origin.y: dial.height * 0.42; angle: -135 + knob.shown * 27 }
             }
@@ -104,7 +114,7 @@ Item {
             id: label
             anchors { top: dial.bottom; horizontalCenter: parent.horizontalCenter; topMargin: 1 * board.u }
             text: knob.turns && (drag.containsMouse || drag.pressed || send.running || knob.applying)
-                  ? (knob.mix * 100).toFixed(1) + "%" : knob.name
+                  ? knob.readout(knob.cur) : knob.name
             color: knob.ink
             opacity: 0.85
             font { family: board.fontFamily; pixelSize: 8 * board.u; bold: true }
