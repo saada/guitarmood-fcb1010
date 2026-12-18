@@ -218,6 +218,12 @@ it again only focuses the window, so there is never a second rig.
       and renders it again. **A · before** and **B · after** then play the two renders in your
       headphones, looping at the same level, and switching keeps your place. Every job runs with
       `TONE3000_NO_LIVE=1`, which makes `tone3000.py` refuse `build`, `configure` and `tune --apply`.
+    - **Add a pedal** puts a TONE3000 capture (a boost, a drive, another amp or cab) into the playing
+      preset's fixed slot ("a Klon-style boost on SW8 for the solos"). It never moves the other slots,
+      keeps the level (a lead boost +2.5–3 dB), and leaves the same before/after A/B. The board offers
+      it too: **+ PEDAL** at the open end of the pedalboard opens VIBE on it.
+    - **An empty switch** (a "—" tile) reads **+ New preset** under the mouse: clicking it opens VIBE
+      on a song for that bank and switch.
     - **Install & play it** merges the PR, closes the rig, updates this checkout and restarts
       GuitarMood on the new preset (the restart rebuilds presets and session). **Discard** closes the
       PR and removes the branch. One job runs at a time, and a song takes Opus roughly 10–25 minutes.

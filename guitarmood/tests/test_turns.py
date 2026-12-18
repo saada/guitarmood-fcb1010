@@ -178,7 +178,7 @@ def test_only_live_knobs_turn_on_the_board():
 def test_turning_the_qml_knob_sends_one_turn_once_it_settles():
     """Pedalboard.qml: a click on the pedal's body still stomps; three wheel notches on its MIX knob
     = one setKnob, 3 % up, once the turn settles (not one preset reload per notch). The same on the
-    High Cut's FREQ: three notches = 600 Hz."""
+    High Cut's FREQ: three notches = 600 Hz. Then + PEDAL at the board's open end asks VIBE."""
     import json
     import os
     import subprocess
@@ -188,4 +188,4 @@ def test_turning_the_qml_knob_sends_one_turn_once_it_settles():
     out = subprocess.run([sys.executable, str(Path(__file__).with_name("qml_knob.py"))], env=env,
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout.strip().splitlines()[-1]) == [["press", 8], ["delay.mix", 0.15], ["hicut.freq", 7600.0]]
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == [["press", 8], ["delay.mix", 0.15], ["hicut.freq", 7600.0], ["vibe", "pedal"]]

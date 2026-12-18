@@ -46,6 +46,32 @@ def test_a_tune_knows_the_preset_and_how_to_tune_it(started):
         vibe.start("warmer", "tune")
 
 
+def test_a_pedal_job_works_on_the_playing_preset_in_its_fixed_slot(started):
+    """+ PEDAL on the board: a TONE3000 capture into the playing preset's slot, level kept, A/B renders."""
+    current = '"Satan 50 Modern" (rigs/14-satan-50-modern.json, PC 14, bank 5 SW2; the heavy channel)'
+    job = vibe.start("a Klon-style boost on SW8 for the solos", "pedal", current=current)
+    cmd, kw = started[0]
+    system = cmd[cmd.index("--append-system-prompt") + 1]
+    assert cmd[cmd.index("-p") + 1] == 'Add a pedal to the preset I\'m playing ("Satan 50 Modern"): a Klon-style boost on SW8 for the solos'
+    assert current in system and "tone3000.py cached" in system and "Fixed slots" in system
+    assert "never move, add or reorder other slots" in system and "knobs.py" in system
+    assert f"--wav {vibe.ROOT / job['id'] / 'ab'}/after" in system
+    assert job["kind"] == "pedal" and kw["env"]["TONE3000_NO_LIVE"] == "1"
+    started.clear()
+    with pytest.raises(ValueError, match="preset"):
+        vibe.start("a fuzz", "pedal")
+    assert started == []  # refused before any worktree or agent
+
+
+def test_a_new_song_from_an_empty_switch_is_told_where_it_goes(started):
+    job = vibe.start("Comfortably Numb, the PULSE solo", "song", where=(4, 5))
+    cmd = started[0][0]
+    assert cmd[cmd.index("-p") + 1].endswith("Put it on bank 4's SW5, which is empty.")
+    assert job["where"] == [4, 5]
+    vibe.start("Pink Floyd bank", "bank", where=(4, 5))  # a bank picks its own number
+    assert "Put it on" not in started[1][0][started[1][0].index("-p") + 1]
+
+
 def test_every_vibe_job_runs_with_the_live_rig_fenced_off(started):
     vibe.start("Comfortably Numb, the PULSE solo", "song")
     assert started[0][1]["env"]["TONE3000_NO_LIVE"] == "1"

@@ -13,6 +13,7 @@ Item {
     property int pulse: 0      // the rig's press counter: a press flashes the gear it landed on
     property int lastSw: 0     // the footswitch that press was
     property bool tuning: false
+    signal vibe(string kind)   // "+ PEDAL": ask VIBE for a new pedal on the playing preset
     readonly property real h: 124 * u
     // One size everywhere: a pedal is the same size in every bank, however long the chain. A chain
     // longer than the card scrolls sideways (wheel or drag), with a fade at the edge that hides.
@@ -481,6 +482,40 @@ Item {
                     }
                 }
             }
+            }
+        }
+        Item {  // the board's open end: + PEDAL asks VIBE for a TONE3000 capture in the playing preset's slot
+            id: addPedal
+            objectName: "add-pedal"
+            visible: (board.chain || []).length > 0 && !board.tuning
+            width: visible ? 84 * board.u : 0; height: board.h
+            Cable {}
+            Rectangle {
+                x: 12 * board.u
+                anchors.verticalCenter: parent.verticalCenter
+                width: 66 * board.u; height: 100 * board.u
+                radius: 8 * board.u
+                color: addHit.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                border.width: Math.max(1, 1.5 * board.u)
+                border.color: addHit.containsMouse ? board.c.magenta : board.c.muted
+                opacity: addHit.containsMouse ? 1 : 0.7
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 2 * board.u
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "+"; color: addHit.containsMouse ? board.c.magenta : board.c.foreground
+                           font { family: board.fontFamily; pixelSize: 30 * board.u; bold: true } }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "PEDAL"; color: board.c.foreground
+                           font { family: board.fontFamily; pixelSize: 9 * board.u; bold: true; letterSpacing: 1 * board.u } }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "✦ vibe"; color: board.c.magenta
+                           font { family: board.fontFamily; pixelSize: 8 * board.u } }
+                }
+                MouseArea {
+                    id: addHit
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: board.vibe("pedal")
+                }
             }
         }
     }

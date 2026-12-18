@@ -14,6 +14,9 @@ Rectangle {
     readonly property var sel: jobs.find(j => j.id === (v ? v.selected : "")) || null
     readonly property bool typing: prompt.activeFocus || keyField.activeFocus
     property string kind: "song"
+    property string where: ""  // "bank,switch": a new song asked for from an empty switch on the board
+    // The board opens the panel on a kind: "+ PEDAL" on the pedalboard, an empty switch for a song.
+    function openAs(k, at) { kind = k; where = at || ""; prompt.forceActiveFocus() }
     signal close()
 
     color: Qt.alpha(c.darker_background, 0.92)
@@ -85,8 +88,8 @@ Rectangle {
                     spacing: 8 * panel.u
                     Repeater {
                         model: [{ k: "song", t: "Song" }, { k: "album", t: "Album preset" }, { k: "bank", t: "Whole bank" },
-                                { k: "tune", t: "Tune this sound" }]
-                        Btn { text: modelData.t; primary: panel.kind === modelData.k; hue: panel.c.magenta; onHit: panel.kind = modelData.k }
+                                { k: "tune", t: "Tune this sound" }, { k: "pedal", t: "Add a pedal" }]
+                        Btn { text: modelData.t; primary: panel.kind === modelData.k; hue: panel.c.magenta; onHit: { panel.kind = modelData.k; panel.where = "" } }
                     }
                 }
                 Rectangle {
@@ -112,6 +115,7 @@ Rectangle {
                                 visible: !prompt.text
                                 width: parent.width; wrapMode: Text.WordWrap
                                 text: panel.kind === "tune" ? "e.g. the lead is too fizzy and a bit thin on the low strings"
+                                      : panel.kind === "pedal" ? "e.g. a Klon-style boost on SW8 for the solos, or a Tube Screamer in front for the rhythm"
                                       : panel.kind === "bank" ? "e.g. a Pink Floyd bank: Animals, Wish You Were Here, The Division Bell, PULSE"
                                       : panel.kind === "album" ? "e.g. Metallica's Black Album, rhythm and the Hetfield/Hammett leads"
                                       : "e.g. Comfortably Numb, the PULSE solo"
@@ -127,7 +131,7 @@ Rectangle {
                         text: panel.v && panel.v.busy ? panel.v.busy : "✦ Vibe it   Ctrl+Enter"
                         primary: true; hue: panel.c.magenta
                         active: prompt.text.trim().length > 3 && !(panel.v && panel.v.busy) && !panel.jobs.some(j => j.state === "running")
-                        onHit: { rig.vibeStart(prompt.text, panel.kind); prompt.text = "" }
+                        onHit: { rig.vibeStart(prompt.text, panel.kind, panel.where); prompt.text = ""; panel.where = "" }
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -274,11 +278,18 @@ Rectangle {
                     ScrollMark { flick: logView; u: panel.u; color: panel.c.magenta
                                  anchors { top: logView.top; bottom: logView.bottom; right: parent.right } }
                 }
-                Text {  // A tune works on what's playing now: say which preset
-                    visible: panel.kind === "tune"
+                Text {  // A tune or a new pedal works on what's playing now: say which preset
+                    visible: panel.kind === "tune" || panel.kind === "pedal"
                     Layout.fillWidth: true; wrapMode: Text.WordWrap
-                    text: panel.v && panel.v.current ? "Tunes " + panel.v.current + ": say what to change. Claude renders it before and after with your DI, keeps the level, and opens a PR."
-                                                     : "Pick a preset first: Tune works on the one you're playing."
+                    text: !(panel.v && panel.v.current) ? "Pick a preset first: " + (panel.kind === "pedal" ? "a pedal goes" : "Tune works") + " on the one you're playing."
+                          : panel.kind === "pedal" ? "Adds a pedal to " + panel.v.current + ": say which, or what it's for. Claude finds a TONE3000 capture, puts it in its slot, keeps the level, renders it before and after with your DI, and opens a PR."
+                          : "Tunes " + panel.v.current + ": say what to change. Claude renders it before and after with your DI, keeps the level, and opens a PR."
+                    color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 13 * panel.u }
+                }
+                Text {  // a new song for the empty switch picked on the board
+                    visible: (panel.kind === "song" || panel.kind === "album") && panel.where !== ""
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                    text: "Goes on bank " + panel.where.split(",")[0] + ", SW" + panel.where.split(",")[1] + ", the empty switch you picked."
                     color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 13 * panel.u }
                 }
                 Text {  // the result
