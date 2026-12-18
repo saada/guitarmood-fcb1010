@@ -35,8 +35,8 @@ from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow  # noqa: F401 - root objects come back as QQuickWindow
 
-from . import calibrate, covers, retune, theme, tuner, vibe
-from .board import Board, qr
+from . import calibrate, covers, mixes, retune, theme, tuner, vibe
+from .board import TOGGLES, Board, qr, t3k
 from .engine import Engine, pedal_event
 from .state import RigState
 from .cameras_bridge import Cameras
@@ -120,7 +120,7 @@ class Bridge(QObject):
         self._state = self.rig.snapshot()
         self._pedalsv = {k: self._state[k] for k in ("expA", "expB")}
         self._pedal_dirty = False
-        self._statusv = {"engine": "starting", "detail": "", "fcb": None, "fcbDetail": "", "warning": "",
+        self._statusv = {"mix": {}, "engine": "starting", "detail": "", "fcb": None, "fcbDetail": "", "warning": "",
                          "pitch": self._pitch_at_start()}
         self._colors, self._stamp = theme.palette(), theme.stamp()
         self._font = theme.font_family()
@@ -657,6 +657,24 @@ class Bridge(QObject):
                                    "detail": f"retuning to {retune.name(st)}…"}})
         self.engine.retune(st)
 
+    @Slot(str, float)
+    def setMix(self, role, mix):
+        """A MIX knob on the pedalboard (mixes.py, D90): the playing preset's delay or room at this
+        wet/dry, live, kept in tone.csv. The board shows it at once; the engine makes it heard."""
+        rig = self.rig
+        clean = rig.select > 63
+        pc = rig.clean_pc if clean else rig.heavy_pc
+        r = self.board.rigs.get(pc)
+        stem = r and t3k.rig_stem(r)
+        if self.closing or not stem or role not in mixes.COLUMN:
+            return
+        for _, _, b in mixes.targets(r, role):  # what the knob shows until the rig answers
+            b["mix"] = round(float(mix), 4)
+        cc_of = {tid: cc for cc, (tid, where) in TOGGLES.items() if where == "t3k"}
+        flipped = [] if clean or not rig.t3k_known else [cc_of[t] for t, n in sorted(rig.flips.items()) if n % 2 and t in cc_of]
+        self._dirty = True
+        self.engine.set_mix(stem, role, float(mix), pc, 1 if clean else 0, flipped)
+
     def where(self):
         """(bank, switch) of the scene or song playing now, or None if the board doesn't know."""
         rig = self.rig
@@ -740,6 +758,11 @@ class Bridge(QObject):
                 "lowest": retune.LOWEST, "highest": retune.HIGHEST, "instant": qr.rig_host.RIGD}
 
     def _on_status(self, patch):
+        if (r := patch.pop("mixRig", None)) is not None:  # a MIX knob landed: the board plays that rig now
+            self.board.rigs[r["pc"]] = r
+            self._dirty = True
+            if not patch:
+                return
         self._statusv = {**self._statusv, **patch}
         self.statusChanged.emit()
         if self._goto and patch.get("engine") in ("live", "demo"):  # back from an install: land on the new preset

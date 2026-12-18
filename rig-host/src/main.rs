@@ -156,6 +156,11 @@ impl Chain {
                 t.set(on);
             }
         }
+        if let Some((i, mix)) = fx.tail_mix {
+            if let Some(t) = self.tails.get_mut(i) {
+                t.set_mix(mix); // GuitarMood's MIX knob on a moved reverb (D90)
+            }
+        }
         self.pre.midi(bytes);
         self.post.midi(bytes);
         if let Some([sel, tuner, harmony]) = &self.inserts {

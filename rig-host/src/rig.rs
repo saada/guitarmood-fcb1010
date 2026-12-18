@@ -110,12 +110,18 @@ pub struct Effect {
     pub forward: bool,
     /// Switch one of this instance's tails: (index, on).
     pub tail: Option<(usize, bool)>,
+    /// Set one of this instance's tails' wet/dry mix: (index, mix 0..1). GuitarMood's MIX knob (D90).
+    pub tail_mix: Option<(usize, f32)>,
 }
+
+/// On an instance's tail channel, CC n (n < TAIL_MIX_CC) switches tail n and CC TAIL_MIX_CC + n sets its
+/// mix, value / 127 (D90).
+pub const TAIL_MIX_CC: u8 = 64;
 
 impl Controls {
     /// One MIDI message as this instance sees it.
     pub fn handle(&mut self, msg: &[u8], ccs: &Ccs, channel: u8, tail_channel: u8) -> Effect {
-        let mut fx = Effect { forward: false, tail: None };
+        let mut fx = Effect { forward: false, tail: None, tail_mix: None };
         let Some(&status) = msg.first() else { return fx };
         if status < 0x80 || status >= 0xF0 {
             return fx;
@@ -134,8 +140,10 @@ impl Controls {
                     self.harmony = !self.harmony; // SW7: Harmony In unlatched, any non-zero value flips it
                 }
             }
-            if ch == tail_channel {
+            if ch == tail_channel && cc < TAIL_MIX_CC {
                 fx.tail = Some((cc as usize, v >= 64));
+            } else if ch == tail_channel {
+                fx.tail_mix = Some(((cc - TAIL_MIX_CC) as usize, v as f32 / 127.0));
             }
         }
         fx
@@ -182,11 +190,16 @@ impl Ramp {
 
 /// One moved reverb or echo (zeroconvolv in Qtractor): out = (1 - mix) * dry + kernel * dry, where
 /// the kernel file already carries the mix (qtractor_rig.tail_wav). Off = passed through untouched
-/// (Qtractor bypasses it), and nothing is computed.
+/// (Qtractor bypasses it), and nothing is computed. A live mix (set_mix, D90) scales the kernel by
+/// mix / its built mix and the dry by 1 - mix, gliding over one block.
 pub struct Tail {
     l: FFTConvolver<f32>,
     r: FFTConvolver<f32>,
-    dry: f32,
+    /// The mix the kernel carries.
+    built: f32,
+    /// (dry, wet gain) now, and where they glide to.
+    gains: (f32, f32),
+    target: (f32, f32),
     pub on: bool,
     wet: Vec<f32>,
 }
@@ -197,7 +210,8 @@ impl Tail {
         let mut r = FFTConvolver::default();
         l.init(block, kernels[0]).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         r.init(block, kernels[1]).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        Ok(Tail { l, r, dry: (1.0 - mix).max(0.0), on, wet: vec![0.0; max_frames] })
+        let gains = ((1.0 - mix).max(0.0), 1.0);
+        Ok(Tail { l, r, built: mix, gains, target: gains, on, wet: vec![0.0; max_frames] })
     }
 
     pub fn load(cfg: &TailCfg, block: usize, max_frames: usize) -> Result<Self> {
@@ -205,6 +219,24 @@ impl Tail {
         anyhow::ensure!(rate == 48000, "{}: {} Hz, the rig runs at 48 kHz", cfg.file, rate);
         let k = [&chans[0][..], &chans[chans.len().min(2) - 1][..]];
         Self::new(k, cfg.mix, cfg.enabled, block, max_frames)
+    }
+
+    /// The wet/dry mix it plays now.
+    #[cfg(test)]
+    pub fn mix(&self) -> f32 {
+        1.0 - self.target.0
+    }
+
+    /// A new wet/dry mix (0..1), live. A kernel built at mix 0 has nothing to scale: it stays dry.
+    pub fn set_mix(&mut self, mix: f32) {
+        let mix = mix.clamp(0.0, 1.0);
+        if self.built <= 0.0 {
+            return;
+        }
+        self.target = (1.0 - mix, mix / self.built);
+        if !self.on {
+            self.gains = self.target; // nothing to glide from
+        }
     }
 
     /// Switch on (with its history cleared, so no stale tail rings out) or off.
@@ -221,15 +253,22 @@ impl Tail {
             return;
         }
         let n = l.len();
+        if n == 0 {
+            return;
+        }
+        let ((d0, g0), (d1, g1)) = (self.gains, self.target);
+        let (dd, dg) = ((d1 - d0) / n as f32, (g1 - g0) / n as f32);
         for (conv, buf) in [(&mut self.l, &mut *l), (&mut self.r, &mut *r)] {
             let wet = &mut self.wet[..n];
             if conv.process(buf, wet).is_err() {
                 continue;
             }
-            for (s, w) in buf.iter_mut().zip(wet.iter()) {
-                *s = *s * self.dry + *w;
+            for (i, (s, w)) in buf.iter_mut().zip(wet.iter()).enumerate() {
+                let k = (i + 1) as f32;
+                *s = *s * (d0 + dd * k) + *w * (g0 + dg * k);
             }
         }
+        self.gains = self.target;
     }
 }
 
@@ -294,6 +333,8 @@ mod tests {
         assert_eq!(c.handle(&[0xB9, 3, 127], &ccs(), 1, 9).tail, Some((3, true)));
         assert_eq!(c.handle(&[0xB9, 3, 0], &ccs(), 1, 9).tail, Some((3, false)));
         assert_eq!(c.handle(&[0xB8, 3, 127], &ccs(), 1, 9).tail, None); // the heavy's tail channel
+        let fx = c.handle(&[0xB9, TAIL_MIX_CC + 3, 127], &ccs(), 1, 9);
+        assert_eq!((fx.tail, fx.tail_mix), (None, Some((3, 1.0)))); // CC 64 + n: tail n's mix
         assert!(!c.handle(&[0xF8], &ccs(), 1, 9).forward); // clock and sysex aren't passed on
     }
 
@@ -322,5 +363,24 @@ mod tests {
         let mut l = vec![0.3; 4];
         t.process(&mut l, &mut vec![0.0; 4]);
         assert_eq!(l, vec![0.3; 4]);
+    }
+
+    #[test]
+    fn a_tail_takes_a_live_mix_over_one_block() {
+        let k = [0.5f32, 0.0, 0.0, 0.0]; // a kernel built at mix 0.25: wet = 0.5 * input
+        let mut t = Tail::new([&k, &k], 0.25, true, 4, 8).unwrap();
+        t.set_mix(0.5); // dry 0.75 -> 0.5, wet x1 -> x2
+        assert!((t.mix() - 0.5).abs() < 1e-6);
+        let mut l = vec![1.0f32; 4];
+        t.process(&mut l, &mut vec![0.0; 4]);
+        // sample i: dry glides 0.75 -> 0.5 and the wet gain 1 -> 2 across the block; the wet is 0.5 * input
+        let want: Vec<f32> = (1..=4).map(|i| {
+            let f = i as f32 / 4.0;
+            (0.75 - 0.25 * f) + 0.5 * (1.0 + f)
+        }).collect();
+        assert!(l.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-5), "{l:?} vs {want:?}");
+        let mut l = vec![1.0f32; 4];
+        t.process(&mut l, &mut vec![0.0; 4]);
+        assert!(l.iter().all(|s| (s - 1.5).abs() < 1e-5), "{l:?}"); // settled: 0.5 dry + 2 * 0.5 wet
     }
 }

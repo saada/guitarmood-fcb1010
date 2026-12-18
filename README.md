@@ -178,6 +178,11 @@ it again only focuses the window, so there is never a second rig.
     L10", "V4 T6 M7 B5", "3 o'clock", "dimed"), from the echo's time, feedback and mix, from the
     room's mix and decay, and from each song's chorus or vibe settings. An amp capture without
     recorded settings shows TONE3000's tone stack. A knob nobody recorded isn't drawn.
+  - A Delay's or Room's **MIX** knob (ringed) turns: drag it up or down, or scroll (Shift for fine
+    steps), and the playing preset's wet/dry changes live and is kept in `rigs/tone.csv`. A delay or
+    room inside TONE3000 reloads its preset, and the pedals you'd switched since come back on. A long
+    reverb the rig runs in the DAW changes with no reload under rigd, and at the next start under
+    Qtractor. Clicking anywhere else on the pedal still stomps it (experiments D90).
   - Colours follow the real gear: a TS9 is green, a DS-1 orange, a Marshall head black with a gold
     panel.
   - A lit LED means it's in the sound. Bypassed gear dims. "?" means a joined rig can't know until

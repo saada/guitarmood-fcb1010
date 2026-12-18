@@ -62,12 +62,12 @@ Every capture links to its TONE3000 page (free download).
 | L3 | amp | [Marshall JMP-1 Factory Presets](https://www.tone3000.com/tones/52855) — Marshall JMP-1 preset 04 'British Steel' (Murray's rack preamp) | on |
 | L4 | cab | [Marshall 1960BV V30 and G12T75](https://www.tone3000.com/tones/51086) — Marshall 1960BV 4x12 Vintage 30, SM57 (Murray's 1960BV V30s) | on |
 | L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY) — generated 375 ms BBD-style IR (mix 25%) | off |
+| L6 | echo2 | The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY) — generated 375 ms BBD-style IR (mix 16%) | off |
 | L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Shirley's room mics) (mix 10%) | on |
 | R1 | amp | [JCM2000 Amp Pack](https://www.tone3000.com/tones/700) — Marshall JCM2000 DSL Ultra Gain, Lead 2 gain 6 (Smith) | on |
 | R2 | cab | [Marshall JCM800 Lead 1960 A (1987, Celestion T75, multi mics)](https://www.tone3000.com/tones/67526) — 1987 Marshall 1960A G12T-75, SM57 edge of cone (Smith's 1960A T-75s) | on |
 | R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY) — generated 375 ms BBD-style IR (mix 25%) | off |
+| R4 | echo2 | The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY) — generated 375 ms BBD-style IR (mix 16%) | off |
 | R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Shirley's room mics) (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -141,11 +141,11 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 | on |
-| L5 | echo | Solo delay 320 ms — generated 320 ms BBD-style IR (mix 18%) | off |
+| L5 | echo | Solo delay 320 ms — generated 320 ms BBD-style IR (mix 12%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber (Sunset Sound live chamber) (mix 4%) | on |
 | R1 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
 | R2 | cab | [1976 Deluxe Reverb Cabinet with JBL E120-8](https://www.tone3000.com/tones/5719) — JBL E120 12" (for EVH's JBL D120F 4x12) | on |
-| R3 | echo | Solo delay 320 ms — generated 320 ms BBD-style IR (mix 18%) | off |
+| R3 | echo | Solo delay 320 ms — generated 320 ms BBD-style IR (mix 12%) | off |
 | R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber, opposite side (Landee's panning) (mix 13%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -169,7 +169,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 190 V, dimed 7, +8 dB boost | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 | on |
-| L5 | echo | Dotted-eighth delay 319 ms (Panama, 141 BPM) — generated 319 ms BBD-style IR (mix 15%) | off |
+| L5 | echo | Dotted-eighth delay 319 ms (Panama, 141 BPM) — generated 319 ms BBD-style IR (mix 14%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (5150 Studios) (mix 10%) | on |
 
 *Notes:* Same plexi family as Van Halen I, a little hotter and tighter: Variac 190 V, dimed 7, with the capture's 8 dB clean boost in front (the boost is an inference; no source documents the 1984 voltage). Cab = the same Greenback SM57 (no 1984 cab is documented). Drier room (480L Small Wood Room 10%) for the isolation-paneled home studio. Spread on, no wobble, for the Eventide split 'out of both sides'. SW8 BOOST = TS9 push; SW9 DELAY = 319 ms (dotted eighth at Panama's 141 BPM). Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Panama is a half step down (tag eb), Hot for Teacher is in standard. Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down.
@@ -191,11 +191,11 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [1980 Marshall JMP 2204](https://www.tone3000.com/tones/70525) — 1980 Marshall JMP 2204 50 W, high input ('Classic Hits') | on |
 | L4 | cab | [Marshall G12M Greenback 8-Ohm 4x12 - XR IR PACK](https://www.tone3000.com/tones/98754) — Marshall 4x12 G12M Greenback, U87 | on |
-| L5 | echo | Dotted-eighth delay 363 ms (Photograph, 124 BPM) — generated 363 ms BBD-style IR (mix 18%) | off |
+| L5 | echo | Dotted-eighth delay 363 ms (Photograph, 124 BPM) — generated 363 ms BBD-style IR (mix 13%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 15%) | on |
 | R1 | amp | [1980 Marshall JMP 2204](https://www.tone3000.com/tones/70525) — 1980 Marshall JMP 2204 50 W, high input ('Classic Hits') | on |
 | R2 | cab | [Marshall G12M Greenback 8-Ohm 4x12 - XR IR PACK](https://www.tone3000.com/tones/98754) — Marshall 4x12 G12M Greenback, U87 | on |
-| R3 | echo | Dotted-eighth delay 363 ms (Photograph, 124 BPM) — generated 363 ms BBD-style IR (mix 18%) | off |
+| R3 | echo | Dotted-eighth delay 363 ms (Photograph, 124 BPM) — generated 363 ms BBD-style IR (mix 13%) | off |
 | R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 15%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -218,7 +218,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [MXR X100 Rockman [Hyper Accuracy+]](https://www.tone3000.com/tones/30352) — MXR X100 Rockman, Distortion half | on |
-| L5 | echo | Dotted-eighth delay 529 ms (Pour Some Sugar, 85 BPM) — generated 529 ms BBD-style IR (mix 15%) | off |
+| L5 | echo | Dotted-eighth delay 529 ms (Pour Some Sugar, 85 BPM) — generated 529 ms BBD-style IR (mix 14%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 15%) | on |
 
 *Notes:* Amp = Slammin MXR/Rockman X100, Distortion mode at half. The Rockman's output is cab-simulated and it was a headphone amp, so the cab slot is empty (recording direct is an inference). Spread with only 0.15 wobble (the chorus was off; the only documented modulation is Green's occasional flanger) plus Align wobble 0.2 for the layering. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 529 ms solo echo (dotted eighth at Pour Some Sugar's 85 BPM; Armageddon It would be 375 ms), off by default: no echo is documented on the parts. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured.
@@ -266,7 +266,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Tube Driver Butler Boost & Drive 400EP](https://www.tone3000.com/tones/6311) — BK Butler Tube Driver, clean boost setting (stand-in for Tube Driver #1 / Colorsound Powerboost) | off |
 | L2 | drive | [Vick Audio 73 Rams Head](https://www.tone3000.com/tones/87333) — Vick Audio '73 Ram's Head Big Muff, vol 7 sustain 7 tone 5 | on |
 | L3 | amp | [HiWatt DR103 + Fane speakers + SM57 (full rig)](https://www.tone3000.com/tones/2711) — 1972 Hiwatt DR103 + its Fane 4x12, linked inputs clean, SM57 (full rig) | on |
-| L5 | echo | MXR DDL / TC 2290 solo delay, 460 ms, 3-4 repeats — generated 460 ms BBD-style IR (mix 28%) | off |
+| L5 | echo | MXR DDL / TC 2290 solo delay, 460 ms, 3-4 repeats — generated 460 ms BBD-style IR (mix 14%) | off |
 | L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (Sunset Sound), wet 25% (mix 14%) | on |
 
 *Notes:* Single rig: real 1972 Hiwatt DR103 + its Fane-loaded 4x12 full rig (linked inputs, clean, like Gilmour's) stands in for the DR103 into WEM Starfinder/Fane Crescendo stacks. The Yamaha RA-200 (studio) / Doppola (live) rotary split can't be captured: both Leslie captures in the catalog (37391, 38834) fail to resolve (null model URLs) and NAM can't rotate anyway, so Spread + wobble 0.4 fakes the rotor movement. Muff is the Vick '73 Ram's Head clone at sustain ~7 / tone 5 (Gilmour ran ~6/6, not maxed; the amp does part of the work); Ram's Head chosen over Sovtek because the only Sovtek capture is maxed and not reamped. No Colorsound Powerboost capture exists: the boost slot is the BK Butler Tube Driver clean-boost setting (Tube Driver #1 on the PULSE board). Electric Mistress/CE2 chorus, MXR Dyna Comp and James Guthrie's heavy studio compression are not modeled. Echo (SW8 (LEAD), off by default): 460 ms, ~4 audible repeats, brighter cutoff for a digital MXR DDL / TC 2290; switch it on for the solos. Voicing single-coil (the Black Strat) in front of the Big Muff (voicing_block drive), so the fuzz hears the single coil; on the Hiwatt after the fuzz it brightened the solo by 790 Hz of centroid and 2 dB (experiments D29). With SW9 off the clean Hiwatt hears the plain JP70.
@@ -288,10 +288,10 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [TC Electronic Spark Booster (Clean Boost Mode)](https://www.tone3000.com/tones/5098) — TC Spark Booster clean, gain 2 level 10 (Demeter Tremulator +6 dB stand-in) | off |
 | L2 | drive | [Marshall Shredmaster Original](https://www.tone3000.com/tones/78738) — Marshall ShredMaster (Jonny only) gain 10 bass 7 contour 0 treble 7 | on |
 | L3 | amp | [Fender Eighty-Five 1987](https://www.tone3000.com/tones/75367) — 1987 Fender Eighty-Five full rig, clean T4 M4 B4 (OKC), SM57 (Jonny) | on |
-| L5 | echo | Roland RE-201 Space Echo (Jonny) 360 ms tape — generated 360 ms BBD-style IR (mix 30%) | off |
+| L5 | echo | Roland RE-201 Space Echo (Jonny) 360 ms tape — generated 360 ms BBD-style IR (mix 11%) | off |
 | L6 | ambience | [MIT Room and Space Impulse Response pack](https://www.tone3000.com/tones/41442) — MIT hotel ballroom room IR (St Catherine's Court ballroom stand-in) (mix 4%) | on |
 | R1 | amp | [VOX AC30 TB6 1994 SPEAKERS CELESTION 2X12](https://www.tone3000.com/tones/71315) — 1994 Vox AC30 TB6 full rig, clean, Alnico Silver 2x12, R121+U87 (Ed) | on |
-| R3 | echo | Boss DD-5 lead delay (Ed) 550 ms, dotted 8th @ 82 bpm — generated 550 ms BBD-style IR (mix 30%) | off |
+| R3 | echo | Boss DD-5 lead delay (Ed) 550 ms, dotted 8th @ 82 bpm — generated 550 ms BBD-style IR (mix 11%) | off |
 | R4 | ambience | Boss DD-5 always-on ambient wash (Ed) 440 ms — generated 440 ms BBD-style IR (mix 15%) | on |
 | R5 | ambience | [MIT Room and Space Impulse Response pack](https://www.tone3000.com/tones/41442) — MIT hotel ballroom room IR (St Catherine's Court ballroom stand-in) (mix 10%) | on |
 
@@ -317,10 +317,10 @@ Slots L1–L1 feed both rigs; left and right are panned apart.
 | L2 | drive | [Boss DS-1 Distortion Pack](https://www.tone3000.com/tones/2508) — Boss DS-1, tone 4 dist 7 (Kurt's Nevermind DS-1) | on |
 | L3 | amp | [Mesa/Boogie Studio Preamp (Clean/Crunch)](https://www.tone3000.com/tones/76581) — Mesa/Boogie Studio Preamp rhythm ch, heavy edge V9 bright off (preamp only) | on |
 | L4 | cab | [Nirvana - Nevermind IRs](https://www.tone3000.com/tones/65695) — Nevermind 4x12 IR (Celestion T75 blend), DIST 1 | on |
-| L5 | echo | Solo echo (not on record) — generated 320 ms BBD-style IR (mix 20%) | off |
+| L5 | echo | Solo echo (not on record) — generated 320 ms BBD-style IR (mix 12%) | off |
 | R1 | amp | [1971 Fender Bassman](https://www.tone3000.com/tones/13776) — 1971 Fender Bassman normal ch, sweet spot V7 T8 B5 | on |
 | R2 | cab | [Nirvana - Nevermind IRs](https://www.tone3000.com/tones/65695) — Nevermind 4x12 IR (T75/V30/Greenback blend), DIST 4 | on |
-| R3 | echo | Solo echo (not on record) — generated 320 ms BBD-style IR (mix 20%) | off |
+| R3 | echo | Solo echo (not on record) — generated 320 ms BBD-style IR (mix 12%) | off |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
@@ -343,10 +343,10 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Fortin 33](https://www.tone3000.com/tones/93664) — Fortin 33 (Thordendal sig) boost, 50% | off |
 | L2 | drive | [Maxon OD808 Boost](https://www.tone3000.com/tones/72243) — Maxon OD808, drive min / balance max / tone 1 o'clock | on |
 | L3 | amp | [Full Rig Peavey 5150 + Mesa 4x12](https://www.tone3000.com/tones/32868) — Peavey 5150 lead ch (no boost) + Mesa OS 4x12 V30, SM57 (full rig) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 13%) | off |
 | R1 | amp | [Mesa Boogie - Mark V [18dBu]](https://www.tone3000.com/tones/57410) — Mesa Mark V ch3 MK-IV mode, high gain balanced (DI) | on |
 | R2 | cab | [Mesa OS 4x12 V30 - SM57-SM58-AT2020-Stereo Room](https://www.tone3000.com/tones/32550) — Mesa Oversized 4x12 V30, SM57 top-left | on |
-| R3 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| R3 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 13%) | off |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
@@ -370,7 +370,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Boss DS-1 Distortion Pack](https://www.tone3000.com/tones/2508) — Boss DS-1, tone 4 / dist 8 (solo) | off |
 | L3 | amp | ["Silver Zephyr" | 1984 Factory Mesa Boogie Mark IIC+ (DRG, 105PT) | Community Pack](https://www.tone3000.com/tones/87223) — 1984 Mesa Mark IIC+ Silver Zephyr, Dynamic Airy Clean (DI) -- stands in for clean Mark IIB | on |
 | L4 | cab | [1976 Deluxe Reverb Cabinet with JBL E120-8](https://www.tone3000.com/tones/5719) — JBL E120 12" (for Bag End JBL D120F), SM57 cap edge | on |
-| L5 | echo | Boss DM-2 style, 300 ms — generated 300 ms BBD-style IR (mix 35%) | off |
+| L5 | echo | Boss DM-2 style, 300 ms — generated 300 ms BBD-style IR (mix 12%) | off |
 | L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate, Sunset Sound (mix 15%) | on |
 
 *Notes:* Aug 1983 First Avenue take used Prince's Mark IIB heads run clean (IIC+ conversion came at the 1984 tour rehearsals). No Mark IIB capture exists: a real 1984 IIC+ (Silver Zephyr) clean model stands in -- the Mark II clean/rhythm channel is near-identical across A/B/C+; the only true pre-C+ capture (24644, 1979 Mark IIA) is a crunch-only DI, too dirty for the clean intro. Amp switched from 'Airy Edge' to 'Airy Clean' to match the documented crystal-clean setting; dirt comes from the DS-1 (SW9) for the solo, as Prince did. Cab: Bag End sealed 4x12 with JBL D120F; no raw D120F IR in the catalog (the Twin D120 IRs are pre-EQ'd), so a JBL E120 (same-family cone, open-back 1x12) SM57 cap-edge IR is used -- expect slightly less low-end thump than a sealed 4x12. CE-2 is time-varying, so Spread wobble approximates it. DM-2 echo is generated (no DM-2 IR exists). Plate IR is a DAW emulation of the Sunset Sound EMT 140, not a sample of the real plate. DS-1 settings for the solo are undocumented; T4/D8 gives a warm, sustaining lead into a clean amp. Voicing single-coil (the MadCat's single coils) in front of the amp, for the owner's JP70 humbuckers (experiments D29).
@@ -392,7 +392,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Fortin 33](https://www.tone3000.com/tones/28672) — Fortin 33, 1 o'clock (capture by @elihis) | off |
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'The Crushinator' (Paul Jacovino capture) | off |
 | L3 | amp | [Ola's Randall Satan Full Rig](https://www.tone3000.com/tones/44730) — Ola Englund's Randall Satan + Fortin 33 @ 3 o'clock + Res New Old Dude IR, author's 'My EQ' model (full rig, capture by @nillmtd) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 12%) | off |
 
 *Notes:* The main sound: a full-rig capture (amp, Fortin 33 and cab IR baked in) that its author @nillmtd describes as Ola Englund's own Randall Satan; it is a community capture, not Ola's release. 'My EQ' is the author's voicing (FLAT 413603 and 'My EQ + volume' 382693 are the alternatives). The Fortin is already in the capture, so SW9's drive (Solar CHUG 'Crushinator') starts off as an extra tightener, and SW8's boost is the Fortin 33 at its mildest setting. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files).
 
@@ -414,7 +414,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Fortin 33](https://www.tone3000.com/tones/28672) — Fortin 33, 3 o'clock (capture by @elihis) | on |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Randall Satan 50, 'Modern' setting (Paul Jacovino, DI) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — Warren Huart's Marshall 4x12, V25s (Lancaster PLAP) (replaced by local file `~/Music/fcb-rig/packs/lancaster/Warren Huart Marsh v25 1.wav`) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 13%) | off |
 
 *Notes:* The same recipe from separate parts: Paul Jacovino's Randall Satan 50 (his amp, not Ola's) on its 'Modern' setting, the Fortin 33 at 3 o'clock as in the @nillmtd full rig,. SW8 adds the CHUG's lead setting as a boost. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Warren Huart's Marshall 4x12 with V25s, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the brightest and leanest of the four on this amp, 4.9 dB less below 100 Hz, 2.6 dB less at 100-250 Hz and 2.8 dB more 5-10 kHz than New Old Dude, so the Modern setting cuts instead of sitting in the low mids. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996).
 
@@ -436,7 +436,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'The Crushinator' (Paul Jacovino capture) | on |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Randall Satan 50, 'Low Tuned' setting (Paul Jacovino, DI) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — Cameron Webb's Bogner Uberschall 4x12 (V30), SM57 (Lancaster PLAP) (replaced by local file `~/Music/fcb-rig/packs/lancaster/Cameron Webb Ubershall [57].wav`) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 14%) | off |
 
 *Notes:* For drop tunings and extended-range guitars: Jacovino's 'Low Tuned' Satan 50 setting, tightened by the Solar CHUG (Ola's Solar Guitars pedal; Jacovino's 'Crushinator' rhythm setting) instead of the Fortin. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Cameron Webb's Bogner Uberschall 4x12 (V30s) on an SM57, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): 4.7 dB less below 100 Hz than New Old Dude with the same top end (5-10 kHz within 0.3 dB) and the most articulate low end on this amp (60-150 Hz envelope spread 19.3 dB against 18.9), so drop-tuned chugs stay tight. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996).
 
@@ -458,7 +458,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'Weedaly Waaahh' (Paul Jacovino capture) | on |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Randall Satan 50, 'Lead' setting (Paul Jacovino, DI) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — Ulrich Wild's Albion 4x12, Audix D4 (Lancaster PLAP) (replaced by local file `~/Music/fcb-rig/packs/lancaster/Ulrich Wild Albion [D4].wav`) | on |
-| L5 | echo | Lead delay, 450 ms — generated 450 ms BBD-style IR (mix 25%) | off |
+| L5 | echo | Lead delay, 450 ms — generated 450 ms BBD-style IR (mix 12%) | off |
 
 *Notes:* Solo sound: Jacovino's 'Lead' Satan 50 setting with the CHUG on his 'Weedaly Waaahh' lead setting. SW8 adds the mild Fortin and a 450 ms echo. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Ulrich Wild's Albion 4x12 on an Audix D4, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the smoothest top of the four (5-10 kHz 3.2 dB under New Old Dude), 2 dB more 250-800 Hz midrange and the tightest low end (12.8 dB less below 100 Hz, envelope spread 20.9 dB against 19.7): a singing, mid-forward lead. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996).
 
@@ -480,10 +480,10 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'The Crushinator' (Paul Jacovino capture) | off |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Stormblade A2 (Spectre Media Group / Glenn Fricker) (replaced by local file `~/Music/fcb-rig/packs/spectre/Stormblade A2.nam`) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — SMG UK V30 4x12, SM57 (Spectre Media Group) (replaced by local file `~/Music/fcb-rig/packs/spectre/01 SMG_UK_V30 57_dc.wav`) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 12%) | off |
 | R1 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Stormblade A2 (Spectre Media Group / Glenn Fricker) (replaced by local file `~/Music/fcb-rig/packs/spectre/Stormblade A2.nam`) | on |
 | R2 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — SMG UK V30 4x12, MD 440 (Spectre Media Group) (replaced by local file `~/Music/fcb-rig/packs/spectre/02 SMG_UK_V30 440_dc.wav`) | on |
-| R3 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 25%) | off |
+| R3 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 12%) | off |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
@@ -556,10 +556,10 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Roland JC 120B Jazz Chorus](https://www.tone3000.com/tones/10912) — Roland JC-120B, normal channel, Bright On, SM57 (speaker 1) | on |
-| L5 | echo | Dotted-eighth delay 385 ms (117 BPM, not on the record) — generated 385 ms BBD-style IR (mix 18%) | off |
+| L5 | echo | Dotted-eighth delay 385 ms (117 BPM, not on the record) — generated 385 ms BBD-style IR (mix 13%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (room estimate) (mix 12%) | on |
 | R1 | amp | [Roland JC 120B Jazz Chorus](https://www.tone3000.com/tones/10912) — Roland JC-120B, normal channel, Bright On, SM57 (speaker 2) | on |
-| R3 | echo | Dotted-eighth delay 385 ms (117 BPM, not on the record) — generated 385 ms BBD-style IR (mix 18%) | off |
+| R3 | echo | Dotted-eighth delay 385 ms (117 BPM, not on the record) — generated 385 ms BBD-style IR (mix 13%) | off |
 | R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (room estimate) (mix 12%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -631,7 +631,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (on: sustain for the held bends, not documented) | on |
 | L3 | amp | [1971 Fender Twin Reverb](https://www.tone3000.com/tones/6106) — 1971 Fender Twin Reverb, cranked, Normal V10 T7 M7 B4 (Perry: 'a Fender Twin'; amp undocumented) | on |
 | L4 | cab | [1971 Fender Twin Reverb Oxford 12T6-10](https://www.tone3000.com/tones/6046) — 1971 Twin Reverb 2x12 Oxford 12T6-10, SM57 cap edge | on |
-| L5 | echo | Tape delay 500 ms (quarter note at 120 BPM, on) — generated 500 ms BBD-style IR (mix 20%) | on |
+| L5 | echo | Tape delay 500 ms (quarter note at 120 BPM, on) — generated 500 ms BBD-style IR (mix 13%) | on |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (Fantasy Studios EMT plate stand-in) (mix 15%) | on |
 
 *Notes:* APPROXIMATION: the Escape amp is undocumented (no interview, Mix piece or rig rundown names it; only the guitar is on the record). Built on the one amp anybody named for this solo, Perry's Fender Twin: a 1971 Silverface Twin Reverb (period-correct) captured cranked, normal channel V10 T7 M7 B4, into the same Twin's own 2x12 Oxford 12T6-10 speakers on an SM57 at the cap edge (the SM57 is on Elson's list). Voicing p90: the Les Paul Pro Deluxe shipped with P-90s, and a bridge humbucker by Escape rests on one forum post (experiments D29). The cranked Twin plus that pickup gives the smooth, compressed sustain Schon credits to the guitar; there is no documented compressor, and a NAM capture can't model a compressor's timing, so none is added. SW8 BOOST is ON at load: a TS9 clean push (D0 L10) into the cranked Twin for the singing sustain of the held bends (not documented; on the offline bench it lowers the crest factor from 15.0 to 13.0 dB, i.e. more compression); stomp it off for a cleaner, rawer Twin. SW9 DELAY is ON at load: 500 ms (a quarter note at the published 120 BPM), feedback 0.3, cutoff 4500 Hz (Fantasy's tape delay, darker repeats), mix 0.2; 375 ms is the dotted-eighth alternative. 480L Large Plate at 25% stands in for Fantasy's EMT plates. Disputed or missing: a wah 'slightly open' (forum hearsay; SW6 + EXP A parks the DAW wah), the 'little Roland amp' reading, whether the bridge P-90 had been swapped for a humbucker by 1981, the double-tracked lead (mono preset). Levelled offline with rigsim --exact to -14 LUFS.
@@ -653,7 +653,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959 BRBS SIR #36 Slash [Standard]](https://www.tone3000.com/tones/6379) — Marshall 1959 Super Lead, S.I.R. #36 mod (Slash's Appetite amp), MV3 Slash | on |
 | L4 | cab | [Marshall 1960BV V30 and G12T75](https://www.tone3000.com/tones/51086) — Marshall 1960BV 4x12 Vintage 30, SM57 | on |
-| L5 | echo | SRV-2000 delay 318 ms (Welcome to the Jungle intro) — generated 318 ms BBD-style IR (mix 33%) | off |
+| L5 | echo | SRV-2000 delay 318 ms (Welcome to the Jungle intro) — generated 318 ms BBD-style IR (mix 15%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 14%) | on |
 
 *Notes:* The exact documented amp: Slammin's capture of a real 1959 Super Lead modded to the SIR #36 'Appetite' spec, MV3 mid-gain Slash setting (418836, the HG version, is the hotter alternative for the solos). Cab: 1960BV Vintage 30 SM57, following Guitar World's V30 estimate (no mics are documented; Greenback 75087/656904 if V30 sounds too modern). Guitar World's knob settings (Presence 8, Bass 5, Middle 8.5, Treble 7, Vol 1 at 10) are by-ear estimates, not session notes. SW8 BOOST = TS9 clean push for the solos (not on the record). SW9 DELAY = the documented WTTJ intro SRV-2000 setting (318 ms, fb 0.3, mix 0.33, digital-bright repeats); no Sweet Child delay is documented. 480L Large Plate at 10% for air. The record is in Eb (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. The Sweet Child solo's wah is SW6 + EXP A (the DAW wah); Izzy's doubled rhythm isn't modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.
@@ -676,7 +676,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [MXR Distortion+](https://www.tone3000.com/tones/57603) — MXR Distortion+ O-10 D-4 + MXR 10-band EQ curve | on |
 | L3 | amp | [Marshall 1959RR Randy Rhoads Signature MKII Super Lead](https://www.tone3000.com/tones/43380) — Marshall 1959RR Randy Rhoads Super Lead, CH1 gain at noon | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 (for the Altec 417-8H cabs) | on |
-| L5 | echo | Solo delay 380 ms (the AMS short delay) — generated 380 ms BBD-style IR (mix 15%) | off |
+| L5 | echo | Solo delay 380 ms (the AMS short delay) — generated 380 ms BBD-style IR (mix 13%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Ridge Farm stone room) (mix 11%) | on |
 
 *Notes:* Amp: Marshall's 1959RR Randy Rhoads reissue, channel 1 gain at noon (GW's Vol I ~6; the Distortion+ supplies the rest). Drive (always on): the MXR Distortion+ capture at exactly GW's Output 10 / Distortion 4, with the 10-band EQ curve mapped onto its six-band eq [2, 5, 7, 4, -1, 1] (100/250/650/1600/3500/8k, scaled ~0.7 to stay safe). GW's knob and EQ settings are by-ear estimates (Tonal Recall), not session notes. Cab: Greenback 1960TV SM57; no Altec 417-8H IR exists in the catalog. SW8 BOOST = TS9 clean push (not on the record: the 80s banks keep a boost on every preset). SW9 DELAY = a 380 ms short solo delay (Owsinski: the solo has only a short AMS delay on the right). 480L Large Wood Room at 15% for the Ridge Farm stone room. Can't match: the AMS detune and the triple-tracked solos (mono preset). Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.
@@ -726,11 +726,11 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 | on |
-| L5 | echo | Univox EC-80 tape echo stand-in, 300 ms (on) — generated 300 ms BBD-style IR (mix 20%) | on |
+| L5 | echo | Univox EC-80 tape echo stand-in, 300 ms (on) — generated 300 ms BBD-style IR (mix 12%) | on |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber (Sunset Sound live chamber) (mix 4%) | on |
 | R1 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
 | R2 | cab | [1976 Deluxe Reverb Cabinet with JBL E120-8](https://www.tone3000.com/tones/5719) — JBL E120 12" (for EVH's JBL D120F 4x12) | on |
-| R3 | echo | Univox EC-80 tape echo stand-in, 300 ms (on) — generated 300 ms BBD-style IR (mix 20%) | on |
+| R3 | echo | Univox EC-80 tape echo stand-in, 300 ms (on) — generated 300 ms BBD-style IR (mix 12%) | on |
 | R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber, opposite side (Landee's panning) (mix 13%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -754,10 +754,10 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, Drive 0 Tone 6 Level 10 (SRV's Tube Screamer as a boost: on at load, SW8 takes it off) | on |
 | L3 | amp | [Vibroverb Teaser [Hyper Accuracy+]](https://www.tone3000.com/tones/52655) — Fender Vibroverb blackface, vibrato channel V5, Slammin's SRV setting (DI) | on |
 | L4 | cab | [Fender Vibroverb - JBL E130 - Mix Ready](https://www.tone3000.com/tones/35106) — Fender Vibroverb 1x15 JBL E130, SM57 (bright) | on |
-| L5 | echo | Quarter-note echo 476 ms at 126 BPM (not on the record) — generated 476 ms BBD-style IR (mix 12%) | off |
+| L5 | echo | Quarter-note echo 476 ms at 126 BPM (not on the record) — generated 476 ms BBD-style IR (mix 11%) | off |
 | L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (Lincoln Clapp's mix) (mix 12%) | on |
 | R1 | amp | [Dumble Steel](https://www.tone3000.com/tones/66220) — Dumble Steel String Singer #002 (full rig) | on |
-| R3 | echo | Quarter-note echo 476 ms at 126 BPM (not on the record) — generated 476 ms BBD-style IR (mix 12%) | off |
+| R3 | echo | Quarter-note echo 476 ms at 126 BPM (not on the record) — generated 476 ms BBD-style IR (mix 11%) | off |
 | R4 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (Lincoln Clapp's mix) (mix 12%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -783,7 +783,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L2 | drive | [Germanium Fuzz Face AC128](https://www.tone3000.com/tones/96791) — Germanium Fuzz Face, AC128 transistors, Vol 6 Fuzz 10 Bias 5 (Strat voicing in front) | on |
 | L3 | amp | [Marshall JTM 45/100 Super 100 Amplifier 1966](https://www.tone3000.com/tones/56237) — Marshall JTM45/100 Super 100 (1966), Vol I 6, edge of breakup (full rig, G12H 4x12) | on |
-| L5 | echo | Eighth-note echo 341 ms at 88 BPM (not on the record) — generated 341 ms BBD-style IR (mix 15%) | off |
+| L5 | echo | Eighth-note echo 341 ms at 88 BPM (not on the record) — generated 341 ms BBD-style IR (mix 12%) | off |
 | L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (mix 12%) | on |
 
 *Vibe (DAW, SW7 in the LEGENDS bank):* 1.2 Hz, depth 1.0, 100% wet — Not on the 1968 studio take: Hendrix's live Uni-Vibe (1969-70, Woodstock, Band of Gypsys), slow and fully mixed
@@ -807,7 +807,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Dallas Rangemaster Treble Booster](https://www.tone3000.com/tones/31234) — Dallas Rangemaster-style treble booster, V10 T10 (on at load, SW8 takes it off) | on |
 | L3 | amp | [VOX AC30 CH [Hyper Accuracy+]](https://www.tone3000.com/tones/31267) — Vox AC30, normal channel dimed (V10, cut 0) (DI), out-of-phase Tri-Sonic voicing in front | on |
 | L4 | cab | [ '64 Vox AC30 Blue Alnicos 2x12  - XR IR PACK](https://www.tone3000.com/tones/79866) — '64 Vox AC30 2x12 Celestion Blue Alnico, SM57 + R121 | on |
-| L5 | echo | Eighth-note echo 417 ms at 72 BPM (not on the solo) — generated 417 ms BBD-style IR (mix 15%) | off |
+| L5 | echo | Eighth-note echo 417 ms at 72 BPM (not on the solo) — generated 417 ms BBD-style IR (mix 12%) | off |
 | L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (mix 15%) | on |
 
 *Vibe (DAW, SW7 in the LEGENDS bank):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
@@ -830,7 +830,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [1969 Marshall JMP Super Lead](https://www.tone3000.com/tones/87031) — 1969 Marshall JMP Super Lead 100 W (full rig; stands in for the Vox Super Beatle Page named) | on |
-| L5 | echo | Eighth-note echo 326 ms at 92 BPM (the middle section's echo, approximated) — generated 326 ms BBD-style IR (mix 20%) | off |
+| L5 | echo | Eighth-note echo 326 ms at 92 BPM (the middle section's echo, approximated) — generated 326 ms BBD-style IR (mix 11%) | off |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Olympic Studio One's live room) (mix 11%) | on |
 
 *Vibe (DAW, SW7 in the LEGENDS bank):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
@@ -882,7 +882,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L3 | amp | [Roland Jazz Chorus](https://www.tone3000.com/tones/127) — Roland JC-120, channel 1 low input | on |
 | L4 | cab | [JC120 Cab Impulses](https://www.tone3000.com/tones/1644) — Roland JC-120 2x12, C414 cap edge close | on |
-| L5 | echo | TC 2290-style delay 350 ms — generated 350 ms BBD-style IR (mix 20%) | on |
+| L5 | echo | TC 2290-style delay 350 ms — generated 350 ms BBD-style IR (mix 13%) | on |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Hall (PCM70 stand-in) (mix 8%) | on |
 
 *Chorus (DAW, SW7 in the 80s banks):* 0.8 Hz, 4.0 ms, 50% wet — Estimate: no settings are documented.
@@ -906,12 +906,12 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, D0 T6 L10, mids pushed (LEAD) | off |
 | L3 | amp | [Mesa Boogie Triaxis Lead 2 Yellow & Mesa 5-Band GEQ & Marshall 1982B 4x12 & SM57 R121 Blend](https://www.tone3000.com/tones/75919) — Mesa TriAxis Lead 2 Yellow, 5-band GEQ, Marshall 1982B 4x12, SM57/R121 (full rig) | on |
 | L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | TC 2290-style delay 420 ms (DELAY) — generated 420 ms BBD-style IR (mix 22%) | off |
+| L6 | echo2 | TC 2290-style delay 420 ms (DELAY) — generated 420 ms BBD-style IR (mix 13%) | off |
 | L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 8%) | on |
 | R1 | amp | [Mesa Boogie Mark IIC+ Essentials Pack](https://www.tone3000.com/tones/2561) — Mesa Mark IIC+ Tight Rhythm | on |
 | R2 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
 | R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | TC 2290-style delay 420 ms (DELAY) — generated 420 ms BBD-style IR (mix 22%) | off |
+| R4 | echo2 | TC 2290-style delay 420 ms (DELAY) — generated 420 ms BBD-style IR (mix 13%) | off |
 | R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 8%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -934,7 +934,7 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L3 | amp | [Mesa Boogie Mark IIC+ Essentials Pack](https://www.tone3000.com/tones/2561) — Mesa Mark IIC+ Yummy Clean | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
-| L5 | echo | Delay 380 ms — generated 380 ms BBD-style IR (mix 15%) | on |
+| L5 | echo | Delay 380 ms — generated 380 ms BBD-style IR (mix 12%) | on |
 | L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Plate (mix 12%) | on |
 
 *Chorus (DAW, SW7 in the 80s banks):* 0.6 Hz, 3.0 ms, 40% wet — Estimate of the chorus pedal 'at the front'.
@@ -960,12 +960,12 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L3 | amp | [Chameleon Audio - Mesa Roadking](https://www.tone3000.com/tones/81984) — Mesa Road King, Red channel High | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
 | L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | Solo delay 462 ms (DELAY) — generated 462 ms BBD-style IR (mix 18%) | off |
+| L6 | echo2 | Solo delay 462 ms (DELAY) — generated 462 ms BBD-style IR (mix 13%) | off |
 | L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 | R1 | amp | [Chameleon Audio - Mesa Roadking](https://www.tone3000.com/tones/81984) — Mesa Road King, Red channel High, hot input | on |
 | R2 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
 | R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | Solo delay 462 ms (DELAY) — generated 462 ms BBD-style IR (mix 18%) | off |
+| R4 | echo2 | Solo delay 462 ms (DELAY) — generated 462 ms BBD-style IR (mix 13%) | off |
 | R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
@@ -991,11 +991,11 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L3 | amp | [Chameleon Audio - Mesa Roadking](https://www.tone3000.com/tones/81984) — Mesa Road King, Red channel High | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
 | L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | Solo delay 480 ms (DELAY) — generated 480 ms BBD-style IR (mix 18%) | off |
+| L6 | echo2 | Solo delay 480 ms (DELAY) — generated 480 ms BBD-style IR (mix 13%) | off |
 | L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 | R1 | amp | [Mesa Boogie Mark IV](https://www.tone3000.com/tones/28935) — Mesa Mark IV, High Gain (full rig) | on |
 | R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | Solo delay 480 ms (DELAY) — generated 480 ms BBD-style IR (mix 18%) | off |
+| R4 | echo2 | Solo delay 480 ms (DELAY) — generated 480 ms BBD-style IR (mix 13%) | off |
 | R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.

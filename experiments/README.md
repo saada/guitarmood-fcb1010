@@ -4446,3 +4446,66 @@ restart, as before.
 
 **Not measured.** A press on the owner's live rig with the guitar (the bench used the DI);
 the shifter's glide when the value jumps mid-note (TONE3000's own behaviour).
+
+## D90 — Delays played 50/50: every delay to Back in Black's level, and live MIX knobs
+
+**Question.** The owner: "Why are all the effects super wet… should be a bit blended instead of
+what feels 100% wet delays", and "expose these settings on each pedal for live debugging". How
+loud does each delay really play against the dry, and can a mix move while the rig runs?
+
+**Hypothesis.** A delay block's `mix` isn't its wet:dry. `analog_echo` peak-normalises low-passed
+repeats (two one-pole BBD stages at 2.8–7 kHz), so in the guitar's range the wet runs several dB over
+unity, and TONE3000's unit-energy normalisation only ever turns an IR down (`min(1, …)`). Nobody
+measured the footswitched solo delays; the always-on clean delays were voiced against the D30 reverb
+bench and should be fine.
+
+**Method.**
+- `experiments/echo_ratio.py` (new): every delay block (an `echo` with a delay, not the D41 level
+  lift) renders through rigsim's engine (the real TONE3000, then the DAW tails) over `di-ref.wav`
+  plus 3 s of silence, no limiter and no spread/align wobble, with that delay on and off.
+  **Repeats** = 10 log10 E(on − (1 − m)·off) / E((1 − m)·off): the repeats against the dry that
+  plays beside them. Everything after the block is linear, so it scales exactly with m / (1 − m).
+  `on_off` (verb_ratio.py's measure) is kept for comparison. `d90/echo-ratio-before.csv`, `-after.csv`.
+- Target: Back in Black's delay (the owner's house reverb reference since D30), −9.19 dB. Each
+  delay over target + 0.5 dB got `mix = tone3000.scale_mix(m, target − repeats)` in its tone.csv
+  cell. The Maiden and album banks' `echo2` (the DELAY pedal) had no column, so tone.csv gained
+  `echo2_mix`.
+- Live mix: TONE3000's MIDI map and its CLAP parameters (`rigd params`) reach a block's power, never
+  its mix. `d90/pc_reload.py`: `rigd render` of the heavy instance with Maiden Heavy's live preset
+  patched (echo2 on, mix 0.9), with and without its own Program Change (C0:00). Then put back byte
+  for byte. `d90/tail_mix.py`: the new rigd tail-mix CC (CC 64 + n on the tail channel) on Maiden
+  Heavy's moved room (tail 0, built at mix 0.1), measured as the energy 0.1–2 s after the DI ends,
+  where the output is the kernel's wet alone (the wobble makes nulls useless: −9 dB floor, D83).
+
+**Result.**
+- Before: 29 of 38 delays played over target. Purple Rain's repeats were **+2.9 dB over the dry**
+  (mix 0.35), Radiohead's +1.3 (0.30), Sweet Child's −0.2 (0.33), every Satan / Djent / Stormblade
+  solo delay −1.4 to −3.1 (0.25), Comfortably Numb −1.6 (0.28). A "25 %" mix played like ~60 %
+  (+7.7 dB over a unit-gain wet). The always-on clean delays sat at −9.8 to −12.4, as expected.
+- After: every rescaled delay at −9.19 ± 0.45 dB (`-after.csv`; the spread is the renders' own). The mixes went down, for example
+  Purple Rain 0.35 → 0.118, Comfortably Numb 0.28 → 0.14, the heavy solo delays 0.25 → 0.12–0.14,
+  Maiden's Evil That Men Do 0.25 → 0.164 (its 480L plate, summed in the same block, scaled with it).
+- The four rescaled delays that are on at load kept their level (`rigsim.py --exact --before HEAD`:
+  Who's Crying Now, Eruption, I&W Clean, ToT Clean all 0.0 LU), a little clearer: less of the dark
+  repeats under 250 Hz (Eruption −0.8 dB), the centroid up 10–135 Hz.
+- A Program Change to the preset already loaded re-reads its file: the patched render differs by
+  +4.8 dB of difference energy, where the unpatched floor is −10.2 dB (`d90/pc-reload.csv`).
+- The tail-mix CC: double the mix played the tail +5.89 dB (ideal +5.88), the CC at the built mix
+  +0.21 (ideal +0.20, its 1/127 step), and 0 the same as the tail switched off (`d90/tail-mix.csv`).
+
+**Conclusion.**
+- Delays: every one now sits at or under Back in Black's repeats (rigs/README.md "Delay level"),
+  and new presets get checked with `echo_ratio.py` (the Vibe builder's step 5 says so). Reverbs keep
+  their D30 house level, and the DAW chorus (CE-2-style 50/50) and Vibe (a phaser whose processed
+  path carries its own dry) are as designed.
+- GuitarMood's pedalboard: the Delay's and Room's MIX knobs turn (drag, scroll, Shift = fine,
+  `guitarmood/mixes.py`). Once a turn settles (350 ms), the knob writes the preset's tone.csv cell
+  (solved through `verb_db` where that rescales the block), patches only that block's mix in the
+  live preset and sends the preset's own Program Change. After TONE3000 logs "Loaded preset:", it
+  presses again the TONE3000 switches flipped since the load. A reverb the build moved to the DAW
+  (D25) takes rigd's tail-mix CC instead, with no reload; under Qtractor it waits for the next
+  start. Clicking the rest of the pedal still stomps it.
+
+**Not measured.** The knob on the owner's live rig with the guitar: how long the reload's load
+mute is heard with each preset's models (the renders load from a cold start), and the owner's ear
+on −9.2 dB for the lead delays. The MIX knob is there to move a song off the house level by taste.

@@ -1,0 +1,4 @@
+render,midi,preset_file,diff_vs_orig_db,note
+orig-pc,C0:00,as built,,reference
+patched-pc,C0:00,echo2 on both lanes at mix 0.9,4.8,the PC re-read the file: the patched delay plays
+patched-nopc,,echo2 on both lanes at mix 0.9,-10.2,no PC: the state's own preset plays; the run-to-run floor (spread/align wobble)

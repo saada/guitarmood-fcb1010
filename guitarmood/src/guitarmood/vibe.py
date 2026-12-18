@@ -66,8 +66,8 @@ entries in experiments/README.md (D32, D35, D38, D41 show the method) before you
    album presets) and a display name + tagline in guitarmood/src/guitarmood/bank_names.json keyed by
    that title. Never move or renumber existing banks or presets.
 5. Measure, then claim: level with rigsim --exact (experiments/level_loop.py): gain presets -14 LUFS,
-   cleans -15, LEAD about +2.5 to +3 dB; check the house wet ratio (experiments/verb_ratio.py) and the
-   callback cost (experiments/callback_cost.py). Run every render at `nice -n 19` with at most 2 jobs.
+   cleans -15, LEAD about +2.5 to +3 dB; check the house wet ratio (experiments/verb_ratio.py), the house delay level
+   (experiments/echo_ratio.py: every delay's repeats at or under Back in Black's) and the callback cost (experiments/callback_cost.py). Run every render at `nice -n 19` with at most 2 jobs.
    Add a short lab notebook entry (the next D number) with the numbers and what was not measured.
 6. Check: `uv run tone3000.py check`, `uv run rig.py syx /tmp/vibe-check.syx`, `uv run tone3000.py docs`,
    `cd guitarmood && uv run pytest -q`. Fix what fails.
