@@ -173,7 +173,9 @@ it again only focuses the window, so there is never a second rig.
 - **Now playing:** under the top bar is the sound that's on (scene or song), the record it's after,
   and its signal path drawn as a **pedalboard**. Real-looking gear, cabled left to right: the
   plugged-in guitar, the wah, stompboxes, the amp head, the cab, the delay and reverb, the second
-  rig of a dual preset, and the DAW chorus, vibe, octaver and harmony (`gear.py`).
+  rig of a dual preset, the DAW chorus, vibe, octaver and harmony, and last on every board the
+  **High Cut**, a 24 dB/oct low-pass at 7 kHz (10 kHz on cleans, 16 kHz on the acoustic) that
+  takes the fizz off the top and leaves the presence alone (`gear.py`, experiments D91).
   - Knobs show the settings the preset records. They're parsed from the capture labels ("D0 T6
     L10", "V4 T6 M7 B5", "3 o'clock", "dimed"), from the echo's time, feedback and mix, from the
     room's mix and decay, and from each song's chorus or vibe settings. An amp capture without
@@ -182,7 +184,11 @@ it again only focuses the window, so there is never a second rig.
     steps), and the playing preset's wet/dry changes live and is kept in `rigs/tone.csv`. A delay or
     room inside TONE3000 reloads its preset, and the pedals you'd switched since come back on. A long
     reverb the rig runs in the DAW changes with no reload under rigd, and at the next start under
-    Qtractor. Clicking anywhere else on the pedal still stomps it (experiments D90).
+    Qtractor. Clicking anywhere else on the pedal still stomps it (experiments D90). The High Cut's
+    **FREQ** knob turns the same way and moves at once, with no reload (D91).
+  - The knobs are the repo's `knobs.py`, and VIBE's tuner turns the same ones
+    (`uv run knobs.py "Maiden Heavy" hicut.freq=6000`), so whatever the agent changes is a knob
+    you can see and turn back.
   - Colours follow the real gear: a TS9 is green, a DS-1 orange, a Marshall head black with a gold
     panel.
   - A lit LED means it's in the sound. Bypassed gear dims. "?" means a joined rig can't know until

@@ -15,7 +15,7 @@ The FCB's UP/DOWN pedals send nothing, so the bank shown is the one the last pre
 import re
 import time
 
-from . import covers, gear
+from . import covers, gear, turns
 from .board import TOGGLES, Board, fcb, key_name, qr, short, t3k
 
 LINE = re.compile(r"(Program change|Control change)\s+(\d+), (?:program (\d+)|controller (\d+), value (\d+))")
@@ -336,6 +336,10 @@ class RigState:
         if clean and "chorus" in rig:
             add({"role": "chorus", "name": "Chorus", "label": "clean", "detail": "", "on": True, "daw": True},
                 daw=qr.CHORUS_DEFAULT | rig["chorus"])
+        if rig:  # last on every board: the High Cut, a 24 dB/oct low-pass after everything (D91)
+            hz = turns.kb.value(rig, "hicut.freq")
+            add({"role": "hicut", "name": "High Cut", "label": "", "detail": f"{hz / 1000:g} kHz", "on": True, "daw": True},
+                daw={"hz": hz})
         return out
 
     def record(self):

@@ -10,7 +10,8 @@ Colours are the real pedals' and amps' where the label names one, so a TS9 is gr
 
 import re
 
-from .mixes import adjustable
+from . import turns
+from .turns import kb
 
 # Knob words (as the labels write them) -> the name printed under the knob.
 WORDS = {
@@ -115,6 +116,7 @@ DAW_LOOKS = {  # DAW stages and TONE3000's own echo / room
     "whammy": ("Whammy", "Whammy", "#b3262c", "#f5f5f5"),
     "wah": ("Wah", "Wah", "#1c1c1c", "#d8d8d8"),
     "gate": ("Gate", "Noise Gate", "#2b2d31", "#f2f2f2"),
+    "hicut": ("High Cut", "24 dB/oct", "#8c8f94", "#141414"),
 }
 LIFT_IR_DB = -18.9  # a single-impulse echo block at out_db 0, as TONE3000 plays it (rigsim, experiments D41)
 FALLBACK_PEDAL = {"boost": ("#c47f2e", "#1d1d1d"), "drive": ("#a63a3a", "#f2f2f2")}
@@ -190,7 +192,7 @@ def describe(block, rig=None, daw_settings=None):
         lift = float(raw.get("out_db", 0.0)) + LIFT_IR_DB  # what it really adds: TONE3000 plays the bare impulse ~19 dB down
         return {"type": "stomp", "brand": "", "model": "Lift", "sub": f"{lift:+.1f} dB", "body": "#8a6d2b", "ink": "#fff4d6",
                 "knobs": [{"name": "Level", "value": min(10.0, 5 + lift), "text": f"{lift:+.1f}dB"}]}
-    block_role = role  # echo2 looks like any delay, but its MIX knob sets its own column (mixes.py)
+    block_role = role  # echo2 looks like any delay, but its MIX knob sets its own column (knobs.py)
     if role == "echo2":
         role = "echo"
     if role in DAW_LOOKS:
@@ -202,13 +204,13 @@ def describe(block, rig=None, daw_settings=None):
                      {"name": "Mix", "value": raw.get("mix", 0) * 10, "text": f"{round(raw.get('mix', 0) * 100)}%"}]
             if raw.get("wet_db") is not None and raw.get("mix", 0) >= 1:
                 knobs[2] = {"name": "Wet", "value": max(0, 10 + raw["wet_db"] / 3), "text": f"{raw['wet_db']:g}dB"}
-            elif adjustable(dict(raw, role=block_role)):  # turn it on the board: the delay's wet/dry, live (D90)
-                knobs[2].update(mix=block_role, mixValue=float(raw.get("mix", 0)), scale=10)
+            elif kb.adjustable(dict(raw, role=block_role)):  # turn it on the board: the delay's wet/dry, live (D90)
+                knobs[2]["live"] = turns.spec(turns.MIX[block_role], raw.get("mix", 0), dial=10)
         elif role == "ambience" and raw:
             knobs = [{"name": "Mix", "value": raw.get("mix", 0) * 25, "text": f"{round(raw.get('mix', 0) * 100)}%"},
                      {"name": "Decay", "value": min(10, raw.get("trim_seconds", 0) * 2.5), "text": f"{raw.get('trim_seconds', 0):g}s"}]
-            if adjustable(raw):  # the room's wet/dry, live (D90)
-                knobs[0].update(mix="ambience", mixValue=float(raw.get("mix", 0)), scale=25)
+            if kb.adjustable(raw):  # the room's wet/dry, live (D90)
+                knobs[0]["live"] = turns.spec("room.mix", raw.get("mix", 0), dial=25)
             sub = model_name(raw.get("label", ""))
         elif role in ("chorus", "vibe") and daw_settings:
             s = daw_settings
@@ -220,6 +222,11 @@ def describe(block, rig=None, daw_settings=None):
             t = daw_settings["threshold_db"]
             knobs = [{"name": "Thresh", "value": max(0.0, min(10.0, (t + 90) / 6)), "text": f"{t:g}dB"}]
             sub = "measured" if daw_settings.get("measured") else "default"
+        elif role == "hicut" and daw_settings:  # the low-pass every pedalboard ends with, live (D91)
+            hz = float(daw_settings["hz"])
+            knobs = [{"name": "Freq", "value": 0, "text": f"{hz / 1000:g}k", "live": turns.spec("hicut.freq", hz)}]
+            knobs[0]["value"] = min(10.0, (hz - knobs[0]["live"]["lo"]) * knobs[0]["live"]["dial"])
+            sub = f"{hz / 1000:g} kHz"
         elif role == "wah":
             return {"type": "wah", "brand": "", "model": "Wah", "sub": "EXP A", "body": body, "ink": ink, "knobs": []}
         elif role == "whammy":  # a treadle too: EXP A, the pitch it's at now (D39)

@@ -17,7 +17,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import mixes, retune
+from . import retune, turns
 from .board import qr
 from .state import parse
 
@@ -276,15 +276,15 @@ class Engine:
             if self.no_rig:
                 if kind == "retune":  # display only: never touch tone.csv or the presets
                     self.pitch_status(retune.current(), "error", "display only: the tuning wasn't changed")
-                if kind == "mix":
-                    self.mix_status(arg, "error", "display only: the mix wasn't changed")
+                if kind == "knob":
+                    self.knob_status(arg, "error", "display only: nothing was changed")
                 continue
             port = qr.qtractor_port() or self.port
-            if not port or (kind in ("retune", "mix") and not qr.pid()):
+            if not port or (kind in ("retune", "knob") and not qr.pid()):
                 if kind == "retune":
                     self.pitch_status(retune.current(), "error", "the rig isn't running: the tuning wasn't changed")
-                if kind == "mix":
-                    self.mix_status(arg, "error", "the rig isn't running: the mix wasn't changed")
+                if kind == "knob":
+                    self.knob_status(arg, "error", "the rig isn't running: nothing was changed")
                 continue
             try:
                 if kind == "send":
@@ -301,17 +301,17 @@ class Engine:
                         self.tuner_proc = qr.set_tuning(arg, port, self.tuner_proc)
                 elif kind == "retune":
                     self._retune(arg, port)
-                elif kind == "mix":
-                    if self._newest_mix(arg):
-                        self._set_mix(arg, port)
+                elif kind == "knob":
+                    if self._newest_turn(arg):
+                        self._set_knob(arg, port)
                 elif kind == "guitar":  # Guitar Gate + Guitar Match to this guitar, live (guitars.input_ccs)
                     for cc, value in qr.guitars.input_ccs(arg):
                         subprocess.run(["aseqsend", "-p", port, *midi_hex(("cc", 0, cc, value))], check=True)
             except Exception as e:  # noqa: BLE001
                 if kind == "retune":
                     self.pitch_status(retune.current(), "error", f"{type(e).__name__}: {e}")
-                elif kind == "mix":
-                    self.mix_status(arg, "error", f"{type(e).__name__}: {e}")
+                elif kind == "knob":
+                    self.knob_status(arg, "error", f"{type(e).__name__}: {e}")
                 else:
                     self.on_status({"warning": f"{kind}: {e}"})
 
@@ -381,34 +381,39 @@ class Engine:
                               if isinstance(got, int) else "rigd didn't answer: it applies at the next start")
         self.on_status({"retunedLive": time.monotonic()})
 
-    # ---------------------------------------------------------------- MIX knobs (D90)
-    def set_mix(self, stem, role, mix, pc, channel, toggles):
-        """A MIX knob on the pedalboard: the playing preset's delay or room at `mix`, live.
+    # ---------------------------------------------------------------- knobs (D90, D91)
+    def set_knob(self, stem, knob, value, pc, channel, toggles):
+        """A knob turned on the pedalboard (turns.py): the playing preset's setting, live.
         toggles: the CCs of the TONE3000 switches flipped since the preset loaded (pressed again
-        after the reload, which resets them)."""
-        self._mix_seq = getattr(self, "_mix_seq", 0) + 1
-        self.actions.put(("mix", {"stem": stem, "role": role, "mix": mix, "pc": pc, "channel": channel,
-                                  "toggles": list(toggles), "seq": self._mix_seq}))
+        after a reload, which resets them)."""
+        self._turn_seq = getattr(self, "_turn_seq", {})
+        self._turn_seq[knob] = self._turn_seq.get(knob, 0) + 1
+        self.actions.put(("knob", {"stem": stem, "knob": knob, "value": value, "pc": pc, "channel": channel,
+                                   "toggles": list(toggles), "seq": self._turn_seq[knob]}))
 
-    def _newest_mix(self, arg):
-        """Only the last of several queued turns of a knob reloads the preset."""
-        return arg["seq"] == getattr(self, "_mix_seq", arg["seq"])
+    def _newest_turn(self, arg):
+        """Only the last of several queued turns of one knob is applied (a reload each would stack up)."""
+        return arg["seq"] == getattr(self, "_turn_seq", {}).get(arg["knob"], arg["seq"])
 
-    def mix_status(self, arg, phase, detail="", **extra):
-        self.on_status({"mix": {"role": arg["role"], "pc": arg["pc"], "value": arg["mix"], "phase": phase,
-                                "detail": detail, **extra}})
+    def knob_status(self, arg, phase, detail="", **extra):
+        self.on_status({"knob": {"knob": arg["knob"], "pc": arg["pc"], "value": arg["value"], "phase": phase,
+                                 "detail": detail, **extra}})
 
-    def _set_mix(self, arg, port, wait=2.5):
-        """tone.csv + the live preset (mixes.set_mix), then make it heard: a block inside TONE3000
-        by reloading the preset (its Program Change re-reads the file, D90) and pressing the
-        flipped switches again once TONE3000 has logged the load; a block moved to the DAW by rigd's
-        tail mix CC. Under Qtractor a moved block waits for the next start."""
-        self.mix_status(arg, "applying", "reloading the preset…")
-        rig, moved = mixes.set_mix(arg["stem"], arg["role"], arg["mix"])
-        self.on_status({"mixRig": rig})
+    def _set_knob(self, arg, port, wait=2.5):
+        """tone.csv + the live preset (turns.set_knob), then make it heard. A DAW knob: its CC. A
+        block inside TONE3000: reload the preset (its Program Change re-reads the file, D90) and
+        press the flipped switches again once TONE3000 has logged the load. A block moved to the
+        DAW: rigd's tail mix CC; under Qtractor it waits for the next start."""
+        knob, how = arg["knob"], turns.how(arg["knob"])
+        self.knob_status(arg, "applying", "reloading the preset…" if how == "reload" else "")
+        rig, moved = turns.set_knob(arg["stem"], knob, arg["value"])
+        self.on_status({"knobRig": rig})
         send = lambda ev: subprocess.run(["aseqsend", "-p", port, *midi_hex(ev)], check=True)  # noqa: E731
         notes = []
-        if len(moved) < len(mixes.targets(rig, arg["role"])):  # the block plays inside TONE3000
+        if how == "cc":
+            for ev in turns.cc_messages(rig, knob, arg["channel"]):
+                send(ev)
+        elif len(moved) < len(turns.kb.targets(rig, knob)):  # the block plays inside TONE3000
             log = TONE3000_LOG
             mark = log.stat().st_size if log.exists() else 0
             send(("pc", arg["channel"], arg["pc"]))
@@ -424,13 +429,13 @@ class Engine:
             if not loaded:
                 notes.append(f"TONE3000 logged no reload in {wait:g} s")
         if moved:
-            msgs = mixes.tail_messages(rig, arg["role"], arg["channel"]) if qr.rig_host.RIGD else []
+            msgs = turns.tail_messages(rig, knob, arg["channel"]) if qr.rig_host.RIGD else []
             for ev in msgs:
                 send(ev)
             if not msgs:
                 notes.append("its reverb runs in the DAW: it applies at the next start")
         # saved = tone.csv and the preset have it, but the sound isn't confirmed (it may need the next start)
-        self.mix_status(arg, "saved" if notes else "live", "; ".join(notes))
+        self.knob_status(arg, "saved" if notes else "live", "; ".join(notes))
 
     # ---------------------------------------------------------------- stop
     def stop(self):

@@ -1,0 +1,110 @@
+"""A pedalboard knob turned live: the playing preset's setting, heard at once and kept.
+
+The knobs themselves (which ones, their tone.csv columns and ranges, how a turn becomes a cell)
+are the repo's `knobs.py`, which an agent also turns (`uv run knobs.py STEM delay.mix=0.12`), so the
+owner and Vibe turn the same knobs the same way. This module makes a turn heard while the rig runs:
+
+- A delay's or room's MIX (experiments D90). TONE3000's MIDI map and plugin parameters reach a
+  block's power, never its mix, so the turn writes the tone.csv cell (knobs.turn), patches that
+  block's mix in the live preset file and nothing else (as retune.py does), and the engine reloads
+  the preset: its own Program Change re-reads the file, then the switches flipped since the load
+  are pressed again, because a Program Change resets every block to the preset.
+  A block the build moved to the DAW tails (D25, an always-on reverb over 1 s) is an empty insert
+  in the preset: rigd sets that convolver's mix live instead (CC TAIL_MIX_CC + n on the instance's
+  tail channel), with no reload. Under Qtractor it applies at the next start.
+- The High Cut's FREQ (D91): a DAW stage after TONE3000, set by its CC (qtractor_rig.hicut_ccs),
+  with no reload, on either host.
+
+A MIX knob shows and sets the block's mix as TONE3000 plays it: (1 - mix) dry + mix wet, where the
+wet is the generated echo or the reverb IR after TONE3000's normalisation.
+"""
+
+from pathlib import Path
+
+from .board import qr, t3k
+import knobs as kb  # noqa: E402 - the repo's, on the path board.py set up
+
+MIX = {"echo": "delay.mix", "echo2": "delay2.mix", "ambience": "room.mix"}  # block role -> its MIX knob
+SIDES = (("left", "ChainBlocks"), ("right", "RightChainBlocks"))
+
+
+def how(knob):
+    """How a turn of `knob` is heard live: "reload", "cc" or None (at the next build only)."""
+    return kb.KNOBS[knob][3] if knob in kb.KNOBS else None
+
+
+def spec(knob, v, dial=None):
+    """What the pedalboard's QML Knob needs to turn `knob` (Pedalboard.qml): its value, range, a
+    wheel notch's step, and how the dial shows it (0..10 = (v - lo) * dial)."""
+    col, _, step, _ = kb.KNOBS[knob]
+    unit, lo, hi = t3k.TONE_COLUMNS[col][1:4]
+    return {"knob": knob, "v": float(v), "lo": lo, "hi": hi, "step": step,
+            "dial": dial if dial is not None else 10 / (hi - lo), "unit": "%" if unit == "0-1" else unit}
+
+
+def set_knob(stem, knob, v):
+    """tone.csv + the live preset for one knob turn -> (the resolved rig, [(side, index)] of its
+    blocks moved to the DAW). On a failure tone.csv goes back as it was."""
+    if how(knob) is None:
+        raise ValueError(f"{knob} doesn't turn live")
+    before = t3k.TONE_CSV.read_bytes()
+    rig = kb.turn(stem, {knob: v})
+    if how(knob) != "reload":
+        return rig, []
+    try:
+        return rig, patch_preset(rig, knob)
+    except Exception:
+        t3k.atomic_write(t3k.TONE_CSV, before)
+        raise
+
+
+def patch_preset(rig, knob, folder=None):
+    """Set the knob's blocks' mix in the live preset file to what the resolved `rig` plays.
+    -> [(side, index)] of the blocks moved to the DAW (empty inserts there: their tails)."""
+    path = Path(folder or t3k.PRESETS) / f"{t3k.preset_id(rig['name'])}.t3kpreset"
+    node = t3k.load_t3kb(path.read_bytes())
+    chains = {c.type: c for c in node.child("ChainSnapshot").children}
+    moved, dirty = [], False
+    for side, i, b in kb.targets(rig, knob):
+        chain = chains.get(dict(SIDES)[side])
+        blk = chain.children[i] if chain is not None and i < len(chain.children) else None
+        if blk is None or blk.get("type") == "insert":
+            moved.append((side, i))
+            continue
+        if blk.get("type") != "ir":
+            raise ValueError(f"{path.name}: block {i} of the {side} chain is a {blk.get('type')}, not the {knob}")
+        mix = float(b.get("mix", 1.0))
+        if blk.get("mix") != mix:
+            blk.set("mix", mix)
+            dirty = True
+    if dirty:
+        t3k.atomic_write(path, t3k.dump_preset(node))
+    return moved
+
+
+def tail_messages(rig, knob, channel, tails=None):
+    """rigd's live mix for the knob's blocks that run as DAW tails on instance `channel`:
+    [("cc", tail channel, TAIL_MIX_CC + n, mix * 127)]. Matched by label among the preset's tails."""
+    tails = qr.load_tail_map() if tails is None else tails
+    inst = tails.get(channel)
+    if not inst or channel not in qr.TAIL_CHANNELS:
+        return []
+    mine = inst["pcs"].get(str(rig["pc"]), inst["pcs"].get(rig["pc"], []))
+    out = []
+    for _, _, b in kb.targets(rig, knob):
+        label = b.get("label", b.get("role"))
+        hit = [n for n in mine if label in inst["convolvers"][n].get("labels", [])]
+        n = hit[0] if hit else (mine[0] if len(mine) == 1 else None)
+        if n is None or n >= qr.TAIL_MIX_CC:
+            continue
+        msg = ("cc", qr.TAIL_CHANNELS[channel], qr.TAIL_MIX_CC + n, max(0, min(127, round(float(b.get("mix", 0)) * 127))))
+        if msg not in out:
+            out.append(msg)
+    return out
+
+
+def cc_messages(rig, knob, channel):
+    """A DAW knob's CCs for instance `channel` (MIDI ch 1, like the FCB's): the High Cut's."""
+    if knob != "hicut.freq":
+        return []
+    return [("cc", 0, cc, v) for cc, v in qr.hicut_ccs(channel, rig["pc"], {rig["pc"]: kb.value(rig, knob)})]
