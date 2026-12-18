@@ -28,6 +28,7 @@ Window {
     property bool guitarsOpen: false
     property bool searchOpen: false
     property bool vibeOpen: false
+    function openVibe(kind, where) { win.vibeOpen = true; vibePanel.openAs(kind, where) }
     property bool shortsOpen: false
     property bool studioOpen: false
     property bool camerasOpen: false
@@ -527,6 +528,7 @@ Window {
                             Layout.topMargin: 6 * win.u
                             chain: win.st.chain; c: win.c; u: win.u; fontFamily: rig.font
                             pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
+                            onVibe: kind => win.openVibe(kind, "")
                         }
                         // the record's own rig, which the pedalboard above stands in for: one line, so the
                         // card is the same height in every bank (the rest of the line is clipped)
@@ -607,7 +609,9 @@ Window {
                                     Layout.preferredWidth: 100; Layout.preferredHeight: 100
                                     s: modelData; u: win.u; hue: win.hueFor(modelData); pulse: win.st.presses
                                     opacity: win.st.tuning ? 0.35 : 1
-                                    onClicked: rig.pressSwitch(modelData.sw)
+                                    // an empty switch: ask VIBE for a song to put there
+                                    onClicked: modelData.kind === "empty" ? win.openVibe("song", win.st.bank + "," + modelData.sw)
+                                                                          : rig.pressSwitch(modelData.sw)
                                 }
                             }
                             ColumnLayout {

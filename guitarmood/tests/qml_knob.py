@@ -46,7 +46,7 @@ view.setInitialProperties({"chain": [delay, hicut], "c": theme.palette(), "u": 1
 view.setSource(QUrl.fromLocalFile(str(Path(__file__).parents[1] / "src/guitarmood/qml/Pedalboard.qml")))
 if view.status() != QQuickView.Ready:
     sys.exit("\n".join(e.toString() for e in view.errors()))
-view.resize(900, 220)
+view.resize(1000, 220)
 view.show()
 from PySide6.QtTest import QTest  # noqa: E402
 QTest.qWaitForWindowExposed(view)
@@ -77,7 +77,19 @@ def turn():
     if knob is not None:
         centre = knob.mapToScene(QPointF(knob.width() / 2, knob.width() / 2))
         QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, QPoint(int(centre.x()), 100))  # the pedal's body: a stomp
-    wheel("delay.mix", 3, lambda: wheel("hicut.freq", 3, done))  # three notches up: +3 %, then +600 Hz
+    wheel("delay.mix", 3, lambda: wheel("hicut.freq", 3, add_pedal))  # three notches up: +3 %, then +600 Hz
+
+
+def add_pedal():  # the board's open end: + PEDAL asks VIBE for a pedal
+    tile = find(view.rootObject(), "add-pedal")
+    if tile is None:
+        print("no + PEDAL tile", file=sys.stderr)
+        app.exit(1)
+        return
+    view.rootObject().vibe.connect(lambda kind: rig.calls.append(("vibe", kind)))
+    centre = tile.mapToScene(QPointF(tile.width() / 2 + 6, tile.height() / 2))
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, centre.toPoint())
+    QTimer.singleShot(100, done)
 
 
 def done():

@@ -58,7 +58,7 @@ Rectangle {
     }
     border.width: on ? Math.max(2, 3 * u) : Math.max(1, u)
     border.color: on ? hue : (known ? c.selection : c.muted)
-    opacity: empty ? 0.35 : 1
+    opacity: empty ? (hit.containsMouse ? 0.9 : 0.35) : 1  // an empty switch offers a new preset (VIBE)
 
     // Footswitch number, like the silkscreen on the board.
     Text {
@@ -118,7 +118,7 @@ Rectangle {
         spacing: 4 * tile.u
         Text {
             width: parent.width
-            text: tile.s.label || ""
+            text: tile.empty && hit.containsMouse ? "+ New preset" : tile.s.label || ""
             color: tile.on ? tile.c.bright_foreground : (tile.known ? tile.c.foreground : tile.c.dark_foreground)
             height: tile.s.cover ? Math.max(tile.height - sleeve.side - 104 * tile.u, 24 * tile.u) : tile.height * 0.34
             verticalAlignment: Text.AlignBottom
@@ -130,7 +130,7 @@ Rectangle {
         }
         Text {
             width: parent.width
-            text: tile.s.detail || ""
+            text: tile.empty && hit.containsMouse ? "✦ describe it to VIBE" : tile.s.detail || ""
             visible: text.length > 0
             color: tile.on ? tile.hue : tile.c.dark_foreground
             font { family: rig.font; pixelSize: Math.min(19 * tile.u, tile.height * 0.1) }

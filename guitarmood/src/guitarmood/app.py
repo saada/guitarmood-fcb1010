@@ -301,7 +301,7 @@ class Bridge(QObject):
         rows = [{"id": j["id"], "prompt": j["prompt"], "kind": j["kind"], "state": j["state"],
                  "elapsed": round(j.get("elapsed") or 0), "cost": j.get("cost") or 0,
                  "result": j.get("result") or {}, "error": j.get("error", ""),
-                 "ab": [k for k in ("before", "after") if k in vibe.ab_files(j.get("result"))] if j["kind"] == "tune" else []} for j in jobs]
+                 "ab": [k for k in ("before", "after") if k in vibe.ab_files(j.get("result"))] if j["kind"] in vibe.NEEDS_CURRENT else []} for j in jobs]
         patch = {"jobs": rows, "selected": sel, "log": vibe.log(sel) if sel else [], "current": self._current_preset()[0]}
         if any(self._vibev.get(k) != v for k, v in patch.items()):  # unchanged: no redraw (D44)
             self._on_vibe_patch(patch)
@@ -312,16 +312,19 @@ class Bridge(QObject):
     def _current_preset(self):
         return current_preset(self.rig)
 
-    @Slot(str, str)
-    def vibeStart(self, prompt, kind):
+    @Slot(str, str, str)
+    def vibeStart(self, prompt, kind, where=""):
+        """where: "bank,switch" of the empty switch a new song was asked for from the board, or ""."""
         prompt = prompt.strip()
         if not prompt:
             return
-        current = self._current_preset()[1] if kind == "tune" else ""
+        current = self._current_preset()[1] if kind in vibe.NEEDS_CURRENT else ""
+        b, _, sw = where.partition(",")
+        at = (int(b), int(sw)) if b.isdigit() and sw.isdigit() else None
         def run():
             self._vibePatch.emit({"busy": "starting…", "error": ""})
             try:
-                job = vibe.start(prompt, kind, current=current)
+                job = vibe.start(prompt, kind, current=current, where=at)
                 self._vibePatch.emit({"selected": job["id"], "busy": ""})
             except Exception as e:  # noqa: BLE001
                 self._vibePatch.emit({"busy": "", "error": f"{type(e).__name__}: {e}"})

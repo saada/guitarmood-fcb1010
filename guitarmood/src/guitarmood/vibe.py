@@ -30,7 +30,9 @@ KINDS = {
     "album": "one preset for a whole album, rhythm at load, its lead as the LEAD pedal and its solo delay as DELAY (like Dream Theater's, D41)",
     "bank": "a whole new bank: up to five song or album presets that belong together, a bank name and tagline",
     "tune": "a change to the sound of the preset they're playing, in their words (tone by words)",
+    "pedal": "a new pedal on the preset they're playing: a TONE3000 capture (a boost, a drive, another amp or cab) in its slot",
 }
+NEEDS_CURRENT = ("tune", "pedal")  # kinds that work on the preset the owner is playing
 ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
            "Bash(uv run:*)", "Bash(nice:*)", "Bash(git:*)", "Bash(gh pr create:*)", "Bash(gh pr view:*)",
            "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(grep:*)",
@@ -209,11 +211,58 @@ blocks, say so in the summary rather than shipping something worse.
 """
 
 
-def start(prompt, kind="song", current=""):
+PEDAL_SYSTEM = """You are GuitarMood's pedal builder, working in a worktree of the owner's guitar-rig repo.
+The owner is playing {current}.
+They want a pedal added to it. Their words: "{prompt}"
+
+A pedal here is a TONE3000 capture (NAM) in one of the preset's fixed slots (rigs/README.md, the
+preset format and "Fixed slots"; AGENTS.md "Fixed slots"): slot 1 = boost, slot 2 = drive, both in
+front of the amp, and on a dual rig R1/R2 = the second amp and cab. TONE3000 maps CCs to block
+positions, so never move, add or reorder other slots. In most banks SW8 switches slot 1 and SW9 the
+drive or delay (`uv run rig.py show`): a pedal the owner wants to stomp goes off at load
+(tone.csv `boost_on` / `drive_on` = 0), one that is part of the sound goes on.
+
+1. Before changing anything, render the preset as it is now, with the owner's own DI:
+   `nice -n 19 uv run rigsim.py "<its stem>" --exact --wav {ab}/before`. Note its LUFS and band shares.
+2. Find the capture: `uv run tone3000.py cached <words>` lists the captures already downloaded (usable
+   now); `uv run tone3000.py search <words>` and `uv run tone3000.py models <tone_id>` browse the catalog.
+   New downloads only work if `uv run tone3000.py auth` says signed in; if one fails, use the best cached
+   capture and say so. Prefer a capture of the pedal the owner named, or of the record's own pedal
+   (the preset's `record`), and say which in the notes, with the source URL in `sources`.
+3. Put it in the slot in rigs/<its stem>.json (the block shape of the other presets' boost/drive
+   blocks), add it to `record` if the record used it, and update `notes`. If the slot is taken, say
+   so in the summary and stop rather than replace what's there, unless the owner asked to.
+4. Keep the level: with the pedal on, the preset plays within +-0.5 LU of before for a drive or a
+   tone pedal; a lead boost plays +2.5 to +3 dB (rigs/README.md). Set it with tone.csv `boost_db` /
+   `drive_db` on the preset's own row. The pedalboard's knobs are `uv run knobs.py "<its stem>"`.
+5. Render the result with the pedal on: `nice -n 19 uv run rigsim.py "<its stem>" --exact --wav {ab}/after`
+   (for a pedal off at load, render with `--sheet` on a copy of rigs/tone.csv where it is on).
+6. Check: `uv run tone3000.py check`, `uv run tone3000.py docs`, `uv run rig.py syx /tmp/vibe-check.syx`,
+   `cd guitarmood && uv run pytest -q`.
+7. Commit on this branch (the subject says what changed, e.g. "Satan 50 Modern: a Klon-style boost on
+   SW8"; messages end with "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), `git push -u origin HEAD`,
+   `gh pr create` with the capture, its source and the before -> after numbers in the body, which ends with
+   "🤖 Generated with [Claude Code](https://claude.com/claude-code)". Do not merge: the owner installs it.
+8. Last, write {result} as JSON: {{"pr_url": "...", "pr_number": N, "summary": "two sentences for the owner",
+   "changes": ["slot 1: <capture>", ...], "presets": [{{"name": "...", "pc": N, "bank": B, "switch": S, "lufs": X}}],
+   "bank": B, "switch": S, "new_bank": false, "ab": {{"before": "<the before WAV's path>",
+   "after": "<the after WAV's path>", "lufs_before": X, "lufs_after": Y}}, "not_measured": "..."}}.
+
+Never commit audio. Hard rules: the owner's rig may be live. Never run `tone3000.py build`, `qtractor_rig.py`,
+anything that writes ~/.config/TONE3000 or ~/Music/fcb-rig/rig.qtr, sends MIDI or opens audio devices. Never
+print or log TONE3000 tokens. Leave nothing running. If no capture comes close, say so in the summary
+rather than shipping something worse.
+"""
+
+
+def start(prompt, kind="song", current="", where=None):
     """Start a job: a worktree off origin/main and a detached `claude -p`. -> its status.
-    current: for "tune", the preset the owner is playing (GuitarMood's words for it)."""
+    current: for "tune" and "pedal", the preset the owner is playing (GuitarMood's words for it).
+    where: for a new song or album, the empty (bank, switch) the owner picked on the board."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    if kind in NEEDS_CURRENT and not current:
+        raise ValueError(f"{kind} needs the preset the owner is playing")
     if any(j["state"] == "running" for j in jobs()):
         raise RuntimeError("a vibe is already running: one at a time (the renders share the CPU with the rig)")
     if not shutil.which("claude"):
@@ -230,13 +279,16 @@ def start(prompt, kind="song", current=""):
         shutil.rmtree(d, ignore_errors=True)
         raise RuntimeError("git worktree add: " + (made.stderr or made.stdout).strip()[-300:])
     if kind == "tune":
-        if not current:
-            raise ValueError("tune needs the preset the owner is playing")
         system = TUNE_SYSTEM.format(current=current, prompt=prompt.replace('"', "'"), result=d / "result.json", ab=d / "ab")
         ask = f"Tune the preset I'm playing ({current.split(' (')[0]}): {prompt}"
+    elif kind == "pedal":
+        system = PEDAL_SYSTEM.format(current=current, prompt=prompt.replace('"', "'"), result=d / "result.json", ab=d / "ab")
+        ask = f"Add a pedal to the preset I'm playing ({current.split(' (')[0]}): {prompt}"
     else:
         system = SYSTEM.format(kind_text=KINDS[kind], prompt=prompt.replace('"', "'"), result=d / "result.json")
         ask = f"Build this for the owner's rig: {prompt}"
+        if where and kind in ("song", "album"):
+            ask += f". Put it on bank {where[0]}'s SW{where[1]}, which is empty."
     cmd = ["claude", "-p", ask, "--model", MODEL,
            "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
            "--append-system-prompt", system, "--add-dir", str(d),
@@ -246,7 +298,8 @@ def start(prompt, kind="song", current=""):
                                 env={**os.environ, "TONE3000_NO_LIVE": "1"},  # tone3000.py refuses build/--apply
                                 start_new_session=True)  # its own session: it outlives GuitarMood
     job = {"id": job_id, "prompt": prompt, "kind": kind, "created": time.time(), "pid": proc.pid,
-           "worktree": str(tree), "branch": branch, "model": MODEL, **({"current": current} if current else {})}
+           "worktree": str(tree), "branch": branch, "model": MODEL, **({"current": current} if current else {}),
+           **({"where": list(where)} if where and kind in ("song", "album") else {})}
     (d / "job.json").write_text(json.dumps(job, indent=1))
     return status(job_id)
 
