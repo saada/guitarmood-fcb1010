@@ -556,6 +556,7 @@ ZC_BUFFERED = int(os.environ.get("T3K_ZC_BUFFERED", 0))  # 1 = +64 samples per c
 TAIL_SWITCH = os.environ.get("T3K_TAIL_SWITCH", "activate")  # or "enable" (tail_plugin)
 TAILS_MAP = TAILS_DIR / "tails.json"
 TAIL_CHANNELS = {0: 8, 1: 9, 2: 10}  # TONE3000 on MIDI ch 1/2/3 -> its tail switches on ch 9/10/11
+TAIL_MIX_CC = 64  # rigd: on a tail channel, CC TAIL_MIX_CC + n sets tail n's mix live, value / 127 (rig.rs, D90)
 T3K_CHANNEL = {"heavy": 0, "clean": 1, "acoustic": 1, "harmony": 2}  # instance of each scene kind
 
 
@@ -615,6 +616,8 @@ def build_tails(write=True):
         idx = {pc: [order.index(k) for k in keys] for pc, keys in pcs[ch].items()}
         start = set(idx.get(starts.get(ch), []))
         out[ch] = {"convolvers": [dict(by_key[k], enabled=i in start) for i, k in enumerate(order)], "pcs": idx}
+        if len(order) > TAIL_MIX_CC:  # rigd: CC n switches tail n, CC TAIL_MIX_CC + n sets its mix (D90)
+            raise SystemExit(f"instance {ch} has {len(order)} DAW tails; the tail channel has room for {TAIL_MIX_CC}")
     if write:
         TAILS_DIR.mkdir(parents=True, exist_ok=True)
         TAILS_MAP.write_text(json.dumps({str(k): v for k, v in out.items()}, indent=1))

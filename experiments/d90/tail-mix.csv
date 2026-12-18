@@ -1,0 +1,5 @@
+render,tail_0_mix,tail_energy_vs_built_db,ideal_db,note
+built,0.1,0.0,0.0,Lexicon 480L Large Wood Room (Maiden Heavy) at its built mix
+cc 64 = 13,0.1024,0.21,0.20,the CC's 1/127 step
+cc 64 = 25,0.1969,5.89,5.88,double the mix
+cc 64 = 0,0.0,-26.88,-inf,same as the tail switched off (-26.95): what's left is TONE3000's own decay

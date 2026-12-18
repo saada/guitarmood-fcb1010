@@ -825,6 +825,7 @@ TONE_COLUMNS = {
     "echo_mix": ("set", "0-1", 0, 1, "LR", "echo", ("echo",), "mix"),
     "echo_cutoff": ("set", "Hz", 200, 20000, "LR", "echo", ("echo",), "cutoff_hz"),
     "amb_mix": ("set", "0-1", 0, 1, "LR", "ambience", ("ir",), "mix"),
+    "echo2_mix": ("set", "0-1", 0, 1, "LR", "echo2", ("echo",), "mix"),  # the solo delay in slot 6 + R4 (D90)
     # The preset's always-on reverb against its dry sound, in dB, every site together (apply_verb).
     "verb_db": ("add", "dB", -24, 12, "LR", VERB, ("ir", "echo"), "verb_db"),
     "gate_db": ("set", "dB", -100, 0, "", None, (), "gateThreshold"),

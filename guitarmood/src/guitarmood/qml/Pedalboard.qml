@@ -21,15 +21,58 @@ Item {
     clip: true
 
     // ---------------------------------------------------------------- parts
+    // A knob shows a setting the preset records. A MIX knob (spec.mix = the block's role) also
+    // turns: drag up/down or scroll (Shift: fine), and on release the playing preset's delay or room
+    // takes that wet/dry live and keeps it in tone.csv (rig.setMix, mixes.py, experiments D90).
     component Knob: Item {
         id: knob
-        property real value: 5     // 0..10
-        property string name
-        property string text
+        objectName: turns ? "mix-" + spec.mix : ""  // tests find a MIX knob by its block's role
+        property var spec: ({})
+        property real value: spec.value !== undefined ? spec.value : 5     // 0..10
+        property string name: (spec.name || "").toUpperCase()
         property color cap: "#111"
         property color ink: "#eee"
         property real size: 22 * board.u
+        readonly property bool turns: !!spec.mix
+        readonly property real scale: spec.scale || 10
+        property real turned: -1   // the mix while it's being turned (-1 = the preset's)
+        readonly property real mix: turned >= 0 ? turned : (spec.mixValue || 0)
+        readonly property real shown: turns ? Math.min(10, mix * scale) : value
+        readonly property bool applying: turns && rig.status.mix && rig.status.mix.role === spec.mix
+                                         && rig.status.mix.phase === "applying"
         width: Math.max(size, label.implicitWidth); height: size + label.implicitHeight + 2 * board.u
+        onSpecChanged: if (!send.running && !drag.pressed) turned = -1  // the rig's answer
+        function nudge(d) {
+            turned = Math.max(0, Math.min(1, Math.round((mix + d) * 1000) / 1000))
+            send.restart()
+        }
+        Timer {  // a turn settles before the preset reloads
+            id: send
+            interval: 350
+            onTriggered: rig.setMix(knob.spec.mix, knob.mix)
+        }
+        MouseArea {
+            id: drag
+            enabled: knob.turns
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: enabled ? Qt.SizeVerCursor : Qt.ArrowCursor
+            preventStealing: true
+            property real y0: 0
+            property real m0: 0
+            onPressed: mouse => { y0 = mouse.y; m0 = knob.mix; send.stop() }
+            onPositionChanged: mouse => {
+                if (!pressed) return
+                const k = (mouse.modifiers & Qt.ShiftModifier) ? 0.0005 : 0.002  // mix per pixel
+                knob.turned = Math.max(0, Math.min(1, Math.round((m0 + (y0 - mouse.y) * k) * 1000) / 1000))
+            }
+            onReleased: if (knob.turned >= 0 && Math.abs(knob.turned - m0) > 0.0005) send.restart()
+            onWheel: wheel => {
+                const notch = (wheel.angleDelta.y || wheel.angleDelta.x) / 120
+                knob.nudge(notch * ((wheel.modifiers & Qt.ShiftModifier) ? 0.002 : 0.01))
+                wheel.accepted = true
+            }
+        }
         Rectangle {
             id: dial
             anchors.horizontalCenter: parent.horizontalCenter
@@ -45,13 +88,23 @@ Item {
                 radius: width / 2
                 color: knob.ink
                 x: dial.width / 2 - width / 2; y: dial.height * 0.08
-                transform: Rotation { origin.x: width / 2; origin.y: dial.height * 0.42; angle: -135 + knob.value * 27 }
+                transform: Rotation { origin.x: width / 2; origin.y: dial.height * 0.42; angle: -135 + knob.shown * 27 }
+            }
+            Rectangle {  // a knob that turns: a ring, brighter under the mouse or while it applies
+                visible: knob.turns
+                anchors.centerIn: parent
+                width: parent.width + 4 * board.u; height: width; radius: width / 2
+                color: "transparent"
+                border.width: Math.max(1, board.u)
+                border.color: knob.ink
+                opacity: knob.applying ? 0.9 : drag.containsMouse || drag.pressed ? 0.7 : 0.3
             }
         }
         Text {
             id: label
             anchors { top: dial.bottom; horizontalCenter: parent.horizontalCenter; topMargin: 1 * board.u }
-            text: knob.name
+            text: knob.turns && (drag.containsMouse || drag.pressed || send.running || knob.applying)
+                  ? (knob.mix * 100).toFixed(1) + "%" : knob.name
             color: knob.ink
             opacity: 0.85
             font { family: board.fontFamily; pixelSize: 8 * board.u; bold: true }
@@ -134,7 +187,7 @@ Item {
                   radius: 10 * board.u
                   color: "white"
                   opacity: stompHit.containsMouse ? 0.07 : 0
-                  z: 4
+                  z: 5.5  // over the gear (slot is z 5)
                   NumberAnimation on opacity { id: flashAnim; running: false; from: 0.5; to: 0; duration: 450; easing.type: Easing.OutCubic }
                   Connections {
                       target: board
@@ -161,6 +214,7 @@ Item {
               }
             Row {
                 id: slot
+                z: 5  // over stompHit, so a MIX knob takes the mouse; the rest has no handler and passes clicks down
                 readonly property var g: modelData.gear || ({})
                 readonly property bool on: modelData.on === true
                 readonly property bool unknown: modelData.on === null || modelData.on === undefined
@@ -221,7 +275,7 @@ Item {
                         Repeater {
                             model: slot.g.knobs || []
                             Knob {
-                                value: modelData.value; name: modelData.name.toUpperCase()
+                                spec: modelData
                                 cap: "#151515"; ink: slot.g.ink || "#eee"
                                 size: (slot.g.knobs.length > 3 ? 15 : 19) * board.u
                             }
@@ -347,7 +401,7 @@ Item {
                                 Repeater {
                                     model: slot.g.knobs || []
                                     Knob {
-                                        value: modelData.value; name: modelData.name.toUpperCase()
+                                        spec: modelData
                                         cap: "#121212"; ink: slot.g.ink || "#eee"
                                         size: 19 * board.u
                                     }

@@ -10,6 +10,8 @@ Colours are the real pedals' and amps' where the label names one, so a TS9 is gr
 
 import re
 
+from .mixes import adjustable
+
 # Knob words (as the labels write them) -> the name printed under the knob.
 WORDS = {
     "drive": "Drive", "tone": "Tone", "level": "Level", "vol": "Vol", "volume": "Vol", "gain": "Gain",
@@ -188,6 +190,7 @@ def describe(block, rig=None, daw_settings=None):
         lift = float(raw.get("out_db", 0.0)) + LIFT_IR_DB  # what it really adds: TONE3000 plays the bare impulse ~19 dB down
         return {"type": "stomp", "brand": "", "model": "Lift", "sub": f"{lift:+.1f} dB", "body": "#8a6d2b", "ink": "#fff4d6",
                 "knobs": [{"name": "Level", "value": min(10.0, 5 + lift), "text": f"{lift:+.1f}dB"}]}
+    block_role = role  # echo2 looks like any delay, but its MIX knob sets its own column (mixes.py)
     if role == "echo2":
         role = "echo"
     if role in DAW_LOOKS:
@@ -199,9 +202,13 @@ def describe(block, rig=None, daw_settings=None):
                      {"name": "Mix", "value": raw.get("mix", 0) * 10, "text": f"{round(raw.get('mix', 0) * 100)}%"}]
             if raw.get("wet_db") is not None and raw.get("mix", 0) >= 1:
                 knobs[2] = {"name": "Wet", "value": max(0, 10 + raw["wet_db"] / 3), "text": f"{raw['wet_db']:g}dB"}
+            elif adjustable(dict(raw, role=block_role)):  # turn it on the board: the delay's wet/dry, live (D90)
+                knobs[2].update(mix=block_role, mixValue=float(raw.get("mix", 0)), scale=10)
         elif role == "ambience" and raw:
             knobs = [{"name": "Mix", "value": raw.get("mix", 0) * 25, "text": f"{round(raw.get('mix', 0) * 100)}%"},
                      {"name": "Decay", "value": min(10, raw.get("trim_seconds", 0) * 2.5), "text": f"{raw.get('trim_seconds', 0):g}s"}]
+            if adjustable(raw):  # the room's wet/dry, live (D90)
+                knobs[0].update(mix="ambience", mixValue=float(raw.get("mix", 0)), scale=25)
             sub = model_name(raw.get("label", ""))
         elif role in ("chorus", "vibe") and daw_settings:
             s = daw_settings

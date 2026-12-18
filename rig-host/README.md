@@ -55,7 +55,9 @@ take the guitar input. `--silent` leaves the outputs unlinked, for a bench with 
 - `src/rig.rs`: the rig's logic, unit tested.
   - What the inserts' MIDI does, and which instance hears the guitar (`input_open`).
   - Gain ramps over one block.
-  - The tails: a uniform 512-frame FFT convolution, so each cycle does the same work.
+  - The tails: a uniform 512-frame FFT convolution, so each cycle does the same work. On an
+    instance's tail channel (ch 9/10/11) CC n switches tail n and CC 64 + n sets its wet/dry mix
+    live, value / 127, gliding over one block: GuitarMood's MIX knob on a moved reverb (D90).
 - `src/midi.rs`: the sequencer port, and a lock-free broadcast of its messages to every audio client.
   `rigd-front` marks each cycle's messages, so a switch lands in the same cycle on every client. Unit tested.
 - `src/recorder.rs`: MMC takes. The bus hands each cycle's five channels to a lock-free ring, and a writer

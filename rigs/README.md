@@ -307,6 +307,7 @@ non-numbers and out-of-range cells, and names the line, row and column.
 | `boost_on` `drive_on` `echo_on` | slot 1, slot 2, slot 5 + R3 on at preset load (0/1) | set |
 | `echo_ms` `echo_fb` `echo_mix` `echo_cutoff` | the echo blocks' `delay_ms`, `feedback`, `mix`, `cutoff_hz` (slot 5 + R3) | set |
 | `amb_mix` | `mix` of the ambience IRs | set |
+| `echo2_mix` | `mix` of the second delay (`echo2`, slot 6 + R4: the album and Maiden banks' DELAY pedal) | set |
 | `verb_db` | every always-on reverb against the dry sound, in dB ("Reverb level" below) | add, and the preset cell adds too |
 | `gate_db` `gate_hold` `gate_release` `gate_range` | `gateThreshold` (beats `GLOBAL_PARAMS`), `gateHold`, `gateRelease`, `gateRange` | set |
 | `bass` `mid` `treble` | the TONE3000 tone stack, 0–10, 5 = flat | set |
@@ -315,7 +316,7 @@ non-numbers and out-of-range cells, and names the line, row and column.
 A preset cell overrides its blocks on both chains. Where the two chains differ today (U2 and
 Radiohead echoes, Van Halen I ambience, the acoustic's cab EQ), `csv --init` left the cell empty
 and the JSON keeps the numbers; `*` and `@tag` offsets still reach both chains. Pickup
-voicings (`voicing`, `eq_pre`), `echo2`, reverb tails and `params` stay in the JSON.
+voicings (`voicing`, `eq_pre`), `echo2`'s time and feedback, reverb tails and `params` stay in the JSON.
 `csv --init [--force]` regenerates the sheet from the JSONs. The bootstrap built all 19 presets
 byte for byte as before, also with every CSV-covered JSON field deleted.
 
@@ -344,6 +345,24 @@ sound (the **wet ratio**, `experiments/verb_ratio.py`). Every preset's always-on
 - Footswitched echoes (off at load) keep their reverb.
 - Words: `drier` (−3), `wetter` (+3), `roomier` (+1.5). After a move, check it with
   `uv run experiments/verb_ratio.py STEM` and re-level (`experiments/level_loop.py`).
+
+### Delay level (`echo_mix`, `echo2_mix`, experiments D90)
+
+The house delay level is Back in Black's: its repeats play 9.2 dB under the dry beside them
+(`experiments/echo_ratio.py`: E(on − (1 − mix)·off) / E((1 − mix)·off), the delay switched on
+against off). Every delay sits at or under it, so a solo delay is heard behind the note, not
+over it. A block's `mix` is not that ratio: `analog_echo` peak-normalises its low-passed repeats,
+which plays them about 8 dB hotter in the guitar's range than a unit-gain wet, and TONE3000's
+unit-energy normalisation only ever turns an IR down. So before D90 a "25 %" solo delay played its
+repeats 1.4–3 dB under the dry, and Purple Rain's (35 %) 2.9 dB over it.
+- The ratio scales exactly with the mix's wet:dry m / (1 − m), so `tone3000.scale_mix(m, target −
+  measured)` lands a delay on the target in one step. Delays already under it stay as voiced (the
+  always-on clean delays, −10 to −12 dB).
+- GuitarMood's pedalboard turns a Delay's or Room's MIX knob live (drag or scroll, Shift = fine):
+  it writes the preset's `echo_mix`, `echo2_mix` or `amb_mix` cell (solved through `verb_db`
+  where that rescales the block), patches the live preset and reloads it (`guitarmood/mixes.py`).
+  A taste that ends up hotter than the house level is the owner's call; check new presets with
+  `uv run experiments/echo_ratio.py STEM`.
 
 ### "More attack"
 
