@@ -25,6 +25,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from . import doctor, drops, onboarding
 
 SLOW_S, SLOW_OPEN_S = 5.0, 2.0
+FULL_S = 30.0              # pw-dump (the input's mixer state, ~15 ms of CPU) this often while the doctor is closed
 SAID_S = 20.0              # a fix's words stay this long
 HEARD_DB_OUT = -50.0       # the sound check: the guitar playing and the rig's output at least this loud
 
@@ -47,8 +48,9 @@ def journal_unit():
     return "rigd" if _qr().rig_host.RIGD else "qtractor-rig"
 
 
-def gather_slow(rig_running, engine, watched):
-    """The facts that need a subprocess or sysfs. Read only: nothing is linked, muted or started here."""
+def gather_slow(rig_running, engine, watched, full=True):
+    """The facts that need a subprocess or sysfs. Read only: nothing is linked, muted or started here.
+    full: also pw-dump for the guitar input's mixer state (left out of the cheap reads between, D98's idle)."""
     out = {}
     found = drops.usb_audio_devices()
     name = next(iter(found.values()), "") or next(iter((watched or {}).values()), "")
@@ -59,7 +61,8 @@ def gather_slow(rig_running, engine, watched):
     if rig_running:
         from . import silence
         out["links"] = doctor.link_state(silence.links(), qr.rig_host.GUITAR_IN, qr.rig_host.RIG_OUT)
-        out["capture"] = doctor.capture_state(qr.pw_objects(), qr.t3k.AUDIO["audioInputDeviceName"])
+        if full:
+            out["capture"] = doctor.capture_state(qr.pw_objects(), qr.t3k.AUDIO["audioInputDeviceName"])
     if engine == "error" or (engine == "live" and not rig_running):
         _, text = _sh("journalctl", "--user", "-u", journal_unit(), "-n", "40", "-o", "cat", "--no-pager")
         out["journal"] = doctor.journal_clue(text.splitlines())
@@ -184,6 +187,7 @@ class Doctor(QObject):
         self.raised = None          # the buffer this doctor raised (a fact: the graph rule words it as ours)
         self.facts_now, self._slowv = {}, {}
         self._slow_at, self._slow_busy, self._slow_again = None, False, False
+        self._full_at = None
         self._open = bool(os.environ.get("GUITARMOOD_DOCTOR_OPEN"))
         self._hidden = ""           # the cause whose banner the owner hid (until the cause changes)
         self._busy, self._said, self._said_at = "", "", None
@@ -240,9 +244,12 @@ class Doctor(QObject):
         return not self._slow_busy and (self._slow_at is None or now - self._slow_at >= every)
 
     def _read_slow(self, now):
+        full = self._open or self._slow_again or self._full_at is None or now - self._full_at >= FULL_S
         self._slow_busy, self._slow_at, self._slow_again = True, now, False
         f = self.facts_now
-        args = (bool(f.get("rig_running")), f.get("engine"), getattr(self, "_watched", {}))
+        if full:
+            self._full_at = now
+        args = (bool(f.get("rig_running")), f.get("engine"), getattr(self, "_watched", {}), full)
 
         def run():
             try:
@@ -254,7 +261,8 @@ class Doctor(QObject):
 
     def _got_slow(self, out):
         self._slow_busy = False
-        self._slowv = out or {}
+        keep = {k: self._slowv[k] for k in ("capture",) if k in self._slowv and out and k not in out and out.get("links")}
+        self._slowv = {**(out or {}), **keep}  # a cheap read keeps the last full read's mixer state
         if self._slow_again:
             self._slow_at = None
         self.refresh(slow=self._slow_again)
@@ -375,7 +383,7 @@ class Doctor(QObject):
 
     @Slot()
     def recheck(self):
-        self._slow_at = None
+        self._slow_at = self._full_at = None
         self._said = ""
         self.refresh()
         self.changed.emit()
@@ -405,11 +413,11 @@ class Doctor(QObject):
 
     def _got_fix(self, fix_id, words):
         self._busy, self._said, self._said_at = "", words, self._clock()
-        self._slow_at = None  # look again: did it work?
+        self._slow_at = self._full_at = None  # look again, everything: did it work?
         self.changed.emit()
         QTimer.singleShot(1500, self.recheck_quiet)
 
     @Slot()
     def recheck_quiet(self):
-        self._slow_at = None
+        self._slow_at = self._full_at = None
         self.refresh()

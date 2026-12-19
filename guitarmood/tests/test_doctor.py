@@ -114,7 +114,7 @@ def make(qapp, slow=None, fixes=None, heard=None):
                "links": {"guitar_in": True, "out": True}, "capture": {"found": True, "muted": False, "volume": 1.0}}
     state = {"slow": dict(healthy)}
 
-    def slow_fn(running, engine, watched):
+    def slow_fn(running, engine, watched, full=True):
         calls.append((running, engine))
         return dict(state["slow"])
     d = Doctor(health=FakeHealth(), bridge=FakeBridge(), slow=slow or slow_fn, fixes=fixes or {}, overrides={},
@@ -273,3 +273,23 @@ def test_onboarding_heard_flag_round_trips(tmp_path, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_ONBOARDING", str(tmp_path / "o.json"))
     onboarding.set_heard(-17.5)
     assert onboarding.flags()["heard"]["in_db"] == -17.5
+
+
+def test_pw_dump_runs_only_every_full_read_while_closed(qapp):
+    fulls = []
+
+    def slow_fn(running, engine, watched, full=True):
+        fulls.append(full)
+        return {"links": {"guitar_in": True, "out": True},
+                **({"capture": {"found": True, "muted": True, "volume": 1.0}} if full else {})}
+    d, _, _ = make(qapp, slow=slow_fn)
+    assert spin(qapp, lambda: d.cause == "input_muted")
+    d._slow_at = 0.0  # due again, the full read isn't
+    d._slow_at = None
+    d._want_slow(time.monotonic())
+    d._read_slow(time.monotonic())
+    assert spin(qapp, lambda: len(fulls) == 2 and not d._slow_busy)
+    assert fulls == [True, False] and d.cause == "input_muted", "a cheap read keeps the last mixer state"
+    d.recheck()
+    assert spin(qapp, lambda: len(fulls) == 3)
+    assert fulls[-1] is True, "CHECK AGAIN reads everything"
