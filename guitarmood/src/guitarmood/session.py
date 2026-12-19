@@ -31,18 +31,21 @@ import qc  # noqa: E402
 
 TAPS, WINDOW_S = 3, 2.0   # the tuner tapped this many times within this long: "done for today"
 ARM_S = 5                 # then a countdown any other press cancels
+MIN_GAP_S = 0.08          # taps closer than this aren't a foot: a replayed log (no timestamps) or switch bounce
 ACTIVE = ("waiting", "running", "paused")
 
 
 class Gesture:
     """Taps of the tuner switch -> True on the TAPS-th within WINDOW_S."""
 
-    def __init__(self, taps=TAPS, window=WINDOW_S):
-        self.taps, self.window = taps, window
+    def __init__(self, taps=TAPS, window=WINDOW_S, min_gap=MIN_GAP_S):
+        self.taps, self.window, self.min_gap = taps, window, min_gap
         self.times = deque()
 
     def tap(self, now=None):
         now = time.monotonic() if now is None else now
+        if self.times and now - self.times[-1] < self.min_gap:
+            return False  # no foot taps twice in 80 ms
         self.times.append(now)
         while self.times and now - self.times[0] > self.window:
             self.times.popleft()
