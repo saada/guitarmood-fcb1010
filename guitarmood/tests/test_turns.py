@@ -251,7 +251,7 @@ def test_only_the_newest_preview_is_sent_and_before_the_turn_it_ends(sheet, tmp_
 def test_a_dragged_knob_is_heard_while_it_turns_and_kept_at_the_release():
     """Pedalboard.qml (tests/qml_knob_live.py): a 0.5 s drag on the High Cut previews every ~30 ms
     (no faster) and is kept once, at the release, with no settle; a wheel flick on a MIX that reloads
-    is kept 150 ms after its last notch."""
+    is kept 100 ms after its last notch."""
     import json
     import os
     import subprocess
@@ -268,7 +268,7 @@ def test_a_dragged_knob_is_heard_while_it_turns_and_kept_at_the_release():
     assert hc[-1][2] == 9400.0  # the last value of the drag was heard
     (t_set, knob, v), (t_mix, mix, mv) = got["calls"]
     assert (knob, v) == ("hicut.freq", 9400.0) and t_set - got["release_ms"] < 20  # kept at the release
-    assert (mix, mv) == ("delay.mix", 0.14) and 130 <= t_mix - got["wheel_ms"] < 300
+    assert (mix, mv) == ("delay.mix", 0.14) and 90 <= t_mix - got["wheel_ms"] < 250
 
 
 def test_the_bridge_previews_the_playing_preset_and_shows_nothing_new(sheet):

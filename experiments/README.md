@@ -5313,6 +5313,160 @@ D93–D96 made every panel fit every window, but four things were still built fo
 - No rig, no display, and nothing of the owner's touched: no GuitarMood or rig was running (pgrep at
   start).
 
-## D97 — the rig's latency: the guitar from the raw capture port, quantum 256 on rigd, knobs heard while they turn, rigd's event-driven main loop
+## D97 — the rig's latency: the guitar from the raw capture port, and knobs heard while they turn (quantum 256 and an event-driven rigd loop measured, not shipped)
 
-(In progress on this branch: question, method and numbers land here with the CSVs in `d97/`.)
+*Data:* `d97/`. Benches: `bench.py` (rigd at a quantum, the guitar check, a recording load),
+`pc_bench.py` (Program Change → preset load, loop A/B), `knob_bench.py` (a knob turn's path to the
+rig's port). Tables (`summarise.py`): `guitar-port.csv`, `xruns.csv`, `preset-switch.csv`,
+`knob-path-summary.csv`, `round-trip.csv`. Raw: `runs.jsonl`, `pc-ab-1.csv`, `pc-abc-2.csv`,
+`knob-path.csv`, `thermal-*.csv`, `sibling-load.log`.
+
+**Question.** The owner asked for every latency 10× lower. The perf baseline (this session's,
+2026-12-18, rigd at quantum 512) put guitar in → speakers out at ~45 ms (JP70) / ~47 ms (Boden),
+a knob → heard at 0.37 s (CC) / 0.45 s (reload) and a preset switch at 85–120 ms. Four changes
+might cut what the owner hears:
+1. Take the guitar from the Scarlett's raw capture channel. The "Input 2" source PipeWire shows is a
+   UCM split, which the baseline measured one quantum behind it.
+2. Run rigd at quantum 256. D36 kept 512 because Qtractor burst xruns at 256 while OBS recorded.
+3. Make knobs heard while they turn, not 350 ms after they settle.
+4. Have rigd's main loop wait on the plugins' fds and timers instead of sleeping a fixed 10 ms.
+
+**Hypothesis.**
+1. The raw port carries the same signal at the same level one quantum earlier, so the round trip
+   drops by 10.7 ms at 512.
+2. rigd's critical path at 256 (0.30 mean / 0.46 max in the baseline) leaves room for an OBS-like
+   recording load with 0 xruns.
+3. A CC knob can be heard within one throttle period (30 ms). A reload knob can be heard within
+   ~0.2 s of its release.
+4. JUCE's message loop rides the main loop's 10 ms tick, so an event-driven loop cuts a preset
+   switch by 10–30 ms.
+
+**Method.** rigd ran from this branch as the user unit `rigd-d97`, `--silent`, on a copy of the
+live config (the live `~/Music/fcb-rig/rigd/config.json` was only read) with the guitar ports that
+`export.py` writes now. Nothing of the owner's was running at any start (`pgrep` checked each
+time), and MIDI went only to `rigd:FCB`.
+- *Guitar* (`bench.py`, each run): which port rigd linked (`pw-link -l`) and what it logged. Also
+  PipeWire's reported latency at `rigd-front:in`, and 20 s of the raw port and the split recorded
+  side by side in one node: their lag by cross-correlation, their level, nobody playing. One run
+  named a missing raw port first (`--fallback`).
+- *Quantum*: one persistent `pw-play` node played click bursts (stage lags), then the DI looped,
+  into `rigd-front:in` + `rigd-bus:di`.
+  - The recording load ran alongside: a second persistent `pw-record` of `rigd-bus:out_l/r` to a
+    WAV (OBS's JACK source, D36), and `ffmpeg` encoding a synthetic 720p60 picture with x264
+    veryfast in real time (OBS's default encoder; the owner's camera was not used).
+  - `pw-top -b` gave ERR deltas and B/Q per node; temperature, clock and load came every 5 s.
+  - 600 s at 256, then 300 s at 512 under the same load as a control.
+- *Preset switch* (`pc_bench.py`): one binary (commit e2e54b8) with `RIGD_WAIT=sleep|event` and
+  `RIGD_TIMER_MS`, modes alternating round by round.
+  - Each run sent 16 Program Changes from an in-process ALSA client (no `aseqsend` spawn in the
+    timing), with the DI looped.
+  - TONE3000.log was polled every 0.5 ms; its lines were classified, never printed.
+  - Then 20 s idle: the process CPU, and the main thread's CPU and wakeups from /proc.
+- *Knobs* (`knob_bench.py`): no rig. `aseqdump` stands in for rigd's port, and GuitarMood's engine
+  sends to it from temp copies of tone.csv, HISTORY and a preset. Each message's arrival was timed
+  from the bridge call. The QML side (`tests/qml_knob_live.py`) times the throttle and the release.
+- **Machine load: sibling agents ran test suites, offscreen GuitarMoods and video encodes the whole
+  time.** Load average 10–34 on 12 threads, 77–83 °C mean and 98–100 °C peaks
+  (`sibling-load.log`, `thermal-*.csv`). Every xrun number below carries that load.
+
+**Result.**
+- *The raw port* (`guitar-port.csv`):
+  - rigd links `Scarlett 2i2 3rd Gen 0:capture_AUX1` into `rigd-front:in` and `rigd-bus:di`, and
+    nothing else. It logs `rigd: guitar from Scarlett 2i2 3rd Gen 0:capture_AUX1`.
+  - The split runs exactly 1 quantum behind the raw port: 512 samples at 512, 256 at 256.
+    Correlation is 0.998–0.9995, and the level difference is 0.000–0.004 dB.
+  - PipeWire's reported capture latency at `rigd-front:in` is 1 Q + Q/2 with the raw port. A
+    recorder on the split reports 2 Q + Q/2, so PipeWire's own figure shows the saved quantum.
+  - With the raw port named but missing, rigd logged `didn't link, trying the next`, then
+    `guitar from … Input 2 … (fallback)`, and linked the split alone.
+  - The in-graph stages match the baseline: front with the whammy at rest 110 samples, limiter
+    64 samples.
+- *Round trip* (`round-trip.csv`, computed: 1.5 Q each way as PipeWire reports, plus the measured
+  stages, plus 1 ms assumed for the converters):
+
+| quantum | guitar | before (split) | D97 (raw port) |
+|---|---|---|---|
+| 512 | JP70 | 45.3 ms | **34.6 ms** |
+| 512 | Boden, whammy at rest | 47.3 ms | **36.6 ms** |
+| 256 | JP70 | 24.0 ms | 18.6 ms |
+| 256 | Boden | 26.0 ms | 20.6 ms |
+
+- *Quantum 256 under a recording load* (`xruns.csv`). Not clean, and neither was 512 on this
+  machine tonight:
+
+| run | load avg | temp mean / max | xruns (worst rigd node) | per min | clean B/Q mean / p99 / max | OBS take |
+|---|---|---|---|---|---|---|
+| 256, 600 s, recording | 25.4 | 77.7 / 98 °C | 25,006 (clean) | 2,510 | 0.77 / 1.54 / 2.14 | 327 of 600 s written |
+| 512, 300 s, recording | 10.9 | 81.9 / 100 °C | 670 (clean) | 135 | 0.51 / 1.05 / 1.56 | 300 of 300 s |
+
+  - The baseline's quiet machine had 0 at both quanta over 43 s. Sibling agents' load sends the
+    clean instance's B/Q over 1.0 even at 512.
+  - So this run can't answer D36's question for rigd on a quiet laptop. It only shows that 256 has
+    far less margin: 18× the xruns at 2.3× the load.
+- *Preset switch* (`preset-switch.csv`, two A/B rounds, 24 switches per mode):
+  - TONE3000 registers no fds and one 20 ms timer per instance (rigd's journal).
+  - Its first log line comes 55–65 ms (median) after the Program Change in every mode. `Loaded
+    preset:` comes at a median of 79.8 / 80.4 ms (sleep) against 79.2 / 82.8 ms (event).
+  - Serving the timers every 5 ms: 78.2 ms, at twice the main-thread wakeups (200/s) and CPU
+    (0.85 % against 0.3–0.4 %).
+  - A same-preset reload (a MIX knob): 57–68 ms median in every mode.
+  - The time is spent inside TONE3000, not waiting for rigd's loop.
+- *Knobs* (`knob-path-summary.csv`, `tests/qml_knob_live.py`). The QML throttle lets one preview
+  through every 30–31 ms while a knob moves. The release's setKnob follows the release by < 1 ms.
+
+| path, High Cut drag of 1 s | first change at the rig's port | release → kept value at the port |
+|---|---|---|
+| before (350 ms settle) | 1,398 ms after the drag starts (median) | 415 ms |
+| D97 (previews, kept at release) | **1.7 ms** after the first move (max 11.6) | 49 ms (max 94: tone.csv + HISTORY + the CC) |
+
+  - 26–30 of 30 previews reach the port: newest wins, so none queue behind a slow one.
+  - A MIX that reloads: tone.csv, HISTORY and the preset patch take 26 ms (median), and its Program
+    Change leaves 50 ms after the release.
+
+**Conclusion.**
+1. *Hypothesis 1 confirmed.* rigd and Qtractor now take the guitar from the raw capture channel,
+   found by its PipeWire properties, with the split as a logged fallback. **Guitar → speakers:
+   ~45 → ~35 ms (JP70), ~47 → ~37 ms (Boden)** at 512, with no other change.
+2. *Hypothesis 2 not shown.* Tonight's machine couldn't keep even 512 clean, so 256 stays off.
+   The quantum is now a per-host setting (`qtractor_rig.QUANTUMS`, rigd 512, Qtractor 512), and
+   `RIG_QUANTUM=256` tries it. A 10-minute 256 run with recording on a quiet laptop is the test that
+   could make it the default: about −16 ms more (~19 ms).
+3. *Hypothesis 3 confirmed.*
+   - A High Cut drag, or a moved reverb's MIX on rigd, is heard while it turns. The previews go out
+     at 30 ms intervals and are never written. **Knob → heard: ~0.37 s → ~0.03–0.05 s**: one
+     throttle period at most, ~2–12 ms to the port, plus a cycle and the output buffer.
+   - The release keeps the value exactly as before: one tone.csv cell, one HISTORY entry, and reset
+     and undo unchanged (D92).
+   - A MIX inside TONE3000 gets one reload: at the release of a drag, or 100 ms after the wheel's
+     last notch (was 350 ms). **Release → heard ≈ 50 ms + ~60 ms load + output ≈ 0.12–0.14 s for a
+     drag, ~0.22–0.24 s for the wheel** (was 0.40–0.45 s).
+4. *Hypothesis 4 rejected.* An event-driven loop doesn't make a preset switch faster, so rigd keeps
+   its 10 ms sleep. The A/B build is e2e54b8, and its code was reverted.
+   - The ~60 ms before TONE3000's first log line is TONE3000's own.
+   - Two paths could cut it: fewer hops inside the plugin, or a warm second instance (the
+     baseline's #8).
+- *For the owner*:
+  - Every note reaches the speakers ~10 ms sooner.
+  - The High Cut and a moved reverb's MIX change under the hand as they turn.
+  - A delay's MIX is heard about three times sooner after letting go.
+  - `up` writes rigd's config with the new `guitar_ports` (the normal path, no flash). The next
+    rig start uses the raw port, and its journal says so.
+- *Round trip on the health strip*: `health.state.latency_ms` (the footer's latency chip, D99), with
+  the parts in `health.state.audio.roundTrip` = `{ms, capture_ms, dsp_ms, playback_ms, converters_ms,
+  quantum}`. It is read every 10 s from PipeWire's reported latency at
+  the rig's own ports (`rig_host.round_trip`), plus the measured stages. The footer can show it
+  (QML: agent C).
+
+**Not measured / simulated.**
+- No loopback cable, so the analogue round trip is still computed. The converters' 1 ms is assumed,
+  and the device buffers are PipeWire's model (1.5 Q each way, read from the ports).
+- The OBS load was simulated: a synthetic x264 encode plus a JACK-style recorder, with no camera
+  and no OBS.
+- Quantum 256 on a quiet machine with a recording load: not run, because sibling agents loaded the
+  laptop for the whole session.
+- Knobs: the rig's side after its MIDI port (the next cycle, TONE3000's reload) comes from the
+  baseline and `pc_bench.py`, not from one end-to-end capture. The QML timings are offscreen.
+- The raw port bypasses the "Input 2" source's software volume and mute (100 %, unmuted here). A
+  volume set on that source in the desktop's mixer would no longer reach the rig.
+- The smoke run used the build from before rigd's guitar change (no journal line). Its links come
+  from the config's first port.

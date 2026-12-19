@@ -60,8 +60,11 @@ def mhz():
 
 
 def owner_busy():
-    return {n: sh("pgrep", "-a", n).strip() for n in ("qtractor", "rigd", "TONE3000")} | \
-        {"guitarmood": sh("pgrep", "-af", "[g]uitarmood").strip()}
+    """The owner's rig or GuitarMood. Sibling agents' offscreen GuitarMoods and tests run from their
+    own .claude/worktrees/agent-* checkouts: those aren't the owner's."""
+    gm = [l for l in sh("pgrep", "-af", "[g]uitarmood").splitlines()
+          if "/.claude/worktrees/agent-" not in l and not l.split(maxsplit=1)[-1].startswith("/usr/bin/bash")]
+    return {n: sh("pgrep", "-a", n).strip() for n in ("qtractor", "rigd", "TONE3000")} | {"guitarmood": "\n".join(gm)}
 
 
 def read_wav(path):
@@ -284,8 +287,8 @@ def main():
         # ---- 2. the guitar check
         pairs = links()
         summary["guitar_links"] = sorted(f"{a} -> {b}" for a, b in pairs if b in ("rigd-front:in", "rigd-bus:di"))
-        summary["journal"] = [l.split("]: ", 1)[-1] for l in
-                              sh("journalctl", "--user", "-u", UNIT, "--since", "-2min", "--no-pager", "-o", "cat").splitlines()
+        pid = sh("systemctl", "--user", "show", "-p", "MainPID", "--value", UNIT).strip()
+        summary["journal"] = [l for l in sh("journalctl", "--user", f"_PID={pid}", "--no-pager", "-o", "cat").splitlines()
                               if "guitar" in l]
         dump = json.loads(sh("pw-dump") or "[]")
         summary["latency_reported"] = {f"{n}:{p}": port_latency(dump, n, p) for n, p in
@@ -369,10 +372,15 @@ def main():
         crit = []
         for _, t in rows:
             try:
-                crit.append(t["rigd-front"]["bq"] + max(t[i]["bq"] for i in ("rigd-heavy", "rigd-clean", "rigd-harmony"))
-                            + t["rigd-bus"]["bq"])
+                c = t["rigd-front"]["bq"] + max(t[i]["bq"] for i in ("rigd-heavy", "rigd-clean", "rigd-harmony")) \
+                    + t["rigd-bus"]["bq"]
             except KeyError:
-                pass
+                continue
+            if c == c:  # pw-top prints no B/Q for a node that missed the cycle
+                crit.append(c)
+        with open(out / f"pwtop-{run}.csv", "w") as f:  # every second of the window, per node: ERR and B/Q
+            f.write("t_s,node,err,bq\n" + "".join(f"{tt - steady_from:.1f},{n},{v['err']},{v['bq']}\n"
+                                                  for tt, t in rows for n, v in sorted(t.items())))
         summary["steady_s"] = round(steady_to - steady_from, 1)
         summary["err"] = {n: err_delta(n) for n in names}
         summary["bq"] = {n: bq(n) for n in names if n.startswith("rigd")}

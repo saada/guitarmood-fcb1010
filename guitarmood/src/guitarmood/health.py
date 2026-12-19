@@ -489,7 +489,8 @@ class Health(QObject):
         worst = max(parts.values(), key=lambda p: WORST[p["level"]])
         warning = worst.get("detail", "") if WORST[worst["level"]] >= WORST["warn"] else ""
         today = sum(1 for e in self.log.events if self._wall() - e["t"] < 86400 and e["kind"] != "graph")
-        state = {**parts, "rig": rig, "warning": warning, "level": worst["level"], "logged": today}
+        state = {**parts, "rig": rig, "warning": warning, "level": worst["level"], "logged": today,
+                 "latency_ms": (audio.get("roundTrip") or {}).get("ms")}  # guitar -> speakers (D97), the footer's chip
         if self._events_dirty:
             self._events_dirty = False
             self.eventsChanged.emit()

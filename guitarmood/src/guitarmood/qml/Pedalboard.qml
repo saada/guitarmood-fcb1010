@@ -163,7 +163,7 @@ Item {
         Timer { id: throttle; interval: 30; onTriggered: knob.preview() }  // the last value of a burst goes too
         Timer {  // a wheel turn settles before the rig keeps it (a MIX reloads the preset)
             id: send
-            interval: knob.live.how === "reload" ? 150 : 350
+            interval: knob.live.how === "reload" ? 100 : 350
             onTriggered: knob.commit()
         }
         function commit() {

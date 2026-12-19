@@ -74,3 +74,4 @@ def test_the_health_strip_carries_it(tmp_path, monkeypatch):
     h._read_round_trip(111.0, 256)
     time.sleep(0.1)
     assert calls == [256, 256]
+

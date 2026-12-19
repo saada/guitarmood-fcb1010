@@ -1,0 +1,11 @@
+file,loop,kind,n,first_log_ms_median,first_log_ms_p90,loaded_ms_median,loaded_ms_p90,last_model_prepared_ms_median,last_model_prepared_ms_p90,main_thread_cpu_pct,main_wakeups_per_s,load1
+pc-ab-1.csv,sleep,switch,24,59.9,69.3,79.8,96.7,118.9,193.1, / ,98.8 / 98.8,16.6 / 8.8
+pc-ab-1.csv,sleep,same,8,67.2,68.6,67.2,68.6,,, / ,98.8 / 98.8,16.6 / 8.8
+pc-ab-1.csv,event,switch,24,60.4,68.1,79.2,94.6,98.6,120.6, / ,100.0 / 150.0,8.6 / 4.7
+pc-ab-1.csv,event,same,8,66.8,68.1,66.8,68.1,,, / ,100.0 / 150.0,8.6 / 4.7
+pc-abc-2.csv,sleep,switch,24,61.1,66.7,80.4,94.7,93.0,200.8,0.3 / 0.4,99.0 / 98.9,7.0 / 13.6
+pc-abc-2.csv,sleep,same,8,56.5,68.7,56.5,68.7,,,0.3 / 0.4,99.0 / 98.9,7.0 / 13.6
+pc-abc-2.csv,event,switch,24,65.0,76.8,82.8,104.1,163.0,199.2,0.5 / 0.55,100.0 / 100.0,11.4 / 14.1
+pc-abc-2.csv,event,same,8,68.3,69.3,68.3,69.3,,,0.5 / 0.55,100.0 / 100.0,11.4 / 14.1
+pc-abc-2.csv,event+t5,switch,24,55.8,66.0,78.2,92.1,116.1,164.8,0.85 / 0.9,200.0 / 199.8,7.9 / 12.0
+pc-abc-2.csv,event+t5,same,8,56.7,67.5,56.7,67.5,,,0.85 / 0.9,200.0 / 199.8,7.9 / 12.0
