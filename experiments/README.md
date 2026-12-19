@@ -5780,3 +5780,179 @@ the laptop's GPU encode (perf-baseline #6) hold quality per bit, so the render g
 - Wall times ran at idle priority under other agents' load (load1 9–17). Pairs were interleaved, and
   the spread between runs is as large as some differences.
 - The loop's level jump is measured. Whether it *sounds* seamless was not judged by ear.
+
+## D98 — GuitarMood idles cold: a refresh only on change, a tuner that reads in half the time, a warm scorer between passes, tests in parallel
+
+**Question.** GuitarMood ran a 33 ms refresh timer whether anything changed or not. With the rig
+silent it cost 1.7 % of a core and 66 wakeups a second (perf baseline). Its tuner showed a
+plucked string 0.16–0.25 s late, a pass waited 2 s for its score, and the test suite took 249 s.
+Can the board sleep until something changes, and can each of these get at least twice as fast
+without changing what they show?
+
+**Hypothesis.**
+- An idle board needs no timer. A press, a pedal value or a status change can wake it at once.
+- The tuner waits for a whole 8192-sample window, but only B1–B2 need that much. A 4096 window
+  gives every string from E2 up its first reading in half the time.
+- About two thirds of a pass's score is starting Python and importing librosa, the same every pass.
+- The suite is mostly waiting on offscreen QML and subprocesses, so it runs in parallel.
+
+**Method.**
+- *Idle and press* (`d98/probe.py`, `d98/run.sh`, `d98/analyze.py`, `d98/stages.py`).
+  - GuitarMood ran with `GUITARMOOD_NO_RIG=1` and its state in a scratch root: `main` at #116
+    against this branch, interleaved.
+  - CPU and wakeups come from each thread's `/proc/.../schedstat` (CPU time and the number of
+    times it was scheduled) over 20 s idle.
+  - Press timing: 30 FCB presses written into the MIDI source's fifo 0.4 s apart, timed in-process
+    by trace points. *write → event* is the line reaching the Bridge. *event → flush* is the
+    refresh loop. *flush* is the snapshot plus QML re-binding. *flush → frame* is the render.
+    *press → frame* is the first frame after the flush that drew the press.
+  - Two windows. The first is `offscreen`, as the tests run. The second is a real window: Wayland
+    with GPU rendering in a private headless sway (`d98/sway-headless.sh`, no outputs on the
+    owner's screen), measured after a 5 s settle.
+- *Tuner* (`d98/tuner_bench.py`, `d98/tuner_di.py`).
+  - Synthetic plucks: 42 cases of the 7 strings, in tune and 7 c off, with and without
+    inharmonicity, fed hop by hop through the real `Tuner` thread's code.
+  - The JP70 DI WAVs `di-ref.wav` and `di-palm-b.wav` (the low B), compared hop by hop between the
+    old and new estimators.
+- *Scorer* (`d98/score_bench.py`): the owner's last 5 real passes of In the Name of God unison
+  part 1 (50 s each), one-shot (`coach.py` per pass, D66) against the warm worker, 2 rounds. Both
+  ran as Practice runs them: idle class, nice 19, one math thread. Batch CPU is the children's
+  rusage. The worker's CPU and RSS while it waits were read from `/proc` over 10 s.
+- *Tests*: the whole suite at idle class and nice 19, serial (`-n 0`) against the new default
+  (`-n auto --dist loadgroup`), alternated, with load before and after each run.
+
+**What changed.**
+- `app.py` has no 33 ms tick. Setting `_dirty` or `_pedal_dirty` (any thread) emits a signal that
+  arms a single-shot flush: 2 ms after a quiet spell, and at most every 33 ms in a stream.
+  - The engine wakes it on the first held pedal value of a batch.
+  - A flush that changed nothing on the board emits nothing, and a status patch that changes no
+    value emits nothing.
+  - SIGTERM/SIGINT reach Qt through a wakeup fd rather than a poll.
+- Other idle wakers found by the probe:
+  - FCB SETUP's switch pulse bound `running` to `parent.parent.mark`, where `parent` is the
+    drawing. So all 12 switches pulsed forever, hidden too, and Qt's animation driver ticked at
+    60 Hz on an idle board. Now only the switches a step marks pulse, and only while shown.
+  - FILM IT's poll runs every 2 s when nothing is open, filming or handing off (was 0.5 s).
+  - Health's "is the host running" scanned all of `/proc` through pathlib every second: 2.6 % of
+    a core in the idle profile. It now reads one file (the pid it found) while the host runs, and
+    rescans every 3 s when it doesn't. A host that stops shows at once, and one that starts
+    within 3 s.
+- `tuner.py`:
+  - YIN runs on the last 4096 samples. Only a reading under 125 Hz (or none) uses the full 8192,
+    so B1–B2 still get the long window.
+  - The phase-vocoder refinement uses the window that read.
+  - A new note, octave or pitched/unpitched state is sent at once. Only the same note's cents wait
+    for the 1/30 s rate (they used to wait twice: the tuner's rate, then the board's tick).
+- `practice_coach.py` + `coach_worker.py`: a scorer process that stays up between passes
+  (JSON lines on stdin/stdout, `coach.score` in a loop).
+  - It runs at idle class and nice 19 like the one-shot, blocks on its stdin while the owner plays,
+    and exits after 3 idle minutes.
+  - It restarts once if it died. `PRACTICE_SCORER=oneshot` brings back the old path.
+- Tests:
+  - pytest-xdist is a dev dependency, and `-n auto --dist loadgroup` is the default. `auto` is
+    half the cores (2–8), `PYTEST_WORKERS` overrides it, and naming one test file runs in-process.
+  - The render and QC tests share an xdist group. SRT ports come from a free-port fixture.
+  - The 81.5 s layout-audit test is one test per migrated panel on a fixture built once per worker.
+  - Four timing tests now wait on what they check rather than on fixed sleeps or spin counts:
+    the capture cut, the tone-undo restart, the knob drag (order against timers, not wall time)
+    and the new refresh tests.
+
+**Result.**
+
+Idle, 20 s, the board in PLAY (`d98/gm-idle.csv`):
+
+| window | build | CPU, % of a core | wakeups/s, main thread | wakeups/s, all threads | frames/s | load |
+|---|---|---|---|---|---|---|
+| offscreen | main | 1.57–2.95 | 96–104 | 97–104 | 0.1 | 1.8–9.8 |
+| offscreen | D98 | **0.20–0.35** | **4.7–5.4** | 4.8–5.5 | 0.1 | 1.8–9.8 |
+| Wayland, GPU | main | 8.35–9.6 | 199–201 | 865–902 | **62** | 1.2–3.6 |
+| Wayland, GPU | D98 | **0.19–0.20** | **2.1** | **3.1–4.1** | 0.1 | 1.2–3.6 |
+
+- In a real window, `main` draws 62 frames a second at rest: FCB SETUP's hidden pulse.
+- D98's offscreen wakeups left are health 1/s, the theme check 0.5/s, FILM IT 0.5/s, the vibe
+  poll, and Qt's own.
+
+Press → frame, ms, 30 presses per run, offscreen (`d98/gm-press.csv`):
+
+| build | runs | event → flush med / p90 | flush med / p90 | press → frame med / p90 | load |
+|---|---|---|---|---|---|
+| main | 4 (120 presses) | 13.0 / 28.8 | 33.5 / 80.9 | 70.1 / 136.7 | 7.5 → 1.8 |
+| D98 | 4 (120 presses) | **2.5 / 2.7** | 31.1 / 79.6 | 50.3 / 117.4 | 7.5 → 1.8 |
+| main | last 2 (load < 4) | 16.0 / 29.3 | 26.2 / 35.4 | 58.4 / 76.5 | 3.6 → 1.8 |
+| D98 | last 2 (load < 4) | **2.4 / 2.7** | 27.9 / 40.8 | **45.2 / 59.7** | 3.6 → 1.8 |
+
+Tuner, first reading after a pluck (`d98/tuner-latency.csv`, 42 synthetic cases; `d98/tuner-di.csv`):
+
+| | before (8192) | D98 (4096, 8192 under 125 Hz) |
+|---|---|---|
+| first reading, median / max | 118.7 / 161.3 ms | **76.0 / 97.3 ms** |
+| B1 and E2, max | 161 ms | 76 ms |
+| within 1 c, median | 204 ms | 118.7 ms |
+| error, median of medians / worst median | 0.106 / 0.33 c | 0.107 / 0.42 c |
+| wrong-string readings | 0 | 0 |
+| hop compute, median | 0.35 ms | 0.25 ms |
+
+- JP70 DI, `di-ref.wav`: where both read, they agree (median 0 c). D98 pitches 154 more hops and
+  reads 64 ms earlier per onset (median of 37 onsets). Of the 35 hops more than 50 c apart, 31
+  are D98 already on the next note and 7 are an octave apart.
+- `di-palm-b.wav`, the low B: p95 difference 0.93 c, 1 hop over 50 c, read 85 ms earlier.
+
+Scorer, real passes, load 1.7 (`d98/score-warm.csv`):
+
+| way | pass 1 | passes 2–5 | CPU for 5 passes | scores |
+|---|---|---|---|---|
+| one-shot (`coach.py` per pass) | 1.14–1.16 s | 1.10–1.15 s | 5.58–5.61 s | 27.5, 66.8, 57.5, 58.0, 63.7 |
+| warm worker | 1.00–1.03 s | **0.35–0.36 s** | **2.54–2.57 s** | identical |
+
+- While it waited between passes, the worker used 0.0 s of CPU in 10 s and held 272 MB RSS, at
+  SCHED_IDLE.
+
+Tests (`d98/tests.csv`; 12 cores, other agents' renders and benches running):
+
+| pair (alternated) | serial (`-n 0`) | parallel (default, 6 workers) | speed-up | load | result |
+|---|---|---|---|---|---|
+| e/f, 769 tests | 403.5 s | 77.3 s, 90.6 s | **4.5–5.2×** | 1.4–8.4 | parallel all pass; serial 1 mpv timing flake |
+| b/c, 718 tests | 687.5 s | 173.0 s | 4.0× | 11.6–23.7 | all pass |
+| c/d, 718 tests | 528.2 s | 124.6 s | 4.2× | 10.8–23.7 | all pass |
+| a, 717 tests | 539.0 s | 274.6 s | 2.0× | 26–31 | parallel: 2 layout-audit renders at 960x1080, since re-rendered once before failing; serial: the mpv flake |
+
+- All runs were at idle class and nice 19, so they are slower than the baseline's 249 s at normal
+  priority. Even against that, the parallel suite is 3.2× faster (77 s).
+- The slowest single tests are now 8–12 s (a phone stream relay, a scored practice run, a render),
+  where the layout audit alone was 81.5 s.
+- `test_practice.py::test_mpv_loops_the_section_at_speed_silently` failed twice, serially, under
+  load. One mpv `time-pos` fell outside the A-B loop's 0.95–3.05 s. It isn't D98's and was left as
+  it was.
+
+**Conclusion.**
+- An idle GuitarMood is under the 0.2 % target in a real window (0.19–0.20 %, 2 main-thread
+  wakeups a second) and 0.2–0.35 % offscreen, from 1.6–9.6 %.
+- The 62 fps at rest in a real window was the FCB SETUP pulse's wrong `parent`, not the refresh
+  loop. It went unseen because offscreen renders only on request.
+- A press reaches the flush in 2.5 ms instead of 0–33 ms. Press → frame is about 13 ms faster at
+  the median and p90 in the quiet runs, but not under 20 ms: the flush itself (~28 ms of
+  `rig.snapshot()` and QML re-binding the whole state) and the render (~15 ms) are what is left.
+  That is the next cut, and it belongs to how the state reaches QML (one big `state` map), not to
+  the loop.
+- A plucked string reads in 76 ms median and 97 ms worst, from 119/161, with the same accuracy.
+  The low B keeps the long window and reads the same.
+- From the second pass on, a score is 0.35 s instead of 1.1 s. A session's batch uses half the
+  CPU, and none while the owner plays.
+- The suite is 4–5× faster in wall time than serial on the same machine (77–91 s quiet), and every flaky timing test found under load now waits
+  on its condition.
+
+**Not measured or simulated.**
+- Nothing ran on the owner's rig or display. The real window was a private headless sway (GPU,
+  Wayland, 60 Hz output), not Hyprland on the laptop's panel. Press timing in it was not measured.
+- Presses came from a fifo in place of the FCB, and `GUITARMOOD_NO_RIG=1` means no rigd, no
+  pw-top and no TONE3000 log. Health's 1/s tick and its `pw-top` reader run lighter here than on
+  a live rig.
+- The tuner's time on screen was not measured end to end. The table is the estimator, from the
+  first sample of the pluck to the reading the thread sends. The board shows it one queued signal
+  and one frame later (~16–20 ms).
+- The first pass of each practice session still pays the cold start (1.0 s), and the worker holds
+  ~0.27 GB while practice is on. That memory is freed after 3 idle minutes.
+- Loads of 2–30 from other agents spread every number. Runs were interleaved and each table gives
+  its load. The offscreen idle CPU under load (up to 3 %) is mostly scheduler noise at 20 s.
+- `notes_bridge` still writes a fixed `/tmp/guitarmood-listen.wav`, which two parallel tests could
+  share. No test has collided on it yet.
