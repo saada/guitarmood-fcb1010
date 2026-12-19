@@ -5286,7 +5286,9 @@ D93–D96 made every panel fit every window, but four things were still built fo
 - Layout audit: board, learn, pitch, shorts, progress, studio all 0 hard / 0 soft at all 10 sizes,
   read by eye on the contact sheets. One new exemption: PROGRESS's Section buttons (`action-hidden`),
   because "Back in Black" starts with an action word ("back") and is a name, not an action.
-- Full GuitarMood suite: 688 passed (test_foot.py is new: fixture replay into learn and back, labels
+- Full GuitarMood suite: 687 passed and 1 failed. The failure was `test_coaching.py::test_the_capture_cuts_out_a_pass`,
+  a real-time capture whose first sample landed 11 ms late at load 12–31; it passes 3/3 alone and is untouched
+  here. (test_foot.py is new: fixture replay into learn and back, labels
   from monkeypatched SWITCHES and a monkeypatched film bank, job words, clean run, the stage's
   numbers, plain strings).
 
