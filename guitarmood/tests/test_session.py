@@ -143,6 +143,14 @@ def test_three_tuner_taps_within_two_seconds_and_no_fewer():
     assert g.tap(13.0)
 
 
+def test_a_burst_faster_than_a_foot_never_arms():
+    """The FCB fixture log replayed by `cat` (AGENTS.md's offscreen snapshot) lands every tuner toggle in
+    microseconds: that must not put DONE FOR TODAY over the board."""
+    g = sess.Gesture()
+    assert not any(g.tap(5.0 + i * 1e-5) for i in range(12))
+    assert not g.tap(5.05) and not g.tap(5.3) and g.tap(5.6)  # real taps after it still count
+
+
 class _Studio:
     @staticmethod
     def song(i):
