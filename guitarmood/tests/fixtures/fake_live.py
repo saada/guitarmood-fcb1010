@@ -338,3 +338,63 @@ def from_jsonl(path):
             "tab": [{k: v for k, v in n.items() if k != "required"} for n in notes],
             "passes": [passes[k] for k in sorted(passes)],
             "about": f"agent J's recorded judge output ({Path(path).name}), replayed as recorded"}
+
+
+# ---------------------------------------------------------------- GIG (D110): a whole song on a replayed judge
+def gig_log(view, required=None, speed=None, weak_bars=(20, 21, 22), seed=110, skill=0.9):
+    """A judged whole-song run for GIG's view (gig.song_view): make_log over the notes the level asks for
+    (required: their ids; None = every note), from 0 to the song's end. SIMULATED, seeded."""
+    tab = [n for n in view.get("tab") or [] if required is None or str(n["id"]) in required]
+    return make_log(tab, speed=float(speed or view.get("speed") or 1.0), a=0.0, b=float(view["to"]), bars=view.get("bars") or (),
+                    weak_bars=weak_bars, seed=seed, skill=skill)
+
+
+def attach_gig_from_env(gig, env):
+    """app.py's GIG hook (the layout audit, snapshots, the D110 bench): GUITARMOOD_GIG_DEMO=
+      list            the song list (nothing else)
+      countin         a run's count-in on screen
+      run[:S]         a run held S song seconds in (default 60), everything judged by then (a still frame)
+      end             the whole song judged at once: the end screen
+      live            a run replayed at real speed to its end (the bench)
+    GUITARMOOD_GIG_SONG picks the song (default: the list's first). -> the FakeLive, or None."""
+    spec = env.get("GUITARMOOD_GIG_DEMO") or ""
+    kind, _, arg = spec.partition(":")
+    if not kind or kind == "list":
+        def show():
+            gig.setShown(True)
+            if env.get("GUITARMOOD_GIG_SONG"):
+                gig.select(env["GUITARMOOD_GIG_SONG"])
+        QTimer.singleShot(50, show)
+        return None
+    holder = {}
+
+    def go():
+        gig.setShown(True)
+        if env.get("GUITARMOOD_GIG_SONG"):
+            gig.select(env["GUITARMOOD_GIG_SONG"])
+        view = gig.view_loader(gig._song, gig._speed / 100.0)
+        req = None
+        hw = gig.hwy
+        if hw is not None and hw.max_level:
+            from guitarmood.highway_bridge import required_ids
+            grid = {"beats": view.get("beats") or [], "downbeats": view.get("bars") or []} if view.get("beats") else None
+            req = required_ids(hw.notes_for, view.get("tab") or [], gig._level, grid)
+        feed = FakeLive(gig_log(view, req, speed=gig._speed / 100.0))
+        holder["feed"] = feed
+        gig.demo(feed)
+        if kind == "countin":
+            gig._countTimer.stop()
+            return
+        gig._countTimer.stop()
+        gig._go()
+        if kind == "live":
+            feed.start()
+            return
+        gig._stop_watch()
+        if kind == "end":
+            feed.seek(float(view["to"]) * 0.5, running=False)
+            gig.finishNow()
+        else:
+            feed.seek(float(arg or 60.0), running=False)
+    QTimer.singleShot(int(env.get("GUITARMOOD_GIG_MS", "300")), go)
+    return holder

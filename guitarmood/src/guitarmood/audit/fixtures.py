@@ -88,7 +88,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "7"  # bump when what build() makes changes: an older root is rebuilt
+VERSION = "9"  # bump when what build() makes changes: an older root is rebuilt
 REPO = Path(__file__).resolve().parents[4]
 FCB_LOG = REPO / "guitarmood/tests/fixtures/fcb-live.log"
 FILM_LOG = REPO / "guitarmood/tests/fixtures/fcb-film.log"  # bank 8 FILM: SW1 (D100)
@@ -153,6 +153,7 @@ def env_for(root):
         "GUITARMOOD_MIDI_SOURCE": f"head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}",
         "RIG_HOST": "rigd",
         "GUITARMOOD_GUITARS": str(c / "guitars"),
+        "GUITARMOOD_GIG": str(c / "gig"),  # GIG's records (D110): put back before each render (_restore)
         "GUITARMOOD_COVERS": str(c / "covers"),
         "GUITARMOOD_NO_COVERS": "1",
         "TONE3000_AUTH": str(c / "tone3000.json"),
@@ -236,12 +237,18 @@ def panels(root):
                        ("games-end-shapes", "end:shapes")):
         out[name] = {"GUITARMOOD_MIDI_SOURCE": out["learn"]["GUITARMOOD_MIDI_SOURCE"], "GUITARMOOD_PANEL": "games",
                      "GUITARMOOD_GAMES_DEMO": demo}
+    # D110: GIG, the fifth mode, with the pedal in bank 9 (LEARN's, GIG's while it's on screen). Its songs; a run held 70 s in on a SIMULATED judge (fake_live.gig_log, level 3);
+    # the whole song judged at once: the end screen (NEW RECORD over the fixture's 4,800)
+    out["gig"] = {**out["learn"], "GUITARMOOD_GIG": str(p["config"] / "gig-gig"), "GUITARMOOD_PANEL": "gig", "GUITARMOOD_GIG_DEMO": "list", "GUITARMOOD_GIG_SONG": SONG_ID}
+    out["gig-run"] = {**out["learn"], "GUITARMOOD_GIG": str(p["config"] / "gig-gig-run"), "GUITARMOOD_PANEL": "gig", "GUITARMOOD_GIG_DEMO": "run:70", "GUITARMOOD_GIG_SONG": SONG_ID}
+    out["gig-end"] = {**out["learn"], "GUITARMOOD_GIG": str(p["config"] / "gig-gig-end"), "GUITARMOOD_PANEL": "gig", "GUITARMOOD_GIG_DEMO": "end", "GUITARMOOD_GIG_SONG": SONG_ID}
     order = ["board", "shorts", "plan", "phone", "notes", "notes-auto", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
              "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "highway", "highway-results", "doctor", "doctor-stop", "tone", "tone-page",
              "done-finishing", "done-recap", "learn-home", "setup", "board-chips",
              "games", "games-card-hunt", "games-card-pocket", "games-card-shapes", "games-hunt", "games-pocket", "games-shapes",
-             "games-end-hunt", "games-end-pocket", "games-end-shapes"]
+             "games-end-hunt", "games-end-pocket", "games-end-shapes",
+             "gig", "gig-run", "gig-end"]
     return {k: out[k] for k in order if k in out}
 
 
@@ -357,15 +364,43 @@ def build(root):
         {"id": "render--other--1", "kind": "render", "name": "Back in Black solo · 1", "state": "done", "progress": 1.0,
          "finished": now + 3600 * 24 * 365, "queued": now - 900}])
     _json(p["root"] / "session-jobs-none.json", [])  # the queue finished: the recap itself
+    _gig(p, now)
     _restore(p)
     marker.write_text(VERSION + "\n")
     return env
+
+
+def _gig(p, now):
+    """GIG (D110): three of d75's songs get stems (two AUTO guesses, one with no tab yet) so the song list has
+    every kind of card, and SIMULATED records: the long song's real tab at levels 1-3, an AUTO one apart."""
+    rec = p["records"]
+    for sid, kind in (("pull-me-under", "auto"), ("eruption", "auto"), ("hysteria", "none")):
+        d = rec / "stems" / sid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "guitar.flac").write_bytes(b"fLaC SIMULATED")
+        if kind == "auto":
+            _json(d / "notes.json", {"version": 1, "song": sid, "settings": {"SIMULATED": True}, "stem_lag": 0.0, "made": now,
+                                     "seconds": 0.0, "notes": [[0.1 + 0.2 * k, 0.15, 40 + k, 0.7] for k in range(4)]})
+    stamp = _stamp(now - 86400, "%Y-%m-%dT%H:%M:%S")
+    recs = {f"{SONG_ID}|L1|100|file": {"score": 48210, "stars": 5, "accuracy": 97, "best_streak": 212, "t": stamp},
+            f"{SONG_ID}|L2|100|file": {"score": 39870, "stars": 4, "accuracy": 89, "best_streak": 141, "t": stamp},
+            # level 3 (GIG's first level): under the SIMULATED end screen's run, so it shows NEW RECORD
+            f"{SONG_ID}|L3|100|file": {"score": 4800, "stars": 3, "accuracy": 74, "best_streak": 11, "t": stamp},
+            "pull-me-under|L3|100|auto": {"score": 2300, "stars": 3, "accuracy": 75, "best_streak": 3, "t": stamp}}
+    _json(p["config"] / "gig" / "records.fixture.json", {"version": 1, "records": recs, "runs": [], "SIMULATED": True})
 
 
 def _restore(p):
     """Put back what a render changes: Health appends the drops it sees live on this machine (pw-top's
     dropout counts on the real audio graph) to GUITARMOOD_DROPS. Call build() before each render."""
     shutil.copyfile(p["state"] / "drops.fixture.jsonl", p["state"] / "drops.jsonl")
+    src = p["config"] / "gig" / "records.fixture.json"  # GIG's end screen writes its run (D110): each GIG panel
+    if src.is_file():                                     # renders on its own copy of the records as built
+        for name in ("gig", "gig-run", "gig-end"):
+            d = p["config"] / f"gig-{name}"
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, d / "records.json")
 
 
 def _shorts_tree(p, now):

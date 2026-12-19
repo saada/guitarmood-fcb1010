@@ -37,6 +37,10 @@ Item {
     property real zoom: 1
     property color backdrop: "transparent"  // a fill under it all, when it's mounted over another view
     property bool homeButton: false
+    // GIG (D110): {scoreText, mult, streak, toNext, nextMult} puts the score and the multiplier in the heads-up
+    // row (the hand and the accuracy step aside); controls: false hides the level/wait/TAB buttons (fixed in a run)
+    property var game: null
+    property bool controls: true
     signal openPanel(string name)
     signal close()
     Rectangle { anchors.fill: parent; color: hw.backdrop; visible: hw.backdrop.a > 0 }
@@ -257,8 +261,44 @@ Item {
         height: hw.hudH
         spacing: hw.width >= Ui.dp(720) ? Ui.gapL : Ui.gapS
 
+        ColumnLayout {  // GIG's score (D110): the biggest number on the row
+            visible: !!hw.game
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 6; Layout.minimumWidth: 0
+            spacing: 0
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3; text: "SCORE" }
+            UiStageText {
+                objectName: "gigScore"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Math.round(Ui.stage * 1.6); min: Ui.label; fitHeight: true
+                text: hw.game ? (hw.game.scoreText || "0") : ""
+                color: Ui.c.bright_foreground
+            }
+        }
+        ColumnLayout {  // GIG's multiplier: it pops when it steps up (not with reduced motion)
+            visible: !!hw.game
+            Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.2); Layout.maximumWidth: Math.round(Ui.stage * 2.2)
+            Layout.minimumWidth: Ui.label * 4
+            spacing: 0
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
+                     text: hw.game && hw.game.nextMult ? "×" + hw.game.nextMult + " IN " + hw.game.toNext : "TOP ×" }
+            UiStageText {
+                id: multText
+                objectName: "gigMult"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Math.round(Ui.stage * 1.3); min: Ui.label; fitHeight: true
+                readonly property int m: hw.game ? (hw.game.mult || 1) : 1
+                text: "×" + m
+                color: m >= 4 ? Ui.c.magenta : m >= 3 ? Ui.c.green : m >= 2 ? Ui.c.cyan : Ui.c.foreground
+                transformOrigin: Item.Left
+                property int seen: 1
+                onMChanged: { if (m > seen && !hw.reducedMotion) multPop.restart(); seen = m }
+                SequentialAnimation { id: multPop
+                    NumberAnimation { target: multText; property: "scale"; to: 1.4; duration: 120; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: multText; property: "scale"; to: 1; duration: 320; easing.type: Easing.OutBack } }
+            }
+        }
         ColumnLayout {  // where the hand goes: now, and the next position when it moves (a narrow view: the ribbon says it)
-            visible: hw.width >= Ui.dp(720)
+            visible: hw.width >= Ui.dp(720) && !hw.game
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 5
             spacing: 0
             UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground
@@ -309,10 +349,11 @@ Item {
                 objectName: "streak"
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
                 max: Ui.stage; min: Ui.label; fitHeight: true
-                text: hw.hudH >= Ui.label * 3 ? String(hw.stats.streak || 0) : "STREAK " + (hw.stats.streak || 0)
-                color: (hw.stats.streak || 0) >= 25 ? Ui.c.green : Ui.c.bright_foreground
+                readonly property int n: hw.game ? (hw.game.streak || 0) : (hw.stats.streak || 0)
+                text: hw.hudH >= Ui.label * 3 ? String(n) : "STREAK " + n
+                color: n >= 25 ? Ui.c.green : Ui.c.bright_foreground
                 transformOrigin: Item.Left
-                property int milestone: [10, 25, 50, 100, 200].filter(m => (hw.stats.streak || 0) >= m).length
+                property int milestone: [10, 25, 50, 100, 200].filter(m => streakText.n >= m).length
                 onMilestoneChanged: if (milestone > 0 && !hw.reducedMotion) pop.restart()
                 SequentialAnimation { id: pop
                     NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: 110; easing.type: Easing.OutQuad }
@@ -320,6 +361,7 @@ Item {
             }
         }
         ColumnLayout {  // accuracy, live, with a meter
+            visible: !hw.game
             Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 3.2); Layout.maximumWidth: Math.round(Ui.stage * 3.2)
             Layout.minimumWidth: Ui.label * 6
             spacing: Math.max(2, Ui.gapXs / 2)
@@ -392,7 +434,7 @@ Item {
     Row {  // the hands' controls (the pedal's are on the foot strip): level and wait, at the laptop
         anchors { right: parent.right; verticalCenter: chips.verticalCenter }
         spacing: Ui.gapXs
-        visible: chips.visible && hw.width >= Ui.dp(700)
+        visible: chips.visible && hw.width >= Ui.dp(700) && hw.controls
         UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "◂"; text: "HOME"; hint: Ui.level >= 2 ? "Esc" : ""
                    Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
         UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "−"; Accessible.name: "Fewer notes (level down)"

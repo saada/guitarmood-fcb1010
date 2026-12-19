@@ -1,0 +1,350 @@
+import QtQuick
+import QtQuick.Layouts
+
+// GIG (experiments D110): play a whole song start to finish, for fun, and get a big score at the end.
+// The fifth mode (Main.qml mounts it when this file is there: app.views()["gig"]). From the `gig` context
+// property (gig_bridge.Gig, rules in gig.py):
+//   list      the songs as big cards (title, artist, tuning, REAL TAB or AUTO · GUESSED, the stars and best
+//             score per level), the level (1-5) and the speed, ▶ PLAY IT; agent M's "minigames" row under them
+//   countin   the highway over the whole song, a 4-beat count big over it
+//   playing   the highway with the score and the multiplier in its heads-up row (HighwayView.game)
+//   paused    the same, held, with RESUME · RESTART · QUIT
+//   done      the end screen (GigEnd.qml)
+// The pedal does all of it (the router's hook: LEARN's bank's SW1-5, gig.SWITCHES by phase); the buttons say
+// which switch does each job.
+//
+// Root API: signal minigamePicked(string id) (a mini-game card pressed: agent M's, README-UI.md "GIG");
+// property bool reducedMotion (the highway's setting).
+Item {
+    id: root
+    objectName: "gigView"
+    property var audit: "page-root"
+    readonly property var s: typeof gig !== "undefined" && gig ? gig.state : ({})
+    readonly property string phase: s.phase || "list"
+    readonly property bool running: phase === "countin" || phase === "playing" || phase === "paused"
+    readonly property bool reducedMotion: typeof gig !== "undefined" && !!gig && !!gig.model && !!gig.model.reducedMotion
+    signal minigamePicked(string id)
+
+    function clock(sec) { const m = Math.floor(sec / 60); const x = Math.round(sec % 60); return m + ":" + (x < 10 ? "0" : "") + x }
+    function stars(n) { let out = ""; for (let i = 0; i < 5; i++) out += i < n ? "★" : "☆"; return out }
+    function tabTone(t) { return t === "file" ? "good" : t === "auto" ? "warn" : "neutral" }
+
+    // ------------------------------------------------------------------ the songs
+    ColumnLayout {
+        id: listPage
+        anchors.fill: parent
+        visible: root.phase === "list" || root.phase === "loading"
+        spacing: Ui.short ? Ui.gapXs : Ui.gapS
+
+        RowLayout {  // the song chosen, big, and the one button that starts it (SW1)
+            Layout.fillWidth: true
+            spacing: Ui.gapM
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.orange
+                         text: Ui.level >= 2 ? "GIG · THE WHOLE SONG, START TO FINISH · THE SCORE AT THE END" : "GIG · THE WHOLE SONG" }
+                UiStageText {
+                    objectName: "gigSongTitle"
+                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                    max: Ui.short ? Ui.title : Ui.stage; min: Ui.bodyLarge
+                    text: root.s.card ? root.s.card.title : (root.s.songs && root.s.songs.length === 0 ? "NO SONGS WITH STEMS YET" : "")
+                    color: Ui.c.bright_foreground
+                }
+                UiText {
+                    Layout.fillWidth: true; role: "bodyLarge"
+                    visible: !!root.s.card && !Ui.short
+                    text: root.s.card ? [root.s.card.artist, root.s.card.tuning, root.clock(root.s.card.seconds || 0)].filter(x => x).join(" · ") : ""
+                }
+            }
+            UiButton {
+                objectName: "gigStart"
+                Layout.alignment: Qt.AlignVCenter
+                size: "l"; primary: true; tone: "orange"
+                text: root.phase === "loading" ? "GETTING READY…" : "▶ PLAY IT"
+                hint: Ui.level >= 1 ? "SW1" : ""
+                enabled: root.phase === "list" && !!root.s.card
+                Accessible.name: "Play the whole song"
+                onClicked: gig.start()
+            }
+        }
+
+        // ---- the level and the speed (fixed once the song starts), and the record at them
+        Flow {
+            Layout.fillWidth: true
+            spacing: Ui.gapS
+            UiText { role: "label"; height: Ui.touch; text: "LEVEL" }
+            Repeater {
+                model: 5
+                UiButton {
+                    required property int index
+                    size: "s"; tone: "orange"
+                    text: Ui.level >= 3 ? (index + 1) + " " + (["ANCHORS", "OUTLINE", "ON THE BEAT", "EIGHTHS", "EVERY NOTE"][index]) : String(index + 1)
+                    checked: root.s.level === index + 1
+                    Accessible.name: "Level " + (index + 1)
+                    onClicked: gig.setLevel(index + 1)
+                }
+            }
+            UiText { role: "caption"; height: Ui.touch; visible: Ui.level >= 1; text: "SW2 −  SW3 +" }
+            Item { width: Ui.gapM; height: 1 }
+            UiText { role: "label"; height: Ui.touch; text: "SPEED" }
+            Repeater {
+                model: root.s.speeds || [100, 90, 80, 70, 60, 50]
+                UiButton {
+                    required property var modelData
+                    size: "s"; tone: "orange"
+                    text: modelData + " %"
+                    checked: root.s.speed === modelData
+                    onClicked: gig.setSpeed(modelData)
+                }
+            }
+            UiText { role: "caption"; height: Ui.touch; visible: Ui.level >= 1; text: "SW4" }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Ui.gapS
+            UiChip {
+                visible: !!root.s.card
+                size: Ui.short ? "s" : "m"
+                text: root.s.record && root.s.record.score !== undefined
+                      ? "RECORD " + root.s.record.scoreText + " · " + root.stars(root.s.record.stars)
+                      : "NO RECORD AT LEVEL " + root.s.level + " · " + root.s.speed + " % YET"
+                tone: root.s.record && root.s.record.score !== undefined ? "yellow" : "neutral"
+            }
+            UiChip {
+                visible: !!root.s.card && !!root.s.guessed
+                size: Ui.short ? "s" : "m"; filled: true; tone: "warn"
+                text: Ui.level >= 2 ? "AUTO TAB · GUESSED: TIMING ONLY, RECORDS KEPT APART" : "AUTO TAB · TIMING ONLY"
+            }
+            UiText {
+                Layout.fillWidth: true
+                role: "body"; tone: "warn"
+                text: root.s.status || ""
+            }
+        }
+
+        UiScroll {  // the songs, then agent M's mini-games
+            id: scroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Ui.gapM
+
+            UiGrid {
+                Layout.fillWidth: true
+                minCell: 300
+                maxColumns: 4
+                Repeater {
+                    model: root.s.songs || []
+                    delegate: Rectangle {
+                        id: card
+                        required property var modelData
+                        readonly property bool chosen: modelData.id === root.s.song
+                        objectName: "gigCard_" + modelData.id
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        implicitHeight: cardCol.implicitHeight + 2 * Ui.gapM
+                        radius: Ui.radiusL
+                        color: chosen ? Qt.alpha(Ui.c.orange, 0.16) : cardHit.containsMouse ? Ui.c.lighter_background : Ui.c.dark_background
+                        border.width: chosen ? Math.max(2, 2 * Ui.line) : Ui.line
+                        border.color: chosen ? Ui.c.orange : Ui.c.selection
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.title + (chosen ? ", chosen" : "")
+                        MouseArea { id: cardHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: gig.select(card.modelData.id); onDoubleClicked: { gig.select(card.modelData.id); gig.start() } }
+                        ColumnLayout {
+                            id: cardCol
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
+                            spacing: Ui.gapXs
+                            UiText { Layout.fillWidth: true; role: "title"; text: card.modelData.title; color: card.chosen ? Ui.c.bright_foreground : Ui.c.light_foreground }
+                            UiText { Layout.fillWidth: true; role: "body"; text: [card.modelData.artist, root.clock(card.modelData.seconds || 0)].filter(x => x).join(" · ") }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Ui.gapXs
+                                UiChip { size: "s"; text: card.modelData.tabWords; tone: root.tabTone(card.modelData.tab); filled: card.modelData.tab !== "file" }
+                                UiChip { size: "s"; visible: !!card.modelData.tuning; text: card.modelData.tuning; tone: "neutral" }
+                                UiChip { size: "s"; visible: !card.modelData.backing; text: "NO BACKING YET"; tone: "neutral" }
+                            }
+                            GridLayout {  // the stars and the best score at each level (this speed, this tab)
+                                Layout.fillWidth: true
+                                columns: 5
+                                columnSpacing: Ui.gapXs
+                                rowSpacing: 0
+                                uniformCellWidths: true
+                                Repeater {
+                                    model: 5
+                                    ColumnLayout {
+                                        id: lvCell
+                                        required property int index
+                                        readonly property var best: (card.modelData.best || {})[String(index + 1)]
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        spacing: 0
+                                        UiText { Layout.fillWidth: true; role: "caption"; horizontalAlignment: Text.AlignHCenter
+                                                 text: "L" + (lvCell.index + 1) + (lvCell.best ? " " + lvCell.best.stars + "★" : "")
+                                                 color: lvCell.best ? Ui.c.yellow : Ui.c.dark_foreground
+                                                 font.bold: root.s.level === lvCell.index + 1 }
+                                        UiText { Layout.fillWidth: true; role: "caption"; horizontalAlignment: Text.AlignHCenter
+                                                 text: lvCell.best ? lvCell.best.scoreText : "—" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- "minigames": agent M's slot (D111). gig.setMinigames([{id, title, subtitle, tone}]) fills it;
+            // a card pressed emits minigamePicked(id). Empty: nothing shows.
+            UiText {
+                objectName: "minigamesTitle"
+                Layout.fillWidth: true
+                visible: minigames.count > 0
+                role: "label"; color: Ui.c.orange
+                text: "MINI-GAMES"
+            }
+            UiGrid {
+                id: minigames
+                objectName: "minigames"
+                Layout.fillWidth: true
+                visible: count > 0
+                minCell: 240
+                maxColumns: 5
+                Repeater {
+                    model: typeof gig !== "undefined" && gig ? gig.minigames : []
+                    delegate: Rectangle {
+                        id: mg
+                        required property var modelData
+                        objectName: "minigame_" + modelData.id
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        implicitHeight: mgCol.implicitHeight + 2 * Ui.gapM
+                        radius: Ui.radiusL
+                        color: mgHit.containsMouse ? Ui.c.lighter_background : Ui.c.dark_background
+                        border.width: Ui.line
+                        border.color: Ui.tone(modelData.tone || "orange")
+                        MouseArea { id: mgHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.minigamePicked(mg.modelData.id) }
+                        ColumnLayout {
+                            id: mgCol
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
+                            spacing: Ui.gapXs
+                            UiText { Layout.fillWidth: true; role: "title"; text: (mg.modelData.icon ? mg.modelData.icon + " " : "") + (mg.modelData.title || "") }
+                            UiText { Layout.fillWidth: true; role: "body"; wrapMode: Text.WordWrap; maximumLineCount: 2; text: mg.modelData.subtitle || "" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ a song playing
+    ColumnLayout {
+        id: runPage
+        anchors.fill: parent
+        visible: root.running
+        spacing: Ui.gapXs
+
+        RowLayout {  // the song, the level and speed it's played at, how far in, and the switches
+            Layout.fillWidth: true
+            spacing: Ui.gapS
+            UiText { Layout.fillWidth: true; Layout.preferredWidth: 3; role: "title"
+                     text: root.s.card ? root.s.card.title : "" }
+            UiChip { size: "s"; text: "LEVEL " + root.s.level + (Ui.level >= 2 ? " · " + (root.s.levelName || "") : ""); tone: "magic"; filled: true }
+            UiChip { size: "s"; text: root.s.speed + " % SPEED"; tone: "info"; visible: Ui.width >= 700 }
+            UiButton { objectName: "gigPause"; size: "s"; text: root.phase === "paused" ? "▶ RESUME" : "PAUSE"; hint: Ui.level >= 2 ? "SW1" : ""
+                       onClicked: gig.togglePause() }
+            UiButton { size: "s"; text: "RESTART"; hint: Ui.level >= 2 ? "SW4" : ""; visible: Ui.width >= 760; onClicked: gig.restart() }
+            UiButton { objectName: "gigQuit"; size: "s"; text: "QUIT"; hint: Ui.level >= 2 ? "SW5" : ""; onClicked: gig.quit() }
+        }
+        Rectangle {  // how far into the song
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(4, Ui.dp(6))
+            radius: height / 2
+            color: Ui.c.selection
+            readonly property real to: gig && gig.model && gig.model.view ? (gig.model.view.to || 1) : 1
+            readonly property real at: gig && gig.feed ? Math.max(0, Number(gig.feed.songTime) || 0) : 0
+            Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.at / parent.to)); height: parent.height; radius: parent.radius; color: Ui.c.orange }
+        }
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Loader {
+                id: gigHighway  // (not "highway": HighwayView reads that name as LEARN's model)
+                anchors.fill: parent
+                active: root.running || root.phase === "loading"  // made while the song loads: the count-in comes up at once
+                source: "HighwayView.qml"
+                onLoaded: {
+                    item.model = Qt.binding(() => gig.model)
+                    item.feed = Qt.binding(() => gig.feed)
+                    item.game = Qt.binding(() => root.running ? root.s.run : null)
+                    item.controls = false
+                    item.showResults = false
+                    item.homeButton = false
+                }
+            }
+            Rectangle {  // the count-in: one big beat at a time, over the lanes
+                objectName: "gigCount"
+                anchors.centerIn: parent
+                visible: root.phase === "countin"
+                width: Math.min(parent.width * 0.9, Math.max(countCol.implicitWidth + 2 * Ui.gapXl, Ui.hero * 2))
+                height: Math.min(parent.height * 0.95, countCol.implicitHeight + 2 * Ui.gapL)
+                radius: Ui.radiusL
+                color: Qt.alpha(Ui.c.darker_background, 0.88)
+                border.width: Math.max(2, 2 * Ui.line)
+                border.color: Ui.c.orange
+                ColumnLayout {
+                    id: countCol
+                    anchors.centerIn: parent
+                    width: parent.width - 2 * Ui.gapL
+                    spacing: 0
+                    UiText { Layout.fillWidth: true; role: "label"; horizontalAlignment: Text.AlignHCenter; color: Ui.c.orange
+                             text: "GET READY" }
+                    UiStageText {
+                        id: countNum
+                        Layout.fillWidth: true; Layout.preferredWidth: 1
+                        horizontalAlignment: Text.AlignHCenter
+                        max: Math.min(Ui.hero, Math.round(runPage.height * 0.35)); min: Ui.title
+                        text: String((root.s.run || {}).count || "")
+                        color: Ui.c.bright_foreground
+                    }
+                }
+            }
+            Rectangle {  // paused: the song holds where it stopped
+                objectName: "gigPaused"
+                anchors.centerIn: parent
+                visible: root.phase === "paused"
+                width: Math.min(parent.width * 0.95, pauseCol.implicitWidth + 2 * Ui.gapXl)
+                height: Math.min(parent.height * 0.95, pauseCol.implicitHeight + 2 * Ui.gapL)
+                radius: Ui.radiusL
+                color: Qt.alpha(Ui.c.darker_background, 0.92)
+                border.width: Math.max(2, 2 * Ui.line)
+                border.color: Ui.c.orange
+                ColumnLayout {
+                    id: pauseCol
+                    anchors.centerIn: parent
+                    spacing: Ui.gapS
+                    UiStageText { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: Math.min(Ui.dp(520), root.width * 0.8)
+                                  horizontalAlignment: Text.AlignHCenter; max: Ui.stage; min: Ui.title; text: "PAUSED"; color: Ui.c.orange }
+                    UiText { Layout.alignment: Qt.AlignHCenter; role: "body"; visible: runPage.height >= Ui.dp(260)
+                             text: "Score " + ((root.s.run || {}).scoreText || "0") + " · it counts you back in" }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: Ui.gapS
+                        UiButton { size: "l"; primary: true; tone: "orange"; text: "▶ RESUME"; hint: "SW1"; onClicked: gig.resume() }
+                        UiButton { size: "l"; text: "RESTART"; hint: "SW4"; onClicked: gig.restart() }
+                        UiButton { size: "l"; text: "QUIT"; hint: "SW5"; onClicked: gig.quit() }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ the end
+    GigEnd {
+        anchors.fill: parent
+        visible: root.phase === "done"
+        r: root.s.result || ({})
+        lines: root.s.lines || []
+        reducedMotion: root.reducedMotion
+    }
+}

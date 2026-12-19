@@ -123,7 +123,7 @@ Window {
         if (learnStage) { learnPick = "home"; return }
     }
     function open(name) {  // any place by name: a mode, a page, a sheet
-        if (["play", "learn", "film", "tone"].indexOf(name) >= 0) go(name, "")
+        if (win.modeKeys.indexOf(name) >= 0) go(name, "")
         else if (name === "learn-home") { go("learn", ""); learnPick = "home" }
         else if (name === "learn-stage") { go("learn", ""); learnPick = "stage" }
         else if (name === "shorts") go("learn", "options")
@@ -151,10 +151,22 @@ Window {
         target: rig
         function onStateChanged() {
             if (rig.state.mode !== win.pedalMode) {
+                const was = win.pedalMode
                 win.pedalMode = rig.state.mode
+                // GIG (D110) shares LEARN's bank: GIG on or off screen isn't the feet moving, and a song playing
+                // keeps its screen whatever bank the feet step to (a preset bank changes the sound, not the page)
+                if ((was === "gig" && rig.state.mode === "learn") || (was === "learn" && rig.state.mode === "gig")) return
+                if (win.gigBusy && win.mode === "gig") return
                 if (!(rig.state.mode === "learn" && win.page === "games")) win.go(rig.state.mode, "")  // the games play on LEARN's bank (D111)
             }
         }
+    }
+    // GIG (D110): the fifth mode when GigView.qml is there; it has the pedal's LEARN bank while it's on screen
+    readonly property var modeKeys: views.gig ? ["play", "learn", "film", "tone", "gig"] : ["play", "learn", "film", "tone"]
+    readonly property bool gigBusy: typeof gig !== "undefined" && !!gig && !!gig.state.busy
+    Connections {
+        target: typeof gig !== "undefined" ? gig : null; ignoreUnknownSignals: true
+        function onPractiseIn(id) { win.go("learn", ""); win.learnPick = "stage" }  // the end screen's hardest stretch
     }
     property string pedalMode: "play"
     Component.onCompleted: { pedalMode = st.mode || "play"; mode = pedalMode }
@@ -168,7 +180,7 @@ Window {
         if (root && filming && !filming.state.open) filming.filmSection("")
         else if (!root && filming && filming.state.open && !filmingNow) filming.close()
     }
-    onModeChanged: filmFollow()
+    onModeChanged: { filmFollow(); if (typeof gig !== "undefined" && gig) gig.setShown(mode === "gig") }  // GIG has the pedal while on screen (D110)
     onPageChanged: filmFollow()
     Connections {  // the pipeline, the phone or the pedal opened FILM IT: FILM comes up
         target: filming
@@ -306,15 +318,15 @@ Window {
         }
     }
     Repeater {
-        model: ["play", "learn", "film", "tone"]
+        model: win.modeKeys
         Item {
             required property string modelData
             required property int index
             Shortcut { sequence: "Ctrl+" + (index + 1); onActivated: win.pickMode(modelData) }
         }
     }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.pickMode(["play", "learn", "film", "tone"][(["play", "learn", "film", "tone"].indexOf(win.mode) + 1) % 4]) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.pickMode(["play", "learn", "film", "tone"][(["play", "learn", "film", "tone"].indexOf(win.mode) + 3) % 4]) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.pickMode(win.modeKeys[(win.modeKeys.indexOf(win.mode) + 1) % win.modeKeys.length]) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.pickMode(win.modeKeys[(win.modeKeys.indexOf(win.mode) + win.modeKeys.length - 1) % win.modeKeys.length]) }
     Shortcut { sequence: "Ctrl+,"; enabled: !win.typing; onActivated: win.toggle("setup") }
     Shortcut { sequences: ["Up", "PgUp"]; enabled: !notesPanel.typing; onActivated: if (win.st.up) rig.loadBank(win.st.up.number) }
     Shortcut { sequences: ["Down", "PgDown"]; enabled: !notesPanel.typing; onActivated: if (win.st.down) rig.loadBank(win.st.down.number) }
@@ -343,7 +355,7 @@ Window {
     // (not while the doctor's sheet is up: HelpLayer's own Esc closes it, and two enabled Escapes would cancel out)
     Shortcut { sequence: "Escape"; enabled: !win.typing && !win.doctorUp && !win.recapUp && !(win.page === "studio" && !win.anySheet); onActivated: win.back() }
     // every key, for SETUP's list (most useful first)
-    readonly property var keyList: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "look at a bank" }, { k: "Ctrl+1–4", t: "PLAY · LEARN · FILM · TONE" },
+    readonly property var keyList: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "look at a bank" }, { k: views.gig ? "Ctrl+1–5" : "Ctrl+1–4", t: views.gig ? "PLAY · LEARN · FILM · TONE · GIG" : "PLAY · LEARN · FILM · TONE" },
                                     { k: "Esc", t: "back" }, { k: "/", t: "find" }, { k: "T", t: "tuner" }, { k: "S", t: "practice options" },
                                     { k: "N", t: "tab" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "pitch shift" }, { k: "V", t: "tone" },
                                     { k: "L", t: "setlist" }, { k: "P", t: "progress" }, { k: "I", t: "songs" }, { k: "⇧S", t: "studio" },
@@ -428,13 +440,13 @@ Window {
         // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the window, one height
         // everywhere it shows; on a short window only in the pedal's modes, where the page needs the room more
         // (FILM's pre-flight is a whole panel: a short window gives it the room, and its footer names SW4)
-        readonly property bool footFull: win.page === "" && (win.mode === "play" || win.learnStage || (win.mode === "film" && !Ui.short))
+        readonly property bool footFull: win.page === "" && (win.mode === "play" || win.learnStage || (win.mode === "film" && !Ui.short) || win.mode === "gig")
         readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
         readonly property real footMin: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), height * 0.22))
         readonly property bool footShown: footFull || (!Ui.short && Ui.level >= 2)
         // while the note highway is up, the strip is one row (SW1-5, EXP B; FootStrip.compact) at about half
         // the height: the lanes' gems are what's read from 2 m then (D106 follow-up)
-        readonly property bool footCompact: win.highwayWide || win.gamesRound
+        readonly property bool footCompact: win.highwayWide || win.gamesRound || (win.mode === "gig" && win.page === "")  // GIG: SW1-5 are its jobs (D110)
         readonly property real footCompactH: Math.round(Math.max(Ui.minTouch + Ui.caption * 3 + 3 * Ui.gapS, footH * 0.5))
 
         ColumnLayout {
@@ -447,10 +459,11 @@ Window {
                 Layout.preferredHeight: implicitHeight
                 mode: win.mode
                 pedalMode: win.st.mode || "play"
-                banks: ({ play: win.st.bank, learn: (win.st.modeBanks || {}).learn, film: (win.st.modeBanks || {}).film })
+                banks: ({ play: win.st.bank, learn: (win.st.modeBanks || {}).learn, film: (win.st.modeBanks || {}).film, gig: (win.st.modeBanks || {}).gig })
+                gigTab: views.gig
                 statusLevel: win.statusLevel
                 statusText: win.statusWord
-                busy: ({ learn: win.practising, film: win.filmingNow,
+                busy: ({ learn: win.practising, film: win.filmingNow, gig: win.gigBusy,
                          tone: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running" || j.state === "done") })
                 setupBadge: !!getStarted && getStarted.chip ? getStarted.done + "/" + getStarted.total : ""
                 setupOn: win.page === "setup" || win.page === "fcb"
@@ -985,6 +998,20 @@ Window {
                     }
                 }
 
+                // ------------------------------------------------ GIG (D110): a whole song, the score at the end
+                Loader {
+                    id: gigLoader
+                    objectName: "gigLoader"
+                    anchors.fill: parent
+                    active: views.gig && (win.mode === "gig" || win.gigBusy)
+                    visible: active && win.mode === "gig" && win.page === ""
+                    source: views.gig ? "GigView.qml" : ""
+                }
+                Connections {  // the minigames row (agent M, D111): a card pressed goes to the gig bridge's minigamePicked
+                    target: gigLoader.item; ignoreUnknownSignals: true
+                    function onMinigamePicked(id) { gig.pickMinigame(id) }
+                }
+
                 // ------------------------------------------------ TONE: agent H's ToneView when it's there; else the pedalboard over VIBE
                 Loader {
                     id: toneLoader
@@ -1084,7 +1111,8 @@ Window {
                 pulse: win.st.presses; tuning: win.st.tuning
                 onStepTo: bank => rig.loadBank(bank)
                 onPressed: function (cell) {
-                    if (cell.kind === "job") rig.shortsAction(cell.key, "")  // a practice switch, clicked: what the pedal's press does
+                    if (cell.kind === "job" && String(cell.key).indexOf("gig:") === 0) gig.job(cell.key)  // GIG's switch (D110)
+                    else if (cell.kind === "job") rig.shortsAction(cell.key, "")  // a practice switch, clicked: what the pedal's press does
                     else if (cell.kind === "empty") { if (cell.sw <= 5 && win.st.mode === "play") win.openVibe("song", win.st.bank + "," + cell.sw) }  // ask VIBE for a song there
                     else rig.pressSwitch(cell.sw)
                 }

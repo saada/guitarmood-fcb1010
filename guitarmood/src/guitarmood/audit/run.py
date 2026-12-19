@@ -76,6 +76,7 @@ MIGRATED = {
     # D111: the mini-games' page: the picker, each game's start card, a round and its end card
     "games": [], "games-card-hunt": [], "games-card-pocket": [], "games-card-shapes": [], "games-hunt": [], "games-pocket": [],
     "games-shapes": [], "games-end-hunt": [], "games-end-pocket": [], "games-end-shapes": [],
+    "gig": [], "gig-run": [], "gig-end": [],  # D110: GIG's songs, a run, the end screen
 }
 
 

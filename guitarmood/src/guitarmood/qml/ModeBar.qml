@@ -27,6 +27,7 @@ Rectangle {
     property bool setupOn: false          // SETUP is the page on screen
     property bool doctorOn: false
     property var guitars: null            // rig.guitars, for the chip (only with room)
+    property bool gigTab: false           // GIG (D110): the fifth mode, when GigView.qml is there
     signal picked(string mode)
     signal status()
     signal find()
@@ -38,7 +39,7 @@ Rectangle {
         { key: "learn", word: "LEARN", tone: "cyan", keys: "Ctrl+2" },
         { key: "film", word: "FILM", tone: "red", keys: "Ctrl+3" },
         { key: "tone", word: "TONE", tone: "magenta", keys: "Ctrl+4" }
-    ]
+    ].concat(gigTab ? [{ key: "gig", word: "GIG", tone: "orange", keys: "Ctrl+5" }] : [])
     readonly property bool tight: Ui.level === 0 || Ui.short
     readonly property bool captions: !tight && Ui.level >= 2      // "bank 9 · ● PEDAL" under a tab's word
     readonly property real barH: tight ? Math.max(Ui.minTouch + 8, Ui.dp(40)) : Math.max(Ui.touchLarge + Ui.gapS, Ui.dp(58))
@@ -104,7 +105,7 @@ Rectangle {
         RowLayout {
             Layout.fillHeight: true
             Layout.fillWidth: true
-            Layout.maximumWidth: Ui.dp(4 * 230)
+            Layout.maximumWidth: Ui.dp(bar.modes.length * 230)
             spacing: bar.tight ? Ui.gapXs : Ui.gapS
             Repeater {
                 model: bar.modes

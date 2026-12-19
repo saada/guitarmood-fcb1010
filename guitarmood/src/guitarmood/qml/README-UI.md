@@ -163,7 +163,7 @@ While the note highway is up (`win.highwayWide`) it is `compact` at `footCompact
 (what the feet press in LEARN) and EXP B, each switch's number and light in a narrow column at the cell's left so
 its job takes the cell's height; the top row (SW6-10's effects) is a line of names in the head, a lit one marked ●.
 
-## The shell: four modes, pages and sheets (Main.qml, D105)
+## The shell: four modes, pages and sheets (Main.qml, D105; GIG makes five, D110)
 
 The window is one structure: `ModeBar` (PLAY · LEARN · FILM · TONE, the status light, FIND, the guitar,
 SETUP), an optional banner line, the page slot, the foot strip. `win.mode` is the mode on screen and
@@ -386,6 +386,42 @@ while `highway.pinned` (the audit fixtures `highway` and `highway-results`: app.
 with `GUITARMOOD_PANEL=learn-stage`, `GUITARMOOD_FAKE_LIVE=auto|LOG`,
 `GUITARMOOD_FAKE_LIVE_AT=seconds|finish`, `GUITARMOOD_FAKE_LEVELS=1`). `tests/qml_highway.py` shows it
 alone (`snap`, `events`, `bench`).
+
+## GIG (D110): a whole song for fun, the score at the end
+
+**GigView.qml** is the fifth mode's root (`views().gig`, Main.qml's `gigLoader`, Ctrl+5, the mode bar's GIG tab in
+orange). It reads the `gig` context property (`gig_bridge.Gig`; the rules are `gig.py`) by `gig.state.phase`:
+
+- `list`: the songs with stems as cards (title, artist, length, REAL TAB / AUTO · GUESSED / NO TAB YET, the
+  tuning, and per level L1-L5 the stars and best score at the speed chosen), the chosen song big at the top,
+  LEVEL 1-5, SPEED 100-50 %, the record at that choice, ▶ PLAY IT. Under the cards: the **minigames** slot.
+- `loading`, `countin`, `playing`, `paused`: `HighwayView` over the whole song (`model: gig.model`, GIG's own
+  highway bridge; `feed: gig.feed`, the live judge), with `game: gig.state.run` (SCORE, × with "×3 IN 7", the
+  streak and the last note in its heads-up row; the hand and the accuracy step aside), `controls: false` (the
+  level and speed are fixed in a run) and `showResults: false`. The count-in and PAUSED sit over the lanes.
+- `done`: **GigEnd.qml**, the end screen: the score (hero type), the stars, NEW RECORD (or FIRST RECORD) with the
+  record before, accuracy, best streak, hit/early/late/wrong/missed, the hardest stretch with PRACTISE IT IN LEARN
+  (`gig.practise()`: Main.qml's `gig.practiseIn(id)` opens LEARN's stage on that Section), ▶ AGAIN, NEXT SONG, SONGS.
+
+The `gig` property: `state` {phase, shown, songs, song, card, level, levelName, speed, speeds, source, guessed,
+record, status, run {score, scoreText, mult, streak, nextMult, toNext, total, count, countOf, beat}, result, lines,
+jobs, busy}, `model`, `feed`, `minigames`; slots `refresh()`, `setShown(bool)`, `select(id)`, `nextSong()`,
+`prevSong()`, `setLevel(int)`, `setSpeed(int)`, `cycleSpeed()`, `start()`, `pause()`, `resume()`, `togglePause()`,
+`restart()`, `quit()`, `back()`, `practise()`, `job(name)` (a foot strip cell's `gig:<job>` key), `setMinigames(list)`.
+Main.qml calls `gig.setShown(win.mode === "gig")`: while GIG is on screen or a song plays it has the pedal's LEARN
+bank (state.py's mode "gig", `rig.state.modeBanks.gig`), and a pedal step to a preset bank during a song changes
+the sound, not the page.
+
+**The minigames slot** (agent M, D111): a row of cards under the song list (objectName `minigames`, titled
+MINI-GAMES; hidden while empty). Fill it from Python with `gig.setMinigames([{id, title, subtitle, icon?, tone?}])`
+(tone: any `Ui.tone` name, default orange); a card pressed emits GigView's `minigamePicked(id)`, which Main.qml
+passes to `gig.pickMinigame(id)`, which emits the bridge's own `gig.minigamePicked(id)` signal (only for an id in
+the row): connect to that in Python (app.py, after `make_gig`) and open the game however it likes.
+Nothing else on the page moves when it fills: the songs scroll above it in the same `UiScroll`.
+
+Audit fixtures: `gig` (the songs), `gig-run` (a run 70 s in on a SIMULATED judge), `gig-end` (the end screen with a
+NEW RECORD): app.py `GUITARMOOD_GIG_DEMO=list|countin|run:S|end|live` with `GUITARMOOD_GIG_SONG`
+(`tests/fixtures/fake_live.attach_gig_from_env`), records in `GUITARMOOD_GIG`.
 
 ## NOTES: a real tab, the song's tuning, and the notes model (D107)
 

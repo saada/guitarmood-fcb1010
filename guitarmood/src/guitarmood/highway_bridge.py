@@ -269,7 +269,10 @@ class Highway(QObject):
     @Slot()
     def refresh(self):
         """Read the Section again (a new Section, loop, speed or tab), and rebuild the gems."""
-        self._raw = self.load() or {}
+        raw = self.load() or {}
+        if raw and raw is self._raw:  # the very same map (GIG's whole song, D110): nothing to rebuild
+            return
+        self._raw = raw
         self._build()
 
     def _build(self):
