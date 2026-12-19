@@ -1,4 +1,12 @@
 path,case,size,seconds,frames,fps,interval_p50,interval_p95,interval_p99,interval_max,over_20ms,cpu_pct,ms_per_frame_cpu,python_calls_per_s,song_updates_per_s,judged,notes,graphics,load1,note
-software,replay 30 Hz,1280x800,5.03,316,62.8,16.07,17.24,17.56,18.28,0,15.3,2.44,,30.3,26,328,Software,,PRELIMINARY: owner's rigd running; QT_QPA_PLATFORM=offscreen; chrt -i 0 nice -n 19
-software,replay 30 Hz,1280x800,1.96,123,62.8,16.06,16.94,17.29,17.41,0,12.9,2.06,2.6,30.3,5,328,Software,2.36,PRELIMINARY: owner's rigd running; QSG_RHI_BACKEND=opengl fell back to Software offscreen
-software,held still,1280x800,2.84,51,17.9,15.98,16.71,1021.81,1021.81,2,1.8,1.0,26.4,30.3,75,328,Software,2.77,PRELIMINARY: owner's rigd running; nothing moves so Qt renders only on change (the 1 s gaps are idle)
+gpu,replay 30 Hz,1280x800,20.36,1163,57.1,16.08,30.26,57.01,235.2,116,49.8,8.72,6.4,30.3,131,328,OpenGL,11.61,"first run: other agents' audits and suites at load 11.6, sway's first frames"
+gpu,"replay 30 Hz (again, machine quieter)",1280x800,20.2,1257,62.2,16.07,16.62,16.92,18.94,0,25.5,4.1,6.4,30.3,130,328,OpenGL,2.15,the same row at load 2.2
+gpu,replay 30 Hz,1920x1080,19.78,1232,62.3,16.07,16.55,16.99,17.71,0,31.1,4.99,6.4,30.3,127,328,OpenGL,9.11,
+gpu,replay 10 Hz,1920x1080,20.6,1280,62.1,16.09,16.67,17.0,22.12,1,22.2,3.57,6.4,10.0,132,328,OpenGL,7.09,
+gpu,replay 30 Hz reduced motion,1920x1080,20.65,1287,62.3,16.05,16.54,16.91,18.24,0,17.8,2.85,6.4,30.3,133,328,OpenGL,5.58,
+gpu,held still,1920x1080,20.63,56,2.7,16.07,16.37,983.91,983.91,1,0.7,2.71,3.6,30.3,75,328,OpenGL,4.35,
+gpu,replay 30 Hz,2560x1440,20.6,1277,62.0,16.14,16.67,16.96,18.17,0,21.4,3.44,6.4,30.3,132,328,OpenGL,2.92,
+software,replay 30 Hz,1280x800,20.0,1251,62.6,16.07,17.05,17.52,18.05,0,19.4,3.1,6.4,30.3,128,328,Software,2.86,
+software,replay 30 Hz,1920x1080,19.99,1250,62.5,15.97,17.32,17.95,18.75,0,19.1,3.05,6.4,30.3,128,328,Software,2.61,
+software,held still,1920x1080,20.01,51,2.5,16.01,17.48,1021.5,1021.5,2,0.3,1.09,3.7,30.3,75,328,Software,2.07,
+none,FakeLive alone (no window),1920x1080,20.04,0,0.0,,,,,0,0.5,90.68,6.4,30.3,128,328,,1.92,

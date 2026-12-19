@@ -107,6 +107,7 @@ def world(dense=False, log_path=None, speed=0.85, level=None, store=None, loop=N
     if given and given.get("tab"):
         tab, bars, beats = given["tab"], given.get("bars") or [], given.get("beats") or []
         loop = loop or given.get("loop")
+        speed = float(given.get("speed") or speed) if given.get("passes") else speed  # a recording: its own speed
     else:
         tab, bars, beats = dense_tab() if dense else riff_tab(six=six)
     first = tab[0]["t"]

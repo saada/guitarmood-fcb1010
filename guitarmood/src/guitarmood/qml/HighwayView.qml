@@ -245,6 +245,7 @@ Item {
     readonly property var last: model && model.results && model.results.pass_no ? model.results : null
     RowLayout {
         id: hud
+        visible: !(hw.cardOpen && !card.inRoad)  // a short window: the card stands in for the heads-up row
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: hw.hudH
         spacing: hw.width >= Ui.dp(720) ? Ui.gapL : Ui.gapS

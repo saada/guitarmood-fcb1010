@@ -24,8 +24,17 @@ Rectangle {
 
     readonly property bool delight: !!r.new_best && !r.first_best && !r.partial || (!!r.clean && !r.partial)
     readonly property bool tiny: maxH < Ui.dp(230)   // one row: the number, the next step, close
-    readonly property bool roomStats: maxH >= Ui.dp(250)
-    readonly property bool roomBars: !tiny && maxH >= Ui.dp(360) && (r.bars || []).length > 0
+    // what fits, from the parts' own heights: the facts (beside the number when wide, under it when
+    // narrow), then the costly bars; the header, the number and the next step always
+    readonly property bool wide: width >= Ui.dp(620)
+    readonly property real avail: maxH - 2 * pad
+    readonly property real hBase: headRow.implicitHeight + numCol.implicitHeight + nextRow.implicitHeight + 2 * col.spacing
+    readonly property real hStats: 2 * factProbe.implicitHeight + Ui.gapM
+    readonly property real hWithStats: wide ? hBase - numCol.implicitHeight + Math.max(numCol.implicitHeight, hStats)
+                                            : hBase + hStats + Ui.gapS
+    readonly property bool roomStats: !tiny && avail >= hWithStats
+    readonly property bool roomBars: !tiny && (r.bars || []).length > 0
+                                     && avail >= (roomStats ? hWithStats : hBase) + barsCol.implicitHeight + col.spacing
     readonly property var next: r.next || ({ kind: "again", label: "AGAIN", why: "", arg: "" })
     readonly property string tendencyWords: !r.tendency || r.tendency === "on time" ? "ON TIME"
                                            : r.tendency === "early" ? "◂ " + Math.abs(r.tendency_ms) + " ms EARLY"
@@ -72,6 +81,7 @@ Rectangle {
 
         // ---- the pass, its badge, close
         RowLayout {
+            id: headRow
             visible: !card.tiny
             Layout.fillWidth: true
             spacing: Ui.gapS
@@ -94,10 +104,11 @@ Rectangle {
         GridLayout {
             visible: !card.tiny
             Layout.fillWidth: true
-            columns: card.width >= Ui.dp(620) ? 2 : 1
+            columns: card.wide ? 2 : 1
             columnSpacing: Ui.gapXl
             rowSpacing: Ui.gapS
             ColumnLayout {
+                id: numCol
                 Layout.fillWidth: true
                 Layout.preferredWidth: 4
                 spacing: 0
@@ -136,6 +147,7 @@ Rectangle {
 
         // ---- the bars that cost the most: a tap drills one
         ColumnLayout {
+            id: barsCol
             Layout.fillWidth: true
             visible: card.roomBars
             spacing: Ui.gapXs
@@ -158,6 +170,7 @@ Rectangle {
 
         // ---- the next step: one big button, and AGAIN
         RowLayout {
+            id: nextRow
             visible: !card.tiny
             Layout.fillWidth: true
             spacing: Ui.gapM
@@ -214,6 +227,8 @@ Rectangle {
         if (!visible || !delight || reducedMotion) return
         spread.restart()
     }
+
+    Fact { id: factProbe; visible: false; label: "BEST STREAK"; value: "30" }  // measures a fact's height
 
     component Fact: ColumnLayout {
         id: fact
