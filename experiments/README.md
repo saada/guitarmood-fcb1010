@@ -4782,3 +4782,154 @@ eye, and touch on a real screen. Live machine state leaks into the renders (the 
 footer warnings and DROPS' newest rows come from pw-top and the journal), so those rows differ
 between runs. The rules are geometry only: no contrast check, and a deliberately overlapped
 decoration would need `audit: "exempt"`. The Pedalboard's internals are left to its own rework.
+
+## D96 — the rest of GuitarMood's panels and the Pedalboard's insides, on D93's primitives
+
+**Question.** D93 built the yardstick and the primitives, and moved the board, HISTORY and the setlist.
+It left the panels with the most findings and the Pedalboard's internals for later. Do NOTES, VIBE,
+SEARCH, the tuner, FCB SETUP, GUITARS and the phone card, plus the Pedalboard's knobs and pedals,
+also reach 0 hard findings at all 10 sizes? Can they do it without exemptions, without losing a
+feature, and without a tile looking crammed? (Another session takes SHORTS, STUDIO and the rest.)
+
+**Hypothesis.** D93's recipe holds: UiModal for the frame, Ui tokens for type and targets, and reflow
+by breakpoint instead of shrinking. Two places need more than the recipe:
+- NOTES' tab. 5,942 findings come from per-glyph fret digits and their own MouseAreas, so a size floor
+  alone would overlap neighbouring notes.
+- The Pedalboard. Its unit `s` drops to 0.77 in a 108 px slot, and floored labels need room that
+  its knob columns don't have.
+
+**Design.**
+- *NOTES* (NotesPanel.qml) is a UiModal (Esc, Close, click outside closes; a click on the card drops
+  the selection).
+  - A note has no MouseArea of its own. One lane MouseArea picks the nearest note on the string under
+    the pointer, within `Ui.minTouch / 2 + Ui.gapXs` (18 px). So the target is 36 px wide however small
+    the digit, and two close notes still split the space between them.
+  - The digit is `max(11, min(13·√zoom px, string gap · 0.45))`.
+  - The bar head row holds the number (loop), ♪ (listen) and ✓ (verify) at `Ui.minTouch`, then
+    WEAK n and the share bar, with the share label shown only where it fits.
+  - A mark letter shows only where there's room before the next note on that string.
+  - Typing keys, the drag read-ahead and the double-click to add a note are unchanged.
+  - The one exemption: the tape's `clipped` rule. The tape is scrolled by code, so its edge notes are
+    half in view by design.
+- *The Pedalboard* (Pedalboard.qml) keeps D92's gestures, off-default marker, readout bubble and
+  sideways scroll. Its text never goes under 11 px: `fpx(n) = max(Ui.minFont, n·s)`.
+  - A knob's label no longer shrinks to fit (it was `Text.Fit` with a 0.75 minimum). Its column widens
+    to the pedal's longest label, measured with a FontMetrics, and to `Ui.minTouch`.
+  - A stompbox's LED, name and brand stack under however tall its knob block is. The brand gives way
+    when it would reach the footswitch.
+  - `c`, `u` and `fontFamily` default to Ui's, so Main.qml no longer passes them.
+  - The one exemption: the "›" more-to-the-right hint's `overlap`, since it is drawn over the faded
+    last pedal on purpose.
+- *VIBE*: a UiModal with Install & play it, A/B, Stop and Discard as footer actions, on screen at
+  every size. It has two columns (ask 42% | builds), each scrolling, and stacks to one scrolling page
+  on narrow and tall portrait windows.
+- *SEARCH*: a UiModal pinned near the top, so it grows down as results arrive and doesn't jump while
+  you type. Results are a UiList that keeps the picked row in view. On narrow windows the bank and
+  switch fold into each row's second line.
+- *Tuner*: full-window in Ui tokens. The letter is capped at dp(230), or dp(320) in portrait. Narrow
+  and short windows drop the redundant labels ("A4 = ", "string N", the ♭/♯ words, every other cent
+  label, the Hz unit on string cards). Exemptions: `no-close` (SW10, T or ▶ PLAY take it back, as
+  on the pedal) and the letter's `font-large`.
+- *FCB SETUP*: a UiModal that hugs its step. The steps are chips (only the current one named when
+  narrow), every step's buttons are footer actions, and the drawing's labels are ≥ 11 px.
+- *GUITARS*: a UiModal with the list and calibration side by side, stacked under dp(860) of card.
+  While it listens, Close is hidden and a click outside does nothing, instead of a disabled Close.
+  The exemption: a row's own delete/reset button, which scrolls with its row (`action-hidden`).
+- *Phone card* (RemoteCard.qml): a UiModal that hugs the QR code, with the URL beside it on short
+  wide windows. ON/OFF is a footer action ("ON · turn off").
+- *UiModal* gained four backward-compatible options (README-UI.md): `dismissOnScrim`,
+  `cardClicked()`, `alignTop`, and `fitContent` with `scrollBody: false` for a list body.
+  HISTORY and the setlist re-audit at 0/0.
+
+**Method.** Same as D93:
+- Each panel was rendered at the 10 sizes (1920x1080@2x via QT_SCALE_FACTOR=2), offscreen, no rig,
+  at idle priority, on the fixture tree with the FCB replay at bank 6 "Guitar Heroes" on Eruption.
+- The baseline is the merged D93 (b14568d).
+- `d96/tables.py` makes the tables from `d96/before-sizes.csv` and `d96/after-sizes.csv`. Per-panel
+  scores are in `d96/{before,after}-panels.csv`. Every finding is in
+  `d96/{before,after}-findings.csv`; after, they are only `elided` info rows.
+- The Pedalboard's own bench is `d96/board_slots.py`. It draws D92's three stress chains (short:
+  7 knobs, knobs: 27, long: 34) in a 1000 px wide slot at 108, 123, 154, 189, 210 and 252 px, then
+  measures the smallest text, the texts under 11 px, anything outside or overlapping, and the
+  chain's width (`d96/board-slots-{before,after}.csv`). The before run used `--qml` on a
+  `git archive` of b14568d.
+- The tab's picking is a test: `tests/qml_notes.py` drives the panel with clicks and keys.
+
+**Result.**
+- Hard findings per panel per size, before and after:
+
+| panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| board before | 0 | 0 | 14 | 33 | 16 | 36 | 16 | 15 | 0 | 15 | 145 | 3 |
+| board after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| notes before | 784 | 855 | 866 | 877 | 876 | 904 | 494 | 109 | 68 | 109 | 5942 | 32 |
+| notes after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| vibe before | 3 | 54 | 33 | 52 | 33 | 35 | 14 | 0 | 0 | 0 | 224 | 34 |
+| vibe after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| search before | 1 | 75 | 16 | 51 | 16 | 45 | 0 | 0 | 0 | 0 | 204 | 12 |
+| search after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| search-query before | 0 | 19 | 5 | 15 | 5 | 15 | 0 | 0 | 0 | 0 | 59 | 12 |
+| search-query after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| tuner before | 1 | 38 | 28 | 33 | 28 | 33 | 19 | 1 | 1 | 1 | 183 | 32 |
+| tuner after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| fcb before | 9 | 35 | 21 | 23 | 21 | 23 | 5 | 0 | 0 | 0 | 137 | 8 |
+| fcb after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| guitars before | 10 | 33 | 10 | 26 | 10 | 17 | 5 | 3 | 0 | 3 | 117 | 12 |
+| guitars after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| phone before | 1 | 6 | 1 | 4 | 1 | 2 | 0 | 0 | 0 | 0 | 15 | 2 |
+| phone after | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- 7,026 hard and 147 soft findings went to 0 and 0, with every score 100. HISTORY and the setlist
+  stay at 0/0 on the changed UiModal. D93's reachability findings are gone: VIBE's Install & play it
+  and Discard are on screen without scrolling at 640x400, and FCB SETUP's Close is in the header at
+  every size.
+- The Pedalboard in its slot, before → after (long chain; the short and knobs chains follow the
+  same pattern):
+
+| slot px | s | smallest text px | texts under 11 px | chain width px |
+|---|---|---|---|---|
+| 108 | 0.77 | 5 → 11 | 72 of 74 → 0 of 64 | 1406 → 1814 |
+| 123 | 0.88 | 6 → 11 | 59 of 74 → 0 of 64 | 1601 → 1943 |
+| 154 | 1.10 | 8 → 11 | 57 of 74 → 0 of 64 | 2004 → 2222 |
+| 189 | 1.35 | 9 → 11 | 34 of 74 → 0 of 74 | 2460 → 2543 |
+| 210 | 1.50 | 10 → 11 | 11 of 74 → 0 of 74 | 2733 → 2766 |
+| 252 | 1.80 | 12 → 12 | 0 of 74 → 0 of 74 | 3280 → 3295 |
+
+  - Nothing is outside its pedal or overlapping at any height, before or after, and knob labels stay
+    on one row.
+  - Under 189 px the brand line under a stompbox's name gives way (74 → 64 texts) rather than
+    reaching the footswitch.
+  - The chain is up to 29% wider at the smallest slot, which the sideways scroll absorbs. The board's
+    real slot is 120 to 210 px (D93).
+- The tab's picking (`tests/qml_notes.py`, in `test_notes.py`) behaves as specified:
+  - A click on a digit picks it, a click 10 px off it still does, and a second click drops it.
+  - Between two notes 0.1 s apart, the nearer one wins.
+  - A click far from any note clears the selection.
+  - A double-click adds a note on an empty string but not on a note.
+  - A typed fret lands on the picked note.
+  - A bar's number, ♪ and ✓ call tapBar, listen and toggleVerified.
+  - QML prints no warnings during the run.
+- D92's knob tests (`test_knob_reset.py`, `test_turns.py`) pass unchanged, and the full GuitarMood
+  suite passes (680 tests, including `test_layout_audit.py` on every panel above).
+
+**Conclusion.**
+- D93's recipe carried every panel here to 0/0 with five written exemptions. Each one covers a
+  deliberate design choice (a scrolled tape's edge, a hint drawn over a pedal, a tuner closed by its
+  switch, a huge note letter, a row's own button), not a layout bug.
+- A floor on type needs room made somewhere. On the Pedalboard that room comes from length, which
+  sideways scrolling makes cheap, rather than from height, which the slot doesn't have.
+- Touch size and glyph size are separate problems. NOTES keeps its small digits where notes are dense
+  and gets 36 px targets from nearest-note picking, which a per-glyph MouseArea at 28 px could never
+  give without overlapping its neighbours.
+- Every panel in this entry is in `audit/run.py MIGRATED`, including the board with its Pedalboard,
+  so `test_layout_audit.py` keeps them at 0 hard.
+
+**Not measured.**
+- Offscreen sizes and QT_SCALE_FACTOR=2 stand in for Hyprland tiles and HiDPI. There is no fractional
+  scale and no real touch screen.
+- The owner's eye and hand: whether 36 px nearest-note picking feels right on a dense run, and
+  whether a longer chain at small slots is a fair trade.
+- States the fixture can't produce: GUITARS while listening, analysing or done; VIBE mid-build and its
+  A/B; FCB SETUP's later steps with a pedal answering; the tuner with a live signal.
+- The live rig: everything ran with no rig and no display, and none of it touched the owner's running
+  GuitarMood or rigd.

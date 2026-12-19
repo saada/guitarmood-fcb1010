@@ -1,0 +1,10 @@
+panel,score,hard,soft,sizes,worst_size,top_rules
+board,42.0,145,3,10,1920x540,font-small:142 small-target:4 overlap:2
+fcb,42.2,137,8,10,800x500,font-small:93 small-target:42 clipped:8 action-hidden:1 no-close:1
+guitars,50.0,117,12,10,800x500,font-small:72 small-target:57
+notes,0.0,5942,32,10,1920x540,small-target:2799 font-small:2762 escapes-box:382 clipped:21 overlap:8 off-window:2
+phone,92.3,15,2,10,800x500,font-small:12 small-target:4 off-window:1
+search,52.6,204,12,10,800x500,font-small:200 no-close:10 small-target:5 clipped:1
+search-query,69.3,59,12,10,800x500,font-small:56 no-close:10 small-target:5
+tuner,36.9,183,32,10,800x500,font-small:173 small-target:22 no-close:10 font-large:6 escapes-box:4
+vibe,40.3,224,34,10,800x500,font-small:174 small-target:82 action-hidden:2

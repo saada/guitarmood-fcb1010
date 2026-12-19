@@ -62,6 +62,11 @@ becomes the whole window on xs, narrow or short windows. `fitContent` hugs a sho
 `scrollBody: false` gives the body the whole space for a `UiList`. `tools` puts a wrapping row under
 the title. `actions` are footer buttons, right-aligned; the first is rightmost, so put the main one first.
 `footerText`/`footerTone` add a status line. The Escape `Shortcut` stays in Main.qml.
+Since D96: `dismissOnScrim: true` closes it on a click outside the card (a palette, a quick sheet),
+`cardClicked()` fires on a click on the card's own background (NOTES drops its selected note),
+`alignTop: true` pins the card near the top so it grows downward (SEARCH, as results arrive), and
+`fitContent` with `scrollBody: false` hugs a list body: give the `UiList` `Layout.preferredHeight:`
+its content's height and the card stops there, or at the window, where the list scrolls.
 ```qml
 UiModal {
     anchors.fill: parent
@@ -132,3 +137,9 @@ height, 24% when short, clamped to 120 to 210 logical px at scale 1). It gets `a
 its own unit `s = slot height / 140` (D92: 120 px keeps s at its readable 0.85; 210 px is s = 1.5).
 A chain longer than the slot scrolls sideways inside it. On the tiny
 layout there's no slot, and the effect switches show as chips instead.
+
+Its text never goes under `Ui.minFont` (D96: `board.fpx(n)` is `max(11, n * s)`). Under about s = 1.5
+the gear makes room rather than the text shrinking: a knob's column widens to its pedal's longest label
+(and to `Ui.minTouch`), the pedal with it, a stompbox's LED, name and brand stack under its knobs, and
+the brand line gives way when it would reach the footswitch. So on a short slot the chain is longer and
+scrolls sideways sooner; every label still reads.

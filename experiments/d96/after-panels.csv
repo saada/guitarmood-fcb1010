@@ -1,0 +1,12 @@
+panel,score,hard,soft,sizes,worst_size,top_rules
+board,100.0,0,0,10,640x400,
+fcb,100.0,0,0,10,640x400,
+guitars,100.0,0,0,10,640x400,
+history,100.0,0,0,10,640x400,
+notes,100.0,0,0,10,640x400,
+phone,100.0,0,0,10,640x400,
+search,100.0,0,0,10,640x400,
+search-query,100.0,0,0,10,640x400,
+setlist,100.0,0,0,10,640x400,
+tuner,100.0,0,0,10,640x400,
+vibe,100.0,0,0,10,640x400,

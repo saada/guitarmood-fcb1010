@@ -11,12 +11,17 @@ import QtQuick
 // bank, however long the chain: one longer than the card scrolls sideways (wheel or drag), with a
 // fade at the edge that hides. Every knob sits in a column of the same width on one baseline, and a
 // pedal with more knobs is wider, like the real thing.
+//
+// Text (D96): never under Ui.minFont (11 px), whatever s is. On a short slot (s under ~1.5) the
+// text keeps its size and the gear makes room for it: a knob's column widens to its label (and to
+// Ui.minTouch, so every knob is a finger's width), the pedal with it, and a stompbox's LED, name
+// and brand flow down under its knobs, the brand line giving way when it would reach the footswitch.
 Item {
     id: board
     required property var chain   // rig.state.chain (each entry has .gear)
-    required property var c
-    required property real u
-    required property string fontFamily
+    property var c: Ui.c                 // the palette (Main.qml passes win.c, the knob test theme.palette())
+    property real u: Ui.scale            // Main's unit: only the implicit height asks for it
+    property string fontFamily: Ui.font
     property int pulse: 0      // the rig's press counter: a press flashes the gear it landed on
     property int lastSw: 0     // the footswitch that press was
     property bool tuning: false
@@ -32,6 +37,9 @@ Item {
     readonly property real s: height > 0 ? Math.min(sMax, height / span) : s0
     readonly property real h: 124 * s
     clip: true
+    function fpx(n) { return Math.max(Ui.minFont, n * s) }  // a font size drawn in s, never under the floor
+
+    FontMetrics { id: labelFm; font { family: board.fontFamily; pixelSize: 100; bold: true } }
 
     property Item hot: null    // the knob under the mouse or being turned: its readout, Backspace resets it
 
@@ -68,11 +76,15 @@ Item {
         const n = (name || "").toUpperCase()
         return short[n] || n
     }
-    function labelPx(knobs, pitch) {  // one label size per pedal: its longest label fills its column
-        let most = 1
-        for (const k of knobs || []) most = Math.max(most, knobLabel(k.name).length)
-        return Math.min(7.5 * s, (pitch - 1.5 * s) / (most * 0.6))
+    function labelEm(knobs) {  // the widest label on a pedal, per px of font size
+        let most = 0
+        for (const k of knobs || []) most = Math.max(most, labelFm.advanceWidth(knobLabel(k.name)) / 100)
+        return Math.max(most, 0.6)
     }
+    // one label size per pedal: its longest label fills its column, but never under the floor
+    function labelPx(em, col) { return Math.max(Ui.minFont, Math.min(7.5 * s, (col - 1.5 * s) / em)) }
+    // a knob's column: its share of the pedal in s, widened for its label and to a finger's width
+    function knobPitch(em, col) { return Math.max(col, Ui.minTouch, Math.ceil(em * labelPx(em, col) + 2 * s)) }
 
     // ---------------------------------------------------------------- parts
     // A knob shows a setting the preset records. A live knob (spec.live: a knob of the repo's
@@ -221,8 +233,7 @@ Item {
             text: knob.name
             color: knob.ink
             opacity: 0.85
-            fontSizeMode: Text.HorizontalFit  // only a name no pedal has yet: labelPx fits the rest
-            minimumPixelSize: Math.max(4, knob.labelPx * 0.75)
+            elide: Text.ElideRight  // a guard: the column is already as wide as its pedal's longest label
             font { family: board.fontFamily; pixelSize: knob.labelPx; bold: true }
         }
     }
@@ -231,7 +242,7 @@ Item {
         property bool lit: false
         property bool unknown: false
         property color hue: "#ff3b30"
-        width: 9 * board.s; height: width; radius: width / 2
+        width: unknown ? Math.max(9 * board.s, Ui.minFont + 4) : 9 * board.s; height: width; radius: width / 2
         color: lit ? hue : Qt.darker(hue, 3.2)
         border.width: Math.max(1, 0.8 * board.s)
         border.color: Qt.darker(hue, 2)
@@ -247,7 +258,7 @@ Item {
             visible: parent.unknown
             text: "?"
             color: "white"
-            font { family: board.fontFamily; pixelSize: 8 * board.s; bold: true }
+            font { family: board.fontFamily; pixelSize: board.fpx(8); bold: true }
         }
     }
 
@@ -273,11 +284,11 @@ Item {
         radius: 4 * board.s
         color: hit.containsMouse && active ? Qt.alpha(board.c.accent, 0.2) : "transparent"
         Text { id: t1; x: 7 * board.s; y: 4 * board.s; text: mi.text; color: mi.active ? board.c.bright_foreground : board.c.dark_foreground
-               font { family: board.fontFamily; pixelSize: Math.max(10, 10 * board.s); bold: true } }
+               font { family: board.fontFamily; pixelSize: board.fpx(10); bold: true } }
         Text { id: t2; x: 7 * board.s; anchors.top: t1.bottom; visible: !!mi.detail; text: mi.detail
                color: mi.active ? board.c.yellow : board.c.dark_foreground
                width: mi.width - 14 * board.s; elide: Text.ElideRight
-               font { family: board.fontFamily; pixelSize: Math.max(9, 8.5 * board.s) } }
+               font { family: board.fontFamily; pixelSize: board.fpx(8.5) } }
         MouseArea { id: hit; anchors.fill: parent; hoverEnabled: true; enabled: mi.active
                     cursorShape: mi.active ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: mi.picked() }
@@ -361,7 +372,7 @@ Item {
                       anchors.centerIn: parent
                       text: "SW" + modelData.sw
                       color: slot.on ? board.c.background : board.c.foreground
-                      font { family: board.fontFamily; pixelSize: 9 * board.s; bold: true; letterSpacing: 0.4 * board.s }
+                      font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true; letterSpacing: 0.4 * board.s }
                   }
               }
             Row {
@@ -372,8 +383,10 @@ Item {
                 readonly property bool unknown: modelData.on === null || modelData.on === undefined
                 readonly property real dim: on || unknown ? 1 : 0.45
                 readonly property int n: (g.knobs || []).length
-                readonly property real pitch: (n <= 2 ? 30 : n <= 4 ? 25 : 22) * board.s   // a knob's column
-                readonly property real labelPx: board.labelPx(g.knobs, pitch)
+                readonly property real col: (n <= 2 ? 30 : n <= 4 ? 25 : 22) * board.s   // a knob's column in s
+                readonly property real em: board.labelEm(g.knobs)
+                readonly property real pitch: board.knobPitch(em, col)                     // ... as drawn
+                readonly property real labelPx: board.labelPx(em, col)
                 readonly property real knobD: (n <= 4 ? 19 : 16) * board.s    // its cap
                 readonly property int at: index
                 Cable { visible: index > 0 }
@@ -399,7 +412,7 @@ Item {
                         text: slot.g.model || ""
                         color: board.c.bright_foreground
                         elide: Text.ElideRight
-                        font { family: board.fontFamily; pixelSize: 13 * board.s; bold: true }
+                        font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true }
                     }
                     Text {
                         anchors { right: parent.right; bottom: parent.bottom; margins: 9 * board.s }
@@ -408,7 +421,7 @@ Item {
                         text: slot.g.sub || ""
                         color: board.c.yellow
                         elide: Text.ElideRight
-                        font { family: board.fontFamily; pixelSize: 11 * board.s; bold: true }
+                        font { family: board.fontFamily; pixelSize: board.fpx(11); bold: true }
                     }
                 }
 
@@ -426,7 +439,11 @@ Item {
                     border.width: Math.max(1, (slot.on ? 2 : 1) * board.s)
                     border.color: slot.on ? board.c.bright_foreground : Qt.darker(slot.g.body || "#555", 1.6)
                     Behavior on opacity { NumberAnimation { duration: 160 } }
+                    // top to bottom: the knobs (or a tuner's meter), the LED, the name and brand, the
+                    // footswitch; each part under the one above when the text floor makes it taller
+                    readonly property real topBlock: slot.g.meter ? 40 * board.s : 9 * board.s + stompKnobs.height
                     Row {  // knobs along the top, under the switch tag
+                        id: stompKnobs
                         anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 9 * board.s }
                         Repeater {
                             model: slot.g.knobs || []
@@ -438,7 +455,9 @@ Item {
                         }
                     }
                     Led {
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 47 * board.s }
+                        id: stompLed
+                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top
+                                  topMargin: Math.max(47 * board.s, stomp.topBlock + 3 * board.s) }
                         lit: slot.on; unknown: slot.unknown
                     }
                     Rectangle {  // a tuner's LED meter (flat · in tune · sharp)
@@ -464,28 +483,33 @@ Item {
                         }
                     }
                     Column {
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 58.5 * board.s }
+                        id: stompName
+                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top
+                                  topMargin: Math.max(58.5 * board.s, stompLed.y + stompLed.height + 2.5 * board.s) }
                         width: parent.width - 10 * board.s
                         Text {
+                            id: stompModel
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             text: slot.g.model || ""
                             color: slot.g.ink || "#eee"
                             elide: Text.ElideRight
-                            font { family: board.fontFamily; pixelSize: 12 * board.s; bold: true }
+                            font { family: board.fontFamily; pixelSize: board.fpx(12); bold: true }
                         }
                         Text {
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
-                            visible: text.length > 0
+                            // the brand line gives way on a short slot rather than run into the footswitch
+                            visible: text.length > 0 && stompName.y + stompModel.height + implicitHeight <= footswitch.y - board.s
                             text: slot.g.brand || slot.g.sub || ""
                             color: slot.g.ink || "#eee"
                             opacity: 0.75
                             elide: Text.ElideRight
-                            font { family: board.fontFamily; pixelSize: 8.5 * board.s; letterSpacing: 0.8 * board.s }
+                            font { family: board.fontFamily; pixelSize: board.fpx(8.5); letterSpacing: 0.8 * board.s }
                         }
                     }
                     Rectangle {  // the footswitch
+                        id: footswitch
                         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 8 * board.s }
                         width: 24 * board.s; height: width; radius: width / 2
                         gradient: Gradient {
@@ -500,7 +524,8 @@ Item {
                 // a wah: the treadle, tilted to EXP A's position
                 Rectangle {
                     visible: slot.g.type === "wah"
-                    width: visible ? 64 * board.s : 0; height: board.h
+                    // as wide as its name and LED need (a WHAMMY at the text floor)
+                    width: visible ? Math.max(64 * board.s, wahName.implicitWidth + 30 * board.s) : 0; height: board.h
                     radius: 10 * board.s
                     opacity: slot.dim
                     color: slot.g.body || "#1b1b1b"
@@ -524,12 +549,13 @@ Item {
                             visible: slot.g.model === "Whammy"
                             text: rig.pedals && rig.pedals.expA && rig.pedals.expA.readout ? rig.pedals.expA.readout : ""  // live pitch
                             color: "#f5f5f5"
-                            font { family: board.fontFamily; pixelSize: 10 * board.s; bold: true }
+                            font { family: board.fontFamily; pixelSize: board.fpx(10); bold: true }
                         }
                         Text {
+                            id: wahName
                             text: (slot.g.model || "Wah").toUpperCase()
                             color: slot.g.ink || "#d8d8d8"
-                            font { family: board.fontFamily; pixelSize: (slot.g.model === "Whammy" ? 9 : 11) * board.s; bold: true; letterSpacing: 1.2 * board.s }
+                            font { family: board.fontFamily; pixelSize: board.fpx(slot.g.model === "Whammy" ? 9 : 11); bold: true; letterSpacing: 1.2 * board.s }
                         }
                     }
                 }
@@ -571,7 +597,7 @@ Item {
                             elide: Text.ElideRight
                             text: slot.g.brand || "AMP"
                             color: slot.g.logo || "#e0e0e0"
-                            font { family: board.fontFamily; pixelSize: 13 * board.s; bold: true; italic: slot.g.brand === "Marshall" || slot.g.brand === "Fender" }
+                            font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true; italic: slot.g.brand === "Marshall" || slot.g.brand === "Fender" }
                         }
                         Column {
                             anchors { right: parent.right; top: parent.top; rightMargin: 10 * board.s; topMargin: 6 * board.s
@@ -580,13 +606,13 @@ Item {
                                 width: parent.width; horizontalAlignment: Text.AlignRight
                                 text: slot.g.model || ""
                                 color: "#e8e8e8"; elide: Text.ElideRight
-                                font { family: board.fontFamily; pixelSize: 12 * board.s; bold: true }
+                                font { family: board.fontFamily; pixelSize: board.fpx(12); bold: true }
                             }
                             Text {
                                 width: parent.width; horizontalAlignment: Text.AlignRight
                                 text: (modelData.side ? "right · " : "") + (slot.g.sub || "")
                                 color: "#a8a8a8"; elide: Text.ElideRight
-                                font { family: board.fontFamily; pixelSize: 9 * board.s }
+                                font { family: board.fontFamily; pixelSize: board.fpx(9) }
                             }
                         }
                     }
@@ -626,7 +652,7 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                         text: (modelData.side ? "R · " : "") + (slot.g.model || "") + (slot.g.sub ? " · " + slot.g.sub : "")
                         color: "#cfcfcf"; elide: Text.ElideRight
-                        font { family: board.fontFamily; pixelSize: 9 * board.s; bold: true }
+                        font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true }
                     }
                 }
             }
@@ -653,9 +679,9 @@ Item {
                     Text { anchors.horizontalCenter: parent.horizontalCenter; text: "+"; color: addHit.containsMouse ? board.c.magenta : board.c.foreground
                            font { family: board.fontFamily; pixelSize: 30 * board.s; bold: true } }
                     Text { anchors.horizontalCenter: parent.horizontalCenter; text: "PEDAL"; color: board.c.foreground
-                           font { family: board.fontFamily; pixelSize: 9 * board.s; bold: true; letterSpacing: 1 * board.s } }
+                           font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true; letterSpacing: 1 * board.s } }
                     Text { anchors.horizontalCenter: parent.horizontalCenter; text: "✦ vibe"; color: board.c.magenta
-                           font { family: board.fontFamily; pixelSize: 8 * board.s } }
+                           font { family: board.fontFamily; pixelSize: board.fpx(8) } }
                 }
                 MouseArea {
                     id: addHit
@@ -678,6 +704,8 @@ Item {
             GradientStop { position: 1; color: board.c.background }
         }
         Text { anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 4 * board.s }
+               // a hint drawn over the faded pedal under it, on purpose: that pedal is a scroll away
+               property var audit: ["overlap"]
                text: "›"; color: board.c.foreground; font { family: board.fontFamily; pixelSize: 26 * board.s; bold: true } }
     }
     Rectangle {  // more chain to the left
@@ -717,7 +745,7 @@ Item {
                   : board.readout(bubble.k.live, bubble.k.cur)
                     + (bubble.k.off && !bubble.k.busy ? "  ·  shipped " + board.readout(bubble.k.live, bubble.k.live.def) + "  ·  double-click" : "")
             color: board.c.bright_foreground
-            font { family: board.fontFamily; pixelSize: Math.max(10, 9.5 * board.s); bold: true }
+            font { family: board.fontFamily; pixelSize: board.fpx(9.5); bold: true }
         }
     }
     Shortcut {  // the knob under the mouse back as shipped (0 is SW10's key in Main.qml, so not that)
