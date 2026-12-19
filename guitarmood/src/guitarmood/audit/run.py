@@ -40,6 +40,7 @@ MIGRATED = {
     "history": [],
     "setlist": [],
     "notes": [],  # D96
+    "notes-auto": [],  # D107: notes shows the real tab, this one the AUTO guess
     "vibe": [],
     "search": [],
     "search-query": [],

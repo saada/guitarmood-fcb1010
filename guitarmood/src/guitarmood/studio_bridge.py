@@ -27,6 +27,9 @@ import practice  # noqa: E402
 import practice_coach  # noqa: E402
 import studio  # noqa: E402
 import studio_analysis  # noqa: E402
+import tabs  # noqa: E402
+
+TAB_EXTS = tabs.EXTS  # a dropped tab is the selected song's (D107)
 
 SOURCES = {"song": None, "guitar": "guitar", "guitar+vocals": "guitar+vocals"}  # what the preview plays
 
@@ -63,6 +66,7 @@ class Studio(QObject):
     _grid = Signal(str, object)
     _gain = Signal(str, float)
     _added = Signal(object, str)
+    _said = Signal(str)
 
     def __init__(self, stop_practice=None, after_save=None, playing=None):
         super().__init__()
@@ -82,6 +86,7 @@ class Studio(QObject):
         self._grid.connect(self._on_grid)
         self._gain.connect(lambda sid, g: self._gains.__setitem__(sid, g))
         self._added.connect(self._on_added)
+        self._said.connect(self._say)
         self._refresh()
 
     # ---------------------------------------------------------------- properties
@@ -273,6 +278,9 @@ class Studio(QObject):
     def addSong(self, url):
         """A file from the picker or a drop (a file:// URL or a path); copied and queued off the GUI thread."""
         path = Path(unquote(urlparse(url).path) if url.startswith("file:") else url).expanduser()
+        if path.suffix.lower() in TAB_EXTS:  # a Guitar Pro / MusicXML tab: the selected song's real tab (D107)
+            self._add_tab(path)
+            return
         self._say(f"Adding {path.name}…")
 
         def work():
@@ -281,6 +289,27 @@ class Studio(QObject):
             except (OSError, studio.StudioError) as e:
                 self._added.emit(None, str(e))
         threading.Thread(target=work, daemon=True, name="studio-add").start()
+
+    def _add_tab(self, path):
+        """tabs.py import in its own uv environment, off the GUI thread: its biggest guitar track (or the one
+        kept last time), laid on the record. NOTES shows it, with the other tracks one tap away."""
+        sid = self._song.get("id")
+        if not sid:
+            self._say(f"{path.name} is a tab: pick its song first, then drop it again.")
+            return
+        self._say(f"Reading the tab {path.name} for {self._song.get('title') or sid}…")
+
+        def work():
+            out = subprocess.run(["uv", "run", "--quiet", str(Path(studio.__file__).with_name("tabs.py")), "import", sid, str(path)],
+                                 capture_output=True, text=True, timeout=300)
+            if out.returncode:
+                err = [x for x in (out.stderr or "").splitlines() if x.strip()]
+                self._said.emit(f"Couldn't read the tab: {err[-1].removeprefix('tabs: ') if err else 'tabs.py failed'}")
+                return
+            r = json.loads(out.stdout.strip().splitlines()[-1])
+            on = (f", on the record ±{r['error_ms']:.0f} ms" if r.get("error_ms") is not None else ", at its own tempo (no notes yet)")
+            self._said.emit(f"Tab kept: {r['track_name']} in {r['tuning']}{on}. NOTES (N) shows it.")
+        threading.Thread(target=work, daemon=True, name="studio-tab").start()
 
     def _on_added(self, s, error):
         if error:

@@ -97,7 +97,10 @@ Item {
     readonly property real ribbonH: Math.round(Math.max(Ui.caption + Ui.gapS, Math.min(Ui.label * 2.1, height * 0.06)))
     readonly property real laneH: Math.max(12, lanes.height / strings)
     readonly property real gemH: Math.max(Math.round(laneH * 0.8), Math.ceil(Ui.minFont * 1.45))  // never under its digit
-    readonly property real namesW: Math.round(Math.max(Ui.label * 1.6, laneH * 0.55))
+    // the string names' column: as wide as the longest name needs (a real tab's C standard has "D#", "A#": D107)
+    readonly property int namePx: Math.max(Ui.minFont, Math.min(Math.round(laneH * 0.5), Ui.stage * 0.6))
+    readonly property int nameLen: Math.max(1, ...(names || []).map(n => String(n).length))
+    readonly property real namesW: Math.round(Math.max(Ui.label * 1.6, laneH * 0.55, nameLen * namePx * 0.62 + Ui.gapS + Ui.gapXs + 2))
     readonly property real hitX: Math.round(namesW + Math.max(gemH * 1.2, (lanes.width - namesW) * 0.16))
     // how far ahead the line shows: 2.6 s at full speed, shorter at a slow one so the notes spread out
     // (the wall time ahead stays ~2.6-2.9 s); a dense part zooms in until its tightest tenth keeps apart
@@ -495,7 +498,7 @@ Item {
                     y: hw.laneY(index + 1) - height / 2
                     horizontalAlignment: Text.AlignHCenter
                     role: "label"; elide: Text.ElideNone
-                    font.pixelSize: Math.max(Ui.minFont, Math.min(Math.round(hw.laneH * 0.5), Ui.stage * 0.6))
+                    font.pixelSize: hw.namePx
                     text: hw.names[index]
                     color: hw.hues[index]
                 }

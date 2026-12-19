@@ -13,6 +13,7 @@ a song is opened, `uv run notes.py transcribe` runs (off the UI thread, nice 19)
 fills in when it's done. Reading the cache and fingering it are plain Python, done here.
 """
 
+import json
 import re
 import subprocess
 import tempfile
@@ -29,6 +30,9 @@ import history  # noqa: E402
 import notes  # noqa: E402
 import pass_marks  # noqa: E402
 import practice  # noqa: E402
+import practice_coach  # noqa: E402
+import studio  # noqa: E402
+import tabs  # noqa: E402
 import weak_spots  # noqa: E402
 
 ROOT = Path(notes.__file__).resolve().parent
@@ -66,11 +70,31 @@ def pass_view(records, tab, bars):
                      for b, x in sorted(per.items()) if b < max(1, len(bars))]}
 
 
-def section_view(section, coach, part="all", records=None, corrections=None):
+def guess_bars(tab, a, b):
+    """Bars for an AUTO guess with no beat grid yet: the median gap between attacks, doubled until it's
+    at least 0.3 s, four of those a bar from the first note (live_levels guesses its beat the same way)."""
+    ts = sorted({round(float(x["t"]), 3) for x in tab or [] if x.get("string")})
+    if len(ts) < 2:
+        return []
+    gaps = sorted(y - x for x, y in zip(ts, ts[1:]) if y - x > notes.CHORD_GAP)
+    beat = gaps[len(gaps) // 2] if gaps else 0.5
+    while beat < 0.3:
+        beat *= 2
+    out, t = [], ts[0]
+    while t < b - 0.05 and len(out) < 400:
+        out.append(round(t, 4))
+        t += 4 * beat
+    return out
+
+
+def section_view(section, coach, part="all", records=None, corrections=None, beats=None, mode=None):
     """The view's data for one Section: notes (or None), bars and loop, and the weak spots (D71):
     the worst bars' levels and the notes missed in at least half of the last passes, plain values.
-    records: its newest passes' notes files (passes_of), for each note's marks and the pass's words."""
-    sn = notes.section_notes(section, lead=LEAD, part=part, corrections=corrections)
+    records: its newest passes' notes files (passes_of), for each note's marks and the pass's words.
+    The tab as drawn (D107): `score` {bars, strings, labels, first} from a real tab (source "file") or
+    the AUTO guess quantized onto the beat grid (beats: the grid's, for its 16ths), `tuning` (the
+    record's), `plan` (tabs.as_recorded), `mode` ("recorded" | "mine")."""
+    sn = notes.section_notes(section, lead=LEAD, part=part, corrections=corrections, mode=mode)
     bars = list(coach.get("bars") or [])
     loop = coach.get("loop")
     span = None
@@ -89,21 +113,53 @@ def section_view(section, coach, part="all", records=None, corrections=None):
     c = corrections if corrections is not None else notes.load_corrections(notes.song_of(section))
     verified = [notes.is_verified(c, b) for b in bars]
     levels = {b["bar"]: b["level"] for b in weak.get("bars") or [] if b.get("ready")}
+    end = float(section["end"])
+    score = None
+    if sn is not None:
+        if sn.get("score"):
+            score = dict(sn["score"])
+            drawn = score["bars"]
+        else:  # AUTO: on Practice's bars (the grid's), else bars guessed from the notes
+            grid = bars or guess_bars(tab, sn["from"], end)
+            drawn = tabs.auto_score(tab or [], [x for x in grid if x < end], end, beats)
+            shown = sn.get("shown") or list(tabs.OWNER)
+            score = {"bars": drawn, "strings": len(shown), "labels": tabs.labels(shown), "first": sn.get("first", 1),
+                     "guessed_grid": not bars}
+        by_id = {x["id"]: x for x in tab or []}
+        for bar in drawn:
+            for beat in bar["beats"]:
+                for n in beat["notes"]:
+                    x = by_id.get(n["id"])
+                    n["marks"] = x["marks"] if x else []
+                    n["missed"] = bool(x and x["missed"])
+                    n["edited"] = bool(x and x.get("edited"))
+                    n["added"] = bool(x and x.get("added"))
+                    n["t"] = x["t"] if x else beat["t"]
+        tabs.cb_map(tabs.layout(drawn), bars, end)
+        score["source"] = sn["source"]
+        score["tuning"] = list(sn.get("shown") or tabs.OWNER)
+    tun = (sn or {}).get("tuning") or tabs.song_tuning(notes.song_of(section))
+    plan = (sn or {}).get("plan") or tabs.as_recorded(tun["strings"])
     return {"id": section.get("id", ""), "name": section.get("name", ""),
-            "from": float(section.get("first_note", section["cue"])) - LEAD, "to": float(section["end"]),
+            "from": float(section.get("first_note", section["cue"])) - LEAD, "to": end,
             "first_note": float(section.get("first_note", section["cue"])),
             "pass": pass_view(records, tab or [], bars), "verified": verified,
             "all_verified": bool(bars) and all(verified),
             "notes": tab, "bars": bars, "loop": span, "loop_bars": list(loop) if loop and span else None,
             "speed": coach.get("speed") or 0,
             "marks": marks, "weak": [{"bar": b, "level": levels[b], "rank": k + 1} for k, b in enumerate(weak.get("top") or [])
-                                     if b in levels], "weak_passes": weak.get("passes") or 0}
+                                     if b in levels], "weak_passes": weak.get("passes") or 0,
+            "source": (sn or {}).get("source", ""), "mode": (sn or {}).get("mode", "mine"), "score": score,
+            "tuning": tun, "plan": plan, "pitch_st": section.get("pitch_st"),
+            "file": (sn or {}).get("file", ""), "track_name": (sn or {}).get("track_name", ""),
+            "align": (sn or {}).get("align")}
 
 
 class Notes(QObject):
     changed = Signal()
     posChanged = Signal()
     _done = Signal(str, str)  # song id, error ("" = transcribed)
+    _job = Signal(str, str, str)  # kind ("tracks" | "import"), song id, JSON result or "!error"
 
     def __init__(self, position=None, act=None, ao=None, parent=None):
         """position: () -> Practice's player position in the Record (s), or None when it isn't playing.
@@ -117,11 +173,15 @@ class Notes(QObject):
                        "message": "", "listening": -1}
         self._raw = None  # the current Section as read (its song, for the corrections)
         self._player = None  # the listen check's mpv
+        self._last_file = ""  # the tab file being imported
         self._parts = {}  # Section id -> the part picked for it this session
         self._pos = -1.0
         self._running = set()
+        self._importing = False
         self._clock = QTimer(self, interval=33, timeout=self._tick)
         self._done.connect(self._transcribed)
+        self._job.connect(self._job_done)
+        self._state.update(picker=None, importing=False)
 
     @Property("QVariantMap", notify=changed)
     def state(self):
@@ -164,17 +224,29 @@ class Notes(QObject):
             records = passes_of(s)
         except Exception:  # noqa: BLE001 - the tab shows without marks
             records = []
+        try:  # the Section's own pitch shift (D100: the library's copy wins)
+            s["pitch_st"] = practice.section_sound(s).get("pitch_st")
+        except Exception:  # noqa: BLE001 - shown as none
+            pass
+        try:  # the grid's beats, for an AUTO guess's 16ths
+            beats = (practice_coach.cached_grid(s, Path(practice.SECTION).with_name("grids")) or {}).get("beats")
+        except Exception:  # noqa: BLE001 - quantized on even beats
+            beats = None
         self._raw = s
-        view = section_view(s, coach, part, records)
+        view = section_view(s, coach, part, records, beats=beats)
         song = notes.song_of(s)
         status = ""
+        stem = (notes.studio.stems_dir(song) / "guitar.flac").is_file()
         if view["notes"] is None:
-            if not (notes.studio.stems_dir(song) / "guitar.flac").is_file():
+            if not stem:
                 status = "No guitar stem for this song yet: its Backing (STUDIO) makes one"
             else:
                 status = "Transcribing the guitar part (the first time also installs the note model: a few minutes)"
                 self._transcribe(song)
-        self._set(section=view, status=status, busy=song in self._running, part=part)
+        elif view["source"] == "file" and stem and notes.cached(song) is None:
+            status = "Transcribing the record's guitar, to lay the tab on it"  # then tabs.realign (D107)
+            self._transcribe(song)
+        self._set(section=view, status=status, busy=song in self._running or self._importing, part=part)
 
     @Slot(str)
     def setPart(self, part):
@@ -213,6 +285,12 @@ class Notes(QObject):
         if err:
             self._set(status=f"Couldn't transcribe it: {err}", busy=False)
             return
+        tab = tabs.load(song)
+        if tab is not None and (tab.get("align") or {}).get("method") == "tempo":
+            try:  # the tab was imported before the record's notes were there: lay it on them now
+                tabs.realign(song)
+            except Exception as e:  # noqa: BLE001 - said in the panel
+                self._say(f"Tab: couldn't align it ({e})")
         self.refresh()
 
     def _tick(self):
@@ -271,14 +349,24 @@ class Notes(QObject):
     def _note(self, nid):
         return next((x for x in (self._state.get("section") or {}).get("notes") or [] if x["id"] == nid), None)
 
+    def _open(self, string):
+        """The open note of the owner's string as the tab shows it now (the record's tuning or theirs), or None."""
+        sec = self._state.get("section") or {}
+        shown = (sec.get("score") or {}).get("tuning") or sec.get("shown") or list(tabs.OWNER)
+        first = int((sec.get("score") or {}).get("first") or 1)
+        k = int(string) - first
+        return shown[k] if 0 <= k < len(shown) else None
+
     @Slot(str, int, int)
     def setNote(self, nid, string, fret):
-        """Put a tab note on string (1 = high E .. 7 = low B) at fret."""
+        """Put a tab note on string (1 = high E .. 7 = low B, the owner's) at fret, on the tuning shown."""
         x = self._note(nid)
-        if x is None or not 1 <= string <= 7 or not 0 <= fret <= notes.FRETS:
+        o = self._open(string)
+        if x is None or o is None or not 0 <= fret <= notes.FRETS:
             return
         was = f"{x['string']}/{x['fret']}" if x["string"] else "?"
-        self._change(f"{was} → string {string} fret {fret}", lambda c: notes.edit(c, nid, string=string, fret=fret))
+        self._change(f"{was} → string {string} fret {fret}",
+                     lambda c: notes.edit(c, nid, string=string, fret=fret, midi=o + fret))
 
     @Slot(str, int)
     def movePitch(self, nid, step):
@@ -288,12 +376,14 @@ class Notes(QObject):
             return
         m = int(x["midi"]) + int(step)
         string = x["string"] or 1
-        fret = m - notes.midi_at(string, 0)
+        o = self._open(string)
+        fret = m - o if o is not None else -1
         if not 0 <= fret <= notes.FRETS:
-            pos = sorted(notes.positions(m), key=lambda p: abs(p[1] - max(0, x["fret"])))
+            pos = sorted(((s, m - self._open(s)) for s in range(1, 8) if self._open(s) is not None and 0 <= m - self._open(s) <= notes.FRETS),
+                         key=lambda p: abs(p[1] - max(0, x["fret"])))
             if not pos:
                 return
-            string, fret = len(notes.TUNING) - pos[0][0], pos[0][1]
+            string, fret = pos[0]
         self.setNote(nid, string, fret)
 
     @Slot(str, int)
@@ -303,9 +393,10 @@ class Notes(QObject):
         if x is None or not x["string"]:
             return
         string = x["string"] + int(step)
-        if not 1 <= string <= 7:
+        o = self._open(string)
+        if o is None:
             return
-        fret = int(x["midi"]) - notes.midi_at(string, 0)
+        fret = int(x["midi"]) - o
         if 0 <= fret <= notes.FRETS:
             self.setNote(nid, string, fret)
 
@@ -322,11 +413,13 @@ class Notes(QObject):
 
     @Slot(float, int, int, result=str)
     def addNote(self, t, string, fret):
-        """A note the model missed, at song time t. -> its id."""
-        if not 1 <= string <= 7 or not 0 <= fret <= notes.FRETS:
+        """A note the tab is missing, at song time t. -> its id."""
+        o = self._open(string)
+        if o is None or not 0 <= fret <= notes.FRETS:
             return ""
         out = []
-        self._change(f"added string {string} fret {fret} at {t:.2f} s", lambda c: out.append(notes.add(c, t, string, fret)))
+        self._change(f"added string {string} fret {fret} at {t:.2f} s",
+                     lambda c: out.append(notes.add(c, t, string, fret, midi=o + fret)))
         return out[0] if out else ""
 
     @Slot(int)
@@ -338,6 +431,141 @@ class Notes(QObject):
             return
         on = not (sec.get("verified") or [False] * len(bars))[k]
         self._change(f"bar {k + 1} {'verified' if on else 'not verified'}", lambda c: notes.set_verified(c, bars[k], on))
+
+    # ---------------------------------------------------------------- a real tab (D107)
+    def _song(self):
+        return notes.song_of(self._raw) if self._raw is not None else ""
+
+    def _tabs(self, *args, timeout=300):
+        """tabs.py in its own uv environment (PyGuitarPro), quietly. -> its last stdout line as JSON."""
+        out = subprocess.run(practice_coach.quiet(["uv", "run", "--quiet", str(ROOT / "tabs.py"), *args]),
+                             capture_output=True, text=True, timeout=timeout, env=practice_coach.quiet_env())
+        if out.returncode != 0:
+            lines = [x for x in (out.stderr or "").strip().splitlines() if x.strip()]
+            raise RuntimeError(lines[-1].removeprefix("tabs: ") if lines else f"tabs.py exited {out.returncode}")
+        return json.loads(out.stdout.strip().splitlines()[-1])
+
+    def _run_job(self, kind, song, *args):
+        self._importing = True
+        self._set(importing=True, busy=True)
+
+        def run():
+            try:
+                self._job.emit(kind, song, json.dumps(self._tabs(*args)))
+            except Exception as e:  # noqa: BLE001 - said in the panel
+                self._job.emit(kind, song, "!" + str(e))
+        threading.Thread(target=run, daemon=True, name=f"notes-tab-{kind}").start()
+
+    @Slot(str)
+    def importTab(self, url):
+        """A Guitar Pro or MusicXML file for the current Section's song (dropped, or picked): its tracks
+        first; one guitar track (or the one kept last time) is imported straight away, else the owner picks."""
+        path = _local(url)
+        song = self._song()
+        if not song:
+            return self._say("Tab: no Section yet")
+        if not path.lower().endswith(tabs.EXTS):
+            return self._say(f"Tab: {Path(path).name} isn't a Guitar Pro or MusicXML file")
+        self._last_file = path
+        self._say(f"Reading {Path(path).name}…")
+        self._run_job("tracks", song, "tracks", path)
+
+    @Slot(int)
+    def chooseTrack(self, index):
+        """The track picked from the file's list (the picker)."""
+        pk = self._state.get("picker") or {}
+        if not pk.get("file") or index < 0:
+            return
+        self._set(picker=None)
+        self._say(f"Importing {Path(pk['file']).name}, track {index + 1}…")
+        self._run_job("import", pk["song"], "import", pk["song"], pk["file"], "--track", str(index))
+
+    @Slot()
+    def cancelImport(self):
+        self._set(picker=None, message="")
+
+    def _job_done(self, kind, song, result):
+        self._importing = False
+        self._set(importing=False, busy=song in self._running)
+        if result.startswith("!"):
+            return self._say(f"Tab: {result[1:]}")
+        r = json.loads(result)
+        if kind == "tracks":
+            ts = [t for t in r["tracks"] if t["notes"]]
+            path = self._pending_path(r)
+            if not ts:
+                return self._say("Tab: no track in that file has notes")
+            keep = tabs.settings(song).get("track_name")
+            if len(ts) == 1 or any(t["name"] == keep for t in ts):
+                pick = next((t["index"] for t in ts if t["name"] == keep), ts[0]["index"] if len(ts) == 1 else r["pick"])
+                self._say(f"Importing {Path(path).name}…")
+                return self._run_job("import", song, "import", song, path, "--track", str(pick))
+            return self._set(picker={"song": song, "file": path, "title": r.get("title") or Path(path).stem,
+                                     "tracks": r["tracks"], "pick": r["pick"]}, message="")
+        history.record("tab", f"Tab · {song}: imported", [tabs.tab_path(song), tabs.settings_path(song)])
+        err = f" · aligned ±{r['error_ms']:.0f} ms, {round(100 * (r['found'] or 0))} % of its notes heard" if r.get("error_ms") is not None else \
+            " · not aligned yet (the record's notes come first)"
+        self._say(f"Tab: {r['track_name'] or 'track ' + str(r['track'] + 1)}, {r['tuning']}, {r['played']} bars{err}")
+        self.refresh()
+
+    def _pending_path(self, r):
+        return self._last_file
+
+    @Slot(str, int)
+    def importTrack(self, url, track):
+        """Import a known track straight away (tests, the CLI's way)."""
+        song = self._song()
+        if song:
+            self._run_job("import", song, "import", song, _local(url), "--track", str(track))
+
+    @Slot(str)
+    def setMode(self, mode):
+        """ "recorded" (the record's shapes, the rig pitch-shifted) or "mine" (fingered on B E A D G B E)."""
+        song = self._song()
+        if song and mode in ("recorded", "mine"):
+            tabs.save_settings(song, mode=mode)
+            self.refresh()
+
+    @Slot(int)
+    def setPitch(self, st):
+        """The current Section's pitch shift (D100) to st semitones (0: none), undoable from HISTORY."""
+        sec = self._state.get("section") or {}
+        sid = sec.get("id")
+        if not sid:
+            return
+        try:
+            studio.set_section_sound(sid, pitch_st=None if st == 0 else int(st))
+        except studio.StudioError as e:
+            return self._say(f"Pitch: {e}")
+        self._say(f"This Section plays pitch {st:+d} st" if st else "This Section plays unshifted")
+        self.refresh()
+
+    @Slot(int)
+    def nudge(self, ms):
+        """The tab ms later on the record (negative: earlier), by ear; kept for the next alignment."""
+        song = self._song()
+        if not song or tabs.load(song) is None:
+            return
+        st = tabs.nudge(song, ms / 1000.0)
+        self._say(f"Tab moved {ms:+d} ms (in all {st['nudge'] * 1000:+.0f} ms by ear)")
+        self.refresh()
+
+    @Slot()
+    def removeTab(self):
+        song = self._song()
+        if song and tabs.load(song) is not None:
+            history.record("tab", f"Tab · {song}: back to the AUTO guess", [tabs.tab_path(song)])
+            tabs.remove(song)
+            self._say("Back to the AUTO guess from the record")
+            self.refresh()
+
+    @Slot(str)
+    def setTuning(self, name):
+        """The record's tuning when no tab says ("C standard", "Drop D", "B standard (7)"): the owner's word."""
+        song = self._song()
+        if song and tabs.named(name):
+            tabs.save_settings(song, tuning=name)
+            self.refresh()
 
     # ---------------------------------------------------------------- the listen check
     @Slot(int)
@@ -376,6 +604,13 @@ class Notes(QObject):
             p.close()
         if self._state.get("listening", -1) != -1:
             self._set(listening=-1)
+
+
+def _local(url):
+    """A dropped or picked file's path, from a file:// URL or a plain path."""
+    from urllib.parse import unquote, urlparse
+    u = str(url)
+    return unquote(urlparse(u).path) if u.startswith("file:") else u
 
 
 SR = 48000

@@ -6420,6 +6420,162 @@ the full audit matrix on the hermetic fixtures (with board-chips) and the full s
 while the owner played (AGENTS.md: no heavy runs then): the targeted tests (modes, foot, pipeline, doctor,
 onboarding: 102) passed.
 
+## D107 — Real tabs in NOTES: Guitar Pro and MusicXML laid on the record, the song's tuning, a Guitar Pro-style staff
+
+**Question.** The owner on NOTES: "the tab/notes are totally wrong for In the Name of God part 2 … the string
+tunings are totally wrong … really hard to read … make it look more like a regular tab, similar to Guitar Pro".
+NOTES only ever drew basic-pitch's guess at the guitar stem (D61: ~78 % precise, on the right pitch class at
+81 % of matches), fingered on B E A D G B E whatever the record was tuned to; rigs/songs.csv's own tips say
+In the Name of God, As I Am and Honor Thy Father are C standard. Can a real tab file the owner supplies be
+read faithfully, laid on the record bar by bar with an error we can state, shown in the record's tuning with
+an honest way to play it on the owner's seven-string, and drawn so it reads like Guitar Pro from 2 m?
+
+**Hypothesis.** (1) The tab's onsets correlate with the stem's transcribed onsets by pitch class strongly
+enough that a global fit (offset, tempo scale) plus a per-bar correction lands bars within ~30 ms of the record
+even with D61's misses, octave errors and stray notes. (2) For a standard-shaped tuning the owner's strings
+1–6 plus a whole-Section pitch shift reproduce the record's pitches exactly ("as recorded"), and refingering
+the same pitches on B E A D G B E ("my tuning") gives the same pitches with no shift. (3) Fret digits sized
+from `Ui.stage` instead of D61's 13 px chips read from 2 m.
+
+**Method.**
+- `tabs.py` (repo root, its own uv env: PyGuitarPro 0.11, numpy): reads .gp3/.gp4/.gp5 (PyGuitarPro), .gpx
+  (GP6: BCFZ-decompressed BCFS holding score.gpif), .gp (GP7/8: a zip holding Content/score.gpif) and MusicXML
+  (partwise, tab or plain notation, which it fingers). It keeps the tuning, capo, strings and frets, durations
+  (dots, tuplets, rests, grace notes), ties, techniques (h/p, slides, bends in semitones, vibrato, P.M., let
+  ring, dead notes, harmonics, tapping, accents), tempo changes, time signatures, markers, repeats and
+  alternate endings. Each song keeps its tab beside the stems (`tab.json`, the file as `tab-source.<ext>`,
+  `tab.settings.json`: mode, nudge, tuning, track). Never fetched from the web.
+- Alignment (`tabs.align`): the repeats unrolled; an FFT cross-correlation of the tab's onsets with the stem's
+  notes per pitch class over tempo scales 0.90–1.10; a per-bar offset by Viterbi (±0.6 s, 10 ms states, a
+  drift penalty); then each bar moved to the median miss of its notes that found their pitch class within
+  80 ms (4 rounds); bar lines snapped to a beat of the record's grid within 40 ms. Reported per bar: the
+  median distance of its notes to the stem's same-pitch-class onsets (ms) and the share found.
+- The bench riff (`experiments/d107/make_tab.py` → `guitarmood/tests/fixtures/d107-riff.gp5`, original, C
+  standard, two tracks): a 2/4 pickup, bars 2–5 repeated, a tempo change 120 → 132, a 3/4 bar, h/p, slides,
+  a full bend tied over with vibrato, P.M., a harmonic, tapping, triplets and dotted notes; 16 played bars.
+- `experiments/d107/bench.py`: SIMULATED transcriptions. The riff "played" with a known warp (a 3–12 s
+  lead-in, a tempo scale, a sine drift) and "heard" as basic-pitch hears a stem: attacks missed, some an
+  octave out, onset jitter, stray notes, and in the +grid runs a beat grid with 10 ms jitter. Five
+  conditions × 20 seeds (100–119). The drift penalty and refine rounds were chosen by a sweep on seeds 0–11
+  (`sweep.csv`), so the reported runs are held out. Then the riff's frets re-read in ten named tunings and
+  fingered both ways (`tuning.csv`), and the fret digit size at the audit's ten window sizes from the QML
+  formulas (`digits.csv`).
+- `rigs/songs.csv` gets a `tuning` column from the repo's own notes: rigs/36-train-of-thought.json and the
+  songs' tips (This Dying Soul B standard (7); Honor Thy Father, As I Am and In the Name of God C standard;
+  Endless Sacrifice D standard), and `record_st` −1 as Eb standard (the 7 Van Halen, Guns N' Roses, SRV and Hendrix
+  rows). A song's tuning: the tab's, else the owner's choice in NOTES, else songs.csv, else E standard
+  ("assumed", said so).
+- NotesPanel.qml redrawn: a tab staff with the tuning's string names, fret digits knocked out of the lines,
+  rhythm under the staff (stems, beams, flags, rests, dots, tuplets), bar lines and numbers, repeats and
+  endings, time signatures, tempo marks, technique marks (P.M. and let-ring runs, h/p arcs, slide lines,
+  bend arrows with their amount, vibrato, harmonics, tapping, accents), systems of up to 4 bars, a playback
+  cursor that keeps the current bar centred, the loop shaded. AUTO is drawn on the same staff, quantised to
+  the beat grid (16ths and triplets), and labelled "AUTO · guessed from the record, not a real tab", with a
+  confidence per bar. D78 corrections, marks and verification keep working on both.
+
+**Result.**
+
+Alignment, bar starts against the known warp (`align_summary.csv`, 20 held-out runs × 16 bars each):
+
+| condition (missed, octave, stray/10 s, tempo, drift) | median | p90 | max | ≤ 30 ms | found |
+|---|---|---|---|---|---|
+| clean (0, 0, 0, ×1.00, 0) | 1.6 ms | 4.0 | 9.5 | 100 % | 100 % |
+| D61-like (21 %, 10 %, 6, ×1.03, ±80 ms) | 9.7 ms | 33.4 | 76.1 | 87.2 % | 78.5 % |
+| D61-like + beat grid | 7.0 ms | 21.8 | 76.1 | 93.1 % | 78.5 % |
+| hard (40 %, 20 %, 15, ×0.95, ±150 ms) | 25.5 ms | 105.8 | 301.6 | 56.2 % | 61.7 % |
+| hard + beat grid | 13.3 ms | 105.8 | 301.6 | 64.4 % | 61.7 % |
+
+The sweep (`sweep.csv`, seeds 0–11, D61-like): Viterbi alone with the first drift penalty (0.5) put 63 % of
+bars within 30 ms (median 23.9 ms); the per-bar refine and a lighter penalty (0.06) put 93 % there (median
+8.9 ms). Stronger penalties were worse, because a band's drift is real. Each bar's reported error tracks
+its true error at r = 0.48 (D61-like) and 0.5 (hard), so it flags bad bars but is not a measurement of
+them.
+
+Tuning (`tuning.csv`): for all ten tunings, all 107 of the riff's notes sound the same pitch both ways:
+(a) as recorded, plus the plan's shift and retune, and (b) my tuning, with no shift. The plans are:
+- E standard: 0;
+- Eb, D, C#, C and B standard: −1, −2, −3, −4 and −5 st on strings 1–6, the low B resting;
+- Drop D: string 6 retuned to D;
+- Drop C: −2 st and string 6 to D;
+- B standard (7): 0;
+- A standard (7): −2.
+
+"My tuning" reaches at most fret 17. The plan picks the fewest retunes first. So C standard is −4 st on
+strings 1–6, not +1 st on strings 2–7: +1 would need the G string tuned down a semitone. Tests:
+`guitarmood/tests/test_tabs.py`, 19 tests: parsing all formats, repeats, the tempo map, tunings, the pitch
+identity, alignment, import, the bridge's slots, a tab dropped on STUDIO, and `di`.
+
+Fret digits (`digits.csv`, zoom 1). "Before" is from D61's formula. "After" is measured off the layout
+audit's renders of the real-tab fixture. The size starts as big as `Ui.stage` asks, then:
+- shrinks until one whole system fits the view;
+- with vertical room to spare, the staff grows up to 1.6× taller and the digits up to 1.25×, while bars
+  keep their width so each line keeps its bars.
+
+| window | before | after (sheet) | after (LEARN page) |
+|---|---|---|---|
+| 640x400 | 12 px | 11 px | 11 px |
+| 800x500 | 12 px | 20 px | 16 px |
+| 960x1080 | 12 px | 25 px | 22 px |
+| 1024x640 | 12 px | 11 px | 21 px |
+| 1280x800 | 12 px | 26 px | 17 px |
+| 1920x540 | 12 px | 21 px | 20 px |
+| 1440x900 | 13 px | 32 px | 22 px |
+| 1920x1080 | 16 px | 40 px | 28 px |
+| 2560x1440 | 21 px | 50 px | 38 px |
+
+"Sheet" is NOTES as a full-window sheet, before D105. "LEARN page" is NOTES as D105 mounts it: a page
+between the mode bar and the pedal strip, so it has about a quarter less height. On that page, a page under
+760 px goes compact: the banner fits on one line, the help line is hidden and the last pass shows one line.
+That is how 1024x640 went from 11 to 21 px. AUTO's seven strings come out 0–3 px larger than the real tab
+(the `after_px_page_auto` column), because AUTO has no banner text.
+
+On the owner's two records (`real_records.py`, which reads their stems' notes.json read-only; only derived
+numbers are kept):
+
+- **Recorded tuning** (`records_low.csv`). Neither record has a single B1 note. As I Am's lowest note is
+  C2, its most-played low note, and nothing sounds under it. In the Name of God's floor is C2 too, apart
+  from 13 faint Bb1 notes (octave errors or the bass). E2 is nearly absent from both (4 and 7 notes),
+  where an E-standard song would sit on it. So both records are C, as songs.csv says. This can't tell
+  C standard from drop C.
+- **A wrong tab** (the bench riff, which isn't in either song) still "finds" 41–47 % of its notes in
+  these dense transcriptions, at a 11–21 ms reported error. Planted runs of the right tab found 80–88 %,
+  so the share found is the tell. NOTES now asks "the right song and track?" under 60 %.
+- **Planted** (the riff played into each record's own notes, D61-like misses and octaves, five places
+  per song, the record's guitar as the clutter): all 10 were placed right, at a median bar error of
+  6–16 ms and a p90 of 22–59 ms. One In the Name of God bar slipped 298 ms.
+
+**Conclusion.** A real tab replaces the guess wherever the owner has one. It is laid on the record with a
+median bar error under 10 ms against D61-like transcriptions (7 ms with the beat grid), and each bar shows
+its own error so the owner can nudge by ear. The record's tuning is named on the strings. "As recorded"
+(the default for a real tab) gives the record's shapes and the Section's pitch shift, and "my tuning"
+gives the same pitches on B E A D G B E; both give identical pitches. On LEARN's page, fret digits are
+1.7× larger at 1440x900 (22 px against 13) and 1.8× at 2560x1440. On a full-window sheet they were 2.5×.
+
+For the live judge and the note highway, each note keeps `midi` as the record's pitch and adds `di`, what
+the owner's guitar sounds at that string and fret. `di` is `midi − shift` as recorded, so the judge is
+right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.md). The highway (D106) draws
+a real tab on the strings it is fingered on (`shown`, from string `first`). As recorded, C standard gets six
+lanes c G Eb Bb F C and no AUTO TAB chip. In my tuning it gets the owner's seven
+(`test_the_highway_draws_a_real_tab_on_its_own_strings_and_calls_it_no_guess`).
+
+**Simulated / not measured.**
+- The alignment numbers are simulated transcriptions of a synthetic riff, not basic-pitch on a real record:
+  no Guitar Pro file of the owner's songs was on this machine, and none was fetched.
+- Real records breathe differently. Long identical riffs can alias by a beat, and that would show as a large
+  error on every bar.
+- The "hard" runs show what a bad stem does: errors of 100–300 ms that the per-bar error flags only weakly.
+- The −4 st pitch stage's latency (11–31 ms, per the experiments that measured it) and its tone on the low
+  strings were not re-measured here.
+- Layout audit (D93), the full hermetic run of every panel after rebasing on D105: 0 hard and 0 soft
+  everywhere except `notes`, `notes-auto` and `learn`, which had 5, 4 and 6 hard. The causes were the
+  page's lower height, a 4/4 sign that touched the bar's digits, and ▲ marks on the bottom string's digits.
+  All three were fixed and re-run at all ten sizes, 0 hard and 0 soft, and their contact sheets were read.
+  Readability at 2 m is inferred from the digit size, not tested with the owner.
+- The tunings of In the Name of God and As I Am are confirmed as C from their stems' lowest notes. The
+  other songs' songs.csv tunings are the repo's notes, not a listen.
+- There is no real tab of the owner's songs, so no real-tab-on-real-record alignment was measured. The
+  planted runs put a synthetic riff over the real clutter.
+
 ## D108 — LEARN judges every note as it's played: hit, early, late, wrong or missed within a beat
 
 **Question.** The after-pass score (coach.py, D59/D63/D65) only speaks when a pass ends. Can each tab note of a

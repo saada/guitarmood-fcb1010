@@ -65,12 +65,22 @@ def load_current(section_path=None):
     status = ""
     if sn is None:
         status = "No tab for this Section yet: open the TAB once and it's transcribed (a few minutes)"
-    # agent L's notes model: the song's own tuning (6 or 7 strings) and where the tab came from
-    tun = (sn or {}).get("tuning") or s.get("tuning")
+    # agent L's notes model (D107): the strings the tab is fingered on, "shown" (string 1 = the highest, from
+    # string "first" of the seven-string): a real tab as recorded is on the record's strings (C standard: 6),
+    # one played in my tuning is on B E A D G B E. Here the lanes count from the top shown string.
+    tab = sn["notes"] if sn else None
+    shown = (sn or {}).get("shown")
+    if shown:
+        tun = [int(m) for m in reversed(shown)]  # low to high, as highway.tuning reads it
+        off = int((sn or {}).get("first") or 1) - 1
+        if off and tab:
+            tab = [dict(n, string=int(n["string"]) - off) if n.get("string") else n for n in tab]
+    else:
+        tun = s.get("tuning")
     source = (sn or {}).get("source") or ("auto" if sn is not None else "")
     return {"tuning": tun, "source": source, "id": sid, "name": s.get("name", ""), "from": first - LEAD, "to": float(s["end"]), "first_note": first,
             "bars": bars, "beats": beats, "loop": span, "loop_bars": [int(x) for x in loop] if span else None,
-            "speed": float(coach.get("speed") or 1.0), "tab": sn["notes"] if sn else None, "status": status}
+            "speed": float(coach.get("speed") or 1.0), "tab": tab, "status": status}
 
 
 def default_levels():

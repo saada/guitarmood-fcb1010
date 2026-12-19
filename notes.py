@@ -17,6 +17,8 @@ wrong alignment: 0.39).
 
   uv run notes.py transcribe SONG_ID     (again with --again)
   uv run notes.py show SECTION_ID [--top] the Section as ASCII tab (--top: its top line only)
+  uv run notes.py tracks FILE              a Guitar Pro / MusicXML file's tracks (D107: tabs.py)
+  uv run notes.py import SONG_ID FILE [--track N]   the real tab, laid on the record (D107)
 """
 
 import json
@@ -29,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import studio  # noqa: E402
+import tabs  # noqa: E402
 
 SETTINGS = {"onset_threshold": 0.45, "frame_threshold": 0.3, "minimum_note_length": 40,  # D61 "loose"
             "minimum_frequency": 58.0, "maximum_frequency": 1400.0}
@@ -106,9 +109,9 @@ def transcribe(song_id, again=False, progress=lambda text: None):
 
 
 # ---------------------------------------------------------------- fingering
-def positions(midi):
-    """Every (string index 0 = low B, fret) that plays a note."""
-    return [(s, midi - open_) for s, open_ in enumerate(TUNING) if 0 <= midi - open_ <= FRETS]
+def positions(midi, tuning=None):
+    """Every (string index 0 = the lowest string, fret) that plays a note (on TUNING, low to high)."""
+    return [(s, midi - open_) for s, open_ in enumerate(tuning or TUNING) if 0 <= midi - open_ <= FRETS]
 
 
 def _reach(shape):
@@ -138,12 +141,12 @@ def _shape_cost(shape):
     return max(0, span - WIDE) * 3.0 + 0.4 * span + 0.03 * (sum(fretted) / len(fretted) if fretted else 0)
 
 
-def _shapes(midis, keep=24, choices=None):
+def _shapes(midis, keep=24, choices=None, tuning=None):
     """Ways to fret one attack (distinct strings), cheapest first. choices: per note, the positions it
     may take (a pinned note: its own one), else every position that plays it."""
     out = [()]
     for k, m in enumerate(midis):
-        opts = choices[k] if choices is not None and choices[k] is not None else positions(m)
+        opts = choices[k] if choices is not None and choices[k] is not None else positions(m, tuning)
         out = [s + (p,) for s in out for p in opts if all(p[0] != q[0] for q in s)]
         if not out:
             return []
@@ -163,32 +166,46 @@ def attacks(notes, gap=CHORD_GAP):
     return out
 
 
-def fingering(notes, fixed=None):
+PREFER = 8.0  # what playing a note off the string it was asked on costs (a real tab moved to another tuning)
+
+
+def fingering(notes, fixed=None, tuning=None, prefer=None):
     """A string and fret per note, keeping the hand in position: a Viterbi path over each attack's
     shapes, its cost the shapes' stretch plus how far the hand moves. The hand covers WIDE frets, so
     a note inside them costs no move, and an open string leaves the hand where it is.
     fixed: {note index: (string 1-7, fret)} the owner set by hand (notes.corrections.json): those
     notes keep their place, and the notes around them are fingered to fit.
+    tuning: the strings low to high (default TUNING, the owner's seven-string); prefer: per note, the
+    string (1 = the highest) it should stay on if it can (PREFER a note it moves).
     -> [(string 1-7 where 1 is high E, fret) or None (out of range, or past CHORD_MAX)] per note."""
     fixed = fixed or {}
+    tuning = tuple(tuning or TUNING)
+    n_str = len(tuning)
 
     def pinned(i):
-        return [(len(TUNING) - fixed[i][0], fixed[i][1])] if i in fixed else None
+        return [(n_str - fixed[i][0], fixed[i][1])] if i in fixed else None
+
+    def own_cost(g, shape):
+        c = _shape_cost(shape)
+        if prefer is not None:
+            c += sum(PREFER for i, (s, _) in zip(g, shape) if prefer[i] and n_str - s != prefer[i])
+        return c
     groups = []
     for g in attacks(notes):
         g = sorted(g, key=lambda i: (i not in fixed, -notes[i][3]))[:CHORD_MAX]  # a pinned note always gets its fret
         g = sorted(set(g), key=lambda i: notes[i][2])
-        while g and not _shapes([notes[i][2] for i in g], choices=[pinned(i) for i in g]):  # unplayable together:
+        while g and not _shapes([notes[i][2] for i in g], choices=[pinned(i) for i in g], tuning=tuning):  # unplayable together:
             g.remove(min(g, key=lambda i: (i in fixed, notes[i][3])))  # drop the quietest (a pinned one last)
-        groups.append((g, _shapes([notes[i][2] for i in g], choices=[pinned(i) for i in g]) if g else [()]))
+        shapes = _shapes([notes[i][2] for i in g], keep=48 if prefer else 24, choices=[pinned(i) for i in g], tuning=tuning) if g else [()]
+        groups.append((g, shapes, [own_cost(g, s) for s in shapes]))
     if not groups:
         return []
-    cost = [_shape_cost(s) for s in groups[0][1]]
+    cost = list(groups[0][2])
     hands = [_place(None, _reach(s)) for s in groups[0][1]]  # the index finger's fret (None: not placed yet)
     back = []
     for k in range(1, len(groups)):
         new, ptr, new_hands = [], [], []
-        for s in groups[k][1]:
+        for s, sc in zip(groups[k][1], groups[k][2]):
             reach = _reach(s)
             best, arg, at = None, 0, None
             for j, c in enumerate(cost):
@@ -197,7 +214,7 @@ def fingering(notes, fixed=None):
                 v = c + move + (1.0 if move > 0 else 0.0)  # a shift costs its frets and a little more
                 if best is None or v < best:
                     best, arg, at = v, j, p
-            new.append(best + _shape_cost(s))
+            new.append(best + sc)
             ptr.append(arg)
             new_hands.append(at)
         cost, hands = new, new_hands
@@ -209,11 +226,11 @@ def fingering(notes, fixed=None):
         j = back[k - 1][j]
         pick[k - 1] = j
     out = [None] * len(notes)
-    for (g, shapes), j in zip(groups, pick):
+    for (g, shapes, _), j in zip(groups, pick):
         if not g:
             continue
         for i, (s, f) in zip(g, shapes[j]):
-            out[i] = (len(TUNING) - s, f)
+            out[i] = (n_str - s, f)
     return out
 
 
@@ -251,18 +268,46 @@ def song_of(section):
     return section.get("song_id") or Path(section["record"]).stem
 
 
-def section_notes(section, song_id=None, lead=0.0, part="all", corrections=None):
+def section_notes(section, song_id=None, lead=0.0, part="all", corrections=None, mode=None):
     """The Section's notes (first_note - lead .. end) with their fingering and the owner's corrections
-    (notes.corrections.json: they win over the model), or None if the song isn't transcribed.
-    part: "all", or "top" (the top line only, its own fingering; notes the owner touched always stay).
-    -> {"notes": [{"id", "t", "d", "midi", "amp", "string", "fret", "tech", "edited", "added"}], "from", "to"}."""
+    (notes.corrections.json: they win), or None if the song has neither a tab nor a transcription.
+    A real tab (tabs.py: imported from a Guitar Pro or MusicXML file, D107) wins over the AUTO guess.
+    part: "all", or "top" (an AUTO guess's top line only, its own fingering; notes the owner touched stay).
+    mode: "recorded" (the record's tuning and shapes) or "mine" (fingered on the owner's seven-string);
+    default: the song's choice (tabs.settings), else "recorded" for a real tab and "mine" for AUTO.
+    -> {"notes": [{"id", "t", "d", "midi" (the record's pitch), "amp", "string" (1 = high E .. 7 = low B,
+    the owner's string), "fret", "tech", "techs", "edited", "added", ...}], "from", "to", "source": "file"|"auto",
+    "mode", "tuning" (the record's: tabs.song_tuning), "plan" (tabs.as_recorded), "score" (the drawn bars,
+    a real tab's only: an AUTO one is drawn on the beat grid by the caller)}.
+    Each note's "di" is the pitch the owner's guitar makes at its string and fret (B E A D G B E, the plan's
+    retune in "recorded" mode): "midi" minus the plan's shift as recorded, "midi" itself in "mine"."""
+    sn = _section_notes(section, song_id, lead, part, corrections, mode)
+    if sn is not None:
+        tuned = list(tabs.OWNER)
+        if sn["mode"] == "recorded":
+            for st, _, to in (sn.get("plan") or {}).get("retune", []):
+                tuned[st - 1] = to
+        for x in sn["notes"]:
+            s_ = x.get("string")
+            x["di"] = tuned[s_ - 1] + x["fret"] if s_ and 1 <= s_ <= len(tuned) and x.get("fret") is not None else None
+    return sn
+
+
+def _section_notes(section, song_id, lead, part, corrections, mode):
     song_id = song_id or song_of(section)
+    tab = tabs.load(song_id)
+    st = tabs.settings(song_id)
+    tun = tabs.song_tuning(song_id, tab)
+    plan = tabs.as_recorded(tun["strings"]) or {"offset": 0, "shift": 0, "retune": [], "unused": []}
+    mode = mode or st.get("mode") or ("recorded" if tab else "mine")
+    a = float(section.get("first_note", section["cue"])) - lead
+    b = float(section["end"])
+    c = load_corrections(song_id) if corrections is None else corrections
+    if tab is not None:
+        return _file_notes(tab, a, b, c, mode, tun, plan)
     n = cached(song_id)
     if n is None:
         return None
-    c = load_corrections(song_id) if corrections is None else corrections
-    a = float(section.get("first_note", section["cue"])) - lead
-    b = float(section["end"])
     sel = [x for x in n["notes"] if a - 0.001 <= x[0] < b]
     ids = [note_id(x[0], x[2]) for x in sel]
     edits = resolve(c, sel)
@@ -276,21 +321,128 @@ def section_notes(section, song_id=None, lead=0.0, part="all", corrections=None)
             continue
         t, d, m, amp = x[:4]
         if e is not None and e.get("string"):
-            m = midi_at(e["string"], e["fret"])
+            m = edit_midi(e)
         rows.append((t, d, m, amp, nid, e, False))
     for x in c.get("added") or []:
         if a - 0.001 <= x["t"] < b:
-            rows.append((x["t"], x["d"], midi_at(x["string"], x["fret"]), 0.6, x["id"], x, True))
+            rows.append((x["t"], x["d"], edit_midi(x), 0.6, x["id"], x, True))
     rows.sort(key=lambda r: (r[0], r[2]))
     if part == "top":
         top = set(top_line([list(r[:4]) for r in rows]))
         rows = [r for i, r in enumerate(rows) if i in top or r[5] is not None]
-    fixed = {i: (r[5]["string"], r[5]["fret"]) for i, r in enumerate(rows) if r[5] is not None and r[5].get("string")}
-    fing = fingering([list(r[:4]) for r in rows], fixed)
-    return {"from": a, "to": b, "notes": [{"id": nid, "t": t, "d": d, "midi": m, "amp": amp,
-                                            "string": f[0] if f else 0, "fret": f[1] if f else -1,
-                                            "tech": (e or {}).get("tech", ""), "edited": e is not None, "added": added}
-                                           for (t, d, m, amp, nid, e, added), f in zip(rows, fing)]}
+    # the record's own tuning, high string first: only a known one (an assumed E standard isn't the record's),
+    # and only if it can sound every note heard (a note under its low string says the tuning is wrong)
+    lowest = min(tun["strings"]) if tun["strings"] else 0
+    if (mode == "recorded" and tun["strings"] != list(tabs.OWNER) and tun.get("source") != "assumed"
+            and sum(r[2] < lowest for r in rows) <= 0.02 * len(rows)):
+        shown = list(tun["strings"])
+        k = plan["offset"]
+    else:
+        mode, shown, k = "mine", list(tabs.OWNER), 0
+    low_high = tuple(reversed(shown))
+    fixed = {}
+    for i, r in enumerate(rows):
+        e = r[5]
+        if e is not None and e.get("string"):
+            s_on = int(e["string"]) - k
+            if 1 <= s_on <= len(shown) and shown[s_on - 1] + int(e["fret"]) == r[2]:
+                fixed[i] = (s_on, int(e["fret"]))  # set on this tuning: it keeps its place
+    fing = fingering([list(r[:4]) for r in rows], fixed, tuning=low_high)
+    return {"from": a, "to": b, "source": "auto", "mode": mode, "tuning": tun, "plan": plan, "shown": shown, "first": k + 1,
+            "score": None,
+            "notes": [{"id": nid, "t": t, "d": d, "midi": m, "amp": amp,
+                       "string": f[0] + k if f else 0, "fret": f[1] if f else -1,
+                       "tech": (e or {}).get("tech", ""), "techs": [(e or {}).get("tech")] if (e or {}).get("tech") else [],
+                       "edited": e is not None, "added": added}
+                      for (t, d, m, amp, nid, e, added), f in zip(rows, fing)]}
+
+
+def edit_midi(e):
+    """The pitch an edit (or an added note) asks for: its own midi when it was made on another tuning,
+    else its string and fret on the owner's seven-string."""
+    if e.get("midi") is not None:
+        return int(e["midi"])
+    return midi_at(e["string"], e["fret"])
+
+
+def _file_notes(tab, a, b, c, mode, tun, plan):
+    """section_notes for a real tab: its notes in [a, b) on the record's clock, the owner's edits on top."""
+    sc = tabs.section_score(a, b, tab, mode=mode, fingering=_finger_high_first)
+    edits = c.get("edits") or {}
+    k = sc["offset"]
+    shown = sc["tuning"]
+    keep, by_id = [], {}
+    for x in sc["notes"]:
+        if not a - 0.001 <= x["t"] < b:
+            continue
+        e = edits.get(x["id"])
+        if e is not None and e.get("del"):
+            continue
+        x = {**x, "amp": 0.8, "edited": e is not None, "added": False}
+        if e is not None and e.get("string"):
+            m = edit_midi(e)
+            s_on = int(e["string"]) - k
+            if 1 <= s_on <= len(shown) and shown[s_on - 1] + int(e["fret"]) == m:
+                x["string"], x["fret"] = int(e["string"]), int(e["fret"])
+            else:
+                pos = [(i + 1 + k, m - o) for i, o in enumerate(shown) if 0 <= m - o <= FRETS]
+                x["string"], x["fret"] = min(pos, key=lambda q: abs(q[0] - x["string"])) if pos else (0, -1)
+            x["midi"] = m
+        if e is not None and "tech" in e:
+            x["tech"] = e["tech"]
+            x["techs"] = [e["tech"]] if e["tech"] else []
+        keep.append(x)
+        by_id[x["id"]] = x
+    for x in c.get("added") or []:
+        if a - 0.001 <= x["t"] < b:
+            m = edit_midi(x)
+            keep.append({"id": x["id"], "t": x["t"], "d": x["d"], "midi": m, "amp": 0.6, "string": int(x["string"]),
+                         "fret": int(x["fret"]), "tech": x.get("tech", ""), "techs": [x["tech"]] if x.get("tech") else [],
+                         "edited": True, "added": True})
+    keep.sort(key=lambda x: (x["t"], -x["string"]))
+    # the drawn bars follow the edits: a moved note shows its new fret, a deleted one goes, an added one joins its beat
+    for bar in sc["bars"]:
+        for beat in bar["beats"]:
+            ns = []
+            for n in beat["notes"]:
+                if n["id"] in by_id:
+                    x = by_id[n["id"]]
+                    n = {**n, "s": x["string"], "f": x["fret"], "edited": x["edited"]}
+                    if x["edited"] and "tech" in (edits.get(n["id"]) or {}):
+                        n["techs"] = list(x["techs"])
+                elif (edits.get(n["id"]) or {}).get("del"):
+                    continue
+                ns.append(n)
+            beat["notes"] = ns
+            beat["rest"] = beat["rest"] and not ns
+    for x in keep:
+        if not x["added"]:
+            continue
+        bar = next((bb for bb in sc["bars"] if bb["t0"] - 1e-3 <= x["t"] < bb["t1"]), None)
+        if bar is None:
+            continue
+        beat = min(bar["beats"], key=lambda bt: abs(bt["t"] - x["t"]), default=None)
+        n = {"id": x["id"], "s": x["string"], "rs": x["string"] - k, "f": x["fret"], "tie": False, "techs": x["techs"],
+             "bend": 0.0, "midi": x["midi"], "edited": True, "added": True}
+        if beat is not None and abs(beat["t"] - x["t"]) <= 0.06:
+            beat["notes"] = [m for m in beat["notes"] if m["s"] != n["s"]] + [n]
+            beat["rest"] = False
+        else:
+            span = (bar["t1"] - bar["t0"]) or 1.0
+            xf = (x["t"] - bar["t0"]) / span
+            bar["beats"].append({"x": round(xf, 5), "q": xf * 4, "t": x["t"], "value": 16, "dots": 0, "tup": 0, "rest": False,
+                                 "grace": False, "voice": 2, "techs": [], "notes": [n], "nb": 0, "g": -1, "bl": 0, "br": 0})
+            bar["beats"].sort(key=lambda bt: bt["x"])
+    return {"from": a, "to": b, "source": "file", "mode": sc["mode"], "tuning": tun, "plan": plan, "shown": shown,
+            "first": k + 1, "notes": keep,
+            "score": {"bars": sc["bars"], "strings": sc["strings"], "labels": sc["labels"], "first": k + 1},
+            "file": tab.get("file", ""), "track_name": tab.get("track_name", ""),
+            "align": {key: (tab.get("align") or {}).get(key) for key in ("offset", "scale", "error_ms", "found", "method")}}
+
+
+def _finger_high_first(rows, tuning_high_first, prefer):
+    """fingering() on a tuning given high string first, prefer as string numbers (1 = high)."""
+    return fingering(rows, tuning=tuple(reversed(tuning_high_first)), prefer=prefer)
 
 
 # ---------------------------------------------------------------- the owner's corrections (Live Tab, Phase 1)
@@ -363,24 +515,27 @@ def edit(c, nid, **change):
         if change.get("delete"):
             rows.remove(row)
             return c
-        row.update({k: v for k, v in change.items() if k in ("string", "fret", "tech", "d")})
+        row.update({k: v for k, v in change.items() if k in ("string", "fret", "tech", "d", "midi")})
         return c
     e = dict(c.setdefault("edits", {}).get(nid) or {})
     if change.get("delete"):
         e = {"del": True}
     else:
         e.pop("del", None)
-        e.update({k: v for k, v in change.items() if k in ("string", "fret", "tech")})
+        e.update({k: v for k, v in change.items() if k in ("string", "fret", "tech", "midi")})
     c["edits"][nid] = e
     return c
 
 
-def add(c, t, string, fret, d=0.25, tech=""):
-    """A note the model missed. -> its id."""
+def add(c, t, string, fret, d=0.25, tech="", midi=None):
+    """A note the model missed (midi: its pitch, when it was set on a tuning other than the owner's). -> its id."""
     rows = c.setdefault("added", [])
     nid = f"a{float(t):.3f}:{int(string)}"
     rows[:] = [x for x in rows if x["id"] != nid]
-    rows.append({"id": nid, "t": round(float(t), 3), "d": float(d), "string": int(string), "fret": int(fret), "tech": tech})
+    row = {"id": nid, "t": round(float(t), 3), "d": float(d), "string": int(string), "fret": int(fret), "tech": tech}
+    if midi is not None:
+        row["midi"] = int(midi)
+    rows.append(row)
     rows.sort(key=lambda x: x["t"])
     return nid
 
@@ -462,6 +617,10 @@ def main(argv):
             return 1
         print(ascii_tab(sn))
         return 0
+    if args and args[0] in ("tracks", "import", "align") and len(args) >= 2:
+        # tabs.py reads Guitar Pro through PyGuitarPro, in its own uv environment (not basic-pitch's)
+        here = Path(__file__).resolve().parent
+        return subprocess.run(["uv", "run", "--quiet", str(here / "tabs.py"), *args], cwd=here).returncode
     print(__doc__.split("\n\n")[-1])
     return 2
 

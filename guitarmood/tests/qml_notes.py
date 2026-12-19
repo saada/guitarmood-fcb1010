@@ -1,18 +1,23 @@
 """Run by test_notes in its own process (a QGuiApplication, offscreen): NotesPanel.qml on a fake
 notesView, driven with real mouse clicks and keys. Since D96 a note has no MouseArea of its own: the
-lane picks the nearest note on the string under the pointer. Prints the notesView calls and the
-panel's selection after each step as JSON."""
+system under the pointer picks the nearest note on the string. Since D107 the tab is drawn as
+Guitar Pro lays it out (systems of bars, an AUTO guess quantized onto the bars here): the panel's
+notePoint() / timePoint() / headPoint() say where a note, a time or a bar's number is. Prints the
+notesView calls and the panel's selection after each step as JSON."""
 
 import json
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QPoint, QPointF, QTimer, QUrl, Qt, Signal, Slot
+from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, Property, QMetaObject, QObject, QPoint, QPointF, QTimer, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickView
 from PySide6.QtTest import QTest
 
-NOTES = [  # id, t, string (1 = high e), fret; two on the G string 0.1 s apart (24 px at 240 px/s)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the rig repo: tabs.py lays the bars out
+import tabs  # noqa: E402
+
+NOTES = [  # id, t, string (1 = high e), fret; two on the G string 0.1 s apart (a 16th here)
     {"id": "a", "t": 1.0, "d": 0.2, "string": 3, "fret": 2},
     {"id": "b", "t": 1.1, "d": 0.2, "string": 3, "fret": 4},
     {"id": "c", "t": 1.5, "d": 0.2, "string": 1, "fret": 12},
@@ -27,11 +32,18 @@ class FakeNotes(QObject):
     def __init__(self):
         super().__init__()
         self.calls = []
+        tab = [dict(n, tech="", marks=[], midi=tabs.OWNER[n["string"] - 1] + n["fret"]) for n in NOTES]
+        drawn = tabs.cb_map(tabs.layout(tabs.auto_score(tab, [0.0, 2.0], 4.0)), [0.0, 2.0], 4.0)
         self._state = {"part": "all", "techs": [""], "status": "", "message": "", "listening": -1,
                        "section": {"name": "Test riff", "from": 0.0, "to": 4.0, "first_note": 1.0, "speed": 1.0,
                                    "bars": [0.0, 2.0], "verified": [False, False], "all_verified": False,
                                    "loop": None, "loop_bars": None, "weak": [], "marks": [], "weak_passes": 8,
-                                   "pass": None, "notes": [dict(n, tech="", marks=[]) for n in NOTES]}}
+                                   "pass": None, "notes": tab, "source": "auto", "mode": "mine",
+                                   "tuning": {"strings": list(tabs.OWNER), "name": "B standard (7)", "labels": tabs.labels(tabs.OWNER),
+                                              "source": "songs.csv"},
+                                   "plan": {"offset": 0, "shift": 0, "retune": [], "unused": []}, "pitch_st": None,
+                                   "score": {"bars": drawn, "strings": 7, "labels": tabs.labels(tabs.OWNER), "first": 1,
+                                             "tuning": list(tabs.OWNER), "source": "auto"}}}
 
     @Property("QVariantMap", notify=changed)
     def state(self):
@@ -118,12 +130,16 @@ def find(item, name):
 lane = find(root, "notes-lane")
 
 
+def call(name, *args):
+    return QMetaObject.invokeMethod(root, name, Qt.DirectConnection, Q_RETURN_ARG("QVariant"), *[Q_ARG("QVariant", a) for a in args])
+
+
 def at(t, string, dx=0.0):
-    """Where the note at time t on this string sits in the window (dx: px right of its centre)."""
-    names_w, play_x = lane.property("namesW"), lane.property("playX")
-    x = names_w + play_x + (t - root.property("viewT")) * root.property("pps") + dx
-    y = lane.property("headH") + lane.property("gap") * (string - 0.5)
-    return lane.mapToScene(QPointF(x, y)).toPoint()
+    """Where the note at time t on this string sits in the window (dx: px right of its centre): its own
+    place when a note is there, else that time's place on the string."""
+    hit = next((n for n in NOTES if abs(n["t"] - t) < 1e-6 and n["string"] == string), None)
+    p = call("notePoint", hit["id"]) if hit else call("timePoint", t, string)
+    return QPointF(p.x() + dx, p.y()).toPoint()
 
 
 def record(name, then):
@@ -171,9 +187,7 @@ def step8():  # a fret typed: the picked note takes it
 
 
 def step9():  # bar 1's head: its number loops it, then ♪ and ✓ right by it
-    head_y = lane.property("headH") / 2
-    x0 = lane.property("namesW") + lane.property("playX") + (0.0 - root.property("viewT")) * root.property("pps")
-    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, lane.mapToScene(QPointF(x0 + 8, head_y)).toPoint())
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, call("headPoint", 0).toPoint())
     for name in ("bar-listen-0", "bar-verify-0"):
         b = find(root, name)
         QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, b.mapToScene(QPointF(b.width() / 2, b.height() / 2)).toPoint())

@@ -25,7 +25,8 @@ What each panel shows:
                   five weeks, click/trainer/guide on, weak spots from 8 passes' notes files
   plan            TODAY'S PLAN built from that library and log
   phone           SHORTS -> PHONE with the remote on (127.0.0.1, a random port)
-  notes           the current Section's tab (a cached notes.json: 16ths over 20 bars), bars, marks
+  notes           the current Section's real tab (D107: the bench riff, C standard, laid on SIMULATED notes)
+  notes-auto      the same Section's AUTO guess (a cached notes.json: 16ths over 20 bars), bars, marks
   takes           four Takes of the current Section (a keeper, a rendered Short with a failed QC, a
                   dropped Angle) plus the d75 songs' Takes
   short           the keeper's SHORT preview: 9 QC checks (fails, warns, long details), 6 shot frames
@@ -188,6 +189,7 @@ def panels(root):
     for name in ("shorts", "plan", "notes", "takes", "cameras", "pipeline", "progress", "getstarted", "history",
                  "drops", "fcb", "guitars", "vibe"):
         out[name] = {"GUITARMOOD_PANEL": name}
+    out["notes-auto"] = {"GUITARMOOD_PANEL": "notes", "GUITARMOOD_NO_TAB": "1"}  # the AUTO guess (D107)
     out["phone"] = {"GUITARMOOD_PANEL": "phone", "GUITARMOOD_REMOTE": "1"}
     out["short"] = {"GUITARMOOD_SHORT": str(keeper)}
     out["short-confirm"] = {"GUITARMOOD_SHORT": str(keeper), "GUITARMOOD_SHORT_CONFIRM": "1"}
@@ -222,7 +224,7 @@ def panels(root):
     out["learn-home"] = {"GUITARMOOD_PANEL": "learn-home"}
     out["setup"] = {"GUITARMOOD_PANEL": "setup"}
     out["board-chips"] = {"GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-all.json")}  # every health part warns
-    order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
+    order = ["board", "shorts", "plan", "phone", "notes", "notes-auto", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
              "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "highway", "highway-results", "doctor", "doctor-stop", "tone", "tone-page",
              "done-finishing", "done-recap", "learn-home", "setup", "board-chips"]
@@ -416,6 +418,15 @@ def _shorts_tree(p, now):
         t += beat / 4
     _json(rec / "stems" / SONG_ID / "notes.json", {"version": 1, "song": SONG_ID, "settings": {"SIMULATED": True},
                                                    "stem_lag": 0.0, "made": now, "seconds": 0.0, "notes": notes})
+    # a real tab for the song (D107): the bench riff (C standard, repeats, a tempo change), laid by tabs.align on
+    # SIMULATED notes of it played from the current Section's first note. GUITARMOOD_NO_TAB=1 shows the AUTO view.
+    import tabs
+    tab = json.loads((Path(__file__).resolve().parents[3] / "tests/fixtures/d107-riff.tab.json").read_text())
+    lead = float(secs[CURRENT]["first_note"])
+    played = [[round(lead + a["ts"] * 1.01, 4), 0.2, a["midi"], 0.6] for k, a in enumerate(tabs.attacks(tab)) if k % 5]
+    tab["align"] = tabs.align(tab, played, beats)
+    _json(rec / "stems" / SONG_ID / "tab.json", tab)
+    _json(rec / "stems" / SONG_ID / "tab.settings.json", {"mode": "recorded", "track_name": tab["track_name"]})
 
     # 40 passes over five weeks, slower to faster, and 8 passes' notes files (weak spots on bars 3 and 6)
     log = []

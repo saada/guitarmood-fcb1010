@@ -1,0 +1,11 @@
+tuning,strings,as_recorded_strings,pitch_shift_st,retune,notes,same_pitch_both_ways,lowest_note,below_owner_low_B,mine_max_fret,mine_mode
+E standard,6,1-6,0,,107,107,E,0,15,mine
+Eb standard,6,1-6,-1,,107,107,Eb,0,14,mine
+D standard,6,1-6,-2,,107,107,D,0,13,mine
+C# standard,6,1-6,-3,,107,107,C#,0,17,mine
+C standard,6,1-6,-4,,107,107,C,0,16,mine
+B standard,6,1-6,-5,,107,107,B,0,15,mine
+Drop D,6,1-6,0,s6:E->D,107,107,D,0,15,mine
+Drop C,6,1-6,-2,s6:E->D,107,107,C,0,13,mine
+B standard (7),7,1-7,0,,107,107,E,0,15,mine
+A standard (7),7,1-7,-2,,107,107,D,0,13,mine
