@@ -4815,7 +4815,10 @@ GuitarMood suite passes (679 tests), with the six now in `audit/run.py MIGRATED`
   with room, else the name with the SAVE buttons and BACKING REMOVES under them, so SAVE is on screen at
   every size. Between them, the Sections, waveform, ruler, transport, exact markers and Ask Claude take
   the spare height with the waveform growing into it when they fit, and scroll with the waveform at its
-  minimum (110 to 200 px) when they don't. 1920x540 fits without scrolling; 640x400 and 800x500 scroll.
+  minimum (110 to 200 px) when they don't. The waveform grows only to 35 % of the window or 320 px
+  (scaled), whichever is less: uncapped it was ~700 px tall on a 960x1080 tile, which made nothing easier
+  to mark. Past the cap, the spare height is calm space under the status line, with the controls kept
+  right below the waveform. 1920x540 fits without scrolling; 640x400 and 800x500 scroll.
   HEAR goes beside the transport with room and under it without; the marker cards are a UiGrid (3, 2
   or 1 across), each with its caption over its time and buttons. On the waveform, FIRST NOTE's tag
   reaches right into the Section and END's left, kept inside the waveform (END's drops a row when the
@@ -4888,8 +4891,8 @@ GuitarMood suite passes (679 tests), with the six now in `audit/run.py MIGRATED`
 **Conclusion.** The recipe holds for big panels as well as small: 3,002 hard and 136 soft findings to 0
 and 0, every panel 100 at every size, nothing under 11 px, and SAVE, NEXT UP and Close always on screen.
 What made STUDIO work at 640x400 isn't shrinking: it's pinning what you act with (title, SAVE) and letting
-what you look at (the waveform and its controls) scroll, then giving the waveform every spare pixel on a
-big screen. Next in D93's order: takes, shorts, short and short-confirm, film, then the others' share.
+what you look at (the waveform and its controls) scroll, then letting the waveform grow on a big screen,
+but only to about a third of the window. Next in D93's order: takes, shorts, short and short-confirm, film, then the others' share.
 
 **Not measured.** As D93: offscreen sizes and QT_SCALE_FACTOR=2 stand in for Hyprland tiles and a 4K
 panel (no fractional scale), and the owner's eye and touch are still to come. The matrix renders each

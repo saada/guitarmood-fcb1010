@@ -15,8 +15,8 @@ import QtQuick.Layouts
 //     SAVE & PRACTICE stay pinned at the foot, on one line with room or two without, so SAVE is
 //     always on screen.
 //   - between them: the Sections, the waveform, the ruler, the transport, the exact markers and
-//     Ask Claude. With room the waveform takes every spare pixel; on a short window they scroll, the
-//     waveform at its minimum height. The marker cards and HEAR reflow (UiGrid, a wrapping row).
+//     Ask Claude. With room the waveform grows, up to about a third of the window (waveCap), and the
+//     rest is calm space at the foot; on a short window they scroll, the waveform at its minimum height. The marker cards and HEAR reflow (UiGrid, a wrapping row).
 Rectangle {
     id: view
     signal close()
@@ -130,6 +130,9 @@ Rectangle {
     // ---------------------------------------------------------------- layout, per breakpoint
     readonly property bool sideSongs: width >= 1100                              // the songs in a column
     readonly property real waveMin: Math.max(Ui.dp(110), Math.min(Ui.dp(200), height * 0.25))
+    // with room the waveform grows, but only to about a third of the window: past that it's no easier to
+    // mark, so the rest is calm space under the controls (a 960x1080 tile had a 700 px wave)
+    readonly property real waveCap: Math.max(waveMin, Math.min(Ui.dp(320), height * 0.35))
     function backingHue(state) {
         return ({ ready: Ui.c.green, failed: Ui.c.red, running: Ui.c.yellow, paused: Ui.c.orange, waiting: Ui.c.yellow })[state] || Ui.c.muted
     }
@@ -314,7 +317,9 @@ Rectangle {
                     id: middle
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.preferredHeight: 0                  // the space left between the top and the foot
+                    Layout.preferredHeight: 0                  // the space left between the top and the foot,
+                    Layout.maximumHeight: middle.body.implicitHeight + view.waveCap - view.waveMin + 2  // up to the waveform's cap
+                    Layout.verticalStretchFactor: 1000         // it takes the spare height first, the calm space below the rest
                     fill: view.middleFits    // it all fits: the waveform takes what's spare
                     onHeightChanged: Qt.callLater(view.checkFit)
                     Connections { target: middle.body; function onImplicitHeightChanged() { Qt.callLater(view.checkFit) } }
@@ -343,6 +348,7 @@ Rectangle {
                         Layout.fillHeight: true
                         Layout.preferredHeight: view.waveMin
                         Layout.minimumHeight: view.waveMin
+                        Layout.maximumHeight: view.waveCap
                         readonly property real tagH: Math.ceil(tagMetrics.height) + Ui.gapXs
                         function tx(t) { return (t - view.viewStart) / Math.max(0.001, view.viewEnd - view.viewStart) * width }
                         function xt(x) { return view.viewStart + x / Math.max(1, width) * (view.viewEnd - view.viewStart) }
@@ -692,6 +698,7 @@ Rectangle {
                                                            : "Click the waveform to play from there · Space plays/pauses · wheel zooms · drag the markers")
                     color: view.end - view.first > 55 && view.hasDraft && !studio.message ? Ui.c.orange : Ui.c.dark_foreground
                 }
+                Item { Layout.fillHeight: true; Layout.verticalStretchFactor: 1 }  // calm space once the waveform is at its cap
             }
 
             UiText {  // no song picked
