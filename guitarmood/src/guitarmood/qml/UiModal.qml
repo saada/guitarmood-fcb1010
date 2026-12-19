@@ -33,6 +33,9 @@ import QtQuick.Layouts
 // footerRole: the footer line's UiText role ("caption"; "body" for a question that must be read,
 // an "upload anyway?"). footerInline: true puts the status line left of the actions on one row
 // while they take under 60 % of it (a short window's height).
+// page (D105): the panel is a mode's page, not a sheet. It fills the slot Main.qml gives it (between
+// the mode bar and the foot strip) with no scrim and no card edge, and its Close reads "Back", since
+// it goes back one level. closable: false on a mode's own root page (FILM's pre-flight, TONE).
 // The Escape shortcut stays in Main.qml, next to the panel's open flag.
 Rectangle {
     id: modal
@@ -51,16 +54,19 @@ Rectangle {
     property color accent: Ui.c.accent    // the title's colour stripe
     property bool dismissOnScrim: false   // a click outside the card closes it
     property bool alignTop: false         // the card near the top, not centred
+    property bool page: false             // a mode's page (D105): fills its slot, no scrim, Close reads Back
+    // the layout audit judges a page's actions as a panel's (audit/lint.py); a mode's root page has no Back
+    property var audit: page ? (closable ? "page" : "page-root") : null
     default property alias body: scroll.content
     property alias tools: toolsFlow.data
     property alias actions: actionsFlow.data
-    readonly property bool full: Ui.level === 0 || Ui.short || Ui.narrow
+    readonly property bool full: page || Ui.level === 0 || Ui.short || Ui.narrow
     readonly property alias card: card
     readonly property alias scroller: scroll
     signal close()
     signal cardClicked()
 
-    color: Qt.alpha(Ui.c.darker_background, 0.94)
+    color: page ? Ui.c.background : Qt.alpha(Ui.c.darker_background, 0.94)
     MouseArea {  // the board under it stays put; outside the card, a click can close it
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
@@ -83,7 +89,9 @@ Rectangle {
         border.width: modal.full ? 0 : Ui.line
         border.color: Ui.c.selection
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: modal.cardClicked() }  // a click on the card stays in it
-        QtObject { id: pad; readonly property real x: modal.full ? Ui.margin : Ui.gapXl; readonly property real y: modal.full ? Ui.margin : Ui.gapL }
+        QtObject { id: pad  // a page sits inside the window's margin already
+                   readonly property real x: modal.page ? 0 : modal.full ? Ui.margin : Ui.gapXl
+                   readonly property real y: modal.page ? Ui.gapXs : modal.full ? Ui.margin : Ui.gapL }
 
         ColumnLayout {
             id: col
@@ -107,11 +115,12 @@ Rectangle {
                 UiButton {
                     visible: modal.closable
                     Layout.alignment: Qt.AlignTop
-                    text: Ui.narrow ? "" : modal.closeText
-                    icon: Ui.narrow ? "✕" : ""
+                    readonly property string word: modal.page ? "Back" : modal.closeText
+                    text: Ui.narrow ? "" : word
+                    icon: modal.page ? "◂" : Ui.narrow ? "✕" : ""
                     hint: "Esc"
                     action: true
-                    Accessible.name: modal.closeText
+                    Accessible.name: word
                     onClicked: modal.close()
                 }
             }

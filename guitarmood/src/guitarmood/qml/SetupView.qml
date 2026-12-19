@@ -40,6 +40,7 @@ Item {
     // ------------------------------------------------ one row of the checklist
     component StepRow: Rectangle {
         id: sr
+        property var audit: ["action-hidden"]  // a list row, reached by scrolling to it (README-UI.md, the layout audit)
         property var r: ({})
         property int idx: 0
         readonly property bool here: idx === setup.shown

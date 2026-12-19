@@ -10,7 +10,10 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline|setlist|pitch|tone  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=NAME             open that place (Main.qml open(), D105): a mode (play|learn|film|tone,
+                                    learn-home, learn-stage), a page (shorts = practice options, studio, notes,
+                                    progress, pipeline, takes, cameras, setup = getstarted, drops, fcb), doctor (its sheet),
+                                    or a sheet (guitars|history|pitch|setlist|plan|phone);  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
                                     GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
   GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
@@ -62,6 +65,15 @@ APP_ID = "guitarmood"
 FLUSH_MS = 33
 LAND_MS = 2  # a press's burst (its address, then what the rig got) lands before the board redraws
 HERE = Path(__file__).resolve().parent
+
+
+def views(qml=None):
+    """Which mountable views are in qml/ (D105): Main.qml loads ToneView, SessionRecap and HighwayView
+    when their file is there, and falls back to VIBE, nothing and LearnStage when it isn't. (The doctor,
+    D103, is always there: HelpLayer.qml.)"""
+    qml = Path(qml or HERE / "qml")
+    return {"doctor": (qml / "DoctorView.qml").is_file(), "tone": (qml / "ToneView.qml").is_file(),
+            "recap": (qml / "SessionRecap.qml").is_file(), "highway": (qml / "HighwayView.qml").is_file()}
 
 
 def current_preset(st):
@@ -224,7 +236,7 @@ class Bridge(QObject):
         except Exception:  # noqa: BLE001 - the panel shows the rest
             pedal = {}
         self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(), "coach": coach, "plan": plan,
-                         "pedal": pedal, "name": next((x["name"] for x in sections if x["id"] == cur), ""),
+                         "pedal": pedal, "playing": bool(getattr(router, "practice", None) and router.practice.on), "name": next((x["name"] for x in sections if x["id"] == cur), ""),
                          "text": text if text is not None else self._shortsv.get("text", "")}
         self._shortsv["stage"] = learn_view(self._shortsv)  # LEARN's practice stage, read from 2 m (D99)
         p = getattr(router, "practice", None)  # what changes a practice switch's job right now (the foot strip)
@@ -1038,6 +1050,7 @@ def run():
     app.setFont(QFont(bridge.font))
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("rig", bridge)
+    engine.rootContext().setContextProperty("views", views())  # the other agents' views Main.qml mounts, when there (D105)
     studio = Studio(stop_practice=lambda: bridge.shortsAction("stop", ""), after_save=lambda: bridge._refresh_shorts(""),
                     playing=bridge.playing_sound)
     engine.rootContext().setContextProperty("studio", studio)
@@ -1131,8 +1144,8 @@ def run():
     sig_note = QSocketNotifier(sig_r.fileno(), QSocketNotifier.Type.Read, app)
     sig_note.activated.connect(lambda *_: sig_r.recv(64))
     app._signal_wakeup = (sig_r, sig_w, sig_note)  # kept alive with the app
-    if os.environ.get("GUITARMOOD_PANEL") == "guitars":  # tests / snapshots: open the guitar panel
-        engine.rootObjects()[0].setProperty("guitarsOpen", True)
+    # tests / snapshots: open a place by its name (Main.qml's open(): a mode, a page, a sheet; D105)
+    panel = os.environ.get("GUITARMOOD_PANEL", "")
     if job := os.environ.pop("GUITARMOOD_VIBE_INSTALL", ""):  # scripted: press "Install & play it" for this job once live
         def install_when_live():
             if bridge.status.get("engine") in ("live", "demo"):
@@ -1140,65 +1153,25 @@ def run():
             else:
                 QTimer.singleShot(1000, install_when_live)
         QTimer.singleShot(1000, install_when_live)
-    if os.environ.get("GUITARMOOD_PANEL") == "vibe":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("vibeOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "shorts":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("shortsOpen", True)
     if os.environ.get("GUITARMOOD_REMOTE"):  # tests / snapshots / benches: the phone remote on
         rm.setOn(True)
-    if os.environ.get("GUITARMOOD_PANEL") == "phone":  # tests / snapshots: SHORTS → PHONE
-        win = engine.rootObjects()[0]
-        win.setProperty("shortsOpen", True)
-        shorts_panel = win.findChild(QObject, "shortsPanel")
-        shorts_panel.setProperty("phoneOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "plan":  # tests / snapshots: SHORTS → TODAY'S PLAN
-        win = engine.rootObjects()[0]
-        win.setProperty("shortsOpen", True)
-        win.findChild(QObject, "shortsPanel").setProperty("planOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "film":  # tests / snapshots: FILM IT on the current Section
+    if panel == "film":  # FILM IT on the current Section: FILM comes up with it
         film.filmSection("")
-    if os.environ.get("GUITARMOOD_PANEL") == "drops":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("dropsOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots: the live tab (D78)
-        engine.rootObjects()[0].setProperty("notesOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("historyOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "setlist":  # tests / snapshots: the setlist sheet (L, D93)
-        engine.rootObjects()[0].setProperty("setlistOpen", True)
-    if os.environ.get("GUITARMOOD_TONE_PAGE"):  # tests / snapshots: TONE as the page the TONE mode mounts (D102)
-        win = engine.rootObjects()[0]
-        if (tv := win.findChild(QObject, "toneView")) is not None:
-            tv.setProperty("page", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "pitch":  # tests / snapshots: the PITCH SHIFT sheet (D99)
-        engine.rootObjects()[0].setProperty("pitchOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("progressOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "pipeline":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("pipelineOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "getstarted":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("getStartedOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "doctor":  # tests / snapshots: the DOCTOR sheet
+    elif panel == "doctor":  # the DOCTOR sheet (HelpLayer.qml, D103)
         doc.setOpen(True)
+    elif panel and panel not in ("done", "recap"):  # (those two: DONE FOR TODAY, above)
+        engine.rootObjects()[0].setProperty("route", panel)
     landing = os.environ.get("GUITARMOOD_FIRST_RUN")  # 1: as a first run (tests); else never in a snapshot or audit
-    if gs.firstRun and not os.environ.get("GUITARMOOD_PANEL") and (landing == "1" or (
+    if gs.firstRun and not panel and (landing == "1" or (
             landing is None and not os.environ.get("GUITARMOOD_SNAPSHOT") and not os.environ.get("GUITARMOOD_AUDIT"))):
-        engine.rootObjects()[0].setProperty("getStartedOpen", True)  # a new install lands on SETUP, once
-    if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("fcbOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("notesOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "takes":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("takesOpen", True)
+        engine.rootObjects()[0].setProperty("route", "setup")  # a new install lands on SETUP, once (D103)
     if short_dir := os.environ.get("GUITARMOOD_SHORT"):  # tests / snapshots: a Take's SHORT preview (D77)
         tk.openShort(short_dir)
         if os.environ.get("GUITARMOOD_SHORT_CONFIRM") and tk.state.get("short") and needs_confirm(tk.state["short"]):
             tk.upload(short_dir, False)  # only ever asks: a Short that needs no confirmation isn't pressed
-    if os.environ.get("GUITARMOOD_PANEL") in ("done", "recap"):  # tests / snapshots: DONE FOR TODAY pressed at start (D104)
+    if panel in ("done", "recap"):  # tests / snapshots: DONE FOR TODAY pressed at start (D104)
         QTimer.singleShot(int(os.environ.get("GUITARMOOD_DONE_MS", "200")), lambda: sess.done("button"))
-    if os.environ.get("GUITARMOOD_PANEL") == "cameras":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("camerasOpen", True)
-    if os.environ.get("GUITARMOOD_PANEL") == "studio":  # tests / snapshots
-        engine.rootObjects()[0].setProperty("studioOpen", True)
+    if panel == "studio":  # tests / snapshots: a song in STUDIO
         if song := os.environ.get("GUITARMOOD_STUDIO_SONG"):
             QTimer.singleShot(100, lambda: studio.selectSong(song))
     if os.environ.get("GUITARMOOD_SEARCH") is not None:  # tests / snapshots: open search with this query

@@ -19,6 +19,7 @@ Item {
     readonly property var s: rig.shorts
     readonly property var sections: s && s.sections ? s.sections : []
     readonly property string hear: s && s.hear ? s.hear : "song"
+    property alias page: modal.page  // LEARN's PRACTICE OPTIONS page (Main.qml, D105), not a sheet
     property bool phoneOpen: false  // the phone remote's card (RemoteCard.qml)
     property bool planOpen: false   // TODAY'S PLAN's card (PlanCard.qml, D74)
     readonly property var planSt: s && s.plan ? s.plan : ({})

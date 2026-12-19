@@ -478,6 +478,6 @@ def test_the_way_in_a_free_key_shorts_and_get_started():
         keys += [m.group(2)] if m.group(2) else re.findall(r'"([^"]+)"', m.group(3))
     taken = [k for k in keys if k != "Escape"]
     assert taken.count("I") == 1 and len(taken) == len(set(taken))  # "I" is the PIPELINE's alone
-    assert "pipelineOpen = true" in main and 'action === "pipeline"' in main
+    assert 'onActivated: win.toggle("pipeline")' in main and 'action === "pipeline"' in main  # LEARN's page (D105)
     assert '{ text: "PIPELINE", hint: "I"' in (QML / "ShortsPanel.qml").read_text()  # its key as the button's hint (D94)
     assert any(t["action"] == "pipeline" and t["key"] == "I" for t in onboarding.GOOD_TO_KNOW)

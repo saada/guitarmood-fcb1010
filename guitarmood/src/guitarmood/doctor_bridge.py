@@ -181,7 +181,8 @@ class Doctor(QObject):
         super().__init__(parent)
         self.health, self.bridge, self._clock, self._heard = health, bridge, clock, heard
         self.fixes = fixes if fixes is not None else (default_fixes(bridge, self) if bridge is not None else {})
-        self._slow_fn = slow if slow is not None else gather_slow
+        # GUITARMOOD_HEALTH_STATE (the layout audit, D105): hermetic, so no subprocess or sysfs facts either
+        self._slow_fn = slow if slow is not None else (lambda *a, **k: {}) if os.environ.get("GUITARMOOD_HEALTH_STATE") else gather_slow
         env = os.environ.get("GUITARMOOD_DOCTOR_FACTS")
         self.overrides = dict(overrides or {}) if overrides is not None else (doctor.load_overrides(env) if env else {})
         self.raised = None          # the buffer this doctor raised (a fact: the graph rule words it as ours)

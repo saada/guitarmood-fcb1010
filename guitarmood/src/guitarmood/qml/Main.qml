@@ -2,6 +2,24 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
 
+// GuitarMood's window (experiments D105): one bar, four modes, one strip.
+//
+//   ┌ ModeBar: ● status (→ the doctor) │ PLAY · LEARN · FILM · TONE │ ⌕ Find · guitar · ⚙ SETUP ┐
+//   │ the banner slot: the one thing wrong right now (the pedal not reaching the rig, a warning)   │
+//   │ the mode's page:                                                                            │
+//   │   PLAY   the board (the sound, its pedalboard and record, the setlist)                       │
+//   │   LEARN  LearnHome at the laptop; the stage (and the tab beside it on a big window) while    │
+//   │          the pedal is in the LEARN bank or a loop plays: HighwayView while a loop plays when  │
+//   │          it's there, else LearnStage; pages: options, studio, notes, progress, pipeline       │
+//   │   FILM   FILM IT's pre-flight and Takes; pages: takes (and the Short), cameras              │
+//   │   TONE   ToneView when it's there, else the pedalboard over VIBE                             │
+//   │   pages over any mode: setup (SetupView's checklist), drops, fcb, cameras                   │
+//   └ FootStrip: the FCB as it is under the feet (one height; hidden on a short window's hand pages)┘
+// Sheets (search, history, guitars, pitch shift, the setlist, today's plan, the phone) open over the
+// page, and Esc closes the top one; with none open it goes back one page. The doctor (D103) is its own
+// sheet over everything (HelpLayer.qml: the stage banner and DOCTOR), opened by the status light or D.
+// The pedal's bank picks the mode (rig.state.mode: the router's LEARN and FILM banks, any preset bank
+// PLAY); a click on a mode changes the screen only, never the sound.
 Window {
     id: win
     width: 1400
@@ -24,63 +42,170 @@ Window {
     readonly property string engine: status.engine || "starting"
     readonly property var pitch: status.pitch
     readonly property bool shifted: !!pitch && pitch.st !== 0
+
+    // ------------------------------------------------------------------ the modes and their pages (D105)
+    property string mode: "play"          // play | learn | film | tone: the page on screen
+    property var trail: []                // pages over the mode's root, the one on screen last
+    readonly property string page: trail.length ? trail[trail.length - 1] : ""
+    // LEARN's root: the practice stage while the pedal is in the LEARN bank or a loop plays, its home otherwise.
+    // Back from the stage picks the home; a click on ▶ PRACTISE picks the stage; the pedal arriving resets it.
+    property string learnPick: "auto"     // auto | home | stage
+    readonly property bool practising: !!rig.shorts && (!!rig.shorts.playing || (!!rig.shorts.plan && rig.shorts.plan.state === "running"))
+    readonly property bool learnStage: mode === "learn" && page === ""
+                                       && (learnPick === "stage" || (learnPick === "auto" && (st.mode === "learn" || practising)))
+    readonly property bool learnView: learnStage  // (D99's name: the practice stage is on screen, so no toasts)
+    // the tab beside the stage, on a window big enough for both (the audit: tab and score on screen together)
+    property bool notesBeside: true
+    readonly property bool notesPane: learnStage && notesBeside && Ui.level >= 3 && pageSlot.width >= Ui.dp(1500)
+    // the pages and the mode each belongs to ("" = over whatever mode is on screen)
+    readonly property var homeOf: ({ options: "learn", studio: "learn", notes: "learn", progress: "learn", pipeline: "learn",
+                                     takes: "film", vibe: "tone", cameras: "", setup: "", drops: "", fcb: "" })
+    // the doctor (D103): G's sheet over everything (HelpLayer.qml), opened by the status light, D, the banner
+    readonly property var doc: typeof doctor !== "undefined" ? doctor : null
+    readonly property bool doctorUp: !!doc && doc.open
+    function showDoctor(on) { if (doc) doc.setOpen(on) }
+    // sheets: over the page, never a page of their own
     property bool guitarsOpen: false
     property bool searchOpen: false
-    property bool vibeOpen: false
-    function openVibe(kind, where) { win.vibeOpen = true; vibePanel.openAs(kind, where) }
-    property bool shortsOpen: false
     property bool pitchOpen: false  // PITCH SHIFT: the whole rig up or down, for a record tuned off standard (D99)
-    // The screen follows the pedal (D99): bank 9 turns the board into LEARN's practice stage
-    readonly property bool learnView: st.mode === "learn"
-    property bool studioOpen: false
-    property bool camerasOpen: false
-    property bool takesOpen: false
-    property bool notesOpen: false
-    property bool fcbOpen: false
-    property bool dropsOpen: false  // the drops & cuts log (health.py, drops.py)
     property bool historyOpen: false  // every change, undoable (history.py, D69)
-    property bool getStartedOpen: false  // GET STARTED: the first steps, ticked from disk (onboarding.py, D70)
-    property bool progressOpen: false  // PROGRESS: trends and personal bests from the pass log (progress.py, D72)
-    property bool pipelineOpen: false  // PIPELINE: every song, from imported to a public Short (pipeline.py, D75)
+    property bool setlistOpen: false
+    property bool planOpen: false     // TODAY'S PLAN's whole card (PlanCard)
+    property bool phoneOpen: false    // the phone remote's card (RemoteCard)
+    // DONE FOR TODAY and the recap (D104, SessionRecap.qml): over everything while session.state.phase isn't idle
+    readonly property bool recapUp: sessionRecap.visible
+    readonly property bool anySheet: guitarsOpen || searchOpen || pitchOpen || historyOpen || setlistOpen || planOpen || phoneOpen
+    // the old panels' names still open their place (app.py's GUITARMOOD_PANEL, a GET STARTED step, a key)
+    property string route: ""
+    onRouteChanged: if (route !== "") { const r = route; route = ""; win.open(r) }
+
+    function go(m, p) {  // a mode, and a page in it ("" = its root)
+        if (m === "learn" && !p) learnPick = "auto"
+        mode = m
+        trail = p ? [p] : []
+    }
+    function push(p) {  // a page over the one on screen (a mode's own page brings its mode along)
+        const home = homeOf[p]
+        if (home && home !== mode) { go(home, p); return }
+        const t = trail.filter(x => x !== p)
+        t.push(p)
+        trail = t
+    }
+    function toggle(p) { if (page === p) back(); else push(p) }
+    function pickMode(m) {  // a mode tab clicked: its root, the screen only
+        if (m === "learn") learnPick = mode === "learn" && trail.length === 0 && learnStage ? "home" : "auto"
+        go(m, "")
+    }
+    function back() {  // Esc and every Back: the top sheet, else one page, else LEARN's stage to its home
+        if (doctorUp) { showDoctor(false); return }
+        if (guitarsOpen) { if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") guitarsOpen = false; return }
+        if (searchOpen) { searchOpen = false; return }
+        if (pitchOpen) { pitchOpen = false; return }
+        if (setlistOpen) { setlistOpen = false; return }
+        if (historyOpen) { historyOpen = false; return }
+        if (planOpen) { planOpen = false; return }
+        if (phoneOpen) { phoneOpen = false; return }
+        if (recapUp) { if (sessionRecap.phase === "arming") session.cancel(); return }  // its own buttons say the rest
+        if (page === "options" && shortsPanel.planOpen) { shortsPanel.planOpen = false; return }
+        if (page === "options" && shortsPanel.phoneOpen) { shortsPanel.phoneOpen = false; return }
+        if (page === "takes" && takesPanel.previewOpen) { takes.closeShort(); return }
+        if (trail.length) { trail = trail.slice(0, -1); return }
+        if (learnStage) { learnPick = "home"; return }
+    }
+    function open(name) {  // any place by name: a mode, a page, a sheet
+        if (["play", "learn", "film", "tone"].indexOf(name) >= 0) go(name, "")
+        else if (name === "learn-home") { go("learn", ""); learnPick = "home" }
+        else if (name === "learn-stage") { go("learn", ""); learnPick = "stage" }
+        else if (name === "shorts") go("learn", "options")
+        else if (name === "vibe") openVibe("song", "")
+        else if (name === "film") { go("film", ""); if (filming && !filming.state.open) filming.filmSection("") }
+        else if (name === "drops") push("drops")  // the full log
+        else if (name === "doctor") showDoctor(true)
+        else if (name === "getstarted") push("setup")  // GET STARTED is SETUP's checklist (D103)
+        else if (name === "guitars") guitarsOpen = true
+        else if (name === "history") historyOpen = true
+        else if (name === "pitch") pitchOpen = true
+        else if (name === "setlist") setlistOpen = true
+        else if (name === "search") openSearch()
+        else if (name === "plan") { go("learn", ""); learnPick = "home"; planOpen = true }
+        else if (name === "phone") { go("learn", ""); learnPick = "home"; phoneOpen = true }
+        else if (name === "done" || name === "recap") sessionRecap.done()  // DONE FOR TODAY (it asks first)
+        else if (homeOf[name] !== undefined) push(name)
+    }
+    // VIBE (Claude, a new sound): TONE's root without ToneView, a page over ToneView with it
+    function openVibe(kind, where) { go("tone", views.tone ? "vibe" : ""); vibePanel.openAs(kind, where) }
+
+    // The pedal drives the mode: a press that crosses into another mode's bank brings that mode up,
+    // with its root page (D99's rule, now for all three pedal modes).
+    Connections {
+        target: rig
+        function onStateChanged() {
+            if (rig.state.mode !== win.pedalMode) {
+                win.pedalMode = rig.state.mode
+                win.go(rig.state.mode, "")
+            }
+        }
+    }
+    property string pedalMode: "play"
+    Component.onCompleted: { pedalMode = st.mode || "play"; mode = pedalMode }
+    onPractisingChanged: if (practising && learnPick === "home") learnPick = "auto"  // a loop started: onto the stage
+    // FILM is FILM IT: entering it opens the pre-flight on the current Section; leaving it closes the
+    // pre-flight (a session that's filming goes on, filming.py)
+    readonly property bool filmingNow: !!filming && !!filming.state.session
+                                       && ["starting", "recording", "scoring", "between", "deciding"].indexOf(filming.state.session.state) >= 0
+    function filmFollow() {
+        const root = mode === "film" && page === ""
+        if (root && filming && !filming.state.open) filming.filmSection("")
+        else if (!root && filming && filming.state.open && !filmingNow) filming.close()
+    }
+    onModeChanged: filmFollow()
+    onPageChanged: filmFollow()
+    Connections {  // the pipeline, the phone or the pedal opened FILM IT: FILM comes up
+        target: filming
+        function onStateChanged() { if (filming.state.open && !(win.mode === "film" && win.page === "")) win.go("film", "") }
+    }
+
     function pipelineGo(a) {  // a PIPELINE card's one next action (pipeline.next_action's kinds)
         if (!a || !a.enabled) return
-        if (a.kind === "studio") { pipelineOpen = false; shortsOpen = false; studioOpen = true; if (a.song) studio.selectSong(a.song) }
+        if (a.kind === "studio") { go("learn", "studio"); if (a.song) studio.selectSong(a.song) }
         else if (a.kind === "backing") { studio.queueBacking(a.song); pipeline.refresh() }
         else if (a.kind === "plan") {
-            pipelineOpen = false; shortsOpen = true; shortsPanel.planOpen = true
+            go("learn", ""); learnPick = "home"; planOpen = true
             if (a.state === "ready") rig.shortsAction("plan", "start")
             else if (a.state === "paused") rig.shortsAction("plan", "resume")
         }
-        else if (a.kind === "practise") { rig.shortsAction("select", a.section); pipelineOpen = false; shortsOpen = true }
-        else if (a.kind === "film") { pipelineOpen = false; pipeline.filmIt(a.song) }  // FILM IT's pre-flight (D76)
+        else if (a.kind === "practise") { rig.shortsAction("select", a.section); go("learn", ""); learnPick = "stage" }
+        else if (a.kind === "film") pipeline.filmIt(a.song)  // FILM IT's pre-flight (D76): FILM comes up with it
         else if (a.kind === "render") { takes.renderShort(a.take); pipeline.refresh() }
-        else if (a.kind === "preview") { pipelineOpen = false; pipeline.openShort(a.take) }  // the Short's check and UPLOAD (D77)
+        else if (a.kind === "preview") pipeline.openShort(a.take)  // the Short's check and UPLOAD (D77), in FILM
         else if (a.kind === "url" && a.url) Qt.openUrlExternally(a.url)
     }
     Connections {  // only if FILM IT or the Short's preview isn't there (app.py sets pipeline.film / .preview)
         target: pipeline
         function onFilmFallback(song, section) {
             if (section) rig.shortsAction("select", section)
-            win.pipelineOpen = false; win.shortsOpen = true
+            win.go("learn", "options")
             toast.text = "FILM IT: SW4 records a Take at full speed, SW4 again keeps it"; toast.opacity = 1; toastTimer.restart()
         }
-        function onPreviewFallback(take, folder) { win.pipelineOpen = false; win.takesOpen = true; takes.show(folder) }
+        function onPreviewFallback(take, folder) { win.go("film", "takes"); takes.show(folder) }
     }
-    function openFromGuide(action) {  // a GET STARTED step's button: its panel instead of the guide
-        getStartedOpen = false
-        if (action === "fcb") fcbOpen = true
+    function openFromGuide(action) {  // a GET STARTED step's button: its place instead of the guide
+        if (action === "fcb") push("fcb")
         else if (action === "guitars") guitarsOpen = true
-        else if (action === "studio") { shortsOpen = false; studioOpen = true }
-        else if (action === "shorts") shortsOpen = true
-        else if (action === "phone") { shortsOpen = true; shortsPanel.phoneOpen = true }
-        else if (action === "takes") takesOpen = true
-        else if (action === "cameras") camerasOpen = true
+        else if (action === "studio") go("learn", "studio")
+        else if (action === "shorts") go("learn", "options")
+        else if (action === "phone") open("phone")
+        else if (action === "takes") go("film", "takes")
+        else if (action === "cameras") push("cameras")
         else if (action === "history") historyOpen = true
-        else if (action === "vibe") vibeOpen = true
-        else if (action === "pipeline") pipelineOpen = true
+        else if (action === "vibe") go("tone", "")
+        else if (action === "pipeline") go("learn", "pipeline")
+        else if (action === "pitch") pitchOpen = true
+        else if (action === "doctor") showDoctor(true)
     }
     readonly property bool typing: guitarPanel.typing || searchPanel.typing || vibePanel.typing || studioView.typing || takesPanel.typing || notesPanel.typing
-                                   || (win.camerasOpen && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
+                                   || (!!toneLoader.item && !!toneLoader.item.typing)
+                                   || (win.page === "cameras" && !!win.activeFocusItem && win.activeFocusItem.cursorPosition !== undefined)
     function openSearch() { searchOpen = true; searchPanel.open() }
     // TUNING − / + and [ / ]: each press moves the shift a semitone, and the total goes to the rig
     // once the presses settle: within 200 ms on rigd, which retunes live (D89); after 900 ms on
@@ -135,6 +260,21 @@ Window {
     function engineText() {
         return ({ live: "RIG LIVE", demo: "VIEW ONLY · RIG OFF", starting: "STARTING", stopping: "STOPPING", error: "ERROR" })[engine] || engine.toUpperCase()
     }
+    // the status light (D105): the rig, the pedal's link and the health dots in one colour; the doctor has the words
+    readonly property string statusLevel: {
+        const h = health && health.state ? health.state : {}
+        const levels = ["audio", "usb", "preset", "disk"].map(k => (h[k] || {}).level)
+        if (engine === "error" || status.router === false || status.fcb === false || levels.indexOf("bad") >= 0) return "bad"
+        if (engine === "starting" || engine === "stopping") return "busy"
+        if (status.warning || status.routerWarning || h.warning || levels.indexOf("warn") >= 0) return "warn"
+        return engine === "live" ? "good" : "off"
+    }
+    readonly property string statusWord: {
+        const ms = latencyMs()
+        const base = ({ live: "LIVE", demo: "VIEW ONLY", starting: "STARTING", stopping: "STOPPING", error: "ERROR" })[engine] || engine.toUpperCase()
+        const why = status.router === false ? " · PEDAL DOWN" : status.fcb === false ? " · NO PEDAL" : ""
+        return base + why + (ms !== null && engine === "live" ? " · " + (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + " ms" : "")
+    }
 
     // Closing the window (SUPER+W, the launcher toggle, logout) turns the rig off cleanly.
     onClosing: function (close) {
@@ -142,7 +282,9 @@ Window {
         rig.shutdown()
     }
 
-    // Keys mirror the board: 1-9 and 0 are SW1-SW10, Up/Down step a bank (loading its SW1).
+    // ------------------------------------------------------------------ keys
+    // 1-9 and 0 are SW1-SW10, Up/Down step a bank (a look: nothing plays until a switch, D100).
+    // Ctrl+1-4 are the modes, Ctrl+Tab the next one, Ctrl+, SETUP; the old letters open their places.
     Repeater {
         model: 10
         Item {
@@ -153,6 +295,17 @@ Window {
             }
         }
     }
+    Repeater {
+        model: ["play", "learn", "film", "tone"]
+        Item {
+            required property string modelData
+            required property int index
+            Shortcut { sequence: "Ctrl+" + (index + 1); onActivated: win.pickMode(modelData) }
+        }
+    }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.pickMode(["play", "learn", "film", "tone"][(["play", "learn", "film", "tone"].indexOf(win.mode) + 1) % 4]) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.pickMode(["play", "learn", "film", "tone"][(["play", "learn", "film", "tone"].indexOf(win.mode) + 3) % 4]) }
+    Shortcut { sequence: "Ctrl+,"; enabled: !win.typing; onActivated: win.toggle("setup") }
     Shortcut { sequences: ["Up", "PgUp"]; enabled: !notesPanel.typing; onActivated: if (win.st.up) rig.loadBank(win.st.up.number) }
     Shortcut { sequences: ["Down", "PgDown"]; enabled: !notesPanel.typing; onActivated: if (win.st.down) rig.loadBank(win.st.down.number) }
     Shortcut { sequence: "["; enabled: !win.typing; onActivated: win.retune(-1) }
@@ -163,30 +316,29 @@ Window {
     }
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: rig.toggleTuner() }
     Shortcut { sequences: ["/", "Ctrl+K", "Ctrl+F"]; enabled: !win.typing && !win.searchOpen; onActivated: win.openSearch() }
-    Shortcut { sequence: "V"; enabled: !win.typing; onActivated: win.vibeOpen = !win.vibeOpen }
-    Shortcut { sequence: "S"; enabled: !win.typing && !win.studioOpen; onActivated: win.shortsOpen = !win.shortsOpen }
-    Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: { win.shortsOpen = false; win.studioOpen = !win.studioOpen } }
-    Shortcut { sequence: "Escape"; enabled: win.shortsOpen && !win.studioOpen && !win.camerasOpen && !win.takesOpen && !win.notesOpen; onActivated: win.shortsOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.takesOpen; onActivated: takesPanel.previewOpen ? takes.closeShort() : win.takesOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.notesOpen && !notesPanel.typing; onActivated: win.notesOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.fcbOpen; onActivated: win.fcbOpen = false }
-    Shortcut { sequence: "F"; enabled: !win.typing && !win.studioOpen; onActivated: win.fcbOpen = !win.fcbOpen }
-    Shortcut { sequence: "D"; enabled: !win.typing && !win.studioOpen; onActivated: win.dropsOpen = !win.dropsOpen }
-    Shortcut { sequence: "Escape"; enabled: win.dropsOpen; onActivated: win.dropsOpen = false }
-    Shortcut { sequence: "H"; enabled: !win.typing && !win.studioOpen; onActivated: win.historyOpen = !win.historyOpen }
-    Shortcut { sequence: "Escape"; enabled: win.historyOpen; onActivated: win.historyOpen = false }
-    Shortcut { sequences: ["?", "F1"]; enabled: !win.typing && !win.studioOpen; onActivated: win.getStartedOpen = !win.getStartedOpen }
-    Shortcut { sequence: "Escape"; enabled: win.getStartedOpen; onActivated: win.getStartedOpen = false }
-    Shortcut { sequence: "P"; enabled: !win.typing && !win.studioOpen; onActivated: { win.progressOpen = !win.progressOpen; if (win.progressOpen) win.shortsOpen = false } }
-    Shortcut { sequence: "Escape"; enabled: win.progressOpen; onActivated: win.progressOpen = false }
-    Shortcut { sequence: "I"; enabled: !win.typing && !win.studioOpen; onActivated: { win.pipelineOpen = !win.pipelineOpen; if (win.pipelineOpen) win.shortsOpen = false } }
-    Shortcut { sequence: "Escape"; enabled: win.pipelineOpen; onActivated: win.pipelineOpen = false }
+    Shortcut { sequence: "V"; enabled: !win.typing; onActivated: win.mode === "tone" && win.page === "" ? win.go("play", "") : win.go("tone", "") }
+    Shortcut { sequence: "S"; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("options") }
+    Shortcut { sequence: "Shift+S"; enabled: !win.typing; onActivated: win.toggle("studio") }
+    Shortcut { sequence: "F"; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("fcb") }
+    Shortcut { sequence: "D"; enabled: !win.typing && win.page !== "studio"; onActivated: win.showDoctor(!win.doctorUp) }
+    Shortcut { sequence: "H"; enabled: !win.typing && win.page !== "studio"; onActivated: win.historyOpen = !win.historyOpen }
+    Shortcut { sequences: ["?", "F1"]; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("setup") }
+    Shortcut { sequence: "P"; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("progress") }
+    Shortcut { sequence: "I"; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("pipeline") }
+    Shortcut { sequence: "N"; enabled: !win.typing && win.page !== "studio"; onActivated: win.notesPane ? (win.notesBeside = false) : win.learnStage && Ui.level >= 3 && !win.notesBeside ? (win.notesBeside = true) : win.toggle("notes") }
+    Shortcut { sequence: "L"; enabled: !win.typing && win.page !== "studio"; onActivated: win.setlistOpen = !win.setlistOpen }
     Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
-    Shortcut { sequence: "N"; enabled: !win.typing && !win.studioOpen; onActivated: { win.notesOpen = !win.notesOpen; if (win.notesOpen) win.shortsOpen = false } }
-    Shortcut { sequence: "Escape"; enabled: win.camerasOpen && !win.typing; onActivated: win.camerasOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
+    // one Escape for everything: the top sheet, else back a page (STUDIO keeps its own, for its draft)
+    // (not while the doctor's sheet is up: HelpLayer's own Esc closes it, and two enabled Escapes would cancel out)
+    Shortcut { sequence: "Escape"; enabled: !win.typing && !win.doctorUp && !win.recapUp && !(win.page === "studio" && !win.anySheet); onActivated: win.back() }
+    // every key, for SETUP's list (most useful first)
+    readonly property var keyList: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "look at a bank" }, { k: "Ctrl+1–4", t: "PLAY · LEARN · FILM · TONE" },
+                                    { k: "Esc", t: "back" }, { k: "/", t: "find" }, { k: "T", t: "tuner" }, { k: "S", t: "practice options" },
+                                    { k: "N", t: "tab" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "pitch shift" }, { k: "V", t: "tone" },
+                                    { k: "L", t: "setlist" }, { k: "P", t: "progress" }, { k: "I", t: "songs" }, { k: "⇧S", t: "studio" },
+                                    { k: "D", t: "doctor" }, { k: "H", t: "history" }, { k: "Ctrl+Z", t: "undo" }, { k: "F", t: "pedal setup" },
+                                    { k: "?", t: "get started" }, { k: "Ctrl+,", t: "setup" }, { k: "close", t: "stops the rig" }]
 
     // the pitch shift's way in (D99): beside the sound it changes, not in the header by the tuner
     component PitchChip: UiChip {
@@ -257,513 +409,667 @@ Window {
         }
     }
 
-    // ------------------------------------------------------------------ the board (D93)
-    // One layout for every window, decided by Ui's breakpoints and the board's own room:
-    //   tiny (xs, or short and under 1100 wide): the sound in big type, no pedalboard
-    //   the setlist sits beside on a wide window (>= 1150), below the board on a tall narrow one
-    //       (960x1080), and otherwise behind SETLIST (L) as a sheet
-    //   the foot strip (FootStrip.qml, D99) along the bottom of every layout: the FCB's ten switches,
-    //       UP / DOWN and EXP A / B when there's room beside them (the pedals still work without)
-    //   with the pedal in bank 9 the hero card gives way to LEARN's practice stage (LearnStage.qml)
-    // The pedalboard gets a slot of its own: the hero card's full width and pedalboardH tall
-    // (Pedalboard fills it and takes its unit from the slot's height, D92).
+    // ------------------------------------------------------------------ the shell: the bar, the page, the strip
     Item {
-        id: board
+        id: shell
         anchors.fill: parent
         anchors.margins: Ui.margin
         readonly property bool tiny: Ui.level === 0 || (Ui.short && width < 1100)
-        readonly property real setlistW: Math.max(Ui.dp(230), Math.min(Ui.dp(340), width * 0.22))
-        readonly property bool setlistBeside: Ui.wide && width >= 1150
-        readonly property real mainW: setlistBeside ? width - setlistW - Ui.gapXl : width
-        readonly property bool tall: !tiny && Ui.portrait && height >= 880
-        readonly property bool setlistBelow: !setlistBeside && tall
-        readonly property bool showRecord: !tiny && !Ui.short && height >= 680
-        // (a fifth under 720 px of board: the foot strip below needs the room more, D99)
-        readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), height * (Ui.short ? 0.24 : height < 720 ? 0.2 : 0.25))))
-        // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the board
+        // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the window, one height
+        // everywhere it shows; on a short window only in the pedal's modes, where the page needs the room more
+        // (FILM's pre-flight is a whole panel: a short window gives it the room, and its footer names SW4)
+        readonly property bool footFull: win.page === "" && (win.mode === "play" || win.learnStage || (win.mode === "film" && !Ui.short))
         readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
-        // the playing sound's size (D99): stage type, as big as the hero card can hold
-        // (an eighth of the board's height, a tenth under 720 px, so a short window's foot strip keeps its words)
-        readonly property int soundPx: tiny ? Ui.stage : Math.round(Math.min(Ui.hero * 0.75, Math.max(Ui.stage, height * (height >= 720 ? 0.127 : 0.105))))
+        readonly property real footMin: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), height * 0.22))
+        readonly property bool footShown: footFull || (!Ui.short && Ui.level >= 2)
 
-        RowLayout {
+        ColumnLayout {
             anchors.fill: parent
-            spacing: Ui.gapXl
+            spacing: shell.tiny ? Ui.gapXs : Ui.gapS
 
-            ColumnLayout {
+            ModeBar {
+                id: modeBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                mode: win.mode
+                pedalMode: win.st.mode || "play"
+                banks: ({ play: win.st.bank, learn: (win.st.modeBanks || {}).learn, film: (win.st.modeBanks || {}).film })
+                statusLevel: win.statusLevel
+                statusText: win.statusWord
+                busy: ({ learn: win.practising, film: win.filmingNow,
+                         tone: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running" || j.state === "done") })
+                setupBadge: !!getStarted && getStarted.chip ? getStarted.done + "/" + getStarted.total : ""
+                setupOn: win.page === "setup" || win.page === "fcb"
+                doctorOn: win.doctorUp
+                guitars: rig.guitars
+                onPicked: m => win.pickMode(m)
+                onStatus: win.showDoctor(!win.doctorUp)
+                onFind: win.openSearch()
+                onSetup: win.toggle("setup")
+                onGuitar: win.guitarsOpen = true
+            }
+
+            // ---- the banner slot: the one thing wrong right now, in words, with where to look
+            Rectangle {
+                id: banner
+                readonly property string text: win.status.router === false ? "THE PEDAL ISN'T REACHING THE RIG · " + (win.status.routerDetail || "check the FCB's USB cable") + " · the status light has more"
+                    : win.status.warning ? "⚠ " + win.status.warning
+                    : win.status.routerWarning ? "⚠ " + win.status.routerWarning
+                    : win.pitchLine()  // (health's warnings are the doctor's: the status light's headline, D103)
+                readonly property bool bad: win.status.router === false || (!!win.pitch && win.pitch.phase === "error")
+                visible: text !== ""
+                Layout.fillWidth: true
+                implicitHeight: Math.max(Ui.minTouch, bannerText.implicitHeight + 2 * Ui.gapXs)  // a click target too
+                radius: Ui.radiusS
+                color: Qt.alpha(bad ? win.c.red : win.c.orange, 0.14)
+                border.width: Ui.line; border.color: bad ? win.c.red : win.c.orange
+                UiText {
+                    id: bannerText
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
+                    role: shell.tiny ? "body" : "bodyLarge"
+                    font.bold: banner.bad
+                    text: banner.text
+                    color: banner.bad ? win.c.red : win.c.orange
+                }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.showDoctor(true) }
+            }
+
+            Item {  // ---- the page slot: the mode's page, or a page over it
+                id: pageSlot
+                objectName: "pageSlot"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: board.tiny ? Ui.gapS : Ui.gapM
+                Layout.minimumHeight: Ui.dp(120)
 
-                // ---------------------------------------------------- header: the bank, then the rig's buttons
-                // One row when the buttons fit beside the bank's name (keeping it 260 px), else they
-                // take a second row of their own, where they wrap.
-                GridLayout {
-                    id: header
-                    Layout.fillWidth: true
-                    readonly property bool inline: tools.natural <= width - badge.width - Ui.dp(260) - 2 * columnSpacing
-                    columns: inline ? 3 : 2
-                    columnSpacing: Ui.gapL
-                    rowSpacing: Ui.gapS
+                // ------------------------------------------------ PLAY: the board (D93), under the mode bar
+                // One layout for every window, decided by Ui's breakpoints and the board's own room:
+                //   tiny (xs, or short and under 1100 wide): the sound in big type, no pedalboard
+                //   the setlist sits beside on a wide window (>= 1150), below the board on a tall narrow one
+                //       (960x1080), and otherwise behind SETLIST (L) as a sheet
+                // The pedalboard gets a slot of its own: the hero card's full width and pedalboardH tall
+                // (Pedalboard fills it and takes its unit from the slot's height, D92).
+                Item {
+                    id: board
+                    objectName: "playPage"
+                    anchors.fill: parent
+                    visible: win.mode === "play" && win.page === ""
+                    readonly property bool tiny: shell.tiny
+                    // the window's height as the board's rules know it: less the banner line while it shows (D105)
+                    readonly property real sh: shell.height - (banner.visible ? banner.height + Ui.gapS : 0)
+                    readonly property real setlistW: Math.max(Ui.dp(230), Math.min(Ui.dp(340), width * 0.22))
+                    readonly property bool setlistBeside: Ui.wide && width >= 1150
+                    readonly property bool tall: !tiny && Ui.portrait && board.sh >= 880
+                    readonly property bool setlistBelow: !setlistBeside && tall
+                    readonly property bool showRecord: !tiny && !Ui.short && board.sh >= 680
+                    // (a fifth under 720 px of window: the foot strip below needs the room more, D99)
+                    readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), board.sh * (Ui.short ? 0.24 : board.sh < 720 ? 0.2 : 0.25))))
+                    // the playing sound's size (D99): stage type, as big as the hero card can hold
+                    // (an eighth of the window's height, a tenth under 720 px, so a short window's foot strip keeps its words)
+                    readonly property int soundPx: tiny ? Ui.stage : Math.round(Math.min(Ui.hero * 0.75, Math.max(Ui.stage, board.sh * (board.sh >= 720 ? 0.127 : 0.105))))
 
-                    Rectangle {  // bank badge
-                        id: badge
-                        readonly property real side: board.tiny ? Ui.dp(46) : Ui.short ? Ui.dp(58) : Ui.dp(72)
-                        Layout.preferredWidth: side
-                        Layout.preferredHeight: side
-                        Layout.alignment: Qt.AlignVCenter
-                        radius: Ui.radiusL
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: win.c.lighter_background }
-                            GradientStop { position: 1; color: win.c.dark_background }
-                        }
-                        border.width: 2 * Ui.line
-                        border.color: win.st.synced ? win.c.accent : win.c.muted
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: Ui.gapXl
+
                         ColumnLayout {
-                            anchors.centerIn: parent
-                            spacing: 0
-                            UiText {
-                                visible: !board.tiny
-                                Layout.alignment: Qt.AlignHCenter
-                                role: "label"; text: "BANK"
-                                font.pixelSize: Ui.minFont
-                            }
-                            UiText {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: win.st.synced ? win.st.bank : "?"
-                                color: win.c.accent
-                                font { pixelSize: Math.round(badge.side * (board.tiny ? 0.56 : 0.44)); bold: true }
-                                lineHeight: 0.9
-                            }
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignVCenter
-                        spacing: 0
-                        UiText {
                             Layout.fillWidth: true
-                            role: "headline"
-                            font.pixelSize: board.tiny ? Ui.title : Ui.short ? Math.round(Ui.headline * 0.85) : Ui.headline
-                            text: win.st.name || win.st.title || ""
-                        }
-                        UiText {
-                            Layout.fillWidth: true
-                            role: board.tiny ? "caption" : "body"
-                            text: win.st.tagline || win.st.subtitle || ""
-                        }
-                    }
-                    Flow {
-                        id: tools
-                        readonly property real natural: {
-                            let w = 0, n = 0
-                            for (let i = 0; i < children.length; i++)
-                                if (children[i].visible) { w += children[i].implicitWidth; n++ }
-                            return w + Math.max(0, n - 1) * spacing
-                        }
-                        Layout.columnSpan: header.inline ? 1 : 2
-                        Layout.fillWidth: !header.inline
-                        Layout.preferredWidth: header.inline ? natural + 1 : -1
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
-                        spacing: Ui.gapS
+                            Layout.fillHeight: true
+                            spacing: board.tiny ? Ui.gapS : Ui.gapM
 
-                        UiButton {  // LEARN: practise a Section of a song, song or Backing (S); bank 9 on the pedal brings it up too (D99)
-                            icon: "▶"
-                            text: board.tiny ? "" : "LEARN" + (rig.shorts.hear === "backing" ? " · BACKING" : "")
-                            tone: "cyan"; primary: true
-                            Accessible.name: "Learn"
-                            onClicked: win.shortsOpen = true
-                        }
-                        UiButton {  // VIBE: new presets / albums / banks from a prompt (V)
-                            id: vibeBtn
-                            readonly property bool busy: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running")
-                            readonly property bool ready: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "done")
-                            property int tick: 0  // while a vibe runs: one step a second (a smooth spin would redraw every frame for minutes)
-                            icon: "✦"; iconRotation: tick * 45
-                            text: board.tiny ? "" : busy ? "VIBING" : ready ? "READY" : "VIBE"
-                            tone: "magenta"; primary: true
-                            Accessible.name: "Vibe"
-                            onClicked: win.vibeOpen = true
-                            Timer { interval: 1000; repeat: true; running: vibeBtn.busy; onTriggered: vibeBtn.tick = (vibeBtn.tick + 1) % 8 }
-                        }
-                        UiButton {  // search every bank (/ or Ctrl+K)
-                            icon: "⌕"; hint: "/"
-                            Accessible.name: "Search"
-                            onClicked: win.openSearch()
-                        }
-                        UiButton {  // the setlist, when it isn't on the board (L)
-                            visible: !board.setlistBeside && !board.setlistBelow
-                            icon: "☰"; text: board.tiny ? "" : "SETLIST"; hint: board.tiny ? "" : "L"
-                            Accessible.name: "Setlist"
-                            onClicked: win.setlistOpen = true
-                        }
-                        GuitarChip {
-                            guitars: rig.guitars; c: win.c; u: Ui.scale; fontFamily: rig.font
-                            showLabel: !board.tiny && !Ui.short
-                            onClicked: win.guitarsOpen = true
-                        }
-                        Item {  // rig status (centred in a touch-high slot, like the buttons)
-                            implicitWidth: statusPill.implicitWidth
-                            implicitHeight: Ui.touch
-                            UiChip {
-                                id: statusPill
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width
-                                text: "● " + win.engineText()
-                                hue: win.engineHue(); tone: "accent"; filled: true
-                            }
-                        }
-                    }
-                }
-
-                // ---------------------------------------------------- now playing: the sound, its record, its signal path
-                Rectangle {
-                    id: heroCard
-                    visible: !win.learnView
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: hero.implicitHeight + 2 * hero.pad
-                    Layout.minimumHeight: Layout.preferredHeight  // the foot strip gives way first on a tight window
-                    radius: Ui.radiusL
-                    readonly property color hh: win.hueFor(win.active)
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: Qt.rgba(heroCard.hh.r, heroCard.hh.g, heroCard.hh.b, win.active ? 0.14 : 0.04) }
-                        GradientStop { position: 0.55; color: win.c.lighter_background }
-                        GradientStop { position: 1; color: win.c.dark_background }
-                    }
-                    border.width: Ui.line
-                    border.color: win.c.selection
-                    Rectangle {  // accent bar in the sound's colour
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Ui.gapM }
-                        width: Math.max(3, Ui.dp(5)); radius: width / 2
-                        color: parent.hh
-                        opacity: win.active ? 1 : 0.3
-                        Behavior on color { ColorAnimation { duration: 200 } }
-                    }
-                    ColumnLayout {
-                        id: hero
-                        readonly property real pad: board.tiny ? Ui.gapS : Ui.gapM
-                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: pad; leftMargin: Ui.gapXl + Ui.gapS }
-                        spacing: board.tiny ? Ui.gapXs : Ui.gapS
-
-                        RowLayout {  // NOW PLAYING, the preset's facts, and the last press
-                            Layout.fillWidth: true
-                            visible: !board.tiny && !Ui.short
-                            spacing: Ui.gapM
-                            UiFitRow {
+                            // ---------------------------------------- the bank: its number and name (the rig's buttons are in the mode bar now)
+                            RowLayout {
+                                id: header
                                 Layout.fillWidth: true
-                                implicitHeight: Ui.label * 1.8
-                                UiText {
-                                    role: "label"
-                                    text: win.st.synced ? "NOW PLAYING" : "PRESS A SCENE OR SONG"
-                                    font.letterSpacing: 2.5 * Ui.scale
+                                visible: !Ui.short || board.sh >= 480
+                                spacing: Ui.gapL
+                                Rectangle {  // bank badge
+                                    id: badge
+                                    readonly property real side: board.tiny ? Ui.dp(40) : Ui.short ? Ui.dp(50) : Ui.dp(64)
+                                    Layout.preferredWidth: side
+                                    Layout.preferredHeight: side
+                                    Layout.alignment: Qt.AlignVCenter
+                                    radius: Ui.radiusL
+                                    gradient: Gradient {
+                                        GradientStop { position: 0; color: win.c.lighter_background }
+                                        GradientStop { position: 1; color: win.c.dark_background }
+                                    }
+                                    border.width: 2 * Ui.line
+                                    border.color: win.st.synced ? win.c.accent : win.c.muted
+                                    ColumnLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 0
+                                        UiText {
+                                            visible: !board.tiny
+                                            Layout.alignment: Qt.AlignHCenter
+                                            role: "label"; text: "BANK"
+                                            font.pixelSize: Ui.minFont
+                                        }
+                                        UiText {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: win.st.synced ? win.st.bank : "?"
+                                            color: win.c.accent
+                                            font { pixelSize: Math.round(badge.side * (board.tiny ? 0.56 : 0.44)); bold: true }
+                                            lineHeight: 0.9
+                                        }
+                                    }
                                 }
-                                PitchChip {}
-                                Repeater {
-                                    model: win.st.facts || []
-                                    UiChip {
-                                        required property var modelData
-                                        text: modelData
-                                        outlined: false
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    spacing: 0
+                                    UiText {
+                                        Layout.fillWidth: true
+                                        role: "headline"
+                                        font.pixelSize: board.tiny ? Ui.title : Ui.short ? Math.round(Ui.headline * 0.85) : Ui.headline
+                                        text: win.st.name || win.st.title || ""
+                                    }
+                                    UiText {
+                                        Layout.fillWidth: true
+                                        visible: !board.tiny || board.sh >= 360
+                                        role: board.tiny ? "caption" : "body"
+                                        text: win.st.tagline || win.st.subtitle || ""
+                                    }
+                                }
+                                UiButton {  // the setlist, when it isn't on the board (L)
+                                    visible: !board.setlistBeside && !board.setlistBelow
+                                    icon: "☰"; text: board.tiny ? "" : "SETLIST"; hint: board.tiny ? "" : "L"
+                                    Accessible.name: "Setlist"
+                                    onClicked: win.setlistOpen = true
+                                }
+                            }
+
+                            // ---------------------------------------------------- now playing: the sound, its record, its signal path
+                            Rectangle {
+                                id: heroCard
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: hero.implicitHeight + 2 * hero.pad
+                                Layout.minimumHeight: Layout.preferredHeight  // the foot strip gives way first on a tight window
+                                radius: Ui.radiusL
+                                readonly property color hh: win.hueFor(win.active)
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0; color: Qt.rgba(heroCard.hh.r, heroCard.hh.g, heroCard.hh.b, win.active ? 0.14 : 0.04) }
+                                    GradientStop { position: 0.55; color: win.c.lighter_background }
+                                    GradientStop { position: 1; color: win.c.dark_background }
+                                }
+                                border.width: Ui.line
+                                border.color: win.c.selection
+                                Rectangle {  // accent bar in the sound's colour
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Ui.gapM }
+                                    width: Math.max(3, Ui.dp(5)); radius: width / 2
+                                    color: parent.hh
+                                    opacity: win.active ? 1 : 0.3
+                                    Behavior on color { ColorAnimation { duration: 200 } }
+                                }
+                                ColumnLayout {
+                                    id: hero
+                                    readonly property real pad: board.tiny ? Ui.gapS : Ui.gapM
+                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: pad; leftMargin: Ui.gapXl + Ui.gapS }
+                                    spacing: board.tiny ? Ui.gapXs : Ui.gapS
+
+                                    RowLayout {  // NOW PLAYING, the preset's facts, and the last press
+                                        Layout.fillWidth: true
+                                        visible: !board.tiny && !Ui.short
+                                        spacing: Ui.gapM
+                                        UiFitRow {
+                                            Layout.fillWidth: true
+                                            implicitHeight: Ui.label * 1.8
+                                            UiText {
+                                                role: "label"
+                                                text: win.st.synced ? "NOW PLAYING" : "PRESS A SCENE OR SONG"
+                                                font.letterSpacing: 2.5 * Ui.scale
+                                            }
+                                            PitchChip {}
+                                            Repeater {
+                                                model: win.st.facts || []
+                                                UiChip {
+                                                    required property var modelData
+                                                    text: modelData
+                                                    outlined: false
+                                                }
+                                            }
+                                        }
+                                        UiText {
+                                            role: "caption"
+                                            text: "last · " + win.st.last
+                                            elide: Text.ElideLeft
+                                            horizontalAlignment: Text.AlignRight
+                                            Layout.fillWidth: true  // gives way first in a narrow window
+                                            Layout.maximumWidth: Math.min(implicitWidth, Ui.dp(420))
+                                        }
+                                    }
+                                    RowLayout {  // the record's cover and the sound
+                                        Layout.fillWidth: true
+                                        spacing: Ui.gapL
+                                        Rectangle {  // the record's cover (its slot stays when there's none: nothing jumps)
+                                            visible: !board.tiny
+                                            opacity: win.st.cover ? 1 : 0
+                                            Layout.preferredWidth: Ui.short ? Ui.dp(56) : Ui.dp(84); Layout.preferredHeight: Layout.preferredWidth
+                                            color: "#000"; radius: Ui.radiusS * 0.8
+                                            border.width: Ui.line; border.color: Qt.rgba(0, 0, 0, 0.6)
+                                            Image {
+                                                anchors { fill: parent; margins: 1 }
+                                                source: win.st.cover || ""
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true; smooth: true; mipmap: true
+                                                sourceSize.width: 256
+                                            }
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 0
+                                            UiStageText {  // the playing sound, in stage type (D99): the biggest thing on the board
+                                                Layout.fillWidth: true; Layout.preferredWidth: 1
+                                                max: board.soundPx
+                                                min: board.tiny ? Ui.title : Ui.headline
+                                                text: win.st.tuning ? "TUNER" : win.active ? win.active.label : (win.st.synced ? "—" : "?")
+                                                color: win.st.tuning ? win.c.yellow : win.active ? win.c.bright_foreground : win.c.muted
+                                            }
+                                            UiText {
+                                                Layout.fillWidth: true
+                                                visible: text.length > 0
+                                                role: board.tiny ? "body" : "bodyLarge"
+                                                text: win.st.reference || ""
+                                            }
+                                        }
+                                    }
+                                    Flow {  // tiny: no pedalboard (the foot strip below shows every switch); the pitch shift's way in
+                                        Layout.fillWidth: true
+                                        visible: board.tiny
+                                        spacing: Ui.gapS
+                                        PitchChip {}
+                                    }
+                                    Item {  // the pedalboard's slot: it fills this (see the size contract above)
+                                        id: pedalSlot
+                                        objectName: "pedalboardSlot"
+                                        visible: !board.tiny
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: board.pedalboardH
+                                        Layout.topMargin: Ui.gapXs
+                                        Pedalboard {
+                                            anchors.fill: parent
+                                            chain: win.st.chain  // its unit comes from the slot's height (D92), palette and font from Ui (D96)
+                                            pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
+                                            onVibe: kind => win.openVibe(kind, "")
+                                            onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
+                                        }
+                                    }
+                                    // the record's own rig, which the pedalboard above stands in for: one line, as
+                                    // many of its pieces as fit (whole ones), so the card is one height in every bank
+                                    UiFitRow {
+                                        Layout.fillWidth: true
+                                        visible: board.showRecord && !!win.st.record
+                                        implicitHeight: Ui.caption * 2
+                                        spacing: Ui.gapXs
+                                        UiText { role: "label"; text: "THE RECORD"; font.pixelSize: Ui.caption; rightPadding: Ui.gapXs }
+                                        Repeater {
+                                            model: {
+                                                const r = win.st.record
+                                                if (!r) return []
+                                                const out = r.guitar ? [{ name: r.guitar + " ›", sure: "guitar" }] : []
+                                                return out.concat(r.chain || []).concat(r.right ? [{ name: "2nd guitar: " + r.right.chain.map(x => x.name).join(" › "), sure: "guitar" }] : [])
+                                            }
+                                            UiChip {
+                                                // documented = solid; reported = outlined "?"; inferred = dim "~"
+                                                required property var modelData
+                                                readonly property string sure: modelData.sure || "inferred"
+                                                size: "s"
+                                                text: modelData.name + (modelData.detail ? " · " + modelData.detail : "")
+                                                      + (sure === "documented" || sure === "guitar" ? "" : sure === "reported" ? " ?" : " ~")
+                                                outlined: sure !== "documented" && sure !== "guitar"
+                                                bold: sure === "guitar"
+                                                opacity: sure === "inferred" ? 0.7 : 1
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            UiText {
-                                role: "caption"
-                                text: "last · " + win.st.last
-                                elide: Text.ElideLeft
-                                horizontalAlignment: Text.AlignRight
-                                Layout.fillWidth: true  // gives way first in a narrow window
-                                Layout.maximumWidth: Math.min(implicitWidth, Ui.dp(420))
-                            }
-                        }
-                        RowLayout {  // the record's cover and the sound
-                            Layout.fillWidth: true
-                            spacing: Ui.gapL
-                            Rectangle {  // the record's cover (its slot stays when there's none: nothing jumps)
-                                visible: !board.tiny
-                                opacity: win.st.cover ? 1 : 0
-                                Layout.preferredWidth: Ui.short ? Ui.dp(56) : Ui.dp(84); Layout.preferredHeight: Layout.preferredWidth
-                                color: "#000"; radius: Ui.radiusS * 0.8
-                                border.width: Ui.line; border.color: Qt.rgba(0, 0, 0, 0.6)
-                                Image {
-                                    anchors { fill: parent; margins: 1 }
-                                    source: win.st.cover || ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true; smooth: true; mipmap: true
-                                    sourceSize.width: 256
-                                }
-                            }
-                            ColumnLayout {
+                            Item { Layout.fillHeight: true; Layout.fillWidth: true }  // the strip sits at the bottom, by the feet
+
+                            ColumnLayout {  // a tall narrow window: the setlist under the board, two banks a row
+                                visible: board.setlistBelow
                                 Layout.fillWidth: true
-                                spacing: 0
-                                UiStageText {  // the playing sound, in stage type (D99): the biggest thing on the board
-                                    Layout.fillWidth: true; Layout.preferredWidth: 1
-                                    max: board.soundPx
-                                    min: board.tiny ? Ui.title : Ui.headline
-                                    text: win.st.tuning ? "TUNER" : win.active ? win.active.label : (win.st.synced ? "—" : "?")
-                                    color: win.st.tuning ? win.c.yellow : win.active ? win.c.bright_foreground : win.c.muted
-                                }
-                                UiText {
+                                spacing: Ui.gapS
+                                UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
+                                UiGrid {
                                     Layout.fillWidth: true
-                                    visible: text.length > 0
-                                    role: board.tiny ? "body" : "bodyLarge"
-                                    text: win.st.reference || ""
+                                    minCell: 280; maxColumns: 2
+                                    columnSpacing: Ui.gapM; rowSpacing: Ui.gapXs
+                                    Repeater {
+                                        model: win.st.banks
+                                        SetlistRow { required property var modelData; bank: modelData; dense: true; Layout.fillWidth: true }
+                                    }
+                                }
+                            }
+
+                            // ---------------------------------------- until the pedal is set up (the one-time flash): offered, not forced
+                            Rectangle {
+                                Layout.fillWidth: true
+                                visible: !!fcbSetup && !fcbSetup.state.done
+                                implicitHeight: setupRow.implicitHeight + 2 * Ui.gapXs
+                                radius: Ui.radiusM
+                                color: Qt.alpha(win.c.yellow, 0.12)
+                                border.width: Ui.line; border.color: win.c.yellow
+                                RowLayout {
+                                    id: setupRow
+                                    anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapXs }
+                                    spacing: Ui.gapS
+                                    UiText { Layout.fillWidth: true
+                                             text: "<b>New FCB1010?</b> Put GuitarMood's layout on it, once: a five-minute guide."
+                                             textFormat: Text.StyledText; color: win.c.bright_foreground }
+                                    UiButton { size: "s"; text: "ALREADY DONE"; onClicked: fcbSetup.markDone() }
+                                    UiButton { size: "s"; text: "SET UP THE PEDAL"; tone: "warn"; primary: true; onClicked: win.push("fcb") }
                                 }
                             }
                         }
-                        Flow {  // tiny: no pedalboard (the foot strip below shows every switch); the pitch shift's way in
-                            Layout.fillWidth: true
-                            visible: board.tiny
+
+                        // ---------------------------------------- setlist: every bank, the current one lit (a wide window)
+                        ColumnLayout {
+                            visible: board.setlistBeside
+                            Layout.preferredWidth: board.setlistW
+                            Layout.maximumWidth: board.setlistW
+                            Layout.fillHeight: true
                             spacing: Ui.gapS
-                            PitchChip {}
-                        }
-                        Item {  // the pedalboard's slot: it fills this (see the size contract above)
-                            id: pedalSlot
-                            objectName: "pedalboardSlot"
-                            visible: !board.tiny
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: board.pedalboardH
-                            Layout.topMargin: Ui.gapXs
-                            Pedalboard {
-                                anchors.fill: parent
-                                chain: win.st.chain  // its unit comes from the slot's height (D92), palette and font from Ui (D96)
-                                pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
-                                onVibe: kind => win.openVibe(kind, "")
-                                onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
-                            }
-                        }
-                        // the record's own rig, which the pedalboard above stands in for: one line, as
-                        // many of its pieces as fit (whole ones), so the card is one height in every bank
-                        UiFitRow {
-                            Layout.fillWidth: true
-                            visible: board.showRecord && !!win.st.record
-                            implicitHeight: Ui.caption * 2
-                            spacing: Ui.gapXs
-                            UiText { role: "label"; text: "THE RECORD"; font.pixelSize: Ui.caption; rightPadding: Ui.gapXs }
-                            Repeater {
-                                model: {
-                                    const r = win.st.record
-                                    if (!r) return []
-                                    const out = r.guitar ? [{ name: r.guitar + " ›", sure: "guitar" }] : []
-                                    return out.concat(r.chain || []).concat(r.right ? [{ name: "2nd guitar: " + r.right.chain.map(x => x.name).join(" › "), sure: "guitar" }] : [])
-                                }
-                                UiChip {
-                                    // documented = solid; reported = outlined "?"; inferred = dim "~"
+                            UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
+                            UiList {
+                                id: setlist
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                // rows share the height there is (up to 82 px each), and scroll once they'd go under a touch
+                                readonly property real rowH: Math.max(Ui.touch, Ui.dp(48),
+                                                                      Math.min(Ui.dp(82), (height - spacing * Math.max(0, count - 1)) / Math.max(1, count)))
+                                readonly property int count: win.st.banks ? win.st.banks.length : 0
+                                model: win.st.banks
+                                delegate: SetlistRow {
                                     required property var modelData
-                                    readonly property string sure: modelData.sure || "inferred"
-                                    size: "s"
-                                    text: modelData.name + (modelData.detail ? " · " + modelData.detail : "")
-                                          + (sure === "documented" || sure === "guitar" ? "" : sure === "reported" ? " ?" : " ~")
-                                    outlined: sure !== "documented" && sure !== "guitar"
-                                    bold: sure === "guitar"
-                                    opacity: sure === "inferred" ? 0.7 : 1
+                                    width: ListView.view.width
+                                    height: setlist.rowH
+                                    bank: modelData
                                 }
                             }
                         }
                     }
                 }
 
-                // ---------------------------------------------------- LEARN: the board while the pedal is in bank 9 (D99)
-                LearnStage {
-                    visible: win.learnView
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: Ui.dp(120)
-                    onOpenPanel: win.shortsOpen = true
-                }
-                Item { visible: !win.learnView; Layout.fillHeight: true; Layout.fillWidth: true }  // the strip sits at the bottom, by the feet
 
-                // ---------------------------------------------------- the board, as it sits under your feet (D99)
-                // The FCB's 2x5 grid as it is right now (each switch's job and light, in the bank the pedal
-                // is in), UP / DOWN and the expression pedals: the pedal's missing display, on every view.
-                FootStrip {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true  // footH when there's room, down to two rows of a touch each when there isn't
-                    Layout.preferredHeight: board.footH
-                    Layout.maximumHeight: board.footH
-                    Layout.minimumHeight: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), board.height * 0.22))
-                    foot: win.st.foot; up: win.st.up; down: win.st.down; pedals: rig.pedals
-                    pulse: win.st.presses; tuning: win.st.tuning
-                    onStepTo: bank => rig.loadBank(bank)
-                    onPressed: function (cell) {
-                        if (cell.kind === "job") rig.shortsAction(cell.key, "")  // a practice switch, clicked: what the pedal's press does
-                        else if (cell.kind === "empty") { if (cell.sw <= 5 && !win.learnView) win.openVibe("song", win.st.bank + "," + cell.sw) }  // ask VIBE for a song there
-                        else rig.pressSwitch(cell.sw)
-                    }
+                // ------------------------------------------------ LEARN: its home, or the stage (and the tab beside it)
+                LearnHome {
+                    id: learnHome
+                    anchors.fill: parent
+                    visible: win.mode === "learn" && win.page === "" && !win.learnStage
+                    learnBank: (win.st.modeBanks || {}).learn
+                    onGo: a => win.pipelineGo(a)
+                    onOpenPage: p => win.push(p)
+                    onStage: win.learnPick = "stage"
+                    onPlanSheet: win.planOpen = true
+                    onPhone: win.phoneOpen = true
                 }
-                ColumnLayout {  // a tall narrow window: the setlist under the board, two banks a row
-                    visible: board.setlistBelow
-                    Layout.fillWidth: true
-                    spacing: Ui.gapS
-                    UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
-                    UiGrid {
+                RowLayout {
+                    anchors.fill: parent
+                    visible: win.learnStage
+                    spacing: Ui.gapL
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        minCell: 280; maxColumns: 2
-                        columnSpacing: Ui.gapM; rowSpacing: Ui.gapXs
-                        Repeater {
-                            model: win.st.banks
-                            SetlistRow { required property var modelData; bank: modelData; dense: true; Layout.fillWidth: true }
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 11
+                        spacing: Ui.gapS
+                        RowLayout {  // the way back to LEARN's home, and the tab (beside, or its own page)
+                            Layout.fillWidth: true
+                            visible: !Ui.short || Ui.width >= 1100
+                            spacing: Ui.gapS
+                            UiButton { objectName: "learnHomeButton"; size: "s"; icon: "◂"; text: "LEARN HOME"; hint: Ui.level >= 2 ? "Esc" : ""
+                                       onClicked: win.learnPick = "home" }
+                            Item { Layout.fillWidth: true }
+                            UiButton { size: "s"; text: win.notesPane ? "HIDE TAB" : "TAB"; hint: "N"; tone: "info"; checked: win.notesPane
+                                       onClicked: win.notesPane ? (win.notesBeside = false) : Ui.level >= 3 && pageSlot.width >= Ui.dp(1500) ? (win.notesBeside = true) : win.push("notes") }
+                        }
+                        // THE HIGHWAY SLOT (wave 4): HighwayView.qml, when the file is there (app.py views()), takes
+                        // the stage while a loop plays; LearnStage is the stage otherwise, and the fallback.
+                        // Its root API is its own (README-UI.md); signals it may send: openPanel(name), close().
+                        Loader {
+                            id: highwayLoader
+                            objectName: "highwaySlot"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.minimumHeight: Ui.dp(120)
+                            active: !!views.highway && win.practising
+                            visible: active
+                            source: views.highway ? "HighwayView.qml" : ""
+                        }
+                        Connections {
+                            target: highwayLoader.item; ignoreUnknownSignals: true
+                            function onOpenPanel(name) { win.open(name) }
+                            function onClose() { win.learnPick = "home" }
+                        }
+                        LearnStage {
+                            visible: !highwayLoader.active
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.minimumHeight: Ui.dp(120)
+                            onOpenPanel: win.push("options")
                         }
                     }
+                    Item {  // NOTES, beside the stage on a big window: the tab and the score on screen together
+                        id: notesSlot
+                        visible: win.notesPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 9
+                    }
+                }
+                // LEARN's pages
+                ShortsPanel {
+                    id: shortsPanel
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "options"
+                    onClose: win.back()
+                    onOpenStudio: win.push("studio")
+                    onOpenCameras: win.push("cameras")
+                    onOpenTakes: win.go("film", "takes")
+                    onOpenNotes: win.push("notes")
+                    onOpenProgress: win.push("progress")
+                    onOpenFilm: filming.filmSection(rig.shorts && rig.shorts.current ? rig.shorts.current : "")
+                    onOpenPipeline: win.push("pipeline")
+                }
+                NotesPanel {
+                    id: notesPanel
+                    parent: win.notesPane ? notesSlot : pageSlot
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "notes" || win.notesPane
+                    onVisibleChanged: visible ? notesView.open() : notesView.close()
+                    onClose: win.notesPane ? (win.notesBeside = false) : win.back()
+                }
+                ProgressPanel {
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "progress"
+                    onClose: win.back()
+                }
+                PipelinePanel {
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "pipeline"
+                    onClose: win.back()
+                    onGo: function (a) { win.pipelineGo(a) }
+                }
+                StudioView {  // the song studio: a Song page in LEARN
+                    id: studioView
+                    anchors.fill: parent
+                    visible: win.page === "studio"
+                    onVisibleChanged: visible ? studio.open() : studio.close()
+                    onClose: win.back()
+                    onPractice: function (id) { rig.shortsAction("select", id); win.go("learn", ""); win.learnPick = "stage" }
                 }
 
-                // ---------------------------------------------------- until the pedal is set up (the one-time flash): offered, not forced
-                Rectangle {
-                    Layout.fillWidth: true
-                    visible: !!fcbSetup && !fcbSetup.state.done
-                    implicitHeight: setupRow.implicitHeight + 2 * Ui.gapXs
-                    radius: Ui.radiusM
-                    color: Qt.alpha(win.c.yellow, 0.12)
-                    border.width: Ui.line; border.color: win.c.yellow
-                    RowLayout {
-                        id: setupRow
-                        anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapXs }
+                // ------------------------------------------------ FILM: FILM IT's pre-flight and session, then the Takes
+                ColumnLayout {
+                    anchors.fill: parent
+                    visible: win.mode === "film" && (win.page === "" || win.page === "takes")
+                    spacing: Ui.gapS
+                    RowLayout {  // the flow: film it, then the Takes and their Short (cameras are setup)
+                        objectName: "filmSteps"
+                        Layout.fillWidth: true
+                        visible: !Ui.short
                         spacing: Ui.gapS
-                        UiText { Layout.fillWidth: true
-                                 text: "<b>New FCB1010?</b> Put GuitarMood's layout on it, once: a five-minute guide."
-                                 textFormat: Text.StyledText; color: win.c.bright_foreground }
-                        UiButton { size: "s"; text: "ALREADY DONE"; onClicked: fcbSetup.markDone() }
-                        UiButton { size: "s"; text: "SET UP THE PEDAL"; tone: "warn"; primary: true; onClicked: win.fcbOpen = true }
-                    }
-                }
-
-                // ---------------------------------------------------- footer: the FCB link, warnings, health, keys
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Ui.gapM
-                    UiChip {  // GET STARTED, until its steps are done (or the chip is hidden)
-                        visible: !!getStarted && getStarted.chip
-                        clickable: true
-                        tone: "accent"; filled: true
-                        text: board.tiny ? "? " + (getStarted ? getStarted.done + "/" + getStarted.total : "")
-                                         : "GET STARTED " + (getStarted ? getStarted.done + "/" + getStarted.total : "")
-                        onClicked: win.getStartedOpen = true
-                    }
-                    UiText {
-                        // No router = the pedal does not reach the rig: the loudest thing in the footer.
-                        role: "caption"
-                        text: win.status.router === false ? "● FCB ROUTER DOWN: the pedal is not reaching the rig · " + (win.status.routerDetail || "")
-                              : win.status.fcb === false ? "● FCB1010 not connected: " + win.status.fcbDetail
-                              : win.status.fcb ? "● FCB1010 connected" + (win.status.router ? " · routed" : "") : "● waiting for the FCB1010"
-                        color: win.status.router === false || win.status.fcb === false ? win.c.red
-                               : win.status.fcb ? win.c.green : win.c.dark_foreground
-                        font.bold: win.status.router === false
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: implicitWidth
-                        Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(board.tiny ? 90 : 170))
-                    }
-                    UiText {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(board.tiny ? 80 : 260))
-                        Layout.preferredWidth: implicitWidth
-                        role: "caption"
-                        text: win.status.warning ? "⚠ " + win.status.warning
-                              : win.status.routerWarning ? "⚠ " + win.status.routerWarning
-                              : health.state.warning ? "⚠ " + health.state.warning
-                              : healthStrip.hover ? healthStrip.hover
-                              : win.pitchLine() || win.status.detail || ""
-                        color: win.status.warning || win.status.routerWarning || health.state.warning || (win.pitch && win.pitch.phase === "error") ? win.c.orange
-                               : win.pitch && win.pitch.phase === "applying" ? win.yellow : win.c.dark_foreground
-                    }
-                    Row {  // the health strip: audio dropouts and load, did the preset load, disk
-                        id: healthStrip
-                        readonly property var h: health.state
-                        property string hover: ""  // a dot's detail while the mouse is on it
-                        function tone(level) { return level === "bad" ? "bad" : level === "warn" ? "orange" : level === "ok" ? "good" : "dark_foreground" }
-                        spacing: Ui.gapXs
-                        visible: (h.rig && h.rig.level !== "off") || (h.disk && h.disk.level !== "ok")
-                                 || (h.usb && h.usb.level !== "ok") || h.logged > 0
                         Repeater {
-                            model: [
-                                { k: "audio", t: healthStrip.h.audio && healthStrip.h.audio.load !== null && healthStrip.h.audio.load !== undefined
-                                                 ? "AUDIO " + healthStrip.h.audio.load + "%" + (healthStrip.h.audio.xruns && !board.tiny ? " · " + healthStrip.h.audio.xruns + " drop" : "") : "AUDIO" },
-                                { k: "usb", t: "USB" },
-                                { k: "preset", t: "PRESET" },
-                                { k: "disk", t: healthStrip.h.disk && healthStrip.h.disk.free_gb !== undefined ? "DISK " + Math.round(healthStrip.h.disk.free_gb) + " GB" : "DISK" }
-                            ]
-                            UiChip {
+                            model: [{ p: "", t: "1 · FILM IT", tone: "red" }, { p: "takes", t: "2 · TAKES & THE SHORT", tone: "magic" }]
+                            UiButton {
                                 required property var modelData
-                                readonly property var part: healthStrip.h[modelData.k] || {}
-                                visible: modelData.k === "disk" || healthStrip.h.rig.level !== "off"
-                                         || (modelData.k === "usb" && part.level !== "ok")
-                                text: "● " + modelData.t
-                                tone: healthStrip.tone(part.level)
-                                outlined: false
-                                bold: part.level === "bad"
-                                size: "s"
-                                clickable: true
-                                onHoveredChanged: healthStrip.hover = hovered ? (part.detail || "") : ""
-                                onClicked: win.dropsOpen = true
+                                size: "s"; text: modelData.t; tone: modelData.tone
+                                checked: win.page === modelData.p
+                                onClicked: win.go("film", modelData.p)
                             }
                         }
-                        UiChip {  // the log: what happened today, one click (or D) away
-                            visible: (healthStrip.h.logged || 0) > 0
-                            text: "LOG " + healthStrip.h.logged
-                            outlined: false; bold: false; size: "s"
-                            clickable: true
-                            onClicked: win.dropsOpen = true
+                        Item { Layout.fillWidth: true }
+                        UiButton { size: "s"; text: "CAMERAS"; onClicked: win.push("cameras") }
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        FilmItPanel {
+                            anchors.fill: parent
+                            page: true
+                            closable: false
+                            visible: win.mode === "film" && win.page === "" && !!filming && !!filming.state.open
+                            onClose: filming.close()
+                        }
+                        ColumnLayout {  // FILM with the pre-flight closed: one button opens it again
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, Ui.dp(720))
+                            visible: win.mode === "film" && win.page === "" && !(!!filming && !!filming.state.open)
+                            spacing: Ui.gapM
+                            UiText { Layout.fillWidth: true; role: "title"; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+                                     text: "Film the Section you're practising: the pre-flight checks the rig, the tuning and the cameras, then 3 Takes keep the best." }
+                            UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; primary: true; tone: "red"; text: "● FILM IT"
+                                       onClicked: filming.filmSection("") }
+                        }
+                        TakesPanel {
+                            id: takesPanel
+                            anchors.fill: parent
+                            page: true
+                            visible: win.page === "takes"
+                            onVisibleChanged: visible ? takes.open(rig.shorts && rig.shorts.current ? rig.shorts.current : "") : takes.close()
+                            onClose: win.back()
                         }
                     }
-                    UiChip {  // the round trip the rig measured (agent A's number, D99 keeps its slot): hidden until there is one
-                        readonly property var ms: win.latencyMs()
-                        visible: ms !== null
-                        text: "LATENCY " + (ms === null ? "" : (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + " ms")
-                        tone: ms !== null && ms > 20 ? "orange" : "neutral"
-                        outlined: false; bold: false; size: "s"
-                        Accessible.name: "Round-trip latency"
-                    }
-                    UiKeyHints {  // whole hints, most useful first: they give way when the footer is crowded
+                }
+
+                // ------------------------------------------------ TONE: agent H's ToneView when it's there; else the pedalboard over VIBE
+                Loader {
+                    id: toneLoader
+                    anchors.fill: parent
+                    active: views.tone
+                    visible: active && win.mode === "tone" && win.page === ""
+                    source: views.tone ? "ToneView.qml" : ""
+                    onLoaded: { if (item.page !== undefined) item.page = true; if (item.closable !== undefined) item.closable = false }
+                }
+                Connections {  // tone.show() from anywhere (VIBE's "say it in words", the phone): the TONE mode
+                    target: typeof tone !== "undefined" ? tone : null; ignoreUnknownSignals: true
+                    function onChanged() { if (tone.shown && views.tone && !(win.mode === "tone" && win.page === "")) win.go("tone", "") }
+                }
+                Connections {  // ToneView's root API (README-UI.md "TONE"): close, askClaude
+                    target: toneLoader.item; ignoreUnknownSignals: true
+                    function onClose() { win.go("play", "") }
+                    function onAskClaude() { win.openVibe("tune", "") }
+                }
+                ColumnLayout {
+                    anchors.fill: parent
+                    visible: win.mode === "tone" && (views.tone ? win.page === "vibe" : win.page === "")
+                    spacing: Ui.gapS
+                    Item {  // the board's pedalboard: its knobs that turn, turned by hand (D90, D91)
                         Layout.fillWidth: true
-                        Layout.preferredWidth: Ui.dp(900)
-                        Layout.minimumWidth: 0
-                        alignRight: true
-                        hints: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "bank" }, { k: "/", t: "search" },
-                                { k: "T", t: "tuner" }, { k: "S", t: "learn" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "pitch shift" },
-                                { k: "V", t: "vibe" }].concat(board.setlistBeside || board.setlistBelow ? [] : [{ k: "L", t: "setlist" }])
-                               .concat([{ k: "D", t: "drops" }, { k: "H", t: "history" }, { k: "Ctrl+Z", t: "undo" },
-                                        { k: "F", t: "pedal setup" }, { k: "?", t: "get started" }, { k: "close", t: "stops the rig" }])
+                        Layout.preferredHeight: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(230), pageSlot.height * 0.3)))
+                        visible: pageSlot.height >= Ui.dp(420)
+                        Loader {
+                            anchors.fill: parent
+                            // loaded on the first visit and kept (D105: TONE comes back in one frame)
+                            readonly property bool here: win.mode === "tone" && (!views.tone || win.page === "vibe")
+                            property bool kept: false
+                            onHereChanged: if (here) kept = true
+                            active: here || kept
+                            sourceComponent: Pedalboard {
+                                chain: win.st.chain
+                                pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
+                                onVibe: kind => vibePanel.openAs(kind, "")
+                                onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }
+                            }
+                        }
                     }
+                    VibePanel {
+                        id: vibePanel
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        page: true
+                        closable: views.tone  // over ToneView: Back to it
+                        visible: win.mode === "tone" && (views.tone ? win.page === "vibe" : win.page === "")
+                        onVisibleChanged: rig.setVibeOpen(visible)
+                        onClose: win.back()
+                    }
+                }
+
+                // ------------------------------------------------ pages over any mode: SETUP, the doctor, the guides, the cameras
+                SettingsPage {
+                    anchors.fill: parent
+                    visible: win.page === "setup"
+                    keys: win.keyList
+                    pitchText: win.pitchWords(win.pitch ? win.pitch.st : 0)
+                    onClose: win.back()
+                    onOpen: function (what) { win.openFromGuide(what) }
+                }
+                DropsPanel {  // the full DROPS & CUTS log (the doctor's "full log")
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "drops"
+                    onClose: win.back()
+                }
+                FcbSetupPanel {
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "fcb"
+                    onVisibleChanged: visible ? fcbSetup.open() : fcbSetup.close()
+                    onClose: win.back()
+                }
+                CamerasPanel {
+                    anchors.fill: parent
+                    page: true
+                    visible: win.page === "cameras"
+                    onVisibleChanged: visible ? cameras.open() : cameras.close()
+                    onClose: win.back()
                 }
             }
 
-            // ---------------------------------------------------- setlist: every bank, the current one lit (a wide window)
-            ColumnLayout {
-                visible: board.setlistBeside
-                Layout.preferredWidth: board.setlistW
-                Layout.maximumWidth: board.setlistW
-                Layout.fillHeight: true
-                spacing: Ui.gapS
-                UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
-                UiList {
-                    id: setlist
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    // rows share the height there is (up to 82 px each), and scroll once they'd go under a touch
-                    readonly property real rowH: Math.max(Ui.touch, Ui.dp(48),
-                                                          Math.min(Ui.dp(82), (height - spacing * Math.max(0, count - 1)) / Math.max(1, count)))
-                    readonly property int count: win.st.banks ? win.st.banks.length : 0
-                    model: win.st.banks
-                    delegate: SetlistRow {
-                        required property var modelData
-                        width: ListView.view.width
-                        height: setlist.rowH
-                        bank: modelData
-                    }
+            // ---------------------------------------------------- the board, as it sits under your feet (D99)
+            // The FCB's 2x5 grid as it is right now (each switch's job and light, in the bank the pedal
+            // is in), UP / DOWN and the expression pedals: the pedal's missing display.
+            FootStrip {
+                visible: shell.footShown
+                Layout.fillWidth: true
+                // one height in every mode (D105: resizing it re-fits its stage-size words, 50-100 ms a switch)
+                Layout.preferredHeight: shell.footH
+                Layout.maximumHeight: shell.footH
+                Layout.minimumHeight: shell.footMin
+                foot: win.st.foot; up: win.st.up; down: win.st.down; pedals: rig.pedals
+                pulse: win.st.presses; tuning: win.st.tuning
+                onStepTo: bank => rig.loadBank(bank)
+                onPressed: function (cell) {
+                    if (cell.kind === "job") rig.shortsAction(cell.key, "")  // a practice switch, clicked: what the pedal's press does
+                    else if (cell.kind === "empty") { if (cell.sw <= 5 && win.st.mode === "play") win.openVibe("song", win.st.bank + "," + cell.sw) }  // ask VIBE for a song there
+                    else rig.pressSwitch(cell.sw)
                 }
             }
         }
     }
 
-    // ------------------------------------------------------------------ the setlist, as a sheet (L): when it isn't on the board
-    property bool setlistOpen: false
-    UiModal {
+    // ------------------------------------------------------------------ sheets over the page
+    UiModal {  // the setlist, as a sheet (L): when it isn't on the board
         id: setlistSheet
         objectName: "setlistSheet"
         anchors.fill: parent
         visible: win.setlistOpen
         title: "SETLIST"
-        subtitle: "Every bank on the board: pick one to load its SW1"
+        subtitle: "Every bank: pick one to look at it (nothing plays until a switch)"
         maxWidth: 900
         fitContent: true
         onClose: win.setlistOpen = false
@@ -777,7 +1083,6 @@ Window {
             }
         }
     }
-    Shortcut { sequence: "L"; enabled: !win.typing && !win.studioOpen; onActivated: win.setlistOpen = !win.setlistOpen }
 
     // ------------------------------------------------------------------ PITCH SHIFT (D99): out of the header, in words
     UiModal {
@@ -827,115 +1132,30 @@ Window {
             onClicked: win.retuneTo(0)
         }
     }
-    Shortcut { sequence: "Escape"; enabled: win.pitchOpen; onActivated: win.pitchOpen = false }
-    Shortcut { sequence: "Escape"; enabled: win.setlistOpen; onActivated: win.setlistOpen = false }
 
-
-    // ------------------------------------------------------------------ vibe
-    VibePanel {
-        id: vibePanel
+    PlanCard {  // TODAY'S PLAN, the whole card (LEARN's home shows its line and steps)
         anchors.fill: parent
-        visible: win.vibeOpen
-        onVisibleChanged: rig.setVibeOpen(visible)
-        onClose: win.vibeOpen = false
+        visible: win.planOpen
+        onClose: win.planOpen = false
     }
-
-    ToneView { anchors.fill: parent; visible: tone.shown; onClose: tone.hide(); onAskClaude: { tone.hide(); win.openVibe("tune", "") } }  // TONE words (D102); agent F's TONE mode mounts it as a page
-    // ------------------------------------------------------------------ shorts
-    ShortsPanel {
-        id: shortsPanel
+    RemoteCard {  // the phone remote
         anchors.fill: parent
-        visible: win.shortsOpen
-        onClose: win.shortsOpen = false
-        onOpenStudio: { win.shortsOpen = false; win.studioOpen = true }
-        onOpenCameras: { win.shortsOpen = false; win.camerasOpen = true }
-        onOpenTakes: { win.shortsOpen = false; win.takesOpen = true }
-        onOpenNotes: { win.shortsOpen = false; win.notesOpen = true }
-        onOpenProgress: { win.shortsOpen = false; win.progressOpen = true }
-        onOpenFilm: { win.shortsOpen = false; filming.filmSection(rig.shorts && rig.shorts.current ? rig.shorts.current : "") }
-        onOpenPipeline: { win.shortsOpen = false; win.pipelineOpen = true }
+        visible: win.phoneOpen
+        onClose: win.phoneOpen = false
     }
-
-    // ------------------------------------------------------------------ the Takes and their Shorts
-    TakesPanel {
-        id: takesPanel
-        anchors.fill: parent
-        visible: win.takesOpen
-        onVisibleChanged: visible ? takes.open(rig.shorts && rig.shorts.current ? rig.shorts.current : "") : takes.close()
-        onClose: win.takesOpen = false
-    }
-    Connections {  // takes.openShort (FILM IT's hand-off, TAKES' SHORT button): TAKES opens on the SHORT preview (D77)
-        target: takes
-        function onOpenRequested() { win.shortsOpen = false; win.camerasOpen = false; win.takesOpen = true }
-    }
-
-    // ------------------------------------------------------------------ the Section's notes, as tab
-    NotesPanel {
-        id: notesPanel
-        anchors.fill: parent
-        visible: win.notesOpen
-        onVisibleChanged: visible ? notesView.open() : notesView.close()
-        onClose: win.notesOpen = false
-    }
-
-    // ------------------------------------------------------------------ the one-time FCB1010 setup
-    DropsPanel {
-        anchors.fill: parent
-        visible: win.dropsOpen
-        onClose: win.dropsOpen = false
-    }
-
     HistoryPanel {
         anchors.fill: parent
         visible: win.historyOpen
         onClose: win.historyOpen = false
     }
 
-    ProgressPanel {
-        anchors.fill: parent
-        visible: win.progressOpen
-        onClose: win.progressOpen = false
+    Connections {  // takes.openShort (FILM IT's hand-off, TAKES' SHORT button): FILM's Takes, on the SHORT preview (D77)
+        target: takes
+        function onOpenRequested() { win.go("film", "takes") }
     }
-
-    PipelinePanel {
-        anchors.fill: parent
-        visible: win.pipelineOpen
-        onClose: win.pipelineOpen = false
-        onGo: function (a) { win.pipelineGo(a) }
-    }
-
-    GetStartedPanel {
-        anchors.fill: parent
-        visible: win.getStartedOpen
-        onClose: win.getStartedOpen = false
-        onOpen: function (action) { win.openFromGuide(action) }
-    }
-
-    FcbSetupPanel {
-        anchors.fill: parent
-        visible: win.fcbOpen
-        onVisibleChanged: visible ? fcbSetup.open() : fcbSetup.close()
-        onClose: win.fcbOpen = false
-    }
-
-    // ------------------------------------------------------------------ FILM IT: pre-flight, 3 Takes, the best kept (D76)
-    FilmItPanel {
-        anchors.fill: parent
-        visible: !!filming && !!filming.state.open
-        onClose: filming.close()
-    }
-    Shortcut { sequence: "Escape"; enabled: !!filming && !!filming.state.open && !win.takesOpen; onActivated: filming.close() }
     Connections {  // the hand-off seam: the keeper goes to TAKES (render QC, preview and UPLOAD take over, D77)
         target: filming
         function onKeeperReady(takeDir, section) { filming.close(); takes.openShort(takeDir) }  // its SHORT preview: QC, then UPLOAD
-    }
-
-    // ------------------------------------------------------------------ the cameras (angles.json)
-    CamerasPanel {
-        anchors.fill: parent
-        visible: win.camerasOpen
-        onVisibleChanged: visible ? cameras.open() : cameras.close()
-        onClose: win.camerasOpen = false
     }
 
     // ------------------------------------------------------------------ what Practice says, while its panel is closed
@@ -964,7 +1184,7 @@ Window {
             function onShortsChanged() {
                 var t = rig.shorts && rig.shorts.text ? rig.shorts.text : ""
                 // the LEARN panel and the practice stage (D99) show it themselves
-                if (t && t !== toast.text && !win.shortsOpen && !win.learnView) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
+                if (t && t !== toast.text && win.page !== "options" && !win.learnStage) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
                 else if (!t) toast.text = ""
             }
         }
@@ -974,16 +1194,6 @@ Window {
                 if (!win.historyOpen) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
             }
         }
-    }
-
-    // ------------------------------------------------------------------ the song studio
-    StudioView {
-        id: studioView
-        anchors.fill: parent
-        visible: win.studioOpen
-        onVisibleChanged: visible ? studio.open() : studio.close()
-        onClose: win.studioOpen = false
-        onPractice: function (id) { rig.shortsAction("select", id); win.studioOpen = false; win.shortsOpen = true }
     }
 
     // ------------------------------------------------------------------ search
@@ -1012,7 +1222,7 @@ Window {
         onClose: win.guitarsOpen = false
     }
 
-    HelpLayer { anchors.fill: parent; onOpenPanel: name => win[name + "Open"] = true }  // the doctor's banner and sheet, over everything (HelpLayer.qml)
+    HelpLayer { anchors.fill: parent; onOpenPanel: name => win.open(name) }  // the doctor's banner and sheet, over everything (HelpLayer.qml)
 
     // ------------------------------------------------------------------ start / stop / error
     Rectangle {
@@ -1062,5 +1272,5 @@ Window {
             }
         }
     }
-    SessionRecap { anchors.fill: parent }  // DONE FOR TODAY and the recap, over everything (session_bridge.py, D104)
+    SessionRecap { id: sessionRecap; anchors.fill: parent }  // DONE FOR TODAY and the recap, over everything (session_bridge.py, D104)
 }

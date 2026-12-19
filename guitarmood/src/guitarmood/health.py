@@ -14,6 +14,7 @@ Levels: "ok", "warn", "bad", or "off" (nothing to watch: the rig isn't running).
 Every drop, cut and graph change goes to the drop log with its context and likely cause.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -286,6 +287,7 @@ class Health(QObject):
         self._events_dirty = True
         self._state = {"audio": {"level": "off"}, "preset": {"level": "off"}, "rig": {"level": "off"},
                        "usb": {"level": "ok"}, "disk": {"level": "ok"}, "warning": "", "level": "off"}
+        self._fixed = None            # GUITARMOOD_HEALTH_STATE's state (start()): the audit's hermetic renders
         self._timer = QTimer(self, interval=1000, timeout=self.tick)
         self.round_trip, self._rt_at, self._rt_busy = None, None, False  # D97: read off the UI thread
 
@@ -299,6 +301,11 @@ class Health(QObject):
         return [view(e, now) for e in self.log.events[:100]]
 
     def start(self):
+        if fixed := os.environ.get("GUITARMOOD_HEALTH_STATE"):  # tests / the layout audit (D105): a fixed state
+            self._fixed = json.loads(Path(fixed).read_text())  # and vitals; no pw-top, journal, USB or /proc reads
+            self._state = {**self._state, **{k: v for k, v in self._fixed.items() if k != "vitals"}}
+            self.changed.emit()
+            return
         if self.journals_on:
             self._watch_usb()
             since = max(self.log.last_t() or 0, self._wall() - HISTORY_S)
@@ -342,6 +349,9 @@ class Health(QObject):
     def vitals(self):
         """What the doctor (doctor_bridge.py) reads beyond `state`: the CPU, the graph, the silence taps' levels,
         the silences of the last two minutes and the interface's USB layout as last seen. Cheap: no subprocess."""
+        if self._fixed is not None:  # GUITARMOOD_HEALTH_STATE: nothing live
+            return {"temp": None, "top": [], "throttled": False, "quantum": 0, "rig_quantum": self.rig_quantum,
+                    "silences": 0, "watched": {}, **self._fixed.get("vitals", {})}
         now, wall = self._clock(), self._wall()
         throttled = self.throttled_at is not None and now - self.throttled_at <= XRUN_WINDOW
         levels = {}

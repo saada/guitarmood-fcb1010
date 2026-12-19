@@ -25,6 +25,9 @@ and the visible interactive items (enabled MouseAreas that take a button, TextIn
                             Install / Keep / Discard… (is_action), or an item with `audit: "action"` (UiButton's
                             `action: true`)
   no-close        soft      a panel is open and no Close/Esc/Back action is visible
+                            (D105: a mode's page, an item tagged audit: "page" that fills the slot between the mode
+                            bar and the foot strip, is a panel for these two rules too, its own subtree only; a
+                            mode's root page, audit: "page-root", has no Back to show)
   elided          info      a Text cut short by its elide: fine, but where names get shortened
 
 Opting out: an item (or any ancestor) with `property var audit: "exempt"` skips every rule, and a list
@@ -343,9 +346,22 @@ def check(dump, panel="", size=""):
             if not tree.exempt(b, "overlap"):
                 add(a, "overlap", HARD, f"with {b['type']} '{other[:40]}' at {[round(v) for v in rb]}")
 
+    panel_items, needs_close = None, True
+    if cover is not None:
+        panel_items = subjects
+    else:  # a mode's page (D105): not a full-window cover, but a panel all the same for its actions
+        pages = [it for it in layer if it.get("audit") in ("page", "page-root")]
+        if pages:
+            cover = pages[-1]
+            mine = {x["i"] for x in tree.subtree(cover)}
+            for sib in tree.kids.get(cover["parent"], []):  # a sheet opened over the page is its later sibling
+                if sib["i"] > cover["i"]:
+                    mine |= {x["i"] for x in tree.subtree(sib)}
+            panel_items = [it for it in subjects if it["i"] in mine]
+            needs_close = cover.get("audit") == "page"
     if cover is not None:  # a panel is open: its actions must show without scrolling
         closers = 0
-        for it in subjects:
+        for it in panel_items:
             if it["kind"] != "mouse":
                 continue
             lab = label_of(tree, it, texts)
@@ -357,7 +373,7 @@ def check(dump, panel="", size=""):
                     closers += 1
                 continue
             add(it, "action-hidden", HARD, f"{placed.get(it['i'], '?')}")
-        if closers == 0 and not tree.exempt(cover, "no-close"):
+        if closers == 0 and needs_close and not tree.exempt(cover, "no-close"):
             add(cover, "no-close", SOFT, "no Close / Esc / Back on screen")
     return found
 
