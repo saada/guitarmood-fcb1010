@@ -5,9 +5,11 @@ Qtractor's Tuner Mute, and the board turns into a tuner, with a needle, a strobe
 each string of the guitar plugged in (its profile's `tuning`), at the A4 you set.
 
 How it hears: the same capture as calibration (`pw-record` on the guitar's PipeWire source at
-the rig's quantum: calibrate.capture_command). Every 1024 samples (21 ms) the last 8192 (171
-ms, two periods of a low A1 and then some) go through YIN for the period, then a phase-vocoder
-step refines it. The phase of the strongest of the first three harmonics, measured 1024 samples
+the rig's quantum: calibrate.capture_command). Every 1024 samples (21 ms) the last 4096 (85 ms)
+go through YIN for the period; a string below E2's neighbourhood (the low B, E2) is read on the
+last 8192 (171 ms, two periods of a low A1 and then some) as soon as those hold its period, so a
+pluck reads in half the time and the low strings settle as before (D98). A phase-vocoder step
+then refines it. The phase of the strongest of the first three harmonics, measured 1024 samples
 apart, gives its frequency to well under a cent where the period alone gives about one
 (tests/test_tuner.py). The display takes the median of the last five readings and holds the
 last note for a moment after the string stops, as a hardware tuner does.
@@ -27,6 +29,8 @@ from . import calibrate
 gm = calibrate.gm
 SR = gm.SR
 WINDOW, HOP = 8192, 1024
+SHORT = 4096          # the window above LONG_BELOW_HZ: the first reading in ~half the time (D98)
+LONG_BELOW_HZ = 125.0  # B1, E2 and A2 (to ~+2 semitones) take the long window once it reads them
 NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 A4_RANGE = (425.0, 455.0)
 GATE_DB = -60.0       # quieter than this is no string
@@ -71,8 +75,8 @@ class Estimator:
     def __init__(self, sr=SR):
         self.sr = sr
         self.buf = np.zeros(WINDOW)
-        self.win = np.hanning(WINDOW)
-        self.prev_spec = None
+        self.win = {n: np.hanning(n) for n in (SHORT, WINDOW)}
+        self.prev_spec = {}  # window size -> last hop's spectrum
         self.pending = np.zeros(0)
 
     def feed(self, x):
@@ -85,17 +89,28 @@ class Estimator:
             out.append(self._estimate())
         return out
 
+    def _spectra(self, n):
+        """(this hop's, the last hop's) spectrum of the last n samples."""
+        spec = np.fft.rfft(self.buf[-n:] * self.win[n])
+        prev, self.prev_spec[n] = self.prev_spec.get(n), spec
+        return spec, prev
+
     def _estimate(self):
         level = 10 * math.log10(np.mean(self.buf[-2048:] ** 2) + 1e-12)
-        spec = np.fft.rfft(self.buf * self.win)
-        prev, self.prev_spec = self.prev_spec, spec
+        specs = {n: self._spectra(n) for n in (SHORT, WINDOW)}  # every hop: the next one's phase step needs them
         if level < GATE_DB:
             return 0.0, level
-        f0 = gm.yin(self.buf[None, :], self.sr)[0]
+        n = SHORT
+        f0 = gm.yin(self.buf[None, -SHORT:], self.sr)[0]
+        if not f0 or f0 < LONG_BELOW_HZ:  # a low string (or no clear pitch yet): the long window, once it reads one
+            f_long = gm.yin(self.buf[None, :], self.sr)[0]
+            if f_long:
+                f0, n = f_long, WINDOW
+        spec, prev = specs[n]
         if not f0 or prev is None:
             return float(f0), level
         # refine: the strongest of harmonics 1-3, by its phase advance over one hop
-        df = self.sr / WINDOW
+        df = self.sr / n
         best, best_mag = None, 0.0
         for k in (1, 2, 3):
             b = int(round(k * f0 / df))
@@ -108,7 +123,7 @@ class Estimator:
         if best is None:
             return float(f0), level
         k, b = best
-        omega = 2 * np.pi * b / WINDOW
+        omega = 2 * np.pi * b / n
         dphi = princarg(np.angle(spec[b]) - np.angle(prev[b]) - omega * HOP)
         fk = (omega + dphi / HOP) * self.sr / (2 * np.pi)
         refined = fk / k
@@ -153,7 +168,7 @@ class Tuner:
     def _run(self):
         try:
             self.proc = subprocess.Popen(calibrate.capture_command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            last_emit, held = 0.0, None
+            last_emit, held, shown = 0.0, None, None
             while not self._stop.is_set():
                 raw = self.proc.stdout.read(HOP * 4)
                 if not raw:
@@ -161,8 +176,9 @@ class Tuner:
                 for hz, level in self.est.feed(np.frombuffer(raw[: len(raw) // 4 * 4], "<f4")):
                     r = self.reading(hz, level, time.monotonic())
                     now = time.monotonic()
-                    if now - last_emit >= 1 / 30:
-                        last_emit, held = now, None
+                    what = (r.get("pitched"), r.get("note"), r.get("octave"), r.get("held"))
+                    if what != shown or now - last_emit >= 1 / 30:  # a new note shows at once (D98)
+                        last_emit, held, shown = now, None, what
                         self.on_reading(r)
                     else:
                         held = r  # throttled: sent if the input ends before the next one goes

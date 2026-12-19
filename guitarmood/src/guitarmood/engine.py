@@ -90,6 +90,7 @@ class Engine:
         self.on_status, self.on_event, self.on_adopt = on_status, on_event, on_adopt
         self._pedal_lock = threading.Lock()
         self._pedal_latest = {}  # coalesced pedal-only events, newest per key (take_pedals)
+        self.on_pedals = None  # called (any thread) when the first held value arrives: the board takes them (D98)
         self.no_rig = no_rig
         self.source = shlex.split(source) if source else ["aseqdump", "-p", qr.FCB[0]]
         self.port = None
@@ -178,10 +179,13 @@ class Engine:
         thread, 3-4 per step, for readouts drawn 30 times a second (experiments D47)."""
         if addr is None and events and all(map(pedal_event, events)):
             with self._pedal_lock:
+                first = not self._pedal_latest
                 for ev in events:
                     key = pedal_key(ev)
                     self._pedal_latest.pop(key, None)  # re-insert: the dict keeps arrival order
                     self._pedal_latest[key] = ev
+            if first and (wake := getattr(self, "on_pedals", None)):  # the board's flush, once per batch (D98)
+                wake()
             return
         for ev in self.take_pedals():  # anything else: the held pedal values first, in order
             self.on_event(ev)

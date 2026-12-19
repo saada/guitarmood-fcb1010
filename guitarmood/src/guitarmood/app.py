@@ -25,13 +25,14 @@ Environment, for testing without the rig:
 
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow  # noqa: F401 - root objects come back as QQuickWindow
@@ -54,6 +55,10 @@ from .pipeline_bridge import Pipeline
 from .studio_bridge import Studio
 
 APP_ID = "guitarmood"
+# The board takes the pedals' stream (EXP A/B, the whammy's glide) at most this often (D47), and a
+# press at once: nothing polls, a change arms one timer (D98).
+FLUSH_MS = 33
+LAND_MS = 2  # a press's burst (its address, then what the rig got) lands before the board redraws
 HERE = Path(__file__).resolve().parent
 
 
@@ -113,9 +118,16 @@ class Bridge(QObject):
     _noise = Signal(object)
     _tuned = Signal(object)
     shortsChanged = Signal()
+    _wake = Signal()  # something the board shows changed (any thread): arm the flush (D98)
 
     def __init__(self):
         super().__init__()
+        # Event-driven, not a 33 ms poll (D98): setting _dirty / _pedal_dirty, or the engine holding a
+        # new pedal value, arms one single-shot timer; idle, nothing wakes the app.
+        self._flusher = QTimer(self, singleShot=True, timeout=self._flush)
+        self._flusher.setTimerType(Qt.PreciseTimer)
+        self._last_flush, self._flushing = 0.0, False
+        self._wake.connect(self._arm)
         self.board = Board()
         self.rig = RigState(self.board)
         self._state = self.rig.snapshot()
@@ -159,10 +171,7 @@ class Bridge(QObject):
         self.engine = Engine(self._status.emit, self._event.emit, self._adopt.emit,
                              no_rig=bool(os.environ.get("GUITARMOOD_NO_RIG")),
                              source=os.environ.get("GUITARMOOD_MIDI_SOURCE"))
-        # One timer: push at most 30 snapshots/s (EXP pedals stream fast; the rig needs the CPU),
-        # and give Python a chance to run its signal handlers.
-        self._tick = QTimer(self, interval=33, timeout=self._flush)
-        self._tick.start()
+        self.engine.on_pedals = self._wake.emit  # a held pedal value: flush within FLUSH_MS (D47, D98)
         self._themer = QTimer(self, interval=2000, timeout=self._check_theme)
         self._themer.start()
 
@@ -871,8 +880,9 @@ class Bridge(QObject):
             self._dirty = True
             if not patch:
                 return
-        self._statusv = {**self._statusv, **patch}
-        self.statusChanged.emit()
+        if any(self._statusv.get(k, self) != v for k, v in patch.items()):  # the router watch repeats itself every 3 s
+            self._statusv = {**self._statusv, **patch}
+            self.statusChanged.emit()
         if self._goto and patch.get("engine") in ("live", "demo"):  # back from an install: land on the new preset
             bank, _, sw = self._goto.partition(",")
             self._goto = ""
@@ -893,21 +903,57 @@ class Bridge(QObject):
         self._tuner(self.rig.tuning)  # a rig that was left in tuner mode
         self._dirty = True
 
+    # The flags every handler sets (any thread: the covers fetch sets _dirty too). Setting one arms
+    # the flush, so a change can't wait on a poll and an idle board never wakes (D98).
+    @property
+    def _dirty(self):
+        return self.__dict__.get("_dirtyv", False)
+
+    @_dirty.setter
+    def _dirty(self, v):
+        self.__dict__["_dirtyv"] = v
+        if v:
+            self._wake.emit()
+
+    @property
+    def _pedal_dirty(self):
+        return self.__dict__.get("_pedal_dirtyv", False)
+
+    @_pedal_dirty.setter
+    def _pedal_dirty(self, v):
+        self.__dict__["_pedal_dirtyv"] = v
+        if v:
+            self._wake.emit()
+
+    def _arm(self):
+        """Flush soon: a press after a quiet spell in LAND_MS, a stream at most every FLUSH_MS."""
+        if self._flushing or self._flusher.isActive():
+            return
+        since = (time.monotonic() - self._last_flush) * 1000
+        self._flusher.start(max(LAND_MS, int(FLUSH_MS - since)))
+
     def _flush(self):
-        for ev in self.engine.take_pedals():  # the pedals' newest values, at this timer's rate (D47)
-            self._on_event(ev)
-        if self._dirty:
-            self._dirty = self._pedal_dirty = False
-            self._state = self._snapshot()
-            self._pedalsv = {k: self._state[k] for k in ("expA", "expB")}
-            self.stateChanged.emit()
-            self.pedalsChanged.emit()
-        elif self._pedal_dirty:
-            self._pedal_dirty = False
-            pedals = self.rig.pedals()
-            if pedals != self._pedalsv:
-                self._pedalsv = pedals
+        self._flusher.stop()
+        self._last_flush, self._flushing = time.monotonic(), True
+        try:
+            for ev in self.engine.take_pedals():  # the pedals' newest values, at most every FLUSH_MS (D47)
+                self._on_event(ev)
+            if self._dirty:
+                self._dirty = self._pedal_dirty = False
+                self._state = self._snapshot()
+                self._pedalsv = {k: self._state[k] for k in ("expA", "expB")}
+                self.stateChanged.emit()
                 self.pedalsChanged.emit()
+            elif self._pedal_dirty:
+                self._pedal_dirty = False
+                pedals = self.rig.pedals()
+                if pedals != self._pedalsv:
+                    self._pedalsv = pedals
+                    self.pedalsChanged.emit()
+        finally:
+            self._flushing = False
+        if self._dirty or self._pedal_dirty:  # set by a slot the redraw called: once more, later
+            self._arm()
 
     @Property("QVariantMap", notify=pedalsChanged)
     def pedals(self):
@@ -1000,6 +1046,15 @@ def run():
     bridge.finished.connect(lambda: app.exit(0))  # not quit(): it asks the window, which refuses until the rig is down
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: bridge.shutdown())
+    # No 33 ms tick any more (D98): a signal wakes the event loop itself, never waiting on some other
+    # timer. Python's C handler writes to this socket, Qt sees it readable, Python runs the handler.
+    sig_r, sig_w = socket.socketpair()
+    sig_r.setblocking(False)
+    sig_w.setblocking(False)
+    signal.set_wakeup_fd(sig_w.fileno(), warn_on_full_buffer=False)
+    sig_note = QSocketNotifier(sig_r.fileno(), QSocketNotifier.Type.Read, app)
+    sig_note.activated.connect(lambda *_: sig_r.recv(64))
+    app._signal_wakeup = (sig_r, sig_w, sig_note)  # kept alive with the app
     if os.environ.get("GUITARMOOD_PANEL") == "guitars":  # tests / snapshots: open the guitar panel
         engine.rootObjects()[0].setProperty("guitarsOpen", True)
     if job := os.environ.pop("GUITARMOOD_VIBE_INSTALL", ""):  # scripted: press "Install & play it" for this job once live

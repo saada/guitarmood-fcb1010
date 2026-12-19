@@ -111,7 +111,7 @@ UiModal {
                     border.width: Math.max(1, (parent.mark ? 3 : 1) * Ui.scale)
                     border.color: parent.on ? Ui.c.green : parent.mark ? Ui.c.yellow : "#4a4d57"
                     SequentialAnimation on opacity {
-                        running: parent.parent.mark !== "" && !parent.parent.on; loops: Animation.Infinite
+                        running: parent.visible && parent.parent.mark !== "" && !parent.parent.on; loops: Animation.Infinite  // hidden: no 60 Hz animation tick (D98)
                         NumberAnimation { to: 0.55; duration: 600 } NumberAnimation { to: 1; duration: 600 }
                     }
                 }

@@ -95,3 +95,32 @@ def test_the_live_tuner_reads_a_capture(monkeypatch, tmp_path):
     pitched = [r for r in got if r.get("pitched") and r.get("live")]
     assert pitched and pitched[-1]["note"] == "E" and pitched[-1]["string"] == 1
     assert t.proc.poll() is not None
+
+
+@pytest.mark.parametrize("midi", [35, 40, 45, 55, 64])  # the low B, E2, A2, G3, E4
+def test_a_pluck_reads_within_a_tenth_of_a_second(midi):
+    """D98: the last 4096 samples read the note first; the low strings move to the long window once
+    it holds their period. 8192 alone took 119-161 ms."""
+    hz = 440 * 2 ** ((midi - 69) / 12)
+    onset = SR // 2
+    x = np.concatenate([np.random.default_rng(1).normal(0, 1e-4, onset), string_tone(hz, seconds=1.0)])
+    est = tuner.Estimator()
+    first = next(i for i, h in enumerate(readings(x)) if h and (i + 1) * tuner.HOP > onset)
+    ms = ((first + 1) * tuner.HOP - onset) / SR * 1000
+    assert ms <= 100, ms
+    assert abs(cents(readings(x)[first], hz)) < 50, "the right note at once"
+
+
+def test_a_new_note_is_sent_at_once(monkeypatch, tmp_path):
+    """The 30-a-second limit keeps a held note's updates down, never the first reading of one."""
+    raw = tmp_path / "a.f32"
+    np.concatenate([np.zeros(tuner.HOP * 3), string_tone(110.0, seconds=0.6)]).astype("<f4").tofile(raw)
+    monkeypatch.setenv("GUITARMOOD_CAPTURE_SOURCE", f"cat {raw}")
+    got, hops = [], []
+    t = tuner.Tuner(got.append)
+    feed = t.est.feed
+    t.est.feed = lambda x: hops.extend(r := feed(x)) or r  # every reading, sent or not
+    t.start().thread.join(10)
+    first_hop = next(i for i, (hz, _) in enumerate(hops) if hz)
+    first_sent = next(i for i, r in enumerate(got) if r.get("pitched"))
+    assert got[first_sent]["hz"] == pytest.approx(hops[first_hop][0], abs=0.01)
