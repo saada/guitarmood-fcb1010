@@ -26,7 +26,7 @@ Everything here is in this folder, so every QML file sees it with no import: `Ui
 | `Ui.gapXs` `gapS` `gapM` `gapL` `gapXl`, `Ui.margin` | spacing 4 8 12 18 24 at scale 1; a page's edge by size |
 | `Ui.radiusS` `radiusM` `radiusL`, `Ui.line` | corner radii and a border's width |
 | `Ui.minTouch`, `Ui.touch`, `Ui.touchLarge` | 28 (the audit's floor), a button's height, a big button |
-| `Ui.c`, `Ui.font`, `Ui.tone(name)` | the Omarchy palette and font (theme.py; follows a theme switch live); a tone name (`good` `warn` `bad` `info` `magic` `accent` or any palette key) to a colour |
+| `Ui.c`, `Ui.font`, `Ui.tone(name)` | the Omarchy palette and font (theme.py; follows a theme switch live); a tone name (`good` `warn` `bad` `info` `magic` `accent` or any palette key, or a fixed `"#rrggbb"`) to a colour |
 | `Ui.u` | the old `u`, unchanged: an unmigrated panel still gets it from Main.qml |
 
 ## Components
@@ -67,6 +67,11 @@ Since D96: `dismissOnScrim: true` closes it on a click outside the card (a palet
 `alignTop: true` pins the card near the top so it grows downward (SEARCH, as results arrive), and
 `fitContent` with `scrollBody: false` hugs a list body: give the `UiList` `Layout.preferredHeight:`
 its content's height and the card stops there, or at the window, where the list scrolls.
+`footerRole: "body"` sets the status line in body type, for a question that must be read (an
+"upload anyway?"). `footerInline: true` puts that line beside the actions when they take under 60 % of
+the width, so a short footer is one row; it stacks above them otherwise. A sheet that opens over
+another (SHORTS → TODAY'S PLAN) is a sibling UiModal under a plain Item root, since a UiModal's
+children go into its body (ShortsPanel.qml, TakesPanel.qml).
 ```qml
 UiModal {
     anchors.fill: parent
@@ -128,7 +133,9 @@ uv run --project guitarmood guitarmood/tools/layout_audit.py --relint     # re-j
 It renders offscreen with no rig (`GUITARMOOD_NO_RIG=1`, idle priority) on `audit/fixtures.py`'s
 data. It writes `findings.csv`, `summary.csv`, `scores.csv` and `contact/<panel>.png`. The rules are
 in `audit/lint.py`'s docstring. An item can opt out with `property var audit: "exempt"`, or with a
-list of rule names; use that sparingly and say why in a comment.
+list of rule names; use that sparingly and say why in a comment. One case recurs: a list row's own
+buttons (TAKES' KEEP and DELETE) read as actions to the audit, but they act on their row and are reached
+by scrolling to it, so they take `audit: ["action-hidden"]` (and every row must fit the list's height).
 
 ## The pedalboard's slot (Main.qml)
 

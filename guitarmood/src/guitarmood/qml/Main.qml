@@ -827,7 +827,6 @@ Window {
         id: shortsPanel
         anchors.fill: parent
         visible: win.shortsOpen
-        c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
         onClose: win.shortsOpen = false
         onOpenStudio: { win.shortsOpen = false; win.studioOpen = true }
         onOpenCameras: { win.shortsOpen = false; win.camerasOpen = true }
@@ -843,7 +842,6 @@ Window {
         id: takesPanel
         anchors.fill: parent
         visible: win.takesOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? takes.open(rig.shorts && rig.shorts.current ? rig.shorts.current : "") : takes.close()
         onClose: win.takesOpen = false
     }
@@ -905,7 +903,6 @@ Window {
     FilmItPanel {
         anchors.fill: parent
         visible: !!filming && !!filming.state.open
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: filming.close()
     }
     Shortcut { sequence: "Escape"; enabled: !!filming && !!filming.state.open && !win.takesOpen; onActivated: filming.close() }

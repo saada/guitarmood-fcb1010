@@ -124,11 +124,9 @@ import QtQuick.Window
 import "{QML.as_uri()}"
 Window {{
     id: win; width: {w}; height: {h}; visible: true; color: colors.background
-    readonly property bool compact: width < 700 || height < 430
-    readonly property bool wide: !compact && width > height * 1.45
-    readonly property real u: Math.min(1.6, compact ? Math.max(0.55, Math.min(width / 560, height / 380))
-                                                    : Math.max(0.45, Math.min(width / (wide ? 1760 : 1320), height / 820)))
-    FilmItPanel {{ anchors.fill: parent; c: colors; u: win.compact ? win.u * 0.85 : win.u; fontFamily: "monospace" }}
+    Binding {{ target: Ui; property: "width"; value: win.width }}   // the responsive tokens follow the window (D94)
+    Binding {{ target: Ui; property: "height"; value: win.height }}
+    FilmItPanel {{ anchors.fill: parent }}
 }}""".encode(), QUrl.fromLocalFile(str(QML / "inline.qml")))
         wins = eng.rootObjects()
         assert wins, "QML didn't load"
