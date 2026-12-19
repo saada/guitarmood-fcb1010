@@ -1,4 +1,4 @@
-"""LEARN's live judge, as the `live` context property (experiments D105): each tab note of the looped
+"""LEARN's live judge, as the `live` context property (experiments D108): each tab note of the looped
 range judged hit / early / late / wrong / miss while the pass plays, for the note highway.
 
 The contract (shared with the highway view, which can be built on tests/fixtures/live-pass.jsonl):

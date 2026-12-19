@@ -1,7 +1,7 @@
 """The live judge's budget on the rig: rigd at quantum 512 on the bench ports, the JP70 DI looped into
 it, the judge off and on in alternating phases. Run from guitarmood/ (it needs PySide6):
 
-  cd guitarmood && uv run python ../experiments/d105/bench.py OUT_DIR [PHASE_S] [PHASES]
+  cd guitarmood && uv run python ../experiments/d108/bench.py OUT_DIR [PHASE_S] [PHASES]
 
 1. Refuses if anything of the owner's runs (D97's owner_busy). rigd from this checkout's build (else
    the launcher's binary, read only) runs --silent as the user unit `rigd-dlive`, on a copy of the

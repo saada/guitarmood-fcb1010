@@ -9,7 +9,7 @@ Format, one JSON object a line, in time order:
   {"at": ..., "kind": "noteJudged", "data": <the live.noteJudged event>}
   {"at": ..., "kind": "heard", "data": <the live.heard event>}
   {"at": ..., "kind": "passEnded", "data": <the live.passEnded event>}
-Run: cd guitarmood && uv run python ../experiments/d105/make_fixture.py"""
+Run: cd guitarmood && uv run python ../experiments/d108/make_fixture.py"""
 import json, sys
 from pathlib import Path
 import numpy as np

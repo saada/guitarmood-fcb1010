@@ -3,7 +3,7 @@
 # dependencies = ["numpy"]
 # ///
 """The live judge: each tab note of a LEARN pass judged hit / early / late / wrong / miss while the
-pass plays, from the guitar's dry input, against the NOTES tab (experiments D105).
+pass plays, from the guitar's dry input, against the NOTES tab (experiments D108).
 
 Three parts, so the heavy one runs where it can't hurt the rig or the board:
 
@@ -70,7 +70,7 @@ LOUD_S = 30.0         # s the loudest moment is remembered for the gate
 AFTER = 0.06          # s after an onset its level is read over (coach's gate)
 # ---- pitch
 PITCH_A, PITCH_Z = 0.010, 0.070  # s after the onset: YIN's window (2 periods of B1 fit; the pick's click skipped)
-YIN_THRESHOLD = 0.25  # guitar_match's 0.15 left half the attacks unread this early in the note (D105)
+YIN_THRESHOLD = 0.25  # guitar_match's 0.15 left half the attacks unread this early in the note (D108)
 PITCH_MIN = 0.035     # a window cut short by the next onset still needs this
 # ---- matching (coach.py / pass_marks.py)
 TOL = 0.060           # s of song time: coach.TOL
@@ -522,7 +522,7 @@ class Judge:
         """A DI onset at song time song_t. -> events. An on-time match (|dt| <= 25 ms) is judged at
         once; an early or late one is held until its window closes, and a closer onset in the window
         takes its place (the one it replaces is heard): coach.py's matching keeps the closest onset,
-        where a matcher that takes the first one marks the pick's touch or a ring early (D105)."""
+        where a matcher that takes the first one marks the pick's touch or a ring early (D108)."""
         self.played += 1
         cents = None if midi is None else round(100 * (midi - round(midi)), 1)
         heard = ("heard", {"t": round(song_t, 3), "midi": None if midi is None else round(midi, 2),

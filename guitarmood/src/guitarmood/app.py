@@ -1117,7 +1117,7 @@ def run():
     def practice_now():  # the router's Practice (its player, capture and loop), for the live judge
         r = bridge.engine.router
         return r.practice if r is not None else None
-    lv = Live(practice=practice_now, round_trip=lambda: (hs.state or {}).get("latency_ms"))  # LEARN's live judge (D105)
+    lv = Live(practice=practice_now, round_trip=lambda: (hs.state or {}).get("latency_ms"))  # LEARN's live judge (D108)
     engine.rootContext().setContextProperty("live", lv)
     app.aboutToQuit.connect(lv.shutdown)
     doc = Doctor(health=hs, bridge=bridge)  # DOCTOR: one cause, one fix, from everything the health strip knows

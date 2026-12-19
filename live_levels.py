@@ -1,4 +1,4 @@
-"""Difficulty levels for LEARN's live mode (experiments D105): which tab notes a pass asks for.
+"""Difficulty levels for LEARN's live mode (experiments D108): which tab notes a pass asks for.
 
 Shared by the live judge (live_bridge: only these notes are judged) and the note highway (agent K's
 view draws the others faint), so both read one pure function:

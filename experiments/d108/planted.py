@@ -32,7 +32,7 @@ def write(path, x):
 
 def main(out_csv, seeds=(1, 2, 3)):
     rows = []
-    tmp = Path(tempfile.mkdtemp(prefix="d105-planted-"))
+    tmp = Path(tempfile.mkdtemp(prefix="d108-planted-"))
     for sid in ("itnog-unison-1", "as-i-am-solo"):
         sec = json.loads((SHORTS / "sections" / f"{sid}.json").read_text())
         cue, first, end = float(sec["cue"]), float(sec["first_note"]), float(sec["end"])

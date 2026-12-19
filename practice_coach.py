@@ -121,8 +121,8 @@ class Capture:
                                      stdin=subprocess.DEVNULL)
         self._chunks = collections.deque()  # (arrived, samples)
         self._lock = threading.Lock()
-        self.samples = 0  # samples read so far: the index of the next one (the live judge's clock, D105)
-        self._listeners = []  # fn(arrived, samples, end index): the live judge's tap (D105)
+        self.samples = 0  # samples read so far: the index of the next one (the live judge's clock, D108)
+        self._listeners = []  # fn(arrived, samples, end index): the live judge's tap (D108)
         self._thread = threading.Thread(target=self._read, daemon=True, name="practice-capture")
         self._thread.start()
 
@@ -151,7 +151,7 @@ class Capture:
                     total -= len(self._chunks.popleft()[1])
 
     def listen(self, fn):
-        """Also hand every chunk to fn(arrived, samples, end index) as it arrives (the live judge, D105)."""
+        """Also hand every chunk to fn(arrived, samples, end index) as it arrives (the live judge, D108)."""
         if fn not in self._listeners:
             self._listeners.append(fn)
 

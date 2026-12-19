@@ -6420,7 +6420,7 @@ the full audit matrix on the hermetic fixtures (with board-chips) and the full s
 while the owner played (AGENTS.md: no heavy runs then): the targeted tests (modes, foot, pipeline, doctor,
 onboarding: 102) passed.
 
-## D105 — LEARN judges every note as it's played: hit, early, late, wrong or missed within a beat
+## D108 — LEARN judges every note as it's played: hit, early, late, wrong or missed within a beat
 
 **Question.** The after-pass score (coach.py, D59/D63/D65) only speaks when a pass ends. Can each tab note of a
 LEARN loop be marked hit / early / late / wrong / miss about a beat after it's played, from the guitar DI,
@@ -6531,7 +6531,7 @@ the live verdicts agree with the after-pass marks about as well as the after-pas
   played-or-missed agreement at 0.88 and stops a wrong tuning from calling every note wrong.
 
 **Simulated / not measured.**
-- **Owed:** the live-rig budget. The owner's rig was in use, so `experiments/d105/bench.py` (rigd at
+- **Owed:** the live-rig budget. The owner's rig was in use, so `experiments/d108/bench.py` (rigd at
   quantum 512 on the bench ports, judge off/on phases: xruns, B/Q, CPU, pluck → judged, mpv's output delay)
   is written but not run.
 - Pluck → noteJudged is estimated, not measured: ≈ 12.6 ms attack → onset (D65) + 73–78 ms decision +

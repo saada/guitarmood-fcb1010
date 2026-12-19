@@ -485,7 +485,7 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    then the record's guitar, at your Practice speed; ✓ marks a bar checked by ear, and the Section reads
    VERIFIED once every bar is. Corrections go to `stems/<id>/notes.corrections.json`, win over the model
    (a re-transcription keeps them), and Ctrl+Z or HISTORY (TAB) undoes them.
-   **Judged as you play** (experiments D105): in LEARN's note highway, every tab note of the loop is marked
+   **Judged as you play** (experiments D108): in LEARN's note highway, every tab note of the loop is marked
    hit, early, late, wrong or missed about a tenth of a second after you play it, by the same rules as the
    after-pass score (±60 ms to count, ±25 ms to be on time, a power chord's root or fifth both right), the
    pitch read off your guitar before the rig's pitch stage, so a tab played as recorded in its own tuning
