@@ -265,12 +265,12 @@ def attach_from_env(context, highway, env):
     """app.py's test hook (the layout audit, snapshots): GUITARMOOD_FAKE_LIVE=auto (a pass made for the
     current Section's tab by make_log) or a log's path becomes the `live` context property, and the
     highway listens to it. GUITARMOOD_FAKE_LIVE_AT=seconds after the first note (a still frame, judged up
-    to there) or "finish" (the pass over: the results card). GUITARMOOD_FAKE_LEVELS=1: every_other's
-    levels, at level 2. -> the FakeLive, or None without the env."""
+    to there) or "finish" (the pass over: the results card). GUITARMOOD_FAKE_LEVELS=1: level 2 (of
+    live_levels' 5; every_other's 3 where live_levels isn't importable). -> the FakeLive, or None without the env."""
     src = env.get("GUITARMOOD_FAKE_LIVE")
     if not src:
         return None
-    if env.get("GUITARMOOD_FAKE_LEVELS"):
+    if env.get("GUITARMOOD_FAKE_LEVELS") and not highway.max_level:  # live_levels (D108) when it's there
         highway.notes_for, highway.max_level = every_other, 3
     highway.refresh()
     raw = highway._raw

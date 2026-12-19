@@ -122,7 +122,7 @@ def world(dense=False, log_path=None, speed=0.85, level=None, store=None, loop=N
     hw = Highway(live=feed, act=lambda a, b: calls.append([a, b]), load=lambda: section,
                  store=store or Path(tempfile.mkdtemp(prefix="highway-")) / "highway.json",
                  notes_for=recorded_levels(given) or (fake_live.every_other if level else None),
-                 max_level=(given or {}).get("levels") or (3 if level else None))
+                 max_level=(given or {}).get("levels") or (3 if level else 0))
     hw.refresh()
     if level:
         hw.setLevel(level)

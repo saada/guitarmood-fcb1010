@@ -122,6 +122,7 @@ def section(tab, loop=None):
 
 
 def bridge(tmp_path, tab, **kw):
+    kw.setdefault("max_level", 0)  # no levels unless a test gives them (live_levels is importable here)
     live = Live()
     acts = []
     b = Highway(live=live, act=lambda a, x: acts.append((a, x)), load=lambda: section(tab, kw.pop("loop", None)),
@@ -270,7 +271,7 @@ def test_the_audit_hook_replays_a_pass_for_the_current_tab(tmp_path, monkeypatch
 
     app = QCoreApplication.instance() or QCoreApplication([])
     tab = [n(str(i), 0.1 + i * 0.25, 7, i % 3) for i in range(12)]
-    b = Highway(load=lambda: section(tab), store=tmp_path / "highway.json", notes_for=None, max_level=None)
+    b = Highway(load=lambda: section(tab), store=tmp_path / "highway.json", notes_for=None, max_level=0)
 
     class Ctx:
         def __init__(self):
@@ -304,7 +305,7 @@ def test_tunings_six_or_seven_strings_from_the_tab():
 def test_the_bridge_draws_the_songs_own_strings_and_says_an_auto_tab_is_guessed(tmp_path):
     tab = [n("a", 0.1, 6, 3), n("b", 0.3, 7, 0)]  # a string 7 on a six-string tuning isn't drawn
     b = Highway(load=lambda: {**section(tab), "tuning": [36, 43, 48, 53, 57, 62], "source": "file"},
-                store=tmp_path / "h.json", notes_for=None, max_level=None)
+                store=tmp_path / "h.json", notes_for=None, max_level=0)
     b.refresh()
     v = b.view
     assert v["strings"] == 6 and v["names"][-1] == "C" and [g["id"] for g in v["notes"]] == ["a"]
@@ -340,7 +341,7 @@ def test_no_bar_grid_means_no_drill_step():
     assert r["bars"] == [] and r["next"]["kind"] != "drill"
 
 
-def test_jj_recorded_judge_output_replays_through_the_bridge(tmp_path):
+def test_js_recorded_judge_output_replays_through_the_bridge(tmp_path):
     """Agent J's live-pass.jsonl ({at, kind, data} a line, live_bridge's recording) through fake_live.from_jsonl:
     two passes, each with J's own passEnded; the highway's cards carry J's accuracy (right / judged)."""
     import fake_live
@@ -354,7 +355,7 @@ def test_jj_recorded_judge_output_replays_through_the_bridge(tmp_path):
     assert all(e["due"] >= log["from"] for p in log["passes"] for e in p["events"])
     feed = fake_live.FakeLive(log)
     tab = log["tab"]
-    b = Highway(load=lambda: {**section(tab), "loop": log["loop"]}, store=tmp_path / "h.json", notes_for=None, max_level=None)
+    b = Highway(load=lambda: {**section(tab), "loop": log["loop"]}, store=tmp_path / "h.json", notes_for=None, max_level=0)
     b.refresh()
     b.set_live(feed)
     cards = []

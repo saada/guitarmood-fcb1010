@@ -76,7 +76,8 @@ def load_current(section_path=None):
 def default_levels():
     """live_levels.notes_for (agent J) and its top level, or (None, None) while it isn't there."""
     try:
-        import live_levels  # noqa: PLC0415 - J's module, beside practice.py
+        from .board import qr  # noqa: F401, PLC0415 - puts the rig repo on sys.path
+        import live_levels  # noqa: PLC0415 - J's module, beside practice.py (D108)
     except ImportError:
         try:
             from . import live_levels  # noqa: PLC0415
@@ -112,7 +113,8 @@ class Highway(QObject):
                  parent=None):
         """live: the live bridge (noteJudged, passStats, setLevel, setWait), or None until it's there.
         act(action, arg): a Practice action (the bridge's shortsAction). load(): load_current's map.
-        store: highway.json's path. notes_for/max_level: the levels (default: live_levels, if present)."""
+        store: highway.json's path. notes_for/max_level: the levels (default: live_levels, if present;
+        max_level=0: none, every note asked for)."""
         super().__init__(parent)
         self.act = act or (lambda action, arg: None)
         self.load = load or load_current
