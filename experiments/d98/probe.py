@@ -103,6 +103,21 @@ def proc_cpu():
     return tot / 1e9
 
 
+def thread_cpu():
+    """{"tid name": CPU seconds} per thread (schedstat)."""
+    out = {}
+    for t in os.listdir("/proc/self/task"):
+        try:
+            with open(f"/proc/self/task/{t}/schedstat") as f:
+                ns = int(f.read().split()[0])
+            with open(f"/proc/self/task/{t}/comm") as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        out[f"{'main' if int(t) == os.getpid() else t} {name}"] = ns / 1e9
+    return out
+
+
 def proc_cpu_ticks():
     with open("/proc/self/stat") as f:
         p = f.read().rsplit(")", 1)[1].split()
@@ -280,6 +295,11 @@ def after_load():
                     run.append([cn, o.property("loops"), o.property("interval"), chain])
             ev["running_anims"] = run
         ev["mem_ready"] = mem()
+        if os.environ.get("GM_PROFILE"):  # the main thread's Python while idle (Qt's own C++ isn't in it)
+            import cProfile
+            holder["prof"] = cProfile.Profile()
+            holder["prof"].enable()
+        threads0 = thread_cpu()
         c0, t0, f0 = proc_cpu(), time.time(), len(frames)
         x0 = ctx()
 
@@ -287,6 +307,15 @@ def after_load():
             dt = time.time() - t0
             ev["idle_s"] = round(dt, 1)
             ev["idle_cpu_pct"] = round(100 * (proc_cpu() - c0) / dt, 2)
+            t1 = thread_cpu()
+            ev["idle_cpu_pct_by_thread"] = sorted(([k, round(100 * (v - threads0.get(k, 0)) / dt, 3)] for k, v in t1.items()),
+                                                  key=lambda kv: -kv[1])[:6]
+            if holder.get("prof"):
+                import io, pstats
+                holder["prof"].disable()
+                buf = io.StringIO()
+                pstats.Stats(holder["prof"], stream=buf).sort_stats("tottime").print_stats(15)
+                ev["profile"] = buf.getvalue()
             ev["idle_frames_per_s"] = round((len(frames) - f0) / dt, 2)
             x1 = ctx()
             ev["idle_wakeups_main_per_s"] = round((x1[0] - x0[0]) / dt, 1)

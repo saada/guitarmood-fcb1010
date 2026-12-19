@@ -30,6 +30,22 @@ def test_qtractor_running_reads_proc(tmp_path):
     (tmp_path / "456").mkdir()
     (tmp_path / "456" / "comm").write_text("rigd\n")
     assert health.qtractor_running(tmp_path)
+    (tmp_path / "456" / "comm").write_text("bash\n")  # it stopped: seen at once (only its pid is read)
+    assert not health.qtractor_running(tmp_path)
+
+
+def test_the_real_proc_is_read_whole_only_every_few_seconds(monkeypatch):
+    """D98: with no host running, scanning every process each second cost ~2 % of a core."""
+    scans = []
+    real = health.os.scandir
+    monkeypatch.setattr(health.os, "scandir", lambda p: scans.append(p) or real(p))
+    monkeypatch.setattr(health, "_missed", {})
+    for _ in range(5):
+        assert not health.qtractor_running(name="no-such-host-d98")
+    assert len(scans) == 1
+    monkeypatch.setattr(health, "_missed", {("/proc", "no-such-host-d98"): -1e9})
+    health.qtractor_running(name="no-such-host-d98")
+    assert len(scans) == 2
 
 
 def test_the_log_follower_sees_only_new_preset_lines(tmp_path):

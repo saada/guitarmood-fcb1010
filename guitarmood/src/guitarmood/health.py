@@ -103,16 +103,43 @@ def rig_nodes(nodes):
             or (k.startswith("alsa_") and (not drivers or r.get("driver") in drivers))}
 
 
+_found = {}  # (proc, name) -> the pid it was last found at
+_missed = {}  # (proc, name) -> when a scan last found nothing
+MISS_RESCAN_S = 3.0  # the real /proc, the host not running: scanned again this often, not every second
+
+
+def _comm(proc, pid):
+    try:
+        with open(f"{proc}/{pid}/comm", "rb") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
 def qtractor_running(proc=Path("/proc"), name=None):
-    """Is the rig's host (Qtractor, or rigd: rig_host.PROCESS) running?"""
+    """Is the rig's host (Qtractor, or rigd: rig_host.PROCESS) running? Asked every second: while it runs,
+    one file (its pid's comm) answers; only a miss reads every process's, as raw bytes. pathlib over all
+    of /proc each second was ~2 % of a core on an idle GuitarMood (D98). With no host running, the real
+    /proc is read again every MISS_RESCAN_S: a host that starts shows within 3 s, one that stops at once."""
     name = name or _host().PROCESS
-    for d in proc.iterdir() if proc.is_dir() else []:
-        if d.name.isdigit():
-            try:
-                if (d / "comm").read_text().strip() == name:
-                    return True
-            except OSError:
-                continue
+    want, key = name.encode(), (str(proc), name)
+    if (pid := _found.get(key)) is not None and _comm(proc, pid) == want:
+        return True
+    _found.pop(key, None)
+    now = time.monotonic()
+    if str(proc) == "/proc" and now - _missed.get(key, -1e9) < MISS_RESCAN_S:
+        return False
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return False
+    with entries:
+        for d in entries:
+            if d.name.isdigit() and _comm(proc, d.name) == want:
+                _found[key] = d.name
+                _missed.pop(key, None)
+                return True
+    _missed[key] = now
     return False
 
 
