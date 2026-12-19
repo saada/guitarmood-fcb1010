@@ -278,7 +278,8 @@ Window {
         readonly property bool tall: !tiny && Ui.portrait && height >= 880
         readonly property bool setlistBelow: !setlistBeside && tall
         readonly property bool showRecord: !tiny && !Ui.short && height >= 680
-        readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), height * (Ui.short ? 0.24 : 0.25))))
+        // (a fifth under 720 px of board: the foot strip below needs the room more, D99)
+        readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), height * (Ui.short ? 0.24 : height < 720 ? 0.2 : 0.25))))
         // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the board
         readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
         // the playing sound's size (D99): stage type, as big as the hero card can hold

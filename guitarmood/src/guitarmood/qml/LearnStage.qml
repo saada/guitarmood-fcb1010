@@ -84,12 +84,27 @@ Item {
                 onClicked: stage.openPanel()
             }
         }
-        UiText {
+        RowLayout {  // the sound it's played with (the preset stays loaded in bank 9), and TODAY'S PLAN's step
             Layout.fillWidth: true
-            visible: stage.planLine !== ""
-            role: "title"
-            color: Ui.c.cyan
-            text: stage.planLine
+            visible: stage.height >= Ui.dp(240) || stage.planLine !== ""  // a small tile keeps the room for the speed
+            spacing: Ui.gapL
+            UiText { visible: stage.height >= Ui.dp(240); role: "label"; elide: Text.ElideNone; text: "SOUND" }
+            UiStageText {
+                Layout.fillWidth: true; Layout.preferredWidth: 1
+                visible: stage.height >= Ui.dp(240)
+                max: Math.round(Ui.stage * 0.75)
+                min: Ui.bodyLarge
+                text: rig.state.tuning ? "TUNER" : rig.state.playing || "—"
+                color: rig.state.tuning ? Ui.c.yellow : Ui.c.bright_foreground
+            }
+            UiText {
+                Layout.fillWidth: true; Layout.preferredWidth: 1
+                visible: stage.planLine !== ""
+                horizontalAlignment: Text.AlignRight
+                role: "title"
+                color: Ui.c.cyan
+                text: stage.planLine
+            }
         }
 
         // ---- the speed and the last score: one glance each

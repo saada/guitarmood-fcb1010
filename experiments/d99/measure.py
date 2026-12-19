@@ -64,8 +64,11 @@ def px_of(ts, pred):
 
 
 def toggle_states(tree, ts):
-    """SW6-10 whose state shows: an 'SWn' silkscreen on screen (a pedal's badge before, a foot-strip cell after)."""
-    return len({t["text"] for t in ts if re.fullmatch(r"SW(6|7|8|9|10)", t["text"])})
+    """SW6-10 whose state shows: an 'SWn' silkscreen on screen (a pedal's badge before, a foot-strip cell after),
+    or the tiny board's chip ("7 Chorus", lit or not) before D99."""
+    sws = {t["text"][2:] for t in ts if re.fullmatch(r"SW(6|7|8|9|10)", t["text"])}
+    sws |= {m.group(1) for t in ts if (m := re.match(r"^(6|7|8|9|10) [A-Z]", t["text"]))}
+    return len(sws)
 
 
 def toggle_label_px(tree, ts, dump):
@@ -95,7 +98,7 @@ def main(before, after, out):
                 row[(tag, view, "sound name")] = px_of(ts, lambda s: s == "Eruption")
                 row[(tag, view, "speed %")] = px_of(ts, lambda s: s == "85 %")
                 row[(tag, view, "last score")] = px_of(ts, lambda s: s == "94")
-                row[(tag, view, "clean x/3")] = px_of(ts, lambda s: bool(re.match(r"^\d/3\b", s)))
+                row[(tag, view, "clean x/3")] = px_of(ts, lambda s: bool(re.search(r"\b\d/3\b", s)))  # its own value, or a line
                 labels = toggle_label_px(tree, ts, d)
                 row[(tag, view, "SW6-10 words (min)")] = labels[0] if labels else 0
                 row[(tag, view, "SW6-10 words (median)")] = labels[len(labels) // 2] if labels else 0

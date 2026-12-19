@@ -5191,3 +5191,122 @@ by breakpoint instead of shrinking. Two places need more than the recipe:
   A/B; FCB SETUP's later steps with a pedal answering; the tuner with a live signal.
 - The live rig: everything ran with no rig and no display, and none of it touched the owner's running
   GuitarMood or rigd.
+
+## D99 — GuitarMood follows the pedal: the practice stage on bank 9, type read from 2 m, plain words and the foot strip
+
+**Question.** The owner plays standing about 2 m from a laptop, with both hands on a seven-string, and
+drives everything with the FCB1010. Can GuitarMood be read and followed from there with no mouse?
+D93–D96 made every panel fit every window, but four things were still built for someone at the desk:
+- Pressing into bank 9 (practice) left the board on the preset's pedalboard. The speed, score and
+  clean count showed only inside the SHORTS panel, or in a 4 s toast.
+- Mid-song values were desk-sized: the sound name was 41 px at 1280x800, the panel's speed 18 px and
+  its score 27 px, and the switch badges 12 px.
+- SW6–10's states lived on the pedalboard, which scrolls sideways. At most window sizes only 3 of the
+  5 were on screen.
+- Some words were the code's: DISPLAY ONLY, Section slugs, YouTube's "- Topic", and a pitch shifter in
+  the header shown as "-1 st".
+
+**Hypothesis.** One screen that follows the pedal fixes all four:
+- The board takes the pedal's mode from the router's address. Bank 9 shows a practice stage, and any
+  preset bank brings the board back.
+- Two type tokens tied to the window (Ui.hero, Ui.stage) and a text that fits its box can put the
+  speed and score at 100+ px on a laptop without breaking D93's 0-hard rule.
+- A strip laid out like the FCB itself (SW6–10 above SW1–5, UP/DOWN, EXP A/B), labelled from the
+  state rather than hard-coded, can show every switch's job and light on every main view.
+
+**Design.**
+- *State* (state.py): `RigState.feed` keeps the pedal's bank apart from the preset's. `mode` is play,
+  learn (practice_mod.SHORTS_BANK) or film (a `FILM_BANK` once the router has one).
+  - `foot()` gives the 10 cells, with each job's words from `pedal_jobs()`, which reads practice.py's
+    SWITCHES, so a changed job changes the label. A job's words follow the run: ▶ ■ becomes ■ STOP
+    while looping and PAUSE / RESUME / NEXT STEP during TODAY'S PLAN; TAKE / NEXT become KEEP / DISCARD
+    while a take waits.
+  - `learn_view()` packs the stage's numbers. `clean_run()` counts clean passes in a row at this speed
+    and loop, the trainer's x/3.
+  - A sound picked on screen also goes back to play.
+- *LearnStage.qml* replaces the hero card, pedalboard and setlist area while the pedal is in bank 9:
+  - the Section, a ▶ TODAY'S PLAN button and PRACTICE OPTIONS (the LEARN panel), then the sound
+    playing and the plan's step and time left;
+  - SPEED and SCORE / CLEAN in Ui.hero, CLEAN IN A ROW n/3 with dots and LOOP in Ui.stage;
+  - each bar's missed notes as a strip (Okabe-Ito colours, the loop outlined), and the last thing
+    Practice said.
+  - No toasts while it shows: the stage is the message.
+- *FootStrip.qml* is on every main view. Each switch's job is in Ui.stage type, fitted to its cell
+  and kept on two lines for long song names, with an LED, the switch number, and a caption where
+  there's room. The UP/DOWN column names the next banks. EXP A/B show their value and bar. A click
+  does what the press would.
+  - It replaces the SW1–5 tiles and moves SW6–10 off the pedalboard. The pedalboard stays, and keeps
+    its sideways scroll for knobs.
+- *Type*: Ui.hero = clamp(56, 200, min(16% height, 12% width)) and Ui.stage = clamp(28, 96, min(7.5%
+  height, 5% width)). UiStageText measures its ink once at 100 px and scales to the width (and the
+  height with `fitHeight`), with no binding loop. It's exempt from `font-large` on purpose.
+- *Plain words*: SHORTS → LEARN in the header and panel title; DISPLAY ONLY → VIEW ONLY · RIG OFF;
+  PROGRESS shows Section names, not slugs; STUDIO drops "- Topic". The pitch shifter moves to a
+  PITCH SHIFT chip next to the sound name, which opens a sheet that says "down 1 semitone (E flat)".
+  `[` and `]` still work.
+- *Latency slot*: the footer shows LATENCY n ms (orange over 20 ms) when the bridge reports
+  `status.latencyMs`, `status.roundTripMs` or a health `latency_ms`. Hidden until then.
+
+**Method.**
+- Offscreen, no rig, idle priority, on the layout audit's fixture tree. Load average was 8–31 during
+  the runs from other sessions' builds; layout doesn't depend on timing.
+- New audit panel `learn`: the fixture replays fcb-live.log's head (bank 6, Eruption), then
+  `tests/fixtures/fcb-learn.log`, two Program Changes from bank 9 (SW1 practice, SW3 faster), through
+  the router's Translator. New panel `pitch` opens the sheet.
+- Before is a `git archive` of c88cd1c (main with D94–D96) run through `layout_audit.py --src`.
+  After is this branch. Both runs cover board, learn, shorts (and after: pitch, progress, studio) at
+  the 10 sizes.
+- `d99/measure.py` reads the probe trees. It takes the font px of each mid-song value that is on
+  screen (inside the window, not cut by a clipping parent, not under a panel), and counts SW6–10
+  states on screen. Output: `d99/glance.csv`, `d99/states.csv`. Audit summaries:
+  `d99/{before,after}-summary.csv`.
+- Presses for "daily practice" (ux-audit §4 job (d)) are counted by walking the UI, in
+  `d99/presses.csv`.
+
+**Result.**
+- Font px of the mid-song values (before → after, 0 = not on screen):
+
+| value | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x |
+|---|---|---|---|---|---|---|---|---|---|---|
+| board: sound name | 27 → 30 | 27 → 38 | 41 → 86 | 41 → 64 | 41 → 96 | 33 → 54 | 46 → 108 | 55 → 130 | 74 → 150 | 55 → 130 |
+| bank 9: speed % | 0 → 39 | 0 → 80 | 0 → 97 | 0 → 102 | 0 → 110 | 0 → 81 | 0 → 128 | 0 → 158 | 0 → 200 | 0 → 158 |
+| bank 9: last score | 0 → 39 | 0 → 80 | 0 → 97 | 0 → 102 | 0 → 110 | 0 → 81 | 0 → 128 | 0 → 158 | 0 → 200 | 0 → 158 |
+| bank 9: clean x/3 | 0 → 14 | 0 → 14 | 0 → 48 | 0 → 14 | 0 → 60 | 0 → 14 | 0 → 68 | 0 → 81 | 0 → 96 | 0 → 81 |
+| board: SW6–10 words (smallest) | 0 → 17 | 0 → 29 | 12 → 38 | 11 → 24 | 12 → 43 | 11 → 18 | 14 → 48 | 16 → 52 | 22 → 70 | 16 → 53 |
+| LEARN panel: speed % | 18 → 24 | 18 → 30 | 18 → 38 | 18 → 38 | 18 → 48 | 18 → 33 | 20 → 54 | 24 → 65 | 32 → 77 | 24 → 65 |
+
+  (Small and short windows show clean x/3 as a 14 px caption under the score, "clean 1/3", because
+  the n/3 row needs the room. Before, the SW6–10 "words" were the 11–16 px badges; at 640x400 and
+  800x500 the tiny board's chips "6 Wah" etc. counted as states but carried no SWn label.)
+- SW6–10 states on screen: 3 → 5 at 8 of the 10 sizes, and 5 → 5 at 640x400, 800x500 and 1920x540,
+  where the tiny board or the short wide pedalboard already showed them. Same in bank 9.
+- Daily practice: screen clicks 3 → 1. Before: S, START, then Close. After: ▶ TODAY'S PLAN on the
+  stage; 0 once SW1 starts the plan. Pedal presses are unchanged (1–3 to bank 9). The numbers are
+  readable mid-song with 0 clicks, instead of only while a modal is open.
+- Layout audit: board, learn, pitch, shorts, progress, studio all 0 hard / 0 soft at all 10 sizes,
+  read by eye on the contact sheets. One new exemption: PROGRESS's Section buttons (`action-hidden`),
+  because "Back in Black" starts with an action word ("back") and is a name, not an action.
+- Full GuitarMood suite: 688 passed (test_foot.py is new: fixture replay into learn and back, labels
+  from monkeypatched SWITCHES and a monkeypatched film bank, job words, clean run, the stage's
+  numbers, plain strings).
+
+**Conclusion.**
+- Following the pedal's bank, not the preset's, is what lets the screen change with the feet.
+  The router already sent the address, so this needed no mapping change and no flash.
+- Window-tied type plus measure-once fitting gives 100–200 px values on laptop and desktop windows,
+  and stays at 0 hard findings. The ceiling is the window, not the token: at 640x400 the stage still
+  fits speed and score at 39 px.
+- A strip shaped like the pedal shows all five SW6–10 states everywhere. It works because it's
+  rebuilt from the state each time, so agent D's new bank 9 or film jobs relabel it without a QML
+  change.
+
+**Simulated / not measured.**
+- The fixture's practice data and offscreen renders stand in for a live session. `practice_ctx`
+  (looping, plan running, a take waiting) is unit-tested, not rendered.
+- Readability at 2 m is inferred from px. There's no photo at distance and no owner's eye on it.
+- The latency chip renders only when a bridge field is present. Agent A's measured round trip isn't
+  wired in here, so the chip is hidden in every render.
+- The FILM bank's strip is tested with monkeypatched `FILM_BANK` / `FILM_SWITCHES`. The real names
+  come from agent D.
+- No rig, no display, and nothing of the owner's touched: no GuitarMood or rig was running (pgrep at
+  start).

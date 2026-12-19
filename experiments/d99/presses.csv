@@ -1,0 +1,7 @@
+job,step,before,after,note
+daily practice,pick bank 9 on the pedal,1-3 presses,1-3 presses,UP/DOWN or the bank's number; unchanged (the router's layout)
+daily practice,see the practice numbers,2 clicks (S then START) or toasts for 4 s,0,the board turns into the stage on bank 9
+daily practice,start TODAY'S PLAN,1 click inside the SHORTS panel,1 click on the stage (▶ TODAY'S PLAN),0 once SW1 starts the plan (agent D's bank 9 jobs)
+daily practice,read speed / score / clean x/3 mid-song,"18 px / 27 px / none, only while the panel is open",110 / 110 / 60 px at 1280x800,glance.csv has every size
+daily practice,back to playing,1 click (Close) + a preset press,1 preset press,any preset bank brings the board back
+daily practice,total screen clicks,3,1,the rest are pedal presses the owner already makes

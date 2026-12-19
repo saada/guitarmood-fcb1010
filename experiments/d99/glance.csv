@@ -1,0 +1,181 @@
+size,view,value,before_px,after_px
+640x400,board,sound name,27,30
+640x400,board,speed %,0,0
+640x400,board,last score,0,0
+640x400,board,clean x/3,0,0
+640x400,board,SW6-10 words (min),0,17
+640x400,board,SW6-10 words (median),0,17
+640x400,learn,sound name,27,0
+640x400,learn,speed %,0,39
+640x400,learn,last score,0,39
+640x400,learn,clean x/3,0,14
+640x400,learn,SW6-10 words (min),0,17
+640x400,learn,SW6-10 words (median),0,17
+640x400,panel,sound name,0,0
+640x400,panel,speed %,18,24
+640x400,panel,last score,0,0
+640x400,panel,clean x/3,0,0
+640x400,panel,SW6-10 words (min),0,0
+640x400,panel,SW6-10 words (median),0,0
+800x500,board,sound name,27,38
+800x500,board,speed %,0,0
+800x500,board,last score,0,0
+800x500,board,clean x/3,0,0
+800x500,board,SW6-10 words (min),0,29
+800x500,board,SW6-10 words (median),0,29
+800x500,learn,sound name,27,0
+800x500,learn,speed %,0,80
+800x500,learn,last score,0,80
+800x500,learn,clean x/3,0,14
+800x500,learn,SW6-10 words (min),0,29
+800x500,learn,SW6-10 words (median),0,29
+800x500,panel,sound name,0,0
+800x500,panel,speed %,18,30
+800x500,panel,last score,0,0
+800x500,panel,clean x/3,0,0
+800x500,panel,SW6-10 words (min),0,0
+800x500,panel,SW6-10 words (median),0,0
+960x1080,board,sound name,41,86
+960x1080,board,speed %,0,0
+960x1080,board,last score,0,0
+960x1080,board,clean x/3,0,0
+960x1080,board,SW6-10 words (min),12,38
+960x1080,board,SW6-10 words (median),12,45
+960x1080,learn,sound name,41,36
+960x1080,learn,speed %,0,97
+960x1080,learn,last score,0,97
+960x1080,learn,clean x/3,0,48
+960x1080,learn,SW6-10 words (min),12,38
+960x1080,learn,SW6-10 words (median),12,46
+960x1080,panel,sound name,0,0
+960x1080,panel,speed %,18,38
+960x1080,panel,last score,27,38
+960x1080,panel,clean x/3,0,0
+960x1080,panel,SW6-10 words (min),0,0
+960x1080,panel,SW6-10 words (median),0,0
+1024x640,board,sound name,41,64
+1024x640,board,speed %,0,0
+1024x640,board,last score,0,0
+1024x640,board,clean x/3,0,0
+1024x640,board,SW6-10 words (min),11,24
+1024x640,board,SW6-10 words (median),11,24
+1024x640,learn,sound name,41,36
+1024x640,learn,speed %,0,102
+1024x640,learn,last score,0,102
+1024x640,learn,clean x/3,0,14
+1024x640,learn,SW6-10 words (min),11,28
+1024x640,learn,SW6-10 words (median),11,28
+1024x640,panel,sound name,0,0
+1024x640,panel,speed %,18,38
+1024x640,panel,last score,27,0
+1024x640,panel,clean x/3,0,0
+1024x640,panel,SW6-10 words (min),0,0
+1024x640,panel,SW6-10 words (median),0,0
+1280x800,board,sound name,41,96
+1280x800,board,speed %,0,0
+1280x800,board,last score,0,0
+1280x800,board,clean x/3,0,0
+1280x800,board,SW6-10 words (min),12,42
+1280x800,board,SW6-10 words (median),12,43
+1280x800,learn,sound name,41,45
+1280x800,learn,speed %,0,110
+1280x800,learn,last score,0,110
+1280x800,learn,clean x/3,0,60
+1280x800,learn,SW6-10 words (min),12,43
+1280x800,learn,SW6-10 words (median),12,43
+1280x800,panel,sound name,0,0
+1280x800,panel,speed %,18,48
+1280x800,panel,last score,27,48
+1280x800,panel,clean x/3,0,0
+1280x800,panel,SW6-10 words (min),0,0
+1280x800,panel,SW6-10 words (median),0,0
+1920x540,board,sound name,33,54
+1920x540,board,speed %,0,0
+1920x540,board,last score,0,0
+1920x540,board,clean x/3,0,0
+1920x540,board,SW6-10 words (min),11,18
+1920x540,board,SW6-10 words (median),11,18
+1920x540,learn,sound name,33,31
+1920x540,learn,speed %,0,81
+1920x540,learn,last score,0,81
+1920x540,learn,clean x/3,0,14
+1920x540,learn,SW6-10 words (min),11,18
+1920x540,learn,SW6-10 words (median),11,18
+1920x540,panel,sound name,0,0
+1920x540,panel,speed %,18,33
+1920x540,panel,last score,27,33
+1920x540,panel,clean x/3,0,0
+1920x540,panel,SW6-10 words (min),0,0
+1920x540,panel,SW6-10 words (median),0,0
+1440x900,board,sound name,46,108
+1440x900,board,speed %,0,0
+1440x900,board,last score,0,0
+1440x900,board,clean x/3,0,0
+1440x900,board,SW6-10 words (min),14,48
+1440x900,board,SW6-10 words (median),14,50
+1440x900,learn,sound name,46,51
+1440x900,learn,speed %,0,128
+1440x900,learn,last score,0,128
+1440x900,learn,clean x/3,0,68
+1440x900,learn,SW6-10 words (min),14,48
+1440x900,learn,SW6-10 words (median),14,50
+1440x900,panel,sound name,0,0
+1440x900,panel,speed %,20,54
+1440x900,panel,last score,30,54
+1440x900,panel,clean x/3,0,0
+1440x900,panel,SW6-10 words (min),0,0
+1440x900,panel,SW6-10 words (median),0,0
+1920x1080,board,sound name,55,130
+1920x1080,board,speed %,0,0
+1920x1080,board,last score,0,0
+1920x1080,board,clean x/3,0,0
+1920x1080,board,SW6-10 words (min),16,52
+1920x1080,board,SW6-10 words (median),16,60
+1920x1080,learn,sound name,55,61
+1920x1080,learn,speed %,0,158
+1920x1080,learn,last score,0,158
+1920x1080,learn,clean x/3,0,81
+1920x1080,learn,SW6-10 words (min),16,60
+1920x1080,learn,SW6-10 words (median),16,60
+1920x1080,panel,sound name,0,0
+1920x1080,panel,speed %,24,65
+1920x1080,panel,last score,36,65
+1920x1080,panel,clean x/3,0,0
+1920x1080,panel,SW6-10 words (min),0,0
+1920x1080,panel,SW6-10 words (median),0,0
+2560x1440,board,sound name,74,150
+2560x1440,board,speed %,0,0
+2560x1440,board,last score,0,0
+2560x1440,board,clean x/3,0,0
+2560x1440,board,SW6-10 words (min),22,70
+2560x1440,board,SW6-10 words (median),22,81
+2560x1440,learn,sound name,74,72
+2560x1440,learn,speed %,0,200
+2560x1440,learn,last score,0,200
+2560x1440,learn,clean x/3,0,96
+2560x1440,learn,SW6-10 words (min),22,81
+2560x1440,learn,SW6-10 words (median),22,81
+2560x1440,panel,sound name,0,0
+2560x1440,panel,speed %,32,77
+2560x1440,panel,last score,48,77
+2560x1440,panel,clean x/3,0,0
+2560x1440,panel,SW6-10 words (min),0,0
+2560x1440,panel,SW6-10 words (median),0,0
+1920x1080@2x,board,sound name,55,130
+1920x1080@2x,board,speed %,0,0
+1920x1080@2x,board,last score,0,0
+1920x1080@2x,board,clean x/3,0,0
+1920x1080@2x,board,SW6-10 words (min),16,52
+1920x1080@2x,board,SW6-10 words (median),16,60
+1920x1080@2x,learn,sound name,55,61
+1920x1080@2x,learn,speed %,0,158
+1920x1080@2x,learn,last score,0,158
+1920x1080@2x,learn,clean x/3,0,81
+1920x1080@2x,learn,SW6-10 words (min),16,60
+1920x1080@2x,learn,SW6-10 words (median),16,60
+1920x1080@2x,panel,sound name,0,0
+1920x1080@2x,panel,speed %,24,65
+1920x1080@2x,panel,last score,36,65
+1920x1080@2x,panel,clean x/3,0,0
+1920x1080@2x,panel,SW6-10 words (min),0,0
+1920x1080@2x,panel,SW6-10 words (median),0,0
