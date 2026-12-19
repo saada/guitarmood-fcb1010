@@ -142,15 +142,24 @@ def write_cells(key, values, path=None):
     empty}, and leave every other byte as it was. A preset with no row gets one at the end; a preset
     row left with every cell empty (tags too) is taken out, as if it had never been written."""
     path = Path(path or t3k.TONE_CSV)
-    lines = path.read_text().splitlines(keepends=True)
+    text = path.read_text()
+    new = cells_text(text, key, values, path.name)
+    if new != text:
+        t3k.atomic_write(path, new.encode())
+
+
+def cells_text(text, key, values, name="tone.csv"):
+    """write_cells on a tone.csv's text: -> the text with those cells set (GuitarMood's A/B builds
+    a sheet that is never written, D102)."""
+    lines = text.splitlines(keepends=True)
     header = [h.strip() for h in next(csv.reader([lines[0]]))]
     for col in values:
         if col not in header:
-            raise ValueError(f"{path.name} has no column {col}")
+            raise ValueError(f"{name} has no column {col}")
     i = next((n for n, line in enumerate(lines) if (c := next(csv.reader([line]), [])) and c[0].strip() == key), None)
     if i is None:
         if not any(_text(v) for v in values.values()):
-            return  # nothing to write and no row to write it in
+            return text  # nothing to write and no row to write it in
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
         lines.append(f"{key}\n")
@@ -166,7 +175,7 @@ def write_cells(key, values, path=None):
         out = io.StringIO()
         csv.writer(out, lineterminator=line[len(line.rstrip("\r\n")):] or "\n").writerow(cells)
         lines[i] = out.getvalue()
-    t3k.atomic_write(path, "".join(lines).encode())
+    return "".join(lines)
 
 
 def write_cell(key, col, v, path=None):

@@ -347,3 +347,115 @@ def test_the_phone_copy_is_made_once_and_mixes_two_sources(tmp_path):
                                               ("bytes=100-", 100, None), ("bytes=5-1", 100, None), ("items=0-1", 100, None)])
 def test_byte_ranges(header, size, want):
     assert remote.byte_range(header, size) == want
+
+
+# ---------------------------------------------------------------- PLAY, TONE and the mixer (D102)
+class FakeSwitch:
+    def __init__(self, label, kind):
+        self.label, self.kind = label, kind
+
+
+class FakeBank:
+    def __init__(self, title, n):
+        self.title, self.name, self.kind = title, f"{title} name", "scenes"
+        self.switches = {1: FakeSwitch(f"{title} clean", "scene"), 2: FakeSwitch(f"{title} lead", "scene"),
+                         6: FakeSwitch("Wah", "toggle")}
+
+
+class PlayBridge(FakeBridge):
+    stateChanged = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.board = type("Board", (), {"banks": {0: FakeBank("Maiden", 0), 3: FakeBank("Purple", 3)}})()
+        self.state = {"bank": 0, "title": "Maiden", "name": "Maiden name", "playing": "Maiden lead", "facts": ["Key E"],
+                      "switches": [{"sw": 2, "kind": "scene", "label": "Maiden lead", "detail": "", "on": True,
+                                    "known": True, "last": True, "cover": "/a/path/not/for/the/phone.jpg"}]}
+        self.presses = []
+
+    def pressAt(self, bank, sw):
+        self.presses.append((bank, sw, threading.current_thread() is threading.main_thread()))
+
+
+class FakeTone(QObject):
+    changed = Signal()
+
+    def __init__(self, live=True):
+        super().__init__()
+        self.calls, self.follows = [], 0
+        self.st = {"stem": "01-maiden", "name": "Maiden lead", "live": live, "why": "" if live else "Display only",
+                   "busy": "", "error": "", "shipped": False, "canUndo": True, "ab": {"ok": True, "on": "b"},
+                   "words": [{"word": "brighter", "does": "3.5k +1", "ok": True, "reason": "", "diff": []},
+                             {"word": "drier", "does": "", "ok": False, "reason": "this sound has no reverb to change"}],
+                   "last": {"word": "brighter", "say": "brighter", "heardS": 0.08,
+                            "diff": [{"text": "3.5 kHz presence +0 dB → +1 dB"}], "ms": {"loaded": 80}},
+                   "changes": [{"id": "x", "title": "brighter (3.5 kHz +1 dB)", "ago": "1 min ago", "undone": False, "lines": []}]}
+
+    def brief(self):
+        return self.st
+
+    def follow(self):
+        self.follows += 1
+
+    def say(self, w):
+        self.calls.append(("say", w))
+
+    def ab(self, w):
+        self.calls.append(("ab", w))
+
+    def toggleAB(self):
+        self.calls.append(("toggle",))
+
+    def undoLast(self):
+        self.calls.append(("undo",))
+
+    def reset(self):
+        self.calls.append(("reset",))
+
+
+def test_play_shows_the_playing_sound_and_presses_like_the_pedal(qapp):
+    r = remote.Remote(PlayBridge(), FakeTakes(), router=lambda: FakeRouter(), list_takes=lambda: [])
+    pl = r.snapshot()["play"]
+    assert (pl["bank"], pl["playing"], pl["facts"]) == (0, "Maiden lead", ["Key E"])
+    assert [b["n"] for b in pl["banks"]] == [0, 3] and [x["sw"] for x in pl["banks"][1]["sw"]] == [1, 2, 6]
+    assert "cover" not in pl["switches"][0]  # no paths go to the phone
+    assert r.act("press", "3:2")["ok"] and r.bridge.presses == [(3, 2, True)]
+    for bad in ("3:4", "9:1", "0:11", "0", "../0:1"):  # an empty switch, no such bank, no such switch, junk
+        assert not r.act("press", bad)["ok"]
+    assert r.bridge.presses == [(3, 2, True)]
+    off = remote.Remote(PlayBridge(), FakeTakes(), router=lambda: None, list_takes=lambda: [])
+    assert not off.act("press", "0:1")["ok"] and off.bridge.presses == []
+
+
+def test_tone_on_the_phone_is_the_windows_words(qapp):
+    r = remote.Remote(FakeBridge(), FakeTakes(), router=lambda: FakeRouter(), list_takes=lambda: [])
+    t = FakeTone()
+    r.set_tone(t)
+    tone = r.snapshot()["tone"]
+    assert tone["name"] == "Maiden lead" and [w["word"] for w in tone["words"]] == ["brighter", "drier"]
+    assert tone["last"]["diff"] == ["3.5 kHz presence +0 dB → +1 dB"] and tone["last"]["heardS"] == 0.08
+    assert tone["changes"] == [{"title": "brighter (3.5 kHz +1 dB)", "ago": "1 min ago", "undone": False}]
+    assert r.act("tone_word", "brighter")["ok"]
+    assert r.act("tone_word", "drier")["error"] == "this sound has no reverb to change"
+    assert not r.act("tone_word", "louder")["ok"]
+    assert r.act("tone_ab", "a")["ok"] and r.act("tone_ab", "toggle")["ok"] and not r.act("tone_ab", "c")["ok"]
+    assert r.act("tone_undo", "")["ok"] and r.act("tone_reset", "")["ok"]
+    assert t.calls == [("say", "brighter"), ("ab", "a"), ("toggle",), ("undo",), ("reset",)]
+    assert r.act("tone_open", "")["ok"] and t.follows == 1
+    r.setOn(True)  # while a phone has TONE open, each publish follows the playing preset
+    try:
+        assert t.follows >= 2
+    finally:
+        r.shutdown()
+    shown = FakeTone(live=False)
+    q = remote.Remote(FakeBridge(), FakeTakes(), router=lambda: FakeRouter(), list_takes=lambda: [])
+    q.set_tone(shown)
+    assert q.act("tone_word", "brighter")["error"] == "Display only: nothing was changed" and shown.calls == []
+
+
+def test_the_mixer_reaches_practice_and_nothing_else(qapp, rm):
+    assert rm.snapshot()["mix"]["parts"] == []  # SHORTS without a mixer: an empty card
+    assert act(qapp, rm, "mix", "drums=40")["ok"] and act(qapp, rm, "mix", "reset")["ok"]
+    for bad in ("drums=140", "cowbell=10", "drums=-5", "drums="):
+        assert not act(qapp, rm, "mix", bad)["ok"]
+    assert [c[:2] for c in rm.bridge.calls] == [("mix", "drums=40"), ("mix", "reset")]

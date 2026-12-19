@@ -1,7 +1,8 @@
 """The HISTORY panel's bridge (experiments D69): every edit GuitarMood made, newest first, each
 one undoable. Sections, guitar profiles and tab corrections (D78) are files put back in place (history.py); a VIBE install
 is a revert PR, merged, then the same restart as an install. A pedalboard knob turned or reset (D92) is
-its tone.csv cells put back, then played live (`after_knob`, which gets the entry)."""
+its tone.csv cells put back, then played live (`after_knob`, which gets the entry), and so is a TONE word
+("tone" with cells, D102: `after_tone`)."""
 
 import threading
 import time
@@ -33,10 +34,11 @@ class History(QObject):
     _done = Signal(object)
 
     def __init__(self, after_sections=lambda: None, after_guitars=lambda: None, restart=lambda: None,
-                 after_knob=lambda m: None):
+                 after_knob=lambda m: None, after_tone=lambda m: None):
         super().__init__()
         self.after = {"section": after_sections, "guitar": after_guitars}
         self.after_knob = after_knob  # an undone knob turn or reset: play the cells put back (gets the entry)
+        self.after_tone = after_tone  # an undone TONE word or reset (D102): the same, through tone_bridge
         self.restart = restart  # an undone install: close the rig, update the checkout, start again
         self._rows, self._busy, self._message = [], "", ""
         self._done.connect(self._on_done)
@@ -91,7 +93,7 @@ class History(QObject):
         m = history.get(entry_id)
         if not m:
             return self._say("That entry is gone.")
-        if m["kind"] == "tone":
+        if not history.cell_or_file(m):  # a VIBE install
             self._say("", "undoing the install: a revert PR, merged…")
 
             def run():
@@ -108,6 +110,8 @@ class History(QObject):
             return self._say(f"Couldn't undo: {e}")
         if m["kind"] == "knob":
             self.after_knob(m)
+        elif m["kind"] == "tone":
+            self.after_tone(m)
         else:
             self.after.get(m["kind"], lambda: None)()
         verb = "Redone" if m.get("is_undo") else "Undone"

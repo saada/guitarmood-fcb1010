@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline|setlist|pitch  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline|setlist|pitch|tone  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
                                     GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
   GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
@@ -971,6 +971,31 @@ class Bridge(QObject):
             self.themeChanged.emit()
 
 
+def make_tone(bridge, hist):
+    """TONE (tone_bridge, D102): the words act on the preset the board says is playing, write only while
+    GuitarMood's own rig runs, and play through the rig's port; HISTORY's undo replays them."""
+    from .tone_bridge import ToneBridge
+
+    def playing():
+        r, stem, pc, channel, flipped = bridge._playing()
+        return {"stem": stem, "name": r.get("name", ""), "pc": pc, "channel": channel, "toggles": flipped} if stem else None
+
+    def live():
+        if bridge.engine.no_rig:
+            return False, "Display only"
+        if bridge.status.get("engine") != "live":
+            return False, "The rig isn't running"
+        return True, ""
+    tone = ToneBridge(playing=playing, live=live, port=lambda: qr.qtractor_port() or bridge.engine.port, hist=hist,
+                      on_rig=lambda r: bridge._status.emit({"knobRig": r}))
+    hist.after_tone = tone.after_undo
+    if not bridge.engine.no_rig:
+        threading.Thread(target=tone.recover, daemon=True, name="tone-recover").start()  # A left by a crash
+    if os.environ.get("GUITARMOOD_PANEL") == "tone":  # tests / snapshots
+        tone.setShown(True)
+    return tone
+
+
 def run():
     QGuiApplication.setDesktopFileName(APP_ID)  # Wayland app_id = Hyprland class "guitarmood"
     app = QGuiApplication(sys.argv)
@@ -992,6 +1017,9 @@ def run():
                    restart=restart_after_undo, after_knob=bridge.knobs_undone)
     bridge.history = hist  # a knob turn or reset lists itself (D92)
     engine.rootContext().setContextProperty("undoHistory", hist)
+    tone = make_tone(bridge, hist)  # TONE words on the playing preset, heard live (D102)
+    engine.rootContext().setContextProperty("tone", tone)
+    app.aboutToQuit.connect(tone.shutdown)  # A never outlives the window
     app.aboutToQuit.connect(studio.close)  # its preview player never outlives the window
     cams = Cameras(reload_practice=lambda: bridge.shortsAction("angles", ""))
     engine.rootContext().setContextProperty("cameras", cams)
@@ -1000,6 +1028,7 @@ def run():
     engine.rootContext().setContextProperty("takes", tk)
     app.aboutToQuit.connect(tk.shutdown)
     rm = Remote(bridge, tk, router=lambda: bridge.engine.router)  # the phone remote: off until SHORTS → PHONE (D67)
+    rm.set_tone(tone)  # the phone's TONE tab: the same words (D102)
     engine.rootContext().setContextProperty("remote", rm)
     app.aboutToQuit.connect(rm.shutdown)
 
@@ -1096,6 +1125,10 @@ def run():
         engine.rootObjects()[0].setProperty("historyOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "setlist":  # tests / snapshots: the setlist sheet (L, D93)
         engine.rootObjects()[0].setProperty("setlistOpen", True)
+    if os.environ.get("GUITARMOOD_TONE_PAGE"):  # tests / snapshots: TONE as the page the TONE mode mounts (D102)
+        win = engine.rootObjects()[0]
+        if (tv := win.findChild(QObject, "toneView")) is not None:
+            tv.setProperty("page", True)
     if os.environ.get("GUITARMOOD_PANEL") == "pitch":  # tests / snapshots: the PITCH SHIFT sheet (D99)
         engine.rootObjects()[0].setProperty("pitchOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots

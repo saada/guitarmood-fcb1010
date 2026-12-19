@@ -62,6 +62,14 @@ guitar stem can play under it at a level (GUIDE: off, quiet, half, full), so the
 then fades it out as the part comes. HEAR, THEN PLAY alternates the loop's passes: one with the guide
 at full, the next at the owner's level for them to play, and only those are scored. The stem is one
 more input of mpv's mix, so a level changes live (lavfi-complex, set at the loop's wrap) with no restart.
+
+The stem mixer (experiments D102): under the Backing, the record's parts get their own levels, kept
+per Section ("mix" with "part=0-100", "mix" "reset"): guitar (the guide's level), drums, vocals and
+"bass & keys", the rest of the band. Only the guitar, drums and vocals stems are kept on disk (studio
+KEEP_STEMS), so the rest is the Backing less its drums (and vocals): the Backing plays at the rest's
+level and each kept stem adds the difference (mix_coefs), one more mpv input apiece, only once its
+level is off the Backing's. A level change is live when its inputs are already there; adding an
+input restarts the loop, as GUIDE does.
 """
 
 import hashlib
@@ -229,6 +237,8 @@ def coach_status(section_path=None, history=40):
         return out
     key = section_key(s)
     out["guide_ok"] = bool(s.get("backing_record")) and guide_stem(s) is not None and state.get("hear", "song") == "backing"
+    out["guide"] = mix_levels(state, s)["guitar"]  # the Section's own guide level, once its mix is saved (D102)
+    out["mix"] = mix_brief(state, s, state.get("hear", "song"))
     out["speed"] = state.get("speeds", {}).get(key, SPEED_START)
     out["loop"] = state.get("loops", {}).get(key)
     g = pc.cached_grid(s, path.with_name("grids"))
@@ -515,6 +525,9 @@ CLICK_PEAK = 0.35  # -9 dBFS before the Section's gain: about as loud as the lev
 COUNT_IN = 4       # beats counted in before the first note
 CLICK_VERSION = 2  # 2: the count-in is the played part's tempo, counted back from the first note (D63)
 GUIDE_LEVELS = (0, 25, 50, 100)  # the guide guitar's steps, % of the record's own level (0: the Backing alone)
+MIX_PARTS = ("guitar", "drums", "bass", "vocals")  # the stem mixer's faders (D102), in the page's order
+MIX_LABELS = {"guitar": "Guitar", "drums": "Drums", "bass": "Bass & keys", "vocals": "Vocals"}
+MIX_STEMS = ("guitar", "drums", "vocals")  # the stems studio keeps (KEEP_STEMS): "bass" is the Backing's rest
 
 
 def sample_rate(path):
@@ -603,17 +616,23 @@ class Mpv:
     `ao`: (mpv args, extra env); tests pass a silent one."""
 
     def __init__(self, record, cue, end, speed, gain_db, ao=None, sock=None, loop=True, paused=False, click=None,
-                 guide=None):
-        """guide: (the guitar stem, its level 0-1) to play under a Backing (D79)."""
+                 guide=None, stems=(), main=1.0):
+        """guide: (the guitar stem, its level 0-1) to play under a Backing (D79). stems: [(a stem, its
+        coefficient)] and main: the Backing's own level, the stem mixer's (D102, mix_coefs)."""
         args, env = ao if ao is not None else jack_ao()
+        stems = list(stems or ())
         self._mix = (bool(click), gain_db, guide is not None)
+        self._stems = [str(p) for p, _ in stems]
+        self._levels = (main, [c for _, c in stems])
         if click:  # mixed in before the stretch, so it keeps to the beat at any speed (D60); its own level,
             # not the Record's gain (that --af applies to the mix)
             args = [*args, f"--audio-files={click}"]
         if guide is not None:  # the record's guitar stem, the Backing's own clock (both Demucs, D60)
             args = [*args, f"--audio-files-append={guide[0]}"]
-        if click or guide is not None:
-            args = [*args, f"--lavfi-complex={mix_graph(bool(click), gain_db, guide[1] if guide is not None else None)}"]
+        for path, _ in stems:  # the stem mixer's other parts, on the same clock
+            args = [*args, f"--audio-files-append={path}"]
+        if click or guide is not None or stems or main != 1.0:
+            args = [*args, f"--lavfi-complex={mix_graph(bool(click), gain_db, guide[1] if guide is not None else None, main, [c for _, c in stems])}"]
         self._cmd_lock = threading.Lock()
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
         self.sock = Path(sock or runtime / f"fcb-practice-{os.getpid()}.sock")
@@ -671,7 +690,19 @@ class Mpv:
         click, gain_db, has = self._mix
         if not has:
             return False
-        self.command("set_property", "lavfi-complex", mix_graph(click, gain_db, level))
+        main, coefs = self._levels
+        self.command("set_property", "lavfi-complex", mix_graph(click, gain_db, level, main, coefs))
+        return True
+
+    def set_mix(self, guide, stems, main):
+        """The stem mixer's levels, live (D102): the guide's level, [(stem, coefficient)] and the Backing's
+        own. False if this player lacks one of those inputs (the caller restarts it with them)."""
+        click, gain_db, has = self._mix
+        if (guide is not None and not has) or [str(p) for p, _ in stems] != self._stems:
+            return False
+        coefs = [c for _, c in stems]
+        self.command("set_property", "lavfi-complex", mix_graph(click, gain_db, (guide or 0.0) if has else None, main, coefs))
+        self._levels = (main, coefs)
         return True
 
     def play(self):
@@ -694,10 +725,14 @@ class Mpv:
         self.sock.unlink(missing_ok=True)
 
 
-def mix_graph(click, gain_db, guide=None):
-    """mpv's lavfi-complex: the main file (aid1), the click (aid2, its own level: the Record's gain is
-    applied to the mix after) and the guide guitar stem (next aid, at `guide` 0-1, D79)."""
+def mix_graph(click, gain_db, guide=None, main=1.0, stems=()):
+    """mpv's lavfi-complex: the main file (aid1, at `main`), the click (aid2, its own level: the Record's
+    gain is applied to the mix after), the guide guitar stem (next aid, at `guide` 0-1, D79), then the
+    stem mixer's stems, each at its coefficient (D102: negative takes a part out of the Backing)."""
     parts, ins, k = [], ["[aid1]"], 2
+    if main != 1.0:
+        parts.append(f"[aid1]volume={float(main):.3f}[m]")
+        ins = ["[m]"]
     if click:
         parts.append(f"[aid{k}]volume={-gain_db}dB[c]")
         ins.append("[c]")
@@ -705,8 +740,63 @@ def mix_graph(click, gain_db, guide=None):
     if guide is not None:
         parts.append(f"[aid{k}]volume={max(0.0, min(1.0, float(guide))):.3f}[g]")
         ins.append("[g]")
+        k += 1
+    for n, c in enumerate(stems):
+        parts.append(f"[aid{k}]volume={float(c):.3f}[s{n}]")
+        ins.append(f"[s{n}]")
+        k += 1
     parts.append(f"{''.join(ins)}amix=inputs={len(ins)}:normalize=0[ao]")
     return ";".join(parts)
+
+
+def mix_stems(s):
+    """{part: path} of the stems the mixer plays beside a Section's Backing (studio's, D57/D102)."""
+    try:
+        import studio
+        d = studio.stems_dir(Path(s["record"]).stem)
+    except Exception:  # noqa: BLE001 - no studio song: no stems
+        return {}
+    return {p: d / f"{p}.flac" for p in MIX_STEMS if (d / f"{p}.flac").is_file()}
+
+
+def backing_vocals(s):
+    """Does the Section's Backing keep the vocals (no-guitar) or take them out too (no-guitar-no-vocals)?"""
+    return "no-vocals" not in Path(str(s.get("backing_record") or "")).name
+
+
+def mix_levels(state, s):
+    """The Section's mix, % per part: its saved one (state["mixes"]), else the Backing as made: the
+    guide's level for the guitar, the band at 100, the vocals as the Backing has them."""
+    saved = (state.get("mixes") or {}).get(section_key(s)) or {}
+    out = {"guitar": int(state.get("guide", 0) or 0), "drums": 100, "bass": 100, "vocals": 100 if backing_vocals(s) else 0}
+    for p in MIX_PARTS:
+        try:
+            out[p] = max(0, min(100, int(saved.get(p, out[p]))))
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def mix_coefs(s, levels):
+    """The mixer's % levels -> (the Backing's level, {stem: coefficient}). The Backing is everything but
+    the guitar (and the vocals, if it took them out), so at the rest's level r each kept stem adds the
+    difference: drums d - r, vocals v - r (or v), the guitar g on its own."""
+    r = levels["bass"] / 100
+    return r, {"guitar": levels["guitar"] / 100, "drums": levels["drums"] / 100 - r,
+               "vocals": levels["vocals"] / 100 - (r if backing_vocals(s) else 0.0)}
+
+
+def mix_brief(state, s, hearing):
+    """The mixer as the panels and the phone show it."""
+    stems = mix_stems(s)
+    has_backing = bool(s.get("backing_record"))
+    ok = has_backing and all(p in stems for p in MIX_STEMS)
+    levels = mix_levels(state, s)
+    default = levels == mix_levels({**state, "mixes": {}}, s)
+    why = "" if ok and hearing == "backing" else ("Hear the Backing to mix the parts" if ok
+                                                  else "The mixer needs the song's Backing and stems (STUDIO makes them)")
+    return {"ok": ok, "on": ok and hearing == "backing", "why": why, "custom": not default,
+            "parts": [{"part": p, "label": MIX_LABELS[p], "level": levels[p]} for p in MIX_PARTS]}
 
 
 def guide_stem(s):
@@ -867,6 +957,8 @@ class Practice:
             return self._drill_cycle()
         if action == "plan":  # TODAY'S PLAN (D74)
             return self._plan_press(arg)
+        if action == "mix":  # the stem mixer (D102): "part=0-100" or "reset", kept per Section
+            return self._mix_press(arg)
         if action in ("click", "loop", "trainer", "latency", "drill", "guide", "hearfirst"):  # GuitarMood's coaching controls
             return self._coach_press(action, arg)
         if action == "grid":  # GuitarMood wants the current Section's bars, Practice on or not
@@ -1137,8 +1229,10 @@ class Practice:
             note = "Hear, then play needs the Backing and the song's guitar stem (STUDIO makes them)"
         if guide is not None:
             guide = (guide, 1.0 if self._turn == "hear" else self.guide_level() / 100)
+        stems, main = self._mix_inputs(s, record)
         self.player = self.player_cls(record, a, b, speed, gain, ao=self.ao, **({"click": click} if click else {}),
-                                      **({"guide": guide} if guide is not None else {}))
+                                      **({"guide": guide} if guide is not None else {}),
+                                      **({"stems": stems, "main": main} if stems or main != 1.0 else {}))
         self.link()
         if not self.on:
             self._stop()
@@ -1175,11 +1269,23 @@ class Practice:
         return bool(self._state().get("trainer", False))
 
     def guide_level(self):
-        """The guide guitar's level, % (D79)."""
+        """The guide guitar's level, % (D79): the Section's mix's guitar once saved (D102)."""
         try:
-            return max(0, min(100, int(self._state().get("guide", 0) or 0)))
+            st = self._state()
+            if self.section is not None:
+                return mix_levels(st, self.section)["guitar"]
+            return max(0, min(100, int(st.get("guide", 0) or 0)))
         except (TypeError, ValueError):
             return 0
+
+    def _mix_inputs(self, s, record):
+        """The stem mixer's extra inputs under this file: ([(stem, coefficient)], the Backing's level), only
+        under the Section's Backing and only for the parts whose level is off it ([] and 1.0 otherwise)."""
+        if str(record) != str(s.get("backing_record") or ""):
+            return [], 1.0
+        stems = mix_stems(s)
+        main, coefs = mix_coefs(s, mix_levels(self._state(), s))
+        return [(stems[p], coefs[p]) for p in ("drums", "vocals") if p in stems and abs(coefs[p]) > 1e-6], main
 
     def hear_first(self):
         return bool(self._state().get("hear_first", False))
@@ -1202,6 +1308,60 @@ class Practice:
         except (OSError, RuntimeError, ValueError):
             return
         self.notify("Your turn: play it" if self._turn == "play" else "Listen: the record's guitar")
+
+    def _remember_mix(self, s, levels):
+        key = section_key(s)
+
+        def change(st):
+            mixes = st.setdefault("mixes", {})
+            mixes[key] = {**mix_levels(st, s), **levels}
+            if mixes[key] == mix_levels({**st, "mixes": {}}, s):
+                mixes.pop(key)  # back as the Backing was made: nothing to remember
+        self._write(change, "mix")
+
+    def _mix_press(self, arg):
+        """The stem mixer (D102): one part's level, or every part back as the Backing was made."""
+        try:
+            s = self.section or load_section(self.section_path)
+        except SectionError as e:
+            return f"Mix: {e}"
+        arg = str(arg or "")
+        if arg == "reset":
+            self._write(lambda st: (st.get("mixes") or {}).pop(section_key(s), None), "mix")
+            text = "Mix: the Backing as it was made"
+        else:
+            part, _, level = arg.partition("=")
+            if part not in MIX_PARTS:
+                return f"Mix: {part!r}? ({', '.join(MIX_PARTS)})"
+            try:
+                level = max(0, min(100, int(float(level))))
+            except ValueError:
+                return f"Mix: {arg!r}? (part=0-100)"
+            if not mix_brief(self._state(), s, "backing")["ok"]:
+                return "Mix: the mixer needs the song's Backing and stems (STUDIO makes them)"
+            self._remember_mix(s, {part: level})
+            text = f"Mix: {MIX_LABELS[part]} {level} %"
+        if self.hearing() != "backing":
+            return text + " (it plays under the Backing: hear the Backing to use it)"
+        if self.on and self.section is not None and section_key(self.section) == section_key(s):
+            self._jobs.put((self._apply_mix, dict(s)))
+        return text
+
+    def _apply_mix(self, s):
+        """The mix heard: live when the player has every input it needs, else the loop restarts with them."""
+        record = self._playing(s)[0]
+        stems, main = self._mix_inputs(s, record)
+        guide = self._guide_input(s, record)
+        level = 1.0 if self._turn == "hear" else self.guide_level() / 100
+        p = self.player
+        if p is not None and p.alive() and hasattr(p, "set_mix"):
+            try:
+                if p.set_mix(level if guide is not None else None, stems, main):
+                    return
+            except (OSError, RuntimeError, ValueError):
+                pass
+        if self.on:
+            self._start(s, self.speed)
 
     def _loop_of(self, s):
         loop = self._state().get("loops", {}).get(section_key(s))
@@ -1421,6 +1581,8 @@ class Practice:
                 return f"Guide guitar: {arg!r}? (0-100)"
             had = self._guide_input(self.section, self._playing(self.section)[0]) if self.on and self.section else None
             self._remember_value("guide", level)
+            if self.section is not None and (self._state().get("mixes") or {}).get(section_key(self.section)):
+                self._remember_mix(self.section, {"guitar": level})  # a Section with its own mix keeps its guide
             text = f"Guide guitar {level} %" if level else "Guide guitar off"
             if self.hearing() != "backing":
                 return text + " (it plays under the Backing: hear the Backing to use it)"

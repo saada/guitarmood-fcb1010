@@ -217,3 +217,39 @@ DoctorView as a page can keep HelpLayer for the banner, or mount DoctorBanner it
 ```qml
 SetupView { anchors.fill: parent; onOpen: action => win.openFromGuide(action) }
 ```
+
+## TONE: the tone words (ToneView.qml, tone_bridge.py, D102)
+
+`ToneView` is the vocab.csv words for the playing preset as big buttons, with A/B, undo and reset to
+shipped. A word moves the same tone.csv cells as `tone3000.py tune` (`tune_cells`) and is heard in a
+fraction of a second (the live preset rebuilt, its own Program Change). Every word is a HISTORY entry
+(kind `tone`, with its cells), so Ctrl+Z and HISTORY take it back.
+
+Mount it as a page (agent F's TONE mode), in place of the sheet line in Main.qml:
+
+```qml
+ToneView { anchors.fill: parent; page: true; visible: mode === "tone"
+           onAskClaude: win.openVibe("tune", "") }
+```
+
+- `page: true` draws it as a page (its own background, no Close, no Esc). `page: false` (the default) is a
+  UiModal sheet that emits `close()` on Close or Esc.
+- `close()`: the sheet wants to close. Main.qml's line calls `tone.hide()`.
+- `askClaude()`: the Ask Claude button. Open VIBE's tune panel (and close the sheet).
+- It follows the playing preset only while it's visible (`onVisibleChanged: tone.setShown(visible)`), and
+  leaving it puts B back if A was playing.
+
+The context property `tone` (app.py `make_tone`, a `ToneBridge`):
+
+- `tone.state`: `{stem, name, pc, live, why, shown, words: [{word, why, does, ok, reason, diff}], busy, error,
+  last: {word, diff, how, ms, notes, say, heardS}, ab: {ok, on: "a"|"b"}, shipped, changes, canUndo}`.
+  A word is `ok: false` when it would change nothing on this sound, and `reason` says why.
+- `tone.shown` (bool), `tone.show()`, `tone.hide()`, `tone.setShown(bool)`.
+- `tone.say(word)`, `tone.ab("a"|"b")`, `tone.toggleAB()`, `tone.reset()`, `tone.undoLast()`.
+- Words only write while GuitarMood's own rig runs (`live`). With `GUITARMOOD_NO_RIG=1` it shows the words
+  and changes nothing. The VIBE tune panel has a "Faster: say it in words" button that opens it.
+- The phone's TONE tab (remote.py) is the same object: `tone.brief()`.
+- Audit panels: `tone` (the sheet) and `tone-page` (`GUITARMOOD_TONE_PAGE=1`).
+
+`StemMixer` (LEARN's practice card) is the stem mixer's faders, from `rig.shorts.coach.mix`
+(practice.py `mix_brief`), and it sends `rig.shortsAction("mix", "drums=40" | "reset")`.
