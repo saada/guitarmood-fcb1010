@@ -189,10 +189,34 @@ def panels(root):
     out["learn"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(LEARN_LOG))}')}"}
     out["film-bank"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(FILM_LOG))}')}"}
     out["pitch"] = {"GUITARMOOD_PANEL": "pitch"}  # the PITCH SHIFT sheet (D99)
+    # DOCTOR (audit #11): SIMULATED facts laid over the live ones (doctor_bridge: GUITARMOOD_DOCTOR_FACTS)
+    out["doctor"] = {"GUITARMOOD_PANEL": "doctor", "GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "crackles")}
+    out["doctor-stop"] = {"GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "unlinked")}  # the board under a stage banner
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch"]
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop"]
     return {k: out[k] for k in order if k in out}
+
+
+DOCTOR_FACTS = {  # SIMULATED: what the doctor would read on a live rig (doctor.py's facts)
+    "crackles": {"engine": "live", "rig_running": True, "interface": {"present": True, "name": "Scarlett 2i2 USB", "known": True},
+                 "links": {"guitar_in": True, "out": True}, "capture": {"found": True, "muted": False, "volume": 1.0},
+                 "tuner": False, "volume_db": 0.0, "in_peak": -17.8, "in_db": -24.1, "out_db": -19.5, "xruns": 51, "load": 62,
+                 "quantum": 512, "rig_quantum": 512, "temp": 95.2, "throttled": False,
+                 "top": [["firefox", 188], ["Web Content", 96], ["rigd", 23]], "preset": {"level": "ok", "detail": "Loaded: Eruption"},
+                 "disk": {"level": "warn", "free_gb": 3.2}, "fcb": True, "router": True, "journal": ""},
+    "unlinked": {"engine": "live", "rig_running": True, "interface": {"present": True, "name": "Scarlett 2i2 USB", "known": True},
+                 "links": {"guitar_in": False, "out": True}, "capture": {"found": True, "muted": False, "volume": 1.0},
+                 "tuner": False, "volume_db": 0.0, "in_peak": -18.0, "out_db": -96.0, "xruns": 0, "load": 41,
+                 "quantum": 512, "rig_quantum": 512, "temp": 64.0, "fcb": True, "router": True,
+                 "journal": "rigd found no guitar port to link"},
+}
+
+
+def _doctor_facts(p, name):
+    path = p["root"] / f"doctor-{name}.json"
+    _json(path, DOCTOR_FACTS[name])
+    return str(path)
 
 
 # ---------------------------------------------------------------- helpers

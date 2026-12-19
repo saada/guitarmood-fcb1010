@@ -14,7 +14,9 @@ and the visible interactive items (enabled MouseAreas that take a button, TextIn
                             border: a button, a card, a modal), e.g. a label wider than its button
   text-overflow   hard      a Text whose glyphs are wider/taller than its own box, with no elide
   overlap         hard      two Texts' glyphs overlap, or two interactive items partly overlap (one
-                            inside the other is layering, e.g. a button on a clickable card: fine)
+                            inside the other is layering, e.g. a button on a clickable card: fine); what a
+                            later opaque strip covers across its whole width or height (the doctor's stage
+                            banner over the board) is cut off first: it isn't on screen
   small-target    hard/soft an interactive item under 24 (hard) / 28 (soft) logical px on a side
   font-small      hard      a Text under 11 logical px (a Fit text: its minimumPixelSize)
   font-large      soft      a Text over 160 logical px
@@ -215,6 +217,25 @@ def check(dump, panel="", size=""):
         r = subject_rect(it)
         return any(o["i"] > it["i"] and not tree.is_ancestor(o, it) and inside(r, o["rect"], tol=0) for o in opaque)
     subjects = [it for it in layer if is_subject(it) and not hidden(it)]
+
+    def uncovered(vis, it):  # the part of vis not under a later opaque strip across it (a stage banner over the board)
+        for o in opaque:
+            if vis is None or o["i"] <= it["i"] or tree.is_ancestor(o, it):
+                continue
+            ox0, oy0, ox1, oy1 = _r(o["rect"])
+            vx0, vy0, vx1, vy1 = _r(vis)
+            if ox0 <= vx0 + TOL and ox1 >= vx1 - TOL:  # spans its width: cut from the top or the bottom
+                if oy0 <= vy0 + TOL and oy1 > vy0:
+                    vy0 = oy1
+                elif oy1 >= vy1 - TOL and oy0 < vy1:
+                    vy1 = oy0
+            elif oy0 <= vy0 + TOL and oy1 >= vy1 - TOL:  # spans its height: cut from the left or the right
+                if ox0 <= vx0 + TOL and ox1 > vx0:
+                    vx0 = ox1
+                elif ox1 >= vx1 - TOL and ox0 < vx1:
+                    vx1 = ox0
+            vis = [vx0, vy0, vx1 - vx0, vy1 - vy0] if vx1 > vx0 and vy1 > vy0 else None
+        return vis
     texts = [it for it in subjects if it["kind"] == "text"]
     found, seen = [], set()
 
@@ -297,7 +318,7 @@ def check(dump, panel="", size=""):
         if placed.get(it["i"]) in ("clipped", "hidden"):
             continue
         region, _ = visible_region(tree, it)
-        vis = intersect(subject_rect(it), region) if region else None
+        vis = uncovered(intersect(subject_rect(it), region) if region else None, it)
         if vis and vis[2] > 2 and vis[3] > 2:
             shown.append((it, vis))
     shown.sort(key=lambda p: p[1][0])

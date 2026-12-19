@@ -50,6 +50,7 @@ from .health import Health
 from .filming_bridge import FilmIt
 from .history_bridge import History
 from .onboarding_bridge import GetStarted
+from .doctor_bridge import Doctor
 from .progress_bridge import Progress
 from .pipeline_bridge import Pipeline
 from .studio_bridge import Studio
@@ -1037,6 +1038,8 @@ def run():
     engine.rootContext().setContextProperty("health", hs)
     app.aboutToQuit.connect(hs.shutdown)  # its pw-top
     hs.start()
+    doc = Doctor(health=hs, bridge=bridge)  # DOCTOR: one cause, one fix, from everything the health strip knows
+    engine.rootContext().setContextProperty("doctor", doc)
     film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
     bridge.film = film
     rm.set_film(film)
@@ -1101,6 +1104,12 @@ def run():
         engine.rootObjects()[0].setProperty("pipelineOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "getstarted":  # tests / snapshots
         engine.rootObjects()[0].setProperty("getStartedOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "doctor":  # tests / snapshots: the DOCTOR sheet
+        doc.setOpen(True)
+    landing = os.environ.get("GUITARMOOD_FIRST_RUN")  # 1: as a first run (tests); else never in a snapshot or audit
+    if gs.firstRun and not os.environ.get("GUITARMOOD_PANEL") and (landing == "1" or (
+            landing is None and not os.environ.get("GUITARMOOD_SNAPSHOT") and not os.environ.get("GUITARMOOD_AUDIT"))):
+        engine.rootObjects()[0].setProperty("getStartedOpen", True)  # a new install lands on SETUP, once
     if os.environ.get("GUITARMOOD_PANEL") == "fcb":  # tests / snapshots
         engine.rootObjects()[0].setProperty("fcbOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "notes":  # tests / snapshots
@@ -1158,7 +1167,8 @@ def run():
     code = app.exec()
     if bridge.restart_to is not None:  # an installed vibe: update this checkout and start again on it
         try:
-            vibe.update_launcher()
+            if getattr(bridge, "restart_pull", True):  # the doctor's RESTART THE RIG doesn't update the checkout
+                vibe.update_launcher()
         except Exception as e:  # noqa: BLE001 - start anyway, on what's here
             print(f"GuitarMood: {e}", file=sys.stderr)
         bank, sw = bridge.restart_to

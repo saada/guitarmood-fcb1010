@@ -339,6 +339,22 @@ class Health(QObject):
         self._events_dirty = True
         self.tick()
 
+    def vitals(self):
+        """What the doctor (doctor_bridge.py) reads beyond `state`: the CPU, the graph, the silence taps' levels,
+        the silences of the last two minutes and the interface's USB layout as last seen. Cheap: no subprocess."""
+        now, wall = self._clock(), self._wall()
+        throttled = self.throttled_at is not None and now - self.throttled_at <= XRUN_WINDOW
+        levels = {}
+        if self.watch is not None and hasattr(self.watch, "levels"):
+            try:
+                levels = self.watch.levels()
+            except Exception:  # noqa: BLE001 - a meter, never a broken doctor
+                levels = {}
+        silences = sum(e.get("count", 1) for e in self.log.events[:30]
+                       if e["kind"] == "silence" and wall - e.get("last", e["t"]) <= 120)
+        return {"temp": self._temp(), "top": list(self.top), "throttled": throttled, "quantum": self.quantum,
+                "rig_quantum": self.rig_quantum, "silences": silences, "watched": dict(self.watched), **levels}
+
     def preset_sent(self, name=""):
         """The rig was sent a Program Change (a preset, by name if known): watch for it loading. The preset
         that's already on isn't watched: a repeat PC needn't log anything."""

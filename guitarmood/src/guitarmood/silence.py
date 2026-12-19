@@ -33,6 +33,7 @@ RIG_OUT = qr.rig_host.RIG_OUT
 RELINK_S = 3.0                          # Qtractor re-patches and devices come back: link again this often
 PREFIX = "guitarmood-silence"
 LONGEST_S = 60.0                        # a silence still going after this long is logged without waiting
+RECENT_S = 10.0                         # the doctor's "is the guitar playing" window
 
 
 def enabled():
@@ -97,6 +98,7 @@ class Tap(threading.Thread):
              "--rate", str(SR), "--channels", str(channels), "--format", "f32", "--raw", "-"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         self.levels, self.lock = [], threading.Lock()
+        self.recent = []  # (t, dBFS) of the last RECENT_S, for the doctor's meters (take() never touches it)
 
     def run(self):
         n = BLOCK * self.ch * 4
@@ -106,8 +108,22 @@ class Tap(threading.Thread):
                 return
             x = np.frombuffer(raw[: len(raw) // 4 * 4], dtype="<f4").astype(np.float64)
             rms = float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
+            t, db = self._clock(), 20 * np.log10(rms + 1e-9)
             with self.lock:
-                self.levels.append((self._clock(), 20 * np.log10(rms + 1e-9)))
+                self.levels.append((t, db))
+                self.recent.append((t, db))
+                if self.recent[0][0] < t - RECENT_S - 1:
+                    self.recent = [x for x in self.recent if x[0] >= t - RECENT_S]
+
+    def level(self, now=None):
+        """(the newest block's dBFS, the loudest of the last RECENT_S) or (None, None) if the tap is stale."""
+        now = self._clock() if now is None else now
+        with self.lock:
+            rec = [d for t, d in self.recent if t >= now - RECENT_S]
+            last = self.recent[-1] if self.recent else None
+        if not rec or last is None or now - last[0] > 1.0:
+            return None, None
+        return float(last[1]), float(max(rec))
 
     def take(self, before):
         """The levels older than `before`, removed; the rest stay."""
@@ -191,6 +207,12 @@ class Watch(threading.Thread):
             self.carry_out = [x for x in lout if x[0] >= s - STALE_S]
         else:
             self.carry_in, self.carry_out = [], [x for x in lout if x[0] >= upto - STALE_S]
+
+    def levels(self):
+        """The doctor's meters: {"in_db", "in_peak", "out_db"} (None where a tap has nothing fresh)."""
+        i_now, i_peak = self.tin.level() if self.tin else (None, None)
+        o_now, _ = self.tout.level() if self.tout else (None, None)
+        return {"in_db": i_now, "in_peak": i_peak, "out_db": o_now}
 
     def stop(self):
         self._stop.set()
