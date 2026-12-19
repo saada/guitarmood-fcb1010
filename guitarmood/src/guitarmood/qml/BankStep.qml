@@ -1,14 +1,17 @@
 import QtQuick
+import QtQuick.Layouts
 
-// The FCB's UP / DOWN pedal: which bank one tap takes you to.
+// The FCB's UP / DOWN pedal: which bank one tap takes you to. On a short slot (D93) it's one line,
+// "▲ 7  Arena Rock"; with room, the bank's number and its name under the arrow.
 Rectangle {
     id: step
     property bool up: true
     property var target: null
-    property real u: 1
-    readonly property var c: rig.colors
+    property real u: 1  // unused since D93 (Ui's tokens); kept so an old caller still loads
+    readonly property var c: Ui.c
+    readonly property bool oneLine: height < Ui.dp(100)
 
-    radius: 12 * u
+    radius: Ui.radiusM
     signal clicked()
     scale: hit.pressed ? 0.97 : 1
     Behavior on scale { NumberAnimation { duration: 80 } }
@@ -23,37 +26,46 @@ Rectangle {
     Rectangle {  // hover sheen
         anchors.fill: parent
         radius: parent.radius
-        color: rig.colors.foreground
+        color: step.c.foreground
         opacity: hit.containsMouse ? 0.06 : 0
     }
     color: c.dark_background
-    border.width: Math.max(1, u)
+    border.width: Ui.line
     border.color: c.selection
     opacity: target ? 1 : 0.4
 
-    Text {
-        anchors { left: parent.left; top: parent.top; margins: 12 * step.u }
-        text: step.up ? "▲ UP" : "▼ DOWN"
-        color: step.c.dark_foreground
-        font { family: rig.font; pixelSize: 15 * step.u; bold: true; letterSpacing: 1.5 * step.u }
+    RowLayout {  // a short slot: one line
+        visible: step.oneLine
+        anchors { fill: parent; leftMargin: Ui.gapS; rightMargin: Ui.gapS }
+        spacing: Ui.gapXs
+        UiText { role: "label"; text: (step.up ? "▲ " : "▼ ") + (step.target ? step.target.number : "end"); color: step.c.accent }
+        UiText {
+            Layout.fillWidth: true
+            visible: !!step.target
+            text: step.target ? (step.target.name || step.target.title) : ""
+            font.bold: true
+        }
     }
-    Column {
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 * step.u }
-        spacing: 4 * step.u
-        Text {
-            width: parent.width
+    ColumnLayout {
+        visible: !step.oneLine
+        anchors { fill: parent; margins: Ui.gapM }
+        spacing: Ui.gapXs / 2
+        UiText { Layout.fillWidth: true; role: "label"; text: step.up ? "▲ UP" : "▼ DOWN" }
+        Item { Layout.fillHeight: true }
+        UiText {
+            Layout.fillWidth: true
+            role: "label"
             text: step.target ? "Bank " + step.target.number : "end"
             color: step.c.accent
-            font { family: rig.font; pixelSize: 15 * step.u; bold: true }
         }
-        Text {
-            width: parent.width
+        UiText {
+            Layout.fillWidth: true
+            visible: !!step.target
+            role: "bodyLarge"
+            font.bold: true
             text: step.target ? (step.target.name || step.target.title) : ""
-            color: step.c.foreground
-            font { family: rig.font; pixelSize: 19 * step.u; bold: true }
             wrapMode: Text.WordWrap
             maximumLineCount: 2
-            elide: Text.ElideRight
         }
     }
 }

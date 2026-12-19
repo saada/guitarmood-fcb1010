@@ -1,0 +1,134 @@
+# GuitarMood's responsive primitives (D93)
+
+The owner tiles GuitarMood in Hyprland, so the window lives at odd sizes: a third of a screen, half
+of 1080p side by side (960x1080) or stacked (1920x540), a full 1080p or 1440p, a 4K screen at scale 2.
+Before D93 every file sized itself in `n * u`, one factor from the window. Text fell to 5-9 px on most
+tiles, and buttons slid out of modals. These primitives replace that: tokens that follow the window,
+and components that adapt to the room they're given. `experiments/README.md` D93 has the numbers.
+
+Everything here is in this folder, so every QML file sees it with no import: `Ui` is a singleton
+(`qmldir`), and the `Ui*.qml` components are ordinary types.
+
+## Ui: the tokens
+
+`Main.qml` binds `Ui.width` and `Ui.height` to the window's logical size, so everything follows a retile live.
+
+| token | what |
+|---|---|
+| `Ui.size` | `"xs"` (w < 760 or h < 460), `"s"` (w < 1100 or h < 620), `"m"` (w < 1600 or h < 960), `"l"` (w < 2400 or h < 1300), `"xl"` |
+| `Ui.level` | the same as 0..4: `Ui.level >= 2` means "m or bigger" |
+| `Ui.narrow`, `Ui.short` | w < 760 (no two columns), h < 560 (no stacked rows) |
+| `Ui.portrait`, `Ui.wide` | h > 1.05 w (960x1080), w >= 1.45 h (room for a side column) |
+| `Ui.scale` | 1 at 1440x900, floor 0.9 (small tiles reflow instead of shrinking), cap 1.6 |
+| `Ui.px(n)`, `Ui.dp(n)` | a font size / a length given at 1440x900; `px` never goes under `Ui.minFont` |
+| `Ui.caption` `label` `body` `bodyLarge` `title` `headline` `display` | font sizes: 12 13 14 16 20 30 46 at scale 1 (caption and label never under 11) |
+| `Ui.tracking` | letterSpacing for CAPS labels |
+| `Ui.gapXs` `gapS` `gapM` `gapL` `gapXl`, `Ui.margin` | spacing 4 8 12 18 24 at scale 1; a page's edge by size |
+| `Ui.radiusS` `radiusM` `radiusL`, `Ui.line` | corner radii and a border's width |
+| `Ui.minTouch`, `Ui.touch`, `Ui.touchLarge` | 28 (the audit's floor), a button's height, a big button |
+| `Ui.c`, `Ui.font`, `Ui.tone(name)` | the Omarchy palette and font (theme.py; follows a theme switch live); a tone name (`good` `warn` `bad` `info` `magic` `accent` or any palette key) to a colour |
+| `Ui.u` | the old `u`, unchanged: an unmigrated panel still gets it from Main.qml |
+
+## Components
+
+Every file starts with a comment that shows how to use it. In short:
+
+**UiText**: a Text in the type scale. It elides by default, so give it a width.
+```qml
+UiText { role: "title"; text: "HISTORY" }
+UiText { role: "caption"; tone: "warn"; text: "⚠ 2 drops"; Layout.fillWidth: true }
+UiText { role: "body"; wrapMode: Text.WordWrap; Layout.fillWidth: true; text: help }
+```
+
+**UiButton**: the button. Its height comes from the size (`s` = 28, `m` = `Ui.touch`, `l`), it has an
+optional `icon` glyph and a dim key `hint`, and it can be `primary` (filled) or `checked` (lit). A
+squeezed label elides instead of escaping. `action: true` marks a modal's action, and the audit
+checks that every action is on screen.
+```qml
+UiButton { text: "Undo"; hint: "Ctrl+Z"; primary: true; tone: "accent"; action: true; onClicked: … }
+UiButton { icon: "⌕"; hint: "/"; Accessible.name: "Search" }
+```
+
+**UiChip**: a pill for a fact, a tag or a status. It isn't clickable unless `clickable: true`. Then its hit
+area is at least 28 px tall, but the pill itself stays slim.
+```qml
+UiChip { text: "Eb · pitch shifted"; tone: "warn"; filled: true }
+UiChip { text: "● AUDIO 12%"; tone: "good"; clickable: true; onClicked: win.dropsOpen = true }
+```
+
+**UiModal**: a sheet over the board. The header (title, subtitle, Close · Esc) and the action footer
+always stay on screen, and the body scrolls between them. It's a centred card up to `maxWidth` and
+becomes the whole window on xs, narrow or short windows. `fitContent` hugs a short body, and
+`scrollBody: false` gives the body the whole space for a `UiList`. `tools` puts a wrapping row under
+the title. `actions` are footer buttons, right-aligned; the first is rightmost, so put the main one first.
+`footerText`/`footerTone` add a status line. The Escape `Shortcut` stays in Main.qml.
+```qml
+UiModal {
+    anchors.fill: parent
+    visible: win.historyOpen
+    title: "HISTORY"; subtitle: "Every change, undoable"
+    onClose: win.historyOpen = false
+    actions: [ UiButton { text: "Undo"; action: true; onClicked: … } ]
+    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "…" }   // the body is a ColumnLayout
+}
+```
+
+**UiScroll**: a vertical scroll area that you fill like a ColumnLayout (`Layout.fillWidth` children).
+The ScrollMark bar has its own lane, so content never reflows when the bar appears. `fill: true`
+gives the body exactly the area's height and never scrolls.
+
+**UiList**: a ListView with the ScrollMark in its own lane. Use it for long lists. Delegates use
+`width: ListView.view.width`.
+
+**UiGrid**: a GridLayout that reflows. It fits as many columns as cells of `minCell` (at scale 1),
+up to `maxColumns`, but never more than it has items. Columns are equal, and so are row heights by
+default. Give it a width from outside (`Layout.fillWidth`). Its children use `Layout.fillWidth` (and
+`fillHeight` for equal-height cards).
+
+**UiRow**: a row that becomes a column below `stackBelow` px of its own width (default: `Ui.narrow`).
+
+**UiFitRow**: a row that shows its children in order while whole ones fit and hides the rest
+(`hidden` counts them). It sets its children's `visible`, so don't bind `visible` on them; filter the model.
+
+**UiKeyHints**: a footer line of keys, `[{k: "1–0", t: "switches"}, …]`, most important first.
+It shows as many whole hints as fit.
+
+The components that already existed still work: `ScrollMark` (the thin bar) and `Scroller` (the old
+scroll area; prefer `UiScroll`).
+
+## Migrating a panel (the recipe; HistoryPanel.qml is the worked example)
+
+1. Make the root a `UiModal` (or, for a full-screen view, an Item laid out with Ui tokens). Drop the
+   `c`/`u`/`fontFamily` properties and stop passing them from Main.qml (`Ui.c`, `Ui.font`).
+2. Replace every `n * u` with a token: `Ui.px(n)` or a role for fonts, `Ui.dp(n)` or a gap for lengths,
+   `UiButton`/`UiChip` for anything clickable. Never hand-size a hit area under `Ui.minTouch`.
+3. Lay out with Layouts and the reflowing primitives (`UiGrid`, `UiRow`, `UiFitRow`), not fixed x/y.
+   Decide per breakpoint (`Ui.narrow`, `Ui.short`, `Ui.level`) what to stack, hide or shorten. Never let
+   text shrink below its role: when it doesn't fit, wrap it, elide it or show less.
+4. Long text gets `Layout.fillWidth` plus elide, or wrap with `maximumLineCount`. Lists go in `UiList`,
+   pages in `UiScroll`.
+5. Add the panel to `MIGRATED` in `guitarmood/src/guitarmood/audit/run.py` (list any child component
+   that isn't migrated yet, so its findings don't count). Then run
+   `uv run --project guitarmood pytest guitarmood/tests/test_layout_audit.py`.
+6. Check by eye: `uv run --project guitarmood guitarmood/tools/layout_audit.py PANEL` writes
+   `/tmp/guitarmood-audit/contact/PANEL.png` with every size on one sheet. Read it.
+
+## The layout audit
+
+```
+uv run --project guitarmood guitarmood/tools/layout_audit.py              # every panel, the full matrix (~10 min)
+uv run --project guitarmood guitarmood/tools/layout_audit.py history --quick
+uv run --project guitarmood guitarmood/tools/layout_audit.py --relint     # re-judge the last renders (rules changed)
+```
+It renders offscreen with no rig (`GUITARMOOD_NO_RIG=1`, idle priority) on `audit/fixtures.py`'s
+data. It writes `findings.csv`, `summary.csv`, `scores.csv` and `contact/<panel>.png`. The rules are
+in `audit/lint.py`'s docstring. An item can opt out with `property var audit: "exempt"`, or with a
+list of rule names; use that sparingly and say why in a comment.
+
+## The pedalboard's slot (Main.qml)
+
+`Pedalboard` fills a slot: the hero card's full width, `board.pedalboardH` tall (25% of the board's
+height, 24% when short, clamped to 120 to 210 logical px at scale 1). It gets `anchors.fill` and draws in
+its own unit `s = slot height / 140` (D92: 120 px keeps s at its readable 0.85; 210 px is s = 1.5).
+A chain longer than the slot scrolls sideways inside it. On the tiny
+layout there's no slot, and the effect switches show as chips instead.

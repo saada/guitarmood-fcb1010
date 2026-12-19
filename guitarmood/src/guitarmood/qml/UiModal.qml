@@ -1,0 +1,136 @@
+import QtQuick
+import QtQuick.Layouts
+
+// A modal sheet over the board (D93): a header (title, subtitle, Close) and an action footer that
+// always stay on screen, and a body between them that scrolls. It sizes itself from the window:
+// a centred card up to maxWidth on a big screen, the whole window on a small or short one (xs, a
+// narrow tile, under 560 px tall), so a button can never land outside it.
+//
+//   UiModal {
+//       anchors.fill: parent
+//       visible: win.historyOpen
+//       title: "HISTORY"
+//       subtitle: "Every change made here, undoable"
+//       onClose: win.historyOpen = false
+//       actions: [
+//           UiButton { text: "Undo"; hint: "Ctrl+Z"; action: true; onClicked: undoHistory.undoLast() }
+//       ]
+//       UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "…" }   // the body: a ColumnLayout
+//   }
+//
+// Body: children go into a UiScroll (a ColumnLayout that scrolls): use Layout.fillWidth. With
+// scrollBody: false the body is exactly the space between header and footer and never scrolls:
+// put a ListView (with Layout.fillHeight) there for long lists.
+// tools: items in a row under the title (tabs, a search field); they wrap on a narrow window.
+// actions: the footer's buttons, right-aligned (the first is rightmost: put the main one first),
+// wrapping onto more lines rather than escaping.
+// footerText: a line at the footer's left (a status, a hint), elided.
+// The Escape shortcut stays in Main.qml, next to the panel's open flag.
+Rectangle {
+    id: modal
+    property string title: ""
+    property string subtitle: ""
+    property real maxWidth: 1000          // at Ui.scale 1
+    property real maxHeight: 0            // 0: the window's height; else a cap (at Ui.scale 1)
+    property bool fitContent: false       // a short body: the card hugs it (up to the window)
+    property bool scrollBody: true
+    property bool closable: true
+    property string closeText: "Close"
+    property string footerText: ""
+    property string footerTone: ""
+    property color accent: Ui.c.accent    // the title's colour stripe
+    default property alias body: scroll.content
+    property alias tools: toolsFlow.data
+    property alias actions: actionsFlow.data
+    readonly property bool full: Ui.level === 0 || Ui.short || Ui.narrow
+    readonly property alias card: card
+    readonly property alias scroller: scroll
+    signal close()
+
+    color: Qt.alpha(Ui.c.darker_background, 0.94)
+    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: w => w.accepted = true }  // the board under it stays put
+
+    Rectangle {
+        id: card
+        readonly property real edge: modal.full ? 0 : Ui.dp(30)
+        readonly property real roomH: modal.height - 2 * edge
+        readonly property real capH: modal.maxHeight > 0 ? Math.min(roomH, Ui.dp(modal.maxHeight)) : roomH
+        anchors.centerIn: parent
+        width: modal.full ? modal.width : Math.min(modal.width - 2 * edge, Ui.dp(modal.maxWidth))
+        height: modal.full ? modal.height
+              : modal.fitContent ? Math.min(capH, col.implicitHeight + 2 * pad.y) : capH
+        radius: modal.full ? 0 : Ui.radiusL
+        color: Ui.c.background
+        border.width: modal.full ? 0 : Ui.line
+        border.color: Ui.c.selection
+        QtObject { id: pad; readonly property real x: modal.full ? Ui.margin : Ui.gapXl; readonly property real y: modal.full ? Ui.margin : Ui.gapL }
+
+        ColumnLayout {
+            id: col
+            anchors { fill: parent; leftMargin: pad.x; rightMargin: pad.x; topMargin: pad.y; bottomMargin: pad.y }
+            spacing: Ui.gapM
+
+            RowLayout {  // header: title (and subtitle), Close
+                Layout.fillWidth: true
+                Layout.fillHeight: false
+                spacing: Ui.gapM
+                Rectangle { Layout.preferredWidth: Math.max(3, Ui.dp(4)); Layout.preferredHeight: heading.implicitHeight
+                            radius: width / 2; color: modal.accent }
+                ColumnLayout {
+                    id: heading
+                    Layout.fillWidth: true
+                    spacing: 0
+                    UiText { Layout.fillWidth: true; role: "title"; text: modal.title; font.letterSpacing: 2 * Ui.scale }
+                    UiText { Layout.fillWidth: true; role: "caption"; text: modal.subtitle; visible: text !== ""
+                             wrapMode: Text.WordWrap; maximumLineCount: Ui.short ? 1 : 2 }
+                }
+                UiButton {
+                    visible: modal.closable
+                    Layout.alignment: Qt.AlignTop
+                    text: Ui.narrow ? "" : modal.closeText
+                    icon: Ui.narrow ? "✕" : ""
+                    hint: "Esc"
+                    action: true
+                    Accessible.name: modal.closeText
+                    onClicked: modal.close()
+                }
+            }
+            Flow {  // tools under the title
+                id: toolsFlow
+                Layout.fillWidth: true
+                visible: children.length > 0
+                spacing: Ui.gapS
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
+
+            UiScroll {
+                id: scroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: modal.fitContent ? implicitHeight : -1
+                Layout.minimumHeight: Ui.dp(60)
+                fill: !modal.scrollBody
+            }
+
+            ColumnLayout {  // footer: a status line, then the actions (right-aligned; they wrap, never escape)
+                Layout.fillWidth: true
+                visible: modal.footerText !== "" || actionsFlow.children.length > 0
+                spacing: Ui.gapS
+                UiText {
+                    visible: text !== ""
+                    Layout.fillWidth: true
+                    role: "caption"; tone: modal.footerTone
+                    text: modal.footerText
+                    wrapMode: Text.WordWrap; maximumLineCount: 2
+                }
+                Flow {
+                    id: actionsFlow
+                    Layout.fillWidth: true
+                    visible: children.length > 0
+                    layoutDirection: Qt.RightToLeft  // the first action is the rightmost: put the main one first
+                    spacing: Ui.gapS
+                }
+            }
+        }
+    }
+}

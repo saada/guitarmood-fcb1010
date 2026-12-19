@@ -4641,3 +4641,141 @@ knob label, and on how many lines the stompboxes' labels sit (`d92/audit-before.
 re-play ran against a fake rig (recorded aseqsend calls, a fake TONE3000 log). The compact window
 (640×400) doesn't show the pedalboard at all (Main.qml's layout), and the board's size inside Main's
 rebuilt layout is that work's to check. Long-press was wired but only right-click was driven in tests.
+
+## D93 — GuitarMood's layout, measured: an audit, responsive primitives, and the board on them
+
+**Question.** The owner: things "look super ugly and misplaced when the screen size changes", and
+earlier, buttons extending beyond modals and menu items hidden and unreachable. They tile the window
+in Hyprland, so it lives at half, third and odd tiles. How bad is it, where exactly, and what
+foundation lets every panel be fixed the same way and stay fixed?
+
+**Hypothesis.** One factor `u = min(1.6, f(width, height))` sizes everything, so every tile but a big
+full screen shrinks everything together. Text falls under legibility and hit targets under a finger,
+and panels hand-sized in `n * u` push their buttons past the card or the window. If the type and
+targets have a floor, and the layout reflows by breakpoint (stack, hide, elide) instead of shrinking,
+those findings go to zero without a tile looking emptier.
+
+**Design.**
+- *The audit* (`guitarmood/src/guitarmood/audit/`, run by `guitarmood/tools/layout_audit.py`).
+  `probe.py` sits inside the real app (`GUITARMOOD_AUDIT`), resizes the window through the sizes,
+  and at each one dumps every visible QML item's scene geometry, walked in QML's own JS, which reads
+  every property. `lint.py` judges the dump, not pixels. Only the top layer counts: what's under a
+  full-window opaque panel is skipped. The rules: off-window, clipped (cut by a clip that doesn't
+  scroll to it), escapes-box (out of a drawn button, card or modal), text-overflow (glyphs past an
+  un-elided Text), overlap (texts' glyphs, or two partly overlapping targets), small-target (< 24 px
+  hard, < 28 soft), font-small (< 11 px), font-large (> 160), action-hidden (a modal's
+  Close/Save/Upload… not on screen without scrolling), no-close. score = 100 − 5·hard − soft.
+  `fixtures.py` builds realistic data with long names for every panel, all paths redirected.
+  `run.py` writes findings.csv, summary.csv, scores.csv and a contact sheet per panel with the hard
+  findings boxed.
+- *The primitives* (`qml/README-UI.md`). `Ui` is a singleton (`qmldir`) that Main.qml binds to the
+  window. It has breakpoints from width and height (xs/s/m/l/xl, narrow, short, portrait, wide), a
+  scale of 1 at 1440x900 with a 0.9 floor and a 1.6 cap, and a type scale (caption 12 … display 46,
+  never under 11 px). It also has spacing, radii, a touch minimum of 28, the theme (theme.py, live),
+  and `Ui.u`, the old factor kept for unmigrated panels. The components: UiText, UiButton, UiChip,
+  UiModal (header and actions always on screen, scrolling body, full-window on xs/narrow/short),
+  UiScroll, UiList, UiGrid, UiRow, UiFitRow and UiKeyHints.
+- *The board* (Main.qml) is one layout for every size:
+  - The tiny layout (xs, or short and under 1100 wide) shows the sound in big type, the effect
+    switches as chips, SW1-5 and UP/DOWN.
+  - The setlist sits beside on a wide window (≥ 1150), below the switches on a tall narrow one
+    (960x1080), else behind SETLIST (L) as a new sheet.
+  - EXP A/B sit beside the switches with room, in a row under them on 960x1080, else left out.
+  - SwitchTile, BankStep and Pedal adapt to their own size (sleeve, detail and one-line forms).
+  - The footer's key hints drop whole, least useful first.
+  - The Pedalboard gets a slot, `pedalboardH` tall (25% of the board, 120 to 210 px), and D92's
+    Pedalboard draws in `s = slot height / 140`, so s stays between 0.85 and 1.5.
+- *The reference panel*: HistoryPanel on UiModal + UiList.
+
+**Method.** I recorded the baseline from `git archive` of 7cacf6e (main) with only the probe added
+(`--src`). I ran 22 panels (23 after: the new setlist sheet) at 640x400, 800x500, 960x1080, 1024x640,
+1280x800, 1920x540, 1440x900, 1920x1080 and 2560x1440, plus 1920x1080 at QT_SCALE_FACTOR=2. Each
+panel ran in one offscreen, no-rig process per scale at idle priority (`chrt -i 0 nice -n 19`), on
+the fixture tree, with the FCB replay at bank 6 "Guitar Heroes" on Eruption.
+`tests/test_layout_audit.py` runs the rules on hand-made trees and renders the panels in
+`audit/run.py MIGRATED` at 4 sizes (23 s). It fails on any hard finding. `d93/tables.py` makes the tables.
+
+**Result.**
+- Baseline, hard findings per panel per size (`d93/baseline-summary.csv`; every finding in
+  `d93/baseline-findings.csv`, by rule in `d93/baseline-rules.csv`):
+
+| panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft | score |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| notes | 784 | 855 | 866 | 877 | 876 | 904 | 494 | 109 | 68 | 109 | 5942 | 32 | 0 |
+| board | 0 | 144 | 90 | 125 | 99 | 118 | 72 | 44 | 14 | 44 | 750 | 15 | 13 |
+| studio | 82 | 128 | 110 | 126 | 109 | 121 | 49 | 7 | 2 | 7 | 741 | 30 | 22 |
+| takes | 15 | 109 | 104 | 108 | 104 | 106 | 96 | 0 | 0 | 0 | 642 | 38 | 30 |
+| pipeline | 21 | 114 | 96 | 113 | 96 | 98 | 51 | 0 | 0 | 0 | 589 | 38 | 28 |
+| shorts | 10 | 199 | 58 | 141 | 58 | 82 | 10 | 2 | 0 | 2 | 562 | 131 | 36 |
+| progress | 12 | 93 | 92 | 92 | 92 | 92 | 13 | 0 | 0 | 0 | 486 | 15 | 36 |
+| history | 7 | 101 | 88 | 92 | 70 | 72 | 34 | 0 | 0 | 0 | 464 | 17 | 36 |
+| drops | 15 | 93 | 92 | 79 | 71 | 64 | 27 | 0 | 0 | 0 | 441 | 2 | 32 |
+| cameras | 7 | 69 | 68 | 68 | 68 | 68 | 59 | 3 | 3 | 3 | 416 | 37 | 29 |
+| short-confirm | 20 | 56 | 53 | 54 | 53 | 53 | 36 | 3 | 1 | 3 | 332 | 17 | 26 |
+| getstarted | 1 | 74 | 55 | 72 | 55 | 64 | 10 | 0 | 0 | 0 | 331 | 14 | 43 |
+| short | 20 | 54 | 51 | 52 | 51 | 51 | 34 | 3 | 1 | 3 | 320 | 16 | 26 |
+| film | 0 | 52 | 48 | 51 | 48 | 48 | 17 | 0 | 10 | 0 | 274 | 8 | 36 |
+| vibe | 3 | 54 | 33 | 52 | 33 | 35 | 14 | 0 | 0 | 0 | 224 | 34 | 40 |
+| search | 1 | 75 | 16 | 51 | 16 | 45 | 0 | 0 | 0 | 0 | 204 | 12 | 53 |
+| tuner | 0 | 38 | 28 | 33 | 28 | 33 | 19 | 0 | 1 | 0 | 180 | 32 | 38 |
+| fcb | 9 | 35 | 21 | 23 | 21 | 23 | 5 | 0 | 0 | 0 | 137 | 8 | 42 |
+| guitars | 10 | 33 | 10 | 26 | 10 | 17 | 5 | 3 | 0 | 3 | 117 | 12 | 50 |
+| plan | 0 | 31 | 16 | 29 | 16 | 22 | 0 | 0 | 0 | 0 | 114 | 4 | 54 |
+| search-query | 0 | 19 | 5 | 15 | 5 | 15 | 0 | 0 | 0 | 0 | 59 | 12 | 69 |
+| phone | 1 | 6 | 1 | 4 | 1 | 2 | 0 | 0 | 0 | 0 | 15 | 2 | 92 |
+
+- Of the baseline's 13,340 hard findings, 63% are font-small and 32% small-target (77% and 21%
+  without NOTES' per-glyph tab). The board's smallest and
+  median text, in px, outside the Pedalboard:
+
+| run | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before | 15 / 16.5 | 5 / 7 | 8 / 11 | 6 / 9 | 8 / 11 | 7 / 10 | 9 / 12 | 12 / 16 | 16 / 22 | 12 / 16 |
+| after | 11 / 12 | 11 / 12 | 11 / 12 | 11 / 12 | 11 / 12 | 11 / 12 | 11 / 13 | 11 / 16 | 11 / 21 | 11 / 16 |
+
+- The owner's "buttons beyond modals", found by the rules:
+  - STUDIO's SAVE and SAVE & PRACTICE are off the window at 640x400.
+  - FCB SETUP's ✕ is clipped at 640x400.
+  - CAMERAS' ✕ and SAVE, VIBE's Install & play it and Discard, and PIPELINE's UPLOAD (PRIVATE) need
+    scrolling at 640x400; so do TAKES' KEEP and DELETE at 1920x540.
+  - STUDIO has 62 items off the window at 640x400.
+- After, the migrated panels (`d93/after-summary.csv`, `d93/after-findings-migrated.csv`):
+
+| panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft | score |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| board | 0 | 0 | 35 | 43 | 35 | 60 | 20 | 6 | 6 | 6 | 211 | 3 | 41 |
+| history | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 |
+| setlist | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 |
+
+- The board's hard findings split as outside + inside the Pedalboard (`d93/board-split.csv`). Every
+  one left is inside the Pedalboard: its knob labels at `8 * u` px, and gear past its card.
+
+| run | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before | 0 + 0 | 86 + 58 | 35 + 55 | 69 + 56 | 43 + 56 | 58 + 60 | 19 + 53 | 7 + 37 | 7 + 7 | 7 + 37 |
+| after | 0 + 0 | 0 + 0 | 0 + 35 | 0 + 43 | 0 + 35 | 0 + 60 | 0 + 20 | 0 + 6 | 0 + 6 | 0 + 6 |
+
+- No QML warnings (binding loops, type errors) from the three migrated screens at 640x400,
+  960x1080, 1920x540 and 2560x1440. Unmigrated panels score as before (their `u` is unchanged),
+  within the live pw-top data's noise in DROPS and the tuner's footer.
+
+**Conclusion.**
+- The yardstick works: the rules found the owner's complaints by name, and the contact sheets match
+  what the numbers say. Every panel can now be judged at every size in about ten minutes, with no rig
+  and no display.
+- Floors plus reflow fix it. The board went from 331 hard and 13 soft findings outside its Pedalboard
+  to 0 and 0 at every size, and HISTORY from 464 to 0, with no text under 11 px. The board shows
+  more on a 640x400 tile than before (SW1-5 and UP/DOWN, which the old compact view hid), and the
+  setlist is never hidden: it's beside, below, or one key away.
+- Migration is a recipe now (`qml/README-UI.md`): a panel moves onto UiModal and the tokens, is
+  added to MIGRATED, and the test keeps it there. In order of hard findings: notes (mostly per-glyph
+  tab text and note targets), studio, takes, pipeline, shorts, progress, drops, cameras, short and
+  short-confirm, getstarted, film, vibe, search, tuner, fcb, guitars, plan, phone. Then the
+  Pedalboard's internals, when its rework lands.
+
+**Not measured.** I simulated real Hyprland tiles and real HiDPI with offscreen window sizes and
+QT_SCALE_FACTOR=2: no compositor, no fractional scale (1.25, 1.5), no real 4K panel. The owner's
+eye, and touch on a real screen. Live machine state leaks into the renders (the health strip,
+footer warnings and DROPS' newest rows come from pw-top and the journal), so those rows differ
+between runs. The rules are geometry only: no contrast check, and a deliberately overlapped
+decoration would need `audit: "exempt"`. The Pedalboard's internals are left to its own rework.

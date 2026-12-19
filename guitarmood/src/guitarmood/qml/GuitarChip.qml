@@ -16,7 +16,7 @@ Rectangle {
     readonly property color hue: listening ? c.red : cur && !cur.calibrated ? c.yellow : c.accent
 
     implicitWidth: row.implicitWidth + 22 * u
-    implicitHeight: row.implicitHeight + 12 * u
+    implicitHeight: Math.max(Ui.minTouch, row.implicitHeight + 12 * u)  // never under the touch minimum (D93)
     radius: 8 * u
     color: hit.containsMouse ? c.lighter_background : "transparent"
     border.width: Math.max(1, u)

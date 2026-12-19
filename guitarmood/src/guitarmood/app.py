@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline|setlist  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
                                     GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
   GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
@@ -20,6 +20,7 @@ Environment, for testing without the rig:
   GUITARMOOD_FRETWISE=1             SW10 opens the Fretwise bar panel instead of GuitarMood's own tuner
   GUITARMOOD_VIBE_INSTALL=<job id>  press a finished vibe's "Install & play it" once the rig is live
   GUITARMOOD_REMOTE=1               turn the phone remote on at start (remote.py: _HOST, _PORT, _CACHE)
+  GUITARMOOD_AUDIT=DIR              the layout audit's probe (audit/probe.py; run tools/layout_audit.py, D93)
 """
 
 import os
@@ -967,6 +968,8 @@ def run():
         engine.rootObjects()[0].setProperty("notesOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "history":  # tests / snapshots
         engine.rootObjects()[0].setProperty("historyOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "setlist":  # tests / snapshots: the setlist sheet (L, D93)
+        engine.rootObjects()[0].setProperty("setlistOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots
         engine.rootObjects()[0].setProperty("progressOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "pipeline":  # tests / snapshots
@@ -1003,7 +1006,10 @@ def run():
         QTimer.singleShot(0, lambda: bridge.measureNoise(""))
     if os.environ.get("GUITARMOOD_CALIBRATE"):  # tests / snapshots: start calibrating the active guitar
         QTimer.singleShot(0, lambda: bridge.startCalibration(""))
-    if shot := os.environ.get("GUITARMOOD_SNAPSHOT"):  # tests: render offscreen at WxH, save a PNG, quit
+    if audit_out := os.environ.get("GUITARMOOD_AUDIT"):  # tools/layout_audit.py: geometry at each size, then quit (D93)
+        from .audit import probe
+        probe.attach(app, engine, engine.rootObjects()[0], audit_out)
+    elif shot := os.environ.get("GUITARMOOD_SNAPSHOT"):  # tests: render offscreen at WxH, save a PNG, quit
         path, _, size = shot.partition(",")
         win = engine.rootObjects()[0]
         if size:
