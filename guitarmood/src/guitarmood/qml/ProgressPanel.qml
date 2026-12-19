@@ -16,6 +16,13 @@ UiModal {
     readonly property var sections: d.sections || []
     readonly property var totals: d.totals || ({})
     property string pick: ""
+    // a Section logged by its file name ("endless-sacrifice-solo") reads as words (D99)
+    function plainName(n) {
+        n = String(n || "")
+        if (!/^[a-z0-9]+(-[a-z0-9]+)+$/.test(n)) return n
+        n = n.replace(/-/g, " ")
+        return n.charAt(0).toUpperCase() + n.slice(1)
+    }
     readonly property var sec: {
         var want = pick || (rig.shorts && rig.shorts.current ? rig.shorts.current : "")
         for (var i = 0; i < sections.length; i++) if (sections[i].id === want) return sections[i]
@@ -129,7 +136,7 @@ UiModal {
             columnSpacing: Ui.gapM
             rowSpacing: 0
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 5; Layout.columnSpan: panel.stackBests ? 2 : 1
-                     text: modelData.name; font.bold: true }
+                     text: panel.plainName(modelData.name); font.bold: true }
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 3
                      text: modelData.best_clean ? "clean at " + modelData.best_clean.pct + "  ·  " + modelData.best_clean.when : "no clean pass yet"
                      color: modelData.best_clean ? Ui.c.green : Ui.c.dark_foreground }
@@ -150,7 +157,9 @@ UiModal {
             model: panel.sections
             UiButton { required property var modelData
                        width: Math.min(implicitWidth, parent ? parent.width : implicitWidth)  // a long name elides
-                       text: modelData.name; checked: !!panel.sec && panel.sec.id === modelData.id; tone: "cyan"
+                       text: panel.plainName(modelData.name); checked: !!panel.sec && panel.sec.id === modelData.id; tone: "cyan"
+                       // a Section's name, picked to chart it: not an action, though "Back in Black" starts with one
+                       property var audit: ["action-hidden"]
                        onClicked: panel.pick = modelData.id }
         }
     }

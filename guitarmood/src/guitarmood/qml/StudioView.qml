@@ -19,6 +19,8 @@ import QtQuick.Layouts
 //     rest is calm space at the foot; on a short window they scroll, the waveform at its minimum height. The marker cards and HEAR reflow (UiGrid, a wrapping row).
 Rectangle {
     id: view
+    // YouTube's auto channels name the artist "Dream Theater - Topic": the artist is the part before (D99)
+    function artistName(a) { return String(a || "").replace(/\s*[-–]\s*Topic$/, "") }
     signal close()
     signal practice(string sectionId)
 
@@ -262,7 +264,7 @@ Rectangle {
                             spacing: Ui.gapXs / 2
                             UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground; text: songRow.modelData.title }
                             UiText { Layout.fillWidth: true; role: "caption"
-                                     text: (songRow.modelData.artist ? songRow.modelData.artist + " · " : "") + view.fmt(songRow.modelData.duration).replace(/\.\d$/, "") }
+                                     text: (songRow.modelData.artist ? view.artistName(songRow.modelData.artist) + " · " : "") + view.fmt(songRow.modelData.duration).replace(/\.\d$/, "") }
                             UiText { Layout.fillWidth: true; role: "caption"; color: view.backingHue(songRow.modelData.backing)
                                      text: (songRow.modelData.backing === "ready" ? "✓ " : "") + songRow.modelData.backingText }
                             Rectangle {  // Demucs' progress
@@ -302,7 +304,7 @@ Rectangle {
                         spacing: 0
                         UiText { Layout.fillWidth: true; role: "title"; text: view.song.title || "" }
                         UiText { Layout.fillWidth: true; role: "caption"
-                                 text: (view.song.artist ? view.song.artist + " · " : "") + view.fmt(view.duration) + " · " + (view.song.backingText || "")
+                                 text: (view.song.artist ? view.artistName(view.song.artist) + " · " : "") + view.fmt(view.duration) + " · " + (view.song.backingText || "")
                                        + (view.song.error ? " (" + view.song.error + ")" : "")
                                  color: view.song.backing === "failed" ? Ui.c.red : Ui.c.dark_foreground }
                     }

@@ -22,6 +22,8 @@ Everything here is in this folder, so every QML file sees it with no import: `Ui
 | `Ui.scale` | 1 at 1440x900, floor 0.9 (small tiles reflow instead of shrinking), cap 1.6 |
 | `Ui.px(n)`, `Ui.dp(n)` | a font size / a length given at 1440x900; `px` never goes under `Ui.minFont` |
 | `Ui.caption` `label` `body` `bodyLarge` `title` `headline` `display` | font sizes: 12 13 14 16 20 30 46 at scale 1 (caption and label never under 11) |
+| `Ui.hero`, `Ui.stage` | stage type (D99), read from 2 m mid-song: `hero` for one value per view (the speed, the score; 128 px at 1280x800, 200 at 1440p), `stage` for the rest of the glance (switch jobs, clean x/3, the loop; 60 px at 1280x800). They follow the window's height (and width), not `Ui.scale` |
+| `Ui.fitPx(ink100, room, max, min)` | the biggest size up to `max` at which a text `ink100` px wide at 100 px fits `room`; `UiStageText` uses it |
 | `Ui.tracking` | letterSpacing for CAPS labels |
 | `Ui.gapXs` `gapS` `gapM` `gapL` `gapXl`, `Ui.margin` | spacing 4 8 12 18 24 at scale 1; a page's edge by size |
 | `Ui.radiusS` `radiusM` `radiusL`, `Ui.line` | corner radii and a border's width |
@@ -38,6 +40,16 @@ Every file starts with a comment that shows how to use it. In short:
 UiText { role: "title"; text: "HISTORY" }
 UiText { role: "caption"; tone: "warn"; text: "⚠ 2 drops"; Layout.fillWidth: true }
 UiText { role: "body"; wrapMode: Text.WordWrap; Layout.fillWidth: true; text: help }
+```
+
+**UiStageText** (D99): a value read from 2 m. It's set at `max` (`Ui.hero` or `Ui.stage`) and shrinks to
+fit its width, down to `min`, where it elides. `fitHeight: true` also keeps it inside a given height (anchors,
+or a Layout's `fillHeight` with a `preferredHeight`), and `lines: 2` lets a long name break at a space when
+that reads bigger. Its size comes from its width, so in a Layout give it `Layout.fillWidth` and a
+`Layout.preferredWidth`. It carries `audit: ["font-large"]`: hero values over 160 px are meant.
+```qml
+UiStageText { Layout.fillWidth: true; Layout.preferredWidth: 1; max: Ui.hero; text: speed + " %" }
+UiStageText { anchors { left: …; right: …; top: …; bottom: … } fitHeight: true; lines: 2; text: "Who's Crying Now" }
 ```
 
 **UiButton**: the button. Its height comes from the size (`s` = 28, `m` = `Ui.touch`, `l`), it has an
@@ -137,13 +149,23 @@ list of rule names; use that sparingly and say why in a comment. One case recurs
 buttons (TAKES' KEEP and DELETE) read as actions to the audit, but they act on their row and are reached
 by scrolling to it, so they take `audit: ["action-hidden"]` (and every row must fit the list's height).
 
+## The foot strip and LEARN's stage (Main.qml, D99)
+
+`FootStrip` sits along the bottom of the board in every layout: the FCB's ten switches in its own 2x5 order
+(SW6-10 on top), each with its job and its light, then UP / DOWN and EXP A / B when there's room beside the
+switches. Its data is `rig.state.foot` (state.py `foot()`): rig.py's layout in a preset bank, the router's
+practice table (practice.py `SWITCHES`) in bank 9, so a layout change shows by itself. It gets `footH`
+(about a quarter of the board) and gives way to two touch-high rows on a tight window. With the pedal in
+bank 9 (`rig.state.mode === "learn"`) the hero card gives way to `LearnStage` (`rig.shorts.stage`,
+state.py `learn_view()`), and a press in a preset bank brings the board back.
+
 ## The pedalboard's slot (Main.qml)
 
 `Pedalboard` fills a slot: the hero card's full width, `board.pedalboardH` tall (25% of the board's
 height, 24% when short, clamped to 120 to 210 logical px at scale 1). It gets `anchors.fill` and draws in
 its own unit `s = slot height / 140` (D92: 120 px keeps s at its readable 0.85; 210 px is s = 1.5).
-A chain longer than the slot scrolls sideways inside it. On the tiny
-layout there's no slot, and the effect switches show as chips instead.
+A chain longer than the slot scrolls sideways inside it; the foot strip below shows every switch's state
+anyway (D99). On the tiny layout there's no slot.
 
 Its text never goes under `Ui.minFont` (D96: `board.fpx(n)` is `max(11, n * s)`). Under about s = 1.5
 the gear makes room rather than the text shrinking: a knob's column widens to its pedal's longest label

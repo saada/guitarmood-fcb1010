@@ -457,8 +457,9 @@ def test_the_board_shows_practice():
     assert st.bank == bank  # the board stays on the preset's bank
     st.feed(("shorts", "Practice 50 % · As I Am solo"))
     assert st.last == "Practice 50 % · As I Am solo"
-    st.feed(("shorts", "press", "faster"))  # display-only: the router (elsewhere) does it
-    assert st.last == "Shorts: faster (the router does it)"
+    st.feed(("addr", 9, 3))
+    st.feed(("shorts", "press", "faster"))  # display-only: the router (elsewhere) does it; the switch says what (D99)
+    assert st.last == "Bank 9 SW3: faster" and st.mode == "learn"
 
 
 def test_the_shorts_panel_goes_through_the_router_thread():
