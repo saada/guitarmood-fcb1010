@@ -51,6 +51,9 @@ What each panel shows:
   search          search with an empty query (every preset)
   search-query    search for "satan" (four presets)
   setlist         the SETLIST sheet (L): every bank, the current one lit (Main.qml, D93)
+  highway         LEARN's note highway over the bank-9 stage (D106): a SIMULATED judged pass of the dense
+                  Section (tests/fixtures/fake_live.py), held mid-pass, stand-in levels at level 2 of 3
+  highway-results the same pass over: the results card
   doctor          the DOCTOR sheet on SIMULATED live facts (doctor-crackles.json): 51 drops with Firefox at
                   188 % CPU, a low disk, the chain and every check (D103)
   doctor-stop     the board under the doctor's stage banner: the guitar not patched into the rig (D103)
@@ -202,6 +205,11 @@ def panels(root):
     out["film-bank"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(FILM_LOG))}')}",
                         "GUITARMOOD_FILM_SHOTS": str(p["shots"])}
     out["pitch"] = {"GUITARMOOD_PANEL": "pitch"}  # the PITCH SHIFT sheet (D99)
+    # LEARN's note highway (D106) over the bank-9 stage: a SIMULATED judged pass (tests/fixtures/fake_live.py,
+    # made for the current Section's dense tab), held 9.3 s past the first note, with stand-in levels (level 2 of 3)
+    out["highway"] = {**out["learn"], "GUITARMOOD_PANEL": "learn-stage", "GUITARMOOD_HIGHWAY": "1", "GUITARMOOD_FAKE_LIVE": "auto",
+                      "GUITARMOOD_FAKE_LIVE_AT": "9.3", "GUITARMOOD_FAKE_LEVELS": "1"}
+    out["highway-results"] = {**out["highway"], "GUITARMOOD_FAKE_LIVE_AT": "finish"}  # the pass over: its card
     # DOCTOR (audit #11): SIMULATED facts laid over the live ones (doctor_bridge: GUITARMOOD_DOCTOR_FACTS)
     out["doctor"] = {"GUITARMOOD_PANEL": "doctor", "GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "crackles")}
     out["doctor-stop"] = {"GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "unlinked")}  # the board under a stage banner
@@ -216,7 +224,7 @@ def panels(root):
     out["board-chips"] = {"GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-all.json")}  # every health part warns
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop", "tone", "tone-page",
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "highway", "highway-results", "doctor", "doctor-stop", "tone", "tone-page",
              "done-finishing", "done-recap", "learn-home", "setup", "board-chips"]
     return {k: out[k] for k in order if k in out}
 

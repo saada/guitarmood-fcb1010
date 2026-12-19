@@ -1,0 +1,757 @@
+import QtQuick
+import QtQuick.Layouts
+
+// LEARN's note highway: the Section's notes coming toward a line, read from 2 m with both hands on the
+// seven-string. Seven string lanes drawn as NOTES draws its tab (high e on top, low B at the bottom, the
+// same string colours), each note a gem with its fret in big type, a sustain's tail, a chord's notes
+// held by one bracket, a quick repeat of the same fret as a small dot, bar lines numbered, beat ticks,
+// the hand's position ahead ("FRETS 7–10"), and the line where a note should be played.
+//
+// It follows the record: `live.songTime` (latency-compensated) moves ONE strip, interpolated between
+// updates by a FrameAnimation at the display's rate. No Python runs per frame and no binding per note
+// changes per frame: a gem's place in the strip is fixed, and the strip holds only the gems near the
+// line (a ListModel slid twice a second). Notes judged by `live.noteJudged` flash hit (green ring),
+// early / late (a tick on the side the note was played, and the words in the callout), wrong (a slash,
+// and "PLAYED 7 · WANTED 5" when `live.heard` gave the pitch), miss (fades). Okabe-Ito colours with
+// words and shapes, so nothing depends on colour alone; reducedMotion keeps the colours and drops the motion.
+//
+// Root API (README-UI.md "LEARN's note highway"):
+//   feed      the live bridge (default: the `live` context property; tests pass FakeLive)
+//   model     the highway bridge (default: the `highway` context property, highway_bridge.Highway)
+//   speed     the record's speed, 0..1 (default: the Section's, from the model)
+//   reducedMotion, showResults (the card after each pass), zoom (1 = the default density), backdrop
+//   signal openPanel(string name)    "tab" (NOTES), "options" (practice options)
+//   function judge(e), heardOne(h)   what the Connections call (tests may call them too)
+Item {
+    id: hw
+    objectName: "highwayView"
+
+    property var feed: typeof live !== "undefined" ? live : null
+    property var model: typeof highway !== "undefined" ? highway : null
+    readonly property var v: model && model.view ? model.view : ({})
+    property real speed: v.speed > 0 ? v.speed : 1
+    property bool reducedMotion: !!model && !!model.reducedMotion
+    property bool showResults: true
+    property real zoom: 1
+    property color backdrop: "transparent"  // a fill under it all, when it's mounted over another view
+    signal openPanel(string name)
+    Rectangle { anchors.fill: parent; color: hw.backdrop; visible: hw.backdrop.a > 0 }
+
+    // the Section moved on (another Section, loop, speed): read it again (once, not per frame)
+    readonly property string sectionSig: {
+        const s = typeof rig !== "undefined" && rig && rig.shorts && rig.shorts.stage ? rig.shorts.stage : null
+        return s ? [s.name, s.speed, JSON.stringify(s.loop)].join("|") : ""
+    }
+    onSectionSigChanged: if (model && visible) model.refresh()
+    onVisibleChanged: if (visible && model) model.refresh()
+    Component.onCompleted: { if (model && (!v.notes || !v.notes.length)) model.refresh(); indexGems() }
+
+    // ---- colours: NOTES' string hues and the live tab's Okabe-Ito marks (D78), so both views agree
+    readonly property var hues: [Ui.c.red, Ui.c.yellow, Ui.c.green, Ui.c.cyan, Ui.c.accent, Ui.c.magenta, Ui.c.foreground]
+    // the song's own tuning (agent L's notes model: 6 or 7 strings), string 1 = the highest; B standard by default
+    readonly property int strings: v.strings > 0 ? v.strings : 7
+    readonly property var names: v.names && v.names.length ? v.names : ["e", "B", "G", "D", "A", "E", "B"]
+    readonly property var openMidi: v.openMidi && v.openMidi.length ? v.openMidi : [64, 59, 55, 50, 45, 40, 35]
+    readonly property var markHue: ({ "hit": "#009E73", "early": "#56B4E9", "late": "#E69F00", "wrong": "#CC79A7", "miss": "#D55E00" })
+    readonly property var gauge: [1, 1.2, 1.6, 2, 2.6, 3.2, 3.8, 4.4]  // a string's line, thin to thick, as on the guitar
+
+    // ---- time: the song time at the line, interpolated between the feed's updates
+    readonly property real t0: v.from || 0
+    property real now: t0
+    property real songAt: t0
+    property real wallAt: 0
+    property bool wrapped: false   // the loop went back since the last card
+    property real lastJudgedT: -1
+    function anchor() {
+        if (!feed) return
+        const t = Number(feed.songTime)
+        if (!isFinite(t)) return
+        if (t < songAt - 0.5) { wrapped = true; resetWindow(t) }
+        songAt = t
+        wallAt = Date.now()
+        if (!feed.running) now = t
+    }
+    FrameAnimation {
+        id: frames
+        running: hw.visible && !!hw.feed && !!hw.feed.running
+        // past the newest update by at most 0.25 s of wall time: a stopped or waiting player holds still
+        onTriggered: hw.now = hw.songAt + Math.min(0.25, Math.max(0, (Date.now() - hw.wallAt) / 1000)) * hw.speed
+    }
+    Connections {
+        target: hw.feed
+        ignoreUnknownSignals: true
+        function onSongTimeChanged() { hw.anchor() }
+        function onRunningChanged() { hw.anchor() }
+        function onNoteJudged(e) { hw.judge(e) }
+        function onHeard(h) { hw.heardOne(h) }
+    }
+    Connections {
+        target: hw.model
+        ignoreUnknownSignals: true
+        function onResultsChanged() { hw.resultsCame() }
+        function onViewChanged() { hw.resetWindow(hw.now) }
+    }
+
+    // ---- the room: a heads-up row, the position ribbon, then the lanes
+    readonly property real hudH: Math.round(Math.max(Ui.touch, Math.min(Ui.stage * 1.15, height * 0.17)))
+    readonly property real ribbonH: Math.round(Math.max(Ui.caption + Ui.gapS, Math.min(Ui.label * 2.1, height * 0.06)))
+    readonly property real laneH: Math.max(12, lanes.height / strings)
+    readonly property real gemH: Math.max(Math.round(laneH * 0.8), Math.ceil(Ui.minFont * 1.45))  // never under its digit
+    readonly property real namesW: Math.round(Math.max(Ui.label * 1.6, laneH * 0.55))
+    readonly property real hitX: Math.round(namesW + Math.max(gemH * 1.2, (lanes.width - namesW) * 0.16))
+    // how far ahead the line shows: 2.6 s at full speed, shorter at a slow one so the notes spread out
+    // (the wall time ahead stays ~2.6-2.9 s); a dense part zooms in until its tightest tenth keeps apart
+    readonly property real aheadS: 2.6 * Math.max(0.55, speed)
+    readonly property real basePps: Math.max(1, (lanes.width - hitX) / aheadS)
+    readonly property real pps: Math.min(basePps * 2.2, Math.max(basePps, gemH * 1.12 / Math.max(0.04, v.dense || 1))) * zoom
+    readonly property real aheadVis: (lanes.width - hitX) / pps
+    readonly property real behindVis: hitX / pps
+    function laneY(s) { return laneH * (s - 0.5) }
+    function fretPx(digits, w, h) { return Math.max(Ui.minFont, Math.floor(Math.min(h * 0.68, (w - Math.max(2, h * 0.12)) / (0.62 * digits)))) }
+
+    // ---- the window of gems near the line: appended ahead, dropped behind, twice a second of song time
+    readonly property var gemsAll: v.notes || []
+    readonly property var chordsAll: v.chords || []
+    property var idIndex: ({})
+    property var verdicts: ({})   // gem index -> its judgement, this pass
+    property var heardRecent: []
+    property int gLo: 0
+    property int gHi: 0
+    property int cLo: 0
+    property int cHi: 0
+    readonly property int fillTick: Math.floor(now * 2)
+    onFillTickChanged: fill()
+    onAheadVisChanged: fill()
+    onGemsAllChanged: indexGems()
+    function indexGems() {
+        const m = {}
+        for (let i = 0; i < gemsAll.length; i++) m[gemsAll[i].id] = i
+        idIndex = m
+        resetWindow(now)
+    }
+    function lowerBound(list, t) {
+        let a = 0, b = list.length
+        while (a < b) { const m = (a + b) >> 1; if (list[m].t < t) a = m + 1; else b = m }
+        return a
+    }
+    function resetWindow(t) {
+        gems.clear(); chordModel.clear()
+        verdicts = ({})
+        gLo = gHi = lowerBound(gemsAll, t - behindVis - 4)
+        cLo = cHi = lowerBound(chordsAll, t - behindVis - 1)
+        fill()
+        posTick()
+    }
+    function fill() {
+        const a = now - behindVis - 0.6, b = now + aheadVis + 1.2
+        while (gems.count > 0 && gLo < gemsAll.length && gemsAll[gLo].t + gemsAll[gLo].d < a) { gems.remove(0); gLo++ }
+        while (gHi < gemsAll.length && gemsAll[gHi].t < b) {
+            const g = gemsAll[gHi], j = verdicts[gHi]
+            gems.append({ gi: gHi, t: g.t, d: g.d, s: g.s, f: g.f, tech: g.tech || "", req: !!g.req, rep: !!g.rep,
+                          ch: g.ch, room: g.room || 9, vd: j ? j.verdict : "", dt: j && j.dt_ms !== null && j.dt_ms !== undefined ? j.dt_ms : 0 })
+            gHi++
+        }
+        while (chordModel.count > 0 && cLo < chordsAll.length && chordsAll[cLo].t < a) { chordModel.remove(0); cLo++ }
+        while (cHi < chordsAll.length && chordsAll[cHi].t < b) { chordModel.append(chordsAll[cHi]); cHi++ }
+    }
+    ListModel { id: gems }
+    ListModel { id: chordModel }
+
+    // ---- judgements
+    property var lastCall: null        // the newest judgement, for the callout
+    property int stamp: 0              // bumps on every judgement (the callout's timer)
+    property real cardAt: 0
+    function judge(e) {
+        if (!e) return
+        const gi = idIndex[e.id]
+        if (cardOpen && Date.now() - cardAt > 1000 && (!card.r || !card.r.partial || !feed || !feed.running)) cardOpen = false
+        if (gi === undefined) return
+        const vs = verdicts
+        vs[gi] = e
+        lastJudgedT = e.t
+        if (gi >= gLo && gi < gHi) {
+            gems.setProperty(gi - gLo, "dt", e.dt_ms !== null && e.dt_ms !== undefined ? Number(e.dt_ms) : 0)
+            gems.setProperty(gi - gLo, "vd", String(e.verdict))
+        }
+        const g = gemsAll[gi]
+        let played = ""
+        if (e.verdict === "wrong" && e.played_midi !== undefined && e.played_midi !== null)
+            played = playedWords(e.played_midi, g.s)  // the live judge says what it heard
+        else if (e.verdict === "wrong") {
+            for (let i = heardRecent.length - 1; i >= 0; i--) {
+                const h = heardRecent[i]
+                if (Math.abs(h.t - e.t) <= 0.12) { played = playedWords(h.midi, g.s); break }
+            }
+        }
+        lastCall = { verdict: e.verdict, dt: e.dt_ms, s: g.s, f: g.f, t: e.t, req: g.req, played: played }
+        stamp++
+        if (e.verdict === "hit" || e.verdict === "early" || e.verdict === "late") targets.itemAt(g.s - 1).flash(e.verdict)
+    }
+    function heardOne(h) {
+        if (!h) return
+        const r = heardRecent.slice(-7)
+        r.push(h)
+        heardRecent = r
+        // the pitch can come just after the judgement (a late pluck): the callout learns what was played
+        if (lastCall && lastCall.verdict === "wrong" && !lastCall.played && Math.abs(h.t - lastCall.t) <= 0.12)
+            lastCall = Object.assign({}, lastCall, { played: playedWords(h.midi, lastCall.s) })
+    }
+    function noteName(m) { return ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][((m % 12) + 12) % 12] }
+    function playedWords(midi, s) {  // a heard pitch on the wanted string as a fret, else its name
+        const open = openMidi[s - 1]
+        if (open === null || open === undefined) return noteName(Math.round(midi))
+        const f = Math.round(midi) - open
+        return f >= 0 && f <= 24 ? String(f) : noteName(Math.round(midi))
+    }
+
+    // ---- the hand's position: now and next, read four times a second of song time
+    readonly property var handsAll: v.hands || []
+    property var handNow: null
+    property var handNext: null
+    property bool waiting: false
+    readonly property int posTickNo: Math.floor(now * 4)
+    onPosTickNoChanged: posTick()
+    Timer {  // the player waiting on a note (wait mode): the feed's songTime stops moving
+        interval: 250; repeat: true
+        running: hw.visible && !!hw.model && !!hw.model.wait && !!hw.feed && !!hw.feed.running
+        onTriggered: hw.waiting = hw.feed.waiting !== undefined ? !!hw.feed.waiting : Date.now() - hw.wallAt > 400
+        onRunningChanged: if (!running) hw.waiting = false
+    }
+    function posTick() {
+        let k = -1
+        for (let i = 0; i < handsAll.length; i++) { if (handsAll[i].t0 <= now + 0.05) k = i; else break }
+        handNow = k >= 0 && now <= handsAll[k].t1 + 0.6 ? handsAll[k] : null
+        const n = handsAll[k + 1]
+        handNext = n && n.t0 - now <= aheadVis && (!handNow || Math.abs(n.lo - handNow.lo) >= 2 || Math.abs(n.hi - handNow.hi) >= 3) ? n : null
+    }
+    function frets(h) { return !h ? "" : h.lo === h.hi ? String(h.lo) : h.lo + "–" + h.hi }
+    function span(h) { return !h ? "" : h.lo === h.hi ? "FRET " + h.lo : "FRETS " + h.lo + "–" + h.hi }
+
+    // ---- the results card after each pass
+    property bool cardOpen: false
+    function resultsCame() {
+        const r = model ? model.results : null
+        if (!r || !r.pass_no || r.dismissed) { cardOpen = false; return }
+        if (!showResults) return
+        if (r.partial && feed && feed.running) return  // a pass the loop cut short: only its line in the heads-up row
+        cardOpen = true
+        cardAt = Date.now()
+        wrapped = false
+    }
+
+    // ---------------------------------------------------------------- the heads-up row
+    readonly property var stats: feed && feed.passStats ? feed.passStats : ({})
+    readonly property bool hasStats: stats.accuracy_pct !== null && stats.accuracy_pct !== undefined
+    readonly property var last: model && model.results && model.results.pass_no ? model.results : null
+    RowLayout {
+        id: hud
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: hw.hudH
+        spacing: hw.width >= Ui.dp(720) ? Ui.gapL : Ui.gapS
+
+        ColumnLayout {  // where the hand goes: now, and the next position when it moves (a narrow view: the ribbon says it)
+            visible: hw.width >= Ui.dp(720)
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 5
+            spacing: 0
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground
+                     visible: hw.hudH >= Ui.label * 3
+                     text: hw.handNext ? "HAND · NEXT" : "HAND" }
+            UiStageText {
+                objectName: "handNow"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Math.round(Ui.stage * 0.8); min: Ui.label; fitHeight: true
+                text: hw.handNext ? (hw.handNow ? hw.frets(hw.handNow) + " → " : "→ ") + hw.frets(hw.handNext)
+                                  : hw.handNow ? hw.span(hw.handNow) : hw.gemsAll.length ? "—" : ""
+                color: hw.handNext ? Ui.c.yellow : Ui.c.bright_foreground
+            }
+        }
+        ColumnLayout {  // what the last note was: the words, not just a colour
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 5; Layout.minimumWidth: 0
+            spacing: 0
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
+                     text: hw.waiting ? "WAITING FOR" : "LAST NOTE" }
+            UiStageText {
+                id: callout
+                Layout.minimumWidth: 0
+                objectName: "callout"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Math.round(Ui.stage * 0.8); min: Ui.label; fitHeight: true
+                property bool fresh: false
+                text: hw.waiting && hw.nextWanted ? hw.nextWanted
+                      : !hw.lastCall ? (hw.feed ? "" : "no live listening yet")
+                      : hw.lastCall.verdict === "hit" ? "HIT"
+                      : hw.lastCall.verdict === "early" ? "◂ EARLY " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
+                      : hw.lastCall.verdict === "late" ? "LATE " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms ▸"
+                      : hw.lastCall.verdict === "wrong" ? (hw.lastCall.played ? "PLAYED " + hw.lastCall.played + " · WANTED " + hw.lastCall.f : "WRONG NOTE · WANTED " + hw.lastCall.f)
+                      : "MISSED " + hw.lastCall.f + " ON " + hw.names[hw.lastCall.s - 1]
+                color: hw.waiting ? Ui.c.cyan : !hw.lastCall ? Ui.c.dark_foreground : hw.markHue[hw.lastCall.verdict] || Ui.c.foreground
+                opacity: fresh || hw.waiting ? 1 : 0.55
+                Behavior on opacity { enabled: !hw.reducedMotion; NumberAnimation { duration: 400 } }
+                Timer { id: calloutTimer; interval: 1400; onTriggered: callout.fresh = false }
+                Connections { target: hw; function onStampChanged() { callout.fresh = true; calloutTimer.restart() } }
+            }
+        }
+        ColumnLayout {  // the streak
+            Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.4); Layout.maximumWidth: Math.round(Ui.stage * 2.4)
+            Layout.minimumWidth: Ui.label * 5
+            spacing: 0
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3; text: "STREAK" }
+            UiStageText {
+                id: streakText
+                objectName: "streak"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Ui.stage; min: Ui.label; fitHeight: true
+                text: hw.hudH >= Ui.label * 3 ? String(hw.stats.streak || 0) : "STREAK " + (hw.stats.streak || 0)
+                color: (hw.stats.streak || 0) >= 25 ? Ui.c.green : Ui.c.bright_foreground
+                transformOrigin: Item.Left
+                property int milestone: [10, 25, 50, 100, 200].filter(m => (hw.stats.streak || 0) >= m).length
+                onMilestoneChanged: if (milestone > 0 && !hw.reducedMotion) pop.restart()
+                SequentialAnimation { id: pop
+                    NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: 110; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: streakText; property: "scale"; to: 1; duration: 260; easing.type: Easing.OutBack } }
+            }
+        }
+        ColumnLayout {  // accuracy, live, with a meter
+            Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 3.2); Layout.maximumWidth: Math.round(Ui.stage * 3.2)
+            Layout.minimumWidth: Ui.label * 6
+            spacing: Math.max(2, Ui.gapXs / 2)
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
+                     text: hw.hasStats ? "ACCURACY" : hw.last ? "LAST PASS" : "ACCURACY" }
+            UiStageText {
+                objectName: "accuracy"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Ui.stage; min: Ui.label; fitHeight: true
+                readonly property real pct: hw.hasStats ? Number(hw.stats.accuracy_pct) : hw.last ? hw.last.accuracy : -1
+                text: pct < 0 ? "— %" : Math.round(pct) + " %"
+                tone: pct < 0 ? "" : pct >= 90 ? "good" : pct >= 70 ? "warn" : "bad"
+            }
+            Rectangle {  // the meter: the share right, 90 % marked
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.max(4, Ui.dp(6))
+                radius: height / 2
+                color: Ui.c.selection
+                Rectangle {
+                    readonly property real pct: hw.hasStats ? Number(hw.stats.accuracy_pct) : hw.last ? hw.last.accuracy : 0
+                    width: parent.width * Math.max(0, Math.min(1, pct / 100)); height: parent.height; radius: parent.radius
+                    color: pct >= 90 ? Ui.c.green : pct >= 70 ? Ui.c.yellow : Ui.c.red
+                    Behavior on width { enabled: !hw.reducedMotion; NumberAnimation { duration: 180 } }
+                }
+                Rectangle { x: parent.width * 0.9 - width / 2; width: Math.max(2, Ui.line * 2); height: parent.height * 2; y: -parent.height / 2; color: Ui.c.bright_foreground; opacity: 0.6 }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- the chips: level, wait, the Section's state
+    Row {
+        id: chips
+        anchors { left: parent.left; top: hud.bottom; topMargin: Math.max(2, Ui.gapXs / 2) }
+        height: hw.ribbonH
+        spacing: Ui.gapS
+        visible: hw.height >= Ui.dp(260)
+        UiChip {  // an auto-transcribed tab is a guess (notes.py, D61): said, so a wrong note isn't blamed on the owner
+            objectName: "guessedChip"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!hw.v.guessed
+            text: "AUTO TAB · GUESSED"
+            tone: "warn"; filled: true; size: "s"
+        }
+        UiChip {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!hw.v.tuning
+            text: hw.strings + " STRINGS · " + (hw.v.tuning || "")
+            tone: "neutral"; size: "s"
+        }
+        UiChip {  // the level: the notes asked for at it, of the Section's (the rest faint, not judged)
+            objectName: "levelChip"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: (hw.v.maxLevel || 0) > 1
+            text: "LEVEL " + (hw.v.level || 1) + " OF " + hw.v.maxLevel + " · PLAY " + (hw.v.required || 0) + " OF " + ((hw.v.required || 0) + (hw.v.ghosts || 0)) + " NOTES"
+            tone: "magic"; filled: true; size: "s"
+        }
+        UiChip {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!hw.model && !!hw.model.wait
+            text: hw.waiting ? "WAIT MODE · WAITING" : "WAIT MODE"
+            tone: "info"; filled: hw.waiting; size: "s"
+        }
+        UiChip {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!hw.v.loop_bars
+            text: hw.v.loop_bars ? (hw.v.loop_bars[0] === hw.v.loop_bars[1] ? "LOOP · BAR " + (hw.v.loop_bars[0] + 1) : "LOOP · BARS " + (hw.v.loop_bars[0] + 1) + "–" + (hw.v.loop_bars[1] + 1)) : ""
+            tone: "info"; size: "s"
+        }
+    }
+    Row {  // the hands' controls (the pedal's are on the foot strip): level and wait, at the laptop
+        anchors { right: parent.right; verticalCenter: chips.verticalCenter }
+        spacing: Ui.gapXs
+        visible: chips.visible && hw.width >= Ui.dp(700)
+        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "−"; Accessible.name: "Fewer notes (level down)"
+                   enabled: (hw.v.level || 1) > 1; onClicked: hw.model.setLevel((hw.v.level || 1) - 1) }
+        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "+"; Accessible.name: "More notes (level up)"
+                   enabled: (hw.v.level || 1) < hw.v.maxLevel; onClicked: hw.model.setLevel((hw.v.level || 1) + 1) }
+        UiButton { size: "s"; text: "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
+                   Accessible.name: "Wait mode: the record waits for each note"
+                   onClicked: hw.model.setWait(!hw.model.wait) }
+        UiButton { size: "s"; text: "TAB"; tone: "info"; onClicked: hw.openPanel("tab") }
+    }
+
+    // ---------------------------------------------------------------- the highway
+    Item {
+        id: road
+        anchors { left: parent.left; right: parent.right; top: chips.visible ? chips.bottom : hud.bottom; bottom: parent.bottom
+                  topMargin: Math.max(2, Ui.gapXs / 2) }
+
+        Rectangle {  // the road's bed
+            anchors.fill: parent
+            radius: Ui.radiusM
+            color: Ui.c.darker_background
+        }
+
+        // the position ribbon: where the hand sits, as boxes along the time line
+        Item {
+            id: ribbon
+            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: hw.namesW }
+            height: hw.ribbonH
+            clip: true
+            Item {
+                x: hw.hitX - hw.namesW - (hw.now - hw.t0) * hw.pps
+                property var audit: ["clipped"]  // scrolled by the song: what sits at its edges is half in view on purpose
+                Repeater {  // the hand's boxes
+                    model: hw.handsAll
+                    Rectangle {
+                        required property var modelData
+                        readonly property real w: Math.max(2, (modelData.t1 - modelData.t0) * hw.pps - Ui.gapXs)
+                        x: (modelData.t0 - hw.t0) * hw.pps + Ui.gapXs
+                        y: Math.round(ribbon.height * 0.12)
+                        width: Math.max(2, w - Ui.gapXs); height: Math.round(ribbon.height * 0.76)
+                        radius: height / 2
+                        color: Qt.alpha(Ui.c.yellow, 0.10)
+                        border.width: Ui.line; border.color: Qt.alpha(Ui.c.yellow, 0.45)
+                        UiText {  // at the box's start: it comes in ahead of the line, a hint of where the hand goes
+                            anchors { left: parent.left; leftMargin: Ui.gapS; verticalCenter: parent.verticalCenter }
+                            visible: implicitWidth + 2 * Ui.gapS <= parent.width
+                            role: "label"; elide: Text.ElideNone
+                            font.pixelSize: Math.max(Ui.minFont, Math.round(parent.height * 0.7))
+                            text: modelData.lo === modelData.hi ? modelData.lo : modelData.lo + "–" + modelData.hi
+                            color: Ui.c.yellow
+                        }
+                    }
+                }
+            }
+        }
+
+        // the bar numbers, under the lanes at each bar line
+        Item {
+            id: barRow
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: hw.namesW }
+            height: hw.ribbonH
+            clip: true
+            Item {
+                x: hw.hitX - hw.namesW - (hw.now - hw.t0) * hw.pps
+                property var audit: ["clipped"]  // scrolled by the song
+                Repeater {  // a bar's number over its line
+                    model: hw.v.barLines || []
+                    UiText {
+                        required property var modelData
+                        x: (modelData.t - hw.t0) * hw.pps + Ui.gapXs
+                        width: Math.max(implicitWidth, 1)
+                        y: (barRow.height - height) / 2
+                        role: "label"; elide: Text.ElideNone
+                        text: modelData.n
+                        color: Ui.c.dark_foreground
+                    }
+                }
+            }
+        }
+
+        UiText {  // a short window hides the chips: the guess is still said, in the names column's corner
+            visible: !!hw.v.guessed && !chips.visible
+            anchors { left: parent.left; top: parent.top; leftMargin: Ui.gapXs }
+            width: Math.max(implicitWidth, 1); height: hw.ribbonH
+            verticalAlignment: Text.AlignVCenter
+            role: "label"; elide: Text.ElideNone; tone: "warn"
+            text: "AUTO"
+        }
+        Item {
+            id: lanes
+            anchors { left: parent.left; right: parent.right; top: ribbon.bottom; bottom: barRow.top }
+
+            Repeater {  // the strings, thin to thick, in NOTES' colours
+                model: hw.strings
+                Rectangle {
+                    required property int index
+                    x: hw.namesW; width: lanes.width - hw.namesW
+                    y: hw.laneY(index + 1) - height / 2
+                    height: Math.max(1, Math.round(hw.gauge[index] * Ui.scale))
+                    color: Qt.alpha(hw.hues[index], 0.38)
+                }
+            }
+            Repeater {  // the string names
+                model: hw.strings
+                UiText {
+                    required property int index
+                    x: Ui.gapXs; width: hw.namesW - Ui.gapS
+                    y: hw.laneY(index + 1) - height / 2
+                    horizontalAlignment: Text.AlignHCenter
+                    role: "label"; elide: Text.ElideNone
+                    font.pixelSize: Math.max(Ui.minFont, Math.min(Math.round(hw.laneH * 0.5), Ui.stage * 0.6))
+                    text: hw.names[index]
+                    color: hw.hues[index]
+                }
+            }
+
+            Item {  // the moving part: everything at its song time, the strip slides under the line
+                id: tape
+                x: hw.namesW; width: lanes.width - hw.namesW; height: lanes.height
+                clip: true
+                Item {
+                    id: strip
+                    property var audit: ["clipped", "overlap"]  // scrolled by code; a chord's digits sit close by design
+                    x: hw.hitX - hw.namesW - (hw.now - hw.t0) * hw.pps
+                    height: tape.height
+
+                    Rectangle {  // the loop
+                        visible: !!hw.v.loop
+                        x: visible ? (hw.v.loop[0] - hw.t0) * hw.pps : 0
+                        width: visible ? (hw.v.loop[1] - hw.v.loop[0]) * hw.pps : 0
+                        height: tape.height
+                        color: Qt.alpha(Ui.c.cyan, 0.05)
+                    }
+                    Repeater {  // the beat ticks: short marks at the road's edges
+                        model: hw.v.beats || []
+                        Item {
+                            required property var modelData
+                            x: (modelData - hw.t0) * hw.pps
+                            Rectangle { y: 0; width: Math.max(1, Ui.line); height: hw.laneH * 0.32; color: Ui.c.muted; opacity: 0.7 }
+                            Rectangle { y: tape.height - height; width: Math.max(1, Ui.line); height: hw.laneH * 0.32; color: Ui.c.muted; opacity: 0.7 }
+                        }
+                    }
+                    Repeater {  // the bar lines
+                        model: hw.v.barLines || []
+                        Rectangle {
+                            required property var modelData
+                            x: (modelData.t - hw.t0) * hw.pps - width / 2
+                            width: Math.max(2, 2 * Ui.line); height: tape.height
+                            color: Ui.c.muted; opacity: 0.8
+                        }
+                    }
+                    Repeater {  // a chord's bracket: its notes read as one shape
+                        model: chordModel
+                        Rectangle {
+                            required property real t
+                            required property int lo
+                            required property int hi
+                            required property bool req
+                            x: (t - hw.t0) * hw.pps - width / 2
+                            y: hw.laneY(lo) - hw.gemH * 0.62
+                            width: Math.round(hw.gemH * 0.5); height: hw.laneY(hi) - hw.laneY(lo) + hw.gemH * 1.24
+                            radius: width / 2
+                            color: Qt.alpha(Ui.c.bright_foreground, req ? 0.10 : 0.04)
+                            border.width: Math.max(1, Ui.line); border.color: Qt.alpha(Ui.c.bright_foreground, req ? 0.35 : 0.15)
+                        }
+                    }
+                    Repeater {  // the gems
+                        model: gems
+                        Gem {}
+                    }
+                }
+            }
+
+            // the line: where a note is played, one target ring per string that lights on a hit
+            Rectangle {
+                id: line
+                x: hw.hitX - width / 2
+                width: Math.max(3, 3 * Ui.line); height: lanes.height
+                color: Ui.c.bright_foreground
+                opacity: 0.85
+            }
+            Repeater {
+                id: targets
+                model: hw.strings
+                Item {
+                    id: target
+                    required property int index
+                    x: hw.hitX; y: hw.laneY(index + 1)
+                    function flash(kind) {
+                        ringFlash.color = hw.markHue[kind] || Ui.c.green
+                        if (hw.reducedMotion) { still.restart(); return }
+                        burst.restart()
+                    }
+                    Rectangle {  // the target: where this string's gem lands
+                        x: -width / 2; y: -height / 2
+                        width: hw.gemH * 1.06; height: width; radius: width * 0.3
+                        color: "transparent"
+                        border.width: Math.max(2, 2 * Ui.line); border.color: Qt.alpha(hw.hues[target.index], 0.55)
+                    }
+                    Rectangle {
+                        id: ringFlash
+                        x: -width / 2; y: -height / 2
+                        width: hw.gemH * 1.06; height: width; radius: width * 0.3
+                        color: "#009E73"
+                        opacity: 0
+                    }
+                    ParallelAnimation {
+                        id: burst
+                        NumberAnimation { target: ringFlash; property: "opacity"; from: 0.85; to: 0; duration: 320; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: ringFlash; property: "scale"; from: 1; to: 1.7; duration: 320; easing.type: Easing.OutCubic }
+                    }
+                    SequentialAnimation {  // reduced motion: a still flash, no growth
+                        id: still
+                        PropertyAction { target: ringFlash; property: "scale"; value: 1 }
+                        PropertyAction { target: ringFlash; property: "opacity"; value: 0.6 }
+                        PauseAnimation { duration: 200 }
+                        PropertyAction { target: ringFlash; property: "opacity"; value: 0 }
+                    }
+                }
+            }
+
+            UiText {  // nothing to draw: why, in words
+                anchors.centerIn: parent
+                width: parent.width * 0.8
+                visible: hw.gemsAll.length === 0
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap; maximumLineCount: 3
+                role: "title"
+                text: hw.v.status || (hw.model ? "No notes in this Section" : "The note highway needs the highway bridge")
+                color: Ui.c.foreground
+            }
+        }
+
+    }
+
+    // the card: over the lanes when they hold it, else over the whole view (a short window)
+    ResultsCard {
+        id: card
+        objectName: "resultsCard"
+        visible: hw.cardOpen
+        readonly property bool inRoad: road.height >= Math.min(implicitHeight, Ui.dp(330))
+        maxH: inRoad ? road.height - 2 * Ui.gapXs : hw.height
+        x: (hw.width - width) / 2
+        y: inRoad ? road.y + (road.height - height) / 2 : (hw.height - height) / 2
+        width: Math.min(hw.width - 2 * Ui.gapS, Math.max(Ui.dp(560), hw.width * 0.72))
+        height: Math.min(maxH, implicitHeight)
+        r: hw.model && hw.model.results ? hw.model.results : ({})
+        levels: (hw.v.maxLevel || 0) > 1
+        guessed: !!hw.v.guessed
+        reducedMotion: hw.reducedMotion
+        onAct: (kind, arg) => { if (hw.model) hw.model.nextStep(kind, arg); hw.cardOpen = false }
+        onDismiss: { if (hw.model) hw.model.dismissResults(); hw.cardOpen = false }
+    }
+
+    // the next note the record waits for (wait mode), read at the same 4 Hz as the hand
+    readonly property string nextWanted: {
+        if (!waiting) return ""
+        for (let i = gLo; i < gHi; i++) {
+            const g = gemsAll[i]
+            if (g.req && g.t >= now - 0.05 && !verdicts[i]) return g.f + " ON " + names[g.s - 1] + (g.ch >= 0 ? " (CHORD)" : "")
+        }
+        return ""
+    }
+
+    // ---------------------------------------------------------------- one gem
+    component Gem: Item {
+        id: g
+        required property int gi
+        required property real t
+        required property real d
+        required property int s
+        required property int f
+        required property string tech
+        required property bool req
+        required property bool rep
+        required property real room
+        required property string vd
+        required property real dt
+        readonly property color hue: hw.hues[s - 1]
+        readonly property real h: rep ? Math.round(hw.gemH * 0.42) : req ? hw.gemH : Math.max(Math.round(hw.gemH * 0.78), Math.ceil(Ui.minFont * 1.45))
+        readonly property int digits: String(f).length
+        readonly property real fit: Math.round(Math.max(h * (digits > 1 ? 0.86 : 0.7), Math.min(h * (digits > 1 ? 1.25 : 1), room * hw.pps * 0.9)))
+        readonly property real w: rep ? h : Math.max(fit, digits * 0.62 * Ui.minFont + 4)
+        readonly property color mark: vd ? hw.markHue[vd] : "transparent"
+        x: (t - hw.t0) * hw.pps
+        y: hw.laneY(s)
+        z: req ? 2 : 1
+        opacity: vd === "miss" ? 0.3 : req ? 1 : 0.5
+        Behavior on opacity { enabled: !hw.reducedMotion; NumberAnimation { duration: 260 } }
+
+        Rectangle {  // the sustain's tail
+            visible: g.d * hw.pps > g.w * 0.75
+            x: 0; y: -height / 2
+            width: g.d * hw.pps; height: Math.max(4, Math.round(g.h * 0.24)); radius: height / 2
+            color: Qt.alpha(g.vd ? g.mark : g.hue, g.req ? 0.42 : 0.2)
+        }
+        Rectangle {  // early / late: a tick on the side it was played
+            visible: g.vd === "early" || g.vd === "late"
+            x: g.vd === "early" ? -g.w / 2 - width - Math.max(2, Ui.gapXs / 2) : g.w / 2 + Math.max(2, Ui.gapXs / 2)
+            y: -height / 2
+            width: Math.max(4, Math.round(g.h * 0.14)); height: Math.round(g.h * 0.8); radius: width / 2
+            color: g.mark
+        }
+        Rectangle {
+            id: body
+            x: -g.w / 2; y: -g.h / 2 + (g.vd === "miss" && !hw.reducedMotion ? g.h * 0.22 : 0)
+            Behavior on y { enabled: !hw.reducedMotion; NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
+            width: g.w; height: g.h
+            radius: g.rep ? g.h / 2 : Math.round(g.h * 0.3)
+            color: g.vd === "hit" ? g.mark : g.vd === "wrong" ? Qt.alpha(g.mark, 0.85)
+                 : g.req ? Qt.tint(Ui.c.darker_background, Qt.alpha(g.hue, 0.22)) : "transparent"
+            border.width: Math.max(2, Math.round((g.req ? 0.075 : 0.05) * hw.gemH))
+            border.color: g.vd ? g.mark : Qt.alpha(g.hue, g.req ? 1 : 0.6)
+            Text {
+                id: digit
+                objectName: "gemFret"
+                anchors.centerIn: parent
+                visible: !g.rep
+                text: g.f
+                font.family: Ui.font; font.bold: true
+                font.pixelSize: hw.fretPx(g.digits, g.w, g.h)
+                color: g.vd === "hit" || g.vd === "wrong" ? "#ffffff" : g.req ? Ui.c.bright_foreground : Ui.c.foreground
+            }
+            Rectangle {  // wrong: a slash through it
+                visible: g.vd === "wrong"
+                anchors.centerIn: parent
+                width: g.w * 1.12; height: Math.max(3, Math.round(g.h * 0.09)); radius: height / 2
+                rotation: -38
+                color: Ui.c.bright_foreground
+                opacity: 0.85
+            }
+        }
+        Rectangle {  // its technique (hammer-on h, pull-off p, bend b, slide /, vibrato ~, palm mute pm…), as tab writes it
+            objectName: "gemTech"
+            visible: g.tech !== "" && !g.rep
+            x: g.w / 2 - width * 0.45; y: -g.h / 2 - height * 0.55
+            width: Math.max(height, techText.implicitWidth + Math.max(4, height * 0.3)); height: Math.max(Ui.minFont + 4, Math.round(g.h * 0.42))
+            radius: height / 2
+            color: Ui.c.bright_foreground
+            Text {
+                id: techText
+                anchors.centerIn: parent
+                text: g.tech
+                font.family: Ui.font; font.bold: true
+                font.pixelSize: Math.max(Ui.minFont, Math.round(parent.height * 0.72))
+                color: Ui.c.darker_background
+            }
+        }
+        Rectangle {  // a hit: the ring that leaves it
+            id: ring
+            x: -width / 2; y: -height / 2
+            width: g.w; height: g.h; radius: body.radius
+            color: "transparent"
+            border.width: Math.max(2, Math.round(g.h * 0.08)); border.color: hw.markHue.hit
+            opacity: 0
+        }
+        SequentialAnimation {
+            id: pulse
+            ParallelAnimation {
+                NumberAnimation { target: body; property: "scale"; to: 1.22; duration: 90; easing.type: Easing.OutQuad }
+                NumberAnimation { target: ring; property: "opacity"; from: 0.9; to: 0.9; duration: 1 }
+            }
+            ParallelAnimation {
+                NumberAnimation { target: body; property: "scale"; to: 1; duration: 200; easing.type: Easing.OutBack }
+                NumberAnimation { target: ring; property: "scale"; from: 1; to: 1.8; duration: 300; easing.type: Easing.OutCubic }
+                NumberAnimation { target: ring; property: "opacity"; to: 0; duration: 300; easing.type: Easing.OutCubic }
+            }
+        }
+        onVdChanged: if (vd === "hit" && req && !hw.reducedMotion) pulse.restart()
+    }
+}

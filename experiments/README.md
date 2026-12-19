@@ -6544,3 +6544,71 @@ the live verdicts agree with the after-pass marks about as well as the after-pas
 - Pitch read share is 47–68 %, and an unread note is judged right, so "wrong" is under-called on palm mutes.
 - Judging against `di` and the retune are unit-tested only: no DI of an imported, retuned tab exists yet.
 - Planted errors are Karplus-Strong synthesis, not the guitar. Today's real passes had no usable pitch.
+
+## D106 — LEARN's note highway: the Section's notes coming toward a line, judged live, and a card after each pass
+
+**Question.** Agent J's live listener (wave 4) judges every tab note as it's played (hit, early, late, wrong,
+miss). Can LEARN show that as a note highway a seven-string player reads from 2 m while playing (which string,
+which fret, when, and how the last note went), with a results card that names the next step, at 60 fps and
+with almost no CPU, while the rig plays on the same laptop?
+
+**Hypothesis.** Yes, if nothing runs per frame in Python: the song clock moves one strip (a FrameAnimation
+between `live.songTime` updates), only the gems near the line exist (a windowed ListModel slid twice a second
+of song time), and Python runs once per judged note (a dict) and once per pass (the card).
+
+**Method.**
+- `guitarmood/src/guitarmood/highway.py` (pure: gems, chords, quick repeats, hand spans, bar grid, the pass's
+  card and its next step), `highway_bridge.py` (the `highway` context property: the view, the levels, the
+  bests per Section × speed × level in `highway.json` next to the practice state, pass boundaries from
+  `live.noteJudged`), `qml/HighwayView.qml`, `qml/ResultsCard.qml`.
+- The song's own tuning: a lane per string of the tab's `tuning` (6 or 7, agent L's notes model), B standard
+  only when none is given; an AUTO tab says "AUTO TAB · GUESSED" in the view and on the card.
+- `tests/fixtures/fake_live.py`: FakeLive, the `live` contract (noteJudged, heard, songTime, passStats,
+  setWait, setLevel) replaying a judged pass log at real speed. `tests/fixtures/live-pass.json`: a SIMULATED
+  dense pass (seed 104; 328 notes of 16ths at 120 bpm over 63–103 s, 85 %: 208 hit, 68 late, 3 early,
+  16 wrong, 33 missed; weak bars 5, 6 and 14).
+- Layout audit: fixtures `highway` (mid-pass, 9.3 s in, level 2 of 3) and `highway-results` (the card),
+  in LEARN's stage through D105's `highwaySlot`, which also loads it while `highway.pinned`
+  (`GUITARMOOD_HIGHWAY=1`), so a fixture shows it with no loop playing.
+- Readability: font px of every fret digit on screen and the heads-up values, from the audit's probe dumps
+  (in LEARN's stage today) and from the view alone filling the window (a LEARN page that gives it the stage):
+  `d106/measure.py` → `readability.csv`.
+- Frame times and CPU: `d106/bench_highway.py` → `perf.csv` (one process per row; FakeLive replaying the dense
+  pass at real speed; frame intervals from `frameSwapped`, CPU from getrusage over the run).
+
+**Result.**
+
+| | before | after |
+|---|---|---|
+| a live view of the notes while playing | NOTES' tab (static, no judgement) and the after-pass score | the highway: lanes per string of the song's tuning, gems with the fret, tails, chords, bars and beats, hand boxes, the last note in words, streak, live accuracy |
+| after a pass | the score in PROGRESS | a card: accuracy, right/judged, best streak, early/late tendency, vs this Section's best at this speed and level, the 2–3 costliest bars (tap: drill), one NEXT step wired to LEARN's actions |
+| Python per frame | – | none; one call per judged note, one per pass (`pass_result` 0.42 ms, `lane_notes` 0.34 ms for 328 notes) |
+| frames, software renderer, 1280x800, dense replay | – | 62.8 fps, interval p50 16.1 ms, p99 17.6 ms, max 18.3 ms, 0 over 20 ms; 15.3 % of one core (2.4 ms CPU a frame), PRELIMINARY |
+| held still (paused / waiting) | – | 1.8 % of one core: Qt draws only on change |
+| fret digit px, view alone, 1280x800 / 1920x1080 / 2560x1440 | – | median 42 / 50 / 78 (required 47 / 64 / 87); heads-up 40 / 53 / 62 |
+| fret digit px in today's LEARN stage (about a third of the height), same sizes | – | median 20 / 28 / 39 |
+| the level chip (level 1 / 2 / 3 of the dense pass) | – | "PLAY 82 / 164 / 328 OF 328 NOTES": the notes asked for at that level, the rest faint (was "164 NOTES (164 GHOSTED)", read as every note ghosted) |
+| layout audit, highway + highway-results, 10 sizes | – | 0 hard, 0 soft inside HighwayView and ResultsCard (2 info elisions fixed); the remaining off-window findings are Main's header, foot strip and footer, the same as the `learn` fixture's while the rig runs |
+
+`perf.csv`, `readability.csv`, `audit-summary.csv`. 28 tests in `tests/test_highway.py` (the model, the bridge's
+pass boundaries and bests, levels and wait, the next-step actions, tunings 6/7 and AUTO, FakeLive at real speed
+on a fake clock, the audit hook, and the QML view driven by FakeLive: a hit, a late note, a wrong note with the
+pitch heard, the card and its NEXT button, the level chip at levels 1–3).
+
+**Conclusion.** The highway runs at the display's rate on the software renderer with a few percent of one core
+held still and about 15 % moving, no Python per frame, and it reads at 40–90 px digits when LEARN gives it the
+stage. Inside today's LEARN stage (a third of the window) the digits are 20–40 px: agent F's LEARN page should
+give it the stage's full height. It ships as a view F mounts; J's `live` drives it unchanged.
+
+**Simulated / not measured.** Every judgement here is SIMULATED (FakeLive replaying `live-pass.json`, made by
+`fake_live.make_log`); agent J's real detection, its latency and its songTime cadence are not measured with it.
+The levels are a stand-in (`fake_live.every_other`: every 4th / every other / all) until J's `live_levels`
+lands; without it the view shows every note as required and hides the level controls. The frame-time numbers
+are PRELIMINARY: short runs on Qt's software renderer while the owner's rig was playing (the coordinator paused
+benches); `d106/bench_highway.py` (a private headless sway on the GPU at 1280x800, 1920x1080, 2560x1440, plus
+reduced motion, a 10 Hz feed and held still) is written but not yet run, so the GPU path, 1920x1080 at 60 fps
+and the laptop panel are not measured. No sound plays from the card (the existing clean / new-best cues already
+play from practice's after-pass score). Readability at 2 m is px only, not a photo test or the owner's eyes. The
+full suite was not run while the rig played (the highway tests and the layout lint's unit tests pass; the
+migrated-panel audit test fails on this machine for every LEARN fixture, `learn` included, from Main's chrome
+off-window at 640x400, 960x1080 and 1024x640 while the live health chips read the real rig).

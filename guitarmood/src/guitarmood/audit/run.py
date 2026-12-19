@@ -63,6 +63,7 @@ MIGRATED = {
     "learn": [],
     "film-bank": [],  # D100: the pedal in bank 8 FILM, the foot strip's FILM jobs
     "pitch": [],
+    "highway": [], "highway-results": [],  # D106: LEARN's note highway and its results card
     "doctor": [],  # DOCTOR (audit #11): one cause, one fix, the chain, what was checked
     "doctor-stop": [],  # the board under the doctor's stage banner
     "tone": [], "tone-page": [],  # D102: TONE words, as a sheet and as the TONE mode's page
