@@ -4,274 +4,248 @@ import QtQuick.Layouts
 // PIPELINE (pipeline.py, D75): every song, from imported to a public Short. A lane strip counts the
 // songs at each stage (click one to show only those), NEXT UP is the one thing to do now, and each
 // song's card says where it is, what its Sections still need for the gate, and its one next action.
-Rectangle {
+//
+// On the responsive primitives (D95, qml/README-UI.md): a UiModal with the lanes as chips in its tools
+// row (a short or narrow window shows only the lanes that have songs), NEXT UP pinned over the list so
+// its button never scrolls away, and the cards in a UiGrid: one column on a half tile, two with room.
+// Each card's button sits at its foot, right-aligned, so the cards of a row line theirs up.
+UiModal {
     id: panel
-    required property var c
-    required property real u
-    required property string fontFamily
     readonly property var d: pipeline ? pipeline.data : ({})
     readonly property var songs: d.songs || []
     readonly property var lanes: d.lanes || []
     property string lane: ""  // a lane picked in the strip: only its songs
     readonly property var shown: lane ? songs.filter(s => s.stage === lane) : songs
-    signal close()
+    readonly property bool tight: Ui.short || Ui.narrow
     signal go(var action)
 
-    color: Qt.alpha(c.darker_background, 0.94)
-    MouseArea { anchors.fill: parent; onClicked: panel.close() }
+    title: "PIPELINE"
+    subtitle: panel.songs.length ? "from a song to a public Short · " + panel.songs.length + (panel.songs.length === 1 ? " song" : " songs")
+                                   + ((panel.d.counts || {}).public ? " · " + panel.d.counts.public + " public" : "")
+                                 : "from a song to a public Short"
+    maxWidth: 1180
+    scrollBody: false
+    dismissOnScrim: true
+    card.objectName: "pipelineCard"
     onVisibleChanged: if (pipeline) pipeline.setOpen(visible)
 
-    function hueOf(kind) {
-        return ({ film: c.red, plan: c.cyan, practise: c.cyan, studio: c.yellow, backing: c.yellow, render: c.magenta,
-                  preview: c.magenta, url: c.green, wait: c.selection })[kind] || c.accent
+    function hueOf(kind) {  // a tone name (Ui.tone)
+        return ({ film: "red", plan: "cyan", practise: "cyan", studio: "yellow", backing: "yellow", render: "magenta",
+                  preview: "magenta", url: "green", wait: "selection" })[kind] || "accent"
     }
 
-    component Btn: Rectangle {
-        id: btn
-        property string text
-        property color hue: panel.c.selection
-        property bool primary: false
-        property bool active: true
-        property real size: 13
-        signal hit()
-        implicitWidth: label.implicitWidth + 26 * panel.u
-        implicitHeight: label.implicitHeight + 14 * panel.u
-        radius: 8 * panel.u
-        opacity: active ? 1 : 0.55
-        color: primary && active ? Qt.alpha(hue, area.containsMouse ? 0.38 : 0.24) : area.containsMouse && active ? panel.c.lighter_background : "transparent"
-        border.width: Math.max(1, panel.u)
-        border.color: hue
-        Text { id: label; anchors.centerIn: parent; width: Math.min(implicitWidth, btn.width - 16 * panel.u); elide: Text.ElideRight
-               text: btn.text; color: btn.primary ? panel.c.bright_foreground : panel.c.foreground
-               font { family: panel.fontFamily; pixelSize: btn.size * panel.u; bold: true; letterSpacing: 0.8 * panel.u } }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: btn.active ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: if (btn.active) btn.hit() }
+    readonly property var laneModel: songs.length ? lanes.map((l, i) => Object.assign({ n: i + 1 }, l))
+                                                     .filter(l => !tight || l.count || l.key === lane) : []
+    component LaneChip: UiChip {  // a lane, counted: click to show only its songs
+        required property var modelData
+        readonly property bool picked: panel.lane === modelData.key
+        clickable: true
+        checked: picked
+        bold: modelData.count > 0
+        size: "s"
+        hue: picked ? Ui.c.cyan : modelData.count ? Ui.c.bright_foreground : Ui.c.muted
+        text: modelData.n + " " + modelData.title + (modelData.count ? "  " + modelData.count : "")
+        onClicked: panel.lane = picked ? "" : modelData.key
     }
-
-    Rectangle {
-        id: card
-        objectName: "pipelineCard"
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 40 * panel.u, 1180 * panel.u)
-        height: parent.height - 40 * panel.u
-        radius: 14 * panel.u
-        color: panel.c.background
-        border.width: Math.max(1, panel.u)
-        border.color: panel.c.selection
-        MouseArea { anchors.fill: parent }
-
-        ColumnLayout {
-            anchors { fill: parent; margins: 22 * panel.u }
-            spacing: 12 * panel.u
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10 * panel.u
-                Text {
-                    text: "PIPELINE"
-                    color: panel.c.bright_foreground
-                    font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 2 * panel.u }
-                }
-                Text {
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    text: panel.songs.length ? "from a song to a public Short · " + panel.songs.length + (panel.songs.length === 1 ? " song" : " songs")
-                                               + ((panel.d.counts || {}).public ? " · " + panel.d.counts.public + " public" : "") : ""
-                    color: panel.c.dark_foreground
-                    font { family: panel.fontFamily; pixelSize: 13 * panel.u }
-                }
-                Btn { text: "Close  (Esc)"; onHit: panel.close() }
-            }
-
-            // ------------------------------------------------ the lanes, counted
+    tools: [
+        Item {  // the lanes: wrapped with room; one line that slides sideways on a short or narrow window
+            width: parent ? parent.width : 0
+            height: panel.tight ? laneLine.height : laneFlow.implicitHeight
+            visible: panel.laneModel.length > 0
             Flow {
-                Layout.fillWidth: true
-                spacing: 6 * panel.u
-                visible: panel.songs.length > 0
-                Repeater {
-                    model: panel.lanes
-                    Rectangle {
-                        required property var modelData
-                        required property int index
-                        readonly property bool picked: panel.lane === modelData.key
-                        implicitWidth: laneText.implicitWidth + 18 * panel.u
-                        implicitHeight: laneText.implicitHeight + 10 * panel.u
-                        radius: 6 * panel.u
-                        color: picked ? Qt.alpha(panel.c.cyan, 0.25) : modelData.count ? panel.c.lighter_background : "transparent"
-                        border.width: Math.max(1, panel.u)
-                        border.color: picked ? panel.c.cyan : modelData.count ? panel.c.selection : Qt.alpha(panel.c.selection, 0.5)
-                        Text {
-                            id: laneText
-                            anchors.centerIn: parent
-                            text: (index + 1) + " " + modelData.title + (modelData.count ? "  " + modelData.count : "")
-                            color: modelData.count ? panel.c.bright_foreground : panel.c.muted
-                            font { family: panel.fontFamily; pixelSize: 11 * panel.u; bold: modelData.count > 0; letterSpacing: 0.6 * panel.u }
-                        }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                    onClicked: panel.lane = parent.picked ? "" : parent.modelData.key }
-                    }
-                }
+                id: laneFlow
+                visible: !panel.tight
+                width: parent.width
+                spacing: Ui.gapS
+                Repeater { model: panel.tight ? [] : panel.laneModel; LaneChip { width: Math.min(implicitWidth, laneFlow.width) } }
             }
+            ListView {
+                id: laneLine
+                visible: panel.tight
+                width: parent.width
+                height: Ui.minTouch
+                orientation: ListView.Horizontal
+                spacing: Ui.gapS
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: panel.tight ? panel.laneModel : []
+                delegate: LaneChip {}
+            }
+        }
+    ]
 
-            // ------------------------------------------------ the one thing to do now
-            Rectangle {
+    // ------------------------------------------------ the one thing to do now (pinned: never scrolls away)
+    Rectangle {
+        id: nextCard
+        Layout.fillWidth: true
+        visible: !!panel.d.next
+        readonly property string tone: panel.hueOf(panel.d.next ? panel.d.next.kind : "")
+        implicitHeight: nextRow.implicitHeight + 2 * (panel.tight ? Ui.gapS : Ui.gapM)
+        radius: Ui.radiusM
+        color: Qt.alpha(Ui.tone(tone), 0.12)
+        border.width: Ui.line
+        border.color: Ui.tone(tone)
+        RowLayout {
+            id: nextRow
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: panel.tight ? Ui.gapS : Ui.gapM }
+            spacing: Ui.gapM
+            ColumnLayout {
                 Layout.fillWidth: true
-                visible: !!panel.d.next
-                implicitHeight: nextRow.implicitHeight + 20 * panel.u
-                radius: 10 * panel.u
-                color: Qt.alpha(panel.hueOf(panel.d.next ? panel.d.next.kind : ""), 0.12)
-                border.width: Math.max(1, panel.u)
-                border.color: panel.hueOf(panel.d.next ? panel.d.next.kind : "")
-                RowLayout {
-                    id: nextRow
-                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 14 * panel.u }
-                    spacing: 14 * panel.u
+                spacing: Ui.gapXs / 2
+                UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground
+                         font.letterSpacing: Ui.scale; text: "NEXT UP · " + (panel.d.next ? panel.d.next.title : "") }
+                UiText { Layout.fillWidth: true; role: "caption"; color: Ui.c.foreground; wrapMode: Text.WordWrap
+                         maximumLineCount: panel.tight ? 1 : 2; text: panel.d.next ? panel.d.next.why : "" }
+            }
+            UiButton {
+                objectName: "nextUp"
+                Layout.maximumWidth: nextRow.width * 0.45
+                text: panel.d.next ? panel.d.next.label : ""
+                primary: true
+                size: panel.tight ? "m" : "l"
+                tone: nextCard.tone
+                onClicked: panel.go(panel.d.next)
+            }
+        }
+    }
+
+    ColumnLayout {  // nothing imported yet
+        visible: panel.songs.length === 0
+        Layout.fillWidth: true
+        spacing: Ui.gapM
+        UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                 text: "No songs yet. Every song you add in STUDIO shows up here as a card, and moves from imported to a public Short: its Backing, its Sections, practice until each Section is clean three times at 100 %, filming, the Short, its check, the upload." }
+        UiButton { text: "ADD A SONG IN STUDIO"; primary: true; tone: "yellow"
+                   onClicked: panel.go({ kind: "studio", song: "", enabled: true }) }
+    }
+
+    UiScroll {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        visible: panel.songs.length > 0
+
+        UiGrid {
+            id: cards
+            Layout.fillWidth: true
+            minCell: 520
+            maxColumns: 2
+            readonly property bool slim: (width - (columns - 1) * columnSpacing) / columns < Ui.dp(460)
+            Repeater {
+                model: panel.shown
+                Rectangle {
+                    id: songCard
+                    required property var modelData
+                    readonly property var g: modelData.gate || ({ sections: [] })
+                    readonly property var nx: modelData.next || ({})
+                    readonly property bool preFilm: modelData.lane < 5
+                    readonly property bool slim: cards.slim  // the stage under the title, a smaller cover
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    implicitHeight: cardCol.implicitHeight + 2 * Ui.gapM
+                    radius: Ui.radiusM
+                    color: Ui.c.lighter_background
+                    border.width: Ui.line
+                    border.color: modelData.done ? Ui.c.green : Ui.c.selection
+
                     ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2 * panel.u
-                        Text { text: "NEXT UP · " + (panel.d.next ? panel.d.next.title : ""); Layout.fillWidth: true; elide: Text.ElideRight
-                               color: panel.c.bright_foreground; font { family: panel.fontFamily; pixelSize: 15 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
-                        Text { text: panel.d.next ? panel.d.next.why : ""; Layout.fillWidth: true; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
-                               color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
-                    }
-                    Btn {
-                        objectName: "nextUp"
-                        Layout.maximumWidth: card.width * 0.45
-                        text: panel.d.next ? panel.d.next.label : ""
-                        primary: true; size: 15
-                        hue: panel.hueOf(panel.d.next ? panel.d.next.kind : "")
-                        onHit: panel.go(panel.d.next)
-                    }
-                }
-            }
+                        id: cardCol
+                        anchors { fill: parent; margins: Ui.gapM }
+                        spacing: Ui.gapS
 
-            Scroller {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                u: panel.u; barColor: panel.c.foreground
-                contentHeight: col.implicitHeight
-                ColumnLayout {
-                    id: col
-                    width: parent.width
-                    spacing: 10 * panel.u
-
-                    ColumnLayout {  // nothing imported yet
-                        visible: panel.songs.length === 0
-                        Layout.fillWidth: true
-                        spacing: 12 * panel.u
-                        Text { Layout.fillWidth: true; wrapMode: Text.WordWrap
-                               text: "No songs yet. Every song you add in STUDIO shows up here as a card, and moves from imported to a public Short: its Backing, its Sections, practice until each Section is clean three times at 100 %, filming, the Short, its check, the upload."
-                               color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 14 * panel.u } }
-                        Btn { text: "ADD A SONG IN STUDIO"; primary: true; hue: panel.c.yellow
-                              onHit: panel.go({ kind: "studio", song: "", enabled: true }) }
-                    }
-
-                    Repeater {
-                        model: panel.shown
-                        Rectangle {
-                            id: songCard
-                            required property var modelData
-                            readonly property var g: modelData.gate || ({ sections: [] })
-                            readonly property var nx: modelData.next || ({})
-                            readonly property bool preFilm: modelData.lane < 5
+                        RowLayout {
                             Layout.fillWidth: true
-                            implicitHeight: cardRow.implicitHeight + 24 * panel.u
-                            radius: 10 * panel.u
-                            color: panel.c.lighter_background
-                            border.width: Math.max(1, panel.u)
-                            border.color: modelData.done ? panel.c.green : panel.c.selection
+                            spacing: Ui.gapM
 
-                            RowLayout {
-                                id: cardRow
-                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 * panel.u }
-                                spacing: 14 * panel.u
+                            Rectangle {  // the cover, or the title's first letters
+                                Layout.alignment: Qt.AlignTop
+                                implicitWidth: songCard.slim ? Ui.dp(52) : Ui.dp(76); implicitHeight: implicitWidth
+                                radius: Ui.radiusS
+                                color: Ui.c.background
+                                clip: true
+                                Image { anchors.fill: parent; source: songCard.modelData.cover || ""; fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true; sourceSize.width: 160; visible: status === Image.Ready }
+                                UiText { anchors.centerIn: parent; visible: !songCard.modelData.cover
+                                         role: songCard.slim ? "title" : "headline"; color: Ui.c.muted
+                                         text: songCard.modelData.title.split(" ").filter(w => w.length).slice(0, 2).map(w => w[0].toUpperCase()).join("") }
+                            }
 
-                                Rectangle {  // the cover, or the title's first letters
-                                    Layout.alignment: Qt.AlignTop
-                                    implicitWidth: 76 * panel.u; implicitHeight: 76 * panel.u
-                                    radius: 6 * panel.u
-                                    color: panel.c.background
-                                    clip: true
-                                    Image { anchors.fill: parent; source: songCard.modelData.cover || ""; fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true; sourceSize.width: 160; visible: status === Image.Ready }
-                                    Text { anchors.centerIn: parent; visible: !songCard.modelData.cover
-                                           text: songCard.modelData.title.split(" ").filter(w => w.length).slice(0, 2).map(w => w[0].toUpperCase()).join("")
-                                           color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 26 * panel.u; bold: true } }
-                                }
-
-                                ColumnLayout {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignTop
+                                spacing: Ui.gapXs
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    Layout.alignment: Qt.AlignTop
-                                    spacing: 5 * panel.u
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8 * panel.u
-                                        Text { Layout.fillWidth: true; elide: Text.ElideRight
-                                               text: songCard.modelData.title + (songCard.modelData.artist ? "  ·  " + songCard.modelData.artist.replace(/\s*[-–]\s*Topic$/, "") : "")
-                                               color: panel.c.bright_foreground; font { family: panel.fontFamily; pixelSize: 17 * panel.u; bold: true } }
-                                        Text { text: songCard.modelData.stage_title
-                                               color: songCard.modelData.done ? panel.c.green : panel.c.cyan
-                                               font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
-                                    }
-                                    Row {  // the ten stages: reached, the card's lane, not yet
-                                        spacing: 3 * panel.u
-                                        Repeater {
-                                            model: songCard.modelData.stages
-                                            Rectangle {
-                                                required property var modelData
-                                                required property int index
-                                                width: 26 * panel.u; height: 7 * panel.u; radius: 3 * panel.u
-                                                color: index === songCard.modelData.lane ? panel.c.cyan : modelData.done ? panel.c.green : panel.c.selection
-                                            }
+                                    spacing: Ui.gapS
+                                    UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground
+                                             text: songCard.modelData.title + (songCard.modelData.artist ? "  ·  " + songCard.modelData.artist.replace(/\s*[-–]\s*Topic$/, "") : "") }
+                                    UiText { visible: !songCard.slim; role: "label"; font.pixelSize: Ui.caption
+                                             color: songCard.modelData.done ? Ui.c.green : Ui.c.cyan; text: songCard.modelData.stage_title }
+                                }
+                                UiText { visible: songCard.slim; Layout.fillWidth: true; role: "label"; font.pixelSize: Ui.caption
+                                         color: songCard.modelData.done ? Ui.c.green : Ui.c.cyan; text: songCard.modelData.stage_title }
+                                Row {  // the ten stages: reached, the card's lane, not yet
+                                    id: stageBar
+                                    Layout.fillWidth: true
+                                    spacing: Math.max(2, Ui.dp(3))
+                                    readonly property int n: Math.max(1, (songCard.modelData.stages || []).length)
+                                    Repeater {
+                                        model: songCard.modelData.stages
+                                        Rectangle {
+                                            required property var modelData
+                                            required property int index
+                                            width: Math.min(Ui.dp(26), (stageBar.width - (stageBar.n - 1) * stageBar.spacing) / stageBar.n)
+                                            height: Math.max(5, Ui.dp(7)); radius: height / 2
+                                            color: index === songCard.modelData.lane ? Ui.c.cyan : modelData.done ? Ui.c.green : Ui.c.selection
                                         }
                                     }
-                                    Text {  // where it is, in words
-                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                        text: songCard.nx.why || ""
-                                        color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 13 * panel.u }
-                                    }
-                                    Repeater {  // before filming: each Section toward the gate
-                                        model: songCard.preFilm ? songCard.g.sections : []
-                                        RowLayout {
-                                            id: secRow
-                                            required property var modelData
-                                            Layout.fillWidth: true
-                                            spacing: 8 * panel.u
-                                            Row {
-                                                spacing: 2 * panel.u
-                                                Repeater {
-                                                    model: 3
-                                                    Rectangle {
-                                                        required property int index
-                                                        width: 10 * panel.u; height: 10 * panel.u; radius: 5 * panel.u
-                                                        color: index < secRow.modelData.clean_full ? panel.c.green : "transparent"
-                                                        border.width: Math.max(1, panel.u); border.color: index < secRow.modelData.clean_full ? panel.c.green : panel.c.muted
-                                                    }
+                                }
+                                UiText {  // where it is, in words
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    text: songCard.nx.why || ""
+                                }
+                                Repeater {  // before filming: each Section toward the gate
+                                    model: songCard.preFilm ? songCard.g.sections : []
+                                    RowLayout {
+                                        id: secRow
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        spacing: Ui.gapS
+                                        Row {
+                                            spacing: 2
+                                            Repeater {
+                                                model: 3
+                                                Rectangle {
+                                                    required property int index
+                                                    width: Math.max(8, Ui.dp(10)); height: width; radius: width / 2
+                                                    color: index < secRow.modelData.clean_full ? Ui.c.green : "transparent"
+                                                    border.width: Ui.line; border.color: index < secRow.modelData.clean_full ? Ui.c.green : Ui.c.muted
                                                 }
                                             }
-                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: modelData.words
-                                                   color: modelData.met ? panel.c.green : panel.c.dark_foreground
-                                                   font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
                                         }
-                                    }
-                                    Text {
-                                        visible: !songCard.preFilm && !!songCard.modelData.take
-                                        Layout.fillWidth: true; elide: Text.ElideRight
-                                        text: songCard.modelData.take ? "Short from " + songCard.modelData.take.section_name + " · Take " + songCard.modelData.take.name : ""
-                                        color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u }
+                                        UiText { Layout.fillWidth: true; role: "caption"; text: secRow.modelData.words
+                                                 color: secRow.modelData.met ? Ui.c.green : Ui.c.dark_foreground }
                                     }
                                 }
-
-                                Btn {
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.preferredWidth: Math.min(implicitWidth, card.width * 0.32)
-                                    text: songCard.nx.label || ""
-                                    primary: true
-                                    active: !!songCard.nx.enabled
-                                    hue: panel.hueOf(songCard.nx.kind)
-                                    onHit: panel.go(songCard.nx)
+                                UiText {
+                                    visible: !songCard.preFilm && !!songCard.modelData.take
+                                    Layout.fillWidth: true; role: "caption"
+                                    text: songCard.modelData.take ? "Short from " + songCard.modelData.take.section_name + " · Take " + songCard.modelData.take.name : ""
                                 }
                             }
+                        }
+
+                        Item { Layout.fillHeight: true }  // the button at the card's foot, level across a row
+
+                        UiButton {
+                            // the card's own next step: it scrolls with its card (NEXT UP, pinned above, is the panel's)
+                            audit: ["action-hidden"]
+                            Layout.alignment: Qt.AlignRight
+                            Layout.maximumWidth: cardCol.width
+                            text: songCard.nx.label || ""
+                            primary: true
+                            enabled: !!songCard.nx.enabled
+                            tone: panel.hueOf(songCard.nx.kind)
+                            onClicked: panel.go(songCard.nx)
                         }
                     }
                 }

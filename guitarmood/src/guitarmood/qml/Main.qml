@@ -865,7 +865,6 @@ Window {
     DropsPanel {
         anchors.fill: parent
         visible: win.dropsOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.dropsOpen = false
     }
 
@@ -878,14 +877,12 @@ Window {
     ProgressPanel {
         anchors.fill: parent
         visible: win.progressOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.progressOpen = false
     }
 
     PipelinePanel {
         anchors.fill: parent
         visible: win.pipelineOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.pipelineOpen = false
         onGo: function (a) { win.pipelineGo(a) }
     }
@@ -893,7 +890,6 @@ Window {
     GetStartedPanel {
         anchors.fill: parent
         visible: win.getStartedOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.getStartedOpen = false
         onOpen: function (action) { win.openFromGuide(action) }
     }
@@ -922,7 +918,6 @@ Window {
     CamerasPanel {
         anchors.fill: parent
         visible: win.camerasOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? cameras.open() : cameras.close()
         onClose: win.camerasOpen = false
     }
@@ -969,7 +964,6 @@ Window {
         id: studioView
         anchors.fill: parent
         visible: win.studioOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? studio.open() : studio.close()
         onClose: win.studioOpen = false
         onPractice: function (id) { rig.shortsAction("select", id); win.studioOpen = false; win.shortsOpen = true }
