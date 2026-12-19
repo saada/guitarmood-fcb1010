@@ -67,27 +67,35 @@ UiModal {
         const lh = Math.max(sp + Ui.gapXs, Math.round(f * 0.62))
         return headH + nLanes * lh + Math.round(g * 0.45) + (nStr - 1) * g + Math.round(g * 0.6) + Math.round(f * 1.25) + sp + Ui.gapL
     }
-    // the digits as big as Ui.stage asks (read from 2 m), but never bigger than one whole system fits the lane
+    // the size as big as Ui.stage asks (read from 2 m), never bigger than one whole system fits the lane. With
+    // room to spare the staff grows taller (up to 1.6x: string spacing, lanes, stems) and the digits a little
+    // (up to 1.25x); the bars keep their width, so a line keeps its bars. Two whole systems are kept if two
+    // still fit at the asked size.
     readonly property int wantPx: Math.max(Ui.minFont + 3, Math.round(Ui.stage * 0.42 * zoom))
-    readonly property int fitPx: {
-        if (!(lane.height > 0)) return wantPx
-        let f = wantPx
-        while (f > Ui.minFont && sysHAt(f) > lane.height) f--
+    function largestFit(n, top) {  // the largest size <= top at which n whole systems fit the lane
+        let f = top
+        while (f > Ui.minFont && n * sysHAt(f) > lane.height) f--
         return f
     }
-    readonly property int fretPx: fitPx
+    readonly property int fitPx: {  // the vertical unit
+        if (!(lane.height > 0)) return wantPx
+        const top = Math.round(wantPx * 1.6)
+        const two = largestFit(2, top)
+        return two >= wantPx ? two : largestFit(1, top)
+    }
+    readonly property int fretPx: Math.min(fitPx, Math.round(wantPx * 1.25))
     readonly property int smallPx: Math.max(Ui.minFont, Math.round(fretPx * 0.5))
-    readonly property real cell: fretPx * 1.1                          // one beat-weight unit, natural
-    readonly property real gap: Math.round(fretPx * 1.15)              // between two strings
+    readonly property real cell: Math.min(fretPx, wantPx) * 1.1        // one beat-weight unit, natural
+    readonly property real gap: Math.round(fitPx * 1.15)               // between two strings
     readonly property real labelW: Math.round(fretPx * 1.3) + Ui.gapS
     readonly property real headH: Math.max(Ui.minTouch, Math.ceil(Ui.px(14) * 1.45))  // the bar heads: a finger tall, and the ♪ glyph
-    readonly property real laneH: Math.max(smallPx + Ui.gapXs, Math.round(fretPx * 0.62))
+    readonly property real laneH: Math.max(smallPx + Ui.gapXs, Math.round(fitPx * 0.62))
     readonly property real staffTop: headH + nLanes * laneH + Math.round(gap * 0.45)
     readonly property real staffBottom: staffTop + (nStr - 1) * gap
     readonly property real stemTop: staffBottom + Math.round(gap * 0.6)
-    readonly property real stemH: Math.round(fretPx * 1.25)
+    readonly property real stemH: Math.round(fitPx * 1.25)
     readonly property real beamT: Math.max(2, Math.round(fretPx * 0.15))
-    readonly property real sysH: stemTop + stemH + smallPx + Ui.gapL
+    readonly property real sysH: stemTop + stemH + smallPx + Ui.gapL  // = sysHAt(fitPx) (smallPx from the digits: at most)
     function lineY(s) { return staffTop + (s - firstStr) * gap }
     function laneY(k) {  // 0: markers, tempo, endings; 1: P.M. and let ring; 2: T, bends, ~; 3: the staff's top lane edge
         let n = 0

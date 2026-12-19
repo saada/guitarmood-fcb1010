@@ -6506,20 +6506,22 @@ strings 1–6, not +1 st on strings 2–7: +1 would need the G string tuned down
 identity, alignment, import, the bridge's slots, a tab dropped on STUDIO, and `di`.
 
 Fret digits (`digits.csv`, zoom 1). "Before" is from D61's formula. "After" is measured off the layout
-audit's renders of the real-tab fixture: the digits are as big as `Ui.stage` asks, but shrink until one
-whole system fits the view.
+audit's renders of the real-tab fixture. The size starts as big as `Ui.stage` asks, then:
+- shrinks until one whole system fits the view;
+- with vertical room to spare, the staff grows up to 1.6× taller and the digits up to 1.25×, while bars
+  keep their width so each line keeps its bars.
 
 | window | before | after |
 |---|---|---|
 | 640x400 | 12 px | 11 px |
-| 800x500 | 12 px | 16 px |
-| 960x1080 | 12 px | 20 px |
+| 800x500 | 12 px | 20 px |
+| 960x1080 | 12 px | 25 px |
 | 1024x640 | 12 px | 11 px (the last pass's box takes the room) |
-| 1280x800 | 12 px | 25 px |
-| 1920x540 | 12 px | 17 px |
-| 1440x900 | 13 px | 29 px |
-| 1920x1080 | 16 px | 34 px |
-| 2560x1440 | 21 px | 40 px |
+| 1280x800 | 12 px | 26 px |
+| 1920x540 | 12 px | 21 px |
+| 1440x900 | 13 px | 32 px |
+| 1920x1080 | 16 px | 40 px |
+| 2560x1440 | 21 px | 50 px |
 
 On the owner's two records (`real_records.py`, which reads their stems' notes.json read-only; only derived
 numbers are kept):
@@ -6540,7 +6542,7 @@ numbers are kept):
 median bar error under 10 ms against D61-like transcriptions (7 ms with the beat grid), and each bar shows
 its own error so the owner can nudge by ear. The record's tuning is named on the strings. "As recorded"
 (the default for a real tab) gives the record's shapes and the Section's pitch shift, and "my tuning"
-gives the same pitches on B E A D G B E; both give identical pitches. Fret digits are 2.2× larger at
+gives the same pitches on B E A D G B E; both give identical pitches. Fret digits are 2.5× larger at
 1440x900.
 
 For the live judge and the note highway, each note keeps `midi` as the record's pitch and adds `di`, what

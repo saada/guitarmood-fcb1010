@@ -414,4 +414,4 @@ is what the live judge and the note highway read. Fields older than D107 keep th
 
 **NotesPanel.qml geometry** (for tests and overlays): `notePoint(id)`, `timePoint(t, string)` and
 `headPoint(i)` give scene points, and `barAtTime(t)` gives the drawn bar under a time. `fretPx` is the fret
-digit size: `Ui.stage * 0.42 * zoom` (at least 14), shrunk until one whole system fits (never under Ui.minFont). That is 29 px at 1440x900, up from 13 (experiments/d107/digits.csv). The view shows whole systems only and scrolls by whole systems. Lanes over the staff that the score never uses take no room.
+digit size: `Ui.stage * 0.42 * zoom` (at least 14), shrunk until one whole system fits (never under Ui.minFont). With vertical room to spare, the staff grows up to 1.6× and the digits up to 1.25×, and the bars keep their width. That is 32 px at 1440x900 with the last-pass box showing, up from 13 (experiments/d107/digits.csv). The view shows whole systems only and scrolls by whole systems. Lanes over the staff that the score never uses take no room.
