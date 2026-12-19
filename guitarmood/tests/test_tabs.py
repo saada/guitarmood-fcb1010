@@ -486,3 +486,13 @@ def test_a_tab_dropped_on_studio_is_the_selected_song_s(qapp, monkeypatch, gp_fi
     st.addSong(gp_file.as_uri())
     wait_for(qapp, lambda: st._message.startswith("Tab kept"))
     assert ran[0][-3:] == ["import", "riff", str(gp_file)] and "C standard, on the record ±7 ms" in st._message
+
+
+def test_each_note_says_what_the_owner_s_guitar_sounds(records, gp_file):
+    """J's contract: di = the DI pitch of the shown shape, whether or not the Section's pitch stage is set."""
+    tabs.import_file("riff", gp_file)
+    s = {"name": "Riff", "record": str(records / "riff.mp3"), "cue": 5.0, "first_note": 6.0, "end": 30.0}
+    a = notes.section_notes(s, lead=0.0, mode="recorded")
+    b = notes.section_notes(s, lead=0.0, mode="mine")
+    assert all(x["di"] == x["midi"] + 4 for x in a["notes"])  # C standard shapes on E-standard strings: 4 st up
+    assert all(x["di"] == x["midi"] for x in b["notes"])

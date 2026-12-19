@@ -278,7 +278,22 @@ def section_notes(section, song_id=None, lead=0.0, part="all", corrections=None,
     -> {"notes": [{"id", "t", "d", "midi" (the record's pitch), "amp", "string" (1 = high E .. 7 = low B,
     the owner's string), "fret", "tech", "techs", "edited", "added", ...}], "from", "to", "source": "file"|"auto",
     "mode", "tuning" (the record's: tabs.song_tuning), "plan" (tabs.as_recorded), "score" (the drawn bars,
-    a real tab's only: an AUTO one is drawn on the beat grid by the caller)}."""
+    a real tab's only: an AUTO one is drawn on the beat grid by the caller)}.
+    Each note's "di" is the pitch the owner's guitar makes at its string and fret (B E A D G B E, the plan's
+    retune in "recorded" mode): "midi" minus the plan's shift as recorded, "midi" itself in "mine"."""
+    sn = _section_notes(section, song_id, lead, part, corrections, mode)
+    if sn is not None:
+        tuned = list(tabs.OWNER)
+        if sn["mode"] == "recorded":
+            for st, _, to in (sn.get("plan") or {}).get("retune", []):
+                tuned[st - 1] = to
+        for x in sn["notes"]:
+            s_ = x.get("string")
+            x["di"] = tuned[s_ - 1] + x["fret"] if s_ and 1 <= s_ <= len(tuned) and x.get("fret") is not None else None
+    return sn
+
+
+def _section_notes(section, song_id, lead, part, corrections, mode):
     song_id = song_id or song_of(section)
     tab = tabs.load(song_id)
     st = tabs.settings(song_id)

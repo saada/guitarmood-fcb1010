@@ -375,3 +375,43 @@ while `highway.pinned` (the audit fixtures `highway` and `highway-results`: app.
 with `GUITARMOOD_PANEL=learn-stage`, `GUITARMOOD_FAKE_LIVE=auto|LOG`,
 `GUITARMOOD_FAKE_LIVE_AT=seconds|finish`, `GUITARMOOD_FAKE_LEVELS=1`). `tests/qml_highway.py` shows it
 alone (`snap`, `events`, `bench`).
+
+## NOTES: a real tab, the song's tuning, and the notes model (D107)
+
+NOTES draws the Section as a Guitar Pro-style tab: the record's real tab when the owner has dropped one
+(a .gp3/.gp4/.gp5/.gpx/.gp or MusicXML file, on NOTES or on STUDIO with the song selected, or
+`uv run notes.py import SONG_ID FILE [--track N]`), else the AUTO guess from the guitar stem, labelled
+as a guess with a confidence per bar. `tabs.py` reads, keeps (`stems/<song>/tab.json`, the file as
+`tab-source.<ext>`) and lays the tab on the record bar by bar; `notes.section_notes` serves it.
+
+**The notes model** (`notes.section_notes(section, mode=None)`, and `notesView.state.section` in QML)
+is what the live judge and the note highway read. Fields older than D107 keep their meaning.
+
+| field | what |
+|---|---|
+| `source` | `"file"` (a real tab) or `"auto"` (basic-pitch's guess: trust its onsets, not its frets) |
+| `tuning` | the record's: `{strings` (MIDI, string 1 = the high one, first), `name` ("C standard"), `labels` (["c","G","Eb","Bb","F","C"]), `source`: `file`/`owner`/`songs.csv`/`assumed`} |
+| `mode` | `"recorded"` (the record's shapes on the owner's matching strings, played with the Section's pitch shift) or `"mine"` (the same pitches fingered on B E A D G B E) |
+| `plan` | `tabs.as_recorded`: `{offset, shift` (semitones the rig must shift: C standard is -4), `retune` [(string, from, to)], `unused` [strings]} |
+| `notes[]` | `{id, t, d, midi, di, string, fret, tech, techs, bend, edited, added, …}` on the Record's clock |
+| `score` | the drawn bars (a real tab's, or the AUTO guess quantised to the beat grid): `{bars, strings, labels, first}` |
+| `file`, `track_name`, `align` | the tab's file, its track, and `{offset, scale, error_ms, found, method}` |
+| `pitch_st` | the Section's own pitch shift (studio.set_section_sound), or null |
+
+- `midi` is always the **record's** pitch. `di` is what the owner's guitar sounds at that string and fret
+  before the rig's pitch stage: `midi - plan.shift` in `recorded` mode, `midi` in `mine`. Judge the DI
+  against `di`, not `midi - pitch_st`: the owner may play a C-standard tab as recorded with no pitch shift set.
+- `string` is the owner's string, 1 (high E) to 7 (low B), in both modes; `fret` is on that string.
+- A tied note is one note: its `d` runs to the end of the tie. `tech` is the one-letter legacy technique
+  (`h p / \ b ~ pm x NH AH T`); `techs` lists all of them; `bend` is in semitones (a full bend is 2).
+- `t` comes from the alignment: each played bar (repeats unrolled) has `t0`/`t1` on the record, and its
+  notes sit at their place in the bar. The owner nudges the tab in 10 ms steps.
+
+**The view's model** (`notesView`): slots added by D107 are `importTab(url)`, `chooseTrack(int)`,
+`importTrack(url, track)`, `cancelImport()`, `setMode("recorded"|"mine")`, `setPitch(int)`, `nudge(ms)`,
+`removeTab()` and `setTuning(name)`. `state.picker` lists a file's tracks while the owner picks one, and
+`state.importing` is set while tabs.py runs.
+
+**NotesPanel.qml geometry** (for tests and overlays): `notePoint(id)`, `timePoint(t, string)` and
+`headPoint(i)` give scene points, and `barAtTime(t)` gives the drawn bar under a time. `fretPx` is the fret
+digit size, `max(14, Ui.stage * 0.42 * zoom)`: 29 px at 1440x900, up from 13 (experiments/d107/digits.csv).
