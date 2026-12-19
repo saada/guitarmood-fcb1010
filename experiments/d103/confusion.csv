@@ -1,0 +1,33 @@
+id,simulated,true_cause,named_cause,cause_ok,true_fix,offered_fix,fix_ok,level,banner,headline,fix_words,before,findings
+healthy,"nothing wrong, playing",none,none,1,-,-,1,ok,0,All good: the rig is sounding,,no,0
+healthy-quiet,"nothing wrong, not playing",none,none,1,-,-,1,ok,0,All good: the rig is sounding,,no,0
+rig-error,rigd failed to start,rig_error,rig_error,1,restart,restart,1,stop,1,The rig didn't start,rigd crashed. Try it again: GuitarMood restarts and brings the rig back up.,named,1
+rig-down,rigd exited while live,rig_down,rig_down,1,restart,restart,1,stop,1,The rig stopped,the rig exited (SEGV). Restart it: GuitarMood comes back on the sound you were playing.,no,1
+scarlett-unplugged,the Scarlett pulled from USB mid-song,interface,interface,1,-,-,1,stop,1,The Scarlett 2i2 is unplugged,"Plug its USB cable back in (or the hub it's on). The rig picks it up again; if it stays silent, restart the rig.",named,2
+no-interface,started with no interface plugged in,interface,interface,1,-,-,1,stop,1,No audio interface found,"Plug in the Scarlett's USB cable. The guitar goes in Input 2, the headphones in its socket.",no,2
+guitar-unlinked,nothing feeds the rig's guitar input,guitar_link,guitar_link,1,relink,relink,1,stop,1,The guitar isn't patched into the rig,Nothing feeds the rig's guitar input. Re-link it: the Scarlett's Input 2 goes back into the rig.,no,1
+out-unlinked,the rig's output reaches nothing,out_link,out_link,1,relink,relink,1,stop,1,The rig isn't patched to the headphones,The rig's output reaches nothing. Re-link it to the Scarlett's outputs.,no,1
+input-muted,Input 2 muted in PipeWire's mixer,input_muted,input_muted,1,open_input,open_input,1,stop,1,The guitar input is muted,"Linux's mixer has the Scarlett's Input 2 muted, so nothing reaches the rig. Open it again.",no,1
+input-low,Input 2 at 2 % in the mixer,input_muted,input_muted,1,open_input,open_input,1,stop,1,The guitar input is turned down,Linux's mixer has the Scarlett's Input 2 at 2 %. Open it back to 100 %.,no,1
+tuner,SW10's tuner mute on while playing,tuner,tuner,1,tuner_off,tuner_off,1,warn,0,Tuner mute is on: press SW10,SW10's tuner mutes the rig while you tune. Press SW10 again (or T) to play.,named,1
+exp-b-heel-playing,EXP B at the heel while playing,volume,volume,1,-,-,1,stop,1,EXP B is at the heel: rock it forward,"The volume pedal is down, so the rig is silent. Rock EXP B toward the toe: full toe is the rig's level.",symptom,1
+exp-b-heel-idle,"EXP B at the heel, not playing",volume,volume,1,-,-,1,warn,0,EXP B is at the heel: rock it forward,"The volume pedal is down, so the rig is silent. Rock EXP B toward the toe: full toe is the rig's level.",symptom,1
+tuner-and-heel,tuner on and EXP B at the heel,tuner,tuner,1,tuner_off,tuner_off,1,warn,0,Tuner mute is on: press SW10,SW10's tuner mutes the rig while you tune. Press SW10 again (or T) to play.,named,2
+silent-stuck,"guitar in, nothing out, nothing else wrong",silence,silence,1,restart,restart,1,stop,1,The guitar comes in but nothing comes out,"Not the tuner, not the volume pedal, and every port is linked: a plugin or the rig stuck. Restart the rig.",symptom,1
+silent-preset,silent after a preset that didn't load,silence,silence,1,reload_preset,reload_preset,1,stop,1,No sound: the preset didn't load,"Eruption didn't load: TONE3000 logged nothing in 2.5 s. Load it again; if it stays silent, restart the rig.",named,2
+router-down,the FCB router died,router,router,1,reconnect_pedal,reconnect_pedal,1,warn,0,The pedal isn't reaching the rig,The FCB router stopped (OSError: ALSA client gone). Reconnect it: the pedal works again in two seconds.,named,1
+fcb-unplugged,the FCB's USB MIDI cable out,fcb,fcb,1,-,-,1,warn,0,The FCB1010 is unplugged,Plug in its USB MIDI cable. The keys and the screen still play the rig meanwhile.,named,1
+crackles-browser,"51 drops, Firefox at 188 % CPU",crackles,crackles,1,-,-,1,warn,0,Crackles: 51 drops in the last minute,firefox is using 188 % CPU: close it (or its busiest tab).,symptom,1
+crackles-hot,"12 drops, CPU at 96 °C and throttling",crackles,crackles,1,-,-,1,warn,0,Crackles: 12 drops in the last minute,"The laptop is at 96 °C and slowing down: plug it in, give it air, close what you don't need.",symptom,1
+crackles-load,"8 drops, the rig at 93 % of the cycle",crackles,crackles,1,raise_buffer,raise_buffer,1,warn,0,Crackles: 8 drops in the last minute,"The rig uses 93 % of each cycle. Raise the buffer: a little more latency, no crackles.",symptom,1
+graph-quantum,"something forced quantum 1024, 3 drops",graph,graph,1,reset_quantum,reset_quantum,1,warn,0,Crackles: 3 drops in the last minute,Something set the audio graph to quantum 1024; the rig runs at 512. Put it back.,no,2
+near-limit,"no drops yet, the rig at 92 %",load,load,1,raise_buffer,raise_buffer,1,warn,0,The rig is near its limit,It uses 92 % of each cycle: one busy moment and it crackles. Raise the buffer.,no,1
+preset-failed,"a preset didn't load, not playing",preset,preset,1,reload_preset,reload_preset,1,warn,0,The last preset didn't load,Satan didn't load: TONE3000 logged nothing in 2.5 s. Load it again.,named,1
+disk-low,0.8 GB free,disk,disk,1,-,-,1,warn,0,Only 0.8 GB free,Takes and recordings stop when it fills. Delete old Takes or recordings.,named,1
+usb-hub,hub resets above the Scarlett,usb,usb,1,-,-,1,warn,0,USB trouble near the Scarlett,The USB hub above Scarlett 2i2 USB was reset (40 s ago). A loose cable or an underpowered hub: plug it straight into the laptop.,named,1
+hot,"CPU at 97 °C, no drops yet",hot,hot,1,-,-,1,warn,0,The laptop is at 97 °C,"It slows down to cool off, and the rig crackles when it does. Plug it in and give it air.",no,1
+input-silent-asked,"guitar cable out, the owner opens the doctor",input_silent,input_silent,1,-,-,1,warn,0,No sound: the guitar input is silent,"Nothing comes in from the guitar. Check the cable, the guitar's volume knob, and the Scarlett's Input 2: INST on, the gain knob past 12 o'clock.",no,1
+input-silent-unasked,"guitar cable out, nobody asked",none,none,1,-,-,1,ok,0,All good: the rig is sounding,,no,0
+demo-no-interface,"view only, no interface",interface,interface,1,-,-,1,warn,0,No audio interface found,"Plug in the Scarlett's USB cable. The guitar goes in Input 2, the headphones in its socket.",no,1
+combo-unplugged-crackles-heel,"Scarlett out, 20 drops before, EXP B at the heel",interface,interface,1,-,-,1,stop,1,The Scarlett 2i2 is unplugged,"Plug its USB cable back in (or the hub it's on). The rig picks it up again; if it stays silent, restart the rig.",named,4
+combo-down-router,"rigd exited, so did the router",rig_down,rig_down,1,restart,restart,1,stop,1,The rig stopped,Restart it: GuitarMood comes back on the sound you were playing.,no,2

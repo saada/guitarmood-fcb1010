@@ -63,6 +63,8 @@ MIGRATED = {
     "learn": [],
     "film-bank": [],  # D100: the pedal in bank 8 FILM, the foot strip's FILM jobs
     "pitch": [],
+    "doctor": [],  # DOCTOR (audit #11): one cause, one fix, the chain, what was checked
+    "doctor-stop": [],  # the board under the doctor's stage banner
 }
 
 

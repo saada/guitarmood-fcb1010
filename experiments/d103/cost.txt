@@ -1,0 +1,1 @@
+diagnose() 7.5 us per call (mean of 20000, crackles-browser facts)

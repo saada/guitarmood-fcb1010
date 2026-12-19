@@ -1,5 +1,6 @@
-"""GET STARTED (onboarding.py, onboarding_bridge.py; experiments D70): every step ticked from what's
-on disk, in a tmp tree; the chip's one flag; the steps as QML sees them."""
+"""SETUP (onboarding.py, onboarding_bridge.py; experiments D70, one checklist since audit #13): every step
+ticked from what's on the machine, in a tmp tree (the real-time limit and the USB sound cards stubbed);
+the owner's flags (the chip, skips, seen, the sound check); the steps as QML sees them."""
 
 import json
 import os
@@ -9,7 +10,18 @@ import pytest
 from guitarmood import onboarding
 from guitarmood.onboarding_bridge import GetStarted
 
-REQUIRED = ["pedal", "guitar", "song", "backing", "section", "pass", "take"]
+REQUIRED = ["realtime", "interface", "pedal", "guitar", "soundcheck", "song", "backing", "section", "pass", "take"]
+ORDER = ["realtime", "interface", "pedal", "guitar", "soundcheck", "song", "backing", "section", "pass", "cameras",
+         "take", "youtube", "phone", "tone3000"]
+SYSTEM = {"rt": 0, "cards": {}}
+
+
+@pytest.fixture(autouse=True)
+def system(monkeypatch):
+    """The machine's side, stubbed: no real-time, no USB sound card, until a test says so."""
+    SYSTEM.update(rt=0, cards={})
+    monkeypatch.setattr(onboarding, "rt_limit", lambda: SYSTEM["rt"])
+    monkeypatch.setattr(onboarding, "interfaces", lambda: SYSTEM["cards"])
 
 
 @pytest.fixture
@@ -36,6 +48,18 @@ def write(path, text="x"):
 
 
 # one artefact per step, in the guide's order
+def realtime(p):
+    SYSTEM["rt"] = 98
+
+
+def interface(p):
+    SYSTEM["cards"] = {"3-1.2": "Scarlett 2i2 USB"}
+
+
+def soundcheck(p):
+    onboarding.set_heard(-18.0, p)
+
+
 def pedal(p):
     write(p.fcb, json.dumps({"done": "2026-12-10 10:00:00", "how": "guide", "port": ""}))
 
@@ -66,17 +90,20 @@ def take(p):
     os.symlink(d.name, d.parent / "keeper")
 
 
-ARTEFACTS = [pedal, guitar, song, backing, section, scored_pass, take]
+ARTEFACTS = [realtime, interface, pedal, guitar, soundcheck, song, backing, section, scored_pass, take]
 
 
-def test_an_empty_tree_has_nothing_done_and_the_pedal_next(paths):
+def test_an_empty_tree_has_nothing_done_and_real_time_next(paths, monkeypatch):
+    monkeypatch.delenv("GUITARMOOD_ONBOARDING", raising=False)  # the flags beside the tmp FCB state
     rows = onboarding.steps(paths)
-    assert [s["id"] for s in rows] == REQUIRED + ["phone"]
+    assert [s["id"] for s in rows] == ORDER
+    assert [s["group"] for s in rows] == ["play"] * 5 + ["learn"] * 4 + ["film"] * 4 + ["more"]
     assert not any(s["done"] for s in rows)
-    assert [s["id"] for s in rows if s["next"]] == ["pedal"]
-    assert onboarding.summary(rows) == {"done": 0, "total": 7, "complete": False}
-    assert all(s["title"] and s["why"] and s["detail"] and s["action"] and s["label"] for s in rows)
-    assert not by_id(paths)["phone"]["required"]
+    assert [s["id"] for s in rows if s["next"]] == ["realtime"]
+    assert onboarding.summary(rows) == {"done": 0, "total": 10, "complete": False, "skipped": 0}
+    assert all(s["title"] and s["why"] and s["detail"] and s["how"] and (s["action"] == "") == (s["label"] == "") for s in rows)
+    assert [s["id"] for s in rows if not s["required"]] == ["cameras", "youtube", "phone", "tone3000"]
+    assert [s["id"] for s in rows if not s["action"]] == ["realtime", "interface"], "the screen says how: no panel"
 
 
 def test_each_artefact_ticks_its_own_step_and_moves_next_on(paths):
@@ -86,7 +113,7 @@ def test_each_artefact_ticks_its_own_step_and_moves_next_on(paths):
         assert [k for k in REQUIRED if rows[k]["done"]] == REQUIRED[: i + 1], make.__name__
         nxt = [k for k, s in rows.items() if s["next"]]
         assert nxt == ([REQUIRED[i + 1]] if i + 1 < len(REQUIRED) else [])
-    assert onboarding.summary(onboarding.steps(paths)) == {"done": 7, "total": 7, "complete": True}
+    assert onboarding.summary(onboarding.steps(paths)) == {"done": 10, "total": 10, "complete": True, "skipped": 0}
     assert not by_id(paths)["phone"]["done"], "the optional step stays open"
 
 
@@ -155,7 +182,7 @@ def test_an_unreadable_folder_never_hides_the_rest(paths, monkeypatch):
     monkeypatch.setattr(onboarding, "STEPS", [(*s[:-1], boom) if s[0] == "song" else s for s in onboarding.STEPS])
     rows = by_id(paths)
     assert not rows["song"]["done"] and "permission denied" in rows["song"]["detail"]
-    assert len(rows) == 8
+    assert len(rows) == 14
 
 
 # ------------------------------------------------------------------ the chip's one flag
@@ -165,7 +192,7 @@ def test_dismissal_is_kept_next_to_the_fcb_setup_state(paths, monkeypatch):
     assert not onboarding.dismissed(paths)
     onboarding.set_dismissed(True, paths)
     assert onboarding.dismissed(paths)
-    assert json.loads(paths.fcb.with_name("onboarding.json").read_text()) == {"dismissed": True}
+    assert json.loads(paths.fcb.with_name("onboarding.json").read_text())["dismissed"] is True
     onboarding.set_dismissed(False, paths)
     assert not onboarding.dismissed(paths)
 
@@ -181,8 +208,8 @@ def test_the_env_moves_the_flag(paths, tmp_path, monkeypatch):
 # ------------------------------------------------------------------ the bridge
 def test_the_bridge_shows_the_chip_until_done_or_hidden(qapp, paths):
     gs = GetStarted(paths=paths, phones=lambda: 0)
-    assert (gs.done, gs.total, gs.complete, gs.chip) == (0, 7, False, True)
-    assert [s["id"] for s in gs.steps][:2] == ["pedal", "guitar"] and gs.goodToKnow
+    assert (gs.done, gs.total, gs.complete, gs.chip) == (0, 10, False, True)
+    assert [s["id"] for s in gs.steps][:3] == ["realtime", "interface", "pedal"] and gs.goodToKnow
     seen = []
     gs.changed.connect(lambda: seen.append(gs.done))
     pedal(paths)
@@ -193,8 +220,9 @@ def test_the_bridge_shows_the_chip_until_done_or_hidden(qapp, paths):
     gs.setDismissed(True)
     assert gs.dismissed and not gs.chip
     gs.setDismissed(False)
-    for make in ARTEFACTS[1:]:
-        make(paths)
+    for make in ARTEFACTS:
+        if make is not pedal:
+            make(paths)
     gs.refresh()
     assert gs.complete and not gs.chip
 
@@ -210,18 +238,81 @@ def test_qml_reads_the_steps_from_the_bridge(qapp, paths):
 QtObject {
     property int n: getStarted.steps.length
     property string next: getStarted.steps.find(s => s.next).id
-    property bool pedalDone: getStarted.steps[0].done
-    property string phone: getStarted.steps[7].detail
+    property bool pedalDone: getStarted.steps[2].done
+    property string phone: getStarted.steps[12].detail
     property string chip: "GET STARTED " + getStarted.done + "/" + getStarted.total
     property bool shown: getStarted.chip
 }""", "inline.qml")
     obj = comp.create()
     assert obj is not None, comp.errorString()
-    assert obj.property("n") == 8
-    assert obj.property("next") == "guitar"
+    assert obj.property("n") == 14
+    assert obj.property("next") == "realtime"
     assert obj.property("pedalDone") is True
     assert obj.property("phone") == "2 phones connected now"
-    assert obj.property("chip") == "GET STARTED 1/7"
+    assert obj.property("chip") == "GET STARTED 1/10"
     assert obj.property("shown") is True
     gs.setDismissed(True)
     assert obj.property("shown") is False
+
+
+# ------------------------------------------------------------------ SETUP: the new steps, skips, the first run
+def test_the_system_steps_tick_from_the_machine(paths):
+    rows = by_id(paths)
+    assert not rows["realtime"]["done"] and not rows["interface"]["done"]
+    SYSTEM.update(rt=98, cards={"3-1.2": "Scarlett 2i2 USB"})
+    rows = by_id(paths)
+    assert rows["realtime"]["done"] and rows["realtime"]["detail"] == "allowed (priority up to 98)"
+    assert rows["interface"]["detail"] == "Scarlett 2i2 USB on USB"
+
+
+def test_the_sound_check_ticks_from_the_doctor_heard_flag(paths):
+    assert not by_id(paths)["soundcheck"]["done"]
+    onboarding.set_heard(-17.5, paths)
+    row = by_id(paths)["soundcheck"]
+    assert row["done"] and "-17.5 dBFS" in row["detail"] and row["action"] == "doctor"
+
+
+def test_cameras_youtube_and_tone3000_tick_from_their_files(paths):
+    write(paths.angles, json.dumps([{"name": "fretboard", "kind": "srt", "port": 9001}]))
+    write(paths.youtube / "client_secret.json", "{}")
+    rows = by_id(paths)
+    assert rows["cameras"]["done"] and rows["cameras"]["detail"] == "1 camera"
+    assert not rows["youtube"]["done"] and "sign in once" in rows["youtube"]["detail"]
+    write(paths.youtube / "token.json", "{}")
+    write(paths.t3k, json.dumps({"access_token": "SECRET-NEVER-SHOWN"}))
+    rows = by_id(paths)
+    assert rows["youtube"]["done"] and rows["tone3000"]["done"]
+    assert "SECRET" not in json.dumps(rows), "a token's value is never read out"
+
+
+def test_a_skipped_step_is_settled_and_next_moves_on(paths):
+    onboarding.set_skipped("realtime", True, paths)
+    rows = onboarding.steps(paths)
+    assert by_id(paths)["realtime"]["skipped"] and [s["id"] for s in rows if s["next"]] == ["interface"]
+    assert onboarding.summary(rows)["skipped"] == 1
+    for make in ARTEFACTS[1:]:
+        make(paths)
+    rows = onboarding.steps(paths)
+    assert onboarding.summary(rows)["complete"] and onboarding.summary(rows)["done"] == 9
+    onboarding.set_skipped("realtime", False, paths)
+    assert not onboarding.summary(onboarding.steps(paths))["complete"]
+    realtime(paths)
+    onboarding.set_skipped("realtime", True, paths)
+    assert not by_id(paths)["realtime"]["skipped"], "a done step is never shown as skipped"
+
+
+def test_the_first_run_lands_on_setup_once_and_never_for_a_played_rig(qapp, paths):
+    gs = GetStarted(paths=paths, phones=lambda: 0)
+    assert gs.firstRun
+    gs.setOpen(True)
+    assert onboarding.flags(paths)["seen"] and not gs.firstRun
+    played = onboarding.Paths(fcb=paths.fcb.with_name("other.json"), guitars=paths.guitars, records=paths.records,
+                              section=paths.section, remote_cache=paths.remote_cache)
+    pedal(played)
+    assert not onboarding.first_run(onboarding.steps(played), played), "the owner's rig: the pedal is set up"
+
+
+def test_the_bridge_skips_and_counts(qapp, paths):
+    gs = GetStarted(paths=paths, phones=lambda: 0)
+    gs.setSkipped("cameras", True)
+    assert gs.skipped == 1 and [g["title"] for g in gs.groups] == ["TO PLAY", "TO LEARN", "TO FILM", "MORE"]

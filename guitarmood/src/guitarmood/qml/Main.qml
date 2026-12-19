@@ -1011,6 +1011,8 @@ Window {
         onClose: win.guitarsOpen = false
     }
 
+    HelpLayer { anchors.fill: parent; onOpenPanel: name => win[name + "Open"] = true }  // the doctor's banner and sheet, over everything (HelpLayer.qml)
+
     // ------------------------------------------------------------------ start / stop / error
     Rectangle {
         anchors.fill: parent

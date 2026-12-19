@@ -1,0 +1,1698 @@
+[
+ {
+  "id": "healthy",
+  "simulated": "nothing wrong, playing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "healthy-quiet",
+  "simulated": "nothing wrong, not playing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -75.0,
+   "in_db": -24.0,
+   "out_db": -90.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "rig-error",
+  "simulated": "rigd failed to start",
+  "facts": {
+   "engine": "error",
+   "rig_running": false,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": "rigd crashed",
+   "engine_detail": "rigd did not come up \u2014 journalctl --user -u rigd"
+  },
+  "cause": "rig_error",
+  "action": "restart",
+  "before": "named"
+ },
+ {
+  "id": "rig-down",
+  "simulated": "rigd exited while live",
+  "facts": {
+   "engine": "live",
+   "rig_running": false,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": "the rig exited (SEGV)"
+  },
+  "cause": "rig_down",
+  "action": "restart",
+  "before": "no"
+ },
+ {
+  "id": "scarlett-unplugged",
+  "simulated": "the Scarlett pulled from USB mid-song",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": false,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": false,
+    "out": false
+   },
+   "capture": {
+    "found": false
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "bad",
+    "detail": "Scarlett 2i2 USB dropped off USB 4 s ago"
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "interface",
+  "action": "",
+  "before": "named"
+ },
+ {
+  "id": "no-interface",
+  "simulated": "started with no interface plugged in",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": false,
+    "name": "",
+    "known": false
+   },
+   "links": {
+    "guitar_in": false,
+    "out": false
+   },
+   "capture": {
+    "found": false
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "interface",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "guitar-unlinked",
+  "simulated": "nothing feeds the rig's guitar input",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": false,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": "rigd found no guitar port to link"
+  },
+  "cause": "guitar_link",
+  "action": "relink",
+  "before": "no"
+ },
+ {
+  "id": "out-unlinked",
+  "simulated": "the rig's output reaches nothing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": false
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "out_link",
+  "action": "relink",
+  "before": "no"
+ },
+ {
+  "id": "input-muted",
+  "simulated": "Input 2 muted in PipeWire's mixer",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": true,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -120.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "input_muted",
+  "action": "open_input",
+  "before": "no"
+ },
+ {
+  "id": "input-low",
+  "simulated": "Input 2 at 2 % in the mixer",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 0.02
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -58.0,
+   "in_db": -24.0,
+   "out_db": -80.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "input_muted",
+  "action": "open_input",
+  "before": "no"
+ },
+ {
+  "id": "tuner",
+  "simulated": "SW10's tuner mute on while playing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": true,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "tuner",
+  "action": "tuner_off",
+  "before": "named"
+ },
+ {
+  "id": "exp-b-heel-playing",
+  "simulated": "EXP B at the heel while playing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": null,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "volume",
+  "action": "",
+  "before": "symptom"
+ },
+ {
+  "id": "exp-b-heel-idle",
+  "simulated": "EXP B at the heel, not playing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": null,
+   "in_peak": -75.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "volume",
+  "action": "",
+  "before": "symptom"
+ },
+ {
+  "id": "tuner-and-heel",
+  "simulated": "tuner on and EXP B at the heel",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": true,
+   "volume_db": null,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "tuner",
+  "action": "tuner_off",
+  "before": "named"
+ },
+ {
+  "id": "silent-stuck",
+  "simulated": "guitar in, nothing out, nothing else wrong",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 1,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "silence",
+  "action": "restart",
+  "before": "symptom"
+ },
+ {
+  "id": "silent-preset",
+  "simulated": "silent after a preset that didn't load",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -96.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "warn",
+    "detail": "Eruption didn't load: TONE3000 logged nothing in 2.5 s"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "silence",
+  "action": "reload_preset",
+  "before": "named"
+ },
+ {
+  "id": "router-down",
+  "simulated": "the FCB router died",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": false,
+   "journal": "",
+   "router_detail": "OSError: ALSA client gone"
+  },
+  "cause": "router",
+  "action": "reconnect_pedal",
+  "before": "named"
+ },
+ {
+  "id": "fcb-unplugged",
+  "simulated": "the FCB's USB MIDI cable out",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": false,
+   "router": true,
+   "journal": "",
+   "fcb_detail": "plug in the FCB1010's USB MIDI cable"
+  },
+  "cause": "fcb",
+  "action": "",
+  "before": "named"
+ },
+ {
+  "id": "crackles-browser",
+  "simulated": "51 drops, Firefox at 188 % CPU",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 51,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [
+    [
+     "firefox",
+     188
+    ],
+    [
+     "rigd",
+     23
+    ]
+   ],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "crackles",
+  "action": "",
+  "before": "symptom"
+ },
+ {
+  "id": "crackles-hot",
+  "simulated": "12 drops, CPU at 96 \u00b0C and throttling",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 12,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 96.0,
+   "throttled": true,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "crackles",
+  "action": "",
+  "before": "symptom"
+ },
+ {
+  "id": "crackles-load",
+  "simulated": "8 drops, the rig at 93 % of the cycle",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 8,
+   "load": 93,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "crackles",
+  "action": "raise_buffer",
+  "before": "symptom"
+ },
+ {
+  "id": "graph-quantum",
+  "simulated": "something forced quantum 1024, 3 drops",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 3,
+   "load": 45,
+   "quantum": 1024,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "graph",
+  "action": "reset_quantum",
+  "before": "no"
+ },
+ {
+  "id": "near-limit",
+  "simulated": "no drops yet, the rig at 92 %",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 92,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "load",
+  "action": "raise_buffer",
+  "before": "no"
+ },
+ {
+  "id": "preset-failed",
+  "simulated": "a preset didn't load, not playing",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -75.0,
+   "in_db": -24.0,
+   "out_db": -90.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "warn",
+    "detail": "Satan didn't load: TONE3000 logged nothing in 2.5 s"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "preset",
+  "action": "reload_preset",
+  "before": "named"
+ },
+ {
+  "id": "disk-low",
+  "simulated": "0.8 GB free",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "bad",
+    "free_gb": 0.8
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "disk",
+  "action": "",
+  "before": "named"
+ },
+ {
+  "id": "usb-hub",
+  "simulated": "hub resets above the Scarlett",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "warn",
+    "detail": "The USB hub above Scarlett 2i2 USB was reset (40 s ago)"
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "usb",
+  "action": "",
+  "before": "named"
+ },
+ {
+  "id": "hot",
+  "simulated": "CPU at 97 \u00b0C, no drops yet",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -18.0,
+   "in_db": -24.0,
+   "out_db": -20.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 97.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "hot",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "input-silent-asked",
+  "simulated": "guitar cable out, the owner opens the doctor",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -85.0,
+   "in_db": -24.0,
+   "out_db": -95.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": "",
+   "asked": true
+  },
+  "cause": "input_silent",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "input-silent-unasked",
+  "simulated": "guitar cable out, nobody asked",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": -85.0,
+   "in_db": -24.0,
+   "out_db": -95.0,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "demo-no-interface",
+  "simulated": "view only, no interface",
+  "facts": {
+   "engine": "demo",
+   "rig_running": false,
+   "interface": {
+    "present": false,
+    "name": "",
+    "known": false
+   },
+   "links": {},
+   "capture": {},
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "interface",
+  "action": "",
+  "before": "no"
+ },
+ {
+  "id": "combo-unplugged-crackles-heel",
+  "simulated": "Scarlett out, 20 drops before, EXP B at the heel",
+  "facts": {
+   "engine": "live",
+   "rig_running": true,
+   "interface": {
+    "present": false,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": false,
+    "out": false
+   },
+   "capture": {
+    "found": false
+   },
+   "tuner": false,
+   "volume_db": null,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 20,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": true,
+   "journal": ""
+  },
+  "cause": "interface",
+  "action": "",
+  "before": "named"
+ },
+ {
+  "id": "combo-down-router",
+  "simulated": "rigd exited, so did the router",
+  "facts": {
+   "engine": "live",
+   "rig_running": false,
+   "interface": {
+    "present": true,
+    "name": "Scarlett 2i2 USB",
+    "known": true
+   },
+   "links": {
+    "guitar_in": true,
+    "out": true
+   },
+   "capture": {
+    "found": true,
+    "muted": false,
+    "volume": 1.0
+   },
+   "tuner": false,
+   "volume_db": 0.0,
+   "in_peak": null,
+   "in_db": null,
+   "out_db": null,
+   "silences": 0,
+   "xruns": 0,
+   "load": 45,
+   "quantum": 512,
+   "rig_quantum": 512,
+   "temp": 65.0,
+   "throttled": false,
+   "top": [],
+   "preset": {
+    "level": "ok",
+    "detail": "Loaded: Eruption"
+   },
+   "disk": {
+    "level": "ok",
+    "free_gb": 40.0
+   },
+   "usb": {
+    "level": "ok",
+    "detail": ""
+   },
+   "fcb": true,
+   "router": false,
+   "journal": ""
+  },
+  "cause": "rig_down",
+  "action": "restart",
+  "before": "no"
+ }
+]

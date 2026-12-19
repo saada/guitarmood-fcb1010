@@ -1,0 +1,57 @@
+fault,doctor_open,rep,named,ms,headline
+tuner (board),0,0,1,929,Tuner mute is on: press SW10
+tuner (board),0,1,1,148,Tuner mute is on: press SW10
+tuner (board),0,2,1,631,Tuner mute is on: press SW10
+tuner (board),0,3,1,536,Tuner mute is on: press SW10
+tuner (board),1,0,1,548,Tuner mute is on: press SW10
+tuner (board),1,1,1,348,Tuner mute is on: press SW10
+tuner (board),1,2,1,297,Tuner mute is on: press SW10
+tuner (board),1,3,1,92,Tuner mute is on: press SW10
+EXP B heel (board),0,0,1,579,EXP B is at the heel: rock it forward
+EXP B heel (board),0,1,1,634,EXP B is at the heel: rock it forward
+EXP B heel (board),0,2,1,745,EXP B is at the heel: rock it forward
+EXP B heel (board),0,3,1,107,EXP B is at the heel: rock it forward
+EXP B heel (board),1,0,1,317,EXP B is at the heel: rock it forward
+EXP B heel (board),1,1,1,507,EXP B is at the heel: rock it forward
+EXP B heel (board),1,2,1,998,EXP B is at the heel: rock it forward
+EXP B heel (board),1,3,1,654,EXP B is at the heel: rock it forward
+crackles (health),0,0,1,493,Crackles: 12 drops in the last minute
+crackles (health),0,1,1,171,Crackles: 12 drops in the last minute
+crackles (health),0,2,1,52,Crackles: 12 drops in the last minute
+crackles (health),0,3,1,763,Crackles: 12 drops in the last minute
+crackles (health),1,0,1,732,Crackles: 12 drops in the last minute
+crackles (health),1,1,1,421,Crackles: 12 drops in the last minute
+crackles (health),1,2,1,542,Crackles: 12 drops in the last minute
+crackles (health),1,3,1,600,Crackles: 12 drops in the last minute
+rig error (engine),0,0,1,387,The rig didn't start
+rig error (engine),0,1,1,239,The rig didn't start
+rig error (engine),0,2,1,480,The rig didn't start
+rig error (engine),0,3,1,996,The rig didn't start
+rig error (engine),1,0,1,352,The rig didn't start
+rig error (engine),1,1,1,658,The rig didn't start
+rig error (engine),1,2,1,429,The rig didn't start
+rig error (engine),1,3,1,316,The rig didn't start
+guitar unlinked (pw-link),0,0,1,2214,The guitar isn't patched into the rig
+guitar unlinked (pw-link),0,1,1,3042,The guitar isn't patched into the rig
+guitar unlinked (pw-link),0,2,1,4339,The guitar isn't patched into the rig
+guitar unlinked (pw-link),0,3,1,4166,The guitar isn't patched into the rig
+guitar unlinked (pw-link),1,0,1,1545,The guitar isn't patched into the rig
+guitar unlinked (pw-link),1,1,1,72,The guitar isn't patched into the rig
+guitar unlinked (pw-link),1,2,1,656,The guitar isn't patched into the rig
+guitar unlinked (pw-link),1,3,1,607,The guitar isn't patched into the rig
+Scarlett unplugged (sysfs),0,0,1,2734,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),0,1,1,1685,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),0,2,1,4079,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),0,3,1,3005,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),1,0,1,1951,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),1,1,1,359,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),1,2,1,1329,The Scarlett 2i2 is unplugged
+Scarlett unplugged (sysfs),1,3,1,2224,The Scarlett 2i2 is unplugged
+input muted (pw-dump),0,0,1,463,The guitar input is muted
+input muted (pw-dump),0,1,1,5234,The guitar input is muted
+input muted (pw-dump),0,2,1,1078,The guitar input is muted
+input muted (pw-dump),0,3,1,1740,The guitar input is muted
+input muted (pw-dump),1,0,1,2275,The guitar input is muted
+input muted (pw-dump),1,1,1,1986,The guitar input is muted
+input muted (pw-dump),1,2,1,21,The guitar input is muted
+input muted (pw-dump),1,3,1,1075,The guitar input is muted

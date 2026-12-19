@@ -42,6 +42,28 @@ UiModal {
         return level === "bad" ? Ui.c.red : level === "warn" ? Ui.c.orange : level === "ok" ? Ui.c.green : Ui.c.dark_foreground
     }
 
+    Rectangle {  // the doctor's verdict first: this log explains the past, the doctor names what to do now
+        readonly property var d: typeof doctor !== "undefined" ? doctor : null
+        readonly property color hue: !d ? Ui.c.green : d.level === "stop" ? Ui.c.red : d.level === "warn" ? Ui.c.orange : Ui.c.green
+        visible: !!d
+        Layout.fillWidth: true
+        implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapS
+        radius: Ui.radiusM
+        color: Qt.alpha(hue, 0.12)
+        border.width: Ui.line; border.color: hue
+        RowLayout {
+            id: verdictRow
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
+            spacing: Ui.gapS
+            UiText {
+                Layout.fillWidth: true
+                role: "bodyLarge"; font.bold: true
+                text: parent.parent.d ? (parent.parent.d.level === "stop" ? "■ " : parent.parent.d.level === "warn" ? "▲ " : "● ") + parent.parent.d.headline : ""
+                color: parent.parent.hue
+            }
+            UiButton { size: "s"; text: "OPEN THE DOCTOR"; tone: "accent"; onClicked: { parent.parent.d.setOpen(true); panel.close() } }
+        }
+    }
     UiText {
         Layout.fillWidth: true
         visible: !Ui.short

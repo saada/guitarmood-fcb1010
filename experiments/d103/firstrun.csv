@@ -1,0 +1,15 @@
+item,before_place,before_in_app_list,before_auto_tick,after_place,after_auto_tick,after_button
+real-time audio,README + a terminal,no,no,SETUP step 1 (the command on screen),yes (RLIMIT_RTPRIO),no (a terminal command: shown selectable)
+audio interface,README,no,no,SETUP step 2,yes (USB sound cards in sysfs),no (plug it in: CHECK AGAIN)
+FCB1010,banner / F,yes,yes,SETUP step 3,yes,PEDAL SETUP
+guitar,G / GET STARTED,yes,yes,SETUP step 4,yes,GUITARS
+sound check,nowhere,no,no,SETUP step 5,yes (the doctor hears guitar in and rig out),OPEN THE DOCTOR
+song,GET STARTED,yes,yes,SETUP step 6,yes,STUDIO
+backing,GET STARTED,yes,yes,SETUP step 7,yes,STUDIO
+section,GET STARTED,yes,yes,SETUP step 8,yes,STUDIO
+scored pass,GET STARTED,yes,yes,SETUP step 9,yes,LEARN
+cameras,SHORTS > CAMERAS,no,no,SETUP step 10,yes (angles.json),CAMERAS
+kept Take,GET STARTED,yes,yes,SETUP step 11,yes,LEARN
+YouTube sign-in,TAKES + a CLI walkthrough,no,no,SETUP step 12,yes (a saved sign-in),TAKES
+phone,SHORTS > PHONE,yes,yes,SETUP step 13,yes,PHONE
+TONE3000,VIBE > Connect,no,no,SETUP step 14,yes (its sign-in file holds a token),VIBE

@@ -38,7 +38,8 @@ What each panel shows:
                   cached beat grid (no beat tracking runs)
   pipeline        every song from imported to public (d75's thirteen stages + the long one)
   progress        PROGRESS: trends and bests from the pass log
-  getstarted      GET STARTED: steps ticked from these files (pedal set up, guitars, songs, Takes)
+  getstarted      SETUP: the checklist ticked from these files (pedal set up, guitars, songs, Takes); real-time
+                  and the USB sound cards are this machine's own (D103)
   history         42 undoable changes: Sections, guitars, tab fixes and VIBE installs (some undone)
   drops           30 drops, cuts, USB trouble, graph changes and silences over three days
   fcb             the FCB setup guide's first step (the setup is done; `rig.py ports` lists MIDI ports)
@@ -50,6 +51,9 @@ What each panel shows:
   search          search with an empty query (every preset)
   search-query    search for "satan" (four presets)
   setlist         the SETLIST sheet (L): every bank, the current one lit (Main.qml, D93)
+  doctor          the DOCTOR sheet on SIMULATED live facts (doctor-crackles.json): 51 drops with Firefox at
+                  188 % CPU, a low disk, the chain and every check (D103)
+  doctor-stop     the board under the doctor's stage banner: the guitar not patched into the rig (D103)
 
 Not covered by env (read only, harmless): the Omarchy theme (~/.local/state/omarchy), the tuner's A4
 setting (~/.config/guitarmood/tuner.json), the machine's journals, USB sysfs and pw-top (the health
@@ -189,10 +193,34 @@ def panels(root):
     out["learn"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(LEARN_LOG))}')}"}
     out["film-bank"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(FILM_LOG))}')}"}
     out["pitch"] = {"GUITARMOOD_PANEL": "pitch"}  # the PITCH SHIFT sheet (D99)
+    # DOCTOR (audit #11): SIMULATED facts laid over the live ones (doctor_bridge: GUITARMOOD_DOCTOR_FACTS)
+    out["doctor"] = {"GUITARMOOD_PANEL": "doctor", "GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "crackles")}
+    out["doctor-stop"] = {"GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "unlinked")}  # the board under a stage banner
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch"]
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop"]
     return {k: out[k] for k in order if k in out}
+
+
+DOCTOR_FACTS = {  # SIMULATED: what the doctor would read on a live rig (doctor.py's facts)
+    "crackles": {"engine": "live", "rig_running": True, "interface": {"present": True, "name": "Scarlett 2i2 USB", "known": True},
+                 "links": {"guitar_in": True, "out": True}, "capture": {"found": True, "muted": False, "volume": 1.0},
+                 "tuner": False, "volume_db": 0.0, "in_peak": -17.8, "in_db": -24.1, "out_db": -19.5, "xruns": 51, "load": 62,
+                 "quantum": 512, "rig_quantum": 512, "temp": 95.2, "throttled": False,
+                 "top": [["firefox", 188], ["Web Content", 96], ["rigd", 23]], "preset": {"level": "ok", "detail": "Loaded: Eruption"},
+                 "disk": {"level": "warn", "free_gb": 3.2}, "fcb": True, "router": True, "journal": ""},
+    "unlinked": {"engine": "live", "rig_running": True, "interface": {"present": True, "name": "Scarlett 2i2 USB", "known": True},
+                 "links": {"guitar_in": False, "out": True}, "capture": {"found": True, "muted": False, "volume": 1.0},
+                 "tuner": False, "volume_db": 0.0, "in_peak": -18.0, "out_db": -96.0, "xruns": 0, "load": 41,
+                 "quantum": 512, "rig_quantum": 512, "temp": 64.0, "fcb": True, "router": True,
+                 "journal": "rigd found no guitar port to link"},
+}
+
+
+def _doctor_facts(p, name):
+    path = p["root"] / f"doctor-{name}.json"
+    _json(path, DOCTOR_FACTS[name])
+    return str(path)
 
 
 # ---------------------------------------------------------------- helpers
