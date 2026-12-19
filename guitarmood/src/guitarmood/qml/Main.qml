@@ -15,12 +15,11 @@ Window {
     readonly property var st: rig.state
     readonly property var status: rig.status
     readonly property var sw: st.switches
-    readonly property bool compact: width < 700 || height < 430
-    readonly property bool wide: !compact && width > height * 1.45
-    // Everything is sized in u, so the board fills whatever tile Hyprland gives it. Capped, so a
-    // big screen gets more room around the panels rather than ever larger ones.
-    readonly property real u: Math.min(1.6, compact ? Math.max(0.55, Math.min(width / 560, height / 380))
-                                                    : Math.max(0.45, Math.min(width / (wide ? 1760 : 1320), height / 820)))
+    // The old single factor, for the panels not yet on the responsive primitives (Ui.qml, D93): they
+    // still size in n * u. The board and the migrated panels use Ui's tokens instead.
+    readonly property bool compact: Ui.compact
+    readonly property bool wide: Ui.legacyWide
+    readonly property real u: Ui.u
     readonly property var active: sw.find(s => s.on && (s.kind === "scene" || s.kind === "song"))
     readonly property string engine: status.engine || "starting"
     readonly property var pitch: status.pitch
@@ -107,6 +106,9 @@ Window {
     }
 
     color: c.background
+    // The responsive tokens (Ui.qml, D93) follow the window: breakpoints, scale, type, spacing.
+    Binding { target: Ui; property: "width"; value: win.width }
+    Binding { target: Ui; property: "height"; value: win.height }
     // Palette values arrive as strings; typed colors expose .r/.g/.b for tints.
     readonly property color yellow: c.yellow
     readonly property color engineColor: engineHue()
@@ -178,244 +180,222 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
 
-    // ------------------------------------------------------------------ full board
+    // a bank in the setlist: its record, name and tagline; one click loads it
+    component SetlistRow: Rectangle {
+        id: srow
+        property var bank: ({})
+        property bool dense: false
+        signal picked()
+        implicitHeight: Math.max(Ui.touch, dense ? Ui.dp(48) : Ui.dp(64))
+        radius: Ui.radiusM
+        color: bank.current ? Ui.c.selection : rowHit.containsMouse ? Ui.c.lighter_background : "transparent"
+        border.width: bank.current ? 2 * Ui.line : 0
+        border.color: Ui.c.accent
+        MouseArea {
+            id: rowHit
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: { rig.loadBank(srow.bank.number); srow.picked() }
+        }
+        RowLayout {
+            anchors { fill: parent; margins: Ui.gapS }
+            spacing: Ui.gapM
+            Image {  // the bank's record (its slot stays when there's none: the names line up)
+                Layout.preferredWidth: Math.min(parent.height, Ui.dp(46)); Layout.preferredHeight: Layout.preferredWidth
+                source: srow.bank.cover || ""
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true; smooth: true; mipmap: true
+                sourceSize.width: 128
+                opacity: !srow.bank.cover ? 0 : srow.bank.current ? 1 : 0.75
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                UiText {
+                    Layout.fillWidth: true
+                    role: "bodyLarge"
+                    font.bold: true
+                    text: srow.bank.name || srow.bank.title || ""
+                    color: srow.bank.current ? Ui.c.bright_foreground : Ui.c.foreground
+                }
+                UiText {
+                    Layout.fillWidth: true
+                    visible: srow.height >= Ui.dp(44)
+                    role: "caption"
+                    text: srow.bank.number + " · " + (srow.bank.tagline || srow.bank.subtitle || "")
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ the board (D93)
+    // One layout for every window, decided by Ui's breakpoints and the board's own room:
+    //   tiny (xs, or short and under 1100 wide): the sound in big type, the effect switches as chips,
+    //       SW1-5, UP/DOWN; no pedalboard
+    //   the setlist sits beside on a wide window (>= 1150), below the switches on a tall narrow one
+    //       (960x1080), and otherwise behind SETLIST (L) as a sheet
+    //   EXP A / B sit right of the switches when there's room, in a row under them on a tall narrow
+    //       window, and are left out otherwise (the pedals still work; only their readout goes)
+    // The pedalboard gets a slot of its own: the hero card's full width and pedalboardH tall
+    // (Pedalboard fills it and takes its unit from the slot's height, D92).
     Item {
+        id: board
         anchors.fill: parent
-        anchors.margins: 22 * win.u
-        visible: !win.compact
+        anchors.margins: Ui.margin
+        readonly property bool tiny: Ui.level === 0 || (Ui.short && width < 1100)
+        readonly property real setlistW: Math.max(Ui.dp(230), Math.min(Ui.dp(340), width * 0.22))
+        readonly property bool setlistBeside: Ui.wide && width >= 1150
+        readonly property real mainW: setlistBeside ? width - setlistW - Ui.gapXl : width
+        readonly property bool tall: !tiny && Ui.portrait && height >= 880
+        readonly property bool setlistBelow: !setlistBeside && tall
+        readonly property bool pedalsBeside: !tiny && mainW >= 1000
+        readonly property bool pedalsBelow: !pedalsBeside && tall
+        readonly property bool showRecord: !tiny && !Ui.short && height >= 680
+        readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), height * (Ui.short ? 0.24 : 0.25))))
 
         RowLayout {
             anchors.fill: parent
-            spacing: 22 * win.u
+            spacing: Ui.gapXl
 
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 18 * win.u
+                spacing: board.tiny ? Ui.gapS : Ui.gapM
 
-                // Top bar: the bank, then the rig's settings and status on the right.
-                RowLayout {
+                // ---------------------------------------------------- header: the bank, then the rig's buttons
+                // One row when the buttons fit beside the bank's name (keeping it 260 px), else they
+                // take a second row of their own, where they wrap.
+                GridLayout {
+                    id: header
                     Layout.fillWidth: true
-                    spacing: 16 * win.u
+                    readonly property bool inline: tools.natural <= width - badge.width - Ui.dp(260) - 2 * columnSpacing
+                    columns: inline ? 3 : 2
+                    columnSpacing: Ui.gapL
+                    rowSpacing: Ui.gapS
 
                     Rectangle {  // bank badge
-                        Layout.preferredWidth: 78 * win.u
-                        Layout.preferredHeight: 78 * win.u
-                        radius: 16 * win.u
+                        id: badge
+                        readonly property real side: board.tiny ? Ui.dp(46) : Ui.short ? Ui.dp(58) : Ui.dp(72)
+                        Layout.preferredWidth: side
+                        Layout.preferredHeight: side
+                        Layout.alignment: Qt.AlignVCenter
+                        radius: Ui.radiusL
                         gradient: Gradient {
                             GradientStop { position: 0; color: win.c.lighter_background }
                             GradientStop { position: 1; color: win.c.dark_background }
                         }
-                        border.width: Math.max(2, 2.5 * win.u)
+                        border.width: 2 * Ui.line
                         border.color: win.st.synced ? win.c.accent : win.c.muted
-                        Text {
-                            anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 6 * win.u }
-                            text: "BANK"
-                            color: win.c.dark_foreground
-                            font { family: rig.font; pixelSize: 11 * win.u; bold: true; letterSpacing: 2.5 * win.u }
-                        }
-                        Text {
-                            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 2 * win.u }
-                            text: win.st.synced ? win.st.bank : "?"
-                            color: win.c.accent
-                            font { family: rig.font; pixelSize: 50 * win.u; bold: true }
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: 0
+                            UiText {
+                                visible: !board.tiny
+                                Layout.alignment: Qt.AlignHCenter
+                                role: "label"; text: "BANK"
+                                font.pixelSize: Ui.minFont
+                            }
+                            UiText {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: win.st.synced ? win.st.bank : "?"
+                                color: win.c.accent
+                                font { pixelSize: Math.round(badge.side * (board.tiny ? 0.56 : 0.44)); bold: true }
+                                lineHeight: 0.9
+                            }
                         }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 2 * win.u
-                        Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 0
+                        UiText {
                             Layout.fillWidth: true
-                            text: win.st.name || win.st.title
-                            color: win.c.bright_foreground
-                            font { family: rig.font; pixelSize: 34 * win.u; bold: true }  // one size in every bank
-                            elide: Text.ElideRight
+                            role: "headline"
+                            font.pixelSize: board.tiny ? Ui.title : Ui.short ? Math.round(Ui.headline * 0.85) : Ui.headline
+                            text: win.st.name || win.st.title || ""
                         }
-                        Text {
+                        UiText {
                             Layout.fillWidth: true
-                            text: win.st.tagline || win.st.subtitle
-                            color: win.c.foreground
-                            font { family: rig.font; pixelSize: 16 * win.u }
-                            elide: Text.ElideRight
+                            role: board.tiny ? "caption" : "body"
+                            text: win.st.tagline || win.st.subtitle || ""
                         }
-                    }
-                    // The rig's buttons and status: one line when it fits, else they wrap onto a second
-                    // line, always leaving the bank's name some room (each sits centred in its slot).
-                    Item {
-                    Layout.preferredWidth: topChips.width
-                    Layout.minimumWidth: topChips.width
-                    Layout.maximumWidth: topChips.width
-                    // its height from the widths alone, as the Flow will wrap them (the Flow's own
-                    // implicitHeight lands mid-layout and makes the bar rearrange twice)
-                    implicitHeight: {
-                        const ws = [shortsBtn.width, vibeBtn.width, searchBtn.width, guitarChip.width, tuningPicker.width, statusPill.width]
-                        let lines = 1, x = 0
-                        for (const w of ws) {
-                            if (x > 0 && x + w > topChips.width + 0.5) { lines++; x = 0 }
-                            x += w + topChips.spacing
-                        }
-                        return lines * topChips.rowH + (lines - 1) * topChips.spacing
                     }
                     Flow {
-                        id: topChips
-                        readonly property real rowH: Math.max(shortsBtn.height, vibeBtn.height, searchBtn.height, guitarChip.height,
-                                                              tuningPicker.height, statusPill.height)
-                        readonly property real natural: shortsBtn.width + vibeBtn.width + searchBtn.width + guitarChip.width
-                                                        + tuningPicker.width + statusPill.width + 5 * spacing
-                        // the bar's width from the window, not from the layout (that would loop):
-                        // the margins, the setlist when shown, the bank badge, and 220 for the name
-                        readonly property real room: Math.max(0, win.width - 2 * 22 * win.u - (win.wide ? (340 + 22) * win.u : 0)
-                                                                 - 78 * win.u - 2 * 16 * win.u - 220 * win.u)
-                        width: Math.max(Math.min(natural, room), guitarChip.width, tuningPicker.width)
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 16 * win.u
-                    Item {
-                    width: shortsBtn.width; height: topChips.rowH
-                    Rectangle {  // SHORTS: the Section practice loops, song or Backing (S)
-                        id: shortsBtn
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: shortsRow.implicitWidth + 22 * win.u
-                        height: shortsRow.implicitHeight + 14 * win.u
-                        radius: 8 * win.u
-                        color: shortsHit.containsMouse ? win.c.lighter_background : Qt.alpha(win.c.cyan, 0.12)
-                        border.width: Math.max(1, win.u)
-                        border.color: win.c.cyan
-                        Row {
-                            id: shortsRow
-                            anchors.centerIn: parent
-                            spacing: 6 * win.u
-                            Text {
-                                text: "▶ SHORTS"
-                                color: win.c.cyan
-                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 1.5 * win.u }
-                            }
-                            Text {
-                                visible: rig.shorts.hear === "backing"
-                                text: "· BACKING"
-                                color: win.c.foreground
-                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 1.5 * win.u }
-                            }
+                        id: tools
+                        readonly property real natural: {
+                            let w = 0, n = 0
+                            for (let i = 0; i < children.length; i++)
+                                if (children[i].visible) { w += children[i].implicitWidth; n++ }
+                            return w + Math.max(0, n - 1) * spacing
                         }
-                        MouseArea { id: shortsHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.shortsOpen = true }
-                    }
-                    }
-                    Item {
-                    width: vibeBtn.width; height: topChips.rowH
-                    Rectangle {  // VIBE: new presets / albums / banks from a prompt (V)
-                        id: vibeBtn
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: vibeRow.implicitWidth + 22 * win.u
-                        height: vibeRow.implicitHeight + 14 * win.u
-                        radius: 8 * win.u
-                        readonly property bool busy: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running")
-                        readonly property bool ready: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "done")
-                        color: vibeHit.containsMouse ? win.c.lighter_background : Qt.alpha(win.c.magenta, 0.12)
-                        border.width: Math.max(1, win.u)
-                        border.color: win.c.magenta
-                        Row {
-                            id: vibeRow
-                            anchors.centerIn: parent
-                            spacing: 6 * win.u
-                            Text {
-                                text: "✦"; color: win.c.magenta; font { family: rig.font; pixelSize: 16 * win.u; bold: true }
-                                // while a vibe runs: one step a second (a smooth spin would redraw every frame for minutes)
-                                property int tick: 0
-                                rotation: tick * 45
-                                Timer { interval: 1000; repeat: true; running: vibeBtn.busy; onTriggered: parent.tick = (parent.tick + 1) % 8 }
-                            }
-                            Text {
+                        Layout.columnSpan: header.inline ? 1 : 2
+                        Layout.fillWidth: !header.inline
+                        Layout.preferredWidth: header.inline ? natural + 1 : -1
+                        Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                        spacing: Ui.gapS
+
+                        UiButton {  // SHORTS: the Section practice loops, song or Backing (S)
+                            icon: "▶"
+                            text: board.tiny ? "" : "SHORTS" + (rig.shorts.hear === "backing" ? " · BACKING" : "")
+                            tone: "cyan"; primary: true
+                            Accessible.name: "Shorts"
+                            onClicked: win.shortsOpen = true
+                        }
+                        UiButton {  // VIBE: new presets / albums / banks from a prompt (V)
+                            id: vibeBtn
+                            readonly property bool busy: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running")
+                            readonly property bool ready: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "done")
+                            property int tick: 0  // while a vibe runs: one step a second (a smooth spin would redraw every frame for minutes)
+                            icon: "✦"; iconRotation: tick * 45
+                            text: board.tiny ? "" : busy ? "VIBING" : ready ? "READY" : "VIBE"
+                            tone: "magenta"; primary: true
+                            Accessible.name: "Vibe"
+                            onClicked: win.vibeOpen = true
+                            Timer { interval: 1000; repeat: true; running: vibeBtn.busy; onTriggered: vibeBtn.tick = (vibeBtn.tick + 1) % 8 }
+                        }
+                        UiButton {  // search every bank (/ or Ctrl+K)
+                            icon: "⌕"; hint: "/"
+                            Accessible.name: "Search"
+                            onClicked: win.openSearch()
+                        }
+                        UiButton {  // the setlist, when it isn't on the board (L)
+                            visible: !board.setlistBeside && !board.setlistBelow
+                            icon: "☰"; text: board.tiny ? "" : "SETLIST"; hint: board.tiny ? "" : "L"
+                            Accessible.name: "Setlist"
+                            onClicked: win.setlistOpen = true
+                        }
+                        GuitarChip {
+                            guitars: rig.guitars; c: win.c; u: Ui.scale; fontFamily: rig.font
+                            showLabel: !board.tiny && !Ui.short
+                            onClicked: win.guitarsOpen = true
+                        }
+                        TuningPicker {
+                            pitch: win.pitch; pending: win.pendingSt; c: win.c; u: Ui.scale; fontFamily: rig.font
+                            showLabel: !board.tiny
+                            onStepped: d => win.retune(d)
+                            onReset: win.retuneTo(0)
+                        }
+                        Item {  // rig status (centred in a touch-high slot, like the buttons)
+                            implicitWidth: statusPill.implicitWidth
+                            implicitHeight: Ui.touch
+                            UiChip {
+                                id: statusPill
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: vibeBtn.busy ? "VIBING" : vibeBtn.ready ? "READY" : "VIBE"
-                                color: win.c.foreground
-                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 1.5 * win.u }
+                                width: parent.width
+                                text: "● " + win.engineText()
+                                hue: win.engineHue(); tone: "accent"; filled: true
                             }
                         }
-                        MouseArea { id: vibeHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.vibeOpen = true }
-                    }
-                    }
-                    Item {
-                    width: searchBtn.width; height: topChips.rowH
-                    Rectangle {  // search every bank (/ or Ctrl+K)
-                        id: searchBtn
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: searchRow.implicitWidth + 22 * win.u
-                        height: searchRow.implicitHeight + 14 * win.u
-                        radius: 8 * win.u
-                        color: searchHit.containsMouse ? win.c.lighter_background : "transparent"
-                        border.width: Math.max(1, win.u)
-                        border.color: win.c.selection
-                        Row {
-                            id: searchRow
-                            anchors.centerIn: parent
-                            spacing: 8 * win.u
-                            Text { text: "⌕"; color: win.c.accent; font { family: rig.font; pixelSize: 18 * win.u; bold: true } }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "/"
-                                color: win.c.foreground
-                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 1.5 * win.u }
-                            }
-                        }
-                        MouseArea { id: searchHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.openSearch() }
-                    }
-                    }
-                    Item {
-                    width: guitarChip.width; height: topChips.rowH
-                    GuitarChip {
-                        id: guitarChip
-                        anchors.verticalCenter: parent.verticalCenter
-                        guitars: rig.guitars; c: win.c; u: win.u; fontFamily: rig.font
-                        onClicked: win.guitarsOpen = true
-                    }
-                    }
-                    Item {
-                    width: tuningPicker.width; height: topChips.rowH
-                    TuningPicker {
-                        id: tuningPicker
-                        anchors.verticalCenter: parent.verticalCenter
-                        pitch: win.pitch; pending: win.pendingSt; c: win.c; u: win.u; fontFamily: rig.font
-                        onStepped: d => win.retune(d)
-                        onReset: win.retuneTo(0)
-                    }
-                    }
-                    Item {
-                    width: statusPill.width; height: topChips.rowH
-                    Rectangle {  // rig status pill
-                        id: statusPill
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: pillRow.implicitWidth + 26 * win.u
-                        height: pillRow.implicitHeight + 14 * win.u
-                        radius: height / 2
-                        color: Qt.rgba(win.engineColor.r, win.engineColor.g, win.engineColor.b, 0.15)
-                        border.width: Math.max(1, win.u)
-                        border.color: win.engineHue()
-                        Row {
-                            id: pillRow
-                            anchors.centerIn: parent
-                            spacing: 8 * win.u
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 10 * win.u; height: width; radius: width / 2
-                                color: win.engineHue()
-                            }
-                            Text {
-                                text: win.engineText()
-                                color: win.engineHue()
-                                font { family: rig.font; pixelSize: 14 * win.u; bold: true; letterSpacing: 1.5 * win.u }
-                            }
-                        }
-                    }
-                    }
-                    }
                     }
                 }
 
-                // Now playing: the sound, the record it's after, and its signal path.
+                // ---------------------------------------------------- now playing: the sound, its record, its signal path
                 Rectangle {
                     id: heroCard
                     Layout.fillWidth: true
-                    Layout.preferredHeight: hero.implicitHeight + 30 * win.u
-                    radius: 18 * win.u
+                    Layout.preferredHeight: hero.implicitHeight + 2 * hero.pad
+                    radius: Ui.radiusL
                     readonly property color hh: win.hueFor(win.active)
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
@@ -423,78 +403,63 @@ Window {
                         GradientStop { position: 0.55; color: win.c.lighter_background }
                         GradientStop { position: 1; color: win.c.dark_background }
                     }
-                    border.width: Math.max(1, win.u)
+                    border.width: Ui.line
                     border.color: win.c.selection
                     Rectangle {  // accent bar in the sound's colour
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 12 * win.u }
-                        width: 5 * win.u; radius: width / 2
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Ui.gapM }
+                        width: Math.max(3, Ui.dp(5)); radius: width / 2
                         color: parent.hh
                         opacity: win.active ? 1 : 0.3
                         Behavior on color { ColorAnimation { duration: 200 } }
                     }
                     ColumnLayout {
                         id: hero
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 32 * win.u; rightMargin: 20 * win.u }
-                        spacing: 8 * win.u
-                        RowLayout {
+                        readonly property real pad: board.tiny ? Ui.gapS : Ui.gapM
+                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: pad; leftMargin: Ui.gapXl + Ui.gapS }
+                        spacing: board.tiny ? Ui.gapXs : Ui.gapS
+
+                        RowLayout {  // NOW PLAYING, the preset's facts, and the last press
                             Layout.fillWidth: true
-                            spacing: 10 * win.u
-                            Text {
-                                text: win.st.synced ? "NOW PLAYING" : "PRESS A SCENE OR SONG"
-                                color: win.c.dark_foreground
-                                font { family: rig.font; pixelSize: 13 * win.u; bold: true; letterSpacing: 3 * win.u }
-                            }
-                            Repeater {
-                                model: win.st.facts
-                                Rectangle {
-                                    width: factText.implicitWidth + 18 * win.u
-                                    height: factText.implicitHeight + 8 * win.u
-                                    radius: height / 2
-                                    color: win.c.selection
-                                    Text {
-                                        id: factText
-                                        anchors.centerIn: parent
+                            visible: !board.tiny && !Ui.short
+                            spacing: Ui.gapM
+                            UiFitRow {
+                                Layout.fillWidth: true
+                                implicitHeight: Ui.label * 1.8
+                                UiText {
+                                    role: "label"
+                                    text: win.st.synced ? "NOW PLAYING" : "PRESS A SCENE OR SONG"
+                                    font.letterSpacing: 2.5 * Ui.scale
+                                }
+                                Repeater {
+                                    model: (win.st.facts || []).concat(win.shifted ? [win.pitch.name + " · pitch shifted"] : [])
+                                    UiChip {
+                                        required property var modelData
+                                        required property int index
                                         text: modelData
-                                        color: win.c.light_foreground
-                                        font { family: rig.font; pixelSize: 13 * win.u; bold: true }
+                                        outlined: false
+                                        tone: win.shifted && index === win.st.facts.length ? "warn" : "neutral"
+                                        filled: win.shifted && index === win.st.facts.length
                                     }
                                 }
                             }
-                            Rectangle {  // the rig is pitch shifted: say so next to the key
-                                visible: win.shifted
-                                width: shiftText.implicitWidth + 18 * win.u
-                                height: shiftText.implicitHeight + 8 * win.u
-                                radius: height / 2
-                                color: Qt.rgba(win.yellow.r, win.yellow.g, win.yellow.b, 0.18)
-                                border.width: Math.max(1, win.u)
-                                border.color: win.yellow
-                                Text {
-                                    id: shiftText
-                                    anchors.centerIn: parent
-                                    text: win.pitch ? win.pitch.name + " · pitch shifted" : ""
-                                    color: win.yellow
-                                    font { family: rig.font; pixelSize: 13 * win.u; bold: true }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                            Text {
+                            UiText {
+                                role: "caption"
                                 text: "last · " + win.st.last
-                                color: win.c.dark_foreground
                                 elide: Text.ElideLeft
                                 horizontalAlignment: Text.AlignRight
                                 Layout.fillWidth: true  // gives way first in a narrow window
-                                Layout.maximumWidth: Math.min(implicitWidth, 420 * win.u)
-                                font { family: rig.font; pixelSize: 13 * win.u }
+                                Layout.maximumWidth: Math.min(implicitWidth, Ui.dp(420))
                             }
                         }
-                        RowLayout {
+                        RowLayout {  // the record's cover and the sound
                             Layout.fillWidth: true
-                            spacing: 16 * win.u
+                            spacing: Ui.gapL
                             Rectangle {  // the record's cover (its slot stays when there's none: nothing jumps)
+                                visible: !board.tiny
                                 opacity: win.st.cover ? 1 : 0
-                                Layout.preferredWidth: 84 * win.u; Layout.preferredHeight: 84 * win.u
-                                color: "#000"; radius: 5 * win.u
-                                border.width: Math.max(1, win.u); border.color: Qt.rgba(0, 0, 0, 0.6)
+                                Layout.preferredWidth: Ui.short ? Ui.dp(56) : Ui.dp(84); Layout.preferredHeight: Layout.preferredWidth
+                                color: "#000"; radius: Ui.radiusS * 0.8
+                                border.width: Ui.line; border.color: Qt.rgba(0, 0, 0, 0.6)
                                 Image {
                                     anchors { fill: parent; margins: 1 }
                                     source: win.st.cover || ""
@@ -505,206 +470,234 @@ Window {
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 4 * win.u
-                                Text {
+                                spacing: 0
+                                UiText {
                                     Layout.fillWidth: true
-                                    text: win.active ? win.active.label : (win.st.synced ? "—" : "?")
-                                    color: win.active ? win.c.bright_foreground : win.c.muted
-                                    font { family: rig.font; pixelSize: 46 * win.u; bold: true }
-                                    elide: Text.ElideRight
+                                    role: "display"
+                                    font.pixelSize: board.tiny ? Ui.headline : Ui.short ? Math.round(Ui.display * 0.8) : Ui.display
+                                    text: win.st.tuning ? "TUNER" : win.active ? win.active.label : (win.st.synced ? "—" : "?")
+                                    color: win.st.tuning ? win.c.yellow : win.active ? win.c.bright_foreground : win.c.muted
                                 }
-                                Text {
+                                UiText {
                                     Layout.fillWidth: true
                                     visible: text.length > 0
+                                    role: board.tiny ? "body" : "bodyLarge"
                                     text: win.st.reference || ""
-                                    color: win.c.foreground
-                                    font { family: rig.font; pixelSize: 16 * win.u }
-                                    elide: Text.ElideRight
                                 }
                             }
                         }
-                        Pedalboard {
+                        Flow {  // tiny: the effect switches as chips, in place of the pedalboard
                             Layout.fillWidth: true
-                            Layout.topMargin: 6 * win.u
-                            chain: win.st.chain; c: win.c; u: win.u; fontFamily: rig.font
-                            pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
-                            onVibe: kind => win.openVibe(kind, "")
-                            onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
-                        }
-                        // the record's own rig, which the pedalboard above stands in for: one line, so the
-                        // card is the same height in every bank (the rest of the line is clipped)
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 24 * win.u
-                            clip: true
-                            opacity: win.st.record ? 1 : 0
-                        Row {
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 6 * win.u
-                            Text {
-                                text: "THE RECORD"
-                                color: win.c.dark_foreground
-                                font { family: rig.font; pixelSize: 12 * win.u; bold: true; letterSpacing: 2.5 * win.u }
-                                topPadding: 3 * win.u
-                            }
-                            Text {
-                                visible: !!win.st.record && !!win.st.record.guitar
-                                text: win.st.record ? win.st.record.guitar + " ›" : ""
-                                color: win.c.light_foreground
-                                font { family: rig.font; pixelSize: 13 * win.u; bold: true }
-                                topPadding: 2 * win.u
-                            }
+                            visible: board.tiny
+                            spacing: Ui.gapS
                             Repeater {
-                                model: win.st.record ? win.st.record.chain : []
-                                Rectangle {
-                                    // documented = solid; reported = dashed-ish (dim border); inferred = dim and italic
-                                    readonly property string sure: modelData.sure || "inferred"
-                                    width: rc.implicitWidth + 16 * win.u
-                                    height: rc.implicitHeight + 6 * win.u
-                                    radius: 6 * win.u
-                                    color: sure === "documented" ? win.c.selection : "transparent"
-                                    border.width: Math.max(1, win.u)
-                                    border.color: sure === "documented" ? win.c.selection : win.c.muted
-                                    opacity: sure === "inferred" ? 0.7 : 1
-                                    Text {
-                                        id: rc
-                                        anchors.centerIn: parent
-                                        text: modelData.name + (modelData.detail ? " · " + modelData.detail : "") + (parent.sure === "documented" ? "" : parent.sure === "reported" ? " ?" : " ~")
-                                        color: parent.sure === "documented" ? win.c.light_foreground : win.c.foreground
-                                        font { family: rig.font; pixelSize: 12 * win.u; italic: parent.sure === "inferred" }
-                                    }
+                                model: win.sw.filter(s => s.kind === "toggle")
+                                UiChip {
+                                    required property var modelData
+                                    text: modelData.sw + " " + modelData.label + (modelData.known ? "" : " ?")
+                                    hue: win.hueFor(modelData)
+                                    checked: modelData.on
+                                    bold: modelData.on
+                                    clickable: true
+                                    onClicked: rig.pressSwitch(modelData.sw)
                                 }
                             }
-                            Text {
-                                visible: !!win.st.record && !!win.st.record.right
-                                text: win.st.record && win.st.record.right ? "  ·  2nd guitar: " + win.st.record.right.chain.map(x => x.name).join(" › ") : ""
-                                color: win.c.dark_foreground
-                                font { family: rig.font; pixelSize: 12 * win.u }
-                                topPadding: 3 * win.u
+                        }
+                        Item {  // the pedalboard's slot: it fills this (see the size contract above)
+                            id: pedalSlot
+                            objectName: "pedalboardSlot"
+                            visible: !board.tiny
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: board.pedalboardH
+                            Layout.topMargin: Ui.gapXs
+                            Pedalboard {
+                                anchors.fill: parent
+                                chain: win.st.chain; c: win.c; u: Ui.scale; fontFamily: rig.font  // its unit comes from the slot's height (D92)
+                                pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
+                                onVibe: kind => win.openVibe(kind, "")
+                                onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
                             }
                         }
+                        // the record's own rig, which the pedalboard above stands in for: one line, as
+                        // many of its pieces as fit (whole ones), so the card is one height in every bank
+                        UiFitRow {
+                            Layout.fillWidth: true
+                            visible: board.showRecord && !!win.st.record
+                            implicitHeight: Ui.caption * 2
+                            spacing: Ui.gapXs
+                            UiText { role: "label"; text: "THE RECORD"; font.pixelSize: Ui.caption; rightPadding: Ui.gapXs }
+                            Repeater {
+                                model: {
+                                    const r = win.st.record
+                                    if (!r) return []
+                                    const out = r.guitar ? [{ name: r.guitar + " ›", sure: "guitar" }] : []
+                                    return out.concat(r.chain || []).concat(r.right ? [{ name: "2nd guitar: " + r.right.chain.map(x => x.name).join(" › "), sure: "guitar" }] : [])
+                                }
+                                UiChip {
+                                    // documented = solid; reported = outlined "?"; inferred = dim "~"
+                                    required property var modelData
+                                    readonly property string sure: modelData.sure || "inferred"
+                                    size: "s"
+                                    text: modelData.name + (modelData.detail ? " · " + modelData.detail : "")
+                                          + (sure === "documented" || sure === "guitar" ? "" : sure === "reported" ? " ?" : " ~")
+                                    outlined: sure !== "documented" && sure !== "guitar"
+                                    bold: sure === "guitar"
+                                    opacity: sure === "inferred" ? 0.7 : 1
+                                }
+                            }
                         }
                     }
                 }
 
-                // The board, as it sits under your feet: SW6-10 + UP on top, SW1-5 + DOWN below,
-                // expression pedals on the right.
-                Item {
+                // ---------------------------------------------------- the board, as it sits under your feet
+                // SW1-5 (the effect switches SW6-9 are the gear on the pedalboard above, the tuner in
+                // the top bar), UP / DOWN, and the expression pedals at the right.
+                RowLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumHeight: board.tiny ? Ui.dp(64) : Ui.dp(84)
+                    spacing: Ui.gapM
 
-                    RowLayout {
-                        anchors.fill: parent
-                        spacing: 14 * win.u
-
-                        // SW1-5: the scenes or songs. The effect switches (SW6-9) are the gear on
-                        // the pedalboard above, and the tuner (SW10) is in the top bar.
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            spacing: 14 * win.u
-                            Repeater {
-                                model: win.sw.slice(0, 5)
-                                SwitchTile {
-                                    Layout.fillWidth: true; Layout.fillHeight: true
-                                    Layout.preferredWidth: 100; Layout.preferredHeight: 100
-                                    s: modelData; u: win.u; hue: win.hueFor(modelData); pulse: win.st.presses
-                                    opacity: win.st.tuning ? 0.35 : 1
-                                    // an empty switch: ask VIBE for a song to put there
-                                    onClicked: modelData.kind === "empty" ? win.openVibe("song", win.st.bank + "," + modelData.sw)
-                                                                          : rig.pressSwitch(modelData.sw)
-                                }
+                    UiGrid {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        minCell: board.tiny ? 76 : 104  // five in a row, like the pedal, down to a 640 px tile
+                        maxColumns: 5
+                        columnSpacing: Ui.gapM
+                        Repeater {
+                            model: win.sw.slice(0, 5)
+                            SwitchTile {
+                                required property var modelData
+                                Layout.fillWidth: true; Layout.fillHeight: true
+                                Layout.minimumHeight: Ui.dp(56)
+                                s: modelData; hue: win.hueFor(modelData); pulse: win.st.presses
+                                opacity: win.st.tuning ? 0.35 : 1
+                                // an empty switch: ask VIBE for a song to put there
+                                onClicked: modelData.kind === "empty" ? win.openVibe("song", win.st.bank + "," + modelData.sw)
+                                                                      : rig.pressSwitch(modelData.sw)
                             }
-                            ColumnLayout {
-                                Layout.fillHeight: true
-                                Layout.preferredWidth: 130 * win.u
-                                spacing: 14 * win.u
-                                BankStep {
-                                    Layout.fillWidth: true; Layout.fillHeight: true
-                                    up: true; target: win.st.up; u: win.u
-                                    onClicked: if (target) rig.loadBank(target.number)
-                                }
-                                BankStep {
-                                    Layout.fillWidth: true; Layout.fillHeight: true
-                                    up: false; target: win.st.down; u: win.u
-                                    onClicked: if (target) rig.loadBank(target.number)
-                                }
-                            }
-                        }
-                        Pedal {
-                            Layout.fillHeight: true
-                            Layout.preferredWidth: 104 * win.u
-                            name: "EXP A"; p: rig.pedals.expA; u: win.u; hue: win.c.magenta
-                        }
-                        Pedal {
-                            Layout.fillHeight: true
-                            Layout.preferredWidth: 104 * win.u
-                            name: "EXP B"; p: rig.pedals.expB; u: win.u; hue: win.c.accent
                         }
                     }
-
+                    ColumnLayout {
+                        visible: !board.pedalsBelow
+                        Layout.fillHeight: true
+                        Layout.fillWidth: false  // its BankSteps fill it; it mustn't take the tiles' width
+                        Layout.preferredWidth: board.tiny ? Ui.dp(120) : Ui.dp(140)
+                        spacing: Ui.gapM
+                        BankStep {
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            up: true; target: win.st.up
+                            onClicked: if (target) rig.loadBank(target.number)
+                        }
+                        BankStep {
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            up: false; target: win.st.down
+                            onClicked: if (target) rig.loadBank(target.number)
+                        }
+                    }
+                    Pedal {
+                        visible: board.pedalsBeside
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: Ui.dp(104)
+                        name: "EXP A"; p: rig.pedals.expA; hue: win.c.magenta
+                    }
+                    Pedal {
+                        visible: board.pedalsBeside
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: Ui.dp(104)
+                        name: "EXP B"; p: rig.pedals.expB; hue: win.c.accent
+                    }
+                }
+                RowLayout {  // a tall narrow window: UP / DOWN and the pedals in a row of their own
+                    visible: board.pedalsBelow
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Ui.dp(160)
+                    spacing: Ui.gapM
+                    BankStep {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        up: true; target: win.st.up
+                        onClicked: if (target) rig.loadBank(target.number)
+                    }
+                    BankStep {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        up: false; target: win.st.down
+                        onClicked: if (target) rig.loadBank(target.number)
+                    }
+                    Pedal {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        name: "EXP A"; p: rig.pedals.expA; hue: win.c.magenta
+                    }
+                    Pedal {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        name: "EXP B"; p: rig.pedals.expB; hue: win.c.accent
+                    }
+                }
+                ColumnLayout {  // a tall narrow window: the setlist under the board, two banks a row
+                    visible: board.setlistBelow
+                    Layout.fillWidth: true
+                    spacing: Ui.gapS
+                    UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
+                    UiGrid {
+                        Layout.fillWidth: true
+                        minCell: 280; maxColumns: 2
+                        columnSpacing: Ui.gapM; rowSpacing: Ui.gapXs
+                        Repeater {
+                            model: win.st.banks
+                            SetlistRow { required property var modelData; bank: modelData; dense: true; Layout.fillWidth: true }
+                        }
+                    }
                 }
 
-                // Until the pedal is set up (the one-time flash): the guide, offered, not forced.
+                // ---------------------------------------------------- until the pedal is set up (the one-time flash): offered, not forced
                 Rectangle {
                     Layout.fillWidth: true
                     visible: !!fcbSetup && !fcbSetup.state.done
-                    implicitHeight: setupRow.implicitHeight + 16 * win.u
-                    radius: 10 * win.u
+                    implicitHeight: setupRow.implicitHeight + 2 * Ui.gapXs
+                    radius: Ui.radiusM
                     color: Qt.alpha(win.c.yellow, 0.12)
-                    border.width: Math.max(1, win.u); border.color: win.c.yellow
+                    border.width: Ui.line; border.color: win.c.yellow
                     RowLayout {
                         id: setupRow
-                        anchors { fill: parent; leftMargin: 14 * win.u; rightMargin: 8 * win.u }
-                        spacing: 12 * win.u
-                        Text { Layout.fillWidth: true; elide: Text.ElideRight
-                               text: "<b>New FCB1010?</b> Put GuitarMood's layout on it, once: a five-minute guide."
-                               textFormat: Text.StyledText; color: win.c.bright_foreground; font { family: rig.font; pixelSize: 14 * win.u } }
-                        Text { text: "ALREADY DONE"; color: win.c.dark_foreground; font { family: rig.font; pixelSize: 12 * win.u; bold: true }
-                               MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: fcbSetup.markDone() } }
-                        Rectangle {
-                            implicitWidth: setupLabel.implicitWidth + 24 * win.u; implicitHeight: setupLabel.implicitHeight + 12 * win.u
-                            radius: 7 * win.u; color: Qt.alpha(win.c.yellow, 0.3); border.width: Math.max(1, win.u); border.color: win.c.yellow
-                            Text { id: setupLabel; anchors.centerIn: parent; text: "SET UP THE PEDAL"; color: win.c.bright_foreground
-                                   font { family: rig.font; pixelSize: 12 * win.u; bold: true; letterSpacing: 0.8 * win.u } }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.fcbOpen = true }
-                        }
+                        anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapXs }
+                        spacing: Ui.gapS
+                        UiText { Layout.fillWidth: true
+                                 text: "<b>New FCB1010?</b> Put GuitarMood's layout on it, once: a five-minute guide."
+                                 textFormat: Text.StyledText; color: win.c.bright_foreground }
+                        UiButton { size: "s"; text: "ALREADY DONE"; onClicked: fcbSetup.markDone() }
+                        UiButton { size: "s"; text: "SET UP THE PEDAL"; tone: "warn"; primary: true; onClicked: win.fcbOpen = true }
                     }
                 }
 
-                // Footer: the FCB link and how to turn the rig off.
+                // ---------------------------------------------------- footer: the FCB link, warnings, health, keys
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 16 * win.u
-                    Rectangle {  // GET STARTED, until its steps are done (or the chip is hidden)
+                    spacing: Ui.gapM
+                    UiChip {  // GET STARTED, until its steps are done (or the chip is hidden)
                         visible: !!getStarted && getStarted.chip
-                        implicitWidth: gsLabel.implicitWidth + 20 * win.u; implicitHeight: gsLabel.implicitHeight + 8 * win.u
-                        radius: height / 2
-                        color: Qt.alpha(win.c.accent, gsArea.containsMouse ? 0.32 : 0.18)
-                        border.width: Math.max(1, win.u); border.color: win.c.accent
-                        Text { id: gsLabel; anchors.centerIn: parent
-                               text: "GET STARTED " + (getStarted ? getStarted.done + "/" + getStarted.total : "")
-                               color: win.c.bright_foreground; font { family: rig.font; pixelSize: 12 * win.u; bold: true; letterSpacing: 0.8 * win.u } }
-                        MouseArea { id: gsArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.getStartedOpen = true }
+                        clickable: true
+                        tone: "accent"; filled: true
+                        text: board.tiny ? "? " + (getStarted ? getStarted.done + "/" + getStarted.total : "")
+                                         : "GET STARTED " + (getStarted ? getStarted.done + "/" + getStarted.total : "")
+                        onClicked: win.getStartedOpen = true
                     }
-                    Text {
+                    UiText {
                         // No router = the pedal does not reach the rig: the loudest thing in the footer.
+                        role: "caption"
                         text: win.status.router === false ? "● FCB ROUTER DOWN: the pedal is not reaching the rig · " + (win.status.routerDetail || "")
                               : win.status.fcb === false ? "● FCB1010 not connected: " + win.status.fcbDetail
                               : win.status.fcb ? "● FCB1010 connected" + (win.status.router ? " · routed" : "") : "● waiting for the FCB1010"
                         color: win.status.router === false || win.status.fcb === false ? win.c.red
                                : win.status.fcb ? win.c.green : win.c.dark_foreground
                         font.bold: win.status.router === false
-                        font { family: rig.font; pixelSize: 14 * win.u }
-                        elide: Text.ElideRight
                         Layout.fillWidth: true
                         Layout.maximumWidth: implicitWidth
-                        Layout.minimumWidth: Math.min(implicitWidth, 220 * win.u)
+                        Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(board.tiny ? 90 : 170))
                     }
-                    Text {
+                    UiText {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: Math.min(implicitWidth, 380 * win.u)
+                        Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(board.tiny ? 80 : 260))
+                        Layout.preferredWidth: implicitWidth
+                        role: "caption"
                         text: win.status.warning ? "⚠ " + win.status.warning
                               : win.status.routerWarning ? "⚠ " + win.status.routerWarning
                               : health.state.warning ? "⚠ " + health.state.warning
@@ -712,212 +705,113 @@ Window {
                               : win.pitchLine() || win.status.detail || ""
                         color: win.status.warning || win.status.routerWarning || health.state.warning || (win.pitch && win.pitch.phase === "error") ? win.c.orange
                                : win.pitch && win.pitch.phase === "applying" ? win.yellow : win.c.dark_foreground
-                        font { family: rig.font; pixelSize: 14 * win.u }
-                        elide: Text.ElideRight
                     }
                     Row {  // the health strip: audio dropouts and load, did the preset load, disk
                         id: healthStrip
                         readonly property var h: health.state
                         property string hover: ""  // a dot's detail while the mouse is on it
-                        function hue(level) { return level === "bad" ? win.c.red : level === "warn" ? win.c.orange
-                                                     : level === "ok" ? win.c.green : win.c.dark_foreground }
-                        spacing: 12 * win.u
+                        function tone(level) { return level === "bad" ? "bad" : level === "warn" ? "orange" : level === "ok" ? "good" : "dark_foreground" }
+                        spacing: Ui.gapXs
                         visible: (h.rig && h.rig.level !== "off") || (h.disk && h.disk.level !== "ok")
                                  || (h.usb && h.usb.level !== "ok") || h.logged > 0
                         Repeater {
                             model: [
                                 { k: "audio", t: healthStrip.h.audio && healthStrip.h.audio.load !== null && healthStrip.h.audio.load !== undefined
-                                                 ? "AUDIO " + healthStrip.h.audio.load + "%" + (healthStrip.h.audio.xruns ? " · " + healthStrip.h.audio.xruns + " drop" : "") : "AUDIO" },
+                                                 ? "AUDIO " + healthStrip.h.audio.load + "%" + (healthStrip.h.audio.xruns && !board.tiny ? " · " + healthStrip.h.audio.xruns + " drop" : "") : "AUDIO" },
                                 { k: "usb", t: "USB" },
                                 { k: "preset", t: "PRESET" },
                                 { k: "disk", t: healthStrip.h.disk && healthStrip.h.disk.free_gb !== undefined ? "DISK " + Math.round(healthStrip.h.disk.free_gb) + " GB" : "DISK" }
                             ]
-                            Text {
+                            UiChip {
                                 required property var modelData
                                 readonly property var part: healthStrip.h[modelData.k] || {}
                                 visible: modelData.k === "disk" || healthStrip.h.rig.level !== "off"
                                          || (modelData.k === "usb" && part.level !== "ok")
                                 text: "● " + modelData.t
-                                color: healthStrip.hue(part.level)
-                                font { family: rig.font; pixelSize: 12 * win.u; bold: part.level === "bad" }
-                                HoverHandler { onHoveredChanged: healthStrip.hover = hovered ? (parent.part.detail || "") : "" }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.dropsOpen = true }
+                                tone: healthStrip.tone(part.level)
+                                outlined: false
+                                bold: part.level === "bad"
+                                size: "s"
+                                clickable: true
+                                onHoveredChanged: healthStrip.hover = hovered ? (part.detail || "") : ""
+                                onClicked: win.dropsOpen = true
                             }
                         }
-                        Text {  // the log: what happened today, one click (or D) away
+                        UiChip {  // the log: what happened today, one click (or D) away
                             visible: (healthStrip.h.logged || 0) > 0
                             text: "LOG " + healthStrip.h.logged
-                            color: win.c.dark_foreground
-                            font { family: rig.font; pixelSize: 12 * win.u; underline: true }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.dropsOpen = true }
+                            outlined: false; bold: false; size: "s"
+                            clickable: true
+                            onClicked: win.dropsOpen = true
                         }
                     }
-                    Text {  // the key hints give way first when the footer is crowded
-                        text: "click a pedal or press 1–0 · ↑↓ bank · [ ] tuning · T tuner · G guitars · / search · V vibe · F pedal setup · D drops · H history · Ctrl+Z undo · ? get started · close to stop the rig"
-                        color: win.c.dark_foreground
-                        font { family: rig.font; pixelSize: 14 * win.u }
+                    UiKeyHints {  // whole hints, most useful first: they give way when the footer is crowded
                         Layout.fillWidth: true
-                        Layout.preferredWidth: implicitWidth
+                        Layout.preferredWidth: Ui.dp(900)
                         Layout.minimumWidth: 0
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideLeft
+                        alignRight: true
+                        hints: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "bank" }, { k: "/", t: "search" },
+                                { k: "T", t: "tuner" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "tuning" }, { k: "V", t: "vibe" },
+                                { k: "S", t: "shorts" }].concat(board.setlistBeside || board.setlistBelow ? [] : [{ k: "L", t: "setlist" }])
+                               .concat([{ k: "D", t: "drops" }, { k: "H", t: "history" }, { k: "Ctrl+Z", t: "undo" },
+                                        { k: "F", t: "pedal setup" }, { k: "?", t: "get started" }, { k: "close", t: "stops the rig" }])
                     }
                 }
             }
 
-            // Setlist: every bank on the board, current one lit (wide tiles only).
+            // ---------------------------------------------------- setlist: every bank, the current one lit (a wide window)
             ColumnLayout {
-                visible: win.wide
-                Layout.preferredWidth: 340 * win.u
-                Layout.maximumWidth: 340 * win.u
+                visible: board.setlistBeside
+                Layout.preferredWidth: board.setlistW
+                Layout.maximumWidth: board.setlistW
                 Layout.fillHeight: true
-                spacing: 8 * win.u
-                Text {
-                    text: "SETLIST"
-                    color: win.c.dark_foreground
-                    font { family: rig.font; pixelSize: 15 * win.u; bold: true; letterSpacing: 3 * win.u }
-                }
-                Repeater {
+                spacing: Ui.gapS
+                UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
+                UiList {
+                    id: setlist
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    // rows share the height there is (up to 82 px each), and scroll once they'd go under a touch
+                    readonly property real rowH: Math.max(Ui.touch, Ui.dp(48),
+                                                          Math.min(Ui.dp(82), (height - spacing * Math.max(0, count - 1)) / Math.max(1, count)))
+                    readonly property int count: win.st.banks ? win.st.banks.length : 0
                     model: win.st.banks
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.maximumHeight: 82 * win.u
-                        radius: 10 * win.u
-                        color: modelData.current ? win.c.selection : rowHit.containsMouse ? win.c.lighter_background : "transparent"
-                        border.width: modelData.current ? Math.max(1, 2 * win.u) : 0
-                        border.color: win.c.accent
-                        MouseArea {
-                            id: rowHit
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: rig.loadBank(modelData.number)
-                        }
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 8 * win.u
-                            spacing: 12 * win.u
-                            Image {  // the bank's record
-                                Layout.preferredWidth: 46 * win.u; Layout.preferredHeight: 46 * win.u
-                                source: modelData.cover || ""
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true; smooth: true; mipmap: true
-                                sourceSize.width: 128
-                                opacity: !modelData.cover ? 0 : modelData.current ? 1 : 0.75  // keep the slot: numbers line up
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.name || modelData.title
-                                    color: modelData.current ? win.c.bright_foreground : win.c.foreground
-                                    font { family: rig.font; pixelSize: 19 * win.u; bold: true }
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.number + " · " + (modelData.tagline || modelData.subtitle)
-                                    color: win.c.dark_foreground
-                                    font { family: rig.font; pixelSize: 13 * win.u }
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
+                    delegate: SetlistRow {
+                        required property var modelData
+                        width: ListView.view.width
+                        height: setlist.rowH
+                        bank: modelData
                     }
                 }
             }
         }
     }
 
-    // ------------------------------------------------------------------ compact tile
-    ColumnLayout {
+    // ------------------------------------------------------------------ the setlist, as a sheet (L): when it isn't on the board
+    property bool setlistOpen: false
+    UiModal {
+        id: setlistSheet
+        objectName: "setlistSheet"
         anchors.fill: parent
-        anchors.margins: 16 * win.u
-        visible: win.compact
-        spacing: 8 * win.u
-
-        RowLayout {
+        visible: win.setlistOpen
+        title: "SETLIST"
+        subtitle: "Every bank on the board: pick one to load its SW1"
+        maxWidth: 900
+        fitContent: true
+        onClose: win.setlistOpen = false
+        UiGrid {
             Layout.fillWidth: true
-            spacing: 12 * win.u
-            Text {
-                text: win.st.synced ? win.st.bank : "?"
-                color: win.c.accent
-                font { family: rig.font; pixelSize: 44 * win.u; bold: true }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                Text {
-                    Layout.fillWidth: true
-                    text: win.st.name || win.st.title
-                    color: win.c.bright_foreground
-                    font { family: rig.font; pixelSize: 22 * win.u; bold: true }
-                    elide: Text.ElideRight
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: win.st.subtitle
-                    color: win.c.foreground
-                    font { family: rig.font; pixelSize: 14 * win.u }
-                    elide: Text.ElideRight
-                }
-            }
-            Rectangle {
-                width: 14 * win.u; height: width; radius: width / 2
-                color: win.engineHue()
-            }
-        }
-        Text {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            verticalAlignment: Text.AlignVCenter
-            text: win.st.tuning ? "TUNER" : win.active ? win.active.label.toUpperCase() : "—"
-            color: win.st.tuning ? win.c.yellow : win.hueFor(win.active)
-            font { family: rig.font; pixelSize: 80 * win.u; bold: true }
-            fontSizeMode: Text.Fit
-            minimumPixelSize: 16
-        }
-        Flow {
-            Layout.fillWidth: true
-            spacing: 8 * win.u
-            TuningPicker {
-                pitch: win.pitch; pending: win.pendingSt; c: win.c; u: win.u; fontFamily: rig.font
-                showLabel: false
-                onStepped: d => win.retune(d)
-                onReset: win.retuneTo(0)
-            }
-            GuitarChip {
-                guitars: rig.guitars; c: win.c; u: win.u; fontFamily: rig.font
-                showLabel: false
-                onClicked: win.guitarsOpen = true
-            }
-        }
-        Flow {
-            Layout.fillWidth: true
-            spacing: 8 * win.u
+            minCell: 300; maxColumns: 2
+            rowSpacing: Ui.gapXs
             Repeater {
-                model: win.sw.filter(s => s.kind === "toggle")
-                Rectangle {
-                    width: chip.implicitWidth + 20 * win.u
-                    height: chip.implicitHeight + 10 * win.u
-                    radius: height / 2
-                    readonly property color hue: win.hueFor(modelData)
-                    color: modelData.on ? Qt.rgba(hue.r, hue.g, hue.b, 0.22) : "transparent"
-                    border.width: Math.max(1, win.u)
-                    border.color: modelData.on ? hue : win.c.selection
-                    Text {
-                        id: chip
-                        anchors.centerIn: parent
-                        text: modelData.sw + " " + modelData.label + (modelData.known ? "" : " ?")
-                        color: modelData.on ? win.c.bright_foreground : win.c.dark_foreground
-                        font { family: rig.font; pixelSize: 15 * win.u; bold: modelData.on }
-                    }
-                }
+                model: win.st.banks
+                SetlistRow { required property var modelData; bank: modelData; Layout.fillWidth: true; onPicked: win.setlistOpen = false }
             }
         }
     }
+    Shortcut { sequence: "L"; enabled: !win.typing && !win.studioOpen; onActivated: win.setlistOpen = !win.setlistOpen }
+    Shortcut { sequence: "Escape"; enabled: win.setlistOpen; onActivated: win.setlistOpen = false }
+
 
     // ------------------------------------------------------------------ vibe
     VibePanel {
@@ -980,7 +874,6 @@ Window {
     HistoryPanel {
         anchors.fill: parent
         visible: win.historyOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onClose: win.historyOpen = false
     }
 
@@ -1043,18 +936,20 @@ Window {
         property string text: ""
         readonly property bool bad: /dropped|didn't start|isn't reaching|failed|couldn't/i.test(text)
         readonly property bool best: /New best/.test(text)  // a personal best (progress.best_news, D72)
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 * win.u }
-        width: Math.min(parent.width - 40 * win.u, toastText.implicitWidth + 40 * win.u)
-        height: toastText.implicitHeight + 22 * win.u
-        radius: 10 * win.u
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Ui.dp(40) }
+        width: Math.min(parent.width - 2 * Ui.margin, toastText.implicitWidth + 2 * Ui.gapXl)
+        height: toastText.height + 2 * Ui.gapM
+        radius: Ui.radiusM
         visible: opacity > 0
         opacity: 0
         z: 50
         color: bad ? Qt.alpha(win.c.red, 0.92) : Qt.alpha(win.c.background, 0.95)
-        border.width: Math.max(1, 2 * win.u); border.color: bad ? win.c.bright_red : best ? win.c.green : win.c.cyan
+        border.width: 2 * Ui.line; border.color: bad ? win.c.bright_red : best ? win.c.green : win.c.cyan
         Behavior on opacity { NumberAnimation { duration: 180 } }
-        Text { id: toastText; anchors.centerIn: parent; text: toast.text; color: toast.bad ? win.c.darker_background : win.c.bright_foreground
-               font { family: rig.font; pixelSize: 17 * win.u; bold: true } }
+        Text { id: toastText; anchors.centerIn: parent; width: parent.width - 2 * Ui.gapXl; text: toast.text
+               horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight
+               color: toast.bad ? win.c.darker_background : win.c.bright_foreground
+               font { family: Ui.font; pixelSize: Ui.bodyLarge; bold: true } }
         Timer { id: toastTimer; interval: toast.bad ? 7000 : 4000; onTriggered: toast.opacity = 0 }
         Connections {
             target: rig
@@ -1116,16 +1011,17 @@ Window {
         anchors.fill: parent
         visible: win.engine === "starting" || win.engine === "stopping" || win.engine === "error"
         color: Qt.rgba(win.dim.r, win.dim.g, win.dim.b, 0.88)
-        Column {
+        MouseArea { anchors.fill: parent }  // the board under it waits
+        ColumnLayout {
             anchors.centerIn: parent
-            width: parent.width * 0.8
-            spacing: 18 * win.u
+            width: Math.min(parent.width - 2 * Ui.margin, Ui.dp(900))
+            spacing: Ui.gapL
             Rectangle {  // a slow spinner, only while starting or stopping
-                anchors.horizontalCenter: parent.horizontalCenter
+                Layout.alignment: Qt.AlignHCenter
                 visible: win.engine !== "error"
-                width: 54 * win.u; height: width; radius: width / 2
+                implicitWidth: Ui.dp(54); implicitHeight: implicitWidth; radius: width / 2
                 color: "transparent"
-                border.width: Math.max(2, 5 * win.u)
+                border.width: Math.max(2, Ui.dp(5))
                 border.color: win.c.selection
                 Rectangle {
                     width: parent.border.width * 1.6; height: width; radius: width / 2
@@ -1140,20 +1036,21 @@ Window {
                     running: win.engine === "starting" || win.engine === "stopping"
                 }
             }
-            Text {
-                width: parent.width
+            UiText {
+                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
+                role: "headline"
                 text: win.engineText()
                 color: win.engineHue()
-                font { family: rig.font; pixelSize: 34 * win.u; bold: true; letterSpacing: 3 * win.u }
+                font.letterSpacing: 3 * Ui.scale
             }
-            Text {
-                width: parent.width
+            UiText {
+                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
+                role: "bodyLarge"
                 wrapMode: Text.WordWrap
+                maximumLineCount: Ui.short ? 4 : 10
                 text: (win.status.detail || "") + (win.engine === "error" ? "\n\nClose the window to quit." : "")
-                color: win.c.foreground
-                font { family: rig.font; pixelSize: 20 * win.u }
             }
         }
     }

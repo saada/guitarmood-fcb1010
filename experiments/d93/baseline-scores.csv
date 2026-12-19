@@ -1,0 +1,23 @@
+panel,score,hard,soft,sizes,worst_size,top_rules
+board,12.8,750,15,10,800x500,font-small:579 small-target:101 escapes-box:68 overlap:9 clipped:8
+cameras,29.1,416,37,10,800x500,small-target:233 font-small:216 action-hidden:2 text-overflow:1 overlap:1
+drops,32.5,441,2,10,800x500,font-small:419 small-target:12 clipped:6 text-overflow:6
+fcb,42.2,137,8,10,800x500,font-small:93 small-target:42 clipped:8 action-hidden:1 no-close:1
+film,36.0,274,8,10,800x500,font-small:237 small-target:35 escapes-box:10
+getstarted,43.1,331,14,10,800x500,font-small:261 small-target:84
+guitars,50.0,117,12,10,800x500,font-small:72 small-target:57
+history,36.5,464,17,10,800x500,font-small:374 small-target:106 escapes-box:1
+notes,0.0,5942,32,10,1920x540,small-target:2799 font-small:2762 escapes-box:382 clipped:21 overlap:8 off-window:2
+phone,92.3,15,2,10,800x500,font-small:12 small-target:4 off-window:1
+pipeline,28.0,589,38,10,800x500,font-small:441 small-target:185 action-hidden:1
+plan,54.0,114,4,10,800x500,font-small:112 small-target:6
+progress,36.0,486,15,10,800x500,font-small:411 small-target:90
+search,52.6,204,12,10,800x500,font-small:200 no-close:10 small-target:5 clipped:1
+search-query,69.3,59,12,10,800x500,font-small:56 no-close:10 small-target:5
+short,26.3,320,16,10,800x500,font-small:255 small-target:81
+short-confirm,26.3,332,17,10,800x500,font-small:261 small-target:88
+shorts,35.7,562,131,10,800x500,font-small:450 small-target:243
+studio,21.8,741,30,10,800x500,font-small:471 small-target:215 off-window:62 clipped:21 action-hidden:2
+takes,30.0,642,38,10,800x500,font-small:396 small-target:276 action-hidden:7 off-window:1
+tuner,38.4,180,32,10,800x500,font-small:173 small-target:22 no-close:10 font-large:6 escapes-box:1
+vibe,40.3,224,34,10,800x500,font-small:174 small-target:82 action-hidden:2

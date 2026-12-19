@@ -4,154 +4,119 @@ import QtQuick.Layouts
 // History: every change GuitarMood made, newest first, each one undoable (history.py, D69).
 // Sections and guitar profiles go back in place at once; a tone install is undone by a revert PR
 // and the same restart as an install.
-Rectangle {
+//
+// The reference migration onto the responsive primitives (D93, qml/README-UI.md): a UiModal (header
+// and actions always on screen, full-window on a small tile), its body a UiList of rows that put
+// their button under the text on a narrow window. No n * u sizes: Ui's tokens only.
+UiModal {
     id: panel
-    required property var c
-    required property real u
-    required property string fontFamily
+    objectName: "historyPanel"
     readonly property var rows: undoHistory ? undoHistory.entries : []
-    signal close()
+    readonly property bool busy: !!undoHistory && !!undoHistory.busy
 
-    color: Qt.alpha(c.darker_background, 0.94)
-    MouseArea { anchors.fill: parent }
+    title: "HISTORY"
+    subtitle: "Every change made here is kept, so any of them can be taken back"
+    maxWidth: 1000
+    scrollBody: false
     onVisibleChanged: if (visible && undoHistory) undoHistory.refresh()
+    footerText: undoHistory ? (undoHistory.busy || undoHistory.message || "") : ""
+    footerTone: undoHistory && undoHistory.busy ? "warn" : /couldn't|gone/i.test(footerText) ? "bad" : "good"
+    actions: [
+        UiButton { text: "Undo"; hint: "Ctrl+Z"; primary: true; tone: "accent"; action: true
+                   enabled: !!undoHistory && !!undoHistory.undoTitle && !panel.busy
+                   onClicked: undoHistory.undoLast() },
+        UiButton { text: "Redo"; hint: "Ctrl+Shift+Z"; action: true
+                   enabled: !!undoHistory && !!undoHistory.redoTitle && !panel.busy
+                   onClicked: undoHistory.redoLast() }
+    ]
+
+    component UndoButton: UiButton {  // a row's own undo (or redo)
+        property var entry: ({})
+        text: (entry.action || "") + (entry.kind === "tone" ? " · restarts the rig" : "")
+        enabled: !panel.busy
+        onClicked: undoHistory.undo(entry.id)
+    }
 
     function hue(kind) {
-        return kind === "section" ? c.cyan : kind === "guitar" ? c.green : kind === "tone" ? c.magenta : kind === "tab" ? c.yellow : kind === "knob" ? c.orange : c.foreground
+        return kind === "section" ? "info" : kind === "guitar" ? "good" : kind === "tone" ? "magic" : kind === "tab" ? "warn" : kind === "knob" ? "orange" : "neutral"
     }
 
-    component Btn: Rectangle {
-        id: btn
-        property string text
-        property bool live: true
-        signal hit()
-        implicitWidth: label.implicitWidth + 26 * panel.u
-        implicitHeight: label.implicitHeight + 14 * panel.u
-        radius: 8 * panel.u
-        opacity: live ? 1 : 0.4
-        color: area.containsMouse && live ? panel.c.lighter_background : "transparent"
-        border.width: Math.max(1, panel.u)
-        border.color: panel.c.selection
-        Text { id: label; anchors.centerIn: parent; text: btn.text; color: panel.c.foreground
-               font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 0.8 * panel.u } }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; enabled: btn.live
-                    cursorShape: Qt.PointingHandCursor; onClicked: btn.hit() }
+    UiText {
+        Layout.fillWidth: true
+        visible: !Ui.short
+        role: "caption"
+        wrapMode: Text.WordWrap
+        maximumLineCount: Ui.narrow ? 3 : 2
+        text: "Sections and guitars go back at once, and an undo can be redone. A tone from VIBE is undone by a "
+              + "pull request that reverts it, then the rig restarts on the presets from before, as after an install."
     }
-
-    Rectangle {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 60 * panel.u, 1000 * panel.u)
-        height: parent.height - 60 * panel.u
-        radius: 14 * panel.u
-        color: panel.c.background
-        border.width: Math.max(1, panel.u)
-        border.color: panel.c.selection
-
-        ColumnLayout {
-            anchors { fill: parent; margins: 22 * panel.u }
-            spacing: 12 * panel.u
+    UiText {
+        visible: panel.rows.length === 0
+        Layout.fillWidth: true
+        Layout.topMargin: Ui.gapXl
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        role: "bodyLarge"
+        color: Ui.c.dark_foreground
+        text: "Nothing yet. Saving a Section, calibrating a guitar or installing a tone from VIBE shows up here."
+    }
+    UiList {
+        id: list
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        model: panel.rows
+        delegate: Rectangle {
+            id: row
+            required property var modelData
+            readonly property string tone: panel.hue(modelData.kind)
+            width: ListView.view.width
+            height: body.implicitHeight + 2 * Ui.gapS
+            radius: Ui.radiusM
+            color: Ui.c.lighter_background
+            opacity: modelData.undone ? 0.55 : 1
+            border.width: Ui.line
+            border.color: Qt.alpha(Ui.tone(tone), modelData.undone ? 0.2 : 0.5)
 
             RowLayout {
-                Layout.fillWidth: true
-                spacing: 10 * panel.u
-                Text {
-                    text: "HISTORY"
-                    color: panel.c.bright_foreground
-                    font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 2 * panel.u }
+                id: body
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
+                spacing: Ui.gapM
+                UiChip {
+                    Layout.preferredWidth: Ui.dp(84)
+                    Layout.alignment: Qt.AlignTop
+                    text: row.modelData.label
+                    tone: row.tone; filled: true; size: "s"
                 }
-                Item { Layout.fillWidth: true }
-                Btn { text: "Undo  (Ctrl+Z)"; live: !!undoHistory && !!undoHistory.undoTitle && !undoHistory.busy
-                      onHit: undoHistory.undoLast() }
-                Btn { text: "Redo  (Ctrl+Shift+Z)"; live: !!undoHistory && !!undoHistory.redoTitle && !undoHistory.busy
-                      onHit: undoHistory.redoLast() }
-                Btn { text: "Close  (Esc)"; onHit: panel.close() }
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.WordWrap
-                text: "Every change made here is kept, so any of them can be taken back. Sections and guitars go back at once, "
-                      + "and an undo can be redone. A tone from VIBE is undone by a pull request that reverts it, then the rig "
-                      + "restarts on the presets from before, as after an install."
-                color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 13 * panel.u }
-            }
-            Text {
-                visible: !!undoHistory && !!(undoHistory.busy || undoHistory.message)
-                Layout.fillWidth: true; wrapMode: Text.WordWrap
-                text: undoHistory ? (undoHistory.busy || undoHistory.message) : ""
-                color: undoHistory && undoHistory.busy ? panel.c.yellow
-                     : /couldn't|gone/i.test(text) ? panel.c.red : panel.c.green
-                font { family: panel.fontFamily; pixelSize: 14 * panel.u; bold: true }
-            }
-            Rectangle { Layout.fillWidth: true; height: Math.max(1, panel.u); color: panel.c.selection }
-
-            Text {
-                visible: panel.rows.length === 0
-                Layout.fillWidth: true; Layout.topMargin: 30 * panel.u
-                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
-                text: "Nothing yet. Saving a Section, calibrating a guitar or installing a tone from VIBE shows up here."
-                color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 16 * panel.u }
-            }
-
-            Item {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 80 * panel.u
-                ScrollMark { flick: list; u: panel.u; color: panel.c.foreground; x: parent.width + 11 * panel.u - width / 2; height: parent.height }
-                ListView {
-                    id: list
-                    anchors.fill: parent
-                    clip: true
-                    spacing: 8 * panel.u
-                    model: panel.rows
-                    delegate: Rectangle {
-                        id: row
-                        required property var modelData
-                        width: list.width
-                        height: body.implicitHeight + 18 * panel.u
-                        radius: 10 * panel.u
-                        color: panel.c.lighter_background
-                        opacity: modelData.undone ? 0.55 : 1
-                        border.width: Math.max(1, panel.u)
-                        border.color: Qt.alpha(panel.hue(modelData.kind), modelData.undone ? 0.2 : 0.5)
-
-                        RowLayout {
-                            id: body
-                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 10 * panel.u }
-                            spacing: 14 * panel.u
-                            Rectangle {
-                                Layout.preferredWidth: 84 * panel.u
-                                implicitHeight: kind.implicitHeight + 6 * panel.u
-                                radius: 5 * panel.u
-                                color: Qt.alpha(panel.hue(row.modelData.kind), 0.22)
-                                Text { id: kind; anchors.centerIn: parent; text: row.modelData.label
-                                       color: panel.hue(row.modelData.kind)
-                                       font { family: panel.fontFamily; pixelSize: 11 * panel.u; bold: true; letterSpacing: 1.2 * panel.u } }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2 * panel.u
-                                Text {
-                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                    text: row.modelData.title
-                                    color: row.modelData.isUndo ? panel.c.foreground : panel.c.bright_foreground
-                                    font { family: panel.fontFamily; pixelSize: 15 * panel.u; bold: !row.modelData.isUndo
-                                           strikeout: row.modelData.undone }
-                                }
-                                Text {
-                                    text: row.modelData.when + "  ·  " + row.modelData.ago
-                                          + (row.modelData.pr ? "  ·  PR #" + row.modelData.pr : "")
-                                          + (row.modelData.undone ? "  ·  undone" : "")
-                                    color: panel.c.dark_foreground
-                                    font { family: panel.fontFamily; pixelSize: 12 * panel.u }
-                                }
-                            }
-                            Btn {
-                                visible: !!row.modelData.action
-                                text: row.modelData.action + (row.modelData.kind === "tone" ? "  ·  restarts the rig" : "")
-                                live: !!undoHistory && !undoHistory.busy
-                                onHit: undoHistory.undo(row.modelData.id)
-                            }
-                        }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Ui.gapXs / 2
+                    UiText {
+                        Layout.fillWidth: true
+                        role: "bodyLarge"
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 3
+                        text: row.modelData.title
+                        color: row.modelData.isUndo ? Ui.c.foreground : Ui.c.bright_foreground
+                        font.bold: !row.modelData.isUndo
+                        font.strikeout: !!row.modelData.undone
                     }
+                    UiText {
+                        Layout.fillWidth: true
+                        role: "caption"
+                        text: row.modelData.when + "  ·  " + row.modelData.ago
+                              + (row.modelData.pr ? "  ·  PR #" + row.modelData.pr : "")
+                              + (row.modelData.undone ? "  ·  undone" : "")
+                    }
+                    UndoButton {  // a narrow window: the button under the text
+                        entry: row.modelData
+                        visible: Ui.narrow && !!row.modelData.action
+                        Layout.maximumWidth: parent.width
+                    }
+                }
+                UndoButton {
+                    entry: row.modelData
+                    visible: !Ui.narrow && !!row.modelData.action
+                    Layout.maximumWidth: body.width * 0.4
                 }
             }
         }

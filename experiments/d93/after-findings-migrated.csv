@@ -1,0 +1,355 @@
+panel,size,rule,severity,label,type,name,x,y,w,h,within,detail
+board,640x400,elided,info,Who's Crying Now,UiText,,16,327.5,78,17.1,UiText<SwitchTile_QMLTYPE_163<UiGrid,Who's Crying Now
+board,640x400,elided,info,Sweet Child O' Mine,UiText,,119,327.5,78,17.1,UiText<SwitchTile_QMLTYPE_163<UiGrid,Sweet Child O' Mine
+board,640x400,elided,info,Crazy Train,UiText,,222,327.5,70.2,17.1,UiText<SwitchTile_QMLTYPE_163<UiGrid,Crazy Train
+board,640x400,elided,info,Master of Puppets,UiText,,324,327.5,78,17.1,UiText<SwitchTile_QMLTYPE_163<UiGrid,Master of Puppets
+board,640x400,elided,info,Modern Metal,UiText,,560,312,62.4,18,UiText<BankStep,Modern Metal
+board,640x400,elided,info,● FCB1010 connected,UiText,,9,370,85.7,15,UiText,● FCB1010 connected
+board,640x400,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,109,370,98.9,15,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,800x500,elided,info,Who's Crying Now,UiText,,24,339,92.3,58,UiText<SwitchTile_QMLTYPE_163<UiGrid,Who's Crying Now
+board,800x500,elided,info,Sweet Child O' Mine,UiText,,157,339,92.3,58,UiText<SwitchTile_QMLTYPE_163<UiGrid,Sweet Child O' Mine
+board,800x500,elided,info,Ozzy Osbourne · 1980,UiText,,290,401,93.6,36,UiText<SwitchTile_QMLTYPE_163<UiGrid,Ozzy Osbourne · 1980
+board,800x500,elided,info,Master of Puppets,UiText,,424,339,92.3,58,UiText<SwitchTile_QMLTYPE_163<UiGrid,Master of Puppets
+board,800x500,elided,info,Eruption,UiText,,557,367.3,92.3,29.5,UiText<SwitchTile_QMLTYPE_163<UiGrid,Eruption
+board,800x500,elided,info,● FCB1010 connected,UiText,,13,466,98.9,15,UiText,● FCB1010 connected
+board,800x500,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,123,466,158.3,15,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,960x1080,elided,info,last · Song: Eruption,UiText,,804.1,144,131.9,15,UiText,last · Song: Eruption
+board,960x1080,font-small,hard,THRESH,QQuickText,,555.8,314.7,36,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,DRIVE,QQuickText,,762,314.7,30,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,TONE,QQuickText,,798.7,314.7,24,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,LEVEL,QQuickText,,829.5,314.7,30,14,Knob<Pedalboard,7 px
+board,960x1080,elided,info,TS9 clean push,QQuickText,,762.8,348.5,95.9,22,Pedalboard,TS9 clean push
+board,960x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,1009.6,293.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,960x1080,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1163.1,412.8,115,16,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,960x1080,font-small,hard,TIME,QQuickText,,1315.8,314.7,24,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,FDBK,QQuickText,,1349.5,314.7,24,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,MIX,QQuickText,,1386.3,314.7,18,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,MIX,QQuickText,,1467.2,314.7,18,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,DECAY,QQuickText,,1501.7,314.7,30,14,Knob<Pedalboard,7 px
+board,960x1080,elided,info,Lexicon 480L Large Cha,QQuickText,,1446.7,370.5,99.7,15,Pedalboard,Lexicon 480L Large Cha
+board,960x1080,font-small,hard,VOL,QQuickText,,1601.7,389,18,14,Knob<Pedalboard,7 px
+board,960x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,1695.4,293.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,960x1080,elided,info,"right · 180 V, dimed 10",QQuickText,,1688.3,315.6,122.2,16,Pedalboard,"right · 180 V, dimed 10"
+board,960x1080,font-small,hard,RATE,QQuickText,,2001.6,314.7,24,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,DEPTH,QQuickText,,2032.3,314.7,30,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,MIX,QQuickText,,2072.1,314.7,18,14,Knob<Pedalboard,7 px
+board,960x1080,font-small,hard,FREQ,QQuickText,,2171,314.7,24,14,Knob<Pedalboard,7 px
+board,960x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,60,870,402.2,15,UiText<SetlistRow<UiGrid,0 · Images and Words · Train of Thought 
+board,960x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,533,870,402.2,15,UiText<SetlistRow<UiGrid,1 · Brave New World era · LEAD and DELAY
+board,960x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,533,964,402.2,15,UiText<SetlistRow<UiGrid,"5 · Randall Satan · Fortin · Stormblade,"
+board,960x1080,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,150,1046,296.7,15,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,1024x640,elided,info,last · Song: Eruption,UiText,,868.1,144,131.9,15,UiText,last · Song: Eruption
+board,1024x640,font-small,hard,mutes the rig,QQuickText,,324.2,349.4,81.5,12,Pedalboard,9 px
+board,1024x640,font-small,hard,SW10,QQuickText,,352.6,260.4,25.8,14,Pedalboard,10 px
+board,1024x640,font-small,hard,THRESH,QQuickText,,460.1,303.8,28.8,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,default,QQuickText,,453,349.4,43.9,12,Pedalboard,9 px
+board,1024x640,font-small,hard,SW6,QQuickText,,562.6,260.4,19.3,14,Pedalboard,10 px
+board,1024x640,font-small,hard,DRIVE,QQuickText,,629.4,303.8,24,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,TONE,QQuickText,,659.3,303.8,19.2,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,LEVEL,QQuickText,,684.4,303.8,24,11,Knob<Pedalboard,6 px
+board,1024x640,elided,info,TS9 clean push,QQuickText,,625.6,331.4,85.8,18,Pedalboard,TS9 clean push
+board,1024x640,font-small,hard,Ibanez,QQuickText,,649.7,349.4,37.6,12,Pedalboard,9 px
+board,1024x640,font-small,hard,SW8,QQuickText,,659.4,260.4,19.3,14,Pedalboard,10 px
+board,1024x640,font-small,hard,VOL,QQuickText,,754.2,364.7,14.4,11,Knob<Pedalboard,6 px
+board,1024x640,elided,info,1959HW Plexi on a Vari,QQuickText,,822.8,286.6,101.4,18,Pedalboard,1959HW Plexi on a Vari
+board,1024x640,font-small,hard,"180 V, dimed 10",QQuickText,,834.2,304.6,90,14,Pedalboard,10 px
+board,1024x640,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,957.3,382.8,90,14,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1024x640,font-small,hard,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,957.3,382.8,90,14,Pedalboard,10 px
+board,1024x640,font-small,hard,TIME,QQuickText,,1080.6,303.8,19.2,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,FDBK,QQuickText,,1108.1,303.8,19.2,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,MIX,QQuickText,,1138,303.8,14.4,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,Delay,QQuickText,,1101.6,349.4,31.3,12,Pedalboard,9 px
+board,1024x640,font-small,hard,SW9,QQuickText,,1108.2,260.4,19.3,14,Pedalboard,10 px
+board,1024x640,font-small,hard,MIX,QQuickText,,1203.7,303.8,14.4,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,DECAY,QQuickText,,1231.9,303.8,24,11,Knob<Pedalboard,6 px
+board,1024x640,elided,info,Lexicon 480L Large Cha,QQuickText,,1186.6,349.4,81.5,12,Pedalboard,Lexicon 480L Large Cha
+board,1024x640,font-small,hard,Lexicon 480L Large Cha,QQuickText,,1186.6,349.4,81.5,12,Pedalboard,9 px
+board,1024x640,font-small,hard,VOL,QQuickText,,1313,364.7,14.4,11,Knob<Pedalboard,6 px
+board,1024x640,elided,info,1959HW Plexi on a Vari,QQuickText,,1381.6,286.6,101.4,18,Pedalboard,1959HW Plexi on a Vari
+board,1024x640,elided,info,"right · 180 V, dimed 10",QQuickText,,1381,304.6,102,14,Pedalboard,"right · 180 V, dimed 10"
+board,1024x640,font-small,hard,"right · 180 V, dimed 10",QQuickText,,1381,304.6,102,14,Pedalboard,10 px
+board,1024x640,elided,info,"R · JBL E120 12""",QQuickText,,1516.1,382.8,90,14,Pedalboard,"R · JBL E120 12"""
+board,1024x640,font-small,hard,"R · JBL E120 12""",QQuickText,,1516.1,382.8,90,14,Pedalboard,10 px
+board,1024x640,font-small,hard,RATE,QQuickText,,1639.4,303.8,19.2,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,DEPTH,QQuickText,,1664.5,303.8,24,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,MIX,QQuickText,,1696.8,303.8,14.4,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,Chorus,QQuickText,,1657.3,349.4,37.6,12,Pedalboard,9 px
+board,1024x640,font-small,hard,SW7,QQuickText,,1667,260.4,19.3,14,Pedalboard,10 px
+board,1024x640,font-small,hard,FREQ,QQuickText,,1776.1,303.8,19.2,11,Knob<Pedalboard,6 px
+board,1024x640,font-small,hard,7 kHz,QQuickText,,1770.4,349.4,31.3,12,Pedalboard,9 px
+board,1024x640,font-small,hard,PEDAL,QQuickText,,1866.2,344.2,35.5,14,Pedalboard,10 px
+board,1024x640,font-small,hard,✦ vibe,QQuickText,,1868.2,360.4,32.3,12,Pedalboard,9 px
+board,1024x640,elided,info,Modern Metal,UiText,,922,543,78,18,UiText<BankStep,Modern Metal
+board,1024x640,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,150,606,309.9,15,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,1024x640,small-target,soft,MIX,QQuickMouseArea,,1131.4,276.9,27.5,38.5,Knob<Pedalboard,28x38
+board,1280x800,elided,info,last · Song: Eruption,UiText,,910.1,151,131.9,15,UiText,last · Song: Eruption
+board,1280x800,font-small,hard,THRESH,QQuickText,,562.8,321.7,36,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,DRIVE,QQuickText,,769,321.7,30,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,TONE,QQuickText,,805.7,321.7,24,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,LEVEL,QQuickText,,836.5,321.7,30,14,Knob<Pedalboard,7 px
+board,1280x800,elided,info,TS9 clean push,QQuickText,,769.8,355.5,95.9,22,Pedalboard,TS9 clean push
+board,1280x800,font-small,hard,VOL,QQuickText,,922.9,396,18,14,Knob<Pedalboard,7 px
+board,1280x800,elided,info,1959HW Plexi on a Vari,QQuickText,,1016.6,300.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,1280x800,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1170.1,419.8,115,16,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1280x800,font-small,hard,TIME,QQuickText,,1322.8,321.7,24,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,FDBK,QQuickText,,1356.5,321.7,24,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,MIX,QQuickText,,1393.3,321.7,18,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,MIX,QQuickText,,1474.2,321.7,18,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,DECAY,QQuickText,,1508.7,321.7,30,14,Knob<Pedalboard,7 px
+board,1280x800,elided,info,Lexicon 480L Large Cha,QQuickText,,1453.7,377.5,99.7,15,Pedalboard,Lexicon 480L Large Cha
+board,1280x800,font-small,hard,VOL,QQuickText,,1608.7,396,18,14,Knob<Pedalboard,7 px
+board,1280x800,elided,info,1959HW Plexi on a Vari,QQuickText,,1702.4,300.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,1280x800,elided,info,"right · 180 V, dimed 10",QQuickText,,1695.3,322.6,122.2,16,Pedalboard,"right · 180 V, dimed 10"
+board,1280x800,font-small,hard,RATE,QQuickText,,2008.6,321.7,24,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,DEPTH,QQuickText,,2039.3,321.7,30,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,MIX,QQuickText,,2079.1,321.7,18,14,Knob<Pedalboard,7 px
+board,1280x800,font-small,hard,FREQ,QQuickText,,2178,321.7,24,14,Knob<Pedalboard,7 px
+board,1280x800,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,157,759,316.5,15,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,1280x800,elided,info,Dream Theater,UiText,,1134,63,100.7,19,UiText<SetlistRow<UiList_QMLTYPE_92,Dream Theater
+board,1280x800,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1134,82,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,0 · Images and Words · Train of Thought 
+board,1280x800,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1134,163,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,1 · Brave New World era · LEAD and DELAY
+board,1280x800,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1134,244,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,2 · Van Halen · Def Leppard · U2
+board,1280x800,elided,info,Chorus & Jangle,UiText,,1134,306,100.7,19,UiText<SetlistRow<UiList_QMLTYPE_92,Chorus & Jangle
+board,1280x800,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1134,325,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,3 · Whitesnake · Tears for Fears · The P
+board,1280x800,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1134,406,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1280x800,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1134,487,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,"5 · Randall Satan · Fortin · Stormblade,"
+board,1280x800,elided,info,Guitar Heroes,UiText,,1134,549,100.7,19,UiText<SetlistRow<UiList_QMLTYPE_92,Guitar Heroes
+board,1280x800,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1134,568,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1280x800,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1134,649,105.5,15,UiText<SetlistRow<UiList_QMLTYPE_92,7 · SRV · Hendrix · May · Page · Angus
+board,1280x800,overlap,hard,›,QQuickText,,1015.6,334,21,47,Pedalboard,"with QQuickText '180 V, dimed 10' at [1024, 323, 18, 16]"
+board,1920x540,font-small,hard,reference,QQuickText,,189.2,256.8,54,14,Pedalboard,10 px
+board,1920x540,font-small,hard,mutes the rig,QQuickText,,269.2,236.2,63.4,10,Pedalboard,7 px
+board,1920x540,font-small,hard,SW10,QQuickText,,290.1,164,20.6,11,Pedalboard,8 px
+board,1920x540,font-small,hard,THRESH,QQuickText,,376.1,199.2,25.1,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,default,QQuickText,,371.7,236.2,34.1,10,Pedalboard,7 px
+board,1920x540,font-small,hard,WAH,QQuickText,,443.5,258.6,21.1,14,Pedalboard,10 px
+board,1920x540,font-small,hard,SW6,QQuickText,,457.8,164,15.4,11,Pedalboard,8 px
+board,1920x540,font-small,hard,DRIVE,QQuickText,,510.6,199.2,20.9,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,TONE,QQuickText,,534.7,199.2,16.8,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,LEVEL,QQuickText,,554.6,199.2,20.9,10,Knob<Pedalboard,4 px
+board,1920x540,elided,info,TS9 clean push,QQuickText,,510.4,221.2,65.9,15,Pedalboard,TS9 clean push
+board,1920x540,font-small,hard,Ibanez,QQuickText,,528.8,236.2,29.3,10,Pedalboard,7 px
+board,1920x540,font-small,hard,SW8,QQuickText,,535.1,164,15.4,11,Pedalboard,8 px
+board,1920x540,font-small,hard,VOL,QQuickText,,610.3,246.6,12.6,10,Knob<Pedalboard,4 px
+board,1920x540,elided,info,1959HW Plexi on a Vari,QQuickText,,667.5,185.1,79.1,15,Pedalboard,1959HW Plexi on a Vari
+board,1920x540,font-small,hard,"180 V, dimed 10",QQuickText,,674.7,200.1,72,11,Pedalboard,8 px
+board,1920x540,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,773,262.5,72,11,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1920x540,font-small,hard,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,773,262.5,72,11,Pedalboard,8 px
+board,1920x540,font-small,hard,TIME,QQuickText,,871.2,199.2,16.8,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,FDBK,QQuickText,,893.2,199.2,16.8,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,MIX,QQuickText,,917.2,199.2,12.6,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,Delay,QQuickText,,889.7,236.2,24.4,10,Pedalboard,7 px
+board,1920x540,font-small,hard,SW9,QQuickText,,893.6,164,15.4,11,Pedalboard,8 px
+board,1920x540,font-small,hard,MIX,QQuickText,,970.3,199.2,12.6,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,DECAY,QQuickText,,992,199.2,21.9,10,Knob<Pedalboard,4 px
+board,1920x540,elided,info,Lexicon 480L Large Cha,QQuickText,,955.6,236.2,68.3,10,Pedalboard,Lexicon 480L Large Cha
+board,1920x540,font-small,hard,Lexicon 480L Large Cha,QQuickText,,955.6,236.2,68.3,10,Pedalboard,7 px
+board,1920x540,font-small,hard,VOL,QQuickText,,1056.6,246.6,12.6,10,Knob<Pedalboard,4 px
+board,1920x540,elided,info,1959HW Plexi on a Vari,QQuickText,,1113.8,185.1,79.1,15,Pedalboard,1959HW Plexi on a Vari
+board,1920x540,elided,info,"right · 180 V, dimed 10",QQuickText,,1111.4,200.1,81.5,11,Pedalboard,"right · 180 V, dimed 10"
+board,1920x540,font-small,hard,"right · 180 V, dimed 10",QQuickText,,1111.4,200.1,81.5,11,Pedalboard,8 px
+board,1920x540,elided,info,"R · JBL E120 12""",QQuickText,,1219.3,262.5,72,11,Pedalboard,"R · JBL E120 12"""
+board,1920x540,font-small,hard,"R · JBL E120 12""",QQuickText,,1219.3,262.5,72,11,Pedalboard,8 px
+board,1920x540,font-small,hard,RATE,QQuickText,,1317.5,199.2,16.8,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,DEPTH,QQuickText,,1337.4,199.2,20.9,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,MIX,QQuickText,,1363.5,199.2,12.6,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,Chorus,QQuickText,,1333.5,236.2,29.3,10,Pedalboard,7 px
+board,1920x540,font-small,hard,SW7,QQuickText,,1339.9,164,15.4,11,Pedalboard,8 px
+board,1920x540,font-small,hard,FREQ,QQuickText,,1427.6,199.2,16.8,10,Knob<Pedalboard,4 px
+board,1920x540,font-small,hard,7 kHz,QQuickText,,1423.8,236.2,24.4,10,Pedalboard,7 px
+board,1920x540,font-small,hard,PEDAL,QQuickText,,1499.6,230.5,28.4,11,Pedalboard,8 px
+board,1920x540,font-small,hard,✦ vibe,QQuickText,,1500.6,243.3,25.1,10,Pedalboard,7 px
+board,1920x540,elided,info,Modern Metal,UiText,,1301,437,78,18,UiText<BankStep,Modern Metal
+board,1920x540,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,150,506,382.4,15,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,1920x540,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1681,66,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,0 · Images and Words · Train of Thought 
+board,1920x540,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1681,128.3,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,1 · Brave New World era · LEAD and DELAY
+board,1920x540,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1681,190.5,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,2 · Van Halen · Def Leppard · U2
+board,1920x540,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1681,252.8,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,3 · Whitesnake · Tears for Fears · The P
+board,1920x540,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1681,315,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1920x540,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1681,377.3,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,"5 · Randall Satan · Fortin · Stormblade,"
+board,1920x540,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1681,439.5,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x540,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1681,501.8,204.4,15,UiText<SetlistRow<UiList_QMLTYPE_92,7 · SRV · Hendrix · May · Page · Angus
+board,1920x540,small-target,hard,MIX,QQuickMouseArea,,912.5,177.7,22,32,Knob<Pedalboard,22x32
+board,1920x540,small-target,soft,MIX,QQuickMouseArea,,963.4,177.7,26.4,32,Knob<Pedalboard,26x32
+board,1920x540,small-target,soft,FREQ,QQuickMouseArea,,1422.8,177.7,26.4,32,Knob<Pedalboard,26x32
+board,1440x900,font-small,hard,THRESH,QQuickText,,624.7,355.3,39.6,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,DRIVE,QQuickText,,855.3,355.3,33,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,TONE,QQuickText,,896.1,355.3,26.4,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,LEVEL,QQuickText,,930.3,355.3,33,15,Knob<Pedalboard,8 px
+board,1440x900,elided,info,TS9 clean push,QQuickText,,854.5,392.8,108,24,Pedalboard,TS9 clean push
+board,1440x900,font-small,hard,VOL,QQuickText,,1025.1,439.3,19.8,15,Knob<Pedalboard,8 px
+board,1440x900,elided,info,1959HW Plexi on a Vari,QQuickText,,1127.4,332,129.6,24,Pedalboard,1959HW Plexi on a Vari
+board,1440x900,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1300.6,463,125.9,19,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1440x900,font-small,hard,TIME,QQuickText,,1470.6,355.3,26.4,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,FDBK,QQuickText,,1508.1,355.3,26.4,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,MIX,QQuickText,,1548.9,355.3,19.8,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,MIX,QQuickText,,1638.6,355.3,19.8,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,DECAY,QQuickText,,1677,355.3,33,15,Knob<Pedalboard,8 px
+board,1440x900,elided,info,Lexicon 480L Large Cha,QQuickText,,1612.1,416.8,116.8,18,Pedalboard,Lexicon 480L Large Cha
+board,1440x900,font-small,hard,VOL,QQuickText,,1787.1,439.3,19.8,15,Knob<Pedalboard,8 px
+board,1440x900,elided,info,1959HW Plexi on a Vari,QQuickText,,1889.4,332,129.6,24,Pedalboard,1959HW Plexi on a Vari
+board,1440x900,elided,info,"right · 180 V, dimed 10",QQuickText,,1884.8,356,134.3,19,Pedalboard,"right · 180 V, dimed 10"
+board,1440x900,elided,info,"R · JBL E120 12""",QQuickText,,2062.6,463,125.9,19,Pedalboard,"R · JBL E120 12"""
+board,1440x900,font-small,hard,RATE,QQuickText,,2232.6,355.3,26.4,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,DEPTH,QQuickText,,2266.8,355.3,33,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,MIX,QQuickText,,2310.9,355.3,19.8,15,Knob<Pedalboard,8 px
+board,1440x900,font-small,hard,FREQ,QQuickText,,2419.3,355.3,26.4,15,Knob<Pedalboard,8 px
+board,1440x900,elided,info,Who's Crying Now,UiText,,34,737.1,115.1,61.8,UiText<SwitchTile_QMLTYPE_163<UiGrid,Who's Crying Now
+board,1440x900,elided,info,Sweet Child O' Mine,UiText,,192,718.1,115.1,61.8,UiText<SwitchTile_QMLTYPE_163<UiGrid,Sweet Child O' Mine
+board,1440x900,elided,info,Master of Puppets,UiText,,507,718.1,115.1,61.8,UiText<SwitchTile_QMLTYPE_163<UiGrid,Master of Puppets
+board,1440x900,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,171,856,352.2,16,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,1440x900,elided,info,Dream Theater,UiText,,1273,70,115.1,22,UiText<SetlistRow<UiList_QMLTYPE_92,Dream Theater
+board,1440x900,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1273,92,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,0 · Images and Words · Train of Thought 
+board,1440x900,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1273,182,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,1 · Brave New World era · LEAD and DELAY
+board,1440x900,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1273,272,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,2 · Van Halen · Def Leppard · U2
+board,1440x900,elided,info,Chorus & Jangle,UiText,,1273,340,115.1,22,UiText<SetlistRow<UiList_QMLTYPE_92,Chorus & Jangle
+board,1440x900,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1273,362,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,3 · Whitesnake · Tears for Fears · The P
+board,1440x900,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1273,452,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1440x900,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1273,542,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,"5 · Randall Satan · Fortin · Stormblade,"
+board,1440x900,elided,info,Guitar Heroes,UiText,,1273,610,115.1,22,UiText<SetlistRow<UiList_QMLTYPE_92,Guitar Heroes
+board,1440x900,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1273,632,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1440x900,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1273,722,122.2,16,UiText<SetlistRow<UiList_QMLTYPE_92,7 · SRV · Hendrix · May · Page · Angus
+board,1440x900,overlap,hard,"180 V, dimed 10",QQuickText,,1131.1,356,125.9,19,Pedalboard,"with QQuickText '›' at [1142, 369, 23, 52]"
+board,1920x1080,elided,info,Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,134,82,336.2,23,UiText,Schon · Slash · Rhoads · Hetfield · Eddi
+board,1920x1080,elided,info,last · Song: Eruption,UiText,,1417.2,145,167.8,19,UiText,last · Song: Eruption
+board,1920x1080,font-small,hard,THRESH,QQuickText,,748.8,373.3,50.3,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,DRIVE,QQuickText,,1024.3,373.3,42,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,TONE,QQuickText,,1073.5,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,LEVEL,QQuickText,,1114.3,373.3,42,19,Knob<Pedalboard,10 px
+board,1920x1080,elided,info,TS9 clean push,QQuickText,,1025.1,418.3,131.9,30,Pedalboard,TS9 clean push
+board,1920x1080,font-small,hard,VOL,QQuickText,,1229.6,472.7,25.2,19,Knob<Pedalboard,10 px
+board,1920x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,1350.3,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1559.6,503.4,153.5,22,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1920x1080,font-small,hard,TIME,QQuickText,,1762.9,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,FDBK,QQuickText,,1807.9,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,MIX,QQuickText,,1856.6,373.3,26.2,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,MIX,QQuickText,,1965.1,373.3,26.2,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,DECAY,QQuickText,,2010.7,373.3,43,19,Knob<Pedalboard,10 px
+board,1920x1080,elided,info,Lexicon 480L Large Cha,QQuickText,,1937.6,448.3,135.7,20,Pedalboard,Lexicon 480L Large Cha
+board,1920x1080,font-small,hard,VOL,QQuickText,,2144,472.7,25.2,19,Knob<Pedalboard,10 px
+board,1920x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,2264.8,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080,elided,info,"right · 180 V, dimed 10",QQuickText,,2259.9,375.8,163.1,22,Pedalboard,"right · 180 V, dimed 10"
+board,1920x1080,font-small,hard,RATE,QQuickText,,2677.3,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,DEPTH,QQuickText,,2718.1,373.3,42,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,MIX,QQuickText,,2771,373.3,26.2,19,Knob<Pedalboard,10 px
+board,1920x1080,font-small,hard,FREQ,QQuickText,,2902.8,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080,elided,info,Sweet Child O' Mine,UiText,,265,866.5,173.9,75.1,UiText<SwitchTile_QMLTYPE_163<UiGrid,Sweet Child O' Mine
+board,1920x1080,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,200,1031,444.7,19,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,1920x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1707,111,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,0 · Images and Words · Train of Thought 
+board,1920x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1707,219,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,1 · Brave New World era · LEAD and DELAY
+board,1920x1080,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1707,327,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,2 · Van Halen · Def Leppard · U2
+board,1920x1080,elided,info,Chorus & Jangle,UiText,,1707,409,159.5,26,UiText<SetlistRow<UiList_QMLTYPE_92,Chorus & Jangle
+board,1920x1080,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1707,435,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,3 · Whitesnake · Tears for Fears · The P
+board,1920x1080,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1707,543,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1920x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1707,651,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,"5 · Randall Satan · Fortin · Stormblade,"
+board,1920x1080,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1707,759,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x1080,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1707,867,159.4,19,UiText<SetlistRow<UiList_QMLTYPE_92,7 · SRV · Hendrix · May · Page · Angus
+board,2560x1440,elided,info,Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,179,110,461.6,30,UiText,Schon · Slash · Rhoads · Hetfield · Eddi
+board,2560x1440,elided,info,last · Song: Eruption,UiText,,1884.2,194,227.8,26,UiText,last · Song: Eruption
+board,2560x1440,elided,info,TS9 clean push,QQuickText,,1367,556.4,173.9,39,Pedalboard,TS9 clean push
+board,2560x1440,elided,info,1959HW Plexi on a Vari,QQuickText,,1802.1,459.4,208.7,39,Pedalboard,1959HW Plexi on a Vari
+board,2560x1440,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,2082.3,669.2,197.8,30,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,2560x1440,elided,info,Lexicon 480L Large Cha,QQuickText,,2582.9,595.4,180.6,27,Pedalboard,Lexicon 480L Large Cha
+board,2560x1440,elided,info,1959HW Plexi on a Vari,QQuickText,,3021.3,459.4,208.7,39,Pedalboard,1959HW Plexi on a Vari
+board,2560x1440,elided,info,"right · 180 V, dimed 10",QQuickText,,3005.8,498.4,224.2,30,Pedalboard,"right · 180 V, dimed 10"
+board,2560x1440,elided,info,"R · JBL E120 12""",QQuickText,,3301.5,669.2,197.8,30,Pedalboard,"R · JBL E120 12"""
+board,2560x1440,elided,info,Sweet Child O' Mine,UiText,,354,1161.1,228,98.9,UiText<SwitchTile_QMLTYPE_163<UiGrid,Sweet Child O' Mine
+board,2560x1440,elided,info,⚠ Pride and Joy didn't load: TONE3000 logged nothing in 2.5 s,UiText,,271,1375,603.7,26,UiText,⚠ Pride and Joy didn't load: TONE3000 lo
+board,2560x1440,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,2275,146,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,0 · Images and Words · Train of Thought 
+board,2560x1440,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,2275,290,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,1 · Brave New World era · LEAD and DELAY
+board,2560x1440,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,2275,434,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,2 · Van Halen · Def Leppard · U2
+board,2560x1440,elided,info,Chorus & Jangle,UiText,,2275,543,202.7,35,UiText<SetlistRow<UiList_QMLTYPE_92,Chorus & Jangle
+board,2560x1440,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,2275,578,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,3 · Whitesnake · Tears for Fears · The P
+board,2560x1440,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,2275,722,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,4 · Pink Floyd · Radiohead · Nirvana · P
+board,2560x1440,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,2275,866,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,"5 · Randall Satan · Fortin · Stormblade,"
+board,2560x1440,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,2275,1010,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,6 · Schon · Slash · Rhoads · Hetfield · 
+board,2560x1440,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,2275,1154,205,26,UiText<SetlistRow<UiList_QMLTYPE_92,7 · SRV · Hendrix · May · Page · Angus
+setlist,640x400,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,68,102,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,640x400,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,378,102,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,640x400,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,378,164,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,640x400,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,68,226,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,640x400,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,378,226,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,640x400,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,68,288,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,640x400,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,378,288,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,7 · SRV · Hendrix · May · Page · Angus
+setlist,800x500,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,72,106,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,800x500,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,458,106,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,800x500,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,458,168,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,800x500,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,72,230,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,800x500,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,458,230,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,800x500,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,72,292,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,960x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,156,479,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,960x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,538,479,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,960x1080,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,538,541,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,960x1080,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,156,603,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,960x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,538,603,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,960x1080,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,156,665,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1024x640,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,188,259,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1024x640,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,570,259,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1024x640,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,570,321,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1024x640,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,188,383,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1024x640,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,570,383,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1024x640,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,188,445,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1280x800,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,316,339,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1280x800,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,698,339,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1280x800,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,698,401,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1280x800,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,316,463,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1280x800,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,698,463,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1280x800,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,316,525,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1440x900,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,360,384,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1440x900,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,785,384,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1440x900,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,785,452,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1440x900,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,360,520,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1440x900,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,785,520,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1440x900,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,360,588,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1920x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,528,459,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1920x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1038,459,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1920x1080,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1038,541,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1920x1080,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,528,623,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1920x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1038,623,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1920x1080,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,528,705,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,2560x1440,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,704,616,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,2560x1440,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1385,616,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,2560x1440,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1385,724,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,2560x1440,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,704,832,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,2560x1440,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1385,832,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,2560x1440,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,704,940,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x1080@2x,elided,info,Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,134,82,336.2,23,UiText,Schon · Slash · Rhoads · Hetfield · Eddi
+board,1920x1080@2x,elided,info,last · Song: Eruption,UiText,,1420.2,145,167.8,19,UiText,last · Song: Eruption
+board,1920x1080@2x,font-small,hard,THRESH,QQuickText,,748.8,373.3,50.3,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,DRIVE,QQuickText,,1024.3,373.3,42,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,TONE,QQuickText,,1073.5,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,LEVEL,QQuickText,,1114.3,373.3,42,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,elided,info,TS9 clean push,QQuickText,,1025.1,418.3,131.9,30,Pedalboard,TS9 clean push
+board,1920x1080@2x,font-small,hard,VOL,QQuickText,,1229.6,472.7,25.2,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,elided,info,1959HW Plexi on a Vari,QQuickText,,1350.3,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080@2x,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1559.6,503.4,153.5,22,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1920x1080@2x,font-small,hard,TIME,QQuickText,,1762.9,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,FDBK,QQuickText,,1807.9,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,MIX,QQuickText,,1856.6,373.3,26.2,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,MIX,QQuickText,,1965.1,373.3,26.2,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,DECAY,QQuickText,,2010.7,373.3,43,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,elided,info,Lexicon 480L Large Cha,QQuickText,,1937.6,448.3,135.7,20,Pedalboard,Lexicon 480L Large Cha
+board,1920x1080@2x,font-small,hard,VOL,QQuickText,,2144,472.7,25.2,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,elided,info,1959HW Plexi on a Vari,QQuickText,,2264.8,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080@2x,elided,info,"right · 180 V, dimed 10",QQuickText,,2259.9,375.8,163.1,22,Pedalboard,"right · 180 V, dimed 10"
+board,1920x1080@2x,font-small,hard,RATE,QQuickText,,2677.3,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,DEPTH,QQuickText,,2718.1,373.3,42,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,MIX,QQuickText,,2771,373.3,26.2,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,font-small,hard,FREQ,QQuickText,,2902.8,373.3,33.6,19,Knob<Pedalboard,10 px
+board,1920x1080@2x,elided,info,Sweet Child O' Mine,UiText,,266,866.5,173.9,75.1,UiText<SwitchTile_QMLTYPE_90<UiGrid,Sweet Child O' Mine
+board,1920x1080@2x,elided,info,"⚠ 781 dropouts in the last minute, rigd at 19 % of each 512-frame cycle",UiText,,200,1031,461.5,19,UiText,"⚠ 781 dropouts in the last minute, rigd "
+board,1920x1080@2x,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1710,111,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,0 · Images and Words · Train of Thought 
+board,1920x1080@2x,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1710,219,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,1 · Brave New World era · LEAD and DELAY
+board,1920x1080@2x,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1710,327,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,2 · Van Halen · Def Leppard · U2
+board,1920x1080@2x,elided,info,Chorus & Jangle,UiText,,1710,409,148.1,26,UiText<SetlistRow<UiList_QMLTYPE_1,Chorus & Jangle
+board,1920x1080@2x,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1710,435,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,3 · Whitesnake · Tears for Fears · The P
+board,1920x1080@2x,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1710,543,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1920x1080@2x,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1710,651,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,"5 · Randall Satan · Fortin · Stormblade,"
+board,1920x1080@2x,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1710,759,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x1080@2x,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1710,867,151,19,UiText<SetlistRow<UiList_QMLTYPE_1,7 · SRV · Hendrix · May · Page · Angus
+setlist,1920x1080@2x,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,528,459,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1920x1080@2x,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1038,459,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1920x1080@2x,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1038,541,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1920x1080@2x,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,528,623,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1920x1080@2x,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1038,623,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1920x1080@2x,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,528,705,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 

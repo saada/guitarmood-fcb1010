@@ -35,7 +35,7 @@ Row {
         readonly property bool can: !picker.busy && !!picker.pitch
                                     && picker.shown + delta >= picker.pitch.lowest && picker.shown + delta <= picker.pitch.highest
         width: Math.max(sign.implicitWidth + 18 * picker.u, 36 * picker.u)
-        height: sign.implicitHeight + 12 * picker.u
+        height: Math.max(Ui.minTouch, sign.implicitHeight + 12 * picker.u)  // the touch minimum (D93)
         radius: 8 * picker.u
         color: hit.containsMouse && step.can ? picker.c.lighter_background : "transparent"
         border.width: Math.max(1, picker.u)
@@ -64,7 +64,7 @@ Row {
         id: value
         readonly property color hue: picker.shown === 0 ? picker.c.accent : picker.c.yellow
         width: Math.max(num.implicitWidth + 18 * picker.u, 64 * picker.u)
-        height: num.implicitHeight + 12 * picker.u
+        height: Math.max(Ui.minTouch, num.implicitHeight + 12 * picker.u)
         radius: 8 * picker.u
         color: Qt.rgba(hue.r, hue.g, hue.b, valueHit.containsMouse && picker.shown !== 0 ? 0.35 : 0.2)
         border.width: Math.max(1, 2 * picker.u)
