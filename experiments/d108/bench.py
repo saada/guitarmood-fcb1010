@@ -51,6 +51,24 @@ def self_cpu():
     return t.user + t.system
 
 
+def driver_of(node="rigd-front"):
+    """Which driver node runs `node`, from pw-top -b (followers are printed after their driver)."""
+    try:
+        out = subprocess.run(["pw-top", "-b", "-n", "2"], capture_output=True, text=True, timeout=8).stdout
+    except subprocess.TimeoutExpired:
+        return None
+    drv, found = None, None
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) < 10 or not p[1].isdigit():
+            continue
+        if p[-2] not in ("+", "="):
+            drv = p[-1]
+        elif p[-1] == node:
+            found = drv
+    return found
+
+
 class LoopPlayer:
     """The record's position: the DI loop's, from when the player node was linked."""
 
@@ -111,11 +129,17 @@ def mpv_out_delay(out, seconds=12):
             if "event" not in r:
                 return r.get("data")
     time.sleep(1.0)
-    for a, b in d97.links():  # only ever into the recorder: never the speakers
-        if (a.startswith("dlive-mpv:") and not b.startswith("dlive-mpvout:")) or \
-                (b.startswith("dlive-mpv:") and not a.startswith("dlive-mpvout:")):
-            d97.sh("pw-link", "-d", a, b)
-    links = d97.sh("pw-link", "-l")
+    seen, police = set(), threading.Event()
+
+    def guard():  # mpv opens its ports when it unpauses: only ever into the recorder, never the speakers
+        while not police.is_set():
+            for a, b in d97.links():
+                if a.startswith("dlive-mpv:") or b.startswith("dlive-mpv:"):
+                    seen.add(f"{a} -> {b}")
+                    if not (b.startswith("dlive-mpvout:") or a.startswith("dlive-mpvout:")):
+                        d97.sh("pw-link", "-d", a, b)
+            police.wait(0.05)
+    threading.Thread(target=guard, daemon=True).start()
     polls = []
     cmd("set_property", "pause", False)
     end = time.monotonic() + seconds - 0.5
@@ -128,6 +152,7 @@ def mpv_out_delay(out, seconds=12):
     except (OSError, ValueError):
         pass
     mpv.wait(5)
+    police.set()
     cap.close()
     sock.unlink(missing_ok=True)
     wav.unlink()
@@ -154,7 +179,7 @@ def mpv_out_delay(out, seconds=12):
     return {"clicks": len(idx), "polls": len(pp), "out_delay_ms_median": round(float(np.median(d)), 1) if len(d) else None,
             "out_delay_ms_p10_p90": [round(float(v), 1) for v in np.percentile(d, [10, 90])] if len(d) else None,
             "timepos_jitter_ms_sd": round(float(np.std(T - P - began) * 1000), 2),
-            "mpv_linked": "dlive-mpv" in links}
+            "mpv_links": sorted(seen)}
 
 
 def main():
@@ -163,7 +188,10 @@ def main():
     phase_s = int(args[1]) if len(args) > 1 else 60
     phases = int(args[2]) if len(args) > 2 else 4
     out.mkdir(parents=True, exist_ok=True)
-    busy = {k: v for k, v in d97.owner_busy().items() if v}
+    me = {str(os.getpid()), str(os.getppid())}  # this bench runs from guitarmood/'s venv: not the owner's
+    busy = {k: "\n".join(l for l in v.splitlines() if l.split(maxsplit=1)[0] not in me)
+            for k, v in d97.owner_busy().items()}
+    busy = {k: v for k, v in busy.items() if v}
     if busy:
         sys.exit(f"something of the owner's is running, not starting: {busy}")
     from PySide6.QtCore import QCoreApplication
@@ -212,6 +240,17 @@ def main():
         cap = pc.Capture(cmd=["pw-record", "-P", "{ node.name = dlive-cap node.autoconnect = false }", "--rate", "48000",
                               "--channels", "1", "--format", "f32", "--latency", str(Q), "--raw", "-"])
         d97.wait_port("dlive-cap:input_MONO", "-i")
+        # the Scarlett clocks the graph, as when the owner plays (D109): one recorder to nowhere takes its
+        # input 1 and the bus; without it PipeWire's Dummy-Driver may run the rig
+        clock = subprocess.Popen(["pw-record", "--channels", "2", "--channel-map", "AUX0,AUX1", "--format", "f32",
+                                  "--latency", f"{Q}/48000", "--raw", "-P",
+                                  "{ node.name = dlive-clock node.autoconnect = false }", "-"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        procs.append(clock)
+        d97.wait_port("dlive-clock:input_AUX0", "-i")
+        d97.sh("pw-link", "alsa_input.hw_USB_0:capture_AUX0", "dlive-clock:input_AUX0")
+        d97.sh("pw-link", "rigd-bus:out_l", "dlive-clock:input_AUX1")
+        summary["driver"] = driver_of()
         player = LoopPlayer(length)
         pm = type("PM", (), {})()
         pm.player, pm.capture, pm.speed, pm.passes = player, cap, 1.0, None
@@ -241,7 +280,8 @@ def main():
             on = k % 2 == 1
             if on:
                 lv.start()
-            t0, c0, j0 = top.now(), self_cpu(), len(judged)
+            rpid = d97.sh("systemctl", "--user", "show", "-p", "MainPID", "--value", d97.UNIT).strip()
+            t0, c0, j0, r0 = top.now(), self_cpu(), len(judged), cpu_of(rpid)
             w0 = None
             end = time.monotonic() + phase_s
             while time.monotonic() < end:
@@ -249,7 +289,7 @@ def main():
                 if on and w0 is None and lv._worker is not None:
                     w0 = (cpu_of(lv._worker.pid), time.monotonic())
                 time.sleep(0.02)
-            t1, c1 = top.now(), self_cpu()
+            t1, c1, r1 = top.now(), self_cpu(), cpu_of(rpid)
             wcpu = None
             if on and w0 is not None and lv._worker is not None:
                 wcpu = (cpu_of(lv._worker.pid) - w0[0]) / (time.monotonic() - w0[1])
@@ -270,6 +310,7 @@ def main():
             rows.append({"phase": k, "judge": "on" if on else "off", "seconds": round(t1 - t0, 1),
                          "self_cpu_pct": round(100 * (c1 - c0) / (t1 - t0), 2),
                          "worker_cpu_pct": None if wcpu is None else round(100 * wcpu, 2),
+                         "rigd_cpu_pct": None if None in (r0, r1) else round(100 * (r1 - r0) / (t1 - t0), 1),
                          "err": {n: err(n) for n in names}, "bq": {n: bq(n) for n in names if n.startswith("rigd")},
                          "judged": len(seg), "verdicts": {v: sum(1 for e in seg if e["verdict"] == v) for v in lj.VERDICTS},
                          "decide_ms_median": round(1000 * lat[len(lat) // 2], 1) if lat else None,

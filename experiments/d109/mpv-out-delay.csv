@@ -1,0 +1,5 @@
+run,q,clicks,timepos_polls,arrival_minus_timepos_ms,timepos_jitter_sd_ms,mpv_links
+smoke (links unchecked),512,20,1113,-23.0,11.38,n/a
+1-before-fixes,512,20,1111,-18.3,11.39,dlive-mpv:out_0 -> dlive-mpvout:input_MONO
+2-fixed,512,20,1112,-18.5,11.43,dlive-mpv:out_0 -> dlive-mpvout:input_MONO
+3-short,512,20,1113,-22.3,11.37,dlive-mpv:out_0 -> dlive-mpvout:input_MONO

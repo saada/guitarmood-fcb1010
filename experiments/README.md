@@ -6687,14 +6687,17 @@ the live verdicts agree with the after-pass marks about as well as the after-pas
   played-or-missed agreement at 0.88 and stops a wrong tuning from calling every note wrong.
 
 **Simulated / not measured.**
-- **Owed:** the live-rig budget. The owner's rig was in use, so `experiments/d108/bench.py` (rigd at
-  quantum 512 on the bench ports, judge off/on phases: xruns, B/Q, CPU, pluck → judged, mpv's output delay)
-  is written but not run.
-- Pluck → noteJudged is estimated, not measured: ≈ 12.6 ms attack → onset (D65) + 73–78 ms decision +
-  ≤ 10.7 ms capture block + ≤ 21 ms heartbeat ≈ 95–120 ms for an on-time note. Early and late notes are
-  held up to the close of their ±60 ms window (+60 ms more, worst case).
-- The default latency's mpv output delay (1.5 quanta) is a guess until the bench measures it
-  (`LIVE_OUT_MS` overrides it). The first pass calibrates, and a pass judged before that may skew early or late.
+- **Measured in D109:** the live-rig budget. `experiments/d108/bench.py` ran twice on rigd at 512 (4 × 120 s,
+  judge off/on): 0 xruns with the judge on or off, B/Q unchanged, the judge ≈ 6.5 % of one core (worker 3.7–4.5 %,
+  GuitarMood's side +2.1 %). The run found two bugs in `live_bridge`, fixed there: every pass after a loop wrap
+  was all misses, and a restart mid-loop missed every note before it.
+- Pluck → noteJudged, measured in D109: an on-time hit 123–124 ms (median; p90 130–132, max 134), early or late
+  210–220 ms. That is the bridge's own figure, whose 2.5 Q capture and 12.6 ms onset bias are modelled; the
+  measured rest is ≈ 84 ms. The estimate here was ≈ 12.6 ms attack → onset (D65) + 73–78 ms decision + ≤ 10.7 ms
+  capture block + ≤ 21 ms heartbeat ≈ 95–120 ms.
+- mpv's output delay, measured in D109 only as far as a recorder in the graph: clicks reach it 18–23 ms *before*
+  mpv's time-pos says they play. The default's +1.5 Q (+16 ms) is then ~30 ms off at the speakers (modelled). The
+  first pass calibrates it away, and `LIVE_OUT_MS` overrides it.
 - Wait mode's overshoot (≈ 0.15–0.2 s past the missed note before mpv pauses) comes from tests with a fake
   player, not from mpv.
 - Pitch read share is 47–68 %, and an unread note is judged right, so "wrong" is under-called on palm mutes.
@@ -6831,3 +6834,131 @@ Chorus · Boost · ● Delay · Tuner"). The strip gets half its height and the 
   0.9 × the largest fret digit. Full suite: 990 passed (`pytest -n 6`).
 - Not measured: a real loop playing (the fixtures pin the highway), whether the owner's feet miss the top row's
   cells while practising (the effects stay on the pedal and as names), and any reading at 2 m by eye.
+
+## D109 — The live judge on the rig, and quantum 256 on a quiet laptop: the judge costs no xrun; 256 still does
+
+*Data:* `d109/`. Benches: `../d108/bench.py` (the live judge on rigd, fixed and extended here) and `soak.py` (rigd at
+`RIG_QUANTUM` with preset switches). Tables: `live-phases.csv`, `live-passes.csv`, `mpv-out-delay.csv`,
+`soak-xruns.csv`. Raw: `live-summary.json`, `live-judged-*.csv`, `live-smoke-judged.csv`,
+`live-journal-rigd-dlive.txt`, `soak-runs.jsonl`, `soak-pwtop-*.csv`, `soak-thermal-*.csv`, `soak-journal-*.txt`.
+
+**Question.**
+1. D108 owed the live judge's budget on the rig: does judging every note cost rigd an xrun or B/Q at quantum 512?
+   What do the judge's CPU, pluck → judged and mpv's output delay come to?
+2. D97 chose 512 (~35 ms guitar → speakers) and said 256 (~19 ms) could be the default if it ran xrun-clean, untested
+   because sibling agents loaded the laptop. On a quiet laptop, with preset switches, is 256 clean?
+
+**Hypothesis.**
+1. The judge runs in an idle-class process that never touches the graph, so rigd's xruns and B/Q don't move. It costs
+   about 5 % of one core (D108 offline), and an on-time hit is judged 95–120 ms after the pluck.
+2. rigd's critical path at 256 (0.30 mean / 0.46 max of the cycle in D97's baseline) leaves room for 0 xruns.
+
+**Method.** Nothing of the owner's was running at any start (`pgrep` each time); the launcher worktree, `rigs/tone.csv`,
+`~/.config/TONE3000` and `~/Music/fcb-rig` were only read. MIDI went only to `rigd:FCB`, never to the pedal.
+- rigd: the launcher's binary (commit 4fcbd3f = main, read only), started as `up` starts it (`systemd-run --user`,
+  `PIPEWIRE_QUANTUM=Q/48000`, `rigd run CONFIG`), but `--silent` and on a copy of the live config, as D97 did. `up`
+  itself wasn't used, because its `build()` would have rewritten `~/Music/fcb-rig` from this worktree, without the
+  owner's uncommitted tone.csv.
+- The DI: one persistent `pw-play` node played di-ref + di-palm-b (45 s) looped into `rigd-front:in` and `rigd-bus:di`.
+  The guitar was unlinked. Speakers were never linked.
+- The clock: with `--silent` and the guitar unlinked, nothing ties rigd to the Scarlett. A first 256 attempt ran on
+  PipeWire's Dummy-Driver, so it was stopped after 30 s and not counted. Both benches now add a recorder to nowhere
+  that takes the Scarlett's input 1 and `rigd-bus:out_l`. `pw-top` confirmed `alsa_input.hw_USB_0` drove rigd in
+  every counted run (run 1 of the live bench by its smoke run only).
+- *Live judge* (`d108/bench.py OUT 120 4`, twice): 4 × 120 s phases, the judge off, on, off, on. The real
+  `live_bridge.Live` and worker listened through a `practice_coach.Capture` on the DI. A stand-in player follows the
+  loop, and the DI's own onsets are the tab (263 notes).
+  - Per phase: pw-top ERR deltas and B/Q for every rigd node and the driver, rigd's CPU, the worker's CPU, and this
+    process's CPU (the bridge's side of GuitarMood).
+  - Every noteJudged's `at − pluck_at`.
+  - mpv's output delay: mpv (`--ao=jack`, as practice.py plays) clicked every 0.5 s into a recorder node only. A guard
+    thread unlinked anything else. time-pos was polled every 10 ms. The probe returns click arrival (the capture's
+    earliest-arrival line) − time-pos's line.
+- *Bench fixes* (`d108/bench.py`):
+  - The owner check no longer counts the bench itself (it runs from `guitarmood/`'s venv).
+  - mpv opens its ports when it unpauses. The link guard now runs after that, for the whole probe; before, it checked
+    while nothing was linked yet.
+  - rigd's CPU per phase, the Scarlett clock, and the driver are added.
+- *Quantum soak* (`soak.py`): `RIG_QUANTUM=256`, then 512 as control, 600 s each. A Program Change every 10 s cycled
+  ten of the rig's presets (banks 0–3, `rig.py show`). Halfway between each pair, a delay or chorus CC was sent alone,
+  all by `aseqsend` into `qtractor_rig.qtractor_port()`. pw-top gave ERR per minute and B/Q. Also recorded: rigd's
+  CPU, temperature, clock and load every 5 s, and `Loaded preset:` lines counted in TONE3000.log (never printed).
+  There was no recording load: D97's OBS stand-in was not run.
+- The machine: the owner's desktop (quickshell, Steam, a browser) and no sibling test suites. Load average 1.1–2.7 on
+  12 threads, 70–93 °C.
+
+**Result.**
+- *The judge on the rig at 512* (`live-phases.csv`; run 1 before the bridge fixes below, run 2 after):
+
+  | | judge off (4 phases) | judge on (4 phases) |
+  |---|---|---|
+  | xruns: rigd nodes + driver | 0 | 0 |
+  | B/Q mean: clean / heavy / harmony | 0.215–0.248 / 0.129–0.174 / 0.122–0.168 | 0.237–0.258 / 0.132–0.170 / 0.129–0.174 |
+  | rigd CPU (% of one core) | 72.5–80.3 | 74.2–83.7 (+1.7 on its neighbours) |
+  | judge worker | — | 3.66–4.48 % |
+  | GuitarMood's side (run 2) | 0.88–1.01 % | 3.02–3.16 % (+2.1) |
+  | chunks dropped | 0 | 0 |
+
+  - Pluck → judged, the bridge's own `at − pluck_at`. On-time hits: median 122.6 / 124.0 ms, p90 131.6 / 130.0,
+    max 133.5 / 131.8 (n = 1,320 / 1,122). Early or late, held to their window's close: median 210 / 220 ms, p90
+    285 / 247.
+    - `pluck_at` is the capture's arrival line less a modelled 2.5 Q (26.7 ms) and the 12.6 ms onset bias. The
+      measured part, chunk arrival → judged, is ≈ 84 ms.
+  - mpv (`mpv-out-delay.csv`, 4 probes at 512): clicks reached the in-graph recorder 18.3, 18.5, 22.3 and 23.0 ms
+    *before* time-pos's line. time-pos jitters by 11.4 ms SD per poll; the line is the median of ~1,100 polls.
+    mpv linked only `dlive-mpv:out_0 → dlive-mpvout:input_MONO`.
+  - Run 1's process CPU grew from 3.5 % to 8–12 % over the run. `practice_coach.Capture` summed the lengths of every
+    kept chunk on each chunk (up to ~22,500 of them at 240 s). With a running total (run 2), the judge-off phases
+    cost 0.9–1.0 %. That cost was there whenever Practice scored, judge or not.
+- *Two bridge bugs* (`live-smoke-judged.csv`, `live-passes.csv`):
+  - **Every pass after a wrap was all misses.** A heartbeat's decided sample lags the clock poll by ≥ DECIDE_S. For
+    ~0.15 s after a wrap it predates the new pass, but advanced that pass with the old stretch's position (≈ b).
+    In the smoke run pass 2's 263 notes were all "miss" within 0.10 s of the wrap. Fixed: only a sample at or after a
+    pass's start advances it, the same rule `_onset` uses. After the fix, passes after wraps: 95.4–98.5 %.
+  - **A restart mid-loop was taken for a wrap.** `_last_pos` survived `stop()`, so a restart at an earlier position
+    started a whole pass, and every note before the restart missed. Run 1's pass 5: 95 misses, all at t < 12.2 s,
+    63.9 %. Fixed: `_detach` forgets the position. Run 2's pass 5 is partial at 100 %.
+  - Both have tests in `tests/test_live.py` that fail before the fix. Suite: 992 passed (`pytest -n 6`).
+  - Run 2's first two passes (38.8 %, then calibrated to +230 ms) are the bench's, not the judge's. The Scarlett-clock
+    setup started the stand-in player's clock ~0.23 s late. It now runs first. A 2 × 60 s check of the final
+    script ran on the Scarlett with 0 xruns; its one partial pass, on the −30 ms guess, scored 82.6 %.
+- *Quantum soak* (`soak-xruns.csv`; both runs: 60 PCs, 59 CCs, 60 `Loaded preset:` lines, driver `alsa_input.hw_USB_0`):
+
+  | 600 s | driver ERR | rigd nodes ERR (heavy / bus / clean) | xruns/min (driver) | critical path B/Q mean / p99 / max | B/Q max clean / heavy | rigd CPU |
+  |---|---|---|---|---|---|---|
+  | **256** | **19** | 15 (6 / 5 / 4) | **1.9** | 0.391 / 0.65 / 0.74 | 0.67 / 0.71 | 111.7 % |
+  | 512 | 0 | 0 | 0.0 | 0.26 / 0.39 / 0.41 | 0.40 / 0.35 | 80.3 % |
+
+  - At 256 the driver's ERR per minute ran 1, 0, 1, 1, 1, 0, 1, 13, 1: one isolated xrun in most minutes, and a burst
+    of 13 in minute 8 (with rigd-heavy 6 and rigd-bus 4). pw-top's 1 s rows can't tie them to a switch, which came
+    every 5 s.
+  - rigd's journal logged no error at either quantum (`soak-journal-*.txt`).
+  - 256 ran cooler (mean 77.3 °C, max 87) than the 512 control (77.9, max 93), so heat doesn't explain it.
+
+**Conclusion.**
+1. *Hypothesis 1 confirmed, after two fixes.* The live judge costs the rig nothing measurable at 512: 0 xruns in
+   16 min, the same B/Q, rigd's CPU within its phase-to-phase spread. The judge itself costs ≈ 6.5 % of one core
+   (worker ≈ 4 %, GuitarMood's side ≈ 2 %). An on-time note is judged ≈ 124 ms after the pluck, just over D108's
+   estimate. Early and late notes take ≈ 0.2 s, since they wait for their window.
+   - Before the fixes, the highway would have shown every pass after the first as all misses, and a pass resumed
+     mid-loop as mostly misses. The bridge and Capture fixes ship with this entry.
+   - mpv's time-pos runs ~20 ms *behind* what reaches the graph. The bridge's default +1.5 Q output delay therefore
+     probably makes an uncalibrated first pass ~30 ms off. Calibration after the first whole pass is what absorbs
+     it (on the rig it moved run 1 from the −30 ms guess to −5 ms). No default was changed.
+2. *Hypothesis 2 rejected.* Quantum 256 is not clean even on a quiet laptop with no recording load: 1.9 driver
+   xruns/min, isolated ones most minutes plus a burst. The 512 control was clean (0 in 10 min). rigd's worst cycle at
+   256 reached 0.74 of the deadline, against D97's 0.46 baseline, and the clean instance alone peaks at 0.67. The
+   default stays 512 (`qtractor_rig.QUANTUMS`), and the owner decides. The ~16 ms 256 would save needs rigd's
+   per-cycle peaks cut first (TONE3000's clean instance, preset-load spikes), then a re-test with D97's recording load.
+
+**Simulated / not measured.**
+- No guitar was played. The DI entered the graph from `pw-play`, so the Scarlett's 1.5 Q capture latency in
+  pluck → judged is the bridge's model. So is the 12.6 ms onset bias.
+- The judge's stand-in player isn't mpv, and wait mode didn't run on the rig.
+- mpv's delay was measured to an in-graph recorder, not the speakers. The ~30 ms figure at the speakers adds PipeWire's
+  1.5 Q playback model and takes off ~1 Q for the recorder's own delay. A loopback cable would measure it.
+- rigd ran `--silent`. The Scarlett clocked the graph, but the rig's output never went to the Scarlett sink, so the
+  playback side's xruns weren't exercised.
+- One 10-minute run per quantum on one afternoon. The 256 burst's cause (a preset load, the desktop, the USB) is not
+  isolated. No OBS load: 256 failed without it.
+- The live bench's run 1 driver comes from its smoke run's pw-top, not its own record.
