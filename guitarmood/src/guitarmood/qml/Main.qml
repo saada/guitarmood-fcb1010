@@ -840,6 +840,7 @@ Window {
         onClose: win.vibeOpen = false
     }
 
+    ToneView { anchors.fill: parent; visible: tone.shown; onClose: tone.hide(); onAskClaude: { tone.hide(); win.openVibe("tune", "") } }  // TONE words (D102); agent F's TONE mode mounts it as a page
     // ------------------------------------------------------------------ shorts
     ShortsPanel {
         id: shortsPanel

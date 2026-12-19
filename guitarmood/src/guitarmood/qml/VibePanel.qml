@@ -143,6 +143,13 @@ UiModal {
                       : panel.kind === "pedal" ? "Adds a pedal to " + panel.v.current + ": say which, or what it's for. Claude finds a TONE3000 capture, puts it in its slot, keeps the level, renders it before and after with your DI, and opens a PR."
                       : "Tunes " + panel.v.current + ": say what to change. Claude renders it before and after with your DI, keeps the level, and opens a PR."
             }
+            UiButton {  // the fast way (D102): a vocab word, heard on the rig in a fraction of a second
+                visible: panel.kind === "tune" && typeof tone !== "undefined"
+                Layout.maximumWidth: parent.width
+                text: "Faster: say it in words (TONE, seconds)"
+                icon: "♪"; tone: "magic"
+                onClicked: { panel.close(); tone.show() }
+            }
             UiText {  // a new song for the empty switch picked on the board
                 visible: (panel.kind === "song" || panel.kind === "album") && panel.where !== ""
                 Layout.fillWidth: true

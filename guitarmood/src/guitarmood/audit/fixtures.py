@@ -54,6 +54,8 @@ What each panel shows:
   doctor          the DOCTOR sheet on SIMULATED live facts (doctor-crackles.json): 51 drops with Firefox at
                   188 % CPU, a low disk, the chain and every check (D103)
   doctor-stop     the board under the doctor's stage banner: the guitar not patched into the rig (D103)
+  tone            TONE words on Eruption (display only: the words resolved for it, four words in its
+                  HISTORY, one undone), as a sheet; tone-page: the same as a full page (D102)
 
 Not covered by env (read only, harmless): the Omarchy theme (~/.local/state/omarchy), the tuner's A4
 setting (~/.config/guitarmood/tuner.json), the machine's journals, USB sysfs and pw-top (the health
@@ -75,7 +77,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "5"  # bump when what build() makes changes: an older root is rebuilt
+VERSION = "6"  # bump when what build() makes changes: an older root is rebuilt
 REPO = Path(__file__).resolve().parents[4]
 FCB_LOG = REPO / "guitarmood/tests/fixtures/fcb-live.log"
 FILM_LOG = REPO / "guitarmood/tests/fixtures/fcb-film.log"  # bank 8 FILM: SW1 (D100)
@@ -196,9 +198,11 @@ def panels(root):
     # DOCTOR (audit #11): SIMULATED facts laid over the live ones (doctor_bridge: GUITARMOOD_DOCTOR_FACTS)
     out["doctor"] = {"GUITARMOOD_PANEL": "doctor", "GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "crackles")}
     out["doctor-stop"] = {"GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "unlinked")}  # the board under a stage banner
+    out["tone"] = {"GUITARMOOD_PANEL": "tone"}  # TONE words as a sheet over the board (D102)
+    out["tone-page"] = {"GUITARMOOD_PANEL": "tone", "GUITARMOOD_TONE_PAGE": "1"}  # ... as the TONE mode's page
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop"]
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop", "tone", "tone-page"]
     return {k: out[k] for k in order if k in out}
 
 
@@ -604,6 +608,20 @@ def _history(p, now):
             meta["undone_by"] = "later"
         if i % 11 == 10:
             meta.update(is_undo=True, title="Undo: " + title)
+        _json(d / "meta.json", meta)
+    # TONE words on Eruption (D102): this sitting's, newest last, one undone; the cells are SIMULATED text
+    words = [("less fizz", ["High Cut 7 kHz → 6 kHz", "8 kHz shelf -1.5 dB → -3 dB", "3.5 kHz presence +0 dB → -0.5 dB"]),
+             ("more gain", ["drive into the amp +0 dB → +3 dB", "level +0 dB → -1 dB"]),
+             ("brighter", ["3.5 kHz presence -0.5 dB → +0.5 dB", "8 kHz shelf -3 dB → -1.5 dB"]),
+             ("tighter", ["100 Hz +0 dB → -1.5 dB", "gate hold 50 ms → 30 ms", "gate release 100 ms → 60 ms"])]
+    for i, (word, diff) in enumerate(words):
+        t = now - (len(words) - i) * 90
+        d = root / f"{_stamp(t, '%Y%m%d-%H%M%S')}-{900 + i:09d}-{900 + i:04x}"
+        meta = {"id": d.name, "t": t, "kind": "tone", "title": f"Eruption: {word} (" + ", ".join(diff) + ")", "files": [],
+                "cells": [{"path": "/tmp/SIMULATED/tone.csv", "row": "27-eruption", "col": "eq_8k", "text": None}],
+                "stem": "27-eruption", "word": word, "pc": 27, "diff": diff, "SIMULATED": True}
+        if word == "brighter":
+            meta["undone_by"] = "later"
         _json(d / "meta.json", meta)
 
 

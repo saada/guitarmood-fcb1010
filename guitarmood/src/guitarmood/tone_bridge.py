@@ -49,7 +49,7 @@ COLUMN_WORDS = {
 }
 SHORT_WORDS = {  # the button's one-line "what it moves"
     "eq_100": "100", "eq_250": "250", "eq_650": "650", "eq_1k6": "1.6k", "eq_3k5": "3.5k", "eq_8k": "8k",
-    "in_db": "drive", "out_db": "level", "gate_hold": "gate", "gate_release": "gate", "hicut_hz": "hi-cut",
+    "in_db": "drive", "out_db": "level", "gate_hold": "hold", "gate_release": "release", "hicut_hz": "hi-cut",
     "verb_db": "room", "tight_db": "low B",
 }
 WAIT_S = 2.5  # how long a reload waits for TONE3000's "Loaded preset:" before pressing the switches anyway
@@ -440,7 +440,10 @@ class ToneBridge(QObject):
                 res = getattr(self, f"_do_{job[0]}")(*job[1:])
             except Exception as e:  # noqa: BLE001 - shown in the view, the worker carries on
                 res = {"error": plain_error(e)}
-            self._done.emit({"kind": job[0], **(res or {})})
+            try:
+                self._done.emit({"kind": job[0], **(res or {})})
+            except RuntimeError:  # the window (or a test) is gone
+                return
 
     def _do_words(self, stem):
         try:
