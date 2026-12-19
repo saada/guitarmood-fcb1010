@@ -6801,3 +6801,33 @@ owner's eyes.
   no loop plays. Full suite: 990 passed (`pytest -n 6`).
 - Not measured: the fixtures are pinned (SIMULATED pass); the layout while a real loop plays follows the same
   `win.highwayWide` but wasn't rendered with the router practising. Readability is still px, not 2 m by eye.
+
+**Follow-up 2: the foot strip steps back while a loop plays.** With the highway up, the foot strip still took
+~25 % of the window, and its labels (43 px "Wah", "TODAY" at 1280x800) were bigger than the notes to play.
+That is the wrong priority while playing. Now, while the highway is up (`win.highwayWide`: a loop plays, or the
+highway is pinned), `FootStrip.compact` shows one row: SW1–SW5, the switches the feet press in LEARN, plus
+EXP B's readout. Each switch's number and light sit in a narrow column so its job gets the cell's height. The top
+row (SW6–10's effects) becomes a line of names in the strip's head, with a lit one marked ● ("TOP ROW: Wah ·
+Chorus · Boost · ● Delay · Tuner"). The strip gets half its height and the lanes get the rest.
+- Measured on a freshly built audit fixture (D107's real tab, 6 strings in C standard, named "c G Eb Bb F C"),
+  main → compact (`readability.csv` rows `highway-main`, `highway-compact`; `footstrip.csv`):
+
+  | | 1280x800 | 1920x1080 | 2560x1440 |
+  |---|---|---|---|
+  | foot strip height px | 198 → 99 | 267 → 134 | 356 → 178 |
+  | fret digits, notes to play (max) | **31 → 40** | **42 → 55** | **58 → 74** |
+  | SW1–5 labels px | 43 → 37–43 | 59 → 58–62 | 81 → 77–84 |
+
+  The switches' labels now read about as big as the gems, no longer bigger. On small windows: 1024x640 digits
+  23 → 29 (labels 27–31), 800x500 14 → 21 (labels 22–31), 640x400 12 → 14 (labels 15–27).
+- Correction to follow-up 1: its 27 / 36 / 50 px were measured on a stale shared fixture tree
+  (`/tmp/guitarmood-audit-fixture`, built before D107: the 7-string AUTO guess). On a fresh tree, main
+  measures 31 / 42 / 58. This run builds its own tree (`--root /tmp/k3-root`).
+- Layout audit on `learn`, `learn-home`, `highway`, `highway-results`, `board`, `film-bank` at 10 sizes: 0 hard,
+  0 soft. Info-level only: "+ 5 %" (and "− 5 %" at 640x400) are reported as elided at 640x400 and 960x1080,
+  but the renders show them whole. `learn`, `learn-home` and `board` render byte-identical to main. `film-bank`'s item
+  tree matches main except two live texts (free disk space and "a pass N s ago"). Test: at 1920x1080 the strip
+  is under 15 % of the window, has no SW6–10 cells but has their names line, and SW1–5's labels are at least
+  0.9 × the largest fret digit. Full suite: 990 passed (`pytest -n 6`).
+- Not measured: a real loop playing (the fixtures pin the highway), whether the owner's feet miss the top row's
+  cells while practising (the effects stay on the pedal and as names), and any reading at 2 m by eye.

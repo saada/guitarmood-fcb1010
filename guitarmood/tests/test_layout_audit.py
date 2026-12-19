@@ -144,3 +144,14 @@ def test_the_highway_has_learns_whole_stage_on_a_big_window(audit_fixture, tmp_p
     assert slot[2] >= 0.95 * dump["window"][0]  # the stage's width (it was 1015 of 1920 beside NOTES)
     assert "learnHomeButton" not in named and "highwayHome" in named  # the way home, in the view
     assert not any(it["type"].startswith("NotesPanel") for it in dump["items"])
+    # ... and the foot strip is one row then (SW1-5 and EXP B), about half its height: the gems first
+    strip = named["footStrip"]["rect"]
+    assert strip[3] <= 0.15 * dump["window"][1]  # a quarter of the window when not practising (D99)
+    texts = [it for it in dump["items"] if it.get("kind") == "text" and it.get("text")]
+    assert not [t for t in texts if t["text"] in ("Wah", "Chorus", "SW6")]  # the top row's switches aren't cells
+    assert any("TOP ROW: Wah" in t["text"] for t in texts)  # but its names are a line
+    jobs = [t["px"] for t in texts if t["text"] in ("▶ TODAY", "DRILL", "NEXT")]
+    W, H = dump["window"]
+    gems = [t["px"] for t in texts if t.get("name") == "gemFret"
+            and t["rect"][0] >= -1 and t["rect"][0] + t["rect"][2] <= W + 1 and t["rect"][1] + t["rect"][3] <= H + 1]
+    assert len(jobs) == 3 and min(jobs) >= 0.9 * max(gems)  # SW1-5 still read at least as big as the notes, about

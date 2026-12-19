@@ -159,6 +159,9 @@ shows by itself; a job's words are state.py `JOB_WORDS`. It gets `footH`
 (about a quarter of the board) and gives way to two touch-high rows on a tight window. Since D105 it is full height in
 the pedal's modes (PLAY, LEARN's stage, FILM's pre-flight on a window over 560 px tall) and slim (three
 quarters) on a page for the hands. LEARN's stage is `LearnStage` (`rig.shorts.stage`, state.py `learn_view()`).
+While the note highway is up (`win.highwayWide`) it is `compact` at `footCompactH` (about half): one row, SW1-5
+(what the feet press in LEARN) and EXP B, each switch's number and light in a narrow column at the cell's left so
+its job takes the cell's height; the top row (SW6-10's effects) is a line of names in the head, a lit one marked ●.
 
 ## The shell: four modes, pages and sheets (Main.qml, D105)
 
@@ -195,7 +198,7 @@ With `HighwayView.qml` in qml/ it takes the stage while a loop plays (`win.pract
 practice on, or today's plan running) and LearnStage is the stage otherwise. While it's up (`win.highwayWide`)
 it has the stage's whole width and height under the mode bar: NOTES' pane beside the stage steps aside (TAB, N
 and the view's own TAB open NOTES' page) and the LEARN HOME row folds into the view's controls (`homeButton`:
-◂ HOME, Esc); the foot strip stays. Gems are sized by lane height, so the height is what reads from 2 m
+◂ HOME, Esc); the foot strip goes `compact` (one row, about half the height). Gems are sized by lane height, so the height is what reads from 2 m
 (D106 follow-up). Signals it may send: `openPanel(name)` (any `win.open` name, e.g. "options", "notes";
 "tab" opens NOTES) and `close()` (back to LEARN's home). A view with a results card shows it inside itself.
 
