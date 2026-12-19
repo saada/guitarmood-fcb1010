@@ -1,0 +1,13 @@
+run,build,window,idle_s,cpu_pct_of_a_core,wakeups_main_per_s,wakeups_all_threads_per_s,frames_per_s,load1
+fidle-base-1,main,offscreen,20.0,2.95,103.7,104.0,0.1,9.8-7.2
+fidle-new-1,d98,offscreen,20.5,0.35,4.7,4.8,0.1,9.8-7.2
+fidle-base-2,main,offscreen,20.4,1.8,102.8,103.0,0.1,9.8-7.2
+fidle-new-2,d98,offscreen,20.0,0.35,5.4,5.5,0.1,9.8-7.2
+fidle-base-3,main,offscreen,20.1,2.53,98.5,98.6,0.1,9.8-7.2
+fidle-new-3,d98,offscreen,19.6,0.25,5.3,5.4,0.1,9.8-7.2
+fidle-base-4,main,offscreen,20.1,1.57,96.4,96.6,0.1,1.8
+fidle-new-4,d98,offscreen,19.9,0.2,5.3,5.4,0.1,1.8
+widle-base-s1,main,"wayland (headless sway, GPU)",19.8,9.6,198.8,901.7,62.34,1.2-3.6
+widle-new-s1,d98,"wayland (headless sway, GPU)",20.0,0.19,2.1,4.1,0.1,1.2-3.6
+widle-base-s2,main,"wayland (headless sway, GPU)",20.0,8.35,200.7,865.4,61.91,1.2-3.6
+widle-new-s2,d98,"wayland (headless sway, GPU)",20.0,0.2,2.1,3.1,0.1,1.2-3.6
