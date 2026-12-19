@@ -13,7 +13,8 @@ Environment, for testing without the rig:
   GUITARMOOD_PANEL=NAME             open that place (Main.qml open(), D105): a mode (play|learn|film|tone,
                                     learn-home, learn-stage), a page (shorts = practice options, studio, notes,
                                     progress, pipeline, takes, cameras, setup = getstarted, drops, fcb), doctor (its sheet),
-                                    or a sheet (guitars|history|pitch|setlist|plan|phone);  GUITARMOOD_CALIBRATE=1  start calibrating
+                                    or a sheet (guitars|history|pitch|setlist|plan|phone); GUITARMOOD_HIGHWAY=1 the note highway in
+                                    LEARN's stage with no loop playing (tests, snapshots; GUITARMOOD_FAKE_LIVE, tests/fixtures/fake_live.py);  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
                                     GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
   GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
@@ -49,6 +50,7 @@ from .takes_bridge import Takes, needs_confirm
 from .remote import Remote
 from .notes_bridge import Notes
 from .live_bridge import Live
+from .highway_bridge import Highway
 from .fcb_setup import FcbSetup
 from .health import Health
 from .filming_bridge import FilmIt
@@ -1122,6 +1124,16 @@ def run():
     app.aboutToQuit.connect(lv.shutdown)
     doc = Doctor(health=hs, bridge=bridge)  # DOCTOR: one cause, one fix, from everything the health strip knows
     engine.rootContext().setContextProperty("doctor", doc)
+    # LEARN's note highway (D106): the gems, each pass's card, the levels (live_levels); it listens to the live judge
+    hwy = Highway(live=lv, act=bridge.shortsAction)
+    engine.rootContext().setContextProperty("highway", hwy)
+    hwy.pinned = os.environ.get("GUITARMOOD_HIGHWAY") == "1"  # tests / snapshots: LEARN's stage with no loop playing
+    if os.environ.get("GUITARMOOD_FAKE_LIVE"):  # tests / the layout audit: a judged pass replayed (tests/fixtures/fake_live.py)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fake_live", HERE.parents[1] / "tests/fixtures/fake_live.py")
+        fake_live = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fake_live)
+        app._fake_live = fake_live.attach_from_env(engine.rootContext(), hwy, os.environ)
     film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
     bridge.film = film
     rm.set_film(film)

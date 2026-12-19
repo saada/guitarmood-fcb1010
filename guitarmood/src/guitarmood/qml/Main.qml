@@ -832,7 +832,7 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.minimumHeight: Ui.dp(120)
-                            active: !!views.highway && win.practising
+                            active: !!views.highway && (win.practising || (typeof highway !== "undefined" && !!highway && highway.pinned))
                             visible: active
                             source: views.highway ? "HighwayView.qml" : ""
                         }

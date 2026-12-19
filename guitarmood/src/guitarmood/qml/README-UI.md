@@ -319,3 +319,59 @@ Root API:
 progress, recap, since, finished_s, message, how}`; slots `done(how)`, `stopNow()`, `cancel()`,
 `playAgain()`, `refreshRecap()`. `recap` is session.py `recap()`. The audit's `done-finishing` and
 `done-recap` panels render both with a simulated queue (`GUITARMOOD_SESSION_JOBS`).
+
+## LEARN's note highway (D106): a view to mount
+
+**HighwayView.qml** (an Item: a page, or over LEARN's stage) is the Section's notes coming toward a line,
+read from 2 m: a lane per string of the song's own tuning (the tab's `tuning`, 6 or 7 strings; B standard
+only when the tab names none), highest on top as NOTES draws its tab, in NOTES' string colours, a gem per
+note with its fret in big type and its technique (h, p, b, /, ~, pm…) as a badge, a sustain's tail, a chord's notes in one
+bracket, a quick repeat of the same fret as a dot, bar lines (numbered under the lanes) and beat ticks,
+the hand's positions as boxes above the lanes ("7–10", coming in ahead of the line), and in the
+heads-up row the hand now → next, the last note in words ("LATE 24 ms ▸", "PLAYED 7 · WANTED 5",
+"MISSED 5 ON A"), the streak and the live accuracy with a meter. After each pass **ResultsCard.qml**
+sits over the lanes until the next pass's notes come (or ✕): accuracy, right/judged, best streak,
+early/late tendency, against this Section's best at this speed and level, the bars that cost the most
+(a tap drills one), and one NEXT button (speed up, level up/down, drill bars X–Y, slower, again).
+
+Root API:
+
+| member | what |
+|---|---|
+| `feed` | the live bridge (default: the `live` context property, agent J's; tests pass FakeLive) |
+| `model` | the highway bridge (default: the `highway` context property, `highway_bridge.Highway`) |
+| `speed` | the record's speed 0..1 (default: the Section's, from the model) |
+| `reducedMotion` | colours and words only, no pulses, rings, sparks or slides (default: `highway.reducedMotion`) |
+| `showResults` | the card after each pass (default true) |
+| `zoom` | 1 = the default density (the view already zooms a dense part until its tightest tenth keeps apart) |
+| `backdrop` | a fill under it all, when it's mounted over another view |
+| `signal openPanel(string name)` | `"tab"` (NOTES) |
+| `judge(e)`, `heardOne(h)` | what its Connections on `feed` call (tests may call them) |
+
+```qml
+HighwayView { anchors.fill: parent; onOpenPanel: name => win.push(name === "tab" ? "notes" : name) }
+```
+
+**The `highway` context property** (`highway_bridge.Highway`): `view` (the gems and the grid, built once
+per Section or level: `notes` [{id, t, d, s, f, req, ch, rep, room}], `chords`, `hands`, `barLines`,
+`beats`, `barStarts`, `loop`, `level`, `maxLevel`, `required`, `ghosts`, `strings`, `names`, `openMidi`,
+`tuning`, `source`, `guessed` (an AUTO tab: the view says "AUTO TAB · GUESSED"), `status`), `results` (the last
+pass's card: `highway.pass_result` plus `pass_no`, `partial`, `ghosts`), `level`, `wait`,
+`reducedMotion`, `pinned`; slots `refresh()`, `setLevel(int)`, `setWait(bool)`, `setReducedMotion(bool)`,
+`nextStep(kind, arg)`, `dismissResults()`, `finishPass()`. Whoever registers `live` calls
+`highway.set_live(live)` (app.py passes it in if `live` is already a context property). A pass ends on
+`live.passEnded(s)` (its stats are the card's numbers; without that signal, when every note asked for is
+judged or the loop wraps), a wrong note says what `played_midi` was, and the highway follows the judge's own
+level (`live.level` on `live.changed`) unless the owner chose one for this Section. FakeLive replays J's
+recordings too (`fake_live.from_jsonl`, `tests/qml_highway.py snap ... --log live-pass.jsonl`). Levels come from
+`live_levels.notes_for(tab, level)` and `MAX_LEVEL` (agent J) when that module is there; without it every
+note is asked for and the level controls hide.
+
+Nothing runs per frame in Python, and no binding per note: `live.songTime` moves one strip, interpolated
+between the feed's updates by a FrameAnimation (at most 0.25 s past the newest update, so a stopped or
+waiting player holds still), and the strip holds only the gems near the line (a ListModel slid twice a
+second of song time). Main.qml's `highwaySlot` (D105) loads it in LEARN's stage while a loop plays, or
+while `highway.pinned` (the audit fixtures `highway` and `highway-results`: app.py `GUITARMOOD_HIGHWAY=1`
+with `GUITARMOOD_PANEL=learn-stage`, `GUITARMOOD_FAKE_LIVE=auto|LOG`,
+`GUITARMOOD_FAKE_LIVE_AT=seconds|finish`, `GUITARMOOD_FAKE_LEVELS=1`). `tests/qml_highway.py` shows it
+alone (`snap`, `events`, `bench`).
