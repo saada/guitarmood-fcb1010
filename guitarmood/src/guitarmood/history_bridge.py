@@ -1,6 +1,7 @@
 """The HISTORY panel's bridge (experiments D69): every edit GuitarMood made, newest first, each
 one undoable. Sections, guitar profiles and tab corrections (D78) are files put back in place (history.py); a VIBE install
-is a revert PR, merged, then the same restart as an install."""
+is a revert PR, merged, then the same restart as an install. A pedalboard knob turned or reset (D92) is
+its tone.csv cells put back, then played live (`after_knob`, which gets the entry)."""
 
 import threading
 import time
@@ -12,7 +13,7 @@ from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
 import history  # noqa: E402
 
-KIND_LABEL = {"section": "SECTION", "guitar": "GUITAR", "tone": "TONE", "tab": "TAB"}
+KIND_LABEL = {"section": "SECTION", "guitar": "GUITAR", "tone": "TONE", "tab": "TAB", "knob": "KNOB"}
 
 
 def ago(t, now=None):
@@ -31,9 +32,11 @@ class History(QObject):
     said = Signal(str)  # what an undo did, for the toast when the panel is closed
     _done = Signal(object)
 
-    def __init__(self, after_sections=lambda: None, after_guitars=lambda: None, restart=lambda: None):
+    def __init__(self, after_sections=lambda: None, after_guitars=lambda: None, restart=lambda: None,
+                 after_knob=lambda m: None):
         super().__init__()
         self.after = {"section": after_sections, "guitar": after_guitars}
+        self.after_knob = after_knob  # an undone knob turn or reset: play the cells put back (gets the entry)
         self.restart = restart  # an undone install: close the rig, update the checkout, start again
         self._rows, self._busy, self._message = [], "", ""
         self._done.connect(self._on_done)
@@ -103,7 +106,10 @@ class History(QObject):
             history.undo_files(entry_id)
         except (OSError, ValueError) as e:
             return self._say(f"Couldn't undo: {e}")
-        self.after.get(m["kind"], lambda: None)()
+        if m["kind"] == "knob":
+            self.after_knob(m)
+        else:
+            self.after.get(m["kind"], lambda: None)()
         verb = "Redone" if m.get("is_undo") else "Undone"
         self._say(f"{verb}: {m['title'].removeprefix('Undo: ')}")
 

@@ -4570,3 +4570,74 @@ second; a gentle one can't do both. Cleans and the acoustic keep more top, which
 **Not measured.** The stage under Qtractor (rigd only; the session XML is the same plugin and port
 the export reads). The owner's ear on 7 kHz, especially on the dual-amp and lead presets, where
 some of the record's top may be in that 8–12 kHz; FREQ is there to move it by taste.
+
+## D92 — Knobs go back as shipped, and the pedalboard fits every window
+
+**Question.** The owner: "the knobs should reset somehow", and the knobs and pedals "look super
+ugly and misplaced when the screen size changes". What is a knob's default, how does a reset reach
+the sound and HISTORY, and what goes wrong with the pedalboard's layout at which window sizes?
+
+**Design.**
+- A knob's default is the preset as shipped: what it reads with its own tone.csv cell as committed
+  at HEAD of the checkout GuitarMood runs from, every other cell as it is now. Not the JSON, because
+  tone.csv carries deliberate voicing (D90 took Purple Rain's delay from the JSON's 0.35 to 0.118).
+  This was checked against how turns are written: `knobs.turn` writes the working tree only, nothing
+  commits it, and a VIBE install pulls with `--autostash`, so the owner's turns stay uncommitted and
+  anything an agent ships through a PR becomes HEAD, the new default. A reset writes HEAD's cell
+  text back as it was (byte for byte, so a `verb_db`-solved mix reads exactly what it shipped at),
+  empties the cell where HEAD has none, and drops a preset row it leaves all empty. Outside a git
+  checkout there's no default: `NoHead`, no marker and no reset, rather than a guess.
+- Heard like a turn (turns.py): one Program Change reloads the preset for every MIX knob reset, the
+  High Cut takes its CC, a DAW tail its rigd mix CC.
+- HISTORY: a "knob" entry is written before tone.csv, holding the cells it will change as text, not
+  the file (tone.csv is shared: other presets' turns, a pulled install). Undo puts back those cells
+  only and plays them live if that preset is playing; another preset gets its live file patched.
+- Layout: everything in the board's own unit `s` (Main's u × 1.2, never under a readable 0.85, or
+  whatever height a container gives it). One knob column per knob (30 s for 1–2 knobs, 25 s for
+  3–4, 22 s for 5–6), the same cap and label line on every pedal, a wider pedal or amp for more
+  knobs, long names shortened as panels do (PRESENCE → PRES, TREBLE → TREB) and one label size per
+  pedal. Switch tags sit on the top edge, clear of the knobs. A value readout under the knob, kept
+  inside the board, replaces the label swap.
+
+**Method.** `d92/board_sizes.py` renders Pedalboard.qml offscreen with no rig at 640×400, 800×500,
+960×1080, 1280×800, 1920×540, 1920×1080, 2560×1440 and 1920×1080 at QT_SCALE_FACTOR=2, at the u and
+card width Main.qml gives at each size, with three chains: short (5 pieces), knobs (stompboxes with
+1–6 knobs, long names, live knobs off their default) and long (14 pieces, a 6-knob amp). It measures
+the rendered items: knobs drawn past their pedal's edge, overlapping neighbour labels, the smallest
+knob label, and on how many lines the stompboxes' labels sit (`d92/audit-before.csv`,
+`-after.csv`). Contact sheets: `board-knobs-*.jpg`, `board-long-*.jpg`; the whole window
+(GUITARMOOD_SNAPSHOT, I&W playing) `app-*.jpg`; the readout and the pedal menu `states-*.png`.
+
+**Result.**
+- Before, at every size: on the stress chains 6–11 of 27–34 knobs sat past their pedal's edge (a 4+
+  knob stompbox's row spilled its labels over the next pedal; the amp's 6th knob was clipped under
+  its LED), the labels sat on 2 different lines, and a pointer flew off the cap for any knob whose
+  label was wider than the cap (its Rotation took the knob's width for its origin). The switch tag
+  covered the middle knob. At 800×500 the whole board was 75 px tall with 4 px knob labels, and
+  5 px at 1920×540.
+- After, at all 24 renders: 0 knobs outside their pedal, 0 overlapping labels, one label line, and
+  the board at least 119 px tall with knob labels at 6 px or more at that minimum (7 px at 1280×800
+  on pedals with up to 4 knobs, 9–13 px from 1920×1080 up). The 800×500 window's switches give up the 44 px. Crisp at ×2 (text is drawn
+  at size, not scaled). The readout and the menu stay inside the board at its scrolled right edge.
+- Reset: 15 tests (`guitarmood/tests/test_knob_reset.py`): the HEAD cell back and other presets'
+  turns untouched, every knob of a preset back byte for byte, the verb_db mixes back to their HEAD
+  text, no HEAD cell → no cell (and an added row taken out), no checkout → NoHead and tone.csv
+  unchanged, the CLI's `*` and `--reset`, one reload plus the flipped switch and the High Cut's CC on
+  a fake rig, HISTORY entries for each turn and reset (and none for a reset of knobs already as
+  shipped), undo and redo of a turn and of a reset that keep another preset's later turn and
+  re-play the cells, and the QML gestures.
+
+**Conclusion.**
+- `knobs.py STEM` marks a knob off its default with `*`; `knobs.py STEM --reset [KNOB ...]` resets
+  them (rigs/README.md "Knobs"). GuitarMood: a dot on the knob's ring (the pedal's ink, outlined in
+  its body colour) means turned; double-click turns it back with a short animation; Backspace or
+  Delete over it does the same (0 is SW10's key); right-click or hold a pedal for "Reset this
+  pedal's knobs" and "Reset all knobs on this preset"; a toast says what changed; HISTORY lists
+  every turn and reset as KNOB, and Ctrl+Z puts the cells back and plays them.
+- The pedalboard fills whatever height its container gives it (Main.qml's rebuild can size it
+  directly), never drawing below the readable minimum on its own, and scrolls sideways beyond that.
+
+**Not measured.** No turn or reset on the owner's live rig: the reload, the CCs and the undo's
+re-play ran against a fake rig (recorded aseqsend calls, a fake TONE3000 log). The compact window
+(640×400) doesn't show the pedalboard at all (Main.qml's layout), and the board's size inside Main's
+rebuilt layout is that work's to check. Long-press was wired but only right-click was driven in tests.

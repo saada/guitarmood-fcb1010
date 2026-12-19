@@ -8,6 +8,10 @@ entry they can take back from the HISTORY panel (H), or the last one with Ctrl+Z
   - a VIBE install ("tone"): `record_install()` keeps the PR and its squash commit on main. Undo is a
     revert PR (vibe.revert_install), merged, and the same restart as an install, which updates the
     launcher checkout and rebuilds presets and session.
+  - a pedalboard knob turned or reset ("knob", D92): `record(..., cells=[...])` keeps the tone.csv
+    cells it will write, as text, not the file, because tone.csv is shared (other knobs, other
+    presets, a VIBE install pulled in since). Undo puts back those cells only (knobs.write_cells);
+    GuitarMood then plays them (history_bridge, turns.apply_knobs).
 
 The store is GUITARMOOD_HISTORY (default ~/.local/state/guitarmood/history): one folder per entry,
 meta.json and the saved copies. The newest KEEP entries are kept.
@@ -111,8 +115,9 @@ def mark(entry_id, **fields):
 
 
 def undo_files(entry_id):
-    """Put a file entry's saved copies back (a file that didn't exist is removed). The files as they
-    are now become an entry of their own first, so this can be undone. -> the new entry's id."""
+    """Put a file entry's saved copies back (a file that didn't exist is removed), or a cell entry's
+    cells. The files or cells as they are now become an entry of their own first, so this can be
+    undone. -> the new entry's id."""
     m = get(entry_id)
     if not m or m["kind"] == "tone":
         raise ValueError(f"no file entry {entry_id}")
@@ -120,6 +125,8 @@ def undo_files(entry_id):
         raise ValueError("already undone")
     is_undo = not m.get("is_undo")  # undoing an undo is a redo
     title = "Undo: " + m["title"] if is_undo else m["title"][len("Undo: "):]
+    if "cells" in m:
+        return _undo_cells(m, title, is_undo)
     new = record(m["kind"], title, [f["path"] for f in m["files"]], undoes=entry_id, is_undo=is_undo)
     src = root() / entry_id
     for f in m["files"]:
@@ -135,12 +142,30 @@ def undo_files(entry_id):
     return new
 
 
-def last_undoable(kinds=("section", "guitar", "tab")):
+def _undo_cells(m, title, is_undo):
+    import knobs  # the repo's: the tone.csv cell writer (lazy: it loads tone3000)
+
+    now = [dict(c, text=knobs.read_cell(c["row"], c["col"], c["path"])) for c in m["cells"]]
+    keep = {k: m[k] for k in ("stem", "knobs", "pc") if k in m}
+    new = record(m["kind"], title, [], cells=now, undoes=m["id"], is_undo=is_undo, **keep)
+    by_row = {}
+    for c in m["cells"]:
+        by_row.setdefault((c["path"], c["row"]), {})[c["col"]] = c["text"]
+    for (path, row), values in by_row.items():
+        knobs.write_cells(row, values, path)
+    mark(m["id"], undone_by=new)
+    return new
+
+
+UNDOABLE = ("section", "guitar", "tab", "knob")
+
+
+def last_undoable(kinds=UNDOABLE):
     """Ctrl+Z: the newest edit (or redo) not yet undone, so pressing it again walks further back."""
     return next((m for m in entries() if m["kind"] in kinds and not m.get("undone_by") and not m.get("is_undo")), None)
 
 
-def last_redoable(kinds=("section", "guitar", "tab")):
+def last_redoable(kinds=UNDOABLE):
     """Ctrl+Shift+Z: the newest undo not yet redone, walking back over redos; a fresh edit after the
     undos ends redo, as in any editor."""
     for m in entries():
