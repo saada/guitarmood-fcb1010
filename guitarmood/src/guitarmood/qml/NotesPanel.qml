@@ -153,7 +153,7 @@ UiModal {
             const bar = sbars[i]
             for (const b of bar.beats) for (const n of b.notes) if (n.id === id) {
                 const [k, j] = sysOf[i], s = systems[k]
-                return lane.mapToItem(null, s.xs[j] + beatX(bar, s.ws[j], b), k * sysH - systemsView.contentY + lineY(n.s))
+                return systemsView.mapToItem(null, s.xs[j] + beatX(bar, s.ws[j], b), k * sysH - systemsView.contentY + lineY(n.s))
             }
         }
         return null
@@ -162,11 +162,11 @@ UiModal {
         const i = barAtTime(t)
         if (i < 0) return null
         const [k, j] = sysOf[i], s = systems[k]
-        return lane.mapToItem(null, s.xs[j] + xAt(sbars[i], s.ws[j], t), k * sysH - systemsView.contentY + lineY(string))
+        return systemsView.mapToItem(null, s.xs[j] + xAt(sbars[i], s.ws[j], t), k * sysH - systemsView.contentY + lineY(string))
     }
     function headPoint(i) {  // a bar's number, in the scene
         const [k, j] = sysOf[i], s = systems[k]
-        return lane.mapToItem(null, s.xs[j] + Ui.gapS + 4, k * sysH - systemsView.contentY + headH / 2)
+        return systemsView.mapToItem(null, s.xs[j] + Ui.gapS + 4, k * sysH - systemsView.contentY + headH / 2)
     }
 
     // the note being corrected (its id), and a fret being typed
