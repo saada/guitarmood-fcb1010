@@ -12,9 +12,11 @@ Environment, for testing without the rig:
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
   GUITARMOOD_PANEL=NAME             open that place (Main.qml open(), D105): a mode (play|learn|film|tone,
                                     learn-home, learn-stage), a page (shorts = practice options, studio, notes,
-                                    progress, pipeline, takes, cameras, setup = getstarted, drops, fcb), doctor (its sheet),
+                                    progress, pipeline, takes, cameras, setup = getstarted, drops, fcb, games), doctor (its sheet),
                                     or a sheet (guitars|history|pitch|setlist|plan|phone); GUITARMOOD_HIGHWAY=1 the note highway in
-                                    LEARN's stage with no loop playing (tests, snapshots; GUITARMOOD_FAKE_LIVE, tests/fixtures/fake_live.py);  GUITARMOOD_CALIBRATE=1  start calibrating
+                                    LEARN's stage with no loop playing (tests, snapshots; GUITARMOOD_FAKE_LIVE, tests/fixtures/fake_live.py);
+                                    GUITARMOOD_GAMES_DEMO=round:hunt (with PANEL=games): a mini-game's pinned state (D111)
+  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
                                     GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
   GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
@@ -51,6 +53,7 @@ from .remote import Remote
 from .notes_bridge import Notes
 from .live_bridge import Live
 from .highway_bridge import Highway
+from .minigames_bridge import Games
 from .fcb_setup import FcbSetup
 from .health import Health
 from .filming_bridge import FilmIt
@@ -71,12 +74,13 @@ HERE = Path(__file__).resolve().parent
 
 
 def views(qml=None):
-    """Which mountable views are in qml/ (D105): Main.qml loads ToneView, SessionRecap and HighwayView
-    when their file is there, and falls back to VIBE, nothing and LearnStage when it isn't. (The doctor,
+    """Which mountable views are in qml/ (D105): Main.qml loads ToneView, SessionRecap, HighwayView and
+    MiniGamesView when their file is there, and falls back to VIBE, nothing and LearnStage when it isn't. (The doctor,
     D103, is always there: HelpLayer.qml.)"""
     qml = Path(qml or HERE / "qml")
     return {"doctor": (qml / "DoctorView.qml").is_file(), "tone": (qml / "ToneView.qml").is_file(),
-            "recap": (qml / "SessionRecap.qml").is_file(), "highway": (qml / "HighwayView.qml").is_file()}
+            "recap": (qml / "SessionRecap.qml").is_file(), "highway": (qml / "HighwayView.qml").is_file(),
+            "minigames": (qml / "MiniGamesView.qml").is_file()}  # D111: NOTE HUNT, POCKET, SHAPE SHIFTER
 
 
 def current_preset(st):
@@ -163,6 +167,8 @@ class Bridge(QObject):
         self.health = None  # main() sets it (health.Health): the footer's health strip
         self.film = None  # main() sets it (filming_bridge.FilmIt): FILM IT (D76)
         self.session = None  # main() sets it (session_bridge.Session): DONE FOR TODAY and the recap (D104)
+        self.games = None  # main() sets it (minigames_bridge.Games): the mini-games (D111)
+        self._games_table = None
         self._status.connect(self._on_status)
         self._adopt.connect(self._on_adopt)
         self._calib.connect(self._on_calib)
@@ -876,6 +882,15 @@ class Bridge(QObject):
         if not self.engine.restart():
             self._status.emit({"engine": "live" if not self.engine.no_rig else "demo"})
 
+    def games_pedal(self, table, words):
+        """The mini-games' page is up ({sw: job}, their words) or not (None): the router's table and the foot strip (D111)."""
+        if table != self._games_table:
+            self._games_table = table
+            self.engine.set_games(table)
+        if (table, words) != (self.rig.games_jobs, self.rig.games_words):
+            self.rig.games_jobs, self.rig.games_words = table, dict(words or {}) if table else {}
+            self._dirty = True
+
     # ---------------------------------------------------------------- internals
     def _on_event(self, ev, via="pedal"):
         # the pedals' stream (EXP A/B, the whammy's pitch bend, WET/DRY and status) only moves the
@@ -890,6 +905,10 @@ class Bridge(QObject):
         if ev[0] == "pc" and self.health is not None and (r := self.board.rigs.get(ev[2])):
             self.health.preset_sent(r["name"])  # TONE3000 should log it loading
         armed = self.rig.whammy["armed"]
+        if ev[0] == "games":  # a mini-game's switch (D111): ("games", "press", job), never the rig's
+            if self.games is not None and len(ev) == 3:
+                self.games.press(ev[2])
+            return
         if ev[0] == "sound":  # a Section started with its own pitch shift (D100): ("sound", st, name)
             self._section_pitch(ev[1], ev[2])
             return
@@ -1134,6 +1153,16 @@ def run():
         fake_live = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(fake_live)
         app._fake_live = fake_live.attach_from_env(engine.rootContext(), hwy, os.environ)
+    # the mini-games (D111): NOTE HUNT, POCKET, SHAPE SHIFTER, heard through the live judge's detector, from the pedal
+    import cues as cues_mod
+    gms = Games(cues=None if bridge.engine.no_rig else cues_mod.play, on_pedal=bridge.games_pedal, practice=practice_now,
+                round_trip=lambda: (hs.state or {}).get("latency_ms"),
+                tuning=lambda: calibrate.guitars.active().get("tuning") or "B E A D G B E")
+    bridge.games = gms
+    engine.rootContext().setContextProperty("games", gms)
+    app.aboutToQuit.connect(gms.shutdown)
+    if demo := os.environ.get("GUITARMOOD_GAMES_DEMO"):  # tests / the layout audit: a pinned state (minigames_bridge.demo)
+        gms.demo(demo)
     film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
     bridge.film = film
     rm.set_film(film)

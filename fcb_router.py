@@ -310,6 +310,7 @@ class Translator:
         self.heavy_pc = self.clean_pc = None
         self.clean_selected = False
         self.preset_bank = None  # the bank of the last preset switch pressed: LEARN's and FILM's top row is its row
+        self.games = None  # {sw: job} while GuitarMood's mini-games are on screen (D111): LEARN's bottom row plays them
 
     # ---- whammy
     def set_exp_a(self, job, now=None):
@@ -357,6 +358,8 @@ class Translator:
         events = list(self.table.get(addr, ()))
         bank, sw = addr
         if bank in PRACTICE_BANKS:  # LEARN / FILM (practice.py): the bottom row is Practice's, the top row the preset's own bank's
+            if sw <= 5 and self.games and bank == SHORTS_BANK and sw in self.games:  # the mini-games (D111): GuitarMood's
+                return addr, [("games", "press", self.games[sw])]
             if sw <= 5:
                 return addr, [("shorts", "press", PRACTICE_BANKS[bank][sw])]
             events = list(self.table.get((self.shorts_row_bank(), sw), ()))
@@ -471,6 +474,7 @@ class Router:
         """From another thread: ("arm",) = SW6 pressed on screen in whammy mode; ("exp_a", job) =
         the guitar changed; ("shorts", action[, arg]) = GuitarMood's SHORTS panel (practice.py);
         ("preset_bank", bank) = a preset picked on screen, which never passes the translator.
+        ("games", table | None) = GuitarMood's mini-games came on screen (LEARN's SW1-5 are theirs) or went (D111).
         Done in the router thread, which owns the translator's whammy and the Practice."""
         self._inject.append(item)
 
@@ -484,6 +488,8 @@ class Router:
                 out += self.translator.set_exp_a(item[1], now)
             elif item[0] == "preset_bank":  # a preset picked on screen: bank 9's top row is that bank's
                 self.translator.preset_bank = item[1]
+            elif item[0] == "games":  # GuitarMood's mini-games on screen or not: ("games", {sw: job} | None) (D111)
+                self.translator.games = item[1]
             elif item[0] == "shorts":  # GuitarMood's SHORTS panel: ("shorts", action[, arg])
                 out.append(self._shorts(*item[1:]))
             elif item[0] == "sound":  # a Section's sound, as practice or filming starts on it (D100)

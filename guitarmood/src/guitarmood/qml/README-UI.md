@@ -427,3 +427,51 @@ is what the live judge and the note highway read. Fields older than D107 keep th
 **NotesPanel.qml geometry** (for tests and overlays): `notePoint(id)`, `timePoint(t, string)` and
 `headPoint(i)` give scene points, and `barAtTime(t)` gives the drawn bar under a time. `fretPx` is the fret
 digit size: `Ui.stage * 0.42 * zoom` (at least 14), shrunk until one whole system fits (never under Ui.minFont). With vertical room to spare, the staff grows up to 1.6×. The digits grow up to 1.25×, but never past 0.9 of the string spacing, so a chord's digits never touch. The bars keep their width. On a page under 760 px (`compact`) the banner fits on one line, the help line is hidden and the last pass shows one line. On LEARN's page that gives 22 px at 1440x900 and 38 px at 2560x1440, up from 13 and 21 (experiments/d107/digits.csv). The view shows whole systems only and scrolls by whole systems. Lanes over the staff that the score never uses take no room.
+
+## Mini-games: a page and a row of cards to mount (D111)
+
+Three short rounds, judged from the guitar's DI by the live judge (`minigames.py` holds the rules and needs no Qt;
+`minigames_bridge.py` is the `games` context property). NOTE HUNT (60 s): a note name, find it anywhere, or ON A
+STRING, before its timer runs out; a streak shortens the timer. POCKET (75 s): pick on the click as it speeds up,
+TIGHT within 25 ms, OK within 60 ms. SHAPE SHIFTER (75 s): a chord's notes one at a time, root first. Bests go to
+`~/.config/guitarmood/minigames.json` (`GUITARMOOD_MINIGAMES` moves it; conftest points every test at a tmp one).
+
+**The entry.** `win.open("games")` pushes the page (its home is LEARN). It mounts from `views.minigames`
+(app.py `views()`), so a build without it shows nothing. `GUITARMOOD_PANEL=games` opens it at launch.
+
+**A slot of cards elsewhere** (the game mode's song list): one `MiniGameCard` per game, from `games.state.games`.
+```qml
+RowLayout { Repeater { model: games.state.games
+    MiniGameCard { game: modelData; compact: true; Layout.fillWidth: true
+                   onPlay: id => { games.pick(id); win.open("games") } } } }
+```
+`MiniGameCard`: `game` (`{id, name, rule, short, seconds, best, key, current}`), `compact` (one line of rule, best
+beside the name), `signal play(string id)`. `current` lights the card (the pedal's PREV/NEXT move it).
+
+**The `games` context property** (`minigames_bridge.Games`):
+
+| member | what |
+|---|---|
+| `state.phase` | `pick` (all games), `card` (one game: rule, best, START), `count` (3-2-1), `round`, `end` |
+| `state.game`, `info`, `games`, `best`, `options` | the game shown, its `{id, name, rule, short, seconds}`, every card, its best, `{string}` (NOTE HUNT ON A STRING) |
+| `state.round` | `{left, seconds, score, combo, mult, hits, misses, wrong, last, target, …}`: `target.text` is the stage-size word (a note, a BPM, a chord), `target.sub` its line, `target.notes` SHAPE SHIFTER's pills, `target.limit/left` NOTE HUNT's timer |
+| `state.end` | `{score, best, before, newBest, latency_ms, lines[]}` |
+| `state.pedal`, `listening`, `error`, `pinned` | SW1-5's jobs and words (bank 9), the ear on, why a round couldn't start, a demo state |
+| `pick(id)`, `next()`, `prev()`, `go()`, `stop()`, `back()` → bool, `press(job)`, `setOption("string", bool)`, `setShown(bool)` | slots; `press` takes `game-go`, `game-prev`, `game-next`, `game-stop`, `game-quit` |
+| `verdict(e)` | each judgement as it lands: `{kind` (`hit`, `wrong`, `miss`, `note`, `shape`, `tight`, `ok`, `off`), `text`, `points`, `mult`, `latency_ms}` |
+| `quit()` | the pedal's QUIT: the page leaves |
+
+**MiniGamesView.qml** (a UiModal, `page: true`): `signal leave()` (QUIT), `back()` (Esc: a round stops, a card
+returns to the picker, false on the picker). Keys: Space/Enter start, ←/→ change game. It calls `setShown`, and
+while shown the router hands LEARN's SW1-5 to the games (START, PREV GAME, NEXT GAME, STOP, QUIT) live, by
+`Engine.set_games(table)`; the foot strip shows them (`RigState.games_jobs`). Hiding the page gives the row back
+to Practice. Nothing polls: a round runs on one single-shot deadline timer and the ear's notes.
+
+**Detection** comes only through the live judge's seams, the ones `live_bridge.Live` uses: the capture's public
+`listen`/`unlisten` (Practice's, or a `practice_coach.Capture` of its own) and `live_bridge.spawn_worker()` with
+live_judge's frames. A port of the judge that keeps those seams (D112: rigd) drops in under the games.
+
+**Demo states** (tests and the audit): `GUITARMOOD_GAMES_DEMO=SPEC` pins `pick`, `card:G`, `count:G`, `round:G`
+or `end:G` (G: `hunt`, `hunt-string`, `pocket`, `shapes`), built by the real rules on scripted notes. A pinned
+state ignores the pedal and never writes a score. The audit fixtures are `games`, `games-card-*`,
+`games-hunt` (ON A STRING), `games-pocket`, `games-shapes` and `games-end-*`.

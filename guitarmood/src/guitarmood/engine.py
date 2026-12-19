@@ -97,6 +97,7 @@ class Engine:
         self.fcb = None  # the aseqdump process (display-only and replay modes)
         self.router = None  # the in-process FCB router (when GuitarMood owns the rig)
         self.preset_bank = None  # the bank of the preset picked on screen / found at start, for the router
+        self.games = None  # the mini-games' {sw: job} while their page is up (D111), for the router
         self.translator = None
         self._watching = False
         self.stopping = threading.Event()
@@ -232,6 +233,8 @@ class Engine:
             self.router = router_mod.Router(on_events=self._routed, on_status=self.on_status)
             if self.preset_bank is not None:  # the start-up preset was found before the router existed
                 self.router.inject(("preset_bank", self.preset_bank))
+            if self.games is not None:  # the mini-games' page was up before the router existed (D111)
+                self.router.inject(("games", self.games))
             try:
                 self.router.run()
             except Exception as e:  # noqa: BLE001 - surface it, never die silently
@@ -258,6 +261,7 @@ class Engine:
                 except Exception as e:  # noqa: BLE001 - a broken layout: show the raw stream
                     self.on_status({"warning": f"layout: {e}"})
                     self.translator = router_mod.Translator(table={})
+                self.translator.games = self.games  # the mini-games' page, if it's up (D111)
             if live and not self._watching:
                 self._watching = True
                 threading.Thread(target=self._watch_router, daemon=True, name="router-watch").start()
@@ -286,6 +290,15 @@ class Engine:
             self.on_status({"fcb": False, "fcbDetail": err[-1] if err else "the FCB1010 went away"})
             warned = True
             self.stopping.wait(2)
+
+    def set_games(self, table):
+        """The mini-games' page came up ({sw: job}) or went (None): LEARN's bottom row plays them (D111). Live: the
+        router's table changes, nothing is flashed. Display only, the decoder here does the same."""
+        self.games = dict(table) if table else None
+        if self.router:
+            self.router.inject(("games", self.games))
+        if self.translator is not None:
+            self.translator.games = self.games
 
     # ---------------------------------------------------------------- helper
     def act(self, action):

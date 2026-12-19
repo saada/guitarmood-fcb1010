@@ -63,6 +63,9 @@ What each panel shows:
                   resolved for it, four words in its HISTORY, one undone) (D105)
   setup           SETUP, the page the mode bar's ⚙ opens: the checklist (SetupView, D103) (D105)
   board-chips     the board with every health part warning at once (long words, 35 ms, a hot CPU) (D105)
+  games           MINI-GAMES (D111): the three games' cards, with the pedal in bank 9 (their jobs on the foot strip)
+  games-card-*    a game's start card (hunt, pocket, shapes); games-hunt / -pocket / -shapes a round mid-way and
+                  games-end-* its end card: pinned by the real rules on SIMULATED notes (minigames_bridge.demo)
 
 Not covered by env (read only, harmless): the Omarchy theme (~/.local/state/omarchy), the tuner's A4
 setting (~/.config/guitarmood/tuner.json), MIDI port names (`rig.py ports`) and /dev/v4l (the CAMERAS
@@ -162,6 +165,7 @@ def env_for(root):
         "GUITARMOOD_HISTORY": str(s / "history"),
         "GUITARMOOD_SILENCE": "0",
         "GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-quiet.json"),  # no live pw-top, USB, journal or /proc
+        "GUITARMOOD_MINIGAMES": str(p["root"] / "minigames.json"),  # the mini-games' bests (D111, SIMULATED)
         "GUITARMOOD_CAPTURE_SOURCE": "true",  # nothing ever opens pw-record on the rig's input
         "GUITARMOOD_STUDIO_AO": "null",
         "GUITARMOOD_REMOTE_HOST": "127.0.0.1",
@@ -224,11 +228,27 @@ def panels(root):
     out["learn-home"] = {"GUITARMOOD_PANEL": "learn-home"}
     out["setup"] = {"GUITARMOOD_PANEL": "setup"}
     out["board-chips"] = {"GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-all.json")}  # every health part warns
+    # D111: the mini-games' page (LEARN's), with the pedal in bank 9 (the foot strip shows the games' jobs). Each state is
+    # pinned by the real rules on scripted notes (minigames_bridge.demo): no ear, no click, nothing runs
+    for name, demo in (("games", "pick"), ("games-card-hunt", "card:hunt"), ("games-card-pocket", "card:pocket"),
+                       ("games-card-shapes", "card:shapes"), ("games-hunt", "round:hunt-string"), ("games-pocket", "round:pocket"),
+                       ("games-shapes", "round:shapes"), ("games-end-hunt", "end:hunt"), ("games-end-pocket", "end:pocket"),
+                       ("games-end-shapes", "end:shapes")):
+        out[name] = {"GUITARMOOD_MIDI_SOURCE": out["learn"]["GUITARMOOD_MIDI_SOURCE"], "GUITARMOOD_PANEL": "games",
+                     "GUITARMOOD_GAMES_DEMO": demo}
     order = ["board", "shorts", "plan", "phone", "notes", "notes-auto", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
              "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "highway", "highway-results", "doctor", "doctor-stop", "tone", "tone-page",
-             "done-finishing", "done-recap", "learn-home", "setup", "board-chips"]
+             "done-finishing", "done-recap", "learn-home", "setup", "board-chips",
+             "games", "games-card-hunt", "games-card-pocket", "games-card-shapes", "games-hunt", "games-pocket", "games-shapes",
+             "games-end-hunt", "games-end-pocket", "games-end-shapes"]
     return {k: out[k] for k in order if k in out}
+
+
+# The mini-games' scores (D111, SIMULATED): a best for each, NOTE HUNT ON A STRING's own, POCKET's sync
+MINIGAMES = {"best": {"hunt": {"score": 4180, "at": 1765900000}, "hunt:string": {"score": 1960, "at": 1765900000},
+                      "pocket": {"score": 23650, "at": 1765900000}, "shapes": {"score": 2870, "at": 1765900000}},
+             "rounds": [], "sync": [0.012], "options": {"game": "hunt"}}
 
 
 # The health strip's state (health.Health via GUITARMOOD_HEALTH_STATE, D105): fixed, so a rig running on the
@@ -313,6 +333,7 @@ def build(root):
     env = env_for(root)
     for name, state in HEALTH.items():  # cheap: every build, whatever the version
         _json(p["root"] / f"health-{name}.json", state)
+    _json(p["root"] / "minigames.json", MINIGAMES)  # every build too: a render never changes the next one's bests
     if marker.is_file() and marker.read_text().strip() == VERSION:
         _restore(p)
         return env
