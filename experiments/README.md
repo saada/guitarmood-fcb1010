@@ -6515,6 +6515,21 @@ Fret digits (`digits.csv`, from the formulas, zoom 1):
 | 1920x1080 | 16 px | 34 px |
 | 2560x1440 and up | 21 px | 40 px |
 
+On the owner's two records (`real_records.py`, which reads their stems' notes.json read-only; only derived
+numbers are kept):
+
+- **Recorded tuning** (`records_low.csv`). Neither record has a single B1 note. As I Am's lowest note is
+  C2, its most-played low note, and nothing sounds under it. In the Name of God's floor is C2 too, apart
+  from 13 faint Bb1 notes (octave errors or the bass). E2 is nearly absent from both (4 and 7 notes),
+  where an E-standard song would sit on it. So both records are C, as songs.csv says. This can't tell
+  C standard from drop C.
+- **A wrong tab** (the bench riff, which isn't in either song) still "finds" 41–47 % of its notes in
+  these dense transcriptions, at a 11–21 ms reported error. Planted runs of the right tab found 80–88 %,
+  so the share found is the tell. NOTES now asks "the right song and track?" under 60 %.
+- **Planted** (the riff played into each record's own notes, D61-like misses and octaves, five places
+  per song, the record's guitar as the clutter): all 10 were placed right, at a median bar error of
+  6–16 ms and a p90 of 22–59 ms. One In the Name of God bar slipped 298 ms.
+
 **Conclusion.** A real tab replaces the guess wherever the owner has one. It is laid on the record with a
 median bar error under 10 ms against D61-like transcriptions (7 ms with the beat grid), and each bar shows
 its own error so the owner can nudge by ear. The record's tuning is named on the strings. "As recorded"
@@ -6536,8 +6551,10 @@ right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.m
   strings were not re-measured here.
 - The digit sizes come from the formulas. The layout audit at all ten sizes and the contact sheets waited
   for the owner to stop playing.
-- Whether the songs.csv tunings are right is the repo's own notes, not a listen. The stems' lowest notes
-  would tell (C standard never goes below C2), and that needs the records.
+- The tunings of In the Name of God and As I Am are confirmed as C from their stems' lowest notes. The
+  other songs' songs.csv tunings are the repo's notes, not a listen.
+- There is no real tab of the owner's songs, so no real-tab-on-real-record alignment was measured. The
+  planted runs put a synthetic riff over the real clutter.
 
 ## D108 — LEARN judges every note as it's played: hit, early, late, wrong or missed within a beat
 

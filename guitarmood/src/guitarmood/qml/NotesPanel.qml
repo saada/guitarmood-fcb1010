@@ -334,6 +334,8 @@ UiModal {
                           ? [panel.sec.file, panel.sec.track_name].filter(x => !!x).join(" · ")
                             + (panel.sec.align && panel.sec.align.error_ms !== null && panel.sec.align.error_ms !== undefined
                                ? " · on the record ±" + Math.round(panel.sec.align.error_ms) + " ms, " + Math.round(100 * (panel.sec.align.found || 0)) + " % of its notes heard"
+                                 // D107: a tab of another song still "finds" 41-47 % in a dense record; the right one ~80 %
+                                 + ((panel.sec.align.found || 0) < 0.6 ? ": the right song and track?" : "")
                                : " · not laid on the record yet")
                           : "guessed from the record, not a real tab" + (panel.score && panel.score.guessed_grid ? " (bars guessed too)" : "")
                 }
