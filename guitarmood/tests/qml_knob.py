@@ -28,6 +28,10 @@ class FakeRig(QObject):
     def setKnob(self, knob, value):
         self.calls.append((knob, round(value, 4)))
 
+    @Slot(str, float)
+    def previewKnob(self, knob, value):  # D97's previews while turning: tests/qml_knob_live.py checks them
+        pass
+
     @Slot("QVariantList")
     def resetKnobs(self, knobs):
         self.calls.append(("reset", list(knobs)))

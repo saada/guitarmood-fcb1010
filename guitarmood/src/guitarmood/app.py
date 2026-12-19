@@ -699,6 +699,17 @@ class Bridge(QObject):
         self._dirty = True
         self.engine.set_knob(stem, knob, value, pc, channel, flipped, r.get("name", ""))
 
+    @Slot(str, float)
+    def previewKnob(self, knob, value):
+        """A knob still turning (Pedalboard.qml, ~30 Hz while it moves, D97): heard now where that
+        needs no reload (the High Cut's CC, rigd's tail mix), nothing written. setKnob at the
+        release keeps it, as before."""
+        r, stem, pc, channel, flipped = self._playing()
+        if self.closing or not stem or pc is None:
+            return
+        if events := turns.preview_messages(r, knob, value, channel):
+            self.engine.preview_knob(knob, events)
+
     @Slot("QVariantList")
     def resetKnobs(self, knobs):
         """Double-click a knob, or a pedal's menu (Pedalboard.qml): knobs of the playing preset back
