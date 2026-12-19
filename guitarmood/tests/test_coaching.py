@@ -233,15 +233,21 @@ def test_passes_see_each_wrap_and_drop_one_the_speed_changed_in():
 
 
 def test_the_capture_cuts_out_a_pass(tmp_path):
-    # 2 s of a ramp written in real time, as pw-record would
+    # 2 s of a ramp written in real time, as pw-record would: paced by the clock, so a loaded machine
+    # delays a chunk but never stretches the stream (pw-record keeps the graph's clock too)
     gen = tmp_path / "gen.py"
-    gen.write_text("import sys,time,numpy as np\nx=np.arange(96000,dtype=np.float32)/96000\n"
-                   "for i in range(0,96000,4800):\n sys.stdout.buffer.write(x[i:i+4800].tobytes()); sys.stdout.flush(); time.sleep(0.1)\n"
+    gen.write_text("import sys,time,numpy as np\nx=np.arange(96000,dtype=np.float32)/96000\nt0=time.monotonic()\n"
+                   "for k,i in enumerate(range(0,96000,4800)):\n sys.stdout.buffer.write(x[i:i+4800].tobytes()); sys.stdout.flush()\n"
+                   " time.sleep(max(0,t0+(k+1)*0.1-time.monotonic()))\n"
                    "time.sleep(5)\n")
     import sys
     c = pc.Capture([sys.executable, str(gen)])
-    t_start = time.monotonic()
-    time.sleep(2.3)
+    deadline = time.monotonic() + 30
+    while not c._chunks and time.monotonic() < deadline:  # Python's start: seconds on a busy machine
+        time.sleep(0.005)
+    t_start = c._chunks[0][0] - 0.1  # its first chunk, 0.1 s of ramp, arrived just now
+    while sum(len(x) for _, x in list(c._chunks)) < 96000 and time.monotonic() < deadline:  # all of it heard
+        time.sleep(0.02)
     x = c.between(t_start + 0.5, t_start + 1.0)
     c.close()
     assert abs(len(x) - 24000) < 50
@@ -373,11 +379,97 @@ def test_background_analysis_runs_on_one_thread_at_idle_priority(monkeypatch, tm
         return subprocess.CompletedProcess(cmd, 0, out, "")
     monkeypatch.setattr(pc.subprocess, "run", run)
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/" + name)
-    pc.default_scorer(tmp_path / "x.wav", {"cue": 1.0, "end": 2.0}, 1.0)
+    pc.oneshot_scorer(tmp_path / "x.wav", {"cue": 1.0, "end": 2.0}, 1.0)
     pc.fetch_grid({"record": "/x/song.flac", "cue": 1.0, "end": 2.0}, tmp_path, run=run)
-    assert len(seen) == 2
+    started = []  # the warm scorer (D98): the same quiet command, started on the first pass
+
+    class Popen:
+        def __init__(self, cmd, **kw):
+            started.append((cmd, kw.get("env") or {}))
+            raise OSError("not here")
+    monkeypatch.setattr(pc.subprocess, "Popen", Popen)
+    with pytest.raises(OSError):
+        pc.ScoreWorker().score(tmp_path / "x.wav", {"cue": 1.0, "end": 2.0}, 1.0)
+    assert started and started[0][0][-1].endswith("coach_worker.py")
+    seen += started
+    assert len(seen) == 3
     for cmd, env in seen:
         assert cmd[:6] == ["chrt", "-i", "0", "nice", "-n", "19"]
         assert all(env.get(k) == "1" for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS"))
     monkeypatch.setattr("shutil.which", lambda name: None)
     assert pc.quiet(["x"]) == ["nice", "-n", "19", "x"]  # no chrt: nice alone
+
+
+# ---------------------------------------------------------------- the warm scorer (D98)
+FAKE_WORKER = """
+import json, os, sys
+for line in sys.stdin:
+    r = json.loads(line)
+    if r["speed"] == 0:
+        os._exit(3)  # dies mid-pass
+    if r["speed"] < 0:
+        print(json.dumps({"ok": False, "error": "coach: no guitar stem"}), flush=True)
+        continue
+    print(json.dumps({"ok": True, "result": {"score": r["speed"], "pid": os.getpid(), "detail": r["detail"],
+                                              "stem": r.get("stem")}}), flush=True)
+"""
+
+
+def fake_worker(**kw):
+    import sys
+    return pc.ScoreWorker(cmd=[sys.executable, "-c", FAKE_WORKER], **kw)
+
+
+def test_the_warm_scorer_scores_pass_after_pass_in_one_process(tmp_path):
+    w = fake_worker()
+    try:
+        assert not w.alive(), "nothing starts before the first pass (D66: no work nobody asked for)"
+        a = w.score(tmp_path / "1.wav", {"cue": 1.0}, 0.75)
+        b = w.score(tmp_path / "2.wav", {"cue": 1.0}, 1.0, stem="/x/stem.wav")
+        assert (a["score"], b["score"]) == (0.75, 1.0) and a["detail"], "with each note's result, as --notes"
+        assert a["pid"] == b["pid"] == w.proc.pid and b["stem"] == "/x/stem.wav"
+        with pytest.raises(RuntimeError, match="no guitar stem"):  # coach.py's own error, and the worker lives on
+            w.score(tmp_path / "3.wav", {"cue": 1.0}, -1.0)
+        assert w.score(tmp_path / "4.wav", {"cue": 1.0}, 0.5)["pid"] == a["pid"]
+    finally:
+        w.close()
+    assert not w.alive()
+
+
+def test_a_dead_warm_scorer_is_started_again(tmp_path):
+    w = fake_worker()
+    try:
+        pid = w.score(tmp_path / "1.wav", {}, 1.0)["pid"]
+        w.proc.kill()
+        w.proc.wait(5)
+        assert w.score(tmp_path / "2.wav", {}, 1.0)["pid"] != pid, "killed between passes: a fresh one"
+        with pytest.raises(RuntimeError):  # dies on the pass itself, twice: said, not hung
+            w.score(tmp_path / "3.wav", {}, 0)
+        assert not w.alive()
+        assert w.score(tmp_path / "4.wav", {}, 1.0)["score"] == 1.0
+    finally:
+        w.close()
+
+
+def test_an_idle_warm_scorer_closes_itself(tmp_path):
+    w = fake_worker(idle_s=0.2)
+    try:
+        w.score(tmp_path / "1.wav", {}, 1.0)
+        proc = w.proc
+        deadline = time.monotonic() + 5
+        while w.alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not w.alive(), "its memory back after a quiet spell"
+        assert proc.wait(5) is not None
+    finally:
+        w.close()
+
+
+def test_default_scorer_uses_the_warm_worker_unless_asked(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(pc, "worker", lambda: type("W", (), {"score": lambda self, *a, **k: calls.append("warm") or {}})())
+    monkeypatch.setattr(pc, "oneshot_scorer", lambda *a, **k: calls.append("oneshot") or {})
+    pc.default_scorer(tmp_path / "x.wav", {}, 1.0)
+    monkeypatch.setenv("PRACTICE_SCORER", "oneshot")
+    pc.default_scorer(tmp_path / "x.wav", {}, 1.0)
+    assert calls == ["warm", "oneshot"]

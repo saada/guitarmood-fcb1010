@@ -29,6 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_remote import FakeBridge  # noqa: E402 - the remote's Bridge
 from test_youtube import FakeYouTube  # noqa: E402
 
+pytestmark = pytest.mark.xdist_group("qc")  # one worker builds the module's rendered Take once (D98)
+
 SR = 48000
 SIZE = (216, 384)
 DUR, TAKE_START, SONG_START = 6.0, 1.0, 2.0

@@ -230,9 +230,129 @@ class Passes:
         self._thread.join(2)
 
 
+WORKER_IDLE_S = 180.0  # a warm scorer with no pass for this long is closed (its ~0.3 GB back)
+
+
+class ScoreWorker:
+    """coach_worker.py: coach.py kept warm between passes (D98). A one-shot score starts Python and
+    librosa's first calls for every pass (~1.3 s of the ~1.8 s); warm, a pass scores in ~0.5 s. It
+    runs as the same quiet background work (quiet(): idle class, nice 19, one math thread), sleeps on
+    its stdin between passes (no CPU), starts with the first pass, never before (nothing runs that a
+    pass didn't ask for, D66), and closes after WORKER_IDLE_S without one. One request at a time."""
+
+    def __init__(self, cmd=None, idle_s=WORKER_IDLE_S, timeout=120.0):
+        self.cmd = cmd or quiet(["uv", "run", "--quiet", str(ROOT / "coach_worker.py")])
+        self.idle_s, self.timeout = idle_s, timeout
+        self.proc = None
+        self._lock = threading.Lock()
+        self._idle = None  # the timer that closes it
+        self._err = collections.deque(maxlen=20)
+
+    def _start(self):
+        self.proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, bufsize=1, env=quiet_env())
+        err = self._err
+        err.clear()
+        threading.Thread(target=lambda f=self.proc.stderr: err.extend(line.rstrip() for line in f),
+                         daemon=True, name="score-worker-err").start()
+
+    def _ask(self, req):
+        """One request to a running worker -> its answer; None if it died before answering."""
+        import select
+        try:
+            self.proc.stdin.write(json.dumps(req) + "\n")
+            self.proc.stdin.flush()
+        except OSError:
+            return None
+        ready, _, _ = select.select([self.proc.stdout], [], [], self.timeout)
+        if not ready:
+            self._close()
+            raise RuntimeError(f"coach.py: no score in {self.timeout:.0f} s")
+        line = self.proc.stdout.readline()
+        return json.loads(line) if line else None
+
+    def score(self, di_wav, section, speed, latency_ms=None, hint_ms=None, **opts):
+        """One pass, as default_scorer. opts: coach.py score's others ("stem", "song_id", "stem_lag_ms")."""
+        req = {"di": str(di_wav), "section": section, "speed": speed, "latency_ms": latency_ms, "hint_ms": hint_ms,
+               "detail": True, **opts}
+        with self._lock:
+            if self._idle is not None:
+                self._idle.cancel()
+            try:
+                if self.proc is None or self.proc.poll() is not None:
+                    self._start()
+                out = self._ask(req)
+                if out is None:  # it died (killed, or its first start failed): one fresh start
+                    self._close()
+                    self._start()
+                    out = self._ask(req)
+                if out is None:
+                    self._close()
+                    raise RuntimeError(self._err[-1] if self._err else "coach_worker exited")
+            finally:
+                if self.proc is not None:
+                    self._idle = threading.Timer(self.idle_s, self.close)
+                    self._idle.daemon = True
+                    self._idle.start()
+        if not out.get("ok"):
+            raise RuntimeError(out.get("error") or "coach.py failed")
+        return out["result"]
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def _close(self):
+        p, self.proc = self.proc, None
+        if p is None:
+            return
+        try:
+            p.stdin.close()  # it finishes what it's on and exits
+        except OSError:
+            pass
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(2)
+
+    def close(self):
+        with self._lock:
+            if self._idle is not None:
+                self._idle.cancel()
+                self._idle = None
+            self._close()
+
+
+_worker = None
+_worker_lock = threading.Lock()
+
+
+def worker():
+    """The process's one warm scorer (made on first use; closed at exit)."""
+    global _worker
+    with _worker_lock:
+        if _worker is None:
+            import atexit
+            _worker = ScoreWorker()
+            atexit.register(_worker.close)
+        return _worker
+
+
 def default_scorer(di_wav, section, speed, latency_ms=None, hint_ms=None):
     """coach.py (D59) on one pass; latency_ms: the rig's, once learned (else coach.py finds it). -> its JSON,
-    with each expected note's result (--notes: the pairing it already made, for the weak spots, D71)."""
+    with each expected note's result (--notes: the pairing it already made, for the weak spots, D71).
+    Scored by the warm worker (D98); PRACTICE_SCORER=oneshot starts coach.py for each pass, as before."""
+    if os.environ.get("PRACTICE_SCORER") != "oneshot":
+        return worker().score(di_wav, section, speed, latency_ms=latency_ms, hint_ms=hint_ms)
+    return oneshot_scorer(di_wav, section, speed, latency_ms=latency_ms, hint_ms=hint_ms)
+
+
+def oneshot_scorer(di_wav, section, speed, latency_ms=None, hint_ms=None):
+    """`coach.py score` in its own process, for one pass (D59-D96's way)."""
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(section, f)

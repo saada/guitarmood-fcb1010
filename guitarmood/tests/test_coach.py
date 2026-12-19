@@ -240,6 +240,21 @@ def test_coach_scores_a_synthetic_pass_end_to_end(tmp_path):
     for key in ("score", "clean", "latency_ms", "latency_confidence", "expected", "played", "hit", "missed", "extra",
                 "timing", "pitch_ok", "bars", "speed", "seconds"):
         assert key in r
+    # the warm scorer Practice uses (D98): the same answer as `coach.py score --notes`, pass after pass
+    import practice_coach as pc
+    w = pc.ScoreWorker(cmd=["uv", "run", "--quiet", str(Path(coach.__file__).with_name("coach_worker.py"))])
+    try:
+        want = run("--notes")
+        sec_d = json.loads(sec.read_text())
+        for _ in range(2):
+            assert w.score(tmp_path / "di.wav", sec_d, speed, stem=str(tmp_path / "stem.wav")) == want
+        assert w.score(tmp_path / "di.wav", sec_d, speed, stem=str(tmp_path / "stem.wav"), stem_lag_ms=25)["latency_ms"] \
+            == lagged["latency_ms"]
+        with pytest.raises(RuntimeError, match="coach: "):
+            w.score(tmp_path / "di.wav", sec_d, speed, stem=str(tmp_path / "missing.wav"))
+        assert w.alive(), "a pass it can't score leaves it running"
+    finally:
+        w.close()
 
 
 def test_an_mp3_records_stems_run_late_by_the_encoder_delay(tmp_path, monkeypatch):

@@ -94,6 +94,7 @@ UiModal {
                     {k: "1", r: 1, i: 0}, {k: "2", r: 1, i: 1}, {k: "3", r: 1, i: 2}, {k: "4", r: 1, i: 3}, {k: "5", r: 1, i: 4},
                     {k: "up", r: 0, i: 5}, {k: "down", r: 1, i: 5}]
             Item {
+                id: key
                 required property var modelData
                 readonly property string mark: fcb.marks[modelData.k] || ""
                 readonly property bool on: fcb.lit.indexOf(modelData.k) >= 0
@@ -111,7 +112,9 @@ UiModal {
                     border.width: Math.max(1, (parent.mark ? 3 : 1) * Ui.scale)
                     border.color: parent.on ? Ui.c.green : parent.mark ? Ui.c.yellow : "#4a4d57"
                     SequentialAnimation on opacity {
-                        running: parent.parent.mark !== "" && !parent.parent.on; loops: Animation.Infinite
+                        // only a marked switch pulses, and only while shown: `parent` here was the drawing,
+                        // so all 12 pulsed, hidden too, a 60 Hz tick on an idle board (D98)
+                        running: key.visible && key.mark !== "" && !key.on; loops: Animation.Infinite; alwaysRunToEnd: true
                         NumberAnimation { to: 0.55; duration: 600 } NumberAnimation { to: 1; duration: 600 }
                     }
                 }

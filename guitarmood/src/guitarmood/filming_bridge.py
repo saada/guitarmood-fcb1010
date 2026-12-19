@@ -189,6 +189,7 @@ class FilmIt(QObject):
         self._listen()
         self.check()
         self._recheck.start()
+        self._poll.setInterval(500)  # open: twice a second again (D98)
 
     @Slot()
     def close(self):
@@ -436,6 +437,9 @@ class FilmIt(QObject):
             self._set(session=st, handoff_in=shown, view=view)
         if left is not None and left <= 0:
             self.handoff()
+        # nothing open, filming or handing off: look every 2 s (a session the pedal starts), not twice a second (D98)
+        quiet = not self._state["open"] and f is None and self._handoff_at is None and self._tuner is None
+        self._poll.setInterval(2000 if quiet else 500)
 
     def _save_framing(self, take_dir):
         thumbs = {k: v.get("thumb") for k, v in (self._readings.get("shots") or {}).items() if v.get("ok")}

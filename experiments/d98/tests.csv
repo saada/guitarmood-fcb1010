@@ -1,0 +1,11 @@
+run,mode,wall_s,pytest_s,load_before,load_after,result
+par-a,"parallel (-n auto, 6 workers)",274.57,274.57,25.93,30.80,"2 failed, 715 passed"
+ser-a,serial (-n 0),539.01,539.01,30.80,11.76,"1 failed, 716 passed"
+par-b,"parallel (-n auto, 6 workers)",86.05,86.05,11.76,8.21,717 passed
+ser-b,serial (-n 0),687.5,686.64,11.56,21.67,718 passed
+par-c,"parallel (-n auto, 6 workers)",173.0,172.63,21.67,23.70,718 passed
+ser-c,serial (-n 0),528.2,527.33,23.70,10.77,718 passed
+par-d,"parallel (-n auto, 6 workers)",124.6,124.34,10.77,18.22,718 passed
+par-e,"parallel (-n auto, 6 workers)",77.3,77.20,1.38,3.10,769 passed
+ser-e,serial (-n 0),403.5,403.27,3.10,4.69,"1 failed, 768 passed"
+par-f,"parallel (-n auto, 6 workers)",90.6,90.48,4.69,8.40,769 passed
