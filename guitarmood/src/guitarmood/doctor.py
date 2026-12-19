@@ -153,7 +153,7 @@ def _tuner(f):
 def _volume(f):
     v = f.get("volume_db", 0.0)
     if "volume_db" in f and (v is None or v < HEEL_DB):
-        level = "stop" if _playing(f) else "warn"
+        level = "stop" if _playing(f) and not f.get("tuner") else "warn"  # tuning: SW10's mute says it first
         return _f("volume", level, "EXP B is at the heel: rock it forward",
                   "The volume pedal is down, so the rig is silent. Rock EXP B toward the toe: full toe is the rig's level.")
     return None

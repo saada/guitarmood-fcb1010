@@ -183,7 +183,7 @@ class Doctor(QObject):
         self.overrides = dict(overrides or {}) if overrides is not None else (doctor.load_overrides(env) if env else {})
         self.raised = None          # the buffer this doctor raised (a fact: the graph rule words it as ours)
         self.facts_now, self._slowv = {}, {}
-        self._slow_at, self._slow_busy = None, False
+        self._slow_at, self._slow_busy, self._slow_again = None, False, False
         self._open = bool(os.environ.get("GUITARMOOD_DOCTOR_OPEN"))
         self._hidden = ""           # the cause whose banner the owner hid (until the cause changes)
         self._busy, self._said, self._said_at = "", "", None
@@ -235,10 +235,12 @@ class Doctor(QObject):
 
     def _want_slow(self, now):
         every = SLOW_OPEN_S if self._open else SLOW_S
+        if self._slow_busy and self._slow_at is None:
+            self._slow_again = True  # asked while a read is out: read again when it's back
         return not self._slow_busy and (self._slow_at is None or now - self._slow_at >= every)
 
     def _read_slow(self, now):
-        self._slow_busy, self._slow_at = True, now
+        self._slow_busy, self._slow_at, self._slow_again = True, now, False
         f = self.facts_now
         args = (bool(f.get("rig_running")), f.get("engine"), getattr(self, "_watched", {}))
 
@@ -253,7 +255,9 @@ class Doctor(QObject):
     def _got_slow(self, out):
         self._slow_busy = False
         self._slowv = out or {}
-        self.refresh(slow=False)
+        if self._slow_again:
+            self._slow_at = None
+        self.refresh(slow=self._slow_again)
 
     @Slot()
     def refresh(self, slow=True):

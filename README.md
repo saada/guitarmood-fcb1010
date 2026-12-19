@@ -330,9 +330,11 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
    calibrate the expression pedals, then press every switch and rock both pedals to check it. It puts the
    universal address map on the pedal; every layout change after that is software, so you never do this again.
    (A pedal that was set up before is recognised the first time you press a switch.)
-   The rest of the way to a first scored pass and a kept Take is **GET STARTED** (the footer chip, **?** or **F1**):
-   pick your guitar, add a song, let its Backing render, save a Section, play a pass, keep a Take. Each step
-   ticks itself off from what GuitarMood finds on disk, and its button opens the panel that does it (experiments D70).
+   The rest of the way to a first scored pass and a kept Take is **SETUP** (the footer chip, **?** or **F1**;
+   a new install opens on it): one checklist, *to play* (real-time audio, the interface, the pedal, your guitar,
+   a sound check), *to learn* (a song, its Backing, a Section, a scored pass) and *to film* (cameras, a kept
+   Take, YouTube, the phone), then TONE3000. Each step is one screen that ticks itself off from what GuitarMood
+   finds, its button opens the panel that does it, and any step can be skipped (experiments D70, D103).
 3. **Real-time audio:** add your user to the `realtime` group (`realtime-privileges`) and log out and back in. `~/.config/pipewire/jack.conf` turns rtkit off for JACK apps, because rtkit's 200 ms cap kills Qtractor.
 4. **Gain staging:** set the Scarlett's monitor knob to your loudest comfortable level. The Linux output (sink) stays at 100 %. Play Spotify or YouTube at 100 %: the guitar is levelled to sit just above it.
 
@@ -652,6 +654,14 @@ is in `rigs/archive/`, and the builder skips it.
 **On the hardtail Boden** (any guitar whose profile says `exp_a: whammy`): SW6 + EXP A are the whammy instead of the wah. On a lead preset, rock back to the heel for a dive bomb (−12 st), and flick it for a gargle. On a clean preset, small rocks are bar wiggles (−2 st at the heel). SW6 disarms it, so a bumped pedal can't detune.
 
 ### When something's off
+
+GuitarMood's **DOCTOR** runs this checklist for you (experiments D103). Whenever something stops the sound,
+a banner across the top names the one cause and its fix at stage size ("EXP B is at the heel: rock it
+forward", "The Scarlett 2i2 is unplugged", "The guitar isn't patched into the rig" with **RE-LINK THE PORTS**),
+and **WHAT I CHECKED** (or **OPEN THE DOCTOR** in DROPS & CUTS, **D**) shows the signal from the guitar to the
+headphones and every check. Its buttons do the fixes software can: restart the rig, re-link the ports, open
+the guitar input in the mixer, turn the tuner off, reconnect the pedal, put the audio buffer back or raise it.
+The table is what it checks, by hand:
 
 | Symptom | Fix |
 |---|---|

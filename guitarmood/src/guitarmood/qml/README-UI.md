@@ -173,3 +173,47 @@ the gear makes room rather than the text shrinking: a knob's column widens to it
 (and to `Ui.minTouch`), the pedal with it, a stompbox's LED, name and brand stack under its knobs, and
 the brand line gives way when it would reach the footswitch. So on a short slot the chain is longer and
 scrolls sideways sooner; every label still reads.
+
+## DOCTOR and SETUP: views to mount (D103)
+
+Self-contained views with a documented root API, so the stage bar (ModeBar, agent F) mounts them by
+name as a full-height page or a sheet. Each reads its own context property, and none needs Main.qml state.
+
+**The `doctor` context property** (`doctor_bridge.Doctor`, the status light's model):
+
+| member | what |
+|---|---|
+| `level` | `"ok"`, `"warn"` or `"stop"` (stop = something stops the sound) |
+| `headline`, `fix` | the one cause and its fix in plain words ("EXP B is at the heel: rock it forward") |
+| `cause` | its id (doctor.CAUSES: `rig_error`, `interface`, `guitar_link`, `tuner`, `volume`, `crackles`, …), "" when fine |
+| `action`, `actionLabel` | the fix a button can do (`restart`, `relink`, `open_input`, `tuner_off`, `reconnect_pedal`, `reset_quantum`, `raise_buffer`, `reload_preset`) and its words; "" when only the owner can |
+| `banner` | true while a stop-level cause is on and not hidden |
+| `findings`, `checks`, `chain` | every cause found (top first), "what I checked" rows `{name, level, words}`, the signal chain `{stage, level, words}` |
+| `busy`, `said`, `since`, `open` | a fix running, its result, seconds the cause has been on, whether the sheet is open |
+| `runFix(id)`, `recheck()`, `setOpen(bool)`, `hideBanner()` | slots |
+
+**DoctorView.qml** (an Item: page or sheet body): `signal openPanel(string name)` (`"drops"` = the full
+log), `property bool showDrops`, `property int recent`. It scrolls by itself (a UiScroll inside).
+```qml
+DoctorView { anchors.fill: parent; onOpenPanel: name => win[name + "Open"] = true }
+```
+**DoctorSheet.qml**: the view in a UiModal (`signal openPanel`, `close()`). **DoctorBanner.qml**: the stage
+banner, `signal openDoctor()`; anchor it across the top. **DoctorLight.qml**: the status light for the
+stage bar (`● OK` / `▲ LOOK` / `■ STOP` plus the headline; `showHeadline`, `openOnClick`, `signal clicked()`).
+**HelpLayer.qml** is what Main.qml mounts today, in one line: the banner and the sheet over every page
+(z 60, above the start/stop overlay, so a failed start shows RESTART THE RIG). A shell that mounts
+DoctorView as a page can keep HelpLayer for the banner, or mount DoctorBanner itself.
+
+**The `getStarted` context property** (SETUP, `onboarding_bridge.GetStarted`): `steps` (rows with `id`,
+`group`, `groupTitle`, `title`, `why`, `how`, `done`, `skipped`, `detail`, `action`, `label`, `required`,
+`next`), `groups`, `done`, `total`, `skipped`, `complete`, `firstRun`, `chip`, `dismissed`; slots
+`refresh()`, `setOpen(bool)` (marks SETUP seen), `setSkipped(id, bool)`, `setDismissed(bool)`.
+
+**SetupView.qml** (an Item: page or sheet body): `signal open(string action)` (the step's panel: `fcb`,
+`guitars`, `studio`, `shorts`, `cameras`, `takes`, `phone`, `vibe`; `doctor` opens the doctor first),
+`property int current` (-1 = the next step), `reset()`. Two panes (checklist beside the step) from
+860 px wide, one pane with ALL STEPS below that. **GetStartedPanel.qml** is it as the SETUP sheet
+(`? `/F1, the footer chip, and the first launch: app.py opens it when `getStarted.firstRun`).
+```qml
+SetupView { anchors.fill: parent; onOpen: action => win.openFromGuide(action) }
+```

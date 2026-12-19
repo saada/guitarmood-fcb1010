@@ -5956,3 +5956,89 @@ Tests (`d98/tests.csv`; 12 cores, other agents' renders and benches running):
   its load. The offscreen idle CPU under load (up to 3 %) is mostly scheduler noise at 20 s.
 - `notes_bridge` still writes a fixed `/tmp/guitarmood-listen.wav`, which two parallel tests could
   share. No test has collided on it yet.
+
+## D103 — DOCTOR: one cause and one fix for whatever stops the sound, and one SETUP checklist
+
+**Question.** When the sound stops or crackles, GuitarMood's evidence is scattered: 11–12 px health dots,
+a footer warning, a DROPS log that explains the past with no buttons, "Close the window to quit" on a
+failed start, and README's "When something's off" table for the rest (UX audit #11, F13). Setup lives in
+six places (audit #13, F14). Can everything health.py, silence.py, drops.py, the engine, the router and
+the rig's journal know become at most one headline cause and one fix, with a button where software can
+do it, named fast enough to matter mid-song? And can setup become one ordered list that ticks itself?
+
+**Hypothesis.** A pure rule list over one dict of facts, ordered like README's no-sound checklist (rig
+down → interface gone → guitar not linked → input muted → tuner mute → EXP B → stuck silence → pedal →
+crackles and their causes → the rest), names the right cause for every fault it has a fact for, with no
+false alarm when nothing is wrong. Fast facts (engine, board, health) are named within one 1 s tick;
+facts that need a subprocess (pw-link, pw-dump, sysfs, journalctl) within their read interval.
+
+**Method.**
+- `guitarmood/src/guitarmood/doctor.py`: `diagnose(facts)` → level (ok / warn / stop), cause, headline, fix,
+  action, every finding, "what I checked" and the signal chain (GUITAR → INPUT → RIG → TUNER → VOLUME → OUT).
+  Readers turn `pw-link -l`, `pw-dump` and the rig's journal into facts (`link_state`, `capture_state`,
+  `journal_clue`: "rigd found no guitar port to link", "rigd crashed", …).
+- `doctor_bridge.py` (QML `doctor`): fast facts every second from the engine status, the board (tuner, EXP B)
+  and `Health.state` + the new `Health.vitals()` (CPU, quantum, the silence taps' levels, which `silence.Tap`
+  now keeps for 10 s); slow facts in a thread every 5 s (2 s while the doctor is open, at once on CHECK AGAIN).
+  Fixes: restart the rig (the vibe-install restart, back on the playing sound, without the git pull), re-link
+  the ports (the links rigd makes at start, made again, nothing unlinked), open the guitar input (`wpctl`
+  unmute + 100 %), tuner off, reconnect the pedal (the engine's router loop makes a fresh router), put the
+  buffer back / raise it (`pw-metadata clock.force-quantum`), load the preset again.
+- QML: `DoctorView` (page or sheet), `DoctorSheet`, `DoctorBanner` (stage-size, over every page, ✕ hides it
+  until the cause changes), `DoctorLight` (the status light for agent F's stage bar), `HelpLayer` (one line in
+  Main.qml, above the start/stop overlay, so a failed start gets RESTART THE RIG). DROPS & CUTS opens with the
+  doctor's verdict. README-UI.md documents the root APIs.
+- SETUP: `onboarding.py` grows to 14 steps in four groups (TO PLAY: real-time audio from `RLIMIT_RTPRIO`, the
+  interface from sysfs, the pedal, the guitar, a sound check the doctor ticks when it hears the guitar in and
+  the rig out; TO LEARN; TO FILM: cameras from angles.json, the kept Take, YouTube from its saved sign-in, the
+  phone; MORE: TONE3000, whose file is only asked whether it holds a token). `SetupView` shows one step per
+  screen (why, live status, how, its button, SKIP / BACK / NEXT) beside the checklist with room;
+  `GetStartedPanel` is it as the SETUP sheet. A new install (never saw SETUP, no pedal, guitar or song) lands
+  there once.
+- Confusion bench (`experiments/d103/bench.py`): 32 SIMULATED scenarios
+  (`guitarmood/tests/fixtures/doctor_scenarios.json`): 29 faults, 3 with nothing wrong (playing, a quiet room,
+  a silent input nobody asked about), each with the cause and fix it should get and what the old screen said
+  (code reading of Main.qml's footer, the health strip and DROPS: named / a symptom only / nothing). Then
+  time to diagnosis: a live `Doctor` on its real timers with stub health, board and slow facts; 7 faults
+  injected at a random phase, 4 reps each, the doctor closed and open (56 runs).
+- The real machine, read only (no rig running): `gather_slow` on this laptop.
+- Machine: load average 2.6–4.8 (other agents' tests and renders running); the bench under `nice -n 19`.
+
+**Result.**
+
+| | before | after |
+|---|---|---|
+| faults whose cause was named on screen | 11 of 29 (6 more as a symptom only: "5 dropouts in the last minute") | 29 of 29 right cause (`confusion.csv`, `matrix.csv`: diagonal) |
+| faults with a one-tap fix | 0 | 16 of 29, every one the expected fix (32 of 32 right incl. "no button") |
+| false alarms on the 3 healthy scenarios | – | 0 |
+| a stage banner (stop level) | – | 13 scenarios: rig failed/stopped, interface gone, ports unlinked, input muted or down, EXP B at the heel while playing, a stuck silence |
+| time to name, fast facts (engine, board, health) | the footer's 1 s tick | median 515 ms, max 996 ms closed; 468 / 998 ms open (32 runs) |
+| time to name, slow facts (pw-link, sysfs, pw-dump) | not named | median 2.9 s, max 5.2 s closed; median 1.2 s, max 2.3 s open (24 runs) |
+| `diagnose()` cost | – | 7 µs a call; a slow read 11 ms (rig off) to 24 ms (rig path) on this laptop |
+
+The real laptop, read only: the Scarlett 2i2 found on USB, its Input 2 in PipeWire unmuted at 100 %, the rig's
+ports unlinked (no rig running: the doctor reads links only while the rig runs), no journal telltale.
+
+First run (`firstrun.csv`, code reading, the audit's method): setup was in 6 places, with 8 steps known in
+the app (7 ticked from disk). It is 1 list of 14 steps, all 14 ticked from the machine, 12 with a button to
+the panel that does it, and real-time audio, the interface and the sound check are in the app for the first
+time. The clicks to reach one item from the board don't fall (cameras: S → CAMERAS = 2 before; ? → the row →
+CAMERAS = 3 after): the gain is one ordered place, live ticks, skipping, and the first launch landing there.
+
+Layout audit (all 10 sizes): doctor, doctor-stop (the board under the banner), getstarted (SETUP), drops and
+board: 0 hard, 0 soft. The lint learnt that an opaque strip drawn across a subject's full width or height
+hides what's under it (the banner over the board), which only removes findings.
+
+**Conclusion.** The doctor names every simulated fault with its fix and stays quiet when nothing's wrong;
+anything on the board, the engine or the health strip is named within a second, the rest within the slow
+read (2 s while the doctor is open). It ships. SETUP is one list that ticks itself and opens on a new install.
+
+**Simulated / not measured.** Every fault here is simulated facts, not a broken rig: no cable was pulled, no
+port unlinked, and no fix ran on the real rig (the fixes are tested against stubs; restart, re-link, wpctl and
+pw-metadata are unmeasured live). The scenarios were written by the same agent that wrote the rules, so 32 of
+32 shows the rules do what they say, not how often real faults look like these; the owner's next real
+no-sound or crackle is the real test (the doctor's headline and `journalctl --user -u rigd` side by side).
+The silence taps' levels (the GUITAR and OUT meters, "playing", the sound check) need GUITARMOOD_SILENCE on and
+the rig running: unmeasured live. The "before" column is code reading, not the owner. Time to read the banner
+at 2 m is not measured (the audit's photo test). DROPS and SETUP close as they open the doctor, but the banner's WHAT I
+CHECKED over another open panel leaves two Escape shortcuts enabled (neither fires): Close still works.

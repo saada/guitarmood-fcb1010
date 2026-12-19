@@ -61,7 +61,7 @@ UiModal {
                 text: parent.parent.d ? (parent.parent.d.level === "stop" ? "■ " : parent.parent.d.level === "warn" ? "▲ " : "● ") + parent.parent.d.headline : ""
                 color: parent.parent.hue
             }
-            UiButton { size: "s"; text: "OPEN THE DOCTOR"; tone: "accent"; onClicked: parent.parent.d.setOpen(true) }
+            UiButton { size: "s"; text: "OPEN THE DOCTOR"; tone: "accent"; onClicked: { parent.parent.d.setOpen(true); panel.close() } }
         }
     }
     UiText {

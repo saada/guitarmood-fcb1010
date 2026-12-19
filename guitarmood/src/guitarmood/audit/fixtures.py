@@ -38,7 +38,8 @@ What each panel shows:
                   cached beat grid (no beat tracking runs)
   pipeline        every song from imported to public (d75's thirteen stages + the long one)
   progress        PROGRESS: trends and bests from the pass log
-  getstarted      GET STARTED: steps ticked from these files (pedal set up, guitars, songs, Takes)
+  getstarted      SETUP: the checklist ticked from these files (pedal set up, guitars, songs, Takes); real-time
+                  and the USB sound cards are this machine's own (D103)
   history         42 undoable changes: Sections, guitars, tab fixes and VIBE installs (some undone)
   drops           30 drops, cuts, USB trouble, graph changes and silences over three days
   fcb             the FCB setup guide's first step (the setup is done; `rig.py ports` lists MIDI ports)
@@ -50,6 +51,9 @@ What each panel shows:
   search          search with an empty query (every preset)
   search-query    search for "satan" (four presets)
   setlist         the SETLIST sheet (L): every bank, the current one lit (Main.qml, D93)
+  doctor          the DOCTOR sheet on SIMULATED live facts (doctor-crackles.json): 51 drops with Firefox at
+                  188 % CPU, a low disk, the chain and every check (D103)
+  doctor-stop     the board under the doctor's stage banner: the guitar not patched into the rig (D103)
 
 Not covered by env (read only, harmless): the Omarchy theme (~/.local/state/omarchy), the tuner's A4
 setting (~/.config/guitarmood/tuner.json), the machine's journals, USB sysfs and pw-top (the health
