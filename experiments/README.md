@@ -6170,6 +6170,11 @@ CHECKED over another open panel leaves two Escape shortcuts enabled (neither fir
   - the engine's single stop and its restart;
   - tab_strings, tab_layout inside the safe area, and tab_speed.
 
+  The full suite on D101 + this: 757 passed and 1 failed. The failure was test_layout_audit's learn and
+  film-bank at 640x400: the owner's rigd and GuitarMood started mid-run, and the board's live health chips
+  (AUDIO, USB, PRESET, LATENCY) overflowed the status bar. The same panels gave 0/0 before the rig came
+  up. After rebasing on D103, the affected files (session, plan, studio, progress, filming, state, the tab
+  tests: 130) pass and the new views still audit 0/0.
   test_plan's three "yesterday" fixtures had passes dated 2026-12-09. Against the real date, those now
   read as days off and inserted EASE BACK IN, so they're dated yesterday now.
 
