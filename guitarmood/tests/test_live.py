@@ -428,6 +428,53 @@ def test_the_bridge_judges_every_note_once_per_pass_and_ends_the_pass(qapp, monk
     assert not lv.running
 
 
+def test_the_pass_after_a_wrap_is_judged_from_its_own_start(qapp, monkeypatch, tmp_path):
+    """D109: a heartbeat whose decided sample predates the wrap belongs to the pass before it. Advancing
+    the new pass with that (old stretch's) position missed all of its notes at once."""
+    tab, _ = make_tab(10, start=0.6)
+    tab = [x for x in tab if x["t"] < 2.6]
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    got, ended = [], []
+    lv.noteJudged.connect(got.append)
+    lv.passEnded.connect(ended.append)
+    lv.start()
+    try:
+        assert run_until(qapp, lambda: len([p for p in ended if not p["partial"]]) >= 2, 20)
+    finally:
+        lv.stop()
+        cap.close()
+    for full in [p for p in ended if not p["partial"]][:2]:
+        mine = [e for e in got if e["pass"] == full["pass"]]
+        assert sorted(e["id"] for e in mine) == sorted(x["id"] for x in tab)
+        assert sum(e["verdict"] in ("hit", "early", "late") for e in mine) >= len(tab) - 2, full
+
+
+def test_live_mode_restarted_mid_loop_starts_a_partial_pass(qapp, monkeypatch, tmp_path):
+    """D109: the last position seen before a stop isn't a wrap after a restart. Taking it for one made
+    the first pass whole, and every note before the restart a miss."""
+    tab, _ = make_tab(10, start=0.6)
+    tab = [x for x in tab if x["t"] < 2.6]
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    ended = []
+    lv.passEnded.connect(ended.append)
+    try:
+        assert run_until(qapp, lambda: 2.2 < pm.player.position() < 2.6, 6)
+        lv.start()
+        assert run_until(qapp, lambda: lv.running, 3)
+        assert run_until(qapp, lambda: 2.7 < pm.player.position(), 3)
+        lv.stop()
+        n0 = len(ended)
+        assert run_until(qapp, lambda: 1.2 < pm.player.position() < 1.6, 6)  # wrapped while off, past `first`
+        lv.start()
+        assert run_until(qapp, lambda: len(ended) > n0, 6)
+    finally:
+        lv.stop()
+        cap.close()
+    first = ended[n0]
+    assert first["partial"], first
+    assert first["miss"] <= 2, first
+
+
 def test_wait_mode_pauses_the_player_on_a_note_not_played(qapp, monkeypatch, tmp_path):
     tab, _ = make_tab(8, start=0.6)
     tab = [x for x in tab if x["t"] < 2.6]

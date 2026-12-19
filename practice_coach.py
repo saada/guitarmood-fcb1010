@@ -120,6 +120,7 @@ class Capture:
         self.proc = subprocess.Popen(cmd or capture_command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      stdin=subprocess.DEVNULL)
         self._chunks = collections.deque()  # (arrived, samples)
+        self._kept = 0  # samples in _chunks: a running total, not a sum over ~20k chunks per chunk (D109)
         self._lock = threading.Lock()
         self.samples = 0  # samples read so far: the index of the next one (the live judge's clock, D108)
         self._listeners = []  # fn(arrived, samples, end index): the live judge's tap (D108)
@@ -146,9 +147,9 @@ class Capture:
                     pass
             with self._lock:
                 self._chunks.append((now, x))
-                total = sum(len(c) for _, c in self._chunks)
-                while self._chunks and total - len(self._chunks[0][1]) > self.keep * SR:
-                    total -= len(self._chunks.popleft()[1])
+                self._kept += len(x)
+                while self._chunks and self._kept - len(self._chunks[0][1]) > self.keep * SR:
+                    self._kept -= len(self._chunks.popleft()[1])
 
     def listen(self, fn):
         """Also hand every chunk to fn(arrived, samples, end index) as it arrives (the live judge, D108)."""
