@@ -6,6 +6,9 @@ import QtQuick.Layouts
 //   ACCURACY (stage type) with right / judged notes, the best streak, the timing tendency (early or late,
 //   with an arrow, not only a colour), against this Section's best at this speed and level, the bars that
 //   cost the most (a tap drills that bar), and NEXT: speed up, level up or down, drill bars X–Y, slower.
+// One bare % on the card, the accuracy (right ÷ judged): the trainer's speed says SPEED ("AT 85 % SPEED"),
+// and the best and its difference are in the accuracy's own points (D106 follow-up). Coach's after-pass
+// score isn't shown here; if it ever is, it reads "AFTER-PASS SCORE n", with no %.
 // A personal best or a clean pass gets its moment: a badge and sparks (reducedMotion: the badge alone).
 // The sound for it is Practice's own headphone cue (cues.py "clean" / "new-best", D100), played by the
 // after-pass score at the loop's run-in, so the card adds none and nothing plays twice.
@@ -88,7 +91,7 @@ Rectangle {
             UiText {
                 Layout.fillWidth: true
                 role: "label"; color: Ui.c.dark_foreground
-                text: "PASS " + (card.r.pass_no || 1) + (card.r.speed ? " · " + card.r.speed + " %" : "")
+                text: "PASS " + (card.r.pass_no || 1) + (card.r.speed ? " · AT " + card.r.speed + " % SPEED" : "")
                       + (card.levels ? " · LEVEL " + (card.r.level || 1) : "") + (card.r.partial ? " · CUT SHORT" : "") + (card.guessed ? " · AUTO TAB (GUESSED)" : "")
             }
             UiChip {
@@ -136,9 +139,9 @@ Rectangle {
                 Fact { label: "TIMING"; value: card.tendencyWords; tone: card.r.tendency === "on time" ? "good" : "info" }
                 Fact {
                     label: card.r.best_before === null || card.r.best_before === undefined ? "YOUR BEST HERE"
-                           : "VS YOUR BEST (" + card.r.best_before + " %)"
+                           : "VS YOUR BEST OF " + card.r.best_before
                     value: card.r.best_before === null || card.r.best_before === undefined ? "THIS PASS"
-                           : card.r.delta === 0 ? "SAME" : (card.r.delta > 0 ? "+" : "") + card.r.delta + " %"
+                           : card.r.delta === 0 ? "SAME" : (card.r.delta > 0 ? "+" : "−") + Math.abs(card.r.delta)
                     tone: card.r.delta > 0 ? "good" : ""
                 }
                 Fact { label: "MISSED · WRONG"; value: (card.r.miss || 0) + " · " + (card.r.wrong || 0) }

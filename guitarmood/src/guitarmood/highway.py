@@ -194,22 +194,23 @@ def worst_span(costs, most=2):
 
 def next_step(acc, speed, level, max_level, span, wrong_share=0.0):
     """The one thing to do next, from the pass: {kind, label, why, arg}. kinds: level-up, speed-up,
-    drill, level-down, slower, again, film. arg: the practice action's argument (a loop "i-j" from 0)."""
+    drill, level-down, slower, again, film. arg: the practice action's argument (a loop "i-j" from 0).
+    A % here is always the trainer's speed and says so: the card's one bare % is its accuracy (D106 follow-up)."""
     levels = max_level is not None and max_level > 1
     if acc >= 95 and levels and level < max_level:
         return {"kind": "level-up", "label": f"LEVEL UP · {level + 1}", "why": "clean enough to add notes", "arg": str(level + 1)}
     if acc >= 90 and (speed or SPEED_TOP) < SPEED_TOP:
-        return {"kind": "speed-up", "label": "SPEED UP · +5 %", "why": f"{acc} % right at {speed} %", "arg": ""}
+        return {"kind": "speed-up", "label": "FASTER · +5 % SPEED", "why": f"clean enough at {speed} % speed", "arg": ""}
     if acc >= 90:
         return {"kind": "film", "label": "READY TO FILM", "why": "clean at full speed: FILM is bank 8", "arg": ""}
     if span is not None and span[2] >= DRILL_SHARE and acc >= 50:
         i, j = span[0], span[1]
         label = f"DRILL BAR {i + 1}" if i == j else f"DRILL BARS {i + 1}–{j + 1}"
-        return {"kind": "drill", "label": label, "why": f"{round(span[2] * 100)} % of what went wrong is there", "arg": f"{i}-{j}"}
+        return {"kind": "drill", "label": label, "why": f"{max(1, round(span[2] * 10))} in 10 of what went wrong is there", "arg": f"{i}-{j}"}
     if acc < 60 and levels and level > 1:
         return {"kind": "level-down", "label": f"LEVEL DOWN · {level - 1}", "why": "fewer notes until it sits", "arg": str(level - 1)}
     if acc < 60 and (speed or SPEED_TOP) > 50:
-        return {"kind": "slower", "label": "SLOWER · −5 %", "why": f"{acc} % right: slow it down", "arg": ""}
+        return {"kind": "slower", "label": "SLOWER · −5 % SPEED", "why": f"too many slips at {speed or SPEED_TOP} % speed", "arg": ""}
     return {"kind": "again", "label": "AGAIN", "why": "one more pass", "arg": ""}
 
 

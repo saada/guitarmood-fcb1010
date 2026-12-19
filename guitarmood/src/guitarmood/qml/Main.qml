@@ -54,9 +54,15 @@ Window {
     readonly property bool learnStage: mode === "learn" && page === ""
                                        && (learnPick === "stage" || (learnPick === "auto" && (st.mode === "learn" || practising)))
     readonly property bool learnView: learnStage  // (D99's name: the practice stage is on screen, so no toasts)
+    // the note highway (D106) takes LEARN's stage while a loop plays, or while pinned (the audit's fixtures)
+    readonly property bool highwayPinned: typeof highway !== "undefined" && !!highway && highway.pinned
+    readonly property bool highwayOn: !!views.highway && (practising || highwayPinned)
+    // ... and the whole width of it: its gems are read from 2 m (D106 follow-up), so NOTES is a page then
+    readonly property bool highwayWide: learnStage && highwayOn
     // the tab beside the stage, on a window big enough for both (the audit: tab and score on screen together)
     property bool notesBeside: true
-    readonly property bool notesPane: learnStage && notesBeside && Ui.level >= 3 && pageSlot.width >= Ui.dp(1500)
+    readonly property bool notesRoom: Ui.level >= 3 && pageSlot.width >= Ui.dp(1500) && !highwayWide
+    readonly property bool notesPane: learnStage && notesBeside && notesRoom
     // the pages and the mode each belongs to ("" = over whatever mode is on screen)
     readonly property var homeOf: ({ options: "learn", studio: "learn", notes: "learn", progress: "learn", pipeline: "learn",
                                      takes: "film", vibe: "tone", cameras: "", setup: "", drops: "", fcb: "" })
@@ -325,7 +331,7 @@ Window {
     Shortcut { sequences: ["?", "F1"]; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("setup") }
     Shortcut { sequence: "P"; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("progress") }
     Shortcut { sequence: "I"; enabled: !win.typing && win.page !== "studio"; onActivated: win.toggle("pipeline") }
-    Shortcut { sequence: "N"; enabled: !win.typing && win.page !== "studio"; onActivated: win.notesPane ? (win.notesBeside = false) : win.learnStage && Ui.level >= 3 && !win.notesBeside ? (win.notesBeside = true) : win.toggle("notes") }
+    Shortcut { sequence: "N"; enabled: !win.typing && win.page !== "studio"; onActivated: win.notesPane ? (win.notesBeside = false) : win.learnStage && win.notesRoom && !win.notesBeside ? (win.notesBeside = true) : win.toggle("notes") }
     Shortcut { sequence: "L"; enabled: !win.typing && win.page !== "studio"; onActivated: win.setlistOpen = !win.setlistOpen }
     Shortcut { sequences: ["Ctrl+Z"]; enabled: !win.typing; onActivated: undoHistory.undoLast() }
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: !win.typing; onActivated: undoHistory.redoLast() }
@@ -821,10 +827,11 @@ Window {
                                        onClicked: win.learnPick = "home" }
                             Item { Layout.fillWidth: true }
                             UiButton { size: "s"; text: win.notesPane ? "HIDE TAB" : "TAB"; hint: "N"; tone: "info"; checked: win.notesPane
-                                       onClicked: win.notesPane ? (win.notesBeside = false) : Ui.level >= 3 && pageSlot.width >= Ui.dp(1500) ? (win.notesBeside = true) : win.push("notes") }
+                                       onClicked: win.notesPane ? (win.notesBeside = false) : win.notesRoom ? (win.notesBeside = true) : win.push("notes") }
                         }
                         // THE HIGHWAY SLOT (wave 4): HighwayView.qml, when the file is there (app.py views()), takes
                         // the stage while a loop plays; LearnStage is the stage otherwise, and the fallback.
+                        // It has the stage's whole width (win.highwayWide: NOTES' pane steps aside, TAB opens its page).
                         // Its root API is its own (README-UI.md); signals it may send: openPanel(name), close().
                         Loader {
                             id: highwayLoader
@@ -832,13 +839,13 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.minimumHeight: Ui.dp(120)
-                            active: !!views.highway && (win.practising || (typeof highway !== "undefined" && !!highway && highway.pinned))
+                            active: win.highwayOn
                             visible: active
                             source: views.highway ? "HighwayView.qml" : ""
                         }
                         Connections {
                             target: highwayLoader.item; ignoreUnknownSignals: true
-                            function onOpenPanel(name) { win.open(name) }
+                            function onOpenPanel(name) { win.open(name === "tab" ? "notes" : name) }  // its TAB: NOTES' page
                             function onClose() { win.learnPick = "home" }
                         }
                         LearnStage {
