@@ -6479,7 +6479,7 @@ the live verdicts agree with the after-pass marks about as well as the after-pas
   - `agree_passes.py`: the owner's kept passes, live against coach on the same DI → `passes-today.csv`. The
     run before the matcher fix, on the 11 usable passes of Dec 10–18 (since rotated out of shorts/passes/),
     is `passes-1210-1218-old-matcher.csv`.
-  - `tests/test_live.py` (32 tests); the `live-pass.jsonl` fixture (2 passes judged by the real judge) for FakeLive.
+  - `tests/test_live.py` (28 tests); the `live-pass.jsonl` fixture (2 passes judged by the real judge) for FakeLive.
 
 **Result.**
 - Onsets (`onsets.csv`), live against coach.notes_of within 20 ms:
