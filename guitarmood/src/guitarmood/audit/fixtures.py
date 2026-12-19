@@ -77,7 +77,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "6"  # bump when what build() makes changes: an older root is rebuilt
+VERSION = "7"  # bump when what build() makes changes: an older root is rebuilt
 REPO = Path(__file__).resolve().parents[4]
 FCB_LOG = REPO / "guitarmood/tests/fixtures/fcb-live.log"
 FILM_LOG = REPO / "guitarmood/tests/fixtures/fcb-film.log"  # bank 8 FILM: SW1 (D100)
@@ -332,7 +332,12 @@ def _shorts_tree(p, now):
     _json(shorts / "section.json", {**cur, "id": CURRENT})
     key = f"{cur['record']}|{cur['cue']:.3f}|{cur['end']:.3f}"
     _json(shorts / "practice-state.json", {"hear": "backing", "click": "count-in", "trainer": True, "guide": 50,
-                                           "latency_ms": 9.4, "speeds": {key: 0.85}, "loops": {}})
+                                           "latency_ms": 9.4, "speeds": {key: 0.85}, "loops": {},
+                                           # the stem mixer (D102): drums down, vocals out, for this Section
+                                           "mixes": {key: {"guitar": 50, "drums": 40, "bass": 100, "vocals": 0}}})
+    for part in ("guitar", "drums", "vocals"):  # the stems studio keeps (SIMULATED bytes: nothing plays them)
+        (rec / "stems" / SONG_ID).mkdir(parents=True, exist_ok=True)
+        (rec / "stems" / SONG_ID / f"{part}.flac").write_bytes(b"fLaC SIMULATED")
 
     # the beat: 120 bpm 4/4 from 1.0 s, as Practice's grid cache and STUDIO's song grid
     beat = 60.0 / BPM

@@ -447,6 +447,7 @@ Item {
                             wrapMode: Text.WordWrap
                             text: "Guide and hear-then-play work with the Backing."
                         }
+                        StemMixer { Layout.fillWidth: true; mix: coachBox.co.mix || ({}) }  // the record's parts, per Section (D102)
 
                         Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
 
