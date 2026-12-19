@@ -5356,7 +5356,7 @@ time), and MIDI went only to `rigd:FCB`.
     veryfast in real time (OBS's default encoder; the owner's camera was not used).
   - `pw-top -b` gave ERR deltas and B/Q per node; temperature, clock and load came every 5 s.
   - 600 s at 256, then 300 s at 512 under the same load as a control.
-- *Preset switch* (`pc_bench.py`): one binary (commit e2e54b8) with `RIGD_WAIT=sleep|event` and
+- *Preset switch* (`pc_bench.py`): one binary (commit 00bedfe) with `RIGD_WAIT=sleep|event` and
   `RIGD_TIMER_MS`, modes alternating round by round.
   - Each run sent 16 Program Changes from an in-process ALSA client (no `aseqsend` spawn in the
     timing), with the DI looped.
@@ -5441,7 +5441,7 @@ time), and MIDI went only to `rigd:FCB`.
      last notch (was 350 ms). **Release → heard ≈ 50 ms + ~60 ms load + output ≈ 0.12–0.14 s for a
      drag, ~0.22–0.24 s for the wheel** (was 0.40–0.45 s).
 4. *Hypothesis 4 rejected.* An event-driven loop doesn't make a preset switch faster, so rigd keeps
-   its 10 ms sleep. The A/B build is e2e54b8, and its code was reverted.
+   its 10 ms sleep. The A/B build is 00bedfe, and its code was reverted (6bcac0e).
    - The ~60 ms before TONE3000's first log line is TONE3000's own.
    - Two paths could cut it: fewer hops inside the plugin, or a warm second instance (the
      baseline's #8).
