@@ -6511,17 +6511,23 @@ audit's renders of the real-tab fixture. The size starts as big as `Ui.stage` as
 - with vertical room to spare, the staff grows up to 1.6× taller and the digits up to 1.25×, while bars
   keep their width so each line keeps its bars.
 
-| window | before | after |
-|---|---|---|
-| 640x400 | 12 px | 11 px |
-| 800x500 | 12 px | 20 px |
-| 960x1080 | 12 px | 25 px |
-| 1024x640 | 12 px | 11 px (the last pass's box takes the room) |
-| 1280x800 | 12 px | 26 px |
-| 1920x540 | 12 px | 21 px |
-| 1440x900 | 13 px | 32 px |
-| 1920x1080 | 16 px | 40 px |
-| 2560x1440 | 21 px | 50 px |
+| window | before | after (sheet) | after (LEARN page) |
+|---|---|---|---|
+| 640x400 | 12 px | 11 px | 11 px |
+| 800x500 | 12 px | 20 px | 16 px |
+| 960x1080 | 12 px | 25 px | 22 px |
+| 1024x640 | 12 px | 11 px | 21 px |
+| 1280x800 | 12 px | 26 px | 17 px |
+| 1920x540 | 12 px | 21 px | 20 px |
+| 1440x900 | 13 px | 32 px | 22 px |
+| 1920x1080 | 16 px | 40 px | 28 px |
+| 2560x1440 | 21 px | 50 px | 38 px |
+
+"Sheet" is NOTES as a full-window sheet, before D105. "LEARN page" is NOTES as D105 mounts it: a page
+between the mode bar and the pedal strip, so it has about a quarter less height. On that page, a page under
+760 px goes compact: the banner fits on one line, the help line is hidden and the last pass shows one line.
+That is how 1024x640 went from 11 to 21 px. AUTO's seven strings come out 0–3 px larger than the real tab
+(the `after_px_page_auto` column), because AUTO has no banner text.
 
 On the owner's two records (`real_records.py`, which reads their stems' notes.json read-only; only derived
 numbers are kept):
@@ -6542,8 +6548,8 @@ numbers are kept):
 median bar error under 10 ms against D61-like transcriptions (7 ms with the beat grid), and each bar shows
 its own error so the owner can nudge by ear. The record's tuning is named on the strings. "As recorded"
 (the default for a real tab) gives the record's shapes and the Section's pitch shift, and "my tuning"
-gives the same pitches on B E A D G B E; both give identical pitches. Fret digits are 2.5× larger at
-1440x900.
+gives the same pitches on B E A D G B E; both give identical pitches. On LEARN's page, fret digits are
+1.7× larger at 1440x900 (22 px against 13) and 1.8× at 2560x1440. On a full-window sheet they were 2.5×.
 
 For the live judge and the note highway, each note keeps `midi` as the record's pitch and adds `di`, what
 the owner's guitar sounds at that string and fret. `di` is `midi − shift` as recorded, so the judge is
@@ -6557,8 +6563,10 @@ right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.m
 - The "hard" runs show what a bad stem does: errors of 100–300 ms that the per-bar error flags only weakly.
 - The −4 st pitch stage's latency (11–31 ms, per the experiments that measured it) and its tone on the low
   strings were not re-measured here.
-- Layout audit (D93) of `notes` (real tab) and `notes-auto` at all ten sizes: 0 hard, 0 soft, contact
-  sheets read. Readability at 2 m is inferred from the digit size, not tested with the owner.
+- Layout audit (D93), the full hermetic run of every panel after rebasing on D105: 0 hard and 0 soft
+  everywhere except `notes`, `notes-auto` and `learn`, which had 5, 4 and 6 hard. The causes were the
+  page's lower height, a 4/4 sign that touched the bar's digits, and ▲ marks on the bottom string's digits.
+  All three were fixed and re-run at all ten sizes, 0 hard and 0 soft, and their contact sheets were read. Readability at 2 m is inferred from the digit size, not tested with the owner.
 - The tunings of In the Name of God and As I Am are confirmed as C from their stems' lowest notes. The
   other songs' songs.csv tunings are the repo's notes, not a listen.
 - There is no real tab of the owner's songs, so no real-tab-on-real-record alignment was measured. The

@@ -83,7 +83,8 @@ UiModal {
         const two = largestFit(2, top)
         return two >= wantPx ? two : largestFit(1, top)
     }
-    readonly property int fretPx: Math.min(fitPx, Math.round(wantPx * 1.25))
+    // past the asked size the digits grow only with the string spacing (0.9 of the unit), so a chord's digits never touch
+    readonly property int fretPx: Math.min(fitPx, Math.max(wantPx, Math.round(Math.min(wantPx * 1.25, fitPx * 0.9))))
     readonly property int smallPx: Math.max(Ui.minFont, Math.round(fretPx * 0.5))
     readonly property real cell: Math.min(fretPx, wantPx) * 1.1        // one beat-weight unit, natural
     readonly property real gap: Math.round(fitPx * 1.15)               // between two strings
@@ -221,7 +222,9 @@ UiModal {
     }
     readonly property bool typing: visible && selected !== ""
     property bool tuneMenu: false
-    readonly property bool compact: Ui.short || Ui.narrow  // the banner on one line: the tab keeps the room
+    // the banner on one line and no help line, so the tab keeps the room: a small window, or a short page
+    // (LEARN's page sits between the mode bar and the foot strip, D105)
+    readonly property bool compact: Ui.short || Ui.narrow || height < Ui.dp(760)
 
     title: "NOTES"
     accent: Ui.c.cyan
@@ -277,7 +280,9 @@ UiModal {
     // ---- the header's tools: the Section, where it stands, the loop, what to show, the zoom
     tools: [
         UiText {
-            width: Math.min(implicitWidth, panel.card.width - 2 * Ui.gapXl)
+            // AUTO's tools take a row of their own; on a small window they share the title's, which elides
+            width: Math.min(implicitWidth, panel.compact && !panel.isFile ? panel.card.width * 0.4 : panel.card.width - 2 * Ui.gapXl)
+            elide: Text.ElideRight
             visible: !!panel.sec
             role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground
             height: Ui.minTouch
@@ -390,6 +395,14 @@ UiModal {
                            onClicked: notesView.setMode("recorded") }
                 UiButton { visible: panel.compact && panel.differs; size: "s"; tone: "info"; text: "MY TUNING"; checked: !!panel.sec && panel.sec.mode === "mine"
                            onClicked: notesView.setMode("mine") }
+                UiButton {  // the Section's pitch shift to sound like the record, on the one line too
+                    readonly property int want: panel.sec && panel.sec.mode === "recorded" && panel.plan ? panel.plan.shift : 0
+                    readonly property int have: panel.sec && panel.sec.pitch_st !== null && panel.sec.pitch_st !== undefined ? panel.sec.pitch_st : 0
+                    visible: panel.compact && !Ui.short && !Ui.narrow && panel.differs && want !== have  // a small window has no room for it
+                    size: "s"; tone: "warn"
+                    text: want ? "SET PITCH " + panel.fmtShift(want) : "PITCH OFF"
+                    onClicked: notesView.setPitch(want)
+                }
             }
             Flow {  // the tuning: the record's, and how to play it on B E A D G B E
                 Layout.fillWidth: true
@@ -580,8 +593,8 @@ UiModal {
                     x: sys.info.end - width; y: panel.staffTop; width: Math.max(1, Ui.line); height: panel.staffBottom - panel.staffTop
                     color: Ui.c.muted
                 }
-                Repeater {
-                    model: sys.info.bars.length
+                Repeater {  // a system far from the view builds no bars (a long AUTO guess re-lays faster)
+                    model: sys.visible ? sys.info.bars.length : 0
                     BarView {
                         required property int index
                         bar: panel.sbars[sys.info.bars[index]]
@@ -675,7 +688,7 @@ UiModal {
                     y: (panel.staffTop + panel.staffBottom) / 2 + (index ? 0 : -height) + (index ? -1 : 1) * Ui.dp(1)
                     text: barItem.bar.ts ? barItem.bar.ts[index] : ""
                     color: Ui.c.bright_foreground
-                    font { family: Ui.font; pixelSize: Math.round(Math.min(panel.gap * (panel.nStr - 1) / 2.1, panel.fretPx * 1.6)); bold: true }
+                    font { family: Ui.font; pixelSize: Math.round(Math.min(panel.gap * (panel.nStr - 1) / 2.6, panel.fretPx * 1.6)); bold: true }
                 }
             }
         }
@@ -775,7 +788,7 @@ UiModal {
             Text {
                 required property var modelData
                 x: panel.xAt(barItem.bar, barItem.width, modelData) - width / 2
-                y: panel.staffBottom + Ui.gapXs
+                y: panel.staffBottom + panel.fretPx * 0.55  // under the bottom string's digits
                 text: "▲"; color: panel.missHue
                 font { family: Ui.font; pixelSize: Ui.minFont }
             }
@@ -1029,8 +1042,9 @@ UiModal {
                 }
             }
             Repeater {
-                model: panel.lastPass ? panel.lastPass.lines.slice(0, Ui.level >= 2 ? 3 : 1) : []
-                UiText { required property string modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                // a short page keeps one line of it: the tab has the room
+                model: panel.lastPass ? panel.lastPass.lines.slice(0, Ui.level >= 2 && !panel.compact ? 3 : 1) : []
+                UiText { required property string modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: panel.compact ? 1 : 2; elide: Text.ElideRight
                          role: "body"; color: Ui.c.bright_foreground; text: "• " + modelData }
             }
         }
@@ -1040,7 +1054,7 @@ UiModal {
     UiText {
         id: help
         Layout.fillWidth: true
-        visible: !Ui.short
+        visible: !panel.compact
         wrapMode: Text.Wrap
         maximumLineCount: 2
         elide: Text.ElideRight
