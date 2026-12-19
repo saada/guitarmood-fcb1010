@@ -4783,6 +4783,143 @@ footer warnings and DROPS' newest rows come from pw-top and the journal), so tho
 between runs. The rules are geometry only: no contrast check, and a deliberately overlapped
 decoration would need `audit: "exempt"`. The Pedalboard's internals are left to its own rework.
 
+## D94 — SHORTS, TAKES, the Short's check, FILM IT, TODAY'S PLAN and the phone card, at every window size
+
+**Question.** D93 measured the practice and filming panels as some of the worst at any tile size.
+SHORTS had 562 hard findings, TAKES 642, the Short's check 320 (332 asking "upload anyway?"),
+FILM IT 274 and TODAY'S PLAN 114. TAKES' KEEP and DELETE were off screen at 1920x540. Can these
+panels move onto D93's primitives and reach zero at all 10 sizes, with nothing lost? Can the
+smaller windows get a layout designed for them, rather than the big one shrunk?
+
+**Hypothesis.** The findings come from two habits. Everything is drawn in `n * u` (63% font-small
+and 32% small-target in D93's baseline), and fixed rows assume a wide card, so a smaller window
+pushes buttons past the card. If text and targets have a floor (UiText, UiButton, UiChip), the
+header and actions are always on screen (UiModal), and each panel picks its layout by breakpoint,
+the findings go to zero. The cost is more scrolling on the smallest tiles.
+
+**Design, by breakpoint** (`guitarmood/src/guitarmood/qml/`):
+- *SHORTS* (ShortsPanel.qml) is now a plain Item. It holds the UiModal and two sibling sheets,
+  TODAY'S PLAN and the phone card, because a UiModal's children go into its body.
+  - Under the title, a toolbar holds the plan chip and its START / NEXT STEP / RESUME button. The
+    other sheets' buttons follow it: STUDIO ⇧S, NOTES N, TAKES, ● FILM IT, PROGRESS P, PIPELINE I,
+    CAMERAS, PHONE. Each key is now the button's hint, not part of its label.
+  - The footer holds ▶ PRACTICE (SW1) and NEXT (SW5), with the bank-9 hint beside them
+    (`footerInline`).
+  - Split, the default: the Section list on the left, the coach on the right.
+  - Stacked, on portrait windows like 960x1080: the list above the coach.
+  - Tabs, on narrow windows or a card under 960 px (640x400, 800x500): SECTIONS | PRACTICE |
+    MORE. MORE is a grid of the other sheets' buttons. Choosing a Section opens PRACTICE.
+  - The coach puts its switches in labelled groups that wrap: PLAYS, CLICK, TRAINER, GUIDE, HEAR
+    THEN PLAY. Bar tiles are at least 30 px, with the weak-spot rank in each tile's corner. The
+    verdict sits beside the sparkline, or above it under 640 px.
+  - The list switches to two-line rows under 470 px.
+- *TODAY'S PLAN* (PlanCard.qml) hugs its content. Its steps sit in a UiGrid: one column, or two
+  at level ≥ 3 in a 1200 px card. `equalHeights: false` because a wrapped "why" line made the
+  uniform cells too short. The actions are NEXT STEP, ▶ RESUME, START and ■ STOP.
+- *TAKES* (TakesPanel.qml):
+  - The filter row always shows ALL and the selected Section. That chip elides, so it never
+    disappears. As many other Sections follow as fit (UiFitRow), then `+N ▾`, which opens a
+    picker with every Section in place of the list.
+  - Each row has its thumbnail and facts. The buttons sit under the facts, or in a right-hand
+    column on rows at least 980 px wide (1920x1080 and up, 1920x540). Thumbnails are 100 px
+    tall on short windows, 128 px normally and 150 px at level ≥ 3.
+  - Row buttons are exempt from `action-hidden`, with the reason in the code: they belong to
+    one row in a scrolling list, and every row fits the list. KEEP and DELETE are reachable at
+    1920x540 now.
+- *The Short's check* (ShortPreview.qml) is a UiModal whose actions are always on screen. UPLOAD
+  · PRIVATE, SIGN IN, UPLOAD ANYWAY, CANCEL and OPEN ON YOUTUBE are all `action: true`.
+  - The video takes the left third, sized to the body's height. The verdict and checks take the
+    right side and scroll on their own, with the fixes, SHOTS and the TITLE / DESCRIPTION / TAGS
+    fields.
+  - When it asks "upload anyway?", the question becomes the footer line in body type, across the
+    full width, above CANCEL and UPLOAD ANYWAY.
+- *FILM IT* (FilmItPanel.qml): the pre-flight puts the camera thumbnails beside the checks on
+  wide or short windows. On a tall, narrow window they go above the checks, in one or two rows,
+  whichever is bigger. Each check's label goes over its words under 520 px. In the session
+  view, the Take cards are 110–400 px tall and the score scales with them (46–150 px). The
+  verdict line and START / CHECK AGAIN / STOP / NEXT TAKE NOW / OPEN IN TAKES / FILM AGAIN are
+  in the footer.
+- *The phone card* (RemoteCard.qml) is D96's, which merged first. Over the new SHORTS it scores 0
+  everywhere. The c/u/fontFamily properties it kept for the old SHORTS are gone.
+- *Primitives*, backward-compatible and documented in README-UI.md:
+  - UiModal: `footerRole` sets the footer line's type role, and `footerInline` puts the status
+    beside the actions when they take under 60% of the width. The tools row takes no space when
+    it is empty. These panels use D96's `dismissOnScrim` and `cardClicked()`.
+  - `Ui.tone()` accepts a `#rrggbb` (DRILL WEAK SPOTS' orange).
+
+**Method.**
+- Before: main at b14568d (D93), in `/tmp/gm-abbd/before`.
+- After: this branch rebased on 633ece7 (D96), in `/tmp/gm-abbd/final`.
+- Both runs used `guitarmood/tools/layout_audit.py shorts plan phone takes short short-confirm
+  film` at D93's 10 sizes, offscreen with no rig, at idle priority, on one fixture tree.
+- I read every contact sheet. I also rendered the SHORTS tabs (SECTIONS, MORE) and the TAKES
+  picker separately, because the audit only shows the default state.
+- `experiments/d76/shots.py` rendered FILM IT's session states at 640x400, 1920x540, 1440x900
+  and 2560x1440.
+- None of these renders printed a QML warning.
+- `audit/run.py MIGRATED` now lists all seven panels, so `tests/test_layout_audit.py` keeps them
+  at zero hard findings at its 4 sizes.
+- `d94/tables.py` makes the tables and CSVs.
+
+**Result.**
+- Before, hard (soft) findings per size (`d94/before-summary.csv`; by rule in `d94/before-rules.csv`:
+  font-small 1,723, small-target 517 hard and 216 soft, action-hidden 7 (TAKES), escapes-box 10
+  (FILM IT at 2560x1440), off-window 2):
+
+| panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft | score |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| shorts | 10 (1) | 199 (0) | 58 (23) | 141 (40) | 58 (23) | 82 (22) | 10 (22) | 2 (0) | 0 (0) | 2 (0) | 562 | 131 | 36 |
+| plan | 0 (0) | 31 (0) | 16 (0) | 29 (2) | 16 (0) | 22 (2) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 114 | 4 | 54 |
+| phone | 1 (0) | 6 (0) | 1 (0) | 4 (2) | 1 (0) | 2 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 15 | 2 | 92 |
+| takes | 15 (36) | 109 (0) | 104 (0) | 108 (0) | 104 (0) | 106 (0) | 96 (2) | 0 (0) | 0 (0) | 0 (0) | 642 | 38 | 30 |
+| short | 20 (7) | 54 (0) | 51 (0) | 52 (1) | 51 (0) | 51 (0) | 34 (6) | 3 (0) | 1 (2) | 3 (0) | 320 | 16 | 26 |
+| short-confirm | 20 (8) | 56 (0) | 53 (0) | 54 (1) | 53 (0) | 53 (0) | 36 (6) | 3 (0) | 1 (2) | 3 (0) | 332 | 17 | 26 |
+| film | 0 (0) | 52 (0) | 48 (1) | 51 (0) | 48 (1) | 48 (1) | 17 (5) | 0 (0) | 10 (0) | 0 (0) | 274 | 8 | 36 |
+
+- After (`d94/after-summary.csv`):
+
+| panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft | score |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| shorts | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+| plan | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+| phone | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+| takes | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+| short | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+| short-confirm | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+| film | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 (0) | 0 | 0 | 100 |
+
+- The smallest and median text, in px, over all 10 sizes (`d94/text-sizes.csv`):
+
+| panel | smallest text before | median before | smallest after | median after |
+|---|---|---|---|---|
+| shorts | 4 | 12 | 11 | 13 |
+| plan | 6 | 12 | 11 | 13 |
+| phone | 6 | 13.5 | 11 | 13 |
+| takes | 5 | 10 | 11 | 12 |
+| short | 5 | 9 | 11 | 13 |
+| short-confirm | 5 | 9 | 11 | 13 |
+| film | 5 | 10 | 11 | 13 |
+
+**Conclusion.**
+- All seven panels go from 2,259 hard and 216 soft findings to 0 and 0, with no exemptions apart
+  from the TAKES row buttons' `action-hidden`, which has its reason in the code. No text is under
+  11 px. Every modal's actions stay on screen at every size, including KEEP and DELETE at 1920x540.
+- Layout by breakpoint is what made the small sizes work. SHORTS at 640x400 is a tabbed panel,
+  not the split view squeezed. That costs one tap between the list and the coach, and it's
+  why the bars and switches stay finger-sized. The large sizes changed too: two-column plan steps,
+  TAKES' buttons beside the facts, and bigger thumbnails.
+- Every feature, objectName, shortcut and signal is kept. The one test edit is
+  `test_pipeline.py`, which now finds PIPELINE's key `I` as the button's hint.
+
+**Not measured.**
+- Real Hyprland tiles and real HiDPI are simulated with offscreen window sizes and
+  QT_SCALE_FACTOR=2. Fractional scales (1.25, 1.5) and a real 4K panel are not tested.
+- The audit sees each panel in its fixture state. The tabs, the TAKES picker and FILM IT's
+  session were rendered and read, but not linted at every size. A live upload, a running render
+  and a filming session with real cameras are untested; the fixture's thumbnails stand in.
+- The owner's eye and touch on a real screen.
+- D96's phone card was audited only as it sits over SHORTS.
+
 ## D95 — The studio and tracking panels on the responsive primitives: STUDIO, PIPELINE, PROGRESS, GET STARTED, DROPS, CAMERAS
 
 **Question.** D93 measured the owner's "buttons beyond modals" and built the primitives, then moved only
