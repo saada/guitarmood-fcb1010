@@ -409,8 +409,10 @@ class SongClock:
 
 
 # ---------------------------------------------------------------- the judge
-def attacks_of(tab, gap=CHORD_GAP):
-    """Tab notes ({"id", "t", "midi", ...}) grouped by attack, in time order: [{"t", "notes", "classes"}]."""
+def attacks_of(tab, gap=CHORD_GAP, shift=0):
+    """Tab notes ({"id", "t", "midi", ...}) grouped by attack, in time order: [{"t", "notes", "classes"}].
+    A note's midi is what the record sounds; classes are what the DI must sound: midi - shift, where
+    shift is the Section's pitch_st (the rig shifts the guitar after the DI tap, D100)."""
     out = []
     for x in sorted(tab, key=lambda x: (float(x["t"]), int(x.get("midi") or 0))):
         if out and float(x["t"]) - out[-1]["t"] <= gap:
@@ -418,7 +420,7 @@ def attacks_of(tab, gap=CHORD_GAP):
         else:
             out.append({"t": float(x["t"]), "notes": [x]})
     for a in out:
-        a["classes"] = {int(n["midi"]) % 12 for n in a["notes"] if n.get("midi") is not None}
+        a["classes"] = {(int(n["midi"]) - int(shift)) % 12 for n in a["notes"] if n.get("midi") is not None}
     return out
 
 
@@ -443,9 +445,15 @@ class Judge:
     wait: wait mode, the attack at `waiting` takes any onset with the right pitch class, whatever
     its time (the player is paused on it), and nothing is ever missed."""
 
-    def __init__(self, tab, lo, hi, tol=TOL, wait=False):
+    def __init__(self, tab, lo, hi, tol=TOL, wait=False, shift=0, pitch="tab", tuning=None):
+        """shift: the Section's pitch_st (the DI sounds the tab's midi - shift). pitch: "tab" judges each
+        onset's pitch class against the tab; "off" judges onsets only (an auto-transcribed tab, whose
+        notes are often wrong: never "wrong"). tuning: the strings as the DI sounds them (low to high
+        midi), for heard notes' string guess."""
         self.lo, self.hi, self.tol = float(lo), float(hi), tol
-        self.attacks = [a for a in attacks_of([x for x in tab if lo - 1e-6 <= float(x["t"]) < hi])]
+        self.shift, self.pitch = int(shift or 0), pitch
+        self.tuning = tuple(tuning) if tuning else TUNING
+        self.attacks = [a for a in attacks_of([x for x in tab if lo - 1e-6 <= float(x["t"]) < hi], shift=self.shift)]
         self.done = [None] * len(self.attacks)  # verdict per attack
         self.last = -1        # the last matched attack (order)
         self.next_open = 0    # attacks before this are all judged
@@ -466,7 +474,7 @@ class Judge:
         N = (right + WRONG_PITCH_HIT * c["wrong"]) / judged if judged else 0.0
         T = float(np.mean([max(0.0, 1 - abs(d) / self.tol) for d in self.dts])) if self.dts else 0.0
         # score: coach.py's formula on these notes, 100 N (0.7 + 0.3 T), wrong notes a quarter (D59)
-        return {**c, "streak": self.streak, "best_streak": self.best_streak, "notes": self.n_notes(),
+        return {**c, "pitch": self.pitch, "streak": self.streak, "best_streak": self.best_streak, "notes": self.n_notes(),
                 "judged": judged, "accuracy_pct": round(100 * right / judged, 1) if judged else 0.0,  # notes right
                 "score": round(100 * N * (1 - TIMING_WEIGHT + TIMING_WEIGHT * T), 1) if judged else 0.0,
                 "mean_ms": round(1000 * float(np.mean(self.dts)), 1) if self.dts else None,
@@ -499,12 +507,13 @@ class Judge:
                                        "midi": x.get("midi"), "verdict": verdict,
                                        "dt_ms": None if dt is None else round(dt * 1000, 1),
                                        "cents": cents, "played_midi": played_midi, "at": round(at, 4),
-                                       "pluck_at": None if pluck is None else round(pluck, 4)}))
+                                       "pluck_at": None if pluck is None else round(pluck, 4),
+                                       "pitch_judged": self.pitch == "tab"}))
         return out
 
     def _right(self, k, midi):
-        if midi is None or not self.attacks[k]["classes"]:
-            return True  # unread (a palm mute, a dead note): the benefit of the doubt
+        if self.pitch == "off" or midi is None or not self.attacks[k]["classes"]:
+            return True  # onsets only, or unread (a palm mute, a dead note): the benefit of the doubt
         return int(round(midi)) % 12 in self.attacks[k]["classes"]
 
     def onset(self, song_t, midi, at, level_db=None, pluck=None):
@@ -515,7 +524,7 @@ class Judge:
         self.played += 1
         cents = None if midi is None else round(100 * (midi - round(midi)), 1)
         heard = ("heard", {"t": round(song_t, 3), "midi": None if midi is None else round(midi, 2),
-                           "string_guess": string_guess(midi), "level_db": level_db, "at": round(at, 4)})
+                           "string_guess": string_guess(midi, self.tuning), "level_db": level_db, "at": round(at, 4)})
         pm = None if midi is None else int(round(midi))
         if self.waiting is not None:
             k = self.waiting
@@ -533,7 +542,7 @@ class Judge:
             if abs(dt) <= self.tol and abs(dt) < abs(hdt) and (not self.wait or self._right(k, midi)):
                 self.held = None  # the closer onset is the note; the held one was an extra
                 out.append(("heard", {"t": round(self.attacks[k]["t"] + hdt, 3), "midi": None if hmidi is None else round(hmidi, 2),
-                                      "string_guess": string_guess(hmidi), "level_db": hlvl, "at": round(at, 4)}))
+                                      "string_guess": string_guess(hmidi, self.tuning), "level_db": hlvl, "at": round(at, 4)}))
                 return out + self._match(k, dt, midi, cents, at, level_db, pluck)
         best = None
         for k in range(max(self.last + 1, self.next_open), len(self.attacks)):
@@ -603,27 +612,28 @@ class Judge:
 TUNING = (35, 40, 45, 50, 55, 59, 64)  # notes.TUNING: string 7 (low B) .. string 1 (high E)
 
 
-def string_guess(midi):
+def string_guess(midi, tuning=TUNING):
     """The string a heard note most likely sits on (the highest string that has it within 5 frets,
-    else the lowest that has it at all), 1 = high E .. 7 = low B; 0 when unread or off the neck."""
+    else the lowest that has it at all), 1 = the highest string; 0 when unread or off the neck.
+    tuning: open strings low to high (midi), B standard seven-string unless the tab says otherwise."""
     if midi is None:
         return 0
     m = int(round(midi))
-    near = [s for s, o in enumerate(TUNING) if 0 <= m - o <= 5]
-    anyw = [s for s, o in enumerate(TUNING) if 0 <= m - o <= 24]
+    near = [s for s, o in enumerate(tuning) if 0 <= m - o <= 5]
+    anyw = [s for s, o in enumerate(tuning) if 0 <= m - o <= 24]
     pick = max(near) if near else (min(anyw) if anyw else None)
-    return 0 if pick is None else len(TUNING) - pick
+    return 0 if pick is None else len(tuning) - pick
 
 
 # ---------------------------------------------------------------- latency, from a pass
-def latency_fit(attacks, onsets, lat, tol=TOL):
+def latency_fit(attacks, onsets, lat, tol=TOL, shift=0):
     """How well onsets ([(song_t without latency, midi)]) fit the attacks at latency `lat`: coach.py
     align()'s fit (right + wrong / 4) / (expected + extras / 2), on a fresh Judge."""
     if not attacks:
         return 0.0
     tab = [{**n, "t": n["t"]} for a in attacks for n in a["notes"]]
     lo, hi = attacks[0]["t"] - 1e-6, attacks[-1]["t"] + 1e-3
-    j = Judge(tab, lo, hi, tol)
+    j = Judge(tab, lo, hi, tol, shift=shift)
     for t, m in onsets:
         j.onset(t + lat, m, 0.0)
     j.finish(0.0)
@@ -634,7 +644,7 @@ def latency_fit(attacks, onsets, lat, tol=TOL):
     return (right + WRONG_PITCH_HIT * c["wrong"]) / max(1, n + 0.5 * extra)
 
 
-def estimate_latency(attacks, onsets, search=0.4, step=0.001, n=5):
+def estimate_latency(attacks, onsets, search=0.4, step=0.001, n=5, shift=0):
     """The latency (s) that lines a pass's onsets up with the tab: coach.py's way (D63), on onset
     trains instead of envelopes. The strongest cross-correlation peaks within +-search, each judged
     with its pitches (latency_fit); the best wins. -> (latency, fit), or (None, 0) with too few notes."""
@@ -669,19 +679,19 @@ def estimate_latency(attacks, onsets, search=0.4, step=0.001, n=5):
             break
     if not cands:
         return None, 0.0
-    fits = [(latency_fit(attacks, onsets, L), L) for L in cands]
+    fits = [(latency_fit(attacks, onsets, L, shift=shift), L) for L in cands]
     fit, L = max(fits)
-    return L - centre(attacks, onsets, L), fit
+    return L - centre(attacks, onsets, L, shift), fit
 
 
 REFINE = 0.030  # coach.REFINE: the most the hits' median may move the latency
 
 
-def centre(attacks, onsets, lat):
+def centre(attacks, onsets, lat, shift=0):
     """coach.py's refinement: the median offset of the right-pitch hits at latency lat (clamped to
     +-REFINE), so a pass's timing reads against the player's own average unless the latency is pinned."""
     tab = [n for a in attacks for n in a["notes"]]
-    j = Judge(tab, attacks[0]["t"] - 1e-6, attacks[-1]["t"] + 1e-3)
+    j = Judge(tab, attacks[0]["t"] - 1e-6, attacks[-1]["t"] + 1e-3, shift=shift)
     for t, m in onsets:
         j.onset(t + lat, m, 0.0)
     j.finish(0.0)
@@ -764,10 +774,10 @@ def onsets(x, speed=1.0, block=BLOCK):
     return out, when
 
 
-def replay(x, tab, lo, hi, cue, speed, lat, block=BLOCK, wait=False):
+def replay(x, tab, lo, hi, cue, speed, lat, block=BLOCK, wait=False, shift=0, pitch="tab"):
     """A recorded pass judged as live: the DI from the moment the player was at `cue`, song time of
     sample i = cue + i / SR * speed + lat (coach.py's mapping). -> (events, judge)."""
-    j = Judge(tab, lo, hi, wait=wait)
+    j = Judge(tab, lo, hi, wait=wait, shift=shift, pitch=pitch)
     det = Detector(speed=speed)
     ev = []
     for s in range(0, len(x), block):

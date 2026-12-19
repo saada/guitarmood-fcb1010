@@ -498,3 +498,38 @@ def test_a_level_change_mid_pass_ends_it_as_partial_with_every_note_judged(qapp,
     mine = sorted(e["id"] for e in got if e["pass"] == first)
     assert len(mine) == len(set(mine)) == p["judged"]
     assert lv.level == 1 and json.loads((tmp_path / "live-state.json").read_text())["levels"] == {"rec|0|4": 1}
+
+
+# ---------------------------------------------------------------- tunings, pitch shift and auto tabs
+def test_the_di_is_judged_against_the_tab_less_the_sections_pitch_shift():
+    tab = [{"id": "a", "t": 1.0, "midi": 52, "string": 5, "fret": 7}]
+    j = lj.Judge(tab, 0.0, 2.0, shift=2)  # the rig shifts the guitar up 2: the DI plays 50 for the record's 52
+    assert judged(j.onset(1.0, 50.1, 1.0))["a"]["verdict"] == "hit"
+    j = lj.Judge(tab, 0.0, 2.0, shift=2)
+    assert judged(j.onset(1.0, 52.0, 1.0))["a"]["verdict"] == "wrong"
+
+
+def test_an_auto_tab_is_judged_on_onsets_only():
+    tab = [{"id": "a", "t": 1.0, "midi": 52, "string": 5, "fret": 7}]
+    j = lj.Judge(tab, 0.0, 2.0, pitch="off")
+    e = judged(j.onset(1.0, 47.0, 1.0))["a"]
+    assert e["verdict"] == "hit" and e["pitch_judged"] is False and e["played_midi"] == 47
+    assert j.stats()["pitch"] == "off"
+
+
+def test_judging_reads_the_tabs_source_the_sections_shift_and_tuning(monkeypatch):
+    from guitarmood import live_bridge
+    sec = {"name": "Unison", "record": "x.mp3", "cue": 0, "end": 1, "pitch_st": -1}
+    c_std = [36, 41, 46, 51, 55, 60]  # six-string C standard
+    assert live_bridge.judging(sec, {"notes": [], "source": "file", "tuning": c_std}) == (-1, "tab", [37, 42, 47, 52, 56, 61])
+    assert live_bridge.judging(sec, {"notes": []})[1] == "off"  # today's transcriptions: auto
+    assert live_bridge.judging({**sec, "pitch_st": None}, {"source": "auto"}) == (0, "off", None)
+
+
+def test_a_heard_note_guesses_its_string_on_the_tabs_tuning():
+    c_std = (36, 41, 46, 51, 55, 60)
+    assert lj.string_guess(36, c_std) == 6  # the low C string of a six-string
+    assert lj.string_guess(35) == 7          # the low B of the seven-string (the default)
+    j = lj.Judge([], 0.0, 1.0, tuning=c_std)
+    (_, h), = j.onset(0.5, 41.0, 1.0)
+    assert h["string_guess"] == 5

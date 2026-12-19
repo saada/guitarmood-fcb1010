@@ -43,7 +43,7 @@ def planted(n_err):
 lines = [{"at": 0.0, "kind": "start", "data": {
     "notes": [{**{k: n[k] for k in ("id", "t", "d", "midi", "string", "fret", "tech")}, "required": n["id"] in req} for n in tab],
     "loop": [lo, hi], "level": live_levels.LEVELS, "levels": live_levels.LEVELS, "speed": speed, "wait": False,
-    "latencyMs": 95.0}}]
+    "latencyMs": 95.0, "pitch": "tab", "shift": 0}}]
 span = (hi - a) / speed
 for p, n_err in ((1, 3), (2, 1)):
     x = notes.synth(planted(n_err), 0.0, hi - a)

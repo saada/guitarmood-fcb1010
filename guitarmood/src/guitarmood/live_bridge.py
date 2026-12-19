@@ -21,7 +21,9 @@ The contract (shared with the highway view, which can be built on tests/fixtures
                             line is judged dt 0; the owner hears the rig ~35 ms after it, the
                             calibrated latency carries how they play against the record.
             speed, level, levels (5), wait, auto, notes (the loop's tab notes, each with
-            "required"), loop ([from, to] song s), calibrated (latency learned from this session)
+            "required"), loop ([from, to] song s), calibrated (latency learned from this session),
+            pitch ("tab": notes judged on pitch too; "off": an auto tab, onsets only, never "wrong"),
+            shift (the Section's pitch_st: the DI is heard against the tab's pitch minus it)
   slots     start(), stop(), setWait(bool), setLevel(int), setAuto(bool)
 
 How it hears: the same capture as the after-pass scorer (practice_coach.Capture on the guitar's dry
@@ -84,6 +86,33 @@ def default_latency(speed, round_trip_ms=None, out_s=None, quantum=None):
     return -(out_s + capture_s(q) - rt) * speed
 
 
+def judging(section, sn, pm=None):
+    """How a Section's notes are judged: (shift, pitch, tuning).
+    shift: the Section's pitch_st (practice.section_sound: the library's copy wins), the semitones the
+      rig shifts the guitar after the DI tap, so the DI sounds the tab's (the record's) pitch minus it.
+    pitch: "tab" when the tab was imported from a file (source "file"); an auto transcription
+      (basic-pitch, D61) gets its notes and fingering wrong too often to call a note wrong (owner,
+      wave 4), so it's judged on onsets only ("off").
+    tuning: the tab's tuning (open strings low to high, midi) less the shift, for heard notes' string."""
+    shift = section.get("pitch_st")
+    try:
+        import practice
+        shift = practice.section_sound(section).get("pitch_st", shift)
+    except Exception:  # noqa: BLE001 - the Section's own copy
+        pass
+    try:
+        shift = int(shift or 0)
+    except (TypeError, ValueError):
+        shift = 0
+    sn = sn or {}
+    pitch = "tab" if sn.get("source") == "file" else "off"
+    if os.environ.get("LIVE_PITCH") in ("tab", "off"):  # benches
+        pitch = os.environ["LIVE_PITCH"]
+    tun = sn.get("tuning")
+    tuning = [int(m) - shift for m in tun] if isinstance(tun, (list, tuple)) and all(isinstance(m, (int, float)) for m in tun) else None
+    return shift, pitch, tuning
+
+
 def spawn_worker():
     """live_judge.py serve under GuitarMood's own Python (it needs numpy only), as quiet background work."""
     return subprocess.Popen(pc.quiet([sys.executable, str(ROOT / "live_judge.py"), "serve"]), stdin=subprocess.PIPE,
@@ -128,6 +157,9 @@ class Live(QObject):
         self._tab = []             # the loop's tab notes
         self._required = []
         self._grid = None
+        self._shift = 0            # the Section's pitch_st: the DI sounds the tab's pitch minus it (D100)
+        self._pitch = "off"        # "tab" for an imported tab ("source": "file"), else onsets only
+        self._tuning = None        # the strings as the DI sounds them, low to high (the tab's, if it says)
         self._speed = 1.0
         self._lat = None           # the judge's latency (song s)
         self._calibrated = False
@@ -214,6 +246,14 @@ class Live(QObject):
     @Property(bool, notify=changed)
     def auto(self):
         return self._auto
+
+    @Property(str, notify=changed)
+    def pitch(self):
+        return self._pitch
+
+    @Property(int, notify=changed)
+    def shift(self):
+        return self._shift
 
     @Property(bool, notify=changed)
     def calibrated(self):
@@ -497,7 +537,7 @@ class Live(QObject):
         atk = p["judge"].attacks
         if len(atk) < CALIBRATE_MIN:
             return
-        lat, fit = lj.estimate_latency(atk, p["onsets"])
+        lat, fit = lj.estimate_latency(atk, p["onsets"], shift=self._shift)
         if lat is None or fit < CALIBRATE_FIT:
             return
         with self._lock:
@@ -592,6 +632,7 @@ class Live(QObject):
         """A new Section, loop or level: the loop's tab, the level's notes, a fresh pass from the next wrap."""
         s = now_d["section"]
         sn = notes.section_notes(s, lead=0.0, part=default_part(s))
+        self._shift, self._pitch, self._tuning = judging(s, sn, pm)
         first, b = float(now_d["first"]), float(now_d["b"])
         tab = [x for x in (sn or {}).get("notes") or [] if x.get("string") and first - 1e-6 <= float(x["t"]) < b]
         try:
@@ -623,7 +664,7 @@ class Live(QObject):
             pos = self._song.position(at)
             lo = max(lo, (pos or lo) + capture_s() * self._speed + (self._lat or 0) + lj.TOL)
         self._pass_n += 1
-        j = lj.Judge(self._required, lo, hi, wait=self._wait)
+        j = lj.Judge(self._required, lo, hi, wait=self._wait, shift=self._shift, pitch=self._pitch, tuning=self._tuning)
         for p in self._passes:
             p.setdefault("ended", False)
         self._passes.append({"start": at, "judge": j, "n": self._pass_n, "partial": partial, "ended": False,
