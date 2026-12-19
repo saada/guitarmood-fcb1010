@@ -161,7 +161,7 @@ def test_a_guitar_pro_5_file_through_pyguitarpro():
     if not shutil.which("uv"):
         pytest.skip("no uv")
     out = subprocess.run(["uv", "run", "--quiet", str(Path(tabs.__file__)), "tracks", str(FIX / "d107-riff.gp5")],
-                         capture_output=True, text=True, timeout=300)
+                         capture_output=True, text=True, timeout=300, check=False)
     if out.returncode != 0 and "tabs:" not in out.stderr:
         pytest.skip(f"PyGuitarPro not installable here: {out.stderr.strip()[-200:]}")
     r = json.loads(out.stdout.strip().splitlines()[-1])
@@ -496,3 +496,20 @@ def test_each_note_says_what_the_owner_s_guitar_sounds(records, gp_file):
     b = notes.section_notes(s, lead=0.0, mode="mine")
     assert all(x["di"] == x["midi"] + 4 for x in a["notes"])  # C standard shapes on E-standard strings: 4 st up
     assert all(x["di"] == x["midi"] for x in b["notes"])
+
+
+def test_the_highway_draws_a_real_tab_on_its_own_strings_and_calls_it_no_guess(view, gp_file):
+    """K's highway (D106) reads the strings the tab is fingered on: as recorded, the record's six strings
+    (c G Eb Bb F C) and no AUTO TAB chip; in my tuning, the owner's seven."""
+    import practice
+    from guitarmood import highway as hw
+    from guitarmood import highway_bridge as hb
+    tabs.import_file("riff", gp_file)
+    r = hb.load_current(practice.SECTION)
+    t = hw.tuning(r["tuning"])
+    assert r["source"] == "file" and t["n"] == 6 and t["midi"] == [60, 55, 51, 46, 41, 36]
+    assert t["names"][0] == "c" and all(1 <= n["string"] <= 6 for n in r["tab"])
+    view.setMode("mine")
+    r = hb.load_current(practice.SECTION)
+    t = hw.tuning(r["tuning"])
+    assert t["n"] == 7 and t["midi"] == list(tabs.OWNER)

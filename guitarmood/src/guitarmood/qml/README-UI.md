@@ -394,6 +394,7 @@ is what the live judge and the note highway read. Fields older than D107 keep th
 | `mode` | `"recorded"` (the record's shapes on the owner's matching strings, played with the Section's pitch shift) or `"mine"` (the same pitches fingered on B E A D G B E) |
 | `plan` | `tabs.as_recorded`: `{offset, shift` (semitones the rig must shift: C standard is -4), `retune` [(string, from, to)], `unused` [strings]} |
 | `notes[]` | `{id, t, d, midi, di, string, fret, tech, techs, bend, edited, added, …}` on the Record's clock |
+| `shown`, `first` | the strings the notes are fingered on (MIDI, string 1 = the high one, first): the record's as recorded, B E A D G B E in `mine`; `string` k is `shown[k - first]`. Draw lanes from these, not from `tuning` (the highway does: `highway_bridge.load_current`) |
 | `score` | the drawn bars (a real tab's, or the AUTO guess quantised to the beat grid): `{bars, strings, labels, first}` |
 | `file`, `track_name`, `align` | the tab's file, its track, and `{offset, scale, error_ms, found, method}` |
 | `pitch_st` | the Section's own pitch shift (studio.set_section_sound), or null |

@@ -6553,7 +6553,10 @@ gives the same pitches on B E A D G B E; both give identical pitches. On LEARN's
 
 For the live judge and the note highway, each note keeps `midi` as the record's pitch and adds `di`, what
 the owner's guitar sounds at that string and fret. `di` is `midi − shift` as recorded, so the judge is
-right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.md).
+right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.md). The highway (D106) draws
+a real tab on the strings it is fingered on (`shown`, from string `first`). As recorded, C standard gets six
+lanes c G Eb Bb F C and no AUTO TAB chip. In my tuning it gets the owner's seven
+(`test_the_highway_draws_a_real_tab_on_its_own_strings_and_calls_it_no_guess`).
 
 **Simulated / not measured.**
 - The alignment numbers are simulated transcriptions of a synthetic riff, not basic-pitch on a real record:
@@ -6566,7 +6569,8 @@ right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.m
 - Layout audit (D93), the full hermetic run of every panel after rebasing on D105: 0 hard and 0 soft
   everywhere except `notes`, `notes-auto` and `learn`, which had 5, 4 and 6 hard. The causes were the
   page's lower height, a 4/4 sign that touched the bar's digits, and ▲ marks on the bottom string's digits.
-  All three were fixed and re-run at all ten sizes, 0 hard and 0 soft, and their contact sheets were read. Readability at 2 m is inferred from the digit size, not tested with the owner.
+  All three were fixed and re-run at all ten sizes, 0 hard and 0 soft, and their contact sheets were read.
+  Readability at 2 m is inferred from the digit size, not tested with the owner.
 - The tunings of In the Name of God and As I Am are confirmed as C from their stems' lowest notes. The
   other songs' songs.csv tunings are the repo's notes, not a listen.
 - There is no real tab of the owner's songs, so no real-tab-on-real-record alignment was measured. The
