@@ -17,6 +17,8 @@ wrong alignment: 0.39).
 
   uv run notes.py transcribe SONG_ID     (again with --again)
   uv run notes.py show SECTION_ID [--top] the Section as ASCII tab (--top: its top line only)
+  uv run notes.py tracks FILE              a Guitar Pro / MusicXML file's tracks (D107: tabs.py)
+  uv run notes.py import SONG_ID FILE [--track N]   the real tab, laid on the record (D107)
 """
 
 import json
@@ -596,6 +598,10 @@ def main(argv):
             return 1
         print(ascii_tab(sn))
         return 0
+    if args and args[0] in ("tracks", "import", "align") and len(args) >= 2:
+        # tabs.py reads Guitar Pro through PyGuitarPro, in its own uv environment (not basic-pitch's)
+        here = Path(__file__).resolve().parent
+        return subprocess.run(["uv", "run", "--quiet", str(here / "tabs.py"), *args], cwd=here).returncode
     print(__doc__.split("\n\n")[-1])
     return 2
 

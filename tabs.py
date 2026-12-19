@@ -21,7 +21,7 @@ Tuning: each song has one (the tab's, else rigs/songs.csv's `tuning`, else E sta
 the owner can set it). When the record's tuning isn't the owner's B E A D G B E there are two honest
 ways to play it: "recorded" (the record's shapes on the matching strings, the Section's pitch shift
 making the owner's guitar sound like the record) or "mine" (the same pitches fingered on the owner's
-tuning). as_recorded() works out the strings and the shift; mine() refingers.
+tuning). as_recorded() works out the strings and the shift; section_score(mode="mine") refingers.
 
 Formats: .gp3/.gp4/.gp5 (PyGuitarPro, LGPL), .gpx (GP6: BCFZ-compressed BCFS holding score.gpif),
 .gp (GP7/8: a zip holding Content/score.gpif), .musicxml/.xml/.mxl (MusicXML partwise, tab or
@@ -460,7 +460,8 @@ def read_gpif(xml):
                     b = beats_.get(bid)
                     if b is None:
                         continue
-                    r = rhythms.get((b.find("Rhythm") or ET.Element("x")).get("ref"))
+                    rel = b.find("Rhythm")
+                    r = rhythms.get(rel.get("ref")) if rel is not None else None
                     value = GPIF_VALUES.get(r.findtext("NoteValue") if r is not None else "Quarter", 4)
                     dot = r.find("AugmentationDot") if r is not None else None
                     dots = int(dot.get("count") or 1) if dot is not None else 0
@@ -972,7 +973,30 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
     for p in range(nb - 1, 0, -1):
         path.append(int(back[p][path[-1]]))
     path = path[::-1]
-    starts = [offset + scale * tl[p]["s0"] + states[path[p]] + nudge for p in range(nb)]
+    starts = [offset + scale * tl[p]["s0"] + states[path[p]] for p in range(nb)]
+    # then each bar on its own evidence: the median signed miss of its notes that found their pitch class
+    # within 80 ms (two rounds; a bar with fewer than two such notes keeps the Viterbi's place)
+    rec_by_pc = {}
+    for t, _, midi, _ in rec_notes:
+        rec_by_pc.setdefault(int(midi) % 12, []).append(t)
+    for v in rec_by_pc.values():
+        v.sort()
+
+    def miss(t, pc):
+        cand = rec_by_pc.get(pc, [])
+        j = _bisect(cand, t)
+        near = [cand[x] - t for x in (j - 1, j) if 0 <= x < len(cand)]
+        return min(near, key=abs, default=None)
+    for _ in range(2):
+        ends = starts[1:] + [starts[-1] + scale * (tl[-1]["s1"] - tl[-1]["s0"])]
+        moved = list(starts)
+        for p in range(nb):
+            ds = [d for i in per_bar[p] for d in [miss(place(tl[p], starts[p], ends[p], at[i]["q"]), at[i]["midi"] % 12)]
+                  if d is not None and abs(d) <= 0.08]
+            if len(ds) >= 2:
+                moved[p] = starts[p] + float(np.median(ds))
+        starts = moved
+    starts = [x + nudge for x in starts]
     if beats:
         bt = np.asarray(sorted(beats))
         for p in range(nb):
@@ -984,11 +1008,6 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
                     starts[p] = float(c)
     ends = starts[1:] + [starts[-1] + scale * (tl[-1]["s1"] - tl[-1]["s0"])]
     out = []
-    rec_by_pc = {}
-    for t, _, midi, _ in rec_notes:
-        rec_by_pc.setdefault(int(midi) % 12, []).append(t)
-    for v in rec_by_pc.values():
-        v.sort()
     errs, found_all, n_all = [], 0, 0
     for p, tb in enumerate(tl):
         e, f = [], 0
@@ -1173,28 +1192,30 @@ def song_tuning(song_id, tab=None):
     return {"strings": list(STANDARD), "name": "E standard", "labels": labels(STANDARD), "source": "assumed"}
 
 
+def _norm(x):
+    """rig._norm without importing rig: a title for matching (no "(Remastered)", punctuation or "the")."""
+    t = re.sub(r"\s*[\(\[].*?[\)\]]", "", str(x or "").lower())
+    t = re.split(r"\s+-\s+", t)[0]
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    return re.sub(r"^the\s+", "", t)
+
+
 def _songs_row(song_id):
+    """The song's rigs/songs.csv row, by its id (STUDIO names a song by a slug of its file's name): the
+    same title, else a title of 12 letters or more inside it ("dream-theater-in-the-name-of-god-remastered").
+    No ffprobe: this runs on every NOTES refresh."""
     import csv
-    try:
-        import rig
-        import studio
-        m = studio.meta(studio.record_path(song_id))
-        want, who = rig._norm(m.get("title") or song_id), rig._norm(m.get("artist") or "")
-    except Exception:  # noqa: BLE001 - no record: match the id itself
-        want, who = re.sub(r"[^a-z0-9]+", " ", song_id.lower()).strip(), ""
-        rig = None
     path = Path(__file__).resolve().parent / "rigs" / "songs.csv"
     try:
         with open(path, newline="") as f:
             rows = list(csv.DictReader(f))
     except OSError:
         return None
-
-    def norm(x):
-        return rig._norm(x) if rig else re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip()
-    hits = [r for r in rows if norm(r.get("song")) == want]
-    if who:
-        hits = [r for r in hits if not r.get("artist") or norm(r["artist"]) == who] or hits
+    me = _norm(song_id.replace("-", " ").replace("_", " "))
+    hits = [r for r in rows if _norm(r.get("song")) == me]
+    if not hits:
+        hits = sorted((r for r in rows if len(_norm(r.get("song"))) >= 12 and f" {_norm(r.get('song'))} " in f" {me} "),
+                      key=lambda r: -len(_norm(r.get("song"))))
     return hits[0] if hits else None
 
 
