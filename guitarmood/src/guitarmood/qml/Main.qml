@@ -820,8 +820,8 @@ Window {
                         Layout.preferredWidth: 11
                         spacing: Ui.gapS
                         RowLayout {  // the way back to LEARN's home, and the tab (beside, or its own page)
-                            Layout.fillWidth: true
-                            visible: !Ui.short || Ui.width >= 1100
+                            Layout.fillWidth: true  // (the highway has both in its own controls: its lanes get the room)
+                            visible: (!Ui.short || Ui.width >= 1100) && !win.highwayWide
                             spacing: Ui.gapS
                             UiButton { objectName: "learnHomeButton"; size: "s"; icon: "◂"; text: "LEARN HOME"; hint: Ui.level >= 2 ? "Esc" : ""
                                        onClicked: win.learnPick = "home" }
@@ -842,6 +842,7 @@ Window {
                             active: win.highwayOn
                             visible: active
                             source: views.highway ? "HighwayView.qml" : ""
+                            onLoaded: item.homeButton = true
                         }
                         Connections {
                             target: highwayLoader.item; ignoreUnknownSignals: true

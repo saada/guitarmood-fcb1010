@@ -20,7 +20,9 @@ import QtQuick.Layouts
 //   model     the highway bridge (default: the `highway` context property, highway_bridge.Highway)
 //   speed     the record's speed, 0..1 (default: the Section's, from the model)
 //   reducedMotion, showResults (the card after each pass), zoom (1 = the default density), backdrop
+//   homeButton  a ◂ HOME button in its controls, sending close() (Main.qml's stage: its own row steps aside)
 //   signal openPanel(string name)    "tab" (NOTES), "options" (practice options)
+//   signal close()                   back to where it was mounted from (LEARN's home)
 //   function judge(e), heardOne(h)   what the Connections call (tests may call them too)
 Item {
     id: hw
@@ -34,7 +36,9 @@ Item {
     property bool showResults: true
     property real zoom: 1
     property color backdrop: "transparent"  // a fill under it all, when it's mounted over another view
+    property bool homeButton: false
     signal openPanel(string name)
+    signal close()
     Rectangle { anchors.fill: parent; color: hw.backdrop; visible: hw.backdrop.a > 0 }
 
     // the Section moved on (another Section, loop, speed): read it again (once, not per frame)
@@ -389,6 +393,8 @@ Item {
         anchors { right: parent.right; verticalCenter: chips.verticalCenter }
         spacing: Ui.gapXs
         visible: chips.visible && hw.width >= Ui.dp(700)
+        UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "◂"; text: "HOME"; hint: Ui.level >= 2 ? "Esc" : ""
+                   Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
         UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "−"; Accessible.name: "Fewer notes (level down)"
                    enabled: (hw.v.level || 1) > 1; onClicked: hw.model.setLevel((hw.v.level || 1) - 1) }
         UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "+"; Accessible.name: "More notes (level up)"

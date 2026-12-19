@@ -91,6 +91,7 @@ Rectangle {
             UiText {
                 Layout.fillWidth: true
                 role: "label"; color: Ui.c.dark_foreground
+                wrapMode: Text.Wrap; maximumLineCount: 2  // a narrow card: the speed and the guess, on two lines
                 text: "PASS " + (card.r.pass_no || 1) + (card.r.speed ? " · AT " + card.r.speed + " % SPEED" : "")
                       + (card.levels ? " · LEVEL " + (card.r.level || 1) : "") + (card.r.partial ? " · CUT SHORT" : "") + (card.guessed ? " · AUTO TAB (GUESSED)" : "")
             }

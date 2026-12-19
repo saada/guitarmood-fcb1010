@@ -192,9 +192,12 @@ its `done()`, and Main's Esc stands down while it's up (its own Esc cancels the 
 
 **The highway slot** (LEARN, wave 4): `highwayLoader` (objectName `highwaySlot`) in LEARN's stage column.
 With `HighwayView.qml` in qml/ it takes the stage while a loop plays (`win.practising`: the router's
-practice on, or today's plan running) and LearnStage is the stage otherwise; NOTES' tab stays beside it on
-a big window. Signals it may send: `openPanel(name)` (any `win.open` name, e.g. "options", "notes") and
-`close()` (back to LEARN's home). A view with a results card shows it inside itself.
+practice on, or today's plan running) and LearnStage is the stage otherwise. While it's up (`win.highwayWide`)
+it has the stage's whole width and height under the mode bar: NOTES' pane beside the stage steps aside (TAB, N
+and the view's own TAB open NOTES' page) and the LEARN HOME row folds into the view's controls (`homeButton`:
+◂ HOME, Esc); the foot strip stays. Gems are sized by lane height, so the height is what reads from 2 m
+(D106 follow-up). Signals it may send: `openPanel(name)` (any `win.open` name, e.g. "options", "notes";
+"tab" opens NOTES) and `close()` (back to LEARN's home). A view with a results card shows it inside itself.
 
 A new view adds its file to `views()` and one Loader here; the layout lint treats the last visible `page`
 panel as the panel for its action and close rules, so a page needs a reachable Back unless it is a mode's
@@ -332,7 +335,10 @@ heads-up row the hand now → next, the last note in words ("LATE 24 ms ▸", "P
 "MISSED 5 ON A"), the streak and the live accuracy with a meter. After each pass **ResultsCard.qml**
 sits over the lanes until the next pass's notes come (or ✕): accuracy, right/judged, best streak,
 early/late tendency, against this Section's best at this speed and level, the bars that cost the most
-(a tap drills one), and one NEXT button (speed up, level up/down, drill bars X–Y, slower, again).
+(a tap drills one), and one NEXT button (faster, level up/down, drill bars X–Y, slower, again). Its one bare %
+is the accuracy (right ÷ judged): the trainer's speed says so ("PASS 1 · AT 85 % SPEED"), the best and its
+difference are accuracy points ("VS YOUR BEST OF 80", "+5"), and coach's after-pass score, if it's ever shown
+there, reads "AFTER-PASS SCORE n".
 
 Root API:
 
@@ -345,7 +351,9 @@ Root API:
 | `showResults` | the card after each pass (default true) |
 | `zoom` | 1 = the default density (the view already zooms a dense part until its tightest tenth keeps apart) |
 | `backdrop` | a fill under it all, when it's mounted over another view |
+| `homeButton` | a ◂ HOME button in its controls, sending `close()` (LEARN's stage sets it: its own row steps aside) |
 | `signal openPanel(string name)` | `"tab"` (NOTES) |
+| `signal close()` | back to where it was mounted from (LEARN's home) |
 | `judge(e)`, `heardOne(h)` | what its Connections on `feed` call (tests may call them) |
 
 ```qml
