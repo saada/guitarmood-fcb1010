@@ -512,7 +512,7 @@ Window {
                             Layout.topMargin: Ui.gapXs
                             Pedalboard {
                                 anchors.fill: parent
-                                chain: win.st.chain; c: win.c; u: Ui.scale; fontFamily: rig.font  // its unit comes from the slot's height (D92)
+                                chain: win.st.chain  // its unit comes from the slot's height (D92), palette and font from Ui (D96)
                                 pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
                                 onVibe: kind => win.openVibe(kind, "")
                                 onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
@@ -819,7 +819,6 @@ Window {
         anchors.fill: parent
         visible: win.vibeOpen
         onVisibleChanged: rig.setVibeOpen(visible)
-        c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
         onClose: win.vibeOpen = false
     }
 
@@ -858,7 +857,6 @@ Window {
         id: notesPanel
         anchors.fill: parent
         visible: win.notesOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? notesView.open() : notesView.close()
         onClose: win.notesOpen = false
     }
@@ -903,7 +901,6 @@ Window {
     FcbSetupPanel {
         anchors.fill: parent
         visible: win.fcbOpen
-        c: win.c; u: win.compact ? win.u * 0.85 : win.u; fontFamily: rig.font
         onVisibleChanged: visible ? fcbSetup.open() : fcbSetup.close()
         onClose: win.fcbOpen = false
     }
@@ -983,7 +980,6 @@ Window {
         id: searchPanel
         anchors.fill: parent
         visible: win.searchOpen
-        c: win.c; u: win.compact ? win.u * 0.9 : win.u * 1.1; fontFamily: rig.font
         onClose: win.searchOpen = false
     }
 
@@ -991,8 +987,7 @@ Window {
     TunerView {
         anchors.fill: parent
         visible: !!rig.tunerState.on
-        t: rig.tunerState; c: win.c; u: win.u; fontFamily: rig.font
-        compact: win.compact
+        t: rig.tunerState
         opacity: visible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 160 } }
     }
@@ -1002,7 +997,7 @@ Window {
         id: guitarPanel
         anchors.fill: parent
         visible: win.guitarsOpen
-        guitars: rig.guitars; c: win.c; u: win.compact ? win.u * 0.8 : win.u * 1.15; fontFamily: rig.font
+        guitars: rig.guitars
         onClose: win.guitarsOpen = false
     }
 

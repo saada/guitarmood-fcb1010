@@ -1,0 +1,260 @@
+panel,size,rule,severity,label,type,name,x,y,w,h,within,detail
+board,640x400,elided,info,Who's Crying Now,UiText,,16,327.5,78,17.1,UiText<SwitchTile_QMLTYPE_24<UiGrid,Who's Crying Now
+board,640x400,elided,info,Sweet Child O' Mine,UiText,,119,327.5,78,17.1,UiText<SwitchTile_QMLTYPE_24<UiGrid,Sweet Child O' Mine
+board,640x400,elided,info,Crazy Train,UiText,,222,327.5,70.2,17.1,UiText<SwitchTile_QMLTYPE_24<UiGrid,Crazy Train
+board,640x400,elided,info,Master of Puppets,UiText,,324,327.5,78,17.1,UiText<SwitchTile_QMLTYPE_24<UiGrid,Master of Puppets
+board,640x400,elided,info,Modern Metal,UiText,,560,312,62.4,18,UiText<BankStep,Modern Metal
+board,640x400,elided,info,● FCB1010 connected,UiText,,9,370,85.7,15,UiText,● FCB1010 connected
+board,640x400,elided,info,Display only: the rig is not started,UiText,,111,370,98.9,15,UiText,Display only: the rig is not started
+board,800x500,elided,info,Who's Crying Now,UiText,,24,339,92.3,58,UiText<SwitchTile_QMLTYPE_24<UiGrid,Who's Crying Now
+board,800x500,elided,info,Sweet Child O' Mine,UiText,,157,339,92.3,58,UiText<SwitchTile_QMLTYPE_24<UiGrid,Sweet Child O' Mine
+board,800x500,elided,info,Ozzy Osbourne · 1980,UiText,,290,401,93.6,36,UiText<SwitchTile_QMLTYPE_24<UiGrid,Ozzy Osbourne · 1980
+board,800x500,elided,info,Master of Puppets,UiText,,424,339,92.3,58,UiText<SwitchTile_QMLTYPE_24<UiGrid,Master of Puppets
+board,800x500,elided,info,Eruption,UiText,,557,367.3,92.3,29.5,UiText<SwitchTile_QMLTYPE_24<UiGrid,Eruption
+board,800x500,elided,info,● FCB1010 connected,UiText,,13,466,98.9,15,UiText,● FCB1010 connected
+board,800x500,elided,info,Display only: the rig is not started,UiText,,127,466,138.5,15,UiText,Display only: the rig is not started
+board,960x1080,elided,info,last · Song: Eruption,UiText,,804.1,144,131.9,15,UiText,last · Song: Eruption
+board,960x1080,elided,info,TS9 clean push,QQuickText,,761.7,350,105.5,22,Pedalboard,TS9 clean push
+board,960x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,1015,293.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,960x1080,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1168.5,412.8,115,16,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,960x1080,elided,info,Lexicon 480L Large Cha,QQuickText,,1452.1,372,99.7,15,Pedalboard,Lexicon 480L Large Cha
+board,960x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,1700.8,293.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,960x1080,elided,info,"right · 180 V, dimed 10",QQuickText,,1693.7,315.6,122.2,16,Pedalboard,"right · 180 V, dimed 10"
+board,960x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,60,870,402.2,15,UiText<SetlistRow<UiGrid,0 · Images and Words · Train of Thought 
+board,960x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,533,870,402.2,15,UiText<SetlistRow<UiGrid,1 · Brave New World era · LEAD and DELAY
+board,960x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,533,964,402.2,15,UiText<SetlistRow<UiGrid,"5 · Randall Satan · Fortin · Stormblade,"
+board,960x1080,elided,info,"⚠ 4 dropouts in the last minute, rigd at 86 % of each 512-frame cycle",UiText,,150,1046,283.5,15,UiText,"⚠ 4 dropouts in the last minute, rigd at"
+board,1024x640,elided,info,last · Song: Eruption,UiText,,868.1,144,131.9,15,UiText,last · Song: Eruption
+board,1024x640,elided,info,mutes the rig,QQuickText,,323.8,349.4,82.2,15,Pedalboard,mutes the rig
+board,1024x640,elided,info,1959HW Plexi on a Vari,QQuickText,,847.2,286.6,101.4,18,Pedalboard,1959HW Plexi on a Vari
+board,1024x640,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,980.5,381.8,92.3,15,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1024x640,elided,info,1959HW Plexi on a Vari,QQuickText,,1409.4,286.6,101.4,18,Pedalboard,1959HW Plexi on a Vari
+board,1024x640,elided,info,"right · 180 V, dimed 10",QQuickText,,1411.9,304.6,98.9,15,Pedalboard,"right · 180 V, dimed 10"
+board,1024x640,elided,info,"R · JBL E120 12""",QQuickText,,1542.7,381.8,92.3,15,Pedalboard,"R · JBL E120 12"""
+board,1024x640,elided,info,Modern Metal,UiText,,922,543,78,18,UiText<BankStep,Modern Metal
+board,1024x640,elided,info,"⚠ 51 dropouts in the last minute, rigd at 94 % of each 512-frame cycle",UiText,,150,606,303.3,15,UiText,"⚠ 51 dropouts in the last minute, rigd a"
+board,1280x800,elided,info,last · Song: Eruption,UiText,,922.1,151,131.9,15,UiText,last · Song: Eruption
+board,1280x800,elided,info,TS9 clean push,QQuickText,,768.7,357,105.5,22,Pedalboard,TS9 clean push
+board,1280x800,elided,info,1959HW Plexi on a Vari,QQuickText,,1022,300.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,1280x800,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1175.5,419.8,115,16,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1280x800,elided,info,Lexicon 480L Large Cha,QQuickText,,1459.1,379,99.7,15,Pedalboard,Lexicon 480L Large Cha
+board,1280x800,elided,info,1959HW Plexi on a Vari,QQuickText,,1707.8,300.6,115.1,22,Pedalboard,1959HW Plexi on a Vari
+board,1280x800,elided,info,"right · 180 V, dimed 10",QQuickText,,1700.7,322.6,122.2,16,Pedalboard,"right · 180 V, dimed 10"
+board,1280x800,elided,info,"⚠ 72 dropouts in the last minute, rigd at 67 % of each 512-frame cycle",UiText,,157,759,316.5,15,UiText,"⚠ 72 dropouts in the last minute, rigd a"
+board,1280x800,elided,info,Dream Theater,UiText,,1146,63,92.3,19,UiText<SetlistRow<UiList_QMLTYPE_28,Dream Theater
+board,1280x800,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1146,82,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,0 · Images and Words · Train of Thought 
+board,1280x800,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1146,163,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,1 · Brave New World era · LEAD and DELAY
+board,1280x800,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1146,244,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,2 · Van Halen · Def Leppard · U2
+board,1280x800,elided,info,Chorus & Jangle,UiText,,1146,306,92.3,19,UiText<SetlistRow<UiList_QMLTYPE_28,Chorus & Jangle
+board,1280x800,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1146,325,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,3 · Whitesnake · Tears for Fears · The P
+board,1280x800,elided,info,Alt & Beyond,UiText,,1146,387,92.3,19,UiText<SetlistRow<UiList_QMLTYPE_28,Alt & Beyond
+board,1280x800,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1146,406,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1280x800,elided,info,Modern Metal,UiText,,1146,468,92.3,19,UiText<SetlistRow<UiList_QMLTYPE_28,Modern Metal
+board,1280x800,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1146,487,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,"5 · Randall Satan · Fortin · Stormblade,"
+board,1280x800,elided,info,Guitar Heroes,UiText,,1146,549,92.3,19,UiText<SetlistRow<UiList_QMLTYPE_28,Guitar Heroes
+board,1280x800,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1146,568,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1280x800,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1146,649,92.3,15,UiText<SetlistRow<UiList_QMLTYPE_28,7 · SRV · Hendrix · May · Page · Angus
+board,1920x540,elided,info,1959HW Plexi on a Vari,QQuickText,,705.7,185.1,79.1,15,Pedalboard,1959HW Plexi on a Vari
+board,1920x540,elided,info,"180 V, dimed 10",QQuickText,,705.7,200.1,79.1,15,Pedalboard,"180 V, dimed 10"
+board,1920x540,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,811,258.5,72.5,15,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1920x540,elided,info,1959HW Plexi on a Vari,QQuickText,,1175.5,185.1,79.1,15,Pedalboard,1959HW Plexi on a Vari
+board,1920x540,elided,info,"right · 180 V, dimed 10",QQuickText,,1175.5,200.1,79.1,15,Pedalboard,"right · 180 V, dimed 10"
+board,1920x540,elided,info,"R · JBL E120 12""",QQuickText,,1280.7,258.5,72.5,15,Pedalboard,"R · JBL E120 12"""
+board,1920x540,elided,info,Modern Metal,UiText,,1312,437,78,18,UiText<BankStep,Modern Metal
+board,1920x540,elided,info,"⚠ 149 dropouts in the last minute, rigd at 110 % of each 512-frame cycle",UiText,,150,506,428.6,15,UiText,"⚠ 149 dropouts in the last minute, rigd "
+board,1920x540,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1692,66,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,0 · Images and Words · Train of Thought 
+board,1920x540,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1692,128.3,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,1 · Brave New World era · LEAD and DELAY
+board,1920x540,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1692,190.5,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,2 · Van Halen · Def Leppard · U2
+board,1920x540,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1692,252.8,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,3 · Whitesnake · Tears for Fears · The P
+board,1920x540,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1692,315,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1920x540,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1692,377.3,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,"5 · Randall Satan · Fortin · Stormblade,"
+board,1920x540,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1692,439.5,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x540,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1692,501.8,191.2,15,UiText<SetlistRow<UiList_QMLTYPE_28,7 · SRV · Hendrix · May · Page · Angus
+board,1440x900,elided,info,TS9 clean push,QQuickText,,854.5,392.8,108,24,Pedalboard,TS9 clean push
+board,1440x900,elided,info,1959HW Plexi on a Vari,QQuickText,,1127.4,332,129.6,24,Pedalboard,1959HW Plexi on a Vari
+board,1440x900,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1300.6,463,125.9,19,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1440x900,elided,info,Lexicon 480L Large Cha,QQuickText,,1612.1,416.8,116.8,18,Pedalboard,Lexicon 480L Large Cha
+board,1440x900,elided,info,1959HW Plexi on a Vari,QQuickText,,1889.4,332,129.6,24,Pedalboard,1959HW Plexi on a Vari
+board,1440x900,elided,info,"right · 180 V, dimed 10",QQuickText,,1884.8,356,134.3,19,Pedalboard,"right · 180 V, dimed 10"
+board,1440x900,elided,info,"R · JBL E120 12""",QQuickText,,2062.6,463,125.9,19,Pedalboard,"R · JBL E120 12"""
+board,1440x900,elided,info,Who's Crying Now,UiText,,34,737.1,115.1,61.8,UiText<SwitchTile_QMLTYPE_24<UiGrid,Who's Crying Now
+board,1440x900,elided,info,Sweet Child O' Mine,UiText,,195,718.1,115.1,61.8,UiText<SwitchTile_QMLTYPE_24<UiGrid,Sweet Child O' Mine
+board,1440x900,elided,info,Master of Puppets,UiText,,516,718.1,115.1,61.8,UiText<SwitchTile_QMLTYPE_24<UiGrid,Master of Puppets
+board,1440x900,elided,info,"⚠ 169 dropouts in the last minute, rigd at 73 % of each 512-frame cycle",UiText,,171,856,359.4,16,UiText,"⚠ 169 dropouts in the last minute, rigd "
+board,1440x900,elided,info,Dream Theater,UiText,,1287,70,105.5,22,UiText<SetlistRow<UiList_QMLTYPE_28,Dream Theater
+board,1440x900,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1287,92,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,0 · Images and Words · Train of Thought 
+board,1440x900,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1287,182,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,1 · Brave New World era · LEAD and DELAY
+board,1440x900,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1287,272,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,2 · Van Halen · Def Leppard · U2
+board,1440x900,elided,info,Chorus & Jangle,UiText,,1287,340,105.5,22,UiText<SetlistRow<UiList_QMLTYPE_28,Chorus & Jangle
+board,1440x900,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1287,362,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,3 · Whitesnake · Tears for Fears · The P
+board,1440x900,elided,info,Alt & Beyond,UiText,,1287,430,105.5,22,UiText<SetlistRow<UiList_QMLTYPE_28,Alt & Beyond
+board,1440x900,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1287,452,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1440x900,elided,info,Modern Metal,UiText,,1287,520,105.5,22,UiText<SetlistRow<UiList_QMLTYPE_28,Modern Metal
+board,1440x900,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1287,542,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,"5 · Randall Satan · Fortin · Stormblade,"
+board,1440x900,elided,info,Guitar Heroes,UiText,,1287,610,105.5,22,UiText<SetlistRow<UiList_QMLTYPE_28,Guitar Heroes
+board,1440x900,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1287,632,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1440x900,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1287,722,107.8,16,UiText<SetlistRow<UiList_QMLTYPE_28,7 · SRV · Hendrix · May · Page · Angus
+board,1920x1080,elided,info,Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,134,82,336.2,23,UiText,Schon · Slash · Rhoads · Hetfield · Eddi
+board,1920x1080,elided,info,last · Song: Eruption,UiText,,1420.2,145,167.8,19,UiText,last · Song: Eruption
+board,1920x1080,elided,info,TS9 clean push,QQuickText,,1025.1,419.3,131.9,30,Pedalboard,TS9 clean push
+board,1920x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,1350.3,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1559.6,503.4,153.5,22,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1920x1080,elided,info,Lexicon 480L Large Cha,QQuickText,,1937.6,449.3,135.7,20,Pedalboard,Lexicon 480L Large Cha
+board,1920x1080,elided,info,1959HW Plexi on a Vari,QQuickText,,2264.8,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080,elided,info,"right · 180 V, dimed 10",QQuickText,,2259.9,375.8,163.1,22,Pedalboard,"right · 180 V, dimed 10"
+board,1920x1080,elided,info,Sweet Child O' Mine,UiText,,266,866.5,173.9,75.1,UiText<SwitchTile_QMLTYPE_24<UiGrid,Sweet Child O' Mine
+board,1920x1080,elided,info,"⚠ 187 dropouts in the last minute, rigd at 48 % of each 512-frame cycle",UiText,,200,1031,461.5,19,UiText,"⚠ 187 dropouts in the last minute, rigd "
+board,1920x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1710,111,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,0 · Images and Words · Train of Thought 
+board,1920x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1710,219,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,1 · Brave New World era · LEAD and DELAY
+board,1920x1080,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1710,327,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,2 · Van Halen · Def Leppard · U2
+board,1920x1080,elided,info,Chorus & Jangle,UiText,,1710,409,148.1,26,UiText<SetlistRow<UiList_QMLTYPE_28,Chorus & Jangle
+board,1920x1080,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1710,435,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,3 · Whitesnake · Tears for Fears · The P
+board,1920x1080,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1710,543,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1920x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1710,651,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,"5 · Randall Satan · Fortin · Stormblade,"
+board,1920x1080,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1710,759,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x1080,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1710,867,151,19,UiText<SetlistRow<UiList_QMLTYPE_28,7 · SRV · Hendrix · May · Page · Angus
+board,2560x1440,elided,info,Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,179,110,461.6,30,UiText,Schon · Slash · Rhoads · Hetfield · Eddi
+board,2560x1440,elided,info,last · Song: Eruption,UiText,,1889.2,194,227.8,26,UiText,last · Song: Eruption
+board,2560x1440,elided,info,TS9 clean push,QQuickText,,1367,556.4,173.9,39,Pedalboard,TS9 clean push
+board,2560x1440,elided,info,1959HW Plexi on a Vari,QQuickText,,1802.1,459.4,208.7,39,Pedalboard,1959HW Plexi on a Vari
+board,2560x1440,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,2082.3,669.2,197.8,30,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,2560x1440,elided,info,Lexicon 480L Large Cha,QQuickText,,2582.9,595.4,180.6,27,Pedalboard,Lexicon 480L Large Cha
+board,2560x1440,elided,info,1959HW Plexi on a Vari,QQuickText,,3021.3,459.4,208.7,39,Pedalboard,1959HW Plexi on a Vari
+board,2560x1440,elided,info,"right · 180 V, dimed 10",QQuickText,,3005.8,498.4,224.2,30,Pedalboard,"right · 180 V, dimed 10"
+board,2560x1440,elided,info,"R · JBL E120 12""",QQuickText,,3301.5,669.2,197.8,30,Pedalboard,"R · JBL E120 12"""
+board,2560x1440,elided,info,Sweet Child O' Mine,UiText,,355,1161.1,228,98.9,UiText<SwitchTile_QMLTYPE_24<UiGrid,Sweet Child O' Mine
+board,2560x1440,elided,info,"⚠ 187 dropouts in the last minute, rigd at 48 % of each 512-frame cycle",UiText,,271,1375,626.5,26,UiText,"⚠ 187 dropouts in the last minute, rigd "
+board,2560x1440,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,2280,146,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,0 · Images and Words · Train of Thought 
+board,2560x1440,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,2280,290,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,1 · Brave New World era · LEAD and DELAY
+board,2560x1440,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,2280,434,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,2 · Van Halen · Def Leppard · U2
+board,2560x1440,elided,info,Chorus & Jangle,UiText,,2280,543,202.7,35,UiText<SetlistRow<UiList_QMLTYPE_28,Chorus & Jangle
+board,2560x1440,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,2280,578,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,3 · Whitesnake · Tears for Fears · The P
+board,2560x1440,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,2280,722,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,4 · Pink Floyd · Radiohead · Nirvana · P
+board,2560x1440,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,2280,866,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,"5 · Randall Satan · Fortin · Stormblade,"
+board,2560x1440,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,2280,1010,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,6 · Schon · Slash · Rhoads · Hetfield · 
+board,2560x1440,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,2280,1154,205,26,UiText<SetlistRow<UiList_QMLTYPE_28,7 · SRV · Hendrix · May · Page · Angus
+vibe,640x400,elided,info,"Describe it. Claude Opus researches the record, picks captures, levels and scores the tone, puts it on the board and ope",UiText,,24,33,534.1,15,UiText<VibePanel,Describe it. Claude Opus researches the 
+vibe,640x400,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,9,445,604.6,48,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+vibe,800x500,elided,info,"Describe it. Claude Opus researches the record, picks captures, levels and scores the tone, puts it on the board and ope",UiText,,28,37,659.4,15,UiText<VibePanel,Describe it. Claude Opus researches the 
+vibe,800x500,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,366,265,388.7,48,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+vibe,1024x640,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,465,310,475.1,48,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+vibe,1280x800,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,576,253,604.6,48,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+vibe,1440x900,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,649,276,671.1,54,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+vibe,1920x1080,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,876,320,805.9,64,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+vibe,2560x1440,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,1168,417,1074.5,86,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+guitars,640x400,elided,info,Every preset is voiced on the JP70. Pick the guitar that's plugged in: its match runs in front of the whole rig.,UiText,,24,33,534.1,15,UiText<GuitarPanel,Every preset is voiced on the JP70. Pick
+guitars,640x400,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,113,247,419.5,19,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,640x400,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,113,285,422,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,640x400,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,113,372,428.6,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,800x500,elided,info,Every preset is voiced on the JP70. Pick the guitar that's plugged in: its match runs in front of the whole rig.,UiText,,28,37,659.4,15,UiText<GuitarPanel,Every preset is voiced on the JP70. Pick
+guitars,800x500,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,153,251,537,19,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,800x500,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,153,289,540.7,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,800x500,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,153,376,547.3,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,960x1080,elided,info,the reference: every preset is voiced and levelled on it,UiText,,189,439.5,263.8,15,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,960x1080,elided,info,Fender Player Stratocaster HSS,UiText,,189,500.5,193,19,UiText<UiRow<UiScroll<GuitarPanel,Fender Player Stratocaster HSS
+guitars,960x1080,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,189,564.5,193,19,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,960x1080,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,189,602.5,191.2,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,960x1080,elided,info,Strandberg Boden Original N2.7,UiText,,189,638.5,201.4,19,UiText<UiRow<UiScroll<GuitarPanel,Strandberg Boden Original N2.7
+guitars,960x1080,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,189,689.5,197.8,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,1024x640,elided,info,the reference: every preset is voiced and levelled on it,UiText,,189,219.5,296.7,15,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,1024x640,elided,info,Fender Player Stratocaster HSS,UiText,,189,280.5,226.5,19,UiText<UiRow<UiScroll<GuitarPanel,Fender Player Stratocaster HSS
+guitars,1024x640,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,189,344.5,226.5,19,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,1024x640,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,189,382.5,224.2,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,1024x640,elided,info,Strandberg Boden Original N2.7,UiText,,189,418.5,234.9,19,UiText<UiRow<UiScroll<GuitarPanel,Strandberg Boden Original N2.7
+guitars,1024x640,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,189,469.5,230.8,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,1280x800,elided,info,the reference: every preset is voiced and levelled on it,UiText,,271,299.5,342.9,15,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,1280x800,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,271,424.5,268.5,19,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,1280x800,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,271,462.5,270.3,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,1280x800,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,271,549.5,276.9,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,1920x540,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,153,376,718.7,15,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,1440x900,elided,info,the reference: every preset is voiced and levelled on it,UiText,,310,341,380.9,16,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,1440x900,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,310,479,297.4,22,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,1440x900,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,310,521,301.9,16,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,1440x900,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,310,615,309.1,16,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,1920x1080,elided,info,the reference: every preset is voiced and levelled on it,UiText,,468,412,453.1,19,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,1920x1080,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,468,579,353.1,26,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,1920x1080,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,468,628,360.8,19,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,1920x1080,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,468,736,369.2,19,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+guitars,2560x1440,elided,info,the reference: every preset is voiced and levelled on it,UiText,,624,550,603.7,26,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,2560x1440,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,624,772,483.4,35,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,2560x1440,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_15,,624,839,478.4,26,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,2560x1440,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_15,,624,980,489.8,26,UiText_QMLTYPE_15<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+setlist,640x400,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,68,102,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,640x400,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,378,102,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,640x400,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,378,164,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,640x400,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,68,226,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,640x400,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,378,226,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,640x400,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,68,288,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,640x400,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,378,288,230.8,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,7 · SRV · Hendrix · May · Page · Angus
+setlist,800x500,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,72,106,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,800x500,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,458,106,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,800x500,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,458,168,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,800x500,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,72,230,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,800x500,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,458,230,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,800x500,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,72,292,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,960x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,156,479,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,960x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,538,479,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,960x1080,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,538,541,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,960x1080,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,156,603,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,960x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,538,603,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,960x1080,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,156,665,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1024x640,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,188,259,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1024x640,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,570,259,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1024x640,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,570,321,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1024x640,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,188,383,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1024x640,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,570,383,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1024x640,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,188,445,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1280x800,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,316,339,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1280x800,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,698,339,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1280x800,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,698,401,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1280x800,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,316,463,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1280x800,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,698,463,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1280x800,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,316,525,303.3,15,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1440x900,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,360,384,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1440x900,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,785,384,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1440x900,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,785,452,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1440x900,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,360,520,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1440x900,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,785,520,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1440x900,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,360,588,337.8,16,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,1920x1080,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,528,459.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1920x1080,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1038,459.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1920x1080,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1038,541.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1920x1080,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,528,623.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1920x1080,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1038,623.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1920x1080,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,528,705.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+setlist,2560x1440,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,704,616.5,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,2560x1440,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1385,616.5,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,2560x1440,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1385,724.5,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,2560x1440,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,704,832.5,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,2560x1440,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1385,832.5,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,2560x1440,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,704,940.5,535.4,26,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x1080@2x,elided,info,Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,134,82,336.2,23,UiText,Schon · Slash · Rhoads · Hetfield · Eddi
+board,1920x1080@2x,elided,info,last · Song: Eruption,UiText,,1421.2,145,167.8,19,UiText,last · Song: Eruption
+board,1920x1080@2x,elided,info,TS9 clean push,QQuickText,,1025.1,419.3,131.9,30,Pedalboard,TS9 clean push
+board,1920x1080@2x,elided,info,1959HW Plexi on a Vari,QQuickText,,1350.3,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080@2x,elided,info,1960TV 4x12 G12M-25 Gr · SM57,QQuickText,,1559.6,503.4,153.5,22,Pedalboard,1960TV 4x12 G12M-25 Gr · SM57
+board,1920x1080@2x,elided,info,Lexicon 480L Large Cha,QQuickText,,1937.6,449.3,135.7,20,Pedalboard,Lexicon 480L Large Cha
+board,1920x1080@2x,elided,info,1959HW Plexi on a Vari,QQuickText,,2264.8,345.8,158.3,30,Pedalboard,1959HW Plexi on a Vari
+board,1920x1080@2x,elided,info,"right · 180 V, dimed 10",QQuickText,,2259.9,375.8,163.1,22,Pedalboard,"right · 180 V, dimed 10"
+board,1920x1080@2x,elided,info,Sweet Child O' Mine,UiText,,266,866.5,173.9,75.1,UiText<SwitchTile_QMLTYPE_45<UiGrid,Sweet Child O' Mine
+board,1920x1080@2x,elided,info,"⚠ 1000 dropouts in the last minute, rigd at 57 % of each 512-frame cycle",UiText,,200,1031,461.5,19,UiText,"⚠ 1000 dropouts in the last minute, rigd"
+board,1920x1080@2x,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,1711,111,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,0 · Images and Words · Train of Thought 
+board,1920x1080@2x,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1711,219,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,1 · Brave New World era · LEAD and DELAY
+board,1920x1080@2x,elided,info,2 · Van Halen · Def Leppard · U2,UiText,,1711,327,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,2 · Van Halen · Def Leppard · U2
+board,1920x1080@2x,elided,info,Chorus & Jangle,UiText,,1711,409,148.1,26,UiText<SetlistRow<UiList_QMLTYPE_20,Chorus & Jangle
+board,1920x1080@2x,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1711,435,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,3 · Whitesnake · Tears for Fears · The P
+board,1920x1080@2x,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,1711,543,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,4 · Pink Floyd · Radiohead · Nirvana · P
+board,1920x1080@2x,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1711,651,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,"5 · Randall Satan · Fortin · Stormblade,"
+board,1920x1080@2x,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,1711,759,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,6 · Schon · Slash · Rhoads · Hetfield · 
+board,1920x1080@2x,elided,info,7 · SRV · Hendrix · May · Page · Angus,UiText,,1711,867,151,19,UiText<SetlistRow<UiList_QMLTYPE_20,7 · SRV · Hendrix · May · Page · Angus
+vibe,1920x1080@2x,elided,info,"make the Eruption lead less fizzy on top and give it a touch more mid push, like the Van Halen I record, but tighter on ",UiText,,876,320,805.9,64,UiText<UiScroll<VibePanel,make the Eruption lead less fizzy on top
+guitars,1920x1080@2x,elided,info,the reference: every preset is voiced and levelled on it,UiText,,468,412,453.1,19,UiText<UiRow<UiScroll<GuitarPanel,the reference: every preset is voiced an
+guitars,1920x1080@2x,elided,info,"Ibanez RG7421 Seven-String (Bareknuckle Painkiller swap, 2019 refret)",UiText,,468,579,353.1,26,UiText<UiRow<UiScroll<GuitarPanel,Ibanez RG7421 Seven-String (Bareknuckle 
+guitars,1920x1080@2x,elided,info,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.4 · 3.5k -1.1 · 8k -1.6 · level · 2026-12-09 21:16,UiText_QMLTYPE_2,,468,628,360.8,19,UiText_QMLTYPE_2<UiRow<UiScroll<GuitarPanel,-2.2 dB · 100 -0.8 · 650 +0.9 · 1.6k +0.
+guitars,1920x1080@2x,elided,info,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4 · 1.6k -0.3 · 3.5k -2.2 · 8k -3.0 · level + tone · 2026-11-28 21:16,UiText_QMLTYPE_2,,468,736,369.2,19,UiText_QMLTYPE_2<UiRow<UiScroll<GuitarPanel,-5.1 dB · 100 -2.0 · 250 +0.2 · 650 +1.4
+setlist,1920x1080@2x,elided,info,0 · Images and Words · Train of Thought · Octavarium · LEAD and DELAY pedals,UiText,,528,459.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,0 · Images and Words · Train of Thought 
+setlist,1920x1080@2x,elided,info,"1 · Brave New World era · LEAD and DELAY pedals, twin-lead harmony",UiText,,1038,459.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,1 · Brave New World era · LEAD and DELAY
+setlist,1920x1080@2x,elided,info,3 · Whitesnake · Tears for Fears · The Police · The Smiths,UiText,,1038,541.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,3 · Whitesnake · Tears for Fears · The P
+setlist,1920x1080@2x,elided,info,4 · Pink Floyd · Radiohead · Nirvana · Periphery · Prince,UiText,,528,623.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,4 · Pink Floyd · Radiohead · Nirvana · P
+setlist,1920x1080@2x,elided,info,"5 · Randall Satan · Fortin · Stormblade, built for seven strings",UiText,,1038,623.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,"5 · Randall Satan · Fortin · Stormblade,"
+setlist,1920x1080@2x,elided,info,6 · Schon · Slash · Rhoads · Hetfield · Eddie: the solos,UiText,,528,705.5,402.8,19,UiText<SetlistRow<UiGrid<UiScroll<UiModal,6 · Schon · Slash · Rhoads · Hetfield · 

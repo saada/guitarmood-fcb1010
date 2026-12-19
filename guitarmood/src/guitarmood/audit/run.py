@@ -36,9 +36,17 @@ QUICK = [(640, 400), (960, 1080), (1920, 540), (1440, 900)]  # the pytest subset
 # panel that aren't migrated yet, whose findings don't count until their owner moves them over.
 # Migrating a panel: move it onto the primitives, add it here, run the test.
 MIGRATED = {
-    "board": ["Pedalboard"],  # its knobs and pedals are being reworked on their own (the slot is migrated)
+    "board": [],  # the Pedalboard's internals too, since D96
     "history": [],
     "setlist": [],
+    "notes": [],  # D96
+    "vibe": [],
+    "search": [],
+    "search-query": [],
+    "tuner": [],
+    "fcb": [],
+    "guitars": [],
+    "phone": [],  # the phone card (RemoteCard.qml), over SHORTS
 }
 
 

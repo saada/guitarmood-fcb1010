@@ -3,18 +3,26 @@ import QtQuick.Layouts
 
 // Find any preset across the banks: type a song, artist, album, year or bank; Enter loads that
 // bank and presses that switch, exactly as the pedal would. / or Ctrl+K opens it, Esc closes.
-Rectangle {
+//
+// On the responsive primitives (D93, qml/README-UI.md): a UiModal near the top of the window that
+// hugs its results (fitContent, alignTop: it grows down as you type, it doesn't jump), the query in
+// its tools row, the hits in a UiList. On a narrow window a hit's place on the board moves from
+// its own right-hand column into its second line.
+UiModal {
     id: panel
-    required property var c
-    required property real u
-    required property string fontFamily
+    objectName: "searchPanel"
     property var index: []
     readonly property bool typing: field.activeFocus
     property int pick: 0
-    signal close()
 
-    color: Qt.alpha(c.darker_background, 0.9)
-    MouseArea { anchors.fill: parent; onClicked: panel.close() }
+    title: "SEARCH"
+    subtitle: Ui.short ? "" : "Any preset: Enter loads its bank and presses its switch, as the pedal would"
+    maxWidth: 900
+    fitContent: true
+    scrollBody: false
+    alignTop: true
+    dismissOnScrim: true
+    footerText: "↑↓ choose · Enter load · Esc close"
 
     function open() {
         index = rig.searchIndex()
@@ -36,163 +44,156 @@ Rectangle {
         rig.pressAt(e.bank, e.sw)
         panel.close()
     }
+    onPickChanged: list.view.positionViewAtIndex(pick, ListView.Contain)
 
-    Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height * 0.08
-        width: Math.min(parent.width - 40 * panel.u, 900 * panel.u)
-        height: Math.min(parent.height * 0.84, col.implicitHeight + 32 * panel.u)
-        radius: 16 * panel.u
-        color: panel.c.background
-        border.width: Math.max(1, 2 * panel.u)
-        border.color: panel.c.accent
-        MouseArea { anchors.fill: parent }
-
-        ColumnLayout {
-            id: col
-            anchors { fill: parent; margins: 16 * panel.u }
-            spacing: 10 * panel.u
-
-            Rectangle {  // the query
-                Layout.fillWidth: true
-                Layout.preferredHeight: 56 * panel.u
-                radius: 10 * panel.u
-                color: panel.c.lighter_background
-                border.width: Math.max(1, panel.u)
-                border.color: panel.c.selection
-                Text {
-                    id: glass
-                    anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 16 * panel.u }
-                    text: "⌕"
-                    color: panel.c.accent
-                    font { family: panel.fontFamily; pixelSize: 26 * panel.u; bold: true }
-                }
-                TextInput {
-                    id: field
-                    objectName: "searchField"
-                    anchors { left: glass.right; right: count.left; verticalCenter: parent.verticalCenter; leftMargin: 12 * panel.u; rightMargin: 12 * panel.u }
-                    color: panel.c.bright_foreground
-                    font { family: panel.fontFamily; pixelSize: 24 * panel.u }
-                    clip: true
-                    onTextChanged: panel.pick = 0
-                    Keys.onDownPressed: panel.pick = Math.min(panel.pick + 1, panel.hits.length - 1)
-                    Keys.onUpPressed: panel.pick = Math.max(panel.pick - 1, 0)
-                    Keys.onReturnPressed: panel.go(panel.pick)
-                    Keys.onEnterPressed: panel.go(panel.pick)
-                    Keys.onEscapePressed: panel.close()
-                    Text {
-                        visible: !field.text
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "song, artist, album, year or bank…"
-                        color: panel.c.dark_foreground
-                        font: field.font
-                    }
-                }
-                Text {
-                    id: count
-                    anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 16 * panel.u }
-                    text: panel.hits.length + " / " + (panel.index ? panel.index.length : 0)
-                    color: panel.c.dark_foreground
-                    font { family: panel.fontFamily; pixelSize: 14 * panel.u }
-                }
-            }
-
-            Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredHeight: Math.min(list.contentHeight, 560 * panel.u)
-            ScrollMark { flick: list; u: panel.u; color: panel.c.accent; x: parent.width + 8 * panel.u - width / 2; height: parent.height }
-            ListView {
-                id: list
-                anchors.fill: parent
-                clip: true
-                model: panel.hits
-                currentIndex: panel.pick
-                spacing: 4 * panel.u
-                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-                    readonly property bool on: index === panel.pick
-                    width: list.width
-                    height: 64 * panel.u
-                    radius: 10 * panel.u
-                    color: on ? panel.c.selection : rowHit.containsMouse ? panel.c.lighter_background : "transparent"
-                    border.width: on ? Math.max(1, 2 * panel.u) : 0
-                    border.color: panel.c.accent
-                    MouseArea {
-                        id: rowHit
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: panel.pick = index
-                        onClicked: panel.go(index)
-                    }
-                    RowLayout {
-                        anchors { fill: parent; margins: 7 * panel.u }
-                        spacing: 14 * panel.u
-                        Rectangle {
-                            Layout.preferredWidth: 50 * panel.u; Layout.preferredHeight: 50 * panel.u
-                            color: panel.c.dark_background; radius: 4 * panel.u
-                            Image {
-                                anchors.fill: parent
-                                source: modelData.cover || ""
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true; smooth: true; mipmap: true
-                                sourceSize.width: 128
-                            }
-                            Text {
-                                anchors.centerIn: parent
-                                visible: !modelData.cover
-                                text: "♪"
-                                color: panel.c.muted
-                                font { family: panel.fontFamily; pixelSize: 22 * panel.u }
-                            }
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 1 * panel.u
-                            Text {
-                                Layout.fillWidth: true
-                                text: modelData.label + (modelData.kind === "scene" ? "  · scene" : "")
-                                color: panel.c.bright_foreground
-                                elide: Text.ElideRight
-                                font { family: panel.fontFamily; pixelSize: 19 * panel.u; bold: true }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: modelData.artist ? modelData.artist + " · " + modelData.album + (modelData.year ? " (" + modelData.year + ")" : "")
-                                                       : modelData.detail
-                                color: panel.c.foreground
-                                elide: Text.ElideRight
-                                font { family: panel.fontFamily; pixelSize: 14 * panel.u }
-                            }
-                        }
-                        Column {  // where it lives on the board
-                            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                            Text {
-                                anchors.right: parent.right
-                                text: modelData.bankName
-                                color: panel.c.accent
-                                font { family: panel.fontFamily; pixelSize: 14 * panel.u; bold: true }
-                            }
-                            Text {
-                                anchors.right: parent.right
-                                text: "bank " + modelData.bank + " · SW" + modelData.sw
-                                color: panel.c.dark_foreground
-                                font { family: panel.fontFamily; pixelSize: 12 * panel.u }
-                            }
-                        }
-                    }
-                }
-            }
-            }
+    tools: [
+        Rectangle {  // the query
+            width: parent ? parent.width : 0
+            implicitHeight: Math.max(Ui.touchLarge, field.implicitHeight + Ui.gapM)
+            radius: Ui.radiusM
+            color: Ui.c.lighter_background
+            border.width: Ui.line
+            border.color: field.activeFocus ? Ui.c.accent : Ui.c.selection
+            MouseArea { anchors.fill: parent; cursorShape: Qt.IBeamCursor; onClicked: field.forceActiveFocus() }
             Text {
-                Layout.fillWidth: true
-                text: "↑↓ choose · Enter load · Esc close"
-                horizontalAlignment: Text.AlignRight
-                color: panel.c.dark_foreground
-                font { family: panel.fontFamily; pixelSize: 12 * panel.u }
+                id: glass
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM }
+                text: "⌕"
+                color: Ui.c.accent
+                font { family: Ui.font; pixelSize: Ui.px(24); bold: true }
+            }
+            TextInput {
+                id: field
+                objectName: "searchField"
+                anchors { left: glass.right; right: count.left; top: parent.top; bottom: parent.bottom; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
+                verticalAlignment: TextInput.AlignVCenter
+                color: Ui.c.bright_foreground
+                selectionColor: Ui.c.selection
+                font { family: Ui.font; pixelSize: Ui.px(22) }
+                clip: true
+                onTextChanged: panel.pick = 0
+                Keys.onDownPressed: panel.pick = Math.min(panel.pick + 1, panel.hits.length - 1)
+                Keys.onUpPressed: panel.pick = Math.max(panel.pick - 1, 0)
+                Keys.onReturnPressed: panel.go(panel.pick)
+                Keys.onEnterPressed: panel.go(panel.pick)
+                Keys.onEscapePressed: panel.close()
+                Text {
+                    visible: !field.text
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                    text: Ui.narrow ? "song, artist, year…" : "song, artist, album, year or bank…"
+                    elide: Text.ElideRight
+                    color: Ui.c.dark_foreground
+                    font: field.font
+                }
+            }
+            UiText {
+                id: count
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: Ui.gapM }
+                width: implicitWidth
+                role: "caption"
+                text: panel.hits.length + " / " + (panel.index ? panel.index.length : 0)
+            }
+        }
+    ]
+
+    UiText {
+        visible: panel.hits.length === 0
+        Layout.fillWidth: true
+        Layout.topMargin: Ui.gapM
+        Layout.bottomMargin: Ui.gapM
+        horizontalAlignment: Text.AlignHCenter
+        role: "bodyLarge"
+        color: Ui.c.dark_foreground
+        text: "No preset matches “" + field.text + "”"
+    }
+    UiList {
+        id: list
+        visible: panel.hits.length > 0
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredHeight: list.view.contentHeight
+        spacing: Ui.gapXs
+        model: panel.hits
+        delegate: Rectangle {
+            id: hit
+            required property var modelData
+            required property int index
+            readonly property bool on: index === panel.pick
+            readonly property string where: "bank " + modelData.bank + " · SW" + modelData.sw
+            width: ListView.view.width
+            height: Math.max(Ui.dp(60), rowBody.implicitHeight + 2 * Ui.gapXs)
+            radius: Ui.radiusM
+            color: on ? Ui.c.selection : rowHit.containsMouse ? Ui.c.lighter_background : "transparent"
+            border.width: on ? 2 * Ui.line : 0
+            border.color: Ui.c.accent
+            MouseArea {
+                id: rowHit
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: panel.pick = hit.index
+                onClicked: panel.go(hit.index)
+            }
+            RowLayout {
+                id: rowBody
+                anchors { fill: parent; margins: Ui.gapXs; leftMargin: Ui.gapS; rightMargin: Ui.gapM }
+                spacing: Ui.gapM
+                Rectangle {  // the cover
+                    Layout.preferredWidth: Ui.dp(48); Layout.preferredHeight: Ui.dp(48)
+                    color: Ui.c.dark_background; radius: Ui.radiusS
+                    Image {
+                        anchors.fill: parent
+                        source: hit.modelData.cover || ""
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true; smooth: true; mipmap: true
+                        sourceSize.width: 128
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: !hit.modelData.cover
+                        text: "♪"
+                        color: Ui.c.muted
+                        font { family: Ui.font; pixelSize: Ui.title }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    UiText {
+                        Layout.fillWidth: true
+                        role: "bodyLarge"
+                        font.bold: true
+                        color: Ui.c.bright_foreground
+                        text: hit.modelData.label + (hit.modelData.kind === "scene" ? "  · scene" : "")
+                    }
+                    UiText {
+                        Layout.fillWidth: true
+                        role: "body"
+                        text: (Ui.narrow ? hit.where + " · " : "")
+                              + (hit.modelData.artist ? hit.modelData.artist + " · " + hit.modelData.album + (hit.modelData.year ? " (" + hit.modelData.year + ")" : "")
+                                                      : hit.modelData.detail)
+                    }
+                }
+                ColumnLayout {  // where it lives on the board (a narrow window says it in the line above)
+                    visible: !Ui.narrow
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    Layout.maximumWidth: rowBody.width * 0.3
+                    spacing: 0
+                    UiText {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: implicitWidth
+                        horizontalAlignment: Text.AlignRight
+                        role: "body"; font.bold: true; tone: "accent"
+                        text: hit.modelData.bankName
+                    }
+                    UiText {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: implicitWidth
+                        horizontalAlignment: Text.AlignRight
+                        role: "caption"
+                        text: hit.where
+                    }
+                }
             }
         }
     }

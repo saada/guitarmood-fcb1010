@@ -282,3 +282,25 @@ def test_tapping_a_bar_loops_it_and_again_widens_it(qapp, section, monkeypatch):
     nv.loopAll()
     assert said[-1] == ("loop", "") and len(said) == 4
     nv.close()
+
+
+def test_the_tab_picks_the_nearest_note_and_its_bar_controls_still_work():
+    """NotesPanel.qml (tests/qml_notes.py, D96): a note has no MouseArea of its own; the lane picks the
+    nearest note on the string under the pointer, within half a touch target. Its glyph picks it, a click
+    10 px off it still does, a second click drops it, between two close notes the nearer wins, far from
+    any the selection goes; a double-click adds a note on an empty string but not on a note; a typed fret
+    lands on the picked note; a bar's number, ♪ and ✓ loop, listen and verify that bar."""
+    import os
+    import sys
+    from pathlib import Path
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    out = subprocess.run([sys.executable, str(Path(__file__).with_name("qml_notes.py"))], env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    steps = {s["step"]: s for s in json.loads(out.stdout.strip().splitlines()[-1])}
+    assert [steps[f"step{k}"]["selected"] for k in range(1, 6)] == ["a", "c", "", "b", ""]
+    assert steps["step6"]["calls"] == [["addNote", 2.6, 5, 0]]
+    assert steps["step7"] == {"step": "step7", "selected": "d", "calls": []}
+    assert steps["step8"]["calls"] == [["setNote", "d", 6, 7]]
+    assert steps["step9"]["calls"] == [["tapBar", 0], ["listen", 0], ["toggleVerified", 0]]
+    assert "Unable to assign" not in out.stderr and "TypeError" not in out.stderr, out.stderr

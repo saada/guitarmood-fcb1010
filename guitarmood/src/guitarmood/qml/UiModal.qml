@@ -25,6 +25,11 @@ import QtQuick.Layouts
 // actions: the footer's buttons, right-aligned (the first is rightmost: put the main one first),
 // wrapping onto more lines rather than escaping.
 // footerText: a line at the footer's left (a status, a hint), elided.
+// dismissOnScrim: a click on the dim backdrop outside the card closes it (a palette, a quick sheet).
+// cardClicked(): a click on the card's own background (not on a control), e.g. to drop a selection.
+// alignTop: the card sits near the top instead of centred (a search palette that grows as it fills).
+// fitContent with scrollBody: false hugs the body's preferred height (a UiList with
+// Layout.preferredHeight: its contentHeight), up to the window; the list scrolls beyond that.
 // The Escape shortcut stays in Main.qml, next to the panel's open flag.
 Rectangle {
     id: modal
@@ -39,6 +44,8 @@ Rectangle {
     property string footerText: ""
     property string footerTone: ""
     property color accent: Ui.c.accent    // the title's colour stripe
+    property bool dismissOnScrim: false   // a click outside the card closes it
+    property bool alignTop: false         // the card near the top, not centred
     default property alias body: scroll.content
     property alias tools: toolsFlow.data
     property alias actions: actionsFlow.data
@@ -46,16 +53,23 @@ Rectangle {
     readonly property alias card: card
     readonly property alias scroller: scroll
     signal close()
+    signal cardClicked()
 
     color: Qt.alpha(Ui.c.darker_background, 0.94)
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: w => w.accepted = true }  // the board under it stays put
+    MouseArea {  // the board under it stays put; outside the card, a click can close it
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        onWheel: w => w.accepted = true
+        onClicked: if (modal.dismissOnScrim) modal.close()
+    }
 
     Rectangle {
         id: card
         readonly property real edge: modal.full ? 0 : Ui.dp(30)
         readonly property real roomH: modal.height - 2 * edge
         readonly property real capH: modal.maxHeight > 0 ? Math.min(roomH, Ui.dp(modal.maxHeight)) : roomH
-        anchors.centerIn: parent
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: modal.alignTop && !modal.full ? Math.min(Math.round(modal.height * 0.08), modal.height - height - edge) : (modal.height - height) / 2
         width: modal.full ? modal.width : Math.min(modal.width - 2 * edge, Ui.dp(modal.maxWidth))
         height: modal.full ? modal.height
               : modal.fitContent ? Math.min(capH, col.implicitHeight + 2 * pad.y) : capH
@@ -63,6 +77,7 @@ Rectangle {
         color: Ui.c.background
         border.width: modal.full ? 0 : Ui.line
         border.color: Ui.c.selection
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: modal.cardClicked() }  // a click on the card stays in it
         QtObject { id: pad; readonly property real x: modal.full ? Ui.margin : Ui.gapXl; readonly property real y: modal.full ? Ui.margin : Ui.gapL }
 
         ColumnLayout {
@@ -107,7 +122,7 @@ Rectangle {
                 id: scroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredHeight: modal.fitContent ? implicitHeight : -1
+                Layout.preferredHeight: !modal.fitContent ? -1 : modal.scrollBody ? implicitHeight : scroll.body.implicitHeight
                 Layout.minimumHeight: Ui.dp(60)
                 fill: !modal.scrollBody
             }
