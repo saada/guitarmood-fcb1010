@@ -39,7 +39,7 @@ def main(out_csv, seeds=(1, 2, 3)):
         tab = tab_for(sec)
         # one attack per chord for the truth: errors move whole attacks
         atk = lj.attacks_of(tab)
-        clean = notes.synth([{**n, "t": n["t"]} for n in tab], cue, end + 0.5)
+        clean = notes.synth(tab, 0.0, end + 0.5)  # a stem is the whole song: coach seeks into it by song time
         stem = tmp / f"{sid}-stem.wav"
         write(stem, clean)
         for seed in seeds:
