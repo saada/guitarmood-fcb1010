@@ -41,7 +41,10 @@ UiModal {
     property real zoom: 1.0
 
     // ---- sizes (D107): fret digits sized to be read from 2 m (Ui.stage), every other length from them
-    readonly property int fretPx: Math.max(Ui.minFont + 3, Math.round(Ui.stage * 0.42 * zoom))
+    // never bigger than one whole system fits the lane: a system is about headH + gapL + fretPx * perPx tall
+    readonly property real perPx: 4.9 + 1.15 * (nStr - 1)
+    readonly property int fitPx: lane.height > 0 ? Math.floor((lane.height - headH - Ui.gapL - Ui.gapS) / perPx) : 999
+    readonly property int fretPx: Math.max(Ui.minFont + 3, Math.min(Math.round(Ui.stage * 0.42 * zoom), fitPx))
     readonly property int smallPx: Math.max(Ui.minFont, Math.round(fretPx * 0.5))
     readonly property real cell: fretPx * 1.1                          // one beat-weight unit, natural
     readonly property real gap: Math.round(fretPx * 1.15)              // between two strings
@@ -128,11 +131,20 @@ UiModal {
         return s.xs[j] + xAt(sbars[curBar], s.ws[j], livePos)
     }
     onCurSysChanged: if (curSys >= 0) scrollTo(curSys, true)
+    // a new size re-lays the systems: land on whole ones again (the current one, else the top one)
+    onSysHChanged: resnap.restart()
+    onShownSysChanged: resnap.restart()
+    Timer { id: resnap; interval: 0; onTriggered: panel.scrollTo(panel.curSys >= 0 ? panel.curSys : Math.round(systemsView.contentY / Math.max(1, panel.sysH)), panel.curSys >= 0) }
+    // whole systems only: the view is a whole number of systems tall and scrolls by whole systems,
+    // so no system is ever cut at the panel's edge
+    readonly property int shownSys: Math.max(1, Math.floor((lane.height + 0.5) / sysH))
     function scrollTo(k, centre) {  // the system k in view (centred while playing)
         const v = systemsView
-        const most = Math.max(0, v.contentHeight - v.height)
-        const y = centre ? k * sysH - (v.height - sysH) / 2 : Math.min(Math.max(v.contentY, (k + 1) * sysH - v.height), k * sysH)
-        follow.to = Math.max(0, Math.min(most, y))
+        const n = shownSys, last = Math.max(0, systems.length - n)
+        const top0 = Math.round(v.contentY / sysH)
+        let top = centre ? k - Math.floor((n - 1) / 2) : (k < top0 ? k : k >= top0 + n ? k - n + 1 : top0)
+        top = Math.max(0, Math.min(last, top))
+        follow.to = top * sysH
         follow.restart()
     }
     // the scene point of a note (tests drive the panel with it) and of a time on a string
@@ -403,7 +415,7 @@ UiModal {
         objectName: "notes-lane"  // tests find the tab by its name (tests/qml_notes.py)
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.minimumHeight: Math.min(panel.sysH, Ui.dp(260))
+        Layout.minimumHeight: Ui.dp(150)
 
         // the keyboard while a note is selected: it takes the keys the board would (digits, arrows, T, V…)
         Item {
@@ -429,7 +441,9 @@ UiModal {
 
         ListView {
             id: systemsView
-            anchors.fill: parent
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+            height: Math.min(parent.height, panel.shownSys * panel.sysH)
+            snapMode: ListView.SnapToItem  // a flick lands on a whole system
             clip: true
             model: panel.systems.length
             boundsBehavior: Flickable.StopAtBounds
