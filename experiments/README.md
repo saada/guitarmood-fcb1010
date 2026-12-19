@@ -6462,7 +6462,7 @@ from `Ui.stage` instead of D61's 13 px chips read from 2 m.
   formulas (`digits.csv`).
 - `rigs/songs.csv` gets a `tuning` column from the repo's own notes: rigs/36-train-of-thought.json and the
   songs' tips (This Dying Soul B standard (7); Honor Thy Father, As I Am and In the Name of God C standard;
-  Endless Sacrifice D standard), and `record_st` −1 as Eb standard (the 9 Van Halen, Hendrix, SRV and Slash
+  Endless Sacrifice D standard), and `record_st` −1 as Eb standard (the 7 Van Halen, Guns N' Roses, SRV and Hendrix
   rows). A song's tuning: the tab's, else the owner's choice in NOTES, else songs.csv, else E standard
   ("assumed", said so).
 - NotesPanel.qml redrawn: a tab staff with the tuning's string names, fret digits knocked out of the lines,
