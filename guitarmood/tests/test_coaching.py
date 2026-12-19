@@ -233,17 +233,21 @@ def test_passes_see_each_wrap_and_drop_one_the_speed_changed_in():
 
 
 def test_the_capture_cuts_out_a_pass(tmp_path):
-    # 2 s of a ramp written in real time, as pw-record would
+    # 2 s of a ramp written in real time, as pw-record would: paced by the clock, so a loaded machine
+    # delays a chunk but never stretches the stream (pw-record keeps the graph's clock too)
     gen = tmp_path / "gen.py"
-    gen.write_text("import sys,time,numpy as np\nx=np.arange(96000,dtype=np.float32)/96000\n"
-                   "for i in range(0,96000,4800):\n sys.stdout.buffer.write(x[i:i+4800].tobytes()); sys.stdout.flush(); time.sleep(0.1)\n"
+    gen.write_text("import sys,time,numpy as np\nx=np.arange(96000,dtype=np.float32)/96000\nt0=time.monotonic()\n"
+                   "for k,i in enumerate(range(0,96000,4800)):\n sys.stdout.buffer.write(x[i:i+4800].tobytes()); sys.stdout.flush()\n"
+                   " time.sleep(max(0,t0+(k+1)*0.1-time.monotonic()))\n"
                    "time.sleep(5)\n")
     import sys
     c = pc.Capture([sys.executable, str(gen)])
-    while not c._chunks:  # Python's start (seconds on a busy machine, in parallel with other tests)
+    deadline = time.monotonic() + 30
+    while not c._chunks and time.monotonic() < deadline:  # Python's start: seconds on a busy machine
         time.sleep(0.005)
     t_start = c._chunks[0][0] - 0.1  # its first chunk, 0.1 s of ramp, arrived just now
-    time.sleep(2.3)
+    while sum(len(x) for _, x in list(c._chunks)) < 96000 and time.monotonic() < deadline:  # all of it heard
+        time.sleep(0.02)
     x = c.between(t_start + 0.5, t_start + 1.0)
     c.close()
     assert abs(len(x) - 24000) < 50

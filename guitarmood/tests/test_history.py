@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -130,10 +131,10 @@ def test_the_panel_undoes_refreshes_and_restarts_after_a_tone_undo(store, tmp_pa
     h.refresh()
     assert h.entries[0]["pr"] == "12" and h.entries[0]["label"] == "TONE"
     h.undo(entry)
-    for _ in range(200):
+    deadline = time.monotonic() + 15  # the revert runs on its own thread: wait for it, not for 200 spins (D98)
+    while "restart" not in calls and time.monotonic() < deadline:
         qapp.processEvents()
-        if "restart" in calls:
-            break
+        time.sleep(0.005)
     assert ("revert", entry) in calls and calls[-1] == "restart"
 
 
