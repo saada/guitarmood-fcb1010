@@ -4,8 +4,10 @@ It replaces the Fretwise bar panel while GuitarMood runs: SW10 still mutes the r
 Qtractor's Tuner Mute, and the board turns into a tuner, with a needle, a strobe, the note and
 each string of the guitar plugged in (its profile's `tuning`), at the A4 you set.
 
-How it hears: the same capture as calibration (`pw-record` on the guitar's PipeWire source at
-the rig's quantum: calibrate.capture_command). Every 1024 samples (21 ms) the last 4096 (85 ms)
+How it hears: rigd's ears when the rig's host offers them (rig_ears, D112): rigd reads the guitar in
+its own cycle and runs this estimator, ported line for line (rig-host/src/pitch.rs), so no recorder
+runs. Else (Qtractor, a rigd without ears, a test's GUITARMOOD_CAPTURE_SOURCE) the same capture as
+calibration (`pw-record` on the guitar's PipeWire source at the rig's quantum: calibrate.capture_command). Every 1024 samples (21 ms) the last 4096 (85 ms)
 go through YIN for the period; a string below E2's neighbourhood (the low B, E2) is read on the
 last 8192 (171 ms, two periods of a low A1 and then some) as soon as those hold its period, so a
 pluck reads in half the time and the low strings settle as before (D98). A phase-vocoder step
@@ -17,6 +19,7 @@ last note for a moment after the string stops, as a hardware tuner does.
 
 import json
 import math
+import os
 import subprocess
 import threading
 import time
@@ -25,6 +28,8 @@ from pathlib import Path
 import numpy as np
 
 from . import calibrate
+
+import rig_ears  # noqa: E402 - the rig repo is on sys.path (calibrate imports board)
 
 gm = calibrate.gm
 SR = gm.SR
@@ -135,8 +140,12 @@ class Estimator:
 class Tuner:
     """The live tuner in a thread: on_reading gets ~30 dicts a second (see reading())."""
 
-    def __init__(self, on_reading, tuning="B E A D G B E", a4=None):
+    def __init__(self, on_reading, tuning="B E A D G B E", a4=None, ears=None):
+        """ears: () -> rigd's ears socket or None (rig_ears.path; never with GUITARMOOD_CAPTURE_SOURCE set)."""
         self.on_reading = on_reading
+        self.ears = ears if ears is not None else rig_ears.path
+        self.sock = None
+        self.source = None  # "rigd" or "capture", once it runs
         self.tuning = tuning
         self.a4 = a4 or load_a4()
         self.est = Estimator()
@@ -154,6 +163,8 @@ class Tuner:
 
     def stop(self):
         self._stop.set()
+        if self.sock is not None:
+            rig_ears.close(self.sock)
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -165,23 +176,45 @@ class Tuner:
         self.a4 = max(A4_RANGE[0], min(A4_RANGE[1], float(a4)))
         save_a4(self.a4)
 
+    def _hops(self):
+        """(hz, level) per hop: from rigd's ears if the rig offers them, else from our own capture."""
+        path = None
+        if not os.environ.get("GUITARMOOD_CAPTURE_SOURCE"):
+            try:
+                path = self.ears()
+            except Exception:  # noqa: BLE001 - no rig state: the capture
+                path = None
+        if path:
+            try:
+                self.sock = rig_ears.tuner(path)
+            except OSError:
+                self.sock = None  # a rigd that just stopped
+        if self.sock is not None:
+            self.source = "rigd"
+            yield from rig_ears.readings(self.sock)
+            return
+        self.source = "capture"
+        self.proc = subprocess.Popen(calibrate.capture_command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        while not self._stop.is_set():
+            raw = self.proc.stdout.read(HOP * 4)
+            if not raw:
+                break
+            yield from self.est.feed(np.frombuffer(raw[: len(raw) // 4 * 4], "<f4"))
+
     def _run(self):
         try:
-            self.proc = subprocess.Popen(calibrate.capture_command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             last_emit, held, shown = 0.0, None, None
-            while not self._stop.is_set():
-                raw = self.proc.stdout.read(HOP * 4)
-                if not raw:
+            for hz, level in self._hops():
+                if self._stop.is_set():
                     break
-                for hz, level in self.est.feed(np.frombuffer(raw[: len(raw) // 4 * 4], "<f4")):
-                    r = self.reading(hz, level, time.monotonic())
-                    now = time.monotonic()
-                    what = (r.get("pitched"), r.get("note"), r.get("octave"), r.get("held"))
-                    if what != shown or now - last_emit >= 1 / 30:  # a new note shows at once (D98)
-                        last_emit, held, shown = now, None, what
-                        self.on_reading(r)
-                    else:
-                        held = r  # throttled: sent if the input ends before the next one goes
+                r = self.reading(hz, level, time.monotonic())
+                now = time.monotonic()
+                what = (r.get("pitched"), r.get("note"), r.get("octave"), r.get("held"))
+                if what != shown or now - last_emit >= 1 / 30:  # a new note shows at once (D98)
+                    last_emit, held, shown = now, None, what
+                    self.on_reading(r)
+                else:
+                    held = r  # throttled: sent if the input ends before the next one goes
             if held is not None and not self._stop.is_set():
                 self.on_reading(held)  # the latest reading, not one from before the throttle
             if not self._stop.is_set():

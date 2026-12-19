@@ -4,6 +4,9 @@ Sections, the pass log and Takes are tmp too: never ~/Projects/shorts/records or
 
 import os
 import socket
+import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -37,6 +40,7 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_FCB_SETUP", str(base / "fcb-setup.json"))
     monkeypatch.setenv("GUITARMOOD_DROPS", str(base / "drops.jsonl"))  # never the owner's drop log
     monkeypatch.setenv("GUITARMOOD_SILENCE", "0")  # never a real pw-record tap on the rig
+    monkeypatch.setenv("RIG_EARS", "0")  # never the running rigd's ears (D112): a test passes its own
     monkeypatch.setenv("GUITARMOOD_REMOTE_HOST", "127.0.0.1")  # the phone remote never listens on the LAN in a test
     monkeypatch.setenv("GUITARMOOD_REMOTE_PORT", "0")
     monkeypatch.setenv("GUITARMOOD_REMOTE_CACHE", str(base / "remote"))
@@ -65,3 +69,55 @@ def udp_port():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+RIGD = TESTS.parents[1] / "rig-host/target/release/rigd"
+
+
+class RigdEars:
+    """rigd's ears (D112) with the guitar from stdin (`rigd ears stdin SOCKET`): the real Rust detector,
+    tuner and socket, no audio server. tap(at, x, end) is a capture listener: each block one cycle."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        self.proc = subprocess.Popen([str(RIGD), "ears", "stdin", self.path], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.proc.stdout.readline()  # "ears on ...": listening
+        self.lock = threading.Lock()
+
+    def tap(self, at, x, end):
+        import live_judge as lj
+        with self.lock:
+            try:
+                self.proc.stdin.write(lj.frame_audio(end - len(x), x))
+            except (OSError, ValueError):
+                pass
+
+    def play(self, x, block=512, speed=4.0):
+        """x into the ears at `speed` x real time, block by block."""
+        for s in range(0, len(x), block):
+            self.tap(time.monotonic(), x[s:s + block], s + block)
+            time.sleep(block / 48000 / speed)
+
+    def close(self):
+        with self.lock:
+            try:
+                self.proc.stdin.write(b"Q")
+                self.proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+        try:
+            self.proc.wait(5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(5)
+
+
+@pytest.fixture
+def rigd_ears(tmp_path):
+    """A RigdEars on a socket of the test's own; skipped without a built rigd."""
+    if not RIGD.exists():
+        pytest.skip("rigd isn't built (cd rig-host && cargo build --release)")
+    ears = RigdEars(tmp_path / "ears.sock")
+    yield ears
+    ears.close()

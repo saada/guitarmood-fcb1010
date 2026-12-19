@@ -15,6 +15,7 @@ hound = "3"
 jack = "0.14"
 libc = "0.2"
 libloading = "0.9"
+realfft = "3.5"
 livi = "0.9"
 rtrb = "0.4.1"
 serde = { version = "1", features = ["derive"] }

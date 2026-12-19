@@ -401,6 +401,7 @@ dependencies = [
  "libc",
  "libloading",
  "livi",
+ "realfft",
  "rtrb",
  "serde",
  "serde_json",
