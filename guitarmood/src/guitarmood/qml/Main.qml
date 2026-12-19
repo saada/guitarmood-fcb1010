@@ -1062,4 +1062,5 @@ Window {
             }
         }
     }
+    SessionRecap { anchors.fill: parent }  // DONE FOR TODAY and the recap, over everything (session_bridge.py, D104)
 }

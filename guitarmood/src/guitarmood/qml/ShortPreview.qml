@@ -38,7 +38,7 @@ UiModal {
     function hueOf(level) { return Ui.tone(toneOf(level)) }
     readonly property string verdictText: {
         if (rendering) return job.state === "paused" ? "Render paused while the rig plays"
-                            : job.state === "waiting" ? "Render queued: it starts once the rig is closed"
+                            : job.state === "waiting" ? "Render queued: it runs when you're done for today"
                             : "Rendering " + Math.round(job.progress * 100) + " %" + (job.note ? " · " + job.note : "")
         if (job && job.state === "failed" && !s.short) return "Render failed: " + (job.error || job.note || "see TAKES")
         if (!s.short) return "No Short yet: RENDER makes it"
@@ -71,6 +71,9 @@ UiModal {
     footerRole: confirming ? "body" : "caption"
     footerInline: !confirming  // "upload anyway?" gets the whole width
     actions: [
+        // D104: a render waits for the rig to close: stop it here, GuitarMood stays to finish it (session_bridge.py)
+        UiButton { visible: sp.rendering && sp.job.state !== "running" && !!session && session.state.phase === "idle"; action: true
+                   text: "DONE FOR TODAY"; hint: "SW10 ×3"; tone: "green"; primary: true; onClicked: session.done("button") },
         UiButton { visible: !sp.s.youtube && !sp.confirming && (!sp.yt || sp.yt.signed_in); action: true
                    text: sp.s.uploading ? "UPLOADING…" : "UPLOAD · PRIVATE"; tone: "bad"; primary: true
                    enabled: !!sp.s.short && !sp.s.uploading && !sp.rendering && !!sp.yt && sp.yt.signed_in && !sp.s.meta_error

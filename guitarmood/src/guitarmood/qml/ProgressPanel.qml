@@ -95,6 +95,11 @@ UiModal {
         text: panel.totals.passes ? panel.ruleNote()
               : "Nothing practised yet. Each pass Practice scores shows up here: SHORTS, pick a Section, ▶ PRACTICE (SW1)."
     }
+    Repeater {  // a jump in practice minutes (plan.py guard_lines, D104): said gently, never a block
+        model: panel.d.guards || []
+        UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                 tone: modelData.tone; font.bold: true; text: "⚠ " + modelData.text }
+    }
     UiText {
         visible: !!panel.d.rescoring
         Layout.fillWidth: true
@@ -175,6 +180,14 @@ UiModal {
                sub: panel.sec && panel.sec.best_score ? "at " + panel.sec.best_score.pct + " · " + panel.sec.best_score.when : "none under today's rule" }
         Tile { label: "PASSES"; value: panel.sec ? String(panel.sec.passes) : ""
                sub: panel.sec ? panel.mins(panel.sec.minutes) + " · last " + panel.sec.last : "" }
+        Tile {  // the camera gap (D104): practice against takes, at the takes' speed
+            readonly property var g: panel.sec && panel.sec.gap && panel.sec.gap.length ? panel.sec.gap[panel.sec.gap.length - 1] : null
+            label: "CAMERA GAP"
+            value: g ? (g.gap > 0 ? "−" + Math.round(g.gap) + " pts" : g.gap < 0 ? "+" + Math.round(-g.gap) + " pts" : "0") : "—"
+            hue: !g ? Ui.c.bright_foreground : g.gap >= 5 ? Ui.c.yellow : Ui.c.green
+            sub: g ? "take " + Math.round(g.take) + " vs practice " + Math.round(g.practice) + " at " + Math.round(g.speed * 100) + " % · " + g.label
+                   : "no take yet: TODAY'S PLAN's MOCK TAKE or FILM makes one"
+        }
         Tile { visible: !!panel.sec && !!panel.sec.change; label: "SCORE SINCE THE FIRST DAY"
                value: panel.sec && panel.sec.change ? panel.sec.change.split(" ")[0] : ""
                sub: panel.sec && panel.sec.change ? panel.sec.change.split(" ").slice(1).join(" ") : "" }
@@ -209,6 +222,18 @@ UiModal {
             points: parent.tr.map(p => ({ label: p.label, sub: Math.round(p.speed * 100) + " %", v: p.pitch,
                      tip: p.label + " at " + Math.round(p.speed * 100) + " %: " + Math.round(p.pitch) + " % on the right note" }))
         }
+    }
+    ProgressChart {  // the camera gap over time (D104): points lost when it's a take, so it can be trained away
+        Layout.fillWidth: true
+        visible: !!panel.sec && (panel.sec.takes || 0) > 0
+        plotHeight: panel.chartH
+        hue: Ui.c.yellow
+        yMax: 0
+        title: "Camera gap: points lost when it's a take (practice − take; 0 = none)"
+        empty: "Takes so far have no practice passes at their speed to compare with (within 14 days)."
+        points: (panel.sec ? panel.sec.gap || [] : []).map(p => ({ label: p.label, sub: Math.round(p.speed * 100) + " %", v: Math.max(0, p.gap),
+                 tip: p.label + " at " + Math.round(p.speed * 100) + " %: take " + Math.round(p.take) + " (" + p.kinds.join(", ") + ") vs practice "
+                      + Math.round(p.practice) + " (median of " + panel.passes(p.n_practice) + ")" }))
     }
     UiText {
         Layout.fillWidth: true

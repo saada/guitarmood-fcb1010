@@ -253,3 +253,29 @@ The context property `tone` (app.py `make_tone`, a `ToneBridge`):
 
 `StemMixer` (LEARN's practice card) is the stem mixer's faders, from `rig.shorts.coach.mix`
 (practice.py `mix_brief`), and it sends `rig.shortsAction("mix", "drums=40" | "reset")`.
+
+## DONE FOR TODAY and the session recap (SessionRecap.qml, D104)
+
+`SessionRecap` is one full-window `UiModal` bound to the `session` context property (session_bridge.py
+`Session`); Main.qml mounts it once, last: `SessionRecap { anchors.fill: parent }`. A shell that moves it
+keeps that one line. It shows itself whenever `session.state.phase` isn't `"idle"`:
+
+| phase | what it shows |
+|---|---|
+| `arming` | the pedal's gesture (the tuner, SW10, tapped 3 times within 2 s): a 5 s countdown; any press, KEEP PLAYING or Esc cancels; STOP NOW skips it |
+| `stopping` | "Closing the rig…" (Engine.stop off the UI thread) |
+| `finishing` | the queue (Backings, renders and their QC) running now the rig is off: one bar for all, one per job, and today's practice below |
+| `recap` | minutes, clean passes, speed gains, takes kept, Sections, the camera gap, the load guard, each Short ready with OPEN and UPLOAD (PRIVATE) (UPLOAD ANYWAY when QC asks first), tomorrow's plan |
+| `starting` | PLAY AGAIN or any switch on the pedal: the rig is coming back (the first press is replayed once it's live) |
+
+Root API:
+- `done()`: DONE FOR TODAY from anywhere in the shell, the same as `session.done("button")`. PlanCard
+  (plan over), FILM IT (keeper kept) and SHORT (render waiting) carry their own button for it.
+- `phase` (read only): the phase above.
+- `signal openShort(string dir)`: a Short's OPEN; by default `takes.openShort(dir)`.
+- `signal closeApp()`: CLOSE GUITARMOOD; by default the window closes (the rig is already off).
+
+`session.state`: `{phase, countdown, jobs: [{id, kind, name, state, progress, note, error}], active,
+progress, recap, since, finished_s, message, how}`; slots `done(how)`, `stopNow()`, `cancel()`,
+`playAgain()`, `refreshRecap()`. `recap` is session.py `recap()`. The audit's `done-finishing` and
+`done-recap` panels render both with a simulated queue (`GUITARMOOD_SESSION_JOBS`).

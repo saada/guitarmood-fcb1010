@@ -54,7 +54,10 @@ UiModal {
                    onClicked: rig.shortsAction("plan", "resume") },
         UiButton { visible: !card.going && card.steps.length > 0; primary: card.state_ === "ready"; tone: "cyan"; action: true
                    text: card.state_ === "ready" ? "▶ START TODAY'S PLAN" : "▶ A NEW PLAN"; onClicked: rig.shortsAction("plan", "start") },
-        UiButton { visible: card.going; text: "■ STOP"; tone: "bad"; action: true; onClicked: rig.shortsAction("plan", "stop") }
+        UiButton { visible: card.going; text: "■ STOP"; tone: "bad"; action: true; onClicked: rig.shortsAction("plan", "stop") },
+        // D104: the plan's over: stop the rig, finish the queue, see the day (session_bridge.py)
+        UiButton { visible: (card.state_ === "done" || card.state_ === "stopped") && !!session; text: "DONE FOR TODAY"; hint: "SW10 ×3"
+                   tone: "green"; action: true; onClicked: session.done("button") }
     ]
 
     UiText {  // what the plan is for, or why it can't run yet
@@ -67,6 +70,11 @@ UiModal {
               : card.state_ === "done" ? "Done for today. What moved:"
               : card.state_ === "stopped" ? "Stopped. What moved so far:"
               : card.state_ === "running" ? "Playing step " + (card.st.step + 1) + " of " + card.steps.length + "." : ""
+    }
+    Repeater {  // the guards (plan.py, D104): back after days off, a jump in practice minutes
+        model: card.p.guards || []
+        UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                 tone: modelData.tone; font.bold: modelData.tone === "warn"; text: (modelData.tone === "warn" ? "⚠ " : "") + modelData.text }
     }
     UiText {
         Layout.fillWidth: true

@@ -17,6 +17,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from .board import qr  # noqa: F401 - puts the rig repo on sys.path
 
+import plan as plans  # noqa: E402
 import practice  # noqa: E402
 import practice_coach  # noqa: E402
 import progress  # noqa: E402
@@ -60,7 +61,8 @@ class Progress(QObject):
             waiting = len(progress.pending(self.log_path))
         except OSError:
             waiting = 0
-        self._data = {**progress.summary(ps, today), "rescoring": self._rescoring, "waiting": waiting}
+        self._data = {**progress.summary(ps, today), "rescoring": self._rescoring, "waiting": waiting,
+                      "guards": [g for g in plans.guard_lines(ps, today) if g["kind"] != "rest"]}  # load jumps (D104)
         self.changed.emit()
 
     @Slot(bool)
