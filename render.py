@@ -19,7 +19,17 @@ with the Record, says where song time sits in the Take; each Angle's own audio, 
 with the Take's Record Print, Rig Print and DI, says where the Angle sits (cameras start hundreds of
 ms apart). The edit cuts on phrases (bars from studio_analysis, else the Section's bpm) every
 3-6 s: the Fretboard Angle for fast runs, the Picking Angle for picked riffs, the Wide Angle for the
-first and last phrase and for sustained chords. No on-screen text.
+first and last phrase and for sustained chords.
+
+The cut (take.json "short": {"cut": ...}, D101): "hook" (the default) opens on the Take's best 1-2 s
+(hook_windows/rate_hooks: the densest clean beats of the DI against the Record's guitar stem, fewest
+misses), then plays the Section from its first bar with guitar, and ends on a downbeat; the sound
+crossfades XFADE_S over each join and over the loop seam (the end fades into the hook's own lead-in),
+so a Short that replays loops without a bump. "plain" is D58's: first note to end, no hook, no loop.
+"tab" ("auto": on when the song is transcribed) burns NOTES' seven-string tab in as a scrolling strip
+with a now-line, the song and artist and a thin progress bar, inside YouTube's safe area (SAFE).
+"hook_rank" picks the next best hook (QC's TRY ANOTHER HOOK). The picture is encoded on the iGPU
+(VAAPI H.264) when it works, x264 otherwise (ENCODER, D101).
 
 Encoding waits for the rig to close, like Demucs: a render is a "render" job of studio.py's queue,
 and its encode is paused (SIGSTOP) while Qtractor runs. Out: <take>/short.mp4, short.json (the
@@ -30,6 +40,7 @@ qc.py checks the Short and writes qc.json (D77). take.json "skip": [Angle names]
   uv run render.py render TAKE_DIR      queue the Take's Short (made while the rig is closed)
   uv run render.py now TAKE_DIR         render in the foreground (testing; still waits for the rig)
   uv run render.py preview TAKE_DIR     the Short's mastered audio only -> <take>/preview.wav
+  uv run render.py cuts TAKE_DIR        three cuts for title / A-B tests -> <take>/cuts/{straight,hook,tab}.mp4
   uv run render.py keep|delete TAKE_DIR make the Take the Section's keeper / delete it
 """
 
@@ -52,6 +63,10 @@ SR = 48000  # the rig's rate: every part is decoded to it
 SIZE = (1080, 1920)  # tests make it smaller
 FPS = 60
 X264 = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]
+VAAPI_DEVICE = "/dev/dri/renderD128"
+VAAPI_MBPS = 24.0  # VBR target at 1080x1920 60 fps (scaled by area for other sizes); maxrate 1.5x (D101)
+ENCODER = os.environ.get("SHORTS_ENCODER", "auto")  # "auto" (VAAPI if it works, else x264), "vaapi", "x264"
+VIDEO_CODEC = os.environ.get("SHORTS_CODEC", "h264")  # or "hevc" (VAAPI only)
 AAC = ["-c:a", "aac", "-b:a", "320k", "-ar", "48000"]
 TARGET_LUFS, CEILING_DBTP = -14.0, -1.0
 LIMIT_DBFS = -1.5  # the limiter's ceiling at 4x the rate: true peak lands under CEILING_DBTP
@@ -65,6 +80,17 @@ FAST_ONSETS, SLOW_ONSETS, STEADY = 6.0, 2.0, 0.6  # DI onsets per second; steadi
 SYNC_SR, SYNC_MAX_LAG_S, SYNC_MIN_CONF = 16000, 10.0, 8.0  # confidence: correlation peak in noise sigmas
 RECORD_WINDOW_S, RECORD_MAX_LAG_S = 20.0, 3.0
 ROLES = ("fretboard", "picking", "wide")
+# the hook and the loop (D101)
+DEFAULT_OPTIONS = {"cut": "hook", "tab": "auto", "hook_rank": 0}
+HOOK_MIN_S, HOOK_AIM_S, HOOK_MAX_S = 1.0, 1.5, 2.0  # the cold open: whole beats, about this long
+HOOK_SKIP_S = 2.0   # never from the Short's own first 2 s: the Section plays right after the hook
+HOOK_TOL_S = 0.06   # a DI onset this close to one of the stem's (after the Take's median offset) is a hit
+LOOP_MIN_S = 4.0    # the Section after the hook runs at least this long before the downbeat it loops on
+XFADE_S = 0.05      # equal-power crossfade over each join and the loop seam
+# YouTube's Shorts player covers the edges with its buttons and words: keep the tab inside (px at 1080x1920;
+# the bottom and right are the larger of the organic measurements, the left and top Google's ad template)
+SAFE = {"left": 48, "top": 288, "right": 192, "bottom": 480}
+TAB_FONT = "Noto Sans Mono"
 PREFER = {"fretboard": ("fretboard", "picking", "wide"), "picking": ("picking", "fretboard", "wide"),
           "wide": ("wide", "fretboard", "picking")}
 
@@ -494,6 +520,187 @@ def phrase_features(bounds, di, rate=SR):
     return out
 
 
+# ---------------------------------------------------------------- the hook and the loop (D101)
+def options(info):
+    """The Short's render options: take.json "short" over DEFAULT_OPTIONS."""
+    o = {**DEFAULT_OPTIONS, **{k: v for k, v in (info.get("short") or {}).items() if v is not None}}
+    if o["cut"] not in ("hook", "plain"):
+        o["cut"] = DEFAULT_OPTIONS["cut"]
+    return o
+
+
+def _bar(downbeats):
+    import numpy as np
+    db_ = np.sort(np.asarray(downbeats, float))
+    return float(np.median(np.diff(db_))) if len(db_) > 2 else 0.0
+
+
+def hook_windows(downbeats, start, end):
+    """Candidate cold opens in Short time: whole beats HOOK_MIN_S-HOOK_MAX_S long (nearest HOOK_AIM_S),
+    starting on beat 1 or 3 of a bar; no grid: HOOK_AIM_S every 0.25 s. -> [(a, b)]."""
+    import numpy as np
+    bar = _bar(downbeats)
+    if bar > 0:
+        beat = bar / 4
+        ks = [k for k in range(1, 33) if HOOK_MIN_S - 1e-6 <= k * beat <= HOOK_MAX_S + 1e-6]
+        k = min(ks, key=lambda k: (abs(k * beat - HOOK_AIM_S), k)) if ks else max(1, int(round(HOOK_AIM_S / beat)))
+        length = k * beat
+        starts = sorted(float(d) + j * 2 * beat for d in downbeats for j in (0, 1))
+    else:
+        length = HOOK_AIM_S
+        starts = list(np.arange(start, end, 0.25))
+    return [(round(a, 4), round(a + length, 4)) for a in starts if a >= start - 1e-6 and a + length <= end + 1e-6]
+
+
+def rate_hooks(windows, di_onsets, expected=None, clips=(), levels=None, start=0.0, skip_s=HOOK_SKIP_S):
+    """Rank cold opens by what the Take played there: DI onsets per second, times the square of the
+    share of the Record's guitar notes (`expected`, Short time) the DI hit within HOOK_TOL_S, halved
+    where the DI clipped. Windows in the Short's first skip_s go last. levels: callable (a, b) -> dB,
+    the tie-break. -> [{"start", "end", "density", "expected", "hits", "missed", "share", "clipped", "score"}],
+    best first; the ones that overlap a better one come after every one that doesn't."""
+    import numpy as np
+    on = np.sort(np.asarray(di_onsets, float))
+    exp = None if expected is None else np.sort(np.asarray(expected, float))
+    off = 0.0
+    if exp is not None and len(exp) and len(on):
+        near = [on[int(np.argmin(np.abs(on - e)))] - e for e in exp]
+        near = [x for x in near if abs(x) <= 0.15]
+        off = float(np.median(near)) if near else 0.0
+    out = []
+    for a, b in windows:
+        n_on = int(np.count_nonzero((on >= a) & (on < b)))
+        r = {"start": a, "end": b, "density": round(n_on / max(b - a, 1e-6), 2), "expected": None, "hits": None,
+             "missed": None, "share": None, "clipped": any(a <= c < b for c in clips)}
+        if exp is not None:
+            e = exp[(exp + off >= a) & (exp + off < b)]
+            hits = int(sum(bool(len(on)) and float(np.min(np.abs(on - (x + off)))) <= HOOK_TOL_S for x in e))
+            share = hits / len(e) if len(e) else (0.5 if n_on else 0.0)
+            r.update(expected=int(len(e)), hits=hits, missed=int(len(e) - hits), share=round(share, 3))
+        else:
+            share = 1.0
+        r["score"] = round(r["density"] * share ** 2 * (0.5 if r["clipped"] else 1.0), 3)
+        r["level_db"] = round(levels(a, b), 1) if levels else 0.0
+        r["early"] = a < start + skip_s
+        out.append(r)
+    out.sort(key=lambda r: (r["early"], -r["score"], r["missed"] or 0, -r["level_db"], r["start"]))
+    best, rest = [], []
+    for r in out:
+        (rest if any(r["start"] < x["end"] and x["start"] < r["end"] for x in best) else best).append(r)
+    return best + rest
+
+
+def hook_plan(hook, downbeats, duration, first_guitar=0.0, longest=LONGEST_S, fps=FPS):
+    """The hook cut's timeline: the hook, then the Section from the last downbeat at or before its
+    first guitar note (a count-in bar is skipped), to the latest downbeat that keeps the whole under
+    `longest` (the Section's own end when it sits on one). Times on frames.
+    -> {"segments": [{"out", "src", "len"}], "start", "end", "duration"}."""
+    import numpy as np
+    fr = lambda t: round(round(float(t) * fps) / fps, 6)  # noqa: E731
+    h0, h1 = fr(hook["start"]), fr(hook["end"])
+    hl = fr(h1 - h0)
+    db_ = np.sort(np.asarray(downbeats, float))
+    tol = 1.0 / fps
+    a0 = 0.0
+    before = db_[(db_ <= first_guitar + 0.05) & (db_ > tol)] if len(db_) else []  # the bar the guitar comes in on
+    if first_guitar > 0.3 and len(before):
+        a0 = fr(before[-1])
+    if len(db_) > 2 and first_guitar > 0.3:  # a pickup late in its bar: from its beat, not two beats of nothing
+        beat = _bar(db_) / 4
+        if beat > 0 and first_guitar - a0 > 2 * beat + 0.05:
+            a0 = fr(a0 + np.floor((first_guitar + 0.05 - a0) / beat) * beat)
+    end = fr(duration)
+    if len(db_) > 2:
+        cands = [fr(t) for t in db_ if a0 + LOOP_MIN_S <= t <= duration + tol and hl + t - a0 <= longest + 1e-6]
+        if cands:
+            end = min(cands[-1], fr(duration))
+    if hl + end - a0 > longest:
+        end = fr(a0 + longest - hl)
+    segs = [{"out": 0.0, "src": h0, "len": hl}, {"out": hl, "src": a0, "len": fr(end - a0)}]
+    return {"segments": segs, "start": a0, "end": end, "duration": fr(hl + end - a0)}
+
+
+def src_of(segments, u):
+    """Short (output) time -> Section time through the cut's segments."""
+    for s in segments:
+        if s["out"] - 1e-9 <= u < s["out"] + s["len"] - 1e-9:
+            return s["src"] + u - s["out"]
+    s = segments[-1]
+    return s["src"] + u - s["out"]
+
+
+def splice(mix, segments, pad, rate=SR, xfade=XFADE_S, loop=True):
+    """The cut's sound from the Section's mix (Section time -pad at sample 0): each segment in turn,
+    an equal-power crossfade of `xfade` centred on each join, and (loop) the same over the seam where
+    the Short starts again: its last xfade/2 fades into the hook's lead-in, its first xfade/2 out of
+    the Section's continuation. -> float32 (n, ch)."""
+    import numpy as np
+    x = np.asarray(mix, np.float32)
+    n = int(round(sum(s["len"] for s in segments) * rate))
+    out = np.zeros((n, x.shape[1]), np.float32)
+    def at(src, k):  # k samples of the mix from Section time src, silence outside it
+        i = int(round((src + pad) * rate))
+        y = np.zeros((k, x.shape[1]), np.float32)
+        a, b = max(0, i), min(len(x), i + k)
+        if b > a:
+            y[a - i: b - i] = x[a:b]
+        return y
+    for s in segments:
+        i0 = int(round(s["out"] * rate))
+        k = min(int(round(s["len"] * rate)), n - i0)
+        out[i0: i0 + k] = at(s["src"], k)
+    h = int(round(xfade * rate / 2))
+    if h <= 0:
+        return out
+    ramp = (np.arange(2 * h) + 0.5) / (2 * h)
+    fin, fout = np.sin(ramp * np.pi / 2)[:, None], np.cos(ramp * np.pi / 2)[:, None]
+    joins = [(segments[i], segments[i + 1]) for i in range(len(segments) - 1)]
+    for a, b in joins:
+        j = int(round(b["out"] * rate))
+        lo, hi = max(0, j - h), min(n, j + h)
+        if hi - lo < 2 * h:
+            continue
+        out[lo:hi] = at(a["src"] + a["len"] - h / rate, 2 * h) * fout + at(b["src"] - h / rate, 2 * h) * fin
+    if loop and n > 4 * h:
+        last, first = segments[-1], segments[0]
+        tail = at(last["src"] + last["len"] - h / rate, 2 * h) * fout + at(first["src"] - h / rate, 2 * h) * fin
+        out[n - h:] = tail[:h]
+        out[:h] = tail[h:]
+    return out
+
+
+def seam_level_db(x, rate=SR, window_s=0.25):
+    """The loop seam's level jump: RMS dB of the last window_s against the first. -> dB (end - start)."""
+    import numpy as np
+    k = int(window_s * rate)
+    rms = lambda y: 20 * np.log10(np.sqrt(np.mean(np.asarray(y, np.float64) ** 2)) + 1e-9)  # noqa: E731
+    return round(float(rms(x[-k:]) - rms(x[:k])), 2)
+
+
+def out_downbeats(segments, downbeats):
+    """The Section's downbeats where the cut plays them (Short time), joins left out."""
+    out = []
+    for sg in segments:
+        for g in downbeats:
+            if sg["src"] + 1e-3 < g < sg["src"] + sg["len"] - 1e-3:
+                out.append(round(sg["out"] + g - sg["src"], 4))
+    return sorted(out)
+
+
+def loop_jump(x, downbeats_out, window_s, rate=SR):
+    """How much the level jumps where the Short starts again, against how much it jumps at its own
+    downbeats (music gets louder on a downbeat; a loop shouldn't more than that). Windows of
+    window_s (a beat) either side. -> {"seam_db": start - end, "downbeats_db": their median, "excess_db"}."""
+    import numpy as np
+    y = np.asarray(x, np.float64)
+    y = y.mean(axis=1) if y.ndim > 1 else y
+    k = max(1, int(window_s * rate))
+    lvl = lambda z: 20 * np.log10(np.sqrt(np.mean(z ** 2)) + 1e-9)  # noqa: E731
+    seam = float(lvl(y[:k]) - lvl(y[-k:]))
+    nat = [float(lvl(y[i: i + k]) - lvl(y[i - k: i])) for i in (int(round(t * rate)) for t in downbeats_out) if k <= i <= len(y) - k]
+    med = float(np.median(nat)) if nat else 0.0
+    return {"seam_db": round(seam, 2), "downbeats_db": round(med, 2), "excess_db": round(seam - med, 2), "downbeats": len(nat)}
+
+
 def bar_grid(section, song_start, duration):
     """Downbeats in Short time: studio_analysis's for the Record, else the Section's bpm counted
     from its first note, else none. -> (times, source).
@@ -577,14 +784,14 @@ def _cache_key(d, info, tl, backing, stem):
     return json.dumps([stats, consts])
 
 
-def _master(mix, work, rate=SR):
+def _master(mix, work, rate=SR, name="master.wav"):
     """Gain to TARGET_LUFS, then a limiter at 4x the rate to LIMIT_DBFS; one correction pass for what
     the limiter took. -> (path of the mastered WAV, its LUFS, its true peak, the gain used)."""
-    src = write_wav(work / "mix.wav", mix, rate)
+    src = write_wav(work / f"mix-{name}", mix, rate)
     lufs, _ = loudness(mix, rate=rate)
     if lufs == float("-inf"):
         raise RenderError("the mix is silent")
-    gain, out = TARGET_LUFS - lufs, work / "master.wav"
+    gain, out = TARGET_LUFS - lufs, work / name
     for _ in range(3):
         chain = (f"volume={gain:.3f}dB,aresample={rate * 4},"
                  f"alimiter=limit={db(LIMIT_DBFS):.5f}:level=disabled:attack=2:release=60:asc=1,aresample={rate}")
@@ -597,32 +804,45 @@ def _master(mix, work, rate=SR):
     return out, i, tp, gain
 
 
-def _mix(info, tl, warnings, work):
-    """Backing + Rig Print + Dry Blend over the Short, levelled and mastered. -> (master path, report)."""
+def _decode_padded(path, start, duration, channels, pad):
+    """decode() from start - pad for duration + 2 pad, silence where that runs before the file."""
+    import numpy as np
+    a = start - pad
+    x = decode(path, max(0.0, a), duration + 2 * pad - max(0.0, -a), channels)
+    if a < 0:
+        x = np.vstack([np.zeros((int(round(-a * SR)), channels), np.float32), x])
+    return x[: int(round((duration + 2 * pad) * SR))]
+
+
+def _mix_raw(info, tl, warnings, pad=0.0):
+    """Backing + Rig Print + Dry Blend over the Short, levelled (not mastered); `pad` s more on each
+    side (for the hook cut's crossfades), levels measured without it. -> (mix (n, 2), report)."""
     import numpy as np
     s = info["section"]
     backing = _backing_of(s)
     stem = studio.stems_dir(tl["song_id"]) / "guitar.flac"
     t0, dur, song0 = tl["take_start"], tl["duration"], tl["song_start"]
-    rig = decode(tl["audio"]["rig"], t0, dur, 2)
-    di = decode(tl["audio"]["di"], t0, dur, 1)[:, 0] if tl["audio"]["di"] else None
+    k0, n = int(round(pad * SR)), int(round(dur * SR))
+    body = lambda x: x[k0: k0 + n]  # noqa: E731
+    rig = _decode_padded(tl["audio"]["rig"], t0, dur, 2, pad)
+    di = _decode_padded(tl["audio"]["di"], t0, dur, 1, pad)[:, 0] if tl["audio"]["di"] else None
     # a Backing runs studio.stem_lag late against the Record the Take played along to (D60)
-    bk = decode(backing, song0 + studio.stem_lag(tl["song_id"]), dur, 2)
-    l_bk, _ = loudness(bk)
-    l_rig, _ = loudness(rig)
+    bk = _decode_padded(backing, song0 + studio.stem_lag(tl["song_id"]), dur, 2, pad)
+    l_bk, _ = loudness(body(bk))
+    l_rig, _ = loudness(body(rig))
     if l_rig == float("-inf"):
         raise RenderError("the Rig Print is silent over the Section")
     rep = {"backing": str(backing), "backing_lufs": round(l_bk, 2), "rig_print_lufs": round(l_rig, 2)}
     bus = rig.copy()
     if di is not None:
-        l_di, _ = loudness(di)
+        l_di, _ = loudness(body(di))
         if l_di > float("-inf"):
             g_dry = l_rig + DRY_BLEND_DB - l_di
             bus += (di * db(g_dry))[:, None]
             rep.update(di_lufs=round(l_di, 2), dry_blend_gain_db=round(g_dry, 2), dry_blend_db=DRY_BLEND_DB)
     else:
         warnings.append("no DI: no Dry Blend")
-    l_bus, _ = loudness(bus)
+    l_bus, _ = loudness(body(bus))
     if stem.is_file():
         l_stem, _ = loudness(decode(stem, song0, dur, 2))
         ratio, source = l_stem - l_bk, "guitar stem"
@@ -633,20 +853,31 @@ def _mix(info, tl, warnings, work):
     if not np.isfinite(ratio):
         ratio, source = RECORD_RATIO_FALLBACK_DB, "fallback (silent stem)"
     g_rig = l_bk + ratio + OVER_RECORD_DB - l_bus if np.isfinite(l_bk) else 0.0
-    mix = bk + bus * db(g_rig)
     rep.update(record_guitar_vs_backing_db=round(ratio, 2), ratio_source=source, over_record_db=OVER_RECORD_DB,
                guitar_vs_backing_db=round(ratio + OVER_RECORD_DB, 2), rig_gain_db=round(g_rig, 2))
-    master, i, tp, gain = _master(mix, work)
+    return bk + bus * db(g_rig), rep
+
+
+def _master_report(mix, work, name="master.wav"):
+    """_master, and the numbers short.json keeps about it. -> (path, report)."""
+    import numpy as np
+    master, i, tp, gain = _master(mix, work, name=name)
     m = decode(master, 0, None, 2)
     mono = m.mean(axis=1, keepdims=True)
     i_mono, _ = loudness(np.hstack([mono, mono]))
     spec = np.abs(np.fft.rfft(mono[:, 0].astype(np.float64))) ** 2
     freqs = np.fft.rfftfreq(len(mono), 1 / SR)
-    rep.update(master_gain_db=round(gain, 2), integrated_lufs=round(i, 2), true_peak_dbtp=round(tp, 2),
-               mono_sum_drop_db=round(i - i_mono, 2),
-               low_end_share=round(float(spec[freqs < 100].sum() / max(spec.sum(), 1e-12)), 4),
-               harmonics_for_phones="TODO: not done (plan: harmonics for low end phones can't play)")
-    return master, rep
+    return master, {"master_gain_db": round(gain, 2), "integrated_lufs": round(i, 2), "true_peak_dbtp": round(tp, 2),
+                    "mono_sum_drop_db": round(i - i_mono, 2),
+                    "low_end_share": round(float(spec[freqs < 100].sum() / max(spec.sum(), 1e-12)), 4),
+                    "harmonics_for_phones": "TODO: not done (plan: harmonics for low end phones can't play)"}
+
+
+def _mix(info, tl, warnings, work):
+    """Backing + Rig Print + Dry Blend over the Short, levelled and mastered. -> (master path, report)."""
+    mix, rep = _mix_raw(info, tl, warnings)
+    master, m = _master_report(mix, work)
+    return master, {**rep, **m}
 
 
 def mix_preview(take_dir):
@@ -767,59 +998,286 @@ def _angles(d, info, tl, warnings, work):
     return out
 
 
-def _encode(d, tl, cuts, angles, master, work, progress, rig_live, poll):
-    """One ffmpeg: each shot read from its Angle at the synced time, framed, at FPS; the mastered
-    audio; paused while the rig is live."""
+# ---------------------------------------------------------------- the encoder (D101)
+_VAAPI = {}
+
+
+def vaapi_ok(codec=None):
+    """Whether this machine encodes on the iGPU (VAAPI): a 0.1 s test encode, once per process."""
+    codec = codec or VIDEO_CODEC
+    if codec not in _VAAPI:
+        ok = Path(VAAPI_DEVICE).exists() and shutil.which("ffmpeg") is not None
+        if ok:
+            try:
+                r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-vaapi_device", VAAPI_DEVICE, "-f", "lavfi", "-i",
+                                    "testsrc2=s=128x128:r=30:d=0.1", "-vf", "format=nv12,hwupload", "-c:v", f"{codec}_vaapi",
+                                    "-f", "null", "-"], capture_output=True, timeout=30)
+                ok = r.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+        _VAAPI[codec] = ok
+    return _VAAPI[codec]
+
+
+def encoder(kind=None):
+    """"vaapi" or "x264": ENCODER, with "auto" = VAAPI where it works."""
+    kind = kind or ENCODER
+    if kind == "auto":
+        return "vaapi" if vaapi_ok() else "x264"
+    return kind
+
+
+def video_args(kind, size=None):
+    """-> (args before the inputs, filters after the picture, codec args) for an encoder."""
+    if kind != "vaapi":
+        return [], "", list(X264)
+    w, h = size or SIZE
+    mbps = max(1.0, VAAPI_MBPS * w * h / (1080 * 1920))
+    return (["-vaapi_device", VAAPI_DEVICE], ",format=nv12,hwupload",
+            ["-c:v", f"{VIDEO_CODEC}_vaapi", "-rc_mode", "VBR", "-b:v", f"{mbps:.2f}M", "-maxrate", f"{1.5 * mbps:.2f}M",
+             "-g", str(2 * FPS)])
+
+
+# ---------------------------------------------------------------- the tab overlay (D101)
+def _ass_color(rgb, alpha=0):
+    r, g, b = rgb
+    return f"&H{alpha:02X}{b:02X}{g:02X}{r:02X}"
+
+
+def _ass_time(t):
+    cs = int(round(max(0.0, t) * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def _ass_text(text):
+    return str(text).replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def tab_layout(size=None):
+    """Where the tab strip sits in the frame: inside SAFE (scaled to `size`), its bottom on the safe
+    area's bottom. -> {"x0", "x1", "y0", "y1", "rows" (y of strings 1..7), "x_left", "x_right", "x_now",
+    "font", "gap", "bar_y", "bar_h", "caption_y", "k"}."""
+    w, h = size or SIZE
+    k = w / 1080
+    gap, font, pad, bar_h = 44 * k, 44 * k, 28 * k, 10 * k
+    x0, x1 = SAFE["left"] * k, w - SAFE["right"] * k
+    y1 = h - SAFE["bottom"] * k
+    y0 = y1 - (6 * gap + 2 * pad + bar_h + 12 * k)
+    rows = [y0 + pad + i * gap for i in range(7)]
+    x_left = x0 + 52 * k
+    x_right = x1 - 16 * k
+    return {"k": k, "x0": x0, "x1": x1, "y0": y0, "y1": y1, "rows": rows, "x_left": x_left, "x_right": x_right,
+            "x_now": x_left + 0.24 * (x_right - x_left), "font": font, "gap": gap, "bar_h": bar_h,
+            "bar_y": y1 - bar_h - 8 * k, "caption_y": y0 - 12 * k}
+
+
+def tab_speed(notes, lay):
+    """Pixels per second, so two notes on one string never touch (the 10th percentile of the gaps
+    between a string's notes gets 1.4 fret widths), within 170-460 px/s at 1080 wide."""
+    import numpy as np
+    gaps = []
+    for st in range(1, 8):
+        ts = sorted(float(n["t"]) for n in notes if n.get("string") == st)
+        gaps += [b - a for a, b in zip(ts, ts[1:]) if b - a > 0.01]
+    k = lay["k"]
+    if not gaps:
+        return 260 * k
+    need = 1.4 * 1.2 * lay["font"] / max(float(np.percentile(gaps, 10)), 1e-3)
+    return float(min(460 * k, max(170 * k, need)))
+
+
+def tab_ass(notes, segments, duration, caption, sub="", size=None, loop=False):
+    """The tab strip as an ASS script (libass burns it in): a dark strip with the seven strings
+    (e B G D A E B), each note's fret scrolling right to left through a now-line (gold as it's
+    played, then grey), the song and artist over it and a progress bar under it. notes: [{"t" (Section
+    time), "string" 1-7, "fret", "tech"}]; segments: the cut's (out, src, len): a note is drawn where
+    the Short plays it (once per segment that holds it), so the next segment's notes scroll in
+    before its cut; loop: the hook's notes scroll in before the end too, and the last notes trail
+    out at the start. -> (script text, {"events", "px_per_s"})."""
+    w, h = size or SIZE
+    lay = tab_layout(size)
+    k = lay["k"]
+    pps = tab_speed(notes, lay)
+    ahead, behind = (lay["x_right"] - lay["x_now"]) / pps, (lay["x_now"] - lay["x_left"]) / pps
+    white, gold, grey, red = (245, 245, 245), (255, 200, 40), (150, 150, 150), (255, 77, 77)
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Draw,{TAB_FONT},20,{_ass_color(white)},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 255)},0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Fret,{TAB_FONT},{lay['font']:.1f},{_ass_color(white)},{_ass_color(white)},{_ass_color((16, 16, 20), 0x10)},{_ass_color((0, 0, 0), 255)},-1,0,0,0,100,100,0,0,3,{3 * k:.1f},0,5,0,0,0,1
+Style: Name,{TAB_FONT},{0.72 * lay['font']:.1f},{_ass_color((170, 170, 170))},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 255)},-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: Caption,{TAB_FONT},{50 * k:.1f},{_ass_color(white)},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 0x40)},-1,0,0,0,100,100,0,0,1,{3.5 * k:.1f},{1.5 * k:.1f},1,0,0,0,1
+Style: Sub,{TAB_FONT},{36 * k:.1f},{_ass_color((255, 210, 90))},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 0x40)},-1,0,0,0,100,100,0,0,1,{3 * k:.1f},0,1,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    end = _ass_time(duration + 0.05)
+    ev = []
+
+    def rect(x, y, rw, rh, color, alpha=0, layer=0, extra=""):
+        ev.append(f"Dialogue: {layer},{_ass_time(0)},{end},Draw,,0,0,0,,{{\\an7\\pos({x:.1f},{y:.1f})\\1c{_ass_color(color)[4:]}"
+                  f"\\1a&H{alpha:02X}&{extra}\\p1}}m 0 0 l {rw:.1f} 0 {rw:.1f} {rh:.1f} 0 {rh:.1f}{{\\p0}}")
+    x0, x1, y0, y1 = lay["x0"], lay["x1"], lay["y0"], lay["y1"]
+    rect(x0, y0, x1 - x0, y1 - y0, (10, 10, 14), 0x38)
+    for i, y in enumerate(lay["rows"]):
+        rect(lay["x_left"] - 6 * k, y - k, lay["x_right"] - lay["x_left"] + 12 * k, 2 * k, (200, 200, 200), 0x70, 1)
+        ev.append(f"Dialogue: 2,{_ass_time(0)},{end},Name,,0,0,0,,{{\\an5\\pos({x0 + 24 * k:.1f},{y:.1f})}}{'eBGDAEB'[i]}")
+    rect(lay["x_now"] - 2.5 * k, y0 + 8 * k, 5 * k, lay["rows"][-1] - y0 + 10 * k, red, 0x10, 4)
+    bx0, bx1, by, bh = x0 + 10 * k, x1 - 10 * k, lay["bar_y"], lay["bar_h"]
+    rect(bx0, by, bx1 - bx0, bh, (255, 255, 255), 0xB0, 1)
+    rect(bx0, by, bx1 - bx0, bh, red, 0, 2,
+         f"\\clip({bx0:.0f},{by:.0f},{bx0 + 1:.0f},{by + bh:.0f})\\t(0,{int(duration * 1000)},\\clip({bx0:.0f},{by:.0f},{bx1:.0f},{by + bh:.0f}))")
+    if caption:
+        ev.append(f"Dialogue: 3,{_ass_time(0)},{end},Caption,,0,0,0,,{{\\an1\\pos({x0 + 4 * k:.1f},{lay['caption_y']:.1f})}}"
+                  f"{_ass_text(caption)}" + (f"{{\\rSub}}  {_ass_text(sub)}" if sub else ""))
+    played = []  # (Short time, note) for every note the cut plays
+    for sg in segments:
+        u0, s0, L = float(sg["out"]), float(sg["src"]), float(sg["len"])
+        for n in notes:
+            if 1 <= int(n.get("string") or 0) <= 7 and int(n.get("fret", -1)) >= 0 and s0 - 1e-6 <= float(n["t"]) < s0 + L - 1e-6:
+                played.append((u0 + float(n["t"]) - s0, n))
+    if loop:
+        played += [(u + duration, n) for u, n in played if u < ahead] + [(u - duration, n) for u, n in played if u > duration - behind]
+    n_ev = 0
+    for un, n in sorted(played, key=lambda x: x[0]):
+        st, fret = int(n["string"]), int(n["fret"])
+        a, b = round(max(0.0, un - ahead), 2), round(min(duration, un + behind), 2)
+        if b - a < 0.02:
+            continue
+        x = lambda u: lay["x_now"] + (un - u) * pps  # noqa: E731
+        y = lay["rows"][st - 1]
+        cross = int(round((un - a) * 1000))
+        tags = f"\\an5\\move({x(a):.1f},{y:.1f},{x(b):.1f},{y:.1f})"
+        if 0 <= cross <= (b - a) * 1000:
+            tags += (f"\\t({cross},{cross + 60},\\1c{_ass_color(gold)[4:]}\\fscx118\\fscy118)"
+                     f"\\t({cross + 220},{cross + 380},\\1c{_ass_color(grey)[4:]}\\fscx100\\fscy100)")
+        elif cross < 0:
+            tags += f"\\1c{_ass_color(grey)[4:]}"
+        ev.append(f"Dialogue: 3,{_ass_time(a)},{_ass_time(b)},Fret,,0,0,0,,{{{tags}}}{fret}{_ass_text(n.get('tech') or '')}")
+        n_ev += 1
+    return head + "\n".join(ev) + "\n", {"events": n_ev, "px_per_s": round(pps, 1)}
+
+
+def tab_for(info, tl, grid, opts, warnings):
+    """The tab the overlay draws: NOTES' notes for the Section (the owner's corrections over the
+    transcription) in Section time, the share of its bars checked by ear, and the caption. None when
+    the tab is off, or "auto" and the song isn't transcribed."""
+    want = opts.get("tab", "auto")
+    if want in (False, "off", 0, None):
+        return None
+    import notes as notes_mod
+    s = info["section"]
+    try:
+        song_id = notes_mod.song_of(s)
+        sn = notes_mod.section_notes(s, song_id=song_id)
+        c = notes_mod.load_corrections(song_id)
+    except Exception as e:  # noqa: BLE001 - no tab is never a failed render
+        sn, c = None, {}
+        if want is True or want == "on":
+            warnings.append(f"no tab: {e}")
+    if not sn or not sn["notes"]:
+        if want is True or want == "on":
+            warnings.append("no tab: the song isn't transcribed (NOTES)")
+        return None
+    s0 = tl["song_start"]
+    notes = [{"t": round(float(n["t"]) - s0, 4), "string": n["string"], "fret": n["fret"], "tech": n.get("tech") or ""}
+             for n in sn["notes"] if n.get("string") and n.get("fret", -1) >= 0]
+    bars = [g for g in grid if -0.05 <= g < tl["duration"] - 0.5]
+    first, end = float(s.get("first_note", s["cue"])), float(s["end"])
+    verified = [v for v in (c.get("verified") or []) if first - 0.05 <= float(v) < end]
+    caption, sub = s.get("name") or "", ""
+    try:
+        import youtube
+        m = youtube.metadata(s, youtube.record_tags(s.get("record", "")))
+        caption, sub = f"{m['song']} · {m['artist']}", (m.get("part") or "")
+    except Exception:  # noqa: BLE001 - untagged Records still get a tab, captioned with the Section's name
+        pass
+    return {"notes": notes, "caption": caption, "sub": sub, "bars": max(1, len(bars)),
+            "verified": min(len(verified), max(1, len(bars))), "song_id": song_id}
+
+
+# ---------------------------------------------------------------- the encode
+def _encode(d, tl, shots, angles, master, work, progress, rig_live, poll, duration=None, overlay=None,
+            out_name="short.mp4", kind=None):
+    """One ffmpeg: each shot (out start, out end, Angle, Section time of its start) read from its Angle
+    at the synced time, framed, at FPS; the tab burnt in (overlay: an ASS file); the mastered audio;
+    paused while the rig is live. VAAPI falls back to x264 if the GPU encode fails.
+    -> (path, the encoder that made it)."""
+    duration = tl["duration"] if duration is None else duration
+    kind = encoder(kind)
     args, chains = [], []
-    for i, (a, b, name) in enumerate(cuts):
+    for i, (a, b, name, src) in enumerate(shots):
         ang = angles[name]
-        ft = tl["take_start"] + a - ang["offset"]  # the Angle's file time
+        ft = tl["take_start"] + src - ang["offset"]  # the Angle's file time
         frames = int(round((b - a) * FPS))
         # after -ss X a frame's pts is (file time - X); the shot wants (file time - ft): shift by X - ft
         # (> 0 only when the shot starts before the Angle's file); fps pads the start with the first frame
         args += ["-ss", f"{max(ft, 0):.4f}", "-t", f"{(b - a) + 0.5:.4f}", "-i", ang["path"]]
         chains.append(f"[{i}:v:0]setpts=PTS+{max(ft, 0) - ft:.4f}/TB,{picture(ang['spec'])},"
                       f"fps={FPS}:start_time=0,trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]")
-    n = len(cuts)
-    graph = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]"
-    out = work / "short.mp4"
-    cmd = ["nice", "-n", "19", "ionice", "-c3", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-           "-progress", str(work / "progress.txt"), *args, "-i", str(master), "-filter_complex", graph,
-           "-map", "[v]", "-map", f"{n}:a:0", "-r", str(FPS), *X264, *AAC, "-t", f"{tl['duration']:.4f}",
-           "-movflags", "+faststart", str(out)]
-    (work / "progress.txt").unlink(missing_ok=True)
+    n = len(shots)
+    graph = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0"
+    if overlay:
+        rel = os.path.relpath(overlay, d).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        graph += f",ass=filename={rel}"
+    out = work / out_name
 
-    def tick(paused):
-        try:
-            done = re.findall(r"out_time_us=(\d+)", (work / "progress.txt").read_text())
-            f = int(done[-1]) / 1e6 / tl["duration"] if done else 0.0
-        except (OSError, ValueError):
-            f = 0.0
-        progress(0.3 + 0.65 * min(1.0, f), "paused: the rig is live" if paused else "encoding")
-    with (work / "ffmpeg.log").open("w+b") as log:
-        proc = studio.pausable(cmd, log, d, tick, rig_live=rig_live, poll=poll)
+    def run(kind):
+        pre, tail, codec = video_args(kind)
+        cmd = ["nice", "-n", "19", "ionice", "-c3", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+               "-progress", str(work / "progress.txt"), *pre, *args, "-i", str(master), "-filter_complex", graph + tail + "[v]",
+               "-map", "[v]", "-map", f"{n}:a:0", "-r", str(FPS), *codec, *AAC, "-t", f"{duration:.4f}",
+               "-movflags", "+faststart", str(out)]
+        (work / "progress.txt").unlink(missing_ok=True)
+
+        def tick(paused):
+            try:
+                done = re.findall(r"out_time_us=(\d+)", (work / "progress.txt").read_text())
+                f = int(done[-1]) / 1e6 / duration if done else 0.0
+            except (OSError, ValueError):
+                f = 0.0
+            progress(0.3 + 0.65 * min(1.0, f), "paused: the rig is live" if paused else "encoding")
+        with (work / "ffmpeg.log").open("w+b") as log:
+            return studio.pausable(cmd, log, d, tick, rig_live=rig_live, poll=poll)
+    proc = run(kind)
+    if proc.returncode and kind == "vaapi":
+        kind = "x264"
+        proc = run(kind)
     if proc.returncode:
         tail = (work / "ffmpeg.log").read_bytes()[-600:].decode(errors="replace").strip()
         raise RenderError(f"the encode failed ({proc.returncode}): {tail.splitlines()[-1] if tail else ''}")
-    return out
+    return out, kind
 
 
-def _thumb(d, tl, cuts, angles, master, work):
-    """A frame from the Wide or Fretboard Angle at the Short's loudest moment."""
+def _thumb(d, tl, shots, angles, master, work, at=None, out=None, segments=None):
+    """A frame from the Wide or Fretboard Angle at `at` (Short time; the hook's middle), else the
+    Short's loudest moment."""
     import numpy as np
-    m = decode(master, 0, None, 1)[:, 0]
-    hop = SR // 10
-    n = len(m) // hop
-    env = np.sqrt((m[: n * hop].reshape(n, hop).astype(np.float64) ** 2).mean(axis=1)) if n else np.zeros(1)
-    env = np.convolve(env, np.ones(4) / 4, mode="same")
-    t = min((int(np.argmax(env)) + 0.5) * hop / SR, tl["duration"] - 1.0 / FPS)
-    showing = next((c for c in cuts if c[0] <= t < c[1]), cuts[-1])[2]
-    covers = [a for a in angles.values() if a.get("used") and a["start"] <= t <= a["end"]]
+    duration = shots[-1][1]
+    if at is None:
+        m = decode(master, 0, None, 1)[:, 0]
+        hop = SR // 10
+        n = len(m) // hop
+        env = np.sqrt((m[: n * hop].reshape(n, hop).astype(np.float64) ** 2).mean(axis=1)) if n else np.zeros(1)
+        env = np.convolve(env, np.ones(4) / 4, mode="same")
+        at = (int(np.argmax(env)) + 0.5) * hop / SR
+    t = min(at, duration - 1.0 / FPS)
+    shot = next((c for c in shots if c[0] <= t < c[1]), shots[-1])
+    src = shot[3] + t - shot[0]
+    showing = shot[2]
+    covers = [a for a in angles.values() if a.get("used") and a["start"] <= src <= a["end"]]
     order = lambda a: (0 if a["name"] == showing and a["role"] in ("wide", "fretboard") else  # noqa: E731
                        1 + ("wide", "fretboard", "picking").index(a["role"]) if a["role"] in ROLES else 4)
     ang = min(covers, key=order) if covers else angles[showing]
-    ft = max(0.0, tl["take_start"] + t - ang["offset"])
-    out = d / "thumb.jpg"
+    ft = max(0.0, tl["take_start"] + src - ang["offset"])
+    out = out or d / "thumb.jpg"
     subprocess.run(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{ft:.4f}", "-i", ang["path"],
                     "-frames:v", "1", "-vf", picture(ang['spec']), "-q:v", "3", str(work / "thumb.jpg")],
                    check=True, capture_output=True, timeout=120)
@@ -833,11 +1291,13 @@ def _wait_rig(rig_live, poll, progress, at):
         time.sleep(poll)
 
 
-def render(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, poll=5.0):
-    """Make the Take's Short: <take>/short.mp4, short.json (this report) and thumb.jpg. Waits while
-    the rig is live; the encode is paused (SIGSTOP) whenever it goes live. -> the report."""
+def render(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, poll=5.0, cuts=False):
+    """Make the Take's Short: <take>/short.mp4, short.json (this report) and thumb.jpg (and, with
+    cuts, the three test cuts under <take>/cuts/). Waits while the rig is live; the encode is paused
+    (SIGSTOP) whenever it goes live. -> the report."""
     d = _take_dir(take_dir)
     info = _info(d)
+    cuts = cuts or bool((info.get("short") or {}).get("cuts"))
     _wait_rig(rig_live, poll, progress, 0.0)
     progress(0.02, "mixing")
     wav, tl, audio_rep, warnings = _preview(d)
@@ -847,7 +1307,7 @@ def render(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live,
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     try:
-        report = _render(d, info, Path(wav), tl, audio_rep, warnings, work, progress, rig_live, poll)
+        report = _render(d, info, Path(wav), tl, audio_rep, warnings, work, progress, rig_live, poll, cuts)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     report["qc"] = check_short(d, report, progress, rig_live, poll)
@@ -868,7 +1328,88 @@ def check_short(d, report, progress=lambda f, note="": None, rig_live=studio.rig
     return {"ok": bool(q.get("ok")), "problems": list(q.get("problems") or [])}
 
 
-def _render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, poll):
+def _clip_times(x, rate=SR, level=0.998, run=3):
+    import numpy as np
+    hot = np.abs(np.asarray(x)) >= level
+    if not hot.any():
+        return []
+    dd = np.diff(np.concatenate([[0], hot.astype(np.int8), [0]]))
+    a, b = np.flatnonzero(dd == 1), np.flatnonzero(dd == -1)
+    return [i / rate for i, j in zip(a, b) if j - i >= run]
+
+
+def _plain(grid, dur, di, usable, angles, warnings):
+    bounds = phrases(grid, 0.0, dur)
+    bounds = [(round(a * FPS) / FPS, round(b * FPS) / FPS) for a, b in bounds]
+    feats = phrase_features(bounds, di)
+    for i, p in enumerate(feats):
+        p["role"] = role_for(p, i, len(feats))
+    cuts = cut_list(feats, [{k: a[k] for k in ("name", "role", "start", "end")} for a in usable])
+    shots = [(round(a * FPS) / FPS, round(b * FPS) / FPS, n, round(a * FPS) / FPS) for a, b, n in cuts]
+    return {"kind": "plain", "segments": [{"out": 0.0, "src": 0.0, "len": dur}], "shots": shots, "phrases": feats,
+            "duration": dur, "start": 0.0, "end": dur}
+
+
+def first_sound(di, di_on, rate=SR, rel_db=-20.0, block_s=0.01):
+    """When the guitar first plays: its first onset, or sooner where the DI is already within rel_db of its
+    loud level (an onset detector can't see a note struck at the very first sample). -> s."""
+    import numpy as np
+    first = float(di_on[0]) if len(di_on) else 0.0
+    x = np.asarray(di, np.float64)
+    hop = max(1, int(rate * block_s))
+    n = len(x) // hop
+    if n:
+        rms = np.sqrt((x[: n * hop].reshape(n, hop) ** 2).mean(axis=1))
+        hit = np.flatnonzero(rms >= max(float(np.percentile(rms, 95)), 1e-7) * 10 ** (rel_db / 20))
+        if len(hit):
+            first = min(first, float(hit[0]) * block_s)
+    return first
+
+
+def _hook_cut(hook, grid, dur, di, di_on, usable, angles):
+    """The hook cut: the hook on the closest Angle there is (it opens on the hands), then the
+    Section's own edit from plan["start"] to plan["end"], shifted to follow it."""
+    plan = hook_plan(hook, grid, dur, first_sound(di, di_on))
+    h, sec = plan["segments"]
+    cover = [a for a in usable if a["start"] <= h["src"] + 1.0 / FPS and a["end"] >= h["src"] + h["len"] - 1.0 / FPS] or usable
+    rank = {"fretboard": 0, "picking": 1, "wide": 2}
+    first = min(cover, key=lambda a: (rank.get(a["role"], 3), a["name"]))
+    bounds = phrases(grid, sec["src"], sec["src"] + sec["len"])
+    bounds = [(round(a * FPS) / FPS, round(b * FPS) / FPS) for a, b in bounds]
+    feats = phrase_features(bounds, di)
+    for i, p in enumerate(feats):
+        p["role"] = role_for(p, i, len(feats))
+    cuts = cut_list(feats, [{k: a[k] for k in ("name", "role", "start", "end")} for a in usable])
+    shift = h["len"] - sec["src"]
+    fr = lambda t: round(t * FPS) / FPS  # noqa: E731
+    shots = [(0.0, fr(h["len"]), first["name"], fr(h["src"]))]
+    shots += [(fr(a + shift), fr(b + shift), n, fr(a)) for a, b, n in cuts]
+    return {"kind": "hook", "segments": plan["segments"], "shots": shots, "phrases": feats, "duration": plan["duration"],
+            "start": plan["start"], "end": plan["end"], "hook": hook, "grid": [float(g) for g in grid]}
+
+
+def _master_for(cut, info, tl, work, cache):
+    """The cut's mastered sound: the plain cut's is preview.wav; the hook cut's is spliced from the
+    Section's mix (crossfaded joins and loop seam) and mastered again. -> (path, its numbers)."""
+    if cut["kind"] == "plain":
+        return cache["plain"], {}
+    key = json.dumps(cut["segments"])
+    if key not in cache:
+        if "raw" not in cache:
+            cache["raw"] = _mix_raw(info, tl, [], pad=XFADE_S)[0]
+        y = splice(cache["raw"], cut["segments"], XFADE_S)
+        path, rep = _master_report(y, work, f"hook-{len(cache)}.wav")
+        m = decode(path, 0, None, 2)
+        bar = _bar(cut["grid"]) if len(cut.get("grid", [])) > 2 else 0.0
+        rep["seam_level_db"] = seam_level_db(m)
+        rep["loop_jump"] = loop_jump(m, out_downbeats(cut["segments"], cut.get("grid", [])), bar / 4 if bar else 0.25)
+        cache[key] = (path, rep)
+    return cache[key]
+
+
+def _render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, poll, want_cuts=False):
+    import numpy as np
+    opts = options(info)
     _wait_rig(rig_live, poll, progress, 0.15)
     progress(0.15, "syncing the Angles")
     angles = _angles(d, info, tl, warnings, work)
@@ -877,24 +1418,46 @@ def _render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, 
         raise RenderError("no Angle to show (all dropped, missing or outside the Section)")
     s = info["section"]
     grid, grid_source = bar_grid(s, tl["song_start"], tl["duration"])
-    bounds = phrases(grid, 0.0, tl["duration"])
-    bounds = [(round(a * FPS) / FPS, round(b * FPS) / FPS) for a, b in bounds]
     di_path = tl["audio"]["di"] or tl["audio"]["rig"]
     di = decode(di_path, tl["take_start"], tl["duration"], 1)[:, 0]
-    feats = phrase_features(bounds, di)
-    for i, p in enumerate(feats):
-        p["role"] = role_for(p, i, len(feats))
-    cuts = cut_list(feats, [{k: a[k] for k in ("name", "role", "start", "end")} for a in usable])
-    cuts = [(round(a * FPS) / FPS, round(b * FPS) / FPS, n) for a, b, n in cuts]
-    for a, b, name in cuts:
+    plain = _plain(grid, tl["duration"], di, usable, angles, warnings)
+    # the hooks: the DI's notes against the Record's guitar stem over the Section
+    progress(0.2, "finding the hook")
+    di_on = onsets(di)
+    stem = studio.stems_dir(tl["song_id"]) / "guitar.flac"
+    expected = None
+    if stem.is_file():
+        try:
+            expected = onsets(decode(stem, tl["song_start"], tl["duration"], 1)[:, 0])
+        except RenderError:
+            expected = None
+
+    def level(a, b):
+        seg = di[int(a * SR): int(b * SR)].astype(np.float64)
+        return float(20 * np.log10(np.sqrt(np.mean(seg ** 2)) + 1e-9)) if len(seg) else -120.0
+    hooks = rate_hooks(hook_windows(grid, 0.0, tl["duration"]), di_on, expected, _clip_times(di), level)
+    cut = plain
+    if opts["cut"] == "hook":
+        if hooks and not hooks[0]["early"]:
+            k = min(int(opts.get("hook_rank") or 0), len(hooks) - 1)
+            cut = _hook_cut(hooks[k], grid, tl["duration"], di, di_on, usable, angles)
+            if cut["duration"] < LOOP_MIN_S + HOOK_MIN_S:
+                cut = plain
+        if cut is plain:
+            warnings.append("no hook: the Section is too short for one past its first 2 s; rendered straight")
+    for a, b, name, src in cut["shots"]:
         ang = angles[name]
-        if ang["start"] > a + 1.0 / FPS or ang["end"] < b - 1.0 / FPS:
-            warnings.append(f"the {name} Angle doesn't cover {a:.2f}-{b:.2f} s: its edge frame is held")
+        if ang["start"] > src + 1.0 / FPS or ang["end"] < src + (b - a) - 1.0 / FPS:
+            warnings.append(f"the {name} Angle doesn't cover {src:.2f}-{src + b - a:.2f} s: its edge frame is held")
+    tab = tab_for(info, tl, grid, opts, warnings)
+    cache = {"plain": master}
     _wait_rig(rig_live, poll, progress, 0.3)
     progress(0.3, "encoding")
-    made = _encode(d, tl, cuts, angles, master, work, progress, rig_live, poll)
+    made, used, tab_rep = _make(d, tl, cut, tab, angles, info, work, cache, progress, rig_live, poll, "short.mp4")
     progress(0.96, "the thumbnail")
-    thumb = _thumb(d, tl, cuts, angles, master, work)
+    cut_master, cut_rep = _master_for(cut, info, tl, work, cache)
+    hook_mid = (cut["shots"][0][0] + cut["shots"][0][1]) / 2 if cut["kind"] == "hook" else None
+    thumb = _thumb(d, tl, cut["shots"], angles, cut_master, work, at=hook_mid)
     final_i, final_tp = loudness(path=made)
     if final_tp > CEILING_DBTP:
         warnings.append(f"the AAC's true peak is {final_tp:.2f} dBTP (over {CEILING_DBTP})")
@@ -902,25 +1465,104 @@ def _render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, 
     report = {
         "take": str(d), "short": str(d / "short.mp4"), "thumb": str(d / "thumb.jpg"), "report": str(d / "short.json"),
         "rendered": time.strftime("%Y-%m-%d %H:%M:%S"), "section": s.get("id") or d.parent.name, "name": s.get("name"),
-        "duration": tl["duration"], "frames": tl["frames"], "size": list(SIZE), "fps": FPS,
+        "duration": cut["duration"], "frames": int(round(cut["duration"] * FPS)), "size": list(SIZE), "fps": FPS,
         "timeline": {k: v for k, v in tl.items() if k != "audio"},
         "bar_grid": grid_source,
-        "cuts": [{"start": round(a, 4), "end": round(b, 4), "angle": n, "role": angles[n]["role"]} for a, b, n in cuts],
-        "phrases": feats,
+        "options": opts,
+        "cut": {"kind": cut["kind"], "segments": cut["segments"], "start": cut["start"], "end": cut["end"],
+                "hook": cut.get("hook"), "hooks": hooks[:3], "xfade_s": XFADE_S if cut["kind"] == "hook" else 0.0,
+                "loop": cut["kind"] == "hook", "master": cut_rep,
+                "grid": [round(float(g), 4) for g in grid if -0.01 <= g <= tl["duration"] + 0.01]},
+        "cuts": [{"start": round(a, 4), "end": round(b, 4), "angle": n, "role": angles[n]["role"], "src": round(src, 4)}
+                 for a, b, n, src in cut["shots"]],
+        "phrases": cut["phrases"],
         "angles": {n: {k: a.get(k) for k in ("role", "used", "reason", "offset", "video_start", "confidence", "method", "ref",
                                                         "start", "end")
                        if a.get(k) is not None} for n, a in angles.items()},
         "audio": audio_rep, "loudness": {"integrated_lufs": round(final_i, 2), "true_peak_dbtp": round(final_tp, 2),
-                                          "mono_sum_drop_db": audio_rep["mono_sum_drop_db"],
-                                          "low_end_share": audio_rep["low_end_share"], "measured_on": "short.mp4 (AAC)"},
+                                          "mono_sum_drop_db": cut_rep.get("mono_sum_drop_db", audio_rep["mono_sum_drop_db"]),
+                                          "low_end_share": cut_rep.get("low_end_share", audio_rep["low_end_share"]),
+                                          "measured_on": "short.mp4 (AAC)"},
+        "encoder": {"kind": used, "codec": VIDEO_CODEC if used == "vaapi" else "h264"},
+        "tab": tab_rep,
         "thumbnail": thumb, "warnings": warnings,
         "todo": ["harmonics for phones (plan: low end phones can't play gets harmonics)", "car/subwoofer curve check"],
     }
+    if want_cuts:
+        progress(0.96, "the three cuts")
+        report["test_cuts"] = _test_cuts(d, tl, plain, hooks, grid, di, di_on, usable, angles, tab, info, work, cache,
+                                         progress, rig_live, poll, (cut, d / "short.mp4", tab_rep is not None))
     tmp = d / ".short.json.tmp"
     tmp.write_text(json.dumps(report, indent=1) + "\n")
     tmp.replace(d / "short.json")
     progress(0.97, "checking the Short")
     return report
+
+
+def _make(d, tl, cut, tab, angles, info, work, cache, progress, rig_live, poll, out_name):
+    """One cut encoded (its master, its tab overlay). -> (path, encoder, tab report or None)."""
+    master, _ = _master_for(cut, info, tl, work, cache)
+    overlay, tab_rep = None, None
+    if tab:
+        text, rep = tab_ass(tab["notes"], cut["segments"], cut["duration"], tab["caption"], tab.get("sub", ""),
+                            loop=cut["kind"] == "hook")
+        overlay = work / f"{Path(out_name).stem}.ass"
+        overlay.write_text(text)
+        tab_rep = {**rep, "caption": tab["caption"], "sub": tab.get("sub", ""), "bars": tab["bars"],
+                   "verified": tab["verified"], "layout": {k: round(v, 1) for k, v in tab_layout().items() if k != "rows"}}
+    path, used = _encode(d, tl, cut["shots"], angles, master, work, progress, rig_live, poll, cut["duration"], overlay,
+                         out_name)
+    return path, used, tab_rep
+
+
+TEST_CUTS = (("straight", "plain", False), ("hook", "hook", False), ("tab", "hook", True))
+
+
+def titles(section):
+    """Three titles for YouTube Studio's title test (the song's tags, else the Section's name)."""
+    try:
+        import youtube
+        m = youtube.metadata(section, youtube.record_tags(section.get("record", "")))
+    except Exception:  # noqa: BLE001
+        name = section.get("name") or "this"
+        return [name, f"{name} on a seven-string", f"Can I play {name}?"]
+    part = f" {m['part'].lower()}" if m.get("part") else ""
+    who = section.get("guitarist") or m["artist"]
+    return [m["title"], f"{m['song']}{part} on a seven-string", f"Can I play {who}'s {m['song']}{part}?"]
+
+
+def _test_cuts(d, tl, plain, hooks, grid, di, di_on, usable, angles, tab, info, work, cache, progress, rig_live, poll, main):
+    """Three cuts of the Short for A/B and title tests (D101): straight (D58's), hook-first, and
+    hook-first with the tab. The one the main Short already is gets hard-linked, not encoded again.
+    -> {"dir", "cuts": [{"name", "file", "thumb", "duration", "encoder", "wall_s"}], "titles"}."""
+    out_dir = d / "cuts"
+    out_dir.mkdir(exist_ok=True)
+    hook = _hook_cut(hooks[0], grid, tl["duration"], di, di_on, usable, angles) if hooks and not hooks[0]["early"] else None
+    main_cut, main_path, main_tab = main
+    rows = []
+    for name, kind, with_tab in TEST_CUTS:
+        cut = plain if kind == "plain" or hook is None else hook
+        t0 = time.monotonic()
+        dst = out_dir / f"{name}.mp4"
+        dst.unlink(missing_ok=True)
+        has_tab = bool(with_tab and tab)
+        same = cut["kind"] == main_cut["kind"] and cut["segments"] == main_cut["segments"] and has_tab == main_tab
+        if same and Path(main_path).is_file():
+            os.link(main_path, dst)
+            used = "same as short.mp4"
+        else:
+            path, used, _ = _make(d, tl, cut, tab if with_tab else None, angles, info, work, cache, progress, rig_live, poll,
+                                  f"cut-{name}.mp4")
+            path.replace(dst)
+        master, _ = _master_for(cut, info, tl, work, cache)
+        mid = (cut["shots"][0][0] + cut["shots"][0][1]) / 2 if cut["kind"] == "hook" else None
+        th = _thumb(d, tl, cut["shots"], angles, master, work, at=mid, out=out_dir / f"{name}.jpg")
+        rows.append({"name": name, "file": str(dst), "thumb": str(out_dir / f"{name}.jpg"), "cut": cut["kind"],
+                     "tab": has_tab, "duration": cut["duration"], "encoder": used,
+                     "wall_s": round(time.monotonic() - t0, 2), "thumbnail": th})
+    out = {"dir": str(out_dir), "cuts": rows, "titles": titles(info["section"])}
+    (out_dir / "cuts.json").write_text(json.dumps(out, indent=1) + "\n")
+    return out
 
 
 # ---------------------------------------------------------------- shell
@@ -942,6 +1584,10 @@ def main(argv):
             print(f"\n{r['short']}\n" + json.dumps({k: r[k] for k in ("duration", "cuts", "loudness", "warnings", "qc")}, indent=1))
         elif cmd == "preview" and len(argv) == 3:
             print(mix_preview(argv[2]))
+        elif cmd == "cuts" and len(argv) == 3:
+            r = render(argv[2], progress=lambda f, note="": print(f"\r{round(100 * f):3d} % {note:30s}", end="", flush=True),
+                       cuts=True)
+            print("\n" + json.dumps(r["test_cuts"], indent=1))
         elif cmd == "keep" and len(argv) == 3:
             print(keep(argv[2])["dir"])
         elif cmd == "delete" and len(argv) == 3:

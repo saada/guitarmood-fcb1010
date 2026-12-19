@@ -71,7 +71,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "4"  # bump when what build() makes changes: an older root is rebuilt
+VERSION = "5"  # bump when what build() makes changes: an older root is rebuilt
 REPO = Path(__file__).resolve().parents[4]
 FCB_LOG = REPO / "guitarmood/tests/fixtures/fcb-live.log"
 FILM_LOG = REPO / "guitarmood/tests/fixtures/fcb-film.log"  # bank 8 FILM: SW1 (D100)
@@ -384,6 +384,21 @@ def _shorts_tree(p, now):
                                      "warnings": ["the wide camera's clock drifted 0.4 s: synced by sound instead"]})
             _jpg(d / "thumb.jpg", vf="hue=h=200")
     keeper = _take_dir(shorts, 2)
+    # D101: the keeper's Short is the hook cut with the tab, and its three test cuts are made
+    _json(keeper / "short.json", {**json.loads((keeper / "short.json").read_text()),
+                                   "cut": {"kind": "hook", "hook": {"start": 18.0, "end": 19.5}, "segments": []},
+                                   "tab": {"events": 212, "bars": 20, "verified": 14}, "encoder": {"kind": "vaapi", "codec": "h264"}})
+    cuts = []
+    for i, name in enumerate(("straight", "hook", "tab")):
+        (keeper / "cuts" / f"{name}.mp4").parent.mkdir(exist_ok=True)
+        (keeper / "cuts" / f"{name}.mp4").write_bytes(b"SIMULATED")
+        _jpg(keeper / "cuts" / f"{name}.jpg", vf=f"hue=h={40 + i * 90}")
+        cuts.append({"name": name, "file": str(keeper / "cuts" / f"{name}.mp4"), "thumb": str(keeper / "cuts" / f"{name}.jpg"),
+                     "duration": 40.0 if name == "straight" else 41.5})
+    _json(keeper / "cuts" / "cuts.json", {"cuts": cuts, "titles": [
+        "Dream Theater – The Dance of Eternity (Live at Budokan 2004) (SIMULATED)",
+        "The Dance of Eternity odd-time unison run on a seven-string",
+        "Can I play Dream Theater's The Dance of Eternity odd-time unison run?"]})
     link = keeper.parent / "keeper"
     if not link.is_symlink():
         os.symlink(keeper.name, link)
@@ -408,6 +423,12 @@ def _shorts_tree(p, now):
              "picking camera is on screen", "", ""),
         item("edges", "The last note is cut off", "warn", -9, -12, "the last note still rings 9 dB under its peak "
              "when the Short ends", "Move the Section's end marker a bar later in the STUDIO", "studio"),
+        item("loop_seam", "The loop bumps", "warn", 3.4, "under 3 dB, 30 ms", "the level drops 4.1 dB where it starts again "
+             "(-3.4 dB against its other downbeats); the beat stays within 4 ms", fix="Render it again opening on the next best hook",
+             fix_kind="render_with", set={"cut": "hook", "hook_rank": 1}, button="TRY ANOTHER HOOK"),
+        item("tab", "The tab isn't all checked", "warn", "14/20", "20/20", "6 of its 20 bars aren't checked by ear in NOTES: "
+             "the tab on screen may have wrong notes", fix="Check the bars in NOTES (VERIFIED), then render again; or render "
+             "without the tab", fix_kind="render_with", set={"tab": "off"}, button="RENDER WITHOUT THE TAB"),
         item("format", "1080x1920 at 60 fps, H.264 + AAC", "ok", "1080x1920@60", None),
         item("duration", "Length", "ok", 40.0, 60.0, "40.0 s: the Section from its first note"),
         item("loudness", "Loudness", "ok", -14.1, -14.0, "-14.1 LUFS"),
@@ -417,7 +438,7 @@ def _shorts_tree(p, now):
     qc.write(keeper, qc.verdict(checks, take=str(keeper), rendered=rendered, checked=rendered, shots=shots))
     _json(keeper / "upload.json", {"title": "Dance of Eternity (Live at Budokan 2004): the odd-time unison run, seven-string (SIMULATED)"})
     t3 = _take_dir(shorts, 3)
-    qc.write(t3, qc.verdict(checks[5:], take=str(t3), rendered=_stamp(now - 26 * 3600 + 900),
+    qc.write(t3, qc.verdict(checks[7:], take=str(t3), rendered=_stamp(now - 26 * 3600 + 900),
                             checked=_stamp(now - 26 * 3600 + 900)))
 
     # the Angles (no camera is ever opened: FILM IT reads shots/, the made-up USB device isn't there)

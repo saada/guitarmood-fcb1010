@@ -1,0 +1,12 @@
+case,cut,tab,encoder,duration_s,render_qc_wall_s,qc_wall_s,render_wall_s,load1,mb,hook,hook_density,hook_missed,section,seam_level_db_render,lufs,tp,tab_notes,tab_px_per_s,fake_notes,qc_ok,problems,warnings,cuts_wall_s
+before,plain,False,x264,32.0,48.6,9.38,39.2,10.8,49.3,,,,0.00-32.00,,-14.1,-1.1,,,111,True,,The hands come late,
+after,hook,True,vaapi,33.5,37.2,18.89,18.3,15.67,98.6,4.00-5.50,8.0,0,0.00-32.00,-9.71,-14.0,-1.0,107,460.0,111,True,,The tab isn't all checked,
+before#2,plain,False,x264,32.0,71.6,14.4,57.2,16.95,49.3,,,,0.00-32.00,,-14.1,-1.1,,,111,True,,The hands come late,
+after#2,hook,True,vaapi,33.5,32.9,11.25,21.7,14.36,98.6,4.00-5.50,8.0,0,0.00-32.00,-9.71,-14.0,-1.0,107,460.0,111,True,,The tab isn't all checked,
+hook-x264,hook,True,x264,33.5,53.1,8.38,44.7,14.84,45.2,4.00-5.50,8.0,0,0.00-32.00,-9.71,-14.0,-1.0,107,460.0,111,True,,The tab isn't all checked,
+straight-gpu,plain,False,vaapi,32.0,27.6,11.18,16.4,11.19,94.6,,,,0.00-32.00,,-14.1,-1.1,,,111,True,,The hands come late,
+countin,plain,False,vaapi,32.0,24.0,10.79,13.2,11.0,94.5,,,,0.00-32.00,,-14.1,-1.1,,,111,False,The sound drops out; A count-in is heard,The hands come late,
+countin-fixed,hook,False,vaapi,31.5,24.0,9.94,14.1,13.46,94.0,4.00-5.50,8.0,0,2.00-32.00,-9.71,-14.0,-1.0,,,111,True,,Camera left out,
+silent,plain,False,vaapi,32.0,27.7,12.38,15.3,10.17,94.5,,,,0.00-32.00,,-14.1,-1.1,,,111,False,The sound drops out; It starts silent,The hands come late,
+silent-fixed,hook,False,vaapi,32.0,28.9,11.16,17.8,8.9,95.6,4.00-5.50,8.0,0,1.50-32.00,-9.71,-14.1,-1.1,,,111,True,,Camera left out,
+cuts,hook,True,vaapi,33.5,54.1,12.82,41.3,8.6,98.6,4.00-5.50,8.0,0,0.00-32.00,-9.71,-14.0,-1.0,107,460.0,111,True,,The tab isn't all checked,straight 10.88; hook 10.71; tab 0.2

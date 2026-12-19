@@ -30,6 +30,16 @@ What it checks, and on what:
   frozen:A    runs of identical frames in the Short while A is on screen
   black:A     black frames while A is on screen
   dropped:A   gaps in A's own frame timestamps over what's shown (frames the camera never sent)
+  the hook (D101), on every cut:
+  hook_sound  silence at the start: no sound within 0.25 s warns, 0.5 s fails
+  hook_guitar the guitar heard within 2 s (the DI), and a close camera (Fretboard or Picking) on screen
+              within 2 s when there is one
+  count_in    an audible count-in: evenly spaced clicks before the guitar's first note
+  loop_seam   the hook cut loops: the level jump (last 0.25 s against the first) and the beat jump
+              (the beat's phase over the 3 s before the seam against the 3 s after) where it replays
+  tab         the tab overlay drawn from bars not yet checked by ear in NOTES
+A fix that's a render setting carries fix_kind "render_with" and "set" (take.json "short" options):
+one tap renders it again that way.
 
 Every ffmpeg here runs at idle priority (chrt -i 0, nice 19, idle I/O) on one thread, and the
 video scan is SIGSTOPped while the rig is live, like render's encode (D66).
@@ -53,7 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render  # noqa: E402
 import studio  # noqa: E402
 
-RULE = 1  # which checks and thresholds made a verdict; a new rule = a verdict worth redoing
+RULE = 2  # which checks and thresholds made a verdict; a new rule = a verdict worth redoing
 
 # ---------------------------------------------------------------- thresholds (D77 says where each comes from)
 LUFS_WARN, LUFS_FAIL = 1.0, 2.0          # |integrated - TARGET_LUFS| in LU; render lands within 0.2 (D58)
@@ -80,6 +90,16 @@ FREEZE_WARN_S, FREEZE_FAIL_S = 0.5, 1.0  # a frozen picture this long
 GAP_WARN_S, GAP_FAIL_S = 0.1, 0.25       # the longest hole in an Angle's frame timestamps
 GAP_MISSING_WARN = 0.01                  # or this share of its frames missing
 SHOT_SIZE = (180, 320)                   # the preview's filmstrip: one frame per shot
+HOOK_SOUND_WARN_S, HOOK_SOUND_FAIL_S = 0.25, 0.5  # the Short's first sound (within HOOK_REL_DB of its loud level)
+HOOK_REL_DB = -20.0
+HOOK_GUITAR_S = 2.0                      # the guitar heard, and a close camera shown, by this (D101, market-gaps idea 2)
+GUITAR_REL_DB = -18.0                    # the DI this close to its loud level = the guitar plays
+COUNT_IN_CLICKS, COUNT_IN_CV = 2, 0.15   # this many clicks, evenly spaced (gaps' spread / mean), before the guitar
+COUNT_IN_GAP_S = (0.2, 1.5)              # a count-in's click every beat: 40-300 bpm
+COUNT_IN_FLOOR_DB = -30.0                # and near-silence between the clicks (not a drum intro)
+SEAM_WARN_DB, SEAM_FAIL_DB = 3.0, 6.0    # the loop seam's level jump (a beat each side) over its downbeats' median jump
+SEAM_BEAT_WARN_MS, SEAM_BEAT_FAIL_MS = 30.0, 60.0  # the beat's phase across the seam
+SEAM_WINDOW_S = 3.0
 
 QUIET_ENV = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "NUMBA_NUM_THREADS": "1"}
 
@@ -128,7 +148,7 @@ def _level(x, warn, fail):
 
 
 # ---------------------------------------------------------------- the checks (pure: measured numbers in, items out)
-def check_format(p, size=None, fps=None):
+def check_format(p, size=None, fps=None, codec="h264"):
     size, fps = size or render.SIZE, fps or render.FPS
     v, a = p.get("video"), p.get("audio")
     if not v:
@@ -140,8 +160,8 @@ def check_format(p, size=None, fps=None):
         bad.append(f"{w}x{h}" + (" (landscape)" if w > h else "") + f", not {size[0]}x{size[1]}")
     if abs(v.get("fps", 0) - fps) > 0.05:
         bad.append(f"{v.get('fps', 0):.2f} fps, not {fps}")
-    if v.get("codec") != "h264":
-        bad.append(f"video {v.get('codec')}, not h264")
+    if v.get("codec") != codec:
+        bad.append(f"video {v.get('codec')}, not {codec}")
     if not a:
         bad.append("no sound")
     elif a.get("codec") != "aac":
@@ -150,7 +170,8 @@ def check_format(p, size=None, fps=None):
     if bad:
         return item("format", "Wrong picture format", "fail", value, f"{size[0]}x{size[1]} {fps} fps", "; ".join(bad),
                     "Render it again: the render makes 1080x1920 at 60 fps", "render")
-    return item("format", "Picture format", "ok", value, f"{size[0]}x{size[1]} {fps} fps", "vertical 9:16, 60 fps, H.264 + AAC")
+    return item("format", "Picture format", "ok", value, f"{size[0]}x{size[1]} {fps} fps",
+                f"vertical 9:16, 60 fps, {'H.264' if codec == 'h264' else codec.upper()} + AAC")
 
 
 def check_duration(seconds, expected):
@@ -431,6 +452,167 @@ def check_dropped(name, gaps, shown_frames, shown, others):
                 "every frame arrived" if not missing else f"{missing} frames missing, none long", angle=name)
 
 
+# ---------------------------------------------------------------- the hook (D101)
+def _with(set_, button, fix):
+    """A one-tap fix that's a render setting: take.json "short" options `set_`, then render again."""
+    return {"fix": fix, "fix_kind": "render_with", "set": set_, "button": button}
+
+
+def _another_hook(rank):
+    return _with({"cut": "hook", "hook_rank": int(rank or 0) + 1}, "TRY ANOTHER HOOK",
+                 "Render it again opening on the next best hook")
+
+
+HOOK_FIRST = ({"cut": "hook", "hook_rank": 0}, "RENDER HOOK-FIRST", "Render it again opening on the Take's best 1-2 s")
+
+
+def check_hook_sound(first_s, kind="plain", rank=0):
+    """first_s: when the Short's sound first comes within HOOK_REL_DB of its loud level (None: never)."""
+    lim = f"under {HOOK_SOUND_WARN_S:.2f} s"
+    fix = _another_hook(rank) if kind == "hook" else _with(*HOOK_FIRST)
+    if first_s is None or first_s >= HOOK_SOUND_FAIL_S:
+        return item("hook_sound", "It starts silent", "fail", None if first_s is None else round(first_s, 2), lim,
+                    ("no sound at all" if first_s is None else f"{first_s:.2f} s of near-silence before the first sound")
+                    + ": viewers swipe away in the first second", **fix)
+    if first_s >= HOOK_SOUND_WARN_S:
+        return item("hook_sound", "It starts quietly", "warn", round(first_s, 2), lim,
+                    f"{first_s:.2f} s before the sound comes in", **fix)
+    return item("hook_sound", "Sound from the start", "ok", round(first_s, 2), lim, f"sound at {first_s:.2f} s")
+
+
+def check_hook_guitar(heard_s, close_s, has_close, kind="plain", rank=0):
+    """heard_s: when the guitar (the DI) first plays in the Short (None: never); close_s: when a close
+    camera (Fretboard or Picking) is first on screen (None: never); has_close: the Take has one."""
+    lim = f"by {HOOK_GUITAR_S:.0f} s"
+    fix = _another_hook(rank) if kind == "hook" else _with(*HOOK_FIRST)
+    if heard_s is None or heard_s > HOOK_GUITAR_S:
+        return item("hook_guitar", "No guitar in the first 2 s", "fail", None if heard_s is None else round(heard_s, 2), lim,
+                    "the guitar isn't heard " + ("at all" if heard_s is None else f"until {heard_s:.1f} s")
+                    + ": a guitar Short has to show the playing straight away", **fix)
+    if has_close and (close_s is None or close_s > HOOK_GUITAR_S):
+        return item("hook_guitar", "The hands come late", "warn", None if close_s is None else round(close_s, 2), lim,
+                    "the first 2 s show only the wide shot" + (f"; the hands come at {close_s:.1f} s" if close_s is not None else ""),
+                    **(_with(*HOOK_FIRST) if kind != "hook" else {"fix": "", "fix_kind": ""}))
+    return item("hook_guitar", "Guitar from the start", "ok", round(heard_s, 2), lim,
+                f"the guitar plays at {heard_s:.2f} s" + (f", the hands on screen at {close_s:.1f} s" if close_s is not None else ""))
+
+
+def count_in_clicks(onset_times, guitar_from, x=None, rate=render.SR):
+    """Clicks before the guitar: the onsets before guitar_from - 0.05 s when there are COUNT_IN_CLICKS
+    or more of them, evenly spaced a beat apart (a stick count, a click), with near-silence between
+    them (x, the Short's sound: its quietest third before the guitar under COUNT_IN_FLOOR_DB of its
+    loud level), so a drum intro isn't one. -> their times, or []."""
+    import numpy as np
+    t = np.sort(np.asarray([v for v in onset_times if v < guitar_from - 0.05], float))
+    if len(t) < COUNT_IN_CLICKS:
+        return []
+    gaps = np.diff(t)
+    if not (COUNT_IN_GAP_S[0] <= float(np.mean(gaps)) <= COUNT_IN_GAP_S[1]
+            and (len(gaps) < 2 or float(np.std(gaps) / np.mean(gaps)) <= COUNT_IN_CV)):
+        return []
+    if x is not None:
+        y = np.asarray(x, np.float64)
+        y = y.mean(axis=1) if y.ndim > 1 else y
+        hop = int(0.01 * rate)
+        n = len(y) // hop
+        rms = np.sqrt((y[: n * hop].reshape(n, hop) ** 2).mean(axis=1)) if n else np.zeros(1)
+        k = max(1, int(guitar_from / 0.01))
+        floor_ = float(np.percentile(rms[:k], 33)) if k <= len(rms) else 0.0
+        if floor_ > float(np.percentile(rms, 95)) * 10 ** (COUNT_IN_FLOOR_DB / 20):
+            return []
+    return [round(float(v), 3) for v in t]
+
+
+def check_count_in(clicks, kind="plain", rank=0):
+    if not clicks:
+        return item("count_in", "No count-in", "ok", 0, "none", "nothing clicks before the guitar")
+    fix = _with(*HOOK_FIRST) if kind != "hook" else _another_hook(rank)
+    return item("count_in", "A count-in is heard", "warn" if len(clicks) < 3 else "fail", len(clicks), "none",
+                f"{len(clicks)} clicks before the guitar comes in (from {clock(clicks[0])}): the count-in made it into the Short",
+                **fix, at=clicks[0])
+
+
+def beat_phase(x, rate, beat, hop_s=0.005):
+    """The beat's phase in a stretch of sound (s, 0..beat): the comb of beats that lands on the most
+    onset energy (spectral flux). -> (phase s, confidence: the best comb's energy over the mean comb's)."""
+    import numpy as np
+    from numpy.lib.stride_tricks import sliding_window_view
+    x = np.asarray(x, np.float32)
+    hop, win = max(1, int(rate * hop_s)), 1024
+    if len(x) < win * 2 or beat <= 0:
+        return None, 0.0
+    frames = sliding_window_view(x, win)[::hop]
+    mag = np.log1p(100 * np.abs(np.fft.rfft(frames * np.hanning(win).astype(np.float32), axis=1)))
+    flux = np.concatenate([[0.0], np.maximum(0, np.diff(mag, axis=0)).sum(axis=1)])
+    t = (np.arange(len(flux)) * hop + win / 2) / rate
+    steps = max(4, int(beat / hop_s))
+    scores = []
+    for k in range(steps):
+        ph = k * beat / steps
+        d = np.abs(((t - ph + beat / 2) % beat) - beat / 2)
+        scores.append(float(flux[d <= 1.5 * hop_s].sum()))
+    scores = np.asarray(scores)
+    i = int(np.argmax(scores))
+    return i * beat / steps, float(scores[i] / (scores.mean() + 1e-9))
+
+
+def seam_beat_jump_ms(mix, rate, beat, window_s=SEAM_WINDOW_S):
+    """The beat's phase over the window before the loop seam (the Short's end) against the window
+    after it (its start), on the sound as it plays when it loops. -> (ms, confidence) or (None, 0)."""
+    import numpy as np
+    k = int(window_s * rate)
+    m = np.asarray(mix, np.float32)
+    m = m.mean(axis=1) if m.ndim > 1 else m
+    if len(m) < 2 * k or beat <= 0:
+        return None, 0.0
+    before, after = m[-k:], m[:k]
+    p0, c0 = beat_phase(before, rate, beat)
+    p1, c1 = beat_phase(after, rate, beat)
+    if p0 is None or p1 is None:
+        return None, 0.0
+    # in loop time: `before` runs -window_s..0 and `after` 0..window_s; their phases in that time
+    d = ((p1 - (p0 - window_s)) % beat)
+    d = min(d, beat - d)
+    return round(1000 * d, 1), round(min(c0, c1), 2)
+
+
+def check_loop_seam(jump, beat_jump_ms, kind="plain", rank=0, beat_conf=0.0):
+    """The hook cut ends on a downbeat that loops into its own start: the level there (jump:
+    render.loop_jump, its excess over the Short's own downbeats) and the beat."""
+    lim = f"under {SEAM_WARN_DB:.0f} dB, {SEAM_BEAT_WARN_MS:.0f} ms"
+    if kind != "hook":
+        return item("loop_seam", "Loop", "ok", None, lim, "a straight cut: it doesn't loop back to its start")
+    fix = _another_hook(rank)
+    excess = abs(jump["excess_db"]) if jump else 0.0
+    beat_read = beat_jump_ms is not None and beat_conf >= 1.5
+    worst = "fail" if excess >= SEAM_FAIL_DB or (beat_read and beat_jump_ms >= SEAM_BEAT_FAIL_MS) else \
+            "warn" if excess >= SEAM_WARN_DB or (beat_read and beat_jump_ms >= SEAM_BEAT_WARN_MS) else "ok"
+    words = []
+    if jump:
+        words.append(f"the level {'jumps' if jump['seam_db'] >= 0 else 'drops'} {abs(jump['seam_db']):.1f} dB where it starts again "
+                     f"({jump['excess_db']:+.1f} dB against its other downbeats)")
+    if beat_read:
+        words.append(f"the beat {'stays' if beat_jump_ms < SEAM_BEAT_WARN_MS else 'jumps'} within {beat_jump_ms:.0f} ms")
+    elif beat_jump_ms is not None:
+        words.append("the beat couldn't be read clearly at the seam")
+    if worst == "ok":
+        return item("loop_seam", "Loops cleanly", "ok", round(excess, 1), lim, "replays without a bump: " + "; ".join(words))
+    return item("loop_seam", "The loop bumps", worst, round(excess, 1), lim, "; ".join(words), **fix)
+
+
+def check_tab(tab):
+    """tab: short.json's "tab" (None: no overlay)."""
+    if not tab:
+        return item("tab", "Tab", "ok", None, None, "no tab on screen")
+    bars, ver = int(tab.get("bars") or 0), int(tab.get("verified") or 0)
+    if bars and ver < bars:
+        return item("tab", "The tab isn't all checked", "warn", f"{ver}/{bars}", f"{bars}/{bars}",
+                    f"{bars - ver} of its {bars} bars aren't checked by ear in NOTES: the tab on screen may have wrong notes",
+                    **_with({"tab": "off"}, "RENDER WITHOUT THE TAB",
+                            "Check the bars in NOTES (VERIFIED), then render again; or render without the tab"))
+    return item("tab", "Tab", "ok", f"{ver}/{bars}", None, f"every bar checked by ear, {tab.get('events', 0)} notes on screen")
+
+
 # ---------------------------------------------------------------- measuring
 def scan_video(path, cuts, shots_dir=None, rig_live=lambda: False, poll=2.0, size=SCAN_SIZE):
     """One decode of short.mp4 (idle priority, one thread, paused while the rig is live): per frame
@@ -634,7 +816,37 @@ def _cuts(report):
     return [(float(c["start"]), float(c["end"]), c["angle"]) for c in report.get("cuts") or []]
 
 
+def _src(report):
+    """Each cut's Section time at its start (the hook cut's shots aren't where they play, D101)."""
+    return [float(c.get("src", c["start"])) for c in report.get("cuts") or []]
+
+
+def _segments(report, dur):
+    segs = (report.get("cut") or {}).get("segments")
+    return [{k: float(x[k]) for k in ("out", "src", "len")} for x in segs] if segs else [{"out": 0.0, "src": 0.0, "len": dur}]
+
+
+def first_loud(x, rate=render.SR, rel_db=HOOK_REL_DB, block_s=0.01):
+    """When x first comes within rel_db of its loud level (the 95th percentile of 10 ms RMS, the louder
+    channel). -> s, or None (silent)."""
+    import numpy as np
+    x = np.asarray(x, np.float64)
+    x = x[:, None] if x.ndim == 1 else x
+    hop = max(1, int(rate * block_s))
+    n = len(x) // hop
+    if not n:
+        return None
+    rms = np.sqrt((x[: n * hop].reshape(n, hop, -1) ** 2).mean(axis=1)).max(axis=1)
+    loud_ = float(np.percentile(rms, 95))
+    if loud_ <= 1e-7:
+        return None
+    hit = np.flatnonzero(rms >= loud_ * 10 ** (rel_db / 20))
+    return round(float(hit[0]) * block_s, 3) if len(hit) else None
+
+
 def _section_seconds(info, report):
+    if (report.get("cut") or {}).get("kind") == "hook":  # the hook cut's planned length (D101)
+        return report.get("duration")
     s = info.get("section") or {}
     try:
         return round(float(s["end"]) - float(s.get("first_note", s["cue"])), 3)
@@ -668,8 +880,14 @@ def check(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, 
         progress(0.0, "paused: the rig is live")
         time.sleep(poll)
     cuts = _cuts(report)
+    srcs = _src(report)
     tl = report.get("timeline") or {}
     take_start, dur = float(tl.get("take_start", 0.0)), float(report.get("duration") or 0.0)
+    kind = (report.get("cut") or {}).get("kind", "plain")
+    rank = (report.get("options") or {}).get("hook_rank", 0)
+    segs = _segments(report, dur)
+    lo = min(x["src"] for x in segs)
+    span = max(x["src"] + x["len"] for x in segs) - lo
     angles = report.get("angles") or {}
     shown = {n: sum(b - a for a, b, m in cuts if m == n) for n in angles}
     usable = [n for n, a in angles.items() if a.get("used")]
@@ -679,8 +897,10 @@ def check(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, 
 
     progress(0.05, "checking the format")
     p = render.probe(short)
-    checks.append(check_format(p))
+    checks.append(check_format(p, codec=(report.get("encoder") or {}).get("codec", "h264")))
     checks.append(check_duration(p["duration"] if p["duration"] else None, _section_seconds(info, report)))
+    if kind == "hook" and checks[-1]["level"] == "ok":
+        checks[-1]["detail"] = f"{checks[-1]['value']:.1f} s: the hook, then the Section to a downbeat"
 
     progress(0.1, "checking the sound")
     lufs = tp = None
@@ -695,20 +915,27 @@ def check(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, 
         mix = render.decode(short, 0, None, 2)
     except render.RenderError:
         pass
-    di = None
+    di = di_out = None
+    pre = min(0.3, take_start + lo)
     if audio["di"]:
         try:
-            di = render.decode(audio["di"], max(0.0, take_start - 0.3), dur + 0.6, 1)[:, 0]
+            di = render.decode(audio["di"], max(0.0, take_start + lo - 0.3), span + 0.6, 1)[:, 0]
         except render.RenderError:
             di = None
-    pre = min(0.3, take_start)
+
+    def out_time(x, at0):
+        """A Section-time recording (sample 0 = Section time at0) as the Short plays it, segment by segment."""
+        parts = []
+        for sg in segs:
+            i = int(round((sg["src"] - at0) * render.SR))
+            parts.append(x[max(0, i): max(0, i) + int(round(sg["len"] * render.SR))])
+        return np.concatenate(parts) if parts else x[:0]
+    if di is not None:
+        di_out = out_time(di, lo - pre)
 
     def clipping():
         hot = int(np.count_nonzero(np.abs(mix) >= 0.999)) if mix is not None else 0
-        ev = None
-        if di is not None:
-            seg = di[int(pre * render.SR): int((pre + dur) * render.SR)]
-            ev = clip_events(seg)
+        ev = clip_events(di_out) if di_out is not None else None
         return check_clipping(ev, hot)
     _safe(checks, clipping, "clipping", "Clipping")
 
@@ -716,13 +943,16 @@ def check(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, 
         gaps = silent_spans(mix) if mix is not None else []
         cuts_by = {}
         if audio["rig"]:
-            cuts_by["Rig Print"] = dropouts(render.decode(audio["rig"], take_start, dur, 2))
-        if di is not None:
-            cuts_by["DI"] = [(t - pre, s) for t, s in dropouts(di) if pre <= t <= pre + dur]
+            cuts_by["Rig Print"] = dropouts(out_time(render.decode(audio["rig"], take_start + lo, span, 2), lo))
+        if di_out is not None:
+            cuts_by["DI"] = dropouts(di_out)
         return check_silence(gaps, cuts_by)
     _safe(checks, silence, "silence", "Gaps")
 
     def edges():
+        if kind == "hook":
+            return item("edges", "Start and end", "ok", None, None,
+                        "opens on the hook and ends on a downbeat that loops into it (the loop check below)")
         if di is None:
             return check_edges(None, None, None)
         hop = int(0.05 * render.SR)
@@ -764,6 +994,37 @@ def check(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, 
         return check_balance(measured, intent, a.get("ratio_source", ""))
     _safe(checks, balance, "balance", "Guitar balance")
 
+    progress(0.25, "checking the hook")
+    heard = first_loud(di_out, rel_db=GUITAR_REL_DB) if di_out is not None else None
+    _safe(checks, lambda: check_hook_sound(first_loud(mix) if mix is not None else None, kind, rank), "hook_sound", "The start")
+    close = [a for a, b, n in cuts if (angles.get(n) or {}).get("role") in ("fretboard", "picking")]
+    has_close = any(a.get("used") and a.get("role") in ("fretboard", "picking") for a in angles.values())
+    if di_out is None:
+        checks.append(item("hook_guitar", "Guitar from the start", "ok", None, f"by {HOOK_GUITAR_S:.0f} s", "no DI to check it"))
+    else:
+        _safe(checks, lambda: check_hook_guitar(heard, min(close) if close else None, has_close, kind, rank),
+              "hook_guitar", "Guitar from the start")
+
+    def count_in():
+        if mix is None or heard is None:
+            return check_count_in([], kind, rank)
+        mono = mix.mean(axis=1)
+        return check_count_in(count_in_clicks(render.onsets(mono), heard, mono), kind, rank)
+    _safe(checks, count_in, "count_in", "Count-in")
+
+    def seam():
+        if kind != "hook" or mix is None:
+            return check_loop_seam(None, None, kind, rank)
+        grid = (report.get("cut") or {}).get("grid") or []
+        bar = float(np.median(np.diff(grid))) if len(grid) > 2 else 0.0
+        if bar <= 0 and (info.get("section") or {}).get("bpm"):
+            bar = 240.0 / float(info["section"]["bpm"])
+        jump_ms, conf = seam_beat_jump_ms(mix, render.SR, bar / 4) if bar > 0 else (None, 0.0)
+        jump = render.loop_jump(mix, render.out_downbeats(segs, grid), bar / 4 if bar > 0 else 0.25)
+        return check_loop_seam(jump, jump_ms, kind, rank, conf)
+    _safe(checks, seam, "loop_seam", "Loop")
+    checks.append(check_tab(report.get("tab")))
+
     unused = {n: a.get("reason") or ("its sound didn't match the Take, and its recorder's clock put it outside the Short"
                                      if a.get("method") == "clock" else "no phrase picked it")
               for n, a in angles.items() if not shown.get(n)}
@@ -788,23 +1049,26 @@ def check(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, 
         fname = (info.get("angles") or {}).get(name)
         path = d / fname if fname else None
         mine = [c for c in cuts if c[2] == name]
+        mine_src = [(src, src + (b - a), n, a) for (a, b, n), src in zip(cuts, srcs) if n == name]
 
-        def sync(name=name, a=a, path=path, mine=mine):
+        def sync(name=name, a=a, path=path, mine=mine, mine_src=mine_src):
             drifts = []
             if mine and path and path.is_file() and a.get("method") == "audio" and refs:
                 ref = [refs[a["ref"]]] if a.get("ref") in refs else list(refs.values())
-                drifts = angle_drift(path, float(a["offset"]), ref, mine, take_start)
+                drifts = angle_drift(path, float(a["offset"]), ref, [c[:3] for c in mine_src], take_start)
+                back = lambda t: next((t - s0 + u0 for s0, s1, _, u0 in mine_src if s0 - 1e-6 <= t <= s1 + 1e-6), t)  # noqa: E731
+                drifts = [(round(back(t), 2), lag, conf) for t, lag, conf in drifts]
             return check_sync(name, a, shown.get(name, 0.0), drifts, others.get(name, 0))
         _safe(checks, sync, f"sync:{name}", f"{name.title()} camera sync")
 
-        def dropped(name=name, a=a, path=path, mine=mine):
+        def dropped(name=name, a=a, path=path, mine=mine, mine_src=mine_src):
             if not mine or not path or not path.is_file():
                 return check_dropped(name, None, 0, shown.get(name, 0.0), others.get(name, 0))
             times = frame_times(path)
             if times is None:
                 return check_dropped(name, None, 0, shown.get(name, 0.0), others.get(name, 0))
             off = float(a.get("offset", 0.0))
-            windows = [(take_start + s - off, take_start + e - off, s) for s, e, _ in mine]
+            windows = [(take_start + s0 - off, take_start + s1 - off, u0) for s0, s1, _, u0 in mine_src]
             gaps, n = frame_gaps(times, windows)
             return check_dropped(name, gaps, n, shown.get(name, 0.0), others.get(name, 0))
         _safe(checks, dropped, f"dropped:{name}", f"{name.title()} camera frames")

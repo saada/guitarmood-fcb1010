@@ -32,6 +32,8 @@ def _point(mp, truth, tmp):
     mp.setenv("SHORTS_NO_WORKER", "1")
     mp.setattr(render, "SIZE", SMALL)
     mp.setattr(render, "X264", FAST_X264)
+    mp.setattr(render, "ENCODER", "x264")
+    mp.setattr(render, "DEFAULT_OPTIONS", {**render.DEFAULT_OPTIONS, "cut": "plain"})  # D58's edit; the hook cut has its own tests
 
 
 @pytest.fixture(scope="module")
@@ -323,3 +325,212 @@ def test_a_section_over_59_5_s_is_refused(tmp_path, monkeypatch):
                                                 "angles": {}, "dropped": [], "keeper": True}))
     with pytest.raises(render.RenderError, match="over 59.5"):
         render.mix_preview(take)
+
+
+# ---------------------------------------------------------------- the hook, the loop, the tab, the GPU (D101)
+def test_the_hook_cut_is_the_default_and_options_come_from_take_json():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("render_fresh", REPO / "render.py")
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    assert fresh.DEFAULT_OPTIONS == {"cut": "hook", "tab": "auto", "hook_rank": 0}
+    assert render.options({})["cut"] == render.DEFAULT_OPTIONS["cut"]
+    assert render.options({"short": {"cut": "plain", "tab": "off"}}) == {**render.DEFAULT_OPTIONS, "cut": "plain", "tab": "off"}
+    assert render.options({"short": {"cut": "sideways"}})["cut"] == render.DEFAULT_OPTIONS["cut"]
+
+
+def test_hook_windows_are_whole_beats_on_beat_one_or_three():
+    bars = np.arange(-4, 40, 2.0)  # 120 bpm: a beat is 0.5 s -> 3 beats = 1.5 s
+    w = render.hook_windows(bars, 0.0, 16.0)
+    assert w[0] == (0.0, 1.5) and w[1] == (1.0, 2.5)
+    assert all(b - a == pytest.approx(1.5) and (a % 1.0) == 0 for a, b in w)
+    slow = np.arange(0, 60, 4.0)  # 60 bpm: a beat is 1 s -> 1 or 2 beats; 2 s is as near 1.5 as 1 s: the shorter
+    assert {round(b - a, 3) for a, b in render.hook_windows(slow, 0, 30)} == {1.0}
+    assert render.hook_windows([], 0.0, 3.0)[:2] == [(0.0, 1.5), (0.25, 1.75)]  # no grid
+
+
+def test_the_best_hook_is_the_densest_clean_one_past_the_first_two_seconds():
+    w = render.hook_windows(np.arange(0, 20, 2.0), 0.0, 16.0)
+    eighths = np.arange(0, 16, 0.25)
+    run = np.arange(8, 9.5, 1 / 16)          # a fast run at 8-9.5 s, played clean
+    sloppy = np.arange(4, 5.5, 1 / 16)       # as fast at 4-5.5 s, but half its notes missed
+    expected = np.sort(np.concatenate([eighths, run, sloppy]))
+    played = np.sort(np.concatenate([eighths, run, sloppy[::2]])) + 0.01  # the Take runs 10 ms late
+    opening = np.arange(0, 1.5, 1 / 32)      # the densest of all, but it's the Short's own start
+    h = render.rate_hooks(w, np.concatenate([played, opening]), expected)
+    assert (h[0]["start"], h[0]["end"]) == (8.0, 9.5) and h[0]["missed"] == 0 and h[0]["share"] == 1.0
+    assert all(not (r["start"] < 9.5 and 8.0 < r["end"]) for r in h[1:4])  # the next ones don't overlap it
+    assert h[-1]["early"] and h[-1]["start"] < 2.0
+    clipped = {(r["start"], r["end"]): r for r in render.rate_hooks(w, played, expected, clips=[8.5])}
+    assert clipped[(8.0, 9.5)]["clipped"] and clipped[(8.0, 9.5)]["score"] == pytest.approx(h[0]["score"] / 2)  # a clip halves it
+
+
+def test_the_hook_plan_skips_a_count_in_bar_and_ends_on_a_downbeat_under_59_5_s():
+    bars = np.arange(-4, 80, 2.0)
+    p = render.hook_plan({"start": 8.0, "end": 9.5}, bars, 16.0, first_guitar=2.1)
+    assert p["segments"] == [{"out": 0.0, "src": 8.0, "len": 1.5}, {"out": 1.5, "src": 2.0, "len": 14.0}]
+    assert p["duration"] == 15.5 and p["end"] == 16.0
+    long = render.hook_plan({"start": 8.0, "end": 9.5}, bars, 59.0)  # 1.5 + 59 > 59.5: back to the downbeat at 58
+    assert p["start"] == 2.0 and long["end"] == 58.0 and long["duration"] == 59.5
+    odd = render.hook_plan({"start": 8.0, "end": 9.5}, bars, 17.3)  # the Section ends mid-bar: the downbeat before
+    assert odd["end"] == 16.0
+    on_beat = render.hook_plan({"start": 8.0, "end": 9.5}, bars, 16.0, first_guitar=2.0)  # in on the downbeat: from it
+    assert on_beat["start"] == 2.0
+    pickup = render.hook_plan({"start": 8.0, "end": 9.5}, bars, 16.0, first_guitar=3.52)  # a pickup on beat 4: from its beat
+    assert pickup["start"] == 3.5 and pickup["end"] == 16.0
+
+
+def test_the_splice_crossfades_its_joins_and_loops_without_a_click():
+    sr = 48000
+    t = np.arange(int(20 * sr)) / sr - 0.05
+    tone = (0.5 * np.sin(2 * np.pi * 100 * t)).astype(np.float32)  # 100 Hz: every 10 ms the same, so any cut on a frame is in phase
+    mix = np.stack([tone, tone], 1)
+    segs = [{"out": 0.0, "src": 8.0, "len": 1.5}, {"out": 1.5, "src": 2.0, "len": 14.0}]
+    y = render.splice(mix, segs, 0.05)
+    assert len(y) == int(15.5 * sr)
+    looped = np.concatenate([y[-480:, 0], y[:480, 0]])
+    assert np.max(np.abs(np.diff(looped))) < 0.01  # no step where it starts again (a step would be up to 1.0)
+    noise = np.random.default_rng(1).normal(0, 0.1, (int(20 * sr), 2)).astype(np.float32)
+    z = render.splice(noise, segs, 0.05)
+    j = int(1.5 * sr)
+    assert np.allclose(z[j + 1200: j + 2400], noise[round(2.05 * sr) + 1200: round(2.05 * sr) + 2400])  # after the fade: the Section
+    jump = render.loop_jump(z, [3.5, 5.5, 7.5, 9.5], 0.5)
+    assert abs(jump["excess_db"]) < 1.0
+
+
+def test_the_tab_strip_sits_in_youtubes_safe_area_and_scrolls_through_the_now_line():
+    lay = render.tab_layout((1080, 1920))
+    assert lay["x0"] >= render.SAFE["left"] and lay["x1"] <= 1080 - render.SAFE["right"]
+    assert lay["y0"] >= render.SAFE["top"] and lay["y1"] <= 1920 - render.SAFE["bottom"]
+    assert lay["x_left"] < lay["x_now"] < lay["x_right"] and lay["font"] >= 40  # legible on a phone: 40+ px of 1080
+    notes = [{"t": 1.0 + 0.5 * i, "string": 1 + i % 7, "fret": i, "tech": "b" if i == 3 else ""} for i in range(20)]
+    segs = [{"out": 0.0, "src": 6.0, "len": 1.5}, {"out": 1.5, "src": 0.0, "len": 10.0}]
+    text, rep = render.tab_ass(notes, segs, 11.5, "Pull Me Under · Dream Theater", "Solo", (1080, 1920), loop=True)
+    frets = [x for x in text.splitlines() if ",Fret," in x]
+    assert rep["events"] == len(frets) > 20  # the hook's three notes twice, once more scrolling in before the loop
+    assert "Pull Me Under · Dream Theater" in text and "\\t(0,11500,\\clip" in text  # the caption and the progress bar
+    first = next(x for x in frets if x.endswith("}10"))  # the note at Section 6.0 s, the hook's first: played at 0
+    assert first.split(",")[1] == "0:00:00.00" and "\\t(0,60" in first
+    assert any(x.endswith("}3b") for x in frets)
+
+
+def test_tab_for_reads_notes_and_counts_the_bars_checked_by_ear(rig, tmp_path, monkeypatch):
+    import notes
+    truth, report = rig
+    info = json.loads((Path(truth["take"]) / "take.json").read_text())
+    s0 = report["timeline"]["song_start"]
+    song = notes.song_of(info["section"])
+    notes.cache_path(song).write_text(json.dumps({"version": notes.VERSION, "notes": [[s0 + 0.5 * i, 0.3, 52 + i % 5, 0.5]
+                                                                                    for i in range(30)]}))
+    notes.save_corrections(song, {"edits": {}, "added": [], "verified": [round(s0, 2), round(s0 + 2, 2)]})
+    try:
+        tl = report["timeline"]
+        t = render.tab_for(info, tl, np.arange(0, 16, 2.0), {"tab": "auto"}, [])
+        assert len(t["notes"]) == 30 and t["notes"][0]["t"] == pytest.approx(0.0, abs=1e-3)
+        assert (t["bars"], t["verified"]) == (8, 2) and t["caption"]
+        assert render.tab_for(info, tl, [], {"tab": "off"}, []) is None
+    finally:
+        notes.cache_path(song).unlink()
+        notes.corrections_path(song).unlink()
+    w = []
+    assert render.tab_for(info, report["timeline"], [], {"tab": "on"}, w) is None and "transcribed" in w[0]
+
+
+@pytest.fixture(scope="module")
+def hooked(made, tmp_path_factory):
+    """The synthetic Take rendered again hook-first, with a tab (a made-up transcription) and the three test cuts."""
+    import notes
+    truth, plain_report, home = made
+    with pytest.MonkeyPatch.context() as mp:
+        _point(mp, truth, home)
+        mp.setattr(render, "DEFAULT_OPTIONS", {**render.DEFAULT_OPTIONS, "cut": "hook"})
+        d = copy_take(truth, "20010101-000000", lambda info, d: info.update(short={"tab": "auto"}))
+        s0 = plain_report["timeline"]["song_start"]
+        song = notes.song_of(json.loads((d / "take.json").read_text())["section"])
+        notes.cache_path(song).write_text(json.dumps({"version": notes.VERSION, "notes": [[s0 + 0.25 * i, 0.2, 50 + i % 7, 0.5]
+                                                                                        for i in range(64)]}))
+        try:
+            report = render.render(d, rig_live=lambda: False, poll=0.02, cuts=True)
+        finally:
+            notes.cache_path(song).unlink()
+    return truth, report, d
+
+
+def test_the_hook_cut_opens_on_the_fast_bars_close_up_then_plays_the_section_and_loops(hooked):
+    truth, r, d = hooked
+    assert r["cut"]["kind"] == "hook" and r["options"]["cut"] == "hook"
+    h = r["cut"]["hook"]
+    assert 4.0 <= h["start"] and h["end"] <= 8.0 and h["end"] - h["start"] == pytest.approx(1.5)  # the 16ths (bars 3-4)
+    assert r["cuts"][0] == {"start": 0.0, "end": 1.5, "angle": "fretboard", "role": "fretboard", "src": h["start"]}
+    assert r["cuts"][1]["start"] == 1.5 and r["cuts"][1]["src"] == 0.0 and r["cuts"][1]["angle"] == "wide"
+    assert r["duration"] == pytest.approx(17.5)
+    v = next(s for s in ffprobe(r["short"])["streams"] if s["codec_type"] == "video")
+    assert int(v["nb_frames"]) == round(17.5 * 60)
+    assert r["loudness"]["integrated_lufs"] == pytest.approx(-14, abs=0.5)
+    assert abs(r["cut"]["master"]["loop_jump"]["excess_db"]) < 3.0
+    q = json.loads((d / "qc.json").read_text())
+    c = {x["id"]: x for x in q["checks"]}
+    assert c["hook_sound"]["level"] == c["hook_guitar"]["level"] == c["count_in"]["level"] == "ok"
+    assert c["loop_seam"]["level"] == "ok" and c["duration"]["level"] in ("ok", "warn")
+    assert c["sync:fretboard"]["level"] == "ok"  # the hook's shot is checked where it plays in the Take
+    assert r["thumbnail"]["time"] == pytest.approx(0.75, abs=0.02)  # the thumbnail is the hook's middle
+
+
+def test_each_hook_shot_shows_its_angle_in_sync(hooked):
+    """Flashes come every Section second + 0.5: in the hook they land at Short (src - h0) + 0.5 + k."""
+    truth, r, _ = hooked
+    fr = frames_rgb(r["short"])
+    bright = set(np.flatnonzero(fr.min(axis=1) > 200).tolist())
+    for c in r["cuts"]:
+        for k in range(int(np.ceil(c["src"] - 0.5)), int(np.floor(c["src"] + c["end"] - c["start"] - 0.5)) + 1):
+            want = round((c["start"] + (k + 0.5 - c["src"])) * 60)
+            if not c["start"] * 60 + 2 <= want <= c["end"] * 60 - 4:
+                continue
+            late = 3 if c["angle"] == "wide" else 1
+            assert bright & set(range(want - 1, want + late + 1)), f"no flash near frame {want} ({c['angle']})"
+
+
+def test_the_tab_is_burnt_in_and_the_three_test_cuts_are_made(hooked):
+    truth, r, d = hooked
+    assert r["tab"]["events"] > 30 and r["tab"]["verified"] == 0
+    q = {x["id"]: x for x in json.loads((d / "qc.json").read_text())["checks"]}
+    assert q["tab"]["level"] == "warn" and q["tab"]["fix_kind"] == "render_with" and q["tab"]["set"] == {"tab": "off"}
+    lay = render.tab_layout(SMALL)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "3", "-i", r["short"], "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    img = np.frombuffer(raw, np.uint8).reshape(SMALL[1], SMALL[0], 3).astype(float)
+    strip = img[int(lay["y0"]) + 2: int(lay["y1"]) - 2, int(lay["x0"]) + 2: int(lay["x1"]) - 2]
+    above = img[int(lay["y0"]) - 40: int(lay["y0"]) - 20, int(lay["x0"]) + 2: int(lay["x1"]) - 2]
+    assert strip.mean() < 0.6 * above.mean()  # the dark strip is there
+    tc = r["test_cuts"]
+    assert [c["name"] for c in tc["cuts"]] == ["straight", "hook", "tab"] and len(tc["titles"]) == 3
+    assert tc["cuts"][2]["encoder"] == "same as short.mp4"  # hook + tab is the Short itself: linked, not encoded again
+    durs = {c["name"]: round(float(ffprobe(c["file"])["format"]["duration"]), 1) for c in tc["cuts"]}
+    assert durs == {"straight": 16.0, "hook": 17.5, "tab": 17.5}
+    assert all(Path(c["thumb"]).is_file() for c in tc["cuts"])
+    assert json.loads((d / "cuts" / "cuts.json").read_text())["titles"] == tc["titles"]
+
+
+def test_vaapi_falls_back_to_x264_when_the_gpu_encode_fails(rig, monkeypatch):
+    truth, _ = rig
+    d = copy_take(truth, "20030303-000000", lambda info, d: info.update(short={"cut": "plain", "tab": "off"}))
+    monkeypatch.setattr(render, "ENCODER", "vaapi")
+    monkeypatch.setattr(render, "VAAPI_DEVICE", "/dev/dri/no-such-device")
+    r = render.render(d, rig_live=lambda: False, poll=0.02)
+    assert r["encoder"]["kind"] == "x264"
+    assert next(s for s in ffprobe(r["short"])["streams"] if s["codec_type"] == "video")["codec_name"] == "h264"
+    shutil.rmtree(d)
+
+
+@pytest.mark.skipif(not render.vaapi_ok("h264"), reason="no VAAPI H.264 encoder on this machine")
+def test_the_gpu_encode_makes_the_same_short(rig, monkeypatch):
+    truth, _ = rig
+    d = copy_take(truth, "20040404-000000", lambda info, d: info.update(short={"cut": "plain", "tab": "off"}))
+    monkeypatch.setattr(render, "ENCODER", "auto")
+    r = render.render(d, rig_live=lambda: False, poll=0.02)
+    assert r["encoder"] == {"kind": "vaapi", "codec": "h264"}
+    v = next(s for s in ffprobe(r["short"])["streams"] if s["codec_type"] == "video")
+    assert (v["codec_name"], v["width"], v["height"], v["avg_frame_rate"]) == ("h264", *SMALL, "60/1")
+    assert int(v["nb_frames"]) == round(truth["short_s"] * 60)
+    assert json.loads((d / "qc.json").read_text())["ok"] is True
+    shutil.rmtree(d)

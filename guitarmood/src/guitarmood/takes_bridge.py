@@ -9,6 +9,11 @@ The SHORT preview (experiments D77) is one Take's Short: its shots, qc.py's verd
 each problem, the title, description and tags it uploads with (editable), and UPLOAD, always
 private. A Short that failed QC, or wasn't checked for its last render, uploads only after "upload
 anyway". openShort(take_dir) is the seam other views call (FILM IT, after it keeps a Take).
+
+The cut (D101): HOOK FIRST (the default: the Take's best 1-2 s, then the Section, looping) or
+STRAIGHT, the tab on or off, and THREE CUTS (straight, hook, tab) for title and A/B tests; each is a
+take.json "short" option and renders again. A QC fix that's a render setting ("render_with") is
+one tap: renderWith sets it and renders.
 """
 
 import json
@@ -108,10 +113,30 @@ def short_view(take_dir):
     checks = []
     for c in (q or {}).get("checks") or []:
         checks.append({k: c.get(k) for k in ("id", "label", "level", "detail", "fix", "fix_kind", "angle", "at")}
-                      | {"value": "" if c.get("value") is None else str(c.get("value"))})
+                      | {"value": "" if c.get("value") is None else str(c.get("value")),
+                         "button": c.get("button") or "", "set": json.dumps(c["set"]) if c.get("set") else ""})
     shots = [{"start": x["start"], "end": x["end"], "angle": x["angle"], "frame": _url(d / x["frame"]) if x.get("frame") else ""}
              for x in (q or {}).get("shots") or []]
+    try:
+        report = json.loads((d / "short.json").read_text()) if short.is_file() else {}
+    except (OSError, ValueError):
+        report = {}
+    opts = render.options(info)
+    cut = report.get("cut") or {}
+    hook = cut.get("hook") or {}
+    try:
+        tc = json.loads((d / "cuts" / "cuts.json").read_text())
+    except (OSError, ValueError):
+        tc = None
     return {"dir": str(d), "name": s.get("name") or d.parent.name, "take": info.get("take") or 0,
+            "options": {"cut": opts["cut"], "tab": opts["tab"] not in (False, "off", 0, None), "cuts": bool(opts.get("cuts")),
+                        "hook_rank": int(opts.get("hook_rank") or 0)},
+            "cut": {"kind": cut.get("kind", "plain" if report else ""),
+                    "hook": f"{hook['start']:.1f}-{hook['end']:.1f} s" if hook else "",
+                    "tab": bool(report.get("tab")), "encoder": (report.get("encoder") or {}).get("kind", "")},
+            "test_cuts": {"cuts": [{"name": c["name"], "file": c["file"], "thumb": _url(c.get("thumb")), "seconds": c.get("duration") or 0}
+                                   for c in tc.get("cuts") or [] if Path(c.get("file", "")).is_file()],
+                          "titles": tc.get("titles") or []} if tc else None,
             "short": str(short) if short.is_file() else "", "thumb": _url(d / "thumb.jpg") if (d / "thumb.jpg").is_file() else "",
             "job": _short_job(d), "angles": angles, "skip": list(info.get("skip") or []),
             "qc": None if q is None else {"ok": bool(q.get("ok")), "stale": bool(q.get("stale")), "checked": q.get("checked", ""),
@@ -421,6 +446,48 @@ class Takes(QObject):
             err = (out.stderr or "").strip().splitlines()
             self._said.emit(f"Checked: {lines[-1]}" if lines else f"Check: {err[-1] if err else 'qc.py failed'}")
         threading.Thread(target=run, daemon=True, name="takes-qc").start()
+
+    @Slot(str, str)
+    def renderWith(self, take_dir, settings):
+        """A fix or a choice that's a render setting (D101): take.json "short" options (a JSON object,
+        e.g. {"cut": "plain"}, {"hook_rank": 1}, {"tab": "off"}, {"cuts": true}), then render again."""
+        try:
+            change = json.loads(settings) if isinstance(settings, str) else dict(settings)
+            if not isinstance(change, dict):
+                raise ValueError("not a setting")
+            d = render._take_dir(take_dir)
+            info = render._info(d)
+            info["short"] = {**(info.get("short") or {}), **change}
+            render._write_info(d, info)
+        except (OSError, ValueError, render.RenderError) as e:
+            self._say(f"Render: {e}")
+            return
+        self.renderShort(take_dir)
+        words = {"cut": lambda v: "hook first" if v == "hook" else "straight", "tab": lambda v: "with the tab" if v not in ("off", False) else "without the tab",
+                 "hook_rank": lambda v: f"on hook {int(v) + 1}", "cuts": lambda v: "with the three test cuts" if v else "without the test cuts"}
+        said = ", ".join(words[k](v) for k, v in change.items() if k in words)
+        self._say(f"Rendering again{(' ' + said) if said else ''} (while the rig is closed); it's checked again when it's done")
+
+    @Slot(str)
+    def watchFile(self, path):
+        """One of the test cuts (cuts/*.mp4), in a window like WATCH."""
+        p = Path(path)
+        if p.suffix != ".mp4" or p.parent.name != "cuts" or not p.is_file():
+            self._say("No such cut")
+            return
+        self.stop()
+        self.stop_practice()
+        args, env = ao()
+        try:
+            self._video = subprocess.Popen(["mpv", "--no-config", "--force-window=immediate", "--keep-open=no",
+                                            f"--title=GuitarMood · {p.stem} cut", *args, str(p)], env={**os.environ, **env},
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                           start_new_session=True)
+        except OSError as e:
+            self._say(f"Couldn't play it: {e}")
+            return
+        self._set(playing=str(p))
+        self._clock.start()
 
     @Slot(str, str, bool)
     def renderWithout(self, take_dir, angle, without=True):

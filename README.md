@@ -513,11 +513,17 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
    each camera's sync, the loudness, any warning) and `thumb.jpg`. Its sound is the Backing, the
    Rig Print and a little DI under it, with the guitar 3 dB over where the record had it. It
-   starts on the Section's first note and cuts between cameras on bar lines every 3–6 s, with no
-   text on screen. Renders wait in the Backing queue and run only while the rig is closed: an
+   **opens on your best 1–2 s** (the densest bar you played clean against the record's guitar, close
+   up on the Fretboard camera), then plays the Section from its first bar with guitar and ends on a
+   downbeat that runs straight back into that opening, so a Short that replays loops without a bump
+   (experiments D101). It cuts between cameras on bar lines every 3–6 s. When the song's tab is
+   transcribed in NOTES, the Short carries it as a scrolling strip with a now-line, the song and
+   artist over it and a thin progress bar, inside the part of the screen YouTube's buttons leave
+   free. It's encoded on the laptop's GPU (VAAPI, 6x faster than the CPU at the same quality), and on
+   the CPU if that fails. Renders wait in the Backing queue and run only while the rig is closed: an
    encode in progress pauses the moment Qtractor starts. From a shell: `uv run render.py takes`,
-   `render TAKE_DIR` (queue it), `now TAKE_DIR` (render it here) and `preview TAKE_DIR` (just the
-   mastered sound, `preview.wav`).
+   `render TAKE_DIR` (queue it), `now TAKE_DIR` (render it here), `preview TAKE_DIR` (just the
+   mastered sound, `preview.wav`) and `cuts TAKE_DIR` (three cuts for title tests, below).
    **In GuitarMood:** SHORTS → **TAKES** lists every Take with its cameras (a dropped one in red).
    **HEAR** plays the Short's mastered sound in the headphones, **KEEP** makes the Take the Section's keeper,
    **RENDER** queues its Short (with progress, and "paused while the rig plays"), **WATCH** plays the
@@ -534,6 +540,13 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    description and tags filled from the song (edit any of them) and **UPLOAD · PRIVATE**. A Short that
    failed QC, or wasn't checked since its last render, asks **UPLOAD ANYWAY** first. Nothing leaves the
    laptop until you press it.
+   QC also checks **the hook**: sound from the first quarter second, the guitar heard (and the hands on
+   screen) within 2 s, no count-in clicking before the guitar, and, on a hook cut, that the loop doesn't
+   jump in level or beat where it starts again. Each has its one-tap fix: **RENDER HOOK-FIRST**,
+   **TRY ANOTHER HOOK**, or **RENDER WITHOUT THE TAB** while some of its bars aren't checked by ear in NOTES.
+   **THE CUT** picks **HOOK FIRST** or **STRAIGHT** (D58's: first note to end), the tab on or off, and
+   **THREE CUTS**: the straight cut, the hook cut and the hook cut with the tab, rendered side by side
+   into `<take>/cuts/` with three titles, for YouTube Studio's title and A/B tests. Each choice renders again.
 
 The song plays straight to the Scarlett beside the rig (not through it), levelled to −16 LUFS
 over the Section so the guitar sits on top; GuitarMood shows the speed, the Take and any camera
