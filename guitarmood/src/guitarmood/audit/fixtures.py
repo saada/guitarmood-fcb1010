@@ -74,6 +74,7 @@ from pathlib import Path
 VERSION = "4"  # bump when what build() makes changes: an older root is rebuilt
 REPO = Path(__file__).resolve().parents[4]
 FCB_LOG = REPO / "guitarmood/tests/fixtures/fcb-live.log"
+FILM_LOG = REPO / "guitarmood/tests/fixtures/fcb-film.log"  # bank 8 FILM: SW1 (D100)
 LEARN_LOG = REPO / "guitarmood/tests/fixtures/fcb-learn.log"  # then UP to bank 9: SW1, SW3 (the screen follows, D99)
 MIDI_LINES = 150  # the log's first 150 lines: bank 6, Eruption, Delay on, the tuner off (its end is SW10 on)
 
@@ -178,16 +179,19 @@ def panels(root):
     out["short-confirm"] = {"GUITARMOOD_SHORT": str(keeper), "GUITARMOOD_SHORT_CONFIRM": "1"}
     out["film"] = {"GUITARMOOD_PANEL": "film", "GUITARMOOD_FILM_SHOTS": str(p["shots"])}
     out["studio"] = {"GUITARMOOD_PANEL": "studio", "GUITARMOOD_STUDIO_SONG": SONG_ID}
+    out["studio-section"] = {**out["studio"], "GUITARMOOD_STUDIO_SECTION": CURRENT}  # editing one: its SOUND (D100)
     out["tuner"] = {"GUITARMOOD_TUNER": "1", "GUITARMOOD_CAPTURE_SOURCE": tone}
     out["search"] = {"GUITARMOOD_SEARCH": ""}
     out["search-query"] = {"GUITARMOOD_SEARCH": "satan"}
+    out["search-song"] = {"GUITARMOOD_SEARCH": "trooper"}  # a song from rigs/songs.csv, with its tip (D100)
     out["setlist"] = {"GUITARMOOD_PANEL": "setlist"}  # the setlist sheet (L, D93): a board without room for it beside
     # the pedal in bank 9: the board becomes LEARN's practice stage by itself (no panel opened)
     out["learn"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(LEARN_LOG))}')}"}
+    out["film-bank"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(FILM_LOG))}')}"}
     out["pitch"] = {"GUITARMOOD_PANEL": "pitch"}  # the PITCH SHIFT sheet (D99)
-    order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio",
+    order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "setlist", "learn", "pitch"]
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch"]
     return {k: out[k] for k in order if k in out}
 
 
@@ -288,6 +292,8 @@ def _shorts_tree(p, now):
     for sid, name, cue, first, end, order in SECTIONS:
         s = {"name": name, "record": str(song), "cue": cue, "first_note": first, "end": end, "order": order,
              "backing_record": str(backing), "song_id": SONG_ID}
+        if sid == CURRENT:  # a Section's own sound (D100), shown in STUDIO
+            s.update(sound={"bank": 0, "switch": 3, "pc": 36, "name": "Train of Thought"}, pitch_st=-1)
         secs[sid] = s
         _json(shorts / "sections" / f"{sid}.json", s)
     cur = secs[CURRENT]

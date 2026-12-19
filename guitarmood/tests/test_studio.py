@@ -324,7 +324,8 @@ def test_the_studio_previews_saves_and_never_plays_over_practice(home, qapp, mon
     sid = st.saveSection({"name": "riff", "first_note": 6.0, "end": 12.0, "remove": "guitar+vocals", "bpm": 120})
     assert sid == "song-riff" and saved == [1]
     assert st.song["sections"] == [{"id": "song-riff", "name": "riff", "cue": 2.0, "first_note": 6.0, "end": 12.0,
-                                    "remove": "guitar+vocals", "bpm": 120.0}]
+                                    "remove": "guitar+vocals", "bpm": 120.0,
+                                    "sound": {}, "hasPitch": False, "pitch_st": 0}]  # "Song" by nobody: no preset (D100)
     assert st.saveSection({"name": " ", "first_note": 1, "end": 2}) == "" and "name" in st.message
     st.setSource("guitar")
     st.playFrom(1.0)

@@ -58,22 +58,34 @@ def test_practice_switch_labels_come_from_the_routers_table(board, monkeypatch):
     """Agent-proof: a new job in practice.py's SWITCHES shows without touching GuitarMood."""
     st = RigState(board)
     st.feed(("addr", PRACTICE, 4))
-    assert [c["label"] for c in st.snapshot()["foot"]["cells"][:5]] == ["▶ ■", "− 5 %", "+ 5 %", "TAKE", "NEXT"]
+    assert [c["label"] for c in st.snapshot()["foot"]["cells"][:5]] == ["▶ ■", "− 5 %", "+ 5 %", "DRILL", "NEXT"]  # LEARN (D100)
     monkeypatch.setattr(qr.fcb_router.practice_mod, "SWITCHES", {1: "practice", 2: "slower", 3: "faster", 4: "drill",
                                                                  5: "jump_around"})
     labels = [c["label"] for c in st.snapshot()["foot"]["cells"][:5]]
     assert labels[3] == "DRILL" and labels[4] == "JUMP AROUND"  # an unknown job still shows, as its own name
 
 
-def test_a_film_bank_once_the_router_has_one(board, monkeypatch):
-    monkeypatch.setattr(qr.fcb_router, "FILM_BANK", 8, raising=False)
-    monkeypatch.setattr(qr.fcb_router, "FILM_SWITCHES", {1: "start", 2: "retake", 3: "hear", 4: "keep", 5: "next_section"},
-                        raising=False)
+def test_a_film_bank_once_the_router_has_one(board):
+    """FILM is bank 8 since D100 (fcb_router.FILM_BANK, practice.FILM_SWITCHES)."""
     st = RigState(board)
     st.feed(("addr", 8, 1))
     snap = st.snapshot()
     assert snap["mode"] == "film" and [c["label"] for c in snap["foot"]["cells"][:5]] == \
         ["START", "RETAKE", "HEAR LAST", "KEEP", "NEXT"]
+    st.practice_ctx = {"film": "armed"}
+    assert cells(st.snapshot())[1]["label"] == "● ROLL" and not cells(st.snapshot())[1]["on"]
+    st.practice_ctx = {"film": "recording"}
+    assert cells(st.snapshot())[1]["label"] == "■ STOP" and cells(st.snapshot())[1]["on"]
+
+
+def test_learns_own_jobs_follow_the_run():
+    """D100's LEARN jobs: SW1 starts today's plan first, SW4 names what its next press does, SW5 is the
+    plan's next step while it runs."""
+    assert job_words("play", {"plan": "ready"}) == ("▶ TODAY", "today's plan")
+    assert job_words("play", {"plan": "running"})[0] == "PAUSE" and job_words("play", {"playing": True})[0] == "■ STOP"
+    assert job_words("play", {"plan": "done"})[0] == "▶ ■"
+    assert [job_words("drill-cycle", {"drill": m})[0] for m in ("whole", "drill", "chain")] == ["DRILL", "CHAIN", "WHOLE"]
+    assert job_words("next", {"plan": "running"})[0] == "NEXT STEP" and job_words("next")[0] == "NEXT"
 
 
 def test_a_sound_picked_on_screen_is_play(board):

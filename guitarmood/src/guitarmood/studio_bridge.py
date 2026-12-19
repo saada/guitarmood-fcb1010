@@ -64,10 +64,12 @@ class Studio(QObject):
     _gain = Signal(str, float)
     _added = Signal(object, str)
 
-    def __init__(self, stop_practice=None, after_save=None):
+    def __init__(self, stop_practice=None, after_save=None, playing=None):
         super().__init__()
         self.stop_practice = stop_practice or (lambda: None)
         self.after_save = after_save or (lambda: None)
+        self.playing = playing or (lambda: None)  # the sound playing now: {bank, switch, pc, name} or None (D100)
+        self._suggested = {}  # song id -> its suggested sound (studio.suggest_sound), once per song
         self._songs, self._song, self._peaksv = [], {}, {"id": "", "rate": 20, "duration": 0, "peaks": []}
         self._play = {"playing": False, "pos": 0.0, "source": "song"}
         self._ask, self._message = {}, ""
@@ -170,11 +172,17 @@ class Studio(QObject):
         row = self._row(s)
         try:
             secs = [{"id": x["id"], "name": x["name"], "cue": x["cue"], "first_note": x.get("first_note", x["cue"]),
-                     "end": x["end"], "remove": studio.section_remove(x), "bpm": float(x.get("bpm") or 0)}
+                     "end": x["end"], "remove": studio.section_remove(x), "bpm": float(x.get("bpm") or 0),
+                     "sound": x.get("sound") or {}, "hasPitch": "pitch_st" in x, "pitch_st": int(x.get("pitch_st") or 0)}
                     for x in studio.sections_of(s["id"])]
         except (OSError, studio.StudioError):
             secs = []
-        new = {**row, "record": s["record"], "sections": secs,
+        if s["id"] not in self._suggested:
+            try:
+                self._suggested[s["id"]] = studio.suggest_sound(s["id"]) or {}
+            except Exception:  # noqa: BLE001 - no suggestion: the Section plays whatever is on
+                self._suggested[s["id"]] = {}
+        new = {**row, "record": s["record"], "sections": secs, "suggested": self._suggested[s["id"]],
                "backings": {k: bool(v) for k, v in s["backings"].items()}}
         if new != self._song:
             self._song = new
@@ -420,6 +428,42 @@ class Studio(QObject):
         self.after_save()
         self._say(f"Saved \"{out['name']}\" ({studio.fmt(out['end'] - out['first_note'])} from the first note).")
         return out["id"]
+
+    @Slot(str, str)
+    def setSectionSound(self, section_id, how):
+        """STUDIO's SOUND row (D100): "playing" = the preset playing now, "suggested" = the song's
+        (songs.csv, its album), "none" = whatever is on when practice starts."""
+        if how == "playing":
+            sound = self.playing()
+            if not sound:
+                self._say("Nothing playing that the board knows: press a preset switch first.")
+                return
+        elif how == "suggested":
+            sound = self._suggested.get(self._song.get("id")) or None
+        else:
+            sound = None
+        self._set_sound(section_id, sound=sound)
+
+    @Slot(str, int)
+    def setSectionPitch(self, section_id, st):
+        """STUDIO's PITCH − / +: the Section's pitch shift in semitones (D100)."""
+        self._set_sound(section_id, pitch_st=max(-12, min(12, int(st))))
+
+    @Slot(str)
+    def clearSectionPitch(self, section_id):
+        self._set_sound(section_id, pitch_st=None)
+
+    def _set_sound(self, section_id, **kw):
+        try:
+            out = studio.set_section_sound(section_id, **kw)
+        except (OSError, ValueError, studio.StudioError) as e:
+            self._say(f"Not saved: {e}")
+            return
+        self._refresh()
+        self.after_save()
+        snd = (out.get("sound") or {}).get("name")
+        self._say(f"\"{out.get('name', section_id)}\" starts on {snd or 'whatever is playing'}"
+                  + (f", pitch {out['pitch_st']:+d}" if "pitch_st" in out else "") + ".")
 
     @Slot(str)
     def deleteSection(self, section_id):

@@ -1,8 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Find any preset across the banks: type a song, artist, album, year or bank; Enter loads that
+// Find any song or preset across the banks: type a song, artist, album, year or bank; Enter loads that
 // bank and presses that switch, exactly as the pedal would. / or Ctrl+K opens it, Esc closes.
+// Songs come from rigs/songs.csv (D100): "The Trooper" finds Maiden Heavy, with how to play it.
 //
 // On the responsive primitives (D93, qml/README-UI.md): a UiModal near the top of the window that
 // hugs its results (fitContent, alignTop: it grows down as you type, it doesn't jump), the query in
@@ -16,7 +17,7 @@ UiModal {
     property int pick: 0
 
     title: "SEARCH"
-    subtitle: Ui.short ? "" : "Any preset: Enter loads its bank and presses its switch, as the pedal would"
+    subtitle: Ui.short ? "" : "Any song or preset: Enter loads its bank and presses its switch, as the pedal would"
     maxWidth: 900
     fitContent: true
     scrollBody: false
@@ -104,7 +105,7 @@ UiModal {
         horizontalAlignment: Text.AlignHCenter
         role: "bodyLarge"
         color: Ui.c.dark_foreground
-        text: "No preset matches “" + field.text + "”"
+        text: "No song or preset matches “" + field.text + "”"
     }
     UiList {
         id: list
@@ -164,14 +165,24 @@ UiModal {
                         role: "bodyLarge"
                         font.bold: true
                         color: Ui.c.bright_foreground
-                        text: hit.modelData.label + (hit.modelData.kind === "scene" ? "  · scene" : "")
+                        text: hit.modelData.label + (hit.modelData.kind === "scene" ? "  · scene" : hit.modelData.kind === "recipe" ? "  · on " + hit.modelData.preset : "")
                     }
                     UiText {
                         Layout.fillWidth: true
                         role: "body"
                         text: (Ui.narrow ? hit.where + " · " : "")
-                              + (hit.modelData.artist ? hit.modelData.artist + " · " + hit.modelData.album + (hit.modelData.year ? " (" + hit.modelData.year + ")" : "")
-                                                      : hit.modelData.detail)
+                              + (hit.modelData.kind === "recipe" ? hit.modelData.artist
+                                 : hit.modelData.artist ? hit.modelData.artist + " · " + hit.modelData.album + (hit.modelData.year ? " (" + hit.modelData.year + ")" : "")
+                                 : hit.modelData.detail)
+                    }
+                    UiText {  // a song's one-line how to play it (rigs/songs.csv)
+                        objectName: "searchTip"
+                        visible: !!hit.modelData.tip
+                        Layout.fillWidth: true
+                        role: "caption"
+                        tone: "accent"
+                        elide: Text.ElideRight
+                        text: "How to play it: " + (hit.modelData.tip || "")
                     }
                 }
                 ColumnLayout {  // where it lives on the board (a narrow window says it in the line above)

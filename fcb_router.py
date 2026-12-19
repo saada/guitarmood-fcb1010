@@ -42,7 +42,9 @@ import rig_host  # noqa: E402
 import whammy as whammy_mod  # noqa: E402
 from whammy import Whammy  # noqa: E402
 
-SHORTS_BANK = practice_mod.SHORTS_BANK
+SHORTS_BANK = practice_mod.SHORTS_BANK  # LEARN (practice.py)
+FILM_BANK = practice_mod.FILM_BANK      # FILM (practice.py, filming.py; D100)
+PRACTICE_BANKS = {SHORTS_BANK: practice_mod.SWITCHES, FILM_BANK: practice_mod.FILM_SWITCHES}
 
 
 def fix_alsa_midi_poll():
@@ -307,7 +309,7 @@ class Translator:
         self.volume = Volume()
         self.heavy_pc = self.clean_pc = None
         self.clean_selected = False
-        self.preset_bank = None  # the bank of the last preset switch pressed: the Shorts bank's top row is its row
+        self.preset_bank = None  # the bank of the last preset switch pressed: LEARN's and FILM's top row is its row
 
     # ---- whammy
     def set_exp_a(self, job, now=None):
@@ -354,9 +356,9 @@ class Translator:
             return None, [ev] + self._status_if(self._follow([ev], now))
         events = list(self.table.get(addr, ()))
         bank, sw = addr
-        if bank == SHORTS_BANK:  # practice.py: the bottom row is Practice, the top row the preset's own bank's
+        if bank in PRACTICE_BANKS:  # LEARN / FILM (practice.py): the bottom row is Practice's, the top row the preset's own bank's
             if sw <= 5:
-                return addr, [("shorts", "press", practice_mod.SWITCHES[sw])]
+                return addr, [("shorts", "press", PRACTICE_BANKS[bank][sw])]
             events = list(self.table.get((self.shorts_row_bank(), sw), ()))
         elif sw <= 5 and any(e[0] == "pc" for e in events):
             self.preset_bank = bank
@@ -371,9 +373,29 @@ class Translator:
         if self.preset_bank is not None:
             return self.preset_bank
         for (b, s), events in self.table.items():
-            if s <= 5 and b != SHORTS_BANK and self.heavy_pc is not None and ("pc", 0, self.heavy_pc) in events:
+            if s <= 5 and b not in PRACTICE_BANKS and self.heavy_pc is not None and ("pc", 0, self.heavy_pc) in events:
                 return b
         return None
+
+    def sound_address(self, sound):
+        """A Section's sound (D100: {bank, switch, pc, name}) -> the (bank, switch) that plays it now, or
+        None. Its PC wins over its place, so a preset moved to another switch is still found."""
+        pc, want = sound.get("pc"), (sound.get("bank"), sound.get("switch"))
+        here = self.table.get(want, ())
+        if want[1] is not None and want[1] <= 5 and want[0] not in PRACTICE_BANKS and here \
+                and (pc is None or ("pc", 0, pc) in here):
+            return want
+        if pc is None:
+            return None
+        return next(((b, s) for (b, s), events in sorted(self.table.items())
+                     if s <= 5 and b not in PRACTICE_BANKS and ("pc", 0, pc) in events), None)
+
+    def plays(self, addr):
+        """Does that preset switch's sound play already (the same heavy PC and the same rig selected)?"""
+        events = self.table.get(addr, ())
+        pc = next((e[2] for e in events if e[0] == "pc" and e[1] == 0), None)
+        clean = any(e[0] == "cc" and e[1] == 0 and e[2] == SCENE_SELECT_CC and e[3] > 63 for e in events)
+        return pc is not None and pc == self.heavy_pc and clean == self.clean_selected
 
     def _status_if(self, extra, force=False):
         return extra + [self.whammy.status()] if (extra or force) else []
@@ -464,6 +486,8 @@ class Router:
                 self.translator.preset_bank = item[1]
             elif item[0] == "shorts":  # GuitarMood's SHORTS panel: ("shorts", action[, arg])
                 out.append(self._shorts(*item[1:]))
+            elif item[0] == "sound":  # a Section's sound, as practice or filming starts on it (D100)
+                self._sound(*item[1:])
         if self._startup_at is not None and now >= self._startup_at:
             self._startup_at = None
             w = self.translator.whammy
@@ -476,10 +500,24 @@ class Router:
         """A Shorts bank press (or GuitarMood's SHORTS panel) -> ("shorts", what happened), for
         on_events (GuitarMood shows it)."""
         if self.practice is None:
-            self.practice = practice_mod.Practice(notify=lambda text: self.on_events(None, [("shorts", text)]))
+            self.practice = practice_mod.Practice(notify=lambda text: self.on_events(None, [("shorts", text)]),
+                                                  on_sound=lambda snd, pitch, name: self.inject(("sound", snd, pitch, name)))
         text = self.practice.press(action, arg)
         print(f"shorts: {text}", flush=True)
         return ("shorts", text)
+
+    def _sound(self, sound, pitch=None, name=""):
+        """A Section's sound (D100): its preset's switch goes out exactly as the pedal's press would
+        (unless that preset plays already: a reload would reset its LEAD and DELAY), then its pitch
+        shift, which only GuitarMood can set, as ("sound", st, name) for on_events."""
+        if sound:
+            addr = self.translator.sound_address(sound)
+            if addr is None:
+                self.on_events(None, [("shorts", f"{name}: its sound ({sound.get('name') or sound.get('pc')}) isn't on the board now")])
+            elif not self.translator.plays(addr):
+                self._send(*self.translator.translate(address(*addr)))
+        if pitch is not None:
+            self.on_events(None, [("sound", int(pitch), name)])
 
     def _send(self, addr, events):
         events = [self._shorts(e[2]) if e[0] == "shorts" and len(e) == 3 else e for e in events]

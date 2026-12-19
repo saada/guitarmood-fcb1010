@@ -37,7 +37,7 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow  # noqa: F401 - root objects come back as QQuickWindow
 
 from . import calibrate, covers, retune, theme, tuner, turns, vibe
-from .board import TOGGLES, Board, qr, t3k
+from .board import TOGGLES, Board, peek, qr, t3k
 from .engine import Engine, pedal_event
 from .state import RigState, learn_view
 from .cameras_bridge import Cameras
@@ -127,6 +127,7 @@ class Bridge(QObject):
         self._font = theme.font_family()
         self._dirty = False
         self._restore = None  # (bank, switch) to press again after a retune restarts the rig
+        self._peek = None  # a bank looked at from the setlist or ↑/↓, not played (D100)
         self.closing = False
         self._event.connect(self._on_event)
         self.fcb_setup = None  # main() sets it (fcb_setup.FcbSetup)
@@ -206,14 +207,20 @@ class Bridge(QObject):
             plan = pm.plan_status(practice=getattr(router, "practice", None))
         except Exception as e:  # noqa: BLE001 - the panel shows the rest
             plan = {"state": "error", "plan": {"steps": [], "note": f"Plan: {e}"}, "states": [], "step": -1}
+        try:  # what LEARN's and FILM's bottom rows mean now (D100), for the foot strip
+            pedal = pm.pedal_status()
+        except Exception:  # noqa: BLE001 - the panel shows the rest
+            pedal = {}
         self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(), "coach": coach, "plan": plan,
-                         "name": next((x["name"] for x in sections if x["id"] == cur), ""),
+                         "pedal": pedal, "name": next((x["name"] for x in sections if x["id"] == cur), ""),
                          "text": text if text is not None else self._shortsv.get("text", "")}
         self._shortsv["stage"] = learn_view(self._shortsv)  # LEARN's practice stage, read from 2 m (D99)
         p = getattr(router, "practice", None)  # what changes a practice switch's job right now (the foot strip)
         if (rs := getattr(self, "rig", None)) is not None:
             rs.practice_ctx = {"plan": plan.get("state"), "playing": bool(p and p.on), "take": bool(p and p.take),
-                               "recording": bool(p and p.take)}
+                               "recording": bool(p and p.take),
+                               # D100: LEARN SW4's mode and FILM SW1's session, for their words in the strip
+                               "drill": pedal.get("drill", "whole"), "film": getattr(getattr(p, "film", None), "state", "")}
             self._dirty = True
         self.shortsChanged.emit()
 
@@ -645,13 +652,44 @@ class Bridge(QObject):
 
     @Slot(int)
     def pressSwitch(self, sw):
-        """Click or key: press that switch in the bank on screen."""
-        self.press(self.rig.bank, sw)
+        """Click or key: press that switch in the bank on screen (a bank only looked at, too: D100)."""
+        self.press(self._peek if self._peek is not None else self.rig.bank, sw)
 
     @Slot(int)
     def loadBank(self, bank):
-        """Setlist, UP/DOWN tile or arrow key: press that bank's first switch (RHYTHM / first song)."""
-        self.press(bank, 1)
+        """Setlist, UP/DOWN tile or arrow key: show that bank and play nothing (D100: look, don't play);
+        a switch press (click, 1-0, or the pedal) plays from it. The playing bank itself ends the look."""
+        if bank not in self.board.banks or self.closing:
+            return
+        self._peek = None if bank == self.rig.bank else bank
+        self._dirty = True
+
+    def _snapshot(self):
+        """The board's snapshot, or the bank being looked at over it (board.peek)."""
+        snap = self.rig.snapshot()
+        return peek(self.rig, self._peek, snap) if self._peek is not None else snap
+
+    def playing_sound(self):
+        """The preset playing now as a Section keeps it (D100: STUDIO's USE WHAT'S PLAYING), or None."""
+        w = self.where()
+        if w is None:
+            return None
+        bank, sw = w
+        s = self.board.banks[bank].switches.get(sw)
+        pc = int(s.key) if s is not None and s.kind == "song" else self.rig.heavy_pc
+        rig = self.board.rigs.get(pc) or {}
+        return {"bank": bank, "switch": sw, "pc": pc, "name": rig.get("name") or (s.label if s else "")}
+
+    def _section_pitch(self, st, name):
+        """A Section started with its own pitch shift (D100): rigd moves the shifter live (D89); the
+        Qtractor fallback would restart the rig mid-start, so there it's only said."""
+        pitch = self._statusv["pitch"]
+        if st == pitch["st"] or not retune.LOWEST <= st <= retune.HIGHEST:
+            return
+        if not pitch.get("instant"):
+            self._refresh_shorts(f"{name} plays at {retune.name(st)}: TUNING sets it (on Qtractor it restarts the rig)")
+            return
+        self.setTuning(st)
 
     @Slot(int)
     def setTuning(self, st):
@@ -747,6 +785,7 @@ class Bridge(QObject):
         events = self.board.messages(bank, sw)
         if not events or self.closing:
             return
+        self._peek = None  # a press plays: the look is over
         if sw <= 5:  # a sound picked on screen: the screen goes back to PLAY (D99); a stomp keeps the mode
             self.rig.went_to(bank)
         self.engine.send(events)  # queued before the helper's reaction to them
@@ -760,7 +799,7 @@ class Bridge(QObject):
     def _tell_preset_bank(self, bank):
         """A preset picked on screen (or found at start) skips the router's translator: tell it the
         bank, so the Shorts bank's top row (SW6-10, the tuner) plays that bank's switches."""
-        if bank is None or bank == qr.fcb_router.SHORTS_BANK:
+        if bank is None or bank in qr.fcb_router.PRACTICE_BANKS:
             return
         self.engine.preset_bank = bank  # a router made later picks it up
         if self.engine.router:
@@ -797,6 +836,11 @@ class Bridge(QObject):
         if ev[0] == "pc" and self.health is not None and (r := self.board.rigs.get(ev[2])):
             self.health.preset_sent(r["name"])  # TONE3000 should log it loading
         armed = self.rig.whammy["armed"]
+        if ev[0] == "sound":  # a Section started with its own pitch shift (D100): ("sound", st, name)
+            self._section_pitch(ev[1], ev[2])
+            return
+        if ev[0] == "addr":  # the pedal pressed: the screen shows its bank again (D100)
+            self._peek = None
         if ev[0] == "shorts" and len(ev) == 2:  # Practice said something: the panel re-reads the library
             self._refresh_shorts(ev[1])
         if action := self.rig.feed(ev):
@@ -854,7 +898,7 @@ class Bridge(QObject):
             self._on_event(ev)
         if self._dirty:
             self._dirty = self._pedal_dirty = False
-            self._state = self.rig.snapshot()
+            self._state = self._snapshot()
             self._pedalsv = {k: self._state[k] for k in ("expA", "expB")}
             self.stateChanged.emit()
             self.pedalsChanged.emit()
@@ -885,7 +929,8 @@ def run():
     app.setFont(QFont(bridge.font))
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("rig", bridge)
-    studio = Studio(stop_practice=lambda: bridge.shortsAction("stop", ""), after_save=lambda: bridge._refresh_shorts(""))
+    studio = Studio(stop_practice=lambda: bridge.shortsAction("stop", ""), after_save=lambda: bridge._refresh_shorts(""),
+                    playing=bridge.playing_sound)
     engine.rootContext().setContextProperty("studio", studio)
 
     def restart_after_undo():  # an undone install: the same restart as an install (vibeInstall)

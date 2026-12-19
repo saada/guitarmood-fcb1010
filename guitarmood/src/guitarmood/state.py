@@ -58,7 +58,14 @@ JOB_WORDS = {
     "plan": ("TODAY", "today's plan"), "start": ("START", "film 3 Takes"), "stop": ("STOP", "stop"),
     "retake": ("RETAKE", "again, this one goes"), "hear": ("HEAR LAST", "the last Take"), "keep": ("KEEP", "stop and keep"),
     "next_section": ("NEXT", "next Section"),
+    # LEARN (bank 9) and FILM (bank 8) since D100: practice.py SWITCHES / FILM_SWITCHES
+    "play": ("▶ ■", "play / stop the loop"), "drill-cycle": ("DRILL", "weak spots → chain → whole"),
+    "film-go": ("START", "arm, then film 3 Takes"), "hear-last": ("HEAR LAST", "the last Take"),
+    "film-next": ("NEXT", "next Section"),
 }
+DRILL_NEXT = {"whole": ("DRILL", "the weak spots"), "drill": ("CHAIN", "from the last bar back"),
+              "chain": ("WHOLE", "the whole Section")}  # LEARN SW4: what the next press does (practice.drill_mode)
+FILMING = ("starting", "recording", "scoring", "between", "deciding")  # filming.Session states mid-session
 
 
 def film_bank():
@@ -87,6 +94,18 @@ def job_words(job, ctx=None):
     SW1 pauses it and SW5 is its next step (practice.py); a Take waiting turns SW4/SW5 into keep/discard."""
     ctx = ctx or {}
     plan = ctx.get("plan")
+    if job == "play" and plan == "ready" and not ctx.get("playing"):  # the day's first SW1 starts the plan (D100)
+        return "▶ TODAY", "today's plan"
+    if job == "play":
+        job = "practice"
+    if job == "next" and plan == "running":
+        return "NEXT STEP", "today's plan"
+    if job == "drill-cycle":
+        return DRILL_NEXT.get(ctx.get("drill") or "whole", DRILL_NEXT["whole"])
+    if job == "film-go" and (ctx.get("film") in FILMING or ctx.get("recording")):
+        return "■ STOP", "stop filming"
+    if job == "film-go" and ctx.get("film") == "armed":
+        return "● ROLL", "film 3 Takes"
     if job == "practice" and plan == "running":
         return "PAUSE", "today's plan"
     if job == "practice" and plan == "paused":
@@ -526,8 +545,10 @@ class RigState:
             if jobs is not None and s["sw"] <= 5:
                 job = jobs.get(s["sw"], "")
                 label, detail = job_words(job, self.practice_ctx) if job else ("—", "")
-                on = (job == "practice" and bool(self.practice_ctx.get("playing"))) or \
-                     (job == "record" and bool(self.practice_ctx.get("recording")))
+                on = (job in ("practice", "play") and bool(self.practice_ctx.get("playing"))) or \
+                     (job == "record" and bool(self.practice_ctx.get("recording"))) or \
+                     (job == "film-go" and (self.practice_ctx.get("film") in FILMING or bool(self.practice_ctx.get("recording")))) or \
+                     (job == "drill-cycle" and self.practice_ctx.get("drill") in ("drill", "chain"))
                 cells.append({"sw": s["sw"], "kind": "job" if job else "empty", "key": job, "label": label, "detail": detail,
                               "on": on, "known": True, "last": s["sw"] == self.job_sw})
             else:

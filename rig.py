@@ -183,6 +183,71 @@ DT_TOGGLES = [  # bank 0, Dream Theater (D41): one preset per album; rhythm at l
 BANK_TOGGLES = {0: DT_TOGGLES, 1: MAIDEN_TOGGLES, 2: EIGHTIES_TOGGLES, 3: EIGHTIES_TOGGLES, 6: EIGHTIES_TOGGLES, 7: LEGENDS_TOGGLES}
 
 
+SONGS_CSV = Path(__file__).parent / "rigs" / "songs.csv"
+
+
+def recipes(path=None):
+    """rigs/songs.csv (D100): the songs the board plays, each on its preset's switch with a one-line
+    how-to-play tip. -> [{song, artist, preset, bank, switch, pc, record_st, tip}], only the rows whose
+    preset is on the board (by name, so a preset moved to another switch is still found)."""
+    import csv
+    where = {name.lower(): (bank, switch, pc) for bank, switch, pc, name in SONGS}
+    out = []
+    with open(path or SONGS_CSV, newline="") as f:
+        for row in csv.DictReader(f):
+            hit = where.get((row.get("preset") or "").strip().lower())
+            if hit is None:
+                continue
+            bank, switch, pc = hit
+            out.append({"song": row["song"].strip(), "artist": (row.get("artist") or "").strip(),
+                        "preset": row["preset"].strip(), "bank": bank, "switch": switch, "pc": pc,
+                        "record_st": int(row.get("record_st") or 0), "tip": (row.get("tip") or "").strip()})
+    return out
+
+
+def _norm(text):
+    """A title for matching: lower case, no "(Remastered 2015)", "- Live", punctuation or "the"."""
+    import re
+    t = re.sub(r"\s*[\(\[].*?[\)\]]", "", str(text or "").lower())
+    t = re.split(r"\s+-\s+", t)[0]
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    return re.sub(r"^the\s+", "", t)
+
+
+def recipe_for(title, artist=""):
+    """The songs.csv row for a song's title (and artist, when both have one), or None."""
+    want, who = _norm(title), _norm(str(artist or "").replace(" - Topic", ""))
+    rows = [r for r in recipes() if _norm(r["song"]) == want]
+    if who:
+        rows = [r for r in rows if not r["artist"] or _norm(r["artist"]) == who] or rows
+    return rows[0] if rows else None
+
+
+def suggest_sound(title, artist="", album=""):
+    """A song's sound on the board, for a new Section (D100): its songs.csv row, else the preset made
+    after its album (rigs/albums/index.json), else the only preset made after its artist.
+    -> {bank, switch, pc, name, why, record_st} or None."""
+    def sound(bank, switch, pc, name, why, record_st=0):
+        return {"bank": bank, "switch": switch, "pc": pc, "name": name, "why": why, "record_st": record_st}
+    if r := recipe_for(title, artist):
+        return sound(r["bank"], r["switch"], r["pc"], r["preset"], f"songs.csv: {r['song']}", r["record_st"])
+    try:
+        index = json.loads((Path(__file__).parent / "rigs" / "albums" / "index.json").read_text())
+    except (OSError, ValueError):
+        index = {}
+    who = _norm(str(artist or "").replace(" - Topic", ""))
+    on_board = {name: (bank, switch, pc) for bank, switch, pc, name in SONGS}
+    mine = [(name, rec) for name, rec in index.items() if isinstance(rec, dict) and name in on_board
+            and who and _norm(rec.get("artist")) == who]
+    by_album = sorted((name for name, rec in mine if album and _norm(rec.get("album")) == _norm(album)),
+                      key=lambda name: on_board[name][2] in CLEAN_SONGS)  # the album's main sound before its clean
+    if by_album:
+        return sound(*on_board[by_album[0]], by_album[0], f"the album: {album}")
+    if len(mine) == 1:
+        return sound(*on_board[mine[0][0]], mine[0][0], f"the artist: {artist}")
+    return None
+
+
 def toggles(bank):
     return SCENE_TOGGLES if bank in SCENE_BANKS else BANK_TOGGLES.get(bank, TOGGLES)
 
@@ -368,6 +433,9 @@ def verify(fcb, universal=False):
                 f"bank {bank} {name}: CC mismatch"
             assert not any((p.pc1_enabled, p.pc2_enabled, p.pc3_enabled,
                             p.pc4_enabled, p.pc5_enabled)), f"bank {bank} {name}: stray PC"
+    import practice
+    assert not {practice.SHORTS_BANK, practice.FILM_BANK} & set(BANKS_IN_USE), \
+        "banks 8 (FILM) and 9 (LEARN) are Practice's: the router gives their bottom rows to practice.py"
     assert parsed.pc2_midi_channel == CLEAN_CHANNEL, "PC 2 must go out on the clean channel"
     assert parsed.pc3_midi_channel == HARMONY_CHANNEL, "PC 3 must go out on the harmony channel"
     for bank, presets in SCENE_BANKS.items():
@@ -405,10 +473,12 @@ def show():
             print(f"  SW{switch:<2} -> CC {cc} (127)  {name}")
         print()
     import practice
-    print(f"BANK 0{practice.SHORTS_BANK}  SHORTS (fcb_router + practice.py: the preset keeps playing)")
-    for switch, action in practice.SWITCHES.items():
-        print(f"  SW{switch:<2} -> {action}")
-    print("  SW6-10 -> the top row of the bank the playing preset came from\n")
+    for bank, title, words, actions in ((practice.FILM_BANK, "FILM", practice.FILM_WORDS, practice.FILM_SWITCHES),
+                                        (practice.SHORTS_BANK, "LEARN", practice.LEARN_WORDS, practice.SWITCHES)):
+        print(f"BANK 0{bank}  {title} (fcb_router + practice.py, D100: the preset keeps playing)")
+        for switch, (label, detail) in words.items():
+            print(f"  SW{switch:<2} -> {label:<13} {detail}  [{actions[switch]}]")
+        print("  SW6-10 -> the top row of the bank the playing preset came from\n")
 
 
 def pick_port(ports, wanted):

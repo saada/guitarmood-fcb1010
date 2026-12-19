@@ -26,13 +26,20 @@ read). Each check is {"id", "label", "level": ok|warn|fail, "detail", "fix"}; ST
   remote   the phone remote: on, connected or off (never more than ok: it's information)
 
 The session runs in Practice (practice.py's `film`), so the pedal and the phone drive it through the
-router like any Shorts press. No new switch, nothing to flash; while it's armed or filming:
-  armed (the pre-flight passed, FILM IT open):  SW4 starts it (so does START on screen or the phone)
-  a Take recording:   SW4 stops it, kept but not whole (never the keeper); SW5 stops and discards
-                      it (that Take goes again); SW1 stops the session
-  between Takes:      SW4 starts the next one now; SW5 discards the Take just recorded (it goes again);
-                      SW1 stops the session
+router like any Shorts press. On the pedal it's the FILM bank, bank 8 (D100: practice.FILM_SWITCHES,
+the router maps it live, nothing to flash), one DOWN from LEARN:
+  SW1 START / STOP    armed (GuitarMood's pre-flight passed, or a first SW1): starts it; filming: stops
+                      it, the best whole Take so far kept. With nothing armed the first SW1 arms the
+                      current Section, the second rolls
+  SW2 RETAKE          a Take recording stops, discarded, and goes again; between Takes the one just
+                      recorded is discarded and goes again
+  SW3 HEAR LAST       the last Take in the headphones (SW3 again stops it)
+  SW4 KEEP            stop now and keep (the best whole Take so far)
+  SW5 NEXT SECTION    not while filming
   anything else (speed, Section, click...) waits: "FILM IT is filming: SW1 stops it"
+GuitarMood and the phone keep their actions: START, STOP, NEXT; "record" (the old SW4) starts an armed
+session, stops a Take kept or starts the next now; "discard" (the old SW5) discards and goes again.
+"take one of three" and the rest are heard in the headphones (cues.py, D100).
 Each Take is a normal Take (practice.py: the rig's WAVs, every Angle, take.json) that plays the song
 from the cue at 100 % with the count-in on, trainer off. Between Takes, while the next one waits
 PAUSE_S, the Take just recorded is scored (practice_coach's quiet scorer: never during a Take, D66)
@@ -83,6 +90,7 @@ DISK_RESERVE_GB, DISK_MARGIN_GB = 2.0, 5.0
 AUDIO_MB_S = 0.96             # a Take's rig WAVs: Rig Print 2 + DI 1 + Record Print 2 channels, float32, 48 kHz
 ANGLE_MB_S = {"srt": 1.6, "v4l2": 4.0}  # a phone at 12 Mbit/s (D55: 1.25 MB/s) and the BRIO's MJPEG, with margin
 RENDER_EXTRA_MB = 300.0       # the keeper's render: its Angles copied to Matroska once, plus the Short
+CUE_LEAD_S = 1.5              # "take one of three" (cues.py, D100) is heard before the first Take's count-in
 TAKE_SLACK_S = 3.0            # a Take runs a little past the Section (Qtractor stops after the song)
 
 _camera_lock = threading.Lock()  # a snapshot and a Take's recorder never open a camera at once
@@ -116,7 +124,8 @@ def check_rig(live, take=None, plan_running=False):
     if take and take.get("state") in ("recording", "stopping"):
         return check("rig", "Rig", FAIL, f"Take {take.get('n')} is recording", "Let it end, or SW4 stops it")
     if take and take.get("state") == "pending":
-        return check("rig", "Rig", FAIL, f"Take {take.get('n')} is waiting to be kept or discarded", "SW4 keeps it, SW5 discards it")
+        return check("rig", "Rig", FAIL, f"Take {take.get('n')} is waiting to be kept or discarded",
+                     "In FILM (bank 8) SW4 keeps it, SW2 records it again")
     if plan_running:
         return check("rig", "Rig", WARN, "Live · TODAY'S PLAN is running: FILM IT stops it", "")
     return check("rig", "Rig", OK, "Live")
@@ -509,7 +518,7 @@ class Session:
         self.p.notify(text)
 
     def arm_words(self):
-        return f"FILM IT armed · {self.name} · SW4 starts {self.n_takes} Takes (or START)"
+        return f"FILM IT armed · {self.name} · SW1 in bank 8 starts {self.n_takes} Takes (or START)"
 
     def status(self, now=None):
         now = time.time() if now is None else now
@@ -538,7 +547,7 @@ class Session:
                 return self.start()
             return None
         rec = self._recording()
-        if action == "practice":  # SW1 (the studio's own "stop" is refused below: it never ends a session)
+        if action in ("practice", "play"):  # SW1 (the studio's own "stop" is refused below: it never ends a session)
             return self.stop()
         if action == "record":
             if rec is not None:
@@ -612,6 +621,11 @@ class Session:
         self._took.set()
 
     # ---- the session's thread
+    def _say_take(self, n):
+        """"take two of three" in the headphones (cues.py, D100): at the start of the pause before it."""
+        if self.n_takes == TAKES and 1 <= n <= TAKES:
+            self.p.cues(f"take-{n}")
+
     def _setup(self):
         """The Section at 100 %, trainer off, count-in on (put back afterwards); Practice and any plan stop."""
         p, pm = self.p, self.pm
@@ -622,6 +636,7 @@ class Session:
         s = pm.select(self.section_id, p.section_path) if pm.current_id(section_path=p.section_path) != self.section_id \
             else pm.load_section(p.section_path)
         p.section = s
+        p._apply_sound(s)  # the Section's own preset and pitch, before the first Take (D100)
         st = p._state()
         self._restore = {"trainer": bool(st.get("trainer", False)), "click": p.click_mode()}
         key = pm.section_key(s)
@@ -645,6 +660,9 @@ class Session:
             with self._lock:
                 self.state = "recording"
             self._save()
+            self._say_take(1)
+            if self._quit.wait(CUE_LEAD_S):  # "take one of three" is heard before the count-in
+                return
             while not self._stop:
                 counted = sum(1 for t in self.takes if t["state"] in ("done", "stopped"))
                 if counted >= self.n_takes:
@@ -750,7 +768,8 @@ class Session:
             self.state = "between"
             self.wait_until = time.time() + self.pause_s
         self._go.clear()
-        self.say(f"Take {n} of {self.n_takes} in {self.pause_s:.0f} s · SW4 now · SW1 stops")
+        self._say_take(n)
+        self.say(f"Take {n} of {self.n_takes} in {self.pause_s:.0f} s · SW1 stops · SW2 redoes the last")
         self._go.wait(self.pause_s)
         with self._lock:
             self.wait_until = None
@@ -779,6 +798,7 @@ class Session:
         self._save("done")  # on disk before anyone sees "done" (settle() and the hand-off read it)
         with self._lock:
             self.state = "done"
+        self.p.cues("kept")
         self.say(f"Kept {take_words(best)} · {render_note}")
 
     def _save(self, state=None):

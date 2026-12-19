@@ -44,7 +44,7 @@ def test_every_address_sends_exactly_the_layout():
     tails = qr.load_tail_map()
     mapped = 0
     for bank in range(10):
-        if bank == router.SHORTS_BANK:  # Practice's bank: test_practice.py
+        if bank in router.PRACTICE_BANKS:  # LEARN and FILM, Practice's banks: test_practice.py
             continue
         for sw in range(1, 11):
             want = fcb.messages(f, bank, sw)
@@ -91,8 +91,9 @@ def test_bank_6_80s_leads_translates():
     toggles = {sw: t.translate(router.address(6, sw))[1] for sw in range(6, 11)}
     assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 0, qr.CC_CHORUS, 127)], 8: [("cc", 0, 22, 127)],
                        9: [("cc", 0, 24, 127)], 10: [("cc", 0, 28, 127)]}
-    # bank 8 is still empty: the router says so instead of sending anything
-    assert t.translate(router.address(8, 1)) == ((8, 1), [])
+    # FILM (bank 8, D100) goes to Practice; an unused switch elsewhere sends nothing
+    assert t.translate(router.address(8, 1)) == ((8, 1), [("shorts", "press", "film-go")])
+    assert t.translate(router.address(1, 5)) == ((1, 5), [])
 
 
 def test_bank_7_legends_translates_with_its_vibe():
@@ -147,8 +148,8 @@ def test_address_tells_the_board_its_bank():
     for ev in LAYOUT[(3, 9)]:
         st.feed(ev)
     assert st.bank == 3 and st.last_sw == 9
-    st.feed(("addr", 8, 1))  # not in the layout: say so, keep the bank
-    assert st.bank == 3 and "nothing on it" in st.last
+    st.feed(("addr", 8, 1))  # FILM (D100, was the one empty bank): Practice's, the board keeps the preset's bank
+    assert st.bank == 3 and st.last_sw is None
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/snd/seq"), reason="no ALSA sequencer")

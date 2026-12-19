@@ -658,6 +658,42 @@ Rectangle {
                         }
                         color: view.ask.state === "failed" ? Ui.c.red : view.ask.state === "done" ? Ui.c.foreground : Ui.c.dark_foreground
                     }
+
+                    // the Section's sound (D100): the preset and pitch shift practice and filming start it on, once
+                    ColumnLayout {
+                        id: soundRow
+                        objectName: "studioSound"
+                        Layout.fillWidth: true
+                        spacing: Ui.gapXs
+                        readonly property var sec: (view.song.sections || []).filter(function (s) { return s.id === view.editId })[0] || null
+                        readonly property var snd: sec ? (sec.sound || {}) : (view.song.suggested || {})
+                        readonly property var sug: view.song.suggested || {}
+                        readonly property int pitch: sec && sec.hasPitch ? sec.pitch_st : 0
+                        Caption { Layout.fillWidth: true; text: "SOUND · the preset and pitch shift this Section starts on" }
+                        UiText {
+                            Layout.fillWidth: true
+                            role: "body"
+                            elide: Text.ElideRight
+                            text: (soundRow.snd.name ? soundRow.snd.name + " · bank " + soundRow.snd.bank + " SW" + soundRow.snd.switch
+                                                       + (soundRow.sec ? "" : " (suggested: save the Section to keep it)")
+                                                     : "No preset: it plays on whatever is on")
+                                  + " · pitch " + (soundRow.sec && soundRow.sec.hasPitch ? (soundRow.pitch > 0 ? "+" : soundRow.pitch < 0 ? "−" : "")
+                                                     + Math.abs(soundRow.pitch) + " st" : "as TUNING is")
+                                  + (soundRow.sug.record_st ? " · the record is " + Math.abs(soundRow.sug.record_st) + " st down: −"
+                                                              + Math.abs(soundRow.sug.record_st) + " matches it" : "")
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            visible: !!soundRow.sec
+                            spacing: Ui.gapS
+                            UiButton { size: "s"; text: "USE WHAT'S PLAYING"; onClicked: studio.setSectionSound(view.editId, "playing") }
+                            UiButton { size: "s"; text: "SUGGESTED"; visible: !!soundRow.sug.name; onClicked: studio.setSectionSound(view.editId, "suggested") }
+                            UiButton { size: "s"; text: "NO PRESET"; enabled: !!soundRow.snd.name; onClicked: studio.setSectionSound(view.editId, "none") }
+                            UiButton { size: "s"; text: "PITCH −"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch - 1) }
+                            UiButton { size: "s"; text: "PITCH +"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch + 1) }
+                            UiButton { size: "s"; text: "AS TUNING"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
+                        }
+                    }
                 }
 
                 // save (pinned: always on screen): one line with room; else the name with SAVE, and BACKING REMOVES under it
