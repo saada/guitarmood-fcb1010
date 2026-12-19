@@ -428,6 +428,10 @@ Window {
         readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
         readonly property real footMin: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), height * 0.22))
         readonly property bool footShown: footFull || (!Ui.short && Ui.level >= 2)
+        // while the note highway is up, the strip is one row (SW1-5, EXP B; FootStrip.compact) at about half
+        // the height: the lanes' gems are what's read from 2 m then (D106 follow-up)
+        readonly property bool footCompact: win.highwayWide
+        readonly property real footCompactH: Math.round(Math.max(Ui.minTouch + Ui.caption * 3 + 3 * Ui.gapS, footH * 0.5))
 
         ColumnLayout {
             anchors.fill: parent
@@ -1055,9 +1059,10 @@ Window {
                 visible: shell.footShown
                 Layout.fillWidth: true
                 // one height in every mode (D105: resizing it re-fits its stage-size words, 50-100 ms a switch)
-                Layout.preferredHeight: shell.footH
-                Layout.maximumHeight: shell.footH
-                Layout.minimumHeight: shell.footMin
+                compact: shell.footCompact
+                Layout.preferredHeight: compact ? shell.footCompactH : shell.footH
+                Layout.maximumHeight: compact ? shell.footCompactH : shell.footH
+                Layout.minimumHeight: compact ? shell.footCompactH : shell.footMin
                 foot: win.st.foot; up: win.st.up; down: win.st.down; pedals: rig.pedals
                 pulse: win.st.presses; tuning: win.st.tuning
                 onStepTo: bank => rig.loadBank(bank)

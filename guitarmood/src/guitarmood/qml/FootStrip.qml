@@ -13,6 +13,10 @@ import QtQuick.Layouts
 //
 //   FootStrip { foot: rig.state.foot; up: rig.state.up; down: rig.state.down; pedals: rig.pedals
 //               pulse: rig.state.presses; onPressed: cell => …; onStepTo: bank => rig.loadBank(bank) }
+//
+// compact (D106 follow-up: LEARN while the note highway is up): one row, the five switches the feet press
+// in LEARN (SW1-5) and EXP B's volume; the top row (SW6-10's effects) is a line of names in the head, a lit
+// one marked ● (not colour alone). Main.qml gives it about half the height and the lanes the rest.
 Rectangle {
     id: strip
     objectName: "footStrip"
@@ -22,6 +26,7 @@ Rectangle {
     property var pedals: ({})
     property int pulse: 0
     property bool tuning: false
+    property bool compact: false
     signal pressed(var cell)
     signal stepTo(int bank)
 
@@ -41,6 +46,7 @@ Rectangle {
     readonly property bool showSteps: mode === "play" && width >= 560
     readonly property real stepsW: showSteps ? Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(220), width * 0.14))) : 0
     readonly property real expW: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), width * 0.13)))
+    readonly property var topNames: [6, 7, 8, 9, 10].map(sw => { const c = cellOf(sw); return c.kind === "empty" || !c.label || c.label === "—" ? "" : (c.on ? "● " : "") + c.label }).filter(x => x)
     // the pedals' readouts only when the switches keep room for a stage-size word each
     readonly property bool showExp: (width - stepsW - expW - 3 * gap - 2 * pad) / 5 >= Ui.dp(170)
     readonly property real pad: Ui.gapS
@@ -60,6 +66,8 @@ Rectangle {
         color: strip.mode === "play" ? Ui.c.dark_foreground : Ui.c.cyan
         text: {
             var b = strip.foot && strip.foot.bank !== undefined && strip.foot.bank !== null ? strip.foot.bank : "?"
+            if (strip.compact)  // the top row as a line of names: what the effects are, which is on
+                return "BANK " + b + (strip.mode === "learn" ? " · LEARN" : "") + (strip.topNames.length ? " · TOP ROW: " + strip.topNames.join(" · ") : "")
             if (strip.mode === "learn")
                 return "YOUR FEET · BANK " + b + " · LEARN · top row: bank " + strip.foot.presetBank + "'s · any preset bank goes back to play"
             if (strip.mode === "film") return "YOUR FEET · BANK " + b + " · FILM"
@@ -80,7 +88,7 @@ Rectangle {
             uniformCellWidths: true
             uniformCellHeights: true
             Repeater {
-                model: [6, 7, 8, 9, 10, 1, 2, 3, 4, 5]
+                model: strip.compact ? [1, 2, 3, 4, 5] : [6, 7, 8, 9, 10, 1, 2, 3, 4, 5]
                 FootCell {
                     required property int modelData
                     s: strip.cellOf(modelData)
@@ -104,7 +112,7 @@ Rectangle {
             Layout.preferredWidth: strip.expW
             Layout.maximumWidth: strip.expW
             spacing: strip.gap
-            ExpCell { name: "EXP A"; p: strip.pedals ? strip.pedals.expA || ({}) : ({}); hue: Ui.c.magenta
+            ExpCell { name: "EXP A"; p: strip.pedals ? strip.pedals.expA || ({}) : ({}); hue: Ui.c.magenta; visible: !strip.compact
                       Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredHeight: 1 }
             ExpCell { name: "EXP B"; p: strip.pedals ? strip.pedals.expB || ({}) : ({}); hue: Ui.c.accent
                       Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredHeight: 1 }
@@ -120,8 +128,11 @@ Rectangle {
         readonly property bool empty: s.kind === "empty" || !s.label || s.label === "—"
         readonly property color hh: strip.hue(s)
         readonly property real numH: Math.round(Ui.caption * 1.3)
+        // compact: the silkscreen and the LED in a narrow column at the left, the job the cell's whole height
+        readonly property bool compact: strip.compact
+        readonly property real sideW: compact ? Math.round(Ui.caption * 2.6) : 0
         // the detail line only when the job keeps a full stage-size line above it: at 2 m the name matters
-        readonly property bool showDetail: !!s.detail && height - numH - Ui.caption * 1.5 - Ui.gapXs * 2 >= Ui.stage * 1.25
+        readonly property bool showDetail: !compact && !!s.detail && height - numH - Ui.caption * 1.5 - Ui.gapXs * 2 >= Ui.stage * 1.25
         radius: Ui.radiusM
         color: on ? Qt.alpha(hh, 0.22) : hit.containsMouse ? Ui.c.lighter_background : Ui.c.dark_background
         border.width: on ? Math.max(2, 2 * Ui.line) : Ui.line
@@ -149,7 +160,7 @@ Rectangle {
         UiText {  // the silkscreen: SW7
             id: num
             anchors { left: parent.left; top: parent.top; leftMargin: Ui.gapS; topMargin: Ui.gapXs }
-            width: parent.width - led.width - 3 * Ui.gapS
+            width: cell.compact ? cell.sideW : parent.width - led.width - 3 * Ui.gapS
             height: cell.numH
             role: "label"
             font.pixelSize: Ui.caption
@@ -158,7 +169,9 @@ Rectangle {
         }
         Rectangle {  // the LED: filled = on, outlined = off, dashed-dim = not known yet
             id: led
-            anchors { right: parent.right; top: parent.top; rightMargin: Ui.gapS; topMargin: Ui.gapXs + (cell.numH - height) / 2 }
+            anchors { right: cell.compact ? undefined : parent.right; left: cell.compact ? parent.left : undefined; top: parent.top
+                      rightMargin: Ui.gapS; leftMargin: Ui.gapS
+                      topMargin: cell.compact ? Ui.gapXs + cell.numH + Ui.gapXs : Ui.gapXs + (cell.numH - height) / 2 }
             width: Math.round(Math.max(10, Math.min(Ui.dp(22), cell.numH))); height: width; radius: width / 2
             visible: !cell.empty
             color: cell.on ? cell.hh : "transparent"
@@ -167,8 +180,9 @@ Rectangle {
         }
         UiStageText {  // its job, as large as the cell allows
             id: job
-            anchors { left: parent.left; right: parent.right; leftMargin: Ui.gapS; rightMargin: Ui.gapS
-                      top: num.bottom; bottom: cell.showDetail ? detail.top : parent.bottom; bottomMargin: Ui.gapXs }
+            anchors { left: cell.compact ? num.right : parent.left; right: parent.right; leftMargin: Ui.gapS; rightMargin: Ui.gapS
+                      top: cell.compact ? parent.top : num.bottom; topMargin: cell.compact ? Ui.gapXs : 0
+                      bottom: cell.showDetail ? detail.top : parent.bottom; bottomMargin: Ui.gapXs }
             max: Ui.stage
             min: Ui.label
             fitHeight: true
