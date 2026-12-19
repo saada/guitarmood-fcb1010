@@ -660,28 +660,60 @@ class Bridge(QObject):
                                    "detail": f"retuning to {retune.name(st)}…"}})
         self.engine.retune(st)
 
-    @Slot(str, float)
-    def setKnob(self, knob, value):
-        """A knob turned on the pedalboard (turns.py; the repo's knobs.py, which Vibe turns too): the
-        playing preset's setting, live, kept in tone.csv. The board shows it at once; the engine
-        makes it heard."""
+    def _playing(self):
+        """The playing preset for a knob: (resolved rig, stem, pc, channel, flipped TONE3000 switch CCs)."""
         rig = self.rig
         clean = rig.select > 63
         pc = rig.clean_pc if clean else rig.heavy_pc
         r = self.board.rigs.get(pc)
         stem = r and t3k.rig_stem(r)
-        if self.closing or not stem or turns.how(knob) is None:
-            return
-        value = turns.kb.clamp(knob, value)
+        cc_of = {tid: cc for cc, (tid, where) in TOGGLES.items() if where == "t3k"}
+        flipped = [] if clean or not rig.t3k_known else [cc_of[t] for t, n in sorted(rig.flips.items()) if n % 2 and t in cc_of]
+        return r, stem, pc, 1 if clean else 0, flipped
+
+    def _show_knob(self, r, knob, value):
+        """The board shows a knob's new value at once; the rig's answer (knobRig) replaces it."""
         field = t3k.TONE_COLUMNS[turns.kb.column(knob)][7]
         if not turns.kb.targets(r, knob):  # a DAW knob: what it shows until the rig answers
             r.setdefault("daw", {})[field] = value
         for _, _, b in turns.kb.targets(r, knob):
             b[field] = round(value, 4)
-        cc_of = {tid: cc for cc, (tid, where) in TOGGLES.items() if where == "t3k"}
-        flipped = [] if clean or not rig.t3k_known else [cc_of[t] for t, n in sorted(rig.flips.items()) if n % 2 and t in cc_of]
+
+    @Slot(str, float)
+    def setKnob(self, knob, value):
+        """A knob turned on the pedalboard (turns.py; the repo's knobs.py, which Vibe turns too): the
+        playing preset's setting, live, kept in tone.csv and HISTORY. The board shows it at once; the
+        engine makes it heard."""
+        r, stem, pc, channel, flipped = self._playing()
+        if self.closing or not stem or turns.how(knob) is None:
+            return
+        value = turns.kb.clamp(knob, value)
+        self._show_knob(r, knob, value)
         self._dirty = True
-        self.engine.set_knob(stem, knob, value, pc, 1 if clean else 0, flipped)
+        self.engine.set_knob(stem, knob, value, pc, channel, flipped, r.get("name", ""))
+
+    @Slot("QVariantList")
+    def resetKnobs(self, knobs):
+        """Double-click a knob, or a pedal's menu (Pedalboard.qml): knobs of the playing preset back
+        as shipped (their tone.csv cells as committed at HEAD, D92), heard like a turn, kept in HISTORY."""
+        r, stem, pc, channel, flipped = self._playing()
+        knobs = [k for k in knobs if turns.how(k) is not None and turns.kb.value(r or {}, k) is not None] if r else []
+        if self.closing or not stem or not knobs:
+            return
+        for k, d in turns.defaults(stem).items():
+            if k in knobs:
+                self._show_knob(r, k, d)
+        self._dirty = True
+        self.engine.reset_knobs(stem, knobs, pc, channel, flipped, r.get("name", ""))
+
+    def knobs_undone(self, m):
+        """HISTORY put a knob entry's tone.csv cells back: play them. The playing preset reloads (or
+        takes its CC); another preset only gets its live file patched, heard when it next loads."""
+        r, stem, pc, channel, flipped = self._playing()
+        if self.closing or not m.get("stem") or not m.get("knobs"):
+            return
+        here = m["stem"] == stem
+        self.engine.apply_knobs(m["stem"], m["knobs"], pc if here else None, channel, flipped if here else [])
 
     def where(self):
         """(bank, switch) of the scene or song playing now, or None if the board doesn't know."""
@@ -766,6 +798,10 @@ class Bridge(QObject):
                 "lowest": retune.LOWEST, "highest": retune.HIGHEST, "instant": qr.rig_host.RIGD}
 
     def _on_status(self, patch):
+        if patch.pop("knobHistory", None) and getattr(self, "history", None) is not None:
+            self.history.refresh()  # a knob turn or reset was kept: HISTORY lists it (D92)
+            if not patch:
+                return
         if (r := patch.pop("knobRig", None)) is not None:  # a knob turn landed: the board plays that rig now
             self.board.rigs[r["pc"]] = r
             self._dirty = True
@@ -837,7 +873,8 @@ def run():
         bridge._restartNow.emit()
     hist = History(after_sections=lambda: (bridge._refresh_shorts(""), studio._refresh()),
                    after_guitars=lambda: (bridge.engine.set_guitar(calibrate.guitars.active()), bridge._refresh_guitars()),
-                   restart=restart_after_undo)
+                   restart=restart_after_undo, after_knob=bridge.knobs_undone)
+    bridge.history = hist  # a knob turn or reset lists itself (D92)
     engine.rootContext().setContextProperty("undoHistory", hist)
     app.aboutToQuit.connect(studio.close)  # its preview player never outlives the window
     cams = Cameras(reload_practice=lambda: bridge.shortsAction("angles", ""))

@@ -17,12 +17,23 @@ owner and Vibe turn the same knobs the same way. This module makes a turn heard 
 
 A MIX knob shows and sets the block's mix as TONE3000 plays it: (1 - mix) dry + mix wet, where the
 wet is the generated echo or the reverb IR after TONE3000's normalisation.
+
+A reset (experiments D92) puts knobs back as shipped: their tone.csv cells as committed at HEAD
+(knobs.reset), heard the same way as a turn. Every turn and reset is a HISTORY entry ("knob",
+history.py) that keeps the cells it changed, so an undo puts back those cells only, then plays them.
 """
 
+import threading
+import time
 from pathlib import Path
 
 from .board import qr, t3k
-import knobs as kb  # noqa: E402 - the repo's, on the path board.py set up
+import history  # noqa: E402 - the repo's, on the path board.py set up
+import knobs as kb  # noqa: E402
+
+# what HISTORY and the toasts call a knob
+LABEL = {"delay.mix": "Delay MIX", "delay.time": "Delay TIME", "delay.feedback": "Delay FDBK",
+         "delay2.mix": "Delay 2 MIX", "room.mix": "Room MIX", "hicut.freq": "High Cut FREQ"}
 
 MIX = {"echo": "delay.mix", "echo2": "delay2.mix", "ambience": "room.mix"}  # block role -> its MIX knob
 SIDES = (("left", "ChainBlocks"), ("right", "RightChainBlocks"))
@@ -42,6 +53,26 @@ def spec(knob, v, dial=None):
             "dial": dial if dial is not None else 10 / (hi - lo), "unit": "%" if unit == "0-1" else unit}
 
 
+def say(knob, v):
+    """A knob's value as the pedalboard reads it: 12%, 7 kHz, 380 ms."""
+    if v is None:
+        return "?"
+    unit = t3k.TONE_COLUMNS[kb.column(knob)][1]
+    if unit == "0-1":
+        return f"{round(v * 100, 1):g}%"
+    if unit == "Hz":
+        return f"{round(v / 1000, 2):g} kHz" if v >= 1000 else f"{round(v):g} Hz"
+    return f"{round(v, 2):g} {unit}" if unit in ("ms", "dB") else f"{round(v, 3):g}"
+
+
+def record(stem, names, title, **extra):
+    """Before tone.csv changes: a HISTORY entry ("knob") keeping the cells `names` will write, as
+    text (None = empty), so an undo puts back exactly those. -> its id (None: not kept)."""
+    path = str(Path(t3k.TONE_CSV).resolve())
+    cells = [{"path": path, "row": stem, "col": kb.column(k), "text": kb.read_cell(stem, kb.column(k))} for k in names]
+    return history.record("knob", title, [], cells=cells, stem=stem, knobs=list(names), **extra)
+
+
 def set_knob(stem, knob, v):
     """tone.csv + the live preset for one knob turn -> (the resolved rig, [(side, index)] of its
     blocks moved to the DAW). On a failure tone.csv goes back as it was."""
@@ -56,6 +87,72 @@ def set_knob(stem, knob, v):
     except Exception:
         t3k.atomic_write(t3k.TONE_CSV, before)
         raise
+
+
+def reset_knobs(stem, names):
+    """tone.csv + the live preset for a reset (knobs.reset: the cells as shipped) -> (the resolved
+    rig, {knob: [(side, index)] of its blocks moved to the DAW}). On a failure tone.csv goes back."""
+    before = t3k.TONE_CSV.read_bytes()
+    rig = kb.reset(stem, names)
+    try:
+        return rig, {k: patch_preset(rig, k) if how(k) == "reload" else [] for k in names}
+    except Exception:
+        t3k.atomic_write(t3k.TONE_CSV, before)
+        raise
+
+
+def apply_knobs(stem, names):
+    """The live preset for knobs whose cells are already written (an undo put them back): the rig
+    as tone.csv resolves it now, its blocks patched -> (rig, {knob: moved})."""
+    rig = next(r for r in t3k.load_rigs() if t3k.rig_stem(r) == stem)
+    return rig, {k: patch_preset(rig, k) if how(k) == "reload" else [] for k in names}
+
+
+_defaults_lock = threading.Lock()
+_defaults = {"head": None, "head_t": 0.0, "head_key": None, "by": {}}
+
+
+def defaults(stem, ttl=2.0):
+    """{knob: its default} for the pedalboard (knobs.defaults), {} if tone.csv has no committed
+    version. Cached against tone.csv's mtime, and HEAD is read again at most every `ttl` s, so the
+    board can ask on every refresh."""
+    path = Path(t3k.TONE_CSV)
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    with _defaults_lock:
+        now = time.monotonic()
+        c = _defaults
+        if c["head_key"] != str(path) or now - c["head_t"] > ttl:
+            try:
+                head = kb.head_text(path)
+            except kb.NoHead:
+                head = None
+            if head != c["head"] or c["head_key"] != str(path):
+                c["by"] = {}
+            c["head"], c["head_t"], c["head_key"] = head, now, str(path)
+        if c["head"] is None:
+            return {}
+        key = (stem, st.st_mtime_ns, st.st_size)
+        if key not in c["by"]:
+            try:
+                c["by"][key] = kb.defaults(stem, [k for k in kb.KNOBS if how(k)], head=kb.rows(c["head"]))
+            except Exception:  # noqa: BLE001 - a broken tone.csv: no defaults, never a broken board
+                c["by"][key] = {}
+        return c["by"][key]
+
+
+def mark_defaults(gear, stem):
+    """Give each live knob on a pedal (gear.describe's) its default: spec.live.def (Pedalboard.qml's
+    marker and reset)."""
+    d = None
+    for k in gear.get("knobs", []):
+        if (live := k.get("live")) is not None:
+            d = defaults(stem) if d is None else d
+            if live["knob"] in d:
+                live["def"] = d[live["knob"]]
+    return gear
 
 
 def patch_preset(rig, knob, folder=None):

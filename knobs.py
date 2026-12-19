@@ -9,20 +9,30 @@ Turning it writes that preset's cell, and nothing else in the file. Where the pr
 rescales the block (an always-on reverb, experiments D30), the cell is the one that resolves to
 the value asked for, so the knob reads back what it was turned to.
 
-  uv run knobs.py STEM                       every knob the preset has, with its value
+  uv run knobs.py STEM                       every knob the preset has, with its value; * marks a
+                                             knob off its default (the preset as shipped)
   uv run knobs.py STEM delay.mix=0.12 hicut.freq=6000
                                              turn knobs (tone.csv only; GuitarMood's pedalboard
                                              also makes the turn heard live, guitarmood turns.py)
+  uv run knobs.py STEM --reset [KNOB ...]    put knobs back as shipped (all the preset's knobs if
+                                             none is named)
   uv run knobs.py --list                     the knobs, their columns and ranges
 
 STEM is a preset's file stem, name or PC (`tone3000.py tune` takes the same). The rig picks the
 change up at its next build, or at once when the owner turns the same knob in GuitarMood.
+
+A knob's default is the preset as shipped: what it reads with its tone.csv cell as committed at
+HEAD of this checkout, the rest of tone.csv as it is now (experiments D92). tone.csv carries
+voicing a reset must keep, so the default is never the raw JSON; the owner's turns live in the
+working tree, so HEAD is what they turn back to. A reset writes HEAD's cell text back as it was
+(or empties the cell where HEAD has none) and touches no other cell.
 """
 
 import copy
 import csv
 import io
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -122,16 +132,25 @@ def cell_for(stem, knob, v, sheet=None):
     return round((a + b) / 2, 4)
 
 
-def write_cell(key, col, v, path=None):
-    """Set one tone.csv cell (row `key`, a preset stem) and leave every other byte as it was. A
-    preset with no row gets one at the end."""
+def _text(v):
+    """A cell as written: a number as %g, text (a cell read back from git) as it was, None = empty."""
+    return "" if v is None else v.strip() if isinstance(v, str) else f"{v:g}"
+
+
+def write_cells(key, values, path=None):
+    """Set cells of one tone.csv row (`key`, a preset stem): {column: number, cell text or None =
+    empty}, and leave every other byte as it was. A preset with no row gets one at the end; a preset
+    row left with every cell empty (tags too) is taken out, as if it had never been written."""
     path = Path(path or t3k.TONE_CSV)
     lines = path.read_text().splitlines(keepends=True)
     header = [h.strip() for h in next(csv.reader([lines[0]]))]
-    if col not in header:
-        raise ValueError(f"{path.name} has no column {col}")
+    for col in values:
+        if col not in header:
+            raise ValueError(f"{path.name} has no column {col}")
     i = next((n for n, line in enumerate(lines) if (c := next(csv.reader([line]), [])) and c[0].strip() == key), None)
     if i is None:
+        if not any(_text(v) for v in values.values()):
+            return  # nothing to write and no row to write it in
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
         lines.append(f"{key}\n")
@@ -139,11 +158,109 @@ def write_cell(key, col, v, path=None):
     line = lines[i]
     cells = next(csv.reader([line]), [])
     cells += [""] * (len(header) - len(cells))
-    cells[header.index(col)] = "" if v is None else f"{v:g}"
-    out = io.StringIO()
-    csv.writer(out, lineterminator=line[len(line.rstrip("\r\n")):] or "\n").writerow(cells)
-    lines[i] = out.getvalue()
+    for col, v in values.items():
+        cells[header.index(col)] = _text(v)
+    if not key.startswith(("*", "@", "#")) and not any(c.strip() for c in cells[1:]):
+        del lines[i]
+    else:
+        out = io.StringIO()
+        csv.writer(out, lineterminator=line[len(line.rstrip("\r\n")):] or "\n").writerow(cells)
+        lines[i] = out.getvalue()
     t3k.atomic_write(path, "".join(lines).encode())
+
+
+def write_cell(key, col, v, path=None):
+    """Set one tone.csv cell (row `key`, a preset stem) and leave every other byte as it was."""
+    write_cells(key, {col: v}, path)
+
+
+def read_cell(key, col, path=None):
+    """One cell's text as written (None = empty, or no such row)."""
+    path = Path(path or t3k.TONE_CSV)
+    return rows(path.read_text()).get(key, {}).get(col)
+
+
+def rows(text):
+    """{row key: {column: cell text}} of a tone.csv's text, blank cells left out."""
+    lines = list(csv.reader(text.splitlines()))
+    header = [h.strip() for h in lines[0]] if lines else []
+    out = {}
+    for cells in lines[1:]:
+        key = cells[0].strip() if cells else ""
+        if key and not key.startswith("#"):
+            out.setdefault(key, {c: t.strip() for c, t in zip(header[1:], cells[1:]) if t.strip()})
+    return out
+
+
+# ---------------------------------------------------------------- defaults: the preset as shipped
+class NoHead(RuntimeError):
+    """tone.csv isn't committed in a git checkout: there's no shipped value to go back to."""
+
+
+def head_text(path=None):
+    """tone.csv as committed at HEAD of the checkout it's in. NoHead if it isn't in one."""
+    path = Path(path or t3k.TONE_CSV).resolve()
+    try:
+        top = subprocess.run(["git", "-C", str(path.parent), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        rel = path.relative_to(Path(top).resolve()).as_posix()
+        r = subprocess.run(["git", "-C", top, "show", f"HEAD:{rel}"], capture_output=True, text=True)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        r = None
+    if r is None or r.returncode:
+        raise NoHead(f"{path.name} has no committed version to go back to (not in a git checkout?)")
+    return r.stdout
+
+
+def head_rows(path=None):
+    """{row key: {column: cell text}} as committed at HEAD."""
+    return rows(head_text(path))
+
+
+def default(stem, knob, sheet=None, head=None):
+    """What the knob reads as shipped: the preset with its cell as committed at HEAD, every other
+    cell as it is now. None = the preset has no such knob."""
+    sheet = sheet or t3k.tone_sheet()
+    head = head_rows() if head is None else head
+    col = column(knob)
+    text = head.get(stem, {}).get(col)
+    return value(resolve(stem, sheet, col, None if text is None else t3k.parse_number(text)), knob)
+
+
+def defaults(stem, names=None, sheet=None, head=None):
+    """{knob: its default} for `names` (every knob the preset has if None)."""
+    sheet = sheet or t3k.tone_sheet()
+    head = head_rows() if head is None else head
+    names = names or list(KNOBS)
+    return {k: d for k in names if (d := default(stem, k, sheet, head)) is not None}
+
+
+def off(knob, v, d):
+    """Is a knob reading `v` off its default `d`? (closer than a hundredth of a wheel notch = on it)"""
+    return d is not None and v is not None and abs(v - d) > KNOBS[knob][2] / 100
+
+
+def reset(stem, names=None):
+    """Put knobs back as shipped: each one's tone.csv cell as committed at HEAD, as text, or empty
+    where HEAD has none. `names` None = every knob the preset has. Only those cells change; on any
+    failure tone.csv goes back byte for byte. -> the resolved rig."""
+    sheet = t3k.tone_sheet()
+    if sheet["errors"]:
+        raise t3k.ToneError(sheet["errors"])
+    rig = next((r for r in t3k.load_rigs(sheet) if t3k.rig_stem(r) == stem), None)
+    if rig is None:
+        raise ValueError(f"no preset {stem}")
+    names = list(names) if names else list(knobs(rig))
+    if missing := [k for k in names if value(rig, k) is None]:
+        raise ValueError(f"{stem} has no {', '.join(missing)}")
+    shipped = head_rows().get(stem, {})
+    before = t3k.TONE_CSV.read_bytes()
+    try:
+        write_cells(stem, {column(k): shipped.get(column(k)) for k in names})
+        return next(r for r in t3k.load_rigs() if t3k.rig_stem(r) == stem)
+    except BaseException:
+        t3k.atomic_write(t3k.TONE_CSV, before)
+        raise
 
 
 def turn(stem, settings):
@@ -164,8 +281,15 @@ def turn(stem, settings):
 
 
 def show(rig):
+    stem = t3k.rig_stem(rig)
+    try:
+        d = defaults(stem)
+    except NoHead as e:
+        d = {}
+        print(f"  ({e}: no defaults)")
     for k, v in knobs(rig).items():
-        print(f"  {k:15} {v:g}")
+        mark = f"  * shipped {d[k]:g}" if off(k, v, d.get(k)) else ""
+        print(f"  {k:15} {v:g}{mark}")
 
 
 def main(argv):
@@ -181,6 +305,22 @@ def main(argv):
     stem = rig and t3k.rig_stem(rig)
     if not stem:
         sys.exit(f"no preset {argv[0]!r} with its own rigs/*.json (generated presets follow their source)")
+    if "--reset" in argv[1:]:
+        names = [a for a in argv[1:] if a != "--reset"]
+        if bad := [a for a in names if a not in KNOBS]:
+            sys.exit(f"{', '.join(bad)}: not a knob ({', '.join(KNOBS)})")
+        if missing := [k for k in names if value(rig, k) is None]:
+            sys.exit(f"{rig['name']} has no {', '.join(missing)}")
+        print(f"{rig['name']} ({stem}, PC {rig['pc']})")
+        before = knobs(rig)
+        try:
+            rig = reset(stem, names or None)
+        except NoHead as e:
+            sys.exit(str(e))
+        for k in names or before:
+            was, now = before[k], value(rig, k)
+            print(f"  {k:15} {was:g} -> {now:g}" if off(k, was, now) else f"  {k:15} {now:g} (already as shipped)")
+        return 0
     settings = {}
     for a in argv[1:]:
         k, sep, v = a.partition("=")

@@ -529,6 +529,7 @@ Window {
                             chain: win.st.chain; c: win.c; u: win.u; fontFamily: rig.font
                             pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
                             onVibe: kind => win.openVibe(kind, "")
+                            onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
                         }
                         // the record's own rig, which the pedalboard above stands in for: one line, so the
                         // card is the same height in every bank (the rest of the line is clipped)

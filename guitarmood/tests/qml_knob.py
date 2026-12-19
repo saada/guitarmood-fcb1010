@@ -1,5 +1,6 @@
-"""Run by test_mixes in its own process (a QGuiApplication, offscreen): Pedalboard.qml with a
-delay whose MIX knob turns and a High Cut. Prints the rig.setKnob calls (and presses) as JSON."""
+"""Run by test_turns in its own process (a QGuiApplication, offscreen): Pedalboard.qml with a
+delay whose MIX knob turns (off its default), a room at its default and a High Cut. Prints the
+rig.setKnob / rig.resetKnobs calls (and presses, VIBE asks and the board's toasts) as JSON."""
 
 import json
 import sys
@@ -27,6 +28,10 @@ class FakeRig(QObject):
     def setKnob(self, knob, value):
         self.calls.append((knob, round(value, 4)))
 
+    @Slot("QVariantList")
+    def resetKnobs(self, knobs):
+        self.calls.append(("reset", list(knobs)))
+
     @Slot(int)
     def pressSwitch(self, sw):
         self.calls.append(("press", sw))
@@ -40,13 +45,19 @@ view.rootContext().setContextProperty("rig", rig)
 delay = {"role": "echo", "name": "Delay", "label": "", "detail": "", "on": True, "daw": False, "sw": 8,
          "gear": gear.describe({"role": "echo", "_block": {"role": "echo", "type": "echo", "delay_ms": 300,
                                                             "feedback": 0.3, "mix": 0.12}})}
+delay["gear"]["knobs"][2]["live"]["def"] = 0.10  # turned up from 10 %: off its default
+room = {"role": "ambience", "name": "Room", "label": "", "detail": "", "on": True, "daw": False, "sw": 9,
+        "gear": gear.describe({"role": "ambience", "_block": {"role": "ambience", "type": "ir", "mix": 0.1, "trim_seconds": 2}})}
+room["gear"]["knobs"][0]["live"]["def"] = 0.1  # as shipped
 hicut = {"role": "hicut", "name": "High Cut", "label": "", "detail": "", "on": True, "daw": True, "sw": 0,
          "gear": gear.describe({"role": "hicut", "_block": {}}, daw_settings={"hz": 7000.0})}
-view.setInitialProperties({"chain": [delay, hicut], "c": theme.palette(), "u": 1.0, "fontFamily": "monospace"})
+hicut["gear"]["knobs"][0]["live"]["def"] = 6000.0
+view.setInitialProperties({"chain": [delay, room, hicut], "c": theme.palette(), "u": 1.0, "fontFamily": "monospace"})
 view.setSource(QUrl.fromLocalFile(str(Path(__file__).parents[1] / "src/guitarmood/qml/Pedalboard.qml")))
 if view.status() != QQuickView.Ready:
     sys.exit("\n".join(e.toString() for e in view.errors()))
 view.resize(1000, 220)
+view.rootObject().said.connect(lambda text: rig.calls.append(("said", text)))
 view.show()
 from PySide6.QtTest import QTest  # noqa: E402
 QTest.qWaitForWindowExposed(view)
@@ -89,7 +100,36 @@ def add_pedal():  # the board's open end: + PEDAL asks VIBE for a pedal
     view.rootObject().vibe.connect(lambda kind: rig.calls.append(("vibe", kind)))
     centre = tile.mapToScene(QPointF(tile.width() / 2 + 6, tile.height() / 2))
     QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, centre.toPoint())
-    QTimer.singleShot(100, done)
+    QTimer.singleShot(100, double_clicks)
+
+
+def centre_of(name):
+    knob = find(view.rootObject(), name)
+    return knob.mapToScene(QPointF(knob.width() / 2, knob.width() / 2)).toPoint()
+
+
+def double_clicks():  # double-click: back as shipped (one already is: it says so, and calls nothing)
+    rig.calls.append(("marked", [n for n in ("delay.mix", "room.mix", "hicut.freq")
+                                 if find(view.rootObject(), "knob-off-" + n).isVisible()]))
+    for name in ("knob-delay.mix", "knob-room.mix"):
+        QTest.mouseDClick(view, Qt.LeftButton, Qt.NoModifier, centre_of(name))
+    QTimer.singleShot(400, menu)
+
+
+def menu():  # right-click a pedal: its menu; "Reset all knobs on this preset"
+    QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(centre_of("knob-room.mix").x(), 120))
+    m = find(view.rootObject(), "pedal-menu")
+    rig.calls.append(("menu", m.isVisible()))
+    item = find(view.rootObject(), "menu-reset-preset")
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint())
+    rig.calls.append(("menu", m.isVisible()))
+    QTimer.singleShot(450, keys)  # after the knobs' turn back
+
+
+def keys():  # Backspace over a knob off its default puts it back; over none, nothing
+    QTest.mouseMove(view, centre_of("knob-hicut.freq"))
+    QTimer.singleShot(100, lambda: (QTest.keyClick(view, Qt.Key_Backspace), QTest.mouseMove(view, QPoint(5, 5)),
+                                    QTimer.singleShot(100, lambda: (QTest.keyClick(view, Qt.Key_Backspace), done()))))
 
 
 def done():

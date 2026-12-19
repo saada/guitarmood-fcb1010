@@ -397,6 +397,13 @@ agent (Vibe, the CLI) turn the same knob the same way:
 `uv run knobs.py STEM` lists a preset's knobs and values, `uv run knobs.py STEM delay.mix=0.12
 hicut.freq=6500` turns them (tone.csv only, the preset's own row), `--list` shows the table.
 
+A knob's **default** is the preset as shipped: what it reads with its own tone.csv cell as
+committed at HEAD of the checkout, every other cell as it is now (D92). So the voicing in tone.csv
+survives a reset, and the owner's turns (the working tree) are what goes back. `knobs.py STEM`
+marks a knob off its default with `*`; `uv run knobs.py STEM --reset [KNOB ...]` writes HEAD's cell
+text back (or empties the cell where HEAD has none) for those knobs, or all of the preset's, and
+touches no other cell. GuitarMood's double-click and pedal menu are the same reset, heard live.
+
 ### "More attack"
 
 | lever | move | rough effect on pick attack | basis |

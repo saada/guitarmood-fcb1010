@@ -283,9 +283,13 @@ class RigState:
         g = self.guitar
         out = []
 
+        stem = rig.get("_file") and t3k.rig_stem(rig)
+
         def add(entry, raw=None, daw=None, sw=None):
             # sw: the footswitch that toggles this piece of gear in this bank (the pedal is the switch)
             entry["gear"] = gear.describe(dict(entry, _block=raw or {}), rig, daw)
+            if stem:  # a live knob's default: the preset as shipped (its marker and reset, D92)
+                turns.mark_defaults(entry["gear"], stem)
             entry["sw"] = sw or 0
             out.append(entry)
 

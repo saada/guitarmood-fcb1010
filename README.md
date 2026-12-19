@@ -189,6 +189,11 @@ it again only focuses the window, so there is never a second rig.
   - The knobs are the repo's `knobs.py`, and VIBE's tuner turns the same ones
     (`uv run knobs.py "Maiden Heavy" hicut.freq=6000`), so whatever the agent changes is a knob
     you can see and turn back.
+  - A dot on a knob's ring means it's off the preset as shipped. **Double-click** it (or hover it
+    and press Backspace) and it turns back, heard at once like a turn. Right-click a pedal, or
+    hold it, for **Reset this pedal's knobs** and **Reset all knobs on this preset**. Hover a knob
+    to read its value and, if it's turned, where it shipped. Every turn and reset is in HISTORY (H),
+    and Ctrl+Z puts the knob back and plays it (experiments D92).
   - Colours follow the real gear: a TS9 is green, a DS-1 orange, a Marshall head black with a gold
     panel.
   - A lit LED means it's in the sound. Bypassed gear dims. "?" means a joined rig can't know until

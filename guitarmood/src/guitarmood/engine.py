@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import retune, turns
-from .board import qr
+from .board import qr, t3k
 from .state import parse
 
 # The router's continuous values: EXP A (wah sweep / whammy pedal), EXP B (volume), and the whammy's
@@ -381,39 +381,92 @@ class Engine:
                               if isinstance(got, int) else "rigd didn't answer: it applies at the next start")
         self.on_status({"retunedLive": time.monotonic()})
 
-    # ---------------------------------------------------------------- knobs (D90, D91)
-    def set_knob(self, stem, knob, value, pc, channel, toggles):
+    # ---------------------------------------------------------------- knobs (D90, D91, D92)
+    def set_knob(self, stem, knob, value, pc, channel, toggles, name=""):
         """A knob turned on the pedalboard (turns.py): the playing preset's setting, live.
         toggles: the CCs of the TONE3000 switches flipped since the preset loaded (pressed again
-        after a reload, which resets them)."""
+        after a reload, which resets them). name: the preset's, for HISTORY."""
         self._turn_seq = getattr(self, "_turn_seq", {})
         self._turn_seq[knob] = self._turn_seq.get(knob, 0) + 1
-        self.actions.put(("knob", {"stem": stem, "knob": knob, "value": value, "pc": pc, "channel": channel,
-                                   "toggles": list(toggles), "seq": self._turn_seq[knob]}))
+        self.actions.put(("knob", {"stem": stem, "knob": knob, "knobs": [knob], "value": value, "pc": pc,
+                                   "channel": channel, "toggles": list(toggles), "seq": self._turn_seq[knob],
+                                   "mode": "turn", "name": name}))
+
+    def reset_knobs(self, stem, knobs, pc, channel, toggles, name=""):
+        """Knobs back as shipped (turns.reset_knobs, D92), heard like a turn. Turns of them still
+        queued are dropped: the reset comes after them."""
+        self._turn_seq = getattr(self, "_turn_seq", {})
+        for k in knobs:
+            self._turn_seq[k] = self._turn_seq.get(k, 0) + 1
+        self.actions.put(("knob", {"stem": stem, "knob": knobs[0], "knobs": list(knobs), "value": None, "pc": pc,
+                                   "channel": channel, "toggles": list(toggles), "mode": "reset", "name": name}))
+
+    def apply_knobs(self, stem, knobs, pc, channel, toggles):
+        """Knobs whose tone.csv cells an undo put back: the live preset patched and, if it's the one
+        playing (pc not None), heard. Nothing is written to tone.csv or HISTORY."""
+        self.actions.put(("knob", {"stem": stem, "knob": knobs[0], "knobs": list(knobs), "value": None, "pc": pc,
+                                   "channel": channel, "toggles": list(toggles), "mode": "apply"}))
 
     def _newest_turn(self, arg):
         """Only the last of several queued turns of one knob is applied (a reload each would stack up)."""
+        if arg.get("mode", "turn") != "turn":
+            return True  # a reset or an undo always lands, in order
         return arg["seq"] == getattr(self, "_turn_seq", {}).get(arg["knob"], arg["seq"])
 
     def knob_status(self, arg, phase, detail="", **extra):
-        self.on_status({"knob": {"knob": arg["knob"], "pc": arg["pc"], "value": arg["value"], "phase": phase,
+        self.on_status({"knob": {"knob": arg["knob"], "knobs": arg.get("knobs", [arg["knob"]]), "pc": arg["pc"],
+                                 "value": arg["value"], "mode": arg.get("mode", "turn"), "phase": phase,
                                  "detail": detail, **extra}})
 
+    def _write_knobs(self, arg):
+        """tone.csv + the live preset for one queued turn, reset or undo -> (rig, {knob: moved}). A
+        turn or reset is kept in HISTORY first (turns.record, before tone.csv is written)."""
+        stem, names, mode = arg["stem"], arg.get("knobs") or [arg["knob"]], arg.get("mode", "turn")
+        if mode == "apply":
+            return turns.apply_knobs(stem, names)
+        rig0 = next((r for r in t3k.load_rigs() if t3k.rig_stem(r) == stem), None)
+        was = {k: turns.kb.value(rig0, k) for k in names} if rig0 else {}
+        where = arg.get("name") or stem
+        if mode == "reset":
+            to = turns.kb.defaults(stem, names)
+            moves = [f"{turns.LABEL.get(k, k)} {turns.say(k, was.get(k))} → {turns.say(k, to.get(k))}" for k in names
+                     if turns.kb.off(k, was.get(k), to.get(k))]
+            if not moves:  # already as shipped: nothing to write, nothing to undo
+                rig = rig0
+                return rig, {k: [] for k in names}
+            entry = turns.record(stem, names, f"{where}: reset " + ", ".join(moves), pc=arg["pc"])
+            rig, moved = turns.reset_knobs(stem, names)
+        else:
+            k = names[0]
+            entry = turns.record(stem, names, f"{where}: {turns.LABEL.get(k, k)} {turns.say(k, was.get(k))} → "
+                                 f"{turns.say(k, turns.kb.clamp(k, arg['value']))}", pc=arg["pc"])
+            rig, m = turns.set_knob(stem, k, arg["value"])
+            moved = {k: m}
+        if entry:
+            self.on_status({"knobHistory": entry})
+        return rig, moved
+
     def _set_knob(self, arg, port, wait=2.5):
-        """tone.csv + the live preset (turns.set_knob), then make it heard. A DAW knob: its CC. A
-        block inside TONE3000: reload the preset (its Program Change re-reads the file, D90) and
-        press the flipped switches again once TONE3000 has logged the load. A block moved to the
-        DAW: rigd's tail mix CC; under Qtractor it waits for the next start."""
-        knob, how = arg["knob"], turns.how(arg["knob"])
-        self.knob_status(arg, "applying", "reloading the preset…" if how == "reload" else "")
-        rig, moved = turns.set_knob(arg["stem"], knob, arg["value"])
+        """tone.csv + the live preset (turns.py), then make it heard. A DAW knob: its CC. A block
+        inside TONE3000: reload the preset (its Program Change re-reads the file, D90) and press the
+        flipped switches again once TONE3000 has logged the load. A block moved to the DAW: rigd's
+        tail mix CC; under Qtractor it waits for the next start. pc None (an undo of a preset that
+        isn't playing): the files only, heard when it next loads."""
+        names = arg.get("knobs") or [arg["knob"]]
+        reload = any(turns.how(k) == "reload" for k in names)
+        self.knob_status(arg, "applying", "reloading the preset…" if reload and arg["pc"] is not None else "")
+        rig, moved = self._write_knobs(arg)
         self.on_status({"knobRig": rig})
+        if arg["pc"] is None:
+            return self.knob_status(arg, "saved", "it plays when the preset next loads")
         send = lambda ev: subprocess.run(["aseqsend", "-p", port, *midi_hex(ev)], check=True)  # noqa: E731
         notes = []
-        if how == "cc":
-            for ev in turns.cc_messages(rig, knob, arg["channel"]):
-                send(ev)
-        elif len(moved) < len(turns.kb.targets(rig, knob)):  # the block plays inside TONE3000
+        for k in names:
+            if turns.how(k) == "cc":
+                for ev in turns.cc_messages(rig, k, arg["channel"]):
+                    send(ev)
+        inside = [k for k in names if turns.how(k) == "reload" and len(moved.get(k, [])) < len(turns.kb.targets(rig, k))]
+        if inside:  # a block plays inside TONE3000: one reload for all of them
             log = TONE3000_LOG
             mark = log.stat().st_size if log.exists() else 0
             send(("pc", arg["channel"], arg["pc"]))
@@ -428,14 +481,16 @@ class Engine:
                 send(("cc", 0, cc, 127))
             if not loaded:
                 notes.append(f"TONE3000 logged no reload in {wait:g} s")
-        if moved:
-            msgs = turns.tail_messages(rig, knob, arg["channel"]) if qr.rig_host.RIGD else []
+        for k in names:
+            if not moved.get(k):
+                continue
+            msgs = turns.tail_messages(rig, k, arg["channel"]) if qr.rig_host.RIGD else []
             for ev in msgs:
                 send(ev)
             if not msgs:
                 notes.append("its reverb runs in the DAW: it applies at the next start")
         # saved = tone.csv and the preset have it, but the sound isn't confirmed (it may need the next start)
-        self.knob_status(arg, "saved" if notes else "live", "; ".join(notes))
+        self.knob_status(arg, "saved" if notes else "live", "; ".join(dict.fromkeys(notes)))
 
     # ---------------------------------------------------------------- stop
     def stop(self):
