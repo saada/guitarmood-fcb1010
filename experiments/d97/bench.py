@@ -4,7 +4,7 @@
 # ///
 """D97 bench: rigd at a quantum with a recording load, on the bench ports only.
 
-  uv run experiments/d97/bench.py OUT_DIR Q SECONDS [--load] [--rigd PATH] [--tag NAME]
+  uv run experiments/d97/bench.py OUT_DIR Q SECONDS [--load] [--fallback] [--rigd PATH] [--tag NAME]
 
 1. Copies the live rigd config (~/Music/fcb-rig/rigd/config.json, read only) to OUT_DIR with the
    guitar ports export.py writes now (qtractor_rig.guitar_ports: raw capture channel, then the split)
@@ -246,10 +246,12 @@ def main():
     busy = {k: v for k, v in owner_busy().items() if v}
     if busy:
         sys.exit(f"something of the owner's is running, not starting: {busy}")
-    run = f"q{q}-{seconds}s" + ("-load" if load else "") + (f"-{tag}" if tag else "")
+    run = f"q{q}-{seconds}s" + ("-load" if load else "") + ("-fallback" if "--fallback" in args else "") + (f"-{tag}" if tag else "")
     cfg = json.loads(LIVE_CFG.read_text())
     guitar = qr.guitar_ports()
     cfg["guitar_ports"] = [":".join(g) for g in guitar]
+    if "--fallback" in args:  # the raw port gone (renamed, unplugged): rigd must take the next, and only it
+        cfg["guitar_ports"] = ["Nonexistent Scarlett 0:capture_AUX1"] + cfg["guitar_ports"][1:]
     cfg["guitar_port"] = cfg["guitar_ports"][0]
     cfg["record_dir"] = str(out / "takes")
     (out / "rigd").mkdir(exist_ok=True)

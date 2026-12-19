@@ -79,7 +79,12 @@ SESSION = SESSION_DIR / "rig.qtr"
 RECORD_PRINT = "Record Print"  # practice.py's player (JACK client "Practice") -> an armed, muted track
 PRACTICE_PORTS = [("Practice", "out_0"), ("Practice", "out_1")]
 QTRACTOR_CONF = Path.home() / ".config/rncbc.org/Qtractor.conf"
-QUANTUM = 512  # 256 (the standalone's, L1–L4) burst xruns once OBS records alongside (experiments D36)
+# The rig's quantum (frames per cycle at 48 kHz), per host: every client the rig starts gets it
+# (PIPEWIRE_QUANTUM), and so do the streams that must match it (practice.py's player, calibrate.py's
+# capture: D36's distortion was a stream at another size). Qtractor: 512, since 256 burst xruns once
+# OBS recorded alongside (D36). rigd: see D97. RIG_QUANTUM overrides both (a bench, or trying 256).
+QUANTUMS = {"rigd": 512, "qtractor": 512}
+QUANTUM = int(os.environ.get("RIG_QUANTUM") or QUANTUMS[rig_host.HOST])
 
 GUITAR = (t3k.AUDIO["audioInputDeviceName"], "capture_MONO")
 OUTPUT = t3k.AUDIO["audioOutputDeviceName"]

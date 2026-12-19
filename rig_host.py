@@ -49,3 +49,45 @@ def load(rows):
         return max(bq.values())
     edges = bq.get("rigd-front", 0) + bq.get("rigd-bus", 0)
     return edges + max((v for k, v in bq.items() if k not in ("rigd-front", "rigd-bus")), default=0)
+
+
+# The rig's own lag between its guitar input and its output, measured with click bursts in one recorder
+# (perf baseline, D97): the front's gate + Guitar Match, the Whammy's splice shifter at rest (when the
+# guitar's EXP A is a whammy), and the bus limiter's lookahead. TONE3000's ~160-sample first output
+# isn't counted: it mixes plugin latency with the amp and cab's own onset.
+FRONT_SAMPLES, WHAMMY_SAMPLES, LIMITER_SAMPLES = 14, 96, 64
+CONVERTERS_MS = 1.0  # the interface's converters and USB: assumed, not measured (no loopback cable)
+
+
+def _port_latency(objects, port, direction):
+    """PipeWire's reported latency on `port` ("node:port", JACK/pw-link style) for `direction`
+    ("Output" = from the capture side, "Input" = to the playback side), in samples at `rate` and
+    quantum q: a function (q, rate) -> samples, or None if the port isn't there."""
+    node, _, name = port.partition(":")
+    ids = {o["id"] for o in objects if o.get("type") == "PipeWire:Interface:Node"
+           and ((o.get("info") or {}).get("props") or {}).get("node.name") == node}
+    for o in objects:
+        p = (o.get("info") or {}).get("props") or {}
+        if o.get("type") == "PipeWire:Interface:Port" and p.get("node.id") in ids and p.get("port.name") == name:
+            lat = [x for x in ((o.get("info") or {}).get("params") or {}).get("Latency", []) if x.get("direction") == direction]
+            if not lat:
+                return lambda q, rate: 0.0
+            x = lat[0]
+            return lambda q, rate: x.get("maxQuantum", 0) * q + x.get("maxRate", 0) + x.get("maxNs", 0) * rate / 1e9
+    return None
+
+
+def round_trip(objects, quantum, rate=48000, whammy=False):
+    """Guitar in -> speakers out with no loopback cable (D97): PipeWire's reported capture latency at
+    the rig's guitar input, plus the rig's measured in-graph lag, plus PipeWire's reported playback
+    latency at its output, plus CONVERTERS_MS assumed. -> {"ms", "capture_ms", "dsp_ms", "playback_ms",
+    "converters_ms", "quantum"} or None when the rig's ports aren't on the graph. A guitar that
+    reaches the rig through the UCM split shows its extra quantum in the capture side."""
+    cap, play = _port_latency(objects, GUITAR_IN, "Output"), _port_latency(objects, RIG_OUT[0], "Input")
+    if cap is None or play is None or not quantum:
+        return None
+    ms = lambda samples: round(samples * 1000 / rate, 1)  # noqa: E731
+    dsp = FRONT_SAMPLES + (WHAMMY_SAMPLES if whammy else 0) + LIMITER_SAMPLES
+    parts = {"capture_ms": ms(cap(quantum, rate)), "dsp_ms": ms(dsp), "playback_ms": ms(play(quantum, rate)),
+             "converters_ms": CONVERTERS_MS}
+    return {"ms": round(sum(parts.values()), 1), **parts, "quantum": quantum}

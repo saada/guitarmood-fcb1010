@@ -49,9 +49,19 @@ pub struct HostShared {
     timers: Mutex<Vec<Timer>>,
     next_timer: AtomicU32,
     fds: Mutex<Vec<(i32, clap_posix_fd_flags)>>,
+    /// An eventfd `request_callback` writes to, so the main loop's wait wakes for it (D97).
+    wake: i32,
     main_thread: ThreadId,
     pub name: String,
     pub verbose: bool,
+}
+
+impl Drop for HostShared {
+    fn drop(&mut self) {
+        if self.wake >= 0 {
+            unsafe { libc::close(self.wake) };
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the host side (callbacks)
@@ -99,10 +109,17 @@ unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) ->
     }
 }
 
+/// RIGD_TIMER_MS: serve the plugin's timers at least this often (D97's bench: JUCE runs its message
+/// loop, which a Program Change's preset load hops through, on TONE3000's one 20 ms timer).
+fn timer_cap_ms() -> u32 {
+    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| std::env::var("RIGD_TIMER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(u32::MAX))
+}
+
 unsafe extern "C" fn register_timer(host: *const clap_host, period_ms: u32, timer_id: *mut clap_id) -> bool {
     let s = shared(host);
     let id = s.next_timer.fetch_add(1, Ordering::Relaxed);
-    let period = Duration::from_millis(period_ms.max(1) as u64);
+    let period = Duration::from_millis(period_ms.min(timer_cap_ms()).max(1) as u64);
     s.timers.lock().unwrap().push(Timer { id, period, due: Instant::now() + period });
     *timer_id = id;
     true
@@ -149,7 +166,12 @@ unsafe extern "C" fn request_restart(host: *const clap_host) {
 }
 unsafe extern "C" fn request_process(_host: *const clap_host) {}
 unsafe extern "C" fn request_callback(host: *const clap_host) {
-    shared(host).callback_requested.store(true, Ordering::Release);
+    let s = shared(host);
+    s.callback_requested.store(true, Ordering::Release);
+    if s.wake >= 0 {
+        let one: u64 = 1;
+        libc::write(s.wake, &one as *const u64 as *const c_void, 8); // non-blocking: full just means awake already
+    }
 }
 
 unsafe extern "C" fn is_main_thread(host: *const clap_host) -> bool {
@@ -232,6 +254,7 @@ impl Plugin {
             timers: Mutex::new(vec![]),
             next_timer: AtomicU32::new(1),
             fds: Mutex::new(vec![]),
+            wake: unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) },
             main_thread: std::thread::current().id(),
             name: name.to_string(),
             verbose,
@@ -372,6 +395,10 @@ impl Plugin {
     /// Run what the plugin asked for on the main thread (call this often from the main loop): its
     /// callback, its due timers, and its file descriptors that are ready (never blocks).
     pub fn idle(&self) {
+        if self.shared.wake >= 0 {
+            let mut n: u64 = 0;
+            unsafe { libc::read(self.shared.wake, &mut n as *mut u64 as *mut c_void, 8) };
+        }
         if self.shared.callback_requested.swap(false, Ordering::AcqRel) {
             unsafe { ((*self.plugin).on_main_thread.unwrap())(self.plugin) }
         }
@@ -419,6 +446,30 @@ impl Plugin {
             }
             unsafe { on_fd(self.plugin, p.fd, flags) };
         }
+    }
+
+    /// What the main loop waits on for this plugin (D97): its callback's eventfd and the file
+    /// descriptors it registered for reading. Write interest isn't waited on: a socket is nearly
+    /// always writable, so `idle` serves those each turn without blocking, as before.
+    pub fn wait_set(&self, polls: &mut Vec<libc::pollfd>) {
+        if self.shared.wake >= 0 {
+            polls.push(libc::pollfd { fd: self.shared.wake, events: libc::POLLIN, revents: 0 });
+        }
+        for &(fd, f) in self.shared.fds.lock().unwrap().iter() {
+            if f & CLAP_POSIX_FD_READ != 0 {
+                polls.push(libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+            }
+        }
+    }
+
+    /// When this plugin's next timer is due (None: it has none).
+    pub fn next_due(&self) -> Option<Instant> {
+        self.shared.timers.lock().unwrap().iter().map(|t| t.due).min()
+    }
+
+    /// (fds registered, timers and their periods in ms): what the main loop serves.
+    pub fn loop_load(&self) -> (usize, Vec<u128>) {
+        (self.shared.fds.lock().unwrap().len(), self.shared.timers.lock().unwrap().iter().map(|t| t.period.as_millis()).collect())
     }
 
     pub fn processor(&self, max_frames: usize) -> Processor {

@@ -88,6 +88,7 @@ def rig(tmp_path, monkeypatch):
     Disk = namedtuple("Disk", "total used free")
     monkeypatch.setattr(health.shutil, "disk_usage", lambda p: Disk(0, 0, world["free"]))
     monkeypatch.setattr(health, "rig_quantum", lambda: 512)
+    monkeypatch.setattr(health, "round_trip", lambda q: None)  # D97's pw-dump read: none here
     h = health.Health(pwtop=FakePwTop, log=log, recordings=tmp_path, running=lambda: world["on"],
                       clock=lambda: world["t"], wall=lambda: world["wall"], drop_log=drops.DropLog(tmp_path / "drops.jsonl"),
                       journals=False, temp=lambda: world["temp"], sampler=FakeSampler(),

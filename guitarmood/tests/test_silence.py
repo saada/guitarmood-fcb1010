@@ -91,6 +91,7 @@ def test_health_runs_the_watch_with_the_rig_and_logs_what_it_hears(tmp_path, mon
     Disk = namedtuple("Disk", "total used free")
     monkeypatch.setattr(health.shutil, "disk_usage", lambda p: Disk(0, 0, 50e9))
     monkeypatch.setattr(health, "rig_quantum", lambda: 512)
+    monkeypatch.setattr(health, "round_trip", lambda q: None)  # D97's pw-dump read: none here
     log = tmp_path / "TONE3000.log"
     log.write_text("")
     h = health.Health(pwtop=FakePwTop, log=log, recordings=tmp_path, running=lambda: world["on"],

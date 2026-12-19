@@ -324,6 +324,22 @@ fn client(name: &str) -> Result<jack::Client> {
     Ok(c)
 }
 
+const MAX_WAIT: Duration = Duration::from_millis(10); // the LV2 workers and the callback flag, at least this often
+const STATUS_EVERY: Duration = Duration::from_millis(100);
+
+/// Wait for a plugin's fd or callback, or until its next timer is due (at most MAX_WAIT).
+/// -> it woke within a millisecond (an fd was ready).
+fn wait(plugins: &[clap::Plugin], polls: &mut Vec<libc::pollfd>, now: Instant) -> bool {
+    polls.clear();
+    for p in plugins {
+        p.wait_set(polls);
+    }
+    let due = plugins.iter().filter_map(|p| p.next_due()).min();
+    let timeout = rig::wait_ms(due.map(|d| d.saturating_duration_since(now)), MAX_WAIT);
+    let n = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, timeout) };
+    n > 0 && now.elapsed() < Duration::from_millis(1)
+}
+
 fn link(c: &jack::Client, a: &str, b: &str) {
     if let Err(e) = c.connect_ports_by_name(a, b) {
         eprintln!("rigd: can't link {a} -> {b}: {e}");
@@ -509,17 +525,39 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     status.write();
     println!("rigd: front ({} plugins) → {} instances in parallel → bus ({} plugins); MIDI on {}:FCB; Ctrl+C stops",
              cfg.front.len(), plugins.len(), cfg.bus.len(), cfg.seq_client);
-    let mut tick = 0u32;
+    // The main loop serves the plugins' callbacks, timers and file descriptors (a Program Change's
+    // preset load hops through JUCE's message loop on them) and the LV2 workers. It waits on those
+    // fds until the next timer is due, at most MAX_WAIT (D97); RIGD_WAIT=sleep is the fixed 10 ms
+    // sleep it had before.
+    let event_driven = std::env::var("RIGD_WAIT").map(|v| v != "sleep").unwrap_or(true);
+    let mut polls: Vec<libc::pollfd> = vec![];
+    let mut last_status = Instant::now();
+    let mut said = false;
+    let mut fast = false; // the last wait returned at once: never spin on an fd nobody drains
     while !stop.load(Ordering::Acquire) {
         for p in &plugins {
             p.idle();
         }
         host.run_workers();
-        tick += 1;
-        if tick % 10 == 0 {
+        if last_status.elapsed() >= STATUS_EVERY {
             status.write();
+            last_status = Instant::now();
+            if !said {
+                said = true;
+                let load: Vec<_> = plugins.iter().map(|p| p.loop_load()).collect();
+                println!("rigd: main loop {} ({:?} fds, timers ms)", if event_driven { "waits on the plugins" } else { "sleeps 10 ms" }, load);
+            }
         }
-        std::thread::sleep(Duration::from_millis(10));
+        if event_driven {
+            let now = Instant::now();
+            let woke_fast = wait(&plugins, &mut polls, now);
+            if woke_fast && fast {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            fast = woke_fast;
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     if rec.writing.load(Ordering::Acquire) {
         let _ = mmc_tx.send(recorder::STOP); // close the take's files before the audio stops
