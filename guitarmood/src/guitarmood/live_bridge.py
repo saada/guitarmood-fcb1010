@@ -336,9 +336,7 @@ class Live(QObject):
                 self._capture.unlisten(self._tap)
             self._capture = None
             w, self._worker = self._worker, None
-            for p in self._passes:  # a pass cut short isn't judged further
-                pass
-            self._passes = []
+            self._passes = []  # live mode stopped: a pass cut short isn't judged further
             self._now_key = None
             self._resume()
         try:
@@ -383,6 +381,12 @@ class Live(QObject):
             item = self._q.get()
             if item is None or w is None:
                 return
+            if item[0] == "speed":  # the one writer: control and audio never interleave
+                try:
+                    w.stdin.write(lj.frame_speed(item[1]))
+                except (OSError, ValueError):
+                    return
+                continue
             arrived, x, end = item
             start = end - len(x)
             with self._lock:
@@ -490,11 +494,11 @@ class Live(QObject):
         if lat is None or fit < CALIBRATE_FIT:
             return
         with self._lock:
-            self._lat_hist.append(lat)
+            self._lat_hist.append(lat / max(self._speed, 1e-3))  # real seconds: song seconds scale with speed
             v = sorted(self._lat_hist)[len(self._lat_hist) // 2]
-            self._lat = v / max(self._speed, 1e-3) * self._speed  # song s at this speed
+            self._lat = v * self._speed
             self._calibrated = True
-        self._save_state(latency_s_per_speed=v / max(self._speed, 1e-3))
+        self._save_state(latency_s_per_speed=v)
 
     def _emit(self, events):
         for k, e in events:
@@ -506,11 +510,14 @@ class Live(QObject):
 
     # ---------------------------------------------------------------- the clock thread
     def _clock_loop(self):
+        said = None
         while not self._stop_ev.wait(POLL_S):
             try:
                 self._clock_tick()
-            except Exception as e:  # noqa: BLE001 - said once; live mode goes on
-                self._say(f"Live: {e}")
+            except Exception as e:  # noqa: BLE001 - said once; live mode goes on (the player may be coming or going)
+                if str(e) != said:
+                    said = str(e)
+                    self._say(f"Live: {e}")
 
     def _clock_tick(self):
         pm = self._practice()
@@ -532,13 +539,13 @@ class Live(QObject):
                 self._speed = speed
                 self._song.set_speed(speed, at)
                 try:
-                    self._q.put_nowait(None) if False else None
-                    if self._worker is not None:
-                        self._worker.stdin.write(lj.frame_speed(speed))
-                except (OSError, ValueError):
+                    self._q.put_nowait(("speed", speed))
+                except queue.Full:
                     pass
-                if self._calibrated and "latency_s_per_speed" in self._saved:
-                    self._lat = self._saved["latency_s_per_speed"] * speed
+                if self._lat_hist:
+                    self._lat = sorted(self._lat_hist)[len(self._lat_hist) // 2] * speed
+                elif self._lat is not None:
+                    self._lat = self._initial_latency(speed)
             key = (now_d.get("key"), tuple(now_d.get("loop") or ()), float(now_d["a"]), float(now_d["first"]),
                    float(now_d["b"]), self._level)
             if key != self._now_key:
@@ -551,6 +558,11 @@ class Live(QObject):
                 self._lat = self._initial_latency(speed)
             if wrapped or not self._passes:
                 self._new_pass(at, partial=not wrapped and pos is not None and pos > float(now_d["first"]) - 0.05)
+            cur = self._passes[-1]
+            if getattr(pm, "_turn", None) == "hear" and cur["judge"].attacks and not any(cur["judge"].done) \
+                    and at - cur["start"] < 0.5:  # HEAR, THEN PLAY (D79): a turn the owner listens to isn't judged
+                cur["judge"] = lj.Judge([], 0.0, 0.0)
+                cur["partial"] = True
             if not self._running:
                 self._running = True
                 changed = True
@@ -587,7 +599,15 @@ class Live(QObject):
         self._tab = tab
         self._required = live_levels.notes_for(tab, self._level, self._grid)
         self._now_key = key
+        cut = [p for p in self._passes if not p["ended"]]  # a pass the change cut short: its notes judged, as partial
         self._passes = [p for p in self._passes if p["ended"]]
+        out = []
+        for p in cut:
+            out += [(k, {**e, "pass": p["n"]}) for k, e in p["judge"].finish(self._now())]
+            p["partial"], p["ended"] = True, True
+        self._emit(out)
+        for p in cut:
+            self._pass_done(p)
         self.changed.emit()
 
     def _new_pass(self, at, partial):

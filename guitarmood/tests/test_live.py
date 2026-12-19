@@ -467,3 +467,34 @@ def test_the_replay_fixture_keeps_the_contract():
     assert any(x["kind"] == "songTime" for x in lines)
     verdicts = {x["data"]["verdict"] for x in lines if x["kind"] == "noteJudged"}
     assert verdicts == set(lj.VERDICTS)
+
+
+def test_a_note_plucked_before_the_pause_does_not_end_the_wait():
+    tab = [{"id": "a", "t": 1.0, "midi": 52, "string": 5, "fret": 7}]
+    j = lj.Judge(tab, 0.0, 2.0, wait=True)
+    j.waiting, j.wait_from = 0, 10.0
+    assert [k for k, _ in j.onset(1.2, None, 10.1, pluck=9.9)] == ["heard"]  # in flight when it paused
+    assert judged(j.onset(1.2, None, 10.3, pluck=10.2))["a"]["verdict"] == "hit"
+
+
+def test_a_level_change_mid_pass_ends_it_as_partial_with_every_note_judged(qapp, monkeypatch, tmp_path):
+    tab, _ = make_tab(10, start=0.6)
+    tab = [x for x in tab if x["t"] < 2.6]
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    got, ended = [], []
+    lv.noteJudged.connect(got.append)
+    lv.passEnded.connect(ended.append)
+    lv.start()
+    try:
+        assert run_until(qapp, lambda: any(e["id"] == "n2" for e in got), 8)
+        first = got[0]["pass"]
+        lv.setLevel(1)
+        assert run_until(qapp, lambda: any(p["pass"] == first for p in ended), 4)
+    finally:
+        lv.stop()
+        cap.close()
+    p = next(p for p in ended if p["pass"] == first)
+    assert p["partial"] and p["level"] == live_levels.LEVELS
+    mine = sorted(e["id"] for e in got if e["pass"] == first)
+    assert len(mine) == len(set(mine)) == p["judged"]
+    assert lv.level == 1 and json.loads((tmp_path / "live-state.json").read_text())["levels"] == {"rec|0|4": 1}
