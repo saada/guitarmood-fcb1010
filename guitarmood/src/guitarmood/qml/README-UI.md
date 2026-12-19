@@ -156,9 +156,49 @@ by scrolling to it, so they take `audit: ["action-hidden"]` (and every row must 
 switches. Its data is `rig.state.foot` (state.py `foot()`): rig.py's layout in a preset bank, the router's
 practice tables (practice.py `SWITCHES` in bank 9 LEARN, `FILM_SWITCHES` in bank 8 FILM, D100), so a layout change
 shows by itself; a job's words are state.py `JOB_WORDS`. It gets `footH`
-(about a quarter of the board) and gives way to two touch-high rows on a tight window. With the pedal in
-bank 9 (`rig.state.mode === "learn"`) the hero card gives way to `LearnStage` (`rig.shorts.stage`,
-state.py `learn_view()`), and a press in a preset bank brings the board back.
+(about a quarter of the board) and gives way to two touch-high rows on a tight window. Since D105 it is full height in
+the pedal's modes (PLAY, LEARN's stage, FILM's pre-flight on a window over 560 px tall) and slim (three
+quarters) on a page for the hands. LEARN's stage is `LearnStage` (`rig.shorts.stage`, state.py `learn_view()`).
+
+## The shell: four modes, pages and sheets (Main.qml, D105)
+
+The window is one structure: `ModeBar` (PLAY · LEARN · FILM · TONE, the status light, FIND, the guitar,
+SETUP), an optional banner line, the page slot, the foot strip. `win.mode` is the mode on screen and
+`win.page` the page over it (`win.trail` is the stack; `win.back()` and Esc pop it). The pedal drives the
+mode: `rig.state.mode` (state.py, from the router's LEARN and FILM banks, `rig.state.modeBanks`) changing
+brings its mode up at its root. A click on a tab changes the screen only, never the sound.
+
+- Each mode's root: PLAY the board; LEARN `LearnHome` (today's plan, next up, practise, Sections, songs,
+  progress) or `LearnStage` while practising or with the pedal in LEARN's bank; FILM the FILM IT pre-flight
+  then TAKES; TONE `ToneView` when it's there, else the pedalboard over VIBE.
+- Pages fill the slot: a panel with `page: true` (UiModal's page mode, Close reads Back). `win.homeOf`
+  says which mode a page belongs to (options, studio, notes, progress, pipeline are LEARN's; takes is
+  FILM's; vibe is TONE's when ToneView is there; setup, drops, fcb, cameras sit over any mode).
+  `win.open(name)` reaches any place by name; `GUITARMOOD_PANEL=name` does the same at launch.
+- Sheets sit over the page (`win.guitarsOpen`, `searchOpen`, `pitchOpen`, `historyOpen`, `setlistOpen`,
+  `planOpen`, `phoneOpen`, `recapOpen`) and Esc closes the top one first.
+- The doctor (D103) is its own sheet over everything: `HelpLayer` (the stage banner and DOCTOR), opened by
+  the mode bar's status light (`DoctorLight` inside it), D, the banner, or `win.open("doctor")`. While it's
+  up, Main.qml's Esc stands down and HelpLayer's closes it. SETUP is a page whose body is `SetupView`
+  (D103's checklist); `?`/F1, `open("getstarted")` and a first launch land on it.
+
+Mounting another view: app.py's `views()` says which optional files exist (`ToneView.qml`,
+`SessionRecap.qml`, `HighwayView.qml`) and Main.qml loads the optional ones with a `Loader` and an `ignoreUnknownSignals`
+`Connections`. The contract, per view: an Item that fills what it's given, reads its own context
+properties, and talks back by signals. ToneView: `page` (set true), `close()`, `askClaude()` (VIBE opens as
+a page over it); `tone.show()` from anywhere brings the TONE mode up. SessionRecap (D104) stays one full-window
+line, last in Main.qml (`id: sessionRecap`): it shows itself by `session.state.phase`, `win.open("done")` calls
+its `done()`, and Main's Esc stands down while it's up (its own Esc cancels the countdown).
+
+**The highway slot** (LEARN, wave 4): `highwayLoader` (objectName `highwaySlot`) in LEARN's stage column.
+With `HighwayView.qml` in qml/ it takes the stage while a loop plays (`win.practising`: the router's
+practice on, or today's plan running) and LearnStage is the stage otherwise; NOTES' tab stays beside it on
+a big window. Signals it may send: `openPanel(name)` (any `win.open` name, e.g. "options", "notes") and
+`close()` (back to LEARN's home). A view with a results card shows it inside itself.
+
+A new view adds its file to `views()` and one Loader here; the layout lint treats the last visible `page`
+panel as the panel for its action and close rules, so a page needs a reachable Back unless it is a mode's
+root (`closable: false`).
 
 ## The pedalboard's slot (Main.qml)
 
@@ -249,7 +289,7 @@ The context property `tone` (app.py `make_tone`, a `ToneBridge`):
 - Words only write while GuitarMood's own rig runs (`live`). With `GUITARMOOD_NO_RIG=1` it shows the words
   and changes nothing. The VIBE tune panel has a "Faster: say it in words" button that opens it.
 - The phone's TONE tab (remote.py) is the same object: `tone.brief()`.
-- Audit panels: `tone` (the sheet) and `tone-page` (`GUITARMOOD_TONE_PAGE=1`).
+- Audit panel: `tone` (the TONE mode's page, D105: Main.qml mounts it with `page: true`; `tone.show()` brings the mode up).
 
 `StemMixer` (LEARN's practice card) is the stem mixer's faders, from `rig.shorts.coach.mix`
 (practice.py `mix_brief`), and it sends `rig.shortsAction("mix", "drums=40" | "reset")`.

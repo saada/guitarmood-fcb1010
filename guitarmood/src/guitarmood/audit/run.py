@@ -67,6 +67,10 @@ MIGRATED = {
     "doctor-stop": [],  # the board under the doctor's stage banner
     "tone": [], "tone-page": [],  # D102: TONE words, as a sheet and as the TONE mode's page
     "done-finishing": [], "done-recap": [],  # D104: DONE FOR TODAY's queue and the session recap (SessionRecap.qml)
+    # D105: the mode bar's pages (the panels above are pages of their modes now, or sheets over them)
+    "learn-home": [],
+    "setup": [],
+    "board-chips": [],  # every health part warning: the bar, the light and the banner still fit
 }
 
 

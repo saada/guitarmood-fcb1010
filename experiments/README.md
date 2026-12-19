@@ -6312,3 +6312,110 @@ CHECKED over another open panel leaves two Escape shortcuts enabled (neither fir
   not from the owner's data. Pass seconds undercount time played (only scored passes count).
 - Tab legibility was judged on 390 px frames on the laptop, not on a phone. The 760 px/s cap's reading
   speed was not tried on a viewer.
+
+## D105 — GuitarMood's shell: four modes on one bar (PLAY · LEARN · FILM · TONE), pages instead of stacked panels
+
+**Question.** GuitarMood had grown ~20 overlays, each with its own open flag and its own Esc: any number could
+be up at once over the board, and the pedal's LEARN and FILM banks (D99, D100) changed only part of the screen
+(UX audit, items 12 and 15: "modal soup", "where am I?"). Can one structure replace them: a mode bar that is
+always on screen, the pedal's bank picking the mode, each mode's places as pages that replace each other, a few
+sheets over the page, and one Esc that goes back one level, while every panel still fits every window size
+and a mode switch shows within a frame or two?
+
+**Hypothesis.** Four modes cover every job in the audit's walk-throughs (§4: a–h): PLAY (the board), LEARN (a
+home at the laptop, the practice stage while the pedal is in LEARN's bank or a loop plays), FILM (FILM IT's
+pre-flight, then the Takes and the Short), TONE (the sound's tools). Everything a mode owns becomes a page in a
+slot between the bar and the foot strip; only the quick things stay sheets (search, history, guitars, pitch,
+setlist, plan, phone, recap, the doctor). The stack an owner can build falls from ~20 to one page plus a sheet
+or two, and Esc needs one rule. The pages cost no more than the overlays to show.
+
+**Method.**
+- `ModeBar.qml`: the status light (D103's `DoctorLight` and the rig's word), four tabs (the one on screen filled
+  in its mode's colour with a bar under it; "● PEDAL · bank N" on the tab the pedal is in when the screen is
+  elsewhere), FIND, the guitar, SETUP (with D103's checklist count). The mode follows `rig.state.mode`
+  (state.py, from the router's LEARN and FILM banks, now also `rig.state.modeBanks`), so nothing in QML names a
+  bank. A tab click changes the screen only.
+- `Main.qml` rewritten around `win.mode`, `win.trail` (the page stack) and `win.open(name)`; `win.homeOf` says
+  which mode owns a page. `UiModal { page: true }` fills the slot, with no scrim, and its Close reads Back.
+  One Esc (`win.back()`: the top sheet, else one page, else LEARN's stage back to its home), standing down while
+  D103's DOCTOR sheet is up so HelpLayer's own Esc closes it (two enabled Escapes cancel out in Qt).
+- `LearnHome.qml`: today's plan with START, the next step from the PIPELINE, the current Section with ▶ PRACTISE,
+  the Sections, the songs with their next action, PROGRESS's streak and week. The stage takes over by itself
+  while practising; the tab sits beside it on a page 1500 dp wide or more. A **highway slot** (wave 4) loads
+  `HighwayView.qml` over the stage while a loop plays, when the file is there.
+- FILM: the pedal into bank 8 (or the FILM tab) opens FILM IT's pre-flight; a step bar leads to TAKES & THE SHORT.
+  TONE: ToneView (D102, wip) when its file is there, else the pedalboard over VIBE. SETUP: a page whose body is
+  D103's `SetupView`, with HISTORY, PITCH SHIFT and DOCTOR in its footer and every key listed.
+- app.py: `views()` (which optional views exist), `GUITARMOOD_PANEL=name` routed through `win.open`.
+- Layout audit: four new fixtures (learn-home, tone, setup, board-chips); the lint treats the last visible page
+  as the panel for its action/close rules. The audit is now hermetic: `GUITARMOOD_HEALTH_STATE` gives health
+  (and so the doctor) a fixed state, so a rig running on the laptop can't change a render. `board-chips` has
+  every health part warning at once with the longest words (the bug that made test_layout_audit fail on main
+  while the owner played).
+- Mode tests (`tests/qml_modes.py`): the real app offscreen on the fixture tree; the pedal's bank changes from
+  the FCB fixture logs (gated, so nothing depends on timing) and clicks on the tabs, the status light and SETUP,
+  and keys (Esc, Ctrl+2, Ctrl+4, S).
+- Measures: `overlays.py` (code reading: what can be up at once, before and after); `jobs.csv` (the audit's §4
+  method, clicks/keys · presses · trips, for the steps this change touches); `bench_switch.py` (time from setting
+  the place to the first whole frame, `grabWindow`, 1280x800, before = main at 4e7c883 run from a `git archive`,
+  after = this branch, interleaved runs, N per switch below).
+- Machine: load average 5–9 (other agents' renders and tests); everything at `nice -n 19`, `chrt -i 0`.
+
+**Result.**
+
+| | before (main) | after |
+|---|---|---|
+| overlays that open on their own flag (can stack) | 17 (16 flags + FILM IT), 18 with D103's doctor | 9 sheets (8 flags + the doctor) |
+| pages (one at a time) | 0 | 15 (4 mode roots + 11 pages) |
+| the most that can be up at once | 22 (`overlays.csv`) | 12 (one page + 9 sheets + the Short and its confirm) |
+| Escape shortcuts in Main.qml | 16 | 2 (Main's one and HelpLayer's, never both enabled) |
+| FILM bank: the pre-flight on screen | 2 clicks at the laptop (S, FILM IT) + a trip | 0: bank 8 brings it up |
+| tab and score together while practising | N (the score hidden) + a trip | 0 on a page ≥ 1500 dp wide |
+| the plan, started at the laptop, on screen | SHORTS kept open, else toasts | the stage takes over by itself |
+| other §4 steps (a, b, d, f, g, h) | | same counts (`jobs.csv`): one place each, a bar target instead of a footer chip |
+
+Time to the first whole frame of a switch (`switch.csv`, ms, median / p90, 12 each, interleaved runs at load
+average ~6; before = main at 4e7c883, after = this branch before the D103 rebase):
+
+| switch | before (an overlay over the board) | after (a page) |
+|---|---|---|
+| PLAY → LEARN | 12.8 / 23.2 | 7.6 / 12.7 |
+| LEARN → PLAY | 9.4 / 14.9 | 13.1 / 19.3 |
+| PLAY → FILM | 12.8 / 22.4 | 16.2 / 22.8 |
+| FILM → PLAY | 7.9 / 12.4 | 14.3 / 22.6 |
+| PLAY → TONE | 14.7 / 26.8 | 26.9 / 43.5 |
+| TONE → PLAY | 8.5 / 10.8 | 15.5 / 23.0 |
+| nothing changed (the floor) | 1.1 / 4.7 | 1.0 / 4.5 |
+
+The first version was much slower (`switch-resized-strip.csv`: PLAY → LEARN 69 ms, → TONE 121 ms median): the foot
+strip shrank to three quarters on the hand pages, and re-fitting its stage-size words (Text `Fit`) cost 50–100 ms
+a switch. FILM, the one mode that kept the full strip, cost the same as before, which pointed at it. The strip now
+keeps one height everywhere it shows (hidden on a short window's hand pages), LEARN's home re-reads the songs and
+progress after its first frame, and TONE's pedalboard stays loaded after the first visit. Every switch is now
+within two 60 Hz frames at the median; going back to PLAY costs ~5 ms more than closing an overlay did (the
+board is laid out again, where an overlay left it untouched), and TONE ~12 ms more (a second pedalboard).
+
+Layout audit, all 10 sizes, every panel (33 panels incl. learn-home, tone, setup): 0 hard, 0 soft, after two fixes the full run found: the
+banner line was 26 px tall (a soft small target, on screen only while the laptop's live health warned: why the
+audit is hermetic now), and SetupView's checklist rows needed the list-row opt-out (`action-hidden`) inside the
+shorter SETUP page at 1920x540. Those panels re-run at all 10 sizes: 0 / 0. FILM's pre-flight at 640x400 needed
+the room of a short window: there the foot strip gives way to it (its footer names SW4 START). The contact sheets
+(read by eye): the tab on screen is filled in its colour with a bar under it, the pedal's tab carries "● PEDAL"
+when the screen is elsewhere, and LEARN's home shows today's plan and START above the fold at every size.
+
+**Conclusion.** One bar and one stack replace the overlays: what can be up at once falls from 22 to 12 (one
+page and the quick sheets), Esc has one rule, the pedal's LEARN and FILM banks bring their whole screen with them
+(the FILM bank's pre-flight needs no trip to the laptop), and a switch shows within two frames. It ships. The
+real gains in clicks are where the pedal now drives the screen (FILM's pre-flight, the stage while a plan runs,
+the tab beside the score); the other jobs keep their counts and gain one obvious place on the bar.
+
+**Simulated / not measured.** The click counts are code reading (the audit's method), not the owner at the rig.
+The switch bench is offscreen (software rendering, `grabWindow`), not the laptop's GPU on a real window; under
+other agents' load, so the medians matter more than the tails. The FILM bank and LEARN bank flips are tested
+with the FCB fixture logs, not the pedal. ToneView (D102), SessionRecap and HighwayView aren't on main yet: their
+mounts are tested only by `views()` and the fallbacks render; each mounts when its file lands. Readability from
+2 m (the tab's fill, the "● PEDAL" caption) was judged from contact sheets, not a photo at the pedal.
+The switch bench's "after" is this branch before its rebase onto D103 (the doctor's light and sheet added since);
+the full audit matrix on the hermetic fixtures (with board-chips) and the full suite after that rebase waited
+while the owner played (AGENTS.md: no heavy runs then): the targeted tests (modes, foot, pipeline, doctor,
+onboarding: 102) passed.

@@ -1,0 +1,15 @@
+job,step,before_clicks_keys,after_clicks_keys,before_presses,after_presses,before_trips,after_trips,source_before,source_after,note
+a,play a song's sound from the screen,2+typing,2+typing,0,0,1,1,"/ type Enter","/ or FIND on the bar, type, Enter",unchanged (Find is now a bar button as well as /)
+a,play a song's sound from the pedal,0,0,2-6,2-6,0,0,UP/DOWN then a switch,same,unchanged; the foot strip shows the bank in every mode
+b,tune,0,0,2,2,0,0,SW10 tune SW10,same,unchanged
+c,open STUDIO to add a song,1,1,0,0,0,0,Shift+S,Shift+S (or LEARN then STUDIO on the PRACTISE card),unchanged
+c,see the tab and the score together while practising,1,0,0,0,1,0,"N opens NOTES over the stage (the score hidden)","the tab sits beside the stage on a page 1500 dp wide or more (N/TAB on smaller windows: 1)",the walk back to read a weak spot's bars
+d,start today's plan from the laptop,2,2,0,0,0,0,"S then START on the plan chip","LEARN (or Ctrl+2) then START on TODAY",same count; 1 when the screen is already on LEARN
+d,see the plan run once started from the laptop,1,0,0,0,0,0,"keep SHORTS open, else toasts only","LEARN's stage takes over while a loop or the plan plays",
+d,daily practice from the pedal,0,0,1-4,1-4,0,0,"bank 9 SW1 (D100)",same,unchanged; the screen flips to LEARN's stage in both
+e,FILM IT's pre-flight on screen after DOWN to the FILM bank,2,0,1,1,1,0,"the board stays; S then FILM IT at the laptop","bank 8 brings FILM up with the pre-flight open",the pre-flight's checks are read from the pedal
+e,"after the keeper, the Short's check",0,0,0,0,0,0,"FILM IT hands off to TAKES' SHORT (D77)",same,unchanged
+e,the Short's check later (another day),2,2,0,0,0,0,"S then TAKES (or I then the song's SHORT)","FILM then 2 · TAKES & THE SHORT",unchanged
+f,open the tone tools,1,1,0,0,0,0,"V (VIBE over the board)","TONE (or Ctrl+4 or V)",same count; ToneView (D102 wip) not on main: the 2-tap word change isn't measured here
+g,open SETUP,1,1,0,0,0,0,"? or the footer's GET STARTED chip (hidden once dismissed)","the bar's SETUP button, always on screen, or ?",same count; one place (D103's checklist) with history/pitch/doctor in its footer
+h,open the doctor,1,1,0,0,0,0,"D or an 11 px health dot in the footer","D or the status light: the bar's first button, the bar's height",same count; a stage-size target

@@ -19,6 +19,7 @@ Item {
     readonly property bool previewOpen: preview.shown
     readonly property var sections: rig.shorts && rig.shorts.sections ? rig.shorts.sections : []
     property bool picking: false  // every Section's chip, in place of the Takes
+    property alias page: modal.page  // FILM's TAKES page (Main.qml, D105), not a sheet
     signal close()
     onVisibleChanged: if (!visible) picking = false
 

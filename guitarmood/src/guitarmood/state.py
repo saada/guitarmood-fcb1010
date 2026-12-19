@@ -605,6 +605,8 @@ class RigState:
                         "name": b.banks[n].name, "tagline": b.banks[n].tagline} if n is not None else None
         return {
             "mode": self.mode, "foot": self.foot(switches),
+            # the LEARN and FILM banks, from the router's tables: the mode bar's captions (D105)
+            "modeBanks": {LEARN: qr.fcb_router.practice_mod.SHORTS_BANK, FILM: film_bank()},
             "bank": self.bank, "bankKind": bank.kind, "title": bank.title, "subtitle": bank.subtitle,
             "name": bank.name, "tagline": bank.tagline,
             "facts": facts, "playing": playing, "synced": self.synced,

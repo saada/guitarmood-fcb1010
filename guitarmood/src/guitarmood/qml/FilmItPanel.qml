@@ -113,11 +113,13 @@ UiModal {
             visible: panel.cams.length > 0
             readonly property int n: panel.cams.length
             readonly property real gap: Ui.gapS
-            readonly property real labelH: Ui.caption * 1.6
+            readonly property real labelH: Ui.caption * 1.6 + 2  // (and the 2 px between a frame and its label)
             // the room: beside the checks, up to 42 % of the card's width and the body's height;
             // above them, the whole width and a third of the body
             readonly property real roomW: pre.side ? pre.width * 0.42 : pre.width
-            readonly property real roomH: pre.side ? pre.height : Math.min(pre.height - Ui.dp(120), Math.max(Ui.dp(150), pre.height * 0.36))
+            // (from the body's own height, not the grid's: the grid grows to the frames, so it would feed back)
+            readonly property real bodyH: Math.min(pre.height, panel.scroller.height)
+            readonly property real roomH: pre.side ? bodyH : Math.min(bodyH - Ui.dp(120), Math.max(Ui.dp(150), bodyH * 0.36))
             function fit(rows) {  // a frame's height with the cameras in that many rows
                 var per = Math.ceil(n / rows)
                 var byW = (roomW - (per - 1) * gap) / per * 16 / 9
@@ -150,7 +152,7 @@ UiModal {
                                      horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; role: "caption"; font.bold: true
                                      text: "NO PICTURE"; tone: "bad" }
                         }
-                        UiText { width: thumbs.cellW; height: thumbs.labelH; role: "caption"; font.bold: true
+                        UiText { width: thumbs.cellW; height: thumbs.labelH - 2; role: "caption"; font.bold: true
                                  text: modelData.angle.toUpperCase(); tone: panel.tone(modelData.level) }
                     }
                 }

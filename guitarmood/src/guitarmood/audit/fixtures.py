@@ -54,13 +54,17 @@ What each panel shows:
   doctor          the DOCTOR sheet on SIMULATED live facts (doctor-crackles.json): 51 drops with Firefox at
                   188 % CPU, a low disk, the chain and every check (D103)
   doctor-stop     the board under the doctor's stage banner: the guitar not patched into the rig (D103)
-  tone            TONE words on Eruption (display only: the words resolved for it, four words in its
-                  HISTORY, one undone), as a sheet; tone-page: the same as a full page (D102)
+  learn-home      LEARN's home (D105): today's plan, next up, the current Section, Sections, songs, progress
+  tone            the TONE mode's page: ToneView (D102) with its words on Eruption (display only: the words
+                  resolved for it, four words in its HISTORY, one undone) (D105)
+  setup           SETUP, the page the mode bar's ⚙ opens: the checklist (SetupView, D103) (D105)
+  board-chips     the board with every health part warning at once (long words, 35 ms, a hot CPU) (D105)
 
 Not covered by env (read only, harmless): the Omarchy theme (~/.local/state/omarchy), the tuner's A4
-setting (~/.config/guitarmood/tuner.json), the machine's journals, USB sysfs and pw-top (the health
-strip and DROPS add whatever the machine shows live), MIDI port names (`rig.py ports`) and
-/dev/v4l (the CAMERAS panel's device list).
+setting (~/.config/guitarmood/tuner.json), MIDI port names (`rig.py ports`) and /dev/v4l (the CAMERAS
+panel's device list). The machine's journals, USB sysfs, pw-top, /proc and the doctor's slow reads are
+off since D105: GUITARMOOD_HEALTH_STATE gives health (and so the doctor) a fixed state, so a rig running
+on the machine can't change a render.
 """
 
 import contextlib
@@ -153,6 +157,7 @@ def env_for(root):
         "GUITARMOOD_DROPS": str(s / "drops.jsonl"),
         "GUITARMOOD_HISTORY": str(s / "history"),
         "GUITARMOOD_SILENCE": "0",
+        "GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-quiet.json"),  # no live pw-top, USB, journal or /proc
         "GUITARMOOD_CAPTURE_SOURCE": "true",  # nothing ever opens pw-record on the rig's input
         "GUITARMOOD_STUDIO_AO": "null",
         "GUITARMOOD_REMOTE_HOST": "127.0.0.1",
@@ -193,21 +198,44 @@ def panels(root):
     out["setlist"] = {"GUITARMOOD_PANEL": "setlist"}  # the setlist sheet (L, D93): a board without room for it beside
     # the pedal in bank 9: the board becomes LEARN's practice stage by itself (no panel opened)
     out["learn"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(LEARN_LOG))}')}"}
-    out["film-bank"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(FILM_LOG))}')}"}
+    # (FILM opens FILM IT's pre-flight by itself, D105: its frames come from the fixture, no camera is opened)
+    out["film-bank"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(FILM_LOG))}')}",
+                        "GUITARMOOD_FILM_SHOTS": str(p["shots"])}
     out["pitch"] = {"GUITARMOOD_PANEL": "pitch"}  # the PITCH SHIFT sheet (D99)
     # DOCTOR (audit #11): SIMULATED facts laid over the live ones (doctor_bridge: GUITARMOOD_DOCTOR_FACTS)
     out["doctor"] = {"GUITARMOOD_PANEL": "doctor", "GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "crackles")}
     out["doctor-stop"] = {"GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "unlinked")}  # the board under a stage banner
-    out["tone"] = {"GUITARMOOD_PANEL": "tone"}  # TONE words as a sheet over the board (D102)
-    out["tone-page"] = {"GUITARMOOD_PANEL": "tone", "GUITARMOOD_TONE_PAGE": "1"}  # ... as the TONE mode's page
+    out["tone"] = {"GUITARMOOD_PANEL": "tone"}  # the TONE mode's page: ToneView (D102, D105)
+    out["tone-page"] = {"GUITARMOOD_PANEL": "tone", "GUITARMOOD_TONE_PAGE": "1"}  # the same since D105 (kept for D102's tests)
     # D104: DONE FOR TODAY pressed at start: the queue finishing (SIMULATED jobs, no worker) and the recap
     out["done-finishing"] = {"GUITARMOOD_PANEL": "done", "GUITARMOOD_SESSION_JOBS": str(p["root"] / "session-jobs.json")}
     out["done-recap"] = {"GUITARMOOD_PANEL": "recap", "GUITARMOOD_SESSION_JOBS": str(p["root"] / "session-jobs-none.json")}
+    # D105: the modes and the pages over them. LEARN's home (the pedal elsewhere, clicked), SETUP, every health chip
+    out["learn-home"] = {"GUITARMOOD_PANEL": "learn-home"}
+    out["setup"] = {"GUITARMOOD_PANEL": "setup"}
+    out["board-chips"] = {"GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-all.json")}  # every health part warns
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop", "tone", "tone-page", "done-finishing", "done-recap"]
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop", "tone", "tone-page",
+             "done-finishing", "done-recap", "learn-home", "setup", "board-chips"]
     return {k: out[k] for k in order if k in out}
 
+
+# The health strip's state (health.Health via GUITARMOOD_HEALTH_STATE, D105): fixed, so a rig running on the
+# machine (its dropouts, USB, CPU) never changes a render. "quiet": all fine; "all": every part warns at once,
+# with the longest words each can have (board-chips guards that the bar and the banner still fit).
+HEALTH = {
+    "quiet": {"audio": {"level": "ok"}, "usb": {"level": "ok"}, "preset": {"level": "ok"}, "disk": {"level": "ok"},
+              "rig": {"level": "off", "detail": "the rig isn't running"}, "warning": "", "level": "ok", "logged": 0,
+              "latency_ms": None},
+    "all": {"audio": {"level": "warn", "detail": "62 dropouts in the last minute, rigd at 95 % of each 512-frame cycle", "xruns": 62},
+            "usb": {"level": "warn", "detail": "The Focusrite Scarlett 2i2 4th Gen USB reconnected 3 times in the last 10 minutes"},
+            "preset": {"level": "warn", "detail": "The Dance of Eternity (Live at Budokan 2004, Remastered Edition) didn't load: TONE3000 logged nothing in 2.5 s"},
+            "disk": {"level": "warn", "detail": "4.1 GB free where Takes and recordings go: about 20 minutes of filming"},
+            "rig": {"level": "ok", "detail": ""}, "level": "warn", "logged": 128, "latency_ms": 35.2,
+            "warning": "62 dropouts in the last minute, rigd at 95 % of each 512-frame cycle",
+            "vitals": {"temp": 91.0, "quantum": 512, "top": [["firefox", 88.0], ["Web Content", 41.0], ["rigd", 23.0]]}},
+}
 
 DOCTOR_FACTS = {  # SIMULATED: what the doctor would read on a live rig (doctor.py's facts)
     "crackles": {"engine": "live", "rig_running": True, "interface": {"present": True, "name": "Scarlett 2i2 USB", "known": True},
@@ -273,6 +301,8 @@ def build(root):
     p["root"].mkdir(parents=True, exist_ok=True)
     marker = p["root"] / ".fixtures-version"
     env = env_for(root)
+    for name, state in HEALTH.items():  # cheap: every build, whatever the version
+        _json(p["root"] / f"health-{name}.json", state)
     if marker.is_file() and marker.read_text().strip() == VERSION:
         _restore(p)
         return env
