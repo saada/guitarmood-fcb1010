@@ -10,6 +10,7 @@ judged live, block by block (live_judge.replay) at three latencies:
   fixed  = one latency for the whole session (the median of the usable passes'): what live mode has
            before it has calibrated
   self   = the live judge's own estimate from the pass (live_judge.estimate_latency)
+  coach-onsets = coach's latency, judged on onsets only (how an auto-transcribed tab is judged)
 Writes per-pass rows (passes.csv) and per-note pairs (notes.csv) into the folder given."""
 import csv, json, re, sys, time
 from pathlib import Path
@@ -46,9 +47,9 @@ def tab_for(sec):
     return [n for n in sn["notes"] if n["string"]]
 
 
-def live_marks(x, tab, sec, speed, lat):
+def live_marks(x, tab, sec, speed, lat, pitch="tab"):
     t0 = time.process_time()
-    ev, j = lj.replay(x, tab, float(sec["first_note"]), float(sec["end"]), float(sec["cue"]), speed, lat)
+    ev, j = lj.replay(x, tab, float(sec["first_note"]), float(sec["end"]), float(sec["cue"]), speed, lat, pitch=pitch)
     cpu = time.process_time() - t0
     v = {e["id"]: e["verdict"] for k, e in ev if k == "noteJudged"}
     n_j = sum(1 for k, _ in ev if k == "noteJudged")
@@ -81,8 +82,9 @@ def main(out_dir):
         r, sec = d["r"], d["sec"]
         lats = {"coach": r["latency_ms"] / 1000, "fixed": fixed[sec["id"]],
                 "self": d["self_lat"] if d["self_lat"] is not None else fixed[sec["id"]]}
+        lats["coach-onsets"] = lats["coach"]  # the same, judged on onsets only (an auto tab: never "wrong")
         for mode, lat in lats.items():
-            v, st, cpu, n_j = live_marks(d["x"], d["tab"], sec, d["speed"], lat)
+            v, st, cpu, n_j = live_marks(d["x"], d["tab"], sec, d["speed"], lat, "off" if mode.endswith("onsets") else "tab")
             marked = [(a, LIVE2MARK[v[n["id"]]]) for n, a in zip(d["tab"], d["after"]) if a and n["id"] in v]
             agree = np.mean([a == b for a, b in marked]) if marked else float("nan")
             got = lambda m: m in ("hit", "early", "late")

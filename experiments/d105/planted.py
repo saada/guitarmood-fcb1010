@@ -68,18 +68,21 @@ def main(out_csv, seeds=(1, 2, 3)):
             write(di, x)
             ev, j = lj.replay(x, tab, first, end, cue, 1.0, -0.010)
             live = {e["id"]: L2M.get(e["verdict"], e["verdict"]) for kk, e in ev if kk == "noteJudged"}
+            ev, _ = lj.replay(x, tab, first, end, cue, 1.0, -0.010, pitch="off")
+            onsets_only = {e["id"]: L2M.get(e["verdict"], e["verdict"]) for kk, e in ev if kk == "noteJudged"}
             r = coach.score(di, sec, 1.0, stem_path=stem, stem_lag=0.0, detail=True)
             after = pass_marks.tab_marks(tab, weak_spots.pass_notes(r, None, sec))
             for n, a in zip(tab, after):
                 rows.append({"section": sid, "seed": seed, "id": n["id"], "t": n["t"], "midi": n["midi"],
-                             "truth": truth[n["id"]], "live": live.get(n["id"], ""), "after": a or ""})
+                             "truth": truth[n["id"]], "live": live.get(n["id"], ""),
+                             "live_onsets": onsets_only.get(n["id"], ""), "after": a or ""})
             print(sid, seed, "coach", r["score"], r["latency_ms"], "live", j.stats()["score"], file=sys.stderr)
     with open(out_csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
     labs = ["hit", "early", "late", "wrong", "missed", ""]
-    for who in ("live", "after"):
+    for who in ("live", "live_onsets", "after"):
         for sid in ("itnog-unison-1", "as-i-am-solo"):
             rs = [r for r in rows if r["section"] == sid]
             print(f"\n{who} {sid}: truth \\ {who} {labs}")
