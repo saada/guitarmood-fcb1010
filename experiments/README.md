@@ -4677,7 +4677,9 @@ those findings go to zero without a tile looking emptier.
   UiScroll, UiList, UiGrid, UiRow, UiFitRow and UiKeyHints.
 - *The board* (Main.qml) is one layout for every size:
   - The tiny layout (xs, or short and under 1100 wide) shows the sound in big type, the effect
-    switches as chips, SW1-5 and UP/DOWN.
+    switches as chips, SW1-5 and UP/DOWN. It deliberately has no Pedalboard: at 640x400 even its
+    120 px readable minimum would leave the footswitches no room, and on a tile that small the owner
+    needs what's on and the next switch, which the chips and tiles show (each chip toggles its effect).
   - The setlist sits beside on a wide window (≥ 1150), below the switches on a tall narrow one
     (960x1080), else behind SETLIST (L) as a new sheet.
   - EXP A/B sit beside the switches with room, in a row under them on 960x1080, else left out.
@@ -4739,21 +4741,22 @@ the fixture tree, with the FCB replay at bank 6 "Guitar Heroes" on Eruption.
   - CAMERAS' ✕ and SAVE, VIBE's Install & play it and Discard, and PIPELINE's UPLOAD (PRIVATE) need
     scrolling at 640x400; so do TAKES' KEEP and DELETE at 1920x540.
   - STUDIO has 62 items off the window at 640x400.
-- After, the migrated panels (`d93/after-summary.csv`, `d93/after-findings-migrated.csv`):
+- After, the migrated panels (`d93/after-summary.csv`, `d93/after-findings-migrated.csv`; rendered on main
+  after D92's Pedalboard rework, so the board's in-Pedalboard count is D92's):
 
 | panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| board | 0 | 0 | 35 | 43 | 35 | 60 | 20 | 6 | 6 | 6 | 211 | 3 | 41 |
+| board | 0 | 0 | 14 | 33 | 16 | 36 | 16 | 15 | 0 | 15 | 145 | 3 | 42 |
 | history | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 |
 | setlist | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 |
 
 - The board's hard findings split as outside + inside the Pedalboard (`d93/board-split.csv`). Every
-  one left is inside the Pedalboard: its knob labels at `8 * u` px, and gear past its card.
+  one left is inside D92's Pedalboard (mostly its knob labels and switch tags under 11 px).
 
 | run | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x |
 |---|---|---|---|---|---|---|---|---|---|---|
 | before | 0 + 0 | 86 + 58 | 35 + 55 | 69 + 56 | 43 + 56 | 58 + 60 | 19 + 53 | 7 + 37 | 7 + 7 | 7 + 37 |
-| after | 0 + 0 | 0 + 0 | 0 + 35 | 0 + 43 | 0 + 35 | 0 + 60 | 0 + 20 | 0 + 6 | 0 + 6 | 0 + 6 |
+| after | 0 + 0 | 0 + 0 | 0 + 14 | 0 + 33 | 0 + 16 | 0 + 36 | 0 + 16 | 0 + 15 | 0 + 0 | 0 + 15 |
 
 - No QML warnings (binding loops, type errors) from the three migrated screens at 640x400,
   960x1080, 1920x540 and 2560x1440. Unmigrated panels score as before (their `u` is unchanged),
