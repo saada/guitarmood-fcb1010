@@ -30,6 +30,9 @@ import QtQuick.Layouts
 // alignTop: the card sits near the top instead of centred (a search palette that grows as it fills).
 // fitContent with scrollBody: false hugs the body's preferred height (a UiList with
 // Layout.preferredHeight: its contentHeight), up to the window; the list scrolls beyond that.
+// footerRole: the footer line's UiText role ("caption"; "body" for a question that must be read,
+// an "upload anyway?"). footerInline: true puts the status line left of the actions on one row
+// while they take under 60 % of it (a short window's height).
 // The Escape shortcut stays in Main.qml, next to the panel's open flag.
 Rectangle {
     id: modal
@@ -43,6 +46,8 @@ Rectangle {
     property string closeText: "Close"
     property string footerText: ""
     property string footerTone: ""
+    property string footerRole: "caption"
+    property bool footerInline: false     // the status line beside the actions when they leave it room
     property color accent: Ui.c.accent    // the title's colour stripe
     property bool dismissOnScrim: false   // a click outside the card closes it
     property bool alignTop: false         // the card near the top, not centred
@@ -113,7 +118,7 @@ Rectangle {
             Flow {  // tools under the title
                 id: toolsFlow
                 Layout.fillWidth: true
-                visible: children.length > 0
+                visible: children.length > 0 && childrenRect.height > 0  // a Repeater with nothing to show takes no row
                 spacing: Ui.gapS
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
@@ -127,20 +132,34 @@ Rectangle {
                 fill: !modal.scrollBody
             }
 
-            ColumnLayout {  // footer: a status line, then the actions (right-aligned; they wrap, never escape)
+            GridLayout {  // footer: a status line, then the actions (right-aligned; they wrap, never escape)
+                id: footer
+                // the actions' width on one line (footerInline puts the status beside them when it's under 60 %)
+                readonly property real actionsW: {
+                    let w = 0, n = 0
+                    for (let i = 0; i < actionsFlow.children.length; i++) {
+                        const ch = actionsFlow.children[i]
+                        if (ch.visible && !(ch instanceof Repeater)) { w += ch.implicitWidth; n++ }
+                    }
+                    return w + Math.max(0, n - 1) * actionsFlow.spacing
+                }
+                readonly property bool inline: modal.footerInline && modal.footerText !== "" && actionsW > 0 && actionsW <= width * 0.6
                 Layout.fillWidth: true
                 visible: modal.footerText !== "" || actionsFlow.children.length > 0
-                spacing: Ui.gapS
+                columns: inline ? 2 : 1
+                columnSpacing: Ui.gapL
+                rowSpacing: Ui.gapS
                 UiText {
                     visible: text !== ""
                     Layout.fillWidth: true
-                    role: "caption"; tone: modal.footerTone
+                    role: modal.footerRole; tone: modal.footerTone
                     text: modal.footerText
-                    wrapMode: Text.WordWrap; maximumLineCount: 2
+                    wrapMode: Text.WordWrap; maximumLineCount: modal.footerRole === "caption" ? 2 : 4
                 }
                 Flow {
                     id: actionsFlow
-                    Layout.fillWidth: true
+                    Layout.fillWidth: !footer.inline
+                    Layout.preferredWidth: footer.inline ? Math.ceil(footer.actionsW) + 1 : -1
                     visible: children.length > 0
                     layoutDirection: Qt.RightToLeft  // the first action is the rightmost: put the main one first
                     spacing: Ui.gapS

@@ -82,9 +82,10 @@ QtObject {
         red: "#f7768e", yellow: "#e0af68", orange: "#eb927b", green: "#9ece6a", cyan: "#449dab",
         blue: "#7aa2f7", magenta: "#ad8ee6", bright_cyan: "#0db9d7", bright_green: "#b9f27c",
         bright_magenta: "#bb9af7", bright_yellow: "#ff9e64", bright_red: "#ff7a93" })
-    // a tone name to a colour: "accent", "good", "warn", "bad", "info", "magic", or any palette key
+    // a tone name to a colour: "accent", "good", "warn", "bad", "info", "magic", any palette key, or a
+    // "#rrggbb" colour as it is (a fixed hue, e.g. SHORTS' colour-blind-safe weak-spot scale)
     function tone(name) {
         const map = { good: c.green, warn: c.yellow, bad: c.red, info: c.cyan, magic: c.magenta, neutral: c.foreground }
-        return map[name] || c[name] || c.accent
+        return map[name] || c[name] || (String(name).charAt(0) === "#" ? name : c.accent)
     }
 }

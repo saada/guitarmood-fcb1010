@@ -6,12 +6,13 @@ import QtQuick.Layouts
 // title, description and tags it goes up with (editable), and UPLOAD, always private. A Short that
 // failed QC, or wasn't checked for its last render, asks "upload anyway?" first. Nothing goes public
 // from here: the owner does that in the YouTube app.
-Rectangle {
+//
+// A UiModal (D94): UPLOAD (or UPLOAD ANYWAY and CANCEL) in the footer, always on screen, with the
+// question above it. The 9:16 Short on the left is as tall as the body allows (a third of the card's
+// width at most); the verdict and the checks, shots and words scroll beside it.
+UiModal {
     id: sp
     objectName: "shortPreview"
-    required property var c
-    required property real u
-    required property string fontFamily
     readonly property var st: takes ? takes.state : ({})
     readonly property var s: st.short || ({})
     readonly property bool shown: !!s.dir
@@ -21,13 +22,13 @@ Rectangle {
     readonly property bool confirming: st.upload_confirm === s.dir && !!s.dir
     readonly property var yt: st.youtube || null
     readonly property bool typing: titleBox.input.activeFocus || tagsBox.input.activeFocus || descEdit.activeFocus
+    readonly property bool needsSetup: !s.youtube && !!yt && !yt.signed_in && !yt.client_secret
     property bool showAll: false
     visible: shown
-    color: Qt.alpha(c.darker_background, 0.96)
-    MouseArea { anchors.fill: parent; onClicked: takes.closeShort() }
 
     function clock(t) { t = Math.max(0, t); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0") }
-    function hueOf(level) { return level === "fail" ? c.red : level === "warn" ? c.yellow : c.green }
+    function toneOf(level) { return level === "fail" ? "bad" : level === "warn" ? "warn" : "good" }
+    function hueOf(level) { return Ui.tone(toneOf(level)) }
     readonly property string verdictText: {
         if (rendering) return job.state === "paused" ? "Render paused while the rig plays"
                             : job.state === "waiting" ? "Render queued: it starts once the rig is closed"
@@ -41,314 +42,256 @@ Rectangle {
         if (q.warnings.length) return "Ready to upload · " + q.warnings.length + " thing" + (q.warnings.length === 1 ? "" : "s") + " to look at"
         return "Ready to upload: all " + q.passed + " checks passed"
     }
-    readonly property color verdictHue: rendering || s.checking || !s.short ? c.cyan : !q || q.stale ? c.dark_foreground
-                                        : !q.ok ? c.red : q.warnings.length ? c.yellow : c.green
+    readonly property color verdictHue: rendering || s.checking || !s.short ? Ui.c.cyan : !q || q.stale ? Ui.c.dark_foreground
+                                        : !q.ok ? Ui.c.red : q.warnings.length ? Ui.c.yellow : Ui.c.green
     readonly property var shownChecks: !q ? [] : q.checks.filter(x => showAll || x.level !== "ok")
 
-    component Btn: Rectangle {
-        id: btn
-        property string text
-        property color hue: sp.c.accent
-        property bool primary: false
-        property bool enabledB: true
-        signal hit()
-        implicitWidth: label.implicitWidth + 22 * sp.u
-        implicitHeight: label.implicitHeight + 12 * sp.u
-        radius: 7 * sp.u
-        opacity: enabledB ? 1 : 0.4
-        color: primary ? Qt.alpha(hue, area.containsMouse ? 0.38 : 0.24) : area.containsMouse ? sp.c.lighter_background : "transparent"
-        border.width: Math.max(1, sp.u)
-        border.color: primary ? hue : sp.c.selection
-        Text { id: label; anchors.centerIn: parent; text: btn.text; color: btn.primary ? sp.c.bright_foreground : sp.c.foreground
-               font { family: sp.fontFamily; pixelSize: 12 * sp.u; bold: true; letterSpacing: 0.8 * sp.u } }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (btn.enabledB) btn.hit() }
-    }
-    component Caption: Text {
-        color: sp.c.muted
-        font { family: sp.fontFamily; pixelSize: 11 * sp.u; bold: true; letterSpacing: 1.5 * sp.u }
-    }
+    title: "SHORT"
+    subtitle: "Take " + (s.take || "") + " · " + (s.name || "")
+    accent: Ui.c.red
+    maxWidth: 1300
+    scrollBody: false
+    dismissOnScrim: true
+    onClose: takes.closeShort()
+    onCardClicked: { takes.cancelUpload(); sp.card.forceActiveFocus() }
+    // UPLOAD: private, and only when the owner presses it
+    footerText: s.youtube ? "Uploaded, private: " + s.youtube.url + ". Make it public in the YouTube app when you're happy with it."
+              : st.message ? st.message
+              : s.uploading ? s.uploading
+              : needsSetup ? "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you press UPLOAD."
+              : "Nothing leaves this laptop until you press UPLOAD. It always goes up private."
+    footerTone: s.youtube ? "good" : confirming ? "bad" : ""
+    footerRole: confirming ? "body" : "caption"
+    footerInline: !confirming  // "upload anyway?" gets the whole width
+    actions: [
+        UiButton { visible: !sp.s.youtube && !sp.confirming && (!sp.yt || sp.yt.signed_in); action: true
+                   text: sp.s.uploading ? "UPLOADING…" : "UPLOAD · PRIVATE"; tone: "bad"; primary: true
+                   enabled: !!sp.s.short && !sp.s.uploading && !sp.rendering && !!sp.yt && sp.yt.signed_in && !sp.s.meta_error
+                   onClicked: takes.upload(sp.s.dir, false) },
+        UiButton { visible: !sp.s.youtube && !sp.confirming && !!sp.yt && !sp.yt.signed_in && !!sp.yt.client_secret; action: true
+                   text: sp.st.busy && sp.st.busy.youtube ? "SIGNING IN…" : "SIGN IN TO YOUTUBE"; tone: "bad"; primary: true
+                   onClicked: takes.signIn() },
+        UiButton { visible: sp.confirming; action: true; text: "UPLOAD ANYWAY · PRIVATE"; tone: "bad"; primary: true
+                   onClicked: takes.upload(sp.s.dir, true) },
+        UiButton { visible: sp.confirming; action: true; text: "CANCEL"; onClicked: takes.cancelUpload() },
+        UiButton { visible: !!sp.s.youtube; action: true; text: "OPEN ON YOUTUBE"; tone: "bad"; primary: true
+                   onClicked: Qt.openUrlExternally(sp.s.youtube.url) }
+    ]
+
     component Field: Rectangle {
         id: field
         property alias input: inp
         property string key
         property string value
         Layout.fillWidth: true
-        implicitHeight: inp.implicitHeight + 14 * sp.u
-        radius: 7 * sp.u
-        color: sp.c.darker_background
-        border.width: Math.max(1, sp.u)
-        border.color: inp.activeFocus ? sp.c.red : sp.c.selection
+        implicitHeight: Math.max(Ui.touch, inp.implicitHeight + 2 * Ui.gapS)
+        radius: Ui.radiusS
+        color: Ui.c.darker_background
+        border.width: Ui.line
+        border.color: inp.activeFocus ? Ui.c.red : Ui.c.selection
         TextInput {
             id: inp
-            anchors { fill: parent; leftMargin: 10 * sp.u; rightMargin: 10 * sp.u; topMargin: 7 * sp.u; bottomMargin: 7 * sp.u }
-            color: sp.c.bright_foreground; clip: true; selectByMouse: true
-            font { family: sp.fontFamily; pixelSize: 13 * sp.u }
+            anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
+            verticalAlignment: TextInput.AlignVCenter
+            color: Ui.c.bright_foreground; clip: true; selectByMouse: true
+            font { family: Ui.font; pixelSize: Ui.body }
             Binding on text { value: field.value; when: !inp.activeFocus; restoreMode: Binding.RestoreNone }
             onEditingFinished: takes.setMeta(field.key, text)
         }
     }
 
-    Rectangle {
-        id: box
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 30 * sp.u, 1150 * sp.u)
-        height: parent.height - 40 * sp.u
-        radius: 16 * sp.u
-        color: sp.c.background
-        border.width: Math.max(1, 2 * sp.u)
-        border.color: sp.c.red
-        MouseArea { anchors.fill: parent; onClicked: { takes.cancelUpload(); box.forceActiveFocus() } }
+    RowLayout {
+        id: split
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: Ui.gapL
+        readonly property real thumbH: Math.max(Ui.dp(140), Math.min(Ui.dp(620), sp.scroller.height - watch.implicitHeight - Ui.gapS,
+                                                                      sp.card.width * 0.34 * 16 / 9))
 
-        readonly property real thumbH: Math.max(150 * sp.u, Math.min(620 * sp.u, height - 44 * sp.u - watchRow.implicitHeight - 10 * sp.u))
-
-        RowLayout {
-            anchors { fill: parent; margins: 22 * sp.u }
-            spacing: 20 * sp.u
-
-            // ------------------------------------------------ the Short
-            ColumnLayout {
-                Layout.alignment: Qt.AlignTop
-                Layout.preferredWidth: box.thumbH * 9 / 16
-                Layout.maximumWidth: box.thumbH * 9 / 16
-                spacing: 10 * sp.u
-                Rectangle {
-                    Layout.preferredWidth: box.thumbH * 9 / 16
-                    Layout.preferredHeight: box.thumbH
-                    radius: 10 * sp.u
-                    color: "black"
-                    clip: true
-                    Image { anchors.fill: parent; source: sp.s.thumb || ""; fillMode: Image.PreserveAspectCrop; cache: false; visible: status === Image.Ready }
-                    Text { anchors.centerIn: parent; visible: !sp.s.thumb; text: sp.rendering ? "rendering…" : "9:16"; color: sp.c.muted
-                           font { family: sp.fontFamily; pixelSize: 13 * sp.u } }
-                    Rectangle {  // ▶ plays the Short in a window, its sound in the headphones
-                        visible: !!sp.s.short
-                        anchors.centerIn: parent
-                        width: 64 * sp.u; height: width; radius: width / 2
-                        color: Qt.alpha("black", playArea.containsMouse ? 0.7 : 0.5)
-                        border.width: Math.max(1, 2 * sp.u); border.color: "white"
-                        Text { anchors.centerIn: parent; text: sp.st.playing === sp.s.dir ? "■" : "▶"; color: "white"
-                               font { pixelSize: 26 * sp.u } }
-                        MouseArea { id: playArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: sp.st.playing === sp.s.dir ? takes.stop() : takes.watch(sp.s.dir) }
-                    }
+        // ------------------------------------------------ the Short
+        ColumnLayout {
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: Math.round(split.thumbH * 9 / 16)
+            Layout.maximumWidth: Math.round(split.thumbH * 9 / 16)
+            spacing: Ui.gapS
+            Rectangle {
+                Layout.preferredWidth: Math.round(split.thumbH * 9 / 16)
+                Layout.preferredHeight: split.thumbH
+                radius: Ui.radiusM
+                color: "black"
+                clip: true
+                Image { anchors.fill: parent; source: sp.s.thumb || ""; fillMode: Image.PreserveAspectCrop; cache: false; visible: status === Image.Ready }
+                UiText { anchors.centerIn: parent; visible: !sp.s.thumb; elide: Text.ElideNone; text: sp.rendering ? "rendering…" : "9:16"; color: Ui.c.muted }
+                Rectangle {  // ▶ plays the Short in a window, its sound in the headphones
+                    visible: !!sp.s.short
+                    anchors.centerIn: parent
+                    width: Math.max(Ui.touchLarge, Ui.dp(64)); height: width; radius: width / 2
+                    color: Qt.alpha("black", playArea.containsMouse ? 0.7 : 0.5)
+                    border.width: 2 * Ui.line; border.color: "white"
+                    Text { anchors.centerIn: parent; text: sp.st.playing === sp.s.dir ? "■" : "▶"; color: "white"
+                           font { pixelSize: Ui.title * 1.3 } }
+                    MouseArea { id: playArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: sp.st.playing === sp.s.dir ? takes.stop() : takes.watch(sp.s.dir) }
                 }
+            }
+            UiButton {
+                id: watch
+                Layout.fillWidth: true
+                text: sp.st.playing === sp.s.dir ? "■ STOP" : "▶ WATCH"; tone: "cyan"; primary: true
+                enabled: !!sp.s.short; onClicked: sp.st.playing === sp.s.dir ? takes.stop() : takes.watch(sp.s.dir)
+            }
+        }
+
+        // ------------------------------------------------ QC and the words
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Ui.gapM
+
+            Rectangle {  // the verdict
+                Layout.fillWidth: true
+                implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapS
+                radius: Ui.radiusM
+                color: Qt.alpha(sp.verdictHue, 0.14)
+                border.width: Ui.line; border.color: sp.verdictHue
                 RowLayout {
-                    id: watchRow
-                    Layout.fillWidth: true
-                    spacing: 6 * sp.u
-                    Btn { Layout.fillWidth: true; text: sp.st.playing === sp.s.dir ? "■ STOP" : "▶ WATCH"; hue: sp.c.cyan; primary: true
-                          enabledB: !!sp.s.short; onHit: sp.st.playing === sp.s.dir ? takes.stop() : takes.watch(sp.s.dir) }
+                    id: verdictRow
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapS }
+                    spacing: Ui.gapS
+                    UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; wrapMode: Text.WordWrap; maximumLineCount: 3
+                             text: sp.verdictText; color: Ui.c.bright_foreground }
+                    UiButton { visible: !!sp.s.short && !sp.rendering; size: "s"
+                               text: sp.s.checking ? "CHECKING…" : sp.q && !sp.q.stale ? "CHECK AGAIN" : "CHECK"
+                               tone: "cyan"; primary: !sp.q || sp.q.stale; enabled: !sp.s.checking; onClicked: takes.recheck(sp.s.dir) }
+                    UiButton { visible: !sp.rendering && (!sp.s.short || (sp.job && sp.job.state === "failed")); size: "s"
+                               text: "RENDER"; tone: "magic"; primary: true; onClicked: takes.renderShort(sp.s.dir) }
+                }
+                Rectangle {
+                    visible: sp.rendering && sp.job.state === "running"
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Ui.gapXs }
+                    height: Math.max(3, Ui.dp(3)); radius: height / 2; color: Ui.c.selection
+                    Rectangle { width: parent.width * (sp.job ? sp.job.progress : 0); height: parent.height; radius: parent.radius; color: Ui.c.magenta }
                 }
             }
 
-            // ------------------------------------------------ QC, the words, UPLOAD
-            ColumnLayout {
+            UiScroll {
+                id: checksScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 10 * sp.u
+                Layout.minimumHeight: Ui.dp(60)
+                spacing: Ui.gapS
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8 * sp.u
-                    Text { text: "SHORT"; color: sp.c.red
-                           font { family: sp.fontFamily; pixelSize: 22 * sp.u; bold: true; letterSpacing: 3 * sp.u } }
-                    Text { Layout.fillWidth: true; elide: Text.ElideRight; text: "Take " + sp.s.take + " · " + (sp.s.name || "")
-                           color: sp.c.bright_foreground; font { family: sp.fontFamily; pixelSize: 16 * sp.u; bold: true } }
-                    Btn { text: "✕"; onHit: takes.closeShort() }
-                }
-
-                Rectangle {  // the verdict
-                    Layout.fillWidth: true
-                    implicitHeight: verdictRow.implicitHeight + 16 * sp.u
-                    radius: 9 * sp.u
-                    color: Qt.alpha(sp.verdictHue, 0.14)
-                    border.width: Math.max(1, sp.u); border.color: sp.verdictHue
-                    RowLayout {
-                        id: verdictRow
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 12 * sp.u; rightMargin: 8 * sp.u }
-                        spacing: 8 * sp.u
-                        Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: sp.verdictText; color: sp.c.bright_foreground
-                               font { family: sp.fontFamily; pixelSize: 14 * sp.u; bold: true } }
-                        Btn { visible: !!sp.s.short && !sp.rendering; text: sp.s.checking ? "CHECKING…" : sp.q && !sp.q.stale ? "CHECK AGAIN" : "CHECK"
-                              hue: sp.c.cyan; primary: !sp.q || sp.q.stale; enabledB: !sp.s.checking; onHit: takes.recheck(sp.s.dir) }
-                        Btn { visible: !sp.rendering && (!sp.s.short || (sp.job && sp.job.state === "failed")); text: "RENDER"; hue: sp.c.magenta; primary: true
-                              onHit: takes.renderShort(sp.s.dir) }
-                    }
+                // the checks: problems and warnings, each with its fix; the passed ones on request
+                Repeater {
+                    model: sp.shownChecks
                     Rectangle {
-                        visible: sp.rendering && sp.job.state === "running"
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 3 * sp.u }
-                        height: 3 * sp.u; radius: height / 2; color: sp.c.selection
-                        Rectangle { width: parent.width * (sp.job ? sp.job.progress : 0); height: parent.height; radius: parent.radius; color: sp.c.magenta }
-                    }
-                }
-
-                Scroller {
-                    id: scroller
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: 60 * sp.u
-                    u: sp.u; barColor: sp.c.red
-                    contentHeight: body.implicitHeight
-                    ColumnLayout {
-                        id: body
-                        width: parent.width
-                        spacing: 8 * sp.u
-
-                        // the checks: problems and warnings, each with its fix; the passed ones on request
-                        Repeater {
-                            model: sp.shownChecks
-                            Rectangle {
-                                required property var modelData
-                                readonly property var k: modelData
+                        required property var modelData
+                        readonly property var k: modelData
+                        Layout.fillWidth: true
+                        implicitHeight: checkCol.implicitHeight + 2 * Ui.gapS
+                        radius: Ui.radiusS
+                        color: Ui.c.darker_background
+                        border.width: Ui.line
+                        border.color: k.level === "ok" ? Ui.c.selection : Qt.alpha(sp.hueOf(k.level), 0.7)
+                        Rectangle { x: 0; width: Math.max(3, Ui.dp(4)); height: parent.height; radius: width / 2; color: sp.hueOf(k.level) }
+                        ColumnLayout {
+                            id: checkCol
+                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM + Ui.gapXs; rightMargin: Ui.gapS }
+                            spacing: Ui.gapXs
+                            RowLayout {
                                 Layout.fillWidth: true
-                                implicitHeight: checkCol.implicitHeight + 14 * sp.u
-                                radius: 8 * sp.u
-                                color: sp.c.darker_background
-                                border.width: Math.max(1, sp.u)
-                                border.color: k.level === "ok" ? sp.c.selection : Qt.alpha(sp.hueOf(k.level), 0.7)
-                                Rectangle { x: 0; width: 4 * sp.u; height: parent.height; radius: 2 * sp.u; color: sp.hueOf(k.level) }
-                                ColumnLayout {
-                                    id: checkCol
-                                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 14 * sp.u; rightMargin: 10 * sp.u }
-                                    spacing: 4 * sp.u
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8 * sp.u
-                                        Text { text: k.level === "fail" ? "✕" : k.level === "warn" ? "!" : "✓"; color: sp.hueOf(k.level)
-                                               font { family: sp.fontFamily; pixelSize: 14 * sp.u; bold: true } }
-                                        Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: sp.c.bright_foreground
-                                               text: k.label + (k.detail ? ": " + k.detail : "")
-                                               font { family: sp.fontFamily; pixelSize: 13 * sp.u; bold: k.level !== "ok" } }
-                                    }
-                                    RowLayout {
-                                        visible: k.level !== "ok" && !!k.fix
-                                        Layout.fillWidth: true
-                                        spacing: 8 * sp.u
-                                        Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "→ " + k.fix; color: sp.c.dark_foreground
-                                               font { family: sp.fontFamily; pixelSize: 12 * sp.u } }
-                                        Btn { visible: k.fix_kind === "render"; text: "RENDER AGAIN"; hue: sp.c.magenta; enabledB: !sp.rendering
-                                              onHit: takes.renderShort(sp.s.dir) }
-                                        Btn { visible: k.fix_kind === "render_without" && !!k.angle; text: "RENDER WITHOUT " + String(k.angle).toUpperCase()
-                                              hue: sp.c.magenta; enabledB: !sp.rendering; onHit: takes.renderWithout(sp.s.dir, k.angle, true) }
-                                    }
-                                }
+                                spacing: Ui.gapS
+                                UiText { Layout.alignment: Qt.AlignTop; elide: Text.ElideNone; font.bold: true; tone: sp.toneOf(k.level)
+                                         text: k.level === "fail" ? "✕" : k.level === "warn" ? "!" : "✓" }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Ui.c.bright_foreground; font.bold: k.level !== "ok"
+                                         text: k.label + (k.detail ? ": " + k.detail : "") }
+                            }
+                            UiRow {
+                                visible: k.level !== "ok" && !!k.fix
+                                Layout.fillWidth: true
+                                stackBelow: Ui.dp(560)
+                                columnSpacing: Ui.gapS
+                                rowSpacing: Ui.gapXs
+                                UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap; text: "→ " + k.fix }
+                                UiButton { visible: k.fix_kind === "render"; size: "s"; text: "RENDER AGAIN"; tone: "magic"; enabled: !sp.rendering
+                                           Layout.maximumWidth: checkCol.width
+                                           onClicked: takes.renderShort(sp.s.dir) }
+                                UiButton { visible: k.fix_kind === "render_without" && !!k.angle; size: "s"
+                                           text: "RENDER WITHOUT " + String(k.angle).toUpperCase(); tone: "magic"; enabled: !sp.rendering
+                                           Layout.maximumWidth: checkCol.width
+                                           onClicked: takes.renderWithout(sp.s.dir, k.angle, true) }
                             }
                         }
-                        Text {  // the rest passed: say so, show them on request
-                            visible: !!sp.q && sp.q.passed > 0
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: sp.showAll ? "▴ hide the checks that passed" : "✓ " + (sp.q ? sp.q.passed : 0) + " checks passed (show them)"
-                            color: sp.c.green
-                            font { family: sp.fontFamily; pixelSize: 12 * sp.u; bold: true }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sp.showAll = !sp.showAll }
-                        }
-                        Flow {  // Angles left out by an earlier "render without": put them back
-                            visible: (sp.s.skip || []).length > 0
-                            Layout.fillWidth: true
-                            spacing: 6 * sp.u
-                            Repeater {
-                                model: sp.s.skip || []
-                                Btn { required property var modelData; text: "PUT " + String(modelData).toUpperCase() + " BACK"; hue: sp.c.magenta
-                                      enabledB: !sp.rendering; onHit: takes.renderWithout(sp.s.dir, modelData, false) }
-                            }
-                        }
+                    }
+                }
+                UiButton {  // the rest passed: say so, show them on request
+                    visible: !!sp.q && sp.q.passed > 0
+                    Layout.maximumWidth: parent.width
+                    size: "s"; tone: "good"
+                    text: sp.showAll ? "▴ hide the checks that passed" : "✓ " + (sp.q ? sp.q.passed : 0) + " checks passed (show them)"
+                    onClicked: sp.showAll = !sp.showAll
+                }
+                Flow {  // Angles left out by an earlier "render without": put them back
+                    visible: (sp.s.skip || []).length > 0
+                    Layout.fillWidth: true
+                    spacing: Ui.gapS
+                    Repeater {
+                        model: sp.s.skip || []
+                        UiButton { required property var modelData; size: "s"; text: "PUT " + String(modelData).toUpperCase() + " BACK"; tone: "magic"
+                                   enabled: !sp.rendering; onClicked: takes.renderWithout(sp.s.dir, modelData, false) }
+                    }
+                }
 
-                        // the shots, as the edit cut them
-                        Caption { visible: (sp.s.shots || []).length > 0; text: "SHOTS"; Layout.topMargin: 4 * sp.u }
-                        Flow {
-                            visible: (sp.s.shots || []).length > 0
-                            Layout.fillWidth: true
-                            spacing: 6 * sp.u
-                            Repeater {
-                                model: sp.s.shots || []
-                                Column {
-                                    required property var modelData
-                                    spacing: 2 * sp.u
-                                    Rectangle {
-                                        width: 45 * sp.u; height: 80 * sp.u; radius: 4 * sp.u; color: "black"; clip: true
-                                        Image { anchors.fill: parent; source: modelData.frame; fillMode: Image.PreserveAspectCrop; cache: false }
-                                    }
-                                    Text { text: sp.clock(modelData.start); color: sp.c.dark_foreground; font { family: sp.fontFamily; pixelSize: 10 * sp.u } }
-                                    Text { text: modelData.angle; color: sp.c.cyan; width: 45 * sp.u; elide: Text.ElideRight
-                                           font { family: sp.fontFamily; pixelSize: 10 * sp.u; bold: true } }
-                                }
+                // the shots, as the edit cut them
+                UiText { visible: (sp.s.shots || []).length > 0; role: "label"; text: "SHOTS"; Layout.topMargin: Ui.gapXs }
+                Flow {
+                    visible: (sp.s.shots || []).length > 0
+                    Layout.fillWidth: true
+                    spacing: Ui.gapS
+                    Repeater {
+                        model: sp.s.shots || []
+                        Column {
+                            required property var modelData
+                            spacing: 2
+                            Rectangle {
+                                width: Ui.dp(50); height: Math.round(width * 16 / 9); radius: Ui.radiusS * 0.6; color: "black"; clip: true
+                                Image { anchors.fill: parent; source: modelData.frame; fillMode: Image.PreserveAspectCrop; cache: false }
                             }
-                        }
-
-                        // what it goes up with
-                        Caption { text: "TITLE"; Layout.topMargin: 6 * sp.u }
-                        Field { id: titleBox; key: "title"; value: sp.s.meta ? sp.s.meta.title : "" }
-                        Caption { text: "DESCRIPTION" }
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: Math.max(60 * sp.u, descEdit.contentHeight + 14 * sp.u)
-                            radius: 7 * sp.u
-                            color: sp.c.darker_background
-                            border.width: Math.max(1, sp.u)
-                            border.color: descEdit.activeFocus ? sp.c.red : sp.c.selection
-                            TextEdit {
-                                id: descEdit
-                                anchors { fill: parent; leftMargin: 10 * sp.u; rightMargin: 10 * sp.u; topMargin: 7 * sp.u; bottomMargin: 7 * sp.u }
-                                color: sp.c.bright_foreground; wrapMode: TextEdit.Wrap; selectByMouse: true
-                                font { family: sp.fontFamily; pixelSize: 13 * sp.u }
-                                Binding on text { value: sp.s.meta ? sp.s.meta.description : ""; when: !descEdit.activeFocus; restoreMode: Binding.RestoreNone }
-                                onActiveFocusChanged: if (!activeFocus) takes.setMeta("description", text)
-                            }
-                        }
-                        Caption { text: "TAGS (COMMAS BETWEEN)" }
-                        Field { id: tagsBox; key: "tags"; value: sp.s.meta ? sp.s.meta.tags : "" }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8 * sp.u
-                            Text { Layout.fillWidth: true; wrapMode: Text.Wrap
-                                   text: sp.s.meta_error ? sp.s.meta_error + (sp.s.meta && !sp.s.meta.title ? " (or type a title above)" : "") : sp.s.edited ? "Your words (the song's tags filled them first)." : "Filled from the song's tags; edit anything."
-                                   color: sp.s.meta_error ? sp.c.red : sp.c.muted; font { family: sp.fontFamily; pixelSize: 11 * sp.u } }
-                            Btn { visible: !!sp.s.edited; text: "UNDO EDITS"; onHit: takes.resetMeta() }
+                            UiText { width: Ui.dp(50); role: "caption"; text: sp.clock(modelData.start) }
+                            UiText { width: Ui.dp(50); role: "caption"; text: modelData.angle; color: Ui.c.cyan; font.bold: true }
                         }
                     }
                 }
 
-                // UPLOAD: private, and only when the owner presses it
+                // what it goes up with
+                UiText { role: "label"; text: "TITLE"; Layout.topMargin: Ui.gapS }
+                Field { id: titleBox; key: "title"; value: sp.s.meta ? sp.s.meta.title : "" }
+                UiText { role: "label"; text: "DESCRIPTION" }
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: uploadCol.implicitHeight + 16 * sp.u
-                    radius: 9 * sp.u
-                    color: sp.confirming ? Qt.alpha(sp.c.red, 0.14) : "transparent"
-                    border.width: sp.confirming ? Math.max(1, sp.u) : 0
-                    border.color: sp.c.red
-                    ColumnLayout {
-                        id: uploadCol
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: sp.confirming ? 10 * sp.u : 0 }
-                        spacing: 6 * sp.u
-                        Text {
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            wrapMode: Text.Wrap
-                            text: sp.s.youtube ? "Uploaded, private: " + sp.s.youtube.url + ". Make it public in the YouTube app when you're happy with it."
-                                : sp.st.message ? sp.st.message
-                                : sp.s.uploading ? sp.s.uploading
-                                : "Nothing leaves this laptop until you press UPLOAD. It always goes up private."
-                            color: sp.s.youtube ? sp.c.green : sp.confirming ? sp.c.bright_foreground : sp.c.dark_foreground
-                            font { family: sp.fontFamily; pixelSize: 12 * sp.u; bold: sp.confirming }
-                        }
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: 8 * sp.u
-                            Btn { visible: !sp.s.youtube && !sp.confirming && (!sp.yt || sp.yt.signed_in)
-                                  text: sp.s.uploading ? "UPLOADING…" : "UPLOAD · PRIVATE"; hue: sp.c.red; primary: true
-                                  enabledB: !!sp.s.short && !sp.s.uploading && !sp.rendering && !!sp.yt && sp.yt.signed_in && !sp.s.meta_error
-                                  onHit: takes.upload(sp.s.dir, false) }
-                            Btn { visible: !sp.s.youtube && !sp.confirming && !!sp.yt && !sp.yt.signed_in && !!sp.yt.client_secret
-                                  text: sp.st.busy && sp.st.busy.youtube ? "SIGNING IN…" : "SIGN IN TO YOUTUBE"; hue: sp.c.red; primary: true
-                                  onHit: takes.signIn() }
-                            Text { visible: !sp.s.youtube && !!sp.yt && !sp.yt.signed_in && !sp.yt.client_secret; text: "YouTube: one-time setup first (uv run youtube.py setup-help)"
-                                   color: sp.c.dark_foreground; font { family: sp.fontFamily; pixelSize: 12 * sp.u } }
-                            Btn { visible: sp.confirming; text: "UPLOAD ANYWAY · PRIVATE"; hue: sp.c.red; primary: true; onHit: takes.upload(sp.s.dir, true) }
-                            Btn { visible: sp.confirming; text: "CANCEL"; onHit: takes.cancelUpload() }
-                            Btn { visible: !!sp.s.youtube; text: "OPEN ON YOUTUBE"; hue: sp.c.red; primary: true; onHit: Qt.openUrlExternally(sp.s.youtube.url) }
-                        }
+                    implicitHeight: Math.max(Ui.dp(64), descEdit.contentHeight + 2 * Ui.gapS)
+                    radius: Ui.radiusS
+                    color: Ui.c.darker_background
+                    border.width: Ui.line
+                    border.color: descEdit.activeFocus ? Ui.c.red : Ui.c.selection
+                    TextEdit {
+                        id: descEdit
+                        anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapM; topMargin: Ui.gapS; bottomMargin: Ui.gapS }
+                        color: Ui.c.bright_foreground; wrapMode: TextEdit.Wrap; selectByMouse: true
+                        font { family: Ui.font; pixelSize: Ui.body }
+                        Binding on text { value: sp.s.meta ? sp.s.meta.description : ""; when: !descEdit.activeFocus; restoreMode: Binding.RestoreNone }
+                        onActiveFocusChanged: if (!activeFocus) takes.setMeta("description", text)
                     }
+                }
+                UiText { role: "label"; text: "TAGS (COMMAS BETWEEN)" }
+                Field { id: tagsBox; key: "tags"; value: sp.s.meta ? sp.s.meta.tags : "" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Ui.gapS
+                    UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
+                             text: sp.s.meta_error ? sp.s.meta_error + (sp.s.meta && !sp.s.meta.title ? " (or type a title above)" : "") : sp.s.edited ? "Your words (the song's tags filled them first)." : "Filled from the song's tags; edit anything."
+                             tone: sp.s.meta_error ? "bad" : "" }
+                    UiButton { visible: !!sp.s.edited; size: "s"; text: "UNDO EDITS"; onClicked: takes.resetMeta() }
                 }
             }
         }

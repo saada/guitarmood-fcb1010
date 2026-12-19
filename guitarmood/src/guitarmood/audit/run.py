@@ -48,6 +48,13 @@ MIGRATED = {
     "guitars": [],
     "phone": [],  # the phone card (RemoteCard.qml), over SHORTS
     "studio": [], "pipeline": [], "progress": [], "getstarted": [], "drops": [], "cameras": [],  # D95
+    # D94: practice and filming
+    "shorts": [],
+    "plan": [],
+    "takes": [],
+    "short": [],
+    "short-confirm": [],
+    "film": [],
 }
 
 

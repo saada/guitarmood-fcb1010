@@ -4,12 +4,18 @@ import QtQuick.Layouts
 // SHORTS: the Section library (practice.py). Click a Section to practice it next, pick the song or
 // its Backing (the guitar removed). On the pedal, bank 9: SW1 practice, SW2/SW3 speed, SW4 Take,
 // SW5 = the next Section whenever no Take is waiting to be kept or discarded.
-Rectangle {
+//
+// On the responsive primitives (D94, qml/README-UI.md): a UiModal whose body is laid out by room.
+//   split    a roomy card (≥ 960 px at scale 1, 1920x540 included): the Sections list beside the
+//            practice column, each scrolling on its own; the way to the other panels a toolbar under the title.
+//   stacked  a tall, narrower card (960x1080): the Sections over the practice column.
+//   tabs     a small tile (800x500, 640x400): SECTIONS · PRACTICE · MORE, one at a time, so the
+//            practice controls get the whole width; MORE holds the way to the other panels.
+// PRACTICE (SW1) and NEXT (SW5) are always in the footer, beside the status line when there's room.
+// TODAY'S PLAN and the phone remote are their own sheets over it (PlanCard, RemoteCard).
+Item {
     id: panel
     objectName: "shortsPanel"
-    required property var c
-    required property real u
-    required property string fontFamily
     readonly property var s: rig.shorts
     readonly property var sections: s && s.sections ? s.sections : []
     readonly property string hear: s && s.hear ? s.hear : "song"
@@ -47,9 +53,6 @@ Rectangle {
     signal openFilm()  // FILM IT (D76)
     signal openPipeline()  // PIPELINE (D75)
 
-    color: Qt.alpha(c.darker_background, 0.92)
-    MouseArea { anchors.fill: parent; onClicked: panel.close() }
-
     function secs(x) { return x >= 60 ? Math.floor(x / 60) + ":" + String(Math.round(x % 60)).padStart(2, "0") : Math.round(x) + " s" }
     // weak spots (D71): a bar's missed notes in four steps, blue to vermillion (Okabe-Ito: apart for
     // every common colour blindness), and the tile filled a quarter more each step, so it reads in grey too
@@ -57,318 +60,419 @@ Rectangle {
     readonly property var weakNames: ["under 5 %", "5–15 %", "15–30 %", "30 % +"]
     function weakLevel(miss) { return miss >= 0.30 ? 3 : miss >= 0.15 ? 2 : miss >= 0.05 ? 1 : 0 }
 
-    component Btn: Rectangle {
-        id: btn
-        property string text
-        property color hue: panel.c.accent
-        property bool primary: false
-        property bool active: true
-        signal hit()
-        opacity: active ? 1 : 0.45
-        implicitWidth: label.implicitWidth + 30 * panel.u
-        implicitHeight: label.implicitHeight + 16 * panel.u
-        radius: 8 * panel.u
-        color: primary ? Qt.rgba(hue.r, hue.g, hue.b, area.containsMouse ? 0.38 : 0.24) : area.containsMouse ? panel.c.lighter_background : "transparent"
-        border.width: Math.max(1, panel.u)
-        border.color: hue
-        Text { id: label; anchors.centerIn: parent; text: btn.text; color: btn.primary ? panel.c.bright_foreground : panel.c.foreground
-               font { family: panel.fontFamily; pixelSize: 16 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: btn.active; cursorShape: btn.active ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: if (btn.active) btn.hit() }
+    // ---------------------------------------------------------------- the layout by room (D94)
+    readonly property string mode: Ui.narrow || modal.card.width < Ui.dp(960) ? "tabs"
+                                 : Ui.portrait ? "stacked" : "split"
+    property string tab: "practice"  // the tabs layout's page: sections | practice | more
+    readonly property string currentName: {
+        for (var i = 0; i < sections.length; i++) if (sections[i].id === (s ? s.current : "")) return sections[i].name
+        return ""
+    }
+    // the way to the other panels: a toolbar under the title when there's room, the MORE tab when there isn't
+    readonly property var nav: [
+        { text: "STUDIO", hint: "⇧S", tone: "warn", go: "studio" },
+        { text: "NOTES", hint: "N", tone: "info", go: "notes" },
+        { text: "TAKES", hint: "", tone: "magic", go: "takes" },
+        { text: "● FILM IT", hint: "", tone: "bad", go: "film", off: sections.length === 0 },
+        { text: "PROGRESS", hint: "P", tone: "good", go: "progress" },
+        { text: "PIPELINE", hint: "I", tone: "bad", go: "pipeline" },
+        { text: "CAMERAS", hint: "", tone: "warn", go: "cameras" },
+        { text: remote && remote.state.on ? "PHONE · ON" : "PHONE", hint: "", tone: "good", go: "phone", on: !!(remote && remote.state.on) }
+    ]
+    function go(where) {
+        if (where === "studio") openStudio()
+        else if (where === "notes") openNotes()
+        else if (where === "takes") openTakes()
+        else if (where === "film") openFilm()
+        else if (where === "progress") openProgress()
+        else if (where === "pipeline") openPipeline()
+        else if (where === "cameras") openCameras()
+        else if (where === "phone") phoneOpen = true
     }
 
-    Rectangle {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 40 * panel.u, 760 * panel.u)
-        height: Math.min(parent.height - 24 * panel.u, col.implicitHeight + 48 * panel.u)  // a 1080p window holds it all (D71)
-        radius: 16 * panel.u
-        color: panel.c.background
-        border.width: Math.max(1, 2 * panel.u)
-        border.color: panel.c.cyan
-        MouseArea { anchors.fill: parent }
+    component NavButton: UiButton {
+        required property var modelData
+        text: modelData.text; hint: modelData.hint; tone: modelData.tone
+        checked: !!modelData.on
+        enabled: !modelData.off
+        onClicked: panel.go(modelData.go)
+    }
+    component Group: Row {  // a CAPS label and its buttons, one setting of Practice
+        property alias label: groupLabel.text
+        default property alias buttons: groupRow.data
+        spacing: Ui.gapS
+        UiText { id: groupLabel; role: "label"; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideNone }
+        Row { id: groupRow; spacing: Ui.gapXs }
+    }
 
-        Scroller {  // too short a window: the Sections and buttons scroll, never cut off
-            anchors { fill: parent; margins: 24 * panel.u }
-            u: panel.u; barColor: panel.c.cyan
-            contentHeight: col.implicitHeight
-        ColumnLayout {
-            id: col
-            width: parent.width
-            spacing: 16 * panel.u
+    UiModal {
+        id: modal
+        anchors.fill: parent
+        title: "SHORTS"
+        subtitle: Ui.short ? "" : "Pick a Section, practice it, then film it. Bank 9 on the pedal drives it."
+        accent: Ui.c.cyan
+        maxWidth: 1500
+        scrollBody: false
+        dismissOnScrim: true
+        onClose: panel.close()
+        footerText: panel.s && panel.s.text ? panel.s.text : "Bank 9 on the pedal: SW2/SW3 change the speed."
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12 * panel.u
-                Text {
-                    text: "SHORTS"
-                    color: panel.c.cyan
-                    font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true; letterSpacing: 3 * panel.u }
+        footerInline: true
+
+        // under the title: TODAY'S PLAN's chip on the left; on the right the way to the other panels (a
+        // toolbar: beside the chip when it fits, else on its own line, wrapping), or the tabs on a small tile
+        tools: Item {
+            id: toolbar
+            width: parent ? parent.width : 0
+            readonly property real chipW: planChip.show ? Math.min(planChip.implicitWidth, width) : 0
+            readonly property real rightW: {
+                let w = 0, n = 0
+                for (let i = 0; i < rightFlow.children.length; i++) {
+                    const ch = rightFlow.children[i]
+                    if (!(ch instanceof Repeater)) { w += ch.implicitWidth; n++ }
                 }
-                // TODAY'S PLAN (D74): a chip in the header, so it takes no height; the card holds the rest
-                Rectangle {
-                    id: planChip
-                    objectName: "planChip"
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    readonly property bool show: panel.sections.length > 0 && panel.plan.steps.length > 0
-                    opacity: show ? 1 : 0
-                    enabled: show
-                    implicitHeight: planGo.implicitHeight + 10 * panel.u
-                    radius: 8 * panel.u
-                    color: panel.planGoing ? Qt.alpha(panel.c.cyan, 0.16) : planArea.containsMouse ? panel.c.lighter_background : "transparent"
-                    border.width: Math.max(1, panel.u)
-                    border.color: panel.planGoing ? panel.c.cyan : panel.c.selection
-                    MouseArea { id: planArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: panel.planOpen = true }
-                    RowLayout {
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 10 * panel.u; rightMargin: 5 * panel.u }
-                        spacing: 8 * panel.u
-                        Text {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            text: panel.planLine
-                            color: panel.planGoing ? panel.c.bright_foreground : panel.c.cyan
-                            font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1 * panel.u }
+                return w + Math.max(0, n - 1) * rightFlow.spacing
+            }
+            readonly property bool beside: chipW === 0 || chipW + Ui.gapL + rightW <= width
+            implicitHeight: beside ? Math.max(planChip.show ? planChip.height : 0, rightBox.height)
+                                   : planChip.height + Ui.gapS + rightBox.height
+            height: implicitHeight
+
+            // TODAY'S PLAN (D74): a chip under the title, its card holds the rest
+            Rectangle {
+                id: planChip
+                objectName: "planChip"
+                readonly property bool show: panel.sections.length > 0 && panel.plan.steps.length > 0
+                visible: show
+                y: toolbar.beside ? (toolbar.height - height) / 2 : 0
+                width: toolbar.chipW
+                implicitWidth: chipRow.implicitWidth + Ui.gapM + Ui.gapXs
+                implicitHeight: Math.max(Ui.minTouch + 2 * Ui.gapXs, chipRow.implicitHeight + Ui.gapXs * 2)
+                height: implicitHeight
+                radius: Ui.radiusS
+                color: panel.planGoing ? Qt.alpha(Ui.c.cyan, 0.16) : planArea.containsMouse ? Ui.c.lighter_background : "transparent"
+                border.width: Ui.line
+                border.color: panel.planGoing ? Ui.c.cyan : Ui.c.selection
+                MouseArea { id: planArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: panel.planOpen = true }
+                RowLayout {
+                    id: chipRow
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapXs }
+                    spacing: Ui.gapS
+                    UiText {
+                        Layout.fillWidth: true
+                        role: "label"
+                        text: panel.planLine
+                        color: panel.planGoing ? Ui.c.bright_foreground : Ui.c.cyan
+                    }
+                    UiText { visible: text !== ""; role: "label"; elide: Text.ElideNone; text: panel.planLeft
+                             color: panel.planSt.up ? Ui.c.yellow : Ui.c.bright_foreground }
+                    UiButton {  // its one action: START, NEXT STEP, RESUME, or the summary
+                        size: "s"; primary: true; tone: "cyan"
+                        text: panel.planSt.state === "running" ? "NEXT STEP" : panel.planSt.state === "paused" ? "▶ RESUME"
+                            : panel.planSt.state === "ready" ? "▶ START" : "SUMMARY"
+                        onClicked: {
+                            var st = panel.planSt.state
+                            if (st === "running") rig.shortsAction("plan", "next")
+                            else if (st === "paused") rig.shortsAction("plan", "resume")
+                            else if (st === "ready") rig.shortsAction("plan", "start")
+                            else panel.planOpen = true
                         }
-                        Text { visible: text !== ""; text: panel.planLeft; color: panel.planSt.up ? panel.c.yellow : panel.c.bright_foreground
-                               font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true } }
-                        Rectangle {  // its one action: START, NEXT STEP, RESUME, or the summary
-                            id: planGo
-                            implicitWidth: goLabel.implicitWidth + 18 * panel.u
-                            implicitHeight: goLabel.implicitHeight + 10 * panel.u
-                            radius: 6 * panel.u
-                            color: Qt.alpha(panel.c.cyan, planGoArea.containsMouse ? 0.38 : 0.24)
-                            border.width: Math.max(1, panel.u)
-                            border.color: panel.c.cyan
-                            Text { id: goLabel; anchors.centerIn: parent; color: panel.c.bright_foreground
-                                   text: panel.planSt.state === "running" ? "NEXT STEP" : panel.planSt.state === "paused" ? "▶ RESUME"
-                                         : panel.planSt.state === "ready" ? "▶ START" : "SUMMARY"
-                                   font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1 * panel.u } }
-                            MouseArea {
-                                id: planGoArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    var st = panel.planSt.state
-                                    if (st === "running") rig.shortsAction("plan", "next")
-                                    else if (st === "paused") rig.shortsAction("plan", "resume")
-                                    else if (st === "ready") rig.shortsAction("plan", "start")
-                                    else panel.planOpen = true
+                    }
+                }
+            }
+            Item {
+                id: rightBox
+                visible: panel.sections.length > 0 || panel.mode !== "tabs"
+                width: Math.min(toolbar.rightW + 1, toolbar.width)
+                height: rightFlow.implicitHeight
+                x: toolbar.beside ? toolbar.width - width : 0
+                y: toolbar.beside ? (toolbar.height - height) / 2 : planChip.height + Ui.gapS
+                Flow {
+                    id: rightFlow
+                    width: parent.width
+                    spacing: panel.mode === "tabs" ? Ui.gapXs : Ui.gapS
+                    Repeater {  // the tabs layout: one page at a time
+                        model: panel.mode === "tabs" ? [["sections", "SECTIONS"], ["practice", "PRACTICE"], ["more", "MORE"]] : []
+                        UiButton {
+                            required property var modelData
+                            size: "s"; tone: "cyan"
+                            text: modelData[1]
+                            checked: panel.tab === modelData[0]
+                            onClicked: panel.tab = modelData[0]
+                        }
+                    }
+                    Repeater {
+                        model: panel.mode !== "tabs" ? panel.nav : []
+                        NavButton { size: "s" }
+                    }
+                }
+            }
+        }
+
+        actions: [
+            UiButton { text: "▶ PRACTICE"; hint: "SW1"; primary: true; tone: "cyan"; action: true
+                       onClicked: rig.shortsAction("practice", "") },
+            UiButton { text: panel.planSt.state === "running" ? "NEXT STEP" : "NEXT"; hint: "SW5"; action: true
+                       onClicked: rig.shortsAction("next", "") }
+        ]
+
+        UiText {
+            Layout.fillWidth: true
+            visible: panel.sections.length === 0
+            role: "bodyLarge"
+            wrapMode: Text.WordWrap
+            color: Ui.c.dark_foreground
+            text: "No Sections saved yet: open the STUDIO to add a song and mark one."
+        }
+
+        GridLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: panel.sections.length > 0
+            columns: panel.mode === "split" ? 2 : 1
+            columnSpacing: Ui.gapL
+            rowSpacing: Ui.gapM
+
+            // ------------------------------------------------ the Sections
+            UiList {
+                id: sectionList
+                readonly property bool twoLine: width < Ui.dp(470)
+                visible: panel.mode !== "tabs" || panel.tab === "sections"
+                Layout.fillWidth: panel.mode !== "split"
+                Layout.preferredWidth: panel.mode === "split" ? Math.max(Ui.dp(300), Math.min(Ui.dp(560), modal.card.width * 0.36)) : -1
+                Layout.fillHeight: panel.mode !== "stacked"
+                Layout.preferredHeight: panel.mode === "stacked" ? Math.min(view.contentHeight, modal.scroller.height * 0.4) : -1
+                Layout.minimumHeight: Ui.dp(80)
+                spacing: Ui.gapXs
+                model: panel.sections
+                function showCurrent() {
+                    for (var i = 0; i < panel.sections.length; i++)
+                        if (panel.sections[i].id === panel.s.current) { view.positionViewAtIndex(i, ListView.Contain); return }
+                }
+                onVisibleChanged: if (visible) Qt.callLater(showCurrent)
+                Component.onCompleted: Qt.callLater(showCurrent)
+                delegate: Rectangle {
+                    id: secRow
+                    required property var modelData
+                    required property int index
+                    readonly property bool current: modelData.id === panel.s.current
+                    width: ListView.view.width
+                    height: Math.max(Ui.touch, secBody.implicitHeight + 2 * Ui.gapS)
+                    radius: Ui.radiusS
+                    color: current ? Qt.alpha(Ui.c.cyan, 0.18) : rowArea.containsMouse ? Ui.c.lighter_background : "transparent"
+                    border.width: Ui.line
+                    border.color: current ? Ui.c.cyan : Ui.c.selection
+                    RowLayout {
+                        id: secBody
+                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
+                        spacing: Ui.gapM
+                        UiText { Layout.preferredWidth: Ui.dp(24); text: secRow.index + 1; color: Ui.c.muted; font.bold: true }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            UiText {
+                                Layout.fillWidth: true
+                                role: "bodyLarge"
+                                text: secRow.modelData.name
+                                color: secRow.current ? Ui.c.bright_foreground : Ui.c.foreground
+                                font.bold: secRow.current
+                            }
+                            UiText {  // a narrow list: the facts under the name
+                                visible: sectionList.twoLine
+                                Layout.fillWidth: true
+                                role: "caption"
+                                text: panel.secs(secRow.modelData.seconds) + (secRow.modelData.backing ? "" : " · no Backing yet")
+                            }
+                        }
+                        UiText { visible: !sectionList.twoLine && !secRow.modelData.backing; role: "caption"; elide: Text.ElideNone
+                                 text: "no Backing yet"; color: Ui.c.muted }
+                        UiText { visible: !sectionList.twoLine; elide: Text.ElideNone; text: panel.secs(secRow.modelData.seconds)
+                                 color: Ui.c.dark_foreground }
+                    }
+                    MouseArea {
+                        id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            rig.shortsAction("select", secRow.modelData.id)
+                            if (panel.mode === "tabs") panel.tab = "practice"
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------ coaching (D59/D60): the practice column
+            UiScroll {
+                id: coachScroll
+                visible: panel.mode !== "tabs" || panel.tab === "practice"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: Ui.dp(80)
+
+                Rectangle {
+                    id: coachBox
+                    Layout.fillWidth: true
+                    implicitHeight: coachCol.implicitHeight + 2 * Ui.gapM
+                    radius: Ui.radiusM
+                    color: Ui.c.darker_background
+                    border.width: Ui.line
+                    border.color: Ui.c.selection
+                    readonly property var co: panel.s && panel.s.coach ? panel.s.coach : ({})
+                    readonly property var bars: co.bars || []
+                    readonly property var passes: co.passes || []
+                    readonly property var last: passes.length ? passes[passes.length - 1] : null
+                    property int pick: -1  // the first bar tapped of a new loop
+                    readonly property var weak: co.weak || ({})
+                    readonly property var weakTop: weak.top || []
+                    readonly property bool weakReady: weakTop.length > 0
+                    readonly property real tile: Math.max(Ui.minTouch + 2, Ui.dp(34))  // a bar's tile: a finger's target
+                    // bar index -> its weak-spot numbers (once ranked), else nothing
+                    readonly property var weakBars: {
+                        var m = {}
+                        var bs = weak.bars || []
+                        for (var i = 0; i < bs.length; i++) if (bs[i].ready) m[bs[i].bar] = bs[i]
+                        return m
+                    }
+                    // the share of notes missed in bar i: across passes once weak spots are ranked, else the last pass's
+                    function missOf(i, t) {
+                        if (weakReady) return weakBars[i] ? weakBars[i].miss : -1
+                        var h = hitAt(t)
+                        return h >= 0 ? 1 - h : -1
+                    }
+                    function barName(lo, hi) { return lo === hi ? "bar " + (lo + 1) : "bars " + (lo + 1) + "–" + (hi + 1) }
+                    readonly property string weakText: {
+                        if (!weakReady) {
+                            var n = weak.passes || 0, need = weak.min_passes || 4
+                            return (last ? "The bars show the last pass's missed notes. " : "")
+                                   + "Weak spots, across passes, once a bar has " + need + " scored passes (" + n + " so far)."
+                                   + ((weak.skipped || []).length ? " " + weak.skipped.length + " left out: aligned a note off." : "")
+                        }
+                        var parts = []
+                        for (var k = 0; k < weakTop.length; k++) {
+                            var b = weakBars[weakTop[k]]
+                            if (!b) continue
+                            parts.push("bar " + (b.bar + 1) + " " + Math.round(100 * b.miss) + (k === 0 ? " % missed" : " %")
+                                       + (k === 0 && b.abs_ms !== null ? ", ±" + Math.round(b.abs_ms) + " ms"
+                                          + (b.wrong !== null ? ", pitch off " + Math.round(100 * b.wrong) + " % (rough)" : "") : ""))
+                        }
+                        return "Weakest: " + parts.join(" · ")
+                    }
+                    readonly property string drillText: {
+                        var d = weak.drill
+                        if (!d) return ""
+                        return "Drill: " + barName(d.loop[0], d.loop[1]) + " at " + Math.round(d.speed * 100) + " %"
+                               + (d.clean_at ? ", clean there before" : d.played_at ? ", 10 % under your slowest there" : "")
+                               + ", then the trainer speeds it up."
+                    }
+
+                    // the last pass's hit share in the bar starting nearest t, or -1
+                    function hitAt(t) {
+                        if (!last || !last.bars) return -1
+                        var best = -1, d = 1e9
+                        for (var i = 0; i < last.bars.length; i++) {
+                            var e = Math.abs(last.bars[i].start - t)
+                            if (e < d) { d = e; best = i }
+                        }
+                        return best >= 0 && d < 0.4 ? last.bars[best].hit : -1
+                    }
+
+                    ColumnLayout {
+                        id: coachCol
+                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
+                        spacing: Ui.gapM
+
+                        RowLayout {  // the Section that plays, and how fast
+                            Layout.fillWidth: true
+                            spacing: Ui.gapM
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                UiText { role: "label"; text: "PRACTICE"; color: Ui.c.cyan }
+                                UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground
+                                         text: panel.currentName || "No Section picked" }
+                            }
+                            ColumnLayout {
+                                visible: !!coachBox.co.speed
+                                spacing: 0
+                                UiText { Layout.alignment: Qt.AlignRight; role: "label"; text: "SPEED" }
+                                UiText { Layout.alignment: Qt.AlignRight; role: "title"; elide: Text.ElideNone
+                                         text: coachBox.co.speed ? Math.round(coachBox.co.speed * 100) + " %" : "" }
+                            }
+                        }
+
+                        Flow {  // the settings: what plays, the click, the trainer, the guide; wraps on a narrow column
+                            Layout.fillWidth: true
+                            spacing: Ui.gapL
+                            Group {
+                                label: "PLAYS"
+                                Repeater {
+                                    model: [["song", "SONG"], ["backing", "BACKING"]]
+                                    UiButton { required property var modelData; size: "s"; tone: "cyan"; text: modelData[1]
+                                               checked: panel.hear === modelData[0]; onClicked: rig.shortsAction("hear", modelData[0]) }
                                 }
                             }
-                        }
-                    }
-                }
-                Row {  // what Practice plays
-                    spacing: 0
-                    Repeater {
-                        model: [["song", "SONG"], ["backing", "BACKING"]]
-                        Rectangle {
-                            readonly property bool on: panel.hear === modelData[0]
-                            width: hearLabel.implicitWidth + 28 * panel.u
-                            height: hearLabel.implicitHeight + 14 * panel.u
-                            radius: 8 * panel.u
-                            color: on ? Qt.alpha(panel.c.cyan, 0.28) : hearArea.containsMouse ? panel.c.lighter_background : "transparent"
-                            border.width: Math.max(1, panel.u)
-                            border.color: on ? panel.c.cyan : panel.c.selection
-                            Text { id: hearLabel; anchors.centerIn: parent; text: modelData[1]
-                                   color: parent.on ? panel.c.bright_foreground : panel.c.dark_foreground
-                                   font { family: panel.fontFamily; pixelSize: 14 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
-                            MouseArea { id: hearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                        onClicked: rig.shortsAction("hear", modelData[0]) }
-                        }
-                    }
-                }
-                Btn { text: "✕"; hue: panel.c.selection; onHit: panel.close() }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                visible: panel.sections.length === 0
-                wrapMode: Text.Wrap
-                text: "No Sections saved yet: open the STUDIO to add a song and mark one."
-                color: panel.c.dark_foreground
-                font { family: panel.fontFamily; pixelSize: 15 * panel.u }
-            }
-
-            Column {
-                Layout.fillWidth: true
-                spacing: 6 * panel.u
-                Repeater {
-                    model: panel.sections
-                    Rectangle {
-                        readonly property bool current: modelData.id === panel.s.current
-                        width: parent.width
-                        height: rowText.implicitHeight + 18 * panel.u
-                        radius: 8 * panel.u
-                        color: current ? Qt.alpha(panel.c.cyan, 0.18) : rowArea.containsMouse ? panel.c.lighter_background : "transparent"
-                        border.width: Math.max(1, panel.u)
-                        border.color: current ? panel.c.cyan : panel.c.selection
-                        RowLayout {
-                            id: rowText
-                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 14 * panel.u }
-                            spacing: 12 * panel.u
-                            Text { text: (index + 1); color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 15 * panel.u; bold: true } }
-                            Text {
-                                Layout.fillWidth: true
-                                text: modelData.name
-                                elide: Text.ElideRight
-                                color: current ? panel.c.bright_foreground : panel.c.foreground
-                                font { family: panel.fontFamily; pixelSize: 17 * panel.u; bold: current }
+                            Group {
+                                label: "CLICK"
+                                Repeater {
+                                    model: [["off", "OFF"], ["count-in", "COUNT-IN"], ["on", "ON"]]
+                                    UiButton { required property var modelData; size: "s"; tone: "cyan"; text: modelData[1]
+                                               checked: coachBox.co.click === modelData[0]; onClicked: rig.shortsAction("click", modelData[0]) }
+                                }
                             }
-                            Text {
-                                visible: !modelData.backing
-                                text: "no Backing yet"
-                                color: panel.c.muted
-                                font { family: panel.fontFamily; pixelSize: 13 * panel.u }
+                            Group {
+                                label: "TRAINER"
+                                UiButton { size: "s"; tone: "good"; text: coachBox.co.trainer ? "ON" : "OFF"; checked: !!coachBox.co.trainer
+                                           onClicked: rig.shortsAction("trainer", coachBox.co.trainer ? "off" : "on") }
                             }
-                            Text { text: panel.secs(modelData.seconds); color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 15 * panel.u } }
+                            Group {  // the record's guitar under the Backing, at a level (D79)
+                                label: "GUIDE"
+                                opacity: coachBox.co.guide_ok ? 1 : 0.5
+                                Repeater {
+                                    model: [[0, "OFF"], [25, "25 %"], [50, "50 %"], [100, "FULL"]]
+                                    UiButton { required property var modelData; size: "s"; tone: "warn"; text: modelData[1]
+                                               checked: (coachBox.co.guide || 0) === modelData[0]
+                                               onClicked: rig.shortsAction("guide", String(modelData[0])) }
+                                }
+                            }
+                            Group {  // one pass the record's guitar, the next yours (D79)
+                                label: "HEAR, THEN PLAY"
+                                opacity: coachBox.co.guide_ok ? 1 : 0.5
+                                UiButton { size: "s"; tone: "warn"; text: coachBox.co.hear_first ? "ON" : "OFF"; checked: !!coachBox.co.hear_first
+                                           onClicked: rig.shortsAction("hearfirst", coachBox.co.hear_first ? "off" : "on") }
+                            }
                         }
-                        MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: rig.shortsAction("select", modelData.id) }
-                    }
-                }
-            }
-
-            // ---------------------------------------------------------------- coaching (D59/D60)
-            Rectangle {
-                id: coachBox
-                Layout.fillWidth: true
-                visible: panel.sections.length > 0
-                implicitHeight: coachCol.implicitHeight + 24 * panel.u
-                radius: 10 * panel.u
-                color: panel.c.darker_background
-                border.width: Math.max(1, panel.u)
-                border.color: panel.c.selection
-                readonly property var co: panel.s && panel.s.coach ? panel.s.coach : ({})
-                readonly property var bars: co.bars || []
-                readonly property var passes: co.passes || []
-                readonly property var last: passes.length ? passes[passes.length - 1] : null
-                property int pick: -1  // the first bar tapped of a new loop
-                readonly property var weak: co.weak || ({})
-                readonly property var weakTop: weak.top || []
-                readonly property bool weakReady: weakTop.length > 0
-                // bar index -> its weak-spot numbers (once ranked), else nothing
-                readonly property var weakBars: {
-                    var m = {}
-                    var bs = weak.bars || []
-                    for (var i = 0; i < bs.length; i++) if (bs[i].ready) m[bs[i].bar] = bs[i]
-                    return m
-                }
-                // the share of notes missed in bar i: across passes once weak spots are ranked, else the last pass's
-                function missOf(i, t) {
-                    if (weakReady) return weakBars[i] ? weakBars[i].miss : -1
-                    var h = hitAt(t)
-                    return h >= 0 ? 1 - h : -1
-                }
-                function barName(lo, hi) { return lo === hi ? "bar " + (lo + 1) : "bars " + (lo + 1) + "–" + (hi + 1) }
-                readonly property string weakText: {
-                    if (!weakReady) {
-                        var n = weak.passes || 0, need = weak.min_passes || 4
-                        return (last ? "The bars show the last pass's missed notes. " : "")
-                               + "Weak spots, across passes, once a bar has " + need + " scored passes (" + n + " so far)."
-                               + ((weak.skipped || []).length ? " " + weak.skipped.length + " left out: aligned a note off." : "")
-                    }
-                    var parts = []
-                    for (var k = 0; k < weakTop.length; k++) {
-                        var b = weakBars[weakTop[k]]
-                        if (!b) continue
-                        parts.push("bar " + (b.bar + 1) + " " + Math.round(100 * b.miss) + (k === 0 ? " % missed" : " %")
-                                   + (k === 0 && b.abs_ms !== null ? ", ±" + Math.round(b.abs_ms) + " ms"
-                                      + (b.wrong !== null ? ", pitch off " + Math.round(100 * b.wrong) + " % (rough)" : "") : ""))
-                    }
-                    return "Weakest: " + parts.join(" · ")
-                }
-                readonly property string drillText: {
-                    var d = weak.drill
-                    if (!d) return ""
-                    return "Drill: " + barName(d.loop[0], d.loop[1]) + " at " + Math.round(d.speed * 100) + " %"
-                           + (d.clean_at ? ", clean there before" : d.played_at ? ", 10 % under your slowest there" : "")
-                           + ", then the trainer speeds it up."
-                }
-
-                // the last pass's hit share in the bar starting nearest t, or -1
-                function hitAt(t) {
-                    if (!last || !last.bars) return -1
-                    var best = -1, d = 1e9
-                    for (var i = 0; i < last.bars.length; i++) {
-                        var e = Math.abs(last.bars[i].start - t)
-                        if (e < d) { d = e; best = i }
-                    }
-                    return best >= 0 && d < 0.4 ? last.bars[best].hit : -1
-                }
-
-                ColumnLayout {
-                    id: coachCol
-                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 * panel.u }
-                    spacing: 10 * panel.u
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8 * panel.u
-                        Flow {  // wraps in a narrow window
-                            Layout.fillWidth: true
-                            spacing: 18 * panel.u
-                        Row {
-                        spacing: 8 * panel.u
-                        Text { anchors.verticalCenter: parent.verticalCenter
-                               text: "CLICK"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
-                        Repeater {
-                            model: [["off", "OFF"], ["count-in", "COUNT-IN"], ["on", "ON"]]
-                            Btn { required property var modelData; text: modelData[1]; primary: coachBox.co.click === modelData[0]
-                                  hue: panel.c.cyan; onHit: rig.shortsAction("click", modelData[0]) }
-                        }
-                        }
-                        Row {
-                        spacing: 8 * panel.u
-                        Text { anchors.verticalCenter: parent.verticalCenter
-                               text: "TRAINER"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
-                        Btn { text: coachBox.co.trainer ? "ON" : "OFF"; primary: !!coachBox.co.trainer; hue: panel.c.green
-                              onHit: rig.shortsAction("trainer", coachBox.co.trainer ? "off" : "on") }
-                        }
-                        Row {  // the record's guitar under the Backing, at a level (D79)
-                        spacing: 8 * panel.u
-                        Text { anchors.verticalCenter: parent.verticalCenter
-                               text: "GUIDE"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
-                        Repeater {
-                            model: [[0, "OFF"], [25, "25 %"], [50, "50 %"], [100, "FULL"]]
-                            Btn { required property var modelData; text: modelData[1]; primary: (coachBox.co.guide || 0) === modelData[0]
-                                  hue: panel.c.yellow; opacity: coachBox.co.guide_ok ? 1 : 0.5
-                                  onHit: rig.shortsAction("guide", String(modelData[0])) }
-                        }
-                        }
-                        Row {  // one pass the record's guitar, the next yours (D79)
-                        spacing: 8 * panel.u
-                        Text { anchors.verticalCenter: parent.verticalCenter
-                               text: "HEAR, THEN PLAY"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
-                        Btn { text: coachBox.co.hear_first ? "ON" : "OFF"; primary: !!coachBox.co.hear_first; hue: panel.c.yellow
-                              opacity: coachBox.co.guide_ok ? 1 : 0.5
-                              onHit: rig.shortsAction("hearfirst", coachBox.co.hear_first ? "off" : "on") }
-                        }
-                        Text {
+                        UiText {
                             visible: !coachBox.co.guide_ok
-                            text: "guide and hear-then-play: with the Backing"
-                            color: panel.c.dark_foreground
-                            font { family: panel.fontFamily; pixelSize: 11 * panel.u }
+                            Layout.fillWidth: true
+                            role: "caption"
+                            wrapMode: Text.WordWrap
+                            text: "Guide and hear-then-play work with the Backing."
                         }
-                        }
-                        Text {
-                            horizontalAlignment: Text.AlignRight
-                            text: coachBox.co.speed ? Math.round(coachBox.co.speed * 100) + " %" : ""
-                            color: panel.c.bright_foreground
-                            font { family: panel.fontFamily; pixelSize: 22 * panel.u; bold: true }
-                        }
-                    }
 
-                    // the bars: tap two to loop them; coloured by the last pass
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8 * panel.u
-                        Text { text: "BARS"; color: panel.c.muted; font { family: panel.fontFamily; pixelSize: 13 * panel.u; bold: true; letterSpacing: 1.5 * panel.u } }
+                        Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
+
+                        // the bars: tap two to loop them; coloured by the last pass
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Ui.gapS
+                            UiText { role: "label"; text: "BARS"; elide: Text.ElideNone }
+                            UiText {
+                                Layout.fillWidth: true
+                                role: "caption"
+                                text: coachBox.bars.length === 0 ? (coachBox.co.grid ? "No bars found in this Section." : "The bars appear once the beat is found.")
+                                    : coachBox.pick >= 0 ? "Now the last bar of the loop" : "Tap two bars to loop them"
+                            }
+                            UiButton { visible: coachBox.bars.length === 0 && !coachBox.co.grid; size: "s"; text: "FIND BARS"
+                                       onClicked: rig.shortsAction("grid", "") }
+                            UiButton { visible: !!coachBox.co.loop || coachBox.pick >= 0; size: "s"; text: "ALL"
+                                       onClicked: { coachBox.pick = -1; rig.shortsAction("loop", "") } }
+                        }
                         Flow {
                             Layout.fillWidth: true
-                            spacing: 3 * panel.u
                             visible: coachBox.bars.length > 0
+                            spacing: Ui.gapXs
                             Repeater {
                                 model: coachBox.bars
                                 Rectangle {
+                                    id: tileBox
                                     required property var modelData
                                     required property int index
                                     readonly property var lp: coachBox.co.loop
@@ -376,207 +480,202 @@ Rectangle {
                                     readonly property real miss: coachBox.missOf(index, modelData)
                                     readonly property int lvl: miss >= 0 ? panel.weakLevel(miss) : -1
                                     readonly property int rank: coachBox.weakTop.indexOf(index)
-                                    width: 30 * panel.u; height: 30 * panel.u
-                                    radius: 5 * panel.u
-                                    color: panel.c.background
+                                    readonly property real edge: inLoop || coachBox.pick === index ? 2 * Ui.line : Ui.line
+                                    width: coachBox.tile; height: coachBox.tile
+                                    radius: Ui.radiusS * 0.7
+                                    color: Ui.c.background
+                                    border.width: edge
+                                    border.color: coachBox.pick === index ? Ui.c.yellow : inLoop ? Ui.c.cyan : Ui.c.selection
                                     Rectangle {  // notes missed here: the colour and how full the tile is (D71)
-                                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Math.max(1, panel.u) }
-                                        height: (parent.height - 2 * Math.max(1, panel.u)) * (parent.lvl + 1) / 4
-                                        radius: parent.radius
-                                        visible: parent.lvl >= 0
+                                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: tileBox.edge }
+                                        height: (parent.height - 2 * tileBox.edge) * (tileBox.lvl + 1) / 4
+                                        radius: parent.radius * 0.6
+                                        visible: tileBox.lvl >= 0
                                         opacity: 0.8
-                                        color: parent.lvl >= 0 ? panel.weakHues[parent.lvl] : "transparent"
+                                        color: tileBox.lvl >= 0 ? panel.weakHues[tileBox.lvl] : "transparent"
                                     }
-                                    Text {  // the worst three, ranked
-                                        visible: parent.rank >= 0
-                                        anchors { right: parent.right; top: parent.top; margins: 1 * panel.u }
-                                        text: parent.rank + 1
-                                        color: panel.c.bright_foreground
-                                        font { family: panel.fontFamily; pixelSize: 8 * panel.u; bold: true }
+                                    Text {  // the bar's number, top left (a calendar's day), clear of the rank
+                                        anchors { left: parent.left; top: parent.top; leftMargin: Ui.gapXs; topMargin: 1 }
+                                        text: tileBox.index + 1
+                                        color: Ui.c.bright_foreground
+                                        style: Text.Outline; styleColor: Ui.c.background
+                                        font { family: Ui.font; pixelSize: Ui.caption; bold: tileBox.inLoop || tileBox.rank >= 0 }
                                     }
-                                    border.width: Math.max(1, (inLoop || coachBox.pick === index ? 2 : 1) * panel.u)
-                                    border.color: coachBox.pick === index ? panel.c.yellow : inLoop ? panel.c.cyan : panel.c.selection
-                                    Text { anchors.centerIn: parent; text: index + 1; color: panel.c.bright_foreground
-                                           style: Text.Outline; styleColor: panel.c.background
-                                           font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: parent.inLoop || parent.rank >= 0 } }
+                                    Text {  // the worst three, ranked, bottom right (on the fill, outlined)
+                                        visible: tileBox.rank >= 0
+                                        anchors { right: parent.right; bottom: parent.bottom; rightMargin: Ui.gapXs; bottomMargin: 1 }
+                                        text: "#" + (tileBox.rank + 1)
+                                        color: Ui.c.bright_foreground
+                                        style: Text.Outline; styleColor: Ui.c.background
+                                        font { family: Ui.font; pixelSize: Ui.minFont; bold: true }
+                                    }
                                     MouseArea {
                                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                         onClicked: {
-                                            if (coachBox.pick < 0) { coachBox.pick = index; return }
-                                            var a = Math.min(coachBox.pick, index), b = Math.max(coachBox.pick, index)
+                                            if (coachBox.pick < 0) { coachBox.pick = tileBox.index; return }
+                                            var a = Math.min(coachBox.pick, tileBox.index), b = Math.max(coachBox.pick, tileBox.index)
                                             coachBox.pick = -1
                                             rig.shortsAction("loop", a + "-" + b)
                                         }
                                     }
                                 }
                             }
-                            Row {  // the legend (D71): notes missed, across the last passes once a bar has enough
-                                spacing: 8 * panel.u
-                                height: 30 * panel.u
-                                leftPadding: 10 * panel.u
-                                Repeater {
-                                    model: 4
-                                    Row {
-                                        required property int index
+                        }
+                        Flow {  // the legend (D71): notes missed, across the last passes once a bar has enough
+                            Layout.fillWidth: true
+                            visible: coachBox.bars.length > 0
+                            spacing: Ui.gapM
+                            Repeater {
+                                model: 4
+                                Row {
+                                    required property int index
+                                    spacing: Ui.gapXs
+                                    Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 3 * panel.u
-                                        Rectangle {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: 14 * panel.u; height: 14 * panel.u; radius: 3 * panel.u
-                                            color: panel.c.background; border.width: Math.max(1, panel.u); border.color: panel.c.selection
-                                            Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Math.max(1, panel.u) }
-                                                        height: (parent.height - 2 * Math.max(1, panel.u)) * (index + 1) / 4; opacity: 0.8
-                                                        color: panel.weakHues[index] }
-                                        }
-                                        Text { anchors.verticalCenter: parent.verticalCenter; text: panel.weakNames[index]; color: panel.c.foreground
-                                               font { family: panel.fontFamily; pixelSize: 11 * panel.u } }
+                                        width: Ui.dp(14); height: width; radius: Ui.radiusS * 0.5
+                                        color: Ui.c.background; border.width: Ui.line; border.color: Ui.c.selection
+                                        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Ui.line }
+                                                    height: (parent.height - 2 * Ui.line) * (index + 1) / 4; opacity: 0.8
+                                                    color: panel.weakHues[index] }
                                     }
+                                    UiText { role: "caption"; elide: Text.ElideNone; text: panel.weakNames[index]; color: Ui.c.foreground }
                                 }
-                                Text { anchors.verticalCenter: parent.verticalCenter; text: "missed"; color: panel.c.dark_foreground
-                                       font { family: panel.fontFamily; pixelSize: 11 * panel.u } }
                             }
+                            UiText { role: "caption"; elide: Text.ElideNone; text: "missed" }
                         }
-                        Text {
-                            Layout.fillWidth: true
-                            visible: coachBox.bars.length === 0
-                            text: coachBox.co.grid ? "No bars found in this Section." : "The bars appear once the beat is found."
-                            color: panel.c.dark_foreground
-                            font { family: panel.fontFamily; pixelSize: 14 * panel.u }
-                        }
-                        Btn { visible: coachBox.bars.length === 0 && !coachBox.co.grid; text: "FIND BARS"; onHit: rig.shortsAction("grid", "") }
-                        Btn { visible: !!coachBox.co.loop || coachBox.pick >= 0; text: "ALL"
-                              onHit: { coachBox.pick = -1; rig.shortsAction("loop", "") } }
-                    }
 
-                    // progress: each pass's score, newest right; green = clean
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12 * panel.u
-                        visible: coachBox.passes.length > 0
-                        Column {  // the last pass in plain words: what it's made of and what counts as clean (D63)
-                            id: verdict
-                            spacing: 2 * panel.u
-                            readonly property var p: coachBox.last
-                            readonly property var rule: coachBox.co.clean_rule || ({ hit_share: 0.93, extra_share: null, within_25ms: 0.75 })
-                            readonly property bool extrasJudged: rule.extra_share !== null && rule.extra_share !== undefined
-                            readonly property int hitPct: p && p.expected ? Math.round(100 * p.hit / p.expected) : 0
-                            readonly property int onBeat: p && p.timing ? Math.round(100 * p.timing.within_25ms) : 0
-                            readonly property int extraMax: p && p.expected && extrasJudged ? Math.floor(rule.extra_share * p.expected) : 0
-                            // the clean rule's parts, worst first: what to work on next
-                            readonly property string next: {
-                                if (!p || p.clean) return ""
-                                var gaps = []
-                                if (hitPct < 100 * rule.hit_share) gaps.push([(100 * rule.hit_share - hitPct) / 100, "hit more of the notes (" + hitPct + " → " + Math.round(100 * rule.hit_share) + " %)"])
-                                if (onBeat < 100 * rule.within_25ms) gaps.push([(100 * rule.within_25ms - onBeat) / 100, "tighten the timing (" + onBeat + " → " + Math.round(100 * rule.within_25ms) + " % on the beat)"])
-                                if (extrasJudged && p.extra > extraMax) gaps.push([(p.extra - extraMax) / Math.max(1, p.expected), "cut the extra notes (" + p.extra + " → " + extraMax + " or fewer)"])
-                                gaps.sort(function (a, b) { return b[0] - a[0] })
-                                return gaps.length ? "Next: " + gaps.map(function (g) { return g[1] }).join(", then ") : ""
-                            }
-                            function line(label, value, ok) { return label + "  " + value + (ok ? "  ✓" : "") }
-                            Row {
-                                spacing: 10 * panel.u
-                                Text { text: verdict.p ? Math.round(verdict.p.score) : ""; color: verdict.p && verdict.p.clean ? panel.c.green : panel.c.bright_foreground
-                                       font { family: panel.fontFamily; pixelSize: 30 * panel.u; bold: true } }
-                                Text { anchors.verticalCenter: parent.verticalCenter
-                                       text: verdict.p ? (verdict.p.clean ? "CLEAN" : "SCORE") + "\nat " + Math.round(verdict.p.speed * 100) + " % speed" : ""
-                                       color: verdict.p && verdict.p.clean ? panel.c.green : panel.c.muted; font { family: panel.fontFamily; pixelSize: 11 * panel.u } }
-                            }
-                            Text { text: verdict.p ? verdict.line("NOTES ", verdict.p.hit + " of " + verdict.p.expected + " hit (" + verdict.hitPct + " %)", verdict.hitPct >= 100 * verdict.rule.hit_share) : ""
-                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
-                            Text { text: verdict.p && verdict.p.timing ? verdict.line("TIMING", verdict.onBeat + " % within 25 ms of the beat", verdict.onBeat >= 100 * verdict.rule.within_25ms) : ""
-                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
-                            Text { visible: !!verdict.p && verdict.p.extra !== undefined && verdict.p.extra !== null
-                                   text: !verdict.p ? "" : verdict.extrasJudged
-                                         ? verdict.line("EXTRAS", verdict.p.extra + " notes the record doesn't have", verdict.p.extra <= verdict.extraMax)
-                                         : "EXTRAS  ~" + verdict.p.extra + " beyond the record's · rough: pick and mute noise counts too, not scored"
-                                   color: verdict.extrasJudged ? panel.c.foreground : panel.c.muted
-                                   width: 360 * panel.u; wrapMode: Text.WordWrap; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
-                            Text { visible: !!verdict.p && verdict.p.pitch_ok !== undefined && verdict.p.pitch_ok !== null
-                                   text: verdict.p && verdict.p.pitch_ok !== null && verdict.p.pitch_ok !== undefined ? "PITCH   " + Math.round(100 * verdict.p.pitch_ok) + " % of hits on the right note" : ""
-                                   color: panel.c.foreground; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
-                            Text { visible: !!verdict.p && !!verdict.p.best; text: verdict.p && verdict.p.best ? verdict.p.best : ""
-                                   color: panel.c.green; font { family: panel.fontFamily; pixelSize: 12 * panel.u; bold: true } }
-                            Text { visible: verdict.next !== ""; text: verdict.next; width: 360 * panel.u; wrapMode: Text.WordWrap
-                                   color: panel.c.cyan; font { family: panel.fontFamily; pixelSize: 12 * panel.u } }
-                            Text { text: "Score: notes hit (a wrong note counts a quarter), scaled by timing. Clean = NOTES and TIMING ✓."
-                                   width: 360 * panel.u; wrapMode: Text.WordWrap
-                                   color: panel.c.dark_foreground; font { family: panel.fontFamily; pixelSize: 10 * panel.u } }
-                        }
-                        ColumnLayout {
+                        // progress: each pass's score, newest right; green = clean
+                        Rectangle { visible: coachBox.passes.length > 0; Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
+                        UiRow {
                             Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 10 * panel.u
-                            Canvas {
-                                id: spark
+                            visible: coachBox.passes.length > 0
+                            stackBelow: Ui.dp(640)
+                            columnSpacing: Ui.gapL
+                            ColumnLayout {  // the last pass in plain words: what it's made of and what counts as clean (D63)
+                                id: verdict
+                                Layout.alignment: Qt.AlignTop
                                 Layout.fillWidth: true
-                                height: 56 * panel.u
-                                property var points: coachBox.passes
-                                onPointsChanged: requestPaint()
-                                onWidthChanged: requestPaint()
-                                onPaint: {
-                                    var g = getContext("2d"), w = width, h = height, d = points || []
-                                    g.reset()
-                                    if (!d.length) return
-                                    var x = function (i) { return d.length < 2 ? w / 2 : 6 + i * (w - 12) / (d.length - 1) }
-                                    var y = function (v) { return h - 4 - (h - 8) * Math.max(0, Math.min(100, v)) / 100 }
-                                    g.globalAlpha = 0.35
-                                    g.strokeStyle = panel.c.muted
-                                    g.lineWidth = 1
-                                    g.beginPath()
-                                    for (var i = 0; i < d.length; i++) {  // speed, as a step line
-                                        var sy = y((d[i].speed - 0.5) * 200)
-                                        if (i === 0) g.moveTo(x(i), sy); else { g.lineTo(x(i), y((d[i - 1].speed - 0.5) * 200)); g.lineTo(x(i), sy) }
-                                    }
-                                    g.stroke()
-                                    g.globalAlpha = 1
-                                    g.strokeStyle = panel.c.cyan
-                                    g.lineWidth = 2 * panel.u
-                                    g.beginPath()
-                                    for (i = 0; i < d.length; i++) { if (i === 0) g.moveTo(x(i), y(d[i].score)); else g.lineTo(x(i), y(d[i].score)) }
-                                    g.stroke()
-                                    for (i = 0; i < d.length; i++) {
-                                        g.fillStyle = d[i].clean ? panel.c.green : panel.c.red
-                                        g.beginPath(); g.arc(x(i), y(d[i].score), 3.5 * panel.u, 0, 2 * Math.PI); g.fill()
+                                Layout.preferredWidth: Ui.dp(360)
+                                spacing: Ui.gapXs
+                                readonly property var p: coachBox.last
+                                readonly property var rule: coachBox.co.clean_rule || ({ hit_share: 0.93, extra_share: null, within_25ms: 0.75 })
+                                readonly property bool extrasJudged: rule.extra_share !== null && rule.extra_share !== undefined
+                                readonly property int hitPct: p && p.expected ? Math.round(100 * p.hit / p.expected) : 0
+                                readonly property int onBeat: p && p.timing ? Math.round(100 * p.timing.within_25ms) : 0
+                                readonly property int extraMax: p && p.expected && extrasJudged ? Math.floor(rule.extra_share * p.expected) : 0
+                                // the clean rule's parts, worst first: what to work on next
+                                readonly property string next: {
+                                    if (!p || p.clean) return ""
+                                    var gaps = []
+                                    if (hitPct < 100 * rule.hit_share) gaps.push([(100 * rule.hit_share - hitPct) / 100, "hit more of the notes (" + hitPct + " → " + Math.round(100 * rule.hit_share) + " %)"])
+                                    if (onBeat < 100 * rule.within_25ms) gaps.push([(100 * rule.within_25ms - onBeat) / 100, "tighten the timing (" + onBeat + " → " + Math.round(100 * rule.within_25ms) + " % on the beat)"])
+                                    if (extrasJudged && p.extra > extraMax) gaps.push([(p.extra - extraMax) / Math.max(1, p.expected), "cut the extra notes (" + p.extra + " → " + extraMax + " or fewer)"])
+                                    gaps.sort(function (a, b) { return b[0] - a[0] })
+                                    return gaps.length ? "Next: " + gaps.map(function (g) { return g[1] }).join(", then ") : ""
+                                }
+                                function line(label, value, ok) { return label + "  " + value + (ok ? "  ✓" : "") }
+                                RowLayout {
+                                    spacing: Ui.gapM
+                                    UiText { role: "headline"; elide: Text.ElideNone; text: verdict.p ? Math.round(verdict.p.score) : ""
+                                             color: verdict.p && verdict.p.clean ? Ui.c.green : Ui.c.bright_foreground }
+                                    ColumnLayout {
+                                        spacing: 0
+                                        UiText { role: "label"; elide: Text.ElideNone; text: verdict.p ? (verdict.p.clean ? "CLEAN" : "SCORE") : ""
+                                                 color: verdict.p && verdict.p.clean ? Ui.c.green : Ui.c.dark_foreground }
+                                        UiText { role: "caption"; elide: Text.ElideNone
+                                                 text: verdict.p ? "at " + Math.round(verdict.p.speed * 100) + " % speed" : "" }
                                     }
                                 }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                         text: verdict.p ? verdict.line("NOTES ", verdict.p.hit + " of " + verdict.p.expected + " hit (" + verdict.hitPct + " %)", verdict.hitPct >= 100 * verdict.rule.hit_share) : "" }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""
+                                         text: verdict.p && verdict.p.timing ? verdict.line("TIMING", verdict.onBeat + " % within 25 ms of the beat", verdict.onBeat >= 100 * verdict.rule.within_25ms) : "" }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                         visible: !!verdict.p && verdict.p.extra !== undefined && verdict.p.extra !== null
+                                         text: !verdict.p ? "" : verdict.extrasJudged
+                                               ? verdict.line("EXTRAS", verdict.p.extra + " notes the record doesn't have", verdict.p.extra <= verdict.extraMax)
+                                               : "EXTRAS  ~" + verdict.p.extra + " beyond the record's · rough: pick and mute noise counts too, not scored"
+                                         color: verdict.extrasJudged ? Ui.c.foreground : Ui.c.dark_foreground }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                         visible: !!verdict.p && verdict.p.pitch_ok !== undefined && verdict.p.pitch_ok !== null
+                                         text: verdict.p && verdict.p.pitch_ok !== null && verdict.p.pitch_ok !== undefined ? "PITCH   " + Math.round(100 * verdict.p.pitch_ok) + " % of hits on the right note" : "" }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: !!verdict.p && !!verdict.p.best
+                                         text: verdict.p && verdict.p.best ? verdict.p.best : ""; color: Ui.c.green; font.bold: true }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: verdict.next !== ""
+                                         text: verdict.next; color: Ui.c.cyan }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "caption"
+                                         text: "Score: notes hit (a wrong note counts a quarter), scaled by timing. Clean = NOTES and TIMING ✓." }
                             }
-                            Text {  // the weak spots (D71) and what DRILL does
+                            ColumnLayout {
+                                Layout.alignment: Qt.AlignTop
                                 Layout.fillWidth: true
-                                wrapMode: Text.Wrap
-                                textFormat: Text.StyledText
-                                text: (coachBox.weakReady ? "<b>NOTES MISSED, LAST " + coachBox.weak.passes + " PASSES</b> · " : "")
-                                      + coachBox.weakText + (coachBox.drillText ? " <font color='" + panel.c.dark_foreground + "'>" + coachBox.drillText + "</font>" : "")
-                                color: coachBox.weakReady ? panel.c.foreground : panel.c.dark_foreground
-                                font { family: panel.fontFamily; pixelSize: 12 * panel.u }
+                                spacing: Ui.gapS
+                                Canvas {
+                                    id: spark
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Ui.dp(64)
+                                    property var points: coachBox.passes
+                                    onPointsChanged: requestPaint()
+                                    onWidthChanged: requestPaint()
+                                    onHeightChanged: requestPaint()
+                                    onPaint: {
+                                        var g = getContext("2d"), w = width, h = height, d = points || []
+                                        g.reset()
+                                        if (!d.length) return
+                                        var x = function (i) { return d.length < 2 ? w / 2 : 6 + i * (w - 12) / (d.length - 1) }
+                                        var y = function (v) { return h - 4 - (h - 8) * Math.max(0, Math.min(100, v)) / 100 }
+                                        g.globalAlpha = 0.35
+                                        g.strokeStyle = Ui.c.muted
+                                        g.lineWidth = 1
+                                        g.beginPath()
+                                        for (var i = 0; i < d.length; i++) {  // speed, as a step line
+                                            var sy = y((d[i].speed - 0.5) * 200)
+                                            if (i === 0) g.moveTo(x(i), sy); else { g.lineTo(x(i), y((d[i - 1].speed - 0.5) * 200)); g.lineTo(x(i), sy) }
+                                        }
+                                        g.stroke()
+                                        g.globalAlpha = 1
+                                        g.strokeStyle = Ui.c.cyan
+                                        g.lineWidth = 2 * Ui.scale
+                                        g.beginPath()
+                                        for (i = 0; i < d.length; i++) { if (i === 0) g.moveTo(x(i), y(d[i].score)); else g.lineTo(x(i), y(d[i].score)) }
+                                        g.stroke()
+                                        for (i = 0; i < d.length; i++) {
+                                            g.fillStyle = d[i].clean ? Ui.c.green : Ui.c.red
+                                            g.beginPath(); g.arc(x(i), y(d[i].score), 3.5 * Ui.scale, 0, 2 * Math.PI); g.fill()
+                                        }
+                                    }
+                                }
+                                UiText {  // the weak spots (D71) and what DRILL does
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.StyledText
+                                    text: (coachBox.weakReady ? "<b>NOTES MISSED, LAST " + coachBox.weak.passes + " PASSES</b> · " : "")
+                                          + coachBox.weakText + (coachBox.drillText ? " <font color='" + Ui.c.dark_foreground + "'>" + coachBox.drillText + "</font>" : "")
+                                    color: coachBox.weakReady ? Ui.c.foreground : Ui.c.dark_foreground
+                                }
+                                UiButton { text: "DRILL WEAK SPOTS"; primary: coachBox.weakReady; enabled: !!coachBox.weak.drill; tone: panel.weakHues[3]
+                                           Layout.maximumWidth: parent.width
+                                           onClicked: { coachBox.pick = -1; rig.shortsAction("drill", "") } }
                             }
-                            Btn { text: "DRILL WEAK SPOTS"; primary: coachBox.weakReady; active: !!coachBox.weak.drill; hue: panel.weakHues[3]
-                                  onHit: { coachBox.pick = -1; rig.shortsAction("drill", "") } }
                         }
                     }
                 }
             }
 
-            Flow {  // wraps in a narrow window
+            // ------------------------------------------------ MORE (the tabs layout): the other panels
+            UiScroll {
+                visible: panel.mode === "tabs" && panel.tab === "more"
                 Layout.fillWidth: true
-                spacing: 12 * panel.u
-                Btn { text: "▶ PRACTICE  (SW1)"; primary: true; hue: panel.c.cyan; onHit: rig.shortsAction("practice", "") }
-                Btn { text: panel.planSt.state === "running" ? "NEXT STEP  (SW5)" : "NEXT  (SW5)"; onHit: rig.shortsAction("next", "") }
-                Btn { text: "STUDIO  (⇧S)"; hue: panel.c.yellow; onHit: panel.openStudio() }
-                Btn { text: "NOTES"; hue: panel.c.cyan; onHit: panel.openNotes() }
-                Btn { text: "TAKES"; hue: panel.c.magenta; onHit: panel.openTakes() }
-                Btn { text: "● FILM IT"; hue: panel.c.red; active: panel.sections.length > 0; onHit: panel.openFilm() }
-                Btn { text: "PROGRESS  (P)"; hue: panel.c.green; onHit: panel.openProgress() }
-                Btn { text: "PIPELINE  (I)"; hue: panel.c.red; onHit: panel.openPipeline() }
-                Btn { text: "CAMERAS"; hue: panel.c.yellow; onHit: panel.openCameras() }
-                Btn { text: remote && remote.state.on ? "PHONE · ON" : "PHONE"; hue: panel.c.green
-                      primary: !!(remote && remote.state.on); onHit: panel.phoneOpen = true }
-            }
-                Text {
+                Layout.fillHeight: true
+                UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
+                         text: "The rest of the Shorts pipeline. A bigger window shows these in the footer." }
+                UiGrid {
                     Layout.fillWidth: true
-                    text: panel.s && panel.s.text ? panel.s.text : "Bank 9 on the pedal: SW2/SW3 change the speed."
-                    elide: Text.ElideRight
-                    color: panel.c.dark_foreground
-                    font { family: panel.fontFamily; pixelSize: 14 * panel.u }
+                    minCell: 180; maxColumns: 4
+                    Repeater {
+                        model: panel.nav
+                        NavButton { Layout.fillWidth: true; size: "l" }
+                    }
                 }
             }
         }
@@ -585,14 +684,12 @@ Rectangle {
     PlanCard {
         anchors.fill: parent
         visible: panel.planOpen
-        c: panel.c; u: panel.u; fontFamily: panel.fontFamily
         onClose: panel.planOpen = false
     }
 
     RemoteCard {
         anchors.fill: parent
         visible: panel.phoneOpen
-        c: panel.c; u: panel.u; fontFamily: panel.fontFamily
         onClose: panel.phoneOpen = false
     }
 }

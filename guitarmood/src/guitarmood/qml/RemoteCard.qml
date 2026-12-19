@@ -9,10 +9,6 @@ import QtQuick.Layouts
 // its action (always on screen), the QR code sized to the room the window leaves it.
 UiModal {
     id: remoteCard
-    // ShortsPanel.qml still passes these (another migration owns that file): accepted, unused.
-    property var c
-    property real u
-    property string fontFamily
     readonly property var st: remote ? remote.state : ({})
     readonly property bool on: !!st.on
 
