@@ -159,9 +159,10 @@ def test_a_word_is_kept_in_history_heard_by_a_reload_and_undone(qapp, tmp_path, 
     assert repo.read_bytes() != shipped
     live = (t3k.PRESETS / f"{t3k.preset_id(playing['name'])}.t3kpreset").read_bytes()
     assert live != before and live == t3k.dump_preset(t3k.build_preset(rig_of(STEM)))
-    # its Program Change, then (after "Loaded preset:") the flipped switch again and the High Cut's CC
-    assert fake.sent[0] == [("pc", 0, playing["pc"])]
-    assert ("cc", 0, 22, 127) in fake.sent[1] and any(e[0] == "cc" and e[2] != 22 for e in fake.sent[1])
+    # one burst: its Program Change and the High Cut's DAW CCs; after "Loaded preset:" the flipped switch again
+    assert fake.sent[0][0] == ("pc", 0, playing["pc"]) and len(fake.sent[0]) > 1
+    assert all(e[0] == "cc" and e[2] != 22 for e in fake.sent[0][1:])
+    assert fake.sent[1] == [("cc", 0, 22, 127)]
     m = history.entries()[0]
     assert m["kind"] == "tone" and m["stem"] == STEM and m["word"] == "less fizz"
     assert {c["col"] for c in m["cells"]} == {"hicut_hz", "eq_8k", "eq_3k5"}
@@ -221,7 +222,7 @@ def test_a_b_plays_the_sound_before_without_touching_tone_csv(qapp, tmp_path, re
     assert path.read_bytes() == shipped_file  # A is the build from before the word
     assert repo.read_bytes() == after_csv  # tone.csv holds B the whole time
     assert tb.ab_marker().exists()
-    assert fake.sent[n] == [("pc", 0, playing["pc"])]
+    assert fake.sent[n][0] == ("pc", 0, playing["pc"])  # its reload (with the DAW CCs in the same burst)
     b.ab("b")
     settle(qapp, b, lambda: b.state["last"].get("word") == "B · now")
     assert path.read_bytes() == after_file and not tb.ab_marker().exists()
@@ -276,3 +277,16 @@ def test_says_changes_in_plain_words():
     assert [x["text"] for x in d] == ["High Cut 7 kHz → 6 kHz", "8 kHz shelf -1.5 dB → -3 dB"]
     assert tb.does([("eq_3k5", 1.0), ("eq_8k", 1.5)]) == "3.5k +1 · 8k +1.5"
     assert json.dumps(tb.does([("hicut_hz", -1000)])) == '"hi-cut -1k"'
+
+
+def test_a_tap_goes_ahead_of_the_word_lists_waiting(qapp, tmp_path, repo, monkeypatch):
+    b, fake, playing = bridge(tmp_path, repo, monkeypatch)
+    b.shutdown()  # no worker: the queue stays as it's set up
+    b._jobs[:] = [("words", STEM), ("words", "other"), ("words", STEM)]
+    b._queue(("word", playing, "less fizz", time.monotonic()))
+    b._queue(("words", STEM))
+    order = [j[0] + ":" + str(j[1] if j[0] == "words" else j[2]) for j in b._jobs]
+    b._jobs.clear()
+    assert order == ["word:less fizz", "words:other", "words:27-eruption"]  # first, and one list per preset
+    stops = iter([False, False, True])
+    assert tb.ToneCore().words(STEM, stop=lambda: next(stops, True)) is None  # a list gives way mid-way

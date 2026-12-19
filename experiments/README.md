@@ -5957,6 +5957,117 @@ Tests (`d98/tests.csv`; 12 cores, other agents' renders and benches running):
 - `notes_bridge` still writes a fixed `/tmp/guitarmood-listen.wav`, which two parallel tests could
   share. No test has collided on it yet.
 
+## D102 — TONE words heard in a fifth of a second, the stem mixer, and PLAY and TONE on the phone
+
+**Question.** Job (f) of the UX audit, "less fizz on the Eruption lead", took V → Tune this sound →
+typing → 10–25 min of Claude → A/B → Install & play (the rig restarts): 4 clicks, typing and 10–25 min.
+rigs/vocab.csv already says what each tone word moves (`tone3000.py tune`), and D90/D97 showed a
+preset's own Program Change re-reads its file in about 60 ms. Can a word be a button that is heard
+in well under a second, with A/B, undo and reset to shipped? Can practice give the record's parts their
+own levels (market gap 8) from the stems already on disk, at no cost while playing? And can the phone
+do both, plus the board's switches (audit #14)?
+
+**Hypothesis.**
+- A word is a tone.csv cell write (the same cells as the CLI), a rebuild of the playing preset and its
+  followers, the live file rewritten and the preset's own PC: under 250 ms, tap to heard.
+- The kept stems are the Backings' own Demucs parts, so Backing − stem cancels exactly, and mixing
+  is a few more `volume` inputs into mpv's `amix`.
+
+**Method.**
+- *Words* (`tone_bridge.py`, `ToneView.qml`).
+  - `tone3000.tune_cells` is the CLI's tune as a pure function. `tune` now calls it, and it is
+    byte-identical to the old tune over 216 cases (6 presets × 18 words × 1 and 2 steps).
+  - A word: plan (cells and their plain-words diff), write the cells, HISTORY entry `tone` with its
+    cells, build the affected presets, rewrite only the live files that differ, then one aseqsend
+    burst (the PC and the High Cut's DAW CCs). After TONE3000 logs "Loaded preset:", the flipped toggles
+    get CC 127 again.
+  - The IR trim is memoised by content digest, which takes an uncached build from 18–334 ms to 19–44 ms.
+  - A/B: A is the sitting's tone.csv before its first word, built in memory. tone.csv always holds B,
+    and a marker file puts B back after a crash.
+  - Undo through HISTORY, which writes the cells back and replays them. Reset is HEAD's cells, in one
+    undoable step.
+  - Each word says what it changes and why it can't ("this sound has no reverb to change").
+- *Bench* (`d102/word_bench.py` → `word-latency.csv`).
+  - Every word that changes something on 27-eruption (a heavy with an IR and a follower),
+    12-purple-rain and 01-maiden-clean, in turn, then A/B twice each.
+  - Everything ran on a temp git checkout of tone.csv and a temp live-preset folder.
+  - The real aseqsend went to an aseqdump port, a stand-in for the rig's FCB port. A stand-in TONE3000
+    logs "Loaded preset:" when aseqdump shows the PC.
+- *Stem mixer* (`practice.py` `mix_levels`, `mix_coefs`, `mix_graph`, `StemMixer.qml`).
+  - Faders: guitar (the guide's level), drums, "bass & keys" (the rest) and vocals, 0–100 % in 5 %
+    steps, kept per Section in practice-state `mixes`.
+  - Only guitar, drums and vocals stems are kept (studio KEEP_STEMS). So the Backing plays at the
+    rest's level r, and each kept stem adds the difference (drums d − r, vocals v − r, or v over a
+    no-vocals Backing).
+  - A stem is an mpv input only once its coefficient is non-zero. A level change on existing inputs
+    is live (`set_mix`), and a new input restarts the loop, as GUIDE does.
+  - Null test (`d102/stem_null.py` → `stem-null.csv`, 60 s of each song with stems): no-guitar −
+    no-guitar-no-vocals − vocals.flac.
+  - CPU (`d102/mixer_cpu.py` → `mixer-cpu.csv`): practice.Mpv into --ao=null for 20 s per case, from /proc.
+- *Phone* (`remote.py`, `remote.html`).
+  - PLAY: the playing sound, and each bank's switches as 84 px targets, browsed with ◀ ▶. A tap is
+    the Bridge's `pressAt`, the pedal's own messages.
+  - TONE: the same ToneBridge, with words, A/B, undo and as-shipped.
+  - MIX: the faders in the practice tab.
+  - Actions are validated like the others ("press" BANK:SW, "mix" part=0–100|reset, tone_*).
+  - Screenshots (`d102/phone.py`, headless Chrome at 360, 390 and 430 CSS px, 2x) come from a snapshot
+    `Remote` builds from the real board and the real words for 27-eruption.
+- Layout audit: new panels `tone` (the sheet) and `tone-page` (agent F's TONE mode), and `shorts`
+  with the mixer, at the 10 sizes.
+
+**Result.**
+- Word → heard, our side (54 words, load average 9.3–9.6 from other agents' work):
+  - planned 47 ms, built 131 ms (the build itself 65 ms), sent 157 ms, loaded 162 ms (median); range
+    86–210 ms.
+  - TONE3000's own re-read is D97's 57–68 ms, so tap → heard is about **0.22 s** (0.15–0.28 s).
+  - A/B with both builds cached: loaded 57 ms median (40–77). One aseqsend costs 32 ms of that.
+  - Every word took the reload path. No word is CC-only: every vocab word moves a TONE3000 block
+    parameter, and TONE3000's CCs only switch blocks (D8). The High Cut's DAW CCs ride in the PC's
+    burst.
+  - The first run, before taps went ahead of the word lists, had words 2–18 waiting 450–2250 ms behind
+    the re-resolve of all 18 words; the first word on each preset was heard in 173–320 ms. Now a tap goes ahead of the
+    queued lists, and a running list gives way between words (that run's CSV was overwritten; its
+    figures come from the console).
+- Job (f):
+  - Before: 4 clicks + typing + 10–25 min, and a rig restart.
+  - After, in the window today: V → Tune this sound → "Faster: say it in words" → **less fizz**, 4 taps
+    and about 0.22 s, with no typing and no restart. A/B is 1 more tap, and Ctrl+Z undoes it.
+  - Once agent F's TONE mode mounts the page, or on the phone's TONE tab: **2 taps**, about 0.22 s.
+- Stem null: residual −156.7 and −157.2 dB, i.e. −128 dB under the vocals on in-the-name-of-god. The
+  stems are sample-exact. Shifted by one sample, the residual rises to −39 dB, so the stems must share
+  the Backing's clock, which they do.
+- Mixer CPU (mpv, load 2.5–7):
+
+  | Case | 100 % speed | 70 % speed |
+  |---|---|---|
+  | Backing alone | 0.70 % | 0.75 % |
+  | + guide | 0.75 % | 0.80 % |
+  | + guide + drums + vocals | 1.05 % | 1.15 % |
+
+  That is +0.35 % of one core, while playing. A live level change takes 1.2–1.3 ms over IPC.
+- Layout audit: `tone` and `tone-page` 0 hard / 0 soft at all 10 sizes (score 100). `shorts` with the
+  mixer is 0/0 at all 10. Every contact sheet was read by eye. The phone page fits 360–430 px: the nav
+  and A/B labels shrink with the width (`clamp`), and every target is at least 60 px tall.
+
+**Conclusion.**
+- A tone word is now a button, heard in about a fifth of a second, through the same cells as
+  `tone3000.py tune`. HISTORY and Ctrl+Z take it back, and A/B compares it with the sound before.
+- The mixer costs a third of a percent of a core, and only while a fader is off the Backing's own mix.
+- The phone plays the board and says the words.
+- Agent F mounts `ToneView { page: true }` as the TONE mode (README-UI "TONE"), which makes job (f)
+  2 taps in the window too.
+
+**Simulated or not measured.**
+- TONE3000's reload was not run here (D97's figure). No word was played through the owner's rig, and
+  the owner's tone.csv and ~/.config/TONE3000 were never written.
+- The "loaded" log line came from a stand-in. How a word sounds to the owner is not measured.
+- The mixer's sound on real speakers, the phone on a real phone and Safari, and CPU on the owner's
+  idle machine (load was 2.5–10 from other agents) were not measured.
+- The "bass & keys" fader is the Backing minus drums (and vocals), because bass and other stems aren't
+  kept.
+- The phone screenshots use a stand-in snapshot (the real board and words, a made-up Section, mix and
+  history).
+
 ## D103 — DOCTOR: one cause and one fix for whatever stops the sound, and one SETUP checklist
 
 **Question.** When the sound stops or crackles, GuitarMood's evidence is scattered: 11–12 px health dots,

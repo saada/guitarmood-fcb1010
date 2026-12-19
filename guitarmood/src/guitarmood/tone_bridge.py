@@ -153,11 +153,14 @@ class ToneCore:
         return {"word": t3k.vocab_word(word, dict.fromkeys(w for w, _, _ in vocab())), "stem": key, "cells": cells,
                 "old": {c: old.get(c) for c in cells}, "names": names, "notes": notes, "text": new, "diff": d}
 
-    def words(self, stem):
-        """Every word for this preset: [{word, why, does, ok, reason, diff}] (each one resolved)."""
+    def words(self, stem, stop=lambda: False):
+        """Every word for this preset: [{word, why, does, ok, reason, diff}] (each one resolved), or None
+        when stop() says a tap is waiting (a word heard first, its list after: D102 bench)."""
         text = self.text()
         out = []
         for w, moves, why in vocab():
+            if stop():
+                return None
             row = {"word": w, "why": why, "does": does(moves), "ok": True, "reason": "", "diff": []}
             try:
                 row["diff"] = [x["text"] for x in self.plan(stem, w, text)["diff"]]
@@ -425,8 +428,17 @@ class ToneBridge(QObject):
 
     # ---------------------------------------------------------------- the worker
     def _queue(self, job):
+        """A tap (word, A/B, reset, replay) goes ahead of the words lists still waiting; a words list
+        replaces one already waiting for the same preset."""
         with self._wake:
-            self._jobs.append(job)
+            if job is not None and job[0] == "words":
+                self._jobs = [j for j in self._jobs if not (j is not None and j[0] == "words" and j[1] == job[1])]
+                self._jobs.append(job)
+            elif job is not None:
+                i = next((k for k, j in enumerate(self._jobs) if j is not None and j[0] == "words"), len(self._jobs))
+                self._jobs.insert(i, job)
+            else:
+                self._jobs.append(job)
             self._wake.notify()
 
     def _work(self):
@@ -450,7 +462,15 @@ class ToneBridge(QObject):
             ship = self.core.current(stem) == self.core.shipped(stem)
         except (kb.NoHead, OSError, ValueError):
             ship = None
-        return {"stem": stem, "words": self.core.words(stem), "shipped": ship}
+        words = self.core.words(stem, stop=self._tap_waiting)
+        if words is None:  # a tap came in: it goes first, the list after it
+            self._queue(("words", stem))
+            return {"stem": stem, "skip": True}
+        return {"stem": stem, "words": words, "shipped": ship}
+
+    def _tap_waiting(self):
+        with self._lock:
+            return any(j is not None and j[0] != "words" for j in self._jobs)
 
     def _do_word(self, p, word, t0):
         stem = p["stem"]
@@ -529,13 +549,14 @@ class ToneBridge(QObject):
             # absolute values, so sending them again is harmless: the High Cut's CC (D91) and the tail
             # mix of a reverb the build moved to rigd (D25); a reload never resets either (DAW stages)
             events = turns.cc_messages(rig, "hicut.freq", p.get("channel", 0)) + self._tail_events(rig, p)
-            if reload:
+            if reload:  # one burst: the PC, then the DAW's CCs (a reload never touches those); the
+                # flipped TONE3000 toggles only after it has loaded (a PC re-applies the preset's own, D8)
                 mark = self.log_path.stat().st_size if self.log_path.exists() else 0
-                self._send(port, [("pc", p.get("channel", 0), p["pc"])])
+                self._send(port, [("pc", p.get("channel", 0), p["pc"])] + events)
                 t["sent"] = time.monotonic()
                 loaded = self._wait_loaded(mark)
                 t["loaded"] = time.monotonic()
-                events = [("cc", 0, cc, 127) for cc in p.get("toggles", [])] + events
+                events = [("cc", 0, cc, 127) for cc in p.get("toggles", [])]
                 if not loaded:
                     notes.append(f"TONE3000 logged no reload in {WAIT_S:g} s")
             if events:
@@ -584,7 +605,7 @@ class ToneBridge(QObject):
             if kind == "ab":
                 self._ab = "b"
         elif kind == "words":
-            if r.get("stem") == self._stem:
+            if r.get("stem") == self._stem and not r.get("skip"):
                 self._words, self._shipped = r.get("words", []), r.get("shipped")
         else:
             self._busy = ""
