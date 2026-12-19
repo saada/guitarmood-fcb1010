@@ -917,6 +917,7 @@ class Practice:
         if self.plan_run is not None and self.plan_run["state"] == "running":
             plans.resumed(self.plan_run, time.time())
         self._plan_on = False
+        self._mock = None  # the Section key whose next played pass is TODAY'S PLAN's MOCK TAKE (D104)
         self._plan_ticker = None
         self._plan_quit = threading.Event()
         self.film = None  # FILM IT (filming.Session, D76): armed or filming, it answers the switches first
@@ -1448,15 +1449,18 @@ class Practice:
         """A pass went round (the watcher's thread): score it on its own thread, one at a time."""
         if self.scorer is None or self._turn == "hear":  # a pass heard, not played (D79): not scored
             return
+        take = None
+        if self._mock is not None and self._mock == now["key"] and not now["loop"]:
+            self._mock, take = None, "mock"  # the MOCK TAKE's one attempt: its first played pass (D104)
         if not self._scoring.acquire(blocking=False):
             return  # still scoring the last one: this one goes unscored
-        threading.Thread(target=self._score, args=(now, t0, t1, speed), daemon=True, name="practice-score").start()
+        threading.Thread(target=self._score, args=(now, t0, t1, speed, take), daemon=True, name="practice-score").start()
 
     def recording(self):
         t = self.take
         return bool(t) and t["state"] in ("recording", "stopping")
 
-    def _score(self, now, t0, t1, speed):
+    def _score(self, now, t0, t1, speed, take=None):
         try:
             time.sleep(0.4)  # the pass's last samples arrive
             x = self.capture.between(t0, t1) if self.capture is not None else []
@@ -1478,7 +1482,7 @@ class Practice:
                 self._learn_latency(r)
                 self._learn_hint(r)
             self._keep_notes(now, wav, r)
-            self._passed(now, speed, r, wav)
+            self._passed(now, speed, r, wav, take=take)
         except Exception as e:  # noqa: BLE001 - said; Practice goes on
             self.notify(f"Score: {e}")
         finally:
@@ -1519,14 +1523,17 @@ class Practice:
         self._write(lambda st: st.update(latency_hints=((st.get("latency_hints") or []) + [float(lat)])[-HINT_KEPT:]),
                     "latency_hints")
 
-    def _passed(self, now, speed, r, wav=None, say=True):
+    def _passed(self, now, speed, r, wav=None, say=True, take=None):
         """Log the pass; with the trainer on, CLEAN_RUN clean passes in a row speed it up a step.
-        say=False: logged, not said (a FILM IT Take says its own score, D76). -> the personal best said, or ""."""
+        say=False: logged, not said (a FILM IT Take says its own score, D76). take: "film" (a FILM IT Take)
+        or "mock" (TODAY'S PLAN's MOCK TAKE), kept in the log so PROGRESS can set take scores against
+        practice ones (D104). -> the personal best said, or ""."""
         entry = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "section": current_id(now["section"], self.section_path),
                  **({"pass": Path(wav).stem} if wav else {}),  # its DI and notes in passes/<section>/ (D71)
                  "name": now["section"]["name"], "key": now["key"], "speed": speed, "loop": now["loop"],
                  **{k: r.get(k) for k in ("score", "clean", "expected", "hit", "missed", "extra", "timing", "pitch_ok",
-                                          "latency_ms", "bars", "rule", "seconds")}}
+                                          "latency_ms", "bars", "rule", "seconds")},
+                 **({"take": take} if take else {})}
         try:  # a personal best under the same score rule, said with the score (D72)
             best = progress.best_news(progress.passes(self.log_path), entry)
         except Exception:  # noqa: BLE001 - a nicety: the pass is logged either way
@@ -1542,6 +1549,8 @@ class Practice:
         self._clean_run = self._clean_run + 1 if clean and self._clean_at == (now["key"], speed) else int(clean)
         self._clean_at = (now["key"], speed)
         text = f"{r.get('score', '?')} · {'clean' if clean else 'not clean'}"
+        if take == "mock":
+            text = f"Mock take · {text}"
         cue = ["clean"] if clean else []
         live = self.on and self.section is not None and section_key(self.section) == now["key"]
         chain = (self._state().get("chain") or {}).get(now["key"]) if live else None
@@ -1978,6 +1987,7 @@ class Practice:
                 r = self.plan_run
                 plans.finish(r, now, "stopped")
                 self._plan_on = False
+            self._mock = None
             self._remember_value("trainer", bool(r.get("trainer_before")))
             self._plan_save()
             return f"Plan stopped · {sum(r['acc']) / 60:.0f} min played · the summary is in SHORTS"
@@ -1994,6 +2004,7 @@ class Practice:
             self._plan_on = nxt is not None  # NEXT on a plan paused by a restart picks it up too
         self._plan_save()
         if nxt is None:
+            self._mock = None
             self._remember_value("trainer", bool(r.get("trainer_before")))
             if self.on:
                 self._toggle()
@@ -2044,6 +2055,7 @@ class Practice:
                 r["take"] = "started" if self.take is not None else None
             return f"{head} · {text}"
         loop = None if step.get("drill") else step.get("loop")
+        self._mock = key if step.get("mock") and not loop else None  # D104: its first played pass is the take
 
         def change(st):
             loops = st.setdefault("loops", {})

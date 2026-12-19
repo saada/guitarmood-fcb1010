@@ -50,7 +50,7 @@ UiModal {
         if (j.state === "failed") return "render failed: " + (j.error || j.note || "see TAKES")
         if (j.state === "running") return "rendering " + Math.round((j.progress || 0) * 100) + " %"
         if (j.state === "paused") return "render paused while the rig plays"
-        return "render queued · it starts once the rig is closed"
+        return "render queued · it runs when you're done for today"
     }
 
     title: "● FILM IT"
@@ -76,7 +76,11 @@ UiModal {
                    action: true; onClicked: filming.next() },
         UiButton { visible: panel.sessionView && !!panel.se && panel.se.state === "done"; text: "OPEN IN TAKES ▸"; primary: true
                    tone: "good"; action: true; onClicked: filming.handoff() },
-        UiButton { visible: panel.sessionView && !panel.active; text: "FILM AGAIN"; action: true; onClicked: filming.filmSection(panel.st.section) }
+        UiButton { visible: panel.sessionView && !panel.active; text: "FILM AGAIN"; action: true; onClicked: filming.filmSection(panel.st.section) },
+        // D104: the keeper renders once the rig is off; this stops it and keeps GuitarMood open to finish it
+        UiButton { visible: panel.sessionView && !panel.active && !!panel.se && panel.se.state === "done" && !!session
+                            && !(panel.se.job && panel.se.job.short)
+                   text: "DONE FOR TODAY"; hint: "SW10 ×3"; tone: "green"; action: true; onClicked: session.done("button") }
     ]
 
     tools: Repeater {  // the song's Sections (the pipeline opens on a song)

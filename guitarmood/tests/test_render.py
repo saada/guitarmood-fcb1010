@@ -404,7 +404,7 @@ def test_the_tab_strip_sits_in_youtubes_safe_area_and_scrolls_through_the_now_li
     lay = render.tab_layout((1080, 1920))
     assert lay["x0"] >= render.SAFE["left"] and lay["x1"] <= 1080 - render.SAFE["right"]
     assert lay["y0"] >= render.SAFE["top"] and lay["y1"] <= 1920 - render.SAFE["bottom"]
-    assert lay["x_left"] < lay["x_now"] < lay["x_right"] and lay["font"] >= 40  # legible on a phone: 40+ px of 1080
+    assert lay["x_left"] < lay["x_now"] < lay["x_right"] and lay["font"] >= 70  # legible on a phone: 70+ px of 1080 (D104)
     notes = [{"t": 1.0 + 0.5 * i, "string": 1 + i % 7, "fret": i, "tech": "b" if i == 3 else ""} for i in range(20)]
     segs = [{"out": 0.0, "src": 6.0, "len": 1.5}, {"out": 1.5, "src": 0.0, "len": 10.0}]
     text, rep = render.tab_ass(notes, segs, 11.5, "Pull Me Under · Dream Theater", "Solo", (1080, 1920), loop=True)
@@ -497,7 +497,7 @@ def test_the_tab_is_burnt_in_and_the_three_test_cuts_are_made(hooked):
     assert r["tab"]["events"] > 30 and r["tab"]["verified"] == 0
     q = {x["id"]: x for x in json.loads((d / "qc.json").read_text())["checks"]}
     assert q["tab"]["level"] == "warn" and q["tab"]["fix_kind"] == "render_with" and q["tab"]["set"] == {"tab": "off"}
-    lay = render.tab_layout(SMALL)
+    lay = r["tab"]["layout"]  # the strip as drawn: only the strings the notes use (D104)
     raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "3", "-i", r["short"], "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                          capture_output=True, check=True).stdout
     img = np.frombuffer(raw, np.uint8).reshape(SMALL[1], SMALL[0], 3).astype(float)

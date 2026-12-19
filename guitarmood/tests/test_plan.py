@@ -244,6 +244,11 @@ def log(section, sid, cue, end, speed, t, clean=False, score=50.0):
         f.write(json.dumps(line) + "\n")
 
 
+def yesterday():
+    """A pass the day before the real today: the plan has no days off to ease back in from (D104)."""
+    return (date.today() - timedelta(days=1)).isoformat() + "T20:00:00"
+
+
 def custom(monkeypatch, steps):
     """practice.today_plan, replaced by these steps (on the library's Sections)."""
     p = plans._done({"v": plans.VERSION, "day": date.today().isoformat(), "kind": "plan", "main": steps[0]["section"],
@@ -255,7 +260,7 @@ def custom(monkeypatch, steps):
 def test_starting_the_plan_sets_its_first_step_up(section):
     library(section, {"solo": (321, 368), "riff": (26, 66)})
     assert practice.plan_status(section)["plan"]["kind"] == "new"
-    log(section, "riff", 26, 66, 0.9, "2026-12-09T20:00:00", clean=True)
+    log(section, "riff", 26, 66, 0.9, yesterday(), clean=True)
     st = practice.plan_status(section)  # built again: the log moved
     assert st["state"] == "ready" and st["plan"]["main"] == "riff" and st["states"][0] == "next"
     p = make(section, player=ClickPlayer)
@@ -369,7 +374,7 @@ def test_the_weak_spot_step_is_d71s_drill_exactly(section):
     (d / "solo.json").write_text(json.dumps({**s, "order": 1}))
     practice.select("solo", section)
     _passes(section, [record(miss_bars=(3,), name="x", speed=1.0)] * 4)
-    log(section, "solo", 321.0, 368.0, 1.0, "2026-12-09T20:00:00", score=60.0)
+    log(section, "solo", 321.0, 368.0, 1.0, yesterday(), score=60.0)
     st = practice.plan_status(section)
     weak = st["plan"]["steps"][1]
     assert (weak["kind"], weak["loop"], weak["speed"], weak["trainer"]) == ("weak", [3, 3], 0.9, True)
@@ -399,7 +404,7 @@ def test_shorts_carries_the_plan_and_qml_reads_it(qapp, section, monkeypatch):
 
     from guitarmood import app
     library(section, {"riff": (26, 66)})
-    log(section, "riff", 26, 66, 0.9, "2026-12-09T20:00:00", clean=True)
+    log(section, "riff", 26, 66, 0.9, yesterday(), clean=True)
     monkeypatch.setattr(practice, "SECTION", section)
     p = make(section, player=ClickPlayer)
     bridge = SimpleNamespace(_shortsv={}, shortsChanged=SimpleNamespace(emit=lambda: None),

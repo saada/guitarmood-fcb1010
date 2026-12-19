@@ -54,6 +54,7 @@ from .doctor_bridge import Doctor
 from .progress_bridge import Progress
 from .pipeline_bridge import Pipeline
 from .studio_bridge import Studio
+from .session_bridge import Session
 
 APP_ID = "guitarmood"
 # The board takes the pedals' stream (EXP A/B, the whammy's glide) at most this often (D47), and a
@@ -146,6 +147,7 @@ class Bridge(QObject):
         self.fcb_setup = None  # main() sets it (fcb_setup.FcbSetup)
         self.health = None  # main() sets it (health.Health): the footer's health strip
         self.film = None  # main() sets it (filming_bridge.FilmIt): FILM IT (D76)
+        self.session = None  # main() sets it (session_bridge.Session): DONE FOR TODAY and the recap (D104)
         self._status.connect(self._on_status)
         self._adopt.connect(self._on_adopt)
         self._calib.connect(self._on_calib)
@@ -834,6 +836,31 @@ class Bridge(QObject):
 
         threading.Thread(target=run, daemon=True, name="rig-stop").start()
 
+    # ---------------------------------------------------------------- done for today (D104)
+    def rest(self):
+        """DONE FOR TODAY's UI part, before the rig stops: the tuner and any measurement off."""
+        if self.calibration and self.calibration.thread.is_alive():
+            self.calibration.cancel()
+        if self.noise and self.noise.thread.is_alive():
+            self.noise.cancel()
+        self._tuner(False)
+        self.rig.tuning = False
+        self.shortsAction("stop", "")  # Practice and a Take stop before the router goes
+        self._dirty = True
+
+    def stop_rig(self):
+        """Blocking (session_bridge's thread): the rig closes as on quit, and GuitarMood stays open."""
+        self.engine.stop()
+        self._status.emit({"engine": "off", "detail": "Rig off: done for today. PLAY AGAIN or any switch brings it back."})
+
+    def start_rig(self, press=None):
+        """PLAY AGAIN: the rig starts again; a preset switch that woke it is pressed once it's live."""
+        if press:
+            self._goto = f"{press[0]},{press[1]}"
+        self._status.emit({"engine": "starting", "detail": f"Starting {qr.rig_host.NAME} again…"})
+        if not self.engine.restart():
+            self._status.emit({"engine": "live" if not self.engine.no_rig else "demo"})
+
     # ---------------------------------------------------------------- internals
     def _on_event(self, ev, via="pedal"):
         # the pedals' stream (EXP A/B, the whammy's pitch bend, WET/DRY and status) only moves the
@@ -843,6 +870,8 @@ class Bridge(QObject):
             self.rig.via = via
         if ev[0] == "addr" and via == "pedal" and self.fcb_setup is not None:  # the pedal speaks the universal map
             self.fcb_setup.pressed_live()
+        if ev[0] == "addr" and self.session is not None:  # a press cancels DONE FOR TODAY's countdown (D104)
+            self.session.pressed()
         if ev[0] == "pc" and self.health is not None and (r := self.board.rigs.get(ev[2])):
             self.health.preset_sent(r["name"])  # TONE3000 should log it loading
         armed = self.rig.whammy["armed"]
@@ -857,6 +886,8 @@ class Bridge(QObject):
             self.engine.act(action)
             if action[0] == "tuner":
                 self._tuner(action[1])
+                if self.session is not None:  # the tuner tapped 3 times in 2 s: DONE FOR TODAY (D104)
+                    self.session.tuner_tapped()
         if pedal and self.rig.whammy["armed"] == armed:
             self._pedal_dirty = True  # only the pedal readouts move: no board rebuild (D44)
         else:
@@ -884,6 +915,8 @@ class Bridge(QObject):
         if any(self._statusv.get(k, self) != v for k, v in patch.items()):  # the router watch repeats itself every 3 s
             self._statusv = {**self._statusv, **patch}
             self.statusChanged.emit()
+        if "engine" in patch and self.session is not None:
+            self.session.engine_changed()
         if self._goto and patch.get("engine") in ("live", "demo"):  # back from an install: land on the new preset
             bank, _, sw = self._goto.partition(",")
             self._goto = ""
@@ -1076,6 +1109,13 @@ def run():
     pl.film = film.filmIt  # the PIPELINE's FILM IT opens D76's pre-flight on the song
     pl.preview = tk.openShort  # its CHECK / FIX / UPLOAD open D77's SHORT preview
     app.aboutToQuit.connect(film.shutdown)
+    # DONE FOR TODAY (D104): the rig stops, GuitarMood stays to finish the queue, then the recap
+    sess = Session(stop_rig=bridge.stop_rig, start_rig=bridge.start_rig, before_stop=bridge.rest,
+                   engine_status=lambda: bridge.status, no_rig=bridge.engine.no_rig,
+                   plan_played=lambda: ((bridge.shorts or {}).get("plan") or {}).get("played"))
+    bridge.session = sess
+    engine.rootContext().setContextProperty("session", sess)
+    app.aboutToQuit.connect(sess.shutdown)
     engine.load(QUrl.fromLocalFile(str(HERE / "qml/Main.qml")))
     if not engine.rootObjects():
         sys.exit("GuitarMood: the window failed to load")
@@ -1153,6 +1193,8 @@ def run():
         tk.openShort(short_dir)
         if os.environ.get("GUITARMOOD_SHORT_CONFIRM") and tk.state.get("short") and needs_confirm(tk.state["short"]):
             tk.upload(short_dir, False)  # only ever asks: a Short that needs no confirmation isn't pressed
+    if os.environ.get("GUITARMOOD_PANEL") in ("done", "recap"):  # tests / snapshots: DONE FOR TODAY pressed at start (D104)
+        QTimer.singleShot(int(os.environ.get("GUITARMOOD_DONE_MS", "200")), lambda: sess.done("button"))
     if os.environ.get("GUITARMOOD_PANEL") == "cameras":  # tests / snapshots
         engine.rootObjects()[0].setProperty("camerasOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "studio":  # tests / snapshots

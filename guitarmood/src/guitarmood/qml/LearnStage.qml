@@ -102,7 +102,7 @@ Item {
                 visible: stage.planLine !== ""
                 horizontalAlignment: Text.AlignRight
                 role: "title"
-                color: Ui.c.cyan
+                color: stage.v.rec ? Ui.c.red : Ui.c.cyan  // the MOCK TAKE's REC light (D104)
                 text: stage.planLine
             }
         }

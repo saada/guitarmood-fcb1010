@@ -1,0 +1,16 @@
+case,step,clicks,pedal_presses,restarts,external_apps,note
+before,SHORTS -> FILM IT,2,0,0,0,ux-audit.md (e)
+before,START (or SW4); 3 Takes,0,1,0,0,
+before,quit GuitarMood so the rig closes and the render runs,1,0,1,0,the only way to close the rig
+before,wait; reopen; S -> TAKES or I -> PIPELINE,2,0,0,0,
+before,SHORT > CHECK & UPLOAD,1,0,0,0,
+before,scroll to the title,1,0,0,0,
+before,UPLOAD · PRIVATE (+1 UPLOAD ANYWAY when QC asks),1-2,0,0,0,
+before,go public and pin in the YouTube app,0,0,0,1,
+before,TOTAL,9-10,1,1,1,
+after,DOWN to bank 8 FILM (or SHORTS -> FILM IT: 2 clicks),0,1,0,0,D100's FILM bank
+after,SW1 twice (arms; rolls); 3 Takes; the best kept,0,2,0,0,D100 FILM_SWITCHES
+after,DONE FOR TODAY (FILM IT's button) or the tuner tapped 3x,1 (or 0),0 (or 3),0,0,the rig stops; GuitarMood stays; render + QC run with progress
+after,recap: UPLOAD (PRIVATE) on the Short (+1 UPLOAD ANYWAY when QC asks),1-2,0,0,0,no reopen; no navigation; no scroll
+after,go public and pin in the YouTube app,0,0,0,1,unchanged: uploads stay private (D58)
+after,TOTAL,2-3 (1-2 with the pedal gesture),3 (6 with the gesture),0,1,

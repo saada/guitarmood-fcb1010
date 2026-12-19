@@ -200,9 +200,12 @@ def panels(root):
     out["doctor-stop"] = {"GUITARMOOD_DOCTOR_FACTS": _doctor_facts(p, "unlinked")}  # the board under a stage banner
     out["tone"] = {"GUITARMOOD_PANEL": "tone"}  # TONE words as a sheet over the board (D102)
     out["tone-page"] = {"GUITARMOOD_PANEL": "tone", "GUITARMOOD_TONE_PAGE": "1"}  # ... as the TONE mode's page
+    # D104: DONE FOR TODAY pressed at start: the queue finishing (SIMULATED jobs, no worker) and the recap
+    out["done-finishing"] = {"GUITARMOOD_PANEL": "done", "GUITARMOOD_SESSION_JOBS": str(p["root"] / "session-jobs.json")}
+    out["done-recap"] = {"GUITARMOOD_PANEL": "recap", "GUITARMOOD_SESSION_JOBS": str(p["root"] / "session-jobs-none.json")}
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop", "tone", "tone-page"]
+             "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "doctor", "doctor-stop", "tone", "tone-page", "done-finishing", "done-recap"]
     return {k: out[k] for k in order if k in out}
 
 
@@ -286,6 +289,13 @@ def build(root):
     _vibe(p, now)
     (p["root"] / "TONE3000.log").write_text("".join(f"[{_stamp(now - 600 + 30 * i)}] Loaded preset: {n}\n" for i, n in
                                                     enumerate(["Van Halen I Brown", "Eruption", "Eruption"])))
+    _json(p["root"] / "session-jobs.json", [  # D104: the queue while DONE FOR TODAY finishes it (SIMULATED)
+        {"id": f"render--{CURRENT}--20261215-210400", "kind": "render", "name": "The Dance of Eternity · odd-time unison run · 20261215-210400",
+         "state": "running", "progress": 0.42, "note": "encoding on the GPU", "queued": now - 600},
+        {"id": SONG_ID, "kind": "backing", "state": "waiting", "progress": 0.0, "note": "", "queued": now - 300},
+        {"id": "render--other--1", "kind": "render", "name": "Back in Black solo · 1", "state": "done", "progress": 1.0,
+         "finished": now + 3600 * 24 * 365, "queued": now - 900}])
+    _json(p["root"] / "session-jobs-none.json", [])  # the queue finished: the recap itself
     _restore(p)
     marker.write_text(VERSION + "\n")
     return env
@@ -382,6 +392,20 @@ def _shorts_tree(p, now):
         if i == 37:
             line["best"] = "New best: clean at 90 %"
         log.append(line)
+    # D104: takes logged as takes (MOCK TAKEs and FILM IT Takes), a few points under practice at their speed,
+    # the camera gap closing over the weeks
+    for i, gap, kind in ((20, 12.0, "mock"), (28, 9.0, "mock"), (34, 6.5, "film"), (38, 3.0, "mock")):
+        src = log[i]
+        tt = time.mktime(time.strptime(src["t"], "%Y-%m-%dT%H:%M:%S")) + 120
+        log.append({**src, "t": _stamp(tt, "%Y-%m-%dT%H:%M:%S"), "score": round(src["score"] - gap, 1), "clean": False,
+                    "take": kind, "best": ""})
+    # D104: today's session for the DONE FOR TODAY recap: passes at 90-95 %, a first clean 95 %, a MOCK TAKE
+    for j, (ago_min, sp, sc, cl, kind) in enumerate([(95, 0.9, 84.0, True, ""), (80, 0.9, 86.5, True, ""), (64, 0.95, 79.0, False, ""),
+                                                     (50, 0.95, 88.0, True, ""), (35, 0.95, 89.5, True, ""), (20, 0.95, 83.0, False, "mock")]):
+        line = {**{k: v for k, v in log[39].items() if k != "take"}, "t": _stamp(now - ago_min * 60, "%Y-%m-%dT%H:%M:%S"), "speed": sp, "score": sc, "clean": cl, "best": "",
+                "seconds": round((cur["end"] - cur["first_note"]) / sp, 1), **({"take": kind} if kind else {})}
+        log.append(line)
+    log.sort(key=lambda e: e["t"])
     with (shorts / "practice-log.jsonl").open("a") as f:
         f.write("".join(json.dumps(e) + "\n" for e in log))
     start = cur["first_note"]

@@ -750,7 +750,7 @@ class Session:
         with self._lock:
             rec.update(score=r.get("score"), clean=bool(r.get("clean")), timing=r.get("timing") or {},
                        hit=r.get("hit"), expected=r.get("expected"))
-        best = p._passed({"section": s, "key": pm.section_key(s), "loop": None}, 1.0, r, say=False)
+        best = p._passed({"section": s, "key": pm.section_key(s), "loop": None}, 1.0, r, say=False, take="film")
         try:
             info_path = Path(rec["dir"]) / "take.json"
             info = json.loads(info_path.read_text())

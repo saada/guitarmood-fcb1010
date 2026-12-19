@@ -316,6 +316,35 @@ def _spawn_worker():
                      start_new_session=True)
 
 
+def _wake_path():
+    return queue_dir() / ".wake"
+
+
+def wake():
+    """GuitarMood's "done for today" (D104): the rig just closed, so a worker waiting for it looks now
+    instead of at its next poll."""
+    path = _wake_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{time.time()}\n")
+
+
+def _wake_stamp():
+    try:
+        return _wake_path().stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def nap(seconds, step=0.25):
+    """Sleep up to `seconds`, cut short by wake(). -> True if woken."""
+    start, end = _wake_stamp(), time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(min(step, max(0.0, end - time.monotonic())))
+        if _wake_stamp() != start:
+            return True
+    return False
+
+
 def rig_live():
     """The rig runs (Qtractor or rigd, whichever hosts it: rig_host.py): it may be playing, so Demucs waits."""
     return subprocess.run(["pgrep", "-x", "qtractor|rigd"], capture_output=True).returncode == 0
@@ -346,7 +375,7 @@ def worker(rig_live=rig_live, separate=None, poll=5.0, notify=notify, once=False
             sid = j["id"]
             if rig_live():
                 _write_job(sid, state="waiting", note="waits for the rig to close")
-                time.sleep(poll)
+                nap(poll)  # GuitarMood's "done for today" wakes it at once (D104)
                 continue
             _write_job(sid, state="running", progress=0.0, note="", error="", started=time.time())
             kind = j.get("kind", "backing")
@@ -438,7 +467,14 @@ def pausable(cmd, log, cwd, tick, rig_live=rig_live, poll=5.0):
     paused = False
     try:
         while proc.poll() is None:
-            time.sleep(min(poll, 2.0))
+            if paused:
+                nap(min(poll, 2.0))  # a frozen job continues as soon as "done for today" says the rig closed (D104)
+            else:
+                try:  # a running job's end is seen at once, not at the next check (D104)
+                    proc.wait(min(poll, 2.0))
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
             live = rig_live()
             if live and not paused:
                 os.killpg(proc.pid, signal.SIGSTOP)
