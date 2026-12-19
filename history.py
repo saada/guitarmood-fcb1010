@@ -12,6 +12,9 @@ entry they can take back from the HISTORY panel (H), or the last one with Ctrl+Z
     cells it will write, as text, not the file, because tone.csv is shared (other knobs, other
     presets, a VIBE install pulled in since). Undo puts back those cells only (knobs.write_cells);
     GuitarMood then plays them (history_bridge, turns.apply_knobs).
+  - a TONE word or a words reset ("tone" with cells, D102): kept and undone like a knob, its cells
+    the ones `tone3000.py tune` moves; GuitarMood plays them (tone_bridge). A "tone" entry without
+    cells is a VIBE install.
 
 The store is GUITARMOOD_HISTORY (default ~/.local/state/guitarmood/history): one folder per entry,
 meta.json and the saved copies. The newest KEEP entries are kept.
@@ -119,7 +122,7 @@ def undo_files(entry_id):
     cells. The files or cells as they are now become an entry of their own first, so this can be
     undone. -> the new entry's id."""
     m = get(entry_id)
-    if not m or m["kind"] == "tone":
+    if not m or not cell_or_file(m):
         raise ValueError(f"no file entry {entry_id}")
     if m.get("undone_by"):
         raise ValueError("already undone")
@@ -146,7 +149,7 @@ def _undo_cells(m, title, is_undo):
     import knobs  # the repo's: the tone.csv cell writer (lazy: it loads tone3000)
 
     now = [dict(c, text=knobs.read_cell(c["row"], c["col"], c["path"])) for c in m["cells"]]
-    keep = {k: m[k] for k in ("stem", "knobs", "pc") if k in m}
+    keep = {k: m[k] for k in ("stem", "knobs", "pc", "word", "diff") if k in m}
     new = record(m["kind"], title, [], cells=now, undoes=m["id"], is_undo=is_undo, **keep)
     by_row = {}
     for c in m["cells"]:
@@ -157,19 +160,25 @@ def _undo_cells(m, title, is_undo):
     return new
 
 
-UNDOABLE = ("section", "guitar", "tab", "knob")
+UNDOABLE = ("section", "guitar", "tab", "knob", "tone")
+
+
+def cell_or_file(m):
+    """Undone by putting files or cells back (every kind but a VIBE install: a "tone" entry with no cells)."""
+    return m["kind"] != "tone" or bool(m.get("cells"))
 
 
 def last_undoable(kinds=UNDOABLE):
     """Ctrl+Z: the newest edit (or redo) not yet undone, so pressing it again walks further back."""
-    return next((m for m in entries() if m["kind"] in kinds and not m.get("undone_by") and not m.get("is_undo")), None)
+    return next((m for m in entries() if m["kind"] in kinds and cell_or_file(m) and not m.get("undone_by")
+                 and not m.get("is_undo")), None)
 
 
 def last_redoable(kinds=UNDOABLE):
     """Ctrl+Shift+Z: the newest undo not yet redone, walking back over redos; a fresh edit after the
     undos ends redo, as in any editor."""
     for m in entries():
-        if m["kind"] not in kinds:
+        if m["kind"] not in kinds or not cell_or_file(m):
             continue
         if m.get("is_undo"):
             if not m.get("undone_by"):

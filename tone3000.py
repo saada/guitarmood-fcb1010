@@ -624,9 +624,25 @@ def resample(x, src, dst=48000):
     return (xs[j] * (1 - f) + nxt * f).tolist()
 
 
+_TRIMMED = {}  # (sha1 of the IR, seconds, channel) -> trimmed WAV bytes, newest last (trimmed_ir)
+
+
 def trimmed_ir(raw, seconds, channel=0):
     """First channel at 48 kHz (TONE3000 loads non-48k IRs as silence), cut to
-    `seconds` with a 10% cosine fade-out (keeps presets small)."""
+    `seconds` with a 10% cosine fade-out (keeps presets small). Bytes in, bytes out, so the last
+    few are kept by the IR's digest: a tone word rebuilds a preset whose IRs didn't change without
+    reading and resampling them again (GuitarMood's TONE words, D102)."""
+    key = (hashlib.sha1(raw).digest(), float(seconds), channel)
+    if (hit := _TRIMMED.pop(key, None)) is not None:
+        _TRIMMED[key] = hit
+        return hit
+    _TRIMMED[key] = out = _trimmed_ir(raw, seconds, channel)
+    while len(_TRIMMED) > 32:
+        _TRIMMED.pop(next(iter(_TRIMMED)))
+    return out
+
+
+def _trimmed_ir(raw, seconds, channel=0):
     chans, rate = wav_read(raw)
     x = resample(chans[channel][:int(seconds * rate)], rate)
     rate = 48000
@@ -1022,16 +1038,17 @@ def empty_sheet():
     return {"star": {}, "tag_rows": [], "rows": {}, "tags": {}, "line": {}, "errors": []}
 
 
-def tone_sheet(path=None):
+def tone_sheet(path=None, text=None):
     """Read rigs/tone.csv -> {"star": {col: v}, "tag_rows": [(tag, {col: v}, line)],
     "rows": {stem: {col: v}}, "tags": {stem: [tag]}, "line": {row key: line}, "errors": [...]}.
-    Every error names the line, the row and the column. No file = an empty sheet."""
+    Every error names the line, the row and the column. No file = an empty sheet. `text`: read
+    this instead of the file (a sheet as it would be, e.g. GuitarMood's A/B, D102)."""
     path = Path(path or TONE_CSV)
     sheet = empty_sheet()
-    if not path.exists():
+    if text is None and not path.exists():
         return sheet
     errors, stems = sheet["errors"], {f.stem for f in RIGS.glob("*.json")}
-    lines = list(csv.reader(path.read_text().splitlines()))
+    lines = list(csv.reader((path.read_text() if text is None else text).splitlines()))
     header = [h.strip() for h in (lines[0] if lines else [])]
     if header[:1] != ["preset"]:
         return sheet | {"errors": [f"{path.name} line 1: the first column must be 'preset'"]}
@@ -1368,35 +1385,52 @@ def read_vocab(path=None):
     return vocab, errors
 
 
+class TuneError(ValueError):
+    """A tune that can't be made (an unknown word or target, a broken tone.csv): the CLI prints it,
+    GuitarMood's TONE words (guitarmood tone_bridge.py) show it."""
+
+
 def tune_row_key(target, sheet, rigs):
     if target == "*":
         return "*"
     if target.startswith("@"):
         if not any(target[1:] in t for t in sheet["tags"].values()):
-            sys.exit(f"no preset carries the tag '{target[1:]}' (tags: "
-                     f"{', '.join(sorted({t for ts in sheet['tags'].values() for t in ts}))})")
+            raise TuneError(f"no preset carries the tag '{target[1:]}' (tags: "
+                            f"{', '.join(sorted({t for ts in sheet['tags'].values() for t in ts}))})")
         return target
     rig = find_rig(rigs, target)
     if not rig or not rig_stem(rig):
-        sys.exit(f"no preset {target!r}: give @tag, * or a rigs/*.json stem, name or PC")
+        raise TuneError(f"no preset {target!r}: give @tag, * or a rigs/*.json stem, name or PC")
     return rig_stem(rig)
 
 
-def tune(target, word, times=1):
-    """Apply a vocab move to one row of tone.csv ("*", "@tag" or a preset); return the old text.
+def vocab_word(word, vocab):
+    """A word as said ("less_fizz", "Less-Fizz") -> its vocab.csv spelling, or TuneError."""
+    if word in vocab:
+        return word
+    said = word.strip().lower().replace("_", " ")
+    for w in vocab:
+        if said in (w, w.replace("-", " ")) or said.replace("-", " ") == w.replace("-", " "):
+            return w
+    raise TuneError(f"unknown word {word!r}; known: {', '.join(vocab)}")
+
+
+def tune_cells(target, word, times=1, text=None, path=None):
+    """What a vocab move writes, without writing it: -> (row key, {column: new cell text, "" =
+    empty}, names of the presets in reach, [notes on columns skipped]). `text`: tone.csv's text
+    (default: the file at `path`, else TONE_CSV). Shared by `tune` and GuitarMood's TONE words.
     "add" columns: a `*`/`@tag` cell moves its offset; an empty preset cell starts from the
     preset's JSON value. "set" columns start from the row's cell, else from the value every
     affected preset resolves to today (skipped, with a note, where they differ)."""
     vocab, errors = read_vocab()
     if errors:
-        sys.exit("\n".join(errors))
-    word = word.strip().lower().replace("_", " ").replace("-", " ") if word not in vocab else word
-    if word not in vocab:
-        sys.exit(f"unknown word {word!r}; known: {', '.join(vocab)}")
-    old_text = TONE_CSV.read_text()
-    sheet = tone_sheet()
+        raise TuneError("\n".join(errors))
+    word = vocab_word(word, vocab)
+    path = Path(path or TONE_CSV)
+    text = path.read_text() if text is None else text
+    sheet = tone_sheet(path, text)
     if sheet["errors"]:
-        sys.exit("\n".join(sheet["errors"]))
+        raise TuneError("\n".join(sheet["errors"]))
     rigs = load_rigs(sheet)
     key = tune_row_key(target, sheet, rigs)
     names = affected(key, sheet)
@@ -1405,6 +1439,44 @@ def tune(target, word, times=1):
     if key not in ("*",) and not key.startswith("@"):
         json_rig = apply_tone(json.loads((RIGS / f"{key}.json").read_text()) | {"_file": f"{key}.json"},
                               empty_sheet())
+    lines = list(csv.reader(text.splitlines()))
+    header = [h.strip() for h in lines[0]]
+    row = next((c for c in lines if c and c[0].strip() == key), [key])
+    cells = dict(zip(header, row + [""] * (len(header) - len(row))))
+    out, notes = {}, []
+    for col, step in vocab[word][0]:
+        if col not in header:
+            raise TuneError(f"tone.csv has no column {col}; add it to the header")
+        rule, unit, lo, hi = TONE_COLUMNS[col][:4]
+        cur, delta = parse_number(cells[col]), step * times
+        if rule == "add" and (key == "*" or key.startswith("@") or col in ("out_db", "verb_db")):
+            base = cur or 0
+        elif cur is not None:
+            base = cur
+        else:  # empty cell: an "add" preset cell starts from its JSON value, a "set" cell from today's
+            vals = [tone_settings(json_rig)[col]] if rule == "add" else [s[col] for s in now.values()]
+            if any(v is None or isinstance(v, list) or v != vals[0] for v in vals):
+                notes.append(f"skip {col}: the presets differ (or lack the block) there; tune them one by one")
+                continue
+            base = vals[0]
+        new = round(base + delta, 2)
+        if rule == "set":
+            new = max(lo, min(hi, new))
+        blank = new == 0 and rule == "add" and key.startswith("@")
+        out[col] = "" if blank else format_number(new)
+    return key, out, names, notes
+
+
+def tune(target, word, times=1):
+    """Apply a vocab move to one row of tone.csv ("*", "@tag" or a preset); return the old text
+    and the presets in reach (tune_cells says what moves)."""
+    try:
+        old_text = TONE_CSV.read_text()
+        key, new, names, notes = tune_cells(target, word, times, old_text)
+    except TuneError as e:
+        sys.exit(str(e))
+    for n in notes:
+        print(f"  {n}")
     lines = list(csv.reader(old_text.splitlines()))
     header = lines[0]
     idx = next((i for i, cells in enumerate(lines) if cells and cells[0].strip() == key), None)
@@ -1413,27 +1485,8 @@ def tune(target, word, times=1):
                + 1 if key.startswith("@") else len(lines))
         lines.insert(idx, [key])
     cells = lines[idx] + [""] * (len(header) - len(lines[idx]))
-    for col, step in vocab[word][0]:
-        if col not in header:
-            sys.exit(f"tone.csv has no column {col}; add it to the header")
-        i = header.index(col)
-        rule, unit, lo, hi = TONE_COLUMNS[col][:4]
-        cur, delta = parse_number(cells[i]), step * times
-        if rule == "add" and (key == "*" or key.startswith("@") or col in ("out_db", "verb_db")):
-            base = cur or 0
-        elif cur is not None:
-            base = cur
-        else:  # empty cell: an "add" preset cell starts from its JSON value, a "set" cell from today's
-            vals = [tone_settings(json_rig)[col]] if rule == "add" else [s[col] for s in now.values()]
-            if any(v is None or isinstance(v, list) or v != vals[0] for v in vals):
-                print(f"  skip {col}: the presets differ (or lack the block) there; tune them one by one")
-                continue
-            base = vals[0]
-        new = round(base + delta, 2)
-        if rule == "set":
-            new = max(lo, min(hi, new))
-        blank = new == 0 and rule == "add" and key.startswith("@")
-        cells[i] = "" if blank else format_number(new)
+    for col, text in new.items():
+        cells[[h.strip() for h in header].index(col)] = text
     lines[idx] = cells
     buf = io.StringIO()
     csv.writer(buf, lineterminator="\n").writerows(lines)
