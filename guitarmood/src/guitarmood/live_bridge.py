@@ -23,7 +23,7 @@ The contract (shared with the highway view, which can be built on tests/fixtures
             speed, level, levels (5), wait, auto, notes (the loop's tab notes, each with
             "required"), loop ([from, to] song s), calibrated (latency learned from this session),
             pitch ("tab": notes judged on pitch too; "off": an auto tab, onsets only, never "wrong"),
-            shift (the Section's pitch_st: the DI is heard against the tab's pitch minus it)
+            shift (the Section's pitch_st: notes with no "di" are heard against their midi minus it)
   slots     start(), stop(), setWait(bool), setLevel(int), setAuto(bool)
 
 How it hears: the same capture as the after-pass scorer (practice_coach.Capture on the guitar's dry
@@ -88,12 +88,13 @@ def default_latency(speed, round_trip_ms=None, out_s=None, quantum=None):
 
 def judging(section, sn, pm=None):
     """How a Section's notes are judged: (shift, pitch, tuning).
-    shift: the Section's pitch_st (practice.section_sound: the library's copy wins), the semitones the
-      rig shifts the guitar after the DI tap, so the DI sounds the tab's (the record's) pitch minus it.
-    pitch: "tab" when the tab was imported from a file (source "file"); an auto transcription
-      (basic-pitch, D61) gets its notes and fingering wrong too often to call a note wrong (owner,
-      wave 4), so it's judged on onsets only ("off").
-    tuning: the tab's tuning (open strings low to high, midi) less the shift, for heard notes' string."""
+    Each note is judged against its "di" (notes.section_notes, D107: the pitch the owner's guitar makes at
+    its string and fret, before the rig's pitch stage); a note without one against midi - shift.
+    shift: the Section's pitch_st (practice.section_sound: the library's copy wins), the fallback's.
+    pitch: "tab" when the tab is a real one (source "file"); an AUTO guess (basic-pitch, D61) gets notes
+      and frets wrong too often to call a note wrong (owner, wave 4): onsets only ("off").
+    tuning: the owner's strings as the DI sounds them, low to high (midi), for heard notes' string guess:
+      B E A D G B E, with the plan's retune in "recorded" mode (tabs.as_recorded)."""
     shift = section.get("pitch_st")
     try:
         import practice
@@ -108,8 +109,18 @@ def judging(section, sn, pm=None):
     pitch = "tab" if sn.get("source") == "file" else "off"
     if os.environ.get("LIVE_PITCH") in ("tab", "off"):  # benches
         pitch = os.environ["LIVE_PITCH"]
-    tun = sn.get("tuning")
-    tuning = [int(m) - shift for m in tun] if isinstance(tun, (list, tuple)) and all(isinstance(m, (int, float)) for m in tun) else None
+    tuning = None
+    retune = ((sn.get("plan") or {}).get("retune") or []) if sn.get("mode") == "recorded" else []
+    if retune:
+        strings = list(lj.TUNING)  # low B .. high E
+        for r in retune:
+            try:
+                string, to = int(r[0]), int(r[-1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if 1 <= string <= len(strings):
+                strings[len(strings) - string] = to
+        tuning = strings
     return shift, pitch, tuning
 
 

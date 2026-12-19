@@ -517,12 +517,25 @@ def test_an_auto_tab_is_judged_on_onsets_only():
     assert j.stats()["pitch"] == "off"
 
 
-def test_judging_reads_the_tabs_source_the_sections_shift_and_tuning(monkeypatch):
+def test_a_note_is_judged_against_its_di_pitch_whatever_the_shift():
+    # a C-standard tab played as recorded with no pitch shift set: the record sounds C (48), the owner's
+    # retuned string sounds it too; another as recorded on B standard sounds 4 lower (di 44)
+    tab = [{"id": "a", "t": 1.0, "midi": 48, "di": 44, "string": 5, "fret": 3}]
+    j = lj.Judge(tab, 0.0, 2.0, shift=0)
+    assert judged(j.onset(1.0, 44.0, 1.0))["a"]["verdict"] == "hit"
+    j = lj.Judge(tab, 0.0, 2.0, shift=0)
+    assert judged(j.onset(1.0, 48.0, 1.0))["a"]["verdict"] == "wrong"
+
+
+def test_judging_reads_the_tabs_source_the_sections_shift_and_the_retune(monkeypatch):
     from guitarmood import live_bridge
     sec = {"name": "Unison", "record": "x.mp3", "cue": 0, "end": 1, "pitch_st": -1}
-    c_std = [36, 41, 46, 51, 55, 60]  # six-string C standard
-    assert live_bridge.judging(sec, {"notes": [], "source": "file", "tuning": c_std}) == (-1, "tab", [37, 42, 47, 52, 56, 61])
-    assert live_bridge.judging(sec, {"notes": []})[1] == "off"  # today's transcriptions: auto
+    sn = {"notes": [], "source": "file", "mode": "recorded",
+          "tuning": {"strings": [60, 55, 51, 46, 41, 36], "name": "C standard"},
+          "plan": {"offset": 0, "shift": -4, "retune": [[7, 35, 36]], "unused": []}}
+    assert live_bridge.judging(sec, sn) == (-1, "tab", [36, 40, 45, 50, 55, 59, 64])
+    assert live_bridge.judging(sec, {**sn, "mode": "mine"})[2] is None
+    assert live_bridge.judging(sec, {"notes": []})[1] == "off"  # no source: today's AUTO guesses
     assert live_bridge.judging({**sec, "pitch_st": None}, {"source": "auto"}) == (0, "off", None)
 
 

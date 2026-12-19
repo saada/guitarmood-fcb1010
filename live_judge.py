@@ -411,8 +411,9 @@ class SongClock:
 # ---------------------------------------------------------------- the judge
 def attacks_of(tab, gap=CHORD_GAP, shift=0):
     """Tab notes ({"id", "t", "midi", ...}) grouped by attack, in time order: [{"t", "notes", "classes"}].
-    A note's midi is what the record sounds; classes are what the DI must sound: midi - shift, where
-    shift is the Section's pitch_st (the rig shifts the guitar after the DI tap, D100)."""
+    A note's midi is what the record sounds; classes are what the DI must sound: the note's "di" (the
+    pitch the owner's guitar makes at its string and fret, notes.section_notes, D107), else midi - shift,
+    where shift is the Section's pitch_st (the rig shifts the guitar after the DI tap, D100)."""
     out = []
     for x in sorted(tab, key=lambda x: (float(x["t"]), int(x.get("midi") or 0))):
         if out and float(x["t"]) - out[-1]["t"] <= gap:
@@ -420,7 +421,8 @@ def attacks_of(tab, gap=CHORD_GAP, shift=0):
         else:
             out.append({"t": float(x["t"]), "notes": [x]})
     for a in out:
-        a["classes"] = {(int(n["midi"]) - int(shift)) % 12 for n in a["notes"] if n.get("midi") is not None}
+        a["classes"] = {(int(n["di"]) if n.get("di") is not None else int(n["midi"]) - int(shift)) % 12
+                        for n in a["notes"] if n.get("di") is not None or n.get("midi") is not None}
     return out
 
 
@@ -446,7 +448,7 @@ class Judge:
     its time (the player is paused on it), and nothing is ever missed."""
 
     def __init__(self, tab, lo, hi, tol=TOL, wait=False, shift=0, pitch="tab", tuning=None):
-        """shift: the Section's pitch_st (the DI sounds the tab's midi - shift). pitch: "tab" judges each
+        """shift: the Section's pitch_st, for notes with no "di" (the DI sounds midi - shift). pitch: "tab" judges each
         onset's pitch class against the tab; "off" judges onsets only (an auto-transcribed tab, whose
         notes are often wrong: never "wrong"). tuning: the strings as the DI sounds them (low to high
         midi), for heard notes' string guess."""

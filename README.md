@@ -487,7 +487,9 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    (a re-transcription keeps them), and Ctrl+Z or HISTORY (TAB) undoes them.
    **Judged as you play** (experiments D105): in LEARN's note highway, every tab note of the loop is marked
    hit, early, late, wrong or missed about a tenth of a second after you play it, by the same rules as the
-   after-pass score (±60 ms to count, ±25 ms to be on time, a power chord's root or fifth both right). The
+   after-pass score (±60 ms to count, ±25 ms to be on time, a power chord's root or fifth both right), the
+   pitch read off your guitar before the rig's pitch stage, so a tab played as recorded in its own tuning
+   counts. An AUTO tab is a guess, so it's judged on timing only and never calls a note wrong. The
    first whole pass learns how you sit against the record, so a note played on the line reads on time.
    **Levels** 1–5 ask for the anchors first (a phrase's first note, the downbeats), then each bar's
    highest and lowest note, then every beat, every eighth, everything (`live_levels.py`); with **auto** on,
