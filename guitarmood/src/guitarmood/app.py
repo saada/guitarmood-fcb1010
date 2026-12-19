@@ -940,10 +940,14 @@ class Bridge(QObject):
                 self._on_event(ev)
             if self._dirty:
                 self._dirty = self._pedal_dirty = False
-                self._state = self._snapshot()
-                self._pedalsv = {k: self._state[k] for k in ("expA", "expB")}
-                self.stateChanged.emit()
-                self.pedalsChanged.emit()
+                state = self._snapshot()
+                if state != self._state:  # a change that changed nothing on the board redraws nothing (D98)
+                    self._state = state
+                    self.stateChanged.emit()
+                pedals = {k: state[k] for k in ("expA", "expB")}
+                if pedals != self._pedalsv:
+                    self._pedalsv = pedals
+                    self.pedalsChanged.emit()
             elif self._pedal_dirty:
                 self._pedal_dirty = False
                 pedals = self.rig.pedals()

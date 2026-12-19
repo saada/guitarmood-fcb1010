@@ -20,6 +20,8 @@ REPO = Path(render.__file__).resolve().parent
 sys.path.insert(0, str(REPO / "experiments" / "d58"))
 import synth_take  # noqa: E402
 
+pytestmark = pytest.mark.xdist_group("render")  # one worker builds the module's rendered Take once (D98)
+
 FRAME = 1 / 60
 SMALL = (216, 384)
 FAST_X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p"]

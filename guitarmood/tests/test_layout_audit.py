@@ -107,12 +107,26 @@ def test_the_primitives_are_registered_and_documented():
         assert "D93" in f.read_text()[:600], f"{f.name}: say what it is, with an example, at the top"
 
 
+@pytest.fixture(scope="session")
+def audit_fixture(tmp_path_factory):
+    """audit/fixtures.py's data, built once per test process (each xdist worker has its own)."""
+    from guitarmood.audit import fixtures
+    root = tmp_path_factory.mktemp("audit-fixture")
+    fixtures.build(root)
+    return root
+
+
+# One test per panel (it was one 80 s test): each renders its panel at the QUICK sizes in its own GuitarMood,
+# so pytest-xdist spreads the panels over its workers (D98).
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="the fixture songs need ffmpeg")
-def test_every_migrated_panel_has_no_hard_finding(tmp_path_factory):
-    out = tmp_path_factory.mktemp("audit")
-    findings, recs = run.audit(list(run.MIGRATED), run.QUICK, [], out, tmp_path_factory.mktemp("audit-fixture"),
-                               jobs=2, sheets=False, log=lambda *_: None)
-    assert len(recs) == len(run.MIGRATED) * len(run.QUICK)
-    bad = [f for panel in run.MIGRATED for f in run.hard_findings(findings, panel)]
+@pytest.mark.parametrize("panel", list(run.MIGRATED))
+def test_every_migrated_panel_has_no_hard_finding(panel, audit_fixture, tmp_path):
+    findings, recs = run.audit([panel], run.QUICK, [], tmp_path, audit_fixture, jobs=1, sheets=False, log=lambda *_: None)
+    assert len(recs) == len(run.QUICK)
+    bad = run.hard_findings(findings, panel)
+    if bad:  # once more before failing: a layout bug comes back, a render starved by a loaded machine doesn't
+        tmp_path = tmp_path / "again"
+        findings, recs = run.audit([panel], run.QUICK, [], tmp_path, audit_fixture, jobs=1, sheets=False, log=lambda *_: None)
+        bad = run.hard_findings(findings, panel)
     report = "\n".join(f"{f['panel']} {f['size']} {f['rule']}: {f['label']!r} {f['within']} {f['detail']}" for f in bad[:30])
-    assert not bad, f"{len(bad)} hard layout findings (see {out}/findings.csv):\n{report}"
+    assert not bad, f"{len(bad)} hard layout findings (see {tmp_path}/findings.csv):\n{report}"

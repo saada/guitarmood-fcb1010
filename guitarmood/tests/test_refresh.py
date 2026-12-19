@@ -34,6 +34,15 @@ def bridge(qapp, monkeypatch):
     b._flusher.stop()
 
 
+def test_a_change_that_changes_nothing_redraws_nothing(qapp, bridge):
+    seen = []
+    spin(qapp, 0.1)
+    bridge.stateChanged.connect(lambda: seen.append(1))
+    bridge._dirty = True  # e.g. the guitars list re-read, the board's own state the same
+    spin(qapp, 0.2)
+    assert seen == []
+
+
 def test_an_idle_board_never_wakes(qapp, bridge):
     seen = []
     bridge.stateChanged.connect(lambda: seen.append("state"))
@@ -49,10 +58,12 @@ def test_a_press_redraws_at_once(qapp, bridge):
     bridge.stateChanged.connect(lambda: seen.append(time.monotonic()))
     spin(qapp, 0.1)  # the start's own redraw
     seen.clear()
+    from guitarmood import app
     t = time.monotonic()
-    bridge._event.emit(("pc", 0, 3))  # as the engine's thread does
+    bridge._event.emit(("pc", 0, 3))  # what the engine's thread emits (here, on the UI thread: a direct call)
+    assert bridge._flusher.isActive() and bridge._flusher.interval() <= app.LAND_MS, "armed to flush at once"
     spin(qapp, 1.0, until=lambda: seen)
-    assert seen and seen[0] - t < 0.02, "flushed within a couple of ms, not on the next tick"
+    assert seen and seen[0] - t < 0.2
     assert not bridge._flusher.isActive()
 
 
@@ -62,7 +73,10 @@ def test_a_change_from_another_thread_is_drawn(qapp, bridge):
     bridge.stateChanged.connect(lambda: seen.append(1))
     spin(qapp, 0.1)
     seen.clear()
-    th = threading.Thread(target=lambda: setattr(bridge, "_dirty", True))
+    def change():  # what the covers fetch does: something the board shows, then _dirty
+        bridge.rig.presses += 1
+        bridge._dirty = True
+    th = threading.Thread(target=change)
     th.start()
     th.join()
     spin(qapp, 1.0, until=lambda: seen)

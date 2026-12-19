@@ -240,7 +240,9 @@ def test_the_capture_cuts_out_a_pass(tmp_path):
                    "time.sleep(5)\n")
     import sys
     c = pc.Capture([sys.executable, str(gen)])
-    t_start = time.monotonic()
+    while not c._chunks:  # Python's start (seconds on a busy machine, in parallel with other tests)
+        time.sleep(0.005)
+    t_start = c._chunks[0][0] - 0.1  # its first chunk, 0.1 s of ramp, arrived just now
     time.sleep(2.3)
     x = c.between(t_start + 0.5, t_start + 1.0)
     c.close()

@@ -36,13 +36,13 @@ needs_srt = pytest.mark.skipif(not shutil.which("ffmpeg") or "srt" not in subpro
 
 
 @needs_srt
-def test_a_phone_stream_is_relayed_recorded_and_its_drop_noticed(tmp_path):
-    a = angles.SrtAngle("fretboard", 9911)
+def test_a_phone_stream_is_relayed_recorded_and_its_drop_noticed(tmp_path, udp_port):
+    a = angles.SrtAngle("fretboard", udp_port)
     a.open()
     time.sleep(0.5)
     phone = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi",
                               "-i", "testsrc2=size=1080x1920:rate=30", "-c:v", "libx264", "-preset", "ultrafast",
-                              "-g", "30", "-f", "mpegts", "srt://127.0.0.1:9911?mode=caller&latency=200000"],
+                              "-g", "30", "-f", "mpegts", f"srt://127.0.0.1:{udp_port}?mode=caller&latency=200000"],
                              stdin=subprocess.DEVNULL)
     try:
         time.sleep(2)

@@ -3,12 +3,28 @@
 Sections, the pass log and Takes are tmp too: never ~/Projects/shorts/records or ~/Music/fcb-rig/shorts."""
 
 import os
+import socket
+from pathlib import Path
 
 import pytest
 
 # The rig's host is the owner's choice (~/Music/fcb-rig/host): tests run against the default, rigd,
 # whatever is chosen on this machine. rig_host reads it once, at import, so before any test imports it.
 os.environ["RIG_HOST"] = "rigd"
+
+
+TESTS = Path(__file__).resolve().parent
+
+
+def pytest_xdist_auto_num_workers(config):
+    """pyproject's `-n auto` (D98): the whole suite on half the cores (at most 8; the rig and other
+    work keep the rest). A file or a test named on the command line runs in-process, where starting
+    workers would cost more than it saves. PYTEST_WORKERS=N sets it; `-n N` on the command line wins."""
+    if n := os.environ.get("PYTEST_WORKERS"):
+        return int(n)
+    if any(Path(a.split("::")[0]).resolve() != TESTS for a in config.args):
+        return 0
+    return max(2, min(8, (os.cpu_count() or 2) // 2))
 
 
 @pytest.fixture(autouse=True)
@@ -39,3 +55,12 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     import studio
     monkeypatch.setattr(practice, "SECTION", base / "shorts" / "section.json")
     monkeypatch.setattr(studio, "RECORDS", base / "records")
+
+
+@pytest.fixture
+def udp_port():
+    """A free UDP port on localhost (SRT runs on UDP): tests in parallel, or another checkout's run,
+    never share one."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
