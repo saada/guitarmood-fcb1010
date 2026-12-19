@@ -5312,3 +5312,7 @@ D93–D96 made every panel fit every window, but four things were still built fo
   come from agent D.
 - No rig, no display, and nothing of the owner's touched: no GuitarMood or rig was running (pgrep at
   start).
+
+## D97 — the rig's latency: the guitar from the raw capture port, quantum 256 on rigd, knobs heard while they turn, rigd's event-driven main loop
+
+(In progress on this branch: question, method and numbers land here with the CSVs in `d97/`.)

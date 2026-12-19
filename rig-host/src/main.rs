@@ -330,6 +330,25 @@ fn link(c: &jack::Client, a: &str, b: &str) {
     }
 }
 
+/// The guitar into `dests` from the first candidate port that links (D97: the interface's raw
+/// capture channel, else the split source a quantum behind it). Only one is ever linked: two
+/// would sum the guitar with itself a quantum late. -> the port used.
+fn link_guitar<'a>(c: &jack::Client, candidates: &[&'a str], dests: &[&str]) -> Option<&'a str> {
+    for (i, port) in candidates.iter().enumerate() {
+        if c.connect_ports_by_name(port, dests[0]).is_err() {
+            eprintln!("rigd: guitar port {port} didn't link{}", if i + 1 < candidates.len() { ", trying the next" } else { "" });
+            continue;
+        }
+        for d in &dests[1..] {
+            link(c, port, d);
+        }
+        println!("rigd: guitar from {port}{}", if i == 0 { "" } else { " (fallback)" });
+        return Some(port);
+    }
+    eprintln!("rigd: no guitar port linked ({})", candidates.join(", "));
+    None
+}
+
 /// What GuitarMood reads when it joins a running rig: which session plugins are on, the inserts'
 /// switches, and the recorder. Each a flag the audio threads keep up to date.
 struct Status {
@@ -427,7 +446,6 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         link(bus.as_client(), "rigd-bus:out_l", &cfg.out_ports[0]);
         link(bus.as_client(), "rigd-bus:out_r", &cfg.out_ports[1]);
     }
-    link(bus.as_client(), &cfg.guitar_port, "rigd-bus:di");
 
     if verbose {
         println!("rigd: rigd-front");
@@ -444,7 +462,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         block,
     };
     let front = front_client.activate_async((), handler)?;
-    link(front.as_client(), &cfg.guitar_port, "rigd-front:in");
+    link_guitar(front.as_client(), &cfg.guitar_candidates(), &["rigd-front:in", "rigd-bus:di"]);
 
     let mut plugins = vec![];
     let mut clients = vec![];

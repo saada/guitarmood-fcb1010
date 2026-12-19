@@ -78,8 +78,11 @@ def chains(xml):
     return out
 
 
-def config(out):
+def config(out, guitar=None):
+    """guitar: the guitar's JACK ports, best first (qtractor_rig.guitar_ports(): the raw capture
+    channel, then the split source). rigd links the first it can (D97)."""
     out.mkdir(parents=True, exist_ok=True)
+    guitar = qr.guitar_ports() if guitar is None else guitar
     tails = qr.build_tails()
     lv2 = chains(qr.session_xml(tails))
     instances = []
@@ -98,7 +101,8 @@ def config(out):
         })
     return {
         "plugin": str(qr.TONE3000_CLAP),
-        "guitar_port": f"{qr.GUITAR[0]}:{qr.GUITAR[1]}",
+        "guitar_port": ":".join(guitar[0]),
+        "guitar_ports": [":".join(g) for g in guitar],
         "out_ports": [f"{qr.OUTPUT}:playback_FL", f"{qr.OUTPUT}:playback_FR"],
         "seq_client": "rigd",  # the router finds it by name (rig_host.MIDI_DEST)
         "record_dir": str(qr.SESSION_DIR),  # takes land where Qtractor's did (practice.py, render.py)
@@ -118,6 +122,7 @@ def main(argv):
         print(f"{i['name']}: channel {i['channel'] + 1}, {len(i['tails'])} tails, state {Path(i['state']).stat().st_size} bytes,"
               f" pre {[s['label'] for s in i['pre']]}, post {[s['label'] for s in i['post']]}")
     print(f"front {[s['label'] for s in cfg['front']]}, bus {[s['label'] for s in cfg['bus']]}")
+    print(f"guitar: {' or '.join(cfg['guitar_ports'])}, the first rigd can link")
     print(f"wrote {out / 'config.json'}")
 
 
