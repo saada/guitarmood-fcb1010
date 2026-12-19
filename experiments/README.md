@@ -4783,6 +4783,124 @@ footer warnings and DROPS' newest rows come from pw-top and the journal), so tho
 between runs. The rules are geometry only: no contrast check, and a deliberately overlapped
 decoration would need `audit: "exempt"`. The Pedalboard's internals are left to its own rework.
 
+## D95 — The studio and tracking panels on the responsive primitives: STUDIO, PIPELINE, PROGRESS, GET STARTED, DROPS, CAMERAS
+
+**Question.** D93 measured the owner's "buttons beyond modals" and built the primitives, then moved only
+the board and HISTORY onto them. The studio and tracking panels still sized everything in `n * u`:
+STUDIO had 62 items off a 640x400 window, SAVE and SAVE & PRACTICE among them, PIPELINE's UPLOAD
+(PRIVATE) and CAMERAS' ✕ and SAVE needed scrolling, and every one of them set most text under 11 px on a
+half tile. Can the D93 recipe take all six to zero hard findings at every size, and look deliberate at
+each, not just pass?
+
+**Hypothesis.** The same floors (type, targets) plus a layout chosen per breakpoint (stack, pin, slide
+sideways, scroll) take every panel to 0 hard findings at all 10 sizes with no text under 11 px, and keep
+every feature, shortcut and objectName as it was.
+
+**Method.** I recorded the before on this branch's base (b14568d, main after D93) with
+`tools/layout_audit.py studio pipeline progress getstarted drops cameras` (the full matrix: 9 sizes and
+1920x1080 at QT_SCALE_FACTOR=2, offscreen, no rig, idle priority), then migrated the six and ran the same
+command on the result. `d95/tables.py BEFORE AFTER` writes `d95/{before,after}-summary.csv`,
+`d95/rules.csv` (findings by rule) and `d95/type.csv` (the smallest and median text on top, per panel and
+size, from the renders). I read every contact sheet, and rendered STUDIO with a Section loaded
+(`GUITARMOOD_STUDIO_SECTION`, so the markers and their tags show) and PROGRESS in two very tall windows
+(1440x2000, 760x1700) to see the whole scroll, which the matrix only sees the top of. No QML warnings
+(binding loops, type errors) from any of the six at 640x400, 960x1080, 1920x540 and 2560x1440. The
+GuitarMood suite passes (679 tests), with the six now in `audit/run.py MIGRATED`.
+
+**What changed, by breakpoint.**
+- *STUDIO* (a full-window view): with 1100 px or more, the songs are a column on the left (a UiList);
+  narrower, they're a strip of chips along the top that slides sideways, each with its Backing's state
+  as a dot and Demucs' progress as a line, beside + ADD SONG and Close. The song's title stays at the top,
+  and the name box, BACKING REMOVES and SAVE / SAVE & PRACTICE / DELETE stay pinned at the foot: one line
+  with room, else the name with the SAVE buttons and BACKING REMOVES under them, so SAVE is on screen at
+  every size. Between them, the Sections, waveform, ruler, transport, exact markers and Ask Claude take
+  the spare height with the waveform growing into it when they fit, and scroll with the waveform at its
+  minimum (110 to 200 px) when they don't. 1920x540 fits without scrolling; 640x400 and 800x500 scroll.
+  HEAR goes beside the transport with room and under it without; the marker cards are a UiGrid (3, 2
+  or 1 across), each with its caption over its time and buttons. On the waveform, FIRST NOTE's tag
+  reaches right into the Section and END's left, kept inside the waveform (END's drops a row when the
+  Section is too short in view for both); the other Sections' names sit a row lower, as solid pills with
+  a touch-tall grip; the legend moved into the ruler, off the wave.
+- *PIPELINE*: a UiModal. The lane chips wrap under the title with room; on a short or narrow window they
+  are one line that slides sideways and shows only the lanes with songs. NEXT UP is pinned over the
+  list, so its button never scrolls away. The cards are a UiGrid (one across on a half tile, two from
+  about 1,050 px of card), each card's button at its foot, right-aligned and level across a row. A card narrower than
+  460 px shows a smaller cover and puts its stage under the title.
+- *PROGRESS*: a UiModal with a scrolling body. Tiles in UiGrids (three or four across, fewer when
+  narrow). The personal bests are a table that puts each Section's two facts under its name on a card
+  under 860 px. The three charts sit in a row on a card over 900 px and one under the other below.
+  ProgressChart is on the tokens: axis text in Ui.caption (it was 10·u px, 7 px on a half tile), a left
+  gutter as wide as the widest y label, day labels thinned to what fits, the newest day's label kept whole,
+  and the plot 130 to 220 px tall with the window (it was 150·u).
+- *GET STARTED*: a UiModal with the count in the subtitle and the progress bar under the title. The steps
+  are a UiGrid (two across with room), each step's button beside its text, or under it on a card under
+  440 px. HIDE THE CHIP (FOR GOOD) / SHOW THE CHIP moved to the footer with its explanation, so it never
+  scrolls away (same calls, same cases). A short window drops the long paragraphs.
+- *DROPS*: a UiModal with a UiList, like HISTORY. Right now's four states are chips in the tools row
+  (one line on a short window, each eliding its detail). A row keeps its kind and time in a left column,
+  and puts them on one line over the text on a narrow window. Clear log is a footer action.
+- *CAMERAS*: a UiModal that hugs its content (fitContent). + PHONE and the USB cameras are in the tools
+  row, SAVE in the footer (always on screen), and the cards are a UiGrid (up to four across). A preview is
+  never taller than 0.42 of the window; a wide, short card (1920x540) puts it beside the controls instead,
+  at 0.6 of the window.
+- *Shared*: PIPELINE, PROGRESS and CAMERAS set UiModal's `dismissOnScrim` (D96), so a click on the dimmed
+  board closes them, as before. No new UiModal property: D95's own `closeOnScrim` did the same thing and
+  was folded into it when rebasing onto D96.
+- *Exemptions*: two, both `audit: ["action-hidden"]` with the reason in the code: a pipeline card's own
+  button (UPLOAD (PRIVATE), …) and a camera card's ✕. Each scrolls with its card; the panel's own actions
+  (NEXT UP, SAVE, Close) are pinned.
+
+**Result.** Hard findings per size, before → after (`d95/before-summary.csv`, `d95/after-summary.csv`):
+
+| panel | 640x400 | 800x500 | 960x1080 | 1024x640 | 1280x800 | 1920x540 | 1440x900 | 1920x1080 | 2560x1440 | 1920x1080@2x | hard | soft | score |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| studio | 83 → 0 | 128 → 0 | 110 → 0 | 126 → 0 | 109 → 0 | 121 → 0 | 49 → 0 | 7 → 0 | 2 → 0 | 7 → 0 | 742 → 0 | 30 → 0 | 22 → 100 |
+| pipeline | 21 → 0 | 114 → 0 | 96 → 0 | 113 → 0 | 96 → 0 | 98 → 0 | 51 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 589 → 0 | 38 → 0 | 28 → 100 |
+| progress | 12 → 0 | 93 → 0 | 92 → 0 | 92 → 0 | 92 → 0 | 92 → 0 | 13 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 486 → 0 | 15 → 0 | 36 → 100 |
+| drops | 15 → 0 | 92 → 0 | 97 → 0 | 84 → 0 | 75 → 0 | 63 → 0 | 12 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 438 → 0 | 2 → 0 | 36 → 100 |
+| cameras | 7 → 0 | 69 → 0 | 68 → 0 | 68 → 0 | 68 → 0 | 68 → 0 | 59 → 0 | 3 → 0 | 3 → 0 | 3 → 0 | 416 → 0 | 37 → 0 | 29 → 100 |
+| getstarted | 1 → 0 | 74 → 0 | 55 → 0 | 72 → 0 | 55 → 0 | 64 → 0 | 10 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 331 → 0 | 14 → 0 | 43 → 100 |
+
+- Before, 2,216 of the 3,002 hard findings were font-small and 683 small-target (`d95/rules.csv`); the
+  rest were STUDIO's 62 off-window, 28 clipped (22 in STUDIO), 7 text-overflow, 5 action-hidden and
+  1 overlap. After: none of any rule, hard or soft, at any size. 116 info findings remain: names cut short with "…"
+  (long Section names in chips and buttons, long song titles), which is what elide is for.
+- The smallest / median text on top, px, before → after (`d95/type.csv`; the same in every panel because
+  every panel now draws from the one type scale, and before from the one `u`):
+
+| panel | 640x400 | 960x1080 | 1920x540 | 1440x900 | 2560x1440 |
+|---|---|---|---|---|---|
+| studio | 10 / 12 → 11 / 12 | 8 / 9 → 11 / 12 | 7 / 9 → 11 / 12 | 9 / 11 → 12 / 13 | 16 / 19 → 19 / 21 |
+| pipeline | 10 / 12 → 11 / 12 | 8 / 9 → 11 / 12 | 7 / 9 → 11 / 12 | 9 / 11 → 12 / 13 | 16 / 19 → 19 / 21 |
+| progress | 10 / 12 → 11 / 13 | 8 / 9 → 11 / 13 | 7 / 9 → 11 / 13 | 9 / 11 → 12 / 14 | 16 / 19 → 19 / 22 |
+| drops | 10 / 12 → 11 / 12 | 8 / 9 → 11 / 12 | 7 / 9 → 11 / 12 | 9 / 11 → 12 / 13 | 16 / 19 → 19 / 21 |
+| cameras | 11 / 11 → 11 / 12 | 9 / 9 → 11 / 12 | 8 / 8 → 11 / 12 | 10 / 10 → 12 / 13 | 17 / 17 → 19 / 21 |
+| getstarted | 10 / 12 → 11 / 12 | 8 / 9 → 11 / 12 | 7 / 9 → 11 / 12 | 9 / 11 → 12 / 13 | 16 / 19 → 19 / 21 |
+
+- Two layout traps, found by eye and by the warnings, now noted in the code where they bite: a
+  GridLayout whose children don't stretch is only as wide as they are even with `Layout.fillWidth`, so a
+  "does it fit on one line" test must read a width from outside it (STUDIO's transport); and a card that
+  decides its own form from its own width flips while its grid is still laying out, which left a
+  two-line wrap outside its card at 1440x900, so the form is decided from the grid's width (GET STARTED,
+  PIPELINE). STUDIO's "does the middle fit" is checked after layout (`Qt.callLater`), because as a binding
+  it looped through the scroll area's implicit height.
+
+**Conclusion.** The recipe holds for big panels as well as small: 3,002 hard and 136 soft findings to 0
+and 0, every panel 100 at every size, nothing under 11 px, and SAVE, NEXT UP and Close always on screen.
+What made STUDIO work at 640x400 isn't shrinking: it's pinning what you act with (title, SAVE) and letting
+what you look at (the waveform and its controls) scroll, then giving the waveform every spare pixel on a
+big screen. Next in D93's order: takes, shorts, short and short-confirm, film, then the others' share.
+
+**Not measured.** As D93: offscreen sizes and QT_SCALE_FACTOR=2 stand in for Hyprland tiles and a 4K
+panel (no fractional scale), and the owner's eye and touch are still to come. The matrix renders each
+panel at the top of its scroll, so below the fold only the rules' geometry and my two tall renders saw
+it. The fixture has one Section loaded in STUDIO only on request, no guitar envelope (so the legend wasn't
+rendered in the matrix), no running Claude ask, and no Backing in progress (the strip's progress line and
+CANCEL BACKING weren't rendered). DROPS' rows and the status chips come from this machine's live pw-top
+and journal, so their text differs between the two runs; the counts compare like for like in rules,
+not in rows. Hover (the charts' tooltips) and drag (the markers) weren't
+exercised; their code paths only changed in sizes.
+
 ## D96 — the rest of GuitarMood's panels and the Pedalboard's insides, on D93's primitives
 
 **Question.** D93 built the yardstick and the primitives, and moved the board, HISTORY and the setlist.
