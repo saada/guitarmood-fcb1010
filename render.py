@@ -91,6 +91,12 @@ XFADE_S = 0.05      # equal-power crossfade over each join and the loop seam
 # the bottom and right are the larger of the organic measurements, the left and top Google's ad template)
 SAFE = {"left": 48, "top": 288, "right": 192, "bottom": 480}
 TAB_FONT = "Noto Sans Mono"
+# D104: legible on a phone. D101 drew 44 px digits at 1080 wide (about 16 px on a 390 px phone screen, digits
+# ~11 px tall) on all seven strings at a 78 %-opaque strip. Now: bigger digits, only the strings the
+# notes use (never fewer than TAB_MIN_STRINGS), about TAB_BARS bars on screen, a near-opaque plate.
+TAB_DIGIT_PX, TAB_GAP, TAB_MIN_STRINGS = 92, 98, 4
+TAB_BARS = 1.25
+TAB_PPS = (220, 760)
 PREFER = {"fretboard": ("fretboard", "picking", "wide"), "picking": ("picking", "fretboard", "wide"),
           "wide": ("wide", "fretboard", "picking")}
 
@@ -1053,51 +1059,76 @@ def _ass_text(text):
     return str(text).replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def tab_layout(size=None):
+def tab_strings(notes):
+    """The strings the tab draws (D104): the span the notes use, at least TAB_MIN_STRINGS (widened toward
+    the low strings), so a riff on four strings gets four lines and bigger digits instead of seven."""
+    used = sorted({int(n.get("string") or 0) for n in notes if 1 <= int(n.get("string") or 0) <= 7})
+    if not used:
+        return list(range(1, 8))
+    lo, hi = used[0], used[-1]
+    while hi - lo + 1 < TAB_MIN_STRINGS:
+        if hi < 7:
+            hi += 1
+        elif lo > 1:
+            lo -= 1
+        else:
+            break
+    return list(range(lo, hi + 1))
+
+
+def tab_layout(size=None, strings=None):
     """Where the tab strip sits in the frame: inside SAFE (scaled to `size`), its bottom on the safe
-    area's bottom. -> {"x0", "x1", "y0", "y1", "rows" (y of strings 1..7), "x_left", "x_right", "x_now",
-    "font", "gap", "bar_y", "bar_h", "caption_y", "k"}."""
+    area's bottom, one line per string in `strings` (default all seven; tab_strings picks the span the
+    notes use). -> {"x0", "x1", "y0", "y1", "rows" (y of each shown string, in order), "strings",
+    "x_left", "x_right", "x_now", "font", "gap", "bar_y", "bar_h", "caption_y", "k"}."""
     w, h = size or SIZE
     k = w / 1080
-    gap, font, pad, bar_h = 44 * k, 44 * k, 28 * k, 10 * k
+    strings = list(strings or range(1, 8))
+    gap, font, pad, bar_h = TAB_GAP * k, TAB_DIGIT_PX * k, 40 * k, 12 * k
     x0, x1 = SAFE["left"] * k, w - SAFE["right"] * k
     y1 = h - SAFE["bottom"] * k
-    y0 = y1 - (6 * gap + 2 * pad + bar_h + 12 * k)
-    rows = [y0 + pad + i * gap for i in range(7)]
-    x_left = x0 + 52 * k
-    x_right = x1 - 16 * k
-    return {"k": k, "x0": x0, "x1": x1, "y0": y0, "y1": y1, "rows": rows, "x_left": x_left, "x_right": x_right,
-            "x_now": x_left + 0.24 * (x_right - x_left), "font": font, "gap": gap, "bar_h": bar_h,
-            "bar_y": y1 - bar_h - 8 * k, "caption_y": y0 - 12 * k}
+    y0 = y1 - ((len(strings) - 1) * gap + 2 * pad + bar_h + 14 * k)
+    rows = [y0 + pad + i * gap for i in range(len(strings))]
+    x_left = x0 + 84 * k
+    x_right = x1 - 20 * k
+    return {"k": k, "x0": x0, "x1": x1, "y0": y0, "y1": y1, "rows": rows, "strings": strings, "x_left": x_left,
+            "x_right": x_right, "x_now": x_left + 0.22 * (x_right - x_left), "font": font, "gap": gap, "bar_h": bar_h,
+            "bar_y": y1 - bar_h - 10 * k, "caption_y": y0 - 14 * k}
 
 
-def tab_speed(notes, lay):
-    """Pixels per second, so two notes on one string never touch (the 10th percentile of the gaps
-    between a string's notes gets 1.4 fret widths), within 170-460 px/s at 1080 wide."""
+def tab_speed(notes, lay, bar_s=None):
+    """Pixels per second: fast enough that two notes on one string never touch (the 10th percentile of
+    the gaps between a string's notes gets 1.4 fret widths) and that the strip shows about TAB_BARS bars
+    (bar_s: a bar's length; D104: fewer notes at a time, bigger), within TAB_PPS px/s at 1080 wide."""
     import numpy as np
     gaps = []
     for st in range(1, 8):
         ts = sorted(float(n["t"]) for n in notes if n.get("string") == st)
         gaps += [b - a for a, b in zip(ts, ts[1:]) if b - a > 0.01]
     k = lay["k"]
-    if not gaps:
-        return 260 * k
-    need = 1.4 * 1.2 * lay["font"] / max(float(np.percentile(gaps, 10)), 1e-3)
-    return float(min(460 * k, max(170 * k, need)))
+    lo, hi = TAB_PPS[0] * k, TAB_PPS[1] * k
+    need = 1.4 * 1.2 * lay["font"] / max(float(np.percentile(gaps, 10)), 1e-3) if gaps else 0.0
+    if bar_s and bar_s > 0:
+        need = max(need, (lay["x_right"] - lay["x_left"]) / (TAB_BARS * bar_s))
+    if not need:
+        return 300 * k
+    return float(min(hi, max(lo, need)))
 
 
-def tab_ass(notes, segments, duration, caption, sub="", size=None, loop=False):
+def tab_ass(notes, segments, duration, caption, sub="", size=None, loop=False, bar_s=None):
     """The tab strip as an ASS script (libass burns it in): a dark strip with the seven strings
     (e B G D A E B), each note's fret scrolling right to left through a now-line (gold as it's
     played, then grey), the song and artist over it and a progress bar under it. notes: [{"t" (Section
     time), "string" 1-7, "fret", "tech"}]; segments: the cut's (out, src, len): a note is drawn where
     the Short plays it (once per segment that holds it), so the next segment's notes scroll in
     before its cut; loop: the hook's notes scroll in before the end too, and the last notes trail
-    out at the start. -> (script text, {"events", "px_per_s"})."""
+    out at the start. bar_s: a bar's length, so the strip shows about TAB_BARS bars (D104). Only the
+    strings the notes use are drawn (tab_strings). -> (script text, {"events", "px_per_s", "strings",
+    "layout"})."""
     w, h = size or SIZE
-    lay = tab_layout(size)
+    lay = tab_layout(size, tab_strings(notes))
     k = lay["k"]
-    pps = tab_speed(notes, lay)
+    pps = tab_speed(notes, lay, bar_s)
     ahead, behind = (lay["x_right"] - lay["x_now"]) / pps, (lay["x_now"] - lay["x_left"]) / pps
     white, gold, grey, red = (245, 245, 245), (255, 200, 40), (150, 150, 150), (255, 77, 77)
     head = f"""[Script Info]
@@ -1110,10 +1141,10 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Draw,{TAB_FONT},20,{_ass_color(white)},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 255)},0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
-Style: Fret,{TAB_FONT},{lay['font']:.1f},{_ass_color(white)},{_ass_color(white)},{_ass_color((16, 16, 20), 0x10)},{_ass_color((0, 0, 0), 255)},-1,0,0,0,100,100,0,0,3,{3 * k:.1f},0,5,0,0,0,1
-Style: Name,{TAB_FONT},{0.72 * lay['font']:.1f},{_ass_color((170, 170, 170))},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 255)},-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
-Style: Caption,{TAB_FONT},{50 * k:.1f},{_ass_color(white)},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 0x40)},-1,0,0,0,100,100,0,0,1,{3.5 * k:.1f},{1.5 * k:.1f},1,0,0,0,1
-Style: Sub,{TAB_FONT},{36 * k:.1f},{_ass_color((255, 210, 90))},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 0x40)},-1,0,0,0,100,100,0,0,1,{3 * k:.1f},0,1,0,0,0,1
+Style: Fret,{TAB_FONT},{lay['font']:.1f},{_ass_color(white)},{_ass_color(white)},{_ass_color((6, 6, 10), 0x00)},{_ass_color((0, 0, 0), 255)},-1,0,0,0,100,100,0,0,3,{2 * k:.1f},0,5,0,0,0,1
+Style: Name,{TAB_FONT},{0.62 * lay['font']:.1f},{_ass_color((205, 205, 205))},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 255)},-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: Caption,{TAB_FONT},{64 * k:.1f},{_ass_color(white)},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 0x40)},-1,0,0,0,100,100,0,0,1,{4 * k:.1f},{1.5 * k:.1f},1,0,0,0,1
+Style: Sub,{TAB_FONT},{48 * k:.1f},{_ass_color((255, 210, 90))},{_ass_color(white)},{_ass_color((0, 0, 0))},{_ass_color((0, 0, 0), 0x40)},-1,0,0,0,100,100,0,0,1,{3 * k:.1f},0,1,0,0,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1125,11 +1156,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ev.append(f"Dialogue: {layer},{_ass_time(0)},{end},Draw,,0,0,0,,{{\\an7\\pos({x:.1f},{y:.1f})\\1c{_ass_color(color)[4:]}"
                   f"\\1a&H{alpha:02X}&{extra}\\p1}}m 0 0 l {rw:.1f} 0 {rw:.1f} {rh:.1f} 0 {rh:.1f}{{\\p0}}")
     x0, x1, y0, y1 = lay["x0"], lay["x1"], lay["y0"], lay["y1"]
-    rect(x0, y0, x1 - x0, y1 - y0, (10, 10, 14), 0x38)
-    for i, y in enumerate(lay["rows"]):
-        rect(lay["x_left"] - 6 * k, y - k, lay["x_right"] - lay["x_left"] + 12 * k, 2 * k, (200, 200, 200), 0x70, 1)
-        ev.append(f"Dialogue: 2,{_ass_time(0)},{end},Name,,0,0,0,,{{\\an5\\pos({x0 + 24 * k:.1f},{y:.1f})}}{'eBGDAEB'[i]}")
-    rect(lay["x_now"] - 2.5 * k, y0 + 8 * k, 5 * k, lay["rows"][-1] - y0 + 10 * k, red, 0x10, 4)
+    rect(x0, y0, x1 - x0, y1 - y0, (8, 8, 12), 0x12)  # near-opaque: the digits read over any picture (D104)
+    row = {st: y for st, y in zip(lay["strings"], lay["rows"])}
+    for st, y in row.items():
+        rect(lay["x_left"] - 8 * k, y - 1.5 * k, lay["x_right"] - lay["x_left"] + 16 * k, 3 * k, (225, 225, 225), 0x50, 1)
+        ev.append(f"Dialogue: 2,{_ass_time(0)},{end},Name,,0,0,0,,{{\\an5\\pos({x0 + 38 * k:.1f},{y:.1f})}}{'eBGDAEB'[st - 1]}")
+    # the now-line under the frets (D104): the note being played reads whole, on its own box
+    rect(lay["x_now"] - 3 * k, y0 + 10 * k, 6 * k, lay["rows"][-1] - y0 + 14 * k, red, 0x10, 2)
     bx0, bx1, by, bh = x0 + 10 * k, x1 - 10 * k, lay["bar_y"], lay["bar_h"]
     rect(bx0, by, bx1 - bx0, bh, (255, 255, 255), 0xB0, 1)
     rect(bx0, by, bx1 - bx0, bh, red, 0, 2,
@@ -1152,7 +1185,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if b - a < 0.02:
             continue
         x = lambda u: lay["x_now"] + (un - u) * pps  # noqa: E731
-        y = lay["rows"][st - 1]
+        y = row[st]
         cross = int(round((un - a) * 1000))
         tags = f"\\an5\\move({x(a):.1f},{y:.1f},{x(b):.1f},{y:.1f})"
         if 0 <= cross <= (b - a) * 1000:
@@ -1162,7 +1195,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             tags += f"\\1c{_ass_color(grey)[4:]}"
         ev.append(f"Dialogue: 3,{_ass_time(a)},{_ass_time(b)},Fret,,0,0,0,,{{{tags}}}{fret}{_ass_text(n.get('tech') or '')}")
         n_ev += 1
-    return head + "\n".join(ev) + "\n", {"events": n_ev, "px_per_s": round(pps, 1)}
+    return head + "\n".join(ev) + "\n", {"events": n_ev, "px_per_s": round(pps, 1), "strings": lay["strings"],
+                                          "layout": {k_: round(v, 1) for k_, v in lay.items() if k_ not in ("rows", "strings")}}
 
 
 def tab_for(info, tl, grid, opts, warnings):
@@ -1199,8 +1233,10 @@ def tab_for(info, tl, grid, opts, warnings):
         caption, sub = f"{m['song']} · {m['artist']}", (m.get("part") or "")
     except Exception:  # noqa: BLE001 - untagged Records still get a tab, captioned with the Section's name
         pass
+    diffs = sorted(b - a for a, b in zip(bars, bars[1:]) if b - a > 0.2)
     return {"notes": notes, "caption": caption, "sub": sub, "bars": max(1, len(bars)),
-            "verified": min(len(verified), max(1, len(bars))), "song_id": song_id}
+            "verified": min(len(verified), max(1, len(bars))), "song_id": song_id,
+            "bar_s": round(diffs[len(diffs) // 2], 3) if diffs else None}
 
 
 # ---------------------------------------------------------------- the encode
@@ -1288,7 +1324,7 @@ def _thumb(d, tl, shots, angles, master, work, at=None, out=None, segments=None)
 def _wait_rig(rig_live, poll, progress, at):
     while rig_live():
         progress(at, "paused: the rig is live")
-        time.sleep(poll)
+        studio.nap(poll)  # GuitarMood's "done for today" wakes it at once (D104)
 
 
 def render(take_dir, progress=lambda f, note="": None, rig_live=studio.rig_live, poll=5.0, cuts=False):
@@ -1505,11 +1541,11 @@ def _make(d, tl, cut, tab, angles, info, work, cache, progress, rig_live, poll, 
     overlay, tab_rep = None, None
     if tab:
         text, rep = tab_ass(tab["notes"], cut["segments"], cut["duration"], tab["caption"], tab.get("sub", ""),
-                            loop=cut["kind"] == "hook")
+                            loop=cut["kind"] == "hook", bar_s=tab.get("bar_s"))
         overlay = work / f"{Path(out_name).stem}.ass"
         overlay.write_text(text)
         tab_rep = {**rep, "caption": tab["caption"], "sub": tab.get("sub", ""), "bars": tab["bars"],
-                   "verified": tab["verified"], "layout": {k: round(v, 1) for k, v in tab_layout().items() if k != "rows"}}
+                   "verified": tab["verified"]}
     path, used = _encode(d, tl, cut["shots"], angles, master, work, progress, rig_live, poll, cut["duration"], overlay,
                          out_name)
     return path, used, tab_rep

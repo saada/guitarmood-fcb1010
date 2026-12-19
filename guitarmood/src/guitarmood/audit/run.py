@@ -65,6 +65,7 @@ MIGRATED = {
     "pitch": [],
     "doctor": [],  # DOCTOR (audit #11): one cause, one fix, the chain, what was checked
     "doctor-stop": [],  # the board under the doctor's stage banner
+    "done-finishing": [], "done-recap": [],  # D104: DONE FOR TODAY's queue and the session recap (SessionRecap.qml)
 }
 
 

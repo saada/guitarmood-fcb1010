@@ -1,0 +1,9 @@
+version,case,width,digit_px,font_px,strings,strip_top,strip_bottom,strip_left,strip_right,px_per_s,seconds_on_strip,inside_safe,png
+before,riff-4-strings,1080,19,44.0,7,1098.0,1440.0,48.0,888.0,170.0,4.94,True,before-riff-4-strings.png
+before,riff-4-strings,390,7,15.9,7,396.2,519.7,17.3,320.7,170.0,4.94,True,before-riff-4-strings@390.png
+after,riff-4-strings,1080,41,92.0,4,1040.0,1440.0,48.0,888.0,294.4,2.85,True,after-riff-4-strings.png
+after,riff-4-strings,390,15,33.2,4,375.2,519.7,17.3,320.7,294.4,2.85,True,after-riff-4-strings@390.png
+before,run-7-strings,1080,19,44.0,7,1098.0,1440.0,48.0,888.0,170.0,4.94,True,before-run-7-strings.png
+before,run-7-strings,390,7,15.9,7,396.2,519.7,17.3,320.7,170.0,4.94,True,before-run-7-strings@390.png
+after,run-7-strings,1080,41,92.0,7,746.0,1440.0,48.0,888.0,294.4,2.85,True,after-run-7-strings.png
+after,run-7-strings,390,15,33.2,7,269.1,519.7,17.3,320.7,294.4,2.85,True,after-run-7-strings@390.png

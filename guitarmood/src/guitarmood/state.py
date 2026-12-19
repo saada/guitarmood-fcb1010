@@ -177,7 +177,8 @@ def learn_view(shorts):
         "best": (last or {}).get("best") or "",
         "cleanRun": clean_run(passes, need, bool(co.get("trainer"))), "cleanNeed": need, "trainer": bool(co.get("trainer")),
         "passes": len(passes),
-        "plan": pst.get("state") or "", "step": step.get("title", ""),
+        "plan": pst.get("state") or "", "step": ("● REC · " if step.get("mock") else "") + step.get("title", ""),
+        "rec": bool(step.get("mock")),  # TODAY'S PLAN's MOCK TAKE: under the Take's rule, the REC light on (D104)
         "stepNo": (pst.get("step") or 0) + 1 if going else 0, "steps": len(steps),
         "endsAt": pst.get("ends_at"), "leftS": pst.get("left_s"), "counting": bool(pst.get("counting")),
         "said": shorts.get("text") or "",

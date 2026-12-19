@@ -14,13 +14,19 @@ off, and target minutes):
                   whole passes at a speed already played, so the ranking can start.
   3. SPEED LADDER the main Section whole, the trainer on (3 clean in a row: +5 %), from its best clean
                   speed. Never clean yet: 10 % under the slowest it was played at (D71's rule).
-  4. PERFORM      one whole pass at the best clean speed, decided when the step starts (so today's
-                  ladder counts). At full speed it's a Take (SW4's: it waits for SW4 keep or SW5
-                  discard, never kept on its own). A Take always plays at full speed, so under it this
-                  is one scored pass.
+  4. MOCK TAKE    (kind "perform") one whole pass at the best clean speed, decided when the step starts
+                  (so today's ladder counts), played under the Take's rule: one attempt, the trainer
+                  off, the stage's REC light on, and its score logged as a take ("take": "mock" in the
+                  pass log, D104), so PROGRESS can chart the gap between practice and take scores. At
+                  full speed it's a real Take, filmed (SW4's: it waits for SW4 keep or SW5 discard, never
+                  kept on its own). A Take always plays at full speed, so under it this is one scored pass.
   5. REVIEW       optional: the Section played longest ago (LATELY days or more, or a filmed song's
                   not played today: D75), else one never played, at a speed it's comfortable at.
-A brand-new user (no passes) gets FIRST PASSES at 50 %, a SPEED LADDER from there and a PERFORM pass;
+Guards (D104, market idea 16): after DAYS_OFF days or more without a pass, an optional EASE BACK IN
+step comes first (the warm-up's Section, 20 % under its usual comfort speed, trainer off; NEXT skips
+it), and a jump in practice minutes (load_guard: the last 7 days against the 3 weeks before, or today
+against a usual day) is said on the plan card in plain words. Neither ever blocks the plan.
+A brand-new user (no passes) gets FIRST PASSES at 50 %, a SPEED LADDER from there and a MOCK TAKE pass;
 no Section at all, a pointer to GET STARTED. The main Section is the one practised last; with the
 TRACK PIPELINE's hints (D75), among that day's the song closest to its gate, and never a filmed song's.
 
@@ -35,7 +41,7 @@ as clean (D72).
 
 import math
 import time
-from datetime import date
+from datetime import date, timedelta
 
 VERSION = 1
 SPEED_MIN, SPEED_MAX, SPEED_STEP, SPEED_START = 0.50, 1.00, 0.05, 0.50  # practice's (test_plan checks)
@@ -47,7 +53,15 @@ TARGET = 20.0         # minutes, the optional review included
 MINUTES = {"warmup": 3.0, "weak": 6.0, "find": 6.0, "review": 3.0, "first": 8.0}
 LADDER_MIN = 5.0      # the ladder fills the rest of TARGET, never under this
 TITLES = {"warmup": "WARM-UP", "weak": "WEAK SPOTS", "find": "FIND WEAK SPOTS", "ladder": "SPEED LADDER",
-          "perform": "PERFORM", "review": "REVIEW", "first": "FIRST PASSES"}
+          "perform": "MOCK TAKE", "review": "REVIEW", "first": "FIRST PASSES", "easein": "EASE BACK IN"}
+# the guards (D104): days off before EASE BACK IN; a load jump is the last 7 days' minutes at LOAD_RATIO x the
+# weekly average of the 3 weeks before (and at least LOAD_MIN_MIN), or today's at DAY_RATIO x the median
+# day played in the 4 weeks before (and at least DAY_MIN_MIN). Gentle numbers: a warning, never a block.
+DAYS_OFF = 3
+EASE = 0.20           # EASE BACK IN: this much under the warm-up Section's known speed
+EASE_MIN = 3.0
+LOAD_RATIO, LOAD_MIN_MIN = 1.5, 60.0
+DAY_RATIO, DAY_MIN_MIN = 2.0, 45.0
 
 
 def clamp(x):
@@ -144,6 +158,7 @@ def _step(kind, section, speed, why, loop=None, trainer=False, minutes=None, **e
     at = pct(st["speed"])
     if kind == "perform":  # decided when it starts (resolve_speed)
         at = f"best clean ({at})" if extra.get("clean") else "where the ladder ends"
+        st["mock"] = True  # D104: under the Take's rule, its score logged as a take
     elif kind == "ladder":
         at = f"from {at}"
     st.pop("clean", None)
@@ -193,6 +208,13 @@ def build(today, sections, passes, current=None, weak=None, target=TARGET, prior
         w = main_id
         sp = clamp(ms["slowest"] - COMFORT)
         why = f"10 % under the slowest you've played it ({pct(ms['slowest'])}), to settle in."
+    off = days_off(passes, day)
+    if off is not None and off >= DAYS_OFF:  # D104: back after days off, gently, before the warm-up
+        steps.append(_step("easein", by[w], clamp(sp - (EASE - COMFORT)),
+                           f"{off} days since your last pass: easy playing first, a notch under the warm-up's speed, "
+                           "the trainer off. Stop if anything aches; NEXT (SW5) skips it.",
+                           minutes=_minutes("easein", by[w], clamp(sp - (EASE - COMFORT)), EASE_MIN), optional=True,
+                           speed_from="fixed", guard=True))
     steps.append(_step("warmup", by[w], sp, why, speed_from="fixed"))
 
     # 2. weak spots: D71's drill exactly once the bars rank; until then, whole passes so they can
@@ -225,11 +247,12 @@ def build(today, sections, passes, current=None, weak=None, target=TARGET, prior
     # 4. perform: one whole pass at the best clean speed (decided when it starts); a Take at full speed
     perf_sp = ms["best_clean"] or lad
     take = perf_sp >= SPEED_MAX
-    why = ("One whole pass at your best clean speed, as a performance. " +
-           ("At full speed it's a Take: SW4 keeps it, SW5 discards it." if take else
-            "A Take records at full speed only, so this one is scored, not recorded.")) if ms["best_clean"] else \
-        ("One whole pass as a performance, at the speed the ladder reaches (no clean speed yet). "
-         "At full speed it's a Take: SW4 keeps it, SW5 discards it.")
+    why = ("One attempt at your best clean speed, under the Take's rule: trainer off, the REC light on, the "
+           "score logged as a take. " +
+           ("At full speed it's filmed, a real Take: SW4 keeps it, SW5 discards it." if take else
+            "A Take films at full speed only, so this one is scored, not filmed.")) if ms["best_clean"] else \
+        ("One attempt at the speed the ladder reaches (no clean speed yet), under the Take's rule: trainer "
+         "off, the REC light on, the score logged as a take. At full speed it's filmed: SW4 keeps it, SW5 discards it.")
     perform = _step("perform", main, perf_sp, why, passes=1, take=take, speed_from="perform", clean=bool(ms["best_clean"]),
                     minutes=_minutes("perform", main, perf_sp, at_least=0.5))
 
@@ -258,6 +281,7 @@ def build(today, sections, passes, current=None, weak=None, target=TARGET, prior
     ladder["minutes"] = _minutes("ladder", main, lad, max(LADDER_MIN, target - rest))
     steps += [ladder, perform] + ([review] if review else [])
     return _done({**base, "kind": "plan", "main": main_id, "main_name": main["name"], "steps": steps,
+                  "guards": guard_lines(passes, day),
                   "note": "" if ms["current"] else
                   "Your passes so far were scored under an older rule: they count as played, not as clean or best (D72)."})
 
@@ -267,7 +291,8 @@ def _first(base, main, target):
     first = _step("first", main, SPEED_START, f"Play along slowly: every pass is scored, and after {MIN_PASSES} your weak spots rank.",
                   minutes=_minutes("first", main, SPEED_START, max(MINUTES["first"], MIN_PASSES * pass_minutes(main, SPEED_START))),
                   speed_from="fixed")
-    perform = _step("perform", main, SPEED_START, "One whole pass as a performance, at the speed the ladder reaches.",
+    perform = _step("perform", main, SPEED_START, "One attempt at the speed the ladder reaches, under the Take's rule: "
+                    "trainer off, the REC light on, the score logged as a take.",
                     passes=1, speed_from="perform", minutes=_minutes("perform", main, SPEED_START, at_least=0.5))
     ladder = _step("ladder", main, SPEED_START, "The trainer: 3 clean passes in a row and it adds 5 %.", trainer=True,
                    speed_from="best_clean")
@@ -277,10 +302,89 @@ def _first(base, main, target):
 
 
 def _done(p):
+    p.setdefault("guards", [])
     for i, s in enumerate(p["steps"]):
         s["i"] = i
     p["minutes"] = round(sum(s["minutes"] for s in p["steps"]), 1)
     return p
+
+
+# ---------------------------------------------------------------- guards (D104): days off, load jumps
+def _as_date(d):
+    return d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
+
+
+def days_off(passes, today):
+    """Whole days since the last pass before `today` (None with no pass before it)."""
+    t0 = _as_date(today)
+    days = [p["day"] for p in passes if p.get("day") and p["day"] < t0.isoformat()]
+    if not days or any(p.get("day") == t0.isoformat() for p in passes):
+        return None if not days else 0  # played today already: not back from a break any more
+    return (t0 - date.fromisoformat(max(days))).days
+
+
+def minutes_by_day(passes):
+    out = {}
+    for p in passes:
+        if p.get("day"):
+            out[p["day"]] = out.get(p["day"], 0.0) + float(p.get("seconds") or 0.0) / 60.0
+    return out
+
+
+def load_guard(passes, today):
+    """A jump in practice minutes, from the pass log's seconds (what Practice scored: a floor on the time
+    played). week: the last 7 days (today in) against the weekly average of the 21 days before, once
+    there are 14 days of history before the week; day: today against the median day played in the 28
+    days before. -> {"week": {...} or None, "day": {...} or None, "warn": bool}."""
+    t0 = _as_date(today)
+    by = minutes_by_day(passes)
+    if not by:
+        return {"week": None, "day": None, "warn": False}
+
+    def span(a, b):  # days t0-a .. t0-b (a >= b), minutes
+        return sum(by.get((t0 - timedelta(days=i)).isoformat(), 0.0) for i in range(b, a + 1))
+    first = date.fromisoformat(min(by))
+    week = None
+    if (t0 - first).days >= 7 + 14:
+        acute, chronic = span(6, 0), span(27, 7) / 3.0
+        ratio = acute / chronic if chronic > 0 else None
+        week = {"minutes": round(acute, 1), "usual": round(chronic, 1), "ratio": round(ratio, 2) if ratio else None,
+                "warn": acute >= LOAD_MIN_MIN and (ratio is None or ratio >= LOAD_RATIO)}
+    before = sorted(v for k, v in by.items() if (t0 - timedelta(days=28)).isoformat() <= k < t0.isoformat() and v > 0)
+    day = None
+    if len(before) >= 3:
+        usual = before[len(before) // 2] if len(before) % 2 else (before[len(before) // 2 - 1] + before[len(before) // 2]) / 2
+        today_m = by.get(t0.isoformat(), 0.0)
+        day = {"minutes": round(today_m, 1), "usual": round(usual, 1), "ratio": round(today_m / usual, 2) if usual else None,
+               "warn": today_m >= DAY_MIN_MIN and usual > 0 and today_m >= DAY_RATIO * usual}
+    return {"week": week, "day": day, "warn": bool((week or {}).get("warn") or (day or {}).get("warn"))}
+
+
+def _hm(m):
+    return f"{m / 60:.1f} h" if m >= 90 else f"{round(m)} min"
+
+
+def guard_lines(passes, today):
+    """The guards in plain words for the plan card and the recap: [{"kind", "text", "tone"}]. Gentle:
+    what the numbers say and one easy thing to do; never a block."""
+    out = []
+    off = days_off(passes, today)
+    if off is not None and off >= DAYS_OFF:
+        out.append({"kind": "rest", "tone": "info",
+                    "text": f"Back after {off} days off: EASE BACK IN comes first, easy and optional (NEXT skips it)."})
+    g = load_guard(passes, today)
+    if (g["week"] or {}).get("warn"):
+        w = g["week"]
+        than = f"{w['ratio']:.1f}x your usual {_hm(w['usual'])} a week" if w["ratio"] else "with no practice in the weeks before"
+        out.append({"kind": "load", "tone": "warn",
+                    "text": f"Practice jumped: {_hm(w['minutes'])} in the last 7 days, {than}. Sudden jumps are when "
+                            "hands and tendons complain: keep to the plan's time, and stop if anything aches."})
+    if (g["day"] or {}).get("warn"):
+        d = g["day"]
+        out.append({"kind": "day", "tone": "warn",
+                    "text": f"{_hm(d['minutes'])} played today, {d['ratio']:.1f}x your usual day ({_hm(d['usual'])}). "
+                            "A break now keeps tomorrow's practice possible."})
+    return out
 
 
 def resolve_speed(step, best_clean=None, saved=None):

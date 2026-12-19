@@ -229,7 +229,7 @@ Item {
                             wrapMode: Text.WordWrap
                             maximumLineCount: 2
                             text: row.doing ? row.doing
-                                : row.rendering ? (row.job.state === "paused" ? "Render paused while the rig plays" : row.job.state === "waiting" ? "Render queued: it starts once the rig is closed"
+                                : row.rendering ? (row.job.state === "paused" ? "Render paused while the rig plays" : row.job.state === "waiting" ? "Render queued: it runs when you're done for today"
                                                    : "Rendering " + Math.round(row.job.progress * 100) + " %" + (row.job.note ? " · " + row.job.note : ""))
                                 : row.job && row.job.state === "failed" ? "Render failed: " + row.job.note
                                 : row.t.warnings.length ? row.t.warnings.join(" · ") : ""

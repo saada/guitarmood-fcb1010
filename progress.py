@@ -27,6 +27,8 @@ from pathlib import Path
 RULE = 3  # coach.RULE (coach.py can't be imported here: numpy, librosa). test_progress checks they agree
 RESCORE_NAME = "practice-rescore.jsonl"
 DAYS = 28  # the minutes-per-day chart: the last four weeks
+TAKE_KINDS = ("film", "mock")  # a pass logged as a take (D104): a FILM IT Take, or TODAY'S PLAN's MOCK TAKE
+GAP_WINDOW = 14  # days: a take is set against the practice passes at its speed over this many days up to it
 SCORE_KEYS = ("score", "clean", "expected", "hit", "missed", "extra", "timing", "pitch_ok", "latency_ms")
 
 
@@ -147,7 +149,8 @@ def passes(log_path, rescores=None):
              "loop": tuple(loop) if isinstance(loop, (list, tuple)) and len(loop) == 2 else None,
              "seconds": round(seconds_of(e), 1), "score": _num(src.get("score")), "clean": bool(src.get("clean")),
              "timing": _num(timing.get("within_25ms")), "pitch": _num(src.get("pitch_ok")),
-             "rule": src.get("rule"), "rescored": rescored, "best": e.get("best") or ""}
+             "rule": src.get("rule"), "rescored": rescored, "best": e.get("best") or "",
+             "take": e.get("take") if e.get("take") in TAKE_KINDS else ""}
         p["current"] = p["rule"] == RULE and p["score"] is not None
         out.append(p)
     _merged[log.path] = (stamp, (log.generation, res.version), out, len(rows))
@@ -233,6 +236,32 @@ def _med(xs):
     return round(statistics.median(xs), 3) if xs else None
 
 
+def take_gap(ps, window=GAP_WINDOW):
+    """The camera gap (D104, market idea 3): per day with a take (a FILM IT Take or a MOCK TAKE, current
+    rule, whole Section), the takes' median score against the median of the practice passes at the same
+    speed over the `window` days up to that day (same rule, whole Section, not takes). gap = practice -
+    take: the points lost when it counts. A day whose takes have no practice at their speed to compare
+    is left out. -> [{"day", "label", "speed", "take", "practice", "gap", "n_take", "n_practice", "kinds"}]."""
+    whole = [p for p in ps if p["current"] and p["loop"] is None]
+    takes = {}
+    for p in whole:
+        if p.get("take"):
+            takes.setdefault(p["day"], []).append(p)
+    out = []
+    for day in sorted(takes):
+        sp = _mode_speed(takes[day])
+        at = [p for p in takes[day] if p["speed"] == sp]
+        lo = (_day(day) - timedelta(days=window - 1)).isoformat()
+        prac = [p["score"] for p in whole if not p.get("take") and p["speed"] == sp and lo <= p["day"] <= day]
+        if not prac:
+            continue
+        t, q = _med([p["score"] for p in at]), _med(prac)
+        out.append({"day": day, "label": _short(_day(day)), "speed": sp, "take": t, "practice": q,
+                    "gap": round(q - t, 1), "n_take": len(at), "n_practice": len(prac),
+                    "kinds": sorted({p["take"] for p in at})})
+    return out
+
+
 def trend(ps):
     """One point a day from a Section's current whole-Section passes: the medians of the passes at the
     speed most of that day's were played at, so a day's slow warm-up doesn't blur its real work and
@@ -266,6 +295,7 @@ def section_summary(ps):
         best_score = {"score": b["score"], "speed": b["speed"], "pct": pct(b["speed"]), "day": b["day"],
                       "when": _short(_day(b["day"]))}
     tr = trend(ps)
+    gap = take_gap(ps)
     change = ""
     if len(tr) >= 2 and tr[0]["speed"] == tr[-1]["speed"] and tr[0]["score"] is not None and tr[-1]["score"] is not None:
         d = tr[-1]["score"] - tr[0]["score"]
@@ -276,7 +306,8 @@ def section_summary(ps):
             "old": sum(1 for p in ps if not p["current"]), "rescored": sum(1 for p in ps if p["rescored"]),
             "loops": sum(1 for p in ps if p["loop"] is not None),
             "first_day": ps[0]["day"], "last_day": last["day"], "last_t": last["t"], "last": _short(_day(last["day"])),
-            "best_clean": best_clean, "best_score": best_score, "trend": tr, "change": change}
+            "best_clean": best_clean, "best_score": best_score, "trend": tr, "change": change,
+            "gap": gap, "takes": sum(1 for p in ps if p.get("take"))}
 
 
 def summary(ps, today=None, days=DAYS):

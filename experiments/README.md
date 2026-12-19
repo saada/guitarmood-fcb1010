@@ -6042,3 +6042,157 @@ The silence taps' levels (the GUITAR and OUT meters, "playing", the sound check)
 the rig running: unmeasured live. The "before" column is code reading, not the owner. Time to read the banner
 at 2 m is not measured (the audit's photo test). DROPS and SETUP close as they open the doctor, but the banner's WHAT I
 CHECKED over another open panel leaves two Escape shortcuts enabled (neither fires): Close still works.
+
+## D104 — DONE FOR TODAY: the rig stops, GuitarMood stays, the queue finishes, a recap; mock takes, practice guards, a tab a phone can read
+
+**Question.** Four things from the GuitarMood rethink (ux-audit.md item 10, market-gaps.md ideas 3 and 16, D101's follow-up):
+- Renders, Backings and QC run only while the rig is closed (D57, D58), and closing the rig meant
+  quitting GuitarMood (ux-audit F12). Filming and uploading a Short took 9–10 clicks and a restart. The
+  owner's rule is no heavy compute while they practise or record, so the jobs have to wait. Can one
+  action stop the rig, keep the app, finish the queue with its progress shown, and end on a recap?
+- Practice scores and camera scores differ (the "red light" effect). Can TODAY'S PLAN rehearse it with
+  a mock take scored under the take rule, and can PROGRESS chart the gap per Section?
+- Can the plan warn on sudden jumps in practice minutes, and ease back in after days off, without
+  getting in the way?
+- D101's tab drew 7 strings of 44 px digits at 1080 wide. Do they read on a phone?
+
+**Hypothesis.**
+- A pedal gesture that can't happen by accident is the tuner (SW10) tapped 3 times within 2 s. The FCB
+  sends on press only, so there's no hold to use. It ends muted, where a session ends anyway.
+- If GuitarMood tells the waiting worker the rig closed, the queue starts at once instead of at its next
+  5 s poll.
+- Drawing only the strings a passage uses, with bigger digits, an opaque plate and fewer bars at a
+  time, at least doubles the digit height at 390 px while staying inside YouTube's safe area.
+
+**Method.**
+- *DONE FOR TODAY* (session.py, pure; session_bridge.py, Qt; SessionRecap.qml).
+  - Three ways in:
+    - a DONE FOR TODAY button where a session ends: TODAY'S PLAN done or stopped, FILM IT's
+      keeper kept, a SHORT whose render waits;
+    - the tuner tapped 3x within 2 s, which arms a 5 s countdown that any press, KEEP PLAYING or Esc
+      cancels;
+    - `session.done()` from the shell.
+  - Steps:
+    - The UI's part runs first: the tuner off, a calibration cancelled, a Short's playback stopped.
+    - `Engine.stop()` runs off the UI thread.
+    - The engine is now `down` and can `restart()`. A second stop when the window closes is a no-op.
+    - `studio.wake()` touches `backing-queue/.wake`, and `studio.nap()` (the worker's rig wait and
+      `pausable`'s frozen-job check) returns at once on it. A running job's end is seen at once too:
+      `proc.wait`, not the 2 s check.
+    - The sheet shows the queue (one bar for all jobs, one per job) and today's practice. Once the queue
+      is empty, the recap shows:
+      - minutes, passes, clean passes, speed gains (best clean before today → today);
+      - Sections practised, takes kept, the camera gap;
+      - the load guard;
+      - each keeper with a rendered Short not yet uploaded, with its QC in a word, OPEN and
+        UPLOAD (PRIVATE) (UPLOAD ANYWAY when QC asks first: takes_bridge's own rule);
+      - tomorrow's plan, `plan.build` for tomorrow.
+  - PLAY AGAIN or any FCB press (an `aseqdump` on the FCB port while the rig is off) restarts the
+    rig. A preset press is replayed once it's live. The queue pauses by itself (D57).
+- *Mock take.* TODAY'S PLAN's take step is now MOCK TAKE: one pass at the best clean speed, trainer
+  off, the REC light on LEARN's stage. Its first whole pass is logged with `take: "mock"`, and FILM
+  IT's Takes with `take: "film"`. `progress.take_gap` works per day with takes: the takes' median at
+  their usual speed against the median of practice passes at that speed over 14 days. PROGRESS
+  charts it per Section as a CAMERA GAP tile and chart.
+- *Guards* (`plan.py`).
+  - EASE BACK IN: after 3+ days off, an optional step (NEXT skips it) before the warm-up, 10 %
+    slower, 3 min.
+  - `load_guard` warns in the plan card, PROGRESS and the recap, never blocking:
+    - the week: last 7 days against the 21 before, once there's 3 weeks of history, ≥60 min and ≥1.5x;
+    - the day: today against the median played day of the last 28, ≥45 min and ≥2x.
+- *Tab* (`render.tab_strings`, `tab_layout`, `tab_speed`, `tab_ass`).
+  - Lines only for the string span the notes use, at least 4.
+  - Digits 92 px (was 44) with a 2 px outline on an opaque box.
+  - 3 px string lines, a 93 % opaque plate.
+  - The now-line under the digits, at 22 %.
+  - About 1.25 bars on the strip, at 220–760 px/s (D101's no-touch rule still holds).
+  - Caption 64 px.
+- *Benches.*
+  - `d104/tab_legibility.py` → `tab_legibility.csv`. It renders D101's tab (render.py at 4e7c883)
+    and this one on a 4-string riff and a 7-string run, at 1080 and scaled to 390 px. It measures the
+    ink height of a probe "8" 0.6 s ahead of the now-line (pixels over 75 % of the box's max).
+  - `d104/tab_bench.py` re-runs D101's bench with this tab → `bench.csv`, `checks.csv`,
+    `frames/after.jpg`, 390 px wide.
+  - `d104/done_timing.py` → `done_timing.csv`, 8 trials per case. The real `studio.worker` works a
+    temp queue of two synthetic 3 s jobs ("Demucs" = `sleep 3` through `pausable`) while the rig flag
+    is live. "Done" comes at a random phase of the 5 s poll.
+    - before: D101's studio.py (`git show 4e7c883`), with no recap.
+    - after: the Session bridge with real Qt timers.
+  - `job_e.csv`: ux-audit.md's job (e), "film and upload", counted step by step.
+  - The layout audit adds two panels: `done-finishing` (a simulated queue, `GUITARMOOD_SESSION_JOBS`)
+    and `done-recap`. The fixture log gains today's passes and four takes (VERSION 7).
+
+**Result.**
+- *Done → queue finished → recap* (`done_timing.csv`; 6 s of compute):
+
+  | Case | Overhead over compute, median (max) | Recap shown after "done", median (max) |
+  |---|---|---|
+  | before (D101 worker; owner had quit GuitarMood) | 4.6 s (6.6) | none: GuitarMood was closed |
+  | after (wake, `proc.wait`, the bridge) | 0.18 s (0.23) | 6.9 s (7.2), 0.7 s after the last job |
+
+  The recap's 0.7 s is the bridge's 1 s poll plus building the recap off the UI thread. Before, the
+  owner also had to reopen GuitarMood to see the result.
+- *Job (e) film and upload* (`job_e.csv`):
+  - before: 9–10 clicks, 1 restart, 1 external app;
+  - after: 2–3 clicks (1–2 with the tuner gesture), 3 pedal presses, 0 restarts, 1 external app
+    (going public is still YouTube's: uploads stay private, D58).
+- *Tab digits* (`tab_legibility.csv`, ink height of the probe "8"; all strips inside the safe area):
+
+  | Case | Font at 1080 | Digit at 1080 | Digit at 390 | Strings | Strip top at 1080 | Strip shows |
+  |---|---|---|---|---|---|---|
+  | before (D101) | 44 px | 19 px | 7 px | 7 | 1098 | 4.9 s |
+  | after, 4-string riff | 92 px | 41 px | 15 px | 4 | 1040 | 2.9 s |
+  | after, 7-string run | 92 px | 41 px | 15 px | 7 | 746 | 2.9 s |
+
+  - Digits are 2.2x taller at both sizes.
+  - A 7-string passage costs height: its strip reaches 746 px, still under the 288 px top margin.
+  - By eye at native 390 px, the digits read on the plate over D101's moving colour bars.
+- *D101's checks again* (`checks.csv`, `frames/after.jpg`). All 26 checks have the same levels as
+  D101's `after`: QC ok, only the expected "tab isn't all checked" warning, hook 4.02–5.52 s, 0
+  missed, −14.1 LUFS, −1.0 dBTP, seam 2.5 dB under its downbeats.
+  - Cost: the bench's dense synthetic 16ths scroll at the 760 px/s cap (D101: 460), because bigger
+    digits need more room not to touch. A dense run shows about 1 s ahead of the now-line at full
+    speed.
+  - Render 38.6 s and QC 13.2 s at load1 4.6, the same range as D101.
+- *Layout audit.* 0 hard and 0 soft findings for done-finishing, done-recap, progress and plan at all
+  10 sizes, and for learn, film, short and takes at the 4 quick sizes. I Read every contact sheet, plus a
+  1200x3000 PROGRESS render for the CAMERA GAP chart.
+- *Tests.* 16 new in test_session.py:
+  - the mock step and its log tag;
+  - take_gap and the take tag read back;
+  - ease-in after 3+ days off but not 2 or after playing today;
+  - load_guard's week and day warnings, quiet on steady practice and short histories;
+  - the gesture's window;
+  - jobs_view and the recap (gains, gap, Shorts that ask before upload, tomorrow);
+  - the bridge's phases with a fake rig (done → finishing → recap → PLAY AGAIN → idle) and the
+    countdown a press cancels;
+  - nap() woken early;
+  - the engine's single stop and its restart;
+  - tab_strings, tab_layout inside the safe area, and tab_speed.
+
+  test_plan's three "yesterday" fixtures had passes dated 2026-12-09. Against the real date, those now
+  read as days off and inserted EASE BACK IN, so they're dated yesterday now.
+
+**Conclusion.**
+- DONE FOR TODAY makes "stop practising" one action. It's a button where a session ends, or the tuner
+  tapped three times. Nothing heavy runs while the owner plays.
+- The queue starts within a fraction of a second of the rig closing and shows its progress. The recap
+  lands about 0.7 s after the last job, with each Short's UPLOAD (PRIVATE) one click away.
+- Filming and uploading goes from 9–10 clicks and a restart to 2–3 clicks and none.
+- Mock takes give the camera gap a number per Section, and the guards are words, never blocks.
+- The tab's digits are 2.2x taller and stay inside the safe area. Dense passages scroll faster.
+
+**Simulated or not measured.**
+- Done timing is synthetic: `sleep` jobs and a rig flag. rigd's own shutdown (Engine.stop: save,
+  `qr.down`) and its restart time are not in the numbers. No rig was started: the owner's could have
+  been in use.
+- The tuner gesture and the pedal's wake-up press were tested with fake events, not on the FCB.
+- No real Take, upload or QC verdict exists. The recap's Shorts are the audit fixture's.
+- A mock take is a pass scored under the take rule with the trainer off. Whether the REC light and the
+  "it counts" framing stress the owner like filming does is not measured yet. Its first data will be
+  the owner's own camera gap.
+- No new headphone cue for the countdown or the mock take: there is no TTS on this machine.
+- The guards' thresholds (3 days, 1.5x a week, 2x a day) come from general load-management practice,
+  not from the owner's data. Pass seconds undercount time played (only scored passes count).
+- Tab legibility was judged on 390 px frames on the laptop, not on a phone. The 760 px/s cap's reading
+  speed was not tried on a viewer.

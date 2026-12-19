@@ -108,6 +108,8 @@ class Engine:
         # SW10 shows GuitarMood's own tuner; GUITARMOOD_FRETWISE=1 brings back the bar panel.
         self.in_app_tuner = not os.environ.get("GUITARMOOD_FRETWISE")
         self.settings = qr.song_settings()
+        self.down = False  # stop() finished: the rig is closed and GuitarMood still runs ("done for today", D104)
+        self._acting = False
 
     def status(self, engine, detail="", **extra):
         self.on_status({"engine": engine, "detail": detail, **extra})
@@ -115,7 +117,27 @@ class Engine:
     # ---------------------------------------------------------------- start
     def start(self):
         threading.Thread(target=self._start, daemon=True, name="rig-start").start()
-        threading.Thread(target=self._act_loop, daemon=True, name="rig-actions").start()
+        if not self._acting:
+            self._acting = True
+            threading.Thread(target=self._act_loop, daemon=True, name="rig-actions").start()
+
+    def restart(self):
+        """Back after "done for today" (D104): the rig starts again the way GuitarMood's own start does
+        (the presets installed, the session built, the router run), then says rigRestarted, so the
+        board starts from a fresh state. -> False if the rig wasn't stopped."""
+        if not self.down:
+            return False
+        self.down = False
+        self.stopping.clear()
+        self.router, self.fcb, self.translator = None, None, None
+        self.tuning, self.tuner_proc = False, None
+        self._announce = True
+        if self.no_rig and self.source[0] != "aseqdump":  # a replayed log is not replayed again
+            self.status("demo", "Display only: the rig is not started")
+            self.on_status({"rigRestarted": time.monotonic()})
+            return True
+        threading.Thread(target=self._start, daemon=True, name="rig-start").start()
+        return True
 
     def _start(self):
         if self.no_rig:
@@ -128,6 +150,9 @@ class Engine:
             except Exception as e:  # noqa: BLE001 - surface anything on screen, never die silently
                 return self.status("error", f"{type(e).__name__}: {e}")
             self.set_guitar(qr.guitars.active())  # a joined session may predate the last guitar pick
+            if getattr(self, "_announce", False):  # back after "done for today": a fresh board (D104)
+                self._announce = False
+                self.on_status({"rigRestarted": time.monotonic()})
             if self.source[0] == "aseqdump":  # GuitarMood owns the rig: it runs the router
                 return self._router_loop()
         self._midi_loop()
@@ -523,7 +548,10 @@ class Engine:
 
     # ---------------------------------------------------------------- stop
     def stop(self):
-        """Blocking: close the tuner, stop reading the FCB, save and quit Qtractor."""
+        """Blocking: close the tuner, stop reading the FCB, save and quit Qtractor. Again after
+        "done for today" (the window closed with the rig already down): nothing more to do."""
+        if self.down:
+            return
         self.stopping.set()
         if self.fcb and self.fcb.poll() is None:
             self.fcb.terminate()
@@ -531,6 +559,7 @@ class Engine:
             self.router.stop()  # closes its ALSA client within 0.25 s
             self.router.closed.wait(2)
         if self.no_rig:
+            self.down = True
             return
         self.status("stopping", f"Saving the session and closing {qr.rig_host.NAME}…" if not qr.rig_host.RIGD
                     else "Stopping rigd…")
@@ -543,3 +572,4 @@ class Engine:
             self.status("error", str(e))
             if p := qr.pid():  # never leave a half-closed rig behind
                 os.kill(p, signal.SIGKILL)
+        self.down = True
