@@ -1069,7 +1069,10 @@ def settings_path(song_id):
 
 
 def load(song_id):
-    """The song's imported tab (with its alignment), or None."""
+    """The song's imported tab (with its alignment), or None. GUITARMOOD_NO_TAB=1 hides every tab (the layout
+    audit's AUTO view of a song that has one)."""
+    if os.environ.get("GUITARMOOD_NO_TAB"):
+        return None
     try:
         t = json.loads(tab_path(song_id).read_text())
     except (OSError, ValueError):
