@@ -10,7 +10,10 @@ dependencies = ["PySide6-Essentials>=6.9", "alsa-midi>=1.0.4", "numpy>=2", "segn
 guitarmood = "guitarmood.app:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3.6",
+]
 
 [build-system]
 requires = ["uv_build>=0.8,<0.14"]
@@ -18,3 +21,7 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The whole suite runs on pytest-xdist workers (tests/conftest.py picks how many: half the cores, at
+# most 8; a file or test named on the command line runs in-process). -n 0 runs it serially (D98).
+# loadgroup: a module marked xdist_group (an expensive module fixture: test_render, test_qc) stays on one worker.
+addopts = ["-n", "auto", "--dist", "loadgroup"]

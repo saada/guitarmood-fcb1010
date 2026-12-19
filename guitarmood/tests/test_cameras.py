@@ -77,12 +77,12 @@ def test_usb_cameras_are_found_with_their_mic(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def fake_phone():
-    """A Moblin stand-in: keeps calling srt://127.0.0.1:9913 with a test picture."""
+def fake_phone(udp_port):
+    """A Moblin stand-in: keeps calling srt://127.0.0.1:<a free port> with a test picture."""
     p = subprocess.Popen(["bash", "-c", "for i in $(seq 40); do ffmpeg -loglevel quiet -re -f lavfi -i testsrc2=size=1920x1080:rate=30"
-                          " -t 6 -c:v libx264 -preset ultrafast -g 15 -f mpegts 'srt://127.0.0.1:9913?mode=caller&latency=200000'"
+                          f" -t 6 -c:v libx264 -preset ultrafast -g 15 -f mpegts 'srt://127.0.0.1:{udp_port}?mode=caller&latency=200000'"
                           " </dev/null; sleep 0.2; done"], start_new_session=True)
-    yield 9913
+    yield udp_port
     os.killpg(p.pid, signal.SIGTERM)
     p.wait()
 
