@@ -1,0 +1,9 @@
+quantum,guitar,input,round_trip_ms
+512,JP70,split (before),45.3
+512,JP70,raw (D97),34.6
+512,Boden (whammy at rest),split (before),47.3
+512,Boden (whammy at rest),raw (D97),36.6
+256,JP70,split (before),24.0
+256,JP70,raw (D97),18.6
+256,Boden (whammy at rest),split (before),26.0
+256,Boden (whammy at rest),raw (D97),20.6

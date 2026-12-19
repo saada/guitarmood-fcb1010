@@ -119,7 +119,8 @@ def test_the_pedal_says_which_knob_turns():
     pedal2 = gear.describe({"role": "echo2", "_block": {"role": "echo2", "type": "echo", "delay_ms": 300, "feedback": 0.3, "mix": 0.12}})
     assert pedal2["knobs"][2]["live"]["knob"] == "delay2.mix"
     room = gear.describe({"role": "ambience", "_block": {"role": "ambience", "type": "ir", "mix": 0.1, "trim_seconds": 1.5}})
-    assert room["knobs"][0]["live"] == {"knob": "room.mix", "v": 0.1, "lo": 0, "hi": 1, "step": 0.01, "dial": 25, "unit": "%"}
+    assert room["knobs"][0]["live"] == {"knob": "room.mix", "v": 0.1, "lo": 0, "hi": 1, "step": 0.01, "dial": 25, "unit": "%",
+                                        "how": "reload"}
     hicut = gear.describe({"role": "hicut", "_block": {}}, daw_settings={"hz": 7000.0})
     assert hicut["model"] == "High Cut" and hicut["knobs"][0]["live"]["knob"] == "hicut.freq"
     assert hicut["knobs"][0]["value"] == pytest.approx(10 * 5000 / 18000)
@@ -189,3 +190,102 @@ def test_turning_the_qml_knob_sends_one_turn_once_it_settles():
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout.strip().splitlines()[-1])[:4] == [["press", 8], ["delay.mix", 0.15], ["hicut.freq", 7600.0], ["vibe", "pedal"]]
+
+
+# ---------------------------------------------------------------- D97: heard while it turns
+
+def test_a_turning_high_cut_is_previewed_by_its_cc_with_nothing_written(sheet):
+    before = sheet.read_bytes()
+    r = rig("00-maiden-heavy", sheet)
+    v = qr.hicut_cc(9000)
+    assert turns.preview_messages(r, "hicut.freq", 9000, 0) == [("cc", 0, qr.CC_HICUT, v), ("cc", 0, qr.CC_HARMONY_HICUT, v)]
+    assert turns.preview_messages(r, "hicut.freq", 99999, 0) == turns.preview_messages(r, "hicut.freq", 20000, 0)  # clamped
+    assert sheet.read_bytes() == before
+
+
+def test_a_moved_reverb_previews_its_tail_mix_on_rigd_only(sheet):
+    r = rig("22-this-charming-man", sheet)
+    amb = [b for b in r["left"] if b.get("role") == "ambience"][0]
+    tails = {0: {"convolvers": [{"labels": ["Other room"]}, {"labels": [amb["label"]]}], "pcs": {str(r["pc"]): [0, 1]}}}
+    assert turns.preview_messages(r, "room.mix", 0.2, 0, rigd=True, tails=tails) == \
+        [("cc", qr.TAIL_CHANNELS[0], qr.TAIL_MIX_CC + 1, 25)]
+    assert turns.preview_messages(r, "room.mix", 0.2, 0, rigd=False, tails=tails) == []  # Qtractor: at the release
+
+
+def test_a_block_inside_tone3000_has_no_preview(sheet):
+    """Every value of it is a preset reload: heard once, at the release. A lone tail of the preset
+    that isn't this block's (tail_messages' fallback) is never borrowed for a preview."""
+    r = rig("12-purple-rain", sheet)
+    tails = {0: {"convolvers": [{"labels": ["Some other reverb"]}], "pcs": {str(r["pc"]): [0]}}}
+    assert turns.preview_messages(r, "delay.mix", 0.3, 0, rigd=True, tails=tails) == []
+    assert turns.preview_messages(r, "delay.time", 400, 0, rigd=True, tails=tails) == []
+    assert turns.preview_messages(None, "hicut.freq", 9000, 0) == []
+
+
+def test_only_the_newest_preview_is_sent_and_before_the_turn_it_ends(sheet, tmp_path, monkeypatch):
+    from guitarmood import engine as engine_mod
+    monkeypatch.setattr(t3k, "PRESETS", tmp_path)
+    sent = []
+    monkeypatch.setattr(engine_mod.subprocess, "run", lambda cmd, check=False, **k: sent.append(cmd[3:]))
+    monkeypatch.setattr(engine_mod.qr, "qtractor_port", lambda: "rigd:FCB")
+    monkeypatch.setattr(engine_mod.qr, "pid", lambda: 1)
+    eng = engine_mod.Engine(lambda s: None, lambda e: None, lambda d: None)
+    r = rig("00-maiden-heavy", sheet)
+    for hz in (7000, 8000, 9000):
+        eng.preview_knob("hicut.freq", turns.preview_messages(r, "hicut.freq", hz, 0))
+    eng.set_knob("00-maiden-heavy", "hicut.freq", 9200, r["pc"], 0, [], "Maiden")
+    assert eng.actions.qsize() == 2  # one preview (the newest), then the turn
+    import threading
+    threading.Thread(target=eng._act_loop, daemon=True).start()
+    import time
+    for _ in range(200):
+        if len(sent) >= 3:
+            break
+        time.sleep(0.01)
+    v9, v92 = f"{qr.hicut_cc(9000):02X}", f"{qr.hicut_cc(9200):02X}"
+    assert sent[0] == ["B0", f"{qr.CC_HICUT:02X}", v9, "B0", f"{qr.CC_HARMONY_HICUT:02X}", v9]  # one aseqsend, both CCs
+    assert sent[1:3] == [["B0", f"{qr.CC_HICUT:02X}", v92], ["B0", f"{qr.CC_HARMONY_HICUT:02X}", v92]]
+    assert kb.value(rig("00-maiden-heavy", sheet), "hicut.freq") == 9200  # only the release is kept
+
+
+def test_a_dragged_knob_is_heard_while_it_turns_and_kept_at_the_release():
+    """Pedalboard.qml (tests/qml_knob_live.py): a 0.5 s drag on the High Cut previews every ~30 ms
+    (no faster) and is kept once, at the release, with no settle; a wheel flick on a MIX that reloads
+    is kept 100 ms after its last notch."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    out = subprocess.run([sys.executable, str(Path(__file__).with_name("qml_knob_live.py"))], env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    hc = [p for p in got["previews"] if p[1] == "hicut.freq"]
+    gaps = [b[0] - a[0] for a, b in zip(hc, hc[1:])]
+    assert len(hc) >= 8 and min(gaps) >= 25, gaps  # throttled to ~30 ms
+    assert hc[-1][2] == 9400.0  # the last value of the drag was heard
+    (t_set, knob, v), (t_mix, mix, mv) = got["calls"]
+    assert (knob, v) == ("hicut.freq", 9400.0) and t_set - got["release_ms"] < 20  # kept at the release
+    assert (mix, mv) == ("delay.mix", 0.14) and 90 <= t_mix - got["wheel_ms"] < 250
+
+
+def test_the_bridge_previews_the_playing_preset_and_shows_nothing_new(sheet):
+    from guitarmood import app as app_mod
+    calls = []
+    r = rig("00-maiden-heavy", sheet)
+
+    class Eng:
+        def preview_knob(self, *a):
+            calls.append(a)
+
+    class Fake:
+        closing = False
+        engine = Eng()
+        _playing = lambda self: (r, "00-maiden-heavy", r["pc"], 0, [])  # noqa: E731
+    app_mod.Bridge.previewKnob(Fake(), "hicut.freq", 9000.0)
+    app_mod.Bridge.previewKnob(Fake(), "delay.time", 400.0)  # not a live knob: nothing
+    v = qr.hicut_cc(9000)
+    assert calls == [("hicut.freq", [("cc", 0, qr.CC_HICUT, v), ("cc", 0, qr.CC_HARMONY_HICUT, v)])]
+    assert kb.value(r, "hicut.freq") != 9000.0  # the board's copy waits for the release (setKnob)

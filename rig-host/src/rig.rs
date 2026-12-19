@@ -60,6 +60,10 @@ pub struct InstanceCfg {
 pub struct Config {
     pub plugin: String,
     pub guitar_port: String,
+    /// The guitar's ports, best first (export.py, D97): the interface's raw capture channel, then
+    /// the split source a quantum behind it. rigd links the first it can, and only that one.
+    #[serde(default)]
+    pub guitar_ports: Vec<String>,
     pub out_ports: [String; 2],
     /// The ALSA sequencer client's name (its port is `FCB`).
     #[serde(default = "seq_client")]
@@ -85,6 +89,17 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// The guitar ports to try, in order: `guitar_ports`, else the one `guitar_port` (older configs).
+    pub fn guitar_candidates(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = vec![];
+        for p in self.guitar_ports.iter().chain(std::iter::once(&self.guitar_port)) {
+            if !p.is_empty() && !out.contains(&p.as_str()) {
+                out.push(p);
+            }
+        }
+        out
     }
 }
 
@@ -297,6 +312,20 @@ mod tests {
 
     fn ccs() -> Ccs {
         Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25 }
+    }
+
+    fn config(guitar: &str) -> Config {
+        let text = format!(r#"{{"plugin": "x.clap", {guitar} "out_ports": ["a", "b"],
+            "ccs": {{"control_channel": 0, "select": 81, "tuner_mute": 29, "harmony": 25}}, "instances": []}}"#);
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn the_guitar_is_tried_raw_port_first_then_the_split() {
+        let c = config(r#""guitar_port": "raw:capture_AUX1", "guitar_ports": ["raw:capture_AUX1", "split:capture_MONO"],"#);
+        assert_eq!(c.guitar_candidates(), vec!["raw:capture_AUX1", "split:capture_MONO"]);
+        let old = config(r#""guitar_port": "split:capture_MONO","#); // a config from before D97
+        assert_eq!(old.guitar_candidates(), vec!["split:capture_MONO"]);
     }
 
     #[test]

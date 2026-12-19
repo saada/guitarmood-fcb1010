@@ -44,7 +44,15 @@ cargo test
 ```
 
 Run it with `PIPEWIRE_QUANTUM=512/48000` like the rig, and only when Qtractor is down, because both
-take the guitar input. `--silent` leaves the outputs unlinked, for a bench with nobody playing.
+take the guitar input. The rig's quantum is a per-host setting (`qtractor_rig.QUANTUMS`; rigd 512 until
+256 runs clean while recording on a quiet laptop, D97), and `RIG_QUANTUM=256` at `up` tries it. `--silent` leaves the outputs unlinked, for a bench with nobody playing.
+
+The guitar comes from the Scarlett's raw capture channel (`Scarlett 2i2 3rd Gen 0:capture_AUX1`),
+not the "Input 2" source PipeWire shows: that source is a UCM split, a loopback one quantum behind
+the raw port (D97). `export.py` writes both into the config's `guitar_ports`, raw first, found by
+their PipeWire properties (`qtractor_rig.guitar_ports`). rigd links the first that links, and only
+that one, and says which in its journal (`rigd: guitar from …`). `RIG_GUITAR=split` at `up` keeps
+the split.
 
 ## Layout
 - `src/clap.rs`: a minimal CLAP host. It covers state, the params, latency, audio and note port

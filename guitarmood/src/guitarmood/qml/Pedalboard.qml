@@ -148,10 +148,29 @@ Item {
         }
         NumberAnimation { id: back; target: knob; property: "turned"; duration: 260; easing.type: Easing.OutCubic
                           onFinished: knob.turned = NaN }
-        Timer {  // a turn settles before the rig applies it (a MIX reloads the preset)
+        // While it turns, the rig hears it (D97): rig.previewKnob at most every 30 ms (the High Cut's
+        // CC, rigd's tail mix; a block inside TONE3000 has no preview). The value is kept once the turn
+        // ends: a drag at its release, a wheel once it settles (shorter for a MIX that reloads, which
+        // is heard only then; a knob with a live preview can wait, since it's heard already).
+        property real previewed: NaN
+        function preview() {
+            if (isNaN(turned) || turned === previewed) return
+            previewed = turned
+            rig.previewKnob(live.knob, turned)
+            throttle.restart()
+        }
+        onTurnedChanged: if (turns && !isNaN(turned) && !back.running && !throttle.running) preview()
+        Timer { id: throttle; interval: 30; onTriggered: knob.preview() }  // the last value of a burst goes too
+        Timer {  // a wheel turn settles before the rig keeps it (a MIX reloads the preset)
             id: send
-            interval: 350
-            onTriggered: rig.setKnob(knob.live.knob, knob.cur)
+            interval: knob.live.how === "reload" ? 100 : 350
+            onTriggered: knob.commit()
+        }
+        function commit() {
+            send.stop()
+            throttle.stop()
+            previewed = NaN
+            rig.setKnob(live.knob, cur)
         }
         MouseArea {
             id: drag
@@ -170,7 +189,7 @@ Item {
                 const k = (mouse.modifiers & Qt.ShiftModifier) ? 0.05 : 0.2  // notches per pixel
                 knob.turned = knob.clamp(v0 + (y0 - mouse.y) * k * knob.live.step)
             }
-            onReleased: if (!held && !isNaN(knob.turned) && Math.abs(knob.turned - v0) > knob.live.step / 20) send.restart()
+            onReleased: if (!held && !isNaN(knob.turned) && Math.abs(knob.turned - v0) > knob.live.step / 20) knob.commit()
             onDoubleClicked: knob.reset()
             onPressAndHold: mouse => {  // a long press that didn't turn: the pedal's menu
                 if (!isNaN(knob.turned) && Math.abs(knob.turned - v0) > knob.live.step / 20) return

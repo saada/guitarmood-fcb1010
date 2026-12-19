@@ -1,0 +1,114 @@
+# every 60 s during the D97 benches: load average, then the busiest processes that were agents' work (others left out)
+== 23:34:21 load 21.27
+ 513 ffmpeg
+ 100 ffmpeg
+87.5 ffmpeg
+75.0 ffmpeg
+75.0 ffprobe
+== 23:35:21 load 23.43
+ 429 ffmpeg
+ 205 rigd
+ 100 ffmpeg
+ 100 ffmpeg
+40.4 python
+== 23:36:21 load 20.61
+ 194 rigd
+ 170 ffmpeg
+ 100 ffmpeg
+ 100 ffprobe
+88.6 ffmpeg
+11.2 pytest
+== 23:37:21 load 16.35
+ 303 ffmpeg
+ 198 rigd
+ 113 ffmpeg
+80.0 ffprobe
+77.1 ffmpeg
+== 23:38:21 load 22.30
+ 416 ffmpeg
+ 312 ffmpeg
+ 207 rigd
+ 128 ffmpeg
+65.3 ffmpeg
+48.3 ffmpeg
+== 23:39:21 load 25.93
+ 466 ffmpeg
+ 211 rigd
+ 137 ffmpeg
+56.2 ffmpeg
+11.3 pytest
+== 23:40:21 load 28.92
+ 333 ffmpeg
+ 210 rigd
+ 142 ffmpeg
+71.4 ffmpeg
+59.7 ffmpeg
+== 23:41:21 load 30.27
+ 354 ffmpeg
+ 212 rigd
+ 145 ffmpeg
+61.6 ffmpeg
+39.1 ffprobe
+== 23:42:21 load 33.84
+ 312 ffmpeg
+ 213 rigd
+ 148 ffmpeg
+== 23:43:21 load 36.31
+ 213 rigd
+ 150 ffmpeg
+71.8 ffmpeg
+62.5 ffmpeg
+61.1 ffprobe
+== 23:44:21 load 24.66
+ 385 ffmpeg
+ 212 rigd
+ 148 ffmpeg
+47.6 python
+39.4 python
+== 23:45:21 load 19.39
+ 443 ffmpeg
+ 211 rigd
+ 146 ffmpeg
+73.4 python
+63.2 ffmpeg
+49.7 python
+== 23:46:21 load 11.90
+ 206 rigd
+ 141 ffmpeg
+ 100 python
+ 100 python
+54.4 python
+53.3 python
+== 23:47:21 load 7.64
+ 126 rigd
+83.2 ffmpeg
+52.8 python
+25.5 python
+10.4 pytest
+ 4.8 python
+== 23:48:21 load 4.70
+ 113 rigd
+95.2 pytest
+93.1 python
+70.5 ffmpeg
+45.9 python
+30.4 python
+== 23:49:21 load 10.19
+ 422 ffmpeg
+ 133 rigd
+91.1 ffmpeg
+80.1 python
+80.0 ffprobe
+49.7 python
+== 23:50:21 load 12.11
+ 244 ffmpeg
+ 145 rigd
+ 102 ffmpeg
+68.7 ffmpeg
+20.4 pytest
+== 23:51:21 load 15.67
+ 371 ffmpeg
+ 300 ffprobe
+ 152 rigd
+ 108 ffmpeg
+80.0 ffmpeg

@@ -1,0 +1,16 @@
+path,rep,drag_s,bridge_calls,messages,first_heard_after_first_move_ms,release_to_kept_ms,previews_heard,write_ms
+after,0,1.006,30,62,1.6,34.8,30,
+after,1,1.006,30,62,1.6,37.2,30,
+after,2,1.007,30,58,1.7,93.8,27,
+after,3,1.008,30,54,11.6,72.6,26,
+after,4,1.007,30,62,1.7,48.6,30,
+before,0,1.0,1,2,1372.8,393.3,0,
+before,1,1.0,1,2,1364.1,381.5,0,
+before,2,1.0,1,2,1411.1,432.5,0,
+before,3,1.0,1,2,1406.2,427.3,0,
+before,4,1.0,1,2,1397.5,414.8,0,
+reload,0,,,1,,38.4,,19.3
+reload,1,,,1,,42.0,,22.6
+reload,2,,,1,,62.3,,33.5
+reload,3,,,1,,61.1,,30.8
+reload,4,,,1,,50.3,,26.4

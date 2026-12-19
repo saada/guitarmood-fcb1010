@@ -78,6 +78,20 @@ def _host():
     return qr.rig_host
 
 
+ROUND_TRIP_EVERY = 10.0     # s between reads of the guitar -> speakers latency (D97)
+
+
+def round_trip(quantum):
+    """Guitar in -> speakers out now, from PipeWire's reported device latency at the rig's ports and
+    the rig's measured in-graph lag (rig_host.round_trip, D97): a dict with "ms", or None."""
+    from .board import qr
+    try:
+        whammy = qr.guitars.exp_a(qr.guitars.active()) == "whammy"
+    except Exception:  # noqa: BLE001 - only the Boden's whammy stage's 2 ms
+        whammy = False
+    return qr.rig_host.round_trip(qr.pw_objects(), quantum, whammy=whammy)
+
+
 def rig_nodes(nodes):
     """The nodes whose dropouts are heard on the rig: Qtractor, the driver its cycle runs in, and the audio
     devices in that cycle. Another app's stream there (the Omarchy bar's peak meter on the Scarlett, our own
@@ -246,6 +260,7 @@ class Health(QObject):
         self._state = {"audio": {"level": "off"}, "preset": {"level": "off"}, "rig": {"level": "off"},
                        "usb": {"level": "ok"}, "disk": {"level": "ok"}, "warning": "", "level": "off"}
         self._timer = QTimer(self, interval=1000, timeout=self.tick)
+        self.round_trip, self._rt_at, self._rt_busy = None, None, False  # D97: read off the UI thread
 
     @Property("QVariantMap", notify=changed)
     def state(self):
@@ -391,7 +406,23 @@ class Health(QObject):
                 "warn" if recent >= XRUN_WARN or (load or 0) >= LOAD_WARN else "ok"
         detail = (f"{recent} dropout{'s' if recent != 1 else ''} in the last minute"
                   + (f", {host.NAME} at {load_pct} % of each {quant}-frame cycle" if load is not None and quant else ""))
-        return {"level": level, "xruns": recent, "load": load_pct, "quantum": quant, "rate": rate, "detail": detail}
+        self._read_round_trip(now, quant or self.rig_quantum)
+        return {"level": level, "xruns": recent, "load": load_pct, "quantum": quant, "rate": rate, "detail": detail,
+                "roundTrip": self.round_trip}
+
+    def _read_round_trip(self, now, quantum):
+        """Guitar in -> speakers out (round_trip), every ROUND_TRIP_EVERY s in a thread: pw-dump takes ~40 ms."""
+        if self._rt_busy or (self._rt_at is not None and now - self._rt_at < ROUND_TRIP_EVERY):
+            return
+        self._rt_busy, self._rt_at = True, now
+
+        def read():
+            try:
+                self.round_trip = round_trip(quantum)
+            except Exception:  # noqa: BLE001 - a hint on the strip, never a broken tick
+                self.round_trip = None
+            self._rt_busy = False
+        threading.Thread(target=read, daemon=True, name="round-trip").start()
 
     def _sample_throttle(self, now):
         n = self._throttle()
@@ -458,7 +489,8 @@ class Health(QObject):
         worst = max(parts.values(), key=lambda p: WORST[p["level"]])
         warning = worst.get("detail", "") if WORST[worst["level"]] >= WORST["warn"] else ""
         today = sum(1 for e in self.log.events if self._wall() - e["t"] < 86400 and e["kind"] != "graph")
-        state = {**parts, "rig": rig, "warning": warning, "level": worst["level"], "logged": today}
+        state = {**parts, "rig": rig, "warning": warning, "level": worst["level"], "logged": today,
+                 "latency_ms": (audio.get("roundTrip") or {}).get("ms")}  # guitar -> speakers (D97), the footer's chip
         if self._events_dirty:
             self._events_dirty = False
             self.eventsChanged.emit()

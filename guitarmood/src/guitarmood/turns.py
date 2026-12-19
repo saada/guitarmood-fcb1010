@@ -50,7 +50,8 @@ def spec(knob, v, dial=None):
     col, _, step, _ = kb.KNOBS[knob]
     unit, lo, hi = t3k.TONE_COLUMNS[col][1:4]
     return {"knob": knob, "v": float(v), "lo": lo, "hi": hi, "step": step,
-            "dial": dial if dial is not None else 10 / (hi - lo), "unit": "%" if unit == "0-1" else unit}
+            "dial": dial if dial is not None else 10 / (hi - lo), "unit": "%" if unit == "0-1" else unit,
+            "how": how(knob)}  # "reload" keeps the value sooner once the wheel stops: it's heard only then
 
 
 def say(knob, v):
@@ -195,6 +196,37 @@ def tail_messages(rig, knob, channel, tails=None):
         if n is None or n >= qr.TAIL_MIX_CC:
             continue
         msg = ("cc", qr.TAIL_CHANNELS[channel], qr.TAIL_MIX_CC + n, max(0, min(127, round(float(b.get("mix", 0)) * 127))))
+        if msg not in out:
+            out.append(msg)
+    return out
+
+
+def preview_messages(rig, knob, v, channel, rigd=None, tails=None):
+    """What makes `v` heard while the knob is still turning (D97), with nothing written: the High
+    Cut's CCs, or on rigd the tail mix CC of a moved reverb. [] for a block inside TONE3000, whose
+    every value is a preset reload: it is heard once, at the release (set_knob). The release still
+    commits the value as before (tone.csv, HISTORY, the live preset)."""
+    if rig is None or how(knob) is None:
+        return []
+    v = kb.clamp(knob, v)
+    if how(knob) == "cc":
+        if knob != "hicut.freq":
+            return []
+        return [("cc", 0, cc, x) for cc, x in qr.hicut_ccs(channel, rig["pc"], {rig["pc"]: v})]
+    if not (qr.rig_host.RIGD if rigd is None else rigd):
+        return []
+    tails = qr.load_tail_map() if tails is None else tails
+    inst = tails.get(channel)
+    if not inst or channel not in qr.TAIL_CHANNELS:
+        return []
+    mine = inst["pcs"].get(str(rig["pc"]), inst["pcs"].get(rig["pc"], []))
+    out = []
+    for _, _, b in kb.targets(rig, knob):
+        label = b.get("label", b.get("role"))
+        hit = [n for n in mine if n < qr.TAIL_MIX_CC and label in inst["convolvers"][n].get("labels", [])]
+        if not hit:
+            return []  # this block plays inside TONE3000: no preview, the release reloads it
+        msg = ("cc", qr.TAIL_CHANNELS[channel], qr.TAIL_MIX_CC + hit[0], max(0, min(127, round(v * 127))))
         if msg not in out:
             out.append(msg)
     return out

@@ -100,6 +100,8 @@ class Engine:
         self._watching = False
         self.stopping = threading.Event()
         self.actions = queue.Queue()
+        self._preview = {}  # knob -> the newest preview's MIDI (D97): sent once, newest wins
+        self._preview_lock = threading.Lock()
         self.tuner_proc = None
         self.tuning = False
         # SW10 shows GuitarMood's own tuner; GUITARMOOD_FRETWISE=1 brings back the bar panel.
@@ -273,6 +275,14 @@ class Engine:
     def _act_loop(self):
         while True:
             kind, arg = self.actions.get()
+            if kind == "preview":
+                events = self._take_preview(arg)
+                if events and not self.no_rig and (port := qr.qtractor_port() or self.port):
+                    try:  # one aseqsend for the whole burst: ~18 ms, so a turn's previews never queue up
+                        subprocess.run(["aseqsend", "-p", port, *[b for ev in events for b in midi_hex(ev)]], check=True)
+                    except Exception as e:  # noqa: BLE001
+                        self.on_status({"warning": f"knob preview: {e}"})
+                continue
             if self.no_rig:
                 if kind == "retune":  # display only: never touch tone.csv or the presets
                     self.pitch_status(retune.current(), "error", "display only: the tuning wasn't changed")
@@ -407,6 +417,19 @@ class Engine:
         self.actions.put(("knob", {"stem": stem, "knob": knobs[0], "knobs": list(knobs), "value": None, "pc": pc,
                                    "channel": channel, "toggles": list(toggles), "mode": "apply"}))
 
+    def preview_knob(self, knob, events):
+        """A knob still turning (D97): its MIDI, heard now, nothing written. Only the newest of a
+        knob's previews is sent; the turn's set_knob, queued at the release, comes after it."""
+        with self._preview_lock:
+            pending = knob in self._preview
+            self._preview[knob] = list(events)
+        if not pending:
+            self.actions.put(("preview", knob))
+
+    def _take_preview(self, knob):
+        with self._preview_lock:
+            return self._preview.pop(knob, None)
+
     def _newest_turn(self, arg):
         """Only the last of several queued turns of one knob is applied (a reload each would stack up)."""
         if arg.get("mode", "turn") != "turn":
@@ -453,6 +476,8 @@ class Engine:
         tail mix CC; under Qtractor it waits for the next start. pc None (an undo of a preset that
         isn't playing): the files only, heard when it next loads."""
         names = arg.get("knobs") or [arg["knob"]]
+        for k in names:
+            self._take_preview(k)  # a preview still queued is older than this: drop it
         reload = any(turns.how(k) == "reload" for k in names)
         self.knob_status(arg, "applying", "reloading the preset…" if reload and arg["pc"] is not None else "")
         rig, moved = self._write_knobs(arg)

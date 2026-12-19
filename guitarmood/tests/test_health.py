@@ -88,6 +88,7 @@ def rig(tmp_path, monkeypatch):
     Disk = namedtuple("Disk", "total used free")
     monkeypatch.setattr(health.shutil, "disk_usage", lambda p: Disk(0, 0, world["free"]))
     monkeypatch.setattr(health, "rig_quantum", lambda: 512)
+    monkeypatch.setattr(health, "round_trip", lambda q: None)  # D97's pw-dump read: none here
     h = health.Health(pwtop=FakePwTop, log=log, recordings=tmp_path, running=lambda: world["on"],
                       clock=lambda: world["t"], wall=lambda: world["wall"], drop_log=drops.DropLog(tmp_path / "drops.jsonl"),
                       journals=False, temp=lambda: world["temp"], sampler=FakeSampler(),
@@ -285,3 +286,21 @@ def test_the_real_pwtop_starts_and_stops():
     assert p.alive()
     p.stop()
     assert not p.alive()
+
+
+def test_the_round_trip_is_latency_ms_for_the_footer(rig, monkeypatch):
+    """D97: guitar -> speakers (rig_host.round_trip, read in a thread) lands in state.audio.roundTrip and
+    state.latency_ms, which the footer's latency chip reads (D99). None while the rig is off."""
+    import time
+    h, world = rig
+    monkeypatch.setattr(health, "round_trip", lambda q: {"ms": 34.6, "quantum": q})
+    h.tick()
+    FakePwTop.made[-1].nodes = {"rigd-heavy": node()}
+    for _ in range(100):
+        if h.round_trip:
+            break
+        time.sleep(0.01)
+    s = tick(h, world)
+    assert s["latency_ms"] == 34.6 and s["audio"]["roundTrip"]["quantum"] == 512
+    world["on"] = False
+    assert tick(h, world)["latency_ms"] is None
