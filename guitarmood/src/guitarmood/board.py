@@ -108,6 +108,26 @@ def song_detail(name, reference):
     return short(f"{artist} · {year.group(1)}" if year and year.group(1) not in artist else artist, 40)
 
 
+def peek(rig, bank, live):
+    """Look at another bank without playing it (D100: the setlist and ↑/↓). -> `live` (rig.snapshot())
+    with that bank's switches, names and UP/DOWN, nothing in it lit as playing, and what plays, its
+    sound and its pedalboard, as they are. "peek": the bank looked at, "playingBank": the pedal's."""
+    if bank is None or bank == rig.bank or bank not in rig.board.banks:
+        return live
+    saved = (rig.bank, rig.song_sw, rig.last_sw, rig.scene)
+    rig.bank, rig.song_sw, rig.last_sw, rig.scene = bank, None, None, None
+    try:
+        look = rig.snapshot()
+    finally:
+        rig.bank, rig.song_sw, rig.last_sw, rig.scene = saved
+    keep = ("playing", "synced", "chain", "record", "cover", "reference", "tuning", "presses", "via",
+            "expA", "expB")
+    out = {**look, **{k: live[k] for k in keep if k in live}}
+    out.update(peek=bank, playingBank=live["bank"],
+               last=f"Looking at bank {bank} · {look['name']}: nothing changed · press a switch to play it")
+    return out
+
+
 def key_name(song):
     """'E natural minor (Rime ...)' -> 'E minor'; falls back to the harmony scale."""
     note = song.get("harmony_scale_note", "")
@@ -207,6 +227,24 @@ class Board:
                             "text": " ".join(str(x) for x in (s.label, s.detail, bank.name, bank.title, rig.get("name", ""),
                                                               rec.get("artist", ""), rec.get("album", ""), rec.get("year", ""),
                                                               rig.get("reference", ""))).lower()})
+        try:  # the songs the board plays (rigs/songs.csv, D100): found by song, with how to play them
+            recipes = fcb.recipes()
+        except (OSError, ValueError, KeyError):
+            recipes = []
+        for r in recipes:
+            bank = self.banks.get(r["bank"])
+            if bank is None:
+                continue
+            rig = self.rigs.get(r["pc"], {})
+            rec = covers.albums().get(rig.get("name", ""), {})
+            s = bank.switches.get(r["switch"])
+            out.append({"bank": r["bank"], "sw": r["switch"], "label": r["song"], "detail": r["tip"], "kind": "recipe",
+                        "bankName": bank.name, "preset": rig.get("name", r["preset"]),
+                        "artist": r["artist"] or rec.get("artist", ""), "album": rec.get("album", ""),
+                        "year": rec.get("year", ""), "cover": covers.uri_for(rig.get("name", "")),
+                        "tip": r["tip"], "on": s.label if s else r["preset"],
+                        "text": " ".join(str(x) for x in (r["song"], r["artist"], r["preset"], bank.name, r["tip"],
+                                                          rec.get("album", ""))).lower()})
         return out
 
     def messages(self, bank, sw):

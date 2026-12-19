@@ -5470,3 +5470,131 @@ time), and MIDI went only to `rigd:FCB`.
   volume set on that source in the desktop's mixer would no longer reach the rig.
 - The smoke run used the build from before rigd's guitar change (no journal line). Its links come
   from the config's first port.
+
+## D100 — Pedal modes and songs: LEARN and FILM banks, a Section's own sound, song-first Find, headphone cues, the CHAIN drill
+
+**Question.** The UX audit found five things the owner has to do at the laptop or from memory:
+- Bank 9 did two jobs: SW4/SW5 were TAKE/DISCARD as well as NEXT, so drilling had no switch (audit #8).
+- A Section had no sound, so before practising the owner had to remember and stomp its preset (#7).
+- Find found presets but not songs ("The Trooper" found nothing), and browsing the setlist or ↑/↓
+  pressed that bank's SW1, which changed the sound (#4).
+- What the pedal did was shown only on screen, not heard (#5).
+- And market idea 6: learn a hard Section from its last bar backward (CHAIN).
+
+Can all five be done in software (no flash, no new hardware), with fewer presses and walks, and with
+cues that cost no more than playing a short file?
+
+**Hypothesis.**
+- Bank 8 was the one bank with nothing on it, so the router can map it to FILM next to LEARN, with no flash.
+- A Section can carry {bank, switch, pc, name} plus an opt-in pitch, switched once at the start the
+  same way a pedal press is.
+- `rigs/songs.csv` (the README's song recipes as data) can feed both Find and the default sound.
+- `pw-play` of a pre-rendered file should cost tens of ms of CPU, against mpv's hundreds.
+
+**Design.**
+- *Banks* (fcb_router.PRACTICE_BANKS = {9: LEARN, 8: FILM}; practice.SWITCHES, FILM_SWITCHES):
+  - LEARN: SW1 play/stop (the day's first SW1 starts TODAY'S PLAN, resumes a paused one), SW2 −5 %,
+    SW3 +5 %, SW4 weak spots → chain → whole, SW5 next (plan step or Section).
+  - FILM: SW1 arm, then roll (stop while filming), SW2 retake, SW3 hear last, SW4 keep, SW5 next Section.
+  - SW6–10 in both are the preset bank's top row, as before. `rig.verify()` asserts that 8 and 9 hold no
+    preset, so no Program Change rule changes. The old action names ("practice", "record", "discard",
+    "drill") still work for GuitarMood and the phone.
+- *A Section's sound*: section JSON `sound` {bank, switch, pc, name} and `pitch_st`.
+  - Practice calls `on_sound` once on start, on a new Section, and on each plan step, never on a
+    speed, loop or hear change. The router then sends the translated press, found by PC first so a
+    moved preset is still found.
+  - If that preset plays already, nothing is sent: a reload would reset LEAD and DELAY.
+  - GuitarMood applies the pitch live on rigd (D89). On Qtractor it only says it, because a retune
+    restarts the rig.
+  - STUDIO has a SOUND row: USE WHAT'S PLAYING, SUGGESTED, NO PRESET, PITCH −/+, AS TUNING.
+  - `rig.suggest_sound` defaults a new Section's sound from songs.csv, then the album
+    (albums/index.json), then an artist that has a single preset.
+- *Find and look* (board.py, SearchPanel.qml, app.py):
+  - Find indexes the 41 songs.csv rows as "recipe" hits, each with its one-line tip.
+  - `loadBank` only sets a peek. `board.peek()` swaps the bank's switches into the snapshot and keeps
+    what plays. Any press, or any pedal address, ends the peek.
+- *Cues* (cues.py, sounds/cues/, 26 files, 664 KB):
+  - The words are spoken by Piper TTS with the public-domain LJSpeech voice, and two chimes come from
+    ffmpeg. They are rendered once and committed, so nothing is synthesised live.
+  - Every file peaks at −20 dBFS. One `pw-play --target <the interface>` plays each, on a sequential
+    queue thread.
+  - Chimes from a scored pass (clean, new best) are held if the playhead is past the run-in, and
+    played at the next loop wrap.
+  - Only the real player sends cues: tests and the null audio output send none. `practice.py cues off`
+    (or ("cues","off")) silences them.
+- *CHAIN* (practice._chain_start/_chain_passed):
+  - Loop bars [n−1, n−1]. Each clean pass moves the start one bar earlier and plays a rising chime.
+    A pass that isn't clean waits.
+  - After bar 0 comes out clean, it says "chain done" and plays the whole Section.
+  - The speed trainer pauses while a chain runs. A loop set by hand ends the chain.
+
+**Method.**
+- *Behaviour*: 15 tests in `guitarmood/tests/test_pedal_modes.py` cover:
+  - both banks' maps and the FILM top row;
+  - SW1's plan-first start, SW4's cycle, and the chain from 24 bars to done;
+  - cue gating, the off switch, and the cue files' length and level;
+  - FILM arm/roll/stop, retake, keep, hear last, and next;
+  - the sound asked for only once, and the router's send-unless-playing and PC lookup;
+  - STUDIO's suggested and kept sound and pitch, songs.csv against the board, and peek.
+
+  Existing tests were updated where texts and maps changed. Peek, pressSwitch and `playing_sound` were
+  also driven on the real `Bridge` offscreen, with the engine's send stubbed: looking at bank 6 sent 0
+  messages, and SW3 then sent 1.
+- *Cue cost* (`d100/bench_cues.py`, raw rows in `d100/cues-bench.csv`):
+  - Five cues ×5 runs went to a PipeWire null sink (never the interface, so nobody heard them), once
+    with `pw-play` and once with mpv for comparison.
+  - CPU is `getrusage(RUSAGE_CHILDREN)` per call. Latency is from the call to the first sample over
+    −40 dBFS in a persistent `pw-record` of the sink's monitor (± one quantum).
+  - Load average was 12–20, from four other agents' renders and benches.
+- *Steps* (`d100/steps.csv`): presses, clicks and trips before and after, counted with ux-audit.md's
+  method from the code paths each test drives.
+- *Layout*: `tools/layout_audit.py board search search-song studio studio-section` at all 10 sizes
+  (`d100/layout-summary.csv`), with the contact sheets read by eye. Two new fixtures were added:
+  search-song ("trooper") and studio-section (editing a Section with a sound).
+
+**Result.**
+
+| cue player | n | CPU per cue, median / p90 / max | start latency, median / p90 / max | wall time over the file's length |
+|---|---|---|---|---|
+| pw-play (shipped) | 25 | 11.4 / 19.3 / 30.6 ms | 102 / 140 / 168 ms | 98 ms |
+| mpv (for comparison) | 25 | 336 / 372 / 434 ms | 325 / 378 / 510 ms | 350 ms |
+
+| task (pedal part) | before | after |
+|---|---|---|
+| learn a new song, from SAVE & PRACTICE to drilling | 11–17 presses, 1 click, 1 walk to the laptop | 10–12 presses, 0–1 click, 0 walks |
+| daily practice, one song | 1–3 presses, 2 clicks, 1 walk | 2–4 presses, 0 clicks, 0 walks |
+| film a Short | 1 press, 2 clicks, 1 walk | 3 presses, 0 clicks, 0 walks |
+| play "The Trooper" from Find | not found by song | `/ trooper ⏎` plus its tip |
+| look at bank 6 from bank 1 with ↑ | 5 sound changes | 0 sound changes |
+
+- Layout: board, search, search-song and studio have 0 hard and 0 soft findings at all 10 sizes, and
+  so do D99's learn panel and a new film-bank fixture (`tests/fixtures/fcb-film.log`, bank 8 SW1).
+  D99's foot strip reads the new jobs from the router's tables, plus words added to
+  `state.JOB_WORDS`:
+  - LEARN reads ▶ TODAY (then ▶ ■ / PAUSE / RESUME), − 5 %, + 5 %, DRILL (then CHAIN, then WHOLE),
+    and NEXT (NEXT STEP during a plan).
+  - FILM reads START (● ROLL when armed, ■ STOP while filming), RETAKE, HEAR LAST, KEEP and NEXT.
+
+  studio-section has 1 hard finding at 640x400: the CUE and FIRST NOTE grips (2 s apart) overlap on the
+  whole-song waveform. That is D95's Marker, which no fixture edited before. It is listed as not
+  migrated for that fixture and left to its owner. The SOUND row itself has none.
+- The full suite passes (`cd guitarmood && uv run pytest -q`), and so does the layout test.
+
+**Conclusion.**
+- The bank split, the Section sound, Find, peek and the CHAIN drill are all software. `rig.py syx`
+  still verifies, and no flash is needed.
+- One cue costs about 11 ms of CPU in a short-lived `pw-play`, 30× less than mpv. It starts about
+  0.1 s after it's asked for. That is fine for a spoken speed after a stomp, and a chime from a
+  scored pass waits for the run-in anyway.
+- Learning and daily practice now need no walk to the laptop. The plan, the drill and the chain are
+  all on LEARN, and filming is all on FILM.
+
+**Not measured or simulated.**
+- No cue went into the owner's headphones. Its level (−20 dBFS peak against a loop at
+  GUITARMOOD's mix) and whether a spoken cue masks a note are judged on paper only.
+- The xruns a cue causes on a playing rig were not measured: the null sink sat outside the rig's
+  graph, and another agent's rigd bench was running.
+- The sound switch went through the router's `_sound` with a stub client, not a real FCB or rigd.
+  The preset and the live pitch are not yet checked by ear.
+- Step counts come from the code paths, not a timed session with the owner.
+- The voice is LJSpeech (Piper, public domain). Re-render with `uv run cues.py render VOICE`.

@@ -9,7 +9,7 @@ every sound, switch and session is generated from plain files.
   **`fcb_router.py`** maps its addresses live, so a layout change never needs a flash.
 - **`tone3000.py`** builds the presets from `rigs/*.json` and `rigs/tone.csv`;
   **`qtractor_rig.py`** generates the Qtractor session around them.
-- **`practice.py`** is the Shorts bank (bank 9): loop a song's Section slowed down, pitch unchanged, and record Takes with **`angles.py`** (the cameras); **`render.py`** makes a kept Take's Short and **`qc.py`** checks it before it can be uploaded.
+- **`practice.py`** is the LEARN bank (bank 9): loop a song's Section slowed down, pitch unchanged, drill its weak spots or chain it from the last bar; the FILM bank (bank 8, **`filming.py`**) records Takes with **`angles.py`** (the cameras); **`render.py`** makes a kept Take's Short and **`qc.py`** checks it before it can be uploaded. **`cues.py`** speaks the pedal's answers in the headphones.
 - **`guitarmood/`** is the desktop app that starts, shows and closes the rig.
 
 The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine;
@@ -59,8 +59,13 @@ BANK 7  LEGENDS: 60s-80s guitar heroes, one song preset per switch (the last ban
           SW1 PRIDE AND JOY   SW2 VOODOO CHILD   SW3 BOHEMIAN RHAPSODY   SW4 WHOLE LOTTA LOVE   SW5 BACK IN BLACK
           SW6 WAH      SW7 VIBE     SW8 BOOST        SW9 DELAY          SW10 TUNER
 
-BANK 9  SHORTS: practice a song's Section slowed down (two UP from Legends; the preset you picked keeps playing)
-          SW1 PRACTICE on/off   SW2 SPEED -5 %   SW3 SPEED +5 %   SW4 TAKE (then keep)   SW5 DISCARD / NEXT SECTION
+BANK 8  FILM: film a Section's Short, 3 Takes, the best kept (one UP from Legends; the preset keeps playing)
+          SW1 START / STOP   SW2 RETAKE   SW3 HEAR LAST   SW4 KEEP   SW5 NEXT SECTION
+          SW6-SW10: the top row of the bank your preset came from
+
+BANK 9  LEARN: practise a song's Section slowed down (two UP from Legends; the preset keeps playing)
+          SW1 PLAY / STOP (the first press of the day starts TODAY'S PLAN)   SW2 −5 %   SW3 +5 %
+          SW4 DRILL: weak spots → chain → whole Section   SW5 NEXT (the plan's next step, else the next Section)
           SW6-SW10: the top row of the bank your preset came from
 
 EVERY BANK:  EXP A = wah sweep (CC 27)    EXP B = volume (CC 7): heel silent, toe = 0 dB = YouTube level (rock it forward to reset)
@@ -107,9 +112,10 @@ it again only focuses the window, so there is never a second rig.
 - **Two-way:** click a switch (or press **1–9, 0** for SW1–SW10) and the rig switches exactly as
   if you stomped it. GuitarMood sends the same messages the FCB would, taken from the layout
   `rig.py` uploads, into the same Qtractor port. Clicking a bank in the setlist or the UP/DOWN
-  tile (or pressing **↑/↓**) loads that bank's SW1. The FCB1010 itself can't be told what
-  happened, so its display keeps its own bank, and GuitarMood marks the press "on screen".
-  Toggles work from any bank on the pedal.
+  tile (or pressing **↑/↓**) only shows that bank: nothing plays until you press one of its
+  switches (a click, 1–9/0, or the pedal), and the sound playing stays as it was (experiments D100).
+  The FCB1010 itself can't be told what happened, so its display keeps its own bank, and
+  GuitarMood marks the press "on screen". Toggles work from any bank on the pedal.
 - **Tuning:** **TUNING − 0 st +** in the header (or **[ / ]**) shifts the whole rig a semitone
   per press, −12 to +12, from whatever the guitar is tuned to: TONE3000's input pitch shifter, on
   every preset and all three instances. **0 is the shifter off**; click the number to go back
@@ -239,8 +245,10 @@ it again only focuses the window, so there is never a second rig.
       flow). The tokens stay in `~/.config/guitarmood/tone3000.json` (0600), and `tone3000.py` sends
       them only to tone3000.com when a capture isn't cached. `uv run tone3000.py auth` shows the state.
   - **Search (/ or Ctrl+K, or SEARCH in the top bar):** finds any scene or song across the banks by
-    song, artist, album, year, bank or preset (every word must match). ↑↓ choose, **Enter** loads
-    that bank and presses that switch, exactly as the pedal would. Esc closes.
+    song, artist, album, year, bank or preset (every word must match), and every song in
+    `rigs/songs.csv` (the song recipes below: "The Trooper" finds Maiden Heavy) with its one-line
+    "how to play it". ↑↓ choose, **Enter** loads that bank and presses that switch, exactly as the
+    pedal would. Esc closes.
   - **Album covers** are on each song or scene tile (like a record sleeve), on the "now playing"
     card and in the setlist. `rigs/albums/index.json` maps each preset to its record (artist,
     album, year); captures that aren't records have none. The images come from the Cover Art
@@ -337,10 +345,22 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
 5. **Record** a take: `uv run qtractor_rig.py record` / `stop`. It saves the full rig and the dry DI in `~/Music/fcb-rig/`, so you can re-amp later.
 6. When you're done, close GuitarMood (SUPER+W): it saves and stops the rig.
 
-### Practice a Section slowed down (the Shorts bank)
+### Practice a Section slowed down (LEARN, bank 9) and film it (FILM, bank 8)
 
-The Shorts bank (bank 9, two UP from Legends) loops one part of a song in your headphones,
+The LEARN bank (bank 9, two UP from Legends) loops one part of a song in your headphones,
 slowed down with its pitch unchanged, and records nothing (`practice.py`, experiments D54).
+The FILM bank (bank 8, one DOWN from LEARN) films it (step 4). Both are software: the router
+maps their switches live, so the pedal needed no new flash (experiments D100).
+
+| LEARN (bank 9) | | FILM (bank 8) | |
+|---|---|---|---|
+| SW1 | PLAY / STOP the loop; the day's first press starts TODAY'S PLAN | SW1 | START / STOP: the first press arms the Section, the second rolls 3 Takes |
+| SW2 | −5 % | SW2 | RETAKE: this Take again |
+| SW3 | +5 % | SW3 | HEAR LAST: the last Take in your headphones (again: stop) |
+| SW4 | DRILL: weak spots → CHAIN → whole Section | SW4 | KEEP: stop now and keep |
+| SW5 | NEXT: the plan's next step, else the next Section | SW5 | NEXT SECTION |
+
+SW6–10 stay the top row of the bank your preset came from, in both. `uv run rig.py show` prints it.
 
 1. **Make the Section in the STUDIO** (GuitarMood: `Shift+S`, or STUDIO in the SHORTS panel; experiments D57):
    - **+ ADD SONG** (or drop a song file you own on the window). It's copied to `~/Projects/shorts/records/`,
@@ -352,13 +372,28 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
      ±0.1 s or set one at the playhead (◉ HERE). HEAR plays the song or a Backing. CUE (where each pass starts)
      follows FIRST NOTE with a two-bar run-in.
    - Pick what the Backing removes (guitar, or guitar + vocals) and **SAVE & PRACTICE**.
+   - **SOUND** (experiments D100): a Section remembers the preset and pitch shift it plays on. A new
+     Section gets the song's preset by itself when `rigs/songs.csv` knows the song, or its album
+     (`rigs/albums/index.json`) or artist has one preset. **USE WHAT'S PLAYING** takes the preset
+     you're on, **NO PRESET** leaves whatever is on, **PITCH − / +** sets its shift (the record's
+     tuning is shown; it's opt-in, as the shifter adds 11–31 ms). Starting practice or filming on
+     the Section switches the rig there once, before the first note, never mid-pass. On rigd the
+     pitch moves live; on the Qtractor fallback GuitarMood only says it, since a retune restarts
+     the rig there.
    - From a shell: `uv run studio.py songs | add FILE | queue ID`, and `uv run studio_analysis.py overview ID`.
-2. **Pick the preset** as usual (e.g. bank 0, SW3 TRAIN OF THOUGHT), then go **UP to bank 9**.
-   Only the bottom row changes: the preset keeps playing, SW6–10 are still that bank's
-   wah / chorus / lead / delay / tuner, and both expression pedals work.
-3. **SW1** starts the loop at **50 %**. **SW3** speeds it up 5 %, **SW2** slows it 5 %, up to 100 %.
+2. **Go UP to bank 9.** A Section with a SOUND loads its preset as it starts; one without plays
+   whatever preset you picked (e.g. bank 0, SW3 TRAIN OF THOUGHT). Only the bottom row changes:
+   SW6–10 are still that bank's wah / chorus / lead / delay / tuner, and both expression pedals work.
+3. **SW1** starts the loop at **50 %** (the day's first SW1 starts TODAY'S PLAN instead, below).
+   **SW3** speeds it up 5 %, **SW2** slows it 5 %, up to 100 %.
    The speed is remembered per Section, so the next session picks up where you stopped. SW1 again stops it.
-   **SW5** (with no Take waiting) moves to the **next Section** of the library and keeps looping there.
+   **SW5** moves to the **next Section** of the library (the plan's next step while a plan runs).
+   **Headphone cues** (`cues.py`, experiments D100): the speed is spoken on SW2/SW3 ("eighty five"), a
+   soft chime marks a clean pass and a rising one the trainer or the chain stepping up, SW4 says
+   "weak spots", "chain" or "whole section", and FILM says "take two of three". They're short files
+   in `sounds/cues/` played into the interface, quiet (−20 dBFS peaks), and a chime that comes while
+   you're playing the notes waits for the loop's run-in. `uv run practice.py cues off` (or
+   ("cues", "off") from the phone) turns them off.
    In GuitarMood, **▶ SHORTS** (or `S`) lists the Sections: click one to practice it, and pick
    **SONG** or **BACKING** (the record with the guitar removed, where the Section has one).
    The library is `~/Music/fcb-rig/shorts/sections/*.json`; `uv run practice.py list`, `use ID` and
@@ -379,8 +414,12 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
      too) with its usual run-in, at the fastest speed it ever came out clean (else 10 % under the slowest you
      played it), and turns the TRAINER on, so it speeds up as it comes out clean. It ranks bars by notes missed
      only: that's what repeated between halves of your real passes. Timing (±ms) and pitch ("rough") are shown
-     beside it, not ranked. A pass that lined up a note off (pitch under 50 %) is left out. The FCB has no
-     switch for it: bank 9's bottom row is full and SW6–10 keep your preset's effects.
+     beside it, not ranked. A pass that lined up a note off (pitch under 50 %) is left out. On the pedal it's
+     **SW4** in bank 9.
+   - **CHAIN** (SW4's second press, experiments D100; backward chaining): loops the Section's **last bar**, and
+     each clean pass adds the bar before it, until the whole Section goes round; then it says "chain done"
+     and plays the whole Section. The speed stays where it is (the trainer waits while it runs). SW4 again
+     goes back to the whole Section. With no weak spots ranked yet, SW4 goes straight to the chain.
    - **CLICK:** OFF, COUNT-IN (the beats before the first note), or ON. The click is on the record's own drummer,
      so it stays on the beat at any speed. Sections without a steady beat get none, and say so.
    - **TRAINER:** ON speeds the loop up 5 % after 3 **clean** passes in a row (≥ 93 % of the notes, ≤ 10 % extra,
@@ -405,8 +444,9 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    (the trainer on, from your best clean speed), **PERFORM** (one whole pass at your best clean speed; at
    100 % it's a Take that waits for SW4 keep or SW5 discard, never kept for you) and an optional **REVIEW** of
    the Section you've played longest ago. Each step sets the Section, loop, speed and trainer, and moves on
-   when its time is up **and** the pass ends, never mid-pass. On the pedal, **SW5** (with no Take waiting) is
-   **NEXT STEP** while a plan runs, and SW1 pauses (time only counts while you play). A plan survives a
+   when its time is up **and** the pass ends, never mid-pass. On the pedal, the **day's first SW1** in bank 9
+   starts it, **SW5** is **NEXT STEP** while a plan runs, and SW1 pauses (time only counts while you play).
+   Each step's Section loads its own SOUND, and "next step" is heard. A plan survives a
    GuitarMood restart the same day: SW1 or RESUME picks it up. At the end it says what moved: minutes,
    passes, the best clean speed before and after, and the drilled bars' share of notes missed before today
    and today, with the caveat that one session is one point. A new user gets FIRST PASSES at 50 % instead.
@@ -443,10 +483,11 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    then the record's guitar, at your Practice speed; ✓ marks a bar checked by ear, and the Section reads
    VERIFIED once every bar is. Corrections go to `stems/<id>/notes.corrections.json`, win over the model
    (a re-transcription keeps them), and Ctrl+Z or HISTORY (TAB) undoes them.
-4. **SW4 records a Take** (experiments D55): the song plays once at full speed from the Cue Point,
-   and the rig records its Rig Print, DI and the song as heard ("Record Print", sample-aligned),
-   with every camera. It stops by itself at the Section's end: then **SW4 keeps** it, **SW5 discards** it.
-   Mid-Take, SW4 = stop + keep and SW5 = stop + discard. The last kept Take of a Section is its
+4. **Takes** (experiments D55) are filmed from the FILM bank (bank 8): the song plays once at full speed
+   from the Cue Point, and the rig records its Rig Print, DI and the song as heard ("Record Print",
+   sample-aligned), with every camera. A Take started from GuitarMood or the phone stops by itself at the
+   Section's end: then **SW4 KEEP** keeps it and **SW2 RETAKE** discards it and records it again.
+   Mid-Take, SW4 = stop + keep and SW2 = stop, discard and go again. The last kept Take of a Section is its
    `keeper` (in `~/Music/fcb-rig/shorts/takes/<section>/`), the one the Short is made from.
    **The cameras** are set in GuitarMood: SHORTS → CAMERAS. Add the USB camera it finds, and a phone
    (type the `srt://…` address it shows into Moblin). Give each its job (FRETBOARD for fast runs,
@@ -459,10 +500,13 @@ slowed down with its pitch unchanged, and records nothing (`practice.py`, experi
    string while it's open) and your input level, each with what to do about it. A camera with no
    picture, too little disk, the rig not live or a string more than 10 cents off **blocks START**. A dim
    picture, a framing that moved since the last keeper, recent dropouts or a level that clips only warn.
-   START (or **SW4**) then records **3 Takes** back to back at 100 %, count-in on and the trainer off,
-   with 8 s between them ("take 2 of 3 in 7 s"). Each is scored between Takes, never during one. On the
-   pedal: **SW1** stops the session, SW4 stops a Take (or starts the next one now), and SW5 discards one,
-   which then goes again. It keeps the best whole Take (clean first, then score, then timing), queues
+   START (or **SW1 in bank 8**) then records **3 Takes** back to back at 100 %, count-in on and the trainer
+   off, with 8 s between them ("take 2 of 3 in 7 s", and "take two of three" in your headphones). Each is
+   scored between Takes, never during one. From the pedal alone, bank 8's first SW1 arms the current
+   Section (its SOUND loads) and the second rolls, without GuitarMood's pre-flight. On the pedal:
+   **SW1** stops the session, **SW4 KEEP** stops it now and keeps the best whole Take so far, and
+   **SW2 RETAKE** discards the Take recording (or the one just recorded), which then goes again;
+   **SW3 HEAR LAST** plays the last Take back. It keeps the best whole Take (clean first, then score, then timing), queues
    its Short and opens TAKES on it. The other Takes are deleted only once that Short has rendered.
    `uv run filming.py sessions` lists them, and `uv run filming.py settle` runs that clean-up by hand.
 5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
@@ -557,6 +601,8 @@ unverified API projects to private, so private-then-public works. A custom thumb
 ### Song recipes
 
 Maiden songs all play on bank 1, which has the Brave New World / Dance of Death tone.
+The same songs are data in `rigs/songs.csv` (song, artist, preset, the record's tuning, a one-line
+tip): GuitarMood's Search finds them by song, and STUDIO starts a new Section of one on its preset.
 
 | Song (bank) | How to play it on the board |
 |---|---|

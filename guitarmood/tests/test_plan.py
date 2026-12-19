@@ -319,7 +319,7 @@ def test_perform_at_full_speed_records_a_take_and_waits_for_the_owner(section, m
     wait_for(lambda: p.take is not None and p.take["state"] == "pending")
     time.sleep(1.2)
     assert p.plan_run["step"] == 0 and p.plan_run["state"] == "running"  # never kept for the owner
-    assert p.press("next") == "Take 1 waits: SW4 keeps it, SW5 discards it"
+    assert p.press("next") == "Take 1 waits: in FILM (bank 8) SW4 keeps it, SW2 records it again"
     folder = section.with_name("takes") / "riff"
     assert not (folder / "keeper").exists()
     assert p.press("record") == "Take 1 kept · Riff"  # SW4

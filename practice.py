@@ -1,28 +1,36 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-"""Practice: the FCB's Shorts bank loops this week's Section of a song in the headphones, slowed
-down with its pitch unchanged, and records nothing (the Shorts plan in ~/Projects/shorts, experiments D54).
+"""Practice: the FCB's LEARN bank loops this week's Section of a song in the headphones, slowed
+down with its pitch unchanged, and records nothing (the Shorts plan in ~/Projects/shorts, experiments D54);
+the FILM bank films it. Two banks since D100 (the router maps both live; no flash).
 
-How the owner uses it: pick any preset in any bank, then go to bank 9 (SHORTS_BANK). Only the
-bottom row changes; the preset stays loaded, SW6-10 keep the top row of the bank that preset came
-from (fcb_router.Translator), and both expression pedals keep their jobs.
+How the owner uses it: go to bank 9 (SHORTS_BANK, LEARN). A Section with a "sound" switches the rig
+to its preset once as it starts (never mid-pass); one without keeps the preset that plays. Only the
+bottom row changes; SW6-10 keep the top row of the bank that preset came from
+(fcb_router.Translator), and both expression pedals keep their jobs.
 
-  SW1  Practice on/off: loop the Section from its Cue Point to its end, at the Speed it was left at
-       (a new Section starts at 50 %)
+  LEARN (bank 9)
+  SW1  Play/stop: loop the Section from its Cue Point to its end, at the Speed it was left at
+       (a new Section starts at 50 %). The day's first SW1 starts TODAY'S PLAN when there is one.
   SW2  Speed -5 %   SW3  Speed +5 %   (50-100 %)
-  SW4  Record a Take: the song from the Cue Point at full speed into the headphones, the rig's
-       Rig Print + DI + Record Print (qtractor_rig) and every Angle (angles.py), until the
-       Section's end. Then SW4 keeps it, SW5 discards it; during the Take, SW4 = stop + keep,
-       SW5 = stop + discard. Takes live in ~/Music/fcb-rig/shorts/takes/<section>/<time>/ with a
-       take.json; `keeper` points at the Section's last kept one (experiments D55).
-       With no Take to keep or discard, SW5 = the next Section of the library (below).
-  TODAY'S PLAN (plan.py, D74): GuitarMood's SHORTS (or the phone) starts ~20 minutes built from the
-       owner's data; each step sets the Section, loop, speed and trainer itself. While it runs, SW5
-       (no Take waiting) is NEXT STEP and SW1 pauses it; after a restart the same day SW1 resumes it.
-  FILM IT (filming.py, D76): GuitarMood's pre-flight passes, then 3 Takes back to back keep the best
-       one by themselves. Armed, SW4 starts it; filming, SW4/SW5 stop a Take (kept/discarded), SW4
-       between Takes goes now, SW1 stops the session (filming.py has the whole map).
+  SW4  Drill: weak spots (D71) -> CHAIN (from the last bar back, a bar per clean pass) -> whole Section
+  SW5  Next: the plan's next step while it runs, else the next Section of the library
+  FILM (bank 8, FILM_BANK)
+  SW1  Start/stop FILM IT (filming.py, D76): the first press arms the current Section, the second
+       rolls 3 Takes back to back and the best is kept by itself
+  SW2  Retake: discard the Take recording (or the last one) and go again
+  SW3  Hear the last Take   SW4  Keep: stop now and keep   SW5  Next Section
+  A Take (the old SW4, still "record" from GuitarMood and the phone): the song from the Cue Point at
+       full speed into the headphones, the rig's Rig Print + DI + Record Print (qtractor_rig) and every
+       Angle (angles.py), until the Section's end; then FILM SW4 keeps it, SW2 records it again. Takes
+       live in ~/Music/fcb-rig/shorts/takes/<section>/<time>/ with a take.json; `keeper` points at the
+       Section's last kept one (experiments D55).
+  TODAY'S PLAN (plan.py, D74): ~20 minutes built from the owner's data; each step sets the Section,
+       loop, speed and trainer itself. After a restart the same day SW1 resumes it.
+  Headphone cues (cues.py, D100): short pre-rendered files say the speed, chime a clean pass, and name
+       SW4's mode and the Take; a chime due mid-pass waits for the loop's run-in.
+       `uv run practice.py cues off` turns them off.
 
 The Section is a small JSON file, ~/Music/fcb-rig/shorts/section.json (SHORTS_SECTION overrides):
 {"name": "As I Am solo", "record": "/abs/path/song.flac", "cue": 321.0, "end": 368.0}
@@ -75,8 +83,22 @@ import practice_coach as pc  # noqa: E402 - beside this file, on sys.path with i
 import progress  # noqa: E402 - PROGRESS's reading of the pass log (D72)
 import weak_spots as ws  # noqa: E402 - weak spots across passes (D71)
 
-SHORTS_BANK = 9
-SWITCHES = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}  # SW5 idle: the next Section
+SHORTS_BANK = 9  # LEARN: the bottom row practises (D100: the bank split)
+FILM_BANK = 8    # FILM: the bottom row films, one DOWN from LEARN (D100)
+# What the pedal's bottom row sends Practice (fcb_router.Translator). The names are press() actions;
+# GuitarMood and the phone keep their own ("practice", "record", "discard", ...), which still work.
+SWITCHES = {1: "play", 2: "slower", 3: "faster", 4: "drill-cycle", 5: "next"}
+FILM_SWITCHES = {1: "film-go", 2: "retake", 3: "hear-last", 4: "keep", 5: "film-next"}
+FILM_ACTIONS = frozenset(FILM_SWITCHES.values())
+# what each switch means, for `rig.py show`, README and GuitarMood's foot strip (pedal_status)
+LEARN_WORDS = {1: ("PLAY / STOP", "the loop; with no plan yet today, starts TODAY'S PLAN"),
+               2: ("−5 %", "slower"), 3: ("+5 %", "faster"),
+               4: ("DRILL", "weak spots → chain → whole Section, round and round"),
+               5: ("NEXT", "the plan's next step, else the next Section")}
+FILM_WORDS = {1: ("START / STOP", "3 Takes of the Section, the best kept (first press arms, second rolls)"),
+              2: ("RETAKE", "this Take again"), 3: ("HEAR LAST", "the last Take in the headphones"),
+              4: ("KEEP", "stop now and keep"), 5: ("NEXT SECTION", "the next Section of the library")}
+DRILL_MODES = ("whole", "drill", "chain")  # SW4's cycle (D100): the whole Section, its weak spots, the CHAIN drill
 SECTION = Path(os.environ.get("SHORTS_SECTION", "~/Music/fcb-rig/shorts/section.json")).expanduser()
 SPEED_MIN, SPEED_MAX, SPEED_STEP, SPEED_START = 0.50, 1.00, 0.05, 0.50
 LEVEL_LUFS = -16.0  # the Record in the headphones: 1-2 LU under the rig's levelled presets (D22)
@@ -119,6 +141,13 @@ def load_section(path=None):
         out["first_note"] = seconds(s["first_note"])
     if s.get("backing_record") and Path(s["backing_record"]).is_file():  # the Record minus the guitar (Demucs)
         out["backing_record"] = str(s["backing_record"])
+    if isinstance(s.get("sound"), dict) and s["sound"].get("bank") is not None:  # its preset (D100)
+        out["sound"] = {k: s["sound"][k] for k in ("bank", "switch", "pc", "name") if k in s["sound"]}
+    if s.get("pitch_st") not in (None, ""):
+        try:
+            out["pitch_st"] = int(s["pitch_st"])
+        except (TypeError, ValueError):
+            pass
     return out
 
 
@@ -234,6 +263,49 @@ def weak_status(s, grid=None, section_path=None):
     starts = pc.bars(grid, s) if grid else None
     return ws.status(path.with_name("passes") / slug(s["name"]), starts, s["end"], (grid or {}).get("beats"),
                      clamp=clamp_speed, start=SPEED_START)
+
+
+def drill_mode(state, key):
+    """SW4's place in its cycle for a Section (D100): "chain" while a CHAIN drill runs, "drill" while
+    the loop is still the one DRILL WEAK SPOTS set, else "whole" (a loop set by hand counts as whole)."""
+    if (state.get("chain") or {}).get(key):
+        return "chain"
+    d = (state.get("drills") or {}).get(key)
+    if d and list(d) == list((state.get("loops") or {}).get(key) or []):
+        return "drill"
+    return "whole"
+
+
+def section_sound(s, section_path=None):
+    """The Section's sound as saved now (D100): {"sound": {bank, switch, pc, name}?, "pitch_st": int?}.
+    The library file wins over section.json, which is a copy made when the Section was picked."""
+    if s.get("id"):
+        fresh = _library_section(s["id"], section_path)
+        if fresh is not None:
+            s = fresh
+    return {k: s[k] for k in ("sound", "pitch_st") if k in s}
+
+
+def pedal_status(section_path=None):
+    """What the pedal's bottom rows mean right now, for GuitarMood's foot strip (from the files):
+    LEARN (bank 9) and FILM (bank 8), each [{sw, label, detail}], SW4's drill mode, and the cues."""
+    path = Path(section_path or SECTION)
+    try:
+        state = json.loads(path.with_name("practice-state.json").read_text())
+    except (OSError, ValueError):
+        state = {}
+    try:
+        mode = drill_mode(state, section_key(load_section(path)))
+    except SectionError:
+        mode = "whole"
+    learn = {sw: list(w) for sw, w in LEARN_WORDS.items()}
+    learn[4][0] = {"whole": "DRILL", "drill": "CHAIN", "chain": "WHOLE"}[mode]  # what SW4 does next
+    learn[4][1] = {"whole": "the weak spots (then the chain, then the whole Section)",
+                   "drill": "drilling weak spots now: next, the chain from the last bar",
+                   "chain": "chaining from the last bar now: next, the whole Section"}[mode]
+    row = lambda words: [{"sw": sw, "label": w[0], "detail": w[1]} for sw, w in sorted(words.items())]
+    return {"learnBank": SHORTS_BANK, "filmBank": FILM_BANK, "learn": row(learn), "film": row(FILM_WORDS),
+            "drill": mode, "cues": bool(state.get("cues", True))}
 
 
 # ---- TODAY'S PLAN (plan.py, experiments D74): built from the files, run by Practice
@@ -401,6 +473,11 @@ def select(section_id, section_path=None):
     tmp.write_text(json.dumps(s, indent=1) + "\n")
     tmp.replace(path)
     return load_section(path)
+
+
+def cue_name_speed(speed):
+    """0.85 -> "speed-85": the spoken speed's cue (cues.py), at the nearest 5 %."""
+    return f"speed-{int(round(speed * 20)) * 5}"
 
 
 def clamp_speed(x):
@@ -694,11 +771,22 @@ class Practice:
     `notify(text)` reports what happens later: a Take ending, an Angle dropping, an error."""
 
     def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None, cue=None,
-                 grid_runner=None, capture=None, scorer=None):
+                 grid_runner=None, capture=None, scorer=None, cues=None, on_sound=None, hear=None):
         self.section_path = Path(section or SECTION)
         # a camera dropping mid-Take is heard as well as shown (two beeps in the headphones); only
         # with the real player, so a test never beeps
         self.cue = cue if cue is not None else (headphone_cue if player is Mpv and ao is None else (lambda: None))
+        # the headphone cues (cues.py, D100): spoken speed, chimes, take counts; tests pass a list's append
+        if cues is None:
+            import cues as cues_mod
+            cues = cues_mod.play if player is Mpv and ao is None else (lambda *names: None)
+        self._cue_out = cues
+        self._cue_wait = []  # cues held for the loop's next run-in, so none lands on the notes
+        # a Section's sound (D100): (sound, pitch_st, name) when practice or filming starts on it. The
+        # router sends the preset's switch (fcb_router.Router._sound); GuitarMood sets the pitch.
+        self.on_sound = on_sound or (lambda sound, pitch, name: None)
+        self.hear_cmd = hear  # FILM's SW3 HEAR LAST: the player command (tests pass their own)
+        self._hear_proc = None
         self.state_path = self.section_path.with_name("practice-state.json")
         self.takes_dir = self.section_path.with_name("takes")
         self.notify = notify or (lambda text: None)
@@ -757,6 +845,12 @@ class Practice:
         if action == "film":
             import filming  # noqa: E402 - beside this file
             return filming.press(self, arg)
+        if action in FILM_ACTIONS:  # the FILM bank's bottom row (bank 8, D100)
+            return self._film_press(action)
+        if action == "cues":  # the headphone cues on or off (D100)
+            on = arg in ("on", True, "1", "true")
+            self._remember_value("cues", on)
+            return f"Headphone cues {'on' if on else 'off'}"
         if self.film is not None and (said := self.film.press(action, arg)) is not None:
             return said
         if action == "record":
@@ -766,7 +860,11 @@ class Practice:
                 return self._discard_press()
             action = "next"  # SW5 with no Take to decide on: the next Section
         if self.take and self.take["state"] in ("recording", "stopping"):
-            return f"Take {self.take['n']} is recording: SW4 stops and keeps it, SW5 stops and discards it"
+            return f"Take {self.take['n']} is recording: in FILM (bank 8) SW4 stops and keeps it, SW2 records it again"
+        if action == "play":  # LEARN's SW1 (D100)
+            return self._play_press()
+        if action == "drill-cycle":  # LEARN's SW4 (D100)
+            return self._drill_cycle()
         if action == "plan":  # TODAY'S PLAN (D74)
             return self._plan_press(arg)
         if action in ("click", "loop", "trainer", "latency", "drill", "guide", "hearfirst"):  # GuitarMood's coaching controls
@@ -818,6 +916,7 @@ class Practice:
     def _toggle(self):
         if self.on:
             self.on = False
+            self._cue_wait = []
             self._jobs.put((self._stop,))
             return "Practice off"
         try:
@@ -826,15 +925,18 @@ class Practice:
             return f"Practice: {e}"
         self.speed = self._saved().get(section_key(self.section), SPEED_START)
         self.on = True
+        self._apply_sound(self.section)  # before the loop: its first notes are on the Section's preset
         self._jobs.put((self._start, dict(self.section), self.speed))
         return f"Practice {pct(self.speed)} · {self._label(self.section)}"
 
     def _switched(self, s):
         """A new Section (or song/Backing): restart the loop on it if Practice is on."""
-        self.section = s
+        before, self.section = self.section, s
         if not self.on:
             return f"Section {self._label(s)} · SW1 practices it"
         self.speed = self._saved().get(section_key(s), SPEED_START)
+        if before is None or section_key(before) != section_key(s):  # a new Section: its sound, once
+            self._apply_sound(s)
         self._jobs.put((self._start, dict(s), self.speed))
         return f"Practice {pct(self.speed)} · {self._label(s)}"
 
@@ -873,6 +975,7 @@ class Practice:
         self.speed = new
         self._jobs.put((self._set_speed, new))
         self._remember("speeds", section_key(self.section), new)
+        self.cues(cue_name_speed(new))
         return f"Practice {pct(new)} · {self.section['name']}"
 
     def _record_press(self, film=None):
@@ -938,7 +1041,7 @@ class Practice:
             if t and t["state"] == "recording":  # shutting down mid-Take: keep the files, undecided
                 t["state"] = "stopping"
                 self._jobs.put((self._finish, t, None))
-        self._jobs.put((self._stop,))
+        self._jobs.put((self._stop,))  # the loop and HEAR LAST's player
         self._jobs.put((self._close_angles,))
         self._jobs.put(None)
         self._worker.join(15)
@@ -1052,6 +1155,7 @@ class Practice:
                 self.passes.speed_changed(speed)
 
     def _stop(self):
+        self._stop_hearing()
         if self.passes is not None:
             self.passes.close()
             self.passes = None
@@ -1176,8 +1280,9 @@ class Practice:
                 self._wrapped(at)
             if turns:
                 self._turn_wrap()
+            self._flush_cues()  # the run-in: cues held off the last pass's notes (D100)
         self.passes = pc.Passes(self.player, now["a"], speed, lambda t0, t1, sp: self._pass_heard(now, t0, t1, sp),
-                                on_wrap=wrapped if at is not None or turns else None)
+                                on_wrap=wrapped)
 
     def _pass_heard(self, now, t0, t1, speed):
         """A pass went round (the watcher's thread): score it on its own thread, one at a time."""
@@ -1277,7 +1382,12 @@ class Practice:
         self._clean_run = self._clean_run + 1 if clean and self._clean_at == (now["key"], speed) else int(clean)
         self._clean_at = (now["key"], speed)
         text = f"{r.get('score', '?')} · {'clean' if clean else 'not clean'}"
-        if self.trainer_on() and self.on and self.section is not None and section_key(self.section) == now["key"]:
+        cue = ["clean"] if clean else []
+        live = self.on and self.section is not None and section_key(self.section) == now["key"]
+        chain = (self._state().get("chain") or {}).get(now["key"]) if live else None
+        if chain and list(now["loop"] or []) == [chain["from"], chain["bars"] - 1]:  # the CHAIN drill (D100)
+            text, cue = self._chain_passed(now["key"], chain, clean, text)
+        elif self.trainer_on() and live:
             if self._clean_run >= CLEAN_RUN and abs(self.speed - speed) < 1e-6:
                 new = clamp_speed(speed + SPEED_STEP)
                 self._clean_run = 0
@@ -1286,12 +1396,14 @@ class Practice:
                     self._jobs.put((self._set_speed, new))
                     self._remember("speeds", now["key"], new)
                     text = f"{CLEAN_RUN} clean in a row · {pct(speed)} → {pct(new)}"
+                    cue = ["step-up", cue_name_speed(new)]
                 else:
-                    text = f"{CLEAN_RUN} clean at full speed: SW4 records a Take"
+                    text = f"{CLEAN_RUN} clean at full speed: FILM (bank 8) records the Takes"
             else:
                 text += f" · {self._clean_run}/{CLEAN_RUN} at {pct(speed)}"
         if say:
             self.notify(f"Pass · {text}" + (f" · {best}" if best else ""))
+            self._cue_gap(*cue, *(["new-best"] if best else []))
         return best
 
     def _coach_press(self, action, arg):
@@ -1338,6 +1450,7 @@ class Practice:
             except SectionError as e:
                 return f"Loop: {e}"
             key = section_key(s)
+            self._write(lambda st: (st.get("chain") or {}).pop(key, None), "chain")  # a loop by hand ends a chain
             if not arg:
                 self._write(lambda st: st.setdefault("loops", {}).pop(key, None), "loop")
                 text = f"Loop: all of {s['name']}"
@@ -1373,6 +1486,8 @@ class Practice:
         key = section_key(s)
         lo, hi = d["loop"]
         self._remember("loops", key, [lo, hi])
+        self._write(lambda st: (st.setdefault("drills", {}).__setitem__(key, [lo, hi]),
+                                (st.get("chain") or {}).pop(key, None)), "drill")  # SW4's cycle (D100)
         self._remember("speeds", key, d["speed"])
         self._remember_value("trainer", True)
         self._clean_run = 0
@@ -1386,6 +1501,253 @@ class Practice:
         else:
             self._toggle()
         return text
+
+    # ---- LEARN's SW1 and SW4 (D100: the bank split), the CHAIN drill, the Section's sound
+    def _play_press(self):
+        """LEARN's SW1: the loop stops if it plays; else a plan paused by a restart resumes, today's
+        plan starts if none ran today, or the loop plays."""
+        if self.on:
+            return self._toggle()
+        if self._plan_paused():
+            return self._plan_press("resume")
+        if self.plan_run is None:  # none today yet: SW1 is TODAY'S PLAN (a plan with no steps: the loop)
+            text = self._plan_press("start")
+            if self._plan_running():
+                return text
+        return self._toggle()
+
+    def _drill_cycle(self):
+        """LEARN's SW4: the whole Section -> its weak spots (DRILL, D71) -> the CHAIN drill -> the whole
+        Section. With no weak spots ranked yet, it goes straight to the chain."""
+        try:
+            s = self.section or load_section(self.section_path)
+        except SectionError as e:
+            return f"Drill: {e}"
+        key = section_key(s)
+        mode = drill_mode(self._state(), key)
+        if mode == "whole":
+            text = self._drill()
+            if drill_mode(self._state(), key) == "drill":
+                self.cues("drill")
+                return text
+            chained = self._chain_start(s)
+            return chained if drill_mode(self._state(), key) == "chain" else f"{text} · {chained}"
+        if mode == "drill":
+            return self._chain_start(s)
+        return self._whole(s)
+
+    def _restart_or_play(self, s, speed=None):
+        """A drill set the loop: the loop goes round on it now (restarted), or starts."""
+        if self.on and self.section is not None and section_key(self.section) == section_key(s):
+            if speed is not None:
+                self.speed = speed
+            self._jobs.put((self._start, dict(self.section), self.speed))
+        elif not self.on:
+            self._toggle()
+
+    def _chain_start(self, s):
+        """THE CHAIN drill (backward chaining, market idea 6): loop the Section's last bar; each clean
+        pass adds the bar before it, until the whole Section goes round. Speed stays where it is."""
+        grid = pc.cached_grid(s, self.grids_dir)
+        if grid is None:
+            self._fetch_grid(s)
+            return f"Chain: finding the bars in {s['name']} first"
+        n = len(pc.bars(grid, s))
+        if n < 2:
+            return f"Chain: {s['name']} has {n} bar{'s' if n != 1 else ''}, nothing to chain"
+        key = section_key(s)
+
+        def change(st):
+            st.setdefault("chain", {})[key] = {"from": n - 1, "bars": n}
+            st.setdefault("loops", {})[key] = [n - 1, n - 1]
+            (st.get("drills") or {}).pop(key, None)
+        self._write(change, "chain")
+        self._clean_run = 0
+        self.cues("chain")
+        self._restart_or_play(s)
+        return f"Chain: bar {n} of {n} first · each clean pass adds the bar before it"
+
+    def _whole(self, s):
+        key = section_key(s)
+
+        def change(st):
+            for k in ("chain", "loops", "drills"):
+                (st.get(k) or {}).pop(key, None)
+        self._write(change, "loop")
+        self.cues("whole")
+        self._restart_or_play(s)
+        return f"Whole Section: {s['name']}"
+
+    def _chain_passed(self, key, chain, clean, text):
+        """A pass of the chain's loop was scored: clean adds the bar before (the loop restarts in its
+        run-in), the first bar reached ends the chain on the whole Section. -> (what to say, cues)."""
+        if not clean:
+            return f"{text} · the chain waits for a clean pass", []
+        i, n = chain["from"] - 1, chain["bars"]
+        self._clean_run = 0
+        if i < 0:
+            def done(st):
+                for k in ("chain", "loops"):
+                    (st.get(k) or {}).pop(key, None)
+            self._write(done, "chain")
+            said, cue = f"Chain done: all {n} bars clean · the whole Section now", ["chain-done"]
+        else:
+            def more(st):
+                st.setdefault("chain", {})[key] = {"from": i, "bars": n}
+                st.setdefault("loops", {})[key] = [i, n - 1]
+            self._write(more, "chain")
+            said, cue = f"Chain: clean · now from bar {i + 1} ({n - i} of {n} bars)", ["step-up"]
+        if self.on and self.section is not None:
+            self._jobs.put((self._start, dict(self.section), self.speed))
+        return said, cue
+
+    def _apply_sound(self, s):
+        """The Section's own sound (D100), once, as practice or filming starts on it: never mid-pass."""
+        snd = section_sound(s, self.section_path)
+        if snd:
+            try:
+                self.on_sound(snd.get("sound"), snd.get("pitch_st"), s["name"])
+            except Exception as e:  # noqa: BLE001 - the loop plays on whatever preset is on
+                self.notify(f"Section sound: {e}")
+
+    # ---- the headphone cues (cues.py, D100)
+    def cues_on(self):
+        return bool(self._state().get("cues", True))
+
+    def cues(self, *names):
+        """Play cues now (unless they're turned off): for a press, said as it happens."""
+        if names and self.cues_on():
+            self._cue_out(*names)
+
+    def _cue_gap(self, *names):
+        """Cues for between passes: now, while the loop is in its run-in (or not playing); else held
+        for the next wrap, so a chime never lands on the notes."""
+        if not names or not self.cues_on():
+            return
+        pos, first = None, self.now.get("first")
+        if self.on and self.player is not None and hasattr(self.player, "position"):
+            try:
+                pos = self.player.position()
+            except Exception:  # noqa: BLE001 - say it now, then
+                pos = None
+        if pos is not None and first is not None and pos >= first - 1.0 * self.speed:
+            self._cue_wait.extend(names)
+            return
+        self._cue_out(*names)
+
+    def _flush_cues(self):
+        names, self._cue_wait = self._cue_wait, []
+        if names and self.on:
+            self.cues(*names)
+
+    # ---- FILM's bottom row (bank 8, D100)
+    def _film_press(self, action):
+        import filming  # noqa: E402 - beside this file
+        f = self.film
+        busy = f is not None and f.state not in ("armed", "done", "stopped", "failed")
+        t = self.take
+        plain = t if t and t.get("film") is None else None
+        waits = f"Take {plain['n']} waits: SW4 keeps it, SW2 records it again" if plain else ""
+        if action == "film-go":  # SW1: START / STOP. The first press arms (GuitarMood's pre-flight may have)
+            if busy:
+                self.cues("stopped")
+                return f.stop()
+            if plain and plain["state"] == "recording":
+                return self._record_press()  # a Take started elsewhere: stop and keep
+            if plain:
+                return waits
+            if f is not None and f.state == "armed":
+                return f.start()
+            text = filming.press(self, "arm")
+            if self.film is not None and self.film.state == "armed":
+                self.cues("film")
+                return text.replace("SW1 in bank 8 starts", "SW1 again starts")
+            return text
+        if action == "retake":  # SW2: this Take again
+            if busy:
+                if f._recording() is not None:
+                    self.cues("again")
+                    return self._discard_press()  # the session records it again
+                if f.state == "between":
+                    self.cues("again")
+                    return f.discard_last()
+                return f"FILM IT is {f.state}: nothing to take again yet"
+            if plain and plain["state"] in ("recording", "pending"):
+                said = self._discard_press()
+                self.cues("again")
+                self._jobs.put((self._retake,))  # after the discard: the worker runs them in order
+                return f"{said} · again"
+            return "No Take to record again: SW1 starts filming"
+        if action == "hear-last":  # SW3
+            return self._hear_last()
+        if action == "keep":  # SW4: stop now and keep
+            if busy:
+                return f.stop()
+            if plain and plain["state"] in ("recording", "pending"):
+                self.cues("kept")
+                return self._record_press()
+            return "No Take to keep"
+        # film-next, SW5: the next Section
+        if busy:
+            return f"FILM IT is filming {f.name}: SW1 stops it"
+        if plain:
+            return waits
+        if f is not None and f.state == "armed":
+            self.film = None  # armed for the Section before
+        return self._next()
+
+    def _retake(self):
+        self.notify(self._record_press())
+
+    def _last_take_dir(self):
+        """The newest Take on disk (any Section): its folder, or None."""
+        if not self.takes_dir.is_dir():
+            return None
+        takes = [d for d in self.takes_dir.glob("*/*") if d.is_dir() and not d.is_symlink() and (d / "take.json").is_file()]
+        return max(takes, key=lambda d: d.stat().st_mtime, default=None)
+
+    def _hear_last(self):
+        """FILM's SW3: the last Take in the headphones (its mastered preview if it has one, else the
+        rig and the song as recorded). SW3 again stops it."""
+        if self.recording():
+            return "A Take is recording"
+        if self._hear_proc is not None and self._hear_proc.poll() is None:
+            self._jobs.put((self._stop_hearing,))
+            return "Stopped hearing the Take"
+        d = self._last_take_dir()
+        if d is None:
+            return "No Take yet"
+        if self.on:
+            self.on = False
+            self._jobs.put((self._stop,))
+        self._jobs.put((self._hear_take, d))
+        return f"Hearing the last Take · {d.parent.name} · SW3 stops it"
+
+    def _hear_take(self, d):
+        if self.hear_cmd is not None:
+            self._hear_proc = self.hear_cmd(d)
+            return
+        import render  # noqa: E402 - beside this file
+        a = render.audio_files(d)
+        files = [d / "preview.wav"] if (d / "preview.wav").is_file() else [x for x in (a["rig"], a["record"]) if x]
+        if not files:
+            self.notify("That Take has no sound to play")
+            return
+        args, env = jack_ao()
+        cmd = ["mpv", "--no-config", "--no-video", "--no-terminal", *args, str(files[0])]
+        if len(files) == 2:
+            cmd += [f"--external-file={files[1]}", "--lavfi-complex=[aid1][aid2]amix=inputs=2:normalize=0[ao]"]
+        self._hear_proc = subprocess.Popen(cmd, env={**os.environ, **env}, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
+
+    def _stop_hearing(self):
+        proc, self._hear_proc = self._hear_proc, None
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
     # ---- TODAY'S PLAN (plan.py, experiments D74)
     def plan_live(self):
@@ -1447,7 +1809,7 @@ class Practice:
         if arg == "next":
             t = self.take
             if t and t["state"] == "pending":  # the plan never keeps or discards a Take for the owner
-                return f"Take {t['n']} waits: SW4 keeps it, SW5 discards it"
+                return f"Take {t['n']} waits: in FILM (bank 8) SW4 keeps it, SW2 records it again"
             return self._plan_advance("next", self.plan_run["step"])
         if arg == "stop":
             with self._plan_lock:
@@ -1475,6 +1837,7 @@ class Practice:
                 self._toggle()
             return f"Today's plan done · {sum(r['acc']) / 60:.0f} min played · the summary is in SHORTS"
         self._plan_ticking()
+        self.cues("next-step")
         return self._plan_setup()
 
     def _plan_job(self, how, at):
@@ -1532,6 +1895,7 @@ class Practice:
         self._clean_run = 0
         if self.on:
             self.speed = speed
+            self._apply_sound(s)
             self._jobs.put((self._start, dict(s), speed))
         else:
             self._toggle()
@@ -1631,7 +1995,7 @@ class Practice:
             for a in t["angles"]:
                 if a.name not in t["dropped"] and a.dropped():
                     t["dropped"].append(a.name)
-                    self.notify(f"Take {t['n']}: the {a.name} Angle dropped (SW5 discards; the Short can do without it)")
+                    self.notify(f"Take {t['n']}: the {a.name} Angle dropped (FILM SW2 records it again; the Short can do without it)")
                     self.cue()
             if not player.alive():
                 with self._take_lock:
@@ -1676,7 +2040,7 @@ class Practice:
             return
         t["state"] = "pending"
         note = f" · {', '.join(missing)} dropped" if missing else ""
-        self.notify(f"Take {t['n']} done{note} · SW4 keep · SW5 discard")
+        self.notify(f"Take {t['n']} done{note} · FILM SW4 keep · SW2 again")
 
     def _collect(self, t, wait=3.0):
         """The rig's new WAVs (Rig Print, DI, Record Print), hard-linked into the Take: the session
@@ -1745,6 +2109,10 @@ def main():
         p._remember_value("hear", args[1])
         p.close()
         print(f"Practice plays the {args[1]} (from the next SW1)")
+    elif args[:1] == ["cues"] and len(args) == 2 and args[1] in ("on", "off"):
+        p = Practice(player=None, angles=[])
+        print(p.press("cues", args[1]))
+        p.close()
     else:
         sys.exit(__doc__)
 

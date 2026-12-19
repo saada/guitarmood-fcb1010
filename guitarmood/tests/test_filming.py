@@ -271,7 +271,7 @@ def test_three_takes_back_to_back_keep_the_best_and_queue_its_render(section, fi
     sc.p = p
     p._remember_value("click", "on")
     p._remember_value("trainer", True)
-    assert p.press("film", "arm:solo") == "FILM IT armed · As I Am solo · SW4 starts 3 Takes (or START)"
+    assert p.press("film", "arm:solo") == "FILM IT armed · As I Am solo · SW1 in bank 8 starts 3 Takes (or START)"
     assert p.press("faster") == "Practice is off: SW1 starts it"  # armed: the other switches are as ever
     assert p.press("record") == "FILM IT · As I Am solo · 3 Takes at 100 %"  # SW4 starts it
     t1 = play_through(p)

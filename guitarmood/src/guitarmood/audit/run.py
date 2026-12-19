@@ -43,10 +43,14 @@ MIGRATED = {
     "vibe": [],
     "search": [],
     "search-query": [],
+    "search-song": [],  # D100: a song hit with its tip
     "tuner": [],
     "fcb": [],
     "guitars": [],
     "phone": [],  # the phone card (RemoteCard.qml), over SHORTS
+    # studio-section (D100): editing a saved Section, for its SOUND row. Its CUE and FIRST NOTE grips (2 s apart)
+    # overlap on the whole-song waveform at 640x400: D95's Marker, found by this fixture and left to its owner
+    "studio-section": ["Marker"],
     "studio": [], "pipeline": [], "progress": [], "getstarted": [], "drops": [], "cameras": [],  # D95
     # D94: practice and filming
     "shorts": [],
@@ -57,6 +61,7 @@ MIGRATED = {
     "film": [],
     # D99: the board with the pedal in bank 9 (LEARN's practice stage and the foot strip), the PITCH SHIFT sheet
     "learn": [],
+    "film-bank": [],  # D100: the pedal in bank 8 FILM, the foot strip's FILM jobs
     "pitch": [],
 }
 

@@ -88,12 +88,12 @@ _META = {}
 
 
 def meta(path):
-    """-> {"title", "artist", "duration"} from the file's tags (ffprobe), cached per file version."""
+    """-> {"title", "artist", "album", "duration"} from the file's tags (ffprobe), cached per file version."""
     path = Path(path)
     st = path.stat()
     key = (str(path), st.st_mtime_ns, st.st_size)
     if key not in _META:
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=title,artist",
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=title,artist,album",
                               "-of", "json", str(path)], capture_output=True, text=True, timeout=30)
         try:
             fmt_ = json.loads(out.stdout)["format"]
@@ -101,7 +101,7 @@ def meta(path):
             raise StudioError(f"not an audio file ffprobe can read: {path.name}") from None
         tags = {k.lower(): v for k, v in (fmt_.get("tags") or {}).items()}
         _META[key] = {"title": tags.get("title") or path.stem, "artist": tags.get("artist", ""),
-                      "duration": round(float(fmt_.get("duration") or 0), 2)}
+                      "album": tags.get("album", ""), "duration": round(float(fmt_.get("duration") or 0), 2)}
     return _META[key]
 
 
@@ -179,7 +179,7 @@ def song(song_id):
     try:
         m = meta(f)
     except (OSError, StudioError, subprocess.TimeoutExpired):
-        m = {"title": f.stem, "artist": "", "duration": 0}
+        m = {"title": f.stem, "artist": "", "album": "", "duration": 0}
     return {"id": song_id, "record": str(f), **m,
             "backings": {r: str(backing_path(song_id, r)) if backing_path(song_id, r).is_file() else None for r in BACKINGS},
             "stems": str(stems_dir(song_id)) if stems_dir(song_id).is_dir() else None,
@@ -556,8 +556,38 @@ def run_in(bpm):
     return RUN_IN_BARS * 4 * 60.0 / bpm if bpm else RUN_IN_DEFAULT_S
 
 
-def save_section(song_id, name, first_note, end, cue=None, remove="guitar", section_id=None, bpm=None):
-    """Save a Section of a song into the library (a new one, or section_id's). -> the Section."""
+KEEP = object()  # save_section's sound / pitch_st: as the Section had it (a new one: suggested)
+
+
+def suggest_sound(song_id):
+    """The preset a song's Sections start on (D100): its songs.csv row, its album's or its artist's
+    preset (rig.suggest_sound), from the file's tags. -> {bank, switch, pc, name, why, record_st} or None."""
+    import rig
+    try:
+        m = meta(record_path(song_id))
+        return rig.suggest_sound(m.get("title") or song_id, m.get("artist", ""), m.get("album", ""))
+    except (OSError, ValueError, StudioError, subprocess.TimeoutExpired):
+        return None
+
+
+def section_sound(sound):
+    """A sound as a Section keeps it: {bank, switch, pc, name}, or None."""
+    if not isinstance(sound, dict) or sound.get("bank") is None or sound.get("switch") is None:
+        return None
+    out = {"bank": int(sound["bank"]), "switch": int(sound["switch"])}
+    if sound.get("pc") is not None:
+        out["pc"] = int(sound["pc"])
+    if sound.get("name"):
+        out["name"] = str(sound["name"])
+    return out
+
+
+def save_section(song_id, name, first_note, end, cue=None, remove="guitar", section_id=None, bpm=None,
+                 sound=KEEP, pitch_st=KEEP):
+    """Save a Section of a song into the library (a new one, or section_id's). -> the Section.
+    sound ({bank, switch, pc, name}, None for none) and pitch_st (semitones, None for none): the preset
+    and pitch shift practice and filming start it on (D100); KEEP keeps the Section's, and a new
+    Section gets the song's suggested preset (suggest_sound) and no pitch shift."""
     name = " ".join(str(name).split())
     if not name:
         raise StudioError("the Section needs a name")
@@ -574,6 +604,7 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
     lib_dir = practice.library_dir()
     lib_dir.mkdir(parents=True, exist_ok=True)
     existing = {f.stem: f for f in lib_dir.glob("*.json")}
+    old = {}
     if section_id and section_id in existing:
         old = json.loads(existing[section_id].read_text())
         order = old.get("order", 999)
@@ -588,9 +619,41 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
          "backing": {"remove": remove.split("+")}, "order": order}
     if bpm:
         s["bpm"] = round(float(bpm), 1)
+    if sound is KEEP:
+        sound = old.get("sound") if old else suggest_sound(song_id)
+    if snd := section_sound(sound):
+        s["sound"] = snd
+    pitch_st = old.get("pitch_st") if pitch_st is KEEP else pitch_st
+    if pitch_st not in (None, ""):  # 0 too: this Section plays unshifted, whatever TUNING was
+        s["pitch_st"] = max(-12, min(12, int(pitch_st)))
     path = lib_dir / f"{section_id}.json"
     import history  # undo (D69): the Section as it was, kept before it changes
     history.record("section", f"{'Edited' if path.exists() else 'New'} Section “{name}”", [path], section=section_id)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, indent=1) + "\n")
+    tmp.replace(path)
+    return {**s, "id": section_id}
+
+
+def set_section_sound(section_id, sound=KEEP, pitch_st=KEEP):
+    """Change only a saved Section's sound and/or pitch shift (D100: STUDIO's SOUND row). -> the Section."""
+    path = practice.library_dir() / f"{section_id}.json"
+    try:
+        s = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise StudioError(f"no Section {section_id!r} ({e})") from None
+    if sound is not KEEP:
+        s.pop("sound", None)
+        if snd := section_sound(sound):
+            s["sound"] = snd
+    if pitch_st is not KEEP:
+        s.pop("pitch_st", None)
+        if pitch_st not in (None, ""):
+            s["pitch_st"] = max(-12, min(12, int(pitch_st)))
+    import history  # undo (D69)
+    what = (s.get("sound") or {}).get("name") or "no preset"
+    history.record("section", f"Section “{s.get('name', section_id)}” plays on {what}"
+                   + (f", pitch {s['pitch_st']:+d}" if "pitch_st" in s else ""), [path], section=section_id)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(s, indent=1) + "\n")
     tmp.replace(path)

@@ -23,16 +23,29 @@ def press(t, bank, sw):
 
 # ---------------------------------------------------------------- the Shorts bank on the pedal
 def test_shorts_bank_is_free():
-    assert router.SHORTS_BANK == 9
-    assert router.SHORTS_BANK not in fcb.BANKS_IN_USE
-    assert not any(b == router.SHORTS_BANK for b, _ in LAYOUT)
+    assert (router.SHORTS_BANK, router.FILM_BANK) == (9, 8)  # LEARN, and FILM one DOWN from it (D100)
+    for bank in (router.SHORTS_BANK, router.FILM_BANK):
+        assert bank not in fcb.BANKS_IN_USE
+        assert not any(b == bank for b, _ in LAYOUT)
 
 
 def test_bottom_row_is_practice():
+    """D100, the bank split: LEARN's bottom row practises, FILM's films; the router maps both live."""
     t = router.Translator(LAYOUT)
-    want = {1: "practice", 2: "slower", 3: "faster", 4: "record", 5: "discard"}
+    want = {1: "play", 2: "slower", 3: "faster", 4: "drill-cycle", 5: "next"}
     for sw, action in want.items():
         assert press(t, 9, sw) == ((9, sw), [("shorts", "press", action)])
+    film = {1: "film-go", 2: "retake", 3: "hear-last", 4: "keep", 5: "film-next"}
+    for sw, action in film.items():
+        assert press(t, 8, sw) == ((8, sw), [("shorts", "press", action)])
+
+
+def test_film_banks_top_row_is_the_preset_banks_too():
+    t = router.Translator(LAYOUT)
+    press(t, 6, 5)  # 80s Leads: Eruption
+    for sw in range(6, 11):
+        assert press(t, 8, sw)[1] == LAYOUT[(6, sw)], sw
+    assert t.preset_bank == 6  # a FILM or LEARN press never moves it
 
 
 def test_top_row_is_the_preset_banks():
@@ -220,7 +233,7 @@ def test_a_take_runs_to_the_sections_end_then_waits_for_keep(section):
     assert "Take 1 is recording" in p.press("faster")
     take_player.ended = True  # the song reached the Section's end
     wait_for(lambda: any("done" in n for n in notes))
-    assert notes[-1] == "Take 1 done · SW4 keep · SW5 discard"
+    assert notes[-1] == "Take 1 done · FILM SW4 keep · SW2 again"
     (take,) = take_dirs(section)
     info = json.loads((take / "take.json").read_text())
     assert info["angles"] == {"fretboard": "fretboard.ts", "wide": "wide.ts"}
@@ -272,10 +285,10 @@ def test_a_dropped_angle_is_said_at_once_and_noted(section):
     p.press("record")
     drain(p)
     wait_for(lambda: any("dropped" in n for n in notes))
-    assert notes[0] == "Take 1: the picking Angle dropped (SW5 discards; the Short can do without it)"
+    assert notes[0] == "Take 1: the picking Angle dropped (FILM SW2 records it again; the Short can do without it)"
     FakePlayer.made[-1].ended = True
     wait_for(lambda: any("done" in n for n in notes))
-    assert notes[-1] == "Take 1 done · picking dropped · SW4 keep · SW5 discard"
+    assert notes[-1] == "Take 1 done · picking dropped · FILM SW4 keep · SW2 again"
     assert json.loads((take_dirs(section)[0] / "take.json").read_text())["dropped"] == ["picking"]
     p.close()
 

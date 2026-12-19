@@ -1,0 +1,16 @@
+task,part,before_clicks,before_presses,before_trips,after_clicks,after_presses,after_trips,how_counted
+learn a new song,pick the sound for the Section,0,2-6,0,0-1,0,0,"before: walk to the preset's bank and press it (audit F6); after: STUDIO saves the songs.csv/album/artist preset with the Section (0), else USE WHAT'S PLAYING (1); LEARN SW1 loads it (test_a_sections_sound_is_asked_for_once_at_the_start)"
+learn a new song,go to the practice bank,0,1-3,0,0,1-3,0,unchanged: UP/DOWN to bank 9
+learn a new song,start the loop and climb to 85 %,0,8,0,0,8,0,unchanged: SW1 then SW3 x7 (or the trainer climbs by itself)
+learn a new song,drill the weak spots,1,0,1,0,1,0,"before: walk to SHORTS and tap DRILL (the pedal had no switch); after: LEARN SW4 (test_learn_sw4_goes_round_weak_spots_chain_whole)"
+learn a new song,chain from the last bar,n/a,n/a,n/a,0,1,0,new: LEARN SW4 again (test_the_chain_adds_a_bar_per_clean_pass_and_ends_on_the_whole_section)
+learn a new song,pedal part in all,1,11-17,1,0-1,10-12,0,sum of the rows above (the STUDIO part before SAVE & PRACTICE is agent C's and the audit's)
+daily practice,start today's plan,2,0,1,0,1,0,"before: S, START on the plan chip at the laptop; after: the day's first LEARN SW1 (test_learn_sw1_starts_todays_plan_first_then_plays_and_stops_the_loop)"
+daily practice,go to the practice bank,0,1-3,0,0,1-3,0,unchanged
+daily practice,each step's sound,0,2-6 per step that changes song,0,0,0,0,before: by hand at the pedal; after: each step's Section loads its own sound (practice._plan_setup -> _apply_sound)
+daily practice,in all (one song),2,1-3,1,0,2-4,0,sum
+film a Short,arm and start FILM IT,2,1,1,0,2,0,"before: S, FILM IT at the laptop, then START or SW4; after: bank 8 SW1 arms, SW1 again rolls (test_film_sw1_arms_then_rolls_and_stops)"
+film a Short,go to the film bank,0,0,0,0,1,0,new: DOWN from LEARN (bank 9) to FILM (bank 8)
+film a Short,redo or keep a Take,0,1,0,0,1,0,unchanged count; SW2 RETAKE and SW4 KEEP now sit in one bank with no practice switches between them
+play a song's sound,The Trooper,7+ keys (Find found nothing by song),6 blind,1,3 (/ trooper Enter),6 blind,1,"after: Find finds every rigs/songs.csv song with its tip (test_banks_have_display_names_and_search_finds_presets_across_banks)"
+look at a bank,see bank 6 from bank 1 with arrow keys,5 keys,0,0,5 keys,0,0,"before: each key pressed that bank's SW1 (5 sound changes); after: 0 sound changes until a switch is pressed (test_looking_at_a_bank_shows_it_and_plays_nothing)"

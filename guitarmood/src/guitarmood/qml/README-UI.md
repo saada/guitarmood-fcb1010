@@ -154,7 +154,8 @@ by scrolling to it, so they take `audit: ["action-hidden"]` (and every row must 
 `FootStrip` sits along the bottom of the board in every layout: the FCB's ten switches in its own 2x5 order
 (SW6-10 on top), each with its job and its light, then UP / DOWN and EXP A / B when there's room beside the
 switches. Its data is `rig.state.foot` (state.py `foot()`): rig.py's layout in a preset bank, the router's
-practice table (practice.py `SWITCHES`) in bank 9, so a layout change shows by itself. It gets `footH`
+practice tables (practice.py `SWITCHES` in bank 9 LEARN, `FILM_SWITCHES` in bank 8 FILM, D100), so a layout change
+shows by itself; a job's words are state.py `JOB_WORDS`. It gets `footH`
 (about a quarter of the board) and gives way to two touch-high rows on a tight window. With the pedal in
 bank 9 (`rig.state.mode === "learn"`) the hero card gives way to `LearnStage` (`rig.shorts.stage`,
 state.py `learn_view()`), and a press in a preset bank brings the board back.
