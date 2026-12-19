@@ -330,8 +330,12 @@ def _section_notes(section, song_id, lead, part, corrections, mode):
     if part == "top":
         top = set(top_line([list(r[:4]) for r in rows]))
         rows = [r for i, r in enumerate(rows) if i in top or r[5] is not None]
-    if mode == "recorded" and tun["strings"] != list(tabs.OWNER):
-        shown = list(tun["strings"])  # the record's own tuning, high string first
+    # the record's own tuning, high string first: only a known one (an assumed E standard isn't the record's),
+    # and only if it can sound every note heard (a note under its low string says the tuning is wrong)
+    lowest = min(tun["strings"]) if tun["strings"] else 0
+    if (mode == "recorded" and tun["strings"] != list(tabs.OWNER) and tun.get("source") != "assumed"
+            and sum(r[2] < lowest for r in rows) <= 0.02 * len(rows)):
+        shown = list(tun["strings"])
         k = plan["offset"]
     else:
         mode, shown, k = "mine", list(tabs.OWNER), 0

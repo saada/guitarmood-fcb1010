@@ -37,28 +37,63 @@ UiModal {
     readonly property var labels: score ? score.labels : ["e", "B", "G", "D", "A", "E", "B"]
     readonly property var tun: sec && sec.tuning ? sec.tuning : null
     readonly property var plan: sec && sec.plan ? sec.plan : null
-    readonly property bool differs: !!tun && tun.labels && tun.labels.join(" ") !== "e B G D A E B"
+    // a choice to make: the record is tuned off B E A D G B E (an AUTO guess on an assumed tuning has none)
+    readonly property bool differs: !!tun && !!tun.labels && tun.labels.join(" ") !== "e B G D A E B" && (isFile || tun.source !== "assumed")
     property real zoom: 1.0
 
     // ---- sizes (D107): fret digits sized to be read from 2 m (Ui.stage), every other length from them
-    // never bigger than one whole system fits the lane: a system is about headH + gapL + fretPx * perPx tall
-    readonly property real perPx: 4.9 + 1.15 * (nStr - 1)
-    readonly property int fitPx: lane.height > 0 ? Math.floor((lane.height - headH - Ui.gapL - Ui.gapS) / perPx) : 999
-    readonly property int fretPx: Math.max(Ui.minFont + 3, Math.min(Math.round(Ui.stage * 0.42 * zoom), fitPx))
+    // the lanes over the staff the score uses (0: markers, tempo, endings; 1: P.M., let ring; 2: T, harmonics,
+    // bends, vibrato, accents): an empty one takes no room
+    readonly property var lanesUsed: {
+        const u = [false, false, false]
+        const two = ["T", "AH", "PH", "TH", "SH", "r", "~", "acc", "tp"]
+        for (const bar of sbars) {
+            if ((bar.alt && bar.alt.length) || bar.marker || bar.tempo_shown || bar.close > 2) u[0] = true
+            for (const b of bar.beats || []) {
+                if (b.run && (b.run.pm || b.run.lr)) u[1] = true
+                for (const t of b.techs || []) if (two.indexOf(t) >= 0) u[2] = true
+                for (const n of b.notes || []) {
+                    if ((n.bend || 0) > 0) u[2] = true
+                    for (const t of n.techs || []) if (two.indexOf(t) >= 0) u[2] = true
+                }
+            }
+        }
+        return u
+    }
+    readonly property int nLanes: lanesUsed.filter(x => x).length
+    // the system's height at a digit size f (the sizes below, worked out for any f)
+    function sysHAt(f) {
+        const sp = Math.max(Ui.minFont, Math.round(f * 0.5)), g = Math.round(f * 1.15)
+        const lh = Math.max(sp + Ui.gapXs, Math.round(f * 0.62))
+        return headH + nLanes * lh + Math.round(g * 0.45) + (nStr - 1) * g + Math.round(g * 0.6) + Math.round(f * 1.25) + sp + Ui.gapL
+    }
+    // the digits as big as Ui.stage asks (read from 2 m), but never bigger than one whole system fits the lane
+    readonly property int wantPx: Math.max(Ui.minFont + 3, Math.round(Ui.stage * 0.42 * zoom))
+    readonly property int fitPx: {
+        if (!(lane.height > 0)) return wantPx
+        let f = wantPx
+        while (f > Ui.minFont && sysHAt(f) > lane.height) f--
+        return f
+    }
+    readonly property int fretPx: fitPx
     readonly property int smallPx: Math.max(Ui.minFont, Math.round(fretPx * 0.5))
     readonly property real cell: fretPx * 1.1                          // one beat-weight unit, natural
     readonly property real gap: Math.round(fretPx * 1.15)              // between two strings
     readonly property real labelW: Math.round(fretPx * 1.3) + Ui.gapS
-    readonly property real headH: Ui.minTouch                          // the bar heads: a finger tall
+    readonly property real headH: Math.max(Ui.minTouch, Math.ceil(Ui.px(14) * 1.45))  // the bar heads: a finger tall, and the ♪ glyph
     readonly property real laneH: Math.max(smallPx + Ui.gapXs, Math.round(fretPx * 0.62))
-    readonly property real staffTop: headH + 3 * laneH + Math.round(gap * 0.45)
+    readonly property real staffTop: headH + nLanes * laneH + Math.round(gap * 0.45)
     readonly property real staffBottom: staffTop + (nStr - 1) * gap
     readonly property real stemTop: staffBottom + Math.round(gap * 0.6)
     readonly property real stemH: Math.round(fretPx * 1.25)
     readonly property real beamT: Math.max(2, Math.round(fretPx * 0.15))
     readonly property real sysH: stemTop + stemH + smallPx + Ui.gapL
     function lineY(s) { return staffTop + (s - firstStr) * gap }
-    function laneY(k) { return headH + k * laneH }  // 0: markers, tempo, endings; 1: P.M. and let ring; 2: h p T bends ~
+    function laneY(k) {  // 0: markers, tempo, endings; 1: P.M. and let ring; 2: T, bends, ~; 3: the staff's top lane edge
+        let n = 0
+        for (let i = 0; i < Math.min(k, 3); i++) if (lanesUsed[i]) n++
+        return headH + n * laneH
+    }
 
     // the weak spots (D71), in SHORTS' colours, and a pass's marks (D78), Okabe-Ito with letters too
     readonly property var weakHues: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"]
@@ -362,7 +397,10 @@ UiModal {
                         if (!panel.tun) return ""
                         const src = { file: "the tab says", owner: "you set it", "songs.csv": "rigs/songs.csv", assumed: "not known: assumed" }[panel.tun.source] || ""
                         let s = "Recorded in " + panel.tun.name + " (" + src + ")."
-                        if (!panel.differs) return s + " Same as your seven-string: play it as written."
+                        if (!panel.differs)
+                            return s + (panel.tun.source === "assumed" && !panel.isFile
+                                        ? " Fingered on your B E A D G B E; if you know the record's tuning, set it with TUNING ▾."
+                                        : " Same as your seven-string: play it as written.")
                         const p = panel.plan
                         if (panel.sec.mode === "recorded" && p) {
                             const n = panel.tun.strings.length, lo = p.offset + 1, hi = p.offset + n
@@ -441,18 +479,30 @@ UiModal {
         }
         NumberAnimation { id: follow; target: systemsView; property: "contentY"; duration: 260; easing.type: Easing.OutCubic }
 
-        ListView {
+        // a Flickable of systems placed by their index (not a ListView: its layout lags a change of system
+        // height, which stacked two systems on one another for a frame at a new window size)
+        Flickable {
             id: systemsView
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
             height: Math.min(parent.height, panel.shownSys * panel.sysH)
-            snapMode: ListView.SnapToItem  // a flick lands on a whole system
+            contentWidth: width; contentHeight: panel.systems.length * panel.sysH
             clip: true
-            model: panel.systems.length
             boundsBehavior: Flickable.StopAtBounds
-            cacheBuffer: Math.round(panel.sysH * 2)
+            flickableDirection: Flickable.VerticalFlick
+            onContentHeightChanged: resnap.restart()  // the systems re-packed: back onto whole ones
+            onHeightChanged: resnap.restart()
+            onMovementEnded: {  // a flick lands on a whole system
+                follow.to = Math.max(0, Math.min(contentHeight - height, Math.round(contentY / Math.max(1, panel.sysH)) * panel.sysH))
+                follow.restart()
+            }
+            Repeater {
+            model: panel.systems.length
             delegate: Item {
                 id: sys
                 required property int index
+                y: index * panel.sysH
+                // only the systems near the view are drawn (two systems either side)
+                visible: y + height >= systemsView.contentY - 2 * panel.sysH && y <= systemsView.contentY + systemsView.height + 2 * panel.sysH
                 readonly property var info: panel.systems[index] || ({ bars: [], xs: [], ws: [], end: 0 })
                 width: systemsView.width
                 height: panel.sysH
@@ -538,6 +588,7 @@ UiModal {
                     height: panel.stemTop + panel.stemH - y
                     color: Ui.c.green; opacity: 0.9
                 }
+            }
             }
         }
 

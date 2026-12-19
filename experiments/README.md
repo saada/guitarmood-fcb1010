@@ -6505,15 +6505,21 @@ strings 1–6, not +1 st on strings 2–7: +1 would need the G string tuned down
 `guitarmood/tests/test_tabs.py`, 19 tests: parsing all formats, repeats, the tempo map, tunings, the pitch
 identity, alignment, import, the bridge's slots, a tab dropped on STUDIO, and `di`.
 
-Fret digits (`digits.csv`, from the formulas, zoom 1):
+Fret digits (`digits.csv`, zoom 1). "Before" is from D61's formula. "After" is measured off the layout
+audit's renders of the real-tab fixture: the digits are as big as `Ui.stage` asks, but shrink until one
+whole system fits the view.
 
 | window | before | after |
 |---|---|---|
-| 640x400 | 12 px | 14 px |
+| 640x400 | 12 px | 11 px |
+| 800x500 | 12 px | 16 px |
+| 960x1080 | 12 px | 20 px |
+| 1024x640 | 12 px | 11 px (the last pass's box takes the room) |
 | 1280x800 | 12 px | 25 px |
+| 1920x540 | 12 px | 17 px |
 | 1440x900 | 13 px | 29 px |
 | 1920x1080 | 16 px | 34 px |
-| 2560x1440 and up | 21 px | 40 px |
+| 2560x1440 | 21 px | 40 px |
 
 On the owner's two records (`real_records.py`, which reads their stems' notes.json read-only; only derived
 numbers are kept):
@@ -6549,8 +6555,8 @@ right even when no pitch shift is set (guitarmood/src/guitarmood/qml/README-UI.m
 - The "hard" runs show what a bad stem does: errors of 100–300 ms that the per-bar error flags only weakly.
 - The −4 st pitch stage's latency (11–31 ms, per the experiments that measured it) and its tone on the low
   strings were not re-measured here.
-- The digit sizes come from the formulas. The layout audit at all ten sizes and the contact sheets waited
-  for the owner to stop playing.
+- Layout audit (D93) of `notes` (real tab) and `notes-auto` at all ten sizes: 0 hard, 0 soft, contact
+  sheets read. Readability at 2 m is inferred from the digit size, not tested with the owner.
 - The tunings of In the Name of God and As I Am are confirmed as C from their stems' lowest notes. The
   other songs' songs.csv tunings are the repo's notes, not a listen.
 - There is no real tab of the owner's songs, so no real-tab-on-real-record alignment was measured. The
