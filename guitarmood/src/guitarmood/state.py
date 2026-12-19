@@ -10,6 +10,11 @@ state follows the rig's own rules:
     whatever PC ch 2 loaded (clean or acoustic); otherwise CC 80 picks rhythm/solo/crunch.
   - SW10 (CC 28) toggles the tuner; GuitarMood runs the helper, so this is the real state.
 The FCB's UP/DOWN pedals send nothing, so the bank shown is the one the last press came from.
+
+The screen follows the pedal (experiments D99): the bank of the last press is the pedal's mode. Bank 9
+(practice.py's SHORTS_BANK) is LEARN, so the board turns into the practice stage; a film bank, once the
+router has one, is FILM; any preset bank is PLAY. The foot strip shows each switch's job in that mode,
+read from the same tables the router plays (rig.py's layout, practice.py's SWITCHES), never typed here.
 """
 
 import re
@@ -41,6 +46,125 @@ def volume_readout(db):
     return "mute" if db is None else f"{db:+.1f} dB"
 
 
+# ---------------------------------------------------------------- the pedal's modes (D99)
+PLAY, LEARN, FILM = "play", "learn", "film"
+
+# A practice or film switch's job, in the owner's words: (on the switch, under it). The router's tables
+# name the jobs (practice.py SWITCHES); a job missing here still shows, as its own name.
+JOB_WORDS = {
+    "practice": ("▶ ■", "start / stop the loop"), "slower": ("− 5 %", "slower"), "faster": ("+ 5 %", "faster"),
+    "record": ("TAKE", "record it, then keep"), "discard": ("NEXT", "next Section · or discard a Take"),
+    "drill": ("DRILL", "the weakest bars"), "whole": ("WHOLE", "the whole Section"), "next": ("NEXT", "next Section"),
+    "plan": ("TODAY", "today's plan"), "start": ("START", "film 3 Takes"), "stop": ("STOP", "stop"),
+    "retake": ("RETAKE", "again, this one goes"), "hear": ("HEAR LAST", "the last Take"), "keep": ("KEEP", "stop and keep"),
+    "next_section": ("NEXT", "next Section"),
+}
+
+
+def film_bank():
+    """The film bank's number, once the router has one (the audit's bank 8 FILM), else None."""
+    pm = qr.fcb_router.practice_mod
+    for mod in (qr.fcb_router, pm):
+        if (b := getattr(mod, "FILM_BANK", None)) is not None:
+            return b
+    return None
+
+
+def pedal_jobs(bank):
+    """{sw: job} the router gives a practice or film bank's SW1-5 (its own table), or None (a preset bank)."""
+    pm = qr.fcb_router.practice_mod
+    if bank == pm.SHORTS_BANK:
+        return dict(pm.SWITCHES)
+    if bank is not None and bank == film_bank():
+        for mod in (qr.fcb_router, pm):
+            if table := getattr(mod, "FILM_SWITCHES", None):
+                return dict(table)
+    return None
+
+
+def job_words(job, ctx=None):
+    """(label, what it does) for a practice/film job, with the run's context: while TODAY'S PLAN runs,
+    SW1 pauses it and SW5 is its next step (practice.py); a Take waiting turns SW4/SW5 into keep/discard."""
+    ctx = ctx or {}
+    plan = ctx.get("plan")
+    if job == "practice" and plan == "running":
+        return "PAUSE", "today's plan"
+    if job == "practice" and plan == "paused":
+        return "RESUME", "today's plan"
+    if job == "practice" and ctx.get("playing"):
+        return "■ STOP", "the loop"
+    if job == "discard" and ctx.get("take"):
+        return "DISCARD", "the Take"
+    if job == "record" and ctx.get("take"):
+        return "KEEP", "the Take"
+    if job == "discard" and plan == "running":
+        return "NEXT STEP", "today's plan"
+    label, detail = JOB_WORDS.get(job, (job.replace("_", " ").upper(), ""))
+    return label, detail
+
+
+def clean_run(passes, need, trainer=False):
+    """Clean passes in a row at the last pass's speed and loop, as Practice counts them for the trainer
+    (practice.py: CLEAN_RUN in a row steps the speed up and the count starts again)."""
+    if not passes:
+        return 0
+    last, n = passes[-1], 0
+    for p in reversed(passes):
+        if not p.get("clean") or p.get("speed") != last.get("speed") or p.get("loop") != last.get("loop"):
+            break
+        n += 1
+    if n and trainer:
+        return (n - 1) % need + 1
+    return min(n, need)
+
+
+def learn_view(shorts):
+    """LEARN's practice stage (D99): the few numbers the owner needs mid-song, read from 2 m, from the
+    SHORTS map (practice.coach_status and plan_status): the Section, speed, loop, the last score, the
+    clean passes in a row toward the next step, the plan's step, and each bar's missed notes."""
+    shorts = shorts or {}
+    co = shorts.get("coach") or {}
+    passes = co.get("passes") or []
+    last = passes[-1] if passes else None
+    bars = co.get("bars") or []
+    loop = co.get("loop")
+    need = int(co.get("clean_run") or 3)
+    weak = co.get("weak") or {}
+    ranked = {b["bar"]: b for b in weak.get("bars") or [] if b.get("ready")}
+    heat = []
+    for i in range(len(bars)):
+        if ranked:
+            heat.append(round(ranked[i]["miss"], 3) if i in ranked else -1)
+        elif last and len(last.get("bars") or []) == len(bars) and last["bars"][i].get("hit") is not None:
+            heat.append(round(1 - last["bars"][i]["hit"], 3))
+        else:
+            heat.append(-1)
+    if loop and len(loop) == 2:
+        where = f"bar {loop[0] + 1}" if loop[0] == loop[1] else f"bars {loop[0] + 1}–{loop[1] + 1}"
+    else:
+        where = "whole Section"
+    pst = shorts.get("plan") or {}
+    steps = (pst.get("plan") or {}).get("steps") or []
+    going = pst.get("state") in ("running", "paused")
+    step = steps[pst["step"]] if going and 0 <= (pst.get("step") or 0) < len(steps) else {}
+    speed = co.get("speed")
+    return {
+        "name": shorts.get("name") or "", "hear": shorts.get("hear") or "song",
+        "speed": round(speed * 100) if speed else None,
+        "loop": [int(x) for x in loop] if loop else None, "where": where, "bars": len(bars), "heat": heat,
+        "score": round(last["score"]) if last and last.get("score") is not None else None,
+        "clean": bool(last and last.get("clean")),
+        "scoreSpeed": round(last["speed"] * 100) if last and last.get("speed") else None,
+        "best": (last or {}).get("best") or "",
+        "cleanRun": clean_run(passes, need, bool(co.get("trainer"))), "cleanNeed": need, "trainer": bool(co.get("trainer")),
+        "passes": len(passes),
+        "plan": pst.get("state") or "", "step": step.get("title", ""),
+        "stepNo": (pst.get("step") or 0) + 1 if going else 0, "steps": len(steps),
+        "endsAt": pst.get("ends_at"), "leftS": pst.get("left_s"), "counting": bool(pst.get("counting")),
+        "said": shorts.get("text") or "",
+    }
+
+
 SCENE_BY_DRIVE = {drive: name for name, (drive, select, kind) in t3k.SCENES.items() if not select and name != "rhythm"}
 
 
@@ -70,6 +194,9 @@ class RigState:
         self.guitar = qr.guitars.active()  # the plugged-in guitar (the Bridge updates it on a pick)
         # the whammy (D39), as the router last reported it; on/off follows the guitar's EXP A job
         self.whammy = {"armed": True, "st": 0.0, "dive": None, "raw": None}
+        self.pedal_bank = None  # the bank of the last press (pedal or screen): the pedal's mode (D99)
+        self.job_sw = None      # the practice/film switch last pressed (its cell flashes)
+        self.practice_ctx = {}  # what changes a practice switch's job right now (job_words): the Bridge sets it
 
     # ---------------------------------------------------------------- input
     def feed(self, event):
@@ -77,16 +204,22 @@ class RigState:
         ("song", heavy_pc) on a scene bank's heavy PC, ("tuner", on) on SW10."""
         if event[0] == "addr":  # the router's decoded address: the bank, exactly (UP/DOWN send nothing)
             _, bank, sw = event
+            self.pedal_bank = bank
+            self.job_sw = sw if sw <= 5 and pedal_jobs(bank) is not None else None
             if bank in self.board.banks:
                 self.bank = bank
-            elif bank == qr.fcb_router.SHORTS_BANK:  # practice.py: the board stays on the preset's bank
+            elif pedal_jobs(bank) is not None:  # practice.py: the board stays on the preset's bank (its top row plays)
                 self.last_sw = None
             else:
                 self.last, self.last_sw = f"Bank {bank} SW{sw}: nothing on it in the layout", None
             return None
         if event[0] == "shorts":  # the router's Practice status: ("shorts", text); display-only: ("shorts", "press", action)
             self.presses += 1
-            self.last = event[1] if len(event) == 2 else f"Shorts: {event[2]} (the router does it)"
+            if len(event) == 2:
+                self.last = event[1]
+            else:
+                label, detail = job_words(event[2], self.practice_ctx)
+                self.last = f"Bank {self.pedal_bank} SW{self.job_sw or '?'}: {detail or label}"
             return None
         if event[0] == "volume":  # the router's volume status: (raw pedal, the stage's dB or None) (D51)
             _, raw, db = event
@@ -215,6 +348,20 @@ class RigState:
         return short((self.board.rigs.get(pc) or {}).get("reference", ""), 90)
 
     # ---------------------------------------------------------------- queries
+    @property
+    def mode(self):
+        """The pedal's mode (D99): LEARN in the practice bank, FILM in the film bank, else PLAY."""
+        if self.pedal_bank is not None and self.pedal_bank == qr.fcb_router.practice_mod.SHORTS_BANK:
+            return LEARN
+        if self.pedal_bank is not None and self.pedal_bank == film_bank():
+            return FILM
+        return PLAY
+
+    def went_to(self, bank):
+        """A switch pressed on screen: its bank is where the owner is now (a preset bank = PLAY)."""
+        self.pedal_bank = bank
+        self.job_sw = None
+
     @property
     def whammy_mode(self):
         """EXP A + SW6 are the whammy (the guitar has no tremolo), not the wah."""
@@ -368,6 +515,26 @@ class RigState:
                      "readout": volume_readout(self.volume_db)},
         }
 
+    def foot(self, switches):
+        """The foot strip (D99): the FCB's ten switches as they are under the owner's feet right now, each
+        with its job and its light. A preset bank plays its own switches; the practice (or film) bank's
+        SW1-5 do that bank's jobs (the router's table), and its SW6-10 the preset's bank's top row."""
+        mode = self.mode
+        jobs = pedal_jobs(self.pedal_bank) if mode != PLAY else None
+        cells = []
+        for s in switches:
+            if jobs is not None and s["sw"] <= 5:
+                job = jobs.get(s["sw"], "")
+                label, detail = job_words(job, self.practice_ctx) if job else ("—", "")
+                on = (job == "practice" and bool(self.practice_ctx.get("playing"))) or \
+                     (job == "record" and bool(self.practice_ctx.get("recording")))
+                cells.append({"sw": s["sw"], "kind": "job" if job else "empty", "key": job, "label": label, "detail": detail,
+                              "on": on, "known": True, "last": s["sw"] == self.job_sw})
+            else:
+                cells.append({k: s.get(k) for k in ("sw", "kind", "key", "label", "detail", "on", "known", "last")})
+        bank = self.pedal_bank if mode != PLAY else self.bank
+        return {"mode": mode, "bank": bank, "presetBank": self.bank, "cells": cells}
+
     def snapshot(self):
         b = self.board
         bank = b.banks[self.bank]
@@ -415,6 +582,7 @@ class RigState:
         nb = lambda n: {"number": n, "title": b.banks[n].title, "subtitle": b.banks[n].subtitle,
                         "name": b.banks[n].name, "tagline": b.banks[n].tagline} if n is not None else None
         return {
+            "mode": self.mode, "foot": self.foot(switches),
             "bank": self.bank, "bankKind": bank.kind, "title": bank.title, "subtitle": bank.subtitle,
             "name": bank.name, "tagline": bank.tagline,
             "facts": facts, "playing": playing, "synced": self.synced,

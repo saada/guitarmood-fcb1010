@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// SHORTS: the Section library (practice.py). Click a Section to practice it next, pick the song or
+// LEARN (was SHORTS; D99 names it for what it is): the Section library (practice.py). Click a Section to practice it next, pick the song or
 // its Backing (the guitar removed). On the pedal, bank 9: SW1 practice, SW2/SW3 speed, SW4 Take,
 // SW5 = the next Section whenever no Take is waiting to be kept or discarded.
 //
@@ -108,8 +108,8 @@ Item {
     UiModal {
         id: modal
         anchors.fill: parent
-        title: "SHORTS"
-        subtitle: Ui.short ? "" : "Pick a Section, practice it, then film it. Bank 9 on the pedal drives it."
+        title: "LEARN"
+        subtitle: Ui.short ? "" : "Pick a Section, practise it, then film it. Bank 9 on the pedal brings it up on the board."
         accent: Ui.c.cyan
         maxWidth: 1500
         scrollBody: false
@@ -393,7 +393,8 @@ Item {
                                 visible: !!coachBox.co.speed
                                 spacing: 0
                                 UiText { Layout.alignment: Qt.AlignRight; role: "label"; text: "SPEED" }
-                                UiText { Layout.alignment: Qt.AlignRight; role: "title"; elide: Text.ElideNone
+                                UiText { Layout.alignment: Qt.AlignRight; role: "title"; elide: Text.ElideNone  // stage type (D99)
+                                         font.pixelSize: Math.round(Ui.stage * 0.8); lineHeight: 0.9
                                          text: coachBox.co.speed ? Math.round(coachBox.co.speed * 100) + " %" : "" }
                             }
                         }
@@ -577,6 +578,7 @@ Item {
                                 RowLayout {
                                     spacing: Ui.gapM
                                     UiText { role: "headline"; elide: Text.ElideNone; text: verdict.p ? Math.round(verdict.p.score) : ""
+                                             font.pixelSize: Math.round(Ui.stage * 0.8); lineHeight: 0.9  // stage type (D99)
                                              color: verdict.p && verdict.p.clean ? Ui.c.green : Ui.c.bright_foreground }
                                     ColumnLayout {
                                         spacing: 0
@@ -668,7 +670,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
-                         text: "The rest of the Shorts pipeline. A bigger window shows these in the footer." }
+                         text: "The rest of practice and filming. A bigger window shows these under the title." }
                 UiGrid {
                     Layout.fillWidth: true
                     minCell: 180; maxColumns: 4

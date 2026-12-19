@@ -29,6 +29,9 @@ Window {
     property bool vibeOpen: false
     function openVibe(kind, where) { win.vibeOpen = true; vibePanel.openAs(kind, where) }
     property bool shortsOpen: false
+    property bool pitchOpen: false  // PITCH SHIFT: the whole rig up or down, for a record tuned off standard (D99)
+    // The screen follows the pedal (D99): bank 9 turns the board into LEARN's practice stage
+    readonly property bool learnView: st.mode === "learn"
     property bool studioOpen: false
     property bool camerasOpen: false
     property bool takesOpen: false
@@ -98,9 +101,14 @@ Window {
             if (st !== null && st !== win.pitch.st) rig.setTuning(st)
         }
     }
+    function pitchWords(st) {  // a shift in the owner's words: "off", "down 1 semitone (E flat)", "up 2 semitones"
+        if (!st) return "off"
+        const n = Math.abs(st), unit = n === 1 ? " semitone" : " semitones"
+        return (st < 0 ? "down " : "up ") + n + unit + (st === -1 ? " (E flat)" : st === -2 ? " (D standard)" : "")
+    }
     function pitchLine() {
         if (!pitch) return ""
-        if (pitch.phase === "error") return "⚠ tuning: " + pitch.detail
+        if (pitch.phase === "error") return "⚠ pitch shift: " + pitch.detail
         if (pitch.phase === "applying" || pitch.phase === "saved") return pitch.detail
         return ""
     }
@@ -125,7 +133,7 @@ Window {
         return ({ live: c.green, demo: c.cyan, starting: c.yellow, stopping: c.yellow, error: c.red })[engine] || c.muted
     }
     function engineText() {
-        return ({ live: "RIG LIVE", demo: "DISPLAY ONLY", starting: "STARTING", stopping: "STOPPING", error: "ERROR" })[engine] || engine.toUpperCase()
+        return ({ live: "RIG LIVE", demo: "VIEW ONLY · RIG OFF", starting: "STARTING", stopping: "STOPPING", error: "ERROR" })[engine] || engine.toUpperCase()
     }
 
     // Closing the window (SUPER+W, the launcher toggle, logout) turns the rig off cleanly.
@@ -180,6 +188,26 @@ Window {
     Shortcut { sequence: "Escape"; enabled: win.vibeOpen && !win.typing; onActivated: win.vibeOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.guitarsOpen; onActivated: if (!rig.guitars.calibration || rig.guitars.calibration.phase !== "listening") win.guitarsOpen = false }
 
+    // the pitch shift's way in (D99): beside the sound it changes, not in the header by the tuner
+    component PitchChip: UiChip {
+        clickable: true
+        text: win.shifted ? "PITCH SHIFT · " + win.pitchWords(win.pitch.st).toUpperCase() : "PITCH SHIFT · OFF"
+        tone: win.shifted ? "warn" : "neutral"
+        filled: win.shifted
+        outlined: !win.shifted
+        bold: win.shifted
+        Accessible.name: "Pitch shift"
+        onClicked: win.pitchOpen = true
+    }
+    // the measured round trip, guitar in to headphones out, once the rig reports one (D99 keeps its slot)
+    function latencyMs() {
+        const h = health && health.state ? health.state : {}
+        const l = h.latency || {}
+        for (const v of [status.latencyMs, status.roundTripMs, h.latency_ms, l.ms, h.roundtrip_ms])
+            if (typeof v === "number" && isFinite(v)) return v
+        return null
+    }
+
     // a bank in the setlist: its record, name and tagline; one click loads it
     component SetlistRow: Rectangle {
         id: srow
@@ -231,12 +259,12 @@ Window {
 
     // ------------------------------------------------------------------ the board (D93)
     // One layout for every window, decided by Ui's breakpoints and the board's own room:
-    //   tiny (xs, or short and under 1100 wide): the sound in big type, the effect switches as chips,
-    //       SW1-5, UP/DOWN; no pedalboard
-    //   the setlist sits beside on a wide window (>= 1150), below the switches on a tall narrow one
+    //   tiny (xs, or short and under 1100 wide): the sound in big type, no pedalboard
+    //   the setlist sits beside on a wide window (>= 1150), below the board on a tall narrow one
     //       (960x1080), and otherwise behind SETLIST (L) as a sheet
-    //   EXP A / B sit right of the switches when there's room, in a row under them on a tall narrow
-    //       window, and are left out otherwise (the pedals still work; only their readout goes)
+    //   the foot strip (FootStrip.qml, D99) along the bottom of every layout: the FCB's ten switches,
+    //       UP / DOWN and EXP A / B when there's room beside them (the pedals still work without)
+    //   with the pedal in bank 9 the hero card gives way to LEARN's practice stage (LearnStage.qml)
     // The pedalboard gets a slot of its own: the hero card's full width and pedalboardH tall
     // (Pedalboard fills it and takes its unit from the slot's height, D92).
     Item {
@@ -249,10 +277,14 @@ Window {
         readonly property real mainW: setlistBeside ? width - setlistW - Ui.gapXl : width
         readonly property bool tall: !tiny && Ui.portrait && height >= 880
         readonly property bool setlistBelow: !setlistBeside && tall
-        readonly property bool pedalsBeside: !tiny && mainW >= 1000
-        readonly property bool pedalsBelow: !pedalsBeside && tall
         readonly property bool showRecord: !tiny && !Ui.short && height >= 680
-        readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), height * (Ui.short ? 0.24 : 0.25))))
+        // (a fifth under 720 px of board: the foot strip below needs the room more, D99)
+        readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), height * (Ui.short ? 0.24 : height < 720 ? 0.2 : 0.25))))
+        // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the board
+        readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
+        // the playing sound's size (D99): stage type, as big as the hero card can hold
+        // (an eighth of the board's height, a tenth under 720 px, so a short window's foot strip keeps its words)
+        readonly property int soundPx: tiny ? Ui.stage : Math.round(Math.min(Ui.hero * 0.75, Math.max(Ui.stage, height * (height >= 720 ? 0.127 : 0.105))))
 
         RowLayout {
             anchors.fill: parent
@@ -335,11 +367,11 @@ Window {
                         Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                         spacing: Ui.gapS
 
-                        UiButton {  // SHORTS: the Section practice loops, song or Backing (S)
+                        UiButton {  // LEARN: practise a Section of a song, song or Backing (S); bank 9 on the pedal brings it up too (D99)
                             icon: "▶"
-                            text: board.tiny ? "" : "SHORTS" + (rig.shorts.hear === "backing" ? " · BACKING" : "")
+                            text: board.tiny ? "" : "LEARN" + (rig.shorts.hear === "backing" ? " · BACKING" : "")
                             tone: "cyan"; primary: true
-                            Accessible.name: "Shorts"
+                            Accessible.name: "Learn"
                             onClicked: win.shortsOpen = true
                         }
                         UiButton {  // VIBE: new presets / albums / banks from a prompt (V)
@@ -370,12 +402,6 @@ Window {
                             showLabel: !board.tiny && !Ui.short
                             onClicked: win.guitarsOpen = true
                         }
-                        TuningPicker {
-                            pitch: win.pitch; pending: win.pendingSt; c: win.c; u: Ui.scale; fontFamily: rig.font
-                            showLabel: !board.tiny
-                            onStepped: d => win.retune(d)
-                            onReset: win.retuneTo(0)
-                        }
                         Item {  // rig status (centred in a touch-high slot, like the buttons)
                             implicitWidth: statusPill.implicitWidth
                             implicitHeight: Ui.touch
@@ -393,8 +419,10 @@ Window {
                 // ---------------------------------------------------- now playing: the sound, its record, its signal path
                 Rectangle {
                     id: heroCard
+                    visible: !win.learnView
                     Layout.fillWidth: true
                     Layout.preferredHeight: hero.implicitHeight + 2 * hero.pad
+                    Layout.minimumHeight: Layout.preferredHeight  // the foot strip gives way first on a tight window
                     radius: Ui.radiusL
                     readonly property color hh: win.hueFor(win.active)
                     gradient: Gradient {
@@ -430,15 +458,13 @@ Window {
                                     text: win.st.synced ? "NOW PLAYING" : "PRESS A SCENE OR SONG"
                                     font.letterSpacing: 2.5 * Ui.scale
                                 }
+                                PitchChip {}
                                 Repeater {
-                                    model: (win.st.facts || []).concat(win.shifted ? [win.pitch.name + " · pitch shifted"] : [])
+                                    model: win.st.facts || []
                                     UiChip {
                                         required property var modelData
-                                        required property int index
                                         text: modelData
                                         outlined: false
-                                        tone: win.shifted && index === win.st.facts.length ? "warn" : "neutral"
-                                        filled: win.shifted && index === win.st.facts.length
                                     }
                                 }
                             }
@@ -471,10 +497,10 @@ Window {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 0
-                                UiText {
-                                    Layout.fillWidth: true
-                                    role: "display"
-                                    font.pixelSize: board.tiny ? Ui.headline : Ui.short ? Math.round(Ui.display * 0.8) : Ui.display
+                                UiStageText {  // the playing sound, in stage type (D99): the biggest thing on the board
+                                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                                    max: board.soundPx
+                                    min: board.tiny ? Ui.title : Ui.headline
                                     text: win.st.tuning ? "TUNER" : win.active ? win.active.label : (win.st.synced ? "—" : "?")
                                     color: win.st.tuning ? win.c.yellow : win.active ? win.c.bright_foreground : win.c.muted
                                 }
@@ -486,22 +512,11 @@ Window {
                                 }
                             }
                         }
-                        Flow {  // tiny: the effect switches as chips, in place of the pedalboard
+                        Flow {  // tiny: no pedalboard (the foot strip below shows every switch); the pitch shift's way in
                             Layout.fillWidth: true
                             visible: board.tiny
                             spacing: Ui.gapS
-                            Repeater {
-                                model: win.sw.filter(s => s.kind === "toggle")
-                                UiChip {
-                                    required property var modelData
-                                    text: modelData.sw + " " + modelData.label + (modelData.known ? "" : " ?")
-                                    hue: win.hueFor(modelData)
-                                    checked: modelData.on
-                                    bold: modelData.on
-                                    clickable: true
-                                    onClicked: rig.pressSwitch(modelData.sw)
-                                }
-                            }
+                            PitchChip {}
                         }
                         Item {  // the pedalboard's slot: it fills this (see the size contract above)
                             id: pedalSlot
@@ -549,87 +564,32 @@ Window {
                     }
                 }
 
-                // ---------------------------------------------------- the board, as it sits under your feet
-                // SW1-5 (the effect switches SW6-9 are the gear on the pedalboard above, the tuner in
-                // the top bar), UP / DOWN, and the expression pedals at the right.
-                RowLayout {
+                // ---------------------------------------------------- LEARN: the board while the pedal is in bank 9 (D99)
+                LearnStage {
+                    visible: win.learnView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumHeight: board.tiny ? Ui.dp(64) : Ui.dp(84)
-                    spacing: Ui.gapM
-
-                    UiGrid {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        minCell: board.tiny ? 76 : 104  // five in a row, like the pedal, down to a 640 px tile
-                        maxColumns: 5
-                        columnSpacing: Ui.gapM
-                        Repeater {
-                            model: win.sw.slice(0, 5)
-                            SwitchTile {
-                                required property var modelData
-                                Layout.fillWidth: true; Layout.fillHeight: true
-                                Layout.minimumHeight: Ui.dp(56)
-                                s: modelData; hue: win.hueFor(modelData); pulse: win.st.presses
-                                opacity: win.st.tuning ? 0.35 : 1
-                                // an empty switch: ask VIBE for a song to put there
-                                onClicked: modelData.kind === "empty" ? win.openVibe("song", win.st.bank + "," + modelData.sw)
-                                                                      : rig.pressSwitch(modelData.sw)
-                            }
-                        }
-                    }
-                    ColumnLayout {
-                        visible: !board.pedalsBelow
-                        Layout.fillHeight: true
-                        Layout.fillWidth: false  // its BankSteps fill it; it mustn't take the tiles' width
-                        Layout.preferredWidth: board.tiny ? Ui.dp(120) : Ui.dp(140)
-                        spacing: Ui.gapM
-                        BankStep {
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            up: true; target: win.st.up
-                            onClicked: if (target) rig.loadBank(target.number)
-                        }
-                        BankStep {
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            up: false; target: win.st.down
-                            onClicked: if (target) rig.loadBank(target.number)
-                        }
-                    }
-                    Pedal {
-                        visible: board.pedalsBeside
-                        Layout.fillHeight: true
-                        Layout.preferredWidth: Ui.dp(104)
-                        name: "EXP A"; p: rig.pedals.expA; hue: win.c.magenta
-                    }
-                    Pedal {
-                        visible: board.pedalsBeside
-                        Layout.fillHeight: true
-                        Layout.preferredWidth: Ui.dp(104)
-                        name: "EXP B"; p: rig.pedals.expB; hue: win.c.accent
-                    }
+                    Layout.minimumHeight: Ui.dp(120)
+                    onOpenPanel: win.shortsOpen = true
                 }
-                RowLayout {  // a tall narrow window: UP / DOWN and the pedals in a row of their own
-                    visible: board.pedalsBelow
+                Item { visible: !win.learnView; Layout.fillHeight: true; Layout.fillWidth: true }  // the strip sits at the bottom, by the feet
+
+                // ---------------------------------------------------- the board, as it sits under your feet (D99)
+                // The FCB's 2x5 grid as it is right now (each switch's job and light, in the bank the pedal
+                // is in), UP / DOWN and the expression pedals: the pedal's missing display, on every view.
+                FootStrip {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Ui.dp(160)
-                    spacing: Ui.gapM
-                    BankStep {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        up: true; target: win.st.up
-                        onClicked: if (target) rig.loadBank(target.number)
-                    }
-                    BankStep {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        up: false; target: win.st.down
-                        onClicked: if (target) rig.loadBank(target.number)
-                    }
-                    Pedal {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        name: "EXP A"; p: rig.pedals.expA; hue: win.c.magenta
-                    }
-                    Pedal {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        name: "EXP B"; p: rig.pedals.expB; hue: win.c.accent
+                    Layout.fillHeight: true  // footH when there's room, down to two rows of a touch each when there isn't
+                    Layout.preferredHeight: board.footH
+                    Layout.maximumHeight: board.footH
+                    Layout.minimumHeight: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), board.height * 0.22))
+                    foot: win.st.foot; up: win.st.up; down: win.st.down; pedals: rig.pedals
+                    pulse: win.st.presses; tuning: win.st.tuning
+                    onStepTo: bank => rig.loadBank(bank)
+                    onPressed: function (cell) {
+                        if (cell.kind === "job") rig.shortsAction(cell.key, "")  // a practice switch, clicked: what the pedal's press does
+                        else if (cell.kind === "empty") { if (cell.sw <= 5 && !win.learnView) win.openVibe("song", win.st.bank + "," + cell.sw) }  // ask VIBE for a song there
+                        else rig.pressSwitch(cell.sw)
                     }
                 }
                 ColumnLayout {  // a tall narrow window: the setlist under the board, two banks a row
@@ -745,14 +705,22 @@ Window {
                             onClicked: win.dropsOpen = true
                         }
                     }
+                    UiChip {  // the round trip the rig measured (agent A's number, D99 keeps its slot): hidden until there is one
+                        readonly property var ms: win.latencyMs()
+                        visible: ms !== null
+                        text: "LATENCY " + (ms === null ? "" : (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + " ms")
+                        tone: ms !== null && ms > 20 ? "orange" : "neutral"
+                        outlined: false; bold: false; size: "s"
+                        Accessible.name: "Round-trip latency"
+                    }
                     UiKeyHints {  // whole hints, most useful first: they give way when the footer is crowded
                         Layout.fillWidth: true
                         Layout.preferredWidth: Ui.dp(900)
                         Layout.minimumWidth: 0
                         alignRight: true
                         hints: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "bank" }, { k: "/", t: "search" },
-                                { k: "T", t: "tuner" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "tuning" }, { k: "V", t: "vibe" },
-                                { k: "S", t: "shorts" }].concat(board.setlistBeside || board.setlistBelow ? [] : [{ k: "L", t: "setlist" }])
+                                { k: "T", t: "tuner" }, { k: "S", t: "learn" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "pitch shift" },
+                                { k: "V", t: "vibe" }].concat(board.setlistBeside || board.setlistBelow ? [] : [{ k: "L", t: "setlist" }])
                                .concat([{ k: "D", t: "drops" }, { k: "H", t: "history" }, { k: "Ctrl+Z", t: "undo" },
                                         { k: "F", t: "pedal setup" }, { k: "?", t: "get started" }, { k: "close", t: "stops the rig" }])
                     }
@@ -810,6 +778,56 @@ Window {
         }
     }
     Shortcut { sequence: "L"; enabled: !win.typing && !win.studioOpen; onActivated: win.setlistOpen = !win.setlistOpen }
+
+    // ------------------------------------------------------------------ PITCH SHIFT (D99): out of the header, in words
+    UiModal {
+        id: pitchSheet
+        objectName: "pitchSheet"
+        anchors.fill: parent
+        visible: win.pitchOpen
+        title: "PITCH SHIFT"
+        subtitle: "The whole rig up or down, for a record tuned off standard"
+        maxWidth: 760
+        fitContent: true
+        dismissOnScrim: true
+        onClose: win.pitchOpen = false
+        readonly property int shown: win.pendingSt !== null ? win.pendingSt : win.pitch ? win.pitch.st : 0
+        readonly property bool busy: !!win.pitch && win.pitch.phase === "applying"
+        function can(d) { return !busy && !!win.pitch && shown + d >= win.pitch.lowest && shown + d <= win.pitch.highest }
+        footerText: win.pitchLine() || (win.pitch && win.pitch.instant ? "The rig retunes as you press, with no restart."
+                                                                         : "The rig restarts once, when the presses settle.")
+        footerTone: win.pitch && win.pitch.phase === "error" ? "warn" : ""
+        actions: [ UiButton { text: "Done"; action: true; onClicked: win.pitchOpen = false } ]
+        UiText {
+            Layout.fillWidth: true
+            role: "bodyLarge"
+            wrapMode: Text.WordWrap
+            text: "Your guitar stays in standard tuning and the rig plays it lower or higher. Down 1 semitone "
+                  + "plays along with an E flat record. Keys: [ down, ] up."
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Ui.gapL
+            UiButton { text: "−"; size: "l"; Layout.preferredWidth: Ui.dp(96); enabled: pitchSheet.can(-1); Accessible.name: "Down a semitone"; onClicked: win.retune(-1) }
+            UiStageText {
+                Layout.fillWidth: true; Layout.preferredWidth: 1
+                horizontalAlignment: Text.AlignHCenter
+                max: Ui.stage; min: Ui.title
+                text: pitchSheet.shown ? win.pitchWords(pitchSheet.shown) : "no shift"
+                color: pitchSheet.shown ? Ui.c.yellow : Ui.c.bright_foreground
+                opacity: pitchSheet.busy || win.pendingSt !== null ? 0.6 : 1
+            }
+            UiButton { text: "+"; size: "l"; Layout.preferredWidth: Ui.dp(96); enabled: pitchSheet.can(1); Accessible.name: "Up a semitone"; onClicked: win.retune(1) }
+        }
+        UiButton {
+            Layout.alignment: Qt.AlignHCenter
+            visible: pitchSheet.shown !== 0
+            text: "BACK TO NO SHIFT"
+            enabled: !pitchSheet.busy
+            onClicked: win.retuneTo(0)
+        }
+    }
+    Shortcut { sequence: "Escape"; enabled: win.pitchOpen; onActivated: win.pitchOpen = false }
     Shortcut { sequence: "Escape"; enabled: win.setlistOpen; onActivated: win.setlistOpen = false }
 
 
@@ -944,7 +962,8 @@ Window {
             target: rig
             function onShortsChanged() {
                 var t = rig.shorts && rig.shorts.text ? rig.shorts.text : ""
-                if (t && t !== toast.text && !win.shortsOpen) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
+                // the LEARN panel and the practice stage (D99) show it themselves
+                if (t && t !== toast.text && !win.shortsOpen && !win.learnView) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
                 else if (!t) toast.text = ""
             }
         }

@@ -1,0 +1,4 @@
+# GuitarMood's LEARN fixture: after fcb-live.log's head (bank 6, Eruption), the pedal goes UP to bank 9
+# (Practice) and presses SW1 then SW3, as the universal address map sends them (channel 16 = 15 here).
+ 24:0   Program change         15, program 90
+ 24:0   Program change         15, program 92

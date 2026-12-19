@@ -10,7 +10,7 @@ Environment, for testing without the rig:
   GUITARMOOD_MIDI_SOURCE="cmd ..."  read aseqdump-format lines from a command (a replayed log)
   GUITARMOOD_CAPTURE_SOURCE="cmd"   calibrate from a command's raw float32 mono 48 kHz (not pw-record)
   GUITARMOOD_GUITARS=DIR            saved guitars and the active one here (not ~/.config/guitarmood/guitars)
-  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline|setlist  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
+  GUITARMOOD_PANEL=guitars|vibe|shorts|plan|phone|studio|cameras|takes|notes|fcb|drops|history|getstarted|progress|film|pipeline|setlist|pitch  open that panel;  GUITARMOOD_CALIBRATE=1  start calibrating
   GUITARMOOD_SHORT=TAKE_DIR         open TAKES on that Take's SHORT preview (QC and UPLOAD, D77); with
                                     GUITARMOOD_SHORT_CONFIRM=1 show its "upload anyway?" (never uploads)
   GUITARMOOD_YOUTUBE_STATUS="..."   youtube.py status's answer, without asking Google (snapshots)
@@ -39,7 +39,7 @@ from PySide6.QtQuick import QQuickWindow  # noqa: F401 - root objects come back 
 from . import calibrate, covers, retune, theme, tuner, turns, vibe
 from .board import TOGGLES, Board, qr, t3k
 from .engine import Engine, pedal_event
-from .state import RigState
+from .state import RigState, learn_view
 from .cameras_bridge import Cameras
 from .takes_bridge import Takes, needs_confirm
 from .remote import Remote
@@ -209,6 +209,12 @@ class Bridge(QObject):
         self._shortsv = {"sections": sections, "current": cur or "", "hear": pm.hearing(), "coach": coach, "plan": plan,
                          "name": next((x["name"] for x in sections if x["id"] == cur), ""),
                          "text": text if text is not None else self._shortsv.get("text", "")}
+        self._shortsv["stage"] = learn_view(self._shortsv)  # LEARN's practice stage, read from 2 m (D99)
+        p = getattr(router, "practice", None)  # what changes a practice switch's job right now (the foot strip)
+        if (rs := getattr(self, "rig", None)) is not None:
+            rs.practice_ctx = {"plan": plan.get("state"), "playing": bool(p and p.on), "take": bool(p and p.take),
+                               "recording": bool(p and p.take)}
+            self._dirty = True
         self.shortsChanged.emit()
 
     @Slot(str, str)
@@ -730,6 +736,8 @@ class Bridge(QObject):
         events = self.board.messages(bank, sw)
         if not events or self.closing:
             return
+        if sw <= 5:  # a sound picked on screen: the screen goes back to PLAY (D99); a stomp keeps the mode
+            self.rig.went_to(bank)
         self.engine.send(events)  # queued before the helper's reaction to them
         if sw <= 5 and any(e[0] == "pc" for e in events):
             self._tell_preset_bank(bank)
@@ -970,6 +978,8 @@ def run():
         engine.rootObjects()[0].setProperty("historyOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "setlist":  # tests / snapshots: the setlist sheet (L, D93)
         engine.rootObjects()[0].setProperty("setlistOpen", True)
+    if os.environ.get("GUITARMOOD_PANEL") == "pitch":  # tests / snapshots: the PITCH SHIFT sheet (D99)
+        engine.rootObjects()[0].setProperty("pitchOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "progress":  # tests / snapshots
         engine.rootObjects()[0].setProperty("progressOpen", True)
     if os.environ.get("GUITARMOOD_PANEL") == "pipeline":  # tests / snapshots

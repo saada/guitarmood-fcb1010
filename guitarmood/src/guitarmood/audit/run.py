@@ -55,6 +55,9 @@ MIGRATED = {
     "short": [],
     "short-confirm": [],
     "film": [],
+    # D99: the board with the pedal in bank 9 (LEARN's practice stage and the foot strip), the PITCH SHIFT sheet
+    "learn": [],
+    "pitch": [],
 }
 
 

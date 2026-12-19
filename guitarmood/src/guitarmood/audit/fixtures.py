@@ -71,9 +71,10 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "3"  # bump when what build() makes changes: an older root is rebuilt
+VERSION = "4"  # bump when what build() makes changes: an older root is rebuilt
 REPO = Path(__file__).resolve().parents[4]
 FCB_LOG = REPO / "guitarmood/tests/fixtures/fcb-live.log"
+LEARN_LOG = REPO / "guitarmood/tests/fixtures/fcb-learn.log"  # then UP to bank 9: SW1, SW3 (the screen follows, D99)
 MIDI_LINES = 150  # the log's first 150 lines: bank 6, Eruption, Delay on, the tuner off (its end is SW10 on)
 
 SONG_ID = "the-dance-of-eternity-live-at-budokan-2004-remastered-edition"
@@ -181,9 +182,12 @@ def panels(root):
     out["search"] = {"GUITARMOOD_SEARCH": ""}
     out["search-query"] = {"GUITARMOOD_SEARCH": "satan"}
     out["setlist"] = {"GUITARMOOD_PANEL": "setlist"}  # the setlist sheet (L, D93): a board without room for it beside
+    # the pedal in bank 9: the board becomes LEARN's practice stage by itself (no panel opened)
+    out["learn"] = {"GUITARMOOD_MIDI_SOURCE": f"sh -c {shlex.quote(f'head -{MIDI_LINES} {shlex.quote(str(FCB_LOG))}; cat {shlex.quote(str(LEARN_LOG))}')}"}
+    out["pitch"] = {"GUITARMOOD_PANEL": "pitch"}  # the PITCH SHIFT sheet (D99)
     order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
-             "search-query", "setlist"]
+             "search-query", "setlist", "learn", "pitch"]
     return {k: out[k] for k in order if k in out}
 
 
@@ -393,7 +397,7 @@ def _shorts_tree(p, now):
              "render_without", angle="fretboard"),
         item("balance", "The guitar sits under the Backing", "warn", -2.6, -1.0,
              "the guitar is 2.6 dB under the Backing, measured in the master; the render meant +1 dB over it",
-             "Render again: the balance follows OVER_RECORD_DB", "render"),
+             "Render it again", "render"),
         item("frozen:picking", "The picking camera froze", "warn", 0.4, 0.3, "0.4 s of identical frames at 0:31 while the "
              "picking camera is on screen", "", ""),
         item("edges", "The last note is cut off", "warn", -9, -12, "the last note still rings 9 dB under its peak "

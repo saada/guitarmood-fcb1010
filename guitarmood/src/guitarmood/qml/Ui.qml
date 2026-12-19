@@ -53,6 +53,20 @@ QtObject {
     readonly property int title: px(20)     // a modal's or card's title
     readonly property int headline: px(30)  // the bank's name
     readonly property int display: px(46)   // the playing sound
+    // Stage type (D99): what the owner reads mid-song from 2 m, hands on the guitar. It follows the
+    // window's height (and width, for a strip), not Ui.scale's 0.9-1.6 band: the audit's two-metre
+    // view wants 96-200 px on a laptop at full screen. A text that must fit a box shrinks with
+    // Ui.fitPx (never under the role below it), so a long name gets smaller, not cut.
+    //   hero   one value per view: the speed, the score, the take countdown (128 px at 1280x800, 200 at 1440p)
+    //   stage  the rest of the glance: switch jobs, clean x/3, the loop, the playing sound (60 px at 1280x800)
+    readonly property int hero: Math.round(Math.max(56, Math.min(200, height * 0.16, width * 0.12)))
+    readonly property int stage: Math.round(Math.max(28, Math.min(96, height * 0.075, width * 0.05)))
+    // the biggest size up to `max` at which `text` (bold, in Ui.font) fits `room` px wide; never under `min`.
+    // `ink` is a TextMetrics' advanceWidth for the text at 100 px (FitText.qml does this for you).
+    function fitPx(ink100, room, max, min) {
+        if (ink100 <= 0 || room <= 0) return max
+        return Math.max(min, Math.min(max, Math.floor(100 * room / ink100)))
+    }
     readonly property real tracking: Math.max(0.8, 1.5 * scale)  // letterSpacing for CAPS labels
 
     // ---------------------------------------------------------------- spacing, radius, lines
