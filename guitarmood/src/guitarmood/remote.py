@@ -12,6 +12,12 @@ Practice), and the TAKES view's keep and remove. The phone's state is a snapshot
 thread, which the HTTP threads only serialize. FILM IT (filming_bridge, D76) adds its pre-flight and
 session ("film" in the state) and the ("film", open[:ID]/check/start/stop/next/close) action.
 
+PLAY and TONE (experiments D102): PLAY is the board at the pedal, the playing sound and every bank's
+switches as big targets ("press", "BANK:SW" -> the Bridge's pressAt, the pedal's own messages); TONE
+is the tone words for the playing sound (tone_bridge.ToneBridge: "tone_word", "tone_ab" a/b/toggle,
+"tone_undo", "tone_reset"; "tone_open" as the tab opens, so it follows the playing preset). The
+stem mixer's faders are ("mix", "part=0-100" / "reset").
+
   GET  /?t=TOKEN              the page
   GET  /api/state?t=TOKEN     the snapshot (JSON)
   GET  /api/events?t=TOKEN    Server-Sent Events: the snapshot each time it changes, a ping every 15 s
@@ -64,6 +70,8 @@ PRESSES = ("practice", "slower", "faster", "next", "record", "discard", "drill")
 CHOICES = {"click": ("off", "count-in", "on"), "trainer": ("on", "off"), "hear": ("song", "backing"),
            "plan": ("start", "next", "resume", "stop"),  # TODAY'S PLAN (D74)
            "guide": ("0", "25", "50", "100"), "hearfirst": ("on", "off")}  # the guide guitar, hear then play (D79)
+MIX_PARTS = ("guitar", "drums", "bass", "vocals")  # the stem mixer's faders (practice.MIX_PARTS, D102)
+TONE_FOLLOW_S = 600  # a phone that opened TONE keeps it following the playing preset this long
 
 
 def plan_brief(st):
@@ -203,11 +211,20 @@ class Remote(QObject):
         # while it's on: once a second, what no signal tells (Practice on or off, a Take's state)
         self._poll = QTimer(self, interval=1000, timeout=self._publish)
         self.film = None  # FILM IT's panel (filming_bridge.FilmIt, D76), once set_film() is called
+        self.tone = None  # the tone words (tone_bridge.ToneBridge, D102), once set_tone() is called
+        self._tone_open = 0.0
+        if hasattr(bridge, "stateChanged"):
+            bridge.stateChanged.connect(self._publish)  # PLAY: a press, here or on the pedal
 
     def set_film(self, film):
         """FILM IT's pre-flight and session go to the phone, and its ("film", ...) action to it."""
         self.film = film
         film.changed.connect(self._publish)
+
+    def set_tone(self, tone):
+        """TONE's words and A/B go to the phone, and its tone_* actions to it (D102)."""
+        self.tone = tone
+        tone.changed.connect(self._publish)
 
     # ---------------------------------------------------------------- the window's side
     @Property("QVariantMap", notify=changed)
@@ -317,10 +334,43 @@ class Remote(QObject):
                       "last": passes[-1] if passes else None},
             "plan": plan_brief(sh.get("plan")),
             "film": self.film.brief() if self.film is not None else None,
+            "mix": co.get("mix") or {"ok": False, "on": False, "why": "", "custom": False, "parts": []},
+            "play": self._play(),
+            "tone": self._tone_brief(),
             "takes": self._takes,
             "songs": self._songs(),
             "colors": {k: colors[k] for k in COLOR_KEYS if k in colors},
         }
+
+    def _play(self):
+        """PLAY: the playing bank and sound, and every bank's switches (the board's own labels)."""
+        st = getattr(self.bridge, "state", None) or {}
+        board = getattr(self.bridge, "board", None)
+        banks = []
+        for n in sorted(getattr(board, "banks", {}) or {}):
+            b = board.banks[n]
+            banks.append({"n": n, "title": b.title, "name": b.name, "kind": b.kind,
+                          "sw": [{"sw": sw, "label": x.label, "kind": x.kind} for sw, x in sorted(b.switches.items())]})
+        return {"bank": st.get("bank"), "title": st.get("title", ""), "name": st.get("name", ""),
+                "playing": st.get("playing", ""), "facts": st.get("facts") or [], "tuning": st.get("tuning", ""),
+                "switches": [{k: x.get(k) for k in ("sw", "kind", "label", "detail", "on", "known", "last")}
+                             for x in st.get("switches") or []],
+                "banks": banks}
+
+    def _tone_brief(self):
+        """TONE: the words for the playing sound, A/B and the last word heard."""
+        if self.tone is None:
+            return None
+        t = self.tone.brief() or {}
+        last = t.get("last") or {}
+        return {"name": t.get("name", ""), "stem": t.get("stem", ""), "live": bool(t.get("live")), "why": t.get("why", ""),
+                "busy": t.get("busy", ""), "error": t.get("error", ""), "shipped": t.get("shipped"),
+                "canUndo": bool(t.get("canUndo")), "ab": t.get("ab") or {"ok": False, "on": "b"},
+                "words": [{k: w.get(k) for k in ("word", "does", "ok", "reason")} for w in t.get("words") or []],
+                "last": {"word": last.get("word", ""), "say": last.get("say", ""), "heardS": last.get("heardS"),
+                         "diff": [d.get("text", "") for d in last.get("diff") or []]},
+                "changes": [{"title": c.get("title", ""), "ago": c.get("ago", ""), "undone": bool(c.get("undone"))}
+                            for c in (t.get("changes") or [])[:6]]}
 
     def _songs(self):
         """The PIPELINE in brief: each song, its stage and its next action (D75)."""
@@ -333,6 +383,8 @@ class Remote(QObject):
         """Build the snapshot; if it changed, it's the next version and every event stream sends it."""
         if self._server is None:
             return
+        if self.tone is not None and time.monotonic() - self._tone_open < TONE_FOLLOW_S:
+            self.tone.follow()  # a phone on TONE: its words follow the playing preset
         snap = self.snapshot()
         body = json.dumps(snap, sort_keys=True, default=str)
         if body == self._body:
@@ -362,8 +414,10 @@ class Remote(QObject):
         """One of the phone's actions, on the Qt thread -> {"ok", "error"}."""
         arg = "" if arg is None else str(arg)
         sh = self.bridge.shorts or {}
-        if action in (*PRESSES, "click", "trainer", "loop", "plan", "guide", "hearfirst") and self.router() is None:
+        if action in (*PRESSES, "click", "trainer", "loop", "plan", "guide", "hearfirst", "mix") and self.router() is None:
             return {"ok": False, "error": "The rig isn't running: open it in GuitarMood to practice"}
+        if action == "press" and self.router() is None:
+            return {"ok": False, "error": "The rig isn't running: open it in GuitarMood to play"}
         if action in PRESSES:
             self.bridge.shortsAction(action, "")
         elif action in CHOICES:
@@ -408,8 +462,59 @@ class Remote(QObject):
             if self.film is None:
                 return {"ok": False, "error": "FILM IT isn't here"}
             return self.film.act(arg)
+        elif action == "press":  # PLAY: a switch, as the pedal presses it (D102)
+            m = re.fullmatch(r"(\d+):(\d+)", arg)
+            board = getattr(self.bridge, "board", None)
+            if not m or int(m[1]) not in (getattr(board, "banks", None) or {}) or not 1 <= int(m[2]) <= 10:
+                return {"ok": False, "error": f"press: {arg!r}?"}
+            if int(m[2]) not in board.banks[int(m[1])].switches:
+                return {"ok": False, "error": "that switch is empty in this bank"}
+            self.bridge.pressAt(int(m[1]), int(m[2]))
+        elif action == "mix":  # the stem mixer (D102)
+            part, _, level = arg.partition("=")
+            if arg != "reset" and (part not in MIX_PARTS or not level.isdigit() or int(level) > 100):
+                return {"ok": False, "error": f"mix: {arg!r}?"}
+            self.bridge.shortsAction("mix", arg)
+        elif action.startswith("tone_"):  # TONE (D102): the window's ToneBridge, the same words
+            return self._tone_act(action, arg)
         elif action == "refresh":
             self._refresh_takes()
+        else:
+            return {"ok": False, "error": f"unknown action {action!r}"}
+        return {"ok": True, "error": ""}
+
+    def _tone_act(self, action, arg):
+        t = self.tone
+        if t is None:
+            return {"ok": False, "error": "TONE isn't here"}
+        if action == "tone_open":
+            self._tone_open = time.monotonic()
+            t.follow()
+            return {"ok": True, "error": ""}
+        st = t.brief() or {}
+        if action != "tone_ab" and not st.get("live"):
+            return {"ok": False, "error": (st.get("why") or "The rig isn't running") + ": nothing was changed"}
+        if action == "tone_word":
+            w = next((x for x in st.get("words") or [] if x.get("word") == arg), None)
+            if w is None:
+                return {"ok": False, "error": f"no word {arg!r} for this sound"}
+            if not w.get("ok"):
+                return {"ok": False, "error": w.get("reason") or "that word changes nothing here"}
+            t.say(arg)
+        elif action == "tone_ab":
+            if arg not in ("a", "b", "toggle"):
+                return {"ok": False, "error": f"tone_ab: {arg!r}?"}
+            if not (st.get("ab") or {}).get("ok"):
+                return {"ok": False, "error": "Tap a word first, then compare it with the sound before"}
+            t.toggleAB() if arg == "toggle" else t.ab(arg)
+        elif action == "tone_undo":
+            if not st.get("canUndo"):
+                return {"ok": False, "error": "Nothing to undo on this sound"}
+            t.undoLast()
+        elif action == "tone_reset":
+            if st.get("shipped"):
+                return {"ok": False, "error": "Already as shipped"}
+            t.reset()
         else:
             return {"ok": False, "error": f"unknown action {action!r}"}
         return {"ok": True, "error": ""}

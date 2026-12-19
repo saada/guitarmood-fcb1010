@@ -1028,6 +1028,7 @@ def run():
     engine.rootContext().setContextProperty("takes", tk)
     app.aboutToQuit.connect(tk.shutdown)
     rm = Remote(bridge, tk, router=lambda: bridge.engine.router)  # the phone remote: off until SHORTS → PHONE (D67)
+    rm.set_tone(tone)  # the phone's TONE tab: the same words (D102)
     engine.rootContext().setContextProperty("remote", rm)
     app.aboutToQuit.connect(rm.shutdown)
 

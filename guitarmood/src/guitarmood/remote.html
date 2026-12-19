@@ -102,7 +102,7 @@ nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; gap: 10px;
   padding: 10px var(--pad) calc(10px + env(safe-area-inset-bottom)); background: var(--bg3); border-top: 1px solid var(--sel);
 }
-nav button { flex: 1; min-height: 60px; }
+nav button { flex: 1; min-height: 60px; min-width: 0; padding: 6px 2px; font-size: clamp(12px, 3.5vw, 15px); letter-spacing: 0; }
 #toast {
   position: fixed; left: var(--pad); right: var(--pad); bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 6;
   padding: 14px; border-radius: 12px; background: var(--hi); border: 1px solid var(--red); color: var(--bright);
@@ -143,13 +143,48 @@ nav button { flex: 1; min-height: 60px; }
 #filmtakes div.rec { border-color: var(--red); } #filmtakes div.rec b { color: var(--red); }
 #filmtakes div.keeper { border-color: var(--green); } #filmtakes div.keeper b, #filmtakes div.clean b { color: var(--green); }
 #filmbtns button { min-height: 64px; }
+/* PLAY (D102): the playing sound and the bank's switches, big */
+#playname { font-size: 30px; font-weight: 700; color: var(--bright); line-height: 1.1; overflow-wrap: anywhere; }
+#playmeta { color: var(--dim); font-size: 15px; }
+.banknav { display: grid; grid-template-columns: 64px 1fr 64px; gap: 10px; align-items: center; }
+.banknav button { min-height: 64px; font-size: 24px; padding: 0; }
+#bankname { text-align: center; min-width: 0; }
+#bankname b { display: block; color: var(--bright); font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bankname small { color: var(--dim); font-size: 13px; letter-spacing: .1em; }
+.swgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.swgrid button { min-height: 84px; display: grid; align-content: center; gap: 4px; text-align: left; font-weight: 700; letter-spacing: 0;
+                 font-size: 18px; overflow-wrap: anywhere; min-width: 0; }
+.swgrid button small { color: var(--dim); font-size: 12px; letter-spacing: .12em; }
+.swgrid button.on small { color: var(--bright); }
+.swgrid button.wide { grid-column: span 2; }
+.swgrid button.last { border-style: dashed; }
+#toggles button { min-height: 68px; font-size: 16px; --hue: var(--green); }
+/* TONE (D102): the tone words, A/B */
+#tonename { font-size: 28px; font-weight: 700; color: var(--bright); line-height: 1.1; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font-size: 12px; font-weight: 700; letter-spacing: .12em; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--sel); color: var(--dim); }
+.chip.live { color: var(--green); border-color: var(--green); } .chip.ship { color: var(--cyan); border-color: var(--cyan); }
+.chip.changed { color: var(--yellow); border-color: var(--yellow); }
+.ab { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ab button { min-height: 76px; font-size: clamp(15px, 4.6vw, 20px); letter-spacing: 0; padding: 8px 4px; --hue: var(--magenta); white-space: nowrap; }
+#tonelast { color: var(--bright); font-size: 15px; } #tonelast small { display: block; color: var(--dim); font-size: 13px; margin-top: 4px; }
+#words { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#words button { min-height: 76px; display: grid; align-content: center; gap: 4px; font-size: 18px; letter-spacing: 0; --hue: var(--magenta); min-width: 0; }
+#words button small { color: var(--dim); font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tonechanges { display: grid; gap: 6px; font-size: 14px; color: var(--fg); }
+#tonechanges .undone { text-decoration: line-through; color: var(--dim); }
+/* MIX (D102): the stem mixer's faders */
+.fader { display: grid; grid-template-columns: 6.2em 1fr 3.4em; gap: 10px; align-items: center; min-height: 52px; }
+.fader span { font-size: 15px; } .fader b { text-align: right; color: var(--bright); font-size: 15px; }
+.fader input { width: 100%; height: 44px; margin: 0; accent-color: var(--cyan); }
+.fader.guitar input { accent-color: var(--yellow); }
 #offline { display: none; text-align: center; padding: 30px var(--pad); color: var(--bright); }
 body.expired #offline { display: block; }
 body.expired main, body.expired nav { display: none; }
 </style>
 </head>
 <body>
-<header><h1>GUITARMOOD · PRACTICE</h1><div id="conn"><i></i><span>CONNECTING</span></div></header>
+<header><h1 id="title">GUITARMOOD · PRACTICE</h1><div id="conn"><i></i><span>CONNECTING</span></div></header>
 <div id="word">…</div>
 <div id="offline"><p style="font-size:22px">This link has ended.</p>
   <p class="hint">Turn the phone remote on again in GuitarMood (SHORTS → PHONE) and scan its new code.</p></div>
@@ -217,6 +252,13 @@ body.expired main, body.expired nav { display: none; }
     <div class="hint" id="guidehint"></div>
   </div>
 
+  <div class="card" id="mixcard" style="display:none">
+    <div class="row" style="align-items:center"><div class="label">MIX</div>
+      <button id="mixreset" data-act="mix" data-arg="reset" data-live style="flex:0 0 auto;min-height:44px">RESET</button></div>
+    <div id="faders"></div>
+    <div class="hint" id="mixhint"></div>
+  </div>
+
   <div class="card" id="scorecard">
     <div class="label">LAST PASS</div>
     <div id="score"><b>—</b><span></span></div>
@@ -243,6 +285,52 @@ body.expired main, body.expired nav { display: none; }
   </div>
 </section>
 
+<section class="tab" id="tab-play">
+  <div class="card">
+    <div class="label">PLAYING</div>
+    <div id="playname">—</div>
+    <div id="playmeta"></div>
+  </div>
+  <div class="card">
+    <div class="banknav">
+      <button id="bankprev" aria-label="previous bank">◀</button>
+      <div id="bankname"><b></b><small></small></div>
+      <button id="banknext" aria-label="next bank">▶</button>
+    </div>
+    <div class="label">SOUNDS · SW1–5</div>
+    <div class="swgrid" id="sounds"></div>
+    <div class="label">SWITCHES · SW6–10</div>
+    <div class="swgrid" id="toggles"></div>
+    <div class="hint" id="playhint"></div>
+  </div>
+</section>
+
+<section class="tab" id="tab-tone">
+  <div class="card">
+    <div class="label">TONE · SAY IT</div>
+    <div id="tonename">—</div>
+    <div class="chips" id="tonechips"></div>
+    <div class="ab">
+      <button id="ab-a" data-tone="tone_ab" data-arg="a">A · BEFORE</button>
+      <button id="ab-b" data-tone="tone_ab" data-arg="b">B · NOW</button>
+    </div>
+    <div id="tonelast"></div>
+  </div>
+  <div class="card">
+    <div class="label">SAY HOW IT SHOULD SOUND</div>
+    <div id="words"></div>
+    <div class="row">
+      <button id="toneundo" data-tone="tone_undo">UNDO</button>
+      <button id="tonereset" data-tone="tone_reset" style="--hue:var(--yellow)">AS SHIPPED</button>
+    </div>
+    <div class="hint" id="tonehint"></div>
+  </div>
+  <div class="card" id="tonechangescard" style="display:none">
+    <div class="label">THIS SOUND'S CHANGES</div>
+    <div id="tonechanges"></div>
+  </div>
+</section>
+
 <section class="tab" id="tab-takes">
   <div class="card" id="songscard" style="display:none"><div class="label">PIPELINE</div><div id="songs"></div></div>
   <div id="takes"></div>
@@ -250,7 +338,9 @@ body.expired main, body.expired nav { display: none; }
 </main>
 
 <nav>
+  <button id="nav-play" data-tab="play" style="--hue:var(--green)">PLAY</button>
   <button id="nav-practice" class="on" data-tab="practice">PRACTICE</button>
+  <button id="nav-tone" data-tab="tone" style="--hue:var(--magenta)">TONE</button>
   <button id="nav-takes" data-tab="takes" style="--hue:var(--magenta)">TAKES</button>
 </nav>
 <div id="toast"></div>
@@ -260,6 +350,7 @@ body.expired main, body.expired nav { display: none; }
 const T = new URLSearchParams(location.search).get("t") || "";
 const $ = (s) => document.querySelector(s);
 let S = null, lastV = 0, pick = -1, armed = "", playing = "", es = null, lastSeen = Date.now();
+let viewBank = null, sliding = "";  // PLAY: the bank the phone looks at (null: the playing one); MIX: the fader held
 const busy = new Set();
 
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
@@ -429,6 +520,9 @@ function render(s) {
   if (s.now) clockOff = s.now - Date.now() / 1000;
   renderPlan(s);
   renderFilm(s);
+  renderMix(s);
+  renderPlay(s);
+  renderTone(s);
   renderTakes();
   renderSongs(s);
   if (first) document.body.classList.remove("expired");
@@ -563,18 +657,107 @@ function play(id) {
   el.play().catch(() => {});
 }
 
+// ------------------------------------------------------------------ MIX, PLAY, TONE (D102)
+function renderMix(s) {
+  const m = s.mix || {};
+  $("#mixcard").style.display = m.ok ? "grid" : "none";
+  if (!m.ok) return;
+  const box = $("#faders"), parts = m.parts || [];
+  if (box.children.length !== parts.length) {
+    box.innerHTML = parts.map((x) => '<label class="fader ' + esc(x.part) + '"><span>' + esc(x.label) + '</span>'
+      + '<input type="range" min="0" max="100" step="5" data-mix="' + esc(x.part) + '" aria-label="' + esc(x.label) + '"><b></b></label>').join("");
+  }
+  parts.forEach((x, i) => {
+    const row = box.children[i], inp = row.querySelector("input");
+    if (sliding !== x.part) { inp.value = x.level; row.querySelector("b").textContent = x.level + " %"; }
+    inp.disabled = !s.live || !m.on;
+  });
+  $("#mixreset").style.display = m.custom ? "" : "none";
+  $("#mixhint").textContent = m.on ? "The record's parts under the Backing, kept for this Section." : (m.why || "");
+}
+
+function playBank(s) {
+  const pl = s.play || {}, banks = pl.banks || [];
+  if (viewBank !== null && !banks.some((b) => b.n === viewBank)) viewBank = null;
+  return banks.find((b) => b.n === (viewBank === null ? pl.bank : viewBank)) || null;
+}
+
+function renderPlay(s) {
+  const pl = s.play || {}, banks = pl.banks || [], b = playBank(s), here = b && b.n === pl.bank;
+  $("#playname").textContent = pl.playing || pl.name || "—";
+  $("#playmeta").textContent = [pl.title, ...(pl.facts || []), pl.tuning].filter(Boolean).join(" · ");
+  const i = b ? banks.indexOf(b) : -1;
+  $("#bankprev").disabled = i <= 0; $("#banknext").disabled = i < 0 || i >= banks.length - 1;
+  $("#bankname b").textContent = b ? (b.name || b.title) : "No banks";
+  $("#bankname small").textContent = b ? "BANK " + b.n + (here ? " · PLAYING" : " · TAP A SOUND TO PLAY IT") : "";
+  const live = {}; (here ? pl.switches || [] : []).forEach((x) => { live[x.sw] = x; });
+  const btn = (x, wide) => {
+    const st = live[x.sw] || {}, cls = (st.on ? "on " : "") + (st.last ? "last " : "") + (wide ? "wide" : "");
+    return '<button class="' + cls + '" data-sw="' + b.n + ":" + x.sw + '"' + (s.live ? "" : " disabled") + '><small>SW' + x.sw
+      + '</small>' + esc(x.label) + '</button>';
+  };
+  const sw = b ? b.sw || [] : [], low = sw.filter((x) => x.sw <= 5), high = sw.filter((x) => x.sw > 5);
+  $("#sounds").innerHTML = low.map((x, k) => btn(x, k === low.length - 1 && low.length % 2 === 1)).join("");
+  $("#toggles").innerHTML = high.map((x, k) => btn(x, k === high.length - 1 && high.length % 2 === 1)).join("");
+  $("#playhint").textContent = s.live ? "The same messages as the pedal: a sound here is a sound on the rig." : "The rig is off in GuitarMood: open it to play from here.";
+}
+
+function renderTone(s) {
+  const t = s.tone;
+  if (!t) { $("#tonename").textContent = "TONE isn't here"; return; }
+  $("#tonename").textContent = t.name || t.stem || "Play a sound first";
+  $("#tonechips").innerHTML = '<span class="chip ' + (t.live ? "live" : "") + '">' + (t.live ? "● LIVE" : "○ " + esc((t.why || "display only").toUpperCase())) + "</span>"
+    + (t.shipped === true ? '<span class="chip ship">AS SHIPPED</span>' : t.shipped === false ? '<span class="chip changed">CHANGED</span>' : "");
+  const ab = t.ab || {};
+  ["a", "b"].forEach((k) => { const e = $("#ab-" + k); e.classList.toggle("on", ab.on === k); e.disabled = !ab.ok || !t.live; });
+  const l = t.last || {};
+  $("#tonelast").innerHTML = t.error ? '<span style="color:var(--red)">' + esc(t.error) + "</span>"
+    : t.busy ? esc(t.busy) + "…" : l.word ? esc(l.say || l.word) + (l.heardS != null ? " · heard in " + l.heardS + " s" : "")
+      + "<small>" + esc((l.diff || []).join(" · ")) + "</small>" : '<small>Tap a word: it plays on the rig in a moment. A/B compares it with before.</small>';
+  $("#words").innerHTML = (t.words || []).map((w) => '<button data-tone="tone_word" data-arg="' + esc(w.word) + '"'
+    + (w.ok && t.live && !t.busy ? "" : " disabled") + (t.busy === w.word ? ' class="busy"' : "") + ">" + esc(w.word)
+    + "<small>" + esc(w.ok ? w.does : w.reason) + "</small></button>").join("") || '<div class="hint">Reading the words for this sound…</div>';
+  $("#toneundo").disabled = !t.canUndo || !t.live; $("#tonereset").disabled = t.shipped !== false || !t.live;
+  $("#tonehint").textContent = "A word moves the same tone.csv cells as tone3000.py tune, and HISTORY can take it back.";
+  const ch = t.changes || [];
+  $("#tonechangescard").style.display = ch.length ? "grid" : "none";
+  $("#tonechanges").innerHTML = ch.map((c) => '<div class="' + (c.undone ? "undone" : "") + '">' + esc(c.title) + " · " + esc(c.ago) + "</div>").join("");
+}
+
+document.addEventListener("input", (e) => {
+  const i = e.target.closest("input[data-mix]");
+  if (i) { sliding = i.dataset.mix; i.parentNode.querySelector("b").textContent = i.value + " %"; }
+});
+document.addEventListener("change", (e) => {
+  const i = e.target.closest("input[data-mix]");
+  if (i) { sliding = ""; act("mix", i.dataset.mix + "=" + i.value); }
+});
+
+function showTab(name) {
+  const b = $("#nav-" + name);
+  if (!b) return;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("show", t.id === "tab-" + name));
+  document.querySelectorAll("nav button").forEach((n) => n.classList.toggle("on", n === b));
+  $("#title").textContent = "GUITARMOOD · " + name.toUpperCase();
+  if (name === "takes") act("refresh", "");
+  if (name === "tone") act("tone_open", "");
+  if (name === "play") { viewBank = null; if (S) render(S); }
+  window.scrollTo(0, 0);
+}
+
 // ------------------------------------------------------------------ taps
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
   if (b.id === "secbtn") { $("#sections").classList.toggle("open"); b.textContent = $("#sections").classList.contains("open") ? "SECTIONS ▴" : "SECTIONS ▾"; return; }
-  if (b.dataset.tab) {
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("show", t.id === "tab-" + b.dataset.tab));
-    document.querySelectorAll("nav button").forEach((n) => n.classList.toggle("on", n === b));
-    if (b.dataset.tab === "takes") act("refresh", "");
-    window.scrollTo(0, 0);
+  if (b.dataset.tab) { showTab(b.dataset.tab); return; }
+  if (b.id === "bankprev" || b.id === "banknext") {
+    const banks = (S.play || {}).banks || [], cur = playBank(S), i = banks.indexOf(cur) + (b.id === "banknext" ? 1 : -1);
+    if (banks[i]) { viewBank = banks[i].n; render(S); }
     return;
   }
+  if (b.dataset.sw) { act("press", b.dataset.sw, b); viewBank = null; return; }
+  if (b.dataset.tone) { act(b.dataset.tone, b.dataset.arg || "", b); return; }
   if (b.dataset.bar !== undefined) {
     const i = +b.dataset.bar;
     if (pick < 0) { pick = i; render(S); return; }
@@ -606,7 +789,7 @@ document.addEventListener("click", (e) => {
 });
 
 if (!T) expired(); else connect();
-if (location.hash === "#takes") $("#nav-takes").click();  // a bookmark straight to the Takes
+if (["#takes", "#play", "#tone"].includes(location.hash)) showTab(location.hash.slice(1));  // a bookmark straight to a tab
 </script>
 </body>
 </html>
