@@ -3,7 +3,7 @@
 # dependencies = ["numpy"]
 # ///
 """The live judge: each tab note of a LEARN pass judged hit / early / late / wrong / miss while the
-pass plays, from the guitar's dry input, against the NOTES tab (experiments D104).
+pass plays, from the guitar's dry input, against the NOTES tab (experiments D105).
 
 Three parts, so the heavy one runs where it can't hurt the rig or the board:
 
@@ -70,7 +70,7 @@ LOUD_S = 30.0         # s the loudest moment is remembered for the gate
 AFTER = 0.06          # s after an onset its level is read over (coach's gate)
 # ---- pitch
 PITCH_A, PITCH_Z = 0.010, 0.070  # s after the onset: YIN's window (2 periods of B1 fit; the pick's click skipped)
-YIN_THRESHOLD = 0.25  # guitar_match's 0.15 left half the attacks unread this early in the note (DNN)
+YIN_THRESHOLD = 0.25  # guitar_match's 0.15 left half the attacks unread this early in the note (D105)
 PITCH_MIN = 0.035     # a window cut short by the next onset still needs this
 # ---- matching (coach.py / pass_marks.py)
 TOL = 0.060           # s of song time: coach.TOL
@@ -465,8 +465,9 @@ class Judge:
         right = c["hit"] + c["early"] + c["late"]
         N = (right + WRONG_PITCH_HIT * c["wrong"]) / judged if judged else 0.0
         T = float(np.mean([max(0.0, 1 - abs(d) / self.tol) for d in self.dts])) if self.dts else 0.0
+        # score: coach.py's formula on these notes, 100 N (0.7 + 0.3 T), wrong notes a quarter (D59)
         return {**c, "streak": self.streak, "best_streak": self.best_streak, "notes": self.n_notes(),
-                "judged": judged, "accuracy_pct": round(100 * N, 1) if judged else 0.0,
+                "judged": judged, "accuracy_pct": round(100 * right / judged, 1) if judged else 0.0,  # notes right
                 "score": round(100 * N * (1 - TIMING_WEIGHT + TIMING_WEIGHT * T), 1) if judged else 0.0,
                 "mean_ms": round(1000 * float(np.mean(self.dts)), 1) if self.dts else None,
                 "extra": self.played - (c["hit"] + c["early"] + c["late"] + c["wrong"])}
@@ -510,7 +511,7 @@ class Judge:
         """A DI onset at song time song_t. -> events. An on-time match (|dt| <= 25 ms) is judged at
         once; an early or late one is held until its window closes, and a closer onset in the window
         takes its place (the one it replaces is heard): coach.py's matching keeps the closest onset,
-        where a matcher that takes the first one marks the pick's touch or a ring early (DNN)."""
+        where a matcher that takes the first one marks the pick's touch or a ring early (D105)."""
         self.played += 1
         cents = None if midi is None else round(100 * (midi - round(midi)), 1)
         heard = ("heard", {"t": round(song_t, 3), "midi": None if midi is None else round(midi, 2),

@@ -1,4 +1,4 @@
-"""The live judge (experiments D104): live_judge's detector and judge on synthetic DI with planted
+"""The live judge (experiments D105): live_judge's detector and judge on synthetic DI with planted
 errors, the event contract (one judgement per note per pass), wait mode, the difficulty levels, and
 the `live` bridge end to end against a fake player and capture with the real worker loop."""
 

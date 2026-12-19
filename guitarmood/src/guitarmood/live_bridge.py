@@ -1,4 +1,4 @@
-"""LEARN's live judge, as the `live` context property (experiments D104): each tab note of the looped
+"""LEARN's live judge, as the `live` context property (experiments D105): each tab note of the looped
 range judged hit / early / late / wrong / miss while the pass plays, for the note highway.
 
 The contract (shared with the highway view, which can be built on tests/fixtures/live-pass.jsonl):
@@ -91,11 +91,14 @@ def spawn_worker():
 
 
 class Live(QObject):
-    noteJudged = Signal("QVariant")
-    heard = Signal("QVariant")
-    passEnded = Signal("QVariant")
-    changed = Signal()
-    clockChanged = Signal()
+    noteJudged = Signal("QVariantMap", arguments=["e"])
+    heard = Signal("QVariantMap", arguments=["h"])
+    passEnded = Signal("QVariantMap", arguments=["s"])
+    changed = Signal()            # level, wait, auto, notes, loop, speed, calibrated
+    runningChanged = Signal()
+    passStatsChanged = Signal()
+    latencyMsChanged = Signal()
+    songTimeChanged = Signal()    # CLOCK_HZ while running
 
     def __init__(self, practice=None, round_trip=None, spawn=None, state_path=None, monotonic=time.monotonic,
                  parent=None):
@@ -140,7 +143,7 @@ class Live(QObject):
         self._last_pos = None
         self._dropped = 0
         self._cpu = (None, None)   # the worker's (cpu s, monotonic) at the last heartbeat, for benches
-        self._ticker = QTimer(self, interval=int(1000 / CLOCK_HZ), timeout=self.clockChanged.emit)
+        self._ticker = QTimer(self, interval=int(1000 / CLOCK_HZ), timeout=self.songTimeChanged.emit)
         self._load_state()
 
     # ---------------------------------------------------------------- state kept between sessions
@@ -170,21 +173,25 @@ class Live(QObject):
         except OSError:
             pass
 
+    def _changed(self):
+        for sig in (self.changed, self.runningChanged, self.passStatsChanged, self.latencyMsChanged):
+            sig.emit()
+
     # ---------------------------------------------------------------- properties
-    @Property(bool, notify=changed)
+    @Property(bool, notify=runningChanged)
     def running(self):
         return self._running
 
-    @Property(float, notify=changed)
+    @Property(float, notify=latencyMsChanged)
     def latencyMs(self):
         d = sorted(self._decide)
         return round(1000 * d[len(d) // 2], 1) if d else 0.0
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=passStatsChanged)
     def passStats(self):
         return dict(self._stats)
 
-    @Property(float, notify=clockChanged)
+    @Property(float, notify=songTimeChanged)
     def songTime(self):
         return self.song_time()
 
@@ -269,7 +276,7 @@ class Live(QObject):
             if not on:
                 self._resume()
         self._save_state(wait=on)
-        self.changed.emit()
+        self._changed()
 
     @Slot(int)
     def setLevel(self, level):
@@ -284,13 +291,13 @@ class Live(QObject):
         self._save_state(levels=self._saved.get("levels", {}))
         with self._lock:
             self._now_key = None  # the next tick rebuilds the tab, from the next pass
-        self.changed.emit()
+        self._changed()
 
     @Slot(bool)
     def setAuto(self, on):
         self._auto = bool(on)
         self._save_state(auto=self._auto)
-        self.changed.emit()
+        self._changed()
 
     # ---------------------------------------------------------------- attach / detach
     def _key_now(self):
@@ -360,7 +367,7 @@ class Live(QObject):
             self._own_capture.close()
             self._own_capture = None
         if was:
-            self.changed.emit()
+            self._changed()
 
     def _say(self, text):
         pm = self._practice()
@@ -483,7 +490,7 @@ class Live(QObject):
                 if nl != self._level:
                     self.setLevel(nl)
                     self._say(f"Live: level {nl}")
-        self.changed.emit()
+        self._changed()
 
     def _calibrate(self, p):
         """The pass's onsets say where its notes line up: that latency for the passes after it."""
@@ -506,7 +513,7 @@ class Live(QObject):
                 self._decide.append(e["at"] - e["pluck_at"])  # pluck -> judged, held matches included
             (self.noteJudged if k == "noteJudged" else self.heard).emit(e)
         if any(k == "noteJudged" for k, _ in events):
-            self.changed.emit()
+            self._changed()
 
     # ---------------------------------------------------------------- the clock thread
     def _clock_loop(self):
@@ -571,7 +578,7 @@ class Live(QObject):
             if self._wait:
                 self._wait_tick(pm, player, at)
         if changed:
-            self.changed.emit()
+            self._changed()
 
     def _initial_latency(self, speed):
         """The judge's latency before this session calibrates: the last session's, else the physical default."""
@@ -608,7 +615,7 @@ class Live(QObject):
         self._emit(out)
         for p in cut:
             self._pass_done(p)
-        self.changed.emit()
+        self._changed()
 
     def _new_pass(self, at, partial):
         lo, hi = self._now_key[3], self._now_key[4]
