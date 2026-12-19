@@ -259,7 +259,7 @@ def test_a_dragged_knob_is_heard_while_it_turns_and_kept_at_the_release():
     from pathlib import Path
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     out = subprocess.run([sys.executable, str(Path(__file__).with_name("qml_knob_live.py"))], env=env,
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, timeout=180)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout.strip().splitlines()[-1])
     hc = [p for p in got["previews"] if p[1] == "hicut.freq"]
@@ -267,8 +267,10 @@ def test_a_dragged_knob_is_heard_while_it_turns_and_kept_at_the_release():
     assert len(hc) >= 8 and min(gaps) >= 25, gaps  # throttled to ~30 ms
     assert hc[-1][2] == 9400.0  # the last value of the drag was heard
     (t_set, knob, v), (t_mix, mix, mv) = got["calls"]
-    assert (knob, v) == ("hicut.freq", 9400.0) and t_set - got["release_ms"] < 20  # kept at the release
-    assert (mix, mv) == ("delay.mix", 0.14) and 90 <= t_mix - got["wheel_ms"] < 250
+    assert (knob, v) == ("hicut.freq", 9400.0)
+    assert got["release_ms"] <= t_set <= got["release_end_ms"]  # kept by the release itself, no settle
+    assert (mix, mv) == ("delay.mix", 0.14) and 90 <= t_mix - got["wheel_ms"]  # settled, not at the notch
+    assert t_mix < got["settle_350_ms"]  # ...on the MIX's shorter (reload) settle, before a 350 ms one
 
 
 def test_the_bridge_previews_the_playing_preset_and_shows_nothing_new(sheet):

@@ -1,7 +1,10 @@
 """Run by test_turns in its own process (offscreen): Pedalboard.qml's knobs while they turn (D97).
 A drag on the High Cut's FREQ over ~0.5 s, then a release; a wheel flick on the delay's MIX. Prints
-{"calls": [...], "previews": [[t_ms, knob, value]...], "release_ms": t, "wheel_ms": t} as JSON, the
-times from the harness's own clock."""
+{"calls": [...], "previews": [[t_ms, knob, value]...], "release_ms": t, "release_end_ms": t, "wheel_ms": t,
+"settle_350_ms": t} as JSON, the times from the harness's own clock. The hand holds still 60 ms (two
+throttle intervals) before letting go, and a 350 ms timer started with the wheel marks when a knob that
+doesn't reload would have been kept: timers fire in deadline order however late a loaded machine runs
+them, so what the test checks doesn't hang on the machine being idle (D98)."""
 
 import json
 import sys
@@ -92,16 +95,18 @@ def drag():
         if i is None:
             out["release_ms"] = ms()
             QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(c.x(), c.y() - 60))
+            out["release_end_ms"] = ms()
             QTimer.singleShot(400, wheel)
             return
         QTest.mouseMove(view, QPoint(c.x(), c.y() - 3 * i))
-        QTimer.singleShot(25, step)
+        QTimer.singleShot(60 if i == 20 else 25, step)  # still for a moment before the release
     QTimer.singleShot(25, step)
 
 
 def wheel():
     c = QPointF(centre("knob-delay.mix"))
     out["wheel_ms"] = ms()
+    QTimer.singleShot(350, lambda: out.setdefault("settle_350_ms", ms()))
     for _ in range(2):
         ev = QWheelEvent(c, view.mapToGlobal(c.toPoint()), QPoint(), QPoint(0, 120),
                          Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
