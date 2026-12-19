@@ -103,13 +103,6 @@ impl Config {
     }
 }
 
-/// poll()'s timeout in ms for a wait until `due` (None: no timer), at most `max`: rounded up, so the
-/// loop never wakes just before a timer and spins until it's due.
-pub fn wait_ms(due: Option<std::time::Duration>, max: std::time::Duration) -> i32 {
-    let d = due.unwrap_or(max).min(max);
-    d.as_micros().div_ceil(1000) as i32
-}
-
 // ---------------------------------------------------------------- MIDI -> controls
 
 #[derive(Debug, Clone, PartialEq)]
@@ -325,16 +318,6 @@ mod tests {
         let text = format!(r#"{{"plugin": "x.clap", {guitar} "out_ports": ["a", "b"],
             "ccs": {{"control_channel": 0, "select": 81, "tuner_mute": 29, "harmony": 25}}, "instances": []}}"#);
         serde_json::from_str(&text).unwrap()
-    }
-
-    #[test]
-    fn the_main_loop_waits_until_the_next_timer_at_most_10_ms() {
-        use std::time::Duration;
-        let max = Duration::from_millis(10);
-        assert_eq!(wait_ms(None, max), 10);
-        assert_eq!(wait_ms(Some(Duration::from_millis(50)), max), 10);
-        assert_eq!(wait_ms(Some(Duration::from_micros(2300)), max), 3); // rounded up: never early
-        assert_eq!(wait_ms(Some(Duration::ZERO), max), 0); // due now: serve it at once
     }
 
     #[test]
