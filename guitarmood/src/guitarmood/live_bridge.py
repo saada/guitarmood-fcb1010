@@ -396,6 +396,7 @@ class Live(QObject):
             w, self._worker = self._worker, None
             self._passes = []  # live mode stopped: a pass cut short isn't judged further
             self._now_key = None
+            self._last_pos = None  # a restart mid-loop is a partial pass, not a wrap (D109)
             self._resume()
         try:
             self._q.put_nowait(None)
@@ -516,7 +517,8 @@ class Live(QObject):
                     out += [(kk, {**e, "pass": p["n"]}) for kk, e in p["judge"].finish(self._now())]
                     p["ended"] = True
                     ended.append(p)
-                elif last and pos is not None and self._lat is not None:
+                elif last and pos is not None and self._lat is not None and t >= p["start"]:
+                    # (a sample decided from before the wrap is the old stretch's: D109)
                     out += [(kk, {**e, "pass": p["n"]}) for kk, e in p["judge"].advance(pos + self._lat, self._now())]
             if out:
                 cur = self._passes[-1] if self._passes else None

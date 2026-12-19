@@ -1,0 +1,15 @@
+run,q,driver,window_s,node,err,xruns_per_min,bq_mean,bq_p99,bq_max,rigd_cpu_pct,critical_bq_mean,critical_bq_max,pcs,ccs,preset_loads_logged,temp_mean_c,temp_max_c,load1_mean
+q256-600s,256,alsa_input.hw_USB_0,600.0,alsa_input.hw_USB_0,19,1.9,,,,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q256-600s,256,alsa_input.hw_USB_0,600.0,alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink,0,0.0,,,,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q256-600s,256,alsa_input.hw_USB_0,600.0,rigd-bus,5,0.5,0.008,0.02,0.04,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q256-600s,256,alsa_input.hw_USB_0,600.0,rigd-clean,4,0.4,0.364,0.6,0.67,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q256-600s,256,alsa_input.hw_USB_0,600.0,rigd-front,0,0.0,0.014,0.03,0.08,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q256-600s,256,alsa_input.hw_USB_0,600.0,rigd-harmony,0,0.0,0.214,0.38,0.43,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q256-600s,256,alsa_input.hw_USB_0,600.0,rigd-heavy,6,0.6,0.224,0.45,0.71,111.7,0.391,0.74,60,59,60,77.3,87.0,2.39
+q512-600s,512,alsa_input.hw_USB_0,600.0,alsa_input.hw_USB_0,0,0.0,,,,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
+q512-600s,512,alsa_input.hw_USB_0,600.0,alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink,0,0.0,,,,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
+q512-600s,512,alsa_input.hw_USB_0,600.0,rigd-bus,0,0.0,0.003,0.01,0.02,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
+q512-600s,512,alsa_input.hw_USB_0,600.0,rigd-clean,0,0.0,0.242,0.37,0.4,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
+q512-600s,512,alsa_input.hw_USB_0,600.0,rigd-front,0,0.0,0.01,0.02,0.03,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
+q512-600s,512,alsa_input.hw_USB_0,600.0,rigd-harmony,0,0.0,0.16,0.23,0.24,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
+q512-600s,512,alsa_input.hw_USB_0,600.0,rigd-heavy,0,0.0,0.17,0.31,0.35,80.3,0.26,0.41,60,59,60,77.9,93.0,1.76
