@@ -191,7 +191,7 @@ def after_load():
         if st and st != "starting":
             ev["ready_status"] = st
             mark("ready")
-            QTimer.singleShot(1500, start_panels if PANELS else start_idle)
+            QTimer.singleShot(int(os.environ.get("GM_SETTLE_MS", "1500")), start_panels if PANELS else start_idle)
             return
         n[0] += 1
         if n[0] > 3000:

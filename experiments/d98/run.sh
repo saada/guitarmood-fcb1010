@@ -10,7 +10,7 @@ THIS=$(cd "$HERE/../.." && pwd)
 TAG=$1; MODE=$2; REPO=${3:-$THIS}
 OUT=${GM_OUT:-/tmp/gmperf/out}; mkdir -p $OUT /tmp/gmperf/root/state /tmp/gmperf/root/cache
 R=/tmp/gmperf/root
-export GUITARMOOD_NO_RIG=1 QT_QPA_PLATFORM=offscreen GUITARMOOD_NO_COVERS=1 GUITARMOOD_SILENCE=0
+export GUITARMOOD_NO_RIG=1 QT_QPA_PLATFORM=${GM_QPA:-offscreen} GUITARMOOD_NO_COVERS=1 GUITARMOOD_SILENCE=0
 export GUITARMOOD_DROPS=$R/state/drops.jsonl GUITARMOOD_HISTORY=$R/state/history GUITARMOOD_ONBOARDING=$R/state/onboarding.json
 export GUITARMOOD_FCB_SETUP=$R/state/fcb-setup.json GUITARMOOD_REMOTE_CACHE=$R/cache/remote GUITARMOOD_FILM_THUMBS=$R/cache/thumbs
 export GUITARMOOD_VIBE_DIR=$R/cache/vibe GUITARMOOD_SUGGEST_DIR=$R/cache/suggest GUITARMOOD_RESCORE=0 SHORTS_NO_WORKER=1
