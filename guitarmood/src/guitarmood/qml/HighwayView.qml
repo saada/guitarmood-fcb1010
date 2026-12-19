@@ -101,7 +101,7 @@ Item {
     readonly property real ribbonH: Math.round(Math.max(Ui.caption + Ui.gapS, Math.min(Ui.label * 2.1, height * 0.06)))
     readonly property real laneH: Math.max(12, lanes.height / strings)
     readonly property real gemH: Math.max(Math.round(laneH * 0.8), Math.ceil(Ui.minFont * 1.45))  // never under its digit
-    // the string names' column: as wide as the longest name needs (a real tab's C standard has "D#", "A#": D107)
+    // the string names' column: as wide as the longest name needs (a real tab's C standard has "Eb", "Bb": D107)
     readonly property int namePx: Math.max(Ui.minFont, Math.min(Math.round(laneH * 0.5), Ui.stage * 0.6))
     readonly property int nameLen: Math.max(1, ...(names || []).map(n => String(n).length))
     readonly property real namesW: Math.round(Math.max(Ui.label * 1.6, laneH * 0.55, nameLen * namePx * 0.62 + Ui.gapS + Ui.gapXs + 2))
@@ -203,7 +203,7 @@ Item {
         if (lastCall && lastCall.verdict === "wrong" && !lastCall.played && Math.abs(h.t - lastCall.t) <= 0.12)
             lastCall = Object.assign({}, lastCall, { played: playedWords(h.midi, lastCall.s) })
     }
-    function noteName(m) { return ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][((m % 12) + 12) % 12] }
+    function noteName(m) { return ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][((m % 12) + 12) % 12] }  // NOTES' spelling (highway.NAMES)
     function playedWords(midi, s) {  // a heard pitch on the wanted string as a fret, else its name
         const open = openMidi[s - 1]
         if (open === null || open === undefined) return noteName(Math.round(midi))

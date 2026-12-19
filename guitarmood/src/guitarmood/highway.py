@@ -24,8 +24,10 @@ VERDICTS = ("hit", "early", "late", "wrong", "miss")
 TENDENCY_MS = 12   # mean timing past this many ms early or late is a tendency worth saying
 SPEED_TOP = 100
 B_STANDARD = (35, 40, 45, 50, 55, 59, 64)  # notes.TUNING: low B .. high E, the JP70's (only a default)
-NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-FLATS = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+# NOTES' spelling (tabs.NAMES): Eb, Ab, Bb for the flat tunings (C standard is C F Bb Eb G C), so both views
+# name a string alike (D106 follow-up; test_highway checks they agree)
+NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+SPELL = {"Db": "C#", "D#": "Eb", "Gb": "F#", "G#": "Ab", "A#": "Bb"}  # a name given the other way
 
 
 def tuning(value=None):
@@ -47,13 +49,14 @@ def tuning(value=None):
         else:
             name = str(x).strip()
             letter = name.rstrip("0123456789-")
-            letter = FLATS.get(letter, letter[:1].upper() + letter[1:])
+            letter = letter[:1].upper() + letter[1:]
+            letter = SPELL.get(letter, letter)
             midi.append(None)
             names.append(letter)
     midi, names = midi[::-1], names[::-1]  # string 1 is the highest
     if len(names) > 1 and names[0] in names[1:]:
         names[0] = names[0].lower()
-    label = " ".join(names[::-1]).upper()
+    label = " ".join(x[:1].upper() + x[1:] for x in names[::-1])  # "C F Bb Eb G C": the flats keep their b
     return {"n": len(names), "midi": midi, "names": names, "label": label}
 DRILL_SHARE = 0.3  # the worst one or two bars hold this share of what went wrong: drill them
 

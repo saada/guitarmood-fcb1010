@@ -6772,3 +6772,32 @@ headless sway on the laptop's GPU at 60 Hz, not the owner's Hyprland session or 
 with other agents (load 2–12, `load1` in `perf.csv`). No sound plays from the card (practice's after-pass
 score already plays the clean and new-best cues). Readability at 2 m is px only, not a photo test or the
 owner's eyes.
+
+**Follow-up (after #125).** Two things the D106 run showed, fixed in one PR.
+- *One bare % on the card.* Its header read "PASS 1 · 85 % · LEVEL 2" beside the big "84 %": two scores at a
+  glance (in the fixture the speed is 85 % and a pass can score 85 % too). Now the speed says so
+  ("PASS 1 · AT 85 % SPEED · LEVEL 2"), the best and its difference are accuracy points ("VS YOUR BEST OF 80",
+  "+5", was "(80 %)", "+5 %"), and a next step's % is the speed's ("FASTER · +5 % SPEED", "SLOWER · −5 % SPEED";
+  a drill's reason "4 in 10 of what went wrong is there"). The only bare % left is the accuracy (right ÷
+  judged); coach's after-pass score isn't on the card, and if it ever is it reads "AFTER-PASS SCORE n". Tests:
+  every % in the rendered card's text but the big number sits in a phrase with SPEED, the heads-up row's
+  accuracy is the card's, and every next step's label and reason passes the same rule.
+- *Bigger gems while a loop plays.* LEARN's stage column now has the page's width while the highway is up
+  (a loop plays, or pinned): NOTES' pane steps aside (TAB, N and the view's own TAB, which went nowhere before,
+  open NOTES' page). Measured, that alone changed no digit: notes to play 24 / 33 / 45 px at 1280x800 /
+  1920x1080 / 2560x1440 (`readability.csv` rows `highway-wide`), because a gem is sized by its lane's height
+  (`gemH = 0.8 × laneH`), and the width only spreads the time axis. So the LEARN HOME row folds into the view's
+  controls too (◂ HOME, Esc, where that row showed before), and the lanes take its height: **24 / 33 / 45 →
+  27 / 36 / 50 px** (faint notes 19 / 25 / 35 → 21 / 28 / 39; 1024x640 17 → 20, 1440x900 27 → 30; rows
+  `highway-full`). The heads-up hand grows 45 → 53 px at 1920x1080 with the wider row. The rest of the gap to
+  the view alone (47 / 64 / 87) is the mode bar and the foot strip, which stay. At 1024x640 the card now fits
+  in the road (the heads-up row stays on screen beside it), so its number is 67 px, was 80 as a whole-view card;
+  at 1280x800 / 1920x1080 / 2560x1440 it grows 80 / 109 / 150 → 88 / 119 / 163.
+- Also, since #126 (D107) the highway names a real tab's strings: it spelled them with sharps ("c G D# A# F C")
+  while NOTES writes flats; it now uses NOTES' spelling (C standard "c G Eb Bb F C", chip "C F Bb Eb G C"),
+  tested against `tabs.labels` through the bridge.
+- Layout audit, `learn`, `learn-home`, `highway`, `highway-results` at 10 sizes: 0 hard, 0 soft (info: the foot
+  strip's elisions, as before). `learn` and `learn-home` render byte-identical to main: nothing changes when
+  no loop plays. Full suite: 990 passed (`pytest -n 6`).
+- Not measured: the fixtures are pinned (SIMULATED pass); the layout while a real loop plays follows the same
+  `win.highwayWide` but wasn't rendered with the router practising. Readability is still px, not 2 m by eye.

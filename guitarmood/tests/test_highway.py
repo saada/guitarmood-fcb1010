@@ -315,7 +315,26 @@ def test_tunings_six_or_seven_strings_from_the_tab():
     d = hw.tuning("D A D G B E")  # names only: no pitches, so a heard note is named, not fretted
     assert d["names"] == ["E", "B", "G", "D", "A", "D"] and d["midi"] == [None] * 6
     assert hw.tuning({"midi": [40, 45, 50, 55, 59, 64]})["names"][0] == "e"
-    assert hw.tuning(["Eb", "Ab", "Db", "Gb", "Bb", "Eb"])["names"] == ["d#", "A#", "F#", "C#", "G#", "D#"]
+    eb = hw.tuning(["Eb", "Ab", "Db", "Gb", "Bb", "Eb"])  # NOTES' spelling: flats for Eb, Ab, Bb; C#, F# sharp
+    assert eb["names"] == ["eb", "Bb", "F#", "C#", "Ab", "Eb"] and eb["label"] == "Eb Ab C# F# Bb Eb"
+    assert hw.tuning("D# G# C# F# A# D#")["names"] == eb["names"]  # a name given the other way is spelled NOTES' way
+
+
+def test_the_highway_and_notes_name_a_c_standard_tabs_strings_alike(tmp_path):
+    """D106 follow-up: a real tab in C standard (D107) read "c G D# A# F C" on the highway and "c G Eb Bb F C"
+    in NOTES. Both now spell it NOTES' way, from the bridge's view to the chip and a heard note's name."""
+    from guitarmood.board import qr  # noqa: F401 - puts the rig repo on sys.path
+    import tabs
+    c_std = [60, 55, 51, 46, 41, 36]  # string 1 first, as NOTES keeps it: C F Bb Eb G C, low to high
+    assert tabs.tuning_name(c_std) == "C standard"
+    b = Highway(load=lambda: {**section([n("a", 0.1, 6, 3)]), "tuning": c_std[::-1], "source": "file"},
+                store=tmp_path / "h.json", notes_for=None, max_level=0)
+    b.refresh()
+    assert b.view["names"] == tabs.labels(c_std) == ["c", "G", "Eb", "Bb", "F", "C"]
+    assert b.view["tuning"] == "C F Bb Eb G C"
+    assert list(hw.NAMES) == list(tabs.NAMES)  # every pitch class, the same spelling
+    qml = (Path(hw.__file__).parent / "qml/HighwayView.qml").read_text()
+    assert 'function noteName(m) { return ' + json.dumps(list(tabs.NAMES)).replace('","', '", "') in qml
 
 
 def test_the_bridge_draws_the_songs_own_strings_and_says_an_auto_tab_is_guessed(tmp_path):
