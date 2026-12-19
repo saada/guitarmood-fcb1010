@@ -121,6 +121,8 @@ class Capture:
                                      stdin=subprocess.DEVNULL)
         self._chunks = collections.deque()  # (arrived, samples)
         self._lock = threading.Lock()
+        self.samples = 0  # samples read so far: the index of the next one (the live judge's clock, D108)
+        self._listeners = []  # fn(arrived, samples, end index): the live judge's tap (D108)
         self._thread = threading.Thread(target=self._read, daemon=True, name="practice-capture")
         self._thread.start()
 
@@ -136,11 +138,26 @@ class Capture:
             rest = data[n:]
             x = np.frombuffer(data[:n], dtype=np.float32).copy()
             now = time.monotonic()
+            self.samples += len(x)
+            for fn in list(self._listeners):  # each must return at once (the live judge queues it)
+                try:
+                    fn(now, x, self.samples)
+                except Exception:  # noqa: BLE001 - a tap never stops the capture
+                    pass
             with self._lock:
                 self._chunks.append((now, x))
                 total = sum(len(c) for _, c in self._chunks)
                 while self._chunks and total - len(self._chunks[0][1]) > self.keep * SR:
                     total -= len(self._chunks.popleft()[1])
+
+    def listen(self, fn):
+        """Also hand every chunk to fn(arrived, samples, end index) as it arrives (the live judge, D108)."""
+        if fn not in self._listeners:
+            self._listeners.append(fn)
+
+    def unlisten(self, fn):
+        if fn in self._listeners:
+            self._listeners.remove(fn)
 
     def between(self, t0, t1):
         """The samples heard between monotonic times t0 and t1 (the newest chunk's arrival marks

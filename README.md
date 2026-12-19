@@ -485,6 +485,17 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    then the record's guitar, at your Practice speed; ✓ marks a bar checked by ear, and the Section reads
    VERIFIED once every bar is. Corrections go to `stems/<id>/notes.corrections.json`, win over the model
    (a re-transcription keeps them), and Ctrl+Z or HISTORY (TAB) undoes them.
+   **Judged as you play** (experiments D108): in LEARN's note highway, every tab note of the loop is marked
+   hit, early, late, wrong or missed about a tenth of a second after you play it, by the same rules as the
+   after-pass score (±60 ms to count, ±25 ms to be on time, a power chord's root or fifth both right), the
+   pitch read off your guitar before the rig's pitch stage, so a tab played as recorded in its own tuning
+   counts. An AUTO tab is a guess, so it's judged on timing only and never calls a note wrong. The
+   first whole pass learns how you sit against the record, so a note played on the line reads on time.
+   **Levels** 1–5 ask for the anchors first (a phrase's first note, the downbeats), then each bar's
+   highest and lowest note, then every beat, every eighth, everything (`live_levels.py`); with **auto** on,
+   two passes at 90 % move you up a level and two under 60 % move you down. **Wait** pauses the record on
+   a note nobody played, until you play it right. The listening runs in its own idle-priority process
+   (`live_judge.py`), only while live mode is on, and never adds a second recorder to the rig.
 4. **Takes** (experiments D55) are filmed from the FILM bank (bank 8): the song plays once at full speed
    from the Cue Point, and the rig records its Rig Print, DI and the song as heard ("Record Print",
    sample-aligned), with every camera. A Take started from GuitarMood or the phone stops by itself at the

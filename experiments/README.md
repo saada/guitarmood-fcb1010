@@ -6419,3 +6419,128 @@ The switch bench's "after" is this branch before its rebase onto D103 (the docto
 the full audit matrix on the hermetic fixtures (with board-chips) and the full suite after that rebase waited
 while the owner played (AGENTS.md: no heavy runs then): the targeted tests (modes, foot, pipeline, doctor,
 onboarding: 102) passed.
+
+## D108 — LEARN judges every note as it's played: hit, early, late, wrong or missed within a beat
+
+**Question.** The after-pass score (coach.py, D59/D63/D65) only speaks when a pass ends. Can each tab note of a
+LEARN loop be marked hit / early / late / wrong / miss about a beat after it's played, from the guitar DI,
+by the same rules, without costing the rig an xrun? Can a level choose which notes to ask for, and can wait
+mode hold the record on a note until it's played right?
+
+**Hypothesis.** coach.py's onset detector (mel spectral flux and peak picking, 22 kHz, hop 128) can run causally
+block by block if its peak picker waits for its post-window (50 ms + 2 frames) and the pitch read waits
+for 70 ms of the note. That decides an onset about 75 ms after it, at a few percent of one core. With
+earliest-deadline matching against the tab and coach's tolerances (±60 ms to count, ±25 ms to be on time),
+the live verdicts agree with the after-pass marks about as well as the after-pass marks agree with the truth.
+
+**Method.**
+- `live_judge.py` (repo root): `Detector` repeats coach's analysis causally at 48 kHz (N_FFT 2048, hop 256,
+  the same mel, flux, gate (45 dB), delta, pre/post windows, and minimum gap ÷ speed). Pitch comes from its
+  own YIN copy, 10–70 ms after the onset, threshold 0.25. guitar_match's YIN is left alone for the tuner.
+  - `Judge` matches each onset to the earliest open note whose ±60 ms window holds it. An on-time hit
+    (≤25 ms) is judged at once. Early or late is held until the window closes, and a closer onset replaces it.
+  - Notes within 30 ms form one attack: any pitch class of a chord counts. An unread pitch gets the
+    benefit of the doubt, as coach's pitch-unknown does.
+  - A note no onset claimed is a miss when its window closes. Each note gets exactly one verdict per pass.
+  - `serve` is the worker process: binary blocks on stdin, JSON onsets and a heartbeat (every 2 blocks,
+    ~21 ms) on stdout. It runs at idle class (`practice_coach.quiet`).
+  - `estimate_latency` cross-correlates onset trains, fits 5 candidates and centres the hits (±30 ms):
+    the pass's own latency.
+- Pitch and tunings (owner feedback, wave 4; D107's notes model):
+  - Each note is judged against its `di`, the pitch the owner's guitar makes at its string and fret before
+    the rig's pitch stage. A note without one is judged against `midi − pitch_st`.
+  - A tab whose `source` isn't `"file"` (an AUTO guess) is judged on onsets only and never called wrong.
+  - Heard notes guess their string on B standard with `plan.retune` applied.
+- `live_levels.py`: `notes_for(tab, level)` ranks each attack. 1 = a phrase's first note (after a ≥ 1-beat
+  rest) and downbeats; 2 = a bar's highest and lowest, and beat 3; 3 = on a beat; 4 = on an eighth; 5 = the rest.
+  The beat grid (practice_coach.cached_grid) is used, or a grid guessed from the tab. A chord is never split.
+  `next_level`: two passes ≥ 90 % move up a level, two < 60 % move down.
+- `guitarmood/src/guitarmood/live_bridge.py` is the `live` context property.
+  - Signals: `noteJudged(e)`, `heard(h)` and `passEnded(s)`, plus one notify signal per property
+    (`runningChanged`, `passStatsChanged`, `latencyMsChanged`, `songTimeChanged`) for agent K's highway.
+  - Slots: `start`, `stop`, `setWait`, `setLevel` and `setAuto`.
+  - It listens through practice_coach.Capture's new listener hook. There's never a second recorder:
+    without a capture it starts its own.
+  - One writer thread feeds the worker. The clock thread polls mpv's time-pos every 25 ms into a robust
+    song clock (pauses, loop wraps, speed).
+  - `songTime` = position + capture delay × speed + latency. Until a pass calibrates, the latency is
+    −(1.5 Q out + 2.5 Q capture − health's round trip, D97) × speed. After each full pass, the pass's own
+    estimate (fit ≥ 0.45, ≥ 8 attacks; median of 3) is kept in `live-state.json`.
+  - Wait mode pauses mpv only once a note's window has closed and the DI past it is decided. Only plucks
+    after the pause count. Notes are taken in order, and the after-pass score of a paused pass is marked dirty.
+  - A loop, level or Section change ends the pass as partial.
+- Evaluations, at idle priority. The owner's rig was running, so nothing was benched against it.
+  - `onset_agree.py`: onsets and pitch against coach.notes_of on the two JP70 DI WAVs, with the CPU per
+    second of audio and the decision delay on the sample clock.
+  - `planted.py`: the owner's NOTES tabs of ITNOG unison 1 and As I Am solo, synthesised (notes.synth).
+    8 % of attacks each moved 40 ms early, 40 ms late, re-pitched 1–2 semitones, or left out, 3 seeds.
+    Each take was judged live, and by coach (that synthesis as its stem, free latency search, marks via
+    pass_marks.tab_marks) → `planted.csv`.
+  - `agree_passes.py`: the owner's kept passes, live against coach on the same DI → `passes-today.csv`. The
+    run before the matcher fix, on the 11 usable passes of Dec 10–18 (since rotated out of shorts/passes/),
+    is `passes-1210-1218-old-matcher.csv`.
+  - `tests/test_live.py` (28 tests); the `live-pass.jsonl` fixture (2 passes judged by the real judge) for FakeLive.
+
+**Result.**
+- Onsets (`onsets.csv`), live against coach.notes_of within 20 ms:
+
+  | DI | precision | recall | median offset | pitch class agrees | read |
+  |---|---|---|---|---|---|
+  | di-ref | 0.929 | 0.897 | 0.5 ms | 0.887 | 68 % |
+  | di-palm-b | 0.941 | 0.960 | 1.0 ms | 0.853 | 47 % (palm-muted low B reads worst) |
+
+- Cost: 4.0–6.2 % of one core per second of audio (12 cores, load average 4.5, offline). An onset is
+  decided 73–78 ms after its sample (the 70 ms pitch window plus a block).
+- Planted errors (`planted.csv`, 2,859 notes): live verdicts agree with the after-pass marks on 76.8 %
+  (got it or not: 80.6 %).
+
+  | | right against the truth (ITNOG) | (As I Am) | all |
+  |---|---|---|---|
+  | live | 0.821 | 0.842 | 0.831 |
+  | after-pass | 0.742 | 0.804 | 0.770 |
+  | live, onsets only (excluding planted wrong notes) | | | 0.867 |
+
+  - Live recall by truth (ITNOG / As I Am): hit .885/.907, early .667/.505, late .895/.856,
+    wrong .642/.853, missed .500/.598.
+  - A missed note is often claimed by its neighbour's onset ("wrong": 44/118 and 37/102).
+  - An early note is missed when its onset merges into the previous attack (25/120 and 29/103).
+  - Clean notes the synthesis leaves without an onset become misses (68 and 51).
+  - The after-pass scorer calls 145 and 93 clean notes wrong (its CQT pitch).
+- The owner's passes today (`passes-today.csv`, 24 passes × 4 modes): every one is unusable for pitch
+  (coach pitch_ok 0.08–0.17). These are tabs drawn in B standard for records that aren't, the owner's own
+  complaint that D107 answers.
+  - At coach's latency, the median agreement with coach's marks is 0.686 exact, 0.795 got-it-or-not and
+    0.882 played-or-missed. The live score runs 5.4 points above coach's.
+  - At one fixed latency per session, or the judge's own estimate, agreement is 0.583/0.567 exact and
+    0.796/0.801 played.
+  - Judged on onsets only, played-or-missed agreement stays at 0.882, and exact agreement falls to 0.168
+    because coach calls most notes wrong.
+  - The old matcher on the 11 usable passes of Dec 10–18 agreed 0.487 exact, 0.729 got-it and 0.909
+    played, with the live score at a median +0.0 against coach's (range about ±4).
+- Levels (notes asked, levels 1–5): ITNOG unison 41 / 145 / 204 / 308 / 520; As I Am solo 19 / 88 / 128 / 221 / 433.
+
+**Conclusion.**
+- The live judge is shipped behind `live`: LEARN can mark every note a tenth of a second after it's played.
+  It costs about 5 % of one core in an idle-class process that never touches the audio graph.
+- On planted errors it is closer to the truth than the after-pass scorer (0.83 against 0.77), mostly
+  because it doesn't call clean notes wrong. The two agree on 77 % of notes.
+- The after-pass score stays the source of truth for PROGRESS and FILM. The match on the owner's own
+  usable passes (median score difference +0.0, played agreement 0.91) is the old matcher's. The new one
+  could only be checked on today's unusable passes, so no match is claimed.
+- AUTO tabs are judged on timing alone until a real tab (D107) is imported: on today's passes that keeps
+  played-or-missed agreement at 0.88 and stops a wrong tuning from calling every note wrong.
+
+**Simulated / not measured.**
+- **Owed:** the live-rig budget. The owner's rig was in use, so `experiments/d108/bench.py` (rigd at
+  quantum 512 on the bench ports, judge off/on phases: xruns, B/Q, CPU, pluck → judged, mpv's output delay)
+  is written but not run.
+- Pluck → noteJudged is estimated, not measured: ≈ 12.6 ms attack → onset (D65) + 73–78 ms decision +
+  ≤ 10.7 ms capture block + ≤ 21 ms heartbeat ≈ 95–120 ms for an on-time note. Early and late notes are
+  held up to the close of their ±60 ms window (+60 ms more, worst case).
+- The default latency's mpv output delay (1.5 quanta) is a guess until the bench measures it
+  (`LIVE_OUT_MS` overrides it). The first pass calibrates, and a pass judged before that may skew early or late.
+- Wait mode's overshoot (≈ 0.15–0.2 s past the missed note before mpv pauses) comes from tests with a fake
+  player, not from mpv.
+- Pitch read share is 47–68 %, and an unread note is judged right, so "wrong" is under-called on palm mutes.
+- Judging against `di` and the retune are unit-tested only: no DI of an imported, retuned tab exists yet.
+- Planted errors are Karplus-Strong synthesis, not the guitar. Today's real passes had no usable pitch.

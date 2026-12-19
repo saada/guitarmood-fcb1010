@@ -48,6 +48,7 @@ from .cameras_bridge import Cameras
 from .takes_bridge import Takes, needs_confirm
 from .remote import Remote
 from .notes_bridge import Notes
+from .live_bridge import Live
 from .fcb_setup import FcbSetup
 from .health import Health
 from .filming_bridge import FilmIt
@@ -1113,6 +1114,12 @@ def run():
     engine.rootContext().setContextProperty("health", hs)
     app.aboutToQuit.connect(hs.shutdown)  # its pw-top
     hs.start()
+    def practice_now():  # the router's Practice (its player, capture and loop), for the live judge
+        r = bridge.engine.router
+        return r.practice if r is not None else None
+    lv = Live(practice=practice_now, round_trip=lambda: (hs.state or {}).get("latency_ms"))  # LEARN's live judge (D108)
+    engine.rootContext().setContextProperty("live", lv)
+    app.aboutToQuit.connect(lv.shutdown)
     doc = Doctor(health=hs, bridge=bridge)  # DOCTOR: one cause, one fix, from everything the health strip knows
     engine.rootContext().setContextProperty("doctor", doc)
     film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
