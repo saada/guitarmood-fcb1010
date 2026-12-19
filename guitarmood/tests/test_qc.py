@@ -343,7 +343,7 @@ def test_qc_runs_right_after_a_render_in_the_same_job(take, monkeypatch):
     calls = []
     monkeypatch.setattr(render, "_preview", lambda d: (str(take / "preview.wav"), dict(rep["timeline"]), rep["audio"], []))
 
-    def fake_render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, poll):
+    def fake_render(d, info, master, tl, audio_rep, warnings, work, progress, rig_live, poll, *rest):
         calls.append(d)
         progress(0.97, "checking the Short")
         return {**rep, "warnings": []}
@@ -560,4 +560,98 @@ def test_the_phone_gets_the_verdict_and_asks_before_uploading_a_fail(qapp, take,
     assert r["ok"] is True
     wait_for(qapp, lambda: (take / "youtube.json").is_file())
     assert len(started) == 1
+    tk.close()
+
+
+# ---------------------------------------------------------------- the hook (D101)
+def test_the_hook_checks_pick_their_levels_and_carry_a_one_tap_fix():
+    assert qc.check_hook_sound(0.02)["level"] == "ok"
+    w = qc.check_hook_sound(0.3)
+    assert w["level"] == "warn" and w["fix_kind"] == "render_with" and w["set"] == {"cut": "hook", "hook_rank": 0}
+    f = qc.check_hook_sound(0.8, "hook", rank=1)
+    assert f["level"] == "fail" and f["set"] == {"cut": "hook", "hook_rank": 2} and f["button"] == "TRY ANOTHER HOOK"
+    assert qc.check_hook_sound(None)["level"] == "fail"
+    assert qc.check_hook_guitar(0.1, 0.0, True)["level"] == "ok"
+    assert qc.check_hook_guitar(2.5, 0.0, True)["level"] == "fail"
+    late = qc.check_hook_guitar(0.1, 4.0, True)
+    assert late["level"] == "warn" and late["button"] == "RENDER HOOK-FIRST" and "wide shot" in late["detail"]
+    assert qc.check_hook_guitar(0.1, None, False)["level"] == "ok"  # only a wide camera: nothing closer to show
+    assert qc.check_loop_seam(None, None, "plain")["level"] == "ok"
+    seam = lambda x: {"seam_db": x, "downbeats_db": 1.0, "excess_db": x - 1.0}  # noqa: E731
+    assert qc.check_loop_seam(seam(2.0), 5.0, "hook", 0, 3.0)["level"] == "ok"
+    assert qc.check_loop_seam(seam(5.0), 5.0, "hook", 0, 3.0)["level"] == "warn"
+    bump = qc.check_loop_seam(seam(-9.0), 5.0, "hook", 0, 3.0)
+    assert bump["level"] == "fail" and bump["set"] == {"cut": "hook", "hook_rank": 1}
+    assert qc.check_loop_seam(seam(1.0), 80.0, "hook", 0, 3.0)["level"] == "fail"  # the beat jumps 80 ms
+    assert qc.check_loop_seam(seam(1.0), 80.0, "hook", 0, 1.0)["level"] == "ok"  # ... unless the beat couldn't be read
+    assert qc.check_tab(None)["level"] == "ok" and qc.check_tab({"bars": 8, "verified": 8, "events": 40})["level"] == "ok"
+    t = qc.check_tab({"bars": 8, "verified": 5})
+    assert t["level"] == "warn" and t["set"] == {"tab": "off"} and "3 of its 8 bars" in t["detail"]
+
+
+def test_a_count_in_is_clicks_in_silence_before_the_guitar_not_a_drum_intro():
+    sr = SR
+    x = np.zeros(int(4 * sr), np.float32)
+    tt = np.arange(int(0.03 * sr)) / sr
+    click = (0.5 * np.sin(2 * np.pi * 2500 * tt) * np.exp(-tt / 0.006)).astype(np.float32)
+    for k in range(4):
+        x[int((0.1 + k * 0.5) * sr): int((0.1 + k * 0.5) * sr) + len(click)] += click
+    x[int(2 * sr):] += notes(2.0, every=0.125)  # the guitar (and the band) from 2 s
+    on = render.onsets(x)
+    clicks = qc.count_in_clicks(on, 2.0, x)
+    assert len(clicks) == 4 and clicks[0] < 0.15
+    c = qc.check_count_in(clicks)
+    assert c["level"] == "fail" and c["fix_kind"] == "render_with"
+    band = x + 0.2 * np.random.default_rng(2).normal(0, 1, len(x)).astype(np.float32)  # a drum intro: never quiet between hits
+    assert qc.count_in_clicks(render.onsets(band), 2.0, band) == []
+    assert qc.count_in_clicks([0.1, 0.37, 1.4], 2.0) == []  # uneven: not a count
+    assert qc.check_count_in([])["level"] == "ok"
+
+
+def test_the_beat_jump_across_the_loop_seam_is_measured_from_the_sound():
+    sr, beat = SR, 0.5
+    tt = np.arange(int(0.05 * sr)) / sr
+    hit = (np.sin(2 * np.pi * 120 * tt) * np.exp(-tt / 0.01)).astype(np.float32)
+
+    def clicks(seconds, phase):
+        x = np.zeros(int(seconds * sr), np.float32)
+        for t in np.arange(phase, seconds, beat):
+            x[int(t * sr): int(t * sr) + len(hit)] += hit[: max(0, len(x) - int(t * sr))]
+        return x
+    steady = clicks(10.0, 0.0)  # 10 s = 20 beats: its end runs into its start on the beat
+    ms, conf = qc.seam_beat_jump_ms(steady, sr, beat)
+    assert ms <= 10 and conf > 1.5
+    shifted = np.concatenate([clicks(6.0, 0.0), clicks(4.0, 0.08)])  # the loop's last 4 s run 80 ms late
+    ms, conf = qc.seam_beat_jump_ms(shifted, sr, beat)
+    assert 60 <= ms <= 100
+
+
+def test_a_short_that_starts_silent_fails_the_hook_and_offers_the_hook_cut(take, tmp_path):
+    new_short(take, tmp_path, af="volume=enable='lt(t,0.8)':volume=0")
+    q = run(take)
+    c = by_id(q)
+    assert c["hook_sound"]["level"] == "fail" and c["hook_sound"]["button"] == "RENDER HOOK-FIRST"
+    assert c["hook_guitar"]["level"] == "ok" and c["count_in"]["level"] == "ok" and c["loop_seam"]["level"] == "ok"
+
+
+def test_render_with_sets_the_option_and_the_short_view_shows_the_cut(qapp, take, monkeypatch):
+    from guitarmood import takes_bridge
+    queued = []
+    monkeypatch.setattr(takes_bridge.render, "queue_render", lambda d, spawn=None: queued.append(d))
+    new_short(take, take.parent, af="volume=enable='lt(t,0.8)':volume=0")
+    run(take)
+    tk, _ = bridge(monkeypatch)
+    tk.openShort(str(take))
+    v = tk.state["short"]
+    fix = next(c for c in v["qc"]["checks"] if c["id"] == "hook_sound")
+    assert fix["fix_kind"] == "render_with" and json.loads(fix["set"]) == {"cut": "hook", "hook_rank": 0}
+    assert v["options"] == {"cut": "hook", "tab": True, "cuts": False, "hook_rank": 0} and v["cut"]["kind"] == "plain"
+    tk.renderWith(str(take), fix["set"])
+    assert json.loads((take / "take.json").read_text())["short"] == {"cut": "hook", "hook_rank": 0} and queued == [str(take)]
+    tk.renderWith(str(take), json.dumps({"tab": "off", "cuts": True}))
+    assert json.loads((take / "take.json").read_text())["short"] == {"cut": "hook", "hook_rank": 0, "tab": "off", "cuts": True}
+    assert "without the tab" in tk.state["message"] and len(queued) == 2
+    assert tk.state["short"]["options"]["tab"] is False and tk.state["short"]["options"]["cuts"] is True
+    tk.renderWith(str(take), "[1]")
+    assert "not a setting" in tk.state["message"] and len(queued) == 2
     tk.close()

@@ -10,6 +10,10 @@ import QtQuick.Layouts
 // A UiModal (D94): UPLOAD (or UPLOAD ANYWAY and CANCEL) in the footer, always on screen, with the
 // question above it. The 9:16 Short on the left is as tall as the body allows (a third of the card's
 // width at most); the verdict and the checks, shots and words scroll beside it.
+//
+// THE CUT (D101): HOOK FIRST (opens on the Take's best 1-2 s, loops) or STRAIGHT, the tab on or off,
+// and THREE CUTS for title tests; each renders again. A check whose fix is a render setting gets
+// its one-tap button (TRY ANOTHER HOOK, RENDER HOOK-FIRST, RENDER WITHOUT THE TAB).
 UiModal {
     id: sp
     objectName: "shortPreview"
@@ -24,6 +28,9 @@ UiModal {
     readonly property bool typing: titleBox.input.activeFocus || tagsBox.input.activeFocus || descEdit.activeFocus
     readonly property bool needsSetup: !s.youtube && !!yt && !yt.signed_in && !yt.client_secret
     property bool showAll: false
+    readonly property var opt: s.options || ({})
+    readonly property var cutInfo: s.cut || ({})
+    function rerender(change) { takes.renderWith(s.dir, JSON.stringify(change)) }
     visible: shown
 
     function clock(t) { t = Math.max(0, t); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0") }
@@ -216,6 +223,10 @@ UiModal {
                                 UiButton { visible: k.fix_kind === "render"; size: "s"; text: "RENDER AGAIN"; tone: "magic"; enabled: !sp.rendering
                                            Layout.maximumWidth: checkCol.width
                                            onClicked: takes.renderShort(sp.s.dir) }
+                                UiButton { visible: k.fix_kind === "render_with" && !!k.set; size: "s"
+                                           text: k.button || "RENDER AGAIN"; tone: "magic"; enabled: !sp.rendering
+                                           Layout.maximumWidth: checkCol.width
+                                           onClicked: takes.renderWith(sp.s.dir, k.set) }
                                 UiButton { visible: k.fix_kind === "render_without" && !!k.angle; size: "s"
                                            text: "RENDER WITHOUT " + String(k.angle).toUpperCase(); tone: "magic"; enabled: !sp.rendering
                                            Layout.maximumWidth: checkCol.width
@@ -240,6 +251,56 @@ UiModal {
                         UiButton { required property var modelData; size: "s"; text: "PUT " + String(modelData).toUpperCase() + " BACK"; tone: "magic"
                                    enabled: !sp.rendering; onClicked: takes.renderWithout(sp.s.dir, modelData, false) }
                     }
+                }
+
+                // the cut: hook first or straight, the tab, the three test cuts (D101)
+                UiText { role: "label"; text: "THE CUT"; Layout.topMargin: Ui.gapXs }
+                Flow {
+                    objectName: "shortCutOptions"
+                    Layout.fillWidth: true
+                    spacing: Ui.gapS
+                    UiButton { size: "s"; text: "HOOK FIRST"; tone: "magic"; primary: sp.opt.cut === "hook"
+                               enabled: !sp.rendering; onClicked: if (sp.opt.cut !== "hook") sp.rerender({cut: "hook", hook_rank: 0}) }
+                    UiButton { size: "s"; text: "STRAIGHT"; tone: "magic"; primary: sp.opt.cut === "plain"
+                               enabled: !sp.rendering; onClicked: if (sp.opt.cut !== "plain") sp.rerender({cut: "plain"}) }
+                    UiButton { size: "s"; text: sp.opt.tab ? "TAB · ON" : "TAB · OFF"; tone: "cyan"; primary: !!sp.opt.tab
+                               enabled: !sp.rendering; onClicked: sp.rerender({tab: sp.opt.tab ? "off" : "auto"}) }
+                    UiButton { size: "s"; text: sp.opt.cuts ? "THREE CUTS · ON" : "THREE CUTS"; tone: "cyan"; primary: !!sp.opt.cuts
+                               enabled: !sp.rendering; onClicked: sp.rerender({cuts: !sp.opt.cuts}) }
+                }
+                UiText {
+                    visible: !!sp.cutInfo.kind
+                    Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
+                    text: (sp.cutInfo.kind === "hook" ? "Opens on the hook (" + sp.cutInfo.hook + " of the Section), then plays it and loops"
+                                                      : "Straight: the Section from its first note to its end")
+                          + (sp.cutInfo.tab ? " · tab on screen" : "")
+                          + (sp.cutInfo.encoder === "vaapi" ? " · encoded on the GPU" : sp.cutInfo.encoder ? " · encoded on the CPU" : "")
+                }
+                UiText { visible: !!sp.s.test_cuts && sp.s.test_cuts.cuts.length > 0; role: "label"; text: "TEST CUTS"; Layout.topMargin: Ui.gapXs }
+                Flow {
+                    visible: !!sp.s.test_cuts && sp.s.test_cuts.cuts.length > 0
+                    Layout.fillWidth: true
+                    spacing: Ui.gapS
+                    Repeater {
+                        model: sp.s.test_cuts ? sp.s.test_cuts.cuts : []
+                        Column {
+                            required property var modelData
+                            spacing: 2
+                            Rectangle {
+                                width: Ui.dp(64); height: Math.round(width * 16 / 9); radius: Ui.radiusS * 0.6; color: "black"; clip: true
+                                Image { anchors.fill: parent; source: modelData.thumb; fillMode: Image.PreserveAspectCrop; cache: false }
+                                Text { anchors.centerIn: parent; text: sp.st.playing === modelData.file ? "■" : "▶"; color: "white"; font.pixelSize: Ui.body }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: sp.st.playing === modelData.file ? takes.stop() : takes.watchFile(modelData.file) }
+                            }
+                            UiText { width: Ui.dp(64); role: "caption"; text: modelData.name; color: Ui.c.cyan; font.bold: true }
+                        }
+                    }
+                }
+                Repeater {
+                    model: sp.s.test_cuts ? sp.s.test_cuts.titles : []
+                    UiText { required property var modelData; required property int index
+                             Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap; text: "Title " + (index + 1) + ": " + modelData }
                 }
 
                 // the shots, as the edit cut them

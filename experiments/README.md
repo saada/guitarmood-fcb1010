@@ -5598,3 +5598,185 @@ cues that cost no more than playing a short file?
   The preset and the live pitch are not yet checked by ear.
 - Step counts come from the code paths, not a timed session with the owner.
 - The voice is LJSpeech (Piper, public domain). Re-render with `uv run cues.py render VOICE`.
+
+## D101 — the Short opens on its hook and loops, QC checks the hook, the tab on screen, and the GPU encodes it
+
+**Question.** D58's Short starts on the Section's first note and plays it straight, with no text on
+screen. D77's QC checks sound and picture but not the first seconds, where a viewer decides to stay or
+swipe. The market notes (ux/market-gaps.md, section 4 "Shorts craft", ideas 1, 2, 4 and 15) say four
+things matter that GuitarMood can automate from data no editor has:
+- a hook in the first seconds ([vidIQ](https://vidiq.com/blog/post/viral-video-hooks-youtube-shorts/));
+- an end that loops into the start, since every replay counts as a view from 31 Mar 2025
+  ([TechCrunch](https://techcrunch.com/2025/03/26/youtube-is-changing-how-youtube-shorts-views-are-counted));
+- a tab strip for viewers watching without sound;
+- three cuts per keeper, for title tests now and Shorts A/B tests of 3 cuts in 2027
+  ([TechCrunch, Sep 2026](https://techcrunch.com/2026/09/23/youtube-adds-new-creator-tools-like-video-a-b-testing-dynamic-thumbnails-and-live-dubbing/)).
+
+Can the render do these from the Take alone? Can QC flag a weak opening with a one-tap fix? And does
+the laptop's GPU encode (perf-baseline #6) hold quality per bit, so the render gets faster for free?
+
+**Hypothesis.**
+- The DI's onsets against the Record's guitar stem pick a dense, clean 1–2 s.
+- The bar grid gives a downbeat to end on, so that cutting back to the hook's own downbeat, with a
+  short crossfade, jumps less in level than the Short's other downbeats.
+- libass burns a legible tab inside the area YouTube's buttons leave free.
+- VAAPI H.264 matches x264 per bit, several times faster.
+
+**Method.**
+- *Hook* (`render.hook_windows`, `rate_hooks`, `hook_plan`).
+  - Candidate windows are whole beats closest to 1.5 s (1–2 s), starting on beat 1 or 3.
+  - Score = DI onsets per second × (share of the guitar stem's onsets the DI hit within 60 ms, after
+    the Take's median offset)². A window where the DI clipped scores half.
+  - Windows in the Short's own first 2 s rank last, and non-overlapping ones rank first, so
+    `hook_rank` 1, 2 give real alternatives.
+  - The cut is the hook, then the Section. The Section starts at the bar the guitar comes in on, so a
+    count-in bar is skipped. A pickup more than 2 beats into its bar starts from its own beat instead.
+  - It ends on the latest downbeat that keeps the whole ≤ 59.5 s.
+  - The hook is shown on the closest Angle (fretboard > picking > wide). The thumbnail is the hook's
+    middle.
+- *Loop* (`render.splice`). An equal-power crossfade of 50 ms sits on each join. The loop seam's is
+  split: the end fades into the hook's lead-in. The splice is mastered again to −14 LUFS.
+  - `loop_jump` is the level change across the seam (one beat each side), minus the median change at
+    the Short's own downbeats, so a riff's natural accents don't read as a bump.
+  - QC's beat check is a spectral-flux comb phase before and after the seam.
+- *Hook QC* (`qc.py`, RULE 2). Each check comes with a one-tap fix: a new `render_with` fix kind, which
+  merges take.json `short` options and renders again (`takes.renderWith`).
+
+  | Check | Warn | Fail | Fix |
+  |---|---|---|---|
+  | First sound (within −20 dB of loud) | after 0.25 s | after 0.5 s | RENDER HOOK-FIRST |
+  | Guitar heard (DI within −18 dB) | | after 2 s | RENDER HOOK-FIRST |
+  | Close camera on screen | after 2 s | | RENDER HOOK-FIRST |
+  | Count-in (≥2 evenly spaced clicks before the guitar, 0.2–1.5 s apart, CV < 0.15, a floor 30 dB under them) | | yes | RENDER HOOK-FIRST |
+  | Loop seam (hook cuts) | level excess 3 dB, beat 30 ms | 6 dB, 60 ms | TRY ANOTHER HOOK |
+  | Tab with bars not checked by ear | yes | | RENDER WITHOUT THE TAB |
+
+  Clipping, dropouts, sync and frame checks map through the cut's segments.
+- *Tab* (`render.tab_ass`). An ASS script burnt in with ffmpeg's `ass` filter.
+  - Seven strings, Noto Sans Mono digits 44 px high at 1080 wide.
+  - A now-line at 24 %. A note turns gold as it crosses and grey after.
+  - Speed is 170–460 px/s, so a string's close notes never touch.
+  - Above it, "Song · Artist" and the part. Under it, a 10 px progress bar.
+  - The notes are NOTES' transcription with its corrections. Every note is drawn, and QC warns about
+    bars not yet VERIFIED.
+  - Safe area at 1080x1920: left 48, top 288, right 192, bottom 480 px. Measured layouts put the
+    buttons ~178 px from the right and the caption ~470 px from the bottom (guides from Kapwing,
+    faceless.so, nerdzap, aicarousels, revid.ai, socialync, found by web search). Google's ad template
+    reserves 288 top, 48 left, 192 right
+    ([universalsafezones](https://services.google.com/fh/files/misc/universalsafezones-youtube.pdf)).
+  - Option `tab`: `auto` (on when NOTES has the song), `on`, `off`.
+- *Encode* (`render.encoder`, `video_args`).
+  - `h264_vaapi` VBR at 24 Mbps (scaled by area), maxrate 1.5x, GOP 120, on `/dev/dri/renderD128`.
+  - If a VAAPI encode fails, the same render retries on x264 (`SHORTS_ENCODER=auto|vaapi|x264`,
+    `SHORTS_CODEC=h264|hevc`).
+  - Quality per bit (`d101/encode_quality.py` → `encode_quality.csv`) compares 20 s clips against a
+    lossless reference: SSIM and VMAF (libvmaf, `vmaf_v0.6.1`), x264 medium crf18 against VAAPI at the
+    same bitrate and other modes. There were two sources:
+    - a real 720p60 phone clip from the owner's ~/Videos, cropped to 9:16 and scaled to 1080x1920,
+      used locally only, not committed;
+    - testsrc2 with noise.
+- *Three cuts* (`render.py cuts TAKE_DIR`, THREE CUTS in the SHORT preview).
+  - `cuts/straight.mp4`, `hook.mp4` and `tab.mp4`, with their thumbnails and three titles in
+    `cuts/cuts.json`.
+  - A cut equal to short.mp4 is hardlinked, not encoded again.
+- *Preview.* SHORT ▸ CHECK & UPLOAD has a THE CUT row: HOOK FIRST / STRAIGHT / TAB · ON|OFF / THREE
+  CUTS. It also shows a line saying what the cut is, the test cuts as tiles (▶ plays one in mpv), the
+  titles, and the `render_with` buttons on QC rows.
+- *Bench* (`d101/bench.py` → `bench.csv`, `checks.csv`, `frames/`).
+  - D77's synthetic Take at full size: three Angles, a 32 s Section at 120 bpm, moving test patterns.
+  - A made-up transcription: 111 notes, all bars VERIFIED but the last two.
+  - Each case renders and checks the Take. `before` is the D58 cut on x264 (what main does).
+  - Planted cases: `countin` (the first bar's guitar muted, four stick clicks in it) and `silent`
+    (1.5 s of exact zeros), each rendered straight and then with QC's fix (`-fixed`).
+  - Contact frames are 390 px wide (a phone's width in CSS px) with YouTube's buttons and caption
+    shaded.
+  - Idle priority, other agents' jobs running: load1 is in each row.
+
+**Result.**
+- *Hook and loop* (after, after#2). The hook is 4.00–5.50 s: the 16ths bars, 8 onsets/s, 0 missed.
+  - The Short is 33.5 s: the hook, then the Section 0–32 s.
+  - It loops at the Section's end. The seam jumps 4.8 dB, which is 2.3 dB *less* than its other
+    downbeats. The beat stays within 0 ms.
+  - −14.0 LUFS, −1.0 dBTP. QC is ok.
+- *Planted defects.* Each is caught by its own check, and its one-tap fix clears it:
+
+  | Case | Straight cut (D58) | With the fix (RENDER HOOK-FIRST) |
+  |---|---|---|
+  | countin | fail: count-in "3 clicks before the guitar", silence 0.5 s, hands at 4.0 s | ok: Section from 2.00 s (count-in bar skipped), sound and guitar at 0.00 s |
+  | silent | fail: "1.50 s of near-silence before the first sound", silence 1.5 s | ok: Section from 1.50 s (the pickup's beat) |
+
+  The bench found two bugs, both fixed and tested:
+  - The count-in skip compared the downbeat against the first onset minus 50 ms, so a guitar coming
+    in right on a downbeat kept the count-in bar.
+  - An onset detector can't see a note struck at sample 0. `first_sound` now also takes the DI's
+    first loud block.
+  - The straight `countin`'s silence fail is the plant's exact digital zeros, which D77 already fails.
+- *Wall time, render + QC* (s, synthetic 32 s Section; render alone in brackets):
+
+  | Case | Run 1 | Run 2 | load1 |
+  |---|---|---|---|
+  | before: straight, x264 (main) | 48.6 (39.2) | 71.6 (57.2) | 10.8 / 17.0 |
+  | after: hook + tab, VAAPI | 37.2 (18.3) | 32.9 (21.7) | 15.7 / 14.4 |
+  | hook + tab on x264 | 53.1 (44.7) | | 14.8 |
+  | straight on VAAPI | 27.6 (16.4) | | 11.2 |
+
+  - The encoder is the whole difference. The hook search, splice, second master and tab add a few
+    seconds, lost in the load's noise.
+  - QC stayed 8–19 s across all cases, dominated by the load.
+  - THREE CUTS (load1 8.6): 54.1 s with QC. On top of the main Short, the straight cut took 10.9 s and the
+    hook cut 10.7 s. The tab cut is short.mp4 itself, hardlinked in 0.2 s.
+- *Encode quality per bit* (`encode_quality.csv`, 20 s, load ~20):
+
+  | Source | Encoder | Mbps | SSIM | VMAF | Encode s |
+  |---|---|---|---|---|---|
+  | phone clip | x264 medium crf18 (main) | 17.2 | 0.98496 | 81.92 | 63.3 |
+  | phone clip | x264 medium, same bitrate | 17.2 | 0.98497 | 81.94 | 52.8 |
+  | phone clip | h264_vaapi VBR, same bitrate | 17.7 | 0.98555 | 82.56 | 19.4 |
+  | phone clip | h264_vaapi VBR 1.5x | 26.5 | 0.98669 | 84.00 | 20.0 |
+  | phone clip | hevc_vaapi VBR, same bitrate | 18.1 | 0.98656 | 84.50 | 8.6 |
+  | pattern | x264 medium crf18 | 24.1 | 0.91492 | 74.91 | 56.1 |
+  | pattern | h264_vaapi VBR, same bitrate | 24.9 | 0.91700 | 75.17 | 16.4 |
+
+  - VAAPI H.264 matches or beats x264 medium at the same bitrate (+0.6 VMAF on the phone clip, +0.3
+    on the pattern), and encodes 3–4x faster.
+  - VAAPI's ICQ mode follows the picture's bitrate like crf does, but spent 55 Mbps on the noisy
+    pattern. QVBR with a 24M cap is no better than VBR.
+  - VMAF min is ~13 for every encoder alike (the clip's first frame).
+  - The cost is size. At its fixed 24 Mbps target, the VAAPI Short is 94–99 MB against x264 crf18's
+    45–49 MB on the bench's noisy patterns.
+- *Tab on a phone* (`frames/after.jpg`, 390 px wide). The strip sits above the shaded caption area
+  and clear of the button column. The fret digits read at phone scale, the gold now-line notes stand
+  out, and the hook's notes scroll in before the loop. The caption here is "Synth riff", the synthetic
+  Record having no tags. `frames/before.jpg` is D58's straight cut for comparison.
+- *GuitarMood.* The layout audit for `short` and `short-confirm` gives 0 hard and 0 soft findings at
+  all 10 sizes, with the audit fixture's keeper carrying a hook cut, the three test cuts and the two
+  new `render_with` warnings. I Read the contact sheets by eye.
+- *Tests.* 12 new in test_render.py: defaults, hook windows and rating, the plan (count-in bar,
+  pickup, 59.5 s, mid-bar end), the splice and loop, the tab layout and ASS, tab_for, a hook-cut
+  render with its sync, the tab burnt in and the three cuts, the VAAPI fallback, the GPU encode.
+  5 new in test_qc.py: hook levels, count-in against a drum intro, the beat jump, a silent start
+  failing with RENDER HOOK-FIRST, renderWith and short_view.
+  The full suite on origin/main + this: 741 passed and 1 failed. The failure was test_turns' dragged-knob
+  timing, which failed under load (load1 ~15) and passed 3/3 alone.
+
+**Conclusion.**
+- The Short now opens on the Take's best 1–2 s and loops at a downbeat. Its seam jumps less than its
+  own downbeats.
+- QC catches a silent opening and a count-in, and RENDER HOOK-FIRST fixes both.
+- When NOTES has the song, the tab rides inside YouTube's safe area.
+- VAAPI is the default encoder: equal or better per bit, and the render runs about half as long.
+  x264 stays as the fallback, and `cut: plain` (STRAIGHT) keeps D58's cut.
+
+**Simulated or not measured.**
+- No real Take exists yet (`~/Music/fcb-rig/shorts/` has no takes), so every render number comes from
+  D77's synthetic Take and a made-up transcription.
+- The hook's "most impressive" is onset density times accuracy. No viewer retention backs it yet.
+  YouTube's viewed-vs-swiped numbers would, once Shorts are up (nothing was uploaded).
+- The safe area comes from third-party measurements and Google's ad template, not from our own
+  screenshots of the YouTube app.
+- Phone legibility was judged from 390 px contact frames on the laptop, not on a phone.
+- VMAF uses the 1080p TV model on portrait video. The camera source is a webcam-class 720p clip
+  scaled up, not the owner's phones.
+- Wall times ran at idle priority under other agents' load (load1 9–17). Pairs were interleaved, and
+  the spread between runs is as large as some differences.
+- The loop's level jump is measured. Whether it *sounds* seamless was not judged by ear.
