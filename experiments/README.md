@@ -6365,10 +6365,10 @@ or two, and Esc needs one rule. The pages cost no more than the overlays to show
 
 | | before (main) | after |
 |---|---|---|
-| overlays that open on their own flag (can stack) | 17 (16 flags + FILM IT), 18 with D103's doctor | 9 sheets (8 flags + the doctor) |
+| overlays that open on their own flag (can stack) | 17 (16 flags + FILM IT), 18 with D103's doctor | 9 (7 sheet flags, the doctor, D104's DONE FOR TODAY) |
 | pages (one at a time) | 0 | 15 (4 mode roots + 11 pages) |
-| the most that can be up at once | 22 (`overlays.csv`) | 12 (one page + 9 sheets + the Short and its confirm) |
-| Escape shortcuts in Main.qml | 16 | 2 (Main's one and HelpLayer's, never both enabled) |
+| the most that can be up at once | 22 (`overlays.csv`) | 12 (one page + those 9 + the Short and its confirm) |
+| Escape shortcuts | 16 | 3 (Main's, the doctor's, DONE FOR TODAY's; never two enabled at once) |
 | FILM bank: the pre-flight on screen | 2 clicks at the laptop (S, FILM IT) + a trip | 0: bank 8 brings it up |
 | tab and score together while practising | N (the score hidden) + a trip | 0 on a page ≥ 1500 dp wide |
 | the plan, started at the laptop, on screen | SHORTS kept open, else toasts | the stage takes over by itself |

@@ -29,7 +29,9 @@ def count(src):
     flags = sorted(set(re.findall(r"property bool (\w+Open)\b", src)))
     if "HelpLayer {" in src:  # D103's DOCTOR sheet: its flag is doctor.open (Python), its Esc in HelpLayer.qml
         flags.append("doctor.open")
-    esc = len(re.findall(r'sequence: "Escape"', src)) + ("HelpLayer {" in src)
+    if "SessionRecap {" in src:  # D104's DONE FOR TODAY: its own flag is session.state.phase, its Esc in SessionRecap.qml
+        flags.append("session.phase")
+    esc = len(re.findall(r'sequence: "Escape"', src)) + ("HelpLayer {" in src) + ("SessionRecap {" in src)
     pages = re.search(r"homeOf: \(\{(.*?)\}\)", src, re.S)
     pages = re.findall(r"(\w+):", pages.group(1)) if pages else []
     film = 0 if pages else 1  # FILM IT over the board before; FILM's root page after
