@@ -224,8 +224,6 @@ def panels(root):
     out["learn-home"] = {"GUITARMOOD_PANEL": "learn-home"}
     out["setup"] = {"GUITARMOOD_PANEL": "setup"}
     out["board-chips"] = {"GUITARMOOD_HEALTH_STATE": str(p["root"] / "health-all.json")}  # every health part warns
-    order = ["board", "shorts", "plan", "phone", "notes", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
-
     order = ["board", "shorts", "plan", "phone", "notes", "notes-auto", "takes", "short", "short-confirm", "film", "cameras", "studio", "studio-section",
              "pipeline", "progress", "getstarted", "history", "drops", "fcb", "guitars", "tuner", "vibe", "search",
              "search-query", "search-song", "setlist", "learn", "film-bank", "pitch", "highway", "highway-results", "doctor", "doctor-stop", "tone", "tone-page",
