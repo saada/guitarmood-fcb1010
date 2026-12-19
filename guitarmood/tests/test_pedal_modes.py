@@ -85,8 +85,16 @@ def test_learn_sw4_goes_round_weak_spots_chain_whole(section, heard):
     p.close()
 
 
+class RunInPlayer(ClickPlayer):
+    """ClickPlayer parked in the run-in: its wall-clock position otherwise lands mid-pass at random,
+    and a between-pass cue is then (rightly) held for the next wrap, which this test doesn't drive."""
+
+    def position(self):
+        return float("-inf")
+
+
 def test_the_chain_adds_a_bar_per_clean_pass_and_ends_on_the_whole_section(section, heard):
-    p = make(section, player=ClickPlayer, cues=heard.append)
+    p = make(section, player=RunInPlayer, cues=heard.append)
     s = practice.load_section(section)
     key = practice.section_key(s)
     with_grid(p, s)
