@@ -130,3 +130,17 @@ def test_every_migrated_panel_has_no_hard_finding(panel, audit_fixture, tmp_path
         bad = run.hard_findings(findings, panel)
     report = "\n".join(f"{f['panel']} {f['size']} {f['rule']}: {f['label']!r} {f['within']} {f['detail']}" for f in bad[:30])
     assert not bad, f"{len(bad)} hard layout findings (see {tmp_path}/findings.csv):\n{report}"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="the fixture songs need ffmpeg")
+def test_the_highway_has_learns_whole_stage_on_a_big_window(audit_fixture, tmp_path):
+    """D106 follow-up: while the highway is up (pinned here, as while a loop plays), NOTES' pane steps aside
+    and the LEARN HOME row folds into the view's controls, so its lanes, and its gems, get the room."""
+    run.audit(["highway"], [(1920, 1080)], [], tmp_path, audit_fixture, jobs=1, sheets=False, log=lambda *_: None)
+    import json
+    dump = json.loads((tmp_path / "renders" / "highway@1920x1080.json").read_text())
+    named = {it["name"]: it for it in dump["items"] if it.get("name")}
+    slot = named["highwaySlot"]["rect"]
+    assert slot[2] >= 0.95 * dump["window"][0]  # the stage's width (it was 1015 of 1920 beside NOTES)
+    assert "learnHomeButton" not in named and "highwayHome" in named  # the way home, in the view
+    assert not any(it["type"].startswith("NotesPanel") for it in dump["items"])

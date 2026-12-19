@@ -24,8 +24,10 @@ VERDICTS = ("hit", "early", "late", "wrong", "miss")
 TENDENCY_MS = 12   # mean timing past this many ms early or late is a tendency worth saying
 SPEED_TOP = 100
 B_STANDARD = (35, 40, 45, 50, 55, 59, 64)  # notes.TUNING: low B .. high E, the JP70's (only a default)
-NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-FLATS = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+# NOTES' spelling (tabs.NAMES): Eb, Ab, Bb for the flat tunings (C standard is C F Bb Eb G C), so both views
+# name a string alike (D106 follow-up; test_highway checks they agree)
+NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+SPELL = {"Db": "C#", "D#": "Eb", "Gb": "F#", "G#": "Ab", "A#": "Bb"}  # a name given the other way
 
 
 def tuning(value=None):
@@ -47,13 +49,14 @@ def tuning(value=None):
         else:
             name = str(x).strip()
             letter = name.rstrip("0123456789-")
-            letter = FLATS.get(letter, letter[:1].upper() + letter[1:])
+            letter = letter[:1].upper() + letter[1:]
+            letter = SPELL.get(letter, letter)
             midi.append(None)
             names.append(letter)
     midi, names = midi[::-1], names[::-1]  # string 1 is the highest
     if len(names) > 1 and names[0] in names[1:]:
         names[0] = names[0].lower()
-    label = " ".join(names[::-1]).upper()
+    label = " ".join(x[:1].upper() + x[1:] for x in names[::-1])  # "C F Bb Eb G C": the flats keep their b
     return {"n": len(names), "midi": midi, "names": names, "label": label}
 DRILL_SHARE = 0.3  # the worst one or two bars hold this share of what went wrong: drill them
 
@@ -194,22 +197,23 @@ def worst_span(costs, most=2):
 
 def next_step(acc, speed, level, max_level, span, wrong_share=0.0):
     """The one thing to do next, from the pass: {kind, label, why, arg}. kinds: level-up, speed-up,
-    drill, level-down, slower, again, film. arg: the practice action's argument (a loop "i-j" from 0)."""
+    drill, level-down, slower, again, film. arg: the practice action's argument (a loop "i-j" from 0).
+    A % here is always the trainer's speed and says so: the card's one bare % is its accuracy (D106 follow-up)."""
     levels = max_level is not None and max_level > 1
     if acc >= 95 and levels and level < max_level:
         return {"kind": "level-up", "label": f"LEVEL UP · {level + 1}", "why": "clean enough to add notes", "arg": str(level + 1)}
     if acc >= 90 and (speed or SPEED_TOP) < SPEED_TOP:
-        return {"kind": "speed-up", "label": "SPEED UP · +5 %", "why": f"{acc} % right at {speed} %", "arg": ""}
+        return {"kind": "speed-up", "label": "FASTER · +5 % SPEED", "why": f"clean enough at {speed} % speed", "arg": ""}
     if acc >= 90:
         return {"kind": "film", "label": "READY TO FILM", "why": "clean at full speed: FILM is bank 8", "arg": ""}
     if span is not None and span[2] >= DRILL_SHARE and acc >= 50:
         i, j = span[0], span[1]
         label = f"DRILL BAR {i + 1}" if i == j else f"DRILL BARS {i + 1}–{j + 1}"
-        return {"kind": "drill", "label": label, "why": f"{round(span[2] * 100)} % of what went wrong is there", "arg": f"{i}-{j}"}
+        return {"kind": "drill", "label": label, "why": f"{max(1, round(span[2] * 10))} in 10 of what went wrong is there", "arg": f"{i}-{j}"}
     if acc < 60 and levels and level > 1:
         return {"kind": "level-down", "label": f"LEVEL DOWN · {level - 1}", "why": "fewer notes until it sits", "arg": str(level - 1)}
     if acc < 60 and (speed or SPEED_TOP) > 50:
-        return {"kind": "slower", "label": "SLOWER · −5 %", "why": f"{acc} % right: slow it down", "arg": ""}
+        return {"kind": "slower", "label": "SLOWER · −5 % SPEED", "why": f"too many slips at {speed or SPEED_TOP} % speed", "arg": ""}
     return {"kind": "again", "label": "AGAIN", "why": "one more pass", "arg": ""}
 
 

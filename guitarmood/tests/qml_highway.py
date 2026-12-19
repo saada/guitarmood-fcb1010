@@ -3,8 +3,9 @@ made-up Section, FakeLive (tests/fixtures/fake_live.py) as the `live` bridge. Ru
 its own process (a QGuiApplication), and by hand for a look:
 
   python qml_highway.py events                       the scripted judgements; prints the view's state as JSON
-  python qml_highway.py snap OUT.png 1280x800 [T|finish|results] [--dense] [--log LOG.json]
+  python qml_highway.py snap OUT.png 1280x800 [T|finish|results] [--dense] [--log LOG.json] [--best N]
                                                      a still: judged up to song time T, or the results card
+                                                     (--best: this Section's best before the pass, at its speed and level)
   python qml_highway.py bench SECONDS WxH [--dense] [--log LOG.json] [--rate HZ]
                                                      a real-speed replay; prints frame and CPU numbers as JSON
 """
@@ -187,6 +188,23 @@ def text_px(view, win):
     return {k: sorted(v) for k, v in out.items()}
 
 
+def card_texts(view):
+    """Every visible text on the results card, in item order: [[objectName, text]]."""
+    out = []
+
+    def walk(item):
+        for k in item.childItems():
+            if not k.isVisible() or k.opacity() <= 0:
+                continue
+            if k.inherits("QQuickText") and k.property("text"):
+                out.append([k.objectName(), k.property("text")])
+            walk(k)
+    card = view.findChild(QObject, "resultsCard")
+    if card is not None and card.isVisible():
+        walk(card)
+    return out
+
+
 def main(argv):
     mode = argv[0] if argv else "events"
     dense = "--dense" in argv
@@ -195,6 +213,9 @@ def main(argv):
     app = QGuiApplication(sys.argv[:1])
     feed, hw, calls, section = world(dense, log_path, level=level, six="--six" in argv,
                                      source="file" if "--file" in argv else "auto")
+    if "--best" in argv:  # a best kept before this pass, where the bridge looks for it
+        key = f"{round(float(hw.view.get('speed') or 1.0) * 100)}|{hw.level}"
+        hw._saved.setdefault("best", {}).setdefault(hw.view.get("id", ""), {})[key] = {"accuracy": int(argv[argv.index("--best") + 1])}
     if "--rate" in argv:
         feed._timer.setInterval(max(5, int(1000 / float(argv[argv.index("--rate") + 1]))))
 
@@ -213,6 +234,8 @@ def main(argv):
         def grab():
             win.grabWindow().save(out)
             print(json.dumps({"errors": errors, "card": bool(view.property("cardOpen")), "px": text_px(view, win),
+                              "cardTexts": card_texts(view), "top": view.findChild(QObject, "accuracy").property("text"),
+                              "results": dict(hw.results or {}),
                               "levelChip": view.findChild(QObject, "levelChip").property("text"),
                               "required": hw.view.get("required"), "ghosts": hw.view.get("ghosts"), "notes": len(hw.view.get("notes") or [])}))
             app.exit(0)

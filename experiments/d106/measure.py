@@ -9,6 +9,9 @@ Then the same for the view alone filling the window (tests/qml_highway.py snap: 
 gives it the whole stage shows), panel "alone" / "alone-results".
 
   uv run --project guitarmood experiments/d106/measure.py [/tmp/guitarmood-audit] > experiments/d106/readability.csv
+
+--slot-only skips the view-alone renders; --tag T names the slot's rows "highway-T", "highway-results-T"
+(the follow-up's rows: `measure.py /tmp/k2-audit --slot-only --tag full >> readability.csv` without the header).
 """
 
 import csv
@@ -32,6 +35,9 @@ def on_screen(rec, w, h):
 
 
 def main(argv):
+    slot_only = "--slot-only" in argv
+    tag = argv[argv.index("--tag") + 1] if "--tag" in argv else ""
+    argv = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--tag")]
     out_dir = Path(argv[0] if argv else "/tmp/guitarmood-audit") / "renders"
     keys = ["panel", "size", "gems", "fret_px_min", "fret_px_median", "fret_px_max", "hand_px", "last_note_px",
             "streak_px", "accuracy_px", "card_accuracy_px"]
@@ -39,6 +45,7 @@ def main(argv):
     w.writeheader()
     for path in sorted(out_dir.glob("highway*.json")):
         panel, _, size = path.stem.partition("@")
+        panel = f"{panel}-{tag}" if tag else panel
         dump = json.loads(path.read_text())
         W, H = dump["window"]
         row = {"panel": panel, "size": size}
@@ -53,6 +60,8 @@ def main(argv):
         if frets:
             row.update(gems=len(frets), fret_px_min=min(frets), fret_px_median=statistics.median(frets), fret_px_max=max(frets))
         w.writerow(row)
+    if slot_only:
+        return
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "OMP_NUM_THREADS": "1"}
     for panel, when in (("alone", "9.3"), ("alone-results", "finish")):
         for size in SIZES:

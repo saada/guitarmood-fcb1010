@@ -86,6 +86,22 @@ def test_next_step(acc, speed, level, top, kind):
     assert hw.next_step(acc, speed, level or 1, top, None)["kind"] == kind
 
 
+def bare_percents(text):
+    """The parts of a card text with a % that don't say SPEED: split at its separators (·, :, ,)."""
+    import re
+    return [p.strip() for p in re.split(r" · |[:,]", text) if "%" in p and "SPEED" not in p.upper()]
+
+
+@pytest.mark.parametrize("acc,speed,level,top,span", [
+    (97, 85, 1, 3, None), (92, 85, None, None, None), (93, 100, 3, 3, None), (75, 85, 1, None, (2, 3, 0.62)),
+    (50, 85, 2, 3, None), (50, 70, 1, 3, None), (75, 85, 1, None, None), (55, None, 1, None, None),
+])
+def test_a_next_step_says_speed_by_its_name(acc, speed, level, top, span):
+    """D106 follow-up: the card's one bare % is its accuracy, so a next step's % is always the speed's."""
+    st = hw.next_step(acc, speed, level or 1, top, span)
+    assert bare_percents(st["label"]) == [] and bare_percents(st["why"]) == [], st
+
+
 def test_against_the_best():
     r = hw.pass_result(judged(["hit"] * 8 + ["miss"] * 2), [0.0], best={"accuracy": 70})
     assert (r["accuracy"], r["best_before"], r["delta"], r["new_best"], r["first_best"]) == (80, 70, 10, True, False)
@@ -299,7 +315,26 @@ def test_tunings_six_or_seven_strings_from_the_tab():
     d = hw.tuning("D A D G B E")  # names only: no pitches, so a heard note is named, not fretted
     assert d["names"] == ["E", "B", "G", "D", "A", "D"] and d["midi"] == [None] * 6
     assert hw.tuning({"midi": [40, 45, 50, 55, 59, 64]})["names"][0] == "e"
-    assert hw.tuning(["Eb", "Ab", "Db", "Gb", "Bb", "Eb"])["names"] == ["d#", "A#", "F#", "C#", "G#", "D#"]
+    eb = hw.tuning(["Eb", "Ab", "Db", "Gb", "Bb", "Eb"])  # NOTES' spelling: flats for Eb, Ab, Bb; C#, F# sharp
+    assert eb["names"] == ["eb", "Bb", "F#", "C#", "Ab", "Eb"] and eb["label"] == "Eb Ab C# F# Bb Eb"
+    assert hw.tuning("D# G# C# F# A# D#")["names"] == eb["names"]  # a name given the other way is spelled NOTES' way
+
+
+def test_the_highway_and_notes_name_a_c_standard_tabs_strings_alike(tmp_path):
+    """D106 follow-up: a real tab in C standard (D107) read "c G D# A# F C" on the highway and "c G Eb Bb F C"
+    in NOTES. Both now spell it NOTES' way, from the bridge's view to the chip and a heard note's name."""
+    from guitarmood.board import qr  # noqa: F401 - puts the rig repo on sys.path
+    import tabs
+    c_std = [60, 55, 51, 46, 41, 36]  # string 1 first, as NOTES keeps it: C F Bb Eb G C, low to high
+    assert tabs.tuning_name(c_std) == "C standard"
+    b = Highway(load=lambda: {**section([n("a", 0.1, 6, 3)]), "tuning": c_std[::-1], "source": "file"},
+                store=tmp_path / "h.json", notes_for=None, max_level=0)
+    b.refresh()
+    assert b.view["names"] == tabs.labels(c_std) == ["c", "G", "Eb", "Bb", "F", "C"]
+    assert b.view["tuning"] == "C F Bb Eb G C"
+    assert list(hw.NAMES) == list(tabs.NAMES)  # every pitch class, the same spelling
+    qml = (Path(hw.__file__).parent / "qml/HighwayView.qml").read_text()
+    assert 'function noteName(m) { return ' + json.dumps(list(tabs.NAMES)).replace('","', '", "') in qml
 
 
 def test_the_bridge_draws_the_songs_own_strings_and_says_an_auto_tab_is_guessed(tmp_path):
@@ -406,3 +441,23 @@ def test_the_highway_follows_the_live_judges_level_and_its_pass_end(tmp_path):
     assert not b.results  # every note asked for is judged, but J says when the pass ends
     live.passEnded.emit({"accuracy_pct": 50.0, "best_streak": 1, "pass": 1, "partial": False, "level": 1})
     assert b.results["accuracy"] == 50 and b.results["total"] == 2 and not b.results["partial"]
+
+
+def test_the_card_has_one_bare_percent_and_the_top_row_agrees(tmp_path):
+    """D106 follow-up: the results card read "PASS 1 · 85 % · LEVEL 2" beside a big "84 %", two scores
+    at a glance. Now every % on the card but the big accuracy sits next to SPEED, the best and its
+    difference are in the accuracy's own points, and the heads-up row's accuracy is the card's."""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", OMP_NUM_THREADS="1")
+    out = subprocess.run([sys.executable, str(HERE / "qml_highway.py"), "snap", str(tmp_path / "s.png"), "1920x1080", "finish",
+                          "--log", str(LOG), "--level", "2", "--best", "80"], env=env, capture_output=True, text=True, timeout=90)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+    assert res["errors"] == [] and res["card"], res["errors"]
+    texts = res["cardTexts"]
+    big = [t for name, t in texts if name == "resultsAccuracy"]
+    assert big == [f"{res['results']['accuracy']} %"] and res["top"] == big[0]
+    rest = [t for name, t in texts if name not in ("resultsAccuracy", "resultsAccuracyTiny")]
+    assert [t for t in rest if bare_percents(t)] == []
+    assert f"PASS 1 · AT {res['results']['speed']} % SPEED · LEVEL 2" in rest[0]
+    assert "VS YOUR BEST OF 80" in rest  # the fact was on the card, in points
+    assert not any("SCORE" in t and "%" in t for t in rest)
