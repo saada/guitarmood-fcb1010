@@ -907,7 +907,10 @@ def _score_at(m, pcs, times):
     return m[pcs, k] + 0.25 * m[12, k]
 
 
-def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, drift=0.5):
+REFINE = (0.08, 2, 4)  # a bar moves to its notes' median miss: within (s), from at least (notes), rounds
+
+
+def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, drift=0.06):
     """The tab's played bars on the record's time. rec_notes: the stem's notes [[t, d, midi, amp]]
     (notes.json, on the Record's clock); beats: the record's beat times, for snapping bar lines.
     -> {"offset", "scale", "bars": [{p, t0, t1, err_ms, found, n}], "error_ms" (median), "found" (share),
@@ -987,13 +990,13 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
         j = _bisect(cand, t)
         near = [cand[x] - t for x in (j - 1, j) if 0 <= x < len(cand)]
         return min(near, key=abs, default=None)
-    for _ in range(2):
+    for _ in range(REFINE[2]):
         ends = starts[1:] + [starts[-1] + scale * (tl[-1]["s1"] - tl[-1]["s0"])]
         moved = list(starts)
         for p in range(nb):
             ds = [d for i in per_bar[p] for d in [miss(place(tl[p], starts[p], ends[p], at[i]["q"]), at[i]["midi"] % 12)]
-                  if d is not None and abs(d) <= 0.08]
-            if len(ds) >= 2:
+                  if d is not None and abs(d) <= REFINE[0]]
+            if len(ds) >= REFINE[1]:
                 moved[p] = starts[p] + float(np.median(ds))
         starts = moved
     starts = [x + nudge for x in starts]
