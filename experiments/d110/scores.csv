@@ -1,6 +1,6 @@
 source,pass,partial,notes,score,max_score,stars,accuracy,best_streak,hit,early,late,wrong,miss,hardest
-"live-pass.jsonl (J's real judge, D109 bench)",1,False,89,9350,27400,3,84,24,73,1,1,2,12,
-"live-pass.jsonl (J's real judge, D109 bench)",2,False,89,11050,27400,4,89,25,77,0,2,0,10,
+live-pass.jsonl: the real judge on the D108 bench (recorded),1,False,89,9350,27400,3,84,24,73,1,1,2,12,
+live-pass.jsonl: the real judge on the D108 bench (recorded),2,False,89,11050,27400,4,89,25,77,0,2,0,10,
 FakeLive make_log skill 0.99 (SIMULATED),1,False,1920,583150,759800,5,99,457,1505,7,386,10,12,BARS 20–23
 FakeLive make_log skill 0.99 (SIMULATED),2,False,1920,570500,759800,5,99,316,1506,5,383,12,14,BARS 19–22
 FakeLive make_log skill 0.99 (SIMULATED),3,False,1920,606600,759800,5,99,539,1480,10,412,8,10,BARS 20–23

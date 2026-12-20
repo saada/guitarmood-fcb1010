@@ -349,6 +349,7 @@ def main(argv):
                 env = {**base, **wenv}
                 rows.append({"path": "gpu", **run_child("run", size, secs, env)})
                 if size == "1920x1080":
+                    rows.append({"path": "gpu", **run_child("run", size, 243, env), "case": "run the whole song"})
                     rows.append({"path": "gpu", **run_child("run", size, secs, {**env, "D110_LEVEL": "5"})})
                     rows.append({"path": "gpu", **run_child("run", size, secs, {**env, "GUITARMOOD_REDUCED_MOTION": "1"}),
                                  "case": "run reduced motion"})
@@ -363,7 +364,8 @@ def main(argv):
         rows.append({"path": "software", **run_child("end", "1920x1080", 10, base)})
         write(out / "perf.csv", rows)
     if what in ("all", "whole"):
-        rows = [{"path": "software", **run_child("whole", "1280x800", 0, {**base, "D110_SONG_S": "45"})}]
+        rows = [{"path": "software", **run_child("whole", "1280x800", 0, {**base, "D110_SONG_S": "60"})},
+                {"path": "software", **run_child("whole", "1280x800", 0, {**base, "D110_SONG_S": "60", "D110_LEVEL": "5"})}]
         write(out / "run.csv", rows)
 
 
