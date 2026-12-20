@@ -67,7 +67,9 @@ Rectangle {
         text: {
             var b = strip.foot && strip.foot.bank !== undefined && strip.foot.bank !== null ? strip.foot.bank : "?"
             if (strip.compact)  // the top row as a line of names: what the effects are, which is on
-                return "BANK " + b + (strip.mode === "learn" ? " · LEARN" : "") + (strip.topNames.length ? " · TOP ROW: " + strip.topNames.join(" · ") : "")
+                return "BANK " + b + (strip.mode === "learn" ? " · LEARN" : strip.mode === "gig" ? " · GIG" : "") + (strip.topNames.length ? " · TOP ROW: " + strip.topNames.join(" · ") : "")
+            if (strip.mode === "gig")  // D110: LEARN's bank does GIG's jobs while GIG is on screen or a song plays
+                return "YOUR FEET · BANK " + b + " · GIG · top row: bank " + strip.foot.presetBank + "'s · any preset bank plays on"
             if (strip.mode === "learn")
                 return "YOUR FEET · BANK " + b + " · LEARN · top row: bank " + strip.foot.presetBank + "'s · any preset bank goes back to play"
             if (strip.mode === "film") return "YOUR FEET · BANK " + b + " · FILM"

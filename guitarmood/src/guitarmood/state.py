@@ -48,6 +48,7 @@ def volume_readout(db):
 
 # ---------------------------------------------------------------- the pedal's modes (D99)
 PLAY, LEARN, FILM = "play", "learn", "film"
+GIG = "gig"  # D110: LEARN's bank while GIG is on screen or a song plays (practice_ctx["gig"], the router's hook)
 
 # A practice or film switch's job, in the owner's words: (on the switch, under it). The router's tables
 # name the jobs (practice.py SWITCHES); a job missing here still shows, as its own name.
@@ -374,7 +375,7 @@ class RigState:
     def mode(self):
         """The pedal's mode (D99): LEARN in the practice bank, FILM in the film bank, else PLAY."""
         if self.pedal_bank is not None and self.pedal_bank == qr.fcb_router.practice_mod.SHORTS_BANK:
-            return LEARN
+            return GIG if self.practice_ctx.get("gig") else LEARN
         if self.pedal_bank is not None and self.pedal_bank == film_bank():
             return FILM
         return PLAY
@@ -546,8 +547,15 @@ class RigState:
         if jobs is not None and self.games_jobs and self.pedal_bank == qr.fcb_router.practice_mod.SHORTS_BANK:
             jobs = dict(self.games_jobs)  # the mini-games' page is up: LEARN's bottom row is theirs (D111)
         cells = []
+        gig_ctx = self.practice_ctx.get("gig") if mode == GIG else None
         for s in switches:
-            if jobs is not None and s["sw"] <= 5:
+            if gig_ctx and s["sw"] <= 5:  # GIG's jobs on LEARN's bank (D110): the router's hook answers these
+                from . import gig as gig_mod
+                job = gig_mod.SWITCHES.get(gig_ctx.get("phase"), {}).get(s["sw"], "")
+                label, detail = gig_mod.job_words(job, gig_ctx) if job else ("—", "")
+                cells.append({"sw": s["sw"], "kind": "job" if job else "empty", "key": f"gig:{job}" if job else "",
+                              "label": label, "detail": detail, "on": job == "pause", "known": True, "last": s["sw"] == self.job_sw})
+            elif jobs is not None and s["sw"] <= 5:
                 job = jobs.get(s["sw"], "")
                 label, detail = (self.games_words.get(job) or job_words(job, self.practice_ctx)) if job else ("—", "")
                 on = (job in ("practice", "play") and bool(self.practice_ctx.get("playing"))) or \
@@ -610,7 +618,7 @@ class RigState:
         return {
             "mode": self.mode, "foot": self.foot(switches),
             # the LEARN and FILM banks, from the router's tables: the mode bar's captions (D105)
-            "modeBanks": {LEARN: qr.fcb_router.practice_mod.SHORTS_BANK, FILM: film_bank()},
+            "modeBanks": {LEARN: qr.fcb_router.practice_mod.SHORTS_BANK, FILM: film_bank(), GIG: qr.fcb_router.practice_mod.SHORTS_BANK},
             "bank": self.bank, "bankKind": bank.kind, "title": bank.title, "subtitle": bank.subtitle,
             "name": bank.name, "tagline": bank.tagline,
             "facts": facts, "playing": playing, "synced": self.synced,
