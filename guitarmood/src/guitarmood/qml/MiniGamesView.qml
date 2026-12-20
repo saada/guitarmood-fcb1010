@@ -69,7 +69,10 @@ UiModal {
 
     // ---------------------------------------------------------------- the picker
     UiGrid {
+        id: pickGrid
         visible: view.phase === "pick"
+        // a card's own height decides its face: the full card (rule, a big best) when its cell has the room, else a row
+        readonly property real cellH: (height - (Math.ceil(3 / Math.max(1, columns)) - 1) * rowSpacing) / Math.ceil(3 / Math.max(1, columns))
         Layout.fillWidth: true
         Layout.fillHeight: true
         minCell: 260; maxColumns: 3
@@ -78,8 +81,10 @@ UiModal {
             MiniGameCard {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 game: modelData
-                compact: view.height < Ui.dp(520)
+                compact: pickGrid.cellH < Ui.dp(170)
                 onPlay: id => { games.pick(id) }
+                startWords: modelData.current ? "SW1 STARTS IT" : "SW2 · SW3 TO PICK"
+
             }
         }
     }
@@ -136,7 +141,7 @@ UiModal {
             Layout.fillHeight: true; Layout.preferredHeight: 1
             fitHeight: true
             horizontalAlignment: Text.AlignHCenter
-            max: Math.round(Ui.hero * 1.4); min: Ui.title
+            max: Math.round(Ui.hero * 4); min: Ui.title
             text: String(view.g.count || "")
             color: Ui.c.cyan
         }
@@ -164,6 +169,7 @@ UiModal {
             spacing: 0
             UiText { Layout.fillWidth: true; role: "label"; text: hud.label; horizontalAlignment: Text.AlignHCenter }
             UiStageText {
+                objectName: "gameHud"
                 Layout.fillWidth: true; Layout.preferredWidth: 1
                 horizontalAlignment: Text.AlignHCenter
                 max: Ui.stage; min: Ui.title
@@ -196,22 +202,24 @@ UiModal {
                 UiText {
                     Layout.fillWidth: true
                     visible: !view.tight && view.g.game !== "shapes"
-                    role: "title"; horizontalAlignment: Text.AlignHCenter
+                    role: "label"; horizontalAlignment: Text.AlignHCenter
                     text: view.g.game === "hunt" ? "FIND" : view.target && view.target.count ? "COUNT-IN · LISTEN" : "PICK ON THE CLICK"
                     color: Ui.c.foreground
                 }
-                UiStageText {
+                UiStageText {  // the one thing read from 2 m: as tall as the box lets it (D111 follow-up)
+                    objectName: "gameTarget"
                     Layout.fillWidth: true; Layout.preferredWidth: 1
-                    Layout.fillHeight: true; Layout.preferredHeight: 3
+                    Layout.fillHeight: true; Layout.preferredHeight: 6
                     fitHeight: true
-                    horizontalAlignment: Text.AlignHCenter
-                    max: Math.round(Ui.hero * (view.g.game === "pocket" ? 1.0 : 1.5)); min: Ui.headline
+                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                    max: Math.round(Ui.hero * 4); min: Ui.headline
                     text: view.target ? view.target.text : ""
                     color: Ui.c.bright_foreground
                 }
                 UiStageText {  // the other spelling, the string, the BPM, the chord's notes
                     Layout.fillWidth: true; Layout.preferredWidth: 1
                     Layout.fillHeight: true; Layout.preferredHeight: 1
+                    Layout.maximumHeight: Math.round(Ui.stage * 1.1)
                     fitHeight: true
                     visible: view.g.game !== "shapes" && text !== ""
                     horizontalAlignment: Text.AlignHCenter
@@ -223,7 +231,8 @@ UiModal {
                 RowLayout {  // SHAPE SHIFTER: the chord's notes, the ones played lit, the next ringed
                     visible: view.g.game === "shapes" && !!view.target
                     Layout.fillWidth: true
-                    Layout.fillHeight: true; Layout.preferredHeight: 1
+                    Layout.fillHeight: true; Layout.preferredHeight: 2
+                    Layout.maximumHeight: Math.round(Ui.stage * 1.4)
                     spacing: Ui.gapM
                     Item { Layout.fillWidth: true }
                     Repeater {

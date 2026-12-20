@@ -445,8 +445,10 @@ RowLayout { Repeater { model: games.state.games
     MiniGameCard { game: modelData; compact: true; Layout.fillWidth: true
                    onPlay: id => { games.pick(id); win.open("games") } } } }
 ```
-`MiniGameCard`: `game` (`{id, name, rule, short, seconds, best, key, current}`), `compact` (one line of rule, best
-beside the name), `signal play(string id)`. `current` lights the card (the pedal's PREV/NEXT move it).
+`MiniGameCard`: `game` (`{id, name, rule, short, seconds, best, key, current}`), `compact` (a slim row: name, best,
+PLAY), `startWords` (the pedal's way to it, "SW1 STARTS IT"), `signal play(string id)`. `current` lights the card (the
+pedal's PREV/NEXT move it). It fills the height it's given: the rule fitted to its width, the best as a big number,
+the round's length and `startWords` on the last line; the picker makes a card `compact` when its cell is under 170 dp.
 
 **The `games` context property** (`minigames_bridge.Games`):
 
@@ -465,7 +467,8 @@ beside the name), `signal play(string id)`. `current` lights the card (the pedal
 returns to the picker, false on the picker). Keys: Space/Enter start, ←/→ change game. It calls `setShown`, and
 while shown the router hands LEARN's SW1-5 to the games (START, PREV GAME, NEXT GAME, STOP, QUIT) live, by
 `Engine.set_games(table)`; the foot strip shows them (`RigState.games_jobs`). Hiding the page gives the row back
-to Practice. Nothing polls: a round runs on one single-shot deadline timer and the ear's notes.
+to Practice. During a countdown or a round (`win.gamesRound`) the foot strip is its one compact row, as under the
+note highway (`shell.footCompact`), and the target fills the freed height: ≥ 2× the strip's labels at every size. Nothing polls: a round runs on one single-shot deadline timer and the ear's notes.
 
 **Detection** comes only through the live judge's seams, the ones `live_bridge.Live` uses: the capture's public
 `listen`/`unlisten` (Practice's, or a `practice_coach.Capture` of its own) and `live_bridge.spawn_worker()` with

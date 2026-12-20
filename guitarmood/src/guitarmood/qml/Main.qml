@@ -59,6 +59,9 @@ Window {
     readonly property bool highwayOn: !!views.highway && (practising || highwayPinned)
     // ... and the whole width of it: its gems are read from 2 m (D106 follow-up), so NOTES is a page then
     readonly property bool highwayWide: learnStage && highwayOn
+    // a mini-game's round (D111): the target is read from 2 m, so the foot strip steps down to its one row, as for the highway
+    readonly property bool gamesRound: page === "games" && typeof games !== "undefined" && !!games
+                                       && (games.state.phase === "round" || games.state.phase === "count")
     // the tab beside the stage, on a window big enough for both (the audit: tab and score on screen together)
     property bool notesBeside: true
     readonly property bool notesRoom: Ui.level >= 3 && pageSlot.width >= Ui.dp(1500) && !highwayWide
@@ -431,7 +434,7 @@ Window {
         readonly property bool footShown: footFull || (!Ui.short && Ui.level >= 2)
         // while the note highway is up, the strip is one row (SW1-5, EXP B; FootStrip.compact) at about half
         // the height: the lanes' gems are what's read from 2 m then (D106 follow-up)
-        readonly property bool footCompact: win.highwayWide
+        readonly property bool footCompact: win.highwayWide || win.gamesRound
         readonly property real footCompactH: Math.round(Math.max(Ui.minTouch + Ui.caption * 3 + 3 * Ui.gapS, footH * 0.5))
 
         ColumnLayout {

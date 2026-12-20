@@ -470,3 +470,15 @@ def test_demo_states_are_pinned_and_never_touch_the_store(games):
     g.go()
     assert g.state["phase"] == "end" and g.store.data["rounds"] == [] and not FakeEar.made
     assert g.store.option("hunt_string") is None
+
+
+def test_a_round_steps_the_foot_strip_down_and_the_cards_fill_their_cells():
+    """D111 follow-up: during a countdown or a round the foot strip is its compact row (the target is read from 2 m),
+    and the picker's cards give their face by their own cell's height."""
+    from pathlib import Path
+    qml = Path(mb.__file__).with_name("qml")
+    main = (qml / "Main.qml").read_text()
+    assert "readonly property bool footCompact: win.highwayWide || win.gamesRound" in main
+    assert 'games.state.phase === "round" || games.state.phase === "count"' in main
+    view = (qml / "MiniGamesView.qml").read_text()
+    assert "compact: pickGrid.cellH < Ui.dp(170)" in view and 'objectName: "gameTarget"' in view

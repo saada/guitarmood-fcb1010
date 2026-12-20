@@ -6967,8 +6967,8 @@ Chorus · Boost · ● Delay · Tuner"). The strip gets half its height and the 
 
 *Data:* `d111/`. Benches: `labels.py` (the labelled DI notes) and `bench.py` (offline detection, negatives, the
 SHAPE SHIFTER and POCKET rules, and real-time rounds through the real bridge and worker). Tables: `di-labels.csv`,
-`accuracy.csv`, `negatives.csv`, `shapes.csv`, `pocket.csv`, `realtime.csv`, `idle.csv`; `bench-meta.json` (times,
-load). Code: `guitarmood/src/guitarmood/minigames.py` (the rules, no Qt), `minigames_bridge.py` (the ear, the click,
+`accuracy.csv`, `negatives.csv`, `shapes.csv`, `pocket.csv`, `realtime.csv`, `idle.csv`, `readability.csv`
+(`measure.py`); `bench-meta.json` (times, load). Code: `guitarmood/src/guitarmood/minigames.py` (the rules, no Qt), `minigames_bridge.py` (the ear, the click,
 the `games` property), `qml/MiniGamesView.qml`, `qml/MiniGameCard.qml`; sounds `sounds/cues/game-*.flac`.
 
 **Question.** Can GuitarMood's live detection carry three short original guitar games, 60–90 s rounds with a score
@@ -7079,12 +7079,39 @@ laptop with it (and only that).
     third-look guess that named another note, which is dropped rather than called WRONG).
   - An earlier run at load 5–16 (other agents' suites) cost 9–12 % bridge and 18–21 % worker for the same rounds:
     the same work costs more CPU time on a contended laptop. That run's CSVs were overwritten by this one.
+- *Readability follow-up* (`measure.py`, `readability.csv`: font px of each text from the layout audit's probe dumps,
+  before → after). Review found the round's foot strip took a quarter of the window, and the hub's cards were mostly empty
+  with a small rule and a small BEST. During a countdown or a round the foot strip is now its compact row (SW1–5 and EXP
+  B, D106 follow-up), and the target fills the height that frees. The hub's cards fill their cells: the short rule fitted
+  to the card's width, BEST as a big number, the round's length and the switch that starts it ("SW1 STARTS IT").
+
+  | window | strip height px | strip's largest label px | target px (hunt / pocket / shapes) | target ÷ largest label (min) | HUD px |
+  |---|---|---|---|---|---|
+  | 1280x800 | 198 → 99 | 43 → 43 | 102→186/95→178/126→182 | 2.21 → 4.14 | 60 |
+  | 1440x900 | 223 → 112 | 50 → 52 | 117→211/109→203/144→207 | 2.18 → 3.9 | 68 |
+  | 1920x1080 | 267 → 134 | 60 → 62 | 142→255/133→244/174→250 | 2.22 → 3.94 | 81 |
+  | 2560x1440 | 356 → 178 | 81 → 84 | 207→362/197→351/249→365 | 2.43 → 4.18 | 96 |
+
+  - The target grows on every size: 460 px at 960x1080 (was 115–173) and 83–86 px at 640x400 (was 64–83), where the
+    strip doesn't show. HUD values (60–96 px) stay at or over the strip's labels (43–84 px) wherever it shows.
+
+  | window | card rule px | card BEST px | smallest card text px | strip's smallest text px |
+  |---|---|---|---|---|
+  | 960x1080 | 14 → 22 | 18 → 92 | 11 → 12 | (no strip) |
+  | 1280x800 | 14 → 29 | 18 → 109 | 11 → 12 | 11 |
+  | 1440x900 | 16 → 33 | 20 → 127 | 12 → 13 | 12 |
+  | 1920x1080 | 19 → 39 | 24 → 153 | 14 → 16 | 14 |
+  | 2560x1440 | 26 → 47 | 32 → 200 | 19 → 21 | 19 |
+
+  - A card under 170 dp high is a row (name, best, PLAY): at 640x400, best 16 px, nothing under 12 px. At 800x500 the
+    cards are full now (rule 17 px, best 75 px), where before the short window made them rows.
+  - The layout audit after: the 10 game fixtures, `learn` and `board` at 10 sizes and HiDPI, 0 hard / 0 soft.
 - *Screens* (the layout audit, `tools/layout_audit.py`): 10 fixtures (the picker; each game's card, round and end;
   NOTE HUNT ON A STRING) plus `learn` and `board`, at all 10 sizes with HiDPI: 0 hard, 0 soft, score 100 each.
-- *Tests*: `tests/test_minigames.py`, 23 hermetic tests: every game's judging and scoring, the store, the pitch
+- *Tests*: `tests/test_minigames.py`, 24 hermetic tests: every game's judging and scoring, the store, the pitch
   reads, the ear through the real worker loop on synthesised audio, the router's table, the foot strip, the bridge
   from START to NEW BEST, POCKET through the bridge, `practice.py cues off`, and the demo states. The full suite
-  (`OMP_NUM_THREADS=1 uv run pytest -q -n 6`): 1025 passed.
+  (`OMP_NUM_THREADS=1 uv run pytest -q -n 6`): 1026 passed (with the follow-up's test).
 
 **Conclusion.**
 - Single notes read well enough for NOTE HUNT: 85–89 % of the labelled DI notes in the right class, 0 false verdicts
