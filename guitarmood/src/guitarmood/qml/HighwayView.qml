@@ -37,6 +37,13 @@ Item {
     property real zoom: 1
     property color backdrop: "transparent"  // a fill under it all, when it's mounted over another view
     property bool homeButton: false
+    // GIG (D110): {scoreText, mult, streak, toNext, nextMult} puts the score and the multiplier in the heads-up
+    // row (the hand and the accuracy step aside); controls: false hides the level/wait/TAB buttons (fixed in a run)
+    property var game: null
+    property bool controls: true
+    // gameBar: GIG's one header line (the song elided small, its level and speed, how far in, PAUSE/RESTART/QUIT) in the
+    // chips' row, so the page above the lanes is LEARN's: the heads-up row and one line (D110 follow-up)
+    property Component gameBar: null
     signal openPanel(string name)
     signal close()
     Rectangle { anchors.fill: parent; color: hw.backdrop; visible: hw.backdrop.a > 0 }
@@ -97,8 +104,9 @@ Item {
     }
 
     // ---- the room: a heads-up row, the position ribbon, then the lanes
-    readonly property real hudH: Math.round(Math.max(Ui.touch, Math.min(Ui.stage * 1.15, height * 0.17)))
-    readonly property real ribbonH: Math.round(Math.max(Ui.caption + Ui.gapS, Math.min(Ui.label * 2.1, height * 0.06)))
+    // GIG's row is a touch taller: its SCORE reads at least as big as the foot strip's labels (D110 follow-up)
+    readonly property real hudH: Math.round(Math.max(Ui.touch, Math.min(Ui.stage * (game ? 1.17 : 1.15), height * 0.17)))
+    readonly property real ribbonH: Math.round(Math.max(Ui.caption + Ui.gapS, Math.min(Ui.label * (game ? 1.85 : 2.1), height * 0.06)))
     readonly property real laneH: Math.max(12, lanes.height / strings)
     readonly property real gemH: Math.max(Math.round(laneH * 0.8), Math.ceil(Ui.minFont * 1.45))  // never under its digit
     // the string names' column: as wide as the longest name needs (a real tab's C standard has "Eb", "Bb": D107)
@@ -257,8 +265,45 @@ Item {
         height: hw.hudH
         spacing: hw.width >= Ui.dp(720) ? Ui.gapL : Ui.gapS
 
+        ColumnLayout {  // GIG's score (D110): the biggest number on the row
+            visible: !!hw.game
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 6; Layout.minimumWidth: 0
+            spacing: 0
+            // no caption over the score: the number takes the row's whole height, bigger than the foot strip's labels
+            UiStageText {
+                objectName: "gigScore"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Math.round(Ui.stage * 2.2); min: Ui.label; fitHeight: true
+                text: hw.game ? (hw.game.scoreText || "0") : ""
+                Accessible.name: "Score " + text
+                color: Ui.c.bright_foreground
+            }
+        }
+        ColumnLayout {  // GIG's multiplier: it pops when it steps up (not with reduced motion)
+            visible: !!hw.game
+            Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.2); Layout.maximumWidth: Math.round(Ui.stage * 2.2)
+            Layout.minimumWidth: Ui.label * 4
+            spacing: 0
+            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
+                     text: hw.game && hw.game.nextMult ? "×" + hw.game.nextMult + " IN " + hw.game.toNext : "TOP ×" }
+            UiStageText {
+                id: multText
+                objectName: "gigMult"
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                max: Math.round(Ui.stage * 1.3); min: Ui.label; fitHeight: true
+                readonly property int m: hw.game ? (hw.game.mult || 1) : 1
+                text: "×" + m
+                color: m >= 4 ? Ui.c.magenta : m >= 3 ? Ui.c.green : m >= 2 ? Ui.c.cyan : Ui.c.foreground
+                transformOrigin: Item.Left
+                property int seen: 1
+                onMChanged: { if (m > seen && !hw.reducedMotion) multPop.restart(); seen = m }
+                SequentialAnimation { id: multPop
+                    NumberAnimation { target: multText; property: "scale"; to: 1.4; duration: 120; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: multText; property: "scale"; to: 1; duration: 320; easing.type: Easing.OutBack } }
+            }
+        }
         ColumnLayout {  // where the hand goes: now, and the next position when it moves (a narrow view: the ribbon says it)
-            visible: hw.width >= Ui.dp(720)
+            visible: hw.width >= Ui.dp(720) && !hw.game
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 5
             spacing: 0
             UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground
@@ -309,10 +354,11 @@ Item {
                 objectName: "streak"
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
                 max: Ui.stage; min: Ui.label; fitHeight: true
-                text: hw.hudH >= Ui.label * 3 ? String(hw.stats.streak || 0) : "STREAK " + (hw.stats.streak || 0)
-                color: (hw.stats.streak || 0) >= 25 ? Ui.c.green : Ui.c.bright_foreground
+                readonly property int n: hw.game ? (hw.game.streak || 0) : (hw.stats.streak || 0)
+                text: hw.hudH >= Ui.label * 3 ? String(n) : "STREAK " + n
+                color: n >= 25 ? Ui.c.green : Ui.c.bright_foreground
                 transformOrigin: Item.Left
-                property int milestone: [10, 25, 50, 100, 200].filter(m => (hw.stats.streak || 0) >= m).length
+                property int milestone: [10, 25, 50, 100, 200].filter(m => streakText.n >= m).length
                 onMilestoneChanged: if (milestone > 0 && !hw.reducedMotion) pop.restart()
                 SequentialAnimation { id: pop
                     NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: 110; easing.type: Easing.OutQuad }
@@ -320,6 +366,7 @@ Item {
             }
         }
         ColumnLayout {  // accuracy, live, with a meter
+            visible: !hw.game
             Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 3.2); Layout.maximumWidth: Math.round(Ui.stage * 3.2)
             Layout.minimumWidth: Ui.label * 6
             spacing: Math.max(2, Ui.gapXs / 2)
@@ -350,41 +397,49 @@ Item {
     }
 
     // ---------------------------------------------------------------- the chips: level, wait, the Section's state
+    Loader {  // GIG's header line, where the chips sit
+        objectName: "gameBar"
+        anchors { left: parent.left; right: parent.right; verticalCenter: chips.verticalCenter }
+        height: hw.ribbonH
+        active: hw.gameBar !== null
+        sourceComponent: hw.gameBar
+    }
     Row {
         id: chips
+        readonly property bool own: hw.gameBar === null  // GIG's bar stands in for the chips
         anchors { left: parent.left; top: hud.bottom; topMargin: Math.max(2, Ui.gapXs / 2) }
         height: hw.ribbonH
         spacing: Ui.gapS
-        visible: hw.height >= Ui.dp(260)
+        visible: hw.height >= Ui.dp(260) || hw.gameBar !== null
         UiChip {  // an auto-transcribed tab is a guess (notes.py, D61): said, so a wrong note isn't blamed on the owner
             objectName: "guessedChip"
             anchors.verticalCenter: parent.verticalCenter
-            visible: !!hw.v.guessed
+            visible: chips.own && !!hw.v.guessed
             text: "AUTO TAB · GUESSED"
             tone: "warn"; filled: true; size: "s"
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
-            visible: !!hw.v.tuning
+            visible: chips.own && !!hw.v.tuning
             text: hw.strings + " STRINGS · " + (hw.v.tuning || "")
             tone: "neutral"; size: "s"
         }
         UiChip {  // the level: the notes asked for at it, of the Section's (the rest faint, not judged)
             objectName: "levelChip"
             anchors.verticalCenter: parent.verticalCenter
-            visible: (hw.v.maxLevel || 0) > 1
+            visible: chips.own && (hw.v.maxLevel || 0) > 1
             text: "LEVEL " + (hw.v.level || 1) + " OF " + hw.v.maxLevel + " · PLAY " + (hw.v.required || 0) + " OF " + ((hw.v.required || 0) + (hw.v.ghosts || 0)) + " NOTES"
             tone: "magic"; filled: true; size: "s"
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
-            visible: !!hw.model && !!hw.model.wait
+            visible: chips.own && !!hw.model && !!hw.model.wait
             text: hw.waiting ? "WAIT MODE · WAITING" : "WAIT MODE"
             tone: "info"; filled: hw.waiting; size: "s"
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
-            visible: !!hw.v.loop_bars
+            visible: chips.own && !!hw.v.loop_bars
             text: hw.v.loop_bars ? (hw.v.loop_bars[0] === hw.v.loop_bars[1] ? "LOOP · BAR " + (hw.v.loop_bars[0] + 1) : "LOOP · BARS " + (hw.v.loop_bars[0] + 1) + "–" + (hw.v.loop_bars[1] + 1)) : ""
             tone: "info"; size: "s"
         }
@@ -392,7 +447,7 @@ Item {
     Row {  // the hands' controls (the pedal's are on the foot strip): level and wait, at the laptop
         anchors { right: parent.right; verticalCenter: chips.verticalCenter }
         spacing: Ui.gapXs
-        visible: chips.visible && hw.width >= Ui.dp(700)
+        visible: chips.visible && hw.width >= Ui.dp(700) && hw.controls
         UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "◂"; text: "HOME"; hint: Ui.level >= 2 ? "Esc" : ""
                    Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
         UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "−"; Accessible.name: "Fewer notes (level down)"

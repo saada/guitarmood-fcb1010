@@ -225,6 +225,11 @@ class Live(QObject):
     def running(self):
         return self._running
 
+    @Property(bool, notify=runningChanged)
+    def listening(self):
+        """Live mode is on (start() called): it judges whenever a practice() run plays (GIG reads it, D110)."""
+        return bool(self._on)
+
     @Property(float, notify=latencyMsChanged)
     def latencyMs(self):
         d = sorted(self._decide)
@@ -349,6 +354,36 @@ class Live(QObject):
         self._auto = bool(on)
         self._save_state(auto=self._auto)
         self._changed()
+
+    @Slot(bool)
+    def hold(self, on):
+        """The player was paused (True) or let go (False) by its owner, not by wait mode: GIG's pause and its
+        count-in (D110). The song clock holds its position meanwhile, so no window closes on a paused record."""
+        at = self._now()
+        with self._lock:
+            if on and not self._song.paused:
+                pos = self._song.position(at)
+                self._song.pause(pos if pos is not None else (self._last_pos or 0.0), at)
+            elif not on and self._song.paused and self._paused_at is None:
+                self._song.resume(at)
+
+    @Slot()
+    def finishPass(self):
+        """The record is about to stop on purpose at its end (GIG's whole song, D110): the pass playing now is
+        judged to the end at once (any note still open is a miss) and passEnded says so, as a whole pass."""
+        out, ended = [], []
+        with self._lock:
+            for p in self._passes:
+                if not p["ended"]:
+                    out += [(k, {**e, "pass": p["n"]}) for k, e in p["judge"].finish(self._now())]
+                    p["ended"] = True
+                    ended.append(p)
+            if ended:
+                self._stats = ended[-1]["judge"].stats()
+            self._passes = [p for p in self._passes if p not in ended]
+        self._emit(out)
+        for p in ended:
+            self._pass_done(p)
 
     # ---------------------------------------------------------------- attach / detach
     def _key_now(self):
@@ -537,7 +572,7 @@ class Live(QObject):
                              "wait": p["judge"].wait})
         if not p["partial"] and not p["judge"].wait:
             self._calibrate(p)
-            if self._auto:
+            if self._auto and not getattr(self._practice(), "fixed_level", False):  # GIG's level stays put (D110)
                 self._acc_hist.append(st["accuracy_pct"])
                 nl = live_levels.next_level(self._level, self._acc_hist)
                 if nl != self._level:

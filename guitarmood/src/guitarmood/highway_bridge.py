@@ -269,20 +269,34 @@ class Highway(QObject):
     @Slot()
     def refresh(self):
         """Read the Section again (a new Section, loop, speed or tab), and rebuild the gems."""
-        self._raw = self.load() or {}
+        raw = self.load() or {}
+        if raw and raw is self._raw:  # the very same map (GIG's whole song, D110): nothing to rebuild
+            return
+        self._raw = raw
         self._build()
 
     def _build(self):
-        r = self._raw
+        self._view, self._expect = self.compute(self._raw, self.level)
+        self._pass, self._seen, self._last_t = [], set(), None
+        self.viewChanged.emit()
+
+    def adopt(self, raw, built):
+        """A view built off the UI thread by compute() (GIG's whole song, D110): shown as _build would."""
+        self._raw = raw
+        self._view, self._expect = built
+        self._pass, self._seen, self._last_t = [], set(), None
+        self.viewChanged.emit()
+
+    def compute(self, r, level):
+        """The gems and the grid for a Section map at a level: (view, the ids a pass expects). Pure: any thread."""
         tab = r.get("tab") or []
-        level = self.level
         top = hw.tuning(r.get("tuning"))["n"]
         tab = [x for x in tab if int(x.get("string") or 0) <= top]  # a string the tuning hasn't: not drawn
         grid = {"beats": r.get("beats") or [], "downbeats": r.get("bars") or []} if r.get("beats") else None
         req = required_ids(self.notes_for, tab, level, grid) if self.max_level else None
         gems = hw.lane_notes(tab, req)
         a, b = (r.get("loop") or [r.get("from", 0.0), r.get("to", 0.0)])
-        self._expect = {g["id"] for g in gems if g["req"] and a - 0.001 <= g["t"] < b + 0.001}
+        expect = {g["id"] for g in gems if g["req"] and a - 0.001 <= g["t"] < b + 0.001}
         span = [r.get("from", 0.0), r.get("to", 0.0)]
         gaps = []  # each gem's room on its string, for its width (s to the nearest neighbour there)
         last = {}
@@ -299,7 +313,7 @@ class Highway(QObject):
         dense = gaps[len(gaps) // 10] if gaps else 1.0  # the tightest tenth: the zoom keeps these apart
         marks = hw.grid(r.get("bars"), r.get("beats"), span[0], span[1])
         tun = hw.tuning(r.get("tuning"))
-        self._view = {"id": r.get("id", ""), "name": r.get("name", ""), "status": r.get("status", ""),
+        view = {"id": r.get("id", ""), "name": r.get("name", ""), "status": r.get("status", ""),
                       "from": span[0], "to": span[1], "first_note": r.get("first_note", span[0]),
                       "loop": r.get("loop"), "loop_bars": r.get("loop_bars"), "speed": r.get("speed", 1.0),
                       "notes": gems, "chords": hw.chords(gems), "hands": hw.hand_spans(gems, min_s=0.35),
@@ -309,8 +323,7 @@ class Highway(QObject):
                       "source": r.get("source", ""), "guessed": r.get("source", "") == "auto",
                       "dense": round(dense, 4), "level": level, "maxLevel": self.max_level or 0,
                       "required": sum(g["req"] for g in gems), "ghosts": sum(not g["req"] for g in gems)}
-        self._pass, self._seen, self._last_t = [], set(), None
-        self.viewChanged.emit()
+        return view, expect
 
     # ---------------------------------------------------------------- a pass, judged note by note
     def _judged(self, e):

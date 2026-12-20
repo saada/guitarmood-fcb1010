@@ -7138,3 +7138,187 @@ laptop with it (and only that).
   learning over rounds is tested, not measured on the owner's playing.
 - The Boden (POWR:D) and other profiles weren't tried; NOTE HUNT ON A STRING reads the active profile's tuning.
 - CPU was measured on a busy laptop: other agents' test suites and the owner's desktop (load in `bench-meta.json`).
+
+## D110 — GIG: a whole song for fun, on the live judge, with a big score at the end
+
+*Data:* `d110/`. Bench: `bench_gig.py` (`all OUT SECONDS`). Tables: `start.csv` (press → count-in → record),
+`perf.csv` (frames and CPU over a run, and idle), `scores.csv` (score and stars from recorded and replayed verdicts),
+`run.csv` (a simulated whole song end to end). Code: `guitarmood/src/guitarmood/gig.py` (the rules, pure),
+`gig_bridge.py` (the `gig` context property), `qml/GigView.qml`, `qml/GigEnd.qml`; tests `tests/test_gig.py`.
+
+**Question.** LEARN drills a Section. Can GuitarMood also let the owner play a *whole* song, start to finish, just for
+fun, and score it, without a second scorer, any new always-on CPU or a lower highway frame rate? How long does a run
+take to start, what do the highway's frames and CPU come to over a whole song, and do the scores and stars say
+something true about a run?
+
+**Hypothesis.** The live judge (D108, `live_bridge`) already calls every note. A game is then only arithmetic on its
+verdicts (points × a streak multiplier) plus a page. D106's highway holds 60 fps over a whole song as it does over a
+loop, because its strip only holds the gems near the line. A run starts in well under a second, once the
+whole-song work (ranking the level's notes, building the gems) stays off the UI thread.
+
+**What was built.**
+- *GIG*, a fifth mode (tab GIG, orange, Ctrl+5). It's a mode, not a LEARN page, because a whole song is its own
+  activity: its own page, end screen and records. While GIG is on screen or a song plays it borrows LEARN's bank 9.
+  The router asks GIG first (`Router.gig`, a hook in `_pedal`) and falls back to Practice when GIG answers None.
+  There is no flash and no new bank: banks 0–7 stay presets and 8 stays FILM, so `rig.verify()` is unchanged.
+  - The list: SW1 PLAY, SW2 EASIER, SW3 HARDER, SW4 SPEED, SW5 NEXT SONG.
+  - A run: SW1 PAUSE/RESUME, SW4 RESTART, SW5 QUIT.
+  - The end: AGAIN, EASIER, HARDER, PRACTISE, NEXT SONG.
+  - The foot strip shows these in its compact row (`shell.footCompact`, as under LEARN's highway and D111's rounds).
+- *The song list*: every song with stems, as cards showing title, artist, length, REAL TAB / AUTO · GUESSED /
+  NO TAB YET, the tuning, and L1–L5 stars and best at the chosen speed. Under them sit the D111 mini-games as their
+  own `MiniGameCard`s; a card opens the one mini-games page on that game.
+- *A run*: the record from 0 to the last note + 2 s (its Backing when STUDIO has made one) at 100–50 %, through mpv
+  like a Section, with the song's sound and pitch shift (D100). Before it, a 4-beat count-in at the song's tempo,
+  on screen and as one synthesised click file.
+  - The highway (D106) runs over the whole tab, its own instance, at a level chosen before the run and fixed during
+    it (live_levels 1–5; the judge's auto-level skips when `practice().fixed_level`).
+  - The judge is held at 0 during the count-in through `live.hold(True)`. At the end `live.finishPass()` closes the
+    pass.
+  - GIG reads verdicts only through `live_bridge`: the signals `noteJudged`/`passEnded` and the new slots
+    `hold`/`finishPass`/`listening`, so D112's rigd judge drops in. The one file it shares is the beat grid, which
+    it writes where `live_bridge` reads it (`practice_coach._grid_file`).
+- *Points*:
+  - Per verdict: hit 100, early/late 50, wrong and missed 0.
+  - A streak multiplier: ×2 from the 10th right note in a row, ×3 from the 25th, ×4 from the 50th. A wrong or
+    missed note resets it.
+  - Shown big on the highway's top row: SCORE, ×N and "×3 IN 7".
+  - There is no failing out.
+- *Stars*: from the judge's accuracy (right ÷ judged): ★★★★★ ≥ 95 %, ★★★★ ≥ 85, ★★★ ≥ 70, ★★ ≥ 50, else ★.
+- *The end screen*:
+  - the score in hero type, the stars, NEW RECORD (or FIRST RECORD) with the record it beat
+  - accuracy, best streak, and hit/early/late/wrong/missed
+  - the hardest stretch: up to 4 bars in a row costing the most (miss/wrong 1, early/late 0.5), with PRACTISE IT
+    IN LEARN, which opens LEARN's stage on it
+  - AGAIN, NEXT SONG and SONGS
+- *Records*: one per song × level × speed × tab source (`~/.config/guitarmood/gig/records.json`). AUTO runs are
+  kept apart and labelled "judged on timing only" (D108). A quit or restarted run is never a record.
+- *Feel*: hit flashes and a multiplier pop, which reduced motion turns off. Three sounds, synthesised here at
+  −20 dBFS: `sounds/cues/gig-streak.flac` once per multiplier step and per 50 after, `gig-record.flac` on a new
+  record, and the count-in. Nothing plays per note, and `practice.py cues off` silences all three.
+
+**Method.** Offscreen, never the rig or the FCB. `bench_gig.py` runs one process per row: `GigView.qml` in a window
+on the real `gig_bridge.Gig` and GIG's highway bridge, at idle priority (`chrt -i 0 nice -n 19`). Before each run
+`pgrep` showed no rig of the owner's (a sibling agent's rigd from another worktree ran during the audit; it wasn't
+touched).
+- *Start* (`start.csv`): press → `phase countin` → the first frame with the count on screen → the record playing.
+  - The song is a SIMULATED 240 s riff (16ths at 120 bpm, 1,920 notes), loaded with a stand-in player or with
+    a real mpv (`--ao=null`) on a sine of the song's length.
+  - The owner's two longest real AUTO tabs, `as-i-am` (467 s, 4,875 notes) and `in-the-name-of-god` (849 s,
+    10,521 notes), were read through `gig.song_view`, read only.
+  - 5 runs each (3 for the real songs), at load ≈ 3–4.
+- *Frames and CPU* (`perf.csv`):
+  - FakeLive replays a judged whole song at real speed (`fake_live.gig_log`, skill 0.9, bars 21–23 played badly).
+  - Frame intervals come from `frameSwapped`, CPU from getrusage, as D106 did.
+  - GPU: a private headless sway (D106's `sway()`), OpenGL with vsync. Software: `QT_QPA_PLATFORM=offscreen`.
+  - 120 s per row, plus one row over the whole 243 s song, level 5, reduced motion, and 10 s idle on the list and on
+    the end screen.
+- *Scores* (`scores.csv`): the game's arithmetic on the judge's real calls (`tests/fixtures/live-pass.jsonl`, two
+  passes recorded on the D108 bench) and on FakeLive replays of the 240 s song at skills 0.99–0.45 (3 seeds each).
+- *End to end* (`run.csv`): a SIMULATED 60 s song, press → count-in → song → the watcher's end → the end screen,
+  at levels 3 and 5.
+
+**Result.**
+
+| | before | after |
+|---|---|---|
+| press → count-in on screen, SIMULATED 240 s (median of 5) | 1.58 s (one run, load ≈ 8: the gems built twice on the UI thread) | **97 ms** (90–103); with a real mpv 159 ms |
+| press → count-in, as-i-am (467 s, 4,875 notes) | 1.57–1.86 s (load ≈ 8) | **231 ms** (224–241) |
+| press → count-in, in-the-name-of-god (849 s, 10,521 notes) | 1.30–3.83 s (load ≈ 8) | **581 ms** (575–609) |
+| press → record playing (includes the 4-beat count-in, 1.8–2.0 s) | – | 2.10 s / 2.10 s / 2.36 s |
+| GPU frames over the whole 243 s song, 1920x1080 | – | **62.2 fps**, p50 16.1 ms, p99 20.3 ms, 1.2 % of frames over 20 ms (load ≈ 10), **12.0 %** of one core |
+| GPU 120 s, 1280x800 / 1920x1080 / level 5 / reduced motion | – | 62.1 / 62.3 / 62.2 / 62.2 fps; p99 22.1 / 19.0 / 19.1 / 17.8 ms; 13.7 / 11.9 / 13.5 / 8.4 % of one core |
+| software renderer, 1280x800 / 1920x1080 | – | 63.0 / 92.2 fps (no vsync offscreen), 19.0 / 22.9 % |
+| idle: the list, the end screen (GPU and software) | – | 0 frames, 0.0 % CPU, 1 thread (no watcher left) |
+
+- *What fixed the start*: the level's ranking and the whole song's gems (`Highway.compute`, split out of `_build`)
+  now run on the loading thread. The UI thread only adopts the result, and builds once, not twice. The song list
+  became its own property, so a judged note no longer rebuilds the cards. Before that, the 240 s ranking alone cost
+  ~0.25 s (`live_levels.ranks`) and each gem build ~0.18 s, twice on the UI thread.
+- *Under load*: the first start runs used the old code at load ≈ 8, the before column. With load ≈ 19 from sibling
+  agents, the same bench gave 0.4–1.5 s (SIMULATED) and 3.4–4.4 s (in-the-name-of-god). Those rows are not kept. At
+  load ≈ 3 the long song took 0.58 s.
+- *Scores from the real judge* (live-pass.jsonl): pass 1 scored 9,350 of 27,400, ★★★ (84 %, streak 24). Pass 2
+  scored 11,050, ★★★★ (89 %, streak 25).
+- *Replays* (`scores.csv`, SIMULATED):
+
+  | skill | accuracy | stars |
+  |---|---|---|
+  | 0.99 | 99 % | ★★★★★ |
+  | 0.95 | 96 % | ★★★★★ |
+  | 0.90 | 91–92 % | ★★★★ |
+  | 0.86 | 88–89 % | ★★★★ |
+  | 0.75 | 80–81 % | ★★★ |
+  | 0.60 | 66–70 % | ★★ or ★★★ |
+  | 0.45 | 58 % | ★★ |
+
+  The stars separate the skills in steps, and a clean player needs ≥ 95 % for five. The multiplier makes a long
+  clean run worth far more than its notes: at 0.99, 571k–607k of the 760k maximum; at 0.90, 247k–254k.
+- *The hardest stretch* overlapped the planted bad bars 21–23 in 20 of 21 replays. The miss was a 0.95 run with
+  few slips anywhere, where it named bars 1–4.
+- *End to end* (SIMULATED 60 s song): the end screen came up 66.2 s after the press (song 64.0 s: the first note
+  at 2 s, the 2 s tail).
+  - Level 3: 11,700 ★★★★ (87 %, streak 22, bars 22–25 hardest), a first record.
+  - Level 5: 62,550 ★★★★ (90 %, streak 56).
+- *Layout audit*: `gig`, `gig-run` and `gig-end` score 100 with 0 hard and 0 soft findings at all 10 sizes. D111's
+  `games` and `games-hunt` are still 100 after the merge.
+
+**Conclusion.** The hypothesis is confirmed after one fix.
+- A whole song plays at the display's 60 fps on the GPU for about 12 % of one core, less than D106's dense loop
+  (31 % at 1920x1080), because GIG's levels ask for fewer notes. Reduced motion takes it to 8 %.
+- GIG adds no always-on CPU: the list and the end screen draw nothing. The only thread, a 0.25 s watcher for the
+  song's end, lives only while a song plays.
+- The start needed the whole-song work moved off the UI thread. After that, the count-in is on screen in
+  0.1–0.6 s even for a 14-minute song on a quiet laptop.
+- Scores come only from the judge's verdicts. The stars track accuracy, and the hardest stretch finds the bars
+  that were really played worst.
+
+**Follow-up: GIG read from 2 m** (`d110/measure.py` → `readability.csv`, D106's method on the audit's probe dumps).
+- *Question.* In review, the run's gems looked ~20–30 px and SCORE small, under LEARN's highway after #130 (40 / 55 / 74 px at
+  1280x800 / 1920x1080 / 2560x1440). The song list's cards were small print on a mostly empty page.
+- *Hypothesis.* GIG's own title row and progress bar sat above the highway's heads-up row and chips line, so the lanes got
+  ~40 px less height than LEARN's. Fold them into the chips line and the gems match LEARN's.
+- *Method.* Each change was rendered by the audit and measured from the probe dumps.
+  - The run:
+    - HighwayView's new `gameBar` slot puts the song (elided caption), LEVEL, speed, a 3 px progress line and
+      PAUSE/RESTART/QUIT (on windows ≥ 700 px tall) into the chips line, so GigView's own row is gone.
+    - SCORE drops its caption and takes the whole heads-up height.
+    - In GIG the heads-up row is 1.17 × stage (LEARN: 1.15), paid for by a 1.85 × label ribbon (LEARN: 2.1).
+  - The list:
+    - The cards fill the page: up to 5 columns of ≥ 290 dp, each at least 250 dp and up to the height left over.
+    - Each card shows the title as stage text, the chosen level's stars and best big, and L1–L5 as three lines.
+    - The chosen card has a 4 dp orange border and a ▶ SW1 tag.
+    - A length of 0 is hidden (the fixture's Eruption and Hysteria records carry no duration).
+  - The before renders are commit c6cd744 (audit `--src`).
+- *Result* (`readability.csv`; px):
+
+  | | 1280x800 | 1440x900 | 1920x1080 | 2560x1440 |
+  |---|---|---|---|---|
+  | run: fret digits on the gems | 36 → **41** | 42 → **46** | 50 → **55** | 68 → **76** |
+  | run: SCORE (foot strip's labels) | 40 → **53** (43) | 45 → **60** (52) | 53 → **71** (62) | 62 → **84** (84) |
+  | run: ×N / LAST NOTE / STREAK | 40 | 45 → 46 | 53 → 55 | 62 → 63 |
+  | list: a card's title | 18 → **42** | 20 → **48** | 24 → **57** | 32 → **67** |
+  | list: the chosen level's stars / best | 11 / 11 → **54 / 66** | 12 → **61 / 75** | 14 → **73 / 89** | 19 → **86 / 106** |
+  | list: L1–L5 cells (smallest) | 11 → **19** | 12 → **22** | 14 → **26** | 19 → **31** |
+
+  - Before, the stars and best sat inside the 11–19 px level cells.
+  - The mini-games row's three cards show at every size from 960x1080 up.
+  - At 640x400, 800x500, 1024x640 and 1920x540 the row sits below the fold, in the song list's scroll.
+  - The audit scores 100 with 0 hard and 0 soft findings for `gig`, `gig-run`, `gig-end`, `learn`, `highway` and
+    `games` at all 10 sizes.
+  - The fixture restore now copies GIG's records atomically per thread. Parallel audit renders had raced on them.
+- *Conclusion.* The hypothesis is confirmed. GIG's gems now match or beat LEARN's at every size. SCORE is the biggest
+  number on the row and at least the foot strip's labels. A card reads from 2 m.
+
+**Simulated / not measured.**
+- No guitar was played into a GIG run. The frames, CPU and end-to-end rows replay SIMULATED verdicts (FakeLive)
+  on a SIMULATED riff. Only `live-pass.jsonl`'s two passes are the real judge, and they are short loops, not a
+  whole song.
+- The judge's own CPU during a whole song (D109: ≈ 6.5 % of one core) wasn't re-measured with GIG on. Neither were
+  the rig's xruns with GIG running; GIG adds no audio path beyond LEARN's mpv.
+- mpv played to `--ao=null` on a sine. The real record's start through PipeWire, and its gain measurement
+  (`ffmpeg ebur128`, ≈ 1 s per new record, then cached in `gig/gains.json`), aren't in `start.csv`.
+- The count-in click and the streak/record sounds weren't listened to on the speakers.
+- The before column of the start table comes from single runs at a higher load, so it isn't a like-for-like pair.
+- The star thresholds are a design choice, checked against the SIMULATED skills and two real passes, not against
+  the owner's play. Their own first runs will tell whether 95 % for five stars is right.

@@ -1,0 +1,3 @@
+path,case,size,level,notes,required,song_s,total_s,song_wall_s,score,stars,accuracy,judged,best_streak,hardest,first_record,counts,errors
+software,whole,1280x800,3,480,120,63.9,66.24,64.03,11700,4,87,120,22,BARS 22–25,True,"{""hit"": 75, ""early"": 0, ""late"": 29, ""wrong"": 3, ""miss"": 13}",[]
+software,whole,1280x800,5,480,480,63.9,66.34,64.04,62550,4,90,480,56,BARS 21–24,True,"{""hit"": 332, ""early"": 5, ""late"": 96, ""wrong"": 16, ""miss"": 31}",[]

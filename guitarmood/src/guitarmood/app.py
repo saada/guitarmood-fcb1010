@@ -80,7 +80,52 @@ def views(qml=None):
     qml = Path(qml or HERE / "qml")
     return {"doctor": (qml / "DoctorView.qml").is_file(), "tone": (qml / "ToneView.qml").is_file(),
             "recap": (qml / "SessionRecap.qml").is_file(), "highway": (qml / "HighwayView.qml").is_file(),
-            "minigames": (qml / "MiniGamesView.qml").is_file()}  # D111: NOTE HUNT, POCKET, SHAPE SHIFTER
+            "minigames": (qml / "MiniGamesView.qml").is_file(),  # D111: NOTE HUNT, POCKET, SHAPE SHIFTER
+            "gig": (qml / "GigView.qml").is_file()}
+
+
+def make_gig(bridge, live, learn_highway):
+    """GIG (D110): its own highway over the whole song, the live judge, the cues, the pedal hook."""
+    from .gig_bridge import Gig
+    from . import gig as gig_mod
+    gdir = gig_mod.gig_dir()
+    ghwy = Highway(live=None, act=lambda action, arg: None, load=lambda: {}, store=gdir / "highway.json")
+    no_rig = bool(bridge.engine.no_rig)
+    play = count = None
+    if not no_rig:  # the cues: only with the rig (never in a snapshot, the audit or a test)
+        import cues
+        play = cues.play
+        count_players = {}
+
+        def count(folder, name):
+            p = count_players.setdefault(str(folder), cues.Player(cues_dir=folder))
+            p(name)
+
+    def stop_learn():
+        r = bridge.engine.router
+        if r is not None and r.practice is not None and r.practice.on:
+            r.inject(("shorts", "stop"))
+
+    def sound(snd, pitch, name):
+        r = bridge.engine.router
+        if r is not None:
+            r.inject(("sound", snd, pitch, name))
+
+    gig = Gig(live=live, highway=ghwy, learn_highway=learn_highway, act=bridge.shortsAction, stop_learn=stop_learn,
+              sound=sound, play_sound=play, count_sound=count, no_rig=no_rig)
+    gig.setParent(bridge)
+    bridge.gig = gig
+    bridge.engine.gig = gig.pedal
+    if bridge.engine.router is not None:
+        bridge.engine.router.gig = gig.pedal
+
+    def foot():  # the foot strip's SW1-5 follow GIG's phase (state.py reads practice_ctx["gig"])
+        ctx = gig.foot_ctx()
+        if bridge.rig.practice_ctx.get("gig") != ctx:
+            bridge.rig.practice_ctx = {**bridge.rig.practice_ctx, "gig": ctx}
+            bridge._dirty = True
+    gig.changed.connect(foot)
+    return gig
 
 
 def current_preset(st):
@@ -253,7 +298,8 @@ class Bridge(QObject):
             rs.practice_ctx = {"plan": plan.get("state"), "playing": bool(p and p.on), "take": bool(p and p.take),
                                "recording": bool(p and p.take),
                                # D100: LEARN SW4's mode and FILM SW1's session, for their words in the strip
-                               "drill": pedal.get("drill", "whole"), "film": getattr(getattr(p, "film", None), "state", "")}
+                               "drill": pedal.get("drill", "whole"), "film": getattr(getattr(p, "film", None), "state", ""),
+                               "gig": self.gig.foot_ctx() if getattr(self, "gig", None) is not None else None}  # D110
             self._dirty = True
         self.shortsChanged.emit()
 
@@ -1135,7 +1181,10 @@ def run():
     engine.rootContext().setContextProperty("health", hs)
     app.aboutToQuit.connect(hs.shutdown)  # its pw-top
     hs.start()
-    def practice_now():  # the router's Practice (its player, capture and loop), for the live judge
+    def practice_now():  # the router's Practice (its player, capture and loop), for the live judge; GIG's run first
+        run = bridge.gig.current_run() if getattr(bridge, "gig", None) is not None else None
+        if run is not None:
+            return run
         r = bridge.engine.router
         return r.practice if r is not None else None
     lv = Live(practice=practice_now, round_trip=lambda: (hs.state or {}).get("latency_ms"))  # LEARN's live judge (D108)
@@ -1163,6 +1212,15 @@ def run():
     app.aboutToQuit.connect(gms.shutdown)
     if demo := os.environ.get("GUITARMOOD_GAMES_DEMO"):  # tests / the layout audit: a pinned state (minigames_bridge.demo)
         gms.demo(demo)
+    gig = make_gig(bridge, lv, hwy)  # GIG (D110): a whole song for fun, the score at the end
+    engine.rootContext().setContextProperty("gig", gig)
+    app.aboutToQuit.connect(gig.shutdown)
+    if os.environ.get("GUITARMOOD_GIG_DEMO"):  # tests / the layout audit / the bench: a run on a replayed judge
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fake_live_gig", HERE.parents[1] / "tests/fixtures/fake_live.py")
+        fake_gig = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fake_gig)
+        app._fake_gig = fake_gig.attach_gig_from_env(gig, os.environ)
     film = FilmIt(router=lambda: bridge.engine.router, health=hs, remote=rm)  # FILM IT: pre-flight, 3 Takes, the best kept (D76)
     bridge.film = film
     rm.set_film(film)

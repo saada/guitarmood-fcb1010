@@ -430,6 +430,9 @@ class Router:
         self._inject = []  # ("arm",) / ("exp_a", job): handled in the router thread (thread-safe list ops)
         self._startup_at = None  # when to put the Whammy at rest (on or bypassed) after Qtractor appears
         self.practice = None  # practice.Practice, made on the Shorts bank's first press
+        # GuitarMood's GIG (D110): while it's on screen or a song plays, LEARN's bank answers it first.
+        # gig(action) -> the words of the press, or None (not GIG's: Practice takes it, as always)
+        self.gig = None
 
     # ---- lifecycle
     def stop(self):
@@ -512,6 +515,19 @@ class Router:
         print(f"shorts: {text}", flush=True)
         return ("shorts", text)
 
+    def _pedal(self, action):
+        """A practice bank's SW1-5 pressed on the pedal: GIG's job when GIG has the pedal (D110), else Practice's."""
+        hook = self.gig
+        if hook is not None:
+            try:
+                text = hook(action)
+            except Exception as e:  # noqa: BLE001 - said, and the press goes nowhere else
+                text = f"GIG: {e}"
+            if text is not None:
+                print(f"gig: {text}", flush=True)
+                return ("shorts", text)
+        return self._shorts(action)
+
     def _sound(self, sound, pitch=None, name=""):
         """A Section's sound (D100): its preset's switch goes out exactly as the pedal's press would
         (unless that preset plays already: a reload would reset its LEAD and DELAY), then its pitch
@@ -526,7 +542,7 @@ class Router:
             self.on_events(None, [("sound", int(pitch), name)])
 
     def _send(self, addr, events):
-        events = [self._shorts(e[2]) if e[0] == "shorts" and len(e) == 3 else e for e in events]
+        events = [self._pedal(e[2]) if e[0] == "shorts" and len(e) == 3 else e for e in events]
         for e in events:
             if e[0] in ("pc", "cc", "pb", "c14"):  # ("whammy"/"volume", ...) status tuples are for on_events only
                 self.client.event_output(self._alsa_event(e), port=self.out)

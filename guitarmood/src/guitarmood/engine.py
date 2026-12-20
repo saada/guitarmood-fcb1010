@@ -96,6 +96,7 @@ class Engine:
         self.port = None
         self.fcb = None  # the aseqdump process (display-only and replay modes)
         self.router = None  # the in-process FCB router (when GuitarMood owns the rig)
+        self.gig = None  # GIG's pedal hook (gig_bridge.Gig.pedal, D110): each router made gets it
         self.preset_bank = None  # the bank of the preset picked on screen / found at start, for the router
         self.games = None  # the mini-games' {sw: job} while their page is up (D111), for the router
         self.translator = None
@@ -231,6 +232,7 @@ class Engine:
         so loudly and keep retrying: without it the pedal does not reach the rig."""
         while not self.stopping.is_set():
             self.router = router_mod.Router(on_events=self._routed, on_status=self.on_status)
+            self.router.gig = self.gig
             if self.preset_bank is not None:  # the start-up preset was found before the router existed
                 self.router.inject(("preset_bank", self.preset_bank))
             if self.games is not None:  # the mini-games' page was up before the router existed (D111)
