@@ -46,8 +46,12 @@ WORDS = {f"speed-{n}": w for n, w in NUMBERS.items()} | {
 CHIMES = {
     "clean": "0.8*sin(2*PI*1568*t)*exp(-9*t)",                                         # one soft G6
     "step-up": "0.8*(sin(2*PI*1047*t)*lt(t,0.12)+sin(2*PI*1568*t)*gte(t,0.12))*exp(-6*mod(t,0.12))",  # C6 then G6: up
+    # the mini-games (D111): a wood-block count, a bright go, a falling close
+    "game-count": "0.8*sin(2*PI*880*t)*exp(-30*t)",                                    # one short A5 tick
+    "game-go": "0.7*(sin(2*PI*1319*t)+0.5*sin(2*PI*1976*t))*exp(-7*t)",                # E6 with its fifth
+    "game-over": "0.8*(sin(2*PI*784*t)*lt(t,0.16)+sin(2*PI*523*t)*gte(t,0.16))*exp(-5*mod(t,0.16))",  # G5 then C5: down
 }
-CHIME_S = {"clean": 0.35, "step-up": 0.45}
+CHIME_S = {"clean": 0.35, "step-up": 0.45, "game-count": 0.25, "game-go": 0.4, "game-over": 0.5}
 
 
 def path(name):

@@ -43,6 +43,7 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("GUITARMOOD_REMOTE_TOKEN", raising=False)  # always a random one
     monkeypatch.setenv("GUITARMOOD_HISTORY", str(base / "history"))  # never the owner's undo history
     monkeypatch.setenv("GUITARMOOD_ONBOARDING", str(base / "onboarding.json"))  # GET STARTED's chip flag
+    monkeypatch.setenv("GUITARMOOD_MINIGAMES", str(base / "minigames.json"))  # the mini-games' bests (D111)
     monkeypatch.setenv("GUITARMOOD_RESCORE", "0")  # PROGRESS never starts coach.py on its own (D72)
     monkeypatch.setenv("SHORTS_NO_WORKER", "1")  # a queued render (FILM IT keeps a Take, D76) never starts a worker
     monkeypatch.setenv("GUITARMOOD_FILM_THUMBS", str(base / "film-thumbs"))  # FILM IT's snapshots (D76)

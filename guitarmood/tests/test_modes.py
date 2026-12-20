@@ -21,7 +21,7 @@ LOGS = Path(__file__).resolve().parent / "fixtures"
 
 
 def test_the_views_are_found_by_their_files(tmp_path):
-    assert gm.views(tmp_path) == {"doctor": False, "tone": False, "recap": False, "highway": False}
+    assert gm.views(tmp_path) == {"doctor": False, "tone": False, "recap": False, "highway": False, "minigames": False}
     (tmp_path / "ToneView.qml").write_text("import QtQuick\nItem {}\n")
     assert gm.views(tmp_path)["tone"] and not gm.views(tmp_path)["doctor"]
 

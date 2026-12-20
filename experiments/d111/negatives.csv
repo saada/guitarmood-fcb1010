@@ -1,0 +1,6 @@
+set,seconds,events,onsets,onsets_per_min,hunt_pitched_per_min,shapes_pitched_per_min,shapes_guesses_per_min,pocket_off_per_min,pocket_false_beats_per_min,hunt_verdicts_per_event,shapes_verdicts_per_event
+silence,30.0,0,0,0.0,0.0,0.0,0.0,0.0,0.0,,
+noise-floor,30.0,0,0,0.0,0.0,0.0,0.0,0.0,0.0,,
+hot-hiss,30.0,0,472,944.0,0.0,0.0,0.0,0.0,0.0,,
+string-scrape,30.0,20,30,60.0,0.0,0.0,52.0,20.0,18.0,0.0,0.0
+muted-taps,30.0,20,21,42.0,0.0,0.0,42.0,20.0,16.0,0.0,0.0

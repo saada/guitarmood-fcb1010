@@ -1,0 +1,4 @@
+after,seconds,cpu_pct,threads_left,worker_exit,capture_closed
+hunt,10,0.133,,0,1
+shapes,10,0.142,,0,1
+pocket,10,0.239,,0,1

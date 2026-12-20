@@ -59,13 +59,16 @@ Window {
     readonly property bool highwayOn: !!views.highway && (practising || highwayPinned)
     // ... and the whole width of it: its gems are read from 2 m (D106 follow-up), so NOTES is a page then
     readonly property bool highwayWide: learnStage && highwayOn
+    // a mini-game's round (D111): the target is read from 2 m, so the foot strip steps down to its one row, as for the highway
+    readonly property bool gamesRound: page === "games" && typeof games !== "undefined" && !!games
+                                       && (games.state.phase === "round" || games.state.phase === "count")
     // the tab beside the stage, on a window big enough for both (the audit: tab and score on screen together)
     property bool notesBeside: true
     readonly property bool notesRoom: Ui.level >= 3 && pageSlot.width >= Ui.dp(1500) && !highwayWide
     readonly property bool notesPane: learnStage && notesBeside && notesRoom
     // the pages and the mode each belongs to ("" = over whatever mode is on screen)
     readonly property var homeOf: ({ options: "learn", studio: "learn", notes: "learn", progress: "learn", pipeline: "learn",
-                                     takes: "film", vibe: "tone", cameras: "", setup: "", drops: "", fcb: "" })
+                                     games: "learn", takes: "film", vibe: "tone", cameras: "", setup: "", drops: "", fcb: "" })
     // the doctor (D103): G's sheet over everything (HelpLayer.qml), opened by the status light, D, the banner
     readonly property var doc: typeof doctor !== "undefined" ? doctor : null
     readonly property bool doctorUp: !!doc && doc.open
@@ -115,6 +118,7 @@ Window {
         if (page === "options" && shortsPanel.planOpen) { shortsPanel.planOpen = false; return }
         if (page === "options" && shortsPanel.phoneOpen) { shortsPanel.phoneOpen = false; return }
         if (page === "takes" && takesPanel.previewOpen) { takes.closeShort(); return }
+        if (page === "games" && gamesLoader.item && gamesLoader.item.back()) return  // a round stops, a card goes to the picker (D111)
         if (trail.length) { trail = trail.slice(0, -1); return }
         if (learnStage) { learnPick = "home"; return }
     }
@@ -148,7 +152,7 @@ Window {
         function onStateChanged() {
             if (rig.state.mode !== win.pedalMode) {
                 win.pedalMode = rig.state.mode
-                win.go(rig.state.mode, "")
+                if (!(rig.state.mode === "learn" && win.page === "games")) win.go(rig.state.mode, "")  // the games play on LEARN's bank (D111)
             }
         }
     }
@@ -430,7 +434,7 @@ Window {
         readonly property bool footShown: footFull || (!Ui.short && Ui.level >= 2)
         // while the note highway is up, the strip is one row (SW1-5, EXP B; FootStrip.compact) at about half
         // the height: the lanes' gems are what's read from 2 m then (D106 follow-up)
-        readonly property bool footCompact: win.highwayWide
+        readonly property bool footCompact: win.highwayWide || win.gamesRound
         readonly property real footCompactH: Math.round(Math.max(Ui.minTouch + Ui.caption * 3 + 3 * Ui.gapS, footH * 0.5))
 
         ColumnLayout {
@@ -898,6 +902,19 @@ Window {
                     page: true
                     visible: win.page === "progress"
                     onClose: win.back()
+                }
+                // MINI-GAMES (D111): MiniGamesView.qml when it's there (app.py views()); win.open("games"), README-UI.md
+                Loader {
+                    id: gamesLoader
+                    anchors.fill: parent
+                    active: !!views.minigames
+                    visible: active && win.page === "games"
+                    source: views.minigames ? "MiniGamesView.qml" : ""
+                }
+                Connections {
+                    target: gamesLoader.item; ignoreUnknownSignals: true
+                    function onClose() { win.back() }  // Back: one face, as Esc (a round stops, a card goes to the picker)
+                    function onLeave() { win.trail = win.trail.filter(x => x !== "games") }  // the pedal's QUIT
                 }
                 PipelinePanel {
                     anchors.fill: parent

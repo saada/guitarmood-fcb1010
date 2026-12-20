@@ -217,6 +217,8 @@ class RigState:
         self.pedal_bank = None  # the bank of the last press (pedal or screen): the pedal's mode (D99)
         self.job_sw = None      # the practice/film switch last pressed (its cell flashes)
         self.practice_ctx = {}  # what changes a practice switch's job right now (job_words): the Bridge sets it
+        self.games_jobs = None  # the mini-games' table while their page is up (D111): LEARN's SW1-5 play it
+        self.games_words = {}   # and each job's words right now (minigames_bridge)
 
     # ---------------------------------------------------------------- input
     def feed(self, event):
@@ -541,11 +543,13 @@ class RigState:
         SW1-5 do that bank's jobs (the router's table), and its SW6-10 the preset's bank's top row."""
         mode = self.mode
         jobs = pedal_jobs(self.pedal_bank) if mode != PLAY else None
+        if jobs is not None and self.games_jobs and self.pedal_bank == qr.fcb_router.practice_mod.SHORTS_BANK:
+            jobs = dict(self.games_jobs)  # the mini-games' page is up: LEARN's bottom row is theirs (D111)
         cells = []
         for s in switches:
             if jobs is not None and s["sw"] <= 5:
                 job = jobs.get(s["sw"], "")
-                label, detail = job_words(job, self.practice_ctx) if job else ("—", "")
+                label, detail = (self.games_words.get(job) or job_words(job, self.practice_ctx)) if job else ("—", "")
                 on = (job in ("practice", "play") and bool(self.practice_ctx.get("playing"))) or \
                      (job == "record" and bool(self.practice_ctx.get("recording"))) or \
                      (job == "film-go" and (self.practice_ctx.get("film") in FILMING or bool(self.practice_ctx.get("recording")))) or \
