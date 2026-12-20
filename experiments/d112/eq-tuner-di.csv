@@ -1,0 +1,3 @@
+input,hops_python,hops_rust,pitched_agrees,both_pitched,same_note,abs_cents_median,abs_cents_max,abs_db_max,cpu_s_per_audio_s_python,cpu_s_per_audio_s_rust
+di-ref.wav,702,702,702,595,595,0.0,0.0,0.0,0.0286,0.0084
+di-palm-b.wav,1405,1405,1405,1091,1091,0.0,0.0,0.0,0.0302,0.0092

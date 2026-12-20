@@ -24,6 +24,13 @@ It covers the whole audio path, and it stands in for Qtractor everywhere the rig
 - `~/Music/fcb-rig/rigd/state.json` says which session plugins and inserts are on, and whether it's
   recording. GuitarMood reads it when it joins a running rigd, where it asked Qtractor to save its session.
 
+- `~/Music/fcb-rig/rigd/ears.sock` (named in state.json as `ears`): GuitarMood's live judge and tuner hear the
+  guitar here, from the samples rigd-front already has (`src/ears.rs`, D112). The live judge's onset detector
+  (`src/detect.rs`) and the tuner's estimator (`src/pitch.rs`) are line-for-line ports of `live_judge.py` and
+  `guitarmood/tuner.py`, and give the same onsets, pitches and readings. The tap writes a lock-free ring only while
+  someone listens, and the detection runs on an idle-class thread, so it never takes a core from the audio threads.
+  Without the socket (Qtractor, an older rigd, `RIG_EARS=0`) GuitarMood uses its own capture, as before.
+
 ## Choosing it
 rigd is the rig's host since D87. `rig_host.py` decides: `RIG_HOST` in the environment, else
 `~/Music/fcb-rig/host`, else rigd. With the rig down (GuitarMood closed):
@@ -70,6 +77,9 @@ the split.
   `rigd-front` marks each cycle's messages, so a switch lands in the same cycle on every client. Unit tested.
 - `src/recorder.rs`: MMC takes. The bus hands each cycle's five channels to a lock-free ring, and a writer
   thread writes the WAVs. Unit tested.
+- `src/ears.rs`, `src/detect.rs`, `src/pitch.rs`: the ears (D112). `rigd ears onsets|tuner DI.wav` runs them
+  offline, `rigd ears stdin SOCKET` serves them with the guitar from stdin (GuitarMood's tests). Unit tested, and
+  held to the Python by `experiments/d112/equivalence.py`.
 - `src/main.rs`: the JACK clients (`rigd-front`, one per instance, `rigd-bus`), the state file and the
   offline `render`.
 - `export.py`: the config from the rig's own sources (`qtractor_rig`, `fcb_router`).

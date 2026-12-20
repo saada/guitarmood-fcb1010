@@ -7505,3 +7505,188 @@ scene collection the bench generated. `overlay.html`: the overlay page OBS loade
   alternative (GuitarMood rendering frames into a pipe) was not built or measured: its cost is reasoned, a readback of
   every frame.
 - One run per setting on one evening, with sibling agents' work on the laptop between runs (load 1.5-3.3).
+
+## D112 — rigd's ears: the live judge's detector and the tuner in Rust, bit-identical, a verdict 20 ms sooner at half the CPU
+
+*Data:* `d112/`. Code: `rig-host/src/{detect,pitch,ears}.rs`, `rig_ears.py`, `rig_host.ears()`, `live_bridge.py`,
+`tuner.py`. Scripts: `equivalence.py` (Rust against Python on the same inputs), `bench.py` (the rig), `pitch_window.py`
+and `judge_cost.py` (offline probes). Tables: `eq-onsets.csv`, `eq-verdicts.csv`, `eq-tuner-di.csv`,
+`eq-tuner-first.csv`, `rig-phases.csv`, `rig-ab.csv`, `rig-ab-warm.csv`, `rig-tuner-first.csv`, `rig-soak2.csv`,
+`rig-soak1.csv`, `pitch-window.csv`. Raw: `equivalence-summary.json`, `rig-phases-summary.json`,
+`rig-soak{1,2}-summary.json`, `rig-judged-*.csv`, `rig-soak{1,2}-judged-rust.csv`, `rig-*-pwtop.csv`, `rig-*-journal-rigd.txt`, `judge-cost.json`.
+
+**Question.** GuitarMood hears the guitar through a `pw-record` capture piped into a Python worker (D108/D109): an
+on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The tuner does the same with its own capture.
+1. Can the onset detector and the tuner's estimator run inside rigd, in Rust, with the same output to the sample,
+   without rigd's audio thread allocating, locking or blocking, and with 0 xruns at 512?
+2. What does that save in pluck → verdict, the tuner's first reading and CPU?
+3. Where should tab matching (the Judge) run?
+
+**Hypothesis.**
+1. A tap that copies each cycle's input into a lock-free ring, plus a detection thread at `SCHED_IDLE`, costs the graph
+   nothing. A port that mirrors numpy's summation order, rounding and per-feed batching reproduces every onset.
+2. The capture's own buffering (its 2.5 Q model against rigd's 1.5 Q), the pipe and numpy's overhead add up to about
+   1–2 quanta, so ≈ 10–20 ms sooner. CPU falls several-fold.
+3. Most of the wait is the detector's look-ahead, not the matching, so the Judge stays in Python.
+
+**Method.**
+- *The port.* `detect.rs` is live_judge's Detector: causal mel spectral flux (N_FFT 2048, hop 256, 128 mels), librosa's
+  peak picking, the 45 dB gate and −60 dBFS floor, and YIN 10–70 ms after the onset. `pitch.rs` is the YIN both share
+  (FFT autocorrelation, `realfft`) and the tuner's Estimator (4096/8192 windows, hop 1024, phase-vocoder refine). To be
+  bit-identical, they mirror numpy's pairwise summation, ties-to-even rounding, np.percentile's interpolation and the
+  per-feed batching of the envelope's `top` clip.
+- *The ears* (`ears.rs`). `rigd-front`'s process() hands its input to a `Tap` first. The Tap counts samples always and
+  writes only while someone listens: it checks both ring slots, then writes samples and a stamp (end index, count,
+  CLOCK_MONOTONIC via vDSO). Otherwise it counts a drop. It never allocates, locks, logs or blocks.
+  - A `rigd-ears` thread (`SCHED_IDLE`) drains the rings every 2 ms while listened to and sleeps on a channel otherwise.
+  - A Unix socket `ears.sock` beside the config, announced as `"ears"` in state.json, speaks lines:
+    - `judge [SPEED]` streams the worker's JSON (onsets, heartbeats every 1024 samples, CPU) plus `"c": [end, t]`, the
+      sample clock's stamp, and takes `speed X` and `quit`.
+    - `tuner` streams `{hz, db}` per hop.
+- *GuitarMood.* `rig_host.ears()` returns the socket only on rigd, with the feature present, the file there and
+  `RIG_EARS` ≠ 0. Otherwise `live_bridge` and `tuner` use the Python path, unchanged (Qtractor, an older rigd).
+  - `rig_ears.JudgeWorker` is a Popen-like stand-in for the worker, so the bridge's read loop, SampleClock, SongClock,
+    Judge and every signal stay as they were (qml/README-UI.md's contract).
+  - rigd's stamp is taken in the cycle that holds the samples: its capture basis is 1.5 Q, not 2.5 Q (`capture_s`).
+    The saved latency stays in the capture's basis, so a calibration on one path holds on the other.
+  - `Tuner(...)` keeps its signature and readings, and adds `.source` ("rigd" / "capture").
+- *Equivalence* (`equivalence.py`, `rigd ears onsets|tuner WAV`). Twelve inputs: di-ref and di-palm-b at speeds 1.0 and
+  0.5, D108's planted set (2 Sections × 3 seeds) and the live-pass fixture. Block size 512 as on the rig. Per onset:
+  sample index, decided-at sample, pitch, dB and env. Then each onset stream goes through the same Python Judge, and
+  D98's 42 tuner cases and every DI hop go through both tuners. D111's −45 dBFS onset floor (PR #132) is applied to
+  both streams.
+- *The rig* (`bench.py`). Nothing of the owner's ran at any start (`pgrep`, and the bench refuses otherwise). The
+  launcher worktree, `rigs/tone.csv`, `~/.config/TONE3000` and `~/Music/fcb-rig` were only read.
+  - rigd ran as D109 ran it: this checkout's build as user unit `rigd-d112`, `--silent`, on a copy of the live config
+    at quantum 512, clocked by the Scarlett (a recorder to nowhere on its input 1). The driver was
+    `alsa_input.hw_USB_0` in every run.
+  - One persistent `pw-play` node looped di-ref + di-palm-b (45 s) and a tuner stretch (the seven strings, 2.5 s
+    apart) into `rigd-front:in`, `rigd-bus:di` and Practice's capture, which stayed on in every phase as in D109.
+  - A Program Change every 10 s, and an effect CC alone halfway between, went by `aseqsend` into `rigd:FCB` only.
+  - Phases, 120 s each: warm, off, py, rust, off, rust, py, ab (both judges at once on the same notes), tuner-py,
+    tuner-rust, tuner-ab (both tuners and a truth judge). Per phase: pw-top ERR and B/Q, the CPU of rigd, its ears
+    thread, the Python worker, the bench process (GuitarMood's side) and the pw-records; and each `noteJudged`'s
+    `at − pluck_at` from the real `live_bridge.Live`.
+  - Soak: 10 × 60 s blocks with the ears judging and a tuner listening, interleaved with 10 × 60 s with nothing
+    listening (600 s a side), the DI and the switches throughout. Run twice: soak 1 in a busy hour, soak 2 once the rig
+    had been free and the load under 3 for 150 s. Load average and CPU MHz were sampled every second, so a sibling agent's
+    burst lands on both sides.
+- *Probes* (offline). `pitch_window.py` reruns the detector with a 35–70 ms pitch window on the DI and the planted set.
+  `judge_cost.py` times the Judge alone on the planted set's onsets.
+
+**Result.**
+- *Equivalence: identical* (`equivalence-summary.json`, `eq-*.csv`).
+  - Onsets: 2,983 / 2,983 on the 12 inputs, with the same sample index and decided-at sample. All 2,382 pitch reads
+    have the same class, and pitch, dB and env differ by at most 0.0. Above D111's −45 dBFS floor, 2,927 / 2,927 at
+    the same index. Bias removal is a constant on `t`, so D111's games get the same onsets on either path.
+  - Against the coach's onsets (D108: 0.93 / 0.90–0.96), the same on both. di-ref P/R 0.929 / 0.897, pitch class
+    0.887. di-palm-b 0.941 / 0.960, pitch class 0.853. Decided 72.8 / 78.1 ms after the onset (median).
+  - Verdicts through the same Judge: planted 2,859 / 2,859 agree (right against the truth 0.8307 on both, D108's
+    0.831), and onsets-only 2,859 / 2,859. The live-pass fixture 178 / 178 (0.8708), and its recorded verdicts
+    reproduce.
+  - Tuner: 2,107 DI hops, the same note in 1,686 / 1,686 pitched hops, at 0.0 cents. D98's 42 cases: the first reading
+    at 76.0 ms median, 97.3 max on both, the same ms and note in 42 / 42.
+  - Offline CPU per audio second (two runs): detector 0.103 → 0.0136 and 0.029 → 0.0055 (5–7.5×), tuner 0.155–0.191 →
+    0.040–0.058 (3.3–3.9×).
+- *Before → after on the rig* (`rig-phases.csv`, `rig-ab.csv`, `rig-tuner-first.csv`, quantum 512, 2026-12-19
+  20:01–20:24, 133 PCs and 133 CCs):
+
+  | | Python path (before) | rigd's ears (after) |
+  |---|---|---|
+  | pluck → judged, on-time hit, median / p90 | 123.5–124.2 / 129.8–131.5 ms | 104.4–107.3 / 108.9–109.6 ms (phases and soak) |
+  | the same note on both (ab, warm: 493 / 505 pairs) | — | judged **19.6–20.1 ms sooner** (median), p90 22–24 |
+  | the same verdict on the same note | — | 487 / 493, 503 / 505 (the rest are at loop wraps, and 1 on the 25 ms border) |
+  | tuner: onset → first right note on the rig (14 strings) | 89.9 median / 101.9 p90 / 106.8 max | 77.2 / 91.3 / 95.8 |
+  | judge CPU: worker or ears thread + GuitarMood's side over idle | 3.89–4.32 + 1.9–2.1 ≈ 6 % | 1.66 + 1.6 ≈ 3.3 % |
+  | tuner CPU over idle (its capture included) | ≈ 6.2 % (6.69 + 0.37 − 0.9) | ≈ 2.7 % (ears +1.6–1.8, side +1.0) |
+  | xruns at 512, quiet phases (load < 3.2) | 0 (py: 120 s) | 0 (rust: 120 s, ab: 120 s) |
+
+  - `pluck_at` on both paths of the same note differs by 0.1 ms (median), which confirms rigd's 1 Q earlier basis.
+    Saved latencies, in the capture's basis: 7.14 ms (Python) and 7.19 ms (Rust).
+  - Xruns came only in phases where sibling agents loaded the machine (load 4.7–10 at the phase's end, or 2.7 just
+    after 8.7; up to 98 °C), on **both** paths: warm 607, rust2 368, py2 36, tuner-rust 1,076, tuner-ab 46 (`rig-phases.csv`;
+    0 xrun lines in rigd's journal). The phases alone can't separate the ears from the load, so the soak interleaves.
+- *Soak 2: clean* (`rig-soak2.csv`, 21:37–21:58, 122 PCs and 121 CCs, 122 `Loaded preset:` lines, the DI playing in
+  20 / 20 blocks, load max 1.4–2.5, 70–77 °C):
+
+  | 10 × 60 s each (580 s measured) | ears on (judge + tuner) | nothing listening |
+  |---|---|---|
+  | xruns/min: driver / every rigd node | **0 / 0** | **0 / 0** |
+  | blocks with xruns | 0 / 10 | 0 / 10 |
+  | B/Q mean clean / heavy / harmony / bus | 0.233 / 0.159 / 0.127 / 0.004 | 0.226 / 0.158 / 0.123 / 0.003 |
+  | B/Q per block, clean / heavy | 0.196–0.274 / 0.132–0.178 | 0.191–0.252 / 0.141–0.170 |
+  | rigd CPU, median (range) | 76.9 % (72.0–78.4) | 73.6 % (68.1–74.2) |
+  | ears thread (inside rigd's figure) | 3.14–3.40 % | 0 |
+  | GuitarMood's side | 3.36–3.57 % | 0.83–1.02 % |
+  | chunks dropped by the tap | 0 | — |
+
+  - rigd's CPU rose by 3.4 points (median), which is its ears thread (3.24 median). TONE3000's threads didn't move.
+  - Across the whole run, B/Q peaked at 0.44 (heavy), 0.37 (clean) and 0.19 (harmony), shared by both sides.
+  - The ears judged 2,534 notes, 2,386 of them hits, at 104.3–107.4 ms median and 109.1–109.2 p90 per block.
+    The tuner read 1,505–1,514 hops a block. rigd's journal logged no xrun or error.
+- *Soak 1* (`rig-soak1.csv`, 20:25–20:46, 122 PCs and 121 CCs, 122 `Loaded preset:` lines, sibling agents busy):
+
+  | 10 × 60 s each | ears on (judge + tuner) | nothing listening |
+  |---|---|---|
+  | blocks with xruns | 2 (blocks 4–5: load max 5.4–8.8) | 2 (blocks 4–5: load max 8.1–9.0) |
+  | quiet blocks with xruns | **0 / 8** | **0 / 8** |
+  | xruns, all blocks: driver / rigd nodes | 22 / 103 | 10 / 69 |
+  | B/Q clean / heavy / harmony, quiet blocks | 0.195–0.251 / 0.161–0.206 / 0.124–0.163 | 0.201–0.270 / 0.141–0.197 / 0.121–0.170 |
+  | rigd CPU, quiet blocks | 77.2–85.4 % (ears thread 1.98–3.45 within it) | 72.9–86.1 % |
+  | GuitarMood's side | 2.84–3.62 % | 0.84–1.05 % |
+  | chunks dropped by the tap | 0 | — |
+
+  - The bench's loop ran dry 11 min in (its WAV was sized for 660 s, not 1,200). So the ears heard the DI in on-blocks
+    0–4 and part of 5, and silence in 6–9 (ears 2.0 % there, against 3.2–3.5 % on the DI). The on-blocks with the DI
+    judged 1,557 notes, with hits at 104.4–107.2 ms median. `bench.py` now sizes the loop at 1.2 × the run.
+  - Both sides' bursts fall in the same 4 minutes, with load 3.5–7.6 mean and rigd itself at 134–160 % CPU. The on
+    side counted more in its burst (22 driver xruns against 10) though the off side's load ran higher (block 4: 7.6
+    mean against 3.5). Two bursts can't say whether the ears add to xruns under load.
+- *Where the remaining ≈ 105 ms goes* (`pitch-window.csv`, `judge-cost.json`).
+  - The detector decides an onset 72.8–78.1 ms after it (median). The rest is the 12.6 ms onset bias, rigd's 1.5 Q and
+    the heartbeat and socket hop.
+  - Shortening the pitch window helps only down to 55 ms, where the decision floor becomes the picker's own look-ahead
+    (the gate's 60 ms `AFTER` level read): 72.8 → 62.1 ms on di-ref. Pitch class against the coach costs 0.887 → 0.868
+    and 0.853 → 0.826. At 35 ms the palm-muted low B reads only 0.333 of its onsets. Planted verdicts stay
+    0.831–0.838.
+  - The Judge costs 14.3 µs per onset and 0.8 µs per advance: 0.02 % of a core.
+
+**Conclusion.**
+1. *Hypothesis 1 confirmed.* The Rust detector and tuner are bit-identical to Python on every input (2,983 onsets,
+   5,896 verdicts, 2,107 tuner hops, 42 first readings), so D108's accuracy and D111's floor carry over unchanged. The
+   tap costs the graph nothing measurable. In soak 2, 600 s with the judge and tuner on the DI against 600 s with
+   nothing listening, interleaved, with a preset switch every 10 s: 0 xruns/min on both sides, B/Q within 0.01, and
+   rigd's CPU up only by its ears thread (3.2 %). Soak 1's xruns all fell in a load burst that hit both sides. Under
+   that load the on side counted more, which one burst a side can't attribute, and a loaded laptop wasn't re-tested.
+2. *Hypothesis 2 confirmed.* A note is judged ≈ 20 ms sooner (124 → 105 ms median, p90 130 → 109, and the spread
+   tightens). The tuner's first right reading comes 13 ms sooner (90 → 77 ms). The judge costs about half the CPU,
+   and the tuner under half. GuitarMood now hears through rigd's ears whenever it can, and the Python path stays as
+   the fallback (Qtractor, an older rigd, `RIG_EARS=0`).
+3. *Tab matching stays in Python.* It costs 0.02 % of a core and microseconds per note, and moving it would save no
+   measurable latency. It also keeps the bridge's contract and the Judge D106/D110/D111 rely on in one place. The rest
+   of the wait is the detector's look-ahead.
+   - A 55 ms pitch window would save ≈ 10 ms for 2–3 points of pitch-class agreement. Below that, the gate's 60 ms
+     level read is the floor. Not shipped; the owner's call after a played test.
+- *D111 compatibility.* PR #132's games keep their own Ear (`Capture.listen` + `spawn_worker()` + `frame_audio`),
+  whose seams this entry leaves as they were (`capture_s()` still defaults to 2.5 Q). Moving them to the ears later
+  gives the same onsets, and so the same floor and bias.
+
+**Simulated / not measured.**
+- No guitar was played. The DI entered from `pw-play`, so the Scarlett's capture latency in pluck → judged is the
+  bridge's model on both paths (2.5 Q and 1.5 Q). The 1 Q difference between them was checked on the same notes
+  (0.1 ms), but not at the jack.
+- The machine was shared with sibling agents. Soak 2 ran on a quiet laptop (load < 2.5). Whether the ears add xruns
+  under heavy load (soak 1's burst: 22 against 10 driver xruns) is not settled.
+- rigd ran `--silent`, so the playback side's xruns weren't exercised, as in D109.
+- The highway, wait mode and D111's games weren't run on the rig through the ears. Wait mode, wrap and restart (D109)
+  run on both paths in `tests/test_live.py`.
+- The Qtractor fallback is tested hermetically (no ears → capture), not on a running Qtractor rig.
+- The tuner stretch is synthetic tones from silence. Both paths first flash a spurious C#6 5–38 ms after each onset,
+  which predates this port (the D98 estimator on a step from digital silence). A real string's attack wasn't tested.
+
+**Tests.** `cd rig-host && cargo test`: 23 passed (detector: plucks, low B, silence, block-size invariance, mel
+filters; ears: the tap only while listened, the tuner at 110 Hz, the judge's onsets, heartbeats and clock).
+GuitarMood: the four bridge tests of D108/D109 (every note once, wrap, restart, wait mode) run on both paths. Further
+tests cover the fallback, a latency held across paths, rigd's onsets equal to Python's over the socket, and the tuner
+through the ears, per hop, and falling back. GIG (D110) on the real Live: hold/finishPass and a whole song, count-in to result, on
+both paths. `pytest -n 6`: 1,064 passed on main with D110, D111 and D113.

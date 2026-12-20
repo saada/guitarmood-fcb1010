@@ -1,0 +1,146 @@
+{
+ "rigd": "/home/saada/Projects/fcb1010-biasfx2/.claude/worktrees/agent-a8c0d748a7988cfe9/rig-host/target/release/rigd",
+ "onsets_vs_coach": [
+  {
+   "file": "di-ref.wav",
+   "detector": "python",
+   "coach_onsets": 117,
+   "onsets": 113,
+   "matched": 105,
+   "precision": 0.929,
+   "recall": 0.897,
+   "median_dt_ms": 0.52,
+   "pitch_class_agrees_with_coach": 0.887,
+   "read_share": 0.676,
+   "decide_ms_median": 72.8,
+   "decide_ms_p95": 78.1
+  },
+  {
+   "file": "di-ref.wav",
+   "detector": "rust",
+   "coach_onsets": 117,
+   "onsets": 113,
+   "matched": 105,
+   "precision": 0.929,
+   "recall": 0.897,
+   "median_dt_ms": 0.52,
+   "pitch_class_agrees_with_coach": 0.887,
+   "read_share": 0.676,
+   "decide_ms_median": 72.8,
+   "decide_ms_p95": 78.1
+  },
+  {
+   "file": "di-palm-b.wav",
+   "detector": "python",
+   "coach_onsets": 150,
+   "onsets": 153,
+   "matched": 144,
+   "precision": 0.941,
+   "recall": 0.96,
+   "median_dt_ms": 0.99,
+   "pitch_class_agrees_with_coach": 0.853,
+   "read_share": 0.472,
+   "decide_ms_median": 78.1,
+   "decide_ms_p95": 78.1
+  },
+  {
+   "file": "di-palm-b.wav",
+   "detector": "rust",
+   "coach_onsets": 150,
+   "onsets": 153,
+   "matched": 144,
+   "precision": 0.941,
+   "recall": 0.96,
+   "median_dt_ms": 0.99,
+   "pitch_class_agrees_with_coach": 0.853,
+   "read_share": 0.472,
+   "decide_ms_median": 78.1,
+   "decide_ms_p95": 78.1
+  }
+ ],
+ "tuner_first_reading_ms": {
+  "python_median": 76.0,
+  "python_max": 97.3,
+  "rust_median": 76.0,
+  "rust_max": 97.3,
+  "cases": 42,
+  "same_ms": 42,
+  "same_note": 42
+ },
+ "tuner_di": [
+  {
+   "input": "di-ref.wav",
+   "hops_python": 702,
+   "hops_rust": 702,
+   "pitched_agrees": 702,
+   "both_pitched": 595,
+   "same_note": 595,
+   "abs_cents_median": 0.0,
+   "abs_cents_max": 0.0,
+   "abs_db_max": 0.0,
+   "cpu_s_per_audio_s_python": 0.0286,
+   "cpu_s_per_audio_s_rust": 0.0084
+  },
+  {
+   "input": "di-palm-b.wav",
+   "hops_python": 1405,
+   "hops_rust": 1405,
+   "pitched_agrees": 1405,
+   "both_pitched": 1091,
+   "same_note": 1091,
+   "abs_cents_median": 0.0,
+   "abs_cents_max": 0.0,
+   "abs_db_max": 0.0,
+   "cpu_s_per_audio_s_python": 0.0302,
+   "cpu_s_per_audio_s_rust": 0.0092
+  }
+ ],
+ "verdicts": {
+  "planted": {
+   "notes": 2859,
+   "verdict_agrees": 2859,
+   "agree_share": 1.0,
+   "dt_equal": 2859,
+   "python_right_vs_truth": 0.8307,
+   "rust_right_vs_truth": 0.8307,
+   "disagreements": {}
+  },
+  "planted_onsets_only": {
+   "notes": 2859,
+   "verdict_agrees": 2859,
+   "agree_share": 1.0,
+   "dt_equal": 2859,
+   "python_right_vs_truth": 0.7985,
+   "rust_right_vs_truth": 0.7985,
+   "disagreements": {}
+  },
+  "fixture": {
+   "notes": 178,
+   "verdict_agrees": 178,
+   "agree_share": 1.0,
+   "dt_equal": 178,
+   "python_right_vs_truth": 0.8708,
+   "rust_right_vs_truth": 0.8708,
+   "disagreements": {}
+  }
+ },
+ "onsets": {
+  "inputs": 12,
+  "python": 2983,
+  "rust": 2983,
+  "paired": 2983,
+  "same_index": 2983,
+  "same_decided_at": 2983,
+  "both_read": 2382,
+  "pitch_class_agrees": 2382,
+  "read_agrees": 2983,
+  "over_45dbfs_python": 2927,
+  "over_45dbfs_rust": 2927,
+  "over_45dbfs_same_index": 2927
+ },
+ "cpu_s_per_audio_s": {
+  "python": 0.0291,
+  "rust": 0.0055,
+  "audio_s": 370.0
+ }
+}

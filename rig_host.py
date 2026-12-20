@@ -39,6 +39,19 @@ RECORD_PRINT_IN = ("rigd-bus:print_l", "rigd-bus:print_r") if RIGD else \
     ("Qtractor:Record Print/in_1", "Qtractor:Record Print/in_2")  # practice.py's player, recorded
 
 
+def ears(state, env=None):
+    """rigd's ears (experiments D112): the socket where the running rigd streams the guitar's onsets and
+    tuner readings, read in the graph's own cycle, from its state (qtractor_rig.rigd_state()). None
+    when Qtractor hosts the rig, the rigd running is a build without them (its state names no
+    "ears"), the socket is gone, or RIG_EARS=0 (benches): then GuitarMood's live judge and tuner hear
+    the guitar through their own recorder, as before."""
+    env = os.environ if env is None else env
+    if not RIGD or env.get("RIG_EARS") == "0":
+        return None
+    path = (state or {}).get("ears")
+    return path if path and Path(path).exists() else None
+
+
 def load(rows):
     """The rig's share of the cycle from pw-top rows {node: {"bq": ...}}: Qtractor runs everything in
     one node; rigd's cycle is its front, then its slowest instance (they run in parallel), then its bus."""

@@ -26,11 +26,16 @@ The contract (shared with the highway view, which can be built on tests/fixtures
             shift (the Section's pitch_st: notes with no "di" are heard against their midi minus it)
   slots     start(), stop(), setWait(bool), setLevel(int), setAuto(bool)
 
-How it hears: the same capture as the after-pass scorer (practice_coach.Capture on the guitar's dry
-input, one PipeWire node, never a second), tapped chunk by chunk into a worker process
-(live_judge.py serve, idle class and nice 19, D66) that returns onsets with their pitch. This side
-maps them to song time and runs live_judge.Judge: light Python on two threads, and nothing at all
-runs while live mode is off.
+How it hears, two ways that give the same onsets (D112):
+  - rigd's ears, when the rig's host offers them (rig_ears.path(), rig_host.ears): rigd reads the guitar
+    in its own cycle and runs the same detector (rig-host/src/detect.rs, a line-for-line port), and
+    sends onsets with the sample clock ("c": the cycle's index and the moment it reached rigd). No
+    recorder, no worker process, no audio through GuitarMood.
+  - else (Qtractor, a rigd without ears, RIG_EARS=0): the same capture as the after-pass scorer
+    (practice_coach.Capture on the guitar's dry input, one PipeWire node, never a second), tapped chunk
+    by chunk into a worker process (live_judge.py serve, idle class and nice 19, D66).
+This side maps onsets to song time and runs live_judge.Judge (tab matching stays here: it costs
+microseconds an onset, D112): light Python on two threads, and nothing at all runs while live mode is off.
 """
 
 import collections
@@ -52,6 +57,7 @@ import live_judge as lj  # noqa: E402
 import live_levels  # noqa: E402
 import notes  # noqa: E402
 import practice_coach as pc  # noqa: E402
+import rig_ears  # noqa: E402
 
 ROOT = Path(lj.__file__).resolve().parent
 POLL_S = 0.025        # the player's position, read this often while live
@@ -68,14 +74,15 @@ def default_part(section):
     return "top" if re.search(r"\b(solo|lead)", section.get("name", ""), re.I) else "all"
 
 
-def capture_s(quantum=None):
-    """s from a pluck to its chunk reaching us: PipeWire's capture latency (1.5 quanta, D97) plus the
-    recorder's async quantum (perf baseline)."""
+def capture_s(quantum=None, rigd=False):
+    """s from a pluck to its samples reaching the judge's clock: PipeWire's capture latency (1.5 quanta,
+    D97), plus, through practice_coach.Capture, the recorder's async quantum (perf baseline). rigd's ears
+    stamp each cycle as it reaches rigd-front (D112): no recorder quantum."""
     q = quantum or getattr(qr, "QUANTUM", 512)
-    return 2.5 * q / lj.SR
+    return (1.5 if rigd else 2.5) * q / lj.SR
 
 
-def default_latency(speed, round_trip_ms=None, out_s=None, quantum=None):
+def default_latency(speed, round_trip_ms=None, out_s=None, quantum=None, rigd=False):
     """The judge's latency before any pass has calibrated it (song s): the owner lines their sound,
     heard round_trip after the pluck, up with the record as it leaves the player. The player's
     output delay out_s is 1.5 quanta + mpv's buffer (LIVE_OUT_MS overrides it)."""
@@ -83,7 +90,7 @@ def default_latency(speed, round_trip_ms=None, out_s=None, quantum=None):
     if out_s is None:
         out_s = float(os.environ.get("LIVE_OUT_MS", 1000 * 1.5 * q / lj.SR)) / 1000
     rt = (round_trip_ms if round_trip_ms else 35.0) / 1000
-    return -(out_s + capture_s(q) - rt) * speed
+    return -(out_s + capture_s(q, rigd) - rt) * speed
 
 
 def judging(section, sn, pm=None):
@@ -141,14 +148,17 @@ class Live(QObject):
     songTimeChanged = Signal()    # CLOCK_HZ while running
 
     def __init__(self, practice=None, round_trip=None, spawn=None, state_path=None, monotonic=time.monotonic,
-                 parent=None):
+                 parent=None, ears=None):
         """practice: () -> the running practice.Practice (its player, capture, now, speed), or None.
         round_trip: () -> guitar -> speakers in ms (health, D97), or None. spawn: () -> a worker
-        (Popen-like: stdin, stdout, poll, terminate); tests pass an in-process one."""
+        (Popen-like: stdin, stdout, poll, terminate); tests pass an in-process one. ears: () -> rigd's
+        ears socket or None (rig_ears.path; a test that passes `spawn` gets none unless it passes this)."""
         super().__init__(parent)
         self._practice = practice or (lambda: None)
         self._round_trip = round_trip or (lambda: None)
         self._spawn = spawn or spawn_worker
+        self._ears = ears if ears is not None else ((lambda: None) if spawn else rig_ears.path)
+        self._rigd = False         # hearing through rigd's ears (D112), else through a capture and a worker
         self._state_path = Path(state_path) if state_path else None
         self._now = monotonic
         self._lock = threading.RLock()
@@ -293,7 +303,27 @@ class Live(QObject):
             pos = self._song.position(at) if self._running else None
             if pos is None or self._lat is None:
                 return -1.0
-            return float(pos + capture_s() * self._speed + self._lat)
+            return float(pos + self._cap() * self._speed + self._lat)
+
+    def _cap(self):
+        return capture_s(rigd=self._rigd)
+
+    def _basis(self):
+        """How much later a pluck's samples reach the judge through a capture than through rigd's ears (s):
+        the latency kept in live-state.json is the capture's, so a latency learned on either path holds on both."""
+        return capture_s() - self._cap()
+
+    def _hear_through(self, rigd):
+        """Switch the path: the latency moves by the difference in when a pluck's samples arrive."""
+        if rigd == self._rigd:
+            return
+        old = self._basis()
+        self._rigd = rigd
+        d = self._basis() - old
+        with self._lock:
+            self._lat_hist = collections.deque((v + d for v in self._lat_hist), maxlen=self._lat_hist.maxlen)
+            if self._lat is not None:
+                self._lat += d * self._speed
 
     # ---------------------------------------------------------------- slots
     @Slot()
@@ -392,7 +422,29 @@ class Live(QObject):
         return now.get("key")
 
     def _attach(self, pm):
-        """Practice is playing: tap its capture, start the worker."""
+        """Practice is playing: listen on rigd's ears if the rig offers them, else tap Practice's capture
+        (or one of our own) into a worker."""
+        try:
+            sock = self._ears()
+        except Exception:  # noqa: BLE001 - no rig state: the capture
+            sock = None
+        if sock:
+            try:
+                self._worker = rig_ears.JudgeWorker(sock, self._speed)
+            except OSError:
+                self._worker = None  # a rigd that just stopped: the capture
+            if self._worker is not None:
+                self._hear_through(True)
+                self._capture = None
+                self._samples = lj.SampleClock()
+                self._q = queue.Queue(maxsize=QUEUE_MAX)
+                w = threading.Thread(target=self._write_loop, daemon=True, name="live-write")  # the speed, nothing else
+                r = threading.Thread(target=self._read_loop, daemon=True, name="live-read")
+                self._threads += [w, r]
+                w.start()
+                r.start()
+                return True
+        self._hear_through(False)
         cap = getattr(pm, "capture", None)
         if cap is None or not cap.alive():
             try:
@@ -494,18 +546,28 @@ class Live(QObject):
         w = self._worker
         if w is None:
             return
-        for line in w.stdout:
-            if self._stop_ev.is_set() and not self._on:
-                return
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if "o" in msg:
-                for o in msg["o"]:
-                    self._onset(o)
-            if "p" in msg:
-                self._heartbeat(msg)
+        try:
+            for line in w.stdout:
+                if self._stop_ev.is_set() and not self._on:
+                    return
+                self._line(line)
+        except (OSError, ValueError):  # rigd's socket closed under us: live mode stopped, or the rig did
+            return
+
+    def _line(self, line):
+        """One line from the worker or rigd's ears: onsets, a heartbeat, and (rigd) the sample clock."""
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        if "c" in msg:  # rigd's ears: the sample clock comes with the onsets (D112)
+            with self._lock:
+                self._samples.add(msg["c"][1], msg["c"][0])
+        if "o" in msg:
+            for o in msg["o"]:
+                self._onset(o)
+        if "p" in msg:
+            self._heartbeat(msg)
 
     # ---------------------------------------------------------------- onsets -> judgements
     def _pass_at(self, t):
@@ -525,7 +587,7 @@ class Live(QObject):
             if p is None or pos is None:
                 return
             now = self._now()
-            ev = p["judge"].onset(pos + self._lat, o.get("midi"), now, o.get("db"), pluck=t - capture_s() - ONSET_BIAS)
+            ev = p["judge"].onset(pos + self._lat, o.get("midi"), now, o.get("db"), pluck=t - self._cap() - ONSET_BIAS)
             p["onsets"].append((pos, o.get("midi")))
             judged = [e for k, e in ev if k == "noteJudged"]
             if judged:
@@ -593,7 +655,7 @@ class Live(QObject):
             v = sorted(self._lat_hist)[len(self._lat_hist) // 2]
             self._lat = v * self._speed
             self._calibrated = True
-        self._save_state(latency_s_per_speed=v)
+        self._save_state(latency_s_per_speed=v - self._basis())  # kept in the capture's terms
 
     def _emit(self, events):
         for k, e in events:
@@ -673,8 +735,8 @@ class Live(QObject):
         v = self._saved.get("latency_s_per_speed")
         if v is not None:
             self._calibrated = False
-            return float(v) * speed
-        return default_latency(speed, self._round_trip())
+            return (float(v) + self._basis()) * speed
+        return default_latency(speed, self._round_trip(), rigd=self._rigd)
 
     def _build(self, pm, now_d, key):
         """A new Section, loop or level: the loop's tab, the level's notes, a fresh pass from the next wrap."""
@@ -710,7 +772,7 @@ class Live(QObject):
         lo, hi = self._now_key[3], self._now_key[4]
         if partial:
             pos = self._song.position(at)
-            lo = max(lo, (pos or lo) + capture_s() * self._speed + (self._lat or 0) + lj.TOL)
+            lo = max(lo, (pos or lo) + self._cap() * self._speed + (self._lat or 0) + lj.TOL)
         self._pass_n += 1
         j = lj.Judge(self._required, lo, hi, wait=self._wait, shift=self._shift, pitch=self._pitch, tuning=self._tuning)
         for p in self._passes:
@@ -739,7 +801,7 @@ class Live(QObject):
             except (OSError, RuntimeError, ValueError):
                 return
             self._song.pause(self._song.position(at), at)
-            j.waiting, j.wait_from = k, at - capture_s()  # plucks from the pause on (their chunks arrive later)
+            j.waiting, j.wait_from = k, at - self._cap()  # plucks from the pause on (their samples arrive later)
             self._paused_at = k
             passes = getattr(pm, "passes", None)
             if passes is not None:  # a paused pass isn't one the after-pass scorer can time

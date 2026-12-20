@@ -371,7 +371,9 @@ class ThreadWorker:
         pass
 
 
-def bridge_rig(monkeypatch, tmp_path, tab, a, first, b, synth_tab=None):
+def bridge_rig(monkeypatch, tmp_path, tab, a, first, b, synth_tab=None, rigd=None):
+    """rigd: a RigdEars (conftest) the guitar plays into: the bridge hears through rigd's ears (D112),
+    else through the capture and the in-process worker."""
     from guitarmood import live_bridge
     x = notes.synth(synth_tab or tab, 0.0, b + 1)
     player = FakePlayer(a, b)
@@ -390,9 +392,12 @@ def bridge_rig(monkeypatch, tmp_path, tab, a, first, b, synth_tab=None):
     pm = FakePractice(player, cap, a, first, b)
     monkeypatch.setattr(live_bridge.notes, "section_notes", lambda s, lead=0.0, part="all": {"notes": tab})
     lv = live_bridge.Live(practice=lambda: pm, round_trip=lambda: 35.0, spawn=ThreadWorker,
-                          state_path=tmp_path / "live-state.json")
+                          state_path=tmp_path / "live-state.json", ears=(lambda: rigd.path) if rigd else None)
     # this rig's latency, as calibration would find it: the fake capture's lag and block, and the detector's bias
     lv._saved["latency_s_per_speed"] = -lag + 512 / lj.SR + 0.010
+    if rigd is not None:
+        cap.listen(rigd.tap)  # here rigd gets each block when the capture does, not a quantum before it
+        lv._saved["latency_s_per_speed"] -= live_bridge.capture_s() - live_bridge.capture_s(rigd=True)
     return lv, pm, cap
 
 
@@ -404,10 +409,10 @@ def run_until(qapp, cond, timeout):
     return cond()
 
 
-def test_the_bridge_judges_every_note_once_per_pass_and_ends_the_pass(qapp, monkeypatch, tmp_path):
+def test_the_bridge_judges_every_note_once_per_pass_and_ends_the_pass(qapp, monkeypatch, tmp_path, hearing):
     tab, _ = make_tab(10, start=0.6)
     tab = [x for x in tab if x["t"] < 2.6]
-    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0, rigd=hearing)
     got, ended, heard = [], [], []
     lv.noteJudged.connect(got.append)
     lv.passEnded.connect(ended.append)
@@ -416,6 +421,7 @@ def test_the_bridge_judges_every_note_once_per_pass_and_ends_the_pass(qapp, monk
     try:
         assert run_until(qapp, lambda: len([p for p in ended if not p["partial"]]) >= 1, 12)
         assert lv.running and lv.songTime >= 0
+        assert lv._rigd == (hearing is not None)
     finally:
         lv.stop()
         cap.close()
@@ -428,12 +434,12 @@ def test_the_bridge_judges_every_note_once_per_pass_and_ends_the_pass(qapp, monk
     assert not lv.running
 
 
-def test_the_pass_after_a_wrap_is_judged_from_its_own_start(qapp, monkeypatch, tmp_path):
+def test_the_pass_after_a_wrap_is_judged_from_its_own_start(qapp, monkeypatch, tmp_path, hearing):
     """D109: a heartbeat whose decided sample predates the wrap belongs to the pass before it. Advancing
     the new pass with that (old stretch's) position missed all of its notes at once."""
     tab, _ = make_tab(10, start=0.6)
     tab = [x for x in tab if x["t"] < 2.6]
-    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0, rigd=hearing)
     got, ended = [], []
     lv.noteJudged.connect(got.append)
     lv.passEnded.connect(ended.append)
@@ -449,12 +455,12 @@ def test_the_pass_after_a_wrap_is_judged_from_its_own_start(qapp, monkeypatch, t
         assert sum(e["verdict"] in ("hit", "early", "late") for e in mine) >= len(tab) - 2, full
 
 
-def test_live_mode_restarted_mid_loop_starts_a_partial_pass(qapp, monkeypatch, tmp_path):
+def test_live_mode_restarted_mid_loop_starts_a_partial_pass(qapp, monkeypatch, tmp_path, hearing):
     """D109: the last position seen before a stop isn't a wrap after a restart. Taking it for one made
     the first pass whole, and every note before the restart a miss."""
     tab, _ = make_tab(10, start=0.6)
     tab = [x for x in tab if x["t"] < 2.6]
-    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0, rigd=hearing)
     ended = []
     lv.passEnded.connect(ended.append)
     try:
@@ -475,11 +481,11 @@ def test_live_mode_restarted_mid_loop_starts_a_partial_pass(qapp, monkeypatch, t
     assert first["miss"] <= 2, first
 
 
-def test_wait_mode_pauses_the_player_on_a_note_not_played(qapp, monkeypatch, tmp_path):
+def test_wait_mode_pauses_the_player_on_a_note_not_played(qapp, monkeypatch, tmp_path, hearing):
     tab, _ = make_tab(8, start=0.6)
     tab = [x for x in tab if x["t"] < 2.6]
     silent = [dict(x, t=x["t"] + (100 if x["id"] == "n3" else 0)) for x in tab]  # n3 is never played
-    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0, synth_tab=silent)
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0, synth_tab=silent, rigd=hearing)
     got = []
     lv.noteJudged.connect(got.append)
     lv.setWait(True)
@@ -593,3 +599,66 @@ def test_a_heard_note_guesses_its_string_on_the_tabs_tuning():
     j = lj.Judge([], 0.0, 1.0, tuning=c_std)
     (_, h), = j.onset(0.5, 41.0, 1.0)
     assert h["string_guess"] == 5
+
+
+# ---------------------------------------------------------------- rigd's ears (D112)
+def live_bridge_mod():
+    from guitarmood import live_bridge
+    return live_bridge
+
+
+def test_without_rigds_ears_the_bridge_hears_through_the_capture(qapp, monkeypatch, tmp_path):
+    """A rigd that stopped (its socket gone) or none at all: the capture and the worker, as before."""
+    tab, _ = make_tab(6, start=0.6)
+    tab = [x for x in tab if x["t"] < 2.6]
+    lv, pm, cap = bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    lv._ears = lambda: str(tmp_path / "gone.sock")
+    lv.start()
+    try:
+        assert run_until(qapp, lambda: lv.running, 3)
+        assert not lv._rigd and lv._capture is cap and isinstance(lv._worker, ThreadWorker)
+    finally:
+        lv.stop()
+        cap.close()
+
+
+def test_a_latency_learned_on_one_path_holds_on_the_other(tmp_path):
+    """rigd stamps a cycle as it reaches the graph, a quantum before Practice's capture hands it over: the
+    latency kept is the capture's, and rigd's is that plus the quantum, so the same pluck lands at the same
+    song time on both."""
+    lb = live_bridge_mod()
+    lv = lb.Live(state_path=tmp_path / "live-state.json", spawn=ThreadWorker)
+    lv._saved["latency_s_per_speed"] = -0.030
+    assert lv._initial_latency(1.0) == pytest.approx(-0.030)
+    lv._hear_through(True)
+    q = lb.capture_s() - lb.capture_s(rigd=True)
+    assert q == pytest.approx(512 / lj.SR)
+    assert lv._initial_latency(0.5) == pytest.approx((-0.030 + q) * 0.5)
+    lv._lat, lv._speed = lv._initial_latency(1.0), 1.0
+    lv._hear_through(False)
+    assert lv._lat == pytest.approx(-0.030)
+    assert lb.default_latency(1.0, 35.0, rigd=True) - lb.default_latency(1.0, 35.0) == pytest.approx(q)
+
+
+def test_rigds_ears_hear_what_the_python_detector_hears(rigd_ears):
+    """The same DI through rigd's ears (the real Rust detector, on its socket) and through live_judge's
+    detector: the same onsets, sample for sample, and the same pitch."""
+    import rig_ears
+    tab, end = make_tab(16)
+    x = notes.synth(tab, 0.0, end)
+    want, _ = lj.onsets(x)
+    w = rig_ears.JudgeWorker(rigd_ears.path)
+    lines = []
+    reader = threading.Thread(target=lambda: lines.extend(w.stdout), daemon=True)
+    reader.start()
+    time.sleep(0.2)  # the ears thread takes the listener: from then on the tap writes
+    rigd_ears.play(x)
+    time.sleep(0.3)
+    w.stdin.write(b"Q")
+    reader.join(5)
+    w.terminate()
+    msgs = [json.loads(line) for line in lines]
+    got = [o for m in msgs if "o" in m for o in m["o"]]
+    base = msgs[0]["c"][0] - 1024  # the stream index rigd gave the first sample heard (a heartbeat every 2 blocks)
+    assert [(o["i"] - base, o["midi"]) for o in got] == [(o["i"], o["midi"]) for o in want]
+    assert all("p" in m and "c" in m for m in msgs)

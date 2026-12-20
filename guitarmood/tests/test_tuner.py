@@ -124,3 +124,58 @@ def test_a_new_note_is_sent_at_once(monkeypatch, tmp_path):
     first_hop = next(i for i, (hz, _) in enumerate(hops) if hz)
     first_sent = next(i for i, r in enumerate(got) if r.get("pitched"))
     assert got[first_sent]["hz"] == pytest.approx(hops[first_hop][0], abs=0.01)
+
+
+# ---------------------------------------------------------------- rigd's ears (D112)
+def test_the_live_tuner_reads_through_rigds_ears(rigd_ears):
+    """With rigd's ears the tuner runs no recorder: rigd's port of the estimator sends each hop's reading."""
+    import time
+    got = []
+    t = tuner.Tuner(got.append, ears=lambda: rigd_ears.path).start()
+    try:
+        end = time.monotonic() + 3
+        while t.sock is None and time.monotonic() < end:
+            time.sleep(0.01)
+        time.sleep(0.2)  # the ears thread takes the listener
+        rigd_ears.play(string_tone(82.41, seconds=1.5).astype(np.float32))
+        end = time.monotonic() + 3
+        while not any(r.get("pitched") and r.get("live") for r in got) and time.monotonic() < end:
+            time.sleep(0.02)
+    finally:
+        t.stop()
+        t.thread.join(5)
+    pitched = [r for r in got if r.get("pitched") and r.get("live")]
+    assert t.source == "rigd" and t.proc is None
+    assert pitched and pitched[-1]["note"] == "E" and pitched[-1]["string"] == 1
+    assert not t.thread.is_alive()
+
+
+def test_rigds_tuner_reads_what_the_python_estimator_reads(rigd_ears):
+    import rig_ears
+    import time
+    x = np.concatenate([np.zeros(tuner.HOP * 2), string_tone(110.0, seconds=0.8)]).astype(np.float32)
+    want = tuner.Estimator().feed(x.astype(np.float64))
+    s = rig_ears.tuner(rigd_ears.path)
+    got = []
+    import threading
+    th = threading.Thread(target=lambda: got.extend(rig_ears.readings(s)), daemon=True)
+    th.start()
+    time.sleep(0.2)
+    rigd_ears.play(x)
+    end = time.monotonic() + 3
+    while len(got) < len(want) and time.monotonic() < end:
+        time.sleep(0.02)
+    rig_ears.close(s)
+    th.join(5)
+    assert len(got) == len(want)
+    assert [h for h, _ in got] == pytest.approx([h for h, _ in want], abs=1e-6)
+
+
+def test_a_gone_rigd_leaves_the_tuner_on_its_own_capture(monkeypatch, tmp_path):
+    raw = tmp_path / "a.f32"
+    string_tone(110.0, seconds=1.0).astype("<f4").tofile(raw)
+    monkeypatch.setattr(tuner.calibrate, "capture_command", lambda: ["cat", str(raw)])
+    got = []
+    t = tuner.Tuner(got.append, ears=lambda: str(tmp_path / "gone.sock")).start()
+    t.thread.join(10)
+    assert t.source == "capture" and any(r.get("pitched") for r in got)

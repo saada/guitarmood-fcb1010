@@ -12,16 +12,27 @@
 //!       router connects, as it did to Qtractor's FCB bus. MMC there records takes (recorder.rs).
 //!       state.json beside CONFIG says what's on, for GuitarMood. Ctrl+C or SIGTERM stops it.
 //!       --silent: the bus isn't linked to the outputs (a bench with nobody playing).
+//!       ears.sock beside CONFIG: GuitarMood's live judge and tuner hear the guitar there (ears.rs, D112).
 //!   rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...]
 //!       offline, one instance: the DI (after 0.75 s of silence, as rigsim) through the front, the
 //!       instance and the bus, 512 frames at a time. MIDI: messages sent first, each as hex bytes
 //!       joined by ':' (C1:05 a Program Change on channel 2, B0:76:00 the whammy off).
 //!
+//!   rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav
+//!       offline, the ears' onset detector (JSON lines: i, midi, db, env, fed = the sample index fed
+//!       when it came out) or the tuner's readings (hz, db) on a 48 kHz WAV: experiments/d112 holds
+//!       them against live_judge.py and tuner.py.
+//!   rigd ears stdin SOCKET
+//!       the ears with the guitar from stdin (live_judge.frame_audio's frames), no audio server: tests.
+//!
 //! CONFIG comes from export.py (the rig's own states, tails and session, from qtractor_rig.py).
 
 mod clap;
+mod detect;
+mod ears;
 mod lv2;
 mod midi;
+mod pitch;
 mod recorder;
 mod rig;
 
@@ -53,6 +64,37 @@ fn main() -> Result<()> {
             }).collect::<Result<Vec<_>>>()?;
             render(&Config::load(Path::new(cfg))?, inst, di, out, &midi, verbose)
         }
+        ["ears", "onsets", wav, rest @ ..] => {
+            let x = mono_48k(wav)?;
+            let speed = rest.first().map(|s| s.parse()).transpose()?.unwrap_or(1.0);
+            let block = rest.get(1).map(|s| s.parse()).transpose()?.unwrap_or(RENDER_BLOCK);
+            let t0 = cpu_s();
+            let got = detect::onsets(&x, RATE as f64, speed, block);
+            let cpu = cpu_s() - t0;
+            for (o, fed) in got {
+                let mut v = o.json();
+                v["fed"] = fed.into();
+                println!("{v}");
+            }
+            eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
+            Ok(())
+        }
+        ["ears", "tuner", wav] => {
+            let x = mono_48k(wav)?;
+            let mut est = pitch::Tuner::new(RATE as f64);
+            let mut out = vec![];
+            let t0 = cpu_s();
+            for b in x.chunks(RENDER_BLOCK) {
+                est.feed(b, &mut out);
+            }
+            let cpu = cpu_s() - t0;
+            for (hz, db) in out {
+                println!("{}", serde_json::json!({"hz": hz, "db": db}));
+            }
+            eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
+            Ok(())
+        }
+        ["ears", "stdin", socket] => ears::from_stdin(Path::new(socket), RATE as f64),
         ["params", cfg, inst] => {
             let cfg = Config::load(Path::new(cfg))?;
             let inst = cfg.instances.iter().find(|i| i.name == *inst).with_context(|| format!("no instance {inst}"))?;
@@ -63,10 +105,24 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => {
-            eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE");
+            eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE \
+                       | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET");
             std::process::exit(2)
         }
     }
+}
+
+/// A mono 48 kHz WAV (the first channel), as the ears' offline modes read it.
+fn mono_48k(path: &str) -> Result<Vec<f32>> {
+    let (chans, rate) = rig::read_wav(Path::new(path))?;
+    anyhow::ensure!(rate == RATE, "{path}: {rate} Hz, the ears run at 48 kHz");
+    Ok(chans.into_iter().next().unwrap_or_default())
+}
+
+fn cpu_s() -> f64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
 }
 
 /// A run of session plugins, in order, in place on a stereo pair.
@@ -227,11 +283,16 @@ struct FrontHandler {
     bus: Arc<midi::Broadcast>,
     midi: midi::Reader,
     block: usize,
+    /// The guitar, for GuitarMood's judge and tuner (D112): written only while someone listens.
+    ears: Option<ears::Tap>,
 }
 
 impl jack::ProcessHandler for FrontHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
         no_denormals();
+        if let Some(t) = &mut self.ears {
+            t.write(self.input.as_slice(ps));
+        }
         self.bus.mark();
         let stage = &mut self.stage;
         self.midi.each(false, |m| stage.midi(m));
@@ -358,6 +419,8 @@ struct Status {
     /// TONE3000's pitch shifter, in semitones (0 = off): what a retune confirms against.
     pitch: Arc<AtomicI32>,
     rec: Arc<recorder::Shared>,
+    /// The ears' socket (D112), when they started.
+    ears: Option<PathBuf>,
     last: String,
 }
 
@@ -389,6 +452,10 @@ impl Status {
             "take": files,
             "lost": self.rec.lost.load(Ordering::Relaxed),
         });
+        let mut v = v;
+        if let Some(p) = &self.ears {
+            v["ears"] = p.display().to_string().into();
+        }
         let text = serde_json::to_string_pretty(&v).unwrap() + "\n";
         if text != self.last {
             let tmp = self.path.with_extension("json.tmp");
@@ -415,8 +482,16 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let inserts = [(); 3].map(|_| Arc::new(AtomicBool::new(false)));
     let mut status = Status {
         path: cfg_path.with_file_name("state.json"), plugins: vec![], inserts: inserts.clone(),
-        pitch: Arc::new(AtomicI32::new(0)), rec: rec.clone(), last: String::new(),
+        pitch: Arc::new(AtomicI32::new(0)), rec: rec.clone(), ears: None, last: String::new(),
     };
+    let (ears_tap, ears) = match ears::spawn(&cfg_path.with_file_name("ears.sock"), RATE as f64) {
+        Ok((tap, ears)) => (Some(tap), Some(ears)),
+        Err(e) => {
+            eprintln!("rigd: no ears for GuitarMood's judge and tuner ({e:#}): it hears the guitar itself");
+            (None, None)
+        }
+    };
+    status.ears = ears.as_ref().map(|e| e.socket.clone());
 
     let front_client = client("rigd-front")?;
     let block = block_for(&front_client);
@@ -460,6 +535,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         bus: bus_midi.clone(),
         midi: bus_midi.reader(),
         block,
+        ears: ears_tap,
     };
     let front = front_client.activate_async((), handler)?;
     link_guitar(front.as_client(), &cfg.guitar_candidates(), &["rigd-front:in", "rigd-bus:di"]);
@@ -543,6 +619,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let _ = front.deactivate();
     let _ = bus.deactivate();
     drop(plugins);
+    drop(ears); // its socket goes with it
     let _ = std::fs::remove_file(&status.path);
     println!("rigd: stopped");
     Ok(())

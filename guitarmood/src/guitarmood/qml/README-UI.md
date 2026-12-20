@@ -379,6 +379,11 @@ recordings too (`fake_live.from_jsonl`, `tests/qml_highway.py snap ... --log liv
 `live_levels.notes_for(tab, level)` and `MAX_LEVEL` (agent J) when that module is there; without it every
 note is asked for and the level controls hide.
 
+Where `live` hears the guitar doesn't change any of this (D112): on rigd it listens on rigd's ears (the
+detector in Rust, inside the audio host, ~20 ms sooner), on Qtractor or an older rigd through its own capture
+and worker. The signals, fields and the verdicts themselves are the same; `latencyMs` is just smaller.
+The tuner (`tuner.Tuner`, the API mini-games can use) reads through rigd's ears the same way.
+
 Nothing runs per frame in Python, and no binding per note: `live.songTime` moves one strip, interpolated
 between the feed's updates by a FrameAnimation (at most 0.25 s past the newest update, so a stopped or
 waiting player holds still), and the strip holds only the gems near the line (a ListModel slid twice a

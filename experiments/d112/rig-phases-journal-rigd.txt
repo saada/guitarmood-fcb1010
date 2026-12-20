@@ -1,0 +1,16 @@
+Started [systemd-run] /home/saada/Projects/fcb1010-biasfx2/.claude/worktrees/agent-a8c0d748a7988cfe9/rig-host/target/release/rigd run /tmp/d112-rig/rigd/config.json --silent.
+rigd: guitar from Scarlett 2i2 3rd Gen 0:capture_AUX1
+rigd: rigd-heavy up (2 plugins before TONE3000, 11 tails, 4 after)
+rigd: rigd-clean up (0 plugins before TONE3000, 1 tails, 2 after)
+rigd: rigd-harmony up (3 plugins before TONE3000, 0 tails, 1 after)
+rigd: front (3 plugins) → 3 instances in parallel → bus (3 plugins); MIDI on rigd:FCB; Ctrl+C stops
+Stopping [systemd-run] /home/saada/Projects/fcb1010-biasfx2/.claude/worktrees/agent-a8c0d748a7988cfe9/rig-host/target/release/rigd run /tmp/d112-rig/rigd/config.json --silent...
+using block size: 1024
+using block size: 1024
+[Processor] releaseResources() called
+[Processor] Destructor called
+[Processor] releaseResources() called
+[Processor] Destructor called
+rigd: stopped
+Stopped [systemd-run] /home/saada/Projects/fcb1010-biasfx2/.claude/worktrees/agent-a8c0d748a7988cfe9/rig-host/target/release/rigd run /tmp/d112-rig/rigd/config.json --silent.
+rigd-d112.service: Consumed 23min 55.235s CPU time over 22min 26.471s wall clock time, 339.4M memory peak.

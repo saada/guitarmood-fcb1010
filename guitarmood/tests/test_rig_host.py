@@ -54,3 +54,18 @@ def test_running_looks_for_the_hosts_process(tmp_path):
     (tmp_path / "42" / "comm").write_text("rigd\n")
     assert health.qtractor_running(tmp_path)  # the default host's process
     assert not health.qtractor_running(tmp_path, name="qtractor")
+
+
+def test_rigds_ears_are_used_only_when_rigd_offers_them(tmp_path, monkeypatch):
+    """D112: the live judge and the tuner hear through rigd's ears when the running rigd names a socket that
+    is there; Qtractor, an older rigd, a stale state file or RIG_EARS=0 keep the Python path."""
+    sock = tmp_path / "ears.sock"
+    state = {"pid": 1, "ears": str(sock)}
+    assert rig_host.ears(state, env={}) is None  # the socket isn't there (a rigd that stopped)
+    sock.write_text("")
+    assert rig_host.ears(state, env={}) == str(sock)
+    assert rig_host.ears(state, env={"RIG_EARS": "0"}) is None
+    assert rig_host.ears({"pid": 1}, env={}) is None  # a rigd built before D112
+    assert rig_host.ears(None, env={}) is None
+    monkeypatch.setattr(rig_host, "RIGD", False)
+    assert rig_host.ears(state, env={}) is None  # Qtractor hosts the rig

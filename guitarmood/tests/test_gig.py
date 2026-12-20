@@ -351,13 +351,13 @@ def test_the_count_in_is_one_file_at_the_songs_tempo(tmp_path):
 
 
 # ---------------------------------------------------------------- the live judge's two GIG slots (D110)
-def test_the_live_judge_holds_through_a_pause_and_finishes_the_song_as_one_pass(qapp, monkeypatch, tmp_path):
+def test_the_live_judge_holds_through_a_pause_and_finishes_the_song_as_one_pass(qapp, monkeypatch, tmp_path, hearing):
     """live.hold(True): the song clock stays where the paused record is (no window closes on it);
-    live.finishPass(): every note still open judged at once, then passEnded as a whole pass."""
+    live.finishPass(): every note still open judged at once, then passEnded as a whole pass. On both paths (D112)."""
     import test_live as tl
     tab, _ = tl.make_tab(10, start=0.6)
     tab = [x for x in tab if x["t"] < 2.6]
-    lv, pm, cap = tl.bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0)
+    lv, pm, cap = tl.bridge_rig(monkeypatch, tmp_path, tab, 0.0, 0.5, 3.0, rigd=hearing)
     got, ended = [], []
     lv.noteJudged.connect(got.append)
     lv.passEnded.connect(ended.append)
@@ -366,6 +366,7 @@ def test_the_live_judge_holds_through_a_pause_and_finishes_the_song_as_one_pass(
     try:
         assert lv.listening
         assert run_until(qapp, lambda: lv.running and 0.2 < pm.player.position() < 0.4, 8)
+        assert lv._rigd == (hearing is not None)
         pm.player.command("set_property", "pause", True)
         lv.hold(True)
         t0 = lv.songTime
@@ -388,6 +389,79 @@ def test_the_live_judge_holds_through_a_pause_and_finishes_the_song_as_one_pass(
     assert len(mine) == len({e["id"] for e in mine}) == last["judged"]  # one judgement per note
     ahead = {x["id"] for x in tab if x["t"] >= 1.75}  # not reached when the song ended: missed, all of them
     assert ahead and ahead <= {e["id"] for e in mine if e["verdict"] == "miss"}
+
+
+
+def test_a_whole_song_on_the_real_live_judge_scores_every_note_on_both_paths(qapp, monkeypatch, tmp_path, hearing):
+    """GIG end to end on the real live_bridge.Live (not a replay): the count-in held by hold(True), the song played
+    by a ClockPlayer with a synthesised guitar heard through the capture and worker, or through rigd's ears (D112),
+    the end found by the watcher, finishPass, and the result. Every note the highway asks for is judged once, in one
+    whole pass, and the guitar's notes are hits."""
+    import numpy as np
+    import live_judge as lj
+    import notes
+    import test_live as tl
+    from guitarmood import live_bridge
+    from guitarmood.gig_bridge import ClockPlayer
+    view = synth_view(16, start=1.0)
+    end = float(view["section"]["end"])
+    x = notes.synth(view["tab"], 0.0, end + 1)
+    players, lag = [], 0.012
+
+    def factory(v, speed):
+        players.append(ClockPlayer(end, speed))
+        return players[-1]
+
+    def signal(pos, n):
+        out = np.zeros(n, np.float32)
+        if not players or players[-1]._t0 is None:  # paused at 0 through the count-in: silence
+            return out
+        i = int(round((pos - lag) * lj.SR))
+        a0, z0 = max(0, i), min(len(x), i + n)
+        if z0 > a0:
+            out[a0 - i:z0 - i] = x[a0:z0]
+        return out
+
+    class Pos:  # the capture follows whichever player the run made
+        def position(self):
+            return players[-1].position() or 0.0 if players else 0.0
+    cap = tl.FakeCapture(Pos(), signal)
+    monkeypatch.setattr(live_bridge.notes, "section_notes", lambda s, lead=0.0, part="all": {"notes": view["tab"]})
+    monkeypatch.setattr(live_bridge.pc, "Capture", lambda *a, **k: cap)  # GigRun has no capture: the bridge opens one
+    gig_box = []
+    lv = live_bridge.Live(practice=lambda: gig_box[0].current_run() if gig_box else None, round_trip=lambda: 35.0,
+                          spawn=tl.ThreadWorker, state_path=tmp_path / "live-state.json",
+                          ears=(lambda: hearing.path) if hearing else None)
+    lv._saved["latency_s_per_speed"] = -lag + 512 / lj.SR + 0.010
+    if hearing is not None:
+        cap.listen(hearing.tap)
+        lv._saved["latency_s_per_speed"] -= live_bridge.capture_s() - live_bridge.capture_s(rigd=True)
+    gig, hwy, _ = make_gig(tmp_path, view, live=lv, player_factory=factory)
+    gig_box.append(gig)
+    gig.setLevel(4)
+    got, ended, rigd_seen = [], [], []
+    lv.noteJudged.connect(got.append)
+    lv.passEnded.connect(ended.append)
+    lv.start()  # no_rig: GIG leaves live mode to its owner
+    try:
+        gig.start()
+        assert run_until(qapp, lambda: gig.state["phase"] == "countin", 5)
+        assert run_until(qapp, lambda: lv.running, 5)  # the judge is on the run, held at 0 through the count-in
+        rigd_seen.append(lv._rigd)
+        gig._countTimer.stop()
+        gig._go()
+        assert run_until(qapp, lambda: gig.state["phase"] == "done", end + 10)
+    finally:
+        lv.stop()
+        cap.close()
+    assert rigd_seen == [hearing is not None]
+    r = gig.state["result"]
+    whole = [p for p in ended if not p["partial"]]
+    assert len(whole) == 1 and len(ended) == 1  # the song is one pass, ended by finishPass
+    mine = [e for e in got if e["pass"] == whole[0]["pass"]]
+    assert len(mine) == len({e["id"] for e in mine}) == whole[0]["judged"] == r["judged"] > 0
+    assert r["counts"]["hit"] >= 0.8 * r["judged"], r["counts"]
+    assert r["score"] > 0 and r["firstRecord"]
 
 
 def test_the_song_list_shows_the_mini_games_and_opens_their_one_page():
