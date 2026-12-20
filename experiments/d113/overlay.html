@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- D113's overlay stand-in: what OBS's browser source would load from GuitarMood (a now-playing card and a
+     moving note strip, redrawn every frame on a transparent canvas). It costs what a real overlay page would:
+     CEF compositing a 1920x1080 transparent page at OBS's frame rate. -->
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:transparent;overflow:hidden;font-family:monospace}
+#np{position:absolute;left:36px;top:96px;width:580px;padding:18px 22px;border-radius:14px;
+    background:rgba(13,14,18,.82);color:#fff}
+#np .k{color:#7aa2f7;font-weight:bold;letter-spacing:3px;font-size:16px}
+#np .t{font-size:48px;font-weight:bold;margin:6px 0}
+#np .s{color:#c8cdd5;font-size:22px}
+#acc{position:absolute;right:40px;bottom:400px;color:#e0af68;font-size:44px;font-weight:bold}
+</style></head><body>
+<div id="np"><div class="k">NOW PLAYING</div><div class="t">This Dying Soul</div>
+<div class="s">Dream Theater · B standard · rig: Train of Thought</div></div>
+<div id="acc">0 %</div>
+<canvas id="c" width="1872" height="360" style="position:absolute;left:24px;bottom:24px"></canvas>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d'), acc = document.getElementById('acc');
+const hues = ['#f7768e','#e0af68','#9ece6a','#7dcfff','#7aa2f7','#bb9af7','#c0caf5'];
+const notes = [];
+for (let i = 0; i < 400; i++) notes.push({t: i * 0.125, s: [6,6,5,6,6,4,6,2][i % 8], f: [0,0,2,3,0,5,0,9][i % 8] + (i >> 5) % 5});
+const pps = 420, hitX = 260, t0 = performance.now();
+function frame(now) {
+  const t = (now - t0) / 1000 % 50;
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = 'rgba(10,11,15,.86)'; g.fillRect(0, 0, c.width, c.height);
+  for (let s = 0; s < 7; s++) { g.strokeStyle = hues[s]; g.globalAlpha = .5; g.beginPath();
+    g.moveTo(40, 60 + s * 42); g.lineTo(c.width, 60 + s * 42); g.stroke(); }
+  g.globalAlpha = 1; g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(hitX, 40); g.lineTo(hitX, 340); g.stroke();
+  g.font = 'bold 26px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const n of notes) { const x = hitX + (n.t - t) * pps; if (x < -40 || x > c.width + 40) continue;
+    const y = 60 + n.s * 42; g.fillStyle = '#16161e'; g.strokeStyle = hues[n.s]; g.lineWidth = 3;
+    g.beginPath(); g.roundRect(x - 22, y - 18, 44, 36, 8); g.fill(); g.stroke();
+    g.fillStyle = x < hitX ? '#9ece6a' : '#fff'; g.fillText(n.f, x, y); }
+  acc.textContent = (80 + Math.round(10 * Math.sin(t / 3))) + ' %';
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>
