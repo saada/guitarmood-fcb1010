@@ -241,6 +241,7 @@ def main():
                   "a": 0.0, "first": 0.0, "b": length, "loop": None}
         pm.notify = lambda text: print("notify:", text, flush=True)
         live_bridge.notes.section_notes = lambda s, lead=0.0, part="all": {"notes": tab}
+        t_play = time.monotonic()
         play = subprocess.Popen(["pw-play", "--latency", f"{Q}/48000", "-P",
                                  "{ node.name = d112-play node.autoconnect = false }", str(wav)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -423,6 +424,7 @@ def main():
                 with open(out / f"tuner-first-{name}.csv", "w") as f:
                     cols = list(firsts[0]) if firsts else []
                     f.write(",".join(cols) + "\n" + "".join(",".join(str(r[c]) for c in cols) + "\n" for r in firsts))
+            row["di_playing"] = play.poll() is None and (time.monotonic() - t_play) < total  # the loop still sounds at the block's end
             print(json.dumps(row), flush=True)
             return row
 
@@ -440,7 +442,10 @@ def main():
                     for n, v in r["err"].items():
                         err[n] = err.get(n, 0) + (v or 0)
                 quiet = [r for r in rs if (r["load1_max"] or 0) < 4]
-                summary[f"soak_{name}"] = {"blocks": len(rs), "seconds": round(sum(r["seconds"] for r in rs), 1), "err": err,
+                secs = sum(r["seconds"] for r in rs)
+                summary[f"soak_{name}"] = {"blocks": len(rs), "seconds": round(secs, 1), "err": err,
+                                           "xruns_per_min": {n: round(v / secs * 60, 3) for n, v in err.items()},
+                                           "di_playing_blocks": sum(1 for r in rs if r.get("di_playing")),
                                            "blocks_with_xruns": sum(1 for r in rs if any(v for v in r["err"].values())),
                                            "quiet_blocks": len(quiet), "quiet_blocks_with_xruns": sum(1 for r in quiet if any(v for v in r["err"].values())),
                                            "rigd_cpu_pct_median": float(np.median([r["rigd_cpu_pct"] for r in rs if r["rigd_cpu_pct"] is not None])),

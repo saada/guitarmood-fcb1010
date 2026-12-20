@@ -7511,9 +7511,9 @@ scene collection the bench generated. `overlay.html`: the overlay page OBS loade
 *Data:* `d112/`. Code: `rig-host/src/{detect,pitch,ears}.rs`, `rig_ears.py`, `rig_host.ears()`, `live_bridge.py`,
 `tuner.py`. Scripts: `equivalence.py` (Rust against Python on the same inputs), `bench.py` (the rig), `pitch_window.py`
 and `judge_cost.py` (offline probes). Tables: `eq-onsets.csv`, `eq-verdicts.csv`, `eq-tuner-di.csv`,
-`eq-tuner-first.csv`, `rig-phases.csv`, `rig-ab.csv`, `rig-ab-warm.csv`, `rig-tuner-first.csv`, `rig-soak.csv`,
-`pitch-window.csv`. Raw: `equivalence-summary.json`, `rig-phases-summary.json`, `rig-soak-summary.json`,
-`rig-judged-*.csv`, `rig-soak-judged-rust.csv`, `rig-*-pwtop.csv`, `rig-*-journal-rigd.txt`, `judge-cost.json`.
+`eq-tuner-first.csv`, `rig-phases.csv`, `rig-ab.csv`, `rig-ab-warm.csv`, `rig-tuner-first.csv`, `rig-soak2.csv`,
+`rig-soak1.csv`, `pitch-window.csv`. Raw: `equivalence-summary.json`, `rig-phases-summary.json`,
+`rig-soak{1,2}-summary.json`, `rig-judged-*.csv`, `rig-soak{1,2}-judged-rust.csv`, `rig-*-pwtop.csv`, `rig-*-journal-rigd.txt`, `judge-cost.json`.
 
 **Question.** GuitarMood hears the guitar through a `pw-record` capture piped into a Python worker (D108/D109): an
 on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The tuner does the same with its own capture.
@@ -7568,7 +7568,8 @@ on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The 
     thread, the Python worker, the bench process (GuitarMood's side) and the pw-records; and each `noteJudged`'s
     `at − pluck_at` from the real `live_bridge.Live`.
   - Soak: 10 × 60 s blocks with the ears judging and a tuner listening, interleaved with 10 × 60 s with nothing
-    listening, and the switches throughout. Load average and CPU MHz were sampled every second, so a sibling agent's
+    listening (600 s a side), the DI and the switches throughout. Run twice: soak 1 in a busy hour, soak 2 once the rig
+    had been free and the load under 3 for 150 s. Load average and CPU MHz were sampled every second, so a sibling agent's
     burst lands on both sides.
 - *Probes* (offline). `pitch_window.py` reruns the detector with a 35–70 ms pitch window on the DI and the planted set.
   `judge_cost.py` times the Judge alone on the planted set's onsets.
@@ -7605,7 +7606,25 @@ on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The 
   - Xruns came only in phases where sibling agents loaded the machine (load 4.7–10 at the phase's end, or 2.7 just
     after 8.7; up to 98 °C), on **both** paths: warm 607, rust2 368, py2 36, tuner-rust 1,076, tuner-ab 46 (`rig-phases.csv`;
     0 xrun lines in rigd's journal). The phases alone can't separate the ears from the load, so the soak interleaves.
-- *Soak* (`rig-soak.csv`, 20:25–20:46, 122 PCs and 121 CCs, 122 `Loaded preset:` lines):
+- *Soak 2: clean* (`rig-soak2.csv`, 21:37–21:58, 122 PCs and 121 CCs, 122 `Loaded preset:` lines, the DI playing in
+  20 / 20 blocks, load max 1.4–2.5, 70–77 °C):
+
+  | 10 × 60 s each (580 s measured) | ears on (judge + tuner) | nothing listening |
+  |---|---|---|
+  | xruns/min: driver / every rigd node | **0 / 0** | **0 / 0** |
+  | blocks with xruns | 0 / 10 | 0 / 10 |
+  | B/Q mean clean / heavy / harmony / bus | 0.233 / 0.159 / 0.127 / 0.004 | 0.226 / 0.158 / 0.123 / 0.003 |
+  | B/Q per block, clean / heavy | 0.196–0.274 / 0.132–0.178 | 0.191–0.252 / 0.141–0.170 |
+  | rigd CPU, median (range) | 76.9 % (72.0–78.4) | 73.6 % (68.1–74.2) |
+  | ears thread (inside rigd's figure) | 3.14–3.40 % | 0 |
+  | GuitarMood's side | 3.36–3.57 % | 0.83–1.02 % |
+  | chunks dropped by the tap | 0 | — |
+
+  - rigd's CPU rose by 3.4 points (median), which is its ears thread (3.24 median). TONE3000's threads didn't move.
+  - Across the whole run, B/Q peaked at 0.44 (heavy), 0.37 (clean) and 0.19 (harmony), shared by both sides.
+  - The ears judged 2,534 notes, 2,386 of them hits, at 104.3–107.4 ms median and 109.1–109.2 p90 per block.
+    The tuner read 1,505–1,514 hops a block. rigd's journal logged no xrun or error.
+- *Soak 1* (`rig-soak1.csv`, 20:25–20:46, 122 PCs and 121 CCs, 122 `Loaded preset:` lines, sibling agents busy):
 
   | 10 × 60 s each | ears on (judge + tuner) | nothing listening |
   |---|---|---|
@@ -7635,10 +7654,10 @@ on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The 
 **Conclusion.**
 1. *Hypothesis 1 confirmed.* The Rust detector and tuner are bit-identical to Python on every input (2,983 onsets,
    5,896 verdicts, 2,107 tuner hops, 42 first readings), so D108's accuracy and D111's floor carry over unchanged. The
-   tap costs the graph nothing measurable. 0 xruns in every quiet block or phase with the ears on (4 min of judge and
-   tuner on the DI, 4 min on silence, and 4 min of judge-only phases), and the same B/Q as with nothing listening.
-   Every xrun fell in a load burst that hit both sides. Under load the on side counted more, which one burst a side
-   can't attribute.
+   tap costs the graph nothing measurable. In soak 2, 600 s with the judge and tuner on the DI against 600 s with
+   nothing listening, interleaved, with a preset switch every 10 s: 0 xruns/min on both sides, B/Q within 0.01, and
+   rigd's CPU up only by its ears thread (3.2 %). Soak 1's xruns all fell in a load burst that hit both sides. Under
+   that load the on side counted more, which one burst a side can't attribute, and a loaded laptop wasn't re-tested.
 2. *Hypothesis 2 confirmed.* A note is judged ≈ 20 ms sooner (124 → 105 ms median, p90 130 → 109, and the spread
    tightens). The tuner's first right reading comes 13 ms sooner (90 → 77 ms). The judge costs about half the CPU,
    and the tuner under half. GuitarMood now hears through rigd's ears whenever it can, and the Python path stays as
@@ -7656,9 +7675,8 @@ on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The 
 - No guitar was played. The DI entered from `pw-play`, so the Scarlett's capture latency in pluck → judged is the
   bridge's model on both paths (2.5 Q and 1.5 Q). The 1 Q difference between them was checked on the same notes
   (0.1 ms), but not at the jack.
-- The machine was shared with sibling agents. The 512 xrun-free claim rests on the quiet blocks and phases (8 min of
-  the ears on the DI, 4 on silence). The ≥ 10 min soak with the DI throughout wasn't rerun after the loop fix,
-  because another agent's rigd bench held the rig.
+- The machine was shared with sibling agents. Soak 2 ran on a quiet laptop (load < 2.5). Whether the ears add xruns
+  under heavy load (soak 1's burst: 22 against 10 driver xruns) is not settled.
 - rigd ran `--silent`, so the playback side's xruns weren't exercised, as in D109.
 - The highway, wait mode and D111's games weren't run on the rig through the ears. Wait mode, wrap and restart (D109)
   run on both paths in `tests/test_live.py`.
