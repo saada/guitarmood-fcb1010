@@ -7688,4 +7688,5 @@ on-time note is judged ≈ 124 ms after the pluck, for ≈ 6.5 % of a core. The 
 filters; ears: the tap only while listened, the tuner at 110 Hz, the judge's onsets, heartbeats and clock).
 GuitarMood: the four bridge tests of D108/D109 (every note once, wrap, restart, wait mode) run on both paths. Further
 tests cover the fallback, a latency held across paths, rigd's onsets equal to Python's over the socket, and the tuner
-through the ears, per hop, and falling back. `pytest -n 6`: 1,061 passed on main with D110 and D111.
+through the ears, per hop, and falling back. GIG (D110) on the real Live: hold/finishPass and a whole song, count-in to result, on
+both paths. `pytest -n 6`: 1,064 passed on main with D110, D111 and D113.

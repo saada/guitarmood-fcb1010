@@ -113,6 +113,13 @@ class RigdEars:
             self.proc.wait(5)
 
 
+@pytest.fixture(params=["capture", "rigd"])
+def hearing(request):
+    """A bridge test on both paths (D112): the capture and worker (None), and rigd's ears (a RigdEars: the real
+    Rust detector)."""
+    return request.getfixturevalue("rigd_ears") if request.param == "rigd" else None
+
+
 @pytest.fixture
 def rigd_ears(tmp_path):
     """A RigdEars on a socket of the test's own; skipped without a built rigd."""

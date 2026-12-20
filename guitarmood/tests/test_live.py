@@ -401,12 +401,6 @@ def bridge_rig(monkeypatch, tmp_path, tab, a, first, b, synth_tab=None, rigd=Non
     return lv, pm, cap
 
 
-@pytest.fixture(params=["capture", "rigd"])
-def hearing(request):
-    """Each bridge test on both paths: the capture and worker, and rigd's ears (the real Rust detector)."""
-    return request.getfixturevalue("rigd_ears") if request.param == "rigd" else None
-
-
 def run_until(qapp, cond, timeout):
     end = time.monotonic() + timeout
     while time.monotonic() < end and not cond():
