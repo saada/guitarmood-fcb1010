@@ -78,8 +78,8 @@
    "abs_cents_median": 0.0,
    "abs_cents_max": 0.0,
    "abs_db_max": 0.0,
-   "cpu_s_per_audio_s_python": 0.1551,
-   "cpu_s_per_audio_s_rust": 0.0399
+   "cpu_s_per_audio_s_python": 0.0286,
+   "cpu_s_per_audio_s_rust": 0.0084
   },
   {
    "input": "di-palm-b.wav",
@@ -91,8 +91,8 @@
    "abs_cents_median": 0.0,
    "abs_cents_max": 0.0,
    "abs_db_max": 0.0,
-   "cpu_s_per_audio_s_python": 0.1908,
-   "cpu_s_per_audio_s_rust": 0.0575
+   "cpu_s_per_audio_s_python": 0.0302,
+   "cpu_s_per_audio_s_rust": 0.0092
   }
  ],
  "verdicts": {
@@ -133,11 +133,14 @@
   "same_decided_at": 2983,
   "both_read": 2382,
   "pitch_class_agrees": 2382,
-  "read_agrees": 2983
+  "read_agrees": 2983,
+  "over_45dbfs_python": 2927,
+  "over_45dbfs_rust": 2927,
+  "over_45dbfs_same_index": 2927
  },
  "cpu_s_per_audio_s": {
-  "python": 0.1027,
-  "rust": 0.0136,
+  "python": 0.0291,
+  "rust": 0.0055,
   "audio_s": 370.0
  }
 }

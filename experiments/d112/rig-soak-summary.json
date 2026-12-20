@@ -1,0 +1,2388 @@
+{
+ "q": 512,
+ "phase_s": 120,
+ "soak_s": 600,
+ "rigd": "/home/saada/Projects/fcb1010-biasfx2/.claude/worktrees/agent-a8c0d748a7988cfe9/rig-host/target/release/rigd",
+ "tab_notes": 263,
+ "loop_s": 62.48,
+ "di_s": 44.98,
+ "temp_start": 70.0,
+ "load1_start": 1.3740234375,
+ "started": "2026-12-19 20:25:32",
+ "fcb_port": "128:0",
+ "driver": "alsa_input.hw_USB_0",
+ "soak_on": {
+  "blocks": 10,
+  "seconds": 580.0,
+  "err": {
+   "alsa_input.hw_USB_0": 22,
+   "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+   "rigd-bus": 4,
+   "rigd-clean": 72,
+   "rigd-front": 0,
+   "rigd-harmony": 0,
+   "rigd-heavy": 27
+  },
+  "blocks_with_xruns": 2,
+  "quiet_blocks": 8,
+  "quiet_blocks_with_xruns": 0,
+  "rigd_cpu_pct_median": 81.6,
+  "ears_cpu_pct_median": 3.26,
+  "self_cpu_pct_median": 3.5549999999999997,
+  "bq_mean": {
+   "rigd-bus": 0.004,
+   "rigd-clean": 0.27,
+   "rigd-front": 0.011,
+   "rigd-harmony": 0.17,
+   "rigd-heavy": 0.204
+  }
+ },
+ "soak_off": {
+  "blocks": 10,
+  "seconds": 580.0,
+  "err": {
+   "alsa_input.hw_USB_0": 10,
+   "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+   "rigd-bus": 2,
+   "rigd-clean": 42,
+   "rigd-front": 0,
+   "rigd-harmony": 0,
+   "rigd-heavy": 25
+  },
+  "blocks_with_xruns": 2,
+  "quiet_blocks": 8,
+  "quiet_blocks_with_xruns": 0,
+  "rigd_cpu_pct_median": 78.3,
+  "ears_cpu_pct_median": 0.0,
+  "self_cpu_pct_median": 0.88,
+  "bq_mean": {
+   "rigd-bus": 0.004,
+   "rigd-clean": 0.272,
+   "rigd-front": 0.011,
+   "rigd-harmony": 0.166,
+   "rigd-heavy": 0.182
+  }
+ },
+ "preset_loads_logged": 122,
+ "switches": {
+  "pc": 122,
+  "cc": 121
+ },
+ "phases": [
+  {
+   "phase": "soak-on-0",
+   "load1_mean": 1.41,
+   "load1_max": 1.65,
+   "mhz_mean": 2459,
+   "seconds": 58.0,
+   "self_cpu_pct": 3.59,
+   "rigd_cpu_pct": 79.5,
+   "ears_thread_cpu_pct": 3.21,
+   "capture_pwrecord_cpu_pct": 0.29,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.002,
+    "rigd-clean": 0.222,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.159,
+    "rigd-heavy": 0.187
+   },
+   "dropped_chunks": 0,
+   "temp": 71.05,
+   "load1": 1.5517578125,
+   "judged_rust": 242,
+   "verdicts_rust": {
+    "hit": 242,
+    "early": 0,
+    "late": 0,
+    "wrong": 0,
+    "miss": 0
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 242,
+    "median": 106.2,
+    "p90": 109.3,
+    "max": 110.7
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1507,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-0",
+   "load1_mean": 1.56,
+   "load1_max": 1.83,
+   "mhz_mean": 2506,
+   "seconds": 58.0,
+   "self_cpu_pct": 1.05,
+   "rigd_cpu_pct": 76.6,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.38,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.002,
+    "rigd-clean": 0.234,
+    "rigd-front": 0.011,
+    "rigd-harmony": 0.131,
+    "rigd-heavy": 0.166
+   },
+   "dropped_chunks": 0,
+   "temp": 83.0,
+   "load1": 1.48974609375
+  },
+  {
+   "phase": "soak-on-1",
+   "load1_mean": 1.96,
+   "load1_max": 2.52,
+   "mhz_mean": 2832,
+   "seconds": 58.0,
+   "self_cpu_pct": 3.62,
+   "rigd_cpu_pct": 81.5,
+   "ears_thread_cpu_pct": 3.36,
+   "capture_pwrecord_cpu_pct": 0.34,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.001,
+    "rigd-clean": 0.219,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.124,
+    "rigd-heavy": 0.206
+   },
+   "dropped_chunks": 0,
+   "temp": 79.05,
+   "load1": 2.2060546875,
+   "judged_rust": 263,
+   "verdicts_rust": {
+    "hit": 237,
+    "early": 1,
+    "late": 12,
+    "wrong": 0,
+    "miss": 13
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 237,
+    "median": 107.2,
+    "p90": 109.2,
+    "max": 110.2
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 13,
+    "median": 209.1,
+    "p90": 215.3,
+    "max": 274.0
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1513,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-1",
+   "load1_mean": 2.05,
+   "load1_max": 2.41,
+   "mhz_mean": 2513,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.9,
+   "rigd_cpu_pct": 74.1,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.36,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.001,
+    "rigd-clean": 0.228,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.135,
+    "rigd-heavy": 0.172
+   },
+   "dropped_chunks": 0,
+   "temp": 80.0,
+   "load1": 1.79833984375
+  },
+  {
+   "phase": "soak-on-2",
+   "load1_mean": 2.03,
+   "load1_max": 2.23,
+   "mhz_mean": 2796,
+   "seconds": 58.0,
+   "self_cpu_pct": 3.6,
+   "rigd_cpu_pct": 85.4,
+   "ears_thread_cpu_pct": 3.45,
+   "capture_pwrecord_cpu_pct": 0.34,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.005,
+    "rigd-clean": 0.227,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.163,
+    "rigd-heavy": 0.188
+   },
+   "dropped_chunks": 0,
+   "temp": 83.0,
+   "load1": 1.86962890625,
+   "judged_rust": 263,
+   "verdicts_rust": {
+    "hit": 257,
+    "early": 0,
+    "late": 4,
+    "wrong": 0,
+    "miss": 2
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 257,
+    "median": 104.5,
+    "p90": 109.1,
+    "max": 110.0
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 4,
+    "median": 204.6,
+    "p90": 209.9,
+    "max": 215.1
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1510,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-2",
+   "load1_mean": 1.91,
+   "load1_max": 2.42,
+   "mhz_mean": 2565,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.84,
+   "rigd_cpu_pct": 78.6,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.36,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.003,
+    "rigd-clean": 0.263,
+    "rigd-front": 0.011,
+    "rigd-harmony": 0.157,
+    "rigd-heavy": 0.158
+   },
+   "dropped_chunks": 0,
+   "temp": 78.05,
+   "load1": 2.1123046875
+  },
+  {
+   "phase": "soak-on-3",
+   "load1_mean": 2.52,
+   "load1_max": 2.88,
+   "mhz_mean": 2679,
+   "seconds": 58.0,
+   "self_cpu_pct": 3.52,
+   "rigd_cpu_pct": 83.4,
+   "ears_thread_cpu_pct": 3.31,
+   "capture_pwrecord_cpu_pct": 0.33,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.004,
+    "rigd-clean": 0.251,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.162,
+    "rigd-heavy": 0.161
+   },
+   "dropped_chunks": 0,
+   "temp": 87.0,
+   "load1": 2.8447265625,
+   "judged_rust": 263,
+   "verdicts_rust": {
+    "hit": 238,
+    "early": 2,
+    "late": 11,
+    "wrong": 0,
+    "miss": 12
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 238,
+    "median": 104.4,
+    "p90": 109.1,
+    "max": 109.9
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 13,
+    "median": 209.7,
+    "p90": 231.7,
+    "max": 278.8
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1510,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-3",
+   "load1_mean": 2.57,
+   "load1_max": 2.92,
+   "mhz_mean": 2550,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.86,
+   "rigd_cpu_pct": 86.1,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.31,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.004,
+    "rigd-clean": 0.259,
+    "rigd-front": 0.011,
+    "rigd-harmony": 0.17,
+    "rigd-heavy": 0.176
+   },
+   "dropped_chunks": 0,
+   "temp": 71.05,
+   "load1": 2.34765625
+  },
+  {
+   "phase": "soak-on-4",
+   "load1_mean": 3.45,
+   "load1_max": 5.42,
+   "mhz_mean": 2508,
+   "seconds": 58.0,
+   "self_cpu_pct": 4.96,
+   "rigd_cpu_pct": 136.6,
+   "ears_thread_cpu_pct": 5.07,
+   "capture_pwrecord_cpu_pct": 0.34,
+   "err": {
+    "alsa_input.hw_USB_0": 19,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 4,
+    "rigd-clean": 48,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 27
+   },
+   "bq": {
+    "rigd-bus": 0.009,
+    "rigd-clean": 0.414,
+    "rigd-front": 0.016,
+    "rigd-harmony": 0.271,
+    "rigd-heavy": 0.326
+   },
+   "dropped_chunks": 0,
+   "temp": 70.05,
+   "load1": 5.62744140625,
+   "judged_rust": 263,
+   "verdicts_rust": {
+    "hit": 258,
+    "early": 0,
+    "late": 3,
+    "wrong": 0,
+    "miss": 2
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 258,
+    "median": 107.2,
+    "p90": 109.6,
+    "max": 113.4
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 3,
+    "median": 209.6,
+    "p90": 209.6,
+    "max": 215.0
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1508,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-4",
+   "load1_mean": 7.55,
+   "load1_max": 9.02,
+   "mhz_mean": 2197,
+   "seconds": 58.0,
+   "self_cpu_pct": 1.09,
+   "rigd_cpu_pct": 160.2,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.33,
+   "err": {
+    "alsa_input.hw_USB_0": 9,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 2,
+    "rigd-clean": 35,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 25
+   },
+   "bq": {
+    "rigd-bus": 0.01,
+    "rigd-clean": 0.492,
+    "rigd-front": 0.018,
+    "rigd-harmony": 0.307,
+    "rigd-heavy": 0.325
+   },
+   "dropped_chunks": 0,
+   "temp": 68.05,
+   "load1": 8.775390625
+  },
+  {
+   "phase": "soak-on-5",
+   "load1_mean": 7.46,
+   "load1_max": 8.78,
+   "mhz_mean": 2545,
+   "seconds": 58.0,
+   "self_cpu_pct": 4.47,
+   "rigd_cpu_pct": 133.9,
+   "ears_thread_cpu_pct": 4.22,
+   "capture_pwrecord_cpu_pct": 0.31,
+   "err": {
+    "alsa_input.hw_USB_0": 3,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 24,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.009,
+    "rigd-clean": 0.454,
+    "rigd-front": 0.016,
+    "rigd-harmony": 0.214,
+    "rigd-heavy": 0.289
+   },
+   "dropped_chunks": 0,
+   "temp": 69.05,
+   "load1": 8.14306640625,
+   "judged_rust": 263,
+   "verdicts_rust": {
+    "hit": 189,
+    "early": 2,
+    "late": 12,
+    "wrong": 0,
+    "miss": 60
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 189,
+    "median": 104.9,
+    "p90": 109.5,
+    "max": 110.7
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 14,
+    "median": 210.6,
+    "p90": 216.1,
+    "max": 272.9
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1506,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-5",
+   "load1_mean": 5.57,
+   "load1_max": 8.14,
+   "mhz_mean": 2386,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.86,
+   "rigd_cpu_pct": 85.3,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.33,
+   "err": {
+    "alsa_input.hw_USB_0": 1,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 7,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.005,
+    "rigd-clean": 0.284,
+    "rigd-front": 0.011,
+    "rigd-harmony": 0.168,
+    "rigd-heavy": 0.158
+   },
+   "dropped_chunks": 0,
+   "temp": 79.0,
+   "load1": 3.72607421875
+  },
+  {
+   "phase": "soak-on-6",
+   "load1_mean": 3.09,
+   "load1_max": 3.77,
+   "mhz_mean": 2509,
+   "seconds": 58.0,
+   "self_cpu_pct": 2.9,
+   "rigd_cpu_pct": 77.2,
+   "ears_thread_cpu_pct": 2.0,
+   "capture_pwrecord_cpu_pct": 0.26,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.003,
+    "rigd-clean": 0.195,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.158,
+    "rigd-heavy": 0.164
+   },
+   "dropped_chunks": 0,
+   "temp": 75.0,
+   "load1": 2.6875,
+   "judged_rust": 252,
+   "verdicts_rust": {
+    "hit": 0,
+    "early": 0,
+    "late": 0,
+    "wrong": 0,
+    "miss": 252
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1454,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-6",
+   "load1_mean": 2.24,
+   "load1_max": 2.63,
+   "mhz_mean": 2450,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.91,
+   "rigd_cpu_pct": 78.0,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.26,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.002,
+    "rigd-clean": 0.264,
+    "rigd-front": 0.011,
+    "rigd-harmony": 0.163,
+    "rigd-heavy": 0.15
+   },
+   "dropped_chunks": 0,
+   "temp": 79.0,
+   "load1": 1.900390625
+  },
+  {
+   "phase": "soak-on-7",
+   "load1_mean": 1.74,
+   "load1_max": 1.97,
+   "mhz_mean": 2351,
+   "seconds": 58.0,
+   "self_cpu_pct": 3.03,
+   "rigd_cpu_pct": 81.7,
+   "ears_thread_cpu_pct": 2.03,
+   "capture_pwrecord_cpu_pct": 0.22,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.002,
+    "rigd-clean": 0.244,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.16,
+    "rigd-heavy": 0.161
+   },
+   "dropped_chunks": 0,
+   "temp": 71.0,
+   "load1": 1.67431640625,
+   "judged_rust": 240,
+   "verdicts_rust": {
+    "hit": 0,
+    "early": 0,
+    "late": 0,
+    "wrong": 0,
+    "miss": 240
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1454,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-7",
+   "load1_mean": 1.76,
+   "load1_max": 2.02,
+   "mhz_mean": 2380,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.86,
+   "rigd_cpu_pct": 77.8,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.31,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.003,
+    "rigd-clean": 0.226,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.156,
+    "rigd-heavy": 0.197
+   },
+   "dropped_chunks": 0,
+   "temp": 69.05,
+   "load1": 1.7529296875
+  },
+  {
+   "phase": "soak-on-8",
+   "load1_mean": 1.58,
+   "load1_max": 1.77,
+   "mhz_mean": 2405,
+   "seconds": 58.0,
+   "self_cpu_pct": 2.84,
+   "rigd_cpu_pct": 79.3,
+   "ears_thread_cpu_pct": 1.98,
+   "capture_pwrecord_cpu_pct": 0.33,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.003,
+    "rigd-clean": 0.247,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.132,
+    "rigd-heavy": 0.172
+   },
+   "dropped_chunks": 0,
+   "temp": 71.0,
+   "load1": 1.66455078125,
+   "judged_rust": 239,
+   "verdicts_rust": {
+    "hit": 0,
+    "early": 0,
+    "late": 0,
+    "wrong": 0,
+    "miss": 239
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1454,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-8",
+   "load1_mean": 1.47,
+   "load1_max": 1.61,
+   "mhz_mean": 2418,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.9,
+   "rigd_cpu_pct": 72.9,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.28,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.005,
+    "rigd-clean": 0.201,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.121,
+    "rigd-heavy": 0.182
+   },
+   "dropped_chunks": 0,
+   "temp": 72.0,
+   "load1": 1.2646484375
+  },
+  {
+   "phase": "soak-on-9",
+   "load1_mean": 1.64,
+   "load1_max": 1.93,
+   "mhz_mean": 2507,
+   "seconds": 58.0,
+   "self_cpu_pct": 3.02,
+   "rigd_cpu_pct": 78.3,
+   "ears_thread_cpu_pct": 2.0,
+   "capture_pwrecord_cpu_pct": 0.29,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.005,
+    "rigd-clean": 0.223,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.156,
+    "rigd-heavy": 0.183
+   },
+   "dropped_chunks": 0,
+   "temp": 72.05,
+   "load1": 1.5830078125,
+   "judged_rust": 246,
+   "verdicts_rust": {
+    "hit": 0,
+    "early": 0,
+    "late": 0,
+    "wrong": 0,
+    "miss": 246
+   },
+   "pluck_to_judged_ms_hit_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "pluck_to_judged_ms_early_late_rust": {
+    "n": 0,
+    "median": null,
+    "p90": null,
+    "max": null
+   },
+   "latency_ms_rust": 5.7,
+   "calibrated_rust": false,
+   "tuner_readings_rust": 1454,
+   "tuner_source_rust": "rigd"
+  },
+  {
+   "phase": "soak-off-9",
+   "load1_mean": 1.43,
+   "load1_max": 1.65,
+   "mhz_mean": 2466,
+   "seconds": 58.0,
+   "self_cpu_pct": 0.86,
+   "rigd_cpu_pct": 79.4,
+   "ears_thread_cpu_pct": 0.0,
+   "capture_pwrecord_cpu_pct": 0.28,
+   "err": {
+    "alsa_input.hw_USB_0": 0,
+    "alsa_output.usb-Focusrite_Scarlett_2i2_USB_Y87FWJD9C87DEF-00.HiFi__Line__sink": 0,
+    "rigd-bus": 0,
+    "rigd-clean": 0,
+    "rigd-front": 0,
+    "rigd-harmony": 0,
+    "rigd-heavy": 0
+   },
+   "bq": {
+    "rigd-bus": 0.005,
+    "rigd-clean": 0.27,
+    "rigd-front": 0.01,
+    "rigd-harmony": 0.153,
+    "rigd-heavy": 0.141
+   },
+   "dropped_chunks": 0,
+   "temp": 70.05,
+   "load1": 1.4794921875
+  }
+ ],
+ "judged_csv": {},
+ "journal_xrun_lines": 0,
+ "thermal": [
+  [
+   5.0,
+   65.0,
+   3583,
+   1.42431640625
+  ],
+  [
+   10.0,
+   64.05,
+   3467,
+   1.39013671875
+  ],
+  [
+   15.0,
+   68.0,
+   3763,
+   1.27880859375
+  ],
+  [
+   20.0,
+   66.05,
+   3682,
+   1.25634765625
+  ],
+  [
+   25.0,
+   69.0,
+   3294,
+   1.2353515625
+  ],
+  [
+   30.0,
+   69.05,
+   3675,
+   1.6171875
+  ],
+  [
+   35.1,
+   70.0,
+   3950,
+   1.4873046875
+  ],
+  [
+   40.1,
+   74.0,
+   2309,
+   1.4482421875
+  ],
+  [
+   45.1,
+   70.05,
+   3767,
+   1.412109375
+  ],
+  [
+   50.1,
+   70.05,
+   2712,
+   1.298828125
+  ],
+  [
+   55.1,
+   72.0,
+   3639,
+   1.2744140625
+  ],
+  [
+   60.1,
+   72.05,
+   3658,
+   1.65283203125
+  ],
+  [
+   65.1,
+   73.05,
+   3528,
+   1.60009765625
+  ],
+  [
+   70.1,
+   86.0,
+   3666,
+   1.5517578125
+  ],
+  [
+   75.1,
+   71.05,
+   3827,
+   1.50732421875
+  ],
+  [
+   80.1,
+   72.0,
+   3819,
+   1.546875
+  ],
+  [
+   85.2,
+   78.0,
+   2827,
+   1.4228515625
+  ],
+  [
+   90.2,
+   72.05,
+   3730,
+   1.46923828125
+  ],
+  [
+   95.2,
+   92.0,
+   3228,
+   1.83251953125
+  ],
+  [
+   100.2,
+   78.05,
+   3210,
+   1.765625
+  ],
+  [
+   105.2,
+   74.05,
+   3286,
+   1.6240234375
+  ],
+  [
+   110.2,
+   75.0,
+   3185,
+   1.57373046875
+  ],
+  [
+   115.2,
+   74.0,
+   3659,
+   1.52734375
+  ],
+  [
+   120.2,
+   73.05,
+   3228,
+   1.40478515625
+  ],
+  [
+   125.2,
+   71.05,
+   2176,
+   1.53271484375
+  ],
+  [
+   130.2,
+   76.0,
+   2484,
+   1.48974609375
+  ],
+  [
+   135.2,
+   87.0,
+   3552,
+   1.4501953125
+  ],
+  [
+   140.3,
+   74.05,
+   3219,
+   1.49462890625
+  ],
+  [
+   145.3,
+   76.0,
+   3642,
+   1.37451171875
+  ],
+  [
+   150.3,
+   76.05,
+   3732,
+   1.5849609375
+  ],
+  [
+   155.3,
+   92.0,
+   3852,
+   1.69873046875
+  ],
+  [
+   160.3,
+   86.05,
+   3533,
+   2.20361328125
+  ],
+  [
+   165.3,
+   88.05,
+   3636,
+   2.10693359375
+  ],
+  [
+   170.3,
+   97.0,
+   3650,
+   2.2587890625
+  ],
+  [
+   175.3,
+   98.0,
+   3976,
+   2.478515625
+  ],
+  [
+   180.3,
+   97.0,
+   3716,
+   2.5205078125
+  ],
+  [
+   185.3,
+   92.05,
+   3551,
+   2.3984375
+  ],
+  [
+   190.4,
+   88.0,
+   3408,
+   2.2060546875
+  ],
+  [
+   195.4,
+   78.05,
+   3727,
+   2.27001953125
+  ],
+  [
+   200.4,
+   77.05,
+   3686,
+   2.087890625
+  ],
+  [
+   205.4,
+   75.05,
+   3434,
+   1.92041015625
+  ],
+  [
+   210.4,
+   76.0,
+   2706,
+   1.92724609375
+  ],
+  [
+   215.4,
+   77.05,
+   3641,
+   1.93310546875
+  ],
+  [
+   220.4,
+   80.05,
+   2544,
+   1.9384765625
+  ],
+  [
+   225.4,
+   77.05,
+   3136,
+   2.18408203125
+  ],
+  [
+   230.4,
+   76.0,
+   3868,
+   2.40966796875
+  ],
+  [
+   235.4,
+   80.0,
+   2478,
+   2.21630859375
+  ],
+  [
+   240.5,
+   75.05,
+   3097,
+   2.03857421875
+  ],
+  [
+   245.5,
+   73.05,
+   3119,
+   1.955078125
+  ],
+  [
+   250.5,
+   84.0,
+   3148,
+   1.79833984375
+  ],
+  [
+   255.5,
+   95.0,
+   3942,
+   1.89501953125
+  ],
+  [
+   260.5,
+   95.0,
+   3741,
+   1.98388671875
+  ],
+  [
+   265.5,
+   93.05,
+   3305,
+   1.9853515625
+  ],
+  [
+   270.5,
+   96.0,
+   3840,
+   2.22705078125
+  ],
+  [
+   275.5,
+   97.0,
+   3836,
+   2.12841796875
+  ],
+  [
+   280.5,
+   101.0,
+   3175,
+   2.03759765625
+  ],
+  [
+   285.5,
+   92.05,
+   3426,
+   2.0341796875
+  ],
+  [
+   290.6,
+   87.05,
+   3653,
+   2.19189453125
+  ],
+  [
+   295.6,
+   79.0,
+   3100,
+   2.01611328125
+  ],
+  [
+   300.6,
+   76.05,
+   3446,
+   2.0146484375
+  ],
+  [
+   305.6,
+   87.0,
+   3891,
+   1.93310546875
+  ],
+  [
+   310.6,
+   90.0,
+   3277,
+   1.85791015625
+  ],
+  [
+   315.6,
+   84.0,
+   3789,
+   1.86962890625
+  ],
+  [
+   320.6,
+   81.0,
+   2977,
+   1.7998046875
+  ],
+  [
+   325.6,
+   79.05,
+   2991,
+   1.81591796875
+  ],
+  [
+   330.6,
+   76.05,
+   3431,
+   1.67041015625
+  ],
+  [
+   335.6,
+   80.0,
+   3387,
+   1.61669921875
+  ],
+  [
+   340.7,
+   79.05,
+   3248,
+   1.6474609375
+  ],
+  [
+   345.7,
+   95.0,
+   3950,
+   1.51513671875
+  ],
+  [
+   350.7,
+   88.0,
+   3341,
+   1.79443359375
+  ],
+  [
+   355.7,
+   96.0,
+   3705,
+   2.37158203125
+  ],
+  [
+   360.7,
+   88.05,
+   3551,
+   2.42236328125
+  ],
+  [
+   365.7,
+   84.05,
+   3422,
+   2.22802734375
+  ],
+  [
+   370.7,
+   81.05,
+   3112,
+   2.20947265625
+  ],
+  [
+   375.7,
+   77.05,
+   3567,
+   2.1123046875
+  ],
+  [
+   380.7,
+   93.0,
+   4002,
+   1.94287109375
+  ],
+  [
+   385.7,
+   82.05,
+   3769,
+   2.02783203125
+  ],
+  [
+   390.8,
+   97.0,
+   3924,
+   2.42626953125
+  ],
+  [
+   395.8,
+   88.05,
+   2455,
+   2.39208984375
+  ],
+  [
+   400.8,
+   93.0,
+   3843,
+   2.44091796875
+  ],
+  [
+   405.8,
+   94.05,
+   3480,
+   2.80615234375
+  ],
+  [
+   410.8,
+   94.05,
+   3477,
+   2.6611328125
+  ],
+  [
+   415.8,
+   84.05,
+   4031,
+   2.60791015625
+  ],
+  [
+   420.8,
+   81.0,
+   3469,
+   2.8798828125
+  ],
+  [
+   425.8,
+   77.05,
+   3657,
+   2.72900390625
+  ],
+  [
+   430.8,
+   79.0,
+   3475,
+   2.8310546875
+  ],
+  [
+   435.8,
+   89.0,
+   3540,
+   2.8447265625
+  ],
+  [
+   440.8,
+   90.05,
+   3297,
+   2.77685546875
+  ],
+  [
+   445.9,
+   93.0,
+   3637,
+   2.63427734375
+  ],
+  [
+   450.9,
+   97.0,
+   3706,
+   2.82373046875
+  ],
+  [
+   455.9,
+   96.0,
+   3837,
+   2.91796875
+  ],
+  [
+   460.9,
+   97.0,
+   3567,
+   2.68408203125
+  ],
+  [
+   465.9,
+   101.0,
+   3461,
+   2.46875
+  ],
+  [
+   470.9,
+   81.05,
+   3835,
+   2.43115234375
+  ],
+  [
+   475.9,
+   82.0,
+   3014,
+   2.236328125
+  ],
+  [
+   480.9,
+   78.05,
+   3481,
+   2.21728515625
+  ],
+  [
+   485.9,
+   81.05,
+   2388,
+   2.6005859375
+  ],
+  [
+   490.9,
+   80.05,
+   2876,
+   2.55224609375
+  ],
+  [
+   496.0,
+   71.05,
+   3260,
+   2.34765625
+  ],
+  [
+   501.0,
+   72.0,
+   2588,
+   2.2392578125
+  ],
+  [
+   506.0,
+   71.0,
+   3574,
+   2.30029296875
+  ],
+  [
+   511.0,
+   91.0,
+   3719,
+   2.11572265625
+  ],
+  [
+   516.0,
+   95.0,
+   3891,
+   2.58740234375
+  ],
+  [
+   521.0,
+   97.05,
+   3777,
+   3.10107421875
+  ],
+  [
+   526.0,
+   101.0,
+   3409,
+   3.0927734375
+  ],
+  [
+   531.0,
+   98.05,
+   3656,
+   3.24560546875
+  ],
+  [
+   536.0,
+   94.05,
+   1485,
+   3.38623046875
+  ],
+  [
+   541.0,
+   81.05,
+   1694,
+   4.15625
+  ],
+  [
+   546.0,
+   74.05,
+   1266,
+   4.78466796875
+  ],
+  [
+   551.1,
+   72.05,
+   1696,
+   5.28271484375
+  ],
+  [
+   556.1,
+   70.05,
+   1767,
+   5.42041015625
+  ],
+  [
+   561.1,
+   69.05,
+   1600,
+   5.62744140625
+  ],
+  [
+   566.1,
+   69.05,
+   1700,
+   6.05810546875
+  ],
+  [
+   571.1,
+   67.05,
+   1756,
+   6.2939453125
+  ],
+  [
+   576.2,
+   67.05,
+   1780,
+   6.8310546875
+  ],
+  [
+   581.2,
+   87.0,
+   3873,
+   7.2451171875
+  ],
+  [
+   586.2,
+   92.0,
+   3733,
+   8.2666015625
+  ],
+  [
+   591.2,
+   95.0,
+   3300,
+   7.9248046875
+  ],
+  [
+   596.2,
+   94.05,
+   1433,
+   7.93115234375
+  ],
+  [
+   601.2,
+   81.05,
+   1857,
+   8.09716796875
+  ],
+  [
+   606.2,
+   73.05,
+   1933,
+   8.00927734375
+  ],
+  [
+   611.3,
+   71.05,
+   1747,
+   8.4091796875
+  ],
+  [
+   616.3,
+   69.05,
+   2136,
+   9.01708984375
+  ],
+  [
+   621.3,
+   68.05,
+   1732,
+   8.775390625
+  ],
+  [
+   626.3,
+   67.05,
+   1762,
+   8.392578125
+  ],
+  [
+   631.3,
+   93.0,
+   3915,
+   8.04052734375
+  ],
+  [
+   636.3,
+   95.0,
+   3773,
+   7.796875
+  ],
+  [
+   641.4,
+   100.0,
+   3760,
+   7.25244140625
+  ],
+  [
+   646.4,
+   98.05,
+   3833,
+   7.47265625
+  ],
+  [
+   651.4,
+   98.05,
+   3886,
+   7.59521484375
+  ],
+  [
+   656.4,
+   95.05,
+   1962,
+   7.14697265625
+  ],
+  [
+   661.4,
+   81.05,
+   1800,
+   6.814453125
+  ],
+  [
+   666.4,
+   74.05,
+   2167,
+   6.98974609375
+  ],
+  [
+   671.4,
+   71.05,
+   2100,
+   6.58984375
+  ],
+  [
+   676.4,
+   70.05,
+   1855,
+   7.0234375
+  ],
+  [
+   681.4,
+   69.05,
+   1922,
+   8.14306640625
+  ],
+  [
+   686.5,
+   68.05,
+   2593,
+   7.73095703125
+  ],
+  [
+   691.5,
+   78.0,
+   3798,
+   7.19189453125
+  ],
+  [
+   696.5,
+   73.0,
+   3392,
+   6.61572265625
+  ],
+  [
+   701.5,
+   71.05,
+   3857,
+   6.0859375
+  ],
+  [
+   706.5,
+   71.0,
+   3792,
+   5.75830078125
+  ],
+  [
+   711.5,
+   70.0,
+   3051,
+   5.296875
+  ],
+  [
+   716.5,
+   75.0,
+   4036,
+   5.353515625
+  ],
+  [
+   721.5,
+   74.0,
+   2696,
+   5.0048828125
+  ],
+  [
+   726.5,
+   69.05,
+   3968,
+   4.68408203125
+  ],
+  [
+   731.5,
+   79.0,
+   3119,
+   4.30859375
+  ],
+  [
+   736.5,
+   72.0,
+   3646,
+   3.96337890625
+  ],
+  [
+   741.6,
+   74.0,
+   2928,
+   3.72607421875
+  ],
+  [
+   746.6,
+   76.0,
+   1926,
+   3.748046875
+  ],
+  [
+   751.6,
+   71.05,
+   3548,
+   3.7685546875
+  ],
+  [
+   756.6,
+   72.0,
+   2398,
+   3.46630859375
+  ],
+  [
+   761.6,
+   75.0,
+   2700,
+   3.3486328125
+  ],
+  [
+   766.6,
+   71.0,
+   3760,
+   3.16015625
+  ],
+  [
+   771.6,
+   72.0,
+   2996,
+   2.90673828125
+  ],
+  [
+   776.6,
+   76.0,
+   3444,
+   2.75390625
+  ],
+  [
+   781.6,
+   72.0,
+   3734,
+   2.93408203125
+  ],
+  [
+   786.6,
+   73.0,
+   2365,
+   2.85888671875
+  ],
+  [
+   791.6,
+   70.05,
+   3460,
+   2.7099609375
+  ],
+  [
+   796.7,
+   71.0,
+   3524,
+   2.57275390625
+  ],
+  [
+   801.7,
+   70.0,
+   3884,
+   2.6875
+  ],
+  [
+   806.7,
+   70.0,
+   3164,
+   2.55224609375
+  ],
+  [
+   811.7,
+   78.0,
+   3398,
+   2.427734375
+  ],
+  [
+   816.7,
+   77.0,
+   2810,
+   2.6337890625
+  ],
+  [
+   821.7,
+   72.05,
+   3430,
+   2.4228515625
+  ],
+  [
+   826.7,
+   71.05,
+   3819,
+   2.388671875
+  ],
+  [
+   831.7,
+   74.0,
+   3825,
+   2.197265625
+  ],
+  [
+   836.7,
+   70.05,
+   3201,
+   2.10107421875
+  ],
+  [
+   841.7,
+   72.0,
+   3960,
+   1.9326171875
+  ],
+  [
+   846.8,
+   76.0,
+   3658,
+   2.3388671875
+  ],
+  [
+   851.8,
+   71.05,
+   3345,
+   2.1513671875
+  ],
+  [
+   856.8,
+   73.0,
+   2962,
+   1.97900390625
+  ],
+  [
+   861.8,
+   74.0,
+   3458,
+   1.900390625
+  ],
+  [
+   866.8,
+   88.0,
+   3669,
+   1.828125
+  ],
+  [
+   871.8,
+   69.05,
+   3858,
+   1.76171875
+  ],
+  [
+   876.8,
+   74.0,
+   3058,
+   1.62060546875
+  ],
+  [
+   881.8,
+   76.0,
+   2758,
+   1.9716796875
+  ],
+  [
+   886.8,
+   83.0,
+   3915,
+   1.8134765625
+  ],
+  [
+   891.8,
+   71.0,
+   3095,
+   1.66796875
+  ],
+  [
+   896.9,
+   73.0,
+   4053,
+   1.69482421875
+  ],
+  [
+   901.9,
+   70.05,
+   3114,
+   1.63916015625
+  ],
+  [
+   906.9,
+   70.05,
+   3518,
+   1.587890625
+  ],
+  [
+   911.9,
+   69.05,
+   2276,
+   1.62109375
+  ],
+  [
+   916.9,
+   70.05,
+   4030,
+   1.89208984375
+  ],
+  [
+   921.9,
+   74.0,
+   3436,
+   1.8203125
+  ],
+  [
+   926.9,
+   68.05,
+   2165,
+   1.67431640625
+  ],
+  [
+   931.9,
+   68.05,
+   3501,
+   1.70068359375
+  ],
+  [
+   936.9,
+   73.0,
+   2079,
+   1.64453125
+  ],
+  [
+   941.9,
+   69.05,
+   3510,
+   1.67333984375
+  ],
+  [
+   947.0,
+   70.05,
+   3498,
+   2.02001953125
+  ],
+  [
+   952.0,
+   71.05,
+   2875,
+   1.93798828125
+  ],
+  [
+   957.0,
+   69.05,
+   3586,
+   1.86279296875
+  ],
+  [
+   962.0,
+   68.05,
+   3560,
+   1.79345703125
+  ],
+  [
+   967.0,
+   69.05,
+   3359,
+   1.6494140625
+  ],
+  [
+   972.0,
+   69.05,
+   3642,
+   1.59716796875
+  ],
+  [
+   977.0,
+   74.0,
+   3251,
+   1.54931640625
+  ],
+  [
+   982.0,
+   75.0,
+   3155,
+   1.90576171875
+  ],
+  [
+   987.0,
+   69.05,
+   3606,
+   1.7529296875
+  ],
+  [
+   992.0,
+   74.0,
+   2683,
+   1.77294921875
+  ],
+  [
+   997.1,
+   79.0,
+   3859,
+   1.7109375
+  ],
+  [
+   1002.1,
+   69.05,
+   3040,
+   1.65380859375
+  ],
+  [
+   1007.1,
+   70.0,
+   3063,
+   1.681640625
+  ],
+  [
+   1012.1,
+   68.05,
+   3634,
+   1.546875
+  ],
+  [
+   1017.1,
+   69.05,
+   3867,
+   1.66357421875
+  ],
+  [
+   1022.1,
+   72.0,
+   3362,
+   1.6103515625
+  ],
+  [
+   1027.1,
+   69.0,
+   3773,
+   1.48095703125
+  ],
+  [
+   1032.1,
+   73.0,
+   2665,
+   1.4423828125
+  ],
+  [
+   1037.1,
+   71.0,
+   3701,
+   1.32666015625
+  ],
+  [
+   1042.1,
+   69.05,
+   3905,
+   1.4609375
+  ],
+  [
+   1047.1,
+   73.0,
+   3246,
+   1.66455078125
+  ],
+  [
+   1052.2,
+   73.0,
+   3346,
+   1.611328125
+  ],
+  [
+   1057.2,
+   69.05,
+   3770,
+   1.56201171875
+  ],
+  [
+   1062.2,
+   73.0,
+   3037,
+   1.5166015625
+  ],
+  [
+   1067.2,
+   73.0,
+   3440,
+   1.5556640625
+  ],
+  [
+   1072.2,
+   69.05,
+   3706,
+   1.4306640625
+  ],
+  [
+   1077.2,
+   67.05,
+   3790,
+   1.39599609375
+  ],
+  [
+   1082.2,
+   74.0,
+   2162,
+   1.44482421875
+  ],
+  [
+   1087.2,
+   70.0,
+   3350,
+   1.48974609375
+  ],
+  [
+   1092.2,
+   68.05,
+   3584,
+   1.53076171875
+  ],
+  [
+   1097.2,
+   73.0,
+   3233,
+   1.40771484375
+  ],
+  [
+   1102.3,
+   69.05,
+   3395,
+   1.375
+  ],
+  [
+   1107.3,
+   74.0,
+   3363,
+   1.2646484375
+  ],
+  [
+   1112.3,
+   68.05,
+   3249,
+   1.64404296875
+  ],
+  [
+   1117.3,
+   68.05,
+   3618,
+   1.59228515625
+  ],
+  [
+   1122.3,
+   71.0,
+   3311,
+   1.46435546875
+  ],
+  [
+   1127.3,
+   70.0,
+   2700,
+   1.4267578125
+  ],
+  [
+   1132.3,
+   71.0,
+   3470,
+   1.392578125
+  ],
+  [
+   1137.3,
+   90.0,
+   3461,
+   1.36083984375
+  ],
+  [
+   1142.3,
+   74.05,
+   3839,
+   1.65234375
+  ],
+  [
+   1147.3,
+   75.0,
+   2393,
+   1.9208984375
+  ],
+  [
+   1152.4,
+   72.05,
+   3146,
+   1.92724609375
+  ],
+  [
+   1157.4,
+   71.05,
+   3009,
+   1.8525390625
+  ],
+  [
+   1162.4,
+   75.0,
+   3275,
+   1.7841796875
+  ],
+  [
+   1167.4,
+   73.0,
+   3779,
+   1.72119140625
+  ],
+  [
+   1172.4,
+   72.05,
+   3720,
+   1.5830078125
+  ],
+  [
+   1177.4,
+   77.0,
+   3093,
+   1.61669921875
+  ],
+  [
+   1182.4,
+   71.05,
+   3387,
+   1.48681640625
+  ],
+  [
+   1187.4,
+   72.05,
+   3106,
+   1.44775390625
+  ],
+  [
+   1192.4,
+   72.05,
+   3696,
+   1.33154296875
+  ],
+  [
+   1197.4,
+   73.05,
+   3374,
+   1.3046875
+  ],
+  [
+   1202.4,
+   72.05,
+   2582,
+   1.2001953125
+  ],
+  [
+   1207.5,
+   71.05,
+   3519,
+   1.10400390625
+  ],
+  [
+   1212.5,
+   72.0,
+   2871,
+   1.576171875
+  ],
+  [
+   1217.5,
+   70.05,
+   3340,
+   1.44970703125
+  ],
+  [
+   1222.5,
+   71.05,
+   3805,
+   1.654296875
+  ],
+  [
+   1227.5,
+   71.0,
+   3591,
+   1.521484375
+  ]
+ ],
+ "temp_end": 76.0
+}
