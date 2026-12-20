@@ -390,13 +390,12 @@ def test_the_live_judge_holds_through_a_pause_and_finishes_the_song_as_one_pass(
     assert ahead and ahead <= {e["id"] for e in mine if e["verdict"] == "miss"}
 
 
-def test_the_minigames_slot_takes_cards_and_says_which_was_picked(qapp, tmp_path):
-    gig, _, _ = make_gig(tmp_path, synth_view(10))
-    picked = []
-    gig.minigamePicked.connect(picked.append)
-    assert gig.minigames == []
-    gig.setMinigames([{"id": "chords", "title": "Chord rush", "subtitle": "SIMULATED"}, {"title": "no id: dropped"}])
-    assert [c["id"] for c in gig.minigames] == ["chords"]
-    gig.pickMinigame("nope")
-    gig.pickMinigame("chords")
-    assert picked == ["chords"]
+def test_the_song_list_shows_the_mini_games_and_opens_their_one_page():
+    """D110 × D111: GIG's song list carries the mini-games as their own cards (MiniGameCard, games.state.games); a card
+    opens the one mini-games page on that game (Main.qml), so there is one place a game starts from."""
+    qml = Path(__file__).resolve().parents[1] / "src/guitarmood/qml"
+    view = (qml / "GigView.qml").read_text()
+    assert "MiniGameCard" in view and "games.state.games" in view and "mgRep.count" in view
+    main = (qml / "Main.qml").read_text()
+    assert 'function onMinigamePicked(id) { if (typeof games !== "undefined" && games) games.pick(id); win.open("games") }' in main
+    assert "win.gamesRound" in main and '(win.mode === "gig" && win.page === "")' in main  # GIG's strip is compact too

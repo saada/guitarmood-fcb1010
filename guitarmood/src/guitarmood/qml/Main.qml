@@ -1007,9 +1007,9 @@ Window {
                     visible: active && win.mode === "gig" && win.page === ""
                     source: views.gig ? "GigView.qml" : ""
                 }
-                Connections {  // the minigames row (agent M, D111): a card pressed goes to the gig bridge's minigamePicked
+                Connections {  // GIG's mini-games row (D110, D111's cards): the one mini-games page, on the game picked
                     target: gigLoader.item; ignoreUnknownSignals: true
-                    function onMinigamePicked(id) { gig.pickMinigame(id) }
+                    function onMinigamePicked(id) { if (typeof games !== "undefined" && games) games.pick(id); win.open("games") }
                 }
 
                 // ------------------------------------------------ TONE: agent H's ToneView when it's there; else the pedalboard over VIBE

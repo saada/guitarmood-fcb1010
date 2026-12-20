@@ -153,7 +153,6 @@ class Gig(QObject):
     changed = Signal()
     songsChanged = Signal()         # the song list (apart from state: a judged note never rebuilds the cards)
     practiseIn = Signal(str)        # a Section id: Main.qml opens LEARN's stage on it (the hardest stretch)
-    minigamePicked = Signal(str)    # a mini-game card pressed on the song list (agent M's slot, D111)
     _pedalJob = Signal(str)         # a pedal press, from the router's thread
     _loaded = Signal("QVariant")    # the loading thread's view (or its error)
     _watchEnd = Signal()            # the watcher saw the song's end
@@ -212,7 +211,6 @@ class Gig(QObject):
         self._last_step = None    # {mult, at}: the × that just went up (the pop, the sound)
         self._t_press = None      # the start press (D110's start-up latency)
         self.timings = {}         # press -> loading done -> count-in shown -> record playing (s), for the bench
-        self._minigames = []      # agent M's (D111) row of cards on the song list: README-UI.md "GIG · minigames"
         self._countTimer = QTimer(self, singleShot=False, timeout=self._count_tick)
         self._pedalJob.connect(self.job, Qt.QueuedConnection)
         self._loaded.connect(self._begin, Qt.QueuedConnection)
@@ -238,23 +236,6 @@ class Gig(QObject):
     def feed(self):
         """The judge the highway follows while a song plays (the live judge, or a replay in tests)."""
         return self._feed or self.live
-
-    @Property("QVariantList", notify=changed)
-    def minigames(self):
-        return list(self._minigames)
-
-    @Slot("QVariantList")
-    def setMinigames(self, cards):
-        """Agent M's slot (D111): [{id, title, subtitle, icon?, tone?}] shown as a row of cards under the songs;
-        a card pressed emits minigamePicked(id) (GigSongs.qml). Empty: the row isn't shown."""
-        self._minigames = [dict(c) for c in cards or [] if isinstance(c, dict) and c.get("id")]
-        self.changed.emit()
-
-    @Slot(str)
-    def pickMinigame(self, mid):
-        """GigView's minigames row: a card pressed -> minigamePicked(id), for whoever filled the row."""
-        if any(c["id"] == mid for c in self._minigames):
-            self.minigamePicked.emit(mid)
 
     def _card(self):
         return next((c for c in self._songs if c["id"] == self._song), None)

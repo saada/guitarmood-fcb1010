@@ -394,7 +394,7 @@ orange). It reads the `gig` context property (`gig_bridge.Gig`; the rules are `g
 
 - `list`: the songs with stems as cards (title, artist, length, REAL TAB / AUTO · GUESSED / NO TAB YET, the
   tuning, and per level L1-L5 the stars and best score at the speed chosen), the chosen song big at the top,
-  LEVEL 1-5, SPEED 100-50 %, the record at that choice, ▶ PLAY IT. Under the cards: the **minigames** slot.
+  LEVEL 1-5, SPEED 100-50 %, the record at that choice, ▶ PLAY IT. Under the cards: the mini-games row.
 - `loading`, `countin`, `playing`, `paused`: `HighwayView` over the whole song (`model: gig.model`, GIG's own
   highway bridge; `feed: gig.feed`, the live judge), with `game: gig.state.run` (SCORE, × with "×3 IN 7", the
   streak and the last note in its heads-up row; the hand and the accuracy step aside), `controls: false` (the
@@ -405,19 +405,18 @@ orange). It reads the `gig` context property (`gig_bridge.Gig`; the rules are `g
 
 The `gig` property: `songs` (the cards, their own signal: a judged note never rebuilds them), `state` {phase, shown, songCount, song, card, level, levelName, speed, speeds, source, guessed,
 record, status, run {score, scoreText, mult, streak, nextMult, toNext, total, count, countOf, beat}, result, lines,
-jobs, busy}, `model`, `feed`, `minigames`; slots `refresh()`, `setShown(bool)`, `select(id)`, `nextSong()`,
+jobs, busy}, `model`, `feed`; slots `refresh()`, `setShown(bool)`, `select(id)`, `nextSong()`,
 `prevSong()`, `setLevel(int)`, `setSpeed(int)`, `cycleSpeed()`, `start()`, `pause()`, `resume()`, `togglePause()`,
-`restart()`, `quit()`, `back()`, `practise()`, `job(name)` (a foot strip cell's `gig:<job>` key), `setMinigames(list)`.
+`restart()`, `quit()`, `back()`, `practise()`, `job(name)` (a foot strip cell's `gig:<job>` key).
 Main.qml calls `gig.setShown(win.mode === "gig")`: while GIG is on screen or a song plays it has the pedal's LEARN
 bank (state.py's mode "gig", `rig.state.modeBanks.gig`), and a pedal step to a preset bank during a song changes
-the sound, not the page.
+the sound, not the page. In GIG the foot strip is its one compact row (`shell.footCompact`, as under LEARN's highway
+and in a mini-game round): SW1-5 are GIG's jobs, and the lanes or the songs get the height.
 
-**The minigames slot** (agent M, D111): a row of cards under the song list (objectName `minigames`, titled
-MINI-GAMES; hidden while empty). Fill it from Python with `gig.setMinigames([{id, title, subtitle, icon?, tone?}])`
-(tone: any `Ui.tone` name, default orange); a card pressed emits GigView's `minigamePicked(id)`, which Main.qml
-passes to `gig.pickMinigame(id)`, which emits the bridge's own `gig.minigamePicked(id)` signal (only for an id in
-the row): connect to that in Python (app.py, after `make_gig`) and open the game however it likes.
-Nothing else on the page moves when it fills: the songs scroll above it in the same `UiScroll`.
+**The mini-games row** (D111's games): under the songs, one compact `MiniGameCard` per game from
+`games.state.games` (objectName `minigames`, titled MINI-GAMES; hidden when `views.minigames` is off). A card emits
+GigView's `minigamePicked(id)`; Main.qml answers `games.pick(id)` and `win.open("games")`, so every game starts from
+the one mini-games page (LEARN's), which then has LEARN's SW1-5 as D111 says.
 
 Audit fixtures: `gig` (the songs), `gig-run` (a run 70 s in on a SIMULATED judge), `gig-end` (the end screen with a
 NEW RECORD): app.py `GUITARMOOD_GIG_DEMO=list|countin|run:S|end|live` with `GUITARMOOD_GIG_SONG`

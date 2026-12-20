@@ -13,7 +13,7 @@ import QtQuick.Layouts
 // The pedal does all of it (the router's hook: LEARN's bank's SW1-5, gig.SWITCHES by phase); the buttons say
 // which switch does each job.
 //
-// Root API: signal minigamePicked(string id) (a mini-game card pressed: agent M's, README-UI.md "GIG");
+// Root API: signal minigamePicked(string id) (a mini-game card pressed: Main.qml opens the mini-games page on it);
 // property bool reducedMotion (the highway's setting).
 Item {
     id: root
@@ -194,44 +194,33 @@ Item {
                 }
             }
 
-            // ---- "minigames": agent M's slot (D111). gig.setMinigames([{id, title, subtitle, tone}]) fills it;
-            // a card pressed emits minigamePicked(id). Empty: nothing shows.
+            // ---- "minigames" (D111): agent M's games as their own cards (MiniGameCard, from games.state.games). A card
+            // opens the one mini-games page (LEARN's) on that game: GigView only says which (minigamePicked).
             UiText {
                 objectName: "minigamesTitle"
                 Layout.fillWidth: true
-                visible: minigames.count > 0
-                role: "label"; color: Ui.c.orange
-                text: "MINI-GAMES"
+                visible: mgRep.count > 0
+                role: "label"; color: Ui.c.cyan
+                text: "MINI-GAMES · A SHORT ROUND, NOT A SONG"
             }
             UiGrid {
                 id: minigames
                 objectName: "minigames"
                 Layout.fillWidth: true
-                visible: count > 0
-                minCell: 240
-                maxColumns: 5
+                visible: mgRep.count > 0  // the Repeater's count: the grid's own counts visible cells only
+                minCell: 220
+                maxColumns: 3
                 Repeater {
-                    model: typeof gig !== "undefined" && gig ? gig.minigames : []
-                    delegate: Rectangle {
-                        id: mg
+                    id: mgRep
+                    model: typeof games !== "undefined" && games && games.state ? (games.state.games || []) : []
+                    delegate: MiniGameCard {
                         required property var modelData
                         objectName: "minigame_" + modelData.id
+                        game: modelData
+                        compact: true
+                        startWords: ""
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        implicitHeight: mgCol.implicitHeight + 2 * Ui.gapM
-                        radius: Ui.radiusL
-                        color: mgHit.containsMouse ? Ui.c.lighter_background : Ui.c.dark_background
-                        border.width: Ui.line
-                        border.color: Ui.tone(modelData.tone || "orange")
-                        MouseArea { id: mgHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.minigamePicked(mg.modelData.id) }
-                        ColumnLayout {
-                            id: mgCol
-                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
-                            spacing: Ui.gapXs
-                            UiText { Layout.fillWidth: true; role: "title"; text: (mg.modelData.icon ? mg.modelData.icon + " " : "") + (mg.modelData.title || "") }
-                            UiText { Layout.fillWidth: true; role: "body"; wrapMode: Text.WordWrap; maximumLineCount: 2; text: mg.modelData.subtitle || "" }
-                        }
+                        onPlay: id => root.minigamePicked(id)
                     }
                 }
             }
