@@ -88,7 +88,10 @@ def compare_onsets(name, a, b, rows):
            "read_agrees": read_same, "both_read": len(both), "pitch_class_agrees": pc,
            "max_abs_midi_diff": round(max(dm), 4) if dm else None,
            "max_abs_db_diff": round(max((abs(p["db"] - r["db"]) for p, r in pairs), default=0), 3),
-           "max_abs_env_diff": round(max((abs(p["env"] - r["env"]) for p, r in pairs), default=0), 3)}
+           "max_abs_env_diff": round(max((abs(p["env"] - r["env"]) for p, r in pairs), default=0), 3),
+           # D111's games keep only onsets at or over -45 dBFS (POCKET_MIN_DB, NEW_FLOOR_DB): the same ones on both?
+           "over_45dbfs_python": sum(1 for o in a if o["db"] >= -45.0), "over_45dbfs_rust": sum(1 for o in b if o["db"] >= -45.0),
+           "over_45dbfs_same_index": len({o["i"] for o in a if o["db"] >= -45.0} & {o["i"] for o in b if o["db"] >= -45.0})}
     rows.append(row)
     print(json.dumps(row), flush=True)
     return row
@@ -316,7 +319,10 @@ def main():
                          "paired": sum(r["paired"] for r in onset_rows), "same_index": sum(r["same_index"] for r in onset_rows),
                          "same_decided_at": sum(r["same_decided_at"] for r in onset_rows),
                          "both_read": sum(r["both_read"] for r in onset_rows), "pitch_class_agrees": sum(r["pitch_class_agrees"] for r in onset_rows),
-                         "read_agrees": sum(r["read_agrees"] for r in onset_rows)}
+                         "read_agrees": sum(r["read_agrees"] for r in onset_rows),
+                         "over_45dbfs_python": sum(r["over_45dbfs_python"] for r in onset_rows),
+                         "over_45dbfs_rust": sum(r["over_45dbfs_rust"] for r in onset_rows),
+                         "over_45dbfs_same_index": sum(r["over_45dbfs_same_index"] for r in onset_rows)}
     summary["cpu_s_per_audio_s"] = {"python": round(sum(c[2] for c in cpu) / sum(c[1] for c in cpu), 4),
                                     "rust": round(sum(c[3] for c in cpu) / sum(c[1] for c in cpu), 4), "audio_s": round(sum(c[1] for c in cpu), 1)}
     (out / "equivalence-summary.json").write_text(json.dumps(summary, indent=1))

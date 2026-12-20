@@ -2,7 +2,7 @@
 quantum 512 with the JP70 DI looped into it and preset switches into rigd's FCB port. Run from guitarmood/:
 
   cd guitarmood && uv run python ../experiments/d112/bench.py OUT_DIR [PHASE_S]          the phases
-  cd guitarmood && uv run python ../experiments/d112/bench.py OUT_DIR --soak SECONDS      rigd's ears on throughout
+  cd guitarmood && uv run python ../experiments/d112/bench.py OUT_DIR --soak SECONDS      rigd's ears on SECONDS, off SECONDS
 
 1. Refuses if anything of the owner's runs (D97's owner_busy). rigd is THIS checkout's build (it has the ears),
    `--silent`, as the user unit `rigd-d112`, on a copy of the live config (~/Music/fcb-rig/rigd/config.json is
@@ -19,8 +19,11 @@ quantum 512 with the JP70 DI looped into it and preset switches into rigd's FCB 
    this process's (GuitarMood's side), the capture's pw-record; notes judged, pluck -> judged.
    - ab: the same note judged on both paths: when each verdict came (Python at - Rust at), and both verdicts.
    - tuner-ab: both tuners and a truth listener (a judge on rigd's ears, whose onsets in the tuner stretch mark
-     when each string reached rigd): onset -> first pitched reading on each path.
-5. --soak: rigd's judge (a Live on the ears) and a tuner on the ears listen for SECONDS, with the switches.
+     when each string reached rigd): onset -> the first reading of the string's note on each path (and the first
+     reading of any note: a string from silence first flashes a wrong one on both paths).
+5. --soak: 60 s blocks alternate rigd's judge (a Live on the ears) and a tuner on the ears listening, and nothing
+   listening, SECONDS of each, with the switches throughout; the machine's load is sampled every second per block,
+   so a sibling's burst (D109's caveat) shows up on both sides.
 Everything started is stopped at the end; the summary goes to OUT_DIR/summary[-soak].json."""
 import json
 import os
@@ -178,7 +181,7 @@ def main():
     loop = np.concatenate([di] + tones)
     length = len(loop) / RATE
     tone_at = [di_len + TONE_GAP + k * (TONE_GAP + TONE_LEN) for k in range(len(STRINGS))]  # loop s of each string
-    total = (soak or phase_s * 11) + 60
+    total = 1.2 * (2 * soak if soak else phase_s * 11) + 120  # every phase's stop and start costs a few s: never run dry
     wav = out / "loop.wav"
     d97.write_wav(wav, np.tile(loop, int(total / length) + 1)[: int(total * RATE)])
     ons, _ = lj.onsets(di)
@@ -264,12 +267,18 @@ def main():
             lives.append(lv)
             return lv
 
+        loads = []
+
         def spin(seconds, during=None):
             end = time.monotonic() + seconds
+            nxt = 0.0
             while time.monotonic() < end:
                 app.processEvents()
                 if during:
                     during()
+                if time.monotonic() >= nxt:
+                    loads.append((os.getloadavg()[0], d97.mhz()))
+                    nxt = time.monotonic() + 1.0
                 time.sleep(0.02)
 
         def phase(name, paths=(), tuner_paths=(), truth=False):
@@ -313,7 +322,11 @@ def main():
             tc0 = {p: cpu_of(tus[p].proc.pid) if p == "py" and tus[p].proc else None for p in tuner_paths}
             j0 = {p: len(judged[p]) for p in judged}
             m0 = time.monotonic()
+            loads.clear()
             spin(phase_s - 2)
+            row["load1_mean"] = round(float(np.mean([a for a, _ in loads])), 2) if loads else None
+            row["load1_max"] = round(max(a for a, _ in loads), 2) if loads else None
+            row["mhz_mean"] = round(float(np.mean([b for _, b in loads]))) if loads else None
             m1 = time.monotonic()
             t1, c1, r1, e1 = top.now(), self_cpu(), cpu_of(rpid), thread_cpu(rpid, "rigd-ears")
             cap1 = cpu_of(cap.proc.pid)
@@ -396,12 +409,16 @@ def main():
                     want = STRINGS[k]
                     r = {"string": tuner.NOTES[want % 12] + str(want // 12 - 1), "onset_monotonic": round(T, 4)}
                     for p in tuner_paths:
-                        fr = next(((t, x) for t, x in readings[p] if T <= t <= T + 0.6 and x.get("pitched") and x.get("live")), None)
-                        r[f"{p}_ms"] = None if fr is None else round(1000 * (fr[0] - T), 1)
-                        r[f"{p}_note"] = None if fr is None else f"{fr[1]['note']}{fr[1]['octave']}"
+                        live = [(t, x) for t, x in readings[p] if T <= t <= T + 0.6 and x.get("pitched") and x.get("live")]
+                        fr = next(iter(live), None)  # the first reading shown, right or not
+                        ok = next(((t, x) for t, x in live if f"{x['note']}{x['octave']}" == r["string"]), None)
+                        r[f"{p}_ms"] = None if ok is None else round(1000 * (ok[0] - T), 1)
+                        r[f"{p}_any_ms"] = None if fr is None else round(1000 * (fr[0] - T), 1)
+                        r[f"{p}_any_note"] = None if fr is None else f"{fr[1]['note']}{fr[1]['octave']}"
                     firsts.append(r)
                 row["tuner_first"] = {p: stats([r[f"{p}_ms"] for r in firsts if r[f"{p}_ms"] is not None]) for p in tuner_paths}
-                row["tuner_first_right_note"] = {p: sum(1 for r in firsts if r[f"{p}_note"] == r["string"]) for p in tuner_paths}
+                row["tuner_first_any"] = {p: stats([r[f"{p}_any_ms"] for r in firsts if r[f"{p}_any_ms"] is not None]) for p in tuner_paths}
+                row["tuner_first_right_note"] = {p: sum(1 for r in firsts if r[f"{p}_ms"] is not None) for p in tuner_paths}
                 row["tuner_plucks"] = len(firsts)
                 with open(out / f"tuner-first-{name}.csv", "w") as f:
                     cols = list(firsts[0]) if firsts else []
@@ -410,10 +427,27 @@ def main():
             return row
 
         rows = []
-        if soak:
-            name = f"soak-{soak}s"
-            phase_s = soak
-            rows.append(phase(name, paths=("rust",), tuner_paths=("rust",)))
+        if soak:  # 60 s blocks (the first soak, 2026-12-19 20:25, ran the loop dry after 11 min: this length is why), rigd's judge and tuner on, then nothing listening: a load burst lands on both
+            phase_s = 60
+            for k in range(int(soak // 60)):
+                rows.append(phase(f"soak-on-{k}", paths=("rust",), tuner_paths=("rust",)))
+                rows.append(phase(f"soak-off-{k}"))
+            on = [r for r in rows if r["phase"].startswith("soak-on")]
+            off = [r for r in rows if r["phase"].startswith("soak-off")]
+            for name, rs in (("on", on), ("off", off)):
+                err = {}
+                for r in rs:
+                    for n, v in r["err"].items():
+                        err[n] = err.get(n, 0) + (v or 0)
+                quiet = [r for r in rs if (r["load1_max"] or 0) < 4]
+                summary[f"soak_{name}"] = {"blocks": len(rs), "seconds": round(sum(r["seconds"] for r in rs), 1), "err": err,
+                                           "blocks_with_xruns": sum(1 for r in rs if any(v for v in r["err"].values())),
+                                           "quiet_blocks": len(quiet), "quiet_blocks_with_xruns": sum(1 for r in quiet if any(v for v in r["err"].values())),
+                                           "rigd_cpu_pct_median": float(np.median([r["rigd_cpu_pct"] for r in rs if r["rigd_cpu_pct"] is not None])),
+                                           "ears_cpu_pct_median": float(np.median([r["ears_thread_cpu_pct"] or 0 for r in rs])),
+                                           "self_cpu_pct_median": float(np.median([r["self_cpu_pct"] for r in rs])),
+                                           "bq_mean": {n: round(float(np.mean([r["bq"][n] for r in rs if r["bq"].get(n) is not None])), 3)
+                                                       for n in rs[0]["bq"]}}
         else:
             for name, paths, tps, truth in (("warm", ("py", "rust"), (), False), ("off", (), (), False), ("py", ("py",), (), False),
                                             ("rust", ("rust",), (), False), ("off2", (), (), False), ("rust2", ("rust",), (), False),
