@@ -51,7 +51,7 @@ CHIMES = {
     "game-go": "0.7*(sin(2*PI*1319*t)+0.5*sin(2*PI*1976*t))*exp(-7*t)",                # E6 with its fifth
     "game-over": "0.8*(sin(2*PI*784*t)*lt(t,0.16)+sin(2*PI*523*t)*gte(t,0.16))*exp(-5*mod(t,0.16))",  # G5 then C5: down
 }
-CHIME_S = {"clean": 0.35, "step-up": 0.45, "game-count": 0.12, "game-go": 0.4, "game-over": 0.5}
+CHIME_S = {"clean": 0.35, "step-up": 0.45, "game-count": 0.25, "game-go": 0.4, "game-over": 0.5}
 
 
 def path(name):

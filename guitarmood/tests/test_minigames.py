@@ -306,10 +306,10 @@ def test_the_ear_hears_synth_notes_through_the_real_worker(pitch):
     assert cap.closed and not ear.running and ear.dropped == 0
     if not pitch:  # POCKET hears a ringing string's own weak onsets too; it lets them be between beats (env)
         extra = [e for e in got if min(abs(e["arrival"] - 1000.0 - at) for at, _ in plan) > 0.05]
-        for e in extra:  # each is weak, or quieter than the stroke before it: POCKET's ring rules
+        for e in extra:  # each is under the floor, weak, or quieter than the stroke before it: POCKET lets it be
             before = max((g for g in got if g["arrival"] < e["arrival"]), key=lambda g: g["arrival"])
-            assert e["env"] < mg.POCKET_OFF_ENV or (e["arrival"] - before["arrival"] < mg.POCKET_RING_S and
-                                                    e["db"] <= before["db"] - mg.POCKET_RING_DB), e
+            assert e["db"] < mg.POCKET_MIN_DB or e["env"] < mg.POCKET_OFF_ENV or \
+                (e["arrival"] - before["arrival"] < mg.POCKET_RING_S and e["db"] <= before["db"] - mg.POCKET_RING_DB), e
         got = [e for e in got if e not in extra]
     assert len(got) == len(plan), got
     for ev, (at, m) in zip(got, plan):

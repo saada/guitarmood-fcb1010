@@ -6962,3 +6962,152 @@ Chorus · Boost · ● Delay · Tuner"). The strip gets half its height and the 
 - One 10-minute run per quantum on one afternoon. The 256 burst's cause (a preset load, the desktop, the USB) is not
   isolated. No OBS load: 256 failed without it.
 - The live bench's run 1 driver comes from its smoke run's pw-top, not its own record.
+
+## D111 — Mini-games: NOTE HUNT, POCKET and SHAPE SHIFTER, judged from the DI and played from the pedal
+
+*Data:* `d111/`. Benches: `labels.py` (the labelled DI notes) and `bench.py` (offline detection, negatives, the
+SHAPE SHIFTER and POCKET rules, and real-time rounds through the real bridge and worker). Tables: `di-labels.csv`,
+`accuracy.csv`, `negatives.csv`, `shapes.csv`, `pocket.csv`, `realtime.csv`, `idle.csv`; `bench-meta.json` (times,
+load). Code: `guitarmood/src/guitarmood/minigames.py` (the rules, no Qt), `minigames_bridge.py` (the ear, the click,
+the `games` property), `qml/MiniGamesView.qml`, `qml/MiniGameCard.qml`; sounds `sounds/cues/game-*.flac`.
+
+**Question.** Can GuitarMood's live detection carry three short original guitar games, 60–90 s rounds with a score
+and a personal best, played from the pedal and judged from the DI, with no new always-on CPU?
+1. Per game: how often is a played note judged right on the owner's JP70 DI, and how often does silence, hiss, a
+   string scrape or a muted tap make a verdict?
+2. How long from a pluck to its verdict, what does a round cost in CPU, and does anything keep running after it?
+3. Is chord detection good enough for a chord game, or should it be an arpeggio game?
+
+**Hypothesis.**
+1. The live judge's onsets (D108) and its YIN pitch (10–70 ms into the note) read single notes well enough for a note
+   game, ~85 % of labelled notes in the right class. Pitch reads nothing from noise.
+2. A verdict lands ~90 ms after the chunk arrives (D108/D109's 84 ms plus one heartbeat), ~120 ms after the pluck
+   with the modelled capture delay. A round costs what LEARN's live judge costs (~5 % worker, a few % bridge), and
+   idle after a round is back to ~0.2 % (D98).
+3. One YIN period per onset can't read a chord: the game has to ask for the chord's notes one at a time.
+
+**Method.** No rig, no FCB and no PipeWire graph was touched, and every run used `chrt -i 0 nice -n 19`. Nothing of
+the owner's was running at the offline runs; the owner's rigd was up during the final real-time run, which shared the
+laptop with it (and only that).
+- *The games.* All three share one round: a clock, a score, a combo (×2 after 4 in a row, up to ×4), an end card, and
+  a best per game in `~/.config/guitarmood/minigames.json`.
+  - **NOTE HUNT** (60 s): a note name; play it in any octave before its timer runs out (6 s, 0.35 s less per hit in a
+    row, never under 2 s). ON A STRING asks for it on one string of the active guitar profile's tuning, open to the
+    24th fret (a best of its own). A hit scores 100 plus up to 100 for time left.
+  - **POCKET** (75 s): a click from 80 BPM, 6 BPM faster every 8 beats up to 150, after a 4-beat count-in. An onset
+    within 25 ms of a beat is TIGHT (300), within 60 ms OK (100). A beat nobody played is a miss, and a stroke
+    between beats is OFF. Both break the combo. The click is a WAV written per round (numpy) played by mpv, the
+    clock is mpv's time-pos through `live_judge.SongClock` (as LEARN's), and an onset's beat time is
+    `pos(arrival) + default_latency − ONSET_BIAS`. A learned sync (the median offset of the last 3 rounds with
+    ≥ 8 beats, clamped to ±80 ms) takes the player's own lean and the mpv offset (D109: ~20 ms) off.
+  - **SHAPE SHIFTER** (75 s): a chord name and its notes; play them one at a time, root first, any octave.
+    3 chords at each level open the next (triads, then minor and sevenths, then sharps and flats).
+- *Pedal.* While the games' page is up, LEARN's bank 9 SW1–5 are START/AGAIN, PREV GAME, NEXT GAME, STOP and QUIT,
+  live: `Engine.set_games(table)` puts the table into the router (`Translator.games`), and the foot strip reads the
+  same table. Nothing is flashed; hiding the page gives the row back to Practice.
+- *Detection.* The ear (`minigames_bridge.Ear`) uses only the live judge's seams, as `live_bridge.Live` does: the
+  capture's public `listen`/`unlisten` (Practice's, or a `practice_coach.Capture`) and `live_bridge.spawn_worker()`
+  with live_judge's frames. On top of the worker's onsets:
+  - a second look: YIN over 20–150 ms after an onset the worker left unread (cut 5 ms before the next onset);
+  - a third look, SHAPE SHIFTER only (`new_pitch`): the spectrum 10–80 ms after the onset less the 60 ms before it,
+    scored over six harmonics for A1–F6. The note before often rings on in an arpeggio, and YIN on the mix finds no
+    period. A third-look read can take a chord on but never gives WRONG;
+  - a ring rule for the pitched games: an onset of the class still sounding, no louder (+2 dB) than the last, is that
+    string ringing, not a new pick;
+  - POCKET wants every stroke, so it gets each onset at once with no pitch wait. It ignores onsets under −45 dBFS,
+    off-beat onsets with env < 0.20, and off-beat onsets within 0.4 s of the last one and ≥ 2 dB under it.
+- *Labelled DI notes* (`labels.py`): the owner's JP70 DI, `di-ref.wav` and `di-palm-b.wav`. A note is labelled only
+  where two independent reads agree on its pitch class: coach.py's whole-file CQT (D59) and a settled YIN read
+  (60–300 ms in, threshold 0.15), with ≥ 120 ms to the next onset. 101 of 267 coach notes agree (39 + 62). The rest
+  are dense or palm-muted notes where the two disagree or the gap is short: an easy set, says nothing of those.
+- *Synthetic sets* (Karplus-Strong plucks, `bench.py`): every fret 0–12 on all seven strings at 1 s and at 0.25 s
+  apart, levels −24 to −6 dBFS; and every SHAPE SHIFTER chord (33) as an arpeggio, 0.4 s apart, each note ringing on.
+- *Negatives* (30 s each): silence; a noise floor (−66 dBFS hiss + 50/100 Hz hum at −60); hot hiss at −48 dBFS;
+  20 string scrapes (a noise band falling 2.5 kHz → 400 Hz in 300 ms, −20 dBFS); 20 muted pick taps (a click and a
+  damped 70–140 Hz thump, −18 dBFS). Each through the detector and each game's rules.
+- *POCKET's rule* (`pocket.csv`): a 60 s round's beats played N(0, 20 ms) off, 5 % skipped, through the detector, and
+  each verdict against the planted offset.
+- *Real time* (`realtime.csv`, `idle.csv`): the real `Games` bridge, `Ear` and worker subprocess in a Qt event loop. A
+  stand-in capture thread clocks 512-sample chunks in real time and mixes in plucks a robot asks for: NOTE HUNT the
+  target (10 % first a wrong note), SHAPE SHIFTER the next note, POCKET every beat N(0, 15 ms) off a fake click.
+  Measured: pluck → verdict (the verdict's `at − pluck_at`, the stand-in's real pluck time), this process's CPU less
+  the stand-in's own synthesis, the worker's CPU, and 10 s after each round: CPU, threads left, the worker's exit.
+
+**Result.**
+- *Detection on the owner's DI* (`accuracy.csv`, pitch class right / wrong of the labelled notes):
+
+  | set | notes | NOTE HUNT's read (YIN, then the second look) | SHAPE SHIFTER's (and the third look) | worker's first read only | onset within 20 ms |
+  |---|---|---|---|---|---|
+  | DI di-ref | 39 | 84.6 / 5.1 % | 87.2 / 10.3 % | 82.1 / 2.6 % | 97.4 % (median error 2.2 ms) |
+  | DI di-palm-b | 62 | 88.7 / 9.7 % | 88.7 / 9.7 % | 87.1 / 6.5 % | 96.8 % (2.3 ms) |
+  | synth, 1 s apart | 91 | 100 / 0 % | 100 / 0 % | 100 / 0 % | 100 % |
+  | synth, 0.25 s apart | 91 | 62.6 / 14.3 % | 82.4 / 17.6 % | 61.5 / 12.1 % | 98.9 % |
+  | arpeggios, ringing on | 111 | 67.6 / 6.3 % | 89.2 / 10.8 % | 63.1 / 6.3 % | 100 % |
+
+  - The third look turns YIN's unread notes into reads where notes ring into each other (arpeggios 67.6 → 89.2 %
+    right, unread 29 → 0), at the cost of more wrong reads. NOTE HUNT keeps YIN's word only.
+- *False verdicts* (`negatives.csv`, per minute of each):
+
+  | set | onsets | NOTE HUNT verdicts | SHAPE SHIFTER WRONG | SHAPE SHIFTER third-look guesses | POCKET OFF | POCKET beats taken |
+  |---|---|---|---|---|---|---|
+  | silence, noise floor | 0 | 0 | 0 | 0 | 0 | 0 |
+  | hot hiss, −48 dBFS | 944 | 0 | 0 | 0 | 0 | 0 |
+  | string scrape, 40/min | 60 | 0 | 0 | 52 | 20 | 18 |
+  | muted taps, 40/min | 42 | 0 | 0 | 42 | 20 | 16 |
+
+  - Hot hiss makes 944 onsets a minute, all under −45 dBFS: POCKET's floor drops them (before the floor, 416 OFF a
+    minute). A third-look guess only counts when it names the note the chord wants, 1 in 12 by chance.
+  - POCKET judges strokes, not notes: a muted strum on the beat is a real stroke in rhythm playing, so a scrape or a
+    tap is a stroke like any other, on a beat or OFF.
+- *SHAPE SHIFTER's rule* (`shapes.csv`): 28 of the 33 chords completed from one pass of their notes, 4 WRONG verdicts
+  (5 completed and 27 WRONG before the third look, the ring rule and "a WRONG keeps the chord's progress"). The 5 left had a note the
+  third look read wrong (Dm, G7, Cmaj7) or two notes merged (Am7, F#m7). A player picks again; the bench doesn't.
+- *POCKET's rule* (`pocket.csv`): 112 of 115 verdicts agree with the planted offset (3 straddle the 25 ms line by
+  ≤ 3 ms), 1 extra OFF from a ringing string. Detected onsets sit 0.0 ms (median) from the planted ones, p90 3.1 ms,
+  once coach's 12.6 ms onset bias is taken off (before that, 85 of 115: the bias moved TIGHT hits to OK).
+- *Real time* (`realtime.csv`, `idle.csv`; 40 s rounds, load 6.1 → 3.2 on 12 threads):
+
+  | game | plucks | verdicts | pluck → verdict median / p90 / max | + modelled capture (2.5 Q) | bridge CPU | worker CPU | 10 s after: CPU, threads, worker |
+  |---|---|---|---|---|---|---|---|
+  | NOTE HUNT | 42 | 42 (38 hit, 3 wrong, 1 timed out) | 88.7 / 91.4 / 204.7 ms | 115.3 ms | 4.3 % | 5.9 % | 0.13 %, none, exited 0 |
+  | SHAPE SHIFTER | 46 | 31 (21 notes, 10 chords) | 90.1 / 91.7 / 92.4 ms | 116.8 ms | 5.3 % | 8.2 % | 0.14 %, none, exited 0 |
+  | POCKET | 71 (4 count-in) | 67 (58 tight, 9 ok) | 89.8 / 91.3 / 92.0 ms | 116.4 ms | 4.9 % | 5.4 % | 0.24 %, none, exited 0 |
+
+  - CPU is % of one core; the bridge's excludes the stand-in's own synthesis. 0 chunks dropped.
+  - NOTE HUNT's 204.7 ms max is a note YIN left unread, read by the second look (it waits 150 ms of audio).
+  - SHAPE SHIFTER: 15 of 46 plucks gave no verdict and the robot picked again after 1.5 s (a note left unread, or a
+    third-look guess that named another note, which is dropped rather than called WRONG).
+  - An earlier run at load 5–16 (other agents' suites) cost 9–12 % bridge and 18–21 % worker for the same rounds:
+    the same work costs more CPU time on a contended laptop. That run's CSVs were overwritten by this one.
+- *Screens* (the layout audit, `tools/layout_audit.py`): 10 fixtures (the picker; each game's card, round and end;
+  NOTE HUNT ON A STRING) plus `learn` and `board`, at all 10 sizes with HiDPI: 0 hard, 0 soft, score 100 each.
+- *Tests*: `tests/test_minigames.py`, 23 hermetic tests: every game's judging and scoring, the store, the pitch
+  reads, the ear through the real worker loop on synthesised audio, the router's table, the foot strip, the bridge
+  from START to NEW BEST, POCKET through the bridge, `practice.py cues off`, and the demo states. The full suite
+  (`OMP_NUM_THREADS=1 uv run pytest -q -n 6`): 1025 passed.
+
+**Conclusion.**
+- Single notes read well enough for NOTE HUNT: 85–89 % of the labelled DI notes in the right class, 0 false verdicts
+  on any negative. ~5–10 % of notes read wrong (an octave slip or a fifth lands in another class); a WRONG costs the
+  combo, not the round.
+- Chords are an arpeggio game. The live judge reads one YIN period per onset, so a strummed chord is one note, the
+  lowest or the loudest. SHAPE SHIFTER asks for the notes one at a time, and the third look reads a new note over the
+  ones still ringing.
+- POCKET's timing is as good as the onset detector: 0.0 ms median error, 3.1 ms p90 offline. Its judgement depends on
+  the click's clock, which is mpv's time-pos (~20 ms early, D109): the learned sync absorbs that and the player's
+  lean over the first rounds.
+- Nothing polls: a round runs on one single-shot deadline and the ear's notes; the view's 4 Hz clock runs only while
+  a round is on screen. After a round the worker exits, its threads are gone, and the process is back to idle.
+- D112 (the judge in rigd) keeps `live_bridge`'s seams: the games consume detection only through them, so the Rust
+  path drops in under the games. Their second and third looks read the audio the tap hands them; if a port sends
+  onsets without audio, those looks read nothing and the worker's own pitch stands.
+
+**Simulated or not measured.**
+- No rig and no guitar played live: the DI is the owner's recorded JP70, through the detector offline and through a
+  stand-in capture in real time. The real capture's delay is modelled (2.5 Q, D109), not measured here.
+- The labelled set is the easy part of the DI (two reads agreeing, ≥ 120 ms gaps). Fast or dense playing is the
+  synthetic 0.25 s set only. The arpeggios, scrapes, taps and hum are synthesised; a real scrape on the JP70 isn't.
+- POCKET's click through mpv and PipeWire wasn't played: the real-time bench used a fake click clock, and the sync's
+  learning over rounds is tested, not measured on the owner's playing.
+- The Boden (POWR:D) and other profiles weren't tried; NOTE HUNT ON A STRING reads the active profile's tuning.
+- CPU was measured on a busy laptop: other agents' test suites and the owner's desktop (load in `bench-meta.json`).

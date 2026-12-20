@@ -1,4 +1,4 @@
 game,round_s,plucks,verdicts,kinds,score,pluck_to_verdict_median_ms,pluck_to_verdict_p90_ms,pluck_to_verdict_max_ms,with_capture_model_median_ms,bridge_cpu_pct,worker_cpu_pct,dropped
-hunt,43.3,42,42,"{""hit"": 40, ""wrong"": 2}",19322,93.3,95.7,113.5,119.9,9.75,18.38,0
-shapes,43.0,16,15,"{""note"": 10, ""shape"": 5}",1399,93.4,102.3,153.5,120.1,9.21,18.28,0
-pocket,43.9,71,67,"{""ok"": 15, ""tight"": 52}",62200,94.6,97.2,116.6,121.3,12.33,21.04,0
+hunt,42.9,42,42,"{""hit"": 38, ""miss"": 1, ""wrong"": 3}",18154,88.7,91.4,204.7,115.3,4.32,5.87,0
+shapes,43.0,46,31,"{""note"": 21, ""shape"": 10}",4038,90.1,91.7,92.4,116.8,5.28,8.22,0
+pocket,43.6,71,67,"{""ok"": 9, ""tight"": 58}",66600,89.8,91.3,92.0,116.4,4.87,5.37,0
