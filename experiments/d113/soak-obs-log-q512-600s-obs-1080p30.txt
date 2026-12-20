@@ -1,0 +1,396 @@
+21:01:11.290: Command Line Arguments: --disable-shutdown-check --disable-updater --multi --profile D113 --collection D113 --scene PLAYING
+21:01:11.290: Platform: Wayland
+21:01:11.290: CPU Name: 13th Gen Intel(R) Core(TM) i7-1365U
+21:01:11.290: CPU Speed: 4882.541MHz
+21:01:11.290: Physical Cores: 10, Logical Cores: 12
+21:01:11.290: Physical Memory: 31726MB Total, 3981MB Free
+21:01:11.290: Kernel Version: Linux 7.3.6-17-omarchy
+21:01:11.290: Distribution: "Omarchy" "4.6.1"
+21:01:11.290: Desktop Environment: Hyprland (Hyprland)
+21:01:11.290: Session Type: wayland
+21:01:11.290: Current Date/Time: 2026-12-19, 09:01:11 PM
+21:01:11.290: Browser Hardware Acceleration: true
+21:01:11.290: Qt Version: 6.12.1 (runtime), 6.12.0 (compiled)
+21:01:11.290: Portable mode: false
+21:01:11.315: OBS 33.0.3 (linux)
+21:01:11.315: ---------------------------------
+21:01:11.315: ---------------------------------
+21:01:11.315: audio settings reset:
+21:01:11.315: 	samples per sec: 48000
+21:01:11.315: 	speakers:        2
+21:01:11.315: 	max buffering:   960 milliseconds
+21:01:11.315: 	buffering type:  dynamically increasing
+21:01:11.316: ---------------------------------
+21:01:11.316: Initializing OpenGL...
+21:01:11.316: Using EGL/Wayland
+21:01:11.359: Initialized EGL 1.5
+21:01:11.372: Loading up OpenGL on adapter Intel Mesa Intel(R) Iris(R) Xe Graphics (RPL-U)
+21:01:11.372: OpenGL loaded successfully, version 4.6 (Core Profile) Mesa 26.3.1-arch1.3, shading language 4.60
+21:01:11.392: ---------------------------------
+21:01:11.392: video settings reset:
+21:01:11.392: 	base resolution:   1920x1080
+21:01:11.392: 	output resolution: 1920x1080
+21:01:11.392: 	downscale filter:  Bicubic
+21:01:11.392: 	fps:               30/1
+21:01:11.392: 	format:            NV12
+21:01:11.392: 	YUV mode:          Rec. 709/Partial
+21:01:11.393: NV12 texture support enabled
+21:01:11.393: P010 texture support not available
+21:01:11.398: Audio monitoring device:
+21:01:11.398: 	name: Default
+21:01:11.398: 	id: default
+21:01:11.400: A DeckLink iterator could not be created.  The DeckLink drivers may not be installed
+21:01:11.400: Failed to initialize module 'decklink.so'
+21:01:11.401: Failed to load 'en-US' text for module: 'decklink-captions.so'
+21:01:11.402: Failed to load 'en-US' text for module: 'decklink-output-ui.so'
+21:01:11.486: [pipewire] Available capture sources:
+21:01:11.486: [pipewire]     - Monitor source
+21:01:11.486: [pipewire]     - Window source
+21:01:11.491: v4l2loopback not installed, virtual camera not registered
+21:01:11.506: [obs-browser]: Version 2.27.6
+21:01:11.506: [obs-browser]: CEF Version 158.0.8127.89 (runtime), 156.0.30+g6028375+chromium-156.0.8078.93 (compiled)
+21:01:11.524: VAAPI: API version 1.24
+21:01:11.525: FFmpeg VAAPI H264 encoding supported
+21:01:11.526: FFmpeg VAAPI AV1 encoding not supported
+21:01:11.527: FFmpeg VAAPI HEVC encoding supported
+21:01:14.028: [NVENC] Test process failed: cuda_init_100
+21:01:14.028: NVENC not supported
+21:01:14.028: Failed to initialize module 'obs-nvenc.so'
+21:01:14.291: [obs-websocket] [obs_module_load] you can haz websockets (Version: 5.7.6 | RPC Version: 1)
+21:01:14.291: [obs-websocket] [obs_module_load] Qt version (compile-time): 6.12.0 | Qt version (run-time): 6.12.1
+21:01:14.291: [obs-websocket] [obs_module_load] Linked ASIO Version: 103802
+21:01:14.294: [obs-websocket] [obs_module_load] Module loaded.
+21:01:14.297: ---------------------------------
+21:01:14.297: ---------------------------------
+21:01:14.297:   Loaded Modules:
+21:01:14.297:     text-freetype2.so
+21:01:14.297:     rtmp-services.so
+21:01:14.297:     obs-x264.so
+21:01:14.297:     obs-websocket.so
+21:01:14.297:     obs-webrtc.so
+21:01:14.297:     obs-vst.so
+21:01:14.297:     obs-transitions.so
+21:01:14.297:     obs-qsv11.so
+21:01:14.297:     obs-outputs.so
+21:01:14.297:     obs-libfdk.so
+21:01:14.297:     obs-filters.so
+21:01:14.297:     obs-ffmpeg.so
+21:01:14.297:     obs-browser.so
+21:01:14.297:     linux-v4l2.so
+21:01:14.297:     linux-pulseaudio.so
+21:01:14.297:     linux-pipewire.so
+21:01:14.297:     linux-jack.so
+21:01:14.297:     linux-capture.so
+21:01:14.297:     linux-alsa.so
+21:01:14.297:     image-source.so
+21:01:14.297:     frontend-tools.so
+21:01:14.297:     decklink-output-ui.so
+21:01:14.297:     decklink-captions.so
+21:01:14.297: ---------------------------------
+21:01:14.297: [obs-websocket] [obs_module_post_load] WebSocket server is enabled, starting...
+21:01:14.297: [obs-websocket] [WebSocketServer::Start] Not locked to IPv4 bindings
+21:01:14.297: [obs-websocket] [WebSocketServer::ServerRunner] IO thread started.
+21:01:14.297: [obs-websocket] [WebSocketServer::Start] Server started successfully on port 4466. Possible connect address: 192.168.1.32
+21:01:14.297: ---------------------------------
+21:01:14.297: Available Encoders:
+21:01:14.297:   Video Encoders:
+21:01:14.297: 	- ffmpeg_svt_av1 (SVT-AV1)
+21:01:14.297: 	- ffmpeg_aom_av1 (AOM AV1)
+21:01:14.297: 	- ffmpeg_vaapi_tex (FFmpeg VAAPI H.264)
+21:01:14.297: 	- hevc_ffmpeg_vaapi_tex (FFmpeg VAAPI HEVC)
+21:01:14.297: 	- obs_qsv11_v2 (QuickSync H.264)
+21:01:14.297: 	- obs_qsv11_hevc (QuickSync HEVC)
+21:01:14.297: 	- obs_x264 (x264)
+21:01:14.297:   Audio Encoders:
+21:01:14.297: 	- ffmpeg_aac (FFmpeg AAC)
+21:01:14.297: 	- ffmpeg_opus (FFmpeg Opus)
+21:01:14.297: 	- ffmpeg_pcm_s16le (FFmpeg PCM (16-bit))
+21:01:14.297: 	- ffmpeg_pcm_s24le (FFmpeg PCM (24-bit))
+21:01:14.297: 	- ffmpeg_pcm_f32le (FFmpeg PCM (32-bit float))
+21:01:14.297: 	- ffmpeg_alac (FFmpeg ALAC (24-bit))
+21:01:14.297: 	- ffmpeg_flac (FFmpeg FLAC (16-bit))
+21:01:14.297: 	- libfdk_aac (libfdk AAC)
+21:01:14.297: ==== Startup complete ===============================================
+21:01:14.345: Failed to register with host portal QDBusError("org.freedesktop.portal.Error.Failed", "Could not register app ID: Connection already associated with an application ID")
+21:01:14.362: All scene data cleared
+21:01:14.362: ------------------------------------------------
+21:01:14.362: [Media Source 'CAMERA WIDE (BRIO stand-in: MJPEG file)']: settings:
+21:01:14.362: 	input:                   /tmp/d113/bench/cam-wide-mjpeg.mkv
+21:01:14.362: 	input_format:            (null)
+21:01:14.362: 	speed:                   100
+21:01:14.362: 	is_looping:              yes
+21:01:14.362: 	is_linear_alpha:         no
+21:01:14.362: 	is_hw_decoding:          no
+21:01:14.362: 	is_clear_on_media_end:   no
+21:01:14.362: 	restart_on_activate:     no
+21:01:14.362: 	close_when_inactive:     no
+21:01:14.362: 	full_decode:             no
+21:01:14.362: 	ffmpeg_options:          
+21:01:14.362: [Media Source 'CAMERA FRETBOARD (iPhone stand-in: H.264 file)']: settings:
+21:01:14.362: 	input:                   /tmp/d113/bench/cam-fret-h264.mp4
+21:01:14.362: 	input_format:            (null)
+21:01:14.362: 	speed:                   100
+21:01:14.362: 	is_looping:              yes
+21:01:14.362: 	is_linear_alpha:         no
+21:01:14.362: 	is_hw_decoding:          yes
+21:01:14.362: 	is_clear_on_media_end:   no
+21:01:14.362: 	restart_on_activate:     no
+21:01:14.362: 	close_when_inactive:     no
+21:01:14.362: 	full_decode:             no
+21:01:14.362: 	ffmpeg_options:          
+21:01:14.369: Switched to scene 'PLAYING'
+21:01:14.370: ------------------------------------------------
+21:01:14.370: Loaded scenes:
+21:01:14.370: - scene 'PLAYING':
+21:01:14.370:     - source: 'CAMERA WIDE (BRIO stand-in: MJPEG file)' (ffmpeg_source)
+21:01:14.370:     - source: 'CAMERA FRETBOARD (iPhone stand-in: H.264 file)' (ffmpeg_source)
+21:01:14.370:     - source: 'OVERLAY (GuitarMood page)' (browser_source)
+21:01:14.370:     - source: 'D113 Rig' (jack_output_capture)
+21:01:14.370: - scene 'PERFORMANCE':
+21:01:14.370:     - source: 'CAMERA WIDE (BRIO stand-in: MJPEG file)' (ffmpeg_source)
+21:01:14.370:     - source: 'LOWER THIRD' (text_ft2_source_v2)
+21:01:14.370:     - source: 'D113 Rig' (jack_output_capture)
+21:01:14.370: ------------------------------------------------
+21:01:14.388: adding 21 milliseconds of audio buffering, total audio buffering is now 21 milliseconds (source: D113 Rig)
+21:01:14.388: 
+21:01:14.701: [obs-websocket] [WebSocketServer::onOpen] New WebSocket client has connected from [::ffff:127.0.0.1]:48674
+21:01:14.706: [rtmp-services plugin] Successfully updated file 'services.json' (version 296)
+21:01:14.706: [rtmp-services plugin] Successfully updated package (version 296)
+21:01:21.729: User switched to scene 'PLAYING'
+21:01:23.295: User switched to scene 'PERFORMANCE'
+21:01:24.848: User switched to scene 'PLAYING'
+21:01:24.853: ---------------------------------
+21:01:24.853: [FFmpeg VAAPI encoder: 'advanced_video_recording'] settings:
+21:01:24.853: 	device:       /dev/dri/renderD128
+21:01:24.853: 	rate_control: CBR
+21:01:24.853: 	profile:      100
+21:01:24.853: 	level:        -99
+21:01:24.853: 	qp:           0
+21:01:24.853: 	bitrate:      7000
+21:01:24.853: 	maxrate:      7000
+21:01:24.853: 	keyint:       60
+21:01:24.853: 	width:        1920
+21:01:24.853: 	height:       1080
+21:01:24.853: 	b-frames:     0
+21:01:24.853: 	ffmpeg opts:  
+21:01:24.853: 
+21:01:24.860: ---------------------------------
+21:01:24.860: [FFmpeg aac encoder: 'Track1'] bitrate: 160, channels: 2, channel_layout: stereo, track: 1
+21:01:24.860: 
+21:01:24.868: ==== Recording Start ===============================================
+21:01:24.868: [mp4 output: 'adv_file_output'] Writing Hybrid MP4/MOV file '/tmp/d113/bench/runs/rec/2026-12-19 21-01-24.mp4'...
+21:01:37.252: User switched to scene 'PERFORMANCE'
+21:01:42.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 1" at 00:00:17.333
+21:01:47.272: User switched to scene 'PLAYING'
+21:01:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 3" at 00:00:27.333
+21:01:57.252: User switched to scene 'PERFORMANCE'
+21:02:02.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 5" at 00:00:37.333
+21:02:07.278: User switched to scene 'PLAYING'
+21:02:12.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 7" at 00:00:47.366
+21:02:17.266: User switched to scene 'PERFORMANCE'
+21:02:22.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 9" at 00:00:57.333
+21:02:27.245: User switched to scene 'PLAYING'
+21:02:32.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 11" at 00:01:07.366
+21:02:37.279: User switched to scene 'PERFORMANCE'
+21:02:42.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 13" at 00:01:17.366
+21:02:47.262: User switched to scene 'PLAYING'
+21:02:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 15" at 00:01:27.333
+21:02:57.283: User switched to scene 'PERFORMANCE'
+21:03:02.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 17" at 00:01:37.366
+21:03:07.266: User switched to scene 'PLAYING'
+21:03:12.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 19" at 00:01:47.333
+21:03:17.247: User switched to scene 'PERFORMANCE'
+21:03:22.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 21" at 00:01:57.366
+21:03:27.266: User switched to scene 'PLAYING'
+21:03:32.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 23" at 00:02:07.333
+21:03:37.241: User switched to scene 'PERFORMANCE'
+21:03:42.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 25" at 00:02:17.366
+21:03:47.261: User switched to scene 'PLAYING'
+21:03:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 27" at 00:02:27.333
+21:03:57.245: User switched to scene 'PERFORMANCE'
+21:04:02.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 29" at 00:02:37.366
+21:04:07.272: User switched to scene 'PLAYING'
+21:04:12.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 31" at 00:02:47.333
+21:04:17.251: User switched to scene 'PERFORMANCE'
+21:04:22.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 33" at 00:02:57.333
+21:04:27.276: User switched to scene 'PLAYING'
+21:04:32.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 35" at 00:03:07.333
+21:04:37.253: User switched to scene 'PERFORMANCE'
+21:04:42.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 37" at 00:03:17.333
+21:04:47.284: User switched to scene 'PLAYING'
+21:04:52.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 39" at 00:03:27.366
+21:04:57.259: User switched to scene 'PERFORMANCE'
+21:05:02.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 41" at 00:03:37.333
+21:05:07.245: User switched to scene 'PLAYING'
+21:05:12.401: [mp4 output: 'adv_file_output'] Adding chapter "mark 43" at 00:03:47.366
+21:05:17.274: User switched to scene 'PERFORMANCE'
+21:05:22.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 45" at 00:03:57.333
+21:05:27.256: User switched to scene 'PLAYING'
+21:05:32.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 47" at 00:04:07.333
+21:05:37.280: User switched to scene 'PERFORMANCE'
+21:05:42.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 49" at 00:04:17.333
+21:05:47.257: User switched to scene 'PLAYING'
+21:05:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 51" at 00:04:27.333
+21:05:57.286: User switched to scene 'PERFORMANCE'
+21:06:02.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 53" at 00:04:37.366
+21:06:07.275: User switched to scene 'PLAYING'
+21:06:12.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 55" at 00:04:47.333
+21:06:17.248: User switched to scene 'PERFORMANCE'
+21:06:22.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 57" at 00:04:57.333
+21:06:27.283: User switched to scene 'PLAYING'
+21:06:32.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 59" at 00:05:07.366
+21:06:37.260: User switched to scene 'PERFORMANCE'
+21:06:42.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 61" at 00:05:17.333
+21:06:47.289: User switched to scene 'PLAYING'
+21:06:52.401: [mp4 output: 'adv_file_output'] Adding chapter "mark 63" at 00:05:27.366
+21:06:57.263: User switched to scene 'PERFORMANCE'
+21:07:02.369: [mp4 output: 'adv_file_output'] Adding chapter "mark 65" at 00:05:37.333
+21:07:07.247: User switched to scene 'PLAYING'
+21:07:12.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 67" at 00:05:47.366
+21:07:17.283: User switched to scene 'PERFORMANCE'
+21:07:22.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 69" at 00:05:57.366
+21:07:27.276: User switched to scene 'PLAYING'
+21:07:32.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 71" at 00:06:07.333
+21:07:37.252: User switched to scene 'PERFORMANCE'
+21:07:42.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 73" at 00:06:17.333
+21:07:47.282: User switched to scene 'PLAYING'
+21:07:52.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 75" at 00:06:27.366
+21:07:57.260: User switched to scene 'PERFORMANCE'
+21:08:02.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 77" at 00:06:37.333
+21:08:07.242: User switched to scene 'PLAYING'
+21:08:12.401: [mp4 output: 'adv_file_output'] Adding chapter "mark 79" at 00:06:47.366
+21:08:17.274: User switched to scene 'PERFORMANCE'
+21:08:22.369: [mp4 output: 'adv_file_output'] Adding chapter "mark 81" at 00:06:57.333
+21:08:27.246: User switched to scene 'PLAYING'
+21:08:32.401: [mp4 output: 'adv_file_output'] Adding chapter "mark 83" at 00:07:07.366
+21:08:37.275: User switched to scene 'PERFORMANCE'
+21:08:42.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 85" at 00:07:17.333
+21:08:47.247: User switched to scene 'PLAYING'
+21:08:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 87" at 00:07:27.333
+21:08:57.275: User switched to scene 'PERFORMANCE'
+21:09:02.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 89" at 00:07:37.366
+21:09:07.269: User switched to scene 'PLAYING'
+21:09:12.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 91" at 00:07:47.333
+21:09:17.244: User switched to scene 'PERFORMANCE'
+21:09:22.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 93" at 00:07:57.366
+21:09:27.290: User switched to scene 'PLAYING'
+21:09:32.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 95" at 00:08:07.366
+21:09:37.265: User switched to scene 'PERFORMANCE'
+21:09:42.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 97" at 00:08:17.333
+21:09:47.252: User switched to scene 'PLAYING'
+21:09:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 99" at 00:08:27.333
+21:09:57.282: User switched to scene 'PERFORMANCE'
+21:10:02.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 101" at 00:08:37.366
+21:10:07.263: User switched to scene 'PLAYING'
+21:10:12.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 103" at 00:08:47.333
+21:10:17.244: User switched to scene 'PERFORMANCE'
+21:10:22.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 105" at 00:08:57.366
+21:10:27.276: User switched to scene 'PLAYING'
+21:10:32.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 107" at 00:09:07.333
+21:10:37.251: User switched to scene 'PERFORMANCE'
+21:10:42.366: [mp4 output: 'adv_file_output'] Adding chapter "mark 109" at 00:09:17.333
+21:10:47.278: User switched to scene 'PLAYING'
+21:10:52.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 111" at 00:09:27.333
+21:10:57.253: User switched to scene 'PERFORMANCE'
+21:11:02.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 113" at 00:09:37.333
+21:11:07.285: User switched to scene 'PLAYING'
+21:11:12.400: [mp4 output: 'adv_file_output'] Adding chapter "mark 115" at 00:09:47.366
+21:11:17.253: User switched to scene 'PERFORMANCE'
+21:11:22.367: [mp4 output: 'adv_file_output'] Adding chapter "mark 117" at 00:09:57.333
+21:11:27.284: User switched to scene 'PLAYING'
+21:11:33.098: [mp4 muxer: 'adv_file_output'] Flushing final fragment...
+21:11:33.098: [mp4 muxer: 'adv_file_output'] Number of fragments: 305
+21:11:33.100: [mp4 muxer: 'adv_file_output'] Full moov size: 190 KiB
+21:11:33.100: [mp4 muxer: 'adv_file_output'] Final mdat size: 532064 KiB
+21:11:33.100: Output 'adv_file_output': stopping
+21:11:33.100: Output 'adv_file_output': Total frames output: 18242
+21:11:33.100: Output 'adv_file_output': Total drawn frames: 18247
+21:11:33.100: [mp4 output: 'adv_file_output'] Waiting for file writer to finish...
+21:11:33.101: [mp4 output: 'adv_file_output'] File output complete. Finalization took 2 ms.
+21:11:33.101: ==== Recording Stop ================================================
+21:11:34.944: [obs-websocket] [WebSocketServer::onClose] WebSocket client `[::ffff:127.0.0.1]:48674` has disconnected with code `1000` and reason: 
+21:11:34.945: ==== Shutting down ==================================================
+21:11:34.980: All scene data cleared
+21:11:34.980: ------------------------------------------------
+21:11:34.980: No crash sentinel location set for crash handler
+21:11:34.982: Tried to call obs_frontend_remove_event_callback with no callbacks!
+21:11:35.040: [obs-websocket] [obs_module_unload] Shutting down...
+21:11:35.040: [obs-websocket] [WebSocketServer::ServerRunner] IO thread exited.
+21:11:35.040: [obs-websocket] [WebSocketServer::Stop] Server stopped successfully
+21:11:35.040: Tried to call obs_frontend_remove_event_callback with no callbacks!
+21:11:35.040: [obs-websocket] [obs_module_unload] Finished shutting down.
+21:11:35.067: Tried to call obs_frontend_is_safe_mode_enabled with no callbacks!
+21:11:35.075: [Scripting] Total detached callbacks: 0
+21:11:35.075: Freeing OBS context data
+21:11:35.086: == Profiler Results =============================
+21:11:35.086: run_program_init: 3228.06 ms
+21:11:35.086:  ┣OBSApp::AppInit: 15.263 ms
+21:11:35.086:  ┃ ┗OBSApp::InitLocale: 0.598 ms
+21:11:35.086:  ┗OBSApp::OBSInit: 3160.03 ms
+21:11:35.086:    ┣obs_startup: 0.563 ms
+21:11:35.086:    ┗OBSBasic::OBSInit: 3135.03 ms
+21:11:35.086:      ┣OBSBasic::InitBasicConfig: 0.282 ms
+21:11:35.086:      ┣OBSBasic::ResetAudio: 0.204 ms
+21:11:35.086:      ┣OBSBasic::ResetVideo: 82.951 ms
+21:11:35.086:      ┃ ┗obs_init_graphics: 77.179 ms
+21:11:35.086:      ┃   ┗shader compilation: 19.41 ms
+21:11:35.086:      ┣OBSBasic::InitOBSCallbacks: 0.002 ms
+21:11:35.086:      ┣OBSBasic::InitHotkeys: 0.021 ms
+21:11:35.086:      ┣obs_init_module(decklink.so): 0.032 ms
+21:11:35.086:      ┣obs_init_module(decklink-captions.so): 0 ms
+21:11:35.086:      ┣obs_init_module(decklink-output-ui.so): 0 ms
+21:11:35.086:      ┣obs_init_module(frontend-tools.so): 66.633 ms
+21:11:35.086:      ┣obs_init_module(image-source.so): 0.004 ms
+21:11:35.086:      ┣obs_init_module(linux-alsa.so): 0.001 ms
+21:11:35.086:      ┣obs_init_module(linux-capture.so): 0 ms
+21:11:35.086:      ┣obs_init_module(linux-jack.so): 0.001 ms
+21:11:35.086:      ┣obs_init_module(linux-pipewire.so): 10.804 ms
+21:11:35.086:      ┣obs_init_module(linux-pulseaudio.so): 0.001 ms
+21:11:35.086:      ┣obs_init_module(linux-v4l2.so): 3.631 ms
+21:11:35.086:      ┣obs_init_module(obs-browser.so): 0.066 ms
+21:11:35.086:      ┣obs_init_module(obs-ffmpeg.so): 6.379 ms
+21:11:35.086:      ┣obs_init_module(obs-filters.so): 0.009 ms
+21:11:35.086:      ┣obs_init_module(obs-libfdk.so): 0.001 ms
+21:11:35.086:      ┣obs_init_module(obs-nvenc.so): 2498.48 ms
+21:11:35.086:      ┃ ┗nvenc_check: 2498.47 ms
+21:11:35.086:      ┣obs_init_module(obs-outputs.so): 0.003 ms
+21:11:35.086:      ┣obs_init_module(obs-qsv11.so): 250.318 ms
+21:11:35.086:      ┣obs_init_module(obs-transitions.so): 0.005 ms
+21:11:35.086:      ┣obs_init_module(obs-vst.so): 0.001 ms
+21:11:35.086:      ┣obs_init_module(obs-webrtc.so): 0.003 ms
+21:11:35.086:      ┣obs_init_module(obs-websocket.so): 2.721 ms
+21:11:35.086:      ┣obs_init_module(obs-x264.so): 0.002 ms
+21:11:35.086:      ┣obs_init_module(rtmp-services.so): 0.083 ms
+21:11:35.086:      ┣obs_init_module(text-freetype2.so): 0.008 ms
+21:11:35.086:      ┣OBSBasic::InitService: 0.637 ms
+21:11:35.086:      ┣OBSBasic::ResetOutputs: 1.573 ms
+21:11:35.086:      ┣OBSBasic::CreateHotkeys: 0.023 ms
+21:11:35.086:      ┣OBSBasic::InitPrimitives: 0.058 ms
+21:11:35.086:      ┗OBSBasic::Load: 88.221 ms
+21:11:35.086: obs_hotkey_thread(25 ms): min=0 ms, median=0 ms, max=0.181 ms, 99th percentile=0.002 ms, 100% below 25 ms
+21:11:35.086: audio_thread(Audio): min=0.012 ms, median=0.541 ms, max=4.588 ms, 99th percentile=1.227 ms
+21:11:35.086:  ┗receive_audio: min=0.002 ms, median=0.451 ms, max=3.619 ms, 99th percentile=0.932 ms
+21:11:35.086:    ┣buffer_audio: min=0.001 ms, median=0.002 ms, max=0.131 ms, 99th percentile=0.005 ms
+21:11:35.086:    ┗do_encode: min=0.02 ms, median=0.446 ms, max=3.612 ms, 99th percentile=0.927 ms
+21:11:35.086:      ┣encode(Track1): min=0.018 ms, median=0.439 ms, max=2.557 ms, 99th percentile=0.821 ms
+21:11:35.086:      ┗send_packet: min=0.001 ms, median=0.004 ms, max=2.954 ms, 99th percentile=0.033 ms
+21:11:35.086: obs_graphics_thread(33.3333 ms): min=0.088 ms, median=1.111 ms, max=248.521 ms, 99th percentile=2.116 ms, 99.9947% below 33.333 ms
+21:11:35.086:  ┣tick_sources: min=0 ms, median=0.014 ms, max=18.888 ms, 99th percentile=0.091 ms
+21:11:35.086:  ┣output_frame: min=0.065 ms, median=0.968 ms, max=3.546 ms, 99th percentile=1.862 ms
+21:11:35.086:  ┃ ┗gs_context(video->graphics): min=0.064 ms, median=0.967 ms, max=3.545 ms, 99th percentile=1.86 ms
+21:11:35.086:  ┃   ┣render_video: min=0.006 ms, median=0.877 ms, max=3.438 ms, 99th percentile=1.723 ms
+21:11:35.086:  ┃   ┃ ┣render_main_texture: min=0.005 ms, median=0.852 ms, max=3.435 ms, 99th percentile=1.686 ms
+21:11:35.086:  ┃   ┃ ┣render_convert_texture: min=0.011 ms, median=0.014 ms, max=0.636 ms, 99th percentile=0.039 ms
+21:11:35.086:  ┃   ┃ ┗output_gpu_encoders: min=0 ms, median=0.004 ms, max=0.433 ms, 99th percentile=0.01 ms
+21:11:35.086:  ┃   ┗gs_flush: min=0.042 ms, median=0.084 ms, max=2.083 ms, 99th percentile=0.183 ms
+21:11:35.086:  ┗render_displays: min=0.001 ms, median=0.083 ms, max=2.945 ms, 99th percentile=0.322 ms
+21:11:35.086: obs_gpu_encode_thread(33.3333 ms): min=0.337 ms, median=0.686 ms, max=9.622 ms, 99th percentile=1.141 ms, 100% below 33.333 ms
+21:11:35.086:  ┣gpu_encode_frame: min=0.323 ms, median=0.664 ms, max=9.617 ms, 99th percentile=1.095 ms
+21:11:35.086:  ┗send_packet: min=0.001 ms, median=0.016 ms, max=1.447 ms, 99th percentile=0.05 ms
+21:11:35.086: =================================================
+21:11:35.086: == Profiler Time Between Calls ==================
+21:11:35.086: obs_hotkey_thread(25 ms): min=25.015 ms, median=25.082 ms, max=26.941 ms, 99.5249% within ±2% of 25 ms (0% lower, 0.475059% higher)
+21:11:35.086: obs_graphics_thread(33.3333 ms): min=17.779 ms, median=33.334 ms, max=248.524 ms, 99.9198% within ±2% of 33.333 ms (0.0427762% lower, 0.0374292% higher)
+21:11:35.086: obs_gpu_encode_thread(33.3333 ms): min=30.721 ms, median=33.322 ms, max=35.836 ms, 97.6047% within ±2% of 33.333 ms (0.893444% lower, 1.50186% higher)
+21:11:35.086: =================================================
+21:11:35.102: Number of memory leaks: 0

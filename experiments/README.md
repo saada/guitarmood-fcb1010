@@ -7322,3 +7322,186 @@ touched).
 - The before column of the start table comes from single runs at a higher load, so it isn't a like-for-like pair.
 - The star thresholds are a design choice, checked against the SIMULATED skills and two real passes, not against
   the owner's play. Their own first runs will tell whether 95 % for five stars is right.
+
+## D113 — Production and live streaming, phase 1: mockups of the stream, and OBS recording beside the rig at 512 costs it no xrun
+
+*Data:* `d113/`. Mockups: `mockups/*.png` (drawn by `mockups.py`). The bench: `bench.py` (D109's soak with a real OBS),
+`summarise.py` → `obs-soak.csv`. Raw: `soak-runs.jsonl`, `soak-pwtop-*.csv`, `soak-thermal-*.csv`, `soak-obsstats-*.csv`
+(OBS's own GetStats every 5 s), `soak-journal-*.txt`, `soak-obs-log-*.txt`. `obs-scenes/*.png`: OBS's own render of the
+scene collection the bench generated. `overlay.html`: the overlay page OBS loaded.
+
+**Question.** The owner wants to "see what production would look like, and live streaming and all that".
+1. What would a stream of the rig look like in GuitarMood's own look: playing a song, a performance, talking between
+   songs, the Short, a vertical stream?
+2. Is streaming safe beside the rig? With rigd at 512 as D109 ran it, does an OBS recording (two cameras, an overlay,
+   the rig's audio, a GPU encode) cost the rig xruns, and what does it cost the laptop?
+3. How would GuitarMood drive it without anyone clicking in OBS?
+
+**Hypothesis.**
+1. GuitarMood's own components (the note highway, the pedalboard) carry most of a stream's overlay already.
+2. The encode on the iGPU's video engine (D101) and OBS's compositing on its render engine leave the CPU to rigd:
+   0 xruns at 512, as D109's control, and OBS around half a core.
+3. obs-websocket (shipped with OBS) and a browser source let GuitarMood drive OBS and draw the overlay with no portal
+   prompt and no OBS plugin.
+
+**Method.**
+- *Mockups* (`mockups.py`, offscreen, no rig, no camera): a QML scene in GuitarMood's QML folder, so the Ui tokens
+  and components resolve as in the app. Real: `HighwayView` on the highway test's riff replayed by FakeLive (D106; its
+  HUD shows the judge's last note, streak and accuracy), `Pedalboard` with the chain `state.RigState.chain()` builds
+  for Train of Thought (PC 36) on the JP70 (gear.py's looks), `GuitarArt` drawing the JP70 in each camera placeholder.
+  The 9:16 Short is `render.tab_ass` burnt by ffmpeg's `ass` filter over the placeholder, as `render.py` makes it today.
+  Not built, drawn for the mockup: the now-playing card, the LIVE bug, the PiP frame, the lower third, the setlist,
+  up next and today's card. Each PNG has a legend strip under the frame that says which is which. The cameras are
+  neutral gradients labelled CAMERA: ... and PLACEHOLDER: there is no kept Take under `~/Music/fcb-rig/shorts/` and
+  no camera was opened, so the PNGs hold no owner video and are committed.
+- *The bench* (`bench.py`). Nothing of the owner's ran at any start (`pgrep` each time; a sibling agent's rigd bench
+  ran first, and this bench waited for it to end). `rigs/tone.csv`, `~/.config/TONE3000`, `~/Music/fcb-rig` and the
+  owner's `~/.config/obs-studio` were only read. MIDI went only to `rigd:FCB`.
+  - The rig as D109 ran it: the launcher's rigd binary (read only), the user unit `rigd-d113`, `--silent`, a copy of
+    the live config, `PIPEWIRE_QUANTUM=512/48000`. One persistent `pw-play` loops di-ref + di-palm-b into `rigd-front:in`
+    and `rigd-bus:di`; a recorder to nowhere takes the Scarlett's input 1 so the Scarlett clocks the graph
+    (`alsa_input.hw_USB_0` drove rigd in every run). A Program Change every 10 s through ten of the rig's presets, an
+    effect CC alone between (60 PCs, 59 CCs and 60 `Loaded preset:` lines per run).
+  - OBS 33.0.3 with obs-websocket 5.7.6, in a headless sway on the iGPU (its own Wayland socket: nothing showed on
+    the owner's screen) and its own config dir (`XDG_CONFIG_HOME` under the run). The profile and the scene
+    collection are written by `bench.py` (`scenes()`): PLAYING (the wide camera, the second angle as a PiP, the
+    overlay, the rig's audio) and PERFORMANCE (the wide camera, a lower third). The cameras are files, not cameras:
+    the BRIO as a 1080p30 MJPEG file (OBS decodes its V4L2 MJPEG on the CPU, so the file costs that decode) and the
+    iPhone as a 1080p30 H.264 file decoded on the GPU (what Moblin's SRT stream costs). The overlay is a browser
+    source on `overlay.html` (a card and a note strip redrawn every frame). The audio is OBS's JACK source, linked from
+    `rigd-bus:out_l/r` with pw-link (D36). Recording: `ffmpeg_vaapi_tex` H.264 CBR 7 Mbps, 2 s keyframes, hybrid MP4.
+  - Driven as GuitarMood would: over obs-websocket on 127.0.0.1 with a one-run random password, StartRecord, each PC
+    also SetCurrentProgramScene (PLAYING ↔ PERFORMANCE), each CC a CreateRecordChapter (a highlight marker),
+    GetStats every 5 s, StopRecord. OBS was stopped with SIGINT, and the recording was probed and deleted.
+  - Four runs of 600 s, back to back: control (no OBS), 1080p30, 720p60, control again.
+  - Measured: pw-top ERR per minute and B/Q for each rigd node, the driver and OBS's JACK node; CPU from /proc for
+    rigd, OBS with its CEF helpers, sway, PipeWire + WirePlumber; the iGPU's busy share per engine summed over every
+    DRM client's fdinfo (what intel_gpu_top reads); OBS's skipped frames (GetStats, its log); temperature, clock,
+    load every 5 s.
+
+**Result.**
+- *Mockups* (`d113/mockups/`): `a-playing.png` (16:9: the wide camera, the fretboard angle in a PiP, now playing with
+  the tuning, speed and Section, the rig as GuitarMood's pedalboard, the highway with the hand position, the last
+  note, the streak and the accuracy), `b-performance.png` (the camera and a lower third), `c-talking.png` (the camera,
+  up next with its tuning and best, tonight's setlist, the last song's rig, today's numbers), `d1-short-today.png`
+  (what render.py burns today) and `d2-vertical-live.png` (9:16 live: the camera on top, the highway under it, the
+  band the phone app's chat and buttons cover left empty); `contact-sheet.png` has all five.
+  - At 1920x1080 the highway's digits and HUD read as they do in LEARN, and the pedalboard needs ~760 px for a
+    stompbox, two amps, a cab and a room: a badge, not a strip, at 16:9.
+- *The rig beside OBS* (`obs-soak.csv`; 600 s each, quantum 512 seen on every rigd node):
+
+  | run | driver xruns (/min) | rigd nodes ERR | critical path B/Q mean / p99 / max | rigd CPU | OBS CPU (main + CEF) | sway | GPU render / video | °C mean / max | MHz | load |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | control 1 | 30 (3.0) | 83 | 0.319 / 0.76 / 0.91 | 94.7 % | — | — | 2.2 / 0 % | 78.1 / 101 | 3186 | 3.34 |
+  | **1080p30** | **0 (0)** | **0** | 0.232 / 0.34 / 0.43 | 79.3 % | **40.1 %** (33.1 + 7.0) | 3.0 % | **33.7 / 12.1 %** | 83.2 / 96 | 3518 | 2.19 |
+  | **720p60** | **0 (0)** | **0** | 0.291 / 0.46 / 0.73 | 84.2 % | **52.8 %** (39.4 + 13.4) | 3.2 % | **39.6 / 11.7 %** | 81.6 / 100 | 3340 | 2.44 |
+  | control 2 | 0 (0) | 0 | 0.257 / 0.33 / 0.44 | 76.4 % | — | — | 2.6 / 0 % | 73.0 / 90 | 3373 | 1.51 |
+
+  - Control 1's xruns all fell in one minute (26 of 30 in minute 5, then 3 and 1). In that minute the package sat at
+    99-101 °C and the cores' mean clock fell from ~3.5 GHz to 0.9-1.9 GHz for ~50 s while the load rose to 7: a
+    thermal/power throttle with something else busy on the laptop, not the rig's own load (`soak-thermal-*none.csv`).
+    The second control, cooler and quieter, was clean. OBS's runs sat between the two.
+  - OBS's JACK node: 0 ERR, B/Q under 0.01. PipeWire + WirePlumber ~2 % in every run.
+  - OBS's frames: 0 output frames skipped of 18,240 (1080p30) and 36,479 (720p60). Render skipped 6 and 13, all
+    at OBS's start before the first GetStats sample and before the recording began; none during the 10 minutes. Frame
+    render time 0.9-1.6 ms (1080p30) and 0.6-1.3 ms (720p60) against 33.3 and 16.7 ms. The encoder thread: median
+    0.69 / 0.83 ms, max 9.6 / 8.3 ms, 100 % under the frame time (OBS's profiler, `soak-obs-log-*.txt`).
+  - The recordings: 608 s, 18,242 frames at 30/1 and 36,481 at 60/1 (no frame lost to the counts), 7.17 Mbps
+    (the 7 Mbps CBR target), 545 MB per 10 minutes. Deleted after probing.
+  - Every scene cut (60) and chapter marker (59 of 59) was accepted; the log has each chapter at its time.
+  - obs-websocket listened on `*:4466`, every interface: it has no bind-address setting. Its password is the only
+    thing between it and the LAN.
+- *Scenes as code:* OBS loaded the generated collection as written (`obs-scenes/`: OBS's own screenshots of PLAYING
+  and PERFORMANCE through GetSourceScreenshot), and GetSceneItemList returned the four sources in order.
+
+**Conclusion.**
+1. *Hypothesis 1 confirmed for the playing scene.* The highway with its HUD and the pedalboard are the stream's
+   overlay, as they are; what's missing is small: a now-playing card, a lower third, the LIVE bug, a setlist. The
+   mockups are for the owner to pick from (see below).
+2. *Hypothesis 2 confirmed.* OBS recording 1080p30 or 720p60 beside the rig at 512 cost it 0 xruns in 20 minutes with
+   scene cuts and markers on every switch, and rigd's critical path stayed where the clean control had it (max 0.43 at
+   1080p30, 0.73 at 720p60, against 1.0 for an xrun). OBS took 0.40 of a core at 1080p30 and 0.53 at 720p60 (its
+   browser page 0.07 and 0.13 of that) and a third of the iGPU's render engine; the encode used an eighth of its
+   video engine. The only xruns came with no OBS, in a minute the laptop throttled: heat and other load are the risk,
+   not OBS. 1080p30 is the cheaper of the two and matches the BRIO's 30 fps.
+3. *Hypothesis 3 confirmed* for recording: start, stop, scene cuts, chapter markers, stats and screenshots all worked
+   over obs-websocket, with the overlay as a browser source and nothing to approve. Streaming itself (an RTMP/SRT
+   output to a platform) was not run.
+
+**Proposal (phase 2: nothing of it is built).**
+- *OBS stays the engine; GuitarMood drives it.* OBS 33 here ships obs-websocket 5 (`obs-websocket.so`, protocol 5,
+  rpcVersion 1) and the browser source (`obs-browser.so`, CEF). GuitarMood talks to it on 127.0.0.1 with a password
+  GuitarMood generates and keeps in `~/.config/guitarmood/` (0600): start/stop the stream and the recording,
+  cut scenes, drop chapter markers, read GetStats for a health light. No new Google or Twitch scope: OBS holds the
+  stream key the owner pastes once into OBS itself, and GuitarMood never sees it.
+- *Scenes are code.* `stream.py` (new) writes OBS's scene collection and profile from `angles.json` (the cameras
+  the CAMERAS panel already finds and saves) and a short `rigs/scenes.json` spec (PLAYING, PERFORMANCE,
+  BETWEEN SONGS, VERTICAL; each a list of slots: camera role, PiP, overlay page, lower third), the same way
+  `qtractor_rig.py` writes the session. The bench's `scenes()` is the first cut of it, and OBS loaded what it wrote
+  (the screenshots). A change to a scene is a change to the spec and a rebuild, never a click in OBS.
+- *Audio: OBS's JACK source, linked from `rigd-bus:out_l/r`* by GuitarMood (OBS never links its JACK ports, D36),
+  named per rig_host so both hosts keep working. Never PulseAudio capture (D36's distortion). The mix the stream
+  hears is the rig print plus the song (the backing GuitarMood already plays through mpv's JACK node), both linked
+  into the one JACK source, so the stream hears what the owner hears.
+- *Encode on the iGPU.* VAAPI H.264 (`ffmpeg_vaapi_tex`, CBR, 2 s keyframes), as the Shorts render does (D101).
+  The bitrate is the platform's to set (Twitch has long asked for 6 Mbps or less; check both in phase 2). Recording while streaming:
+  OBS's own local recording of the same encode (no second encoder) as the archive.
+- *The pedal.* While OBS streams, FILM (bank 8) gets a LIVE table in the router (practice.FILM_SWITCHES' sibling,
+  chosen live, nothing to flash): SW1 GO LIVE / END (two presses within 2 s, so a stray stomp can't end a show),
+  SW2 SCENE (next scene in the spec), SW3 MARK (a chapter marker, and a line in the session's log for the Shorts
+  pipeline to cut from), SW4 CLIP (OBS's replay buffer: the last 60 s saved), SW5 NEXT SONG (the setlist: loads its
+  preset and section, cuts to BETWEEN SONGS). The top row keeps its effects. A PC from the preset banks can also cut
+  PLAYING <-> PERFORMANCE when the spec asks for it.
+- *Overlays: GuitarMood's own HTTP server, as a browser source.* `remote.py` already serves a page and a
+  Server-Sent Events stream of GuitarMood's state behind a token (the phone remote, D67). An `/overlay/<scene>` page on
+  127.0.0.1 reads the same events (now playing, the rig chain, the judge's accuracy and streak, the setlist) and
+  draws them; OBS loads it as a browser source with a transparent background. Nothing to approve on Wayland, nothing
+  to install, and the overlay shows the same state the window does.
+  - Rejected: *v4l2loopback* (a kernel module through DKMS and root, and no alpha: every overlay would need a chroma
+    key); *a GuitarMood window captured through the screencast portal* (xdg-desktop-portal-hyprland asks on the first
+    capture and keeps a restore token, but the window has to stay mapped on a visible workspace, and a screencast
+    has no alpha either); *QML rendered offscreen into a pipe* (a GPU-to-CPU readback of every 1080p frame, about
+    250 MB/s of RGBA at 30 fps, for OBS's media source to upload again).
+  - The cost: the highway exists twice, once in QML (the app) and once on a canvas (the stream). The page reads
+    `highway.view` and the judge's events, the same model, so only the drawing is repeated.
+- *Why not our own compositor (GStreamer / ffmpeg).* It would save OBS's process but we would rebuild scene
+  switching, transitions, the RTMP/SRT reconnects with backoff, the encoder fallbacks, audio sync and drift, the
+  replay buffer, chapter markers and a preview the owner can trust, each with its own bugs, for a laptop that
+  already runs OBS. An ffmpeg graph is the right tool for the Short (render.py: offline, nice 19, paused while
+  the rig plays); live, OBS is the tested part, and the bench says what it costs.
+
+**Phase 2 plan (each step its own entry, measured like this one).**
+1. `stream.py`: the scene collection and profile from `angles.json` + `rigs/scenes.json`, written to OBS's config,
+   and GuitarMood's obs-websocket client (connect, start/stop, scene, marker, stats into the health strip).
+2. The overlay pages on `remote.py`'s server (127.0.0.1 only, its token), fed by the same events as the phone remote:
+   now playing, the rig badge, the judge's streak and accuracy, the setlist; the highway as a canvas on `highway.view`.
+3. The LIVE table in FILM (router, live) and a GO LIVE panel in FILM mode with a pre-flight like FILM IT's: cameras,
+   audio linked and moving, disk, temperature, the key present in OBS.
+4. A private test stream to the chosen platform (unlisted / private), 30 minutes, with the same bench beside it:
+   xruns, dropped frames on the network output, the upload's headroom.
+5. A cooling check before any long show: this laptop reached 100-101 °C in three of four runs and throttled once.
+
+**Decisions only the owner can make.**
+- The platform: YouTube Live (the Shorts already go to the guitar channel, private), Twitch, or both (both means a
+  relay service or two encodes: the iGPU has room for a second encode, not measured).
+- Going public, and when: everything so far can stay private or unlisted on YouTube.
+- Which cameras: the BRIO alone (simplest, 30 fps), or the BRIO plus the iPhone over Moblin as the PiP (Moblin can
+  stream SRT to the laptop as it does for Takes).
+- 16:9, 9:16, or both (two canvases in one OBS took a plugin, Aitum Vertical, in the versions I know; not checked on 33. Else a second OBS instance).
+- Which of the mockups' pieces: the highway on stream (it shows the judge's misses live), the rig badge, the setlist.
+- The song's audio on stream: the record's backing under the rig is copyrighted; a stream of covers over the
+  original backing can be muted or blocked by the platform. The Shorts face the same question with Content ID.
+
+**Simulated / not measured.**
+- No camera was opened: the BRIO and the iPhone were files of the same format and size (MJPEG decoded on the CPU,
+  H.264 on the GPU). The BRIO's USB 2.0 hub shared with the Scarlett (D36) was not exercised; D36 found it clean at
+  720p60 with `-c copy`.
+- Nothing was streamed: no RTMP/SRT output, no network, no stream key. A streaming output adds a socket thread and
+  shares the recording's encoder when both run; its cost and the upload's stability are phase 2's test.
+- OBS ran in a headless sway, not in Hyprland: the owner's compositor drawing OBS's preview on a real screen was not
+  measured (sway itself cost 3 % of a core).
+- rigd ran `--silent`: the Scarlett clocked the graph, but the rig's output to the speakers wasn't exercised (as D109).
+- The overlay was a stand-in page; GuitarMood's real overlay (and the highway on a canvas) isn't built. The QML
+  alternative (GuitarMood rendering frames into a pipe) was not built or measured: its cost is reasoned, a readback of
+  every frame.
+- One run per setting on one evening, with sibling agents' work on the laptop between runs (load 1.5-3.3).
