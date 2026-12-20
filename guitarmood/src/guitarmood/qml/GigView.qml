@@ -22,6 +22,7 @@ Item {
     readonly property var s: typeof gig !== "undefined" && gig ? gig.state : ({})
     readonly property string phase: s.phase || "list"
     readonly property bool running: phase === "countin" || phase === "playing" || phase === "paused"
+    readonly property var songs: typeof gig !== "undefined" && gig ? gig.songs : []
     readonly property bool reducedMotion: typeof gig !== "undefined" && !!gig && !!gig.model && !!gig.model.reducedMotion
     signal minigamePicked(string id)
 
@@ -48,7 +49,7 @@ Item {
                     objectName: "gigSongTitle"
                     Layout.fillWidth: true; Layout.preferredWidth: 1
                     max: Ui.short ? Ui.title : Ui.stage; min: Ui.bodyLarge
-                    text: root.s.card ? root.s.card.title : (root.s.songs && root.s.songs.length === 0 ? "NO SONGS WITH STEMS YET" : "")
+                    text: root.s.card ? root.s.card.title : (root.songs.length === 0 ? "NO SONGS WITH STEMS YET" : "")
                     color: Ui.c.bright_foreground
                 }
                 UiText {
@@ -89,7 +90,7 @@ Item {
             Item { width: Ui.gapM; height: 1 }
             UiText { role: "label"; height: Ui.touch; text: "SPEED" }
             Repeater {
-                model: root.s.speeds || [100, 90, 80, 70, 60, 50]
+                model: [100, 90, 80, 70, 60, 50]  // gig.SPEEDS
                 UiButton {
                     required property var modelData
                     size: "s"; tone: "orange"
@@ -134,7 +135,7 @@ Item {
                 minCell: 300
                 maxColumns: 4
                 Repeater {
-                    model: root.s.songs || []
+                    model: root.songs
                     delegate: Rectangle {
                         id: card
                         required property var modelData

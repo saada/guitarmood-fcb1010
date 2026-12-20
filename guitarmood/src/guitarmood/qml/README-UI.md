@@ -403,7 +403,7 @@ orange). It reads the `gig` context property (`gig_bridge.Gig`; the rules are `g
   record before, accuracy, best streak, hit/early/late/wrong/missed, the hardest stretch with PRACTISE IT IN LEARN
   (`gig.practise()`: Main.qml's `gig.practiseIn(id)` opens LEARN's stage on that Section), ▶ AGAIN, NEXT SONG, SONGS.
 
-The `gig` property: `state` {phase, shown, songs, song, card, level, levelName, speed, speeds, source, guessed,
+The `gig` property: `songs` (the cards, their own signal: a judged note never rebuilds them), `state` {phase, shown, songCount, song, card, level, levelName, speed, speeds, source, guessed,
 record, status, run {score, scoreText, mult, streak, nextMult, toNext, total, count, countOf, beat}, result, lines,
 jobs, busy}, `model`, `feed`, `minigames`; slots `refresh()`, `setShown(bool)`, `select(id)`, `nextSong()`,
 `prevSong()`, `setLevel(int)`, `setSpeed(int)`, `cycleSpeed()`, `start()`, `pause()`, `resume()`, `togglePause()`,

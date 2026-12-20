@@ -151,11 +151,13 @@ def cues_on():
 
 class Gig(QObject):
     changed = Signal()
+    songsChanged = Signal()         # the song list (apart from state: a judged note never rebuilds the cards)
     practiseIn = Signal(str)        # a Section id: Main.qml opens LEARN's stage on it (the hardest stretch)
     minigamePicked = Signal(str)    # a mini-game card pressed on the song list (agent M's slot, D111)
     _pedalJob = Signal(str)         # a pedal press, from the router's thread
     _loaded = Signal("QVariant")    # the loading thread's view (or its error)
     _watchEnd = Signal()            # the watcher saw the song's end
+    _say = Signal(str)              # a status line from another thread (the loader, the judge's notify)
 
     def __init__(self, live=None, highway=None, learn_highway=None, act=None, stop_learn=None, sound=None, play_sound=None,
                  count_sound=None, no_rig=False, store=None, grids_dir=None, player_factory=None, view_loader=None,
@@ -212,27 +214,20 @@ class Gig(QObject):
         self.timings = {}         # press -> loading done -> count-in shown -> record playing (s), for the bench
         self._minigames = []      # agent M's (D111) row of cards on the song list: README-UI.md "GIG · minigames"
         self._countTimer = QTimer(self, singleShot=False, timeout=self._count_tick)
-        # the level's notes, ranked off the UI thread while the song loads (live_levels over a whole song: ~0.1-0.25 s)
-        self._asked = {}
-        if self.hwy is not None and getattr(self.hwy, "notes_for", None) is not None:
-            plain = self.hwy.notes_for
-
-            def notes_for(tab, level, grid=None):
-                key = (tuple(str(x.get("id")) for x in tab), int(level))
-                got = self._asked.get(key)
-                if got is None:
-                    got = plain(tab, level, grid) if grid else plain(tab, level)
-                return got
-            self._plain_notes_for = plain
-            self.hwy.notes_for = notes_for
         self._pedalJob.connect(self.job, Qt.QueuedConnection)
         self._loaded.connect(self._begin, Qt.QueuedConnection)
         self._watchEnd.connect(self._song_end, Qt.QueuedConnection)
+        self._say.connect(self._set_status, Qt.QueuedConnection)
 
     # ---------------------------------------------------------------- what QML reads
     @Property("QVariantMap", notify=changed)
     def state(self):
         return self._state()
+
+    @Property("QVariantList", notify=songsChanged)
+    def songs(self):
+        """The song cards (gig.songs): their own property, so the per-note state changes never touch them."""
+        return self._songs
 
     @Property(QObject, constant=True)
     def model(self):
@@ -276,7 +271,7 @@ class Gig(QObject):
         nxt = g.next_speed(self._speed)
         req = int((self.hwy.view or {}).get("required") or 0) if self.hwy is not None and self._view else 0
         rec = self.records.get(self._song, self._level, self._speed, self._source()) if self._song else None
-        return {"phase": self._phase, "shown": self._shown, "songs": self._songs, "song": self._song,
+        return {"phase": self._phase, "shown": self._shown, "songCount": len(self._songs), "song": self._song,
                 "index": next((i for i, c in enumerate(self._songs) if c["id"] == self._song), -1), "card": card,
                 "level": self._level, "levels": g.LEVELS, "levelName": g.LEVEL_NAMES.get(self._level, ""),
                 "levelWords": g.LEVEL_WORDS.get(self._level, ""), "speed": self._speed, "nextSpeed": nxt,
@@ -305,6 +300,7 @@ class Gig(QObject):
         self._songs_read = True
         if self._songs and not any(c["id"] == self._song for c in self._songs):
             self._song = self._songs[0]["id"]
+        self.songsChanged.emit()
         self._changed()
 
     @Slot(bool)
@@ -427,26 +423,11 @@ class Gig(QObject):
             gain = 0.0 if self.no_rig or self.player_factory is not None else self._gain(view)
             write_grid(view, self.grids_dir)
             view["gain_db"] = gain
-            self._rank(view)
+            if self.hwy is not None:  # the highway's gems for the whole song, built here, not on the UI thread
+                view["_built"] = self.hwy.compute(view, self._level)
             self._loaded.emit(view)
         except Exception as e:  # noqa: BLE001 - said on the page
             self._loaded.emit({"error": f"{type(e).__name__}: {e}"})
-
-    def _rank(self, view):
-        """The notes the level asks for, ranked now (the loading thread), for the highway's build on the UI thread:
-        the same call it would make (highway_bridge's string filter and grid), kept by the notes' ids and the level."""
-        plain = getattr(self, "_plain_notes_for", None)
-        if plain is None or self.hwy is None or not self.hwy.max_level:
-            return
-        from . import highway as hw
-        top = hw.tuning(view.get("tuning"))["n"]
-        tab = [x for x in view.get("tab") or [] if int(x.get("string") or 0) <= top]
-        grid = {"beats": view.get("beats") or [], "downbeats": view.get("bars") or []} if view.get("beats") else None
-        try:
-            got = plain(tab, self._level, grid) if grid else plain(tab, self._level)
-        except TypeError:
-            got = plain(tab, self._level)
-        self._asked = {(tuple(str(x.get("id")) for x in tab), int(self._level)): got}
 
     def _transcribe(self, song, speed, view):
         """No tab yet: NOTES' transcription of the guitar stem (D61), as NOTES runs it (nice 19, a few minutes)."""
@@ -454,8 +435,7 @@ class Gig(QObject):
             return view
         import subprocess
         from .notes_bridge import ROOT
-        self._status = "No tab yet: transcribing the guitar stem (a few minutes)"
-        QTimer.singleShot(0, self._changed)
+        self._say.emit("No tab yet: transcribing the guitar stem (a few minutes)")
         subprocess.run(["nice", "-n", "19", "uv", "run", "--quiet", str(ROOT / "notes.py"), "transcribe", song],
                        capture_output=True, text=True, timeout=1800)
         return self.view_loader(song, speed)
@@ -520,9 +500,13 @@ class Gig(QObject):
             self.sound(snd.get("sound"), snd.get("pitch_st"), view.get("title", ""))
         # the highway over the whole song, at the level chosen, on the judge
         if self.hwy is not None:
+            built = view.pop("_built", None)
             self.hwy.load = lambda: view
             self.hwy._saved.setdefault("level", {})[view["id"]] = self._level
-            self.hwy.refresh()
+            if built is not None and built[0].get("level") == self._level:
+                self.hwy.adopt(view, built)
+            else:
+                self.hwy.refresh()
         self._attach_feed()
         self._beat = g.beat_period(view)
         self.timings["countin"] = self.clock() - self._t_press
@@ -639,8 +623,11 @@ class Gig(QObject):
             w.join(1)
 
     def _notify(self, text):
-        self._status = str(text)
-        QTimer.singleShot(0, self._changed)
+        self._say.emit(str(text))  # any thread (the live judge's)
+
+    def _set_status(self, text):
+        self._status = text
+        self._changed()
 
     # ---------------------------------------------------------------- what the judge says
     def _judged(self, e):
@@ -695,7 +682,9 @@ class Gig(QObject):
             self.play_sound(g.SOUND_RECORD)
         self._result = res
         self._phase = "done"
-        self._songs = self.songs_loader(self.records, self._speed) if self._songs_read else self._songs
+        if self._songs_read:
+            self._songs = self.songs_loader(self.records, self._speed)
+            self.songsChanged.emit()
         self._changed()
 
     def _teardown(self):

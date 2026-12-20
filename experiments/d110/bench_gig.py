@@ -98,6 +98,7 @@ def child(argv):
     from PySide6.QtCore import QObject, QTimer, QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6 import QtQuick  # noqa: F401 - the root comes back a QQuickWindow (its rendererInterface)
     import fake_live
     from guitarmood import gig as g
     from guitarmood.gig_bridge import ClockPlayer, Gig
@@ -126,6 +127,12 @@ def child(argv):
     if not engine.rootObjects():
         sys.exit("\n".join(errors) or "the harness didn't load")
     win = engine.rootObjects()[0]
+
+    def gfx():
+        try:
+            return str(win.rendererInterface().graphicsApi()).split(".")[-1]
+        except Exception:  # noqa: BLE001
+            return ""
     w, h = (int(x) for x in size.split("x"))
     win.setWidth(w)
     win.setHeight(h)
@@ -193,7 +200,7 @@ def child(argv):
                        cpu_pct=round(100 * c / wall, 1), ms_per_frame_cpu=round(1000 * c / max(1, len(frames)), 2),
                        interval_p50=q(0.5), interval_p95=q(0.95), interval_p99=q(0.99), interval_max=round(iv[-1], 2) if iv else None,
                        over_20ms=sum(x > 20 for x in iv), judged=feed.sent, score=gig.state["run"]["score"],
-                       graphics=str(win.rendererInterface().graphicsApi()).split(".")[-1], load1=round(os.getloadavg()[0], 2),
+                       graphics=gfx(), load1=round(os.getloadavg()[0], 2),
                        errors=errors[:3])
             feed.stop()
             gig.quit()
@@ -218,7 +225,7 @@ def child(argv):
             wall = time.perf_counter() - st["t0"]
             out.update(seconds=round(wall, 2), frames=len(frames), fps=round(len(frames) / wall, 1),
                        cpu_pct=round(100 * (cpu() - st["c0"]) / wall, 2), phase=gig.state["phase"],
-                       graphics=str(win.rendererInterface().graphicsApi()).split(".")[-1], errors=errors[:3],
+                       graphics=gfx(), errors=errors[:3],
                        threads=len(__import__("threading").enumerate()))
             print(json.dumps(out), flush=True)
             app.exit(0)
