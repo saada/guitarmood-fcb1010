@@ -355,6 +355,7 @@ Root API:
 | `zoom` | 1 = the default density (the view already zooms a dense part until its tightest tenth keeps apart) |
 | `backdrop` | a fill under it all, when it's mounted over another view |
 | `homeButton` | a ◂ HOME button in its controls, sending `close()` (LEARN's stage sets it: its own row steps aside) |
+| `game`, `gameBar` | GIG (D110): the run's score state for the heads-up row, and a Component that stands in for the chips line (the song, level, speed, progress, PAUSE/RESTART/QUIT), so a game's page above the lanes is LEARN's height |
 | `signal openPanel(string name)` | `"tab"` (NOTES) |
 | `signal close()` | back to where it was mounted from (LEARN's home) |
 | `judge(e)`, `heardOne(h)` | what its Connections on `feed` call (tests may call them) |
@@ -392,9 +393,10 @@ alone (`snap`, `events`, `bench`).
 **GigView.qml** is the fifth mode's root (`views().gig`, Main.qml's `gigLoader`, Ctrl+5, the mode bar's GIG tab in
 orange). It reads the `gig` context property (`gig_bridge.Gig`; the rules are `gig.py`) by `gig.state.phase`:
 
-- `list`: the songs with stems as cards (title, artist, length, REAL TAB / AUTO · GUESSED / NO TAB YET, the
-  tuning, and per level L1-L5 the stars and best score at the speed chosen), the chosen song big at the top,
-  LEVEL 1-5, SPEED 100-50 %, the record at that choice, ▶ PLAY IT. Under the cards: the mini-games row.
+- `list`: the songs with stems as cards filling the page: a stage-size title, the artist, length (hidden when unknown)
+  and tuning, REAL TAB / AUTO · GUESSED / NO TAB YET, the chosen level's stars and best big, and L1-L5's stars and bests
+  under them at the speed chosen. The chosen card has a thick orange border and ▶ SW1. Above them: the chosen song,
+  LEVEL 1-5, SPEED 100-50 % and ▶ PLAY IT. Under them: the mini-games row.
 - `loading`, `countin`, `playing`, `paused`: `HighwayView` over the whole song (`model: gig.model`, GIG's own
   highway bridge; `feed: gig.feed`, the live judge), with `game: gig.state.run` (SCORE, × with "×3 IN 7", the
   streak and the last note in its heads-up row; the hand and the accuracy step aside), `controls: false` (the

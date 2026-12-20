@@ -25,6 +25,13 @@ Item {
     readonly property var songs: typeof gig !== "undefined" && gig ? gig.songs : []
     readonly property bool reducedMotion: typeof gig !== "undefined" && !!gig && !!gig.model && !!gig.model.reducedMotion
     signal minigamePicked(string id)
+    // the song cards fill the page (D110 follow-up): about square columns, as many rows as the songs need, each card at
+    // least a readable height (the rest scrolls), the mini-games row under them
+    readonly property int cardCols: Math.max(1, Math.min(songs.length, 5, Math.floor((scroll.width + Ui.gapM) / (Ui.dp(290) + Ui.gapM))))
+    readonly property int cardRows: Math.max(1, Math.ceil(songs.length / cardCols))
+    readonly property real gamesH: minigamesTitle.visible ? minigamesTitle.height + minigames.implicitHeight + 2 * scroll.spacing : 0
+    readonly property real cardH: Math.round(Math.max(Ui.dp(250), Math.min(Ui.dp(620),
+                                  (scroll.height - gamesH - (cardRows - 1) * Ui.gapM - 4) / cardRows)))
 
     function clock(sec) { const m = Math.floor(sec / 60); const x = Math.round(sec % 60); return m + ":" + (x < 10 ? "0" : "") + x }
     function stars(n) { let out = ""; for (let i = 0; i < 5; i++) out += i < n ? "★" : "☆"; return out }
@@ -48,14 +55,9 @@ Item {
                 UiStageText {
                     objectName: "gigSongTitle"
                     Layout.fillWidth: true; Layout.preferredWidth: 1
-                    max: Ui.short ? Ui.title : Ui.stage; min: Ui.bodyLarge
+                    max: Ui.short ? Ui.title : Math.round(Ui.stage * 0.7); min: Ui.bodyLarge
                     text: root.s.card ? root.s.card.title : (root.songs.length === 0 ? "NO SONGS WITH STEMS YET" : "")
                     color: Ui.c.bright_foreground
-                }
-                UiText {
-                    Layout.fillWidth: true; role: "bodyLarge"
-                    visible: !!root.s.card && !Ui.short
-                    text: root.s.card ? [root.s.card.artist, root.s.card.tuning, root.clock(root.s.card.seconds || 0)].filter(x => x).join(" · ") : ""
                 }
             }
             UiButton {
@@ -104,8 +106,9 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: Ui.gapS
+            visible: (!!root.s.card && !!root.s.guessed) || !!root.s.status
             UiChip {
-                visible: !!root.s.card
+                visible: false  // the chosen card shows the record at this level, big
                 size: Ui.short ? "s" : "m"
                 text: root.s.record && root.s.record.score !== undefined
                       ? "RECORD " + root.s.record.scoreText + " · " + root.stars(root.s.record.stars)
@@ -131,22 +134,24 @@ Item {
             spacing: Ui.gapM
 
             UiGrid {
+                id: songGrid
+                objectName: "gigSongs"
                 Layout.fillWidth: true
-                minCell: 300
-                maxColumns: 4
+                columns: root.cardCols
                 Repeater {
                     model: root.songs
                     delegate: Rectangle {
                         id: card
                         required property var modelData
                         readonly property bool chosen: modelData.id === root.s.song
+                        readonly property var here: (modelData.best || {})[String(root.s.level)]
                         objectName: "gigCard_" + modelData.id
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        implicitHeight: cardCol.implicitHeight + 2 * Ui.gapM
+                        Layout.preferredHeight: Math.max(root.cardH, cardCol.implicitHeight + 2 * Ui.gapM)
+                        implicitHeight: Layout.preferredHeight
                         radius: Ui.radiusL
-                        color: chosen ? Qt.alpha(Ui.c.orange, 0.16) : cardHit.containsMouse ? Ui.c.lighter_background : Ui.c.dark_background
-                        border.width: chosen ? Math.max(2, 2 * Ui.line) : Ui.line
+                        color: chosen ? Qt.alpha(Ui.c.orange, 0.18) : cardHit.containsMouse ? Ui.c.lighter_background : Ui.c.dark_background
+                        border.width: chosen ? Math.max(3, Math.round(Ui.dp(4))) : Ui.line
                         border.color: chosen ? Ui.c.orange : Ui.c.selection
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData.title + (chosen ? ", chosen" : "")
@@ -154,18 +159,53 @@ Item {
                                     onClicked: gig.select(card.modelData.id); onDoubleClicked: { gig.select(card.modelData.id); gig.start() } }
                         ColumnLayout {
                             id: cardCol
-                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
+                            anchors { fill: parent; margins: Ui.gapM }
                             spacing: Ui.gapXs
-                            UiText { Layout.fillWidth: true; role: "title"; text: card.modelData.title; color: card.chosen ? Ui.c.bright_foreground : Ui.c.light_foreground }
-                            UiText { Layout.fillWidth: true; role: "body"; text: [card.modelData.artist, root.clock(card.modelData.seconds || 0)].filter(x => x).join(" · ") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Ui.gapS
+                                UiStageText {  // the song, read from the couch
+                                    objectName: "gigCardTitle"
+                                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                                    max: Math.round(Ui.stage * 0.7); min: Ui.title
+                                    text: card.modelData.title
+                                    color: card.chosen ? Ui.c.bright_foreground : Ui.c.light_foreground
+                                }
+                                UiChip { visible: card.chosen; size: "s"; filled: true; tone: "orange"; text: "▶ SW1" }
+                            }
+                            UiText {
+                                Layout.fillWidth: true; role: "bodyLarge"
+                                text: [card.modelData.artist, card.modelData.seconds > 0 ? root.clock(card.modelData.seconds) : "",
+                                       card.modelData.tuning].filter(x => x).join(" · ")
+                            }
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: Ui.gapXs
                                 UiChip { size: "s"; text: card.modelData.tabWords; tone: root.tabTone(card.modelData.tab); filled: card.modelData.tab !== "file" }
-                                UiChip { size: "s"; visible: !!card.modelData.tuning; text: card.modelData.tuning; tone: "neutral" }
                                 UiChip { size: "s"; visible: !card.modelData.backing; text: "NO BACKING YET"; tone: "neutral" }
                             }
-                            GridLayout {  // the stars and the best score at each level (this speed, this tab)
+                            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground
+                                     text: "LEVEL " + root.s.level + " · " + root.s.speed + " %" }
+                            ColumnLayout {  // the best at the level chosen: its stars and score, big
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                spacing: 0
+                                UiStageText {
+                                    objectName: "gigCardStars"
+                                    Layout.fillHeight: true; Layout.preferredWidth: 1; Layout.fillWidth: true; Layout.preferredHeight: Ui.title * 1.3
+                                    max: Math.round(Ui.stage * 0.9); min: Ui.title; fitHeight: true
+                                    text: card.here ? root.stars(card.here.stars) : "☆☆☆☆☆"
+                                    color: card.here ? Ui.c.yellow : Ui.c.selection
+                                }
+                                UiStageText {
+                                    objectName: "gigCardBest"
+                                    Layout.fillHeight: true; Layout.preferredWidth: 1; Layout.fillWidth: true; Layout.preferredHeight: Ui.title * 1.3
+                                    max: Math.round(Ui.stage * 1.1); min: Ui.title; fitHeight: true
+                                    text: card.here ? card.here.scoreText : "NO RECORD YET"
+                                    color: card.here ? Ui.c.bright_foreground : Ui.c.dark_foreground
+                                }
+                            }
+                            GridLayout {  // every level's stars and best (this speed, this tab)
                                 Layout.fillWidth: true
                                 columns: 5
                                 columnSpacing: Ui.gapXs
@@ -177,15 +217,22 @@ Item {
                                         id: lvCell
                                         required property int index
                                         readonly property var best: (card.modelData.best || {})[String(index + 1)]
+                                        readonly property bool at: root.s.level === index + 1
                                         Layout.fillWidth: true
                                         Layout.preferredWidth: 1
                                         spacing: 0
-                                        UiText { Layout.fillWidth: true; role: "caption"; horizontalAlignment: Text.AlignHCenter
-                                                 text: "L" + (lvCell.index + 1) + (lvCell.best ? " " + lvCell.best.stars + "★" : "")
-                                                 color: lvCell.best ? Ui.c.yellow : Ui.c.dark_foreground
-                                                 font.bold: root.s.level === lvCell.index + 1 }
-                                        UiText { Layout.fillWidth: true; role: "caption"; horizontalAlignment: Text.AlignHCenter
-                                                 text: lvCell.best ? lvCell.best.scoreText : "—" }
+                                        UiText { Layout.fillWidth: true; role: "label"; horizontalAlignment: Text.AlignHCenter
+                                                 font.pixelSize: Math.max(Ui.label, Math.round(Ui.stage * 0.32))
+                                                 text: "L" + (lvCell.index + 1)
+                                                 color: lvCell.at ? Ui.c.orange : Ui.c.dark_foreground }
+                                        UiText { Layout.fillWidth: true; role: "label"; horizontalAlignment: Text.AlignHCenter
+                                                 font.pixelSize: Math.max(Ui.label, Math.round(Ui.stage * 0.32))
+                                                 text: lvCell.best ? lvCell.best.stars + "★" : "—"
+                                                 color: lvCell.best ? Ui.c.yellow : Ui.c.dark_foreground }
+                                        UiText { Layout.fillWidth: true; role: "bodyLarge"; horizontalAlignment: Text.AlignHCenter
+                                                 visible: !!lvCell.best
+                                                 text: lvCell.best ? lvCell.best.scoreText : ""
+                                                 color: lvCell.at ? Ui.c.bright_foreground : Ui.c.foreground }
                                     }
                                 }
                             }
@@ -197,6 +244,7 @@ Item {
             // ---- "minigames" (D111): agent M's games as their own cards (MiniGameCard, from games.state.games). A card
             // opens the one mini-games page (LEARN's) on that game: GigView only says which (minigamePicked).
             UiText {
+                id: minigamesTitle
                 objectName: "minigamesTitle"
                 Layout.fillWidth: true
                 visible: mgRep.count > 0
@@ -228,33 +276,44 @@ Item {
     }
 
     // ------------------------------------------------------------------ a song playing
+    // GIG's one header line, in the highway's chips row (HighwayView.gameBar): the song small and elided, its level and
+    // speed, how far in (a thin line under it), and PAUSE / RESTART / QUIT. The lanes get everything else.
+    Component {
+        id: gameBarComponent
+        Item {
+            RowLayout {
+                anchors.fill: parent
+                anchors.bottomMargin: progress.height + 1
+                spacing: Ui.gapS
+                UiText { objectName: "gigRunTitle"; Layout.fillWidth: true; Layout.minimumWidth: 0; role: "caption"
+                         color: Ui.c.foreground; text: root.s.card ? root.s.card.title : "" }
+                UiChip { size: "s"; visible: !!root.s.guessed && Ui.width >= 900; text: "AUTO · GUESSED"; tone: "warn"; filled: true }
+                UiChip { size: "s"; text: "LEVEL " + root.s.level + (Ui.width >= 1100 ? " · " + (root.s.levelName || "") : ""); tone: "magic"; filled: true }
+                UiChip { size: "s"; text: root.s.speed + " %"; tone: "info"; visible: Ui.width >= 700 }
+                UiButton { objectName: "gigPause"; size: "s"; visible: Ui.height >= 700; text: root.phase === "paused" ? "▶ RESUME" : "PAUSE"
+                           hint: Ui.width >= 1100 ? "SW1" : ""; onClicked: gig.togglePause() }
+                UiButton { size: "s"; text: "RESTART"; hint: Ui.width >= 1100 ? "SW4" : ""; visible: Ui.width >= 760 && Ui.height >= 700; onClicked: gig.restart() }
+                UiButton { objectName: "gigQuit"; size: "s"; visible: Ui.height >= 700; text: "QUIT"; hint: Ui.width >= 1100 ? "SW5" : ""; onClicked: gig.quit() }
+            }
+            Rectangle {  // how far into the song
+                id: progress
+                objectName: "gigProgress"
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                height: Math.max(2, Ui.dp(3))
+                radius: height / 2
+                color: Ui.c.selection
+                readonly property real to: gig && gig.model && gig.model.view ? (gig.model.view.to || 1) : 1
+                readonly property real at: gig && gig.feed ? Math.max(0, Number(gig.feed.songTime) || 0) : 0
+                Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.at / parent.to)); height: parent.height; radius: parent.radius; color: Ui.c.orange }
+            }
+        }
+    }
     ColumnLayout {
         id: runPage
         anchors.fill: parent
         visible: root.running
         spacing: Ui.gapXs
 
-        RowLayout {  // the song, the level and speed it's played at, how far in, and the switches
-            Layout.fillWidth: true
-            spacing: Ui.gapS
-            UiText { Layout.fillWidth: true; Layout.preferredWidth: 3; role: "title"
-                     text: root.s.card ? root.s.card.title : "" }
-            UiChip { size: "s"; text: "LEVEL " + root.s.level + (Ui.level >= 2 ? " · " + (root.s.levelName || "") : ""); tone: "magic"; filled: true }
-            UiChip { size: "s"; text: root.s.speed + " % SPEED"; tone: "info"; visible: Ui.width >= 700 }
-            UiButton { objectName: "gigPause"; size: "s"; text: root.phase === "paused" ? "▶ RESUME" : "PAUSE"; hint: Ui.level >= 2 ? "SW1" : ""
-                       onClicked: gig.togglePause() }
-            UiButton { size: "s"; text: "RESTART"; hint: Ui.level >= 2 ? "SW4" : ""; visible: Ui.width >= 760; onClicked: gig.restart() }
-            UiButton { objectName: "gigQuit"; size: "s"; text: "QUIT"; hint: Ui.level >= 2 ? "SW5" : ""; onClicked: gig.quit() }
-        }
-        Rectangle {  // how far into the song
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(4, Ui.dp(6))
-            radius: height / 2
-            color: Ui.c.selection
-            readonly property real to: gig && gig.model && gig.model.view ? (gig.model.view.to || 1) : 1
-            readonly property real at: gig && gig.feed ? Math.max(0, Number(gig.feed.songTime) || 0) : 0
-            Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.at / parent.to)); height: parent.height; radius: parent.radius; color: Ui.c.orange }
-        }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -270,6 +329,7 @@ Item {
                     item.controls = false
                     item.showResults = false
                     item.homeButton = false
+                    item.gameBar = gameBarComponent
                 }
             }
             Rectangle {  // the count-in: one big beat at a time, over the lanes

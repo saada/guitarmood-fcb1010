@@ -7273,6 +7273,43 @@ touched).
 - Scores come only from the judge's verdicts. The stars track accuracy, and the hardest stretch finds the bars
   that were really played worst.
 
+**Follow-up: GIG read from 2 m** (`d110/measure.py` → `readability.csv`, D106's method on the audit's probe dumps).
+- *Question.* In review, the run's gems looked ~20–30 px and SCORE small, under LEARN's highway after #130 (40 / 55 / 74 px at
+  1280x800 / 1920x1080 / 2560x1440). The song list's cards were small print on a mostly empty page.
+- *Hypothesis.* GIG's own title row and progress bar sat above the highway's heads-up row and chips line, so the lanes got
+  ~40 px less height than LEARN's. Fold them into the chips line and the gems match LEARN's.
+- *Method.* Each change was rendered by the audit and measured from the probe dumps.
+  - The run:
+    - HighwayView's new `gameBar` slot puts the song (elided caption), LEVEL, speed, a 3 px progress line and
+      PAUSE/RESTART/QUIT (on windows ≥ 700 px tall) into the chips line, so GigView's own row is gone.
+    - SCORE drops its caption and takes the whole heads-up height.
+    - In GIG the heads-up row is 1.17 × stage (LEARN: 1.15), paid for by a 1.85 × label ribbon (LEARN: 2.1).
+  - The list:
+    - The cards fill the page: up to 5 columns of ≥ 290 dp, each at least 250 dp and up to the height left over.
+    - Each card shows the title as stage text, the chosen level's stars and best big, and L1–L5 as three lines.
+    - The chosen card has a 4 dp orange border and a ▶ SW1 tag.
+    - A length of 0 is hidden (the fixture's Eruption and Hysteria records carry no duration).
+  - The before renders are commit c6cd744 (audit `--src`).
+- *Result* (`readability.csv`; px):
+
+  | | 1280x800 | 1440x900 | 1920x1080 | 2560x1440 |
+  |---|---|---|---|---|
+  | run: fret digits on the gems | 36 → **41** | 42 → **46** | 50 → **55** | 68 → **76** |
+  | run: SCORE (foot strip's labels) | 40 → **53** (43) | 45 → **60** (52) | 53 → **71** (62) | 62 → **84** (84) |
+  | run: ×N / LAST NOTE / STREAK | 40 | 45 → 46 | 53 → 55 | 62 → 63 |
+  | list: a card's title | 18 → **42** | 20 → **48** | 24 → **57** | 32 → **67** |
+  | list: the chosen level's stars / best | 11 / 11 → **54 / 66** | 12 → **61 / 75** | 14 → **73 / 89** | 19 → **86 / 106** |
+  | list: L1–L5 cells (smallest) | 11 → **19** | 12 → **22** | 14 → **26** | 19 → **31** |
+
+  - Before, the stars and best sat inside the 11–19 px level cells.
+  - The mini-games row's three cards show at every size from 960x1080 up.
+  - At 640x400, 800x500, 1024x640 and 1920x540 the row sits below the fold, in the song list's scroll.
+  - The audit scores 100 with 0 hard and 0 soft findings for `gig`, `gig-run`, `gig-end`, `learn`, `highway` and
+    `games` at all 10 sizes.
+  - The fixture restore now copies GIG's records atomically per thread. Parallel audit renders had raced on them.
+- *Conclusion.* The hypothesis is confirmed. GIG's gems now match or beat LEARN's at every size. SCORE is the biggest
+  number on the row and at least the foot strip's labels. A card reads from 2 m.
+
 **Simulated / not measured.**
 - No guitar was played into a GIG run. The frames, CPU and end-to-end rows replay SIMULATED verdicts (FakeLive)
   on a SIMULATED riff. Only `live-pass.jsonl`'s two passes are the real judge, and they are short loops, not a

@@ -85,6 +85,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -396,11 +397,12 @@ def _restore(p):
     shutil.copyfile(p["state"] / "drops.fixture.jsonl", p["state"] / "drops.jsonl")
     src = p["config"] / "gig" / "records.fixture.json"  # GIG's end screen writes its run (D110): each GIG panel
     if src.is_file():                                     # renders on its own copy of the records as built
-        for name in ("gig", "gig-run", "gig-end"):
+        for name in ("gig", "gig-run", "gig-end"):  # atomically: parallel renders call this while others read
             d = p["config"] / f"gig-{name}"
-            shutil.rmtree(d, ignore_errors=True)
             d.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, d / "records.json")
+            tmp = d / f".records.{os.getpid()}.{threading.get_ident()}.tmp"  # the audit builds from threads
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, d / "records.json")
 
 
 def _shorts_tree(p, now):
