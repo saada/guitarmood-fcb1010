@@ -7690,3 +7690,31 @@ GuitarMood: the four bridge tests of D108/D109 (every note once, wrap, restart, 
 tests cover the fallback, a latency held across paths, rigd's onsets equal to Python's over the socket, and the tuner
 through the ears, per hop, and falling back. GIG (D110) on the real Live: hold/finishPass and a whole song, count-in to result, on
 both paths. `pytest -n 6`: 1,064 passed on main with D110, D111 and D113.
+
+## D114 — "The guitar comes in but nothing comes out" on a healthy rig: the banner compared two different moments
+
+**Question.** The owner kept seeing the doctor's stop banner in LEARN while the rig sounded, and restarted the rig for
+it. Is the rig going silent, or is the banner wrong?
+
+**Hypothesis.** The banner is wrong. It read the loudest guitar block of the last 10 s against the output block right
+now, so each stop between passes (the gate closes, the output goes quiet) looks like a dead rig.
+
+**Method.** Read the live rig without touching it: `pw-link -l`, the drop log, rigd's journal. Then replay 15 s of the
+owner's DI (`di-ref.wav`) plus 15 s of stopped guitar through both rules, every half second (`d114/replay.py`).
+
+**Result.** On the live rig every port was linked, and the strict watch (D64, block against block) had logged no silence
+that day. The replay (`d114/replay.csv`):
+
+| rig | old banner | new banner | first shown, old / new |
+|---|---|---|---|
+| healthy | 10.0 s, all after the stop | 0 s | 15.0 s / never |
+| dead | 24.0 s | 23.5 s | 1.0 s / 1.0 s |
+
+**Conclusion.** `silence.dead_now()` now decides: the newest 0.5 s of blocks the guitar played had no sound beside them.
+Playing with gaps still counts, sound coming back clears it, and what was played under the tuner's mute or with EXP B at
+the heel is left out. The user-facing spelling is "practice" throughout (job keys in the code keep the old one).
+
+**Simulated / not measured.** The rig's output in the replay is simulated (sound while the DI is over the gate's -60 dBFS).
+The new rule has not yet run on the live rig.
+
+**Tests.** `pytest -n 6`: 1,059 passed, 9 skipped.

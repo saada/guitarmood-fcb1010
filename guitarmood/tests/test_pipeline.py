@@ -103,7 +103,7 @@ def test_the_pipeline_reads_what_studio_and_render_write():
     t = {"folder": "solo", "name": "20261211-200000"}
     import render
     assert pipeline.render_job_id(t) == render.job_id(Path("/x/takes/solo/20261211-200000"))
-    assert pipeline.KEYS == ["imported", "backing", "sections", "practising", "ready", "filmed", "rendered", "checked",
+    assert pipeline.KEYS == ["imported", "backing", "sections", "practicing", "ready", "filmed", "rendered", "checked",
                              "uploaded", "public"]
 
 
@@ -136,11 +136,11 @@ def test_each_stage_is_read_from_disk_with_its_one_next_action(paths):
     c = card(p)
     assert c["stage"] == "sections" and c["title"] == "In the Name of God"  # spelled as its Sections spell it
     assert c["next"]["kind"] == "practise" and c["next"]["section"] == "itnog-unison-1" and c["next"]["speed"] == 0.5
-    assert c["next"]["label"] == "PRACTISE UNISON, PART 1 AT 50 %"
+    assert c["next"]["label"] == "PRACTICE UNISON, PART 1 AT 50 %"
 
     passes(p, "itnog-unison-1", [(0.85, True), (1.0, True), (1.0, False)])
     c = card(p)
-    assert c["stage"] == "practising"
+    assert c["stage"] == "practicing"
     assert c["gate"]["missing"] == ["unison, part 1: 1 of 3 clean at 100 %; best clean 100 %", "solo: not played yet"]
 
     passes(p, "itnog-unison-1", [(1.0, True), (1.0, True)])
@@ -312,7 +312,7 @@ def test_the_snapshot_is_cached_on_the_files_stats(paths, monkeypatch):
     assert a is b and len(calls) == 1
     passes(paths, "u1", [(1.0, True)])  # a new pass: read again
     c = pipeline.snapshot(paths, alive=False)
-    assert c is not a and len(calls) == 2 and c["songs"][0]["stage"] == "practising"
+    assert c is not a and len(calls) == 2 and c["songs"][0]["stage"] == "practicing"
     a_take(paths, "u1", paths.records / "in-the-name-of-god.mp3")  # a kept Take: read again
     assert pipeline.snapshot(paths, alive=False)["songs"][0]["stage"] == "filmed" and len(calls) == 3
     assert pipeline.snapshot(paths, alive=False, plan={"main": "u1", "state": "ready"}) is not None and len(calls) == 4
@@ -337,7 +337,7 @@ SECS = [{"id": "a1", "name": "A riff", "seconds": 40.0}, {"id": "b1", "name": "B
 def test_the_plan_centres_on_the_song_closest_to_the_gate_among_the_last_days():
     ps = [row("a1", "2026-12-10T20:00:00", 0.9, True), row("b1", "2026-12-10T20:30:00", 0.6)]
     st = plans.stats(ps)
-    assert plans.pick_main(SECS, st) == "b1"  # D74: practised last
+    assert plans.pick_main(SECS, st) == "b1"  # D74: practiced last
     assert plans.pick_main(SECS, st, priority={"a1": 0.45, "b1": 0.3}) == "a1"  # the same day: closer to the gate
     older = [row("a1", "2026-12-09T20:00:00", 0.9, True), row("b1", "2026-12-10T20:30:00", 0.6)]
     assert plans.pick_main(SECS, plans.stats(older), priority={"a1": 0.45, "b1": 0.3}) == "b1"  # the last day decides
@@ -446,8 +446,8 @@ def test_the_phone_gets_the_songs_in_brief(qapp):
     from guitarmood import remote
     r = remote.Remote(FakeBridge(), FakeTakes(), router=lambda: None, list_takes=lambda: [])
     assert r.snapshot()["songs"] == []
-    r.pipeline = lambda: [{"id": "a", "title": "A", "stage": "PRACTISING", "next": "PRACTISE RIFF AT 50 %"}]
-    assert r.snapshot()["songs"][0]["next"] == "PRACTISE RIFF AT 50 %"
+    r.pipeline = lambda: [{"id": "a", "title": "A", "stage": "PRACTICING", "next": "PRACTICE RIFF AT 50 %"}]
+    assert r.snapshot()["songs"][0]["next"] == "PRACTICE RIFF AT 50 %"
     r.pipeline = lambda: 1 / 0
     assert r.snapshot()["songs"] == []
     page = (Path(remote.__file__).parent / "remote.html").read_text()

@@ -50,7 +50,7 @@ def test_the_camera_gap_compares_takes_with_practice_at_the_same_speed():
     ps += [row("solo", f"{d}T20:30:00", speed=0.9, score=72, take="mock"),
            row("solo", f"{d}T20:31:00", speed=0.9, score=72, take="mock"),
            row("solo", f"{d}T20:40:00", speed=1.0, score=60, take="film"),  # the day's takes: at their usual speed
-           row("solo", "2026-12-11T20:00:00", speed=1.0, score=60, take="film")]  # nothing practised at 100 %: left out
+           row("solo", "2026-12-11T20:00:00", speed=1.0, score=60, take="film")]  # nothing practiced at 100 %: left out
     g = progress.take_gap(ps)
     assert len(g) == 1 and g[0]["day"] == d and g[0]["speed"] == 0.9
     assert g[0]["take"] == 72 and g[0]["practice"] == 83 and g[0]["gap"] == 11 and g[0]["kinds"] == ["mock"]

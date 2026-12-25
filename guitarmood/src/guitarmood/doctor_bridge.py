@@ -227,7 +227,7 @@ class Doctor(QObject):
                 v = h.vitals()
             except Exception:  # noqa: BLE001 - a stand-in health without vitals
                 v = {}
-            for k in ("temp", "top", "throttled", "quantum", "rig_quantum", "silences", "in_db", "in_peak", "out_db"):
+            for k in ("temp", "top", "throttled", "quantum", "rig_quantum", "silences", "in_db", "in_peak", "out_db", "silent"):
                 if v.get(k) is not None:
                     f[k] = v[k]
             self._watched = v.get("watched") or {}

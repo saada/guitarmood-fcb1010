@@ -3,7 +3,7 @@ import QtQuick.Layouts
 
 // DONE FOR TODAY and the session recap (session_bridge.py, experiments D104). The rig stops, GuitarMood
 // stays open: the queue (Backings, renders and their QC) finishes with its progress here, then the recap:
-// minutes played, Sections practised, clean passes, speed gains, takes kept, the camera gap, each Short
+// minutes played, Sections practiced, clean passes, speed gains, takes kept, the camera gap, each Short
 // ready to upload with its own UPLOAD (PRIVATE), the load guard and tomorrow's plan. PLAY AGAIN (or any
 // switch on the pedal) brings the rig back; closing the window is safe from here.
 //
@@ -146,7 +146,7 @@ UiModal {
         Tile { label: "PLAYED"; value: rc.r ? Math.round(rc.r.minutes) + " min" : ""
                sub: rc.r ? rc.r.passes + " scored pass" + (rc.r.passes === 1 ? "" : "es") + (rc.r.streak ? " · " + rc.r.streak + "-day streak" : "") : "" }
         Tile { label: "CLEAN PASSES"; value: rc.r ? String(rc.r.clean) : ""; hue: rc.r && rc.r.clean ? Ui.c.green : Ui.c.bright_foreground
-               sub: rc.r ? rc.r.sections.length + " Section" + (rc.r.sections.length === 1 ? "" : "s") + " practised" : "" }
+               sub: rc.r ? rc.r.sections.length + " Section" + (rc.r.sections.length === 1 ? "" : "s") + " practiced" : "" }
         Tile { label: "SPEED GAINS"; value: rc.r ? String(rc.r.gains.length) : ""; hue: rc.r && rc.r.gains.length ? Ui.c.green : Ui.c.bright_foreground
                sub: rc.r && rc.r.gains.length ? rc.r.gains[0].to + " clean on " + rc.r.gains[0].name : "no faster clean pass today" }
         Tile { label: "TAKES KEPT"; value: rc.r ? String(rc.r.kept) : ""
@@ -158,7 +158,7 @@ UiModal {
                  font.bold: true; text: "⚠ " + modelData.text }
     }
 
-    Heading { text: "SECTIONS PRACTISED"; visible: !!rc.r && rc.r.sections.length > 0 && rc.phase !== "arming" }
+    Heading { text: "SECTIONS PRACTICED"; visible: !!rc.r && rc.r.sections.length > 0 && rc.phase !== "arming" }
     Repeater {
         model: rc.r && rc.phase !== "arming" ? rc.r.sections : []
         RowLayout {

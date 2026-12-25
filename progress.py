@@ -311,7 +311,7 @@ def section_summary(ps):
 
 
 def summary(ps, today=None, days=DAYS):
-    """What the PROGRESS view shows, from passes(): the Sections (most recently practised first), the
+    """What the PROGRESS view shows, from passes(): the Sections (most recently practiced first), the
     minutes per day of the last `days`, the streak and the totals."""
     today = today or date.today()
     by = {}

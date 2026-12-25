@@ -93,7 +93,7 @@ UiModal {
         role: "caption"
         wrapMode: Text.WordWrap
         text: panel.totals.passes ? panel.ruleNote()
-              : "Nothing practised yet. Each pass Practice scores shows up here: SHORTS, pick a Section, ▶ PRACTICE (SW1)."
+              : "Nothing practiced yet. Each pass Practice scores shows up here: SHORTS, pick a Section, ▶ PRACTICE (SW1)."
     }
     Repeater {  // a jump in practice minutes (plan.py guard_lines, D104): said gently, never a block
         model: panel.d.guards || []

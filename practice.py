@@ -91,7 +91,7 @@ import practice_coach as pc  # noqa: E402 - beside this file, on sys.path with i
 import progress  # noqa: E402 - PROGRESS's reading of the pass log (D72)
 import weak_spots as ws  # noqa: E402 - weak spots across passes (D71)
 
-SHORTS_BANK = 9  # LEARN: the bottom row practises (D100: the bank split)
+SHORTS_BANK = 9  # LEARN: the bottom row practices (D100: the bank split)
 FILM_BANK = 8    # FILM: the bottom row films, one DOWN from LEARN (D100)
 # What the pedal's bottom row sends Practice (fcb_router.Translator). The names are press() actions;
 # GuitarMood and the phone keep their own ("practice", "record", "discard", ...), which still work.

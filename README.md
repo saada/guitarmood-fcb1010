@@ -63,7 +63,7 @@ BANK 8  FILM: film a Section's Short, 3 Takes, the best kept (one UP from Legend
           SW1 START / STOP   SW2 RETAKE   SW3 HEAR LAST   SW4 KEEP   SW5 NEXT SECTION
           SW6-SW10: the top row of the bank your preset came from
 
-BANK 9  LEARN: practise a song's Section slowed down (two UP from Legends; the preset keeps playing)
+BANK 9  LEARN: practice a song's Section slowed down (two UP from Legends; the preset keeps playing)
           SW1 PLAY / STOP (the first press of the day starts TODAY'S PLAN)   SW2 −5 %   SW3 +5 %
           SW4 DRILL: weak spots → chain → whole Section   SW5 NEXT (the plan's next step, else the next Section)
           SW6-SW10: the top row of the bank your preset came from
@@ -439,8 +439,8 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    scored under an older rule is scored again from its kept DI, quietly, while the rig is up and Practice
    is idle (`practice-rescore.jsonl`, the log itself is never rewritten). One whose DI is gone counts in
    minutes and the streak only.
-   **What do I practise today?** **TODAY'S PLAN** (the chip at the top of SHORTS, or the phone; experiments
-   D74) is about 20 minutes built from your own passes, on the Section you practised last: a **WARM-UP** (a
+   **What do I practice today?** **TODAY'S PLAN** (the chip at the top of SHORTS, or the phone; experiments
+   D74) is about 20 minutes built from your own passes, on the Section you practiced last: a **WARM-UP** (a
    Section that already came out clean, 10 % under that speed), **WEAK SPOTS** (exactly DRILL WEAK SPOTS; until
    a bar has 4 scored passes, **FIND WEAK SPOTS** plays the whole Section so they can rank), a **SPEED LADDER**
    (the trainer on, from your best clean speed), **PERFORM** (one whole pass at your best clean speed; at
@@ -454,9 +454,9 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    and today, with the caveat that one session is one point. A new user gets FIRST PASSES at 50 % instead.
    **What's next for each song?** **PIPELINE** (`I`, SHORTS → PIPELINE, or GET STARTED's good to know;
    experiments D75) shows every song you added in STUDIO as a card on its way to a public Short: imported,
-   Backing ready, Sections marked, practising, **ready to film**, filmed, rendered, checked, uploaded, public.
+   Backing ready, Sections marked, practicing, **ready to film**, filmed, rendered, checked, uploaded, public.
    Each stage is read from the files, and each card has one button for what to do next (mark Sections, start
-   today's plan, practise a Section at a speed, FILM IT, render, check, upload, or make it public in the
+   today's plan, practice a Section at a speed, FILM IT, render, check, upload, or make it public in the
    YouTube app). NEXT UP at the top is the first of them. A song is ready to film when **every Section has 3
    clean whole passes at 100 %** under today's score rule; until then its card says what each Section still
    needs ("unison, part 1: 1 of 3 clean at 100 %; best clean 85 %"). TODAY'S PLAN centres on the song

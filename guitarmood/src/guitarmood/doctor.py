@@ -23,6 +23,7 @@ Facts (a dict; anything missing is unknown, never a fault):
   tuner                   SW10's mute is on
   volume_db               EXP B's Volume stage (None or under HEEL_DB = at the heel)
   in_db, out_db           the silence taps' levels now (dBFS), in_peak the loudest guitar block of the last 10 s
+  silent                  the rig is silent under the playing guitar, block for block (silence.dead_now)
   silences                silences while playing in the last 2 minutes (drop log)
   fcb, fcb_detail, router, router_detail   the pedal's link (engine status)
   xruns, load, quantum, rig_quantum        health's audio part (dropouts in the last minute, % of the cycle)
@@ -165,7 +166,7 @@ def _silence(f):
     v = f.get("volume_db", 0.0)
     if f.get("tuner") or ("volume_db" in f and (v is None or v < HEEL_DB)):
         return None
-    now = _playing(f) and f.get("out_db") is not None and f["out_db"] < QUIET_OUT_DB
+    now = bool(f.get("silent"))
     n = f.get("silences") or 0
     if not now and not n:
         return None
@@ -325,7 +326,7 @@ def checks(f):
         out.append(_check("Guitar signal", "off", "not measured: the rig is off" if not run else "not measured"))
     if f.get("out_db") is not None:
         o = f["out_db"]
-        out.append(_check("Rig output", "ok" if o >= QUIET_OUT_DB or not _playing(f) else "bad", f"{o:.0f} dBFS now"))
+        out.append(_check("Rig output", "bad" if f.get("silent") else "ok", f"{o:.0f} dBFS now"))
     if "tuner" in f:
         out.append(_check("Tuner mute (SW10)", "warn" if f["tuner"] else "ok", "on: the rig is muted" if f["tuner"] else "off"))
     if "volume_db" in f:
@@ -391,7 +392,7 @@ def chain(f):
         stages.append({"stage": "VOLUME", "words": "heel" if heel else _db(v), "level": "bad" if heel else "ok"})
     o = f.get("out_db")
     stages.append({"stage": "OUT", "words": "—" if o is None else f"{o:.0f} dB" if o >= QUIET_OUT_DB else "silent",
-                   "level": "off" if o is None else "ok" if o >= QUIET_OUT_DB else "bad" if playing else "off"})
+                   "level": "off" if o is None else "ok" if o >= QUIET_OUT_DB else "bad" if f.get("silent") else "off"})
     return stages
 
 

@@ -146,7 +146,7 @@ def test_the_highway_has_learns_whole_stage_on_a_big_window(audit_fixture, tmp_p
     assert not any(it["type"].startswith("NotesPanel") for it in dump["items"])
     # ... and the foot strip is one row then (SW1-5 and EXP B), about half its height: the gems first
     strip = named["footStrip"]["rect"]
-    assert strip[3] <= 0.15 * dump["window"][1]  # a quarter of the window when not practising (D99)
+    assert strip[3] <= 0.15 * dump["window"][1]  # a quarter of the window when not practicing (D99)
     texts = [it for it in dump["items"] if it.get("kind") == "text" and it.get("text")]
     assert not [t for t in texts if t["text"] in ("Wah", "Chorus", "SW6")]  # the top row's switches aren't cells
     assert any("TOP ROW: Wah" in t["text"] for t in texts)  # but its names are a line

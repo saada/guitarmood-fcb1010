@@ -114,7 +114,7 @@ def test_lots_of_data_gives_the_same_plan_every_time():
     rng.shuffle(shuffled)
     c = plans.build(TODAY, SECS, shuffled, current="solo")
     assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True) == json.dumps(c, sort_keys=True)
-    assert a["main"] == ps[-1]["section"]  # the Section practised last
+    assert a["main"] == ps[-1]["section"]  # the Section practiced last
     st = plans.stats(ps)
     assert a["steps"][2]["speed"] == st[a["main"]]["best_clean"]  # the ladder starts at its best clean speed
     assert a["steps"][0]["section"] != a["main"]  # a warm-up on something else already clean

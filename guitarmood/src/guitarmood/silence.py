@@ -87,6 +87,19 @@ def find_silences(levels_in, levels_out, t0, t1, cut_s=CUT_S, step=BLOCK / SR):
     return found
 
 
+def dead_now(levels_in, levels_out, now, excused_at=(), cut_s=CUT_S, step=BLOCK / SR):
+    """Is the rig silent while the guitar plays, as of `now`? The newest cut_s worth of blocks the guitar
+    played in the last RECENT_S (the owner's own silences left out) all had no sound beside them. The two
+    are compared at the same moments: a guitar that has stopped, and a gate closed after it, is no fault
+    (experiments D114)."""
+    settled = now - STALE_S - step
+    played = [t for t, d in levels_in if now - RECENT_S <= t <= settled and d >= IN_DB
+              and not any(abs(t - e) <= 0.6 for e in excused_at)][-round(cut_s / step):]
+    if len(played) < round(cut_s / step):
+        return False
+    return not any(d >= OUT_DB and any(abs(t - p) <= STALE_S for p in played) for t, d in levels_out)
+
+
 class Tap(threading.Thread):
     """One pw-record node; keeps (monotonic t, dBFS) per 50 ms block."""
 
@@ -124,6 +137,11 @@ class Tap(threading.Thread):
         if not rec or last is None or now - last[0] > 1.0:
             return None, None
         return float(last[1]), float(max(rec))
+
+    def window(self):
+        """The last RECENT_S of blocks, [(t, dBFS)]."""
+        with self.lock:
+            return list(self.recent)
 
     def take(self, before):
         """The levels older than `before`, removed; the rest stay."""
@@ -209,10 +227,13 @@ class Watch(threading.Thread):
             self.carry_in, self.carry_out = [], [x for x in lout if x[0] >= upto - STALE_S]
 
     def levels(self):
-        """The doctor's meters: {"in_db", "in_peak", "out_db"} (None where a tap has nothing fresh)."""
+        """The doctor's meters: {"in_db", "in_peak", "out_db"} (None where a tap has nothing fresh),
+        and "silent": the rig is dead under a playing guitar right now (dead_now)."""
         i_now, i_peak = self.tin.level() if self.tin else (None, None)
         o_now, _ = self.tout.level() if self.tout else (None, None)
-        return {"in_db": i_now, "in_peak": i_peak, "out_db": o_now}
+        return {"in_db": i_now, "in_peak": i_peak, "out_db": o_now,
+                "silent": bool(self.tin and self.tout) and dead_now(
+                    self.tin.window(), self.tout.window(), self._clock(), list(self.excused_at))}
 
     def stop(self):
         self._stop.set()

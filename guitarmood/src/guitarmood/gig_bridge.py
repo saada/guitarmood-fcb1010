@@ -739,7 +739,7 @@ class Gig(QObject):
 
     @Slot()
     def practise(self):
-        """The end screen's PRACTISE: the hardest stretch as a LEARN Section (the library's when one covers it, else
+        """The end screen's PRACTICE: the hardest stretch as a LEARN Section (the library's when one covers it, else
         a new one), then LEARN's stage on it."""
         h = (self._result or {}).get("hardest")
         if not h or self._phase != "done":

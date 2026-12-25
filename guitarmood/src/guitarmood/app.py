@@ -1167,7 +1167,7 @@ def run():
     engine.rootContext().setContextProperty("progressView", pg)
     app.aboutToQuit.connect(pg.shutdown)
 
-    def plan_hint():  # TODAY'S PLAN's main Section and state, for the PIPELINE's practise action
+    def plan_hint():  # TODAY'S PLAN's main Section and state, for the PIPELINE's practice action
         p = (bridge.shorts or {}).get("plan") or {}
         return {"main": (p.get("plan") or {}).get("main"), "state": p.get("state")}
     pl = Pipeline(plan=plan_hint)  # PIPELINE: every song toward a public Short (D75); FILM IT sets pl.film (D76)

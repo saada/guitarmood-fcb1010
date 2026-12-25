@@ -153,7 +153,7 @@
    "fcb": true,
    "router": true,
    "journal": "rigd crashed",
-   "engine_detail": "rigd did not come up \u2014 journalctl --user -u rigd"
+   "engine_detail": "rigd did not come up — journalctl --user -u rigd"
   },
   "cause": "rig_error",
   "action": "restart",
@@ -785,7 +785,8 @@
    },
    "fcb": true,
    "router": true,
-   "journal": ""
+   "journal": "",
+   "silent": true
   },
   "cause": "silence",
   "action": "restart",
@@ -838,7 +839,8 @@
    },
    "fcb": true,
    "router": true,
-   "journal": ""
+   "journal": "",
+   "silent": true
   },
   "cause": "silence",
   "action": "reload_preset",
@@ -1016,7 +1018,7 @@
  },
  {
   "id": "crackles-hot",
-  "simulated": "12 drops, CPU at 96 \u00b0C and throttling",
+  "simulated": "12 drops, CPU at 96 °C and throttling",
   "facts": {
    "engine": "live",
    "rig_running": true,
@@ -1387,7 +1389,7 @@
  },
  {
   "id": "hot",
-  "simulated": "CPU at 97 \u00b0C, no drops yet",
+  "simulated": "CPU at 97 °C, no drops yet",
   "facts": {
    "engine": "live",
    "rig_running": true,

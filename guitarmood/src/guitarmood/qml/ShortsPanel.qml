@@ -110,7 +110,7 @@ Item {
         id: modal
         anchors.fill: parent
         title: "LEARN"
-        subtitle: Ui.short ? "" : "Pick a Section, practise it, then film it. Bank 9 on the pedal brings it up on the board."
+        subtitle: Ui.short ? "" : "Pick a Section, practice it, then film it. Bank 9 on the pedal brings it up on the board."
         accent: Ui.c.cyan
         maxWidth: 1500
         scrollBody: false

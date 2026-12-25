@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // gig_bridge's state.result (gig.end_result) and state.lines (gig.end_lines: the same words, for tests).
 // Stars from the accuracy (right ÷ judged): ★★★★★ 95 %, ★★★★ 85, ★★★ 70, ★★ 50, ★ under 50.
 // A beaten record gets its moment: NEW RECORD, a pulse (reducedMotion: none) and gig-record's sound (played
-// by the bridge, once). The hardest stretch has one button: PRACTISE IT (LEARN opens on those bars).
+// by the bridge, once). The hardest stretch has one button: PRACTICE IT (LEARN opens on those bars).
 //
 // Root API: r (the result map), lines, reducedMotion.
 Item {
@@ -132,7 +132,7 @@ Item {
                 }
             }
 
-            Rectangle {  // the hardest stretch, and the one button to practise it
+            Rectangle {  // the hardest stretch, and the one button to practice it
                 objectName: "gigHardest"
                 Layout.fillWidth: true
                 implicitHeight: hardRow.implicitHeight + 2 * Ui.gapM
@@ -149,7 +149,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 0
-                        UiText { Layout.fillWidth: true; role: "label"; text: end.r.hardest ? "HARDEST STRETCH" : "NO SLIPS TO PRACTISE" }
+                        UiText { Layout.fillWidth: true; role: "label"; text: end.r.hardest ? "HARDEST STRETCH" : "NO SLIPS TO PRACTICE" }
                         UiText {
                             Layout.fillWidth: true; role: "headline"
                             text: !end.r.hardest ? "A CLEAN GIG"
@@ -161,7 +161,7 @@ Item {
                         objectName: "gigPractise"
                         visible: !!end.r.hardest
                         size: "l"; tone: "info"
-                        text: "PRACTISE IT IN LEARN"; hint: "SW4"
+                        text: "PRACTICE IT IN LEARN"; hint: "SW4"
                         onClicked: gig.practise()
                     }
                 }

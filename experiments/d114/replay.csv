@@ -1,0 +1,3 @@
+rig,played_s,stopped_s,old_banner_s,new_banner_s,old_first_s,new_first_s
+healthy,15.0,15,10.0,0.0,15.0,-1
+dead,15.0,15,24.0,23.5,1.0,1.0

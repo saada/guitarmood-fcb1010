@@ -30,7 +30,7 @@ def test_shorts_bank_is_free():
 
 
 def test_bottom_row_is_practice():
-    """D100, the bank split: LEARN's bottom row practises, FILM's films; the router maps both live."""
+    """D100, the bank split: LEARN's bottom row practices, FILM's films; the router maps both live."""
     t = router.Translator(LAYOUT)
     want = {1: "play", 2: "slower", 3: "faster", 4: "drill-cycle", 5: "next"}
     for sw, action in want.items():
