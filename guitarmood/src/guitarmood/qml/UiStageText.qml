@@ -34,7 +34,10 @@ Text {
         const lo = Math.min(min, max)
         if (width <= 0) { fitted = max; twoLines = false; return }
         const line = ink.height / 100  // a line's height per px of size
-        const top = fitHeight && height > 0 && line > 0 ? Math.max(lo, Math.min(max, Math.floor(height / line))) : max
+        // the biggest size whose `n` lines stay inside `height`: a drawn line's height is a whole number of px, so a
+        // size that only just fits on paper would lose its second line on screen (D119)
+        const tall = n => { let px = Math.floor(height / (n * line)); while (px > 1 && n * Math.ceil(px * line + 0.01) > height) px--; return px }
+        const top = fitHeight && height > 0 && line > 0 ? Math.max(lo, Math.min(max, tall(1))) : max
         const one = Ui.fitPx(ink.advanceWidth, width, top, lo)
         const words = String(text).split(" ")
         if (lines < 2 || !fitHeight || words.length < 2 || one >= top) { fitted = one; twoLines = false; return }
@@ -44,7 +47,7 @@ Text {
             const a = words.slice(0, i).join(" ").length, b = words.slice(i).join(" ").length
             best = Math.min(best, Math.max(a, b))
         }
-        const two = Math.min(Ui.fitPx(ink.advanceWidth * best / total * 1.04, width, max, lo), Math.floor(height / (2 * line)))
+        const two = Math.min(Ui.fitPx(ink.advanceWidth * best / total * 1.04, width, max, lo), tall(2))
         twoLines = two > one * 1.15
         fitted = twoLines ? two : one
     }

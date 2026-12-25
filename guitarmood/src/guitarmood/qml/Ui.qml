@@ -102,4 +102,21 @@ QtObject {
         const map = { good: c.green, warn: c.yellow, bad: c.red, info: c.cyan, magic: c.magenta, neutral: c.foreground }
         return map[name] || c[name] || (String(name).charAt(0) === "#" ? name : c.accent)
     }
+    // an older all-caps label ("OPEN THE DOCTOR", "TO PLAY") as a sentence: "Open the doctor"; names keep their capitals
+    function calm(text) {
+        const t = String(text || "")
+        if (!/[A-Z]{2}/.test(t) || /[a-z]/.test(t)) return t
+        return (t.charAt(0) + t.slice(1).toLowerCase()).replace(/\b(fcb1010|midi|usb|exp|sw\d+|cpu|studio|youtube)\b/gi,
+                w => w.toLowerCase() === "studio" ? "Studio" : w.toLowerCase() === "youtube" ? "YouTube" : w.toUpperCase())
+    }
+    // the text colour that reads best on a solid fill of `hue` (a primary button): the palette's darkest or its brightest
+    function onHue(hue) {
+        const lum = k => {
+            const f = v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+            return 0.2126 * f(k.r) + 0.7152 * f(k.g) + 0.0722 * f(k.b)
+        }
+        const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+        const h = lum(Qt.color(hue)), lo = Qt.color(c.darker_background), hi = Qt.color(c.bright_foreground)
+        return ratio(h, lum(lo)) >= ratio(h, lum(hi)) ? lo : hi
+    }
 }
