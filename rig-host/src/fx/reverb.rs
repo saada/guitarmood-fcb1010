@@ -125,8 +125,14 @@ impl Reverb {
         if self.rooms.is_empty() {
             return;
         }
+        if s[REV_ON] < 0.5 {
+            // Off: the room rings out as it was, whatever this scene says about it.
+            self.rooms[self.cur].send.set(0.0);
+            self.rooms[self.cur].again = 0.0;
+            return;
+        }
         let cur = (s[REV_IR] as usize).min(self.rooms.len() - 1);
-        let level = if s[REV_ON] > 0.5 { gain(s[REV_DB]) } else { 0.0 };
+        let level = gain(s[REV_DB]);
         if cur != self.cur {
             for r in &mut self.rooms {
                 r.age = r.age.saturating_add(1);
@@ -239,7 +245,12 @@ impl Room {
     fn clear(&mut self) {
         self.conv.clear();
         self.pre.iter_mut().for_each(Line::clear);
+        self.lc.forget();
+        self.hc.forget();
         self.left = 0;
         self.out.snap(1.0);
+        let to = self.send.to; // what comes next fades in
+        self.send.snap(0.0);
+        self.send.set(to);
     }
 }

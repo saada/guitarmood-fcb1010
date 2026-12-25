@@ -152,6 +152,10 @@ impl Tail {
         for b in [&mut self.coming, &mut self.ready, &mut self.made, &mut self.over] {
             b.iter_mut().for_each(|b| b.fill(0.0));
         }
+        for s in &mut self.sum {
+            s.re.fill(0.0);
+            s.im.fill(0.0);
+        }
         (self.valid, self.fill, self.step) = (0, 0, self.steps());
     }
 

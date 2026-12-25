@@ -15,7 +15,10 @@ pub struct Double {
     ms: f64,
     pos: [Slide; 2],
     phase: [f32; 3],
+    cents: f32,
     live: bool,
+    /// Samples until the line holds enough to be heard: before that its start would be a step.
+    warm: usize,
 }
 
 const DRIFT_HZ: [f32; 3] = [0.17, 0.43, 0.71]; // no common period under 100 s
@@ -25,14 +28,14 @@ impl Double {
     pub fn new() -> Self {
         Double {
             line: Line::new(8192), lc: Filter::new(Cut::Low, false), hc: Filter::new(Cut::High, false),
-            wet: Lin::new(0.0), mode: 0, ms: 17.0, pos: [Slide::default(); 2], phase: [0.0, 0.31, 0.67], live: false,
+            wet: Lin::new(0.0), mode: 0, ms: 17.0, pos: [Slide::default(); 2], phase: [0.0, 0.31, 0.67], cents: 0.0, live: false, warm: 0,
         }
     }
 
-    fn place(&self, s: &Scene, side: usize) -> f64 {
+    fn place(&self, side: usize) -> f64 {
         // The deepest bend of the drift is `cents`: a delay moving by v samples/sample detunes by v.
         let rate: f32 = DRIFT_HZ.iter().zip(DRIFT).map(|(f, a)| f * a).sum::<f32>() * std::f32::consts::TAU;
-        let depth = (2f32.powf(s[DBL_CENTS] / 1200.0) - 1.0) / rate * SR;
+        let depth = (2f32.powf(self.cents / 1200.0) - 1.0) / rate * SR;
         let n: f32 = (0..3).map(|k| DRIFT[k] * sine(self.phase[k] + side as f32 * (0.37 + 0.2 * k as f32))).sum();
         let ms = if side == 0 { self.ms } else { self.ms * 1.37 }; // two copies never line up
         (ms * SR as f64 / 1000.0 + (depth * n) as f64).clamp(2.0, 8000.0)
@@ -41,7 +44,8 @@ impl Double {
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32], s: &Scene) {
         let mode = s[DBL_MODE] as usize;
         let want = if s[DBL_ON] > 0.5 && (mode == self.mode || !self.live) { gain(s[DBL_DB]) } else { 0.0 };
-        self.wet.set(want); // a mode change fades out, switches, and fades back in
+        // A mode change fades out, switches, and fades back in.
+        self.wet.set(if self.live && self.warm == 0 { want } else { 0.0 });
         if want == 0.0 && self.wet.is(0.0) {
             self.live = false;
             return;
@@ -57,15 +61,19 @@ impl Double {
             self.lc.start(s[DBL_LC], false);
             self.hc.start(s[DBL_HC], false);
             self.ms = s[DBL_MS] as f64;
-            self.pos = [0, 1].map(|k| Slide { at: self.place(s, k), step: 0.0 });
+            self.cents = s[DBL_CENTS];
+            self.warm = 4000; // 83 ms, past the longest copy
+            self.pos = [0, 1].map(|k| Slide { at: self.place(k), step: 0.0 });
         }
         self.lc.set(s[DBL_LC]);
         self.hc.set(s[DBL_HC]);
         self.lc.tick();
         self.hc.tick();
         self.ms += 0.01 * (s[DBL_MS] as f64 - self.ms);
+        self.cents += 0.01 * (s[DBL_CENTS] - self.cents);
+        self.warm = self.warm.saturating_sub(n);
         for k in 0..2 {
-            let to = self.place(s, k);
+            let to = self.place(k);
             self.pos[k].to(to, n);
         }
         let side = self.mode == 0;
@@ -92,6 +100,7 @@ pub struct Mod {
     amt: Lin,
     mode: usize,
     live: bool,
+    warm: usize,
     phase: f32,
     fast: f32,
     /// rate, depth, mix, feedback, width, on their way to the scene's.
@@ -110,7 +119,7 @@ const IDS: [usize; 5] = [MOD_RATE, MOD_DEPTH, MOD_MIX, MOD_FB, MOD_WIDTH];
 impl Mod {
     pub fn new() -> Self {
         Mod {
-            lines: [Line::new(2048), Line::new(2048)], amt: Lin::new(0.0), mode: 0, live: false, phase: 0.0, fast: 0.0,
+            lines: [Line::new(2048), Line::new(2048)], amt: Lin::new(0.0), mode: 0, live: false, warm: 0, phase: 0.0, fast: 0.0,
             now: [0.0; 5], voices: [Slide::default(); 3], dry: Slide::default(), wet: Slide::default(),
             hc: Filter::new(Cut::High, false), ap: [[0.0; 4]; 2], last: [0.0; 2],
         }
@@ -146,7 +155,7 @@ impl Mod {
     pub fn run(&mut self, l: &mut [f32], r: &mut [f32], s: &Scene) {
         let mode = s[MOD_MODE] as usize;
         let on = s[MOD_ON] > 0.5 && (mode == self.mode || !self.live);
-        self.amt.set(on as u8 as f32);
+        self.amt.set((on && self.live && self.warm == 0) as u8 as f32);
         if !on && self.amt.is(0.0) {
             self.live = false;
             return;
@@ -156,12 +165,14 @@ impl Mod {
         for (v, id) in self.now.iter_mut().zip(IDS) {
             *v = if start { s[id] } else { *v + 0.05 * (s[id] - *v) };
         }
+        self.warm = self.warm.saturating_sub(n);
         let dt = n as f32 / SR;
         self.phase = (self.phase + self.now[0] * dt).fract();
         self.fast = (self.fast + (self.now[0] * 7.3).min(7.0) * dt).fract();
         if start {
             self.live = true;
             self.mode = mode;
+            self.warm = 1000; // 21 ms, past the longest voice
             self.lines.iter_mut().for_each(Line::clear);
             self.ap = [[0.0; 4]; 2];
             self.last = [0.0; 2];
@@ -182,6 +193,9 @@ impl Mod {
         }
         self.dry.to(dry as f64, n);
         self.wet.to(wet as f64, n);
+        self.hc.tick();
+        self.ap.iter_mut().for_each(settle);
+        settle(&mut self.last);
         let fb = self.now[3];
         for (l, r) in l.iter_mut().zip(r.iter_mut()) {
             let x = [*l, *r];

@@ -22,13 +22,14 @@ fn thread_us() -> f64 {
     ts.tv_sec as f64 * 1e6 + ts.tv_nsec as f64 * 1e-3
 }
 
-/// A picked-guitar stand-in: decaying noise bursts, so every envelope and filter works.
+/// A picked-guitar stand-in: decaying bursts of soft noise, so every envelope and filter works.
 pub fn guitar(n: usize) -> Vec<f32> {
-    let mut seed = 1u32;
+    let (mut seed, mut soft) = (1u32, 0.0f32);
     (0..n).map(|i| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let env = (-((i % 12000) as f32) / 5000.0).exp();
-        0.3 * env * (seed as i32 as f32 / i32::MAX as f32)
+        soft += 0.2 * (seed as i32 as f32 / i32::MAX as f32 - soft); // 6 dB/oct over 1.7 kHz
+        0.8 * env * soft
     }).collect()
 }
 

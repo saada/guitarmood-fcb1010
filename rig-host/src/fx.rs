@@ -113,41 +113,55 @@ struct Mid {
     db: f32,
     hz: f32,
     q: f32,
-    c: [f32; 4],
+    c: [Slide; 4],
     z: [[f32; 2]; 2],
 }
 
 impl Mid {
-    fn tick(&mut self, s: &Scene) -> bool {
+    /// Once per chunk of `n`. -> whether it does anything.
+    fn tick(&mut self, s: &Scene, n: usize) -> bool {
         let (db, hz, q) = (s[MID_DB], s[MID_HZ], s[MID_Q]);
-        if self.db == 0.0 {
+        let start = self.db == 0.0;
+        if start {
             if db == 0.0 {
                 return false;
             }
             (self.hz, self.q, self.z) = (hz, q, [[0.0; 2]; 2]);
         }
+        self.c.iter_mut().for_each(|c| c.step = 0.0);
+        self.z.iter_mut().for_each(settle);
         if (self.db, self.hz, self.q) != (db, hz, q) {
-            let go = |v: f32, to: f32, tol: f32| if (to - v).abs() < tol { to } else { v + 0.08 * (to - v) };
+            let go = |v: f32, to: f32, tol: f32| if (to - v).abs() < tol { to } else { v + 0.04 * (to - v) };
             (self.db, self.hz, self.q) = (go(self.db, db, 0.01), go(self.hz, hz, 0.5), go(self.q, q, 0.002));
             let a = 10f32.powf(self.db / 40.0);
             let g = (std::f32::consts::PI * self.hz / SR).tan();
             let k = 1.0 / (self.q * a);
             let a1 = 1.0 / (1.0 + g * (g + k));
-            self.c = [a1, g * a1, g, k * (a * a - 1.0)];
+            for (c, to) in self.c.iter_mut().zip([a1, g * a1, g, k * (a * a - 1.0)]) {
+                if start {
+                    c.at = to as f64;
+                }
+                c.to(to as f64, n);
+            }
+            if start {
+                self.c[3] = Slide::default();
+                self.c[3].to((k * (a * a - 1.0)) as f64, n);
+            }
         }
         self.db != 0.0
     }
 
     #[inline(always)]
-    fn run(&mut self, x: f32, ch: usize) -> f32 {
-        let [a1, a2, g, m] = self.c;
-        let z = &mut self.z[ch];
-        let v3 = x - z[1];
-        let v1 = a1 * z[0] + a2 * v3;
-        let v2 = z[1] + g * v1;
-        z[0] = 2.0 * v1 - z[0];
-        z[1] = 2.0 * v2 - z[1];
-        x + m * v1
+    fn run(&mut self, mut x: [f32; 2]) -> [f32; 2] {
+        let [a1, a2, g, m] = std::array::from_fn(|i| self.c[i].next() as f32);
+        for (x, z) in x.iter_mut().zip(&mut self.z) {
+            let v1 = a1 * z[0] + a2 * (*x - z[1]);
+            let v2 = z[1] + g * v1;
+            z[0] = 2.0 * v1 - z[0];
+            z[1] = 2.0 * v2 - z[1];
+            *x += m * v1;
+        }
+        x
     }
 }
 
@@ -293,13 +307,13 @@ impl Fx {
         }
         for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
             self.low_cut.tick();
-            let mid = self.mid.tick(&self.s);
+            let mid = self.mid.tick(&self.s, l.len());
             if mid || !self.low_cut.idle() || !self.level.is(1.0) {
                 for (l, r) in l.iter_mut().zip(r.iter_mut()) {
                     let g = self.level.next();
                     let mut x = self.low_cut.run([*l, *r]);
                     if mid {
-                        x = [self.mid.run(x[0], 0), self.mid.run(x[1], 1)];
+                        x = self.mid.run(x);
                     }
                     (*l, *r) = (x[0] * g, x[1] * g);
                 }
@@ -343,7 +357,7 @@ impl Fx {
         let (wl, wr) = (&mut wl[..n], &mut wr[..n]);
         wl.copy_from_slice(dl);
         wr.copy_from_slice(dr);
-        let from = (self.from_delay, self.s[REV_DLY]);
+        let from = (self.from_delay, if self.s[REV_ON] > 0.5 { self.s[REV_DLY] } else { self.from_delay });
         self.from_delay = from.1;
         self.reverb.run(l, r, dl, dr, from, wl, wr);
         let open = self.ret.is(1.0);

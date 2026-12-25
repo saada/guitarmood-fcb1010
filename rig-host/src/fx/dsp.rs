@@ -167,8 +167,13 @@ impl Filter {
         self.amt.is(0.0)
     }
 
+    pub fn forget(&mut self) {
+        self.z = [[0.0; 2]; 2];
+    }
+
     /// Once per CTRL samples: glide towards the frequency asked for.
     pub fn tick(&mut self) {
+        self.z.iter_mut().for_each(settle);
         if self.f != self.to {
             let next = self.f + 0.08 * (self.to - self.f);
             self.tune(if (next / self.to - 1.0).abs() < 1e-3 { self.to } else { next });
@@ -199,6 +204,16 @@ impl Filter {
             *s += a * (v - *s);
         }
         y
+    }
+}
+
+/// End a decay: with denormals flushed to zero, a filter's memory stops falling near 1e-36 and
+/// would hold that for ever.
+pub fn settle<const K: usize>(z: &mut [f32; K]) {
+    for v in z {
+        if v.abs() < 1e-12 {
+            *v = 0.0;
+        }
     }
 }
 

@@ -101,17 +101,27 @@ struct Voice {
     hc: Filter,
     /// The input: the delay's level, or 0 once the sound has moved on.
     send: Lin,
+    /// The level it plays at, or played at when its input closed.
+    level: f32,
     fb: Lin,
     bal: [Lin; 2],
     /// 1, or on its way to 0 to free the voice.
     out: Lin,
     drive: f32,
+    knee: Slide,
+    mod_ms: f32,
     wow: [Slide; 2],
     phase: [f32; 3],
     /// Samples since anything over the floor was written or heard.
     quiet: usize,
     peak: f32,
     idle: bool,
+}
+
+/// Where the tape or the BBD starts to round the peaks: far over the delay's level (10 times) at
+/// no drive, so the drive knob starts from a clean repeat, down to a tenth of it at full drive.
+fn knee(level: f32, drive: f32) -> f64 {
+    (level.max(0.03) * 10f32.powf(1.0 - 2.0 * drive.sqrt())) as f64
 }
 
 fn balance(b: f32) -> [f32; 2] {
@@ -128,10 +138,13 @@ impl Voice {
             lc: Filter::new(Cut::Low, false),
             hc: Filter::new(Cut::High, false),
             send: Lin::new(0.0),
+            level: 0.0,
             fb: Lin::new(0.0),
             bal: [Lin::new(1.0); 2],
             out: Lin::new(1.0),
             drive: 0.0,
+            knee: Slide { at: 1.0, step: 0.0 },
+            mod_ms: 0.0,
             wow: [Slide::default(); 2],
             phase: [0.0; 3],
             quiet: 0,
@@ -151,8 +164,15 @@ impl Voice {
             l.snap(b);
         }
         self.drive = s.drive;
+        self.knee.at = knee(level, s.drive);
+        self.mod_ms = s.mod_ms;
         self.wow = [Slide::default(); 2];
-        self.send.set(level); // fades in from 0, so the first repeat has no edge
+        self.feed(level); // fades in from 0, so the first repeat has no edge
+    }
+
+    fn feed(&mut self, level: f32) {
+        self.level = level;
+        self.send.set(level);
     }
 
     fn stop(&mut self) {
@@ -179,7 +199,7 @@ impl Voice {
     }
 
     /// One chunk: the input's part goes in, the repeats are added to `out`.
-    fn run(&mut self, l: &[f32], r: &[f32], out_l: &mut [f32], out_r: &mut [f32], level: f32) {
+    fn run(&mut self, l: &[f32], r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         let n = l.len();
         if self.idle {
             if self.send.to == 0.0 && self.send.v == 0.0 || l.iter().chain(r).all(|x| x.abs() < TINY) {
@@ -195,7 +215,11 @@ impl Voice {
         }
         self.lc.tick();
         self.hc.tick();
-        self.drive += 0.1 * (s.drive - self.drive);
+        self.drive += 0.03 * (s.drive - self.drive);
+        self.mod_ms += 0.01 * (s.mod_ms - self.mod_ms);
+        let soften = self.drive > 1e-4; // a drive of 0 is exactly linear
+        let to = self.knee.at + 0.05 * (knee(self.level, self.drive) - self.knee.at);
+        self.knee.to(to, n);
         // Wow: one sine for digital and BBD, three that don't line up (and flutter) for tape.
         let dt = n as f32 / SR;
         for (p, k) in self.phase.iter_mut().zip([1.0, 2.7, 11.3]) {
@@ -208,10 +232,8 @@ impl Voice {
             if s.ty == 1 {
                 v = 0.7 * v + 0.27 * sine(self.phase[1] + 1.7 * q) + 0.03 * sine(self.phase[2]);
             }
-            w.to((s.mod_ms * v) as f64 * ms, n);
+            w.to((self.mod_ms * v) as f64 * ms, n);
         }
-        let knee = level.max(0.03) * 2.0 * 10f32.powf(-1.2 * self.drive);
-        let wet = (self.drive * 10.0).min(1.0); // a drive of 0 is exactly linear
         let mut peak = 0.0f32;
         for i in 0..n {
             let g = self.send.next();
@@ -226,9 +248,10 @@ impl Voice {
             } else {
                 [l[i] * g + fb * y[0], r[i] * g + fb * y[1]]
             };
+            let knee = self.knee.next() as f32;
             for (k, v) in w.iter_mut().enumerate() {
-                if wet > 0.0 {
-                    *v += wet * (soft(*v, knee) - *v);
+                if soften {
+                    *v = soft(*v, knee);
                 }
                 if v.abs() < TINY {
                     *v = 0.0;
@@ -299,7 +322,7 @@ impl Delay {
         let v = &mut self.voices[self.cur];
         if self.waiting.is_none() {
             if v.set == set && v.out.to == 1.0 {
-                v.send.set(self.level);
+                v.feed(self.level);
                 return;
             }
             if v.idle {
@@ -308,7 +331,7 @@ impl Delay {
             }
             if !fresh && was_on && v.set.ty == set.ty && v.set.pingpong == set.pingpong {
                 v.turn(set);
-                v.send.set(self.level);
+                v.feed(self.level);
                 return;
             }
         }
@@ -339,7 +362,7 @@ impl Delay {
         }
         let mut any = false;
         for v in &mut self.voices {
-            v.run(l, r, out_l, out_r, self.level);
+            v.run(l, r, out_l, out_r);
             any |= !v.idle;
         }
         // Ducking: full `duck_db` at the threshold, none 12 dB under it.
