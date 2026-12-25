@@ -14,8 +14,7 @@ UiModal {
     readonly property var rows: undoHistory ? undoHistory.entries : []
     readonly property bool busy: !!undoHistory && !!undoHistory.busy
 
-    title: "HISTORY"
-    subtitle: "Every change made here is kept, so any of them can be taken back"
+    title: "History"
     maxWidth: 1000
     scrollBody: false
     onVisibleChanged: if (visible && undoHistory) undoHistory.refresh()
@@ -32,24 +31,15 @@ UiModal {
 
     component UndoButton: UiButton {  // a row's own undo (or redo)
         property var entry: ({})
-        text: (entry.action || "") + (entry.kind === "tone" ? " · restarts the rig" : "")
+        text: (entry.action || "") + (entry.restarts ? " and restart the rig" : "")
         enabled: !panel.busy
         onClicked: undoHistory.undo(entry.id)
     }
 
-    function hue(kind) {
-        return kind === "section" ? "info" : kind === "guitar" ? "good" : kind === "tone" ? "magic" : kind === "tab" ? "warn" : kind === "knob" ? "orange" : "neutral"
+    function icon(kind) {
+        return ({ section: "metronome", guitar: "guitar", tone: "sliders", tab: "note", knob: "pedal" })[kind] || "clock"
     }
 
-    UiText {
-        Layout.fillWidth: true
-        visible: !Ui.short
-        role: "caption"
-        wrapMode: Text.WordWrap
-        maximumLineCount: Ui.narrow ? 3 : 2
-        text: "Sections and guitars go back at once, and an undo can be redone. A tone from VIBE is undone by a "
-              + "pull request that reverts it, then the rig restarts on the presets from before, as after an install."
-    }
     UiText {
         visible: panel.rows.length === 0
         Layout.fillWidth: true
@@ -58,7 +48,7 @@ UiModal {
         wrapMode: Text.WordWrap
         role: "bodyLarge"
         color: Ui.c.dark_foreground
-        text: "Nothing yet. Saving a Section, calibrating a guitar or installing a tone from VIBE shows up here."
+        text: "Nothing to take back yet. Turn a knob or say a word in TONE and it shows up here."
     }
     UiList {
         id: list
@@ -68,24 +58,21 @@ UiModal {
         delegate: Rectangle {
             id: row
             required property var modelData
-            readonly property string tone: panel.hue(modelData.kind)
+            readonly property bool undone: !!modelData.undone
             width: ListView.view.width
             height: body.implicitHeight + 2 * Ui.gapS
             radius: Ui.radiusM
             color: Ui.c.lighter_background
-            opacity: modelData.undone ? 0.55 : 1
-            border.width: Ui.line
-            border.color: Qt.alpha(Ui.tone(tone), modelData.undone ? 0.2 : 0.5)
 
             RowLayout {
                 id: body
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapM }
                 spacing: Ui.gapM
-                UiChip {
-                    Layout.preferredWidth: Ui.dp(84)
+                UiIcon {
                     Layout.alignment: Qt.AlignTop
-                    text: row.modelData.label
-                    tone: row.tone; filled: true; size: "s"
+                    Layout.topMargin: Ui.gapXs
+                    name: panel.icon(row.modelData.kind); size: Ui.title
+                    color: row.undone ? Ui.c.dark_foreground : Ui.c.foreground
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -96,16 +83,13 @@ UiModal {
                         wrapMode: Text.WordWrap
                         maximumLineCount: 3
                         text: row.modelData.title
-                        color: row.modelData.isUndo ? Ui.c.foreground : Ui.c.bright_foreground
-                        font.bold: !row.modelData.isUndo
-                        font.strikeout: !!row.modelData.undone
+                        color: row.undone || row.modelData.isUndo ? Ui.c.foreground : Ui.c.bright_foreground
+                        font.strikeout: row.undone
                     }
                     UiText {
                         Layout.fillWidth: true
                         role: "caption"
-                        text: row.modelData.when + "  ·  " + row.modelData.ago
-                              + (row.modelData.pr ? "  ·  PR #" + row.modelData.pr : "")
-                              + (row.modelData.undone ? "  ·  undone" : "")
+                        text: row.undone ? "Undone" : row.modelData.when + ", " + row.modelData.ago
                     }
                     UndoButton {  // a narrow window: the button under the text
                         entry: row.modelData
@@ -116,7 +100,7 @@ UiModal {
                 UndoButton {
                     entry: row.modelData
                     visible: !Ui.narrow && !!row.modelData.action
-                    Layout.maximumWidth: body.width * 0.4
+                    Layout.maximumWidth: body.width * 0.5
                 }
             }
         }

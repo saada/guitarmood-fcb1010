@@ -1,63 +1,62 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Guitars: the saved list (pick the one that's plugged in), and calibration: GuitarMood listens
-// while you play and matches the guitar's level (and, from a same-phrase take of the JP70, its
-// tone) to the JP70 every preset is voiced on (guitars.py, experiments D37).
+// Guitars: pick the one that's plugged in, like picking who you play as, and match it to the JP70: GuitarMood listens
+// while you play and matches the guitar's level (and, from a same-phrase take of the JP70, its tone) to the JP70 every
+// preset is voiced on (guitars.py, experiments D37).
 //
-// On the responsive primitives (D93, qml/README-UI.md): a UiModal. The list and the calibration sit
-// side by side when the card is wide enough and one under the other when it isn't (UiRow), in one
-// page that scrolls. What the calibration does next (Calibrate, Measure noise; Done / Cancel while
-// listening; Use … / Discard / Save new once measured) is the footer's actions, so it's always on
-// screen. While it listens, Close and a click outside are off: the take would be lost.
+// The guitar in your hands stands large, the others wait in a row of tiles under it (D119); a pick swaps them at once.
+// Beside it, the match in three steps (play, measure, keep) with only the current step's words on screen. What moves the
+// steps on is the footer's, so it's always in reach, with one primary button at a time. While it listens, Close and a
+// click outside are off: the take would be lost.
+//
+// On the responsive primitives (D93, qml/README-UI.md): a UiModal whose two sides stack when the card is narrow (UiRow).
 UiModal {
     id: panel
+    objectName: "guitarPanel"
     required property var guitars  // rig.guitars
     readonly property var cal: guitars ? guitars.calibration : null
     readonly property string phase: cal ? cal.phase : "idle"
     readonly property var noise: guitars ? guitars.noise : null
     readonly property string noisePhase: noise ? noise.phase : "idle"
+    readonly property var items: guitars && guitars.items ? guitars.items : []
     readonly property var cur: guitars && guitars.current ? guitars.current : null
+    readonly property bool resting: phase === "idle" || phase === "error"
     readonly property bool listening: phase === "listening" || noisePhase === "listening"
     readonly property bool typing: nameField.activeFocus
+    readonly property bool canTone: !!cal && !!cal.summaryTone
+    readonly property int step: phase === "listening" ? 0 : phase === "analysing" ? 1 : phase === "done" ? 2 : -1
+    function shortName(g) { return g && g.name ? g.name.replace(/^(Sterling|Strandberg) /, "") : "" }
 
-    title: "GUITARS"
-    subtitle: "Every preset is voiced on the JP70. Pick the guitar that's plugged in: its match runs in front of the whole rig."
+    title: "Guitars"
     maxWidth: 1180
-    fitContent: true  // the card hugs the list and the calibration; a short window scrolls them
+    fitContent: true  // the card hugs its content; a short window scrolls it
     closable: !listening
     dismissOnScrim: !listening
 
     actions: [
-        // idle: the panel's two jobs
         UiButton {
-            visible: panel.phase === "idle" || panel.phase === "error"
-            text: "● Calibrate " + (panel.cur ? panel.cur.name.replace(/^(Sterling|Strandberg) /, "") : "")
-            primary: true; tone: "red"
+            visible: panel.resting
+            text: "Match this guitar"
+            primary: true; tone: "accent"
             enabled: panel.noisePhase !== "listening"
             onClicked: rig.startCalibration(panel.guitars.active)
         },
-        UiButton {
-            visible: (panel.phase === "idle" || panel.phase === "error") && panel.noisePhase !== "listening"
-            text: "◐ Measure noise"
-            primary: true
-            onClicked: rig.measureNoise(panel.guitars.active)
-        },
-        UiButton { visible: panel.noisePhase === "listening"; text: "Cancel"; action: true; onClicked: rig.cancelNoise() },
         // listening
-        UiButton { visible: panel.phase === "listening"; text: "Done: measure now"; primary: true; action: true
+        UiButton { visible: panel.phase === "listening"; text: "Done playing"; primary: true; tone: "accent"; action: true
                    enabled: !!panel.cal && panel.cal.played >= 8; onClicked: rig.finishCalibration() },
         UiButton { visible: panel.phase === "listening"; text: "Cancel"; action: true; onClicked: rig.cancelCalibration() },
         // done: what to keep
-        UiButton { visible: panel.phase === "done"; text: "Use level match"; primary: true; action: true; onClicked: rig.applyCalibration("level", "") },
-        UiButton { visible: panel.phase === "done" && !!panel.cal && !!panel.cal.summaryTone; text: "Use level + tone"; primary: true; tone: "good"
+        UiButton { visible: panel.phase === "done" && panel.canTone; text: "Use level and tone"; primary: true; tone: "accent"
                    action: true; onClicked: rig.applyCalibration("tone", "") },
+        UiButton { visible: panel.phase === "done"; text: "Use level"; primary: !panel.canTone; tone: panel.canTone ? "neutral" : "accent"
+                   action: true; onClicked: rig.applyCalibration("level", "") },
         UiButton { visible: panel.phase === "done" && !!panel.cal && !!panel.cal.isReference && !panel.cal.toneSaved; text: "Save as tone reference"
-                   tone: "info"; action: true; onClicked: rig.saveToneReference() },
+                   action: true; onClicked: rig.saveToneReference() },
         UiButton { visible: panel.phase === "done"; text: "Discard"; action: true; onClicked: rig.cancelCalibration() },
         RowLayout {  // or keep it as a new guitar (another switch position, another voice)
             visible: panel.phase === "done"
-            width: Math.min(panel.card.width - 2 * Ui.gapXl, Ui.dp(520))
+            width: Math.min(panel.card.width - 2 * Ui.gapXl, Ui.dp(400))
             spacing: Ui.gapS
             Rectangle {
                 Layout.fillWidth: true
@@ -76,345 +75,312 @@ UiModal {
                     UiText {
                         visible: !nameField.text && !nameField.activeFocus
                         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-                        role: "body"; color: Ui.c.dark_foreground
-                        text: "…or save as a new guitar: name it (e.g. Boden neck, Voice 1)"
+                        role: "body"
+                        text: "Or name a new guitar"
                     }
                 }
             }
             UiButton {
-                text: "Save new"
+                text: "Save as new"
                 action: true
                 enabled: nameField.text.trim().length > 0
-                onClicked: { rig.applyCalibration(panel.cal && panel.cal.summaryTone ? "tone" : "level", nameField.text); nameField.text = "" }
+                onClicked: { rig.applyCalibration(panel.canTone ? "tone" : "level", nameField.text); nameField.text = "" }
             }
         }
     ]
 
-    // The six bands as bars around 0 dB (±6), labelled.
-    component EqBars: Row {
+    component Words: UiText { Layout.fillWidth: true; role: "body"; wrapMode: Text.WordWrap; elide: Text.ElideNone }
+
+    component Bar: Rectangle {  // how far along
+        property real at: 0
+        property color hue: Ui.c.accent
+        Layout.fillWidth: true
+        implicitHeight: Ui.dp(12)
+        radius: height / 2
+        color: Ui.c.selection
+        Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.at)); height: parent.height; radius: parent.radius; color: parent.hue }
+    }
+
+    component EqBars: Row {  // the match's bands around 0 dB (±6), each growing from the line
         id: bars
         property var eq: []
-        property real h: Ui.dp(46)
+        property real h: Ui.dp(56)
         spacing: Ui.gapS
         Repeater {
             model: bars.eq.length
             Column {
-                spacing: Ui.gapXs / 2
+                spacing: Ui.gapXs
                 Item {
-                    width: Math.max(Ui.dp(34), bandText.implicitWidth); height: bars.h
-                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: Ui.c.selection }
-                    Rectangle {
-                        readonly property real v: Math.max(-6, Math.min(6, bars.eq[index]))
-                        width: parent.width * 0.6; anchors.horizontalCenter: parent.horizontalCenter
-                        height: Math.max(1, Math.abs(v) / 6 * bars.h / 2)
-                        y: v >= 0 ? bars.h / 2 - height : bars.h / 2
-                        radius: Ui.radiusS / 3
-                        color: v >= 0 ? Ui.c.green : Ui.c.orange
+                    width: Math.max(Ui.dp(36), bandText.implicitWidth); height: bars.h
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: Ui.line; color: Ui.c.muted }
+                    Rectangle {  // drawn upward from the line; a cut is the same bar turned over
+                        id: band
+                        readonly property real v: Math.max(-6, Math.min(6, bars.eq[index] || 0))
+                        width: parent.width * 0.6; height: bars.h / 2
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        color: Ui.c.accent
+                        property real k: v / 6
+                        Behavior on k { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.out } }
+                        transform: Scale { origin.y: bars.h / 2; yScale: band.k }
                     }
                 }
                 Text {
                     id: bandText
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: panel.guitars.bands[index] + "\n" + (bars.eq[index] >= 0 ? "+" : "") + bars.eq[index].toFixed(1)
-                    horizontalAlignment: Text.AlignHCenter
-                    color: Ui.c.dark_foreground
+                    text: panel.guitars && panel.guitars.bands ? panel.guitars.bands[index] : ""
+                    color: Ui.c.foreground
                     font { family: Ui.font; pixelSize: Ui.caption }
                 }
             }
         }
     }
 
-    component Rule: Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
-
     UiRow {
         Layout.fillWidth: true
-        stackBelow: Ui.dp(860)    // two columns need room for a row's art and name beside the calibration
+        stackBelow: Ui.dp(860)
         rowSpacing: Ui.gapXl
-        columnSpacing: Ui.gapXl
+        columnSpacing: 2 * Ui.gapXl
 
-        // ---------------------------------------------------------- the saved guitars
+        // ---------------------------------------------------------- the guitar in your hands, and the others
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.preferredWidth: 1  // the two columns share the width equally
+            Layout.preferredWidth: 1.2
             Layout.alignment: Qt.AlignTop
-            spacing: Ui.gapS
-            UiText { Layout.fillWidth: true; role: "label"; text: "PLUGGED IN" }
-            Repeater {
-                model: panel.guitars ? panel.guitars.items : []
-                Rectangle {
-                    id: guitarRow
-                    required property var modelData
-                    readonly property bool on: modelData.id === panel.guitars.active
-                    readonly property string gid: modelData.id
-                    readonly property string voiceOf: modelData.voice || ""
-                    Layout.fillWidth: true
-                    implicitHeight: Math.max(rowBody.implicitHeight + 2 * Ui.gapS, Ui.dp(72))
-                    radius: Ui.radiusM
-                    color: on ? Ui.c.selection : rowHit.containsMouse ? Ui.c.lighter_background : "transparent"
-                    border.width: on ? 2 * Ui.line : Ui.line
-                    border.color: on ? Ui.c.accent : Ui.c.selection
-                    MouseArea {
-                        id: rowHit
+            spacing: Ui.gapM
+
+            Item {
+                id: hero
+                objectName: "guitarHero"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Ui.short ? Ui.dp(110) : Ui.dp(210)
+                clip: true  // its light stays in the hero
+                FxBackdrop { anchors.fill: parent; energy: panel.listening ? 1 : 0.5 }
+                Item {
+                    id: art
+                    anchors { fill: parent; margins: Ui.gapS }
+                    GuitarArt {
                         anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        enabled: panel.phase !== "listening"
-                        onClicked: rig.selectGuitar(guitarRow.modelData.id)
+                        horizontal: true
+                        look: panel.cur ? panel.cur.look || ({}) : ({})
+                        image: panel.cur ? panel.cur.image || "" : ""
                     }
-                    RowLayout {
-                        id: rowBody
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
-                        spacing: Ui.gapM
-                        GuitarArt {
-                            Layout.preferredWidth: Ui.narrow ? Ui.dp(96) : Ui.dp(136)
-                            Layout.preferredHeight: Ui.narrow ? Ui.dp(40) : Ui.dp(52)
-                            Layout.alignment: Qt.AlignVCenter
-                            horizontal: true
-                            look: guitarRow.modelData.look || ({})
-                            image: guitarRow.modelData.image || ""
-                        }
+                    FxEnter { id: arrive; from: "left" }
+                }
+                Connections {
+                    target: panel
+                    function onPickedChanged() { arrive.play() }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Ui.gapM
+                UiText { Layout.fillWidth: true; role: "headline"; text: panel.cur ? panel.cur.name || "" : "" }
+                UiButton {  // a saved guitar goes; a shipped one goes back to its shipped profile
+                    audit: ["action-hidden"]  // it acts on the guitar beside it, and scrolls with it
+                    visible: !!panel.cur && !!panel.cur.saved && !panel.cur.reference && panel.resting && !panel.listening
+                    text: panel.cur && panel.cur.shipped ? "Reset match" : "Delete"
+                    onClicked: rig.deleteGuitar(panel.cur.id)
+                }
+            }
+            Flow {  // the voice knob: one guitar, its sounds, each with its own match
+                Layout.fillWidth: true
+                visible: !!panel.cur && !!panel.cur.voices && panel.cur.voices.length > 1
+                spacing: Ui.gapS
+                Repeater {
+                    model: panel.cur && panel.cur.voices ? panel.cur.voices : []
+                    UiButton {
+                        required property var modelData
+                        text: modelData.name
+                        checked: modelData.id === panel.cur.voice
+                        tone: checked ? "accent" : "neutral"
+                        enabled: panel.phase !== "listening"
+                        onClicked: rig.selectVoice(panel.cur.id, modelData.id)
+                    }
+                }
+            }
+            Words {
+                readonly property var g: panel.cur || ({})
+                tone: g.error ? "orange" : ""
+                text: g.error ? g.error
+                      : g.reference ? "Every sound is made for this guitar, so it needs no match."
+                      : g.calibrated ? "Matched to the JP70: " + (Math.abs(g.gain || 0) < 0.1 ? "level as it is"
+                                       : Math.abs(g.gain).toFixed(1) + " dB " + (g.gain > 0 ? "louder" : "quieter")) + (g.mode === "tone" ? ", with this tone:" : ".")
+                      : "Not matched yet, so sounds may come out too loud, too quiet or too bright."
+            }
+            EqBars {
+                visible: !!panel.cur && !panel.cur.reference && !!panel.cur.calibrated && panel.cur.mode === "tone" && !Ui.short
+                eq: panel.cur && panel.cur.eq ? panel.cur.eq : []
+            }
+            UiGrid {
+                Layout.fillWidth: true
+                visible: panel.items.length > 1
+                minCell: 130; maxColumns: Ui.narrow ? 3 : 4
+                columnSpacing: Ui.gapS; rowSpacing: Ui.gapS
+                Repeater {
+                    model: panel.items.length
+                    FxPanel {
+                        id: tile
+                        required property int index
+                        readonly property var g: panel.items[index] || ({})
+                        objectName: "guitar-" + (g.id || index)
+                        Layout.fillWidth: true
+                        implicitHeight: tileBody.implicitHeight + 2 * Ui.gapS
+                        selected: !!panel.guitars && g.id === panel.guitars.active
+                        hot: tileHit.containsMouse && tileHit.enabled
+                        pressed: tileHit.pressed
+                        border.width: selected ? 2 * Ui.line : 0
+                        Accessible.role: Accessible.Button
+                        Accessible.name: g.name || ""
+                        FxEnter { order: tile.index }
                         ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: Ui.gapXs / 2
-                            UiText {
+                            id: tileBody
+                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
+                            spacing: Ui.gapXs
+                            GuitarArt {
                                 Layout.fillWidth: true
-                                role: "bodyLarge"; font.bold: true
-                                color: guitarRow.on ? Ui.c.bright_foreground : Ui.c.foreground
-                                text: guitarRow.modelData.name
+                                Layout.preferredHeight: Ui.dp(48)
+                                horizontal: true
+                                look: tile.g.look || ({})
+                                image: tile.g.image || ""
                             }
-                            Flow {  // the voice knob: one guitar, its sounds, each with its own match
-                                Layout.fillWidth: true
-                                visible: !!guitarRow.modelData.voices && guitarRow.modelData.voices.length > 1
-                                spacing: Ui.gapXs
-                                Repeater {
-                                    model: guitarRow.modelData.voices || []
-                                    UiChip {
-                                        required property var modelData
-                                        size: "s"
-                                        clickable: true
-                                        text: modelData.name
-                                        checked: modelData.id === guitarRow.voiceOf
-                                        tone: "accent"
-                                        onClicked: rig.selectVoice(guitarRow.gid, modelData.id)
-                                    }
-                                }
-                            }
-                            UiText {
-                                Layout.fillWidth: true
-                                visible: guitarRow.modelData.setting !== "" && !(guitarRow.modelData.voices && guitarRow.modelData.voices.length > 1)
-                                role: "caption"
-                                text: guitarRow.modelData.setting
-                            }
-                            UiText {
-                                Layout.fillWidth: true
-                                role: "caption"
-                                readonly property var m: guitarRow.modelData
-                                text: (guitarRow.on ? "● plugged in · " : "") + (m.error ? "⚠ " + m.error
-                                      : m.reference ? "reference · flat"
-                                      : m.calibrated ? m.summary + "  ·  " + (m.mode === "tone" ? "level + tone" : "level") + (m.at ? " · " + m.at : "")
-                                      : "not calibrated: plays flat")
-                                color: m.error ? Ui.c.orange : m.calibrated ? Ui.c.accent : Ui.c.yellow
-                            }
+                            UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "body"
+                                     color: tile.selected ? Ui.c.bright_foreground : Ui.c.foreground; text: panel.shortName(tile.g) }
                         }
-                        UiButton {  // delete a saved guitar (a shipped one goes back to its shipped profile)
-                            // a row's own button scrolls with its row (the panel's actions are the footer's)
-                            audit: ["action-hidden"]
-                            visible: guitarRow.modelData.saved && !guitarRow.modelData.reference && panel.phase !== "listening"
-                            Layout.alignment: Qt.AlignTop
-                            size: "s"
-                            text: guitarRow.modelData.shipped ? "reset" : "delete"
-                            onClicked: rig.deleteGuitar(guitarRow.modelData.id)
+                        MouseArea {
+                            id: tileHit
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            enabled: panel.phase !== "listening"
+                            onClicked: rig.selectGuitar(tile.g.id)
                         }
                     }
                 }
             }
         }
 
-        // ---------------------------------------------------------- calibration
+        // ---------------------------------------------------------- the match, step by step
         ColumnLayout {
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             Layout.alignment: Qt.AlignTop
-            spacing: Ui.gapM
+            spacing: Ui.gapL
 
-            UiText {
+            RowLayout {
+                objectName: "matchSteps"
                 Layout.fillWidth: true
-                role: "label"
-                text: "CALIBRATE · " + (panel.cur ? panel.cur.name : "")
-            }
-
-            // idle: what to play
-            ColumnLayout {
-                visible: panel.phase === "idle" || panel.phase === "error"
-                Layout.fillWidth: true
-                spacing: Ui.gapM
-                UiText {
-                    Layout.fillWidth: true
-                    role: "bodyLarge"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: panel.guitars ? panel.guitars.instructions : ""
-                }
-                UiText {
-                    Layout.fillWidth: true
-                    role: "body"; color: Ui.c.dark_foreground; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: "It listens to the dry input for 30 s of playing and measures how hard this guitar hits against the JP70. "
-                          + (panel.guitars && panel.guitars.toneReference
-                             ? "A JP70 take of the same phrase is saved, so it can match the tone too."
-                             : "To match tone as well, calibrate the JP70 once with the same phrase and save it as the tone reference.")
-                }
-                UiText {
-                    visible: panel.phase === "error"
-                    Layout.fillWidth: true
-                    role: "body"; tone: "orange"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: "⚠ " + (panel.cal ? panel.cal.detail || "" : "")
-                }
-            }
-
-            // noise gate: the Guitar Gate before the amps, set from this guitar's own idle noise (D45)
-            ColumnLayout {
-                visible: panel.phase === "idle" || panel.phase === "error"
-                Layout.fillWidth: true
-                Layout.topMargin: Ui.gapS
                 spacing: Ui.gapS
-                Rule {}
-                UiText {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Ui.gapXs
-                    role: "label"
-                    color: panel.cur && panel.cur.gateMeasured ? Ui.c.accent : Ui.c.dark_foreground
-                    text: "NOISE GATE · " + (panel.cur ? (panel.cur.gate > -95 ? panel.cur.gate.toFixed(1) + " dB" : "off")
-                                                       + (panel.cur.gateMeasured ? "  ·  measured, noise " + Number(panel.cur.gateFloor).toFixed(1) + " dBFS"
-                                                                                 : "  ·  default, not measured") : "")
-                }
-                UiText {
-                    Layout.fillWidth: true
-                    role: panel.noisePhase === "listening" ? "bodyLarge" : "body"
-                    color: panel.noisePhase === "listening" ? Ui.c.foreground : Ui.c.dark_foreground
-                    wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: panel.noisePhase === "listening" ? (panel.guitars ? panel.guitars.noiseInstructions : "")
-                          : "Mute the strings and it listens for 3 s to this guitar's own hum and hiss, then sets the gate before the amps "
-                            + "just over it, so the noise never opens it and your notes do."
-                }
-                Rectangle {  // 3 s progress, with the level coming in
-                    visible: panel.noisePhase === "listening"
-                    Layout.fillWidth: true
-                    implicitHeight: Ui.dp(10)
-                    radius: height / 2
-                    color: Ui.c.lighter_background
-                    Rectangle {
-                        width: parent.width * Math.min(1, panel.noise ? panel.noise.elapsed / panel.noise.target : 0)
-                        height: parent.height
-                        radius: parent.radius
-                        color: panel.noise && panel.noise.level_db > -45 ? Ui.c.orange : Ui.c.accent
+                Repeater {
+                    model: ["Play", "Measure", "Keep"]
+                    RowLayout {
+                        id: st
+                        required property var modelData
+                        required property int index
+                        readonly property bool now: index === panel.step
+                        readonly property bool past: index < panel.step
+                        Layout.fillWidth: index < 2
+                        spacing: Ui.gapS
+                        Rectangle {
+                            implicitWidth: Ui.dp(28); implicitHeight: implicitWidth; radius: width / 2
+                            color: st.now ? Ui.c.accent : st.past ? Qt.alpha(Ui.c.accent, 0.3) : Ui.c.selection
+                            scale: st.now ? 1.15 : 1
+                            Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.pop } }
+                            UiText { anchors.centerIn: parent; visible: !st.past; role: "body"; font.bold: true; text: st.index + 1
+                                     color: st.now ? Ui.c.background : Ui.c.foreground }
+                            UiIcon { anchors.centerIn: parent; visible: st.past; name: "check"; size: Ui.bodyLarge; color: Ui.c.bright_foreground }
+                        }
+                        UiText { role: "bodyLarge"; elide: Text.ElideNone; font.bold: true; color: st.now ? Ui.c.bright_foreground : Ui.c.foreground; text: st.modelData }
+                        Rectangle { visible: st.index < 2; Layout.fillWidth: true; implicitHeight: Math.max(2, Ui.line * 2); color: st.past ? Ui.c.accent : Ui.c.selection }
                     }
-                }
-                UiText {
-                    visible: panel.noisePhase !== "idle"
-                    Layout.fillWidth: true
-                    role: "body"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: !panel.noise ? ""
-                          : panel.noisePhase === "listening" ? panel.noise.elapsed.toFixed(1) + " / " + panel.noise.target.toFixed(0) + " s  ·  "
-                                                               + panel.noise.level_db.toFixed(1) + " dBFS" + (panel.noise.level_db > -45 ? "  ·  something is ringing" : "")
-                          : panel.noisePhase === "saved" ? "✓ Gate at " + panel.noise.result.threshold_db.toFixed(1) + " dB: the noise reads "
-                                                           + panel.noise.result.floor_db.toFixed(1) + " dBFS. Saved for this guitar" + (panel.cur && panel.cur.voice ? "'s " + panel.cur.voice.replace("voice", "Voice ") : "") + "."
-                          : "⚠ " + (panel.noise.detail || "")
-                    color: panel.noisePhase === "error" ? Ui.c.orange : panel.noisePhase === "saved" ? Ui.c.green : Ui.c.foreground
                 }
             }
 
-            // listening: progress, level meter, the note under the fingers
+            // resting: what to play
+            Words { visible: panel.resting; role: "bodyLarge"; text: panel.guitars ? panel.guitars.instructions || "" : "" }
+            Words {
+                visible: panel.resting && !!panel.guitars && !panel.guitars.toneReference
+                text: "To match tone as well as level, do this with the JP70 first and save it as the tone reference."
+            }
+            Words { visible: panel.phase === "error"; tone: "orange"; text: panel.cal ? panel.cal.detail || "" : "" }
+
+            // the noise gate before the amps, set from this guitar's own idle noise (D45)
             ColumnLayout {
-                visible: panel.phase === "listening" || panel.phase === "analysing"
+                visible: panel.resting
                 Layout.fillWidth: true
-                spacing: Ui.gapM
-                UiText {
-                    Layout.fillWidth: true
-                    role: "bodyLarge"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: panel.phase === "analysing" ? "Measuring…" : panel.guitars ? panel.guitars.instructions : ""
-                }
-                UiText {
-                    Layout.fillWidth: true
-                    role: "label"
-                    text: "PLAYED  " + (panel.cal ? Math.floor(panel.cal.played || 0) : 0) + " / " + (panel.cal ? panel.cal.target : 30) + " s"
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: Ui.dp(14)
-                    radius: height / 2
-                    color: Ui.c.selection
-                    Rectangle {
-                        height: parent.height; radius: parent.radius
-                        width: parent.width * Math.min(1, panel.cal ? (panel.cal.played || 0) / panel.cal.target : 0)
-                        color: Ui.c.accent
-                    }
-                }
-                UiText { role: "label"; text: "INPUT" }
-                Item {  // -60..0 dBFS: the bar is the level, the tick the held peak
-                    Layout.fillWidth: true
-                    implicitHeight: Ui.dp(22)
-                    readonly property real lvl: panel.cal ? Math.max(0, Math.min(1, ((panel.cal.level_db || -120) + 60) / 60)) : 0
-                    readonly property real pk: panel.cal ? Math.max(0, Math.min(1, ((panel.cal.peak_db || -120) + 60) / 60)) : 0
-                    readonly property bool clipping: !!panel.cal && panel.cal.peak_db > -1
-                    Rectangle { anchors.fill: parent; radius: Ui.radiusS / 2; color: Ui.c.selection }
-                    Rectangle { height: parent.height; radius: Ui.radiusS / 2; width: parent.width * parent.lvl; color: parent.clipping ? Ui.c.red : Ui.c.green }
-                    Rectangle { x: parent.width * parent.pk - width / 2; width: Math.max(2, Ui.dp(3)); height: parent.height; color: parent.clipping ? Ui.c.red : Ui.c.yellow }
-                }
+                Layout.topMargin: Ui.gapL
+                spacing: Ui.gapS
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Ui.gapM
-                    UiText {
-                        Layout.fillWidth: true
-                        role: "body"
-                        wrapMode: Text.WordWrap; elide: Text.ElideNone
-                        text: panel.cal && panel.cal.peak_db > -1 ? "⚠ CLIPPING: turn the interface's input gain down"
-                              : panel.cal ? "peak " + (panel.cal.peak_db || -120).toFixed(1) + " dBFS" : ""
-                        color: panel.cal && panel.cal.peak_db > -1 ? Ui.c.red : Ui.c.dark_foreground
-                        font.bold: !!panel.cal && panel.cal.peak_db > -1
-                    }
-                    UiText {
-                        role: "headline"; tone: "accent"
-                        text: panel.cal && panel.cal.note ? panel.cal.note : ""
-                    }
+                    UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true
+                             text: "Noise gate" + (panel.cur && panel.cur.gate > -95 ? " at " + panel.cur.gate.toFixed(0) + " dB" : " off") }
+                    UiButton { visible: panel.noisePhase !== "listening"; text: "Measure noise"; onClicked: rig.measureNoise(panel.guitars.active) }
+                    UiButton { visible: panel.noisePhase === "listening"; text: "Cancel"; audit: ["action-hidden"]; onClicked: rig.cancelNoise() }
                 }
+                Words {
+                    tone: panel.noisePhase === "error" ? "orange" : panel.noisePhase === "saved" ? "good" : ""
+                    text: panel.noisePhase === "listening" ? (panel.noise.level_db > -45 ? "Something is ringing. " : "") + (panel.guitars.noiseInstructions || "")
+                          : panel.noisePhase === "saved" ? "Saved: this guitar's hum stays shut out, your notes come through."
+                          : panel.noisePhase === "error" ? panel.noise.detail || ""
+                          : panel.cur && panel.cur.gateMeasured ? "Set from this guitar's own hum."
+                          : "Not measured for this guitar. Mute the strings for 3 seconds and it's set just above the hum."
+                }
+                Bar { visible: panel.noisePhase === "listening"; at: panel.noise ? (panel.noise.elapsed || 0) / (panel.noise.target || 3) : 0
+                      hue: panel.noise && panel.noise.level_db > -45 ? Ui.c.orange : Ui.c.accent }
             }
 
-            // done: the result (what to keep is the footer's)
+            // step 1: the seconds played, the note under the fingers, the level
+            ColumnLayout {
+                visible: panel.phase === "listening"
+                Layout.fillWidth: true
+                spacing: Ui.gapM
+                readonly property bool clipping: !!panel.cal && panel.cal.peak_db > -1
+                id: play
+                RowLayout {
+                    Layout.fillWidth: true
+                    UiStageText { Layout.fillWidth: true; Layout.preferredWidth: 1; max: Ui.stage
+                                  text: (panel.cal ? Math.floor(panel.cal.played || 0) : 0) + " of " + (panel.cal ? panel.cal.target : 30) + " s" }
+                    UiText { role: "display"; tone: "accent"; elide: Text.ElideNone; text: panel.cal && panel.cal.note ? panel.cal.note : "" }
+                }
+                Bar { at: panel.cal ? (panel.cal.played || 0) / panel.cal.target : 0 }
+                Words { role: "bodyLarge"; text: panel.guitars ? panel.guitars.instructions || "" : "" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Ui.gapM
+                    UiText { role: "body"; elide: Text.ElideNone; text: "Input" }
+                    Bar { at: panel.cal ? ((panel.cal.level_db || -120) + 60) / 60 : 0; hue: play.clipping ? Ui.c.red : Ui.c.green }
+                }
+                Words { visible: play.clipping; tone: "bad"; font.bold: true; text: "Too loud: turn the interface's input gain down." }
+            }
+
+            // step 2
+            Words { visible: panel.phase === "analysing"; role: "title"; text: "Measuring" }
+
+            // step 3: the result (what to keep is the footer's)
             ColumnLayout {
                 id: doneCol
+                objectName: "matchResult"
                 visible: panel.phase === "done"
                 Layout.fillWidth: true
                 spacing: Ui.gapM
                 readonly property var r: panel.cal && panel.cal.result ? panel.cal.result : null
-                UiText {
-                    Layout.fillWidth: true
-                    role: "title"; wrapMode: Text.WordWrap; elide: Text.ElideNone
+                Words {
+                    role: "title"
                     text: !doneCol.r ? "" : doneCol.r.level_db === null ? "No notes to measure the level from."
-                          : "Hits " + Math.abs(doneCol.r.level_db).toFixed(1) + " dB " + (doneCol.r.level_db >= 0 ? "harder" : "softer")
-                            + " than the JP70 (" + doneCol.r.level_notes + " notes compared)"
-                }
-                UiText {
-                    Layout.fillWidth: true
-                    role: "body"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: panel.cal ? "Level match: " + panel.cal.summaryLevel + (panel.cal.summaryTone ? "     Level + tone: " + panel.cal.summaryTone : "")
-                                      + "     quality: " + (doneCol.r ? doneCol.r.quality : "") : ""
+                          : "Hits " + Math.abs(doneCol.r.level_db).toFixed(1) + " dB " + (doneCol.r.level_db >= 0 ? "harder" : "softer") + " than the JP70"
                 }
                 EqBars { visible: !!panel.cal && !!panel.cal.toneEq && panel.cal.toneEq.length > 0; eq: panel.cal && panel.cal.toneEq ? panel.cal.toneEq : [] }
                 Repeater {
-                    model: doneCol.r ? doneCol.r.warnings : []
-                    UiText {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        role: "body"; tone: "orange"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                        text: "⚠ " + modelData
-                    }
+                    model: doneCol.r ? doneCol.r.warnings || [] : []
+                    Words { required property var modelData; tone: "orange"; text: modelData }
                 }
-                UiText {
+                Words {
                     visible: !!panel.cal && !!panel.cal.isReference
-                    Layout.fillWidth: true
-                    role: "body"; color: Ui.c.dark_foreground; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                    text: panel.cal && panel.cal.toneSaved ? "✓ Saved as the tone reference: calibrate the other guitars with the same phrase."
-                          : "This is the reference guitar: its level match corrects today's input gain against the takes the presets were levelled on."
+                    text: panel.cal && panel.cal.toneSaved ? "Saved as the tone reference: match the other guitars with the same riffs."
+                          : "This corrects today's input gain against the takes the sounds were leveled on."
                 }
             }
         }
     }
+    readonly property string picked: cur ? (cur.id || "") : ""
 }

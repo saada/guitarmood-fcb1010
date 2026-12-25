@@ -3,14 +3,17 @@ delay whose MIX knob turns (off its default), a room at its default and a High C
 rig.setKnob / rig.resetKnobs calls (and presses, VIBE asks and the board's toasts) as JSON."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QPointF, Property, QTimer, QUrl, Signal, Slot, Qt
-from PySide6.QtGui import QGuiApplication, QWheelEvent
-from PySide6.QtQuick import QQuickView
+os.environ["QT_QPA_PLATFORM"] = "offscreen"  # forced: a desktop session exports its own
 
-from guitarmood import gear, theme
+from PySide6.QtCore import QObject, QPoint, QPointF, Property, QTimer, QUrl, Signal, Slot, Qt  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QWheelEvent  # noqa: E402
+from PySide6.QtQuick import QQuickView  # noqa: E402
+
+from guitarmood import gear, theme  # noqa: E402
 
 
 class FakeRig(QObject):
