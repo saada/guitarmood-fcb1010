@@ -3,9 +3,9 @@
 //! by itself while the new one takes over.
 
 use anyhow::{ensure, Context, Result};
-use fft_convolver::FFTConvolver;
 use serde::Deserialize;
 
+use super::convolver::Convolver;
 use super::dsp::*;
 use super::params::*;
 
@@ -79,7 +79,7 @@ pub fn prepare(mut ch: Vec<Vec<f32>>, rate: u32, seconds: f32) -> Result<Vec<Vec
 }
 
 struct Room {
-    conv: Vec<FFTConvolver<f32>>,
+    conv: Convolver,
     pre: [Line; 2],
     pre_at: usize,
     pre_old: usize,
@@ -100,10 +100,10 @@ struct Room {
 pub struct Reverb {
     rooms: Vec<Room>,
     cur: usize,
-    block: usize,
     send_l: Vec<f32>,
     send_r: Vec<f32>,
-    wet: Vec<f32>,
+    wet_l: Vec<f32>,
+    wet_r: Vec<f32>,
 }
 
 impl Reverb {
@@ -111,21 +111,14 @@ impl Reverb {
     pub fn new(irs: &[Vec<Vec<f32>>], block: usize, max_frames: usize) -> Result<Self> {
         let mut rooms = vec![];
         for ir in irs {
-            // 1: the same mono room each side. 2: left into left, right into right. 4: true stereo.
-            let order: &[usize] = match ir.len() { 1 => &[0, 0], 2 => &[0, 1], _ => &[0, 1, 2, 3] };
-            let mut conv = vec![];
-            for k in order {
-                let mut c = FFTConvolver::default();
-                c.init(block, &ir[*k]).map_err(|e| anyhow::anyhow!("{e:?}")).context("convolver")?;
-                conv.push(c);
-            }
+            let conv = Convolver::new(ir, block, max_frames).context("convolver")?;
             rooms.push(Room {
                 conv, pre: [Line::new(16384), Line::new(16384)], pre_at: 0, pre_old: 0, pre_fade: 0,
                 lc: Filter::new(Cut::Low, false), hc: Filter::new(Cut::High, false), send: Lin::new(0.0), out: Lin::new(1.0),
                 left: 0, len: ir[0].len(), age: 0, again: 0.0,
             });
         }
-        Ok(Reverb { rooms, cur: 0, block, send_l: vec![0.0; max_frames], send_r: vec![0.0; max_frames], wet: vec![0.0; max_frames] })
+        Ok(Reverb { rooms, cur: 0, send_l: vec![0.0; max_frames], send_r: vec![0.0; max_frames], wet_l: vec![0.0; max_frames], wet_r: vec![0.0; max_frames] })
     }
 
     pub fn set(&mut self, s: &Scene) {
@@ -206,24 +199,15 @@ impl Reverb {
                 }
             }
             if loud {
-                room.left = room.len + room.pre_at.max(room.pre_old) + PRE_XFADE as usize + 2 * self.block + n;
+                room.left = room.len + room.pre_at.max(room.pre_old) + PRE_XFADE as usize + Convolver::DRAIN + n;
             }
             if room.left > 0 {
-                let fading = !room.out.is(1.0);
-                let start = room.out;
-                let four = room.conv.len() == 4;
-                for (k, c) in room.conv.iter_mut().enumerate() {
-                    let (from_r, to_r) = if four { (k >= 2, k % 2 == 1) } else { (k == 1, k == 1) };
-                    let wet = &mut self.wet[..n];
-                    if c.process(if from_r { &*sr } else { &*sl }, wet).is_err() {
-                        continue;
-                    }
-                    let out = if to_r { &mut *out_r } else { &mut *out_l };
-                    let mut o = start;
-                    for (a, w) in out.iter_mut().zip(wet.iter()) {
-                        *a += *w * if fading { o.next() } else { 1.0 };
-                    }
-                    room.out = o;
+                let (wl, wr) = (&mut self.wet_l[..n], &mut self.wet_r[..n]);
+                room.conv.process([sl, sr], [&mut *wl, &mut *wr]);
+                for i in 0..n {
+                    let o = room.out.next();
+                    out_l[i] += o * wl[i];
+                    out_r[i] += o * wr[i];
                 }
                 room.left = room.left.saturating_sub(n);
             }
@@ -234,7 +218,7 @@ impl Reverb {
         }
     }
 
-    /// Empty one room (some 100 us of clearing), for a muted section. -> whether there was one.
+    /// Empty one room (a little clearing), for a muted section. -> whether there was one.
     pub fn kill_one(&mut self) -> bool {
         for r in &mut self.rooms {
             if r.left > 0 {
@@ -253,7 +237,7 @@ impl Reverb {
 
 impl Room {
     fn clear(&mut self) {
-        self.conv.iter_mut().for_each(FFTConvolver::reset);
+        self.conv.clear();
         self.pre.iter_mut().for_each(Line::clear);
         self.left = 0;
         self.out.snap(1.0);

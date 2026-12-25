@@ -15,6 +15,7 @@
 //! allocates, locks or calls the system.
 
 pub mod bench;
+mod convolver;
 mod delay;
 mod dsp;
 mod modulation;
