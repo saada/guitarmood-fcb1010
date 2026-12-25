@@ -17,8 +17,8 @@ Item {
     property int level: 0
     property int presses: 0
     readonly property var c: r.counts || ({})
-    readonly property bool wide: width >= Ui.dp(900)
     readonly property bool tight: height < Ui.dp(430)
+    readonly property bool wide: width >= Ui.dp(tight ? 560 : 900)  // a short tile has only its width to give
     readonly property bool record: !!r.newRecord || !!r.firstRecord
     readonly property bool showing: show.running
     property int landed: 0
@@ -26,10 +26,9 @@ Item {
     property bool toldNext: false
     property int celebrated: 0      // the bursts a new record got
     readonly property var marks: [
-        { k: "hit", v: c.hit || 0, hue: "#009E73" }, { k: "early", v: c.early || 0, hue: "#56B4E9" },
-        { k: "late", v: c.late || 0, hue: "#E69F00" }, { k: "wrong", v: c.wrong || 0, hue: "#CC79A7" },
-        { k: "missed", v: c.miss || 0, hue: "#D55E00" }]
-    readonly property int judged: marks.reduce((n, m) => n + m.v, 0)
+        { k: "right", v: (r.accuracy || 0) + " %" }, { k: "longest run", v: r.bestStreak || 0 },
+        { k: "early", v: c.early || 0 }, { k: "late", v: c.late || 0 }, { k: "wrong", v: c.wrong || 0 },
+        { k: "missed", v: c.miss || 0 }].filter((m, i) => i < 2 || m.v > 0)
 
     onVisibleChanged: visible ? begin() : reset()
     onRChanged: if (visible && !show.running) begin()
@@ -143,13 +142,13 @@ Item {
                                 objectName: "gigRecordWords"
                                 Layout.fillWidth: true; Layout.preferredWidth: 1
                                 max: end.r.newRecord ? Math.round(Ui.stage * 0.9) : Ui.headline; min: Ui.bodyLarge
-                                text: end.r.newRecord ? "NEW RECORD" : end.r.firstRecord ? "First record" : "Your record: " + (end.r.recordBeforeText || "")
+                                text: end.r.newRecord ? "New record!" : end.r.firstRecord ? "First record" : "Your record: " + (end.r.recordBeforeText || "")
                                 color: end.record ? Ui.c.yellow : Ui.c.foreground
                             }
                             UiText {
                                 Layout.fillWidth: true; role: "bodyLarge"
-                                visible: !!end.r.newRecord || !!end.r.firstRecord
-                                text: end.r.newRecord ? "It was " + (end.r.recordBeforeText || "") : "The one to beat at this level and speed"
+                                visible: !!end.r.newRecord
+                                text: "It was " + (end.r.recordBeforeText || "")
                             }
                         }
                         NumberAnimation { id: badgeIn; target: badge; property: "scale"; from: 1.25; to: 1; duration: Fx.swap; easing.type: Fx.pop }
@@ -160,6 +159,7 @@ Item {
                         Layout.fillWidth: true
                         implicitHeight: nextCol.implicitHeight + 2 * Ui.gapM
                         radius: Ui.radiusL
+                        border.width: 0
                         hue: end.r.hardest ? Ui.c.cyan : Ui.c.green
                         selected: end.toldNext
                         GridLayout {
@@ -174,23 +174,22 @@ Item {
                                          text: !end.r.hardest ? "A clean gig" : end.r.hardest.first === end.r.hardest.last ? "Bar " + end.r.hardest.first
                                                : "Bars " + end.r.hardest.first + "–" + end.r.hardest.last }
                                 UiText { Layout.fillWidth: true; role: "body"; wrapMode: Text.WordWrap
-                                         text: end.r.hardest ? "Practice these next: " + end.r.hardest.slips + (end.r.hardest.slips === 1 ? " slip" : " slips") + " here, the most in the song"
-                                               : (end.r.level || 1) < 5 ? "No slips to practice. Level " + ((end.r.level || 1) + 1) + " has more notes" : "No slips to practice, on every note" }
+                                         text: end.r.hardest ? "The hardest part: " + end.r.hardest.slips + (end.r.hardest.slips === 1 ? " slip" : " slips") : "No slips to practice" }
                             }
                             UiButton {
                                 objectName: "gigPractise"
                                 visible: !!end.r.hardest
                                 Layout.fillWidth: end.wide
-                                size: "l"; tone: "info"; primary: true
-                                text: "PRACTICE IT IN LEARN"; hint: "SW4"
+                                size: "l"; tone: "info"
+                                text: "Practice these bars"
                                 onClicked: gig.practise()
                             }
                             UiButton {
                                 objectName: "gigHarder"
                                 visible: !end.r.hardest && (end.r.level || 1) < 5
                                 Layout.fillWidth: end.wide
-                                size: "l"; tone: "good"; primary: true; enabled: end.level <= (end.r.level || 1)
-                                text: end.level > (end.r.level || 1) ? "LEVEL " + end.level + " IS SET" : "TRY LEVEL " + ((end.r.level || 1) + 1); hint: "SW3"
+                                size: "l"; tone: "good"; enabled: end.level <= (end.r.level || 1)
+                                text: end.level > (end.r.level || 1) ? "Level " + end.level + " is set" : "Set level " + ((end.r.level || 1) + 1)
                                 onClicked: gig.setLevel((end.r.level || 1) + 1)
                             }
                         }
@@ -198,43 +197,16 @@ Item {
                 }
             }
 
-            ColumnLayout {  // every note of it: one bar, shared out, and the counts in words
+            Flow {  // how it went, in numbers: only the slips there were
+                objectName: "gigNumbers"
                 Layout.fillWidth: true
-                spacing: Ui.gapS
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Ui.gapXl
-                    UiText { objectName: "gigAccuracy"; role: "title"; elide: Text.ElideNone; text: (end.r.accuracy || 0) + " % right" }
-                    UiText { Layout.fillWidth: true; role: "title"; text: "longest run " + (end.r.bestStreak || 0) }
-                }
-                Item {
-                    id: share
-                    Layout.fillWidth: true
-                    implicitHeight: Math.max(8, Ui.dp(14))
-                    Row {
-                        anchors.fill: parent
-                        Repeater {
-                            model: end.marks
-                            Rectangle {
-                                required property var modelData
-                                height: share.height
-                                width: end.judged > 0 ? share.width * modelData.v / end.judged : 0
-                                color: modelData.hue
-                            }
-                        }
-                    }
-                }
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: Ui.gapL
-                    Repeater {
-                        model: end.marks
-                        Row {
-                            required property var modelData
-                            spacing: Ui.gapXs
-                            Rectangle { width: Ui.dp(11); height: width; radius: Ui.dp(3); color: parent.modelData.hue; anchors.verticalCenter: parent.verticalCenter }
-                            UiText { role: "bodyLarge"; elide: Text.ElideNone; text: parent.modelData.v + " " + parent.modelData.k; color: Ui.c.light_foreground }
-                        }
+                spacing: end.tight ? Ui.gapL : 2 * Ui.gapXl
+                Repeater {
+                    model: end.marks
+                    Column {
+                        required property var modelData
+                        UiText { role: "headline"; elide: Text.ElideNone; text: String(parent.modelData.v) }
+                        UiText { role: "body"; elide: Text.ElideNone; text: parent.modelData.k }
                     }
                 }
             }
@@ -243,7 +215,7 @@ Item {
                 Layout.fillWidth: true
                 visible: !!end.r.guessed
                 role: "body"; tone: "warn"; wrapMode: Text.WordWrap
-                text: "This song's tab is a guess made from the record, so the notes were judged on timing only, and its records are kept apart from a real tab's."
+                text: "Guessed tab, judged on timing only"
             }
         }
 
@@ -253,18 +225,17 @@ Item {
             GigButton {
                 objectName: "gigAgain"
                 Layout.fillWidth: true; Layout.preferredWidth: 2
-                text: end.level && end.r.level && end.level !== end.r.level ? "PLAY LEVEL " + end.level : "AGAIN"
-                icon: "play"; hint: "SW1"; onClicked: gig.start()
+                text: end.level && end.r.level && end.level !== end.r.level ? "Play level " + end.level : "Play again"
+                icon: "play"; onClicked: gig.start()
             }
-            GigButton { Layout.fillWidth: true; Layout.preferredWidth: 2; solid: false; text: "NEXT SONG"; hint: "SW5"; onClicked: gig.nextSong() }
-            GigButton { objectName: "gigSongsBack"; Layout.fillWidth: true; Layout.preferredWidth: 1; solid: false; text: "SONGS"; onClicked: gig.back() }
+            GigButton { Layout.fillWidth: true; Layout.preferredWidth: 2; solid: false; text: "Next song"; onClicked: gig.nextSong() }
+            GigButton { objectName: "gigSongsBack"; Layout.fillWidth: true; Layout.preferredWidth: 1; solid: false; text: "All songs"; onClicked: gig.back() }
         }
     }
     FxBurst { id: sparks; anchors.fill: parent; property var audit: "exempt" }
 
     function group(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ",") }  // gig.group()
     function contextLine(r) {
-        const name = String(r.levelName || "").toLowerCase()
-        return [r.artist || "", "level " + (r.level || 1) + (name ? ", " + name : ""), (r.speed || 100) + " % speed", r.guessed ? "guessed tab" : "real tab"].filter(x => x).join(" · ")
+        return "Level " + (r.level || 1) + " at " + (r.speed || 100) + " % speed"
     }
 }

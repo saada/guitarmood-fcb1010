@@ -10,7 +10,7 @@ import QtQuick.Dialogs
 //             Keys: ← → the song, Enter PLAY
 //   countin   the highway over the whole song, a 4-beat count big over it
 //   playing   the highway with the score and the multiplier in its heads-up row (HighwayView.game: hudGame)
-//   paused    the same, held, with RESUME · RESTART · QUIT
+//   paused    the same, held, with Resume, Restart, Quit
 //   done      the end screen (GigEnd.qml)
 // The pedal does all of it (the router's hook: LEARN's bank's SW1-5, gig.SWITCHES by phase); the buttons say
 // which switch does each job.
@@ -46,7 +46,7 @@ Item {
     FxBackdrop {  // the lamp over the menu and the end; a song playing has the lanes and nothing behind them
         anchors.fill: parent
         visible: !root.running
-        hue: root.phase === "done" && root.s.result && root.s.result.newRecord ? Ui.c.yellow : Ui.c.orange
+        hue: root.phase !== "done" ? stageArt.hue : root.s.result && root.s.result.newRecord ? Ui.c.yellow : Ui.c.orange  // the song chosen lights the stage
         energy: root.phase === "done" ? 0.7 : 0.4
     }
 
@@ -72,62 +72,71 @@ Item {
             Layout.preferredWidth: 3
             spacing: root.tight ? Ui.gapS : Ui.gapM
 
-            RowLayout {
+            Item {  // its picture, its name, its best: placed by anchors, so no size here waits on another
                 id: marquee
                 Layout.fillWidth: true
                 Layout.fillHeight: root.split
                 Layout.minimumHeight: 0
                 Layout.preferredHeight: root.split ? Ui.dp(200) : root.tight ? Ui.dp(76) : Ui.dp(230)
-                Layout.maximumHeight: Ui.dp(400)
-                spacing: Ui.gapL
+                Layout.maximumHeight: root.split ? Ui.dp(400) : Layout.preferredHeight
+                readonly property real side: Math.floor(Math.min(height, width * 0.36))
                 GigArt {
+                    id: stageArt
                     objectName: "gigArt"
-                    readonly property real side: Math.min(marquee.height, stage.width * 0.36)
-                    Layout.preferredWidth: side; Layout.preferredHeight: side
-                    Layout.alignment: Qt.AlignVCenter
-                    visible: !!root.s.card && !(root.tight && root.width < Ui.dp(560))
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: marquee.side; height: marquee.side
+                    visible: !!root.s.card
                     radius: Ui.radiusM
                     name: root.s.card ? root.s.card.title || "" : ""
                     cover: root.s.card ? root.s.card.cover || "" : ""
                     FxEnter { id: artIn; from: "pop" }
                 }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: root.tight ? 0 : Ui.gapXs
+                Item {
+                    id: words
+                    anchors { left: stageArt.visible ? stageArt.right : parent.left; leftMargin: stageArt.visible ? Ui.gapL : 0
+                              right: quickPlay.visible ? quickPlay.left : parent.right; rightMargin: quickPlay.visible ? Ui.gapM : 0
+                              verticalCenter: parent.verticalCenter }
+                    height: Math.min(parent.height, Math.max(marquee.side, Ui.dp(76)))
                     UiStageText {
                         objectName: "gigSongTitle"
-                        Layout.fillWidth: true; Layout.preferredWidth: 1
-                        Layout.fillHeight: true; Layout.preferredHeight: 1; Layout.minimumHeight: Ui.bodyLarge * 1.4
-                        fitHeight: true; lines: 2
+                        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: who.top }
+                        fitHeight: true; lines: 2; verticalAlignment: Text.AlignBottom
                         max: Math.round(Ui.stage * 1.1); min: Ui.bodyLarge
-                        verticalAlignment: Text.AlignBottom
                         text: root.s.card ? root.s.card.title || "" : (root.songs.length === 0 ? "No songs with stems yet" : "")
                         FxEnter { id: titleIn; from: "right" }
                     }
-                    UiText {
-                        Layout.fillWidth: true; role: root.tight ? "body" : "bodyLarge"; color: Ui.c.light_foreground
-                        text: !root.s.card ? "" : [root.s.card.artist, root.s.card.seconds > 0 ? root.clock(root.s.card.seconds) : "", root.s.card.tuning,
-                              root.s.card.backing === false ? "no backing yet" : ""].filter(x => x).join(" · ")
+                    Row {
+                        id: who
+                        anchors { left: parent.left; right: parent.right; bottom: bestRow.top; bottomMargin: root.tight ? 0 : Ui.gapS }
+                        visible: !!root.s.card
+                        spacing: Ui.gapL
+                        UiText { role: root.tight ? "body" : "bodyLarge"; color: Ui.c.light_foreground; text: root.s.card ? root.s.card.artist || "" : ""
+                                 width: Math.min(implicitWidth, words.width - (len.visible ? len.width + Ui.gapL : 0)) }
+                        UiText { id: len; visible: text !== ""; role: root.tight ? "body" : "bodyLarge"; elide: Text.ElideNone
+                                 text: root.s.card && root.s.card.seconds > 0 ? root.clock(root.s.card.seconds) : "" }
                     }
-                    RowLayout {  // the best at this level and speed
-                        Layout.fillWidth: true
+                    Row {  // the best at this level and speed
+                        id: bestRow
+                        anchors { left: parent.left; bottom: parent.bottom }
                         visible: !!root.s.card
                         spacing: Ui.gapM
-                        GigStars { objectName: "gigBestStars"; stars: root.best ? root.best.stars : 0; size: root.tight ? Ui.title : Math.round(Ui.stage * 0.62) }
+                        GigStars { id: bestStars; objectName: "gigBestStars"; stars: root.best ? root.best.stars : 0
+                                   size: root.tight ? Ui.title : Math.round(Math.min(Ui.stage * 0.62, words.width * 0.09)) }
                         UiStageText {
                             objectName: "gigBest"
-                            Layout.fillWidth: true; Layout.preferredWidth: 1
-                            max: root.tight ? Ui.title : Math.round(Ui.stage * 0.62); min: Ui.body
+                            width: words.width - bestStars.width - Ui.gapM; height: bestStars.height
+                            max: root.tight ? Ui.title : Math.round(bestStars.size * 0.9); min: Ui.body
                             text: root.best ? root.best.scoreText : "No score yet"
                             color: root.best ? Ui.c.yellow : Ui.c.foreground
                         }
                     }
                 }
-                GigButton {  // a short tile: PLAY sits beside the title
+                GigButton {  // a short tile: Play sits beside the title
+                    id: quickPlay
                     visible: root.tight && !root.split
                     objectName: "gigStartShort"
-                    text: root.phase === "loading" ? "LOADING" : "PLAY"; icon: "play"; hint: "SW1"
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    text: root.phase === "loading" ? "Loading" : "Play"; icon: "play"
                     enabled: root.phase === "list" && !!root.s.card
                     onClicked: gig.start()
                 }
@@ -146,6 +155,7 @@ Item {
                         Layout.fillWidth: true; Layout.preferredWidth: 1
                         implicitHeight: lvCol.implicitHeight + (root.tight ? Ui.gapXs : 2 * Ui.gapXs)
                         Layout.minimumHeight: Ui.minTouch
+                        border.width: selected || activeFocus ? 2 * Ui.line : 0
                         hue: Ui.c.orange
                         selected: root.s.level === index + 1
                         hot: lvHit.containsMouse || activeFocus
@@ -162,7 +172,7 @@ Item {
                                 Layout.alignment: Qt.AlignHCenter
                                 spacing: Ui.gapXs
                                 UiText { role: root.tight ? "bodyLarge" : "headline"; font.bold: true; elide: Text.ElideNone
-                                         text: (root.tight ? "L" : "") + (lv.index + 1); color: lv.selected ? Ui.c.bright_foreground : Ui.c.foreground }
+                                         text: (root.tight || lv.width < Ui.dp(92) ? "L" : "") + (lv.index + 1); color: lv.selected ? Ui.c.bright_foreground : Ui.c.foreground }
                                 UiIcon { visible: !!lv.had && lv.width >= Ui.dp(64); name: "star"; size: Ui.bodyLarge; color: Ui.c.yellow }
                                 UiText { visible: !!lv.had && lv.width >= Ui.dp(64); role: "bodyLarge"; font.bold: true; elide: Text.ElideNone
                                          text: lv.had ? lv.had.stars : ""; color: Ui.c.yellow }
@@ -178,17 +188,13 @@ Item {
                 UiButton { size: root.tight ? "s" : "m"; text: "−"; enabled: root.s.speed > root.s.speedMin; Accessible.name: "Slower"; onClicked: gig.nudgeSpeed(-1) }
                 ColumnLayout {
                     spacing: 0
-                    Layout.preferredWidth: Ui.headline * 2.7
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: Ui.headline * 3.3
                     UiText { objectName: "gigSpeed"; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: root.tight ? "bodyLarge" : "headline"; font.bold: true
                              color: Ui.c.bright_foreground; text: root.s.speed + " %" }
                     UiText { visible: !root.tight; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "caption"; color: Ui.c.foreground; text: "speed" }
                 }
                 UiButton { size: root.tight ? "s" : "m"; text: "+"; enabled: root.s.speed < root.s.speedTop; Accessible.name: "Faster"; onClicked: gig.nudgeSpeed(1) }
-            }
-            UiText {  // the level in words
-                Layout.fillWidth: true; role: "body"
-                visible: !root.tight
-                text: "Level " + root.s.level + " asks for " + (root.s.levelWords || "")
             }
             Flow {  // the record's tuning against the rig's pitch shift, and where its tab comes from
                 Layout.fillWidth: true
@@ -196,23 +202,22 @@ Item {
                 visible: !!root.s.card
                 UiButton {
                     objectName: "gigPitch"
-                    size: "s"; tone: "warn"; primary: root.pitchOff
-                    text: root.pitchOff ? (Ui.level >= 2 ? (root.s.card.tuning || "").toUpperCase() + " RECORD: " : "") + "SET PITCH " + root.st(root.wantPitch)
-                                        : "PITCH " + root.st(root.rigPitch) + (root.wantPitch !== null && Ui.level >= 2 ? " · FITS THIS RECORD" : "")
+                    size: "s"; tone: root.pitchOff ? "warn" : "neutral"
+                    text: root.pitchOff ? "Set pitch " + root.st(root.wantPitch) + " for this record" : "Pitch " + root.st(root.rigPitch).toLowerCase()
                     onClicked: root.pitchOff ? root.pitchPicked(root.wantPitch) : root.pitchOpened()
                 }
                 UiButton {
                     objectName: "gigAddTab"
                     visible: !!root.s.guessed && !root.s.picker
                     size: "s"; tone: "info"; enabled: !root.s.tabBusy && root.phase === "list"
-                    text: root.s.tabBusy ? "READING…" : "ADD REAL TAB…"
+                    text: root.s.tabBusy ? "Reading…" : "Add a real tab…"
                     onClicked: tabFile.item ? tabFile.item.open() : tabFile.active = true
                 }
                 UiText {
                     visible: !!root.s.guessed && !root.s.picker && !root.s.status
                     role: "body"; tone: "warn"; height: Ui.minTouch
                     width: Math.min(implicitWidth, parent.width)
-                    text: Ui.level >= 2 ? "Guessed tab: expect wrong notes, judged on timing only" : "Guessed tab: timing only"
+                    text: "Guessed tab, judged on timing only"
                 }
                 UiText {
                     visible: !root.s.picker && !!root.s.status
@@ -220,6 +225,8 @@ Item {
                     width: Math.min(implicitWidth, parent.width)
                     text: root.s.status || ""
                 }
+                UiText { visible: !!root.s.card && root.s.card.backing === false && !root.s.picker && !root.s.status; role: "body"; tone: "warn"; height: Ui.minTouch
+                         width: Math.min(implicitWidth, parent.width); text: "The record keeps its own guitar" }  // no Backing made yet
                 UiText { visible: !!root.s.picker; role: "body"; height: Ui.minTouch; width: Math.min(implicitWidth, parent.width); text: "Which track is your part?" }
                 Repeater {
                     model: root.s.picker ? root.s.picker.tracks : []
@@ -227,19 +234,18 @@ Item {
                         required property var modelData
                         size: "s"; tone: "info"
                         checked: modelData.index === root.s.picker.pick
-                        text: (modelData.name || "Track " + (modelData.index + 1)) + " · " + modelData.tuning_name
+                        text: (modelData.name || "Track " + (modelData.index + 1)) + " (" + modelData.tuning_name + ")"
                         onClicked: gig.chooseTrack(modelData.index)
                     }
                 }
-                UiButton { visible: !!root.s.picker; size: "s"; text: "CANCEL"; onClicked: gig.cancelImport() }
+                UiButton { visible: !!root.s.picker; size: "s"; text: "Cancel"; onClicked: gig.cancelImport() }
             }
             GigButton {
                 objectName: "gigStart"
                 visible: !root.tight || root.split
                 Layout.fillWidth: true
                 Accessible.name: "Play the whole song"
-                text: root.phase === "loading" ? "GETTING READY" : "PLAY"; icon: "play"; hint: "SW1"
-                beckon: true
+                text: root.phase === "loading" ? "Loading" : "Play"; icon: "play"
                 enabled: root.phase === "list" && !!root.s.card
                 onClicked: gig.start()
             }
@@ -264,11 +270,13 @@ Item {
             Layout.preferredWidth: 2
             Layout.minimumHeight: 0
             spacing: Ui.gapS
+            onHeightChanged: Qt.callLater(follow)
+            Connections { target: songList.flickable; function onContentHeightChanged() { Qt.callLater(songList.follow) } }
             function follow() {  // the pedal moved on: the chosen row stays in view
                 for (let i = 0; i < songRep.count; i++) {
                     const it = songRep.itemAt(i)
                     if (!it || !it.chosen) continue
-                    const y = it.mapToItem(body, 0, 0).y
+                    const y = it.mapToItem(songList.body, 0, 0).y
                     if (y < contentY) contentY = Math.max(0, y - Ui.gapS)
                     else if (y + it.height > contentY + height) contentY = Math.min(flickable.contentHeight - height, y + it.height + Ui.gapS - height)
                     return
@@ -289,6 +297,7 @@ Item {
                         song: modelData
                         level: root.s.level || 3
                         chosen: modelData.id === root.s.song
+                        inView: y + height > songList.contentY && y < songList.contentY + songList.height
                         onPicked: gig.select(modelData.id)
                         onPlayed: { gig.select(modelData.id); gig.start() }
                         FxEnter { order: index; from: "right" }
@@ -323,7 +332,6 @@ Item {
                         game: modelData
                         compact: true
                         quiet: true
-                        startWords: ""
                         Layout.fillWidth: true
                         onPlay: id => root.minigamePicked(id)
                     }
@@ -375,13 +383,14 @@ Item {
     }
 
     // GIG's one header line, in the highway's chips row (HighwayView.gameBar): the song (or what the combo just did), its
-    // level and speed, the climb to the next ×, PAUSE / RESTART / QUIT; under it a thin line, how far into the song.
+    // level, Pause; under it a thin line, how far into the song.
     Component {
         id: gameBarComponent
         Item {
             RowLayout {
                 anchors.fill: parent
                 anchors.bottomMargin: progress.height + 1
+                anchors.rightMargin: pause.visible ? pause.width + Ui.gapS : 0
                 spacing: Ui.gapS
                 Item {
                     Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 0
@@ -391,30 +400,17 @@ Item {
                              font.pixelSize: Math.max(Ui.minFont, Math.min(Ui.bodyLarge, Math.floor(parent.height * 0.74)))
                              color: root.shoutHue; text: root.shout; FxEnter { from: "left" } }
                 }
-                Row {  // the climb: one step per right note to the next ×
-                    objectName: "gigClimb"
-                    visible: Ui.width >= 900 && !!root.run.nextMult
-                    Layout.alignment: Qt.AlignVCenter
-                    spacing: 2
-                    readonly property int from: root.mult === 1 ? 0 : root.mult === 2 ? 10 : 25
-                    readonly property int steps: root.mult === 1 ? 10 : root.mult === 2 ? 15 : 25
-                    Repeater {
-                        model: parent.steps
-                        Rectangle {
-                            required property int index
-                            width: Math.max(3, Ui.dp(4)); height: Math.max(8, Ui.dp(11)); radius: 1
-                            color: index < root.streak - parent.from ? root.comboHue : Ui.c.selection
-                        }
-                    }
-                }
-                UiChip { size: "s"; visible: !!root.s.guessed && Ui.width >= 900; text: "AUTO · GUESSED"; tone: "warn"; filled: true }
-                UiChip { size: "s"; text: "LEVEL " + root.s.level + (Ui.width >= 1100 ? " · " + (root.s.levelName || "") : ""); tone: "magic"; filled: true }
-                UiChip { size: "s"; text: "SCORED AT " + root.s.slowest + " %"; tone: "info"
+                UiChip { size: "s"; visible: !!root.s.guessed && Ui.width >= 900; text: "Guessed tab"; tone: "warn"; filled: true }
+                UiText { role: "caption"; color: Ui.c.foreground; elide: Text.ElideNone; text: "Level " + root.s.level }
+                UiChip { size: "s"; text: "Scored at " + root.s.slowest + " %"; tone: "info"
                          visible: Ui.width >= 900 && root.s.slowest !== root.s.speed }  // slowed down on the way: said
-                UiButton { objectName: "gigPause"; size: "s"; visible: Ui.height >= 700; text: root.phase === "paused" ? "RESUME" : "PAUSE"
-                           hint: Ui.width >= 1100 ? "SW1" : ""; onClicked: gig.togglePause() }
-                UiButton { size: "s"; text: "RESTART"; hint: Ui.width >= 1100 ? "SW4" : ""; visible: Ui.width >= 760 && Ui.height >= 700; onClicked: gig.restart() }
-                UiButton { objectName: "gigQuit"; size: "s"; visible: Ui.height >= 700; text: "QUIT"; hint: Ui.width >= 1100 ? "SW5" : ""; onClicked: gig.quit() }
+            }
+            UiButton {  // Restart and Quit are in the pause menu; it stands on the line, clear of the lanes
+                id: pause
+                objectName: "gigPause"
+                anchors { right: parent.right; bottom: progress.top; bottomMargin: 2 }
+                size: "s"; visible: Ui.height >= 700 && root.phase !== "paused"; text: "Pause"
+                onClicked: gig.togglePause()
             }
             Rectangle {  // how far into the song
                 id: progress
@@ -516,46 +512,31 @@ Item {
             objectName: "gigCount"
             anchors.centerIn: parent
             visible: root.phase === "countin"
-            readonly property int left: root.run.count || 0
-            readonly property int of: root.run.countOf || 4
-            width: Math.min(parent.width * 0.9, Math.max(Ui.hero * 3, Ui.dp(380)))
-            height: Math.min(parent.height * 0.95, countCol.implicitHeight + 2 * Ui.gapL)
+            readonly property int togo: root.run.count || 0
+            width: Math.min(parent.width * 0.9, Math.round(Ui.hero * 2.2))
+            height: Math.min(parent.height * 0.95, countCol.implicitHeight + 2 * Ui.gapS)
             radius: Ui.radiusL
             color: Qt.alpha(Ui.c.darker_background, 0.88)
-            onLeftChanged: if (visible && Fx.on) beatIn.restart()
+            onTogoChanged: if (visible && Fx.on) beatIn.restart()
             onVisibleChanged: if (visible && Fx.on) beatIn.restart()
             ColumnLayout {
                 id: countCol
                 anchors.centerIn: parent
-                width: parent.width - 2 * Ui.gapL
+                width: Math.max(0, parent.width - 2 * Ui.gapL)
                 spacing: root.tight ? 0 : Ui.gapS
-                UiText { Layout.fillWidth: true; role: "title"; horizontalAlignment: Text.AlignHCenter
-                         text: countBox.left === 1 ? "Here it comes" : "Get ready" }
                 UiStageText {
                     id: countNum
                     objectName: "gigCountNumber"
                     Layout.fillWidth: true; Layout.preferredWidth: 1
                     horizontalAlignment: Text.AlignHCenter
                     max: Math.min(Math.round(Ui.hero * 1.3), Math.round(runPage.height * 0.4)); min: Ui.title
-                    text: String(countBox.left || "")
-                    color: countBox.left === 1 ? Ui.c.orange : Ui.c.bright_foreground
+                    text: String(countBox.togo || "")
+                    color: countBox.togo === 1 ? Ui.c.orange : Ui.c.bright_foreground
                     ParallelAnimation {
                         id: beatIn
                         NumberAnimation { target: countNum; property: "scale"; from: 1.45; to: 1; duration: Fx.quick; easing.type: Fx.out }
                         NumberAnimation { target: countNum; property: "opacity"; from: 0.2; to: 1; duration: Fx.tap }
                         onStopped: { countNum.scale = 1; countNum.opacity = 1 }
-                    }
-                }
-                Row {  // the bar being counted
-                    Layout.alignment: Qt.AlignHCenter
-                    spacing: Ui.gapM
-                    Repeater {
-                        model: countBox.of
-                        Rectangle {
-                            required property int index
-                            width: Ui.dp(14); height: width; radius: width / 2
-                            color: index <= countBox.of - countBox.left ? Ui.c.orange : Ui.c.selection
-                        }
                     }
                 }
             }
@@ -572,21 +553,19 @@ Item {
             ColumnLayout {
                 id: pauseCol
                 anchors.centerIn: parent
-                width: Math.min(parent.width - 2 * Ui.gapL, Ui.dp(row ? 760 : 420))
+                width: Math.max(0, Math.min(parent.width - 2 * Ui.gapL, Ui.dp(row ? 760 : 420)))  // never below 0: a grid of equal cells hangs Qt there
                 readonly property bool row: runPage.height < Ui.dp(420)  // a short tile: the choices side by side
                 spacing: row ? Ui.gapS : Ui.gapM
                 UiStageText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignHCenter
                               max: Ui.stage; min: Ui.title; text: "Paused" }
-                UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "bodyLarge"
-                         text: (root.run.scoreText || "0") + " points · longest run " + (root.run.bestStreak || root.streak) + (pauseCol.row ? "" : "\nYou get a count-in back") }
                 GridLayout {
                     Layout.fillWidth: true
                     columns: pauseCol.row ? 3 : 1
                     rowSpacing: Ui.gapS; columnSpacing: Ui.gapS
                     uniformCellWidths: true
-                    GigButton { objectName: "gigResume"; Layout.fillWidth: true; text: "RESUME"; icon: "play"; hint: "SW1"; onClicked: gig.resume(); FxEnter { order: 0 } }
-                    GigButton { Layout.fillWidth: true; solid: false; text: "RESTART"; icon: "restart"; hint: "SW4"; onClicked: gig.restart(); FxEnter { order: 1 } }
-                    GigButton { Layout.fillWidth: true; solid: false; text: "QUIT"; icon: "close"; hint: "SW5"; onClicked: gig.quit(); FxEnter { order: 2 } }
+                    GigButton { objectName: "gigResume"; Layout.fillWidth: true; text: "Resume"; icon: "play"; onClicked: gig.resume(); FxEnter { order: 0 } }
+                    GigButton { Layout.fillWidth: true; solid: false; text: "Restart"; icon: "restart"; onClicked: gig.restart(); FxEnter { order: 1 } }
+                    GigButton { Layout.fillWidth: true; solid: false; text: "Quit"; icon: "close"; onClicked: gig.quit(); FxEnter { order: 2 } }
                 }
             }
         }
