@@ -1,7 +1,9 @@
 //! `rigd fx bench [CONFIG]`: what each block costs of one 512-frame cycle at 48 kHz (10.67 ms).
 //! The rig's budget for the whole section, in series, is 0.05 of a cycle (docs/board-redesign.md).
 //! Each figure is the thread's own CPU time, and the wall clock beside it (other work on the
-//! machine shows there). With a CONFIG, its reverbs are used; without, a 2.0 s stereo room of noise.
+//! machine shows there). Every row plays the same thing three times: `own max` is the dearest cycle
+//! when each cycle counts at its cheapest pass, so what's left is the section's own worst, without
+//! the interrupts and neighbors that a single pass's max catches. With a CONFIG, its reverbs are used; without, a 2.0 s stereo room of noise.
 
 use std::path::Path;
 use std::time::Instant;
@@ -14,7 +16,9 @@ use crate::rig::Config;
 
 const BLOCK: usize = 512;
 const CYCLE_US: f64 = 1e6 * BLOCK as f64 / 48000.0;
-const CYCLES: usize = 9375; // 100 s
+const CYCLES: usize = 4688; // 50 s
+const PASSES: usize = 3;
+const WARM: usize = 400;
 
 fn thread_us() -> f64 {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -51,32 +55,37 @@ pub fn config(fx: Value) -> Config {
     })).expect("a config")
 }
 
-/// Mean, p99 and max of the cycle, by CPU time and by the wall clock.
-fn cost(fx: &mut Fx, mut each: impl FnMut(&mut Fx, usize)) -> [f64; 6] {
+/// Per cycle, by CPU time: mean, p99, max, and the worst of the per-cycle minimums; by the wall
+/// clock: p99, max.
+fn cost(build: &dyn Fn() -> Result<Fx>, each: impl Fn(&mut Fx, usize)) -> Result<[f64; 6]> {
     let x = guitar(BLOCK * 200);
     let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
-    let (mut cpu, mut wall) = (vec![], vec![]);
-    for i in 0..CYCLES + 400 {
-        let src = &x[(i % 200) * BLOCK..][..BLOCK];
-        l.copy_from_slice(src);
-        r.copy_from_slice(src);
-        each(fx, i);
-        let (t, c) = (Instant::now(), thread_us());
-        fx.front(&mut l, &mut r);
-        fx.tails(&mut l, &mut r, src);
-        let (c, t) = (thread_us() - c, t.elapsed().as_secs_f64() * 1e6);
-        if i >= 400 {
-            cpu.push(c);
-            wall.push(t);
+    let (mut cpu, mut wall, mut own) = (vec![], vec![], vec![f64::MAX; CYCLES]);
+    for _ in 0..PASSES {
+        let mut fx = build()?;
+        for i in 0..CYCLES + WARM {
+            let src = &x[(i % 200) * BLOCK..][..BLOCK];
+            l.copy_from_slice(src);
+            r.copy_from_slice(src);
+            each(&mut fx, i);
+            let (t, c) = (Instant::now(), thread_us());
+            fx.front(&mut l, &mut r);
+            fx.tails(&mut l, &mut r, src);
+            let (c, t) = (thread_us() - c, t.elapsed().as_secs_f64() * 1e6);
+            if i >= WARM {
+                cpu.push(c);
+                wall.push(t);
+                own[i - WARM] = own[i - WARM].min(c);
+            }
+            std::hint::black_box((&l, &r));
         }
-        std::hint::black_box((&l, &r));
     }
     let stat = |v: &mut Vec<f64>| {
         v.sort_by(f64::total_cmp);
         [v.iter().sum::<f64>() / v.len() as f64, v[v.len() * 99 / 100], v[v.len() - 1]]
     };
-    let ([a, b, c], [d, e, f]) = (stat(&mut cpu), stat(&mut wall));
-    [a, b, c, d, e, f]
+    let ([mean, p99, max], [_, w99, wmax]) = (stat(&mut cpu), stat(&mut wall));
+    Ok([mean, p99, max, own.into_iter().fold(0.0, f64::max), w99, wmax])
 }
 
 pub fn run(cfg: Option<&Path>) -> Result<()> {
@@ -119,16 +128,16 @@ pub fn run(cfg: Option<&Path>) -> Result<()> {
         ("reverb true stereo", json!({"reverb": {"ir": "room0", "db": -14}}), 4),
         ("all, in series", json!({"level": lvl, "double": {}, "mod": {"mode": "tri"}, "delay": tape, "reverb": rev}), 2),
     ];
-    println!("of one {BLOCK}-frame cycle ({CYCLE_US:.0} us), {CYCLES} cycles each; the budget for all of it is 0.0500");
-    println!("{:<34} {:>8} {:>8} {:>8}   {:>8} {:>8} {:>8}", "", "cpu mean", "p99", "max", "wall", "p99", "max");
+    println!("of one {BLOCK}-frame cycle ({CYCLE_US:.0} us), {PASSES} x {CYCLES} cycles each; the budget for all of it is 0.0500");
+    println!("{:<34} {:>8} {:>8} {:>8} {:>8}   {:>8} {:>8}", "", "cpu mean", "p99", "max", "own max", "wall p99", "max");
     let print = |name: &str, c: [f64; 6]| {
         let c = c.map(|x| format!("{:>8.4}", x / CYCLE_US));
-        println!("{name:<34} {} {} {}   {} {} {}", c[0], c[1], c[2], c[3], c[4], c[5]);
+        println!("{name:<34} {} {} {} {}   {} {}", c[0], c[1], c[2], c[3], c[4], c[5]);
     };
     for (name, mut p, channels) in rows {
         p["pc"] = 0.into();
-        let mut fx = build(json!([p]), channels, 1)?;
-        print(name, cost(&mut fx, |_, _| {}));
+        let p = json!([p]);
+        print(name, cost(&|| build(p.clone(), channels, 1), |_, _| {})?);
     }
     // A sound change every second between four full presets, each with its own delay and room:
     // three delays and three rooms sounding at once.
@@ -137,7 +146,8 @@ pub fn run(cfg: Option<&Path>) -> Result<()> {
         "delay": {"type": "tape", "time": 400 + 50 * k, "feedback": 0.6, "duck_db": 6},
         "reverb": {"ir": format!("room{k}"), "db": -14, "predelay_ms": 30, "high_cut_hz": 8000, "from_delay": 0.4},
     })).collect();
-    let mut fx = build(presets.into(), 2, 4)?;
-    print("all, a new preset every second", cost(&mut fx, |fx, i| if i % 94 == 0 { fx.midi(&[0xC0, (i / 94 % 4) as u8]) }));
+    let presets = Value::from(presets);
+    let change = |fx: &mut Fx, i: usize| if i % 94 == 0 { fx.midi(&[0xC0, (i / 94 % 4) as u8]) };
+    print("all, a new preset every second", cost(&|| build(presets.clone(), 2, 4), change)?);
     Ok(())
 }
