@@ -175,7 +175,8 @@ Rectangle {
                     UiButton {
                         required property var modelData
                         size: "s"
-                        text: "Bar " + (modelData.bar + 1) + ": " + [modelData.miss ? modelData.miss + " missed" : "", modelData.wrong ? modelData.wrong + " wrong" : ""].filter(x => x).join(", ")
+                        text: "Bar " + (modelData.bar + 1) + ": " + [modelData.miss ? modelData.miss + " missed" : "", modelData.wrong ? modelData.wrong + " wrong" : "",
+                               !modelData.miss && !modelData.wrong ? (modelData.early >= modelData.late ? modelData.early + " early" : modelData.late + " late") : ""].filter(x => x).join(", ")
                         onClicked: card.act("drill", modelData.bar + "-" + modelData.bar)
                     }
                 }

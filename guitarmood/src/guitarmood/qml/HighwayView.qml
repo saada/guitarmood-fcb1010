@@ -457,6 +457,7 @@ Item {
             Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.7); Layout.maximumWidth: Math.round(Ui.stage * 2.7)
             Layout.minimumWidth: Ui.label * 5
             spacing: Ui.gapS
+            UiIcon { visible: hw.hudH < Ui.label * 3; name: "flame"; size: Ui.title; color: hw.tierHues[hw.tier] }  // no room for "in a row"
             UiStageText {
                 id: streakText
                 objectName: "streak"
@@ -465,7 +466,7 @@ Item {
                 readonly property real ink: String(text).length * 0.62 * Math.min(max, height)
                 max: Ui.stage; min: Ui.label; fitHeight: true
                 readonly property int n: hw.streakNow
-                text: hw.hudH >= Ui.label * 3 ? String(n) : "STREAK " + n
+                text: String(n)
                 Accessible.name: n + " notes in a row"
                 color: hw.tierHues[hw.tier]
                 transformOrigin: Item.Left

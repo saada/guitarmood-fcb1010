@@ -84,7 +84,7 @@ UiModal {
         return two >= wantPx ? two : largestFit(1, top)
     }
     // past the asked size the digits grow only with the string spacing (0.9 of the unit), so a chord's digits never touch
-    readonly property int fretPx: Math.min(fitPx, Math.max(wantPx, Math.round(Math.min(wantPx * 1.25, fitPx * 0.9))))
+    readonly property int fretPx: Math.min(Math.max(Ui.minFont, Math.round(fitPx * 0.95)), Math.max(wantPx, Math.round(Math.min(wantPx * 1.25, fitPx * 0.9))))
     readonly property int smallPx: Math.max(Ui.minFont, Math.round(fretPx * 0.5))
     readonly property real cell: Math.min(fretPx, wantPx) * 1.1        // one beat-weight unit, natural
     readonly property real gap: Math.round(fitPx * 1.15)               // between two strings

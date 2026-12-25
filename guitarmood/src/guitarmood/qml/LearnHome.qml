@@ -100,7 +100,6 @@ Item {
             radius: Ui.radiusL
             color: Ui.c.darker_background
             clip: true
-            FxBackdrop { anchors.fill: parent; hue: Ui.c.cyan; energy: home.planGoing ? 1 : 0.35 }
             ColumnLayout {
                 id: hero
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.short || Ui.narrow ? Ui.gapM : Ui.gapXl }
