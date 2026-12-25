@@ -74,7 +74,8 @@ UiModal {
     }
 
     title: "FILM IT"
-    subtitle: st.name || ""
+    readonly property bool picker: !sessionView && (st.sections || []).length > 1  // its lit chip names the Section
+    subtitle: picker ? "" : st.name || ""
     accent: Ui.c.red
     maxWidth: 1400
     scrollBody: false
@@ -106,7 +107,7 @@ UiModal {
     ]
 
     tools: Repeater {  // the song's Sections (the pipeline opens on a song)
-        model: !panel.sessionView && (panel.st.sections || []).length > 1 ? panel.st.sections.length : 0
+        model: panel.picker ? panel.st.sections.length : 0
         UiChip {
             required property int index
             readonly property var sec: (panel.st.sections || [])[index] || ({ id: "", name: "" })

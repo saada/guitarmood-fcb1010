@@ -356,6 +356,7 @@ def events():
     # FILM IT, still: everything is in place at once, and each state has one main action
     s = Stage("film-ready", size)
     out["lit_off"] = lamps(s)
+    out["section_named"] = sum("Unison" in t or "unison" in t for t in s.texts())
     for name in s.scenes:
         if name.startswith("film-"):
             look(s, name)

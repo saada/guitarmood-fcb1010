@@ -41,6 +41,10 @@ def test_film_it_starts_only_when_ready_and_stops_and_hands_off(seen):
     assert seen["film_calls"] == [["start"], ["stop"], ["handoff"]]
 
 
+def test_the_section_is_named_once(seen):
+    assert seen["section_named"] == 1
+
+
 def test_the_keeper_wins_visibly(seen):
     assert seen["kept"] == {"word": "Take 2 wins", "scores": ["74", "91", "82"], "selected": [False, True, False]}
     assert seen["score_after_motion"] == "91"  # the count-up ends on the score itself
