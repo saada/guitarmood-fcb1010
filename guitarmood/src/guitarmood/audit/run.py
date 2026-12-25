@@ -141,6 +141,9 @@ def audit(panels=None, sizes=SIZES, hidpi=HIDPI, out=DEFAULT_OUT, root=DEFAULT_R
           src=None):
     """Render and lint; returns (findings, renders). `panels`: names from fixtures.panels(), None = all."""
     from . import fixtures
+    from ..board import qr  # noqa: F401 - the rig repo on sys.path
+    import quiet
+    quiet.refuse("Layout audit")
     out, root = Path(out), Path(root)
     renders = out / "renders"
     renders.mkdir(parents=True, exist_ok=True)
@@ -154,6 +157,7 @@ def audit(panels=None, sizes=SIZES, hidpi=HIDPI, out=DEFAULT_OUT, root=DEFAULT_R
 
     def one(job):
         name, scale, sz = job
+        quiet.hold("Layout audit")  # the rig came up meanwhile: the owner may be playing (D116)
         fixtures.build(root)  # resets the drops log: each render adds the machine's live dropouts to it
         paths = render(name, table[name], sz, renders, base, scale, src=src)
         log(f"  {name}{'' if scale == 1 else ' @2x'}: {sum(p.exists() for p in paths)}/{len(paths)} sizes")

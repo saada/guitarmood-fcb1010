@@ -54,6 +54,13 @@ class ClockPlayer:
             return self._pos
         return min(self.end, self._pos + (self.clock() - self._t0) * self.speed)
 
+    def set_speed(self, speed):
+        going = self._t0 is not None
+        self.pause()
+        self.speed = float(speed)
+        if going:
+            self.play()
+
     def play(self):
         if self._t0 is None and not self._closed:
             self._t0 = self.clock()
@@ -82,6 +89,9 @@ class MpvPlayer:
 
     def position(self):
         return self.p.position()
+
+    def set_speed(self, speed):
+        self.p.set_speed(speed)
 
     def play(self):
         self.p.play()
@@ -118,6 +128,13 @@ class GigRun:
         self.grids_dir = Path(grids_dir)
         self.notify = notify or (lambda text: None)
         self.on = True
+
+    def click_lag(self):
+        """The Backing's encoder delay against the beats' clock (D60), for the metronome."""
+        if not self.view.get("backing"):
+            return 0.0
+        import studio
+        return studio.stem_lag(self.view["song"])
 
 
 def write_grid(view, grids_dir):
@@ -182,6 +199,7 @@ class Gig(QObject):
         self.records = g.Records(self.dir / "records.json")
         self.player_factory = player_factory
         self.shift = shift or (lambda: None)
+        self.metronome = None  # () -> (sound, dB): the count-in is the metronome's (app.py)
         self.view_loader = view_loader or (lambda song, speed: g.song_view(song, speed, shift=self.shift()))
         self.tab_tool = tab_tool
         self._picker = None  # a tab file with several guitar tracks: {song, file, title, tracks, pick}
@@ -198,6 +216,9 @@ class Gig(QObject):
         prefs = self.records.data.get("prefs") or {}
         self._level = int(prefs.get("level") or 3)
         self._speed = int(prefs.get("speed") or 100)
+        self._slowest = self._speed  # over the run: what its record counts as
+        if highway is not None:
+            highway.on_speed = self.nudgeSpeed
         self._status = ""
         self._view = None
         self._run = None
@@ -263,7 +284,7 @@ class Gig(QObject):
                 "index": next((i for i, c in enumerate(self._songs) if c["id"] == self._song), -1), "card": card,
                 "level": self._level, "levels": g.LEVELS, "levelName": g.LEVEL_NAMES.get(self._level, ""),
                 "levelWords": g.LEVEL_WORDS.get(self._level, ""), "speed": self._speed, "nextSpeed": nxt,
-                "speeds": list(g.SPEEDS), "source": self._source(), "guessed": self._source() != "file",
+                "speeds": list(g.SPEEDS), "speedMin": g.SPEED_MIN, "speedTop": g.SPEED_TOP, "slowest": self._slowest, "source": self._source(), "guessed": self._source() != "file",
                 "record": ({"score": rec["score"], "scoreText": g.group(rec["score"]), "stars": rec["stars"]} if rec else {}),
                 "status": self._status, "picker": self._picker, "tabBusy": self._tab_busy, "run": {**tally, "total": req, "count": self._count, "countOf": self._count_n,
                                                 "beat": self._beat, "step": self._last_step or {}, "runNo": self._run_no},
@@ -344,11 +365,30 @@ class Gig(QObject):
 
     @Slot(int)
     def setSpeed(self, pct):
-        if self._phase in RUNNING or self._phase == "loading":
+        """Any time, also while the song plays (D116): the record, the lanes and the judge follow at once. The
+        run's score then counts at the slowest speed it was played at."""
+        if self._phase == "loading":
             return
-        self._speed = min(g.SPEEDS, key=lambda s: abs(s - int(pct)))
+        pct = max(g.SPEED_MIN, min(g.SPEED_TOP, int(round(int(pct) / g.SPEED_STEP)) * g.SPEED_STEP))
+        if pct == self._speed:
+            return
+        self._speed = pct
         self._prefs()
-        self.refresh()
+        if self._phase not in RUNNING:
+            return self.refresh()
+        self._slowest = min(self._slowest, pct)
+        try:
+            self._player.set_speed(pct / 100.0)
+        except (AttributeError, OSError, RuntimeError, ValueError):
+            pass  # a player gone is the watcher's to see
+        self._run.speed = pct / 100.0
+        if self.hwy is not None:
+            self.hwy.set_speed(pct / 100.0)
+        self._changed()
+
+    @Slot(int)
+    def nudgeSpeed(self, steps):
+        self.setSpeed(self._speed + int(steps) * g.SPEED_STEP)
 
     @Slot()
     def cycleSpeed(self):
@@ -465,6 +505,7 @@ class Gig(QObject):
         self.timings = {}
         self._phase, self._result, self._status = "loading", {}, ""
         self._tally, self._stats, self._last_step = g.Tally(), None, None
+        self._slowest = self._speed
         self._changed()
         song, speed = self._song, self._speed / 100.0
         self.stop_learn()  # LEARN's loop (if it plays) stops: one record at a time
@@ -575,7 +616,8 @@ class Gig(QObject):
         self._changed()
         if self.count_sound is not None and cues_on():
             try:
-                name = g.count_in_file(self._beat / speed, self.dir / "count")
+                sound, level = self.metronome() if self.metronome else ("wood", 0.0)
+                name = g.count_in_file(self._beat / speed, self.dir / "count", sound=sound, level_db=level)
                 self.count_sound(self.dir / "count", name)
             except Exception:  # noqa: BLE001 - the count is on screen too
                 pass
@@ -727,9 +769,9 @@ class Gig(QObject):
         self._teardown()
         card = self._card() or {"id": view.get("song", ""), "title": view.get("title", ""), "artist": view.get("artist", "")}
         source = "file" if view.get("source") == "file" else "auto"
-        before = self.records.get(self._song, self._level, self._speed, source)
+        before = self.records.get(self._song, self._level, self._slowest, source)
         res = g.end_result(self._tally, self._stats, before, song={**card, "id": self._song}, level=self._level,
-                           speed=self._speed, source=source, bars=view.get("bars"), end=view.get("to"), notes=total or None)
+                           speed=self._slowest, source=source, bars=view.get("bars"), end=view.get("to"), notes=total or None)
         new, _ = self.records.offer(res)
         res["newRecord"] = new and before is not None
         res["firstRecord"] = new and before is None

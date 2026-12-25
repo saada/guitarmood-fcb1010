@@ -35,6 +35,7 @@ RIGHT = ("hit", "early", "late")
 VERDICTS = ("hit", "early", "late", "wrong", "miss")
 MULTIPLIER = ((50, 4), (25, 3), (10, 2))   # (a run of right notes this long, the ×), biggest first
 STARS = ((95, 5), (85, 4), (70, 3), (50, 2))  # (accuracy % at least, stars); under the last: 1
+SPEED_MIN, SPEED_TOP, SPEED_STEP = 50, 120, 5  # by hand, also while a song plays (D116)
 SPEEDS = (100, 90, 80, 70, 60, 50)
 LEVELS = 5
 LEVEL_NAMES = {1: "ANCHORS", 2: "OUTLINE", 3: "ON THE BEAT", 4: "EIGHTHS", 5: "EVERY NOTE"}  # live_levels' layers
@@ -529,24 +530,21 @@ def beat_period(view):
     return max(0.3, min(1.2, p))
 
 
-def count_in_file(period, out_dir, n=COUNT_IN, sr=22050, level_dbfs=-20.0):
-    """The count-in as one file: n clicks `period` s apart, the first one higher (sounds/cues' level), so its
+def count_in_file(period, out_dir, n=COUNT_IN, sr=48000, sound="wood", level_db=0.0):
+    """The count-in as one file: n of the metronome's own hits `period` s apart, "one" the higher (D116), so its
     beats keep time with each other whatever a player's start-up takes. -> the FLAC's name (no suffix) in out_dir."""
+    from .board import qr  # noqa: F401 - the rig repo on sys.path
+    import metronome
     import numpy as np
     out_dir = Path(out_dir)
-    name = f"{SOUND_COUNT}-{int(round(period * 1000))}"
+    name = f"{SOUND_COUNT}-{sound}-{level_db:g}-{int(round(period * 1000))}"
     path = out_dir / f"{name}.flac"
     if path.is_file():
         return name
     out_dir.mkdir(parents=True, exist_ok=True)
-    y = np.zeros(int((period * (n - 1) + 0.12) * sr), dtype=np.float32)
-    t = np.arange(int(0.05 * sr)) / sr
-    for k in range(n):
-        f = 1568.0 if k == 0 else 1175.0
-        blip = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.012) + 0.3 * np.sin(4 * np.pi * f * t) * np.exp(-t / 0.006)
-        i = int(round(k * period * sr))
-        y[i:i + len(blip)] += blip[:max(0, min(len(blip), len(y) - i))].astype(np.float32)
-    _flac(y, path, sr, level_dbfs)
+    beats = [k * period for k in range(n)]
+    y = metronome.render(beats, beats[:1], period * (n - 1) - 0.6, sr, sound) / 32767 * 10 ** (level_db / 20)
+    _flac(y, path, sr, 20 * float(np.log10(np.abs(y).max())))
     return name
 
 

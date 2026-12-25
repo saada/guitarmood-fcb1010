@@ -29,6 +29,7 @@ Environment, for testing without the rig:
   GUITARMOOD_AUDIT=DIR              the layout audit's probe (audit/probe.py; run tools/layout_audit.py, D93)
 """
 
+import json
 import os
 import signal
 import socket
@@ -1230,6 +1231,25 @@ def run():
     gig = make_gig(bridge, lv, hwy)  # GIG (D110): a whole song for fun, the score at the end
     engine.rootContext().setContextProperty("gig", gig)
     app.aboutToQuit.connect(gig.shutdown)
+    from .metronome_bridge import Metronome  # the click on the record's beats, never stretched with it (D116)
+    import metronome as metronome_sounds
+    import practice as practice_mod
+
+    def practice_state():
+        try:
+            return json.loads(practice_mod.SECTION.with_name("practice-state.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    if not bridge.engine.no_rig:
+        practice_mod.Practice.outside_click = True  # LEARN's click is this one, not mixed into its player
+    met = Metronome(practice=practice_now, act=bridge.shortsAction, state=practice_state, no_rig=bridge.engine.no_rig)
+    engine.rootContext().setContextProperty("metronome", met)
+    bridge.metronome = met
+    bridge.shortsChanged.connect(met.refresh)
+    gig.metronome = lambda: (met.sound, metronome_sounds.LEVELS[met.level])
+    met.start()
+    app.aboutToQuit.connect(met.shutdown)
     if os.environ.get("GUITARMOOD_GIG_DEMO"):  # tests / the layout audit / the bench: a run on a replayed judge
         import importlib.util
         spec = importlib.util.spec_from_file_location("fake_live_gig", HERE.parents[1] / "tests/fixtures/fake_live.py")

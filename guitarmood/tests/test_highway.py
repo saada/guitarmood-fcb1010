@@ -461,3 +461,13 @@ def test_the_card_has_one_bare_percent_and_the_top_row_agrees(tmp_path):
     assert f"PASS 1 · AT {res['results']['speed']} % SPEED · LEVEL 2" in rest[0]
     assert "VS YOUR BEST OF 80" in rest  # the fact was on the card, in points
     assert not any("SCORE" in t and "%" in t for t in rest)
+
+
+def test_the_zoom_is_kept_and_the_lanes_speed_buttons_are_practices(tmp_path):
+    b, _, calls = bridge(tmp_path, [n("0", 0.1, 7, 0)])
+    assert b.bars == 0  # unset: the view picks
+    b.setBars(4)
+    assert b.bars == 4 and json.loads((tmp_path / "highway.json").read_text())["bars"] == 4
+    b.nudgeSpeed(-1)
+    b.nudgeSpeed(1)
+    assert [c[0] for c in calls][-2:] == ["slower", "faster"]

@@ -109,6 +109,7 @@ FILM_WORDS = {1: ("START / STOP", "3 Takes of the Section, the best kept (first 
 DRILL_MODES = ("whole", "drill", "chain")  # SW4's cycle (D100): the whole Section, its weak spots, the CHAIN drill
 SECTION = Path(os.environ.get("SHORTS_SECTION", "~/Music/fcb-rig/shorts/section.json")).expanduser()
 SPEED_MIN, SPEED_MAX, SPEED_STEP, SPEED_START = 0.50, 1.00, 0.05, 0.50
+SPEED_TOP = 1.20  # by hand only (slower / faster): the trainer and the plan stop at the record's own speed
 LEVEL_LUFS = -16.0  # the Record in the headphones: 1-2 LU under the rig's levelled presets (D22)
 PEAK_CEILING_DB = -1.0
 STRETCH = os.environ.get("SHORTS_STRETCH", "scaletempo2")  # mpv's time-stretch filter (D56); "rubberband" was D54's
@@ -860,6 +861,8 @@ class Practice:
     starting mpv, the transport and the Angles happen on a worker thread, in order.
     `notify(text)` reports what happens later: a Take ending, an Angle dropping, an error."""
 
+    outside_click = False  # True in GuitarMood: its metronome strikes the click (metronome_bridge.py, D116)
+
     def __init__(self, section=None, notify=None, player=Mpv, ao=None, transport=None, angles=None, link=None, cue=None,
                  grid_runner=None, capture=None, scorer=None, cues=None, on_sound=None, hear=None):
         self.section_path = Path(section or SECTION)
@@ -960,7 +963,7 @@ class Practice:
             return self._plan_press(arg)
         if action == "mix":  # the stem mixer (D102): "part=0-100" or "reset", kept per Section
             return self._mix_press(arg)
-        if action in ("click", "loop", "trainer", "latency", "drill", "guide", "hearfirst"):  # GuitarMood's coaching controls
+        if action in ("click", "click-sound", "click-level", "loop", "trainer", "latency", "drill", "guide", "hearfirst"):  # GuitarMood's coaching controls
             return self._coach_press(action, arg)
         if action == "grid":  # GuitarMood wants the current Section's bars, Practice on or not
             try:
@@ -1062,9 +1065,9 @@ class Practice:
     def _nudge(self, step):
         if not self.on:
             return "Practice is off: SW1 starts it"
-        new = clamp_speed(self.speed + step)
+        new = round(min(SPEED_TOP, max(SPEED_MIN, self.speed + step)), 2)
         if new == self.speed:
-            return f"Practice {pct(new)} · {'full speed' if step > 0 else 'the slowest'}"
+            return f"Practice {pct(new)} · {'the fastest' if step > 0 else 'the slowest'}"
         self.speed = new
         self._jobs.put((self._set_speed, new))
         self._remember("speeds", section_key(self.section), new)
@@ -1220,7 +1223,9 @@ class Practice:
                 note = f"Loop: {e}"
         click = None
         if grid is not None and mode != "off":
-            if grid.get("steady"):
+            if grid.get("steady") and self.outside_click:
+                pass  # struck beside the record, not stretched with it (D116)
+            elif grid.get("steady"):
                 click = self._click(s, grid, record, a, first, b, mode)
             else:
                 note = "No steady beat in this Section, so no click: its run-in counts you in"
@@ -1265,6 +1270,14 @@ class Practice:
     def click_mode(self):
         m = self._state().get("click", "off")
         return m if m in CLICK_MODES else "off"
+
+    def click_lag(self):
+        """How late the file playing runs against the beat grid (a Backing's encoder delay, D60), for the metronome."""
+        now = self.now or {}
+        s = now.get("section")
+        if not s or str(self._playing(s)[0]) == str(s["record"]):
+            return 0.0
+        return float((pc.cached_grid(s, self.grids_dir) or {}).get("stem_lag", 0.0) or 0.0)
 
     def trainer_on(self):
         return bool(self._state().get("trainer", False))
@@ -1581,6 +1594,15 @@ class Practice:
                 return f"Click: {arg!r}? (off, count-in or on)"
             self._remember_value("click", arg)
             text = {"off": "Click off", "count-in": "Click: a count-in only", "on": "Click on"}[arg]
+            if self.outside_click and self.section is not None and pc.cached_grid(self.section, self.grids_dir) is not None:
+                return text  # GuitarMood's metronome strikes it, live: the record plays on
+        elif action == "click-sound":
+            self._remember_value("click_sound", str(arg))
+            return f"Metronome: {arg}"
+        elif action == "click-level":
+            arg = max(1, min(5, int(arg)))
+            self._remember_value("click_level", arg)
+            return f"Metronome level {arg}"
         elif action == "drill":
             return self._drill()
         elif action == "guide":  # the guide guitar's level under the Backing, % (D79)

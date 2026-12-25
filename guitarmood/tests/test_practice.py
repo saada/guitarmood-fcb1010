@@ -185,12 +185,12 @@ def test_speed_steps_clamps_and_is_remembered(section):
     drain(p)
     assert FakePlayer.made[0].closed
     assert p.press("practice") == "Practice 65 % · As I Am solo"  # the Section's speed survives
-    for _ in range(10):
+    for _ in range(12):
         last = p.press("faster")
-    assert last == "Practice 100 % · full speed"
+    assert last == "Practice 120 % · the fastest"  # past the record's own speed, by hand (D116)
     p.close()
     q = make(section)  # and a restart of the router
-    assert q.press("practice") == "Practice 100 % · As I Am solo"
+    assert q.press("practice") == "Practice 120 % · As I Am solo"
     q.close()
 
 
@@ -517,4 +517,21 @@ def test_the_studio_preview_stops_the_loop_and_nothing_else(section):
     p.press("practice")
     assert p.on
     assert p.press("stop") == "Practice off" and not p.on
+    p.close()
+
+
+def test_guitarmoods_metronome_replaces_the_click_mixed_into_the_player(section, monkeypatch):
+    """D116: with the click struck beside the record, turning it on doesn't restart the player, and its choices are kept."""
+    monkeypatch.setattr(practice.Practice, "outside_click", True)
+    monkeypatch.setattr(practice.pc, "cached_grid", lambda *a, **k: {"steady": True, "beats": [], "stem_lag": 0.0})
+    p = make(section)
+    p.press("practice")
+    drain(p)
+    made = len(FakePlayer.made)
+    assert p.press("click", "on") == "Click on"
+    assert p.press("click-sound", "bell") == "Metronome: bell"
+    assert p.press("click-level", 9) == "Metronome level 5"
+    drain(p)
+    assert len(FakePlayer.made) == made == 1
+    assert p.click_lag() == 0.0
     p.close()

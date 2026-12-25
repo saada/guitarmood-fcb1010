@@ -31,6 +31,7 @@ mod clap;
 mod detect;
 mod ears;
 mod lv2;
+mod metronome;
 mod midi;
 mod pitch;
 mod recorder;
@@ -94,6 +95,7 @@ fn main() -> Result<()> {
             eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
             Ok(())
         }
+        ["metronome", l, r] => metronome::run([l, r]),
         ["ears", "stdin", socket] => ears::from_stdin(Path::new(socket), RATE as f64),
         ["params", cfg, inst] => {
             let cfg = Config::load(Path::new(cfg))?;
@@ -106,7 +108,7 @@ fn main() -> Result<()> {
         }
         _ => {
             eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE \
-                       | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET");
+                       | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET | rigd metronome OUT_L OUT_R");
             std::process::exit(2)
         }
     }
