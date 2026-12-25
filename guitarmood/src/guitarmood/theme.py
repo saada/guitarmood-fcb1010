@@ -21,6 +21,29 @@ FALLBACK = {
 }
 
 
+READABLE = 4.6  # the contrast captions keep on a card (WCAG AA is 4.5): themes set theirs for a desk, not for 2 m
+
+
+def contrast(a, b):
+    """WCAG contrast of two "#rrggbb" colours, 1..21."""
+    def lum(c):
+        v = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def readable(color, toward, on, least=READABLE):
+    """`color`, moved toward `toward` only as far as it takes to reach `least` on every colour in `on`."""
+    a, b = ([int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (color, toward))
+    for k in range(21):
+        c = "#" + "".join(f"{round(x + (y - x) * k / 20):02x}" for x, y in zip(a, b))
+        if min(contrast(c, x) for x in on) >= least:
+            return c
+    return toward
+
+
 def palette():
     try:
         raw = tomllib.loads(COLORS.read_text())
@@ -29,6 +52,11 @@ def palette():
     colors = FALLBACK | {k: v for k, v in raw.items() if isinstance(v, str)}
     # Older themes only define the base names; derive what the window uses from them.
     colors.setdefault("lighter_background", colors["selection"])
+    try:  # the caption colour every screen uses (D116)
+        colors["dark_foreground"] = readable(colors["dark_foreground"], colors["foreground"],
+                                             (colors["background"], colors["lighter_background"]))
+    except (ValueError, IndexError):
+        pass  # a colour that isn't #rrggbb: as the theme has it
     return colors
 
 

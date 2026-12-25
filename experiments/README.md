@@ -7750,3 +7750,39 @@ holds. Reads the owner's stems and settings, changes nothing.
 plays. Not played on the live rig yet. No real tab of either song was available to import.
 
 **Tests.** `pytest -n 6`: 1,062 passed, 9 skipped. Layout audit with the shift at -4: 7 panels × 10 sizes, 0 hard, 0 soft.
+
+## D116 — The note grid redrawn with a zoom in bars, speed while it plays, a metronome beside the record; and test runs caused the dropouts
+
+**Question.** The owner: "the notes on the grid are hard to read and follow", "zoom in and out to show more or less of the
+bars", "slow down or speed up as needed", "a bpm metronome that has a world class sound", "I saw audio dropouts last
+practice".
+
+**Dropouts.** My own test suite and layout audit ran beside the live rig at idle class and nice 19: 12:55:42–12:59:15 and
+13:05:55–13:09:59. The drops ran 12:56:12–12:59:15 and 13:06:35–13:09:57, about 1,900 of them. Outside those windows there
+were about 6 single drops, two of them as a browser joined the audio graph; their cause isn't proven and isn't fixed.
+`quiet.py` now makes the suite and the audit refuse to start on a live rig, and wait if one comes up on the way.
+
+**Metronome, hypothesis.** The click was mixed into the record before mpv's time stretch, so slowing it smeared it.
+**Method.** `d116/stretch.py` (one click through the stretch), `d116/sync.py` (rigd's clicks against the record's own, both
+captured on virtual outputs). **Result.**
+
+| | mixed in, at 50 % | struck beside the record |
+|---|---|---|
+| hits heard twice | 7 of 8 | 0 |
+| tail of a hit | 18 -> 55 ms | 18 ms |
+| the metronome's own timing error | — | <= 0.6 ms (one hit 1.08) |
+| median offset to the record, 0.6-1.2x | — | -0.5 to +2 ms |
+| at 0.5x | — | about +8 ms |
+| beats missed, loops included | — | 0 |
+
+`rigd metronome` plays four synthesized sounds (`metronome.py`) at equal A-weighted energy, beat 1 3 dB louder and higher.
+The scatter of +-10-27 ms at slow speeds is the stretched record's own wobble; at 100 % it is +-0.5 ms.
+
+**The grid.** Solid gems in the string's color with a dark number, all one size; a quick repeat keeps its number, smaller;
+the next note is ringed and what's played fades; every beat has a line and every other bar is shaded. The scale is in bars
+(1/2 to 8), so a slower record moves slower instead of closing up. Speed (50-120 %), zoom and the metronome sit under the
+lanes in LEARN and GIG. A GIG run slowed on the way scores at its slowest speed. Captions are lifted to 4.6:1 contrast on
+any theme (they were 2.8:1 on the owner's).
+
+**Simulated / not measured.** The sync was measured on virtual outputs, not the interface, and its table at 0.5x is a
+middle value between two materials (28 and 50 ms). Nobody has played it on the live rig yet.

@@ -70,6 +70,9 @@ The rig is the owner's instrument, and they may be playing it right now.
 - A GuitarMood that joins a running rig also owns its shutdown: closing it stops the rig. `GUITARMOOD_NO_RIG=1` watches without owning.
 - The owner's launcher runs GuitarMood from this worktree's checkout. `guitarmood install`
   run anywhere else repoints it.
+- Heavy work (the test suite, the layout audit, renders, benches) never runs beside a live rig, at any priority: two suites
+  at idle class and nice 19 put 1,800 dropouts into the owner's practice (experiments D116). `quiet.py` makes the suite and
+  the audit refuse or wait; a new heavy script calls `quiet.refuse()` first.
 - Leave nothing running: every process, recorder, `pw-top` and MIDI sender you start, you stop.
 
 ## Measure, then claim
