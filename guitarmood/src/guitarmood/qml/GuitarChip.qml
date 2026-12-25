@@ -19,7 +19,7 @@ Rectangle {
     implicitWidth: row.implicitWidth + 22 * u
     implicitHeight: Math.max(Ui.minTouch, row.implicitHeight + 12 * u)  // never under the touch minimum (D93)
     radius: Ui.radiusS
-    color: hit.containsMouse ? Ui.c.selection : Ui.c.lighter_background  // as the bar's other buttons: a plate, no line
+    color: Qt.alpha(Ui.c.foreground, hit.pressed ? 0.22 : hit.containsMouse ? 0.17 : 0.08)  // the plate UiButton has, no line
 
     Row {
         id: row
