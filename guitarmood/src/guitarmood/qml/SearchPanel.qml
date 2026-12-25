@@ -16,14 +16,12 @@ UiModal {
     readonly property bool typing: field.activeFocus
     property int pick: 0
 
-    title: "SEARCH"
-    subtitle: Ui.short ? "" : "Any song or preset: Enter loads its bank and presses its switch, as the pedal would"
+    title: "Find a song or a sound"
     maxWidth: 900
     fitContent: true
     scrollBody: false
     alignTop: true
     dismissOnScrim: true
-    footerText: "↑↓ choose · Enter load · Esc close"
 
     function open() {
         index = rig.searchIndex()
@@ -53,15 +51,11 @@ UiModal {
             implicitHeight: Math.max(Ui.touchLarge, field.implicitHeight + Ui.gapM)
             radius: Ui.radiusM
             color: Ui.c.lighter_background
-            border.width: Ui.line
-            border.color: field.activeFocus ? Ui.c.accent : Ui.c.selection
             MouseArea { anchors.fill: parent; cursorShape: Qt.IBeamCursor; onClicked: field.forceActiveFocus() }
-            Text {
+            UiIcon {
                 id: glass
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM }
-                text: "⌕"
-                color: Ui.c.accent
-                font { family: Ui.font; pixelSize: Ui.px(24); bold: true }
+                name: "search"; size: Ui.px(24); color: Ui.c.accent
             }
             TextInput {
                 id: field
@@ -83,7 +77,7 @@ UiModal {
                     anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
                     text: Ui.narrow ? "song, artist, year…" : "song, artist, album, year or bank…"
                     elide: Text.ElideRight
-                    color: Ui.c.dark_foreground
+                    color: Ui.c.foreground; opacity: 0.8
                     font: field.font
                 }
             }
@@ -91,8 +85,8 @@ UiModal {
                 id: count
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: Ui.gapM }
                 width: implicitWidth
-                role: "caption"
-                text: panel.hits.length + " / " + (panel.index ? panel.index.length : 0)
+                role: "body"
+                text: field.text ? panel.hits.length : ""
             }
         }
     ]
@@ -104,7 +98,6 @@ UiModal {
         Layout.bottomMargin: Ui.gapM
         horizontalAlignment: Text.AlignHCenter
         role: "bodyLarge"
-        color: Ui.c.dark_foreground
         text: "No song or preset matches “" + field.text + "”"
     }
     UiList {
@@ -115,18 +108,17 @@ UiModal {
         Layout.preferredHeight: list.view.contentHeight
         spacing: Ui.gapXs
         model: panel.hits
-        delegate: Rectangle {
+        delegate: FxPanel {
             id: hit
             required property var modelData
             required property int index
             readonly property bool on: index === panel.pick
-            readonly property string where: "bank " + modelData.bank + " · SW" + modelData.sw
+            readonly property string where: "Bank " + modelData.bank + ", SW" + modelData.sw
             width: ListView.view.width
             height: Math.max(Ui.dp(60), rowBody.implicitHeight + 2 * Ui.gapXs)
-            radius: Ui.radiusM
-            color: on ? Ui.c.selection : rowHit.containsMouse ? Ui.c.lighter_background : "transparent"
-            border.width: on ? 2 * Ui.line : 0
-            border.color: Ui.c.accent
+            selected: on
+            pressed: rowHit.pressed
+            color: on ? Qt.tint(Ui.c.darker_background, Qt.alpha(hue, 0.22)) : "transparent"
             MouseArea {
                 id: rowHit
                 anchors.fill: parent
@@ -149,13 +141,7 @@ UiModal {
                         asynchronous: true; smooth: true; mipmap: true
                         sourceSize.width: 128
                     }
-                    Text {
-                        anchors.centerIn: parent
-                        visible: !hit.modelData.cover
-                        text: "♪"
-                        color: Ui.c.muted
-                        font { family: Ui.font; pixelSize: Ui.title }
-                    }
+                    UiIcon { anchors.centerIn: parent; visible: !hit.modelData.cover; name: "note"; size: Ui.title; color: Ui.c.foreground }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -165,22 +151,22 @@ UiModal {
                         role: "bodyLarge"
                         font.bold: true
                         color: Ui.c.bright_foreground
-                        text: hit.modelData.label + (hit.modelData.kind === "scene" ? "  · scene" : hit.modelData.kind === "recipe" ? "  · on " + hit.modelData.preset : "")
+                        text: hit.modelData.label + (hit.modelData.kind === "recipe" ? ", on " + hit.modelData.preset : "")
                     }
                     UiText {
                         Layout.fillWidth: true
                         role: "body"
-                        text: (Ui.narrow ? hit.where + " · " : "")
+                        text: (Ui.narrow ? hit.where + ". " : "")
                               + (hit.modelData.kind === "recipe" ? hit.modelData.artist
-                                 : hit.modelData.artist ? hit.modelData.artist + " · " + hit.modelData.album + (hit.modelData.year ? " (" + hit.modelData.year + ")" : "")
+                                 : hit.modelData.artist ? hit.modelData.artist + ", " + hit.modelData.album + (hit.modelData.year ? " (" + hit.modelData.year + ")" : "")
                                  : hit.modelData.detail)
                     }
                     UiText {  // a song's one-line how to play it (rigs/songs.csv)
                         objectName: "searchTip"
                         visible: !!hit.modelData.tip
                         Layout.fillWidth: true
-                        role: "caption"
-                        tone: "accent"
+                        role: "body"
+                        color: Ui.c.light_foreground
                         elide: Text.ElideRight
                         text: "How to play it: " + (hit.modelData.tip || "")
                     }
@@ -194,14 +180,14 @@ UiModal {
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
                         horizontalAlignment: Text.AlignRight
-                        role: "body"; font.bold: true; tone: "accent"
+                        role: "body"; font.bold: true
                         text: hit.modelData.bankName
                     }
                     UiText {
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
                         horizontalAlignment: Text.AlignRight
-                        role: "caption"
+                        role: "body"
                         text: hit.where
                     }
                 }

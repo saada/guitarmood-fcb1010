@@ -1123,6 +1123,10 @@ def run():
     app.setFont(QFont(bridge.font))
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("rig", bridge)
+    # no motion in a still picture: a snapshot and the layout audit judge every item in its final place (Fx.off, D119);
+    # GUITARMOOD_FX=1 keeps it (a bench of the motion itself)
+    engine.rootContext().setContextProperty("still", bool(os.environ.get("GUITARMOOD_SNAPSHOT") or os.environ.get("GUITARMOOD_AUDIT"))
+                                            and os.environ.get("GUITARMOOD_FX") != "1")
     engine.rootContext().setContextProperty("views", views())  # the other agents' views Main.qml mounts, when there (D105)
     studio = Studio(stop_practice=lambda: bridge.shortsAction("stop", ""), after_save=lambda: bridge._refresh_shorts(""),
                     playing=bridge.playing_sound)
