@@ -215,11 +215,28 @@ impl Stage {
         self.0.iter_mut().for_each(|s| s.process(l, r));
     }
 
-    /// Only the plugins up to and with the volume pedal, or only those after it.
-    fn process_part(&mut self, after: bool, l: &mut [f32], r: &mut [f32]) {
-        let cut = self.0.iter().position(|s| s.label == "Volume").map_or(0, |i| i + 1);
-        let part = if after { &mut self.0[cut..] } else { &mut self.0[..cut] };
-        part.iter_mut().for_each(|s| s.process(l, r));
+    /// Where the volume pedal is (EXP B), or None: a bus without one.
+    fn volume(&self) -> Option<usize> {
+        self.0.iter().position(|s| s.label == "Volume")
+    }
+
+    /// The bus's plugins up to the volume pedal, then the pedal itself. Its plugin still takes the
+    /// MIDI, so the law is the session's own (dry amount × output gain), but its gain is applied
+    /// here, in a straight line over the block: the plugin steps it once per block, which zips.
+    fn process_to_volume(&mut self, ramp: &mut Option<Ramp>, l: &mut [f32], r: &mut [f32]) {
+        let Some(at) = self.volume() else { return };
+        self.0[..at].iter_mut().for_each(|s| s.process(l, r));
+        let v = &self.0[at];
+        let gain = if v.active { v.control(VOLUME_DRY).unwrap_or(1.0) * v.control(VOLUME_OUT).unwrap_or(1.0) } else { 1.0 };
+        let ramp = ramp.get_or_insert(Ramp { value: gain });
+        let mut right = *ramp;
+        ramp.apply(gain, l);
+        right.apply(gain, r);
+    }
+
+    fn process_after_volume(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let from = self.volume().map_or(0, |i| i + 1);
+        self.0[from..].iter_mut().for_each(|s| s.process(l, r));
     }
 
     fn errors(&self) -> u64 {
@@ -227,19 +244,31 @@ impl Stage {
     }
 }
 
-/// The Rig bus: the effects section (when the config has one), then the bus's plugins. `key`: the
-/// clean guitar, for the delay's ducking.
-fn bus_process(fx: &mut Option<fx::Fx>, stage: &mut Stage, l: &mut [f32], r: &mut [f32], key: &[f32]) {
-    let Some(fx) = fx else { return stage.process(l, r) };
-    fx.front(l, r);
-    if fx.volume_before_tails {
-        stage.process_part(false, l, r);
-        fx.tails(l, r, key);
-        stage.process_part(true, l, r);
-    } else {
-        fx.tails(l, r, key);
-        stage.process(l, r);
+/// The volume stage's ports (qtractor_rig.VOLUME, the LSP slap delay used dry): both linear.
+const VOLUME_DRY: usize = 15;
+const VOLUME_OUT: usize = 21;
+
+/// The effects section and the volume pedal's gain, when the config has a section.
+struct Effects {
+    fx: fx::Fx,
+    volume: Option<Ramp>,
+}
+
+impl Effects {
+    fn new(cfg: &Config) -> Result<Option<Self>> {
+        Ok(fx::Fx::new(cfg, MAX_FRAMES)?.map(|fx| Effects { fx, volume: None }))
     }
+}
+
+/// The Rig bus's plugins. With an effects section, EXP B sits before its delay and reverb (the
+/// owner's choice), so what rang before the pedal came back rings on: amps, double and modulation →
+/// compressor, volume → delay, reverb → limiter. `key`: the clean guitar, for the ducking.
+fn bus_process(fx: &mut Option<Effects>, stage: &mut Stage, l: &mut [f32], r: &mut [f32], key: &[f32]) {
+    let Some(Effects { fx, volume }) = fx else { return stage.process(l, r) };
+    fx.front(l, r);
+    stage.process_to_volume(volume, l, r);
+    fx.tails(l, r, key);
+    stage.process_after_volume(l, r);
 }
 
 /// One instance on its audio thread: its input switch, its plugins, TONE3000, its tails.
@@ -434,7 +463,7 @@ impl jack::ProcessHandler for InstanceHandler {
 
 /// rigd-bus: the Rig bus's plugins, then the recorder's tap (Rig Print, DI, Record Print).
 struct BusHandler {
-    fx: Option<fx::Fx>,
+    fx: Option<Effects>,
     stage: Stage,
     in_l: jack::Port<jack::AudioIn>,
     in_r: jack::Port<jack::AudioIn>,
@@ -454,7 +483,7 @@ impl jack::ProcessHandler for BusHandler {
         let (stage, fx) = (&mut self.stage, &mut self.fx);
         self.midi.each(false, |m| {
             stage.midi(m);
-            if let Some(fx) = fx {
+            if let Some(Effects { fx, .. }) = fx {
                 fx.midi(m);
             }
         });
@@ -603,11 +632,11 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let mut stage = Stage::new(&host, &cfg.bus, verbose)?;
     status.watch(&mut stage);
     // A mistake in the config's `fx` costs the effects, never the rig.
-    let fx = fx::Fx::new(cfg, MAX_FRAMES).unwrap_or_else(|e| {
+    let fx = Effects::new(cfg).unwrap_or_else(|e| {
         eprintln!("rigd: no effects section: {e:#}");
         None
     });
-    status.fx = fx.as_ref().map(|f| f.mirror.clone());
+    status.fx = fx.as_ref().map(|f| f.fx.mirror.clone());
     let handler = BusHandler {
         fx,
         stage,
@@ -741,7 +770,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     let mut front = Stage::new(&host, &cfg.front, verbose)?;
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
     let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
-    let mut fx = fx::Fx::new(cfg, MAX_FRAMES)?;
+    let mut fx = Effects::new(cfg)?;
     let (chans, rate) = rig::read_wav(Path::new(di))?;
     anyhow::ensure!(rate == RATE, "{di}: {rate} Hz, the rig runs at 48 kHz");
     const LEAD_IN: usize = 36000;
@@ -752,17 +781,17 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
         plugin.idle(); // let the plugin finish loading its state
         std::thread::sleep(Duration::from_millis(10));
     }
-    let send = |e: &Event, front: &mut Stage, chain: &mut Chain, bus: &mut Stage, fx: &mut Option<fx::Fx>| match &e.what {
+    let send = |e: &Event, front: &mut Stage, chain: &mut Chain, bus: &mut Stage, fx: &mut Option<Effects>| match &e.what {
         What::Midi(m) => {
             front.midi(m);
             chain.midi(0, m);
             bus.midi(m);
-            if let Some(fx) = fx {
+            if let Some(Effects { fx, .. }) = fx {
                 fx.midi(m);
             }
         }
         What::Set(id, v) => {
-            if let Some(fx) = fx {
+            if let Some(Effects { fx, .. }) = fx {
                 fx.set(*id, *v);
             }
         }
@@ -844,4 +873,102 @@ fn fx_render(cfg: &Config, input: &str, out: &str, key: Option<&str>, midi: Vec<
     let peak = write_wav(out, &l, &r)?;
     println!("rendered {out} ({:.2} s, peak {peak:.1} dBFS)", l.len() as f32 / RATE as f32);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The session's volume stage (qtractor_rig.VOLUME), driven by EXP B's 14-bit CC 7.
+    fn volume() -> Option<Stage> {
+        let host = lv2::Host::new(RENDER_BLOCK).unwrap();
+        let cfg: SlotCfg = serde_json::from_value(json!({
+            "uri": "http://lsp-plug.in/plugins/lv2/slap_delay_stereo", "label": "Volume", "activated": true,
+            "params": {"15": 10.0, "16": 0.0, "17": 0.0, "18": 1.0, "19": 100.0, "20": 0.0, "21": 0.1},
+            "bindings": [{"port": 15, "kind": "cc14", "channel": 0, "cc": 7, "hook": true}],
+        })).unwrap();
+        let stage = Stage::new(&host, &[cfg], false).ok();
+        if stage.is_none() {
+            eprintln!("the LSP slap delay isn't installed: skipped");
+        }
+        stage
+    }
+
+    fn pedal(stage: &mut Stage, v: u16) {
+        stage.midi(&[0xB0, 7, (v >> 7) as u8]);
+        stage.midi(&[0xB0, 39, (v & 0x7F) as u8]);
+    }
+
+    fn rms_db(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).max(1e-24).log10() * 10.0
+    }
+
+    /// The bus over `x`, `at(stage, block)` before each block. -> the left side.
+    fn bus(fx: Option<fx::Fx>, x: &[f32], at: impl Fn(&mut Stage, usize)) -> Option<Vec<f32>> {
+        no_denormals();
+        let (mut fx, mut stage) = (fx.map(|fx| Effects { fx, volume: None }), volume()?);
+        let (mut l, mut r) = (x.to_vec(), x.to_vec());
+        for (i, (l, r)) in l.chunks_mut(RENDER_BLOCK).zip(r.chunks_mut(RENDER_BLOCK)).enumerate() {
+            at(&mut stage, i);
+            bus_process(&mut fx, &mut stage, l, r, &[]);
+        }
+        Some(l)
+    }
+
+    #[test]
+    fn heel_down_silences_the_guitar_and_the_tails_ring_on() {
+        let section = || fx::tests::section(json!([{"pc": 0, "delay": {"time": 400, "feedback": 0.6, "db": -6}, "reverb": {"ir": "room0", "db": -10}}]), &[1.5]);
+        let x = fx::bench::guitar(3 * RATE as usize);
+        let heel = 100; // the block the pedal comes back in, while the playing goes on
+        let after = (heel + 2) * RENDER_BLOCK;
+        let back = |s: &mut Stage, i: usize| if i == heel { pedal(s, 0) };
+        let Some(dry) = bus(None, &x, back) else { return };
+        println!("no section, heel down: {:.1} dB", rms_db(&dry[after..]));
+        assert!(dry[after..].iter().all(|v| v.abs() < 1e-6), "no section: the guitar is silent, as today");
+
+        // With the section: what's left is the tail, the same tail as if the playing had stopped.
+        let with = bus(Some(section()), &x, back).unwrap();
+        let mut stopped = x.clone();
+        stopped[heel * RENDER_BLOCK..].fill(0.0);
+        for i in 0..RENDER_BLOCK {
+            let at = heel * RENDER_BLOCK + i;
+            stopped[at] = x[at] * (1.0 - (i + 1) as f32 / RENDER_BLOCK as f32); // as the pedal's own line
+        }
+        let want = bus(Some(section()), &stopped, |_, _| {}).unwrap();
+        let half = RATE as usize / 2;
+        let levels: Vec<f32> = (0..3).map(|k| rms_db(&with[after + k * half..after + (k + 1) * half])).collect();
+        let diff: Vec<f32> = with[after..].iter().zip(&want[after..]).map(|(a, b)| a - b).collect();
+        println!("tails after the heel, each 0.5 s: {levels:.1?} dB; against the playing stopped: {:.1} dB", rms_db(&diff) - rms_db(&want[after..]));
+        assert!(levels[0] > -50.0 && levels[0] > levels[1] && levels[1] > levels[2]);
+        assert!(rms_db(&diff) < rms_db(&want[after..]) - 80.0);
+    }
+
+    #[test]
+    fn the_pedal_has_no_zipper() {
+        let x: Vec<f32> = (0..RATE as usize * 2).map(|i| 0.5 * (i as f32 * 220.0 * std::f32::consts::TAU / RATE as f32 % std::f32::consts::TAU).sin()).collect();
+        let corner = |y: &[f32]| y.windows(3).fold(0.0f32, |m, w| m.max((w[0] - 2.0 * w[1] + w[2]).abs())) / 0.5;
+        for (name, step) in [("still", 0i32), ("a sweep in 0.3 s", 570), ("heel to toe at once", 16383)] {
+            let Some(y) = bus(Some(fx::tests::section(json!([{"pc": 0}]), &[])), &x, |s, i| {
+                let v = if step == 0 { 16383 } else { (16383 - step * (i as i32 - 60)).clamp(0, 16383) };
+                pedal(s, v as u16);
+            }) else { return };
+            let c = 20.0 * corner(&y[20 * RENDER_BLOCK..]).log10();
+            println!("{name}: the sharpest corner {c:.1} dB");
+            assert!(c < -45.0, "{name}: it zips");
+        }
+    }
+
+    #[test]
+    fn the_pedal_keeps_the_sessions_law() {
+        let x = vec![0.25; RENDER_BLOCK * 8];
+        for v in [0u16, 1000, 5000, 8192, 12000, 16383] {
+            let set = |s: &mut Stage, i: usize| if i == 0 { pedal(s, v) };
+            let Some(plugin) = bus(None, &x, set) else { return };
+            let ours = bus(Some(fx::tests::section(json!([{"pc": 0}]), &[])), &x, set).unwrap();
+            let (a, b) = (plugin[x.len() - 1], ours[x.len() - 1]);
+            println!("pedal {v}: the plugin {a:.6}, with the section {b:.6}");
+            assert!((a - b).abs() < 1e-5);
+        }
+    }
 }

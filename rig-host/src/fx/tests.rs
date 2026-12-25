@@ -31,7 +31,7 @@ static COUNTING: Counting = Counting;
 const B: usize = 512;
 
 /// A section with these presets; `rooms`: noise rooms of these lengths (s), named room0, room1...
-fn section(presets: Value, rooms: &[f32]) -> Fx {
+pub(crate) fn section(presets: Value, rooms: &[f32]) -> Fx {
     let names: Vec<Value> = (0..rooms.len()).map(|i| json!({"name": format!("room{i}"), "file": ""})).collect();
     let c = config(json!({"start": 0, "presets": presets, "irs": names}));
     let irs = rooms.iter().map(|s| reverb::prepare(room(2, *s), 48000, *s).unwrap()).collect();

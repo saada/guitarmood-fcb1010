@@ -1,10 +1,10 @@
 //! The effects section: everything with a tail, a tempo or a stereo image, once, after the amps
-//! (docs/board-redesign.md, section 4). It runs in rigd-bus, before the bus's own plugins:
+//! (docs/board-redesign.md, section 4). It runs in rigd-bus, around the volume pedal: pulled back,
+//! EXP B silences the guitar and the tails ring on.
 //!
-//!   amps → level, low cut, mids → double → modulation ─┬────────────── dry ──────────────┬→ bus
-//!                                  (EXP B, optional) ─┤                                 │
-//!                                                      ├→ delay ─────────────────────────┤
-//!                                                      └→ (+ some delay) → reverb send ──┘
+//!   amps → level, low cut, mids → double → modulation → EXP B ─┬────────────── dry ─────────────┬→ limiter
+//!                                                              ├→ delay ────────────────────────┤
+//!                                                              └→ (+ some delay) → reverb send ─┘
 //!
 //! The guitar's own path is sample by sample: no added latency, and with a block off its samples
 //! pass untouched, bit for bit. The section never stops when an amp changes its preset. It follows
@@ -50,9 +50,6 @@ struct FxCfg {
     /// The Program Change the rig starts on (0-based), if it starts on one.
     #[serde(default)]
     start: Option<u8>,
-    /// EXP B's volume between the modulation and the tails, so a swell rings on (decision D4).
-    #[serde(default)]
-    volume_before_tails: bool,
 }
 
 fn channel() -> u8 {
@@ -78,7 +75,6 @@ pub struct Fx {
     by_pc: [Option<u8>; 128],
     cc: [i8; 128],
     irs: usize,
-    pub volume_before_tails: bool,
 
     pcs: [Option<u8>; 2],
     selector: bool,
@@ -195,7 +191,7 @@ impl Fx {
         let mirror = Mirror { preset: AtomicU32::new(NO_PRESET), lead: AtomicBool::new(false), values: std::array::from_fn(|_| AtomicU32::new(0)) };
         Ok(Fx {
             channel: fx.channel, ccs: cfg.ccs.clone(), amps: [ch(Role::Heavy).unwrap_or(0), ch(Role::Clean).unwrap_or(1)],
-            bank, by_pc, cc: cc_table(), irs: irs.len(), volume_before_tails: fx.volume_before_tails,
+            bank, by_pc, cc: cc_table(), irs: irs.len(),
             pcs: [fx.start; 2], selector: false, tuner: false, lead: false, reload: true, fine: None, s: defaults(), dirty: true,
             mirror: Arc::new(mirror),
             level: Lin::new(1.0), low_cut: Filter::new(Cut::Low, true), mid: Mid::default(),
@@ -436,4 +432,4 @@ pub fn table() -> Value {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
