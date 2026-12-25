@@ -12,18 +12,18 @@ UiModal {
     readonly property var st: remote ? remote.state : ({})
     readonly property bool on: !!st.on
 
-    title: "PHONE REMOTE"
+    title: "Phone remote"
     subtitle: on ? (st.clients > 0 ? (st.clients === 1 ? "1 phone connected" : st.clients + " phones connected")
                                     : "Scan the code with the phone's camera, on the same Wi-Fi")
-                 : "Practice from your phone, at the pedalboard"
-    accent: on ? Ui.c.green : Ui.c.selection
+                 : ""
+    accent: on ? Ui.c.green : Ui.c.accent
     maxWidth: 620
     fitContent: true
     dismissOnScrim: true
     footerText: st.error || ""
     footerTone: "bad"
     actions: [
-        UiButton { text: remoteCard.on ? "ON · turn off" : "OFF · turn on"; checked: remoteCard.on; tone: remoteCard.on ? "good" : "neutral"
+        UiButton { text: remoteCard.on ? "Turn off" : "Turn on"; icon: "phone"; primary: !remoteCard.on
                    action: true; onClicked: remote.setOn(!remoteCard.on) }
     ]
 
@@ -40,7 +40,7 @@ UiModal {
         role: "body"
         wrapMode: Text.Wrap
         elide: Text.ElideNone
-        text: "Drive Practice from your phone at the pedalboard: start and stop it, the speed, the Section, the click and trainer, the last pass's score, and your Takes (hear them on the phone, keep or delete them).\n\nON shows a code to scan. It works on this Wi-Fi only, and only with the code."
+        text: "Start, stop and slow down practice from your phone, and hear, keep or delete your Takes. It works on this Wi-Fi only."
     }
 
     GridLayout {  // the code, and under it (beside it on a short, wide window) its URL and the warning
@@ -86,7 +86,7 @@ UiModal {
             spacing: Ui.gapS
             UiText {
                 Layout.fillWidth: true
-                role: "caption"
+                role: "body"
                 horizontalAlignment: parent.parent.columns > 1 ? Text.AlignLeft : Text.AlignHCenter
                 wrapMode: Text.WrapAnywhere
                 elide: Text.ElideNone
@@ -99,7 +99,7 @@ UiModal {
                 horizontalAlignment: parent.parent.columns > 1 ? Text.AlignLeft : Text.AlignHCenter
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
-                text: "Anyone with this code can run Practice: OFF ends it, and the next ON makes a new one."
+                text: "Anyone with this code can run practice. Turning it off ends the code."
             }
         }
     }

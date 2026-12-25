@@ -4,7 +4,7 @@ import QtQuick
 // Works on opacity and a Translate only, so layout and the audit see the final place from the start.
 //   UiButton { FxEnter { order: index } }
 // It plays when its parent first shows and each time the parent comes back into view (a page opened again); play() plays it by
-// hand. The parent takes clicks and keys from the first frame. The parent's own opacity binding is put back when it's done
+// hand; enabled: false keeps it still. The parent takes clicks and keys from the first frame. The parent's own opacity binding is put back when it's done
 // (don't add it to an item with a Behavior on opacity: the two would fight).
 Item {
     id: root
@@ -52,7 +52,7 @@ Item {
         onStopped: d.t = 1
     }
     function look() {
-        const here = !!parent && parent.visible
+        const here = enabled && !!parent && parent.visible
         if (here && !d.seen) play()
         d.seen = here
     }

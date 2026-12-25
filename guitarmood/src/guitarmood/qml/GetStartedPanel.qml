@@ -1,13 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
 
-// SETUP as a sheet (? or F1, the footer chip, and the first launch): SetupView.qml's one checklist, from a
+// SETUP as a sheet (? or F1, and the first launch): SetupView.qml's one checklist, from a
 // new laptop to a first scored pass and a kept Take (onboarding.py, D70; one list since audit #13). A
 // step's button opens the panel where it's done (and closes this one); every step ticks itself from
 // what GuitarMood finds, and any step can be skipped.
 //
 // On the responsive primitives (qml/README-UI.md): a UiModal with the count and a progress bar under the
-// title, the body the SetupView (which picks one pane or two by its own width), hiding the footer chip in
+// title, the body the SetupView (which picks one pane or two by its own width), hiding the reminder in
 // the footer, so it never scrolls away.
 UiModal {
     id: panel
@@ -15,10 +15,8 @@ UiModal {
     readonly property var gs: getStarted
     signal open(string action)
 
-    title: "SETUP"
-    subtitle: (panel.gs ? panel.gs.done + " of " + panel.gs.total + " done"
-                          + (panel.gs.skipped ? " · " + panel.gs.skipped + " skipped" : "") + " · " : "")
-              + "to play, to learn and to film: each step ticks itself"
+    title: "Setup"
+    subtitle: panel.gs ? panel.gs.done + " of " + panel.gs.total + " done" : ""
     accent: panel.gs && panel.gs.complete ? Ui.c.green : Ui.c.accent
     maxWidth: 1180
     scrollBody: false
@@ -27,19 +25,11 @@ UiModal {
         if (visible) view.reset()
     }
 
-    // the footer chip: hide it for good once done, or hide and show it before
-    footerText: !panel.gs || Ui.short ? ""  // a short window: the button says it
-              : panel.gs.complete ? (panel.gs.dismissed ? "The footer chip stays hidden for good. ? or F1 opens SETUP again."
-                                    : "Every step is done or skipped. Hide the footer chip for good, and it stays gone even if a step un-ticks later.")
-              : panel.gs.dismissed ? "The footer chip is hidden. ? or F1 still opens SETUP."
-              : "Know your way around already? Hide the footer chip; ? or F1 still opens SETUP."
-    footerInline: true
+    // the reminder dot on the mode bar's gear: hide it for good once done, or hide and show it before
     actions: [
         UiButton {
             visible: !!panel.gs && !(panel.gs.complete && panel.gs.dismissed)
-            text: !panel.gs ? "" : panel.gs.complete ? "HIDE THE CHIP FOR GOOD" : panel.gs.dismissed ? "SHOW THE CHIP" : "HIDE THE CHIP"
-            primary: !!panel.gs && panel.gs.complete
-            tone: panel.gs && panel.gs.complete ? "good" : "neutral"
+            text: !panel.gs ? "" : panel.gs.complete ? "Hide the reminder for good" : panel.gs.dismissed ? "Show the reminder" : "Hide the reminder"
             action: true
             onClicked: panel.gs.complete ? panel.gs.setDismissed(true) : panel.gs.setDismissed(!panel.gs.dismissed)
         }
@@ -50,11 +40,12 @@ UiModal {
             height: Math.max(4, Ui.dp(6))
             radius: height / 2
             color: Ui.c.lighter_background
-            Rectangle {
-                width: panel.gs && panel.gs.total ? parent.width * panel.gs.done / panel.gs.total : 0
-                height: parent.height; radius: parent.radius
+            clip: true
+            Rectangle {  // slides in from the left, so a step done moves it (its size stays the track's)
+                width: parent.width; height: parent.height; radius: parent.radius
+                x: panel.gs && panel.gs.total ? -parent.width * (1 - panel.gs.done / panel.gs.total) : -parent.width
                 color: panel.gs && panel.gs.complete ? Ui.c.green : Ui.c.accent
-                Behavior on width { NumberAnimation { duration: 240 } }
+                Behavior on x { enabled: Fx.on && panel.visible; NumberAnimation { duration: Fx.swap; easing.type: Fx.out } }
             }
         }
     ]

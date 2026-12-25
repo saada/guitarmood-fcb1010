@@ -11,8 +11,7 @@ UiModal {
     readonly property var d: typeof doctor !== "undefined" ? doctor : null
     signal openPanel(string name)
 
-    title: "DOCTOR"
-    subtitle: "One cause, one fix: from the rig, the audio graph, USB, the pedal and the rig's journal"
+    title: "Doctor"
     maxWidth: 1100
     scrollBody: false
     accent: !d ? Ui.c.accent : d.level === "stop" ? Ui.c.red : d.level === "warn" ? Ui.c.orange : Ui.c.green

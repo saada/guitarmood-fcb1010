@@ -4,8 +4,8 @@ import QtQuick
 // default, so a long name gets "…" instead of spilling out of its box (give it a width: a
 // Layout.fillWidth, an anchors pair or a width binding).
 //
-//   UiText { role: "title"; text: "HISTORY" }
-//   UiText { role: "caption"; tone: "warn"; text: "⚠ 2 drops"; Layout.fillWidth: true }
+//   UiText { role: "title"; text: "History" }
+//   UiText { role: "caption"; tone: "warn"; text: "2 drops"; Layout.fillWidth: true }
 //   UiText { role: "body"; wrapMode: Text.WordWrap; Layout.fillWidth: true; text: longHelp }
 //
 // roles: caption | label (CAPS, bold, tracked) | body | bodyLarge | title | headline | display
