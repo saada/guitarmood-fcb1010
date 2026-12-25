@@ -118,6 +118,7 @@ class Highway(QObject):
     viewChanged = Signal()
     resultsChanged = Signal()
     optionsChanged = Signal()
+    speedChanged = Signal()
 
     def __init__(self, live=None, act=None, load=None, store=None, notes_for=None, max_level=None, clock=time.monotonic,
                  parent=None):
@@ -146,6 +147,7 @@ class Highway(QObject):
         self._last_t = None
         self._passes = 0
         self._wait = False
+        self.on_speed = None     # GIG: (steps of 5 %) -> its run's speed; else Practice's own slower / faster
         self._pinned = False
         self._ends = False       # the live bridge says when a pass ends (passEnded): no guessing
         self._live_pass = None   # the pass number its judgements carry
@@ -266,6 +268,37 @@ class Highway(QObject):
             return env not in ("", "0", "false")
         return bool(self._saved.get("reduced_motion", False))
 
+    @Property(float, notify=optionsChanged)
+    def bars(self):
+        """How many bars the lanes show ahead of the line, as the owner zoomed them; 0: the view picks (D116)."""
+        try:
+            return max(0.0, min(16.0, float(self._saved.get("bars") or 0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @Slot(float)
+    def setBars(self, n):
+        self._saved["bars"] = float(n)
+        self._write()
+        self.optionsChanged.emit()
+
+    @Property(float, notify=speedChanged)
+    def speed(self):
+        return float(self._view.get("speed") or 1.0)
+
+    @Slot(int)
+    def nudgeSpeed(self, steps):
+        """Slower or faster by 5 % a step, while it plays."""
+        if self.on_speed is not None:
+            self.on_speed(int(steps))
+        elif steps:
+            self.act("faster" if steps > 0 else "slower", "")
+
+    def set_speed(self, speed):
+        """The record's speed moved mid-song (GIG): the gems stay as they are."""
+        self._view["speed"] = float(speed)
+        self.speedChanged.emit()
+
     @Slot()
     def refresh(self):
         """Read the Section again (a new Section, loop, speed or tab), and rebuild the gems."""
@@ -279,6 +312,7 @@ class Highway(QObject):
         self._view, self._expect = self.compute(self._raw, self.level)
         self._pass, self._seen, self._last_t = [], set(), None
         self.viewChanged.emit()
+        self.speedChanged.emit()
 
     def adopt(self, raw, built):
         """A view built off the UI thread by compute() (GIG's whole song, D110): shown as _build would."""
@@ -286,6 +320,7 @@ class Highway(QObject):
         self._view, self._expect = built
         self._pass, self._seen, self._last_t = [], set(), None
         self.viewChanged.emit()
+        self.speedChanged.emit()
 
     def compute(self, r, level):
         """The gems and the grid for a Section map at a level: (view, the ids a pass expects). Pure: any thread."""

@@ -19,6 +19,26 @@ os.environ["RIG_HOST"] = "rigd"
 TESTS = Path(__file__).resolve().parent
 
 
+def _quiet():
+    import sys
+    if (root := str(TESTS.parents[1])) not in sys.path:
+        sys.path.append(root)
+    import quiet
+    return quiet
+
+
+def pytest_sessionstart(session):
+    """More than one file of tests never starts while the rig runs (quiet.py, D116)."""
+    many = any(not Path(a.split("::")[0]).is_file() for a in session.config.args)
+    if many and not hasattr(session.config, "workerinput") and _quiet().live():
+        pytest.exit(_quiet().why("The test suite"), returncode=3)
+
+
+def pytest_runtest_setup(item):
+    if hasattr(item.config, "workerinput"):  # a parallel run: each worker waits while the rig is up
+        _quiet().hold("Tests")
+
+
 def pytest_xdist_auto_num_workers(config):
     """pyproject's `-n auto` (D98): the whole suite on half the cores (at most 8; the rig and other
     work keep the rest). A file or a test named on the command line runs in-process, where starting

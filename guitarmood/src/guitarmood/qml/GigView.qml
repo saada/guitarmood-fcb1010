@@ -99,16 +99,9 @@ Item {
             UiText { role: "caption"; height: Ui.touch; visible: Ui.level >= 1; text: "SW2 −  SW3 +" }
             Item { width: Ui.gapM; height: 1 }
             UiText { role: "label"; height: Ui.touch; text: "SPEED" }
-            Repeater {
-                model: [100, 90, 80, 70, 60, 50]  // gig.SPEEDS
-                UiButton {
-                    required property var modelData
-                    size: "s"; tone: "orange"
-                    text: modelData + " %"
-                    checked: root.s.speed === modelData
-                    onClicked: gig.setSpeed(modelData)
-                }
-            }
+            UiButton { size: "s"; text: "−"; enabled: root.s.speed > root.s.speedMin; Accessible.name: "Slower"; onClicked: gig.nudgeSpeed(-1) }
+            UiText { role: "bodyLarge"; height: Ui.touch; font.bold: true; color: Ui.c.bright_foreground; text: root.s.speed + " %" }
+            UiButton { size: "s"; text: "+"; enabled: root.s.speed < root.s.speedTop; Accessible.name: "Faster"; onClicked: gig.nudgeSpeed(1) }
             UiText { role: "caption"; height: Ui.touch; visible: Ui.level >= 1; text: "SW4" }
         }
         Flow {  // the record's tuning against the rig's pitch shift, and where its tab comes from
@@ -327,7 +320,8 @@ Item {
                          color: Ui.c.foreground; text: root.s.card ? root.s.card.title : "" }
                 UiChip { size: "s"; visible: !!root.s.guessed && Ui.width >= 900; text: "AUTO · GUESSED"; tone: "warn"; filled: true }
                 UiChip { size: "s"; text: "LEVEL " + root.s.level + (Ui.width >= 1100 ? " · " + (root.s.levelName || "") : ""); tone: "magic"; filled: true }
-                UiChip { size: "s"; text: root.s.speed + " %"; tone: "info"; visible: Ui.width >= 700 }
+                UiChip { size: "s"; text: "SCORED AT " + root.s.slowest + " %"; tone: "info"
+                         visible: Ui.width >= 900 && root.s.slowest !== root.s.speed }  // slowed down on the way: said
                 UiButton { objectName: "gigPause"; size: "s"; visible: Ui.height >= 700; text: root.phase === "paused" ? "▶ RESUME" : "PAUSE"
                            hint: Ui.width >= 1100 ? "SW1" : ""; onClicked: gig.togglePause() }
                 UiButton { size: "s"; text: "RESTART"; hint: Ui.width >= 1100 ? "SW4" : ""; visible: Ui.width >= 760 && Ui.height >= 700; onClicked: gig.restart() }

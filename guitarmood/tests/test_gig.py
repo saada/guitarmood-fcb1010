@@ -286,7 +286,7 @@ def test_pause_quit_and_restart_keep_no_record(qapp, tmp_path):
     assert json.loads((tmp_path / "gig/records.json").read_text())["prefs"] == {"level": 2, "speed": 90}
 
 
-def test_the_level_and_speed_are_fixed_while_a_song_plays(qapp, tmp_path):
+def test_the_level_is_fixed_and_the_speed_follows_the_owner_while_a_song_plays(qapp, tmp_path):
     from fake_live import FakeLive, gig_log
     view = synth_view(40)
     gig, hwy, _ = make_gig(tmp_path, view)
@@ -297,7 +297,12 @@ def test_the_level_and_speed_are_fixed_while_a_song_plays(qapp, tmp_path):
     gig.setLevel(5)
     gig.setSpeed(60)
     gig.nextSong()
-    assert gig.state["level"] == 3 and gig.state["speed"] == 100 and gig.state["phase"] == "playing"
+    assert gig.state["level"] == 3 and gig.state["speed"] == 60 and gig.state["phase"] == "playing"
+    assert gig._run.speed == 0.6 and gig._player.speed == 0.6 and hwy.speed == 0.6  # judge, record and lanes together
+    hwy.nudgeSpeed(1)  # the lanes' own + (D116)
+    assert gig.state["speed"] == 65 and gig._run.speed == 0.65
+    gig.setSpeed(500)
+    assert gig.state["speed"] == 120
     gig._stop_watch()
     gig.quit()
 
@@ -343,9 +348,23 @@ def test_the_sounds_are_ours_short_and_at_the_cue_level():
         assert 0.1 < dur <= most
 
 
+def test_a_song_slowed_on_the_way_scores_at_its_slowest(qapp, tmp_path):
+    from fake_live import FakeLive, gig_log
+    view = synth_view(40)
+    gig, hwy, _ = make_gig(tmp_path, view)
+    gig.demo(FakeLive(gig_log(view, None)))
+    gig._countTimer.stop()
+    gig._go()
+    gig.setSpeed(70)
+    gig.setSpeed(100)
+    gig._stop_watch()
+    gig._final()
+    assert gig.state["result"]["speed"] == 70 and gig.state["speed"] == 100
+
+
 def test_the_count_in_is_one_file_at_the_songs_tempo(tmp_path):
     name = g.count_in_file(0.5, tmp_path)
-    assert name == "gig-count-500" and (tmp_path / f"{name}.flac").is_file()
+    assert name == "gig-count-wood-0-500" and (tmp_path / f"{name}.flac").is_file()
     assert g.count_in_file(0.5, tmp_path) == name  # made once
     assert abs(g.beat_period(synth_view()) - 0.5) < 1e-6
 

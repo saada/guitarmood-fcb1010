@@ -332,7 +332,8 @@ progress, recap, since, finished_s, message, how}`; slots `done(how)`, `stopNow(
 read from 2 m: a lane per string of the song's own tuning (the tab's `tuning`, 6 or 7 strings; B standard
 only when the tab names none), highest on top as NOTES draws its tab, in NOTES' string colours, a gem per
 note with its fret in big type and its technique (h, p, b, /, ~, pm…) as a badge, a sustain's tail, a chord's notes in one
-bracket, a quick repeat of the same fret as a dot, bar lines (numbered under the lanes) and beat ticks,
+bracket, a quick repeat of the same fret smaller and outlined with its number (a dot only where a number can't fit), what to play
+now ringed, what's played faded, shaded bars (numbered under the lanes) and a line on every beat,
 the hand's positions as boxes above the lanes ("7–10", coming in ahead of the line), and in the
 heads-up row the hand now → next, the last note in words ("LATE 24 ms ▸", "PLAYED 7 · WANTED 5",
 "MISSED 5 ON A"), the streak and the live accuracy with a meter. After each pass **ResultsCard.qml**
@@ -352,7 +353,8 @@ Root API:
 | `speed` | the record's speed 0..1 (default: the Section's, from the model) |
 | `reducedMotion` | colours and words only, no pulses, rings, sparks or slides (default: `highway.reducedMotion`) |
 | `showResults` | the card after each pass (default true) |
-| `zoom` | 1 = the default density (the view already zooms a dense part until its tightest tenth keeps apart) |
+| `barsWanted` | the zoom: bars from the line to the right edge (default: the model's `bars`, kept in highway.json; 0 = two bars, one where the notes are too tight). − / +, the wheel, a pinch (D116) |
+| tools row | SPEED − / + (keys `,` `.`; `model.nudgeSpeed`), SHOW n BARS (`-` `=`), METRONOME (`M`; the `metronome` context property, metronome_bridge.py): the same in LEARN and GIG |
 | `backdrop` | a fill under it all, when it's mounted over another view |
 | `homeButton` | a ◂ HOME button in its controls, sending `close()` (LEARN's stage sets it: its own row steps aside) |
 | `game`, `gameBar` | GIG (D110): the run's score state for the heads-up row, and a Component that stands in for the chips line (the song, level, speed, progress, PAUSE/RESTART/QUIT), so a game's page above the lanes is LEARN's height |

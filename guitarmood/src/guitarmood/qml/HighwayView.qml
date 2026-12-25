@@ -3,7 +3,7 @@ import QtQuick.Layouts
 
 // LEARN's note highway: the Section's notes coming toward a line, read from 2 m with both hands on the
 // seven-string. Seven string lanes drawn as NOTES draws its tab (high e on top, low B at the bottom, the
-// same string colours), each note a gem with its fret in big type, a sustain's tail, a chord's notes
+// same string colours), each note a solid gem with its fret in big type, a sustain's tail, a chord's notes
 // held by one bracket, a quick repeat of the same fret as a small dot, bar lines numbered, beat ticks,
 // the hand's position ahead ("FRETS 7–10"), and the line where a note should be played.
 //
@@ -19,7 +19,7 @@ import QtQuick.Layouts
 //   feed      the live bridge (default: the `live` context property; tests pass FakeLive)
 //   model     the highway bridge (default: the `highway` context property, highway_bridge.Highway)
 //   speed     the record's speed, 0..1 (default: the Section's, from the model)
-//   reducedMotion, showResults (the card after each pass), zoom (1 = the default density), backdrop
+//   reducedMotion, showResults (the card after each pass), backdrop; barsWanted (the zoom, in bars; 0 picks)
 //   homeButton  a ◂ HOME button in its controls, sending close() (Main.qml's stage: its own row steps aside)
 //   signal openPanel(string name)    "tab" (NOTES), "options" (practice options)
 //   signal close()                   back to where it was mounted from (LEARN's home)
@@ -31,10 +31,13 @@ Item {
     property var feed: typeof live !== "undefined" ? live : null
     property var model: typeof highway !== "undefined" ? highway : null
     readonly property var v: model && model.view ? model.view : ({})
-    property real speed: v.speed > 0 ? v.speed : 1
+    property real speed: model && model.speed > 0 ? model.speed : v.speed > 0 ? v.speed : 1
     property bool reducedMotion: !!model && !!model.reducedMotion
     property bool showResults: true
-    property real zoom: 1
+    // zoom, in bars ahead of the line (D116): the owner's (− / +, the wheel, a pinch), kept by the model; 0: picked here
+    readonly property var barSteps: [0.5, 1, 1.5, 2, 3, 4, 6, 8]
+    property real barsWanted: model && model.bars > 0 ? model.bars : 0
+    readonly property var met: typeof metronome !== "undefined" ? metronome : null
     property color backdrop: "transparent"  // a fill under it all, when it's mounted over another view
     property bool homeButton: false
     // GIG (D110): {scoreText, mult, streak, toNext, nextMult} puts the score and the multiplier in the heads-up
@@ -114,15 +117,49 @@ Item {
     readonly property int nameLen: Math.max(1, ...(names || []).map(n => String(n).length))
     readonly property real namesW: Math.round(Math.max(Ui.label * 1.6, laneH * 0.55, nameLen * namePx * 0.62 + Ui.gapS + Ui.gapXs + 2))
     readonly property real hitX: Math.round(namesW + Math.max(gemH * 1.2, (lanes.width - namesW) * 0.16))
-    // how far ahead the line shows: 2.6 s at full speed, shorter at a slow one so the notes spread out
-    // (the wall time ahead stays ~2.6-2.9 s); a dense part zooms in until its tightest tenth keeps apart
-    readonly property real aheadS: 2.6 * Math.max(0.55, speed)
-    readonly property real basePps: Math.max(1, (lanes.width - hitX) / aheadS)
-    readonly property real pps: Math.min(basePps * 2.2, Math.max(basePps, gemH * 1.12 / Math.max(0.04, v.dense || 1))) * zoom
-    readonly property real aheadVis: (lanes.width - hitX) / pps
-    readonly property real behindVis: hitX / pps
+    // the scale is musical: so many bars from the line to the right edge, whatever the speed, so a slower record
+    // spreads nothing out and moves slower. Unset: two bars, or one where the notes come too tightly for two
+    readonly property real barS: {
+        const bs = v.barStarts || [], n = bs.length - 1, beats = v.beats || []
+        const mid = (l, k) => { const d = []; for (let i = 0; i < k; i++) d.push(l[i + 1] - l[i]); d.sort((x, y) => x - y); return d[d.length >> 1] }
+        const s = n > 0 ? mid(bs, Math.min(n, 64)) : beats.length > 1 ? 4 * mid(beats, Math.min(beats.length - 1, 64)) : 2
+        return Math.max(0.6, Math.min(8, s))
+    }
+    readonly property real roadW: Math.max(1, lanes.width - hitX)
+    readonly property real barsAuto: Math.max(0.05, v.dense || 1) * roadW / (2 * barS) >= gemH * 0.5 ? 2 : 1
+    readonly property real barsShown: barsWanted > 0 ? barsWanted : barsAuto
+    readonly property real ppsAim: roadW / (barsShown * barS)
+    property real pps: ppsAim
+    Behavior on pps { enabled: !hw.reducedMotion && hw.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    readonly property real aheadVis: roadW / ppsAim
+    readonly property real behindVis: hitX / ppsAim
+    onBarsShownChanged: rewindow()
+    function zoomBy(d) {  // d > 0: more bars
+        let i = 0
+        while (i < barSteps.length - 1 && barSteps[i] < barsShown - 0.01) i++
+        const to = barSteps[Math.max(0, Math.min(barSteps.length - 1, i + d))]
+        if (model && to !== barsShown) model.setBars(to)
+    }
+    function barsWord(n) { return n === 0.5 ? "½" : n === 1.5 ? "1½" : String(n) }
+    // the tempo heard here: the beats round the line, at the record's speed
+    property int bpm: 0
+    function bpmAt(t) {
+        const bs = v.beats || []
+        if (bs.length < 2) return 0
+        let a = 0, b = bs.length
+        while (a < b) { const m = (a + b) >> 1; if (bs[m] < t) a = m + 1; else b = m }
+        const d = []
+        for (let i = Math.max(0, a - 3); i < Math.min(bs.length - 1, a + 4); i++) d.push(bs[i + 1] - bs[i])
+        d.sort((x, y) => x - y)
+        return d.length ? Math.round(60 / d[d.length >> 1] * speed) : 0
+    }
+    onSpeedChanged: bpm = bpmAt(now)
+
+    // one gem size for the song, from its tightest runs at this zoom: numbers all alike are quicker to read
+    readonly property real gemW: Math.max(Math.round(Ui.label * 1.7), Math.min(gemH * 1.12, Math.max(0.05, v.dense || 1) * ppsAim * 0.92))
+    readonly property real gemTall: Math.min(gemH, Math.max(gemW * 1.5, Math.ceil(Ui.minFont * 1.45)))
     function laneY(s) { return laneH * (s - 0.5) }
-    function fretPx(digits, w, h) { return Math.max(Ui.minFont, Math.floor(Math.min(h * 0.68, (w - Math.max(2, h * 0.12)) / (0.62 * digits)))) }
+    function fretPx(digits, w, h) { return Math.max(Ui.minFont, Math.floor(Math.min(h * 0.74, (w - Math.max(2, h * 0.12)) / (0.62 * digits)))) }
 
     // ---- the window of gems near the line: appended ahead, dropped behind, twice a second of song time
     readonly property var gemsAll: v.notes || []
@@ -156,7 +193,23 @@ Item {
         cLo = cHi = lowerBound(chordsAll, t - behindVis - 1)
         fill()
         posTick()
+        findNext()
     }
+    function rewindow() {  // another zoom: the same moment and verdicts, more or fewer gems
+        gems.clear(); chordModel.clear()
+        gLo = gHi = lowerBound(gemsAll, now - behindVis - 4)
+        cLo = cHi = lowerBound(chordsAll, now - behindVis - 1)
+        fill()
+        posTick()
+    }
+    // the notes to play now: the first asked for from the line on. They're ringed; what's before them steps back
+    property real nextT: -1e9
+    function findNext() {
+        const from = now - 0.07 * speed
+        for (let i = lowerBound(gemsAll, from); i < gemsAll.length; i++) if (gemsAll[i].req && !verdicts[i]) { nextT = gemsAll[i].t; return }
+        nextT = 1e9
+    }
+    onNowChanged: if (now - 0.07 * speed > nextT) findNext()
     function fill() {
         const a = now - behindVis - 0.6, b = now + aheadVis + 1.2
         while (gems.count > 0 && gLo < gemsAll.length && gemsAll[gLo].t + gemsAll[gLo].d < a) { gems.remove(0); gLo++ }
@@ -184,6 +237,7 @@ Item {
         const vs = verdicts
         vs[gi] = e
         lastJudgedT = e.t
+        if (e.t >= nextT - 0.012) findNext()
         if (gi >= gLo && gi < gHi) {
             gems.setProperty(gi - gLo, "dt", e.dt_ms !== null && e.dt_ms !== undefined ? Number(e.dt_ms) : 0)
             gems.setProperty(gi - gLo, "vd", String(e.verdict))
@@ -233,6 +287,7 @@ Item {
         onRunningChanged: if (!running) hw.waiting = false
     }
     function posTick() {
+        bpm = bpmAt(now)
         let k = -1
         for (let i = 0; i < handsAll.length; i++) { if (handsAll[i].t0 <= now + 0.05) k = i; else break }
         handNow = k >= 0 && now <= handsAll[k].t1 + 0.6 ? handsAll[k] : null
@@ -338,7 +393,7 @@ Item {
                       : hw.lastCall.verdict === "wrong" ? (hw.lastCall.played ? "PLAYED " + hw.lastCall.played + " · WANTED " + hw.lastCall.f : "WRONG NOTE · WANTED " + hw.lastCall.f)
                       : "MISSED " + hw.lastCall.f + " ON " + hw.names[hw.lastCall.s - 1]
                 color: hw.waiting ? Ui.c.cyan : !hw.lastCall ? Ui.c.dark_foreground : hw.markHue[hw.lastCall.verdict] || Ui.c.foreground
-                opacity: fresh || hw.waiting ? 1 : 0.55
+                opacity: fresh || hw.waiting ? 1 : 0.8
                 Behavior on opacity { enabled: !hw.reducedMotion; NumberAnimation { duration: 400 } }
                 Timer { id: calloutTimer; interval: 1400; onTriggered: callout.fresh = false }
                 Connections { target: hw; function onStampChanged() { callout.fresh = true; calloutTimer.restart() } }
@@ -450,9 +505,9 @@ Item {
         visible: chips.visible && hw.width >= Ui.dp(700) && hw.controls
         UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "◂"; text: "HOME"; hint: Ui.level >= 2 ? "Esc" : ""
                    Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
-        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "−"; Accessible.name: "Fewer notes (level down)"
+        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "FEWER NOTES"; Accessible.name: "Fewer notes (level down)"
                    enabled: (hw.v.level || 1) > 1; onClicked: hw.model.setLevel((hw.v.level || 1) - 1) }
-        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "+"; Accessible.name: "More notes (level up)"
+        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "MORE NOTES"; Accessible.name: "More notes (level up)"
                    enabled: (hw.v.level || 1) < hw.v.maxLevel; onClicked: hw.model.setLevel((hw.v.level || 1) + 1) }
         UiButton { size: "s"; text: "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
                    Accessible.name: "Wait mode: the record waits for each note"
@@ -463,7 +518,8 @@ Item {
     // ---------------------------------------------------------------- the highway
     Item {
         id: road
-        anchors { left: parent.left; right: parent.right; top: chips.visible ? chips.bottom : hud.bottom; bottom: parent.bottom
+        anchors { left: parent.left; right: parent.right; top: chips.visible ? chips.bottom : hud.bottom
+                  bottom: tools.visible ? tools.top : parent.bottom; bottomMargin: tools.visible ? Ui.gapXs : 0
                   topMargin: Math.max(2, Ui.gapXs / 2) }
 
         Rectangle {  // the road's bed
@@ -505,6 +561,16 @@ Item {
             }
         }
 
+        UiText {  // the box the hand is in began off the left edge: its frets, held at the edge
+            visible: !!hw.handNow && (hw.handNow.t0 - hw.now) * hw.pps + hw.hitX < hw.namesW
+            x: hw.namesW + Ui.gapS; y: ribbon.y + (ribbon.height - height) / 2
+            width: Math.max(implicitWidth, 1)
+            role: "label"; elide: Text.ElideNone
+            font.pixelSize: Math.max(Ui.minFont, Math.round(ribbon.height * 0.53))
+            text: hw.frets(hw.handNow)
+            color: Ui.c.yellow
+        }
+
         // the bar numbers, under the lanes at each bar line
         Item {
             id: barRow
@@ -522,8 +588,9 @@ Item {
                         width: Math.max(implicitWidth, 1)
                         y: (barRow.height - height) / 2
                         role: "label"; elide: Text.ElideNone
+                        font.pixelSize: Math.max(Ui.minFont, Math.round(barRow.height * 0.62))
                         text: modelData.n
-                        color: Ui.c.dark_foreground
+                        color: Ui.c.light_foreground
                     }
                 }
             }
@@ -548,7 +615,7 @@ Item {
                     x: hw.namesW; width: lanes.width - hw.namesW
                     y: hw.laneY(index + 1) - height / 2
                     height: Math.max(1, Math.round(hw.gauge[index] * Ui.scale))
-                    color: Qt.alpha(hw.hues[index], 0.38)
+                    color: Qt.alpha(hw.hues[index], 0.30)
                 }
             }
             Repeater {  // the string names
@@ -565,6 +632,27 @@ Item {
                 }
             }
 
+            // the line: where a note is played. Under the gems, so it never crosses a number; a note lights its string there
+            Rectangle {
+                x: hw.namesW; width: hw.hitX - hw.namesW; height: lanes.height
+                color: Qt.alpha(Ui.c.background, 0.55)  // the past, a shade back
+            }
+            Rectangle {
+                id: line
+                x: hw.hitX - width / 2
+                width: Math.max(3, 3 * Ui.line); height: lanes.height
+                color: Ui.c.bright_foreground
+                opacity: 0.85
+            }
+            Repeater {  // where the line meets each string
+                model: hw.strings
+                Rectangle {
+                    required property int index
+                    width: Math.max(8, Math.round(hw.laneH * 0.13)); height: width; radius: width / 2
+                    x: hw.hitX - width / 2; y: hw.laneY(index + 1) - height / 2
+                    color: hw.hues[index]
+                }
+            }
             Item {  // the moving part: everything at its song time, the strip slides under the line
                 id: tape
                 x: hw.namesW; width: lanes.width - hw.namesW; height: lanes.height
@@ -582,13 +670,25 @@ Item {
                         height: tape.height
                         color: Qt.alpha(Ui.c.cyan, 0.05)
                     }
-                    Repeater {  // the beat ticks: short marks at the road's edges
-                        model: hw.v.beats || []
-                        Item {
+                    Repeater {  // the bars: every other one a shade lighter, so a bar is seen as a block
+                        model: hw.v.barLines || []
+                        Rectangle {
                             required property var modelData
-                            x: (modelData - hw.t0) * hw.pps
-                            Rectangle { y: 0; width: Math.max(1, Ui.line); height: hw.laneH * 0.32; color: Ui.c.muted; opacity: 0.7 }
-                            Rectangle { y: tape.height - height; width: Math.max(1, Ui.line); height: hw.laneH * 0.32; color: Ui.c.muted; opacity: 0.7 }
+                            required property int index
+                            readonly property var after: (hw.v.barLines || [])[index + 1]
+                            visible: index % 2 === 1
+                            x: (modelData.t - hw.t0) * hw.pps
+                            width: ((after ? after.t : hw.v.to || modelData.t) - modelData.t) * hw.pps; height: tape.height
+                            color: Qt.alpha(Ui.c.foreground, 0.045)
+                        }
+                    }
+                    Repeater {  // the beats: a line through every string, so a note is seen on it or off it
+                        model: hw.v.beats || []
+                        Rectangle {
+                            required property var modelData
+                            x: (modelData - hw.t0) * hw.pps - width / 2
+                            width: Math.max(1, Ui.line); height: tape.height
+                            color: Qt.alpha(Ui.c.foreground, 0.16)
                         }
                     }
                     Repeater {  // the bar lines
@@ -596,8 +696,8 @@ Item {
                         Rectangle {
                             required property var modelData
                             x: (modelData.t - hw.t0) * hw.pps - width / 2
-                            width: Math.max(2, 2 * Ui.line); height: tape.height
-                            color: Ui.c.muted; opacity: 0.8
+                            width: Math.max(3, 3 * Ui.line); height: tape.height
+                            color: Qt.alpha(Ui.c.foreground, 0.5)
                         }
                     }
                     Repeater {  // a chord's bracket: its notes read as one shape
@@ -622,14 +722,6 @@ Item {
                 }
             }
 
-            // the line: where a note is played, one target ring per string that lights on a hit
-            Rectangle {
-                id: line
-                x: hw.hitX - width / 2
-                width: Math.max(3, 3 * Ui.line); height: lanes.height
-                color: Ui.c.bright_foreground
-                opacity: 0.85
-            }
             Repeater {
                 id: targets
                 model: hw.strings
@@ -642,16 +734,10 @@ Item {
                         if (hw.reducedMotion) { still.restart(); return }
                         burst.restart()
                     }
-                    Rectangle {  // the target: where this string's gem lands
-                        x: -width / 2; y: -height / 2
-                        width: hw.gemH * 1.06; height: width; radius: width * 0.3
-                        color: "transparent"
-                        border.width: Math.max(2, 2 * Ui.line); border.color: Qt.alpha(hw.hues[target.index], 0.55)
-                    }
                     Rectangle {
                         id: ringFlash
                         x: -width / 2; y: -height / 2
-                        width: hw.gemH * 1.06; height: width; radius: width * 0.3
+                        width: hw.gemW * 1.12; height: hw.gemTall * 1.12; radius: Math.min(width, height) * 0.3
                         color: "#009E73"
                         opacity: 0
                     }
@@ -682,6 +768,100 @@ Item {
             }
         }
 
+    }
+
+    // ---------------------------------------------------------------- the tools: speed, zoom, the metronome
+    component Step: Row {  // − value +
+        id: step
+        property string label: ""
+        property string value: ""
+        property string less: ""
+        property string more: ""
+        property bool canLess: true
+        property bool canMore: true
+        property string widest: value
+        signal moved(int d)
+        spacing: Ui.gapXs
+        UiText { visible: hw.width >= Ui.dp(980); width: Math.max(1, implicitWidth); height: Ui.touch; verticalAlignment: Text.AlignVCenter
+                 role: "label"; elide: Text.ElideNone; color: Ui.c.light_foreground; text: step.label; rightPadding: Ui.gapXs }
+        UiButton { text: "−"; enabled: step.canLess; Accessible.name: step.less; onClicked: step.moved(-1) }
+        Item {
+            width: wide.width; height: Ui.touch
+            TextMetrics { id: wide; font: val.font; text: step.widest }
+            UiText { id: val; anchors.centerIn: parent; width: Math.max(1, implicitWidth); role: "bodyLarge"; elide: Text.ElideNone
+                     font.bold: true; color: Ui.c.bright_foreground; text: step.value }
+        }
+        UiButton { text: "+"; enabled: step.canMore; Accessible.name: step.more; onClicked: step.moved(1) }
+    }
+    Row {
+        id: tools
+        objectName: "highwayTools"
+        visible: hw.height >= Ui.dp(400) && hw.width >= Ui.dp(620) && !hw.cardOpen
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
+        spacing: hw.width >= Ui.dp(980) ? Ui.gapL : Ui.gapM
+        Step {
+            objectName: "speedStep"
+            label: "SPEED"; value: Math.round(hw.speed * 100) + " %"; widest: "100 %"
+            less: "Slower"; more: "Faster"
+            canLess: hw.speed > 0.505; canMore: hw.speed < 1.195
+            onMoved: d => hw.model.nudgeSpeed(d)
+        }
+        Step {
+            objectName: "zoomStep"
+            label: "SHOW"; value: hw.barsWord(hw.barsShown) + (hw.barsShown > 1 ? " BARS" : " BAR"); widest: "1½ BARS"
+            less: "Zoom in: fewer bars"; more: "Zoom out: more bars"
+            canLess: hw.barsShown > hw.barSteps[0]; canMore: hw.barsShown < hw.barSteps[hw.barSteps.length - 1]
+            onMoved: d => hw.zoomBy(d)
+        }
+        Row {
+            spacing: Ui.gapXs
+            visible: !!hw.met
+            UiButton {
+                objectName: "metronomeButton"
+                tone: "warn"; checked: !!hw.met && hw.met.on
+                text: (hw.width >= Ui.dp(820) ? "METRONOME " : "") + (hw.bpm > 0 ? hw.bpm + " BPM" : hw.width >= Ui.dp(820) ? "" : "CLICK")
+                Accessible.name: "Metronome, " + hw.bpm + " beats per minute"
+                onClicked: hw.met.toggle()
+            }
+            UiButton {  // its sound, one press to the next
+                visible: !!hw.met && hw.met.on && hw.width >= Ui.dp(1080)
+                readonly property var all: hw.met ? hw.met.sounds : []
+                readonly property int at: all.findIndex(x => x.key === hw.met.sound)
+                text: at >= 0 ? all[at].word : ""
+                Accessible.name: "Metronome sound: " + text + ". Press for the next one"
+                onClicked: hw.met.setSound(all[(at + 1) % all.length].key)
+            }
+            Step {
+                visible: !!hw.met && hw.met.on && hw.width >= Ui.dp(1080)
+                label: "LEVEL"; value: hw.met ? String(hw.met.level) : ""
+                less: "Metronome quieter"; more: "Metronome louder"
+                canLess: !!hw.met && hw.met.level > 1; canMore: !!hw.met && hw.met.level < hw.met.levels
+                onMoved: d => hw.met.setLevel(hw.met.level + d)
+            }
+        }
+    }
+    Shortcut { sequence: "-"; enabled: hw.visible; onActivated: hw.zoomBy(1) }
+    Shortcut { sequences: ["=", "+"]; enabled: hw.visible; onActivated: hw.zoomBy(-1) }
+    Shortcut { sequence: ","; enabled: hw.visible && !!hw.model; onActivated: hw.model.nudgeSpeed(-1) }
+    Shortcut { sequence: "."; enabled: hw.visible && !!hw.model; onActivated: hw.model.nudgeSpeed(1) }
+    Shortcut { sequence: "M"; enabled: hw.visible && !!hw.met; onActivated: hw.met.toggle() }
+    WheelHandler {  // the wheel or two fingers over the lanes: up is closer
+        parent: road
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        property real sum: 0
+        onWheel: e => {
+            sum += e.angleDelta.y
+            if (Math.abs(sum) >= 120) { hw.zoomBy(sum > 0 ? -1 : 1); sum = 0 }
+        }
+    }
+    PinchHandler {
+        parent: road; target: null
+        property real from: 1
+        onActiveChanged: from = 1
+        onActiveScaleChanged: {
+            if (activeScale > from * 1.3) { hw.zoomBy(-1); from = activeScale }
+            else if (activeScale < from / 1.3) { hw.zoomBy(1); from = activeScale }
+        }
     }
 
     // the card: over the lanes when they hold it, else over the whole view (a short window)
@@ -728,22 +908,29 @@ Item {
         required property string vd
         required property real dt
         readonly property color hue: hw.hues[s - 1]
-        readonly property real h: rep ? Math.round(hw.gemH * 0.42) : req ? hw.gemH : Math.max(Math.round(hw.gemH * 0.78), Math.ceil(Ui.minFont * 1.45))
+        readonly property bool next: req && !vd && Math.abs(t - hw.nextT) < 0.012   // play this one now
+        readonly property bool past: !!vd || t < hw.nextT - 0.012 && t < hw.now
+        // solid: a note to play. Outlined: the same fret again (its number stays, smaller), or one this level leaves out
+        readonly property bool solid: req && !rep && !vd
         readonly property int digits: String(f).length
-        readonly property real fit: Math.round(Math.max(h * (digits > 1 ? 0.86 : 0.7), Math.min(h * (digits > 1 ? 1.25 : 1), room * hw.pps * 0.9)))
-        readonly property real w: rep ? h : Math.max(fit, digits * 0.62 * Ui.minFont + 4)
+        readonly property real k: rep || !req ? 0.74 : 1
+        readonly property real fit: Math.max(digits * 0.62 * Ui.minFont + 4, Math.min(hw.gemW, room * hw.ppsAim * 0.94))
+        readonly property bool dot: rep && room * hw.ppsAim < digits * 0.62 * Ui.minFont + 4   // no room for its number
+        readonly property real h: dot ? Math.max(6, Math.round(hw.gemH * 0.2)) : Math.round(Math.max(hw.gemTall * k, Math.ceil(Ui.minFont * 1.45)))
+        readonly property real w: dot ? Math.max(4, Math.min(h, room * hw.ppsAim * 0.7)) : Math.round(Math.max(digits * 0.62 * Ui.minFont + 4, fit * (rep || !req ? 0.84 : 1)))
         readonly property color mark: vd ? hw.markHue[vd] : "transparent"
+        readonly property color ink: 0.299 * hue.r + 0.587 * hue.g + 0.114 * hue.b > 0.5 ? "#0b0b10" : "#ffffff"
         x: (t - hw.t0) * hw.pps
         y: hw.laneY(s)
-        z: req ? 2 : 1
-        opacity: vd === "miss" ? 0.3 : req ? 1 : 0.5
+        z: next ? 3 : req ? 2 : 1
+        opacity: vd === "miss" ? 0.3 : past ? 0.5 : req ? 1 : 0.45
         Behavior on opacity { enabled: !hw.reducedMotion; NumberAnimation { duration: 260 } }
 
         Rectangle {  // the sustain's tail
-            visible: g.d * hw.pps > g.w * 0.75
+            visible: !g.dot && g.d * hw.pps > g.w * 0.75
             x: 0; y: -height / 2
-            width: g.d * hw.pps; height: Math.max(4, Math.round(g.h * 0.24)); radius: height / 2
-            color: Qt.alpha(g.vd ? g.mark : g.hue, g.req ? 0.42 : 0.2)
+            width: g.d * hw.pps; height: Math.max(4, Math.round(hw.gemTall * 0.26)); radius: height / 2
+            color: Qt.alpha(g.vd ? g.mark : g.hue, g.req ? 0.5 : 0.2)
         }
         Rectangle {  // early / late: a tick on the side it was played
             visible: g.vd === "early" || g.vd === "late"
@@ -757,20 +944,20 @@ Item {
             x: -g.w / 2; y: -g.h / 2 + (g.vd === "miss" && !hw.reducedMotion ? g.h * 0.22 : 0)
             Behavior on y { enabled: !hw.reducedMotion; NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
             width: g.w; height: g.h
-            radius: g.rep ? g.h / 2 : Math.round(g.h * 0.3)
-            color: g.vd === "hit" ? g.mark : g.vd === "wrong" ? Qt.alpha(g.mark, 0.85)
-                 : g.req ? Qt.tint(Ui.c.darker_background, Qt.alpha(g.hue, 0.22)) : "transparent"
-            border.width: Math.max(2, Math.round((g.req ? 0.075 : 0.05) * hw.gemH))
-            border.color: g.vd ? g.mark : Qt.alpha(g.hue, g.req ? 1 : 0.6)
+            radius: g.dot ? g.w / 2 : Math.round(Math.min(g.w, g.h) * 0.24)
+            color: g.dot ? (g.vd ? g.mark : g.hue) : g.solid ? g.hue
+                 : Qt.tint(Ui.c.darker_background, Qt.alpha(g.vd ? g.mark : g.hue, g.vd ? 0.35 : g.req ? 0.2 : 0))
+            border.width: g.dot ? 0 : g.next ? Math.max(3, Math.round(hw.gemTall * 0.07)) : g.solid ? 0 : Math.max(2, Math.round(hw.gemTall * 0.045))
+            border.color: g.vd ? g.mark : g.next ? Ui.c.bright_foreground : Qt.alpha(g.hue, g.req ? 0.9 : 0.6)
             Text {
                 id: digit
                 objectName: "gemFret"
                 anchors.centerIn: parent
-                visible: !g.rep
+                visible: !g.dot
                 text: g.f
                 font.family: Ui.font; font.bold: true
                 font.pixelSize: hw.fretPx(g.digits, g.w, g.h)
-                color: g.vd === "hit" || g.vd === "wrong" ? "#ffffff" : g.req ? Ui.c.bright_foreground : Ui.c.foreground
+                color: g.solid ? g.ink : g.req ? Ui.c.bright_foreground : Ui.c.foreground
             }
             Rectangle {  // wrong: a slash through it
                 visible: g.vd === "wrong"
@@ -783,7 +970,7 @@ Item {
         }
         Rectangle {  // its technique (hammer-on h, pull-off p, bend b, slide /, vibrato ~, palm mute pm…), as tab writes it
             objectName: "gemTech"
-            visible: g.tech !== "" && !g.rep
+            visible: g.tech !== "" && !g.dot && hw.gemTall >= Ui.minFont * 2
             x: g.w / 2 - width * 0.45; y: -g.h / 2 - height * 0.55
             width: Math.max(height, techText.implicitWidth + Math.max(4, height * 0.3)); height: Math.max(Ui.minFont + 4, Math.round(g.h * 0.42))
             radius: height / 2
