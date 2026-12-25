@@ -5,7 +5,8 @@ song, no rig, no sound. Run by test_gig_qml in its own process (a QGuiApplicatio
   python qml_gig.py small                    a page that starts with no width at all, then gets one
   python qml_gig.py games                    a round's answers and the end screen
   python qml_gig.py shots DIR WxH            stills of the moments between: the score counting, the stars landing, a burst
-  python qml_gig.py bench WxH                ms a frame while a busy run plays (offscreen, the software rasteriser's cost in it)
+  python qml_gig.py bench WxH [run|end]      ms a frame while a busy run plays, or the results do (offscreen: the software rasterizer's cost
+                                             is in it; QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl for the GPU's path)
 Everything takes --still: Fx.off, so every screen is in its final state at once.
 """
 
@@ -23,6 +24,7 @@ sys.path[:0] = [str(HERE / "fixtures"), str(HERE), str(HERE.parent / "src")]
 os.environ["QT_QPA_PLATFORM"] = "offscreen"  # set, not setdefault: the desktop session exports its own, and a test never opens a window there
 os.environ.pop("QT_SCALE_FACTOR", None)
 os.environ["GUITARMOOD_NO_RIG"] = "1"
+os.environ.setdefault("QSG_RENDER_LOOP", "basic")
 TMP = Path(tempfile.mkdtemp(prefix="gm-gig-"))
 os.environ["GUITARMOOD_MINIGAMES"] = str(TMP / "games.json")
 
@@ -345,27 +347,42 @@ def shots(folder, size):
     return w, {"shots": sorted(p.name for p in out.glob(f"*-{size[0]}x{size[1]}.png"))}
 
 
-def bench(size, seconds=6.0):
-    """A run with 8 notes a second judged, 1 in 14 missed: frames drawn, and this process's CPU ms for each."""
+def bench(size, what="run", seconds=6.0):
+    """What a frame costs while things move. run: 8 notes a second judged, 1 in 14 missed (the score rolling, the × growing and
+    breaking, over the lanes). end: a new record's results from the first frame, the score counting, the stars, the burst.
+    ms: a frame's own time, from its sync to its swap (one thread: QSG_RENDER_LOOP=basic)."""
     w = World("gig", size)
     w.run()
     w.go()
     w.wait(400)
-    frames = [0]
-    w.win.frameSwapped.connect(lambda: frames.__setitem__(0, frames[0] + 1))
+    if what == "end":
+        seconds = 3.0
+        w.gig.records.offer({"song": w.gig.state["song"], "level": w.gig.state["level"], "speed": 100, "source": "file",
+                             "score": 900, "stars": 2, "accuracy": 55, "bestStreak": 9, "judged": 40, "counts": {}, "partial": False})
+        w.play(*["hit"] * 40)
+        w.wait(600)
+        w.gig.finishNow()
+    ms, began = [], [0.0]
+    w.win.beforeSynchronizing.connect(lambda: began.__setitem__(0, time.perf_counter()))
+    w.win.frameSwapped.connect(lambda: ms.append(1000 * (time.perf_counter() - began[0])))
     c0, t0, k = time.process_time(), time.monotonic(), 0
-    w.judge.at(0.0, True)
+    if what == "run":
+        w.judge.at(0.0, True)
     while (t := time.monotonic() - t0) < seconds:
-        w.judge.at(t)
-        if t * 8 > k:
-            k += 1
-            try:
-                w.play("miss" if k % 14 == 0 else "hit")
-            except StopIteration:
-                pass
+        if what == "run":
+            w.judge.at(t)
+            if t * 8 > k:
+                k += 1
+                try:
+                    w.play("miss" if k % 14 == 0 else "hit")
+                except StopIteration:
+                    pass
         w.wait(30)
     cpu = time.process_time() - c0
-    return w, {"size": list(size), "frames": frames[0], "fps": round(frames[0] / seconds, 1), "cpu_ms_per_frame": round(1000 * cpu / max(1, frames[0]), 2),
+    ms.sort()
+    at = lambda q: round(ms[min(len(ms) - 1, int(q * len(ms)))], 2) if ms else None  # noqa: E731
+    return w, {"size": list(size), "what": what, "phase": w.gig.state["phase"], "frames": len(ms), "fps": round(len(ms) / seconds, 1),
+               "ms_median": at(0.5), "ms_p95": at(0.95), "ms_max": at(1), "cpu_ms_per_frame": round(1000 * cpu / max(1, len(ms)), 2),
                "cpu_pct": round(100 * cpu / seconds, 1), "rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}
 
 
@@ -375,7 +392,7 @@ if __name__ == "__main__":
     wh = lambda s: tuple(map(int, s.split("x")))  # noqa: E731
     world, result = {"gig": lambda: gig_events(still), "games": lambda: games_events(still), "small": lambda: small(still),
                      "gameshots": lambda: game_shots(args[1], wh(args[2])), "shots": lambda: shots(args[1], wh(args[2])),
-                     "bench": lambda: bench(wh(args[1]))}[args[0]]()
+                     "bench": lambda: bench(wh(args[1]), *args[2:3])}[args[0]]()
     result["errors"] = world.errors
     print(json.dumps(result))
     sys.stdout.flush()

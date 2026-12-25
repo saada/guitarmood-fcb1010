@@ -43,13 +43,6 @@ Item {
     function clock(sec) { const m = Math.floor(sec / 60); const x = Math.round(sec % 60); return m + ":" + (x < 10 ? "0" : "") + x }
     function group(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ",") }  // gig.group()
 
-    FxBackdrop {  // the lamp over the menu and the end; a song playing has the lanes and nothing behind them
-        anchors.fill: parent
-        visible: !root.running
-        hue: root.phase !== "done" ? stageArt.hue : root.s.result && root.s.result.newRecord ? Ui.c.yellow : Ui.c.orange  // the song chosen lights the stage
-        energy: root.phase === "done" ? 0.7 : 0.4
-    }
-
     // ------------------------------------------------------------------ the songs
     Shortcut { sequences: ["Return", "Enter"]; enabled: listPage.visible && root.phase === "list"; onActivated: gig.start() }
     Shortcut { sequence: "Right"; enabled: listPage.visible; onActivated: gig.nextSong() }

@@ -33,14 +33,6 @@ UiModal {
     subtitle: phase === "card" ? (info.rule || "") : ""
     readonly property color hue: tint.hue
     MiniGameArt { id: tint; visible: false; game: view.g.game || "hunt" }  // (its hue)
-    FxBackdrop {  // the game's own light on its screen; none under a round
-        parent: view.card
-        z: -1
-        anchors.fill: parent
-        visible: view.phase === "card" || view.phase === "end"
-        hue: view.phase === "end" && view.end.newBest ? Ui.c.yellow : view.hue
-        energy: view.phase === "end" ? 0.7 : 0.4
-    }
     page: true
     scrollBody: false
     accent: phase === "pick" ? Ui.c.accent : hue
