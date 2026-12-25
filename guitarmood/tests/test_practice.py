@@ -526,10 +526,12 @@ def test_guitarmoods_metronome_replaces_the_click_mixed_into_the_player(section,
     monkeypatch.setattr(practice.pc, "cached_grid", lambda *a, **k: {"steady": True, "beats": [], "stem_lag": 0.0})
     p = make(section)
     p.press("practice")
+    drain(p)
     made = len(FakePlayer.made)
     assert p.press("click", "on") == "Click on"
     assert p.press("click-sound", "bell") == "Metronome: bell"
     assert p.press("click-level", 9) == "Metronome level 5"
-    assert len(FakePlayer.made) == made
+    drain(p)
+    assert len(FakePlayer.made) == made == 1
     assert p.click_lag() == 0.0
     p.close()
