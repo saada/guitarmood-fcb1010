@@ -228,7 +228,7 @@ class Studio(QObject):
             try:  # the guitar stem may be the only broken file: the song alone still draws
                 p = {**studio.peaks(record, guitar=os.devnull), "note": NO_GUITAR_WAVE}
             except Exception:  # noqa: BLE001
-                p = {"error": NO_WAVE}
+                p = {"error": NO_WAVE, "peaks": [], "guitar": [], "duration": 0}
         self._peaks.emit(song_id, p)
         if song_id not in self._gains:
             try:

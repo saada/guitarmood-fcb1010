@@ -142,6 +142,32 @@ def some_takes(folder):
             a_take(folder, 1, job={"state": "failed", "progress": 0, "note": "the disk was full"})]
 
 
+def a_short(**kw):
+    """What takes_bridge.short_view() hands the SHORT preview, a Short the check found a problem in."""
+    def c(label, level, **k):
+        return {"label": label, "level": level, "detail": "", "fix": "", "fix_kind": "", "button": "", "set": "", "angle": "", **k}
+    found = [c("The wide camera froze", "fail", fix="Render again without the wide camera", fix_kind="render_without", angle="wide"),
+             c("The guitar clipped", "warn", fix="Turn the input gain down a notch and film it again"), c("Loudness", "ok")]
+    return {"dir": "/x/take-3", "name": "Unison", "take": 3, "short": "/x/3.mp4", "thumb": "", "youtube": None, "job": None, "checking": False, "uploading": "",
+            "qc": {"ok": False, "stale": False, "passed": 1, "problems": ["The wide camera froze"], "warnings": ["The guitar clipped"], "checks": found},
+            "meta": {"title": "Unison", "description": "", "tags": "guitar"}, "meta_error": "", "edited": False, "skip": [], "shots": [],
+            "options": {"cut": "hook", "tab": True, "cuts": False}, "cut": {}, "test_cuts": None, **kw}
+
+
+def songs():
+    keys = ["imported", "backing", "sections", "practicing", "ready", "filmed", "rendered", "checked", "uploaded", "public"]
+
+    def one(id_, title, lane, kind, label, why, enabled=True):
+        return {"id": id_, "title": title, "artist": "Dream Theater - Topic", "cover": "", "lane": lane, "stage": keys[lane],
+                "stages": [{"key": k, "title": k.upper(), "done": i <= lane, "note": ""} for i, k in enumerate(keys)],
+                "next": {"kind": kind, "label": label, "why": why, "enabled": enabled, "song": id_}}
+    cards = [one("a", "As I Am", 5, "render", "RENDER THE SHORT", "Filmed and kept: render it into a Short."),
+             one("b", "Panic Attack", 3, "practise", "PRACTICE SOLO AT 80 %", "Solo: 1 of 3 clean at 100 %."),
+             one("c", "Hysteria", 1, "wait", "BACKING QUEUED", "Nothing to do: it's automatic.", False)]
+    return {"songs": cards, "next": {**cards[0]["next"], "title": "As I Am"}, "counts": {},
+            "lanes": [{"key": k, "title": k.upper(), "count": sum(c["stage"] == k for c in cards)} for k in keys]}
+
+
 def scenes(folder):
     """{name: (QML file, {context property: values to put})}"""
     def film(*a, **kw):
@@ -163,6 +189,8 @@ def scenes(folder):
         "film-failed": film(session("failed", [], 1, message="The recorder didn't start: the disk is full")),
         "takes": ("TakesPanel", {"takes": {"state": takes_state(some_takes(folder))}}),
         "takes-none": ("TakesPanel", {"takes": {"state": takes_state()}}),
+        "short": ("TakesPanel", {"takes": {"state": takes_state(some_takes(folder), short=a_short(), youtube={"signed_in": True, "client_secret": True, "channel": ""})}}),
+        "pipeline": ("PipelinePanel", {"pipeline": {"data": songs()}}),
         "cameras-none": ("CamerasPanel", {}), "drops-none": ("DropsPanel", {}), "pipeline-none": ("PipelinePanel", {}),
         "studio-none": st(), "studio-broken": st(songs=[song], song={**song, "sections": [], "backings": {}, "suggested": {}},
                                                wave={"id": "a", "rate": 20, "duration": 260.0, "peaks": [], "error": "This song's sound can't be read."}),
@@ -188,7 +216,7 @@ def world():
         "studio": bridge({"open": (), "close": (), "toggle": (), "selectSong": (s,), "addSong": (s,), "playFrom": (f,), "playRange": (f, f), "setSource": (s,),
                           "askClaude": (s,), "cancelAsk": (), "queueBacking": (s,), "cancelBacking": (s,), "deleteSection": (s,), "setSectionSound": (s, s),
                           "setSectionPitch": (s, i), "clearSectionPitch": (s,), "saveSection": (v,), "snap": (f,), "place": (f,)},
-                         songs=[], song={}, wave={"id": "", "rate": 20, "duration": 0, "peaks": []}, grid={"id": "", "state": "none"},
+                         songs=[], song={"id": ""}, wave={"id": "", "rate": 20, "duration": 0, "peaks": []}, grid={"id": "", "state": "none"},
                          play={"playing": False, "pos": 0.0, "source": "song"}, ask={}, message="", startSection=""),
     }
 
@@ -234,13 +262,13 @@ Window {{
     def wait(self, ms):
         QTest.qWait(ms)
 
-    def items(self):
+    def items(self, under=()):  # what's on screen (under: only in that item, a sheet over the rest)
         def walk(it):
             for c in it.childItems():
                 if c.isVisible() and c.opacity() > 0.02:
                     yield c
                     yield from walk(c)
-        return walk(self.win.contentItem())
+        return walk(under[0] if under else self.win.contentItem())
 
     def named(self, name):
         return [i for i in self.items() if i.objectName() == name]
@@ -249,7 +277,16 @@ Window {{
         return [i.property("text") for i in self.items() if i.inherits("QQuickText") and i.property("text")]
 
     def buttons(self):
-        return {i.property("text") or i.property("icon"): i for i in self.items() if i.metaObject().className().startswith("UiButton_")}
+        return {i.property("text") or i.property("icon"): i for i in self.all_buttons()}
+
+    def all_buttons(self, under=()):
+        def is_button(i):  # a UiButton, or a component made from one
+            m = i.metaObject()
+            while m:
+                if m.className().startswith("UiButton_"):
+                    return True
+                m = m.superClass()
+        return [i for i in self.items(under) if is_button(i)]
 
     def click(self, item):
         p = item.mapToScene(QPointF(item.width() / 2, item.height() / 2))
@@ -298,6 +335,120 @@ def bench(scene, size, n=60):
     print(json.dumps({"scene": scene, "size": size, "still": still, "state_tick": ticking, "idle_frames_per_s": len(swaps) / 2}))
 
 
+def events():
+    """What a person sees and what their clicks do, for test_film_ui.py: {fact: value}."""
+    out = {"errors": [], "primaries": {}, "dotted": {}}
+    size = "1440x900"
+
+    def look(s, name):
+        s.scene(name)
+        s.wait(60)
+        out["primaries"][name] = [b.property("text") for b in s.all_buttons(s.named("shortPreview")[:1]) if b.property("primary")]
+        out["dotted"][name] = [t for t in s.texts() if " · " in t and "UPLOAD" not in t]
+
+    def close(s):
+        out["errors"] += [e for e in s.errors if "of null" not in e]
+        s.win.close()
+
+    def lamps(s):
+        return sum(s.panel.property("lit") > i for i in range(len(s.fakes["filming"].values["state"]["checks"])))
+
+    # FILM IT, still: everything is in place at once, and each state has one main action
+    s = Stage("film-ready", size)
+    out["lit_off"] = lamps(s)
+    for name in s.scenes:
+        if name.startswith("film-"):
+            look(s, name)
+    s.scene("film-fix")
+    s.click(s.buttons()["Start filming"])
+    out["start_when_broken"] = s.take_calls("filming")
+    s.scene("film-ready")
+    s.wait(30)
+    s.click(s.buttons()["Start filming"])
+    s.scene("film-recording")
+    s.wait(30)
+    s.click(s.buttons()["Stop filming"])
+    s.scene("film-kept")
+    s.wait(30)
+    s.click(s.buttons()["Open in TAKES"])
+    out["film_calls"] = s.take_calls("filming")
+    s.scene("film-kept")
+    s.wait(30)
+    out["kept"] = {"word": s.named("filmWord")[0].property("text"), "scores": [i.property("text") for i in s.named("filmScore")],
+                   "selected": [bool(i.property("selected")) for i in s.named("filmTake")]}
+    close(s)
+
+    # FILM IT, moving: the lamps take turns once, the cards live on as the state ticks, and REC is still
+    s = Stage("film-ready", size, motion=True)
+    out["lit_early"] = s.panel.property("lit")
+    s.wait(1500)
+    out["lit_late"] = s.panel.property("lit")
+    s.scene("film-ready")
+    out["lit_tick"] = s.panel.property("lit")
+    s.scene("film-recording")
+    s.wait(1200)
+    for i in s.named("filmTake"):
+        i.setProperty("mark", True)
+    s.scene("film-recording")
+    s.wait(100)
+    out["cards_live_on"] = [bool(i.property("mark")) for i in s.named("filmTake")]
+    swaps = []
+    s.win.afterRendering.connect(lambda: swaps.append(1), Qt.DirectConnection)
+    s.wait(1000)
+    out["rec_idle_frames"] = len(swaps)
+    s.scene("film-kept")
+    s.wait(1500)
+    out["score_after_motion"] = s.named("filmScore")[1].property("text")
+    close(s)
+
+    # TAKES: rare actions a press away, DELETE asks first
+    s = Stage("takes", size)
+    look(s, "takes")
+    out["before_more"] = [b for b in s.buttons() if b in ("Delete", "Render again", "Hear its sound")]
+    card = next(c for c in s.named("takeCard") if c.property("selected"))
+    out["keeper_step"] = next(b.property("text") for b in s.named("takeStep") if b.property("primary"))
+    turn = s.named("takeTurn")[s.named("takeCard").index(card)]
+    s.click(turn)
+    s.click(s.buttons()["Delete"])
+    out["delete_first"] = s.take_calls("takes")
+    s.fakes["takes"].put(state={"confirm": "/x/take-4", "message": "DELETE again to delete this Take for good (its Short too)"})
+    s.wait(30)
+    out["delete_asks"] = [b for b in s.buttons() if b.startswith("Delete")] + [t for t in s.texts() if "for good (" in t]
+    s.click(s.buttons()["Delete for good"])
+    out["delete_second"] = s.take_calls("takes")
+    s.click(next(b for b in s.named("takeTurn") if b.property("text") == "Back"))
+    out["delete_back"] = s.take_calls("takes")
+    look(s, "takes-none")
+    close(s)
+    s = Stage("takes", size, motion=True)
+    s.wait(1500)
+    swaps2 = []
+    s.win.afterRendering.connect(lambda: swaps2.append(1), Qt.DirectConnection)
+    s.wait(1000)
+    out["takes_idle_frames"] = len(swaps2)
+    close(s)
+
+    # SHORT: nothing goes up without a press, and a Short with problems asks again
+    s = Stage("short", size)
+    look(s, "short")
+    out["short_texts"] = s.texts()
+    s.click(s.buttons()["UPLOAD · PRIVATE"])
+    s.fakes["takes"].put(state={"upload_confirm": "/x/take-3", "message": "Upload anyway? It goes up private either way."})
+    s.wait(30)
+    out["confirm_buttons"] = sorted(b for b in s.buttons() if b in ("UPLOAD · PRIVATE", "UPLOAD ANYWAY · PRIVATE", "CANCEL"))
+    s.click(s.buttons()["CANCEL"])
+    s.click(s.buttons()["UPLOAD ANYWAY · PRIVATE"])
+    out["upload_calls"] = [c for c in s.take_calls("takes") if "pload" in c[0]]
+    close(s)
+
+    for name in ("pipeline", "pipeline-none", "studio-none", "studio-broken", "cameras-none", "drops-none"):
+        s = Stage(name, size)
+        look(s, name)
+        out[name] = s.texts()
+        close(s)
+    print(json.dumps(out))
+
+
 if __name__ == "__main__":
     app = QGuiApplication(sys.argv[:1])
     mode, *rest = sys.argv[1:]
@@ -305,3 +456,5 @@ if __name__ == "__main__":
         snap(*rest[:3], at=int(rest[rest.index("--at") + 1]) if "--at" in rest else None)
     elif mode == "bench":
         bench(*rest[:2])
+    elif mode == "events":
+        events()

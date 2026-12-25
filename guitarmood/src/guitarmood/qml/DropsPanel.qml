@@ -105,7 +105,7 @@ UiModal {
                               + (row.modelData.length ? " (" + row.modelData.length + ")" : "")
                     }
                     UiText { Layout.fillWidth: true; visible: row.modelData.clues.length > 0; wrapMode: Text.WordWrap
-                             text: row.modelData.clues.length ? "Likely " + row.modelData.clues[0] : "" }
+                             text: { const c = row.modelData.clues[0] || ""; return c.indexOf("no clear cause") === 0 ? "N" + c.slice(1) : c ? "Likely " + c : "" } }
                     UiText { Layout.fillWidth: true; visible: Ui.narrow; text: row.modelData.when }
                     Repeater {  // opened: the other clues, the devices a hub took with it, what was running
                         model: !row.open ? [] : row.modelData.clues.slice(1).map(function (c) { return "Or " + c }).concat(row.modelData.parts || [])

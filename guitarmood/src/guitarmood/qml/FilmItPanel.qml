@@ -35,16 +35,17 @@ UiModal {
 
     // the checks light up one by one, once per opening and Section: only their lamps wait, never the words or the button
     property int lit: 0
-    property bool rolled: false
+    property string rolledFor: "-"  // the Section they've had their turn for ("-": none yet)
     function roll() {
         if (!checks.length) { lit = 0; return }
-        if (rolled || Fx.off || !visible) { rolled = rolled || visible; if (!rolling.running) lit = checks.length; return }
-        rolled = true; lit = 0; rolling.restart()
+        const had = rolledFor === (st.section || "")
+        if (visible) rolledFor = st.section || ""
+        if (had || Fx.off || !visible) { if (!rolling.running) lit = checks.length; return }
+        lit = 0; rolling.restart()
     }
     onChecksChanged: roll()
-    onVisibleChanged: { if (!visible) { rolling.stop(); rolled = false } else roll() }
+    onVisibleChanged: { if (!visible) { rolling.stop(); rolledFor = "-" } else roll() }
     readonly property string section: st.section || ""
-    onSectionChanged: rolled = false
     Timer { id: rolling; interval: 2 * Fx.stagger; repeat: true
             onTriggered: { panel.lit++; if (panel.lit >= panel.checks.length) stop() } }
     Connections { target: Fx; function onOffChanged() { if (Fx.off) { rolling.stop(); panel.lit = panel.checks.length } } }
@@ -86,11 +87,11 @@ UiModal {
     footerInline: true
     readonly property string headline: v.can_start ? "Ready to film" : v.fails + " to fix first"
     actions: [
-        UiButton { visible: !panel.sessionView && !!panel.section; text: "Start filming"; hint: "SW1"; primary: true; tone: "bad"; action: true
+        UiButton { visible: !panel.sessionView && !!panel.section; text: "Start filming"; icon: "record"; hint: "SW1"; primary: true; tone: "bad"; action: true
                    size: panel.bigButton; enabled: !!panel.v.can_start && !panel.st.checking; onClicked: filming.start() },
         UiButton { visible: !panel.sessionView && !!panel.section; text: panel.st.checking ? "Checking…" : "Check again"; action: true
                    size: panel.bigButton; enabled: !panel.st.checking; onClicked: filming.check() },
-        UiButton { visible: panel.active; text: "Stop filming"; hint: "SW1"; primary: true; tone: "bad"; action: true
+        UiButton { visible: panel.active; text: "Stop filming"; icon: "stop"; hint: "SW1"; primary: true; tone: "bad"; action: true
                    size: panel.bigButton; onClicked: filming.stop() },
         UiButton { visible: panel.active && !!panel.se && panel.se.state === "between"; text: "Start the next Take now"
                    size: panel.bigButton; action: true; onClicked: filming.next() },

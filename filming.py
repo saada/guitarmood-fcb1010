@@ -178,10 +178,10 @@ def check_disk(free_bytes, seconds, specs, takes=TAKES):
 
 def camera_fix(spec, why=""):
     if spec.get("kind") == "srt":
-        return f"On the {spec.get('name', 'phone')} phone: open Moblin and start streaming (port {spec.get('port')}), then CHECK AGAIN"
+        return f"On the {spec.get('name', 'phone')} phone: open Moblin and start streaming (port {spec.get('port')}), then check again"
     if "busy" in why:
-        return "Close what's using it (the CAMERAS panel, OBS), then CHECK AGAIN"
-    return "Plug it in (and its USB hub), then CHECK AGAIN; CAMERAS sets it up"
+        return "Close what's using it (the CAMERAS panel, OBS), then check again"
+    return "Plug it in (and its USB hub), then check again; CAMERAS sets it up"
 
 
 def check_camera(spec, shot, ref=None):

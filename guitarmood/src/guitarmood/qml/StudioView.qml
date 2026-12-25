@@ -214,7 +214,7 @@ Rectangle {
                                 onClicked: studio.selectSong(chip.modelData.id) }
                 }
             }
-            UiButton { text: Ui.narrow ? "Add" : "Add a song"; tone: "cyan"; onClicked: picker.open() }
+            UiButton { text: Ui.narrow ? "Add" : "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
             UiButton { text: "Close"; hint: Ui.narrow ? "" : "Esc"; action: true; onClicked: view.close() }
         }
 
@@ -236,7 +236,7 @@ Rectangle {
                     UiText { Layout.fillWidth: true; role: "title"; text: "STUDIO"; color: Ui.c.cyan; font.letterSpacing: 3 * Ui.scale }
                     UiButton { text: "Close"; hint: "Esc"; action: true; onClicked: view.close() }
                 }
-                UiButton { Layout.fillWidth: true; visible: studio.songs.length > 0; text: "Add a song"; tone: "cyan"; onClicked: picker.open() }
+                UiButton { Layout.fillWidth: true; visible: studio.songs.length > 0; text: "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
                 UiList {
                     id: songList
                     Layout.fillWidth: true
@@ -331,7 +331,7 @@ Rectangle {
                                        text: modelData.name + "  " + view.fmt(modelData.end - modelData.first_note).replace(/\.\d$/, "")
                                        checked: view.editId === modelData.id; tone: "cyan"; onClicked: view.load(modelData) }
                         }
-                        UiButton { text: "New Section"; checked: view.editId === "" && view.hasDraft; onClicked: { view.clearDraft(); view.wholeSong() } }
+                        UiButton { text: "New Section"; icon: "plus"; checked: view.editId === "" && view.hasDraft; onClicked: { view.clearDraft(); view.wholeSong() } }
                     }
 
                     // ---------------------------------------------------------- the waveform
@@ -572,7 +572,7 @@ Rectangle {
                         RowLayout {
                             id: playRow
                             spacing: Ui.gapS
-                            UiButton { text: view.play.playing ? "Pause" : "Play"; tone: "green"; checked: view.play.playing; hint: Ui.level >= 2 ? "Space" : ""
+                            UiButton { text: view.play.playing ? "Pause" : "Play"; icon: view.play.playing ? "pause" : "play"; tone: "green"; checked: view.play.playing; hint: Ui.level >= 2 ? "Space" : ""
                                        onClicked: studio.toggle() }
                             UiText { text: view.fmt(view.play.pos) + " / " + view.fmt(view.duration); font.bold: true }
                             UiButton { text: "From the cue"; enabled: view.hasDraft; onClicked: studio.playRange(view.cue >= 0 ? view.cue : view.first, view.end) }
@@ -614,8 +614,8 @@ Rectangle {
                                     UiText { role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground; text: view.fmt(mrow.t) }
                                     UiText { Layout.fillWidth: true; Layout.leftMargin: Ui.gapXs; color: Ui.c.green
                                              text: mrow.place ? "On the beat" : "" }
-                                    UiButton { size: "s"; text: "−"; enabled: mrow.t >= 0; Accessible.name: "0.1 s earlier"; onClicked: view.setMarker(mrow.modelData[0], mrow.t - 0.1, true) }
-                                    UiButton { size: "s"; text: "+"; enabled: mrow.t >= 0; Accessible.name: "0.1 s later"; onClicked: view.setMarker(mrow.modelData[0], mrow.t + 0.1, true) }
+                                    UiButton { size: "s"; icon: "minus"; enabled: mrow.t >= 0; Accessible.name: "0.1 s earlier"; onClicked: view.setMarker(mrow.modelData[0], mrow.t - 0.1, true) }
+                                    UiButton { size: "s"; icon: "plus"; enabled: mrow.t >= 0; Accessible.name: "0.1 s later"; onClicked: view.setMarker(mrow.modelData[0], mrow.t + 0.1, true) }
                                     UiButton { size: "s"; text: "Set here"; Accessible.name: "Put it where the song is now"; onClicked: view.setMarker(mrow.modelData[0], view.play.pos) }
                                 }
                             }
@@ -746,7 +746,7 @@ Rectangle {
                 UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "title"; text: studio.songs.length ? "Pick a song" : "Add your first song" }
                 UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; role: "bodyLarge"; visible: !studio.songs.length
                          text: "Choose a file or drop one here. The guitar is taken out of it while the rig is closed." }
-                UiButton { Layout.alignment: Qt.AlignHCenter; visible: !studio.songs.length; size: "l"; primary: true; tone: "cyan"; text: "Add a song"; onClicked: picker.open() }
+                UiButton { Layout.alignment: Qt.AlignHCenter; visible: !studio.songs.length; size: "l"; primary: true; tone: "cyan"; icon: "plus"; text: "Add a song"; onClicked: picker.open() }
             }
         }
     }

@@ -270,7 +270,7 @@ Item {
                                 columns: parent.width < Ui.dp(260) && gallery.thumbH >= Ui.dp(200) ? 1 : 3
                                 columnSpacing: Ui.gapS; rowSpacing: Ui.gapS
                                 CardButton { objectName: "takeStep"; visible: !card.turned; Layout.fillWidth: true; text: card.step.word; tone: "magic"
-                                             primary: card.t.dir === panel.leading; enabled: !card.doing; onClicked: card.step.go() }
+                                             primary: card.t.dir === panel.leading && !panel.st.confirm; enabled: !card.doing; onClicked: card.step.go() }
                                 CardButton { objectName: "takeTurn"; text: card.turned ? "Back" : "More"; onClicked: panel.turn(card.t.dir) }
                                 Item { visible: parent.columns > 1; Layout.fillWidth: true; Layout.preferredWidth: 0 }
                             }
