@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "words.js" as Words
 
 // DONE FOR TODAY and the session recap (session_bridge.py, experiments D104). The rig stops, GuitarMood
 // stays open: the queue (Backings, renders and their QC) finishes with its progress here, then the recap:
@@ -29,11 +30,8 @@ UiModal {
 
     visible: phase !== "idle"
     z: 50
-    title: phase === "arming" ? "DONE FOR TODAY?" : "DONE FOR TODAY"
-    subtitle: phase === "arming" ? "" : phase === "stopping" ? "Closing the rig…"
-            : phase === "starting" ? (st.message || "The rig is starting")
-            : phase === "finishing" ? "Rig off · finishing " + (st.active || 0) + " job" + ((st.active || 0) === 1 ? "" : "s") + " in the background"
-            : (r ? r.head : "Rig off")
+    title: phase === "arming" ? "Done for today?" : phase === "starting" ? "Starting the rig" : "Done for today"
+    subtitle: phase === "stopping" ? "Closing the rig" : phase === "finishing" ? "Finishing " + Words.count(st.active || 0, "job") + " in the background" : ""
     accent: phase === "arming" ? Ui.c.yellow : Ui.c.green
     maxWidth: phase === "arming" ? 620 : (Ui.level >= 3 ? 1100 : 900)
     fitContent: true
@@ -42,15 +40,15 @@ UiModal {
     onClose: if (session) session.cancel()
     footerInline: true
     footerText: phase === "arming" ? "Any switch keeps playing."
-              : phase === "finishing" || phase === "recap" ? "Any switch on the pedal, or PLAY AGAIN, brings the rig back (the queue pauses while you play). Closing the window is safe."
+              : phase === "finishing" || phase === "recap" ? "Any switch on the pedal brings the rig back."
               : ""
 
     actions: [
-        UiButton { visible: rc.phase === "arming"; text: "STOP NOW"; primary: true; tone: "green"; action: true
+        UiButton { visible: rc.phase === "arming"; text: "Stop now"; primary: true; tone: "green"; action: true
                    onClicked: session.stopNow() },
-        UiButton { visible: rc.phase === "finishing" || rc.phase === "recap"; text: "▶ PLAY AGAIN"; hint: "any switch"
+        UiButton { visible: rc.phase === "finishing" || rc.phase === "recap"; text: "Play again"; icon: "play"
                    primary: true; tone: "green"; action: true; onClicked: session.playAgain() },
-        UiButton { visible: rc.phase === "finishing" || rc.phase === "recap"; text: "CLOSE GUITARMOOD"; action: true
+        UiButton { visible: rc.phase === "finishing" || rc.phase === "recap"; text: "Close GuitarMood"; action: true
                    onClicked: rc.closeApp() }
     ]
 
@@ -63,18 +61,18 @@ UiModal {
         max: Ui.hero; min: Ui.headline
         horizontalAlignment: Text.AlignHCenter
         color: Ui.c.yellow
-        text: "in " + (rc.st.countdown || 0)
+        text: rc.st.countdown || 0
     }
     UiText {
         visible: rc.phase === "arming"
         Layout.fillWidth: true; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; role: "bodyLarge"
-        text: "The tuner tapped three times: the rig stops, GuitarMood stays to finish your Shorts and Backings, then shows the day."
+        text: "The rig stops, then your Shorts and Backings finish."
     }
     UiText {
         visible: rc.phase === "stopping" || rc.phase === "starting"
         Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "bodyLarge"
         text: rc.phase === "stopping" ? "Saving and closing the rig. Renders and Backings start as soon as it's off."
-              : (rc.st.message || "The rig is starting.")
+              : (rc.st.message || "You can play in a few seconds.")
     }
 
     // ------------------------------------------------ the queue
@@ -82,13 +80,13 @@ UiModal {
         visible: (rc.phase === "finishing" || rc.phase === "recap") && rc.jobs.length > 0
         Layout.fillWidth: true
         spacing: Ui.gapS
-        UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.muted
-                 text: rc.st.active ? "IN THE BACKGROUND · " + Math.round(100 * (rc.st.progress || 0)) + " %" : "FINISHED"
-                       + (rc.st.finished_s !== null && rc.st.finished_s !== undefined ? " · in " + Math.round(rc.st.finished_s) + " s" : "") }
+        Heading { text: rc.st.active ? "Finishing your Shorts and Backings" : "Your Shorts and Backings are finished" }
         Rectangle {  // all of it
+            visible: !!rc.st.active
             Layout.fillWidth: true; implicitHeight: Ui.dp(10); radius: height / 2; color: Ui.c.selection
             Rectangle { width: parent.width * Math.max(0, Math.min(1, rc.st.progress || 0)); height: parent.height; radius: parent.radius
-                        color: rc.st.active ? Ui.c.cyan : Ui.c.green }
+                        color: Ui.c.cyan
+                        Behavior on width { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.out } } }
         }
         Repeater {
             model: rc.jobs
@@ -97,68 +95,55 @@ UiModal {
                 Layout.fillWidth: true
                 spacing: Ui.gapM
                 UiText { Layout.fillWidth: true; Layout.preferredWidth: 5; text: modelData.name }
-                Rectangle {
-                    Layout.preferredWidth: 3; Layout.fillWidth: true; implicitHeight: Ui.dp(6); radius: height / 2; color: Ui.c.selection
-                    Rectangle { width: parent.width * (modelData.progress || 0); height: parent.height; radius: parent.radius
-                                color: modelData.state === "failed" ? Ui.c.red : modelData.state === "done" ? Ui.c.green : Ui.c.cyan }
-                }
-                UiText { Layout.fillWidth: true; Layout.preferredWidth: 3; role: "caption"
+                UiText { Layout.fillWidth: true; Layout.preferredWidth: 4
                          tone: modelData.state === "failed" ? "bad" : modelData.state === "done" ? "good" : ""
                          text: modelData.state === "done" ? "done" : modelData.state === "failed" ? "failed: " + modelData.error
-                               : modelData.state === "waiting" ? "next" : Math.round(100 * modelData.progress) + " %" + (modelData.note ? " · " + modelData.note : "") }
+                               : modelData.state === "waiting" ? "next" : Math.round(100 * modelData.progress) + " %" + (modelData.note ? ", " + modelData.note : "") }
             }
         }
     }
 
     // ------------------------------------------------ the day
-    component Tile: Rectangle {
-        id: tile
-        property string label
-        property string value
-        property string sub
-        property color hue: Ui.c.bright_foreground
+    component Heading: UiText { Layout.fillWidth: true; Layout.topMargin: Ui.gapM; role: "title" }
+    component Fact: RowLayout {  // something that got better today, with its mark
+        id: fact
+        property string icon: "check"
+        property string text: ""
+        property color hue: Ui.c.green
         Layout.fillWidth: true
-        Layout.fillHeight: true
-        implicitHeight: tileCol.implicitHeight + 2 * Ui.gapM
-        radius: Ui.radiusM
-        color: Ui.c.lighter_background
-        ColumnLayout {
-            id: tileCol
-            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
-            spacing: Ui.gapXs / 2
-            UiText { Layout.fillWidth: true; role: "label"; font.pixelSize: Ui.caption; text: tile.label }
-            UiText { Layout.fillWidth: true; role: "title"; font.pixelSize: Ui.px(24); color: tile.hue; text: tile.value }
-            UiText { Layout.fillWidth: true; visible: !!tile.sub; role: "caption"; text: tile.sub }
-        }
+        spacing: Ui.gapS
+        UiIcon { name: fact.icon; size: Ui.title; color: fact.hue; Layout.alignment: Qt.AlignTop }
+        UiText { Layout.fillWidth: true; role: "bodyLarge"; wrapMode: Text.WordWrap; color: Ui.c.bright_foreground; text: fact.text }
     }
-    component Heading: UiText {
-        Layout.fillWidth: true
-        Layout.topMargin: Ui.gapS
-        role: "label"
-        color: Ui.c.muted
-    }
+    readonly property bool day: !!r && (phase === "finishing" || phase === "recap")
+    onDayChanged: if (day) Qt.callLater(() => { played.play(0); if (r.gains.length) glad.restart() })
 
-    UiGrid {
-        visible: !!rc.r && (rc.phase === "finishing" || rc.phase === "recap")
+    Item {  // the day in one number, counting up; faster than ever on something: sparks
+        visible: rc.day
         Layout.fillWidth: true
-        minCell: 170
-        maxColumns: 4
-        Tile { label: "PLAYED"; value: rc.r ? Math.round(rc.r.minutes) + " min" : ""
-               sub: rc.r ? rc.r.passes + " scored pass" + (rc.r.passes === 1 ? "" : "es") + (rc.r.streak ? " · " + rc.r.streak + "-day streak" : "") : "" }
-        Tile { label: "CLEAN PASSES"; value: rc.r ? String(rc.r.clean) : ""; hue: rc.r && rc.r.clean ? Ui.c.green : Ui.c.bright_foreground
-               sub: rc.r ? rc.r.sections.length + " Section" + (rc.r.sections.length === 1 ? "" : "s") + " practiced" : "" }
-        Tile { label: "SPEED GAINS"; value: rc.r ? String(rc.r.gains.length) : ""; hue: rc.r && rc.r.gains.length ? Ui.c.green : Ui.c.bright_foreground
-               sub: rc.r && rc.r.gains.length ? rc.r.gains[0].to + " clean on " + rc.r.gains[0].name : "no faster clean pass today" }
-        Tile { label: "TAKES KEPT"; value: rc.r ? String(rc.r.kept) : ""
-               sub: rc.r ? rc.r.takes + " take" + (rc.r.takes === 1 ? "" : "s") + " scored (mock and filmed)" : "" }
+        implicitHeight: dayCol.implicitHeight
+        FxCount { id: played; value: rc.r ? rc.r.minutes : 0 }
+        ColumnLayout {
+            id: dayCol
+            anchors { left: parent.left; right: parent.right }
+            spacing: Ui.gapS
+            UiStageText { Layout.fillWidth: true; Layout.preferredWidth: 1; max: Math.round(Ui.hero * 0.8); min: Ui.headline
+                          text: Words.minutes(Math.round(played.shown)) + " played"; Accessible.name: Words.minutes(played.value) + " played" }
+            Fact { visible: !!rc.r && rc.r.clean > 0; text: rc.r ? Words.count(rc.r.clean, "clean pass", "clean passes") + " of " + rc.r.passes : "" }
+            Repeater { model: rc.day ? rc.r.gains : []
+                       Fact { required property var modelData; icon: "trophy"; text: modelData.text } }
+            Fact { visible: !!rc.r && rc.r.kept > 0; icon: "camera"; text: rc.r ? Words.count(rc.r.kept, "take") + " kept" : "" }
+        }
+        FxBurst { id: sparks; anchors.fill: parent }
+        Timer { id: glad; interval: Fx.show * 0.6; onTriggered: sparks.burst(dayCol.width * 0.2, Ui.hero * 0.4, Ui.c.green, 26) }
     }
     Repeater {  // a jump in practice minutes: gently (plan.py guard_lines)
-        model: rc.r && (rc.phase === "finishing" || rc.phase === "recap") ? rc.r.guards : []
+        model: rc.day ? rc.r.guards : []
         UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; tone: modelData.tone
-                 font.bold: true; text: "⚠ " + modelData.text }
+                 font.bold: true; text: modelData.text }
     }
 
-    Heading { text: "SECTIONS PRACTICED"; visible: !!rc.r && rc.r.sections.length > 0 && rc.phase !== "arming" }
+    Heading { text: "Sections"; visible: !!rc.r && rc.r.sections.length > 0 && rc.phase !== "arming" }
     Repeater {
         model: rc.r && rc.phase !== "arming" ? rc.r.sections : []
         RowLayout {
@@ -167,24 +152,19 @@ UiModal {
             spacing: Ui.gapM
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 5; font.bold: true; text: modelData.name }
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 4
-                     text: modelData.passes + " pass" + (modelData.passes === 1 ? "" : "es") + " · " + modelData.clean + " clean · " + Math.round(modelData.minutes) + " min" }
+                     text: Words.count(modelData.passes, "pass", "passes") + (modelData.clean ? ", " + modelData.clean + " clean" : "") }
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 3; color: modelData.best_clean ? Ui.c.green : Ui.c.dark_foreground
                      text: modelData.best_clean ? "clean at " + modelData.best_clean : "top score " + Math.round(modelData.top) }
         }
     }
-    Repeater {
-        model: rc.r && rc.phase !== "arming" ? rc.r.gains : []
-        UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Ui.c.green; font.bold: true
-                 text: "▲ " + modelData.text }
-    }
     Repeater {  // the camera gap of today's takes (D104)
         model: rc.r && rc.phase !== "arming" ? rc.r.gap : []
         UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap
-                 tone: modelData.gap >= 5 ? "warn" : "good"; text: "● " + modelData.text }
+                 tone: modelData.gap >= 5 ? "warn" : "good"; text: modelData.text }
     }
 
     // ------------------------------------------------ the Shorts ready to go up
-    Heading { text: "SHORTS READY TO UPLOAD"; visible: !!rc.r && rc.r.ready.length > 0 && rc.phase === "recap" }
+    Heading { text: "Shorts ready to upload"; visible: !!rc.r && rc.r.ready.length > 0 && rc.phase === "recap" }
     UiText {
         visible: rc.phase === "recap" && !!rc.tk.message && rc.r && rc.r.ready.length > 0
         Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "body"; tone: rc.tk.upload_confirm ? "warn" : ""
@@ -210,30 +190,20 @@ UiModal {
                     Layout.fillWidth: true
                     spacing: 0
                     UiText { Layout.fillWidth: true; font.bold: true
-                             text: shortRow.modelData.name + " · take " + shortRow.modelData.take + (shortRow.modelData.today ? " · today" : "") }
+                             text: shortRow.modelData.name + ", take " + shortRow.modelData.take }
                     UiText { Layout.fillWidth: true; role: "caption"
                              tone: shortRow.modelData.qc === "ok" ? "good" : shortRow.modelData.qc === "fail" ? "bad" : "warn"
                              text: shortRow.busy ? shortRow.busy : shortRow.modelData.line }
                 }
-                UiButton { text: "OPEN"; property var audit: ["action-hidden"]; onClicked: rc.openShort(shortRow.modelData.dir) }
-                UiButton { text: shortRow.asking ? "UPLOAD ANYWAY" : "UPLOAD (PRIVATE)"; primary: true; tone: shortRow.asking ? "warn" : "red"
+                UiButton { text: "Open"; property var audit: ["action-hidden"]; onClicked: rc.openShort(shortRow.modelData.dir) }
+                UiButton { text: shortRow.asking ? "Upload anyway" : "Upload (private)"; tone: shortRow.asking ? "warn" : "neutral"
                            enabled: !shortRow.busy; property var audit: ["action-hidden"]
                            onClicked: takes.upload(shortRow.modelData.dir, shortRow.asking) }
             }
         }
     }
-    UiText {
-        visible: rc.phase === "recap" && !!rc.r && rc.r.ready.length === 0
-        Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "caption"
-        text: "No Short waiting to go up. FILM (bank 8) makes one; its render runs the next time you're done for today."
-    }
-
     // ------------------------------------------------ tomorrow
-    Heading { text: "TOMORROW'S PLAN"; visible: !!rc.r && !!rc.r.tomorrow && rc.r.tomorrow.steps.length > 0 && rc.phase !== "arming" }
-    UiText {
-        visible: !!rc.r && !!rc.r.tomorrow && rc.r.tomorrow.steps.length > 0 && rc.phase !== "arming"
-        Layout.fillWidth: true; wrapMode: Text.WordWrap
-        text: rc.r && rc.r.tomorrow ? "About " + Math.round(rc.r.tomorrow.minutes) + " minutes on " + (rc.r.tomorrow.main || "your Section") + ": "
-                                      + rc.r.tomorrow.steps.map(s => s.title + (s.optional ? " (optional)" : "")).join(" → ") : ""
-    }
+    readonly property bool planned: !!r && !!r.tomorrow && r.tomorrow.steps.length > 0 && phase !== "arming"
+    Heading { text: rc.planned ? "Tomorrow, " + Words.minutes(rc.r.tomorrow.minutes) + " on " + (rc.r.tomorrow.main || "your Section") : ""; visible: rc.planned; wrapMode: Text.WordWrap }
+    LearnQuest { Layout.fillWidth: true; visible: rc.planned; steps: rc.planned ? rc.r.tomorrow.steps : [] }
 }

@@ -19,10 +19,10 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: Ui.gapS
-        UiText { role: "label"; text: "MIX"; elide: Text.ElideNone }
-        UiText { Layout.fillWidth: true; role: "caption"; text: mixer.on ? "the record's parts under the Backing, kept for this Section" : (mixer.mix.why || "") }
-        UiButton { size: "s"; text: "RESET"; visible: !!mixer.mix.custom; onClicked: rig.shortsAction("mix", "reset") }
+        UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; text: "The band" }
+        UiButton { size: "s"; text: "Reset"; visible: !!mixer.mix.custom; onClicked: rig.shortsAction("mix", "reset") }
     }
+    UiText { visible: !mixer.on && !!mixer.mix.why; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: mixer.mix.why || "" }
     GridLayout {
         Layout.fillWidth: true
         columns: Ui.narrow ? 1 : 2
@@ -52,13 +52,16 @@ ColumnLayout {
                             color: fader.modelData.part === "guitar" ? Ui.c.yellow : Ui.c.cyan
                         }
                     }
-                    Rectangle {  // the knob
+                    Rectangle {  // the knob, bigger while it's held
+                        scale: grip.pressed ? 1.35 : 1
+                        Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.tap; easing.type: Fx.out } }
                         width: Ui.dp(14); height: width; radius: width / 2
                         x: (parent.width - width) * fader.shown / 100
                         anchors.verticalCenter: parent.verticalCenter
                         color: Ui.c.bright_foreground
                     }
                     MouseArea {
+                        id: grip
                         anchors.fill: parent
                         enabled: mixer.on
                         cursorShape: Qt.PointingHandCursor

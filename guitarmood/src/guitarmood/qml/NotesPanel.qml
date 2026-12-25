@@ -226,7 +226,13 @@ UiModal {
     // (LEARN's page sits between the mode bar and the foot strip, D105)
     readonly property bool compact: Ui.short || Ui.narrow || height < Ui.dp(760)
 
-    title: "NOTES"
+    property bool details: false  // where the tab came from, how it lies on the record, its tuning in words
+    readonly property bool showDetails: details && !compact
+    // D107: a tab that doesn't fit the record says so without being asked
+    readonly property bool offRecord: isFile && !!sec && !!sec.align && sec.align.error_ms !== null && sec.align.error_ms !== undefined
+                                      && (sec.align.found || 0) < 0.6
+
+    title: "Tab"
     accent: Ui.c.cyan
     maxWidth: 2400
     maxHeight: 0
@@ -244,8 +250,8 @@ UiModal {
         const n = selNote
         const what = "Note " + (n.string ? stringName(n.string) + " string, fret " + n.fret : "") + (n.tech ? " " + n.tech : "")
         return what + (Ui.narrow
-            ? " · type a fret · ↑↓ semitone · Shift+↑↓ string · T technique · ←→ next · Del · L listen · V verify · Esc"
-            : " · type a fret · ↑↓ a semitone · Shift+↑↓ another string · T technique · ←→ next note · Del deletes · L listen · V verify the bar · Esc done · Ctrl+Z undoes")
+            ? ". Type a fret, ↑↓ semitone, Shift+↑↓ string, T technique, Del, L listen, V verify, Esc"
+            : ". Type a fret, ↑↓ a semitone, Shift+↑↓ another string, ←→ next note, T technique, Del deletes, L listens, V verifies the bar, Ctrl+Z undoes, Esc ends")
     }
     function barOf(t) {  // Practice's bar (the loops, passes and checks count on those) at song time t
         const bs = sec ? sec.bars : []
@@ -291,14 +297,14 @@ UiModal {
         UiChip {
             visible: panel.live
             height: Ui.minTouch  // the pill centres itself: in line with the buttons
-            text: "▶ " + Math.round((panel.sec ? panel.sec.speed : 0) * 100) + " %"
+            text: Math.round((panel.sec ? panel.sec.speed : 0) * 100) + " % speed"
             tone: "good"; filled: true
         },
         UiChip {
             visible: !!panel.sec && panel.sec.bars.length > 0 && !panel.isFile
             readonly property int done: panel.sec ? panel.sec.verified.filter(v => v).length : 0
             height: Ui.minTouch
-            text: panel.sec && panel.sec.all_verified ? "✓ VERIFIED" : "✓ " + done + "/" + (panel.sec ? panel.sec.bars.length : 0) + " bars"
+            text: panel.sec && panel.sec.all_verified ? "Every bar checked" : done + " of " + (panel.sec ? panel.sec.bars.length : 0) + (panel.compact ? " bars" : " bars checked")
             hue: panel.sec && panel.sec.all_verified ? panel.markHue.hit : Ui.c.dark_foreground
             filled: !!panel.sec && panel.sec.all_verified
         },
@@ -312,19 +318,19 @@ UiModal {
                 const ns = panel.sbars.filter(b => b.cb >= lb[0] && b.cb <= lb[1]).map(b => b.n)
                 return ns.length ? [ns[0], ns[ns.length - 1]] : [lb[0] + 1, lb[1] + 1]
             }
-            text: nums.length ? (nums[0] === nums[1] ? "LOOP: BAR " + nums[0] : "LOOP: BARS " + nums[0] + "–" + nums[1]) : ""
+            text: nums.length ? (nums[0] === nums[1] ? "Loop: bar " + nums[0] : "Loop: bars " + nums[0] + "–" + nums[1]) : ""
             tone: "info"; filled: true
         },
-        UiButton { visible: !!panel.sec && !!panel.sec.loop_bars; size: "s"; text: "WHOLE"; onClicked: notesView.loopAll() },
-        UiButton { visible: !panel.isFile; size: "s"; text: "ALL"; checked: panel.st.part === "all"; tone: "info"; onClicked: notesView.setPart("all") },
-        UiButton { visible: !panel.isFile; size: "s"; text: "TOP LINE"; checked: panel.st.part === "top"; tone: "info"; onClicked: notesView.setPart("top") },
+        UiButton { visible: !!panel.sec && !!panel.sec.loop_bars; size: "s"; text: "Whole Section"; onClicked: notesView.loopAll() },
+        UiButton { visible: !panel.isFile; size: "s"; text: panel.compact ? "All" : "All notes"; checked: panel.st.part === "all"; tone: "info"; onClicked: notesView.setPart("all") },
+        UiButton { visible: !panel.isFile; size: "s"; text: panel.compact ? "Top" : "Top line"; checked: panel.st.part === "top"; tone: "info"; onClicked: notesView.setPart("top") },
         UiButton { size: "s"; text: "−"; Accessible.name: "Smaller tab"; onClicked: panel.zoom = Math.max(0.5, panel.zoom / 1.2) },
         UiButton { size: "s"; text: "+"; Accessible.name: "Bigger tab"; onClicked: panel.zoom = Math.min(2.5, panel.zoom * 1.2) }
     ]
     actions: [
-        UiButton { text: panel.isFile ? "ANOTHER TAB…" : "IMPORT TAB…"; tone: "info"; visible: !!panel.sec
+        UiButton { text: panel.isFile ? "Another tab…" : "Import a tab…"; visible: !!panel.sec
                    onClicked: tabPicker.open() },
-        UiButton { visible: panel.isFile; text: "USE AUTO"; onClicked: notesView.removeTab() }
+        UiButton { visible: panel.isFile; text: "Use the guess"; onClicked: notesView.removeTab() }
     ]
 
     // ---- what this tab is: a real one or the AUTO guess, its tuning, and how to play it on the seven-string
@@ -334,9 +340,7 @@ UiModal {
         visible: !!panel.sec
         implicitHeight: bannerCol.implicitHeight + 2 * Ui.gapS
         radius: Ui.radiusM
-        color: panel.isFile ? Qt.alpha(Ui.c.green, 0.07) : Qt.alpha(Ui.c.yellow, 0.09)
-        border.width: Ui.line
-        border.color: panel.isFile ? Qt.alpha(Ui.c.green, 0.35) : Qt.alpha(Ui.c.yellow, 0.45)
+        color: panel.isFile ? Ui.c.dark_background : Qt.alpha(Ui.c.yellow, 0.09)
         ColumnLayout {
             id: bannerCol
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapS; leftMargin: Ui.gapM }
@@ -354,59 +358,60 @@ UiModal {
                         required property var modelData
                         size: "s"; tone: "info"
                         checked: !!panel.st.picker && modelData.index === panel.st.picker.pick
-                        text: (modelData.name || "Track " + (modelData.index + 1)) + " · " + modelData.tuning_name + " · " + modelData.notes + " notes"
+                        text: (modelData.name || "Track " + (modelData.index + 1)) + " (" + modelData.tuning_name + ", " + modelData.notes + " notes)"
                         onClicked: notesView.chooseTrack(modelData.index)
                     }
                 }
-                UiButton { size: "s"; text: "CANCEL"; onClicked: notesView.cancelImport() }
+                UiButton { size: "s"; text: "Cancel"; onClicked: notesView.cancelImport() }
             }
             Flow {
                 Layout.fillWidth: true
                 visible: !panel.st.picker
                 spacing: Ui.gapS
-                UiChip { height: Ui.minTouch; text: panel.isFile ? "TAB" : "AUTO"; tone: panel.isFile ? "good" : "warn"; filled: true }
+                UiChip { height: Ui.minTouch; visible: !panel.isFile; text: "Guessed"; tone: "warn"; filled: true }
                 UiText {  // compact: the tuning and its choice, on this one line
-                    visible: panel.compact && !!panel.tun
+                    visible: !!panel.tun
                     height: Ui.minTouch; verticalAlignment: Text.AlignVCenter
                     role: "body"; color: Ui.c.bright_foreground
                     text: panel.tun ? panel.tun.name + (panel.differs && panel.plan && panel.sec.mode === "recorded" && panel.plan.shift
-                                                        ? " · shapes as recorded, pitch " + panel.fmtShift(panel.plan.shift) : "") : ""
+                                                        ? ", shapes as recorded, pitch " + panel.fmtShift(panel.plan.shift) : "") : ""
                 }
                 UiText {
                     objectName: "notes-source"
-                    visible: !panel.compact
+                    visible: panel.showDetails || (panel.offRecord && !panel.compact)
                     width: Math.min(implicitWidth, bannerCol.width - Ui.minTouch * 3)
                     height: Ui.minTouch; verticalAlignment: Text.AlignVCenter
                     role: "body"; color: Ui.c.bright_foreground; elide: Text.ElideRight
                     text: !panel.sec ? "" : panel.isFile
-                          ? [panel.sec.file, panel.sec.track_name].filter(x => !!x).join(" · ")
+                          ? [panel.sec.file, panel.sec.track_name].filter(x => !!x).join(", ")
                             + (panel.sec.align && panel.sec.align.error_ms !== null && panel.sec.align.error_ms !== undefined
-                               ? " · on the record ±" + Math.round(panel.sec.align.error_ms) + " ms, " + Math.round(100 * (panel.sec.align.found || 0)) + " % of its notes heard"
+                               ? ", on the record ±" + Math.round(panel.sec.align.error_ms) + " ms, " + Math.round(100 * (panel.sec.align.found || 0)) + " % of its notes heard"
                                  // D107: a tab of another song still "finds" 41-47 % in a dense record; the right one ~80 %
                                  + ((panel.sec.align.found || 0) < 0.6 ? ": the right song and track?" : "")
-                               : " · not laid on the record yet")
+                               : ", not laid on the record yet")
                           : "guessed from the record, not a real tab" + (panel.score && panel.score.guessed_grid ? " (bars guessed too)" : "")
                 }
-                UiText { visible: !panel.isFile && !!panel.sec && !panel.compact; height: Ui.minTouch; verticalAlignment: Text.AlignVCenter
-                         role: "caption"; text: "drop a Guitar Pro or MusicXML file here for the real one" }
-                UiButton { visible: panel.isFile && !panel.compact; size: "s"; text: "◂ 10 ms"; Accessible.name: "The tab 10 ms earlier"; onClicked: notesView.nudge(-10) }
-                UiButton { visible: panel.isFile && !panel.compact; size: "s"; text: "10 ms ▸"; Accessible.name: "The tab 10 ms later"; onClicked: notesView.nudge(10) }
-                UiButton { visible: panel.compact && panel.differs; size: "s"; tone: "info"; text: "AS RECORDED"; checked: !!panel.sec && panel.sec.mode === "recorded"
+                UiText { visible: !panel.isFile && !!panel.sec && panel.showDetails; height: Ui.minTouch; verticalAlignment: Text.AlignVCenter
+                         text: "Drop a Guitar Pro or MusicXML file here for the real one" }
+                UiButton { visible: panel.isFile && panel.showDetails; size: "s"; text: "10 ms earlier"; Accessible.name: "The tab 10 ms earlier"; onClicked: notesView.nudge(-10) }
+                UiButton { visible: panel.isFile && panel.showDetails; size: "s"; text: "10 ms later"; Accessible.name: "The tab 10 ms later"; onClicked: notesView.nudge(10) }
+                UiButton { visible: !panel.showDetails && panel.differs; size: "s"; tone: "info"; text: "As recorded"; checked: !!panel.sec && panel.sec.mode === "recorded"
                            onClicked: notesView.setMode("recorded") }
-                UiButton { visible: panel.compact && panel.differs; size: "s"; tone: "info"; text: "MY TUNING"; checked: !!panel.sec && panel.sec.mode === "mine"
+                UiButton { visible: !panel.showDetails && panel.differs; size: "s"; tone: "info"; text: "My tuning"; checked: !!panel.sec && panel.sec.mode === "mine"
                            onClicked: notesView.setMode("mine") }
                 UiButton {  // the Section's pitch shift to sound like the record, on the one line too
                     readonly property int want: panel.sec && panel.sec.mode === "recorded" && panel.plan ? panel.plan.shift : 0
                     readonly property int have: panel.sec && panel.sec.pitch_st !== null && panel.sec.pitch_st !== undefined ? panel.sec.pitch_st : 0
-                    visible: panel.compact && !Ui.short && !Ui.narrow && panel.differs && want !== have  // a small window has no room for it
+                    visible: !panel.showDetails && !Ui.short && !Ui.narrow && panel.differs && want !== have  // a small window has no room for it
                     size: "s"; tone: "warn"
-                    text: want ? "SET PITCH " + panel.fmtShift(want) : "PITCH OFF"
+                    text: want ? "Set pitch " + panel.fmtShift(want) : "Pitch off"
                     onClicked: notesView.setPitch(want)
                 }
+                UiButton { visible: !panel.compact && !!panel.sec; size: "s"; text: "Details"; checked: panel.details; onClicked: panel.details = !panel.details }
             }
             Flow {  // the tuning: the record's, and how to play it on B E A D G B E
                 Layout.fillWidth: true
-                visible: !panel.st.picker && !!panel.tun && !panel.compact
+                visible: !panel.st.picker && !!panel.tun && panel.showDetails
                 spacing: Ui.gapS
                 UiText {
                     objectName: "notes-tuning"
@@ -420,7 +425,7 @@ UiModal {
                         let s = "Recorded in " + panel.tun.name + " (" + src + ")."
                         if (!panel.differs)
                             return s + (panel.tun.source === "assumed" && !panel.isFile
-                                        ? " Fingered on your B E A D G B E; if you know the record's tuning, set it with TUNING ▾."
+                                        ? " Fingered on your B E A D G B E; if you know the record's tuning, set it with Tuning."
                                         : " Same as your seven-string: play it as written.")
                         const p = panel.plan
                         if (panel.sec.mode === "recorded" && p) {
@@ -435,30 +440,30 @@ UiModal {
                         return s
                     }
                 }
-                UiButton { visible: panel.differs; size: "s"; tone: "info"; text: "AS RECORDED"; checked: !!panel.sec && panel.sec.mode === "recorded"
+                UiButton { visible: panel.differs; size: "s"; tone: "info"; text: "As recorded"; checked: !!panel.sec && panel.sec.mode === "recorded"
                            onClicked: notesView.setMode("recorded") }
-                UiButton { visible: panel.differs; size: "s"; tone: "info"; text: "MY TUNING"; checked: !!panel.sec && panel.sec.mode === "mine"
+                UiButton { visible: panel.differs; size: "s"; tone: "info"; text: "My tuning"; checked: !!panel.sec && panel.sec.mode === "mine"
                            onClicked: notesView.setMode("mine") }
                 UiButton {
                     readonly property int want: panel.sec && panel.sec.mode === "recorded" && panel.plan ? panel.plan.shift : 0
                     readonly property int have: panel.sec && panel.sec.pitch_st !== null && panel.sec.pitch_st !== undefined ? panel.sec.pitch_st : 0
                     visible: panel.differs && want !== have
                     size: "s"; tone: "warn"
-                    text: want ? "SET PITCH " + panel.fmtShift(want) : "PITCH OFF"
+                    text: want ? "Set pitch " + panel.fmtShift(want) : "Pitch off"
                     onClicked: notesView.setPitch(want)
                 }
                 UiChip {
                     visible: panel.differs && !!panel.sec && panel.sec.mode === "recorded" && !!panel.plan && panel.plan.shift !== 0
                              && panel.sec.pitch_st === panel.plan.shift
                     height: Ui.minTouch; tone: "good"
-                    text: "PITCH " + (panel.plan ? panel.fmtShift(panel.plan.shift) : "") + " ✓"
+                    text: "Pitch set to " + (panel.plan ? panel.fmtShift(panel.plan.shift) : "")
                 }
-                UiButton { visible: !!panel.tun && panel.tun.source !== "file"; size: "s"; text: panel.tuneMenu ? "TUNING ▴" : "TUNING ▾"
+                UiButton { visible: !!panel.tun && panel.tun.source !== "file"; size: "s"; text: "Tuning"; checked: panel.tuneMenu
                            onClicked: panel.tuneMenu = !panel.tuneMenu }
             }
             Flow {  // the owner's word for a record with no tab
                 Layout.fillWidth: true
-                visible: panel.tuneMenu && !panel.st.picker && !panel.compact
+                visible: panel.tuneMenu && !panel.st.picker && panel.showDetails
                 spacing: Ui.gapS
                 Repeater {
                     model: ["E standard", "Eb standard", "D standard", "C# standard", "C standard", "B standard (7)", "Drop D", "Drop C"]
@@ -1019,14 +1024,13 @@ UiModal {
             Flow {  // the facts and the marks counted (also the colours' key); they wrap on a narrow window
                 Layout.fillWidth: true
                 spacing: Ui.gapM
-                UiText { role: "label"; tone: "info"; font.pixelSize: Ui.caption
-                         text: "LAST PASS" + (panel.lastPass && panel.lastPass.when ? " · " + panel.lastPass.when : "") }
+                UiText { font.bold: true; text: "Last pass" + (panel.lastPass && panel.lastPass.when ? ", " + panel.lastPass.when : "") }
                 UiText { visible: !!panel.lastPass && panel.lastPass.speed !== null && panel.lastPass.speed !== undefined
                          role: "caption"; color: Ui.c.foreground
                          text: panel.lastPass ? Math.round(panel.lastPass.speed * 100) + " %" : "" }
                 UiText { visible: !!panel.lastPass && panel.lastPass.score !== null && panel.lastPass.score !== undefined
                          role: "caption"; color: Ui.c.bright_foreground; font.bold: true
-                         text: panel.lastPass ? "score " + panel.lastPass.score + (panel.lastPass.clean ? " · clean" : "") : "" }
+                         text: panel.lastPass ? "score " + panel.lastPass.score + (panel.lastPass.clean ? ", clean" : "") : "" }
                 UiText { visible: !!panel.lastPass && panel.lastPass.abs_ms !== null && panel.lastPass.abs_ms !== undefined
                          role: "caption"; color: Ui.c.foreground
                          text: panel.lastPass ? "±" + Math.round(panel.lastPass.abs_ms) + " ms" : "" }
@@ -1045,7 +1049,7 @@ UiModal {
                 // a short page keeps one line of it: the tab has the room
                 model: panel.lastPass ? panel.lastPass.lines.slice(0, Ui.level >= 2 && !panel.compact ? 3 : 1) : []
                 UiText { required property string modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: panel.compact ? 1 : 2; elide: Text.ElideRight
-                         role: "body"; color: Ui.c.bright_foreground; text: "• " + modelData }
+                         role: "body"; color: Ui.c.bright_foreground; text: modelData }
             }
         }
     }
@@ -1054,12 +1058,12 @@ UiModal {
     UiText {
         id: help
         Layout.fillWidth: true
-        visible: !panel.compact
+        visible: panel.showDetails
         wrapMode: Text.Wrap
         maximumLineCount: 2
         elide: Text.ElideRight
         role: "caption"
-        text: (panel.sbars.length && panel.st.status ? panel.st.status + " · " : "")
+        text: (panel.sbars.length && panel.st.status ? panel.st.status + ". " : "")
               + (panel.sec && panel.sec.marks && panel.sec.marks.length
                  ? "▲: a note you missed in at least half of your last " + panel.sec.weak_passes + " passes; WEAK 1–3: your weakest bars. " : "")
               + (panel.live ? "Following Practice. " : "SW1 in bank 9 plays it. ")

@@ -130,7 +130,7 @@ def chord_name(midis):
 
 def named(chs, notes, midi, bars=(), quiet_s=4.0):
     """`chords()` with what the view announces: name, fresh (another chord than the one before it, or the first
-    after quiet_s) and onBar (it starts a bar, where the bar's number is). midi: the open strings, string 1 first."""
+    after quiet_s), onBar (it starts a bar, where the bar's number is) and clear (seconds to the next fresh one). midi: the open strings, string 1 first."""
     by, out, last, last_t = {}, [], None, -1e9
     for g in notes:
         if g["ch"] >= 0 and 0 < g["s"] <= len(midi) and midi[g["s"] - 1] is not None:
@@ -140,6 +140,11 @@ def named(chs, notes, midi, bars=(), quiet_s=4.0):
         out.append({**c, "name": name, "fresh": bool(name) and (name != last or c["t"] - last_t > quiet_s),
                     "onBar": any(-0.05 < c["t"] - b < 0.12 for b in bars)})
         last, last_t = name, c["t"]
+    nxt = 1e9
+    for c in reversed(out):  # clear: how long until the next name shown, so two never meet
+        c["clear"] = round(nxt - c["t"], 3)
+        if c["fresh"]:
+            nxt = c["t"]
     return out
 
 

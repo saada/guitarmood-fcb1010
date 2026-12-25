@@ -476,7 +476,7 @@ Item {
                     NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: Fx.tap; easing.type: Fx.out }
                     NumberAnimation { target: streakText; property: "scale"; to: 1; duration: Fx.swap; easing.type: Fx.pop } }
             }
-            UiText { visible: hw.hudH >= Ui.label * 3; role: "label"; elide: Text.ElideNone; color: Ui.c.light_foreground; text: "IN A\nROW" }
+            UiText { visible: hw.hudH >= Ui.label * 3; role: "label"; elide: Text.ElideNone; color: Ui.c.light_foreground; text: "in a\nrow" }
             Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
         }
         ColumnLayout {  // accuracy, live, with a meter
@@ -485,7 +485,7 @@ Item {
             Layout.minimumWidth: Ui.label * 6
             spacing: Math.max(2, Ui.gapXs / 2)
             UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
-                     text: hw.hasStats ? "ACCURACY" : hw.last ? "LAST PASS" : "ACCURACY" }
+                     text: hw.hasStats || !hw.last ? "accuracy" : "last pass" }
             UiStageText {
                 objectName: "accuracy"
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
@@ -529,32 +529,32 @@ Item {
             objectName: "guessedChip"
             anchors.verticalCenter: parent.verticalCenter
             visible: chips.own && !!hw.v.guessed
-            text: "AUTO TAB · GUESSED"
+            text: "Guessed tab"
             tone: "warn"; filled: true; size: "s"
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
             visible: chips.own && !!hw.v.tuning && hw.v.tuning !== "B E A D G B E"  // another tuning than the owner's: worth saying
-            text: hw.strings + " STRINGS · " + (hw.v.tuning || "")
+            text: "Tuned " + (hw.v.tuning || "")
             tone: "neutral"; size: "s"
         }
         UiChip {  // the level: the notes asked for at it, of the Section's (the rest faint, not judged)
             objectName: "levelChip"
             anchors.verticalCenter: parent.verticalCenter
             visible: chips.own && (hw.v.maxLevel || 0) > 1
-            text: "LEVEL " + (hw.v.level || 1) + " OF " + hw.v.maxLevel + " · PLAY " + (hw.v.required || 0) + " OF " + ((hw.v.required || 0) + (hw.v.ghosts || 0)) + " NOTES"
-            tone: "magic"; filled: true; size: "s"
+            text: "Level " + (hw.v.level || 1) + ": " + (hw.v.required || 0) + " of " + ((hw.v.required || 0) + (hw.v.ghosts || 0)) + " notes"
+            tone: "neutral"; outlined: false; size: "s"
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
             visible: chips.own && !!hw.model && !!hw.model.wait
-            text: hw.waiting ? "WAIT MODE · WAITING" : "WAIT MODE"
+            text: "The record waits for you"
             tone: "info"; filled: hw.waiting; size: "s"
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
             visible: chips.own && !!hw.v.loop_bars
-            text: hw.v.loop_bars ? (hw.v.loop_bars[0] === hw.v.loop_bars[1] ? "LOOP · BAR " + (hw.v.loop_bars[0] + 1) : "LOOP · BARS " + (hw.v.loop_bars[0] + 1) + "–" + (hw.v.loop_bars[1] + 1)) : ""
+            text: hw.v.loop_bars ? (hw.v.loop_bars[0] === hw.v.loop_bars[1] ? "Loop: bar " + (hw.v.loop_bars[0] + 1) : "Loop: bars " + (hw.v.loop_bars[0] + 1) + "–" + (hw.v.loop_bars[1] + 1)) : ""
             tone: "info"; size: "s"
         }
     }
@@ -562,19 +562,19 @@ Item {
         anchors { right: parent.right; verticalCenter: chips.verticalCenter }
         spacing: Ui.gapXs
         visible: chips.visible && hw.width >= Ui.dp(700) && hw.controls
-        UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "◂"; text: "HOME"; hint: Ui.level >= 2 ? "Esc" : ""
+        UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "back"; text: "Home"; hint: Ui.level >= 2 ? "Esc" : ""
                    Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
         // with the tools row there, the level and WAIT are under its MORE; a short window has them here
-        UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "FEWER NOTES"; Accessible.name: "Fewer notes (level down)"
+        UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "Fewer notes"; Accessible.name: "Fewer notes (level down)"
                    enabled: (hw.v.level || 1) > 1; onClicked: hw.model.setLevel((hw.v.level || 1) - 1) }
-        UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "MORE NOTES"; Accessible.name: "More notes (level up)"
+        UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "More notes"; Accessible.name: "More notes (level up)"
                    enabled: (hw.v.level || 1) < hw.v.maxLevel; onClicked: hw.model.setLevel((hw.v.level || 1) + 1) }
-        UiButton { visible: !hw.toolsFit; size: "s"; text: "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
+        UiButton { visible: !hw.toolsFit; size: "s"; text: "Wait for me"; checked: !!hw.model && !!hw.model.wait; tone: "info"
                    Accessible.name: "Wait mode: the record waits for each note"
                    onClicked: hw.model.setWait(!hw.model.wait) }
-        UiButton { visible: !hw.toolsFit && !!hw.met && hw.width >= Ui.dp(1000); size: "s"; text: "METRONOME"; tone: "warn"; checked: !!hw.met && hw.met.on
+        UiButton { visible: !hw.toolsFit && !!hw.met && hw.width >= Ui.dp(1000); size: "s"; icon: "metronome"; text: "Metronome"; tone: "warn"; checked: !!hw.met && hw.met.on
                    onClicked: hw.met.toggle() }
-        UiButton { size: "s"; text: "TAB"; tone: "info"; onClicked: hw.openPanel("tab") }
+        UiButton { size: "s"; text: "Tab"; onClicked: hw.openPanel("tab") }
     }
 
     // ---------------------------------------------------------------- the highway
@@ -693,7 +693,8 @@ Item {
                         required property bool fresh
                         required property bool onBar
                         required property bool req
-                        visible: fresh && name !== ""
+                        required property real clear  // seconds to the next name: one that would run into it isn't shown
+                        visible: fresh && name !== "" && clear * hw.pps > implicitWidth * 1.6 + 2 * Ui.gapS + (onBar ? barRow.height * 1.5 : 0)
                         // beside the bar's number when it starts the bar, else under its gems
                         x: (t - hw.t0) * hw.pps + (onBar ? Ui.gapXs + barRow.height * 1.5 : -width / 2)
                         width: Math.max(implicitWidth, 1)
@@ -977,7 +978,7 @@ Item {
         Step {
             objectName: "speedStep"
             visible: !hw.toolsMore
-            label: "SPEED"; value: Math.round(hw.speed * 100) + " %"; widest: "100 %"
+            label: "Speed"; value: Math.round(hw.speed * 100) + " %"; widest: "100 %"
             less: "Slower"; more: "Faster"
             canLess: hw.speed > 0.505; canMore: hw.speed < 1.195
             onMoved: d => hw.model.nudgeSpeed(d)
@@ -985,7 +986,7 @@ Item {
         Step {
             objectName: "zoomStep"
             visible: !hw.toolsMore
-            label: "SHOW"; value: hw.barsWord(hw.barsShown) + (hw.barsShown > 1 ? " BARS" : " BAR"); widest: "1½ BARS"
+            label: "Show"; value: hw.barsWord(hw.barsShown) + (hw.barsShown > 1 ? " bars" : " bar"); widest: "1½ bars"
             less: "Zoom in: fewer bars"; more: "Zoom out: more bars"
             canLess: hw.barsShown > hw.barSteps[0]; canMore: hw.barsShown < hw.barSteps[hw.barSteps.length - 1]
             onMoved: d => hw.zoomBy(d)
@@ -994,7 +995,7 @@ Item {
             objectName: "metronomeButton"
             visible: !!hw.met && !hw.toolsMore
             tone: "warn"; checked: !!hw.met && hw.met.on
-            text: (hw.width >= Ui.dp(820) ? "METRONOME " : "") + (hw.bpm > 0 ? hw.bpm + " BPM" : hw.width >= Ui.dp(820) ? "" : "CLICK")
+            text: (hw.width >= Ui.dp(820) ? "Metronome " : "") + (hw.bpm > 0 ? hw.bpm + " bpm" : hw.width >= Ui.dp(820) ? "" : "Click")
             Accessible.name: "Metronome, " + hw.bpm + " beats per minute"
             onClicked: hw.met.toggle()
         }
@@ -1002,7 +1003,7 @@ Item {
         Step {
             objectName: "levelStep"
             visible: hw.toolsMore && hw.controls && (hw.v.maxLevel || 0) > 1
-            label: "NOTES"; value: "LEVEL " + (hw.v.level || 1) + "/" + (hw.v.maxLevel || 1)
+            label: "Notes"; value: "Level " + (hw.v.level || 1) + " of " + (hw.v.maxLevel || 1)
             less: "Fewer notes (level down)"; more: "More notes (level up)"
             canLess: (hw.v.level || 1) > 1; canMore: (hw.v.level || 1) < (hw.v.maxLevel || 1)
             onMoved: d => hw.model.setLevel((hw.v.level || 1) + d)
@@ -1010,7 +1011,7 @@ Item {
         UiButton {
             objectName: "waitButton"
             visible: hw.toolsMore && hw.controls
-            text: hw.width >= Ui.dp(820) ? "WAIT FOR ME" : "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
+            text: hw.width >= Ui.dp(820) ? "Wait for me" : "Wait"; checked: !!hw.model && !!hw.model.wait; tone: "info"
             Accessible.name: "Wait mode: the record waits for each note"
             onClicked: hw.model.setWait(!hw.model.wait)
         }
@@ -1019,7 +1020,7 @@ Item {
             visible: !!hw.met && hw.toolsMore
             readonly property var all: hw.met ? hw.met.sounds : []
             readonly property int at: all.findIndex(x => x.key === hw.met.sound)
-            text: (hw.width >= Ui.dp(980) ? "METRONOME: " : "") + (at >= 0 ? all[at].word : "")
+            text: (hw.width >= Ui.dp(980) ? "Metronome: " : "") + (at >= 0 ? all[at].word : "")
             tone: "warn"
             Accessible.name: "Metronome sound: " + (at >= 0 ? all[at].word : "") + ". Press for the next one"
             onClicked: hw.met.setSound(all[(at + 1) % all.length].key)
@@ -1027,7 +1028,7 @@ Item {
         Step {
             objectName: "metronomeLevel"
             visible: !!hw.met && hw.toolsMore
-            label: "ITS LEVEL"; value: hw.met ? String(hw.met.level) : ""
+            label: "Its volume"; value: hw.met ? String(hw.met.level) : ""
             less: "Metronome quieter"; more: "Metronome louder"
             canLess: !!hw.met && hw.met.level > 1; canMore: !!hw.met && hw.met.level < hw.met.levels
             onMoved: d => hw.met.setLevel(hw.met.level + d)
@@ -1035,7 +1036,7 @@ Item {
         UiButton {
             objectName: "toolsMore"
             visible: hw.controls || !!hw.met
-            text: hw.toolsMore ? "DONE" : "MORE"; checked: hw.toolsMore
+            text: hw.toolsMore ? "Done" : "More"; checked: hw.toolsMore
             Accessible.name: hw.toolsMore ? "Back to speed and zoom" : "More: how many notes, wait mode, the metronome's sound and level"
             onClicked: hw.toolsMore = !hw.toolsMore
         }

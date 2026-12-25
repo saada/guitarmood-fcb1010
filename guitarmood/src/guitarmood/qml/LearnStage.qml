@@ -1,12 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
+import "words.js" as Words
 
 // LEARN's practice stage (experiments D99): what the board turns into while the pedal is in bank 9,
 // read from 2 m with both hands on the guitar. The screen follows the pedal: a bank-9 press brings
 // this up, a press in any preset bank puts the board back. It shows only what's needed mid-song, in
-// stage type: the Section, the speed and the last score (Ui.hero), the clean passes in a row toward
-// the next step and the loop (Ui.stage), each bar's missed notes, TODAY'S PLAN's step, and the last
-// thing Practice said (which used to be a 4-second toast). Everything else stays in the LEARN panel (S).
+// stage type: the Section, the speed (Ui.hero, the biggest thing here) and the last score, the clean passes in a row
+// toward the next step and the loop when one is set (Ui.stage), each bar's missed notes, TODAY'S PLAN's step, and the
+// last thing Practice said. Everything else stays in LEARN's options (S).
 //
 // Data: rig.shorts.stage (state.learn_view, from practice.coach_status and plan_status).
 Item {
@@ -27,78 +28,77 @@ Item {
     Timer { interval: 1000; repeat: true; running: stage.visible && !!stage.v.counting; onTriggered: stage.nowS = Date.now() / 1000 }
     readonly property string planLine: {
         if (v.plan !== "running" && v.plan !== "paused") return ""
-        var left = v.counting && v.endsAt ? v.endsAt - nowS : v.leftS
-        var t = ""
-        if (left !== null && left !== undefined) {
-            left = Math.max(0, Math.round(left))
-            t = left <= 0 ? " · time's up" : " · " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " left"
-        }
-        return "TODAY " + v.stepNo + "/" + v.steps + " · " + (v.plan === "paused" ? "PAUSED" : (v.step || "")) + t
+        const left = v.counting && v.endsAt ? v.endsAt - nowS : v.leftS
+        const t = left === null || left === undefined ? "" : left <= 0 ? ", time's up" : ", " + Words.clock(left) + " left"
+        return "Step " + v.stepNo + " of " + v.steps + ": " + (v.plan === "paused" ? "paused" : Words.say(String(v.step || "").replace("● REC · ", ""))) + t
     }
+    readonly property bool scored: v.score !== null && v.score !== undefined
 
-    component Value: ColumnLayout {  // a CAPS label, a value in stage type, a line under it
+    FxCount { id: score; value: stage.scored ? Number(stage.v.score) || 0 : 0 }
+    readonly property real shownScore: score.shown
+
+    component Value: ColumnLayout {  // a value in stage type and what it is, under it
         id: val
-        property string label: ""
         property string value: "—"
         property string sub: ""
         property string tone: ""
         property int max: Ui.hero
         spacing: 0
-        UiText { Layout.fillWidth: true; role: "label"; text: val.label; color: val.tone ? Ui.tone(val.tone) : Ui.c.dark_foreground }
         UiStageText {
             Layout.fillWidth: true; Layout.preferredWidth: 1
             Layout.fillHeight: true; Layout.preferredHeight: 1
             max: val.max
             min: Ui.title
             fitHeight: true
+            verticalAlignment: Text.AlignBottom  // what it is sits right under it
             text: val.value
             tone: val.tone
         }
-        UiText { Layout.fillWidth: true; visible: val.sub !== ""; role: "bodyLarge"; text: val.sub }
+        UiText { Layout.fillWidth: true; visible: val.sub !== ""; role: "title"; font.bold: false; color: Ui.c.foreground; text: val.sub }
     }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: Ui.gapS
 
-        // ---- what's practiced, and TODAY'S PLAN's step
+        // ---- what's practiced
         RowLayout {
             Layout.fillWidth: true
             spacing: Ui.gapM
-            UiChip { text: "LEARN · BANK 9"; tone: "cyan"; filled: true }
             UiStageText {
                 Layout.fillWidth: true; Layout.preferredWidth: 1
                 max: Math.round(Ui.stage * 0.8)
                 min: Ui.bodyLarge
-                text: stage.v.name || "No Section picked: SW5 picks the next one"
+                text: stage.v.name || "Press SW5 to pick a Section"
                 color: stage.v.name ? Ui.c.bright_foreground : Ui.c.foreground
+            }
+            UiButton {  // the rest (the Sections, the metronome, the guide, the bars by hand): LEARN's options
+                text: "Options"; hint: "S"
+                onClicked: stage.openPanel()
             }
             UiButton {  // TODAY'S PLAN (D74) from here: no panel to open first
                 visible: stage.v.plan === "ready" || stage.v.plan === "paused"
-                text: stage.v.plan === "paused" ? "▶ RESUME TODAY'S PLAN" : Ui.level >= 2 ? "▶ TODAY'S PLAN" : "▶ PLAN"
-                size: "s"; primary: true; tone: "cyan"
+                text: stage.v.plan === "paused" ? "Resume today's plan" : Ui.level >= 2 ? "Start today's plan" : "Start plan"
+                icon: "play"; primary: true; tone: "cyan"
                 onClicked: rig.shortsAction("plan", stage.v.plan === "paused" ? "resume" : "start")
-            }
-            UiButton {  // the rest (the Sections, the click, the guide, the bars by hand): the LEARN panel
-                text: Ui.level >= 2 ? "PRACTICE OPTIONS" : "MORE"; hint: "S"; size: "s"
-                onClicked: stage.openPanel()
             }
         }
         RowLayout {  // the sound it's played with (the preset stays loaded in bank 9), and TODAY'S PLAN's step
             Layout.fillWidth: true
             visible: stage.height >= Ui.dp(240) || stage.planLine !== ""  // a small tile keeps the room for the speed
-            spacing: Ui.gapL
-            UiText { visible: stage.height >= Ui.dp(240); role: "label"; elide: Text.ElideNone; text: "SOUND" }
-            UiStageText {
-                Layout.fillWidth: true; Layout.preferredWidth: 1
-                visible: stage.height >= Ui.dp(240)
-                max: Math.round(Ui.stage * 0.75)
-                min: Ui.bodyLarge
-                text: rig.state.tuning ? "TUNER" : rig.state.playing || "—"
-                color: rig.state.tuning ? Ui.c.yellow : Ui.c.bright_foreground
-            }
+            spacing: Ui.gapS
+            UiIcon { visible: stage.height >= Ui.dp(240); name: "guitar"; size: Ui.title; color: Ui.c.foreground }
             UiText {
                 Layout.fillWidth: true; Layout.preferredWidth: 1
+                visible: stage.height >= Ui.dp(240)
+                role: "title"; font.bold: false
+                text: rig.state.tuning ? "Tuner" : rig.state.playing || "No sound loaded"
+                color: rig.state.tuning ? Ui.c.yellow : Ui.c.foreground
+            }
+            UiIcon { visible: !!stage.v.rec; name: "record"; size: Ui.title; color: Ui.c.red; Accessible.name: "Recording" }
+            UiText {
+                Layout.fillWidth: !stage.v.rec
+                Layout.maximumWidth: parent.width * 0.6
                 visible: stage.planLine !== ""
                 horizontalAlignment: Text.AlignRight
                 role: "title"
@@ -107,7 +107,7 @@ Item {
             }
         }
 
-        // ---- the speed and the last score: one glance each
+        // ---- the speed, and the last score beside it
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -115,46 +115,52 @@ Item {
             spacing: Ui.gapXl
             Value {
                 Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
-                label: "SPEED"
                 value: stage.v.speed ? stage.v.speed + " %" : "—"
-                sub: stage.roomy ? (stage.v.trainer ? "trainer on: " + stage.v.cleanNeed + " clean → +5 %" : "SW2 slower · SW3 faster")
-                                 : stage.v.where
+                sub: "speed"
             }
             Value {
                 Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
-                label: stage.v.score === null || stage.v.score === undefined ? "LAST PASS" : stage.v.clean ? "CLEAN" : "SCORE"
+                max: stage.scored ? Math.round(Ui.hero * 0.7) : Ui.stage
                 tone: stage.v.clean ? "good" : ""
-                value: stage.v.score === null || stage.v.score === undefined ? "—" : String(stage.v.score)
-                sub: stage.v.score === null || stage.v.score === undefined ? "play it through once to score"
-                     : (stage.v.scoreSpeed ? "at " + stage.v.scoreSpeed + " %" : "")
-                       + (stage.roomy ? "" : " · clean " + stage.v.cleanRun + "/" + stage.v.cleanNeed)
+                value: stage.scored ? String(Math.round(stage.shownScore)) : "Play it once"
+                sub: !stage.scored ? "for your first score"
+                     : (stage.v.clean ? "clean" : "last score") + (stage.v.scoreSpeed && stage.v.scoreSpeed !== stage.v.speed ? " at " + stage.v.scoreSpeed + " %" : "")
             }
         }
 
         // ---- clean passes in a row toward the next step, and the loop
         RowLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredHeight: 2
+            Layout.preferredHeight: Math.round(Ui.stage * 1.1)
             visible: stage.roomy
             spacing: Ui.gapXl
-            Value {
-                Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
-                max: Ui.stage
-                label: "CLEAN IN A ROW"
-                tone: stage.v.cleanRun >= stage.v.cleanNeed ? "good" : ""
-                value: {
-                    var dots = ""
-                    for (var i = 0; i < (stage.v.cleanNeed || 3); i++) dots += i < (stage.v.cleanRun || 0) ? "●" : "○"
-                    return (stage.v.cleanRun || 0) + "/" + (stage.v.cleanNeed || 3) + "  " + dots
+            RowLayout {
+                Layout.fillWidth: true; Layout.preferredWidth: 1
+                spacing: Ui.gapS
+                Accessible.role: Accessible.StaticText
+                Accessible.name: (stage.v.cleanRun || 0) + " of " + (stage.v.cleanNeed || 3) + " clean passes in a row"
+                Repeater {
+                    model: stage.v.cleanNeed || 3
+                    Rectangle {
+                        required property int index
+                        readonly property bool done: index < (stage.v.cleanRun || 0)
+                        Layout.preferredWidth: Math.round(Ui.stage * 0.6); Layout.preferredHeight: Layout.preferredWidth
+                        radius: width / 2
+                        color: done ? Ui.c.green : Ui.c.selection
+                        scale: 1
+                        onDoneChanged: if (done && Fx.on) land.restart()
+                        NumberAnimation on scale { id: land; running: false; from: 1.5; to: 1; duration: Fx.swap; easing.type: Fx.pop }
+                        UiIcon { anchors.centerIn: parent; visible: parent.done; name: "check"; size: parent.width * 0.6; color: Ui.c.darker_background }
+                    }
                 }
+                UiText { Layout.fillWidth: true; Layout.leftMargin: Ui.gapS; role: "title"; font.bold: false; color: Ui.c.foreground
+                         text: "clean passes" + (stage.v.trainer ? " to go 5 % faster" : "") }
             }
-            Value {
-                Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
-                max: Ui.stage
-                label: "LOOP"
-                value: stage.v.where || "whole Section"
-                sub: stage.v.bars ? stage.v.bars + " bars" + (stage.v.passes ? " · " + stage.v.passes + " passes" : "") : ""
+            UiStageText {
+                Layout.fillWidth: true; Layout.preferredWidth: 1
+                visible: !!stage.v.where && stage.v.where !== "whole Section"
+                max: Ui.stage; min: Ui.title
+                text: stage.v.where || ""
             }
         }
 
@@ -176,6 +182,7 @@ Item {
                     radius: Math.min(Ui.radiusS, width / 3)
                     color: modelData < 0 ? Ui.c.dark_background : Qt.alpha(stage.weakHues[stage.level(modelData)], 0.85)
                     border.width: inLoop ? Math.max(2, 2 * Ui.line) : 0
+                    Accessible.name: "Bar " + (index + 1)
                     border.color: Ui.c.cyan
                 }
             }

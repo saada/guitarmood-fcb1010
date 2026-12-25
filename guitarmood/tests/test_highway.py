@@ -364,7 +364,7 @@ def test_the_level_chip_counts_the_notes_asked_for_and_the_faint_ones(level, tmp
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout.strip().splitlines()[-1])
     assert res["required"] == want and res["ghosts"] == res["notes"] - want and res["notes"] == len(tab)
-    assert res["levelChip"] == f"LEVEL {level} OF 3 · PLAY {want} OF {len(tab)} NOTES"
+    assert res["levelChip"] == f"Level {level}: {want} of {len(tab)} notes"
     assert level < 3 or res["ghosts"] == 0
 
 
@@ -458,9 +458,18 @@ def test_the_card_has_one_bare_percent_and_the_top_row_agrees(tmp_path):
     assert big == [f"{res['results']['accuracy']} %"] and res["top"] == big[0]
     rest = [t for name, t in texts if name not in ("resultsAccuracy", "resultsAccuracyTiny")]
     assert [t for t in rest if bare_percents(t)] == []
-    assert f"PASS 1 · AT {res['results']['speed']} % SPEED · LEVEL 2" in rest[0]
-    assert "VS YOUR BEST OF 80" in rest  # the fact was on the card, in points
-    assert not any("SCORE" in t and "%" in t for t in rest)
+    named = dict(texts)
+    assert named["resultsAt"] == f"{res['results']['speed']} % speed, level 2"
+    assert named["resultsBest"].endswith("your best of 80")  # the fact was on the card, in points
+    assert not any("score" in t.lower() and "%" in t for t in rest)
+    assert not any(" · " in t for t in rest)  # laid out, not joined (D119)
+
+
+def test_a_record_gets_its_moment_and_the_number_ends_on_the_truth(tmp_path):
+    r = run_view("snap", tmp_path / "s.png", "1440x900", "finish", "--best", "60")
+    named = dict(r["cardTexts"])
+    assert named["resultsTitle"] == "New best" and named["resultsAccuracy"] == f"{r['results']['accuracy']} %"
+    assert named["resultsBest"] == f"{r['results']['delta']} better than your best of 60"
 
 
 def test_the_zoom_is_kept_and_the_lanes_speed_buttons_are_practices(tmp_path):
@@ -494,6 +503,7 @@ def test_a_chord_is_named_only_when_its_notes_say_so():
     gems = hw.lane_notes(tab)
     got = hw.named(hw.chords(gems), gems, midi, [1.0, 9.02])
     assert [(c["name"], c["fresh"], c["onBar"]) for c in got] == [("E5", True, True), ("E5", False, False), ("F#5", True, False), ("F#5", True, True)]
+    assert [c["clear"] for c in got[:3]] == [2.0, 1.0, 6.0]  # the time its name has before the next one
 
 
 def test_a_clean_run_lights_the_stage_and_answers_at_the_line(tmp_path):
