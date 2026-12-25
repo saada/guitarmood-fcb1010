@@ -5,7 +5,8 @@
 //!   guitar → rigd-front (the Heavy track's gate, guitar match, whammy: once, for every instance)
 //!          → rigd-heavy | rigd-clean | rigd-harmony, in parallel
 //!              (the track's plugins after its last insert, TONE3000, its tails, the plugins after)
-//!          → rigd-bus (the Rig bus: compressor, volume, limiter) → the outputs
+//!          → rigd-bus (the effects section, if the config has one (fx.rs), then the Rig bus:
+//!              compressor, volume, limiter) → the outputs
 //!
 //!   rigd run CONFIG [-v] [--silent]
 //!       the live rig. MIDI comes in on the ALSA sequencer port `rigd:FCB` (midi.rs), where the FCB
@@ -16,7 +17,14 @@
 //!   rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...]
 //!       offline, one instance: the DI (after 0.75 s of silence, as rigsim) through the front, the
 //!       instance and the bus, 512 frames at a time. MIDI: messages sent first, each as hex bytes
-//!       joined by ':' (C1:05 a Program Change on channel 2, B0:76:00 the whammy off).
+//!       joined by ':' (C1:05 a Program Change on channel 2, B0:76:00 the whammy off). 2.5@C1:05 sends
+//!       it 2.5 s into the DI (the effects section and the plugins take it then; TONE3000's own preset
+//!       loads run in real time, so offline they land late). delay.db=-12 sets an effects parameter.
+//!   rigd fx render CONFIG IN.wav OUT.wav [--key DI.wav] [MIDI...]
+//!       the effects section alone on an amp's sound that's already a WAV. MIDI as above.
+//!   rigd fx params | check CONFIG | midi NAME=VALUE... | bench [CONFIG]
+//!       the section's parameter table (JSON), a config's `fx` checked, the CC bytes that set a
+//!       parameter (for aseqsend), and each block's cost per 512-frame cycle.
 //!
 //!   rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav
 //!       offline, the ears' onset detector (JSON lines: i, midi, db, env, fed = the sample index fed
@@ -30,6 +38,7 @@
 mod clap;
 mod detect;
 mod ears;
+mod fx;
 mod lv2;
 mod midi;
 mod pitch;
@@ -58,10 +67,7 @@ fn main() -> Result<()> {
     match args.as_slice() {
         ["run", cfg] => run(Path::new(cfg), &Config::load(Path::new(cfg))?, verbose, silent),
         ["render", cfg, inst, di, out, midi @ ..] => {
-            let midi = midi.iter().map(|m| {
-                m.split(':').map(|b| u8::from_str_radix(b, 16)).collect::<Result<Vec<u8>, _>>()
-                    .with_context(|| format!("MIDI message {m:?}: hex bytes joined by ':'"))
-            }).collect::<Result<Vec<_>>>()?;
+            let midi = events(midi)?;
             render(&Config::load(Path::new(cfg))?, inst, di, out, &midi, verbose)
         }
         ["ears", "onsets", wav, rest @ ..] => {
@@ -94,6 +100,34 @@ fn main() -> Result<()> {
             eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
             Ok(())
         }
+        ["fx", "params"] => {
+            println!("{}", serde_json::to_string_pretty(&fx::table())?);
+            Ok(())
+        }
+        ["fx", "check", cfg] => {
+            match fx::Fx::new(&Config::load(Path::new(cfg))?, RENDER_BLOCK)? {
+                Some(_) => println!("rigd: the effects section is good"),
+                None => println!("rigd: no fx in {cfg}: no effects section"),
+            }
+            Ok(())
+        }
+        ["fx", "midi", set @ ..] => {
+            let channel = fx::table()["channel"].as_u64().unwrap_or(0) as u8;
+            for a in set {
+                let (id, v) = fx::assignment(a)?;
+                let bytes: Vec<String> = fx::wire(id, v, channel).iter().flatten().map(|b| format!("{b:02X}")).collect();
+                println!("{}", bytes.join(" "));
+            }
+            Ok(())
+        }
+        ["fx", "bench", rest @ ..] => fx::bench::run(rest.first().map(Path::new)),
+        ["fx", "render", cfg, input, out, rest @ ..] => {
+            let (key, midi) = match rest {
+                ["--key", key, midi @ ..] => (Some(*key), midi),
+                midi => (None, midi),
+            };
+            fx_render(&Config::load(Path::new(cfg))?, input, out, key, events(midi)?)
+        }
         ["ears", "stdin", socket] => ears::from_stdin(Path::new(socket), RATE as f64),
         ["params", cfg, inst] => {
             let cfg = Config::load(Path::new(cfg))?;
@@ -106,10 +140,41 @@ fn main() -> Result<()> {
         }
         _ => {
             eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE \
-                       | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET");
+                       | rigd fx params|check|midi|bench|render ... | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET");
             std::process::exit(2)
         }
     }
+}
+
+/// Something to send during a render, and when (samples into the DI; None = before it).
+struct Event {
+    at: Option<usize>,
+    what: What,
+}
+
+enum What {
+    Midi(Vec<u8>),
+    Set(usize, f32),
+}
+
+/// `HEX:HEX...` or `NAME=VALUE`, each with an optional `SECONDS@` before it.
+fn events(args: &[&str]) -> Result<Vec<Event>> {
+    let mut out = args.iter().map(|m| {
+        let (at, what) = match m.split_once('@') {
+            Some((t, w)) => (Some((t.parse::<f64>().with_context(|| format!("{m:?}: the time"))? * RATE as f64) as usize), w),
+            None => (None, *m),
+        };
+        let what = if what.contains('=') {
+            let (id, v) = fx::assignment(what)?;
+            What::Set(id, v)
+        } else {
+            What::Midi(what.split(':').map(|b| u8::from_str_radix(b, 16)).collect::<Result<Vec<u8>, _>>()
+                .with_context(|| format!("MIDI message {m:?}: hex bytes joined by ':'"))?)
+        };
+        Ok(Event { at, what })
+    }).collect::<Result<Vec<_>>>()?;
+    out.sort_by_key(|e| e.at);
+    Ok(out)
 }
 
 /// A mono 48 kHz WAV (the first channel), as the ears' offline modes read it.
@@ -150,8 +215,30 @@ impl Stage {
         self.0.iter_mut().for_each(|s| s.process(l, r));
     }
 
+    /// Only the plugins up to and with the volume pedal, or only those after it.
+    fn process_part(&mut self, after: bool, l: &mut [f32], r: &mut [f32]) {
+        let cut = self.0.iter().position(|s| s.label == "Volume").map_or(0, |i| i + 1);
+        let part = if after { &mut self.0[cut..] } else { &mut self.0[..cut] };
+        part.iter_mut().for_each(|s| s.process(l, r));
+    }
+
     fn errors(&self) -> u64 {
         self.0.iter().map(|s| s.errors).sum()
+    }
+}
+
+/// The Rig bus: the effects section (when the config has one), then the bus's plugins. `key`: the
+/// clean guitar, for the delay's ducking.
+fn bus_process(fx: &mut Option<fx::Fx>, stage: &mut Stage, l: &mut [f32], r: &mut [f32], key: &[f32]) {
+    let Some(fx) = fx else { return stage.process(l, r) };
+    fx.front(l, r);
+    if fx.volume_before_tails {
+        stage.process_part(false, l, r);
+        fx.tails(l, r, key);
+        stage.process_part(true, l, r);
+    } else {
+        fx.tails(l, r, key);
+        stage.process(l, r);
     }
 }
 
@@ -347,6 +434,7 @@ impl jack::ProcessHandler for InstanceHandler {
 
 /// rigd-bus: the Rig bus's plugins, then the recorder's tap (Rig Print, DI, Record Print).
 struct BusHandler {
+    fx: Option<fx::Fx>,
     stage: Stage,
     in_l: jack::Port<jack::AudioIn>,
     in_r: jack::Port<jack::AudioIn>,
@@ -363,14 +451,20 @@ struct BusHandler {
 impl jack::ProcessHandler for BusHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
         no_denormals();
-        let stage = &mut self.stage;
-        self.midi.each(false, |m| stage.midi(m));
+        let (stage, fx) = (&mut self.stage, &mut self.fx);
+        self.midi.each(false, |m| {
+            stage.midi(m);
+            if let Some(fx) = fx {
+                fx.midi(m);
+            }
+        });
         let l = self.out_l.as_mut_slice(ps);
         l.copy_from_slice(self.in_l.as_slice(ps));
         let r = self.out_r.as_mut_slice(ps);
         r.copy_from_slice(self.in_r.as_slice(ps));
-        for (l, r) in l.chunks_mut(self.block).zip(r.chunks_mut(self.block)) {
-            self.stage.process(l, r);
+        let di = self.di.as_slice(ps).chunks(self.block);
+        for ((l, r), di) in l.chunks_mut(self.block).zip(r.chunks_mut(self.block)).zip(di) {
+            bus_process(&mut self.fx, &mut self.stage, l, r, di);
         }
         self.tap.write([l, r, self.di.as_slice(ps), self.print_l.as_slice(ps), self.print_r.as_slice(ps)]);
         jack::Control::Continue
@@ -421,6 +515,8 @@ struct Status {
     rec: Arc<recorder::Shared>,
     /// The ears' socket (D112), when they started.
     ears: Option<PathBuf>,
+    /// The effects section's preset and values (fx.rs), when there is one.
+    fx: Option<Arc<fx::Mirror>>,
     last: String,
 }
 
@@ -456,6 +552,9 @@ impl Status {
         if let Some(p) = &self.ears {
             v["ears"] = p.display().to_string().into();
         }
+        if let Some(m) = &self.fx {
+            v["fx"] = m.json();
+        }
         let text = serde_json::to_string_pretty(&v).unwrap() + "\n";
         if text != self.last {
             let tmp = self.path.with_extension("json.tmp");
@@ -482,7 +581,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let inserts = [(); 3].map(|_| Arc::new(AtomicBool::new(false)));
     let mut status = Status {
         path: cfg_path.with_file_name("state.json"), plugins: vec![], inserts: inserts.clone(),
-        pitch: Arc::new(AtomicI32::new(0)), rec: rec.clone(), ears: None, last: String::new(),
+        pitch: Arc::new(AtomicI32::new(0)), rec: rec.clone(), ears: None, fx: None, last: String::new(),
     };
     let (ears_tap, ears) = match ears::spawn(&cfg_path.with_file_name("ears.sock"), RATE as f64) {
         Ok((tap, ears)) => (Some(tap), Some(ears)),
@@ -503,7 +602,14 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     }
     let mut stage = Stage::new(&host, &cfg.bus, verbose)?;
     status.watch(&mut stage);
+    // A mistake in the config's `fx` costs the effects, never the rig.
+    let fx = fx::Fx::new(cfg, MAX_FRAMES).unwrap_or_else(|e| {
+        eprintln!("rigd: no effects section: {e:#}");
+        None
+    });
+    status.fx = fx.as_ref().map(|f| f.mirror.clone());
     let handler = BusHandler {
+        fx,
         stage,
         in_l: bus_client.register_port("in_l", jack::AudioIn::default())?,
         in_r: bus_client.register_port("in_r", jack::AudioIn::default())?,
@@ -627,7 +733,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
 
 // ---------------------------------------------------------------- offline
 
-fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Vec<u8>], verbose: bool) -> Result<()> {
+fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose: bool) -> Result<()> {
     let inst = cfg.instances.iter().find(|i| i.name == name).with_context(|| format!("no instance {name}"))?;
     let host = lv2::Host::new(RENDER_BLOCK)?;
     let mut plugin = load_plugin(cfg, inst, verbose)?;
@@ -635,19 +741,35 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Vec<u8>], verbo
     let mut front = Stage::new(&host, &cfg.front, verbose)?;
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
     let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
+    let mut fx = fx::Fx::new(cfg, MAX_FRAMES)?;
     let (chans, rate) = rig::read_wav(Path::new(di))?;
     anyhow::ensure!(rate == RATE, "{di}: {rate} Hz, the rig runs at 48 kHz");
-    let mut input = vec![0.0f32; 36000]; // 0.75 s of silence first, as rigsim
+    const LEAD_IN: usize = 36000;
+    let mut input = vec![0.0f32; LEAD_IN]; // 0.75 s of silence first, as rigsim
     input.extend_from_slice(&chans[0]);
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_millis(1500) {
         plugin.idle(); // let the plugin finish loading its state
         std::thread::sleep(Duration::from_millis(10));
     }
-    for m in midi {
-        front.midi(m);
-        chain.midi(0, m);
-        bus.midi(m);
+    let send = |e: &Event, front: &mut Stage, chain: &mut Chain, bus: &mut Stage, fx: &mut Option<fx::Fx>| match &e.what {
+        What::Midi(m) => {
+            front.midi(m);
+            chain.midi(0, m);
+            bus.midi(m);
+            if let Some(fx) = fx {
+                fx.midi(m);
+            }
+        }
+        What::Set(id, v) => {
+            if let Some(fx) = fx {
+                fx.set(*id, *v);
+            }
+        }
+    };
+    let now = midi.iter().take_while(|e| e.at.is_none()).count();
+    for e in &midi[..now] {
+        send(e, &mut front, &mut chain, &mut bus, &mut fx);
     }
     // The audio thread renders; this (main) thread services the plugins meanwhile, as live.
     let done = AtomicBool::new(false);
@@ -656,15 +778,19 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Vec<u8>], verbo
             no_denormals();
             let (mut l, mut r) = (vec![0.0f32; input.len()], vec![0.0f32; input.len()]);
             let (mut fl, mut fr) = (vec![0.0f32; RENDER_BLOCK], vec![0.0f32; RENDER_BLOCK]);
+            let mut later = midi[now..].iter().peekable();
             for (i, src) in input.chunks(RENDER_BLOCK).enumerate() {
                 let (at, n) = (i * RENDER_BLOCK, src.len());
+                while let Some(e) = later.next_if(|e| e.at.unwrap_or(0) + LEAD_IN < at + n) {
+                    send(e, &mut front, &mut chain, &mut bus, &mut fx);
+                }
                 let (fl, fr) = (&mut fl[..n], &mut fr[..n]);
                 fl.copy_from_slice(src);
                 fr.copy_from_slice(src);
                 front.process(fl, fr);
                 let (bl, br) = (&mut l[at..at + n], &mut r[at..at + n]);
                 chain.process(fl, fr, bl, br, Some(true)); // offline it always hears the DI, whatever its role
-                bus.process(bl, br);
+                bus_process(&mut fx, &mut bus, bl, br, src);
             }
             chain.proc.stop();
             done.store(true, Ordering::Release);
@@ -677,15 +803,45 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Vec<u8>], verbo
         }
         worker.join().expect("render thread")
     });
+    let peak = write_wav(out, &l, &r)?;
+    println!("rendered {} ({:.2} s, peak {:.1} dBFS, {} process errors)", out, l.len() as f32 / RATE as f32, peak, errors);
+    Ok(())
+}
+
+/// A stereo float WAV. -> its peak in dBFS.
+fn write_wav(path: &str, l: &[f32], r: &[f32]) -> Result<f32> {
     let spec = hound::WavSpec { channels: 2, sample_rate: RATE, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
-    let mut w = hound::WavWriter::create(PathBuf::from(out), spec)?;
-    for (a, b) in l.iter().zip(&r) {
+    let mut w = hound::WavWriter::create(PathBuf::from(path), spec)?;
+    for (a, b) in l.iter().zip(r) {
         w.write_sample(*a)?;
         w.write_sample(*b)?;
     }
     w.finalize()?;
-    let peak = l.iter().chain(&r).fold(0.0f32, |m, s| m.max(s.abs()));
-    println!("rendered {} ({:.2} s, peak {:.1} dBFS, {} process errors)", out, l.len() as f32 / RATE as f32,
-             20.0 * peak.max(1e-9).log10(), errors);
+    let peak = l.iter().chain(r).fold(0.0f32, |m, s| m.max(s.abs()));
+    Ok(20.0 * peak.max(1e-9).log10())
+}
+
+/// The effects section alone, on an amp's sound from a WAV. No plugins, no limiter.
+fn fx_render(cfg: &Config, input: &str, out: &str, key: Option<&str>, midi: Vec<Event>) -> Result<()> {
+    let mut fx = fx::Fx::new(cfg, MAX_FRAMES)?.context("the config has no fx")?;
+    let (chans, rate) = rig::read_wav(Path::new(input))?;
+    anyhow::ensure!(rate == RATE, "{input}: {rate} Hz, the rig runs at 48 kHz");
+    let (mut l, mut r) = (chans[0].clone(), chans[chans.len().min(2) - 1].clone());
+    let key = key.map(mono_48k).transpose()?.unwrap_or_else(|| l.clone());
+    no_denormals();
+    let mut midi = midi.into_iter().peekable();
+    for at in (0..l.len()).step_by(RENDER_BLOCK) {
+        let to = (at + RENDER_BLOCK).min(l.len());
+        while let Some(e) = midi.next_if(|e| e.at.unwrap_or(0) < to) {
+            match e.what {
+                What::Midi(m) => fx.midi(&m),
+                What::Set(id, v) => fx.set(id, v),
+            }
+        }
+        fx.front(&mut l[at..to], &mut r[at..to]);
+        fx.tails(&mut l[at..to], &mut r[at..to], &key[at.min(key.len())..to.min(key.len())]);
+    }
+    let peak = write_wav(out, &l, &r)?;
+    println!("rendered {out} ({:.2} s, peak {peak:.1} dBFS)", l.len() as f32 / RATE as f32);
     Ok(())
 }

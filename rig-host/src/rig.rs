@@ -79,6 +79,9 @@ pub struct Config {
     /// The Rig bus: compressor, volume, limiter.
     #[serde(default)]
     pub bus: Vec<SlotCfg>,
+    /// The effects section after the amps (fx.rs). Absent: there is none.
+    #[serde(default)]
+    pub fx: Option<serde_json::Value>,
 }
 
 fn seq_client() -> String {
