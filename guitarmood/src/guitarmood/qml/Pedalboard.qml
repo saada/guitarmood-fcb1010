@@ -387,8 +387,7 @@ Item {
         width: 158 * board.s; height: board.h
         radius: 12 * board.s
         color: board.c.lighter_background
-        border.width: Math.max(1, 1.5 * board.s)
-        border.color: board.c.yellow
+        border.width: 0
         GuitarArt {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 * board.s }
             height: jackWords.y - 6 * board.s
@@ -405,13 +404,6 @@ Item {
                 color: board.c.bright_foreground
                 elide: Text.ElideRight
                 font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true }
-            }
-            Text {
-                width: parent.width
-                text: box.g.sub || ""
-                color: board.c.yellow
-                elide: Text.ElideRight
-                font { family: board.fontFamily; pixelSize: board.fpx(10); bold: true }
             }
         }
     }
@@ -617,7 +609,7 @@ Item {
                 }
                 Text {
                     width: parent.width; horizontalAlignment: Text.AlignRight
-                    text: (amp.box.m.side ? "right · " : "") + (amp.box.g.sub || "")
+                    text: (amp.box.m.side ? "right, " : "") + (amp.box.g.sub || "")
                     color: "#a8a8a8"; elide: Text.ElideRight
                     font { family: board.fontFamily; pixelSize: board.fpx(9) }
                 }
@@ -658,7 +650,7 @@ Item {
         Text {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 6 * board.s }
             horizontalAlignment: Text.AlignHCenter
-            text: (cab.box.m.side ? "R · " : "") + (cab.box.g.model || "") + (cab.box.g.sub ? " · " + cab.box.g.sub : "")
+            text: (cab.box.m.side ? "R " : "") + (cab.box.g.model || "") + (cab.box.g.sub ? ", " + cab.box.g.sub : "")
             color: "#cfcfcf"; elide: Text.ElideRight
             font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true }
         }

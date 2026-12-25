@@ -322,6 +322,10 @@ class ToneBridge(QObject):
         self._wake = threading.Condition(self._lock)
         self._stem = None
         self._words = []
+        try:
+            self._vocab = [w for w, _, _ in vocab()]  # there from the start; what each does on this sound takes a moment
+        except (t3k.ToneError, OSError, ValueError):
+            self._vocab = []
         self._shape = []  # the sound as faders (ToneCore.shape)
         self._base = {}  # stem -> {col: cell text}: this sitting's A (before its first word)
         self._ab = "b"
@@ -718,7 +722,7 @@ class ToneBridge(QObject):
         self._state = {
             "stem": stem or "", "name": p.get("name", "") if p.get("stem") == stem else "", "pc": p.get("pc"),
             "live": ok, "why": "" if ok else why, "shown": self._shown,
-            "words": self._words, "shape": self._shape, "busy": self._busy, "error": self._error, "last": last,
+            "vocab": self._vocab, "words": self._words, "shape": self._shape, "busy": self._busy, "error": self._error, "last": last,
             "ab": {"ok": bool(stem and stem in self._base), "on": self._ab},
             "shipped": self._shipped, "changes": self._changes(stem) if stem else [],
             "canUndo": self._undoable(stem) is not None,

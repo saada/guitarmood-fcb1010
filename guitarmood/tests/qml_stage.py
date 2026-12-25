@@ -111,6 +111,7 @@ def tone_state(live=True, busy="", on="b", moved=False, **more):
     word = lambda w, ok=True, **to: {"word": w, "why": f"why {w}", "does": "", "ok": ok, "reason": "" if ok else "already at its limit", "to": to}  # noqa: E731
     return {"stem": "27-eruption", "name": "Eruption", "live": live, "why": "" if live else "display only", "busy": busy, "error": "",
             "shape": [{"col": c, "label": s, "name": s, "at": at.get(c, v), "a": v, "shipped": v, "text": ""} for c, s, v in FADERS],
+            "vocab": ["fatter", "brighter", "wetter"],
             "words": [word("fatter", eq_100=0.5417, eq_250=0.5625, eq_3k5=0.4792), word("brighter", eq_3k5=0.5417, eq_8k=0.5625),
                       word("wetter", ok=False)],
             "last": {}, "ab": {"ok": moved, "on": on}, "shipped": not moved, "changes": [], "canUndo": moved, **more}
@@ -143,6 +144,9 @@ def js_list(v):
     return v.toVariant() if hasattr(v, "toVariant") else v
 
 
+NEW = ["double", "modulation", "delay", "reverb", "something-else"]  # blocks this app has no drawing for yet
+
+
 def s_board():
     rig = FakeRig()
     v = open_view("Pedalboard", {"chain": eruption()}, (1600, 300), rig=rig)
@@ -169,6 +173,14 @@ def s_board():
     root.setProperty("chain", eruption(boost=True))
     QGuiApplication.processEvents()
     out["no motion"] = slots(root)["boost"]
+    js(v, "Fx.off = false")
+    new = [entry("guitar", True, label="JP70"), entry("amp", True, label="Marshall 1959HW Plexi")]
+    new += [entry(r, r != "modulation", name=r.title()) for r in NEW]
+    root.setProperty("chain", new)
+    QTest.qWait(700)
+    gear_ = [need(v, f"gear-{i}") for i in range(len(new))]
+    out["any list"] = [[m["role"], g.property("through"), g.width() > 0] for m, g in zip(new, gear_)]
+    out["left to right"] = all(a.x() + a.width() <= b.x() + 0.5 for a, b in zip(gear_, gear_[1:]))
     return out | {"warned": v.warned}
 
 
@@ -226,6 +238,9 @@ def s_tone():
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, middle(a))
     out["kept"] = need(v, "fader-eq_250") is fader
     out["calls"] = [c for c in tone.calls if c[0] != "setShown"]
+    tone.put(state=tone_state(stem="28-panama", name="Panama", words=[], shape=[]))   # another sound, not worked out yet
+    QGuiApplication.processEvents()
+    out["next sound"] = [find(v.rootObject(), "word-fatter") is word, find(v.rootObject(), "fader-eq_250") is fader]
     tone.put(state=tone_state(live=False))
     tone.calls.clear()
     click(v, word)

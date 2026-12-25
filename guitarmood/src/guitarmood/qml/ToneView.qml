@@ -22,7 +22,13 @@ Item {
     property bool page: false
     readonly property var t: tone.state || ({})
     readonly property var words: t.words || []
-    readonly property var shape: t.shape || []
+    // Another sound's words and faders take a moment to work out. The tiles stand from the start (they can't be said yet),
+    // and the faders wait where they are, then go to the new sound: nothing leaves the page and comes back.
+    readonly property var vocab: t.vocab || []
+    readonly property int tiles: Math.max(vocab.length, words.length)
+    property var shape: []
+    function settle() { if ((t.shape || []).length || !t.stem) shape = t.shape || [] }
+    onTChanged: settle()
     readonly property var last: t.last || ({})
     readonly property bool abOk: !!(t.ab && t.ab.ok)
     readonly property bool onA: !!(t.ab && t.ab.on === "a")
@@ -31,7 +37,7 @@ Item {
     signal close()
     signal askClaude()
     onVisibleChanged: tone.setShown(visible)
-    Component.onCompleted: if (visible) tone.setShown(true)
+    Component.onCompleted: if (visible) { tone.setShown(true); settle() } else settle()
     onWordsChanged: over = null
     Shortcut { sequence: "Escape"; enabled: view.visible && !view.page; onActivated: view.close() }
 
@@ -181,16 +187,16 @@ Item {
     component Words: UiGrid {  // the words, opposites side by side
         id: grid
         property real roomH: 0   // the height to fill, when there's more than the words need
-        readonly property int rows_: Math.ceil(view.words.length / Math.max(1, columns))
+        readonly property int rows_: Math.ceil(view.tiles / Math.max(1, columns))
         minCell: 130
         maxColumns: width >= Ui.dp(600) ? 4 : 2
         columnSpacing: Ui.gapS; rowSpacing: Ui.gapS
         Repeater {
-            model: view.words.length
+            model: view.tiles
             FxPanel {
                 id: wd
                 required property int index
-                readonly property var w: view.words[index] || ({ word: "", ok: false })
+                readonly property var w: view.words[index] || ({ word: view.vocab[index] || "", ok: false, reason: "" })
                 readonly property bool busy: view.t.busy === w.word && w.word !== ""
                 readonly property bool can: !!w.ok && !!view.t.live && !view.t.busy
                 objectName: "word-" + w.word
@@ -265,9 +271,8 @@ Item {
             id: pageRoot
             // a mode's page has no Close: the mode bar leaves it (a sheet has its own Close)
             property var audit: ["no-close"]
-            color: Ui.c.background
+            color: "transparent"   // the shell's light shows behind it
             readonly property bool beside: width >= Ui.dp(880) && height >= Ui.dp(300)
-            FxBackdrop { anchors.fill: parent; hue: Ui.c.magenta; energy: view.t.busy ? 1 : 0.2 }
             ColumnLayout {
                 anchors { fill: parent; margins: pageRoot.beside ? Ui.gapM : Ui.gapS }
                 spacing: Ui.gapM

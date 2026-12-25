@@ -14,14 +14,12 @@ Rectangle {
     readonly property var cur: guitars ? guitars.current : null
     readonly property bool listening: !!guitars && !!guitars.calibration && guitars.calibration.phase === "listening"
     readonly property bool unmatched: !!cur && !cur.calibrated && !cur.reference
-    readonly property color hue: listening ? c.red : unmatched ? c.yellow : c.selection
+    readonly property color hue: listening ? c.red : unmatched ? c.yellow : c.foreground
 
     implicitWidth: row.implicitWidth + 22 * u
     implicitHeight: Math.max(Ui.minTouch, row.implicitHeight + 12 * u)  // never under the touch minimum (D93)
-    radius: 8 * u
-    color: hit.containsMouse ? c.lighter_background : "transparent"
-    border.width: Math.max(1, u)
-    border.color: hue
+    radius: Ui.radiusS
+    color: hit.containsMouse ? Ui.c.selection : Ui.c.lighter_background  // as the bar's other buttons: a plate, no line
 
     Row {
         id: row

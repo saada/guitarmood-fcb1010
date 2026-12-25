@@ -61,6 +61,12 @@ def test_another_sound_puts_its_own_gear_on_the_board(board):
     assert all(s["reached"] and s["glow"] == 1 for s in board["clean"].values())
 
 
+def test_the_board_draws_whatever_blocks_the_model_lists_in_their_order(board):
+    assert [r for r, _, _ in board["any list"]] == ["guitar", "amp", "double", "modulation", "delay", "reverb", "something-else"]
+    assert all(drawn and through == (role != "modulation") for role, through, drawn in board["any list"])
+    assert board["left to right"]
+
+
 def test_with_motion_off_a_pedal_is_lit_at_once(board):
     assert board["no motion"]["glow"] == 1
 
@@ -90,6 +96,10 @@ def test_a_word_moves_the_faders_before_the_rig_answers(tone):
 def test_before_puts_the_faders_back_and_a_hold_lets_go_to_now(tone):
     assert tone["before"] == 0.5
     assert tone["calls"] == [["say", "fatter"], ["ab", "a"], ["ab", "b"], ["ab", "a"], ["ab", "b"]]  # a tap, a tap, a hold
+
+
+def test_another_sound_leaves_the_words_and_faders_standing(tone):
+    assert tone["next sound"] == [True, True]
 
 
 def test_a_word_that_cant_be_said_is_not_said(tone):
