@@ -367,7 +367,7 @@ def _clean_artist(a):
 def songs(records=None, speed=100):
     """The songs GIG can play: every song in STUDIO with stems (a tab, its AUTO guess, or the guitar stem
     to make one from), named from rigs/songs.csv when it's there (else the file's tags), by title.
-    -> [{id, title, artist, inCsv, tuning, tab ("file" | "auto" | "none"), tabWords, seconds, backing, preset,
+    -> [{id, title, artist, inCsv, tuning, pitchSt, tab ("file" | "auto" | "none"), tabWords, seconds, backing, preset,
          sections, best: {level: {score, stars}} at `speed` and the song's tab source}]."""
     notes, practice, studio, tabs = _repo()
     rec_dir = studio.RECORDS
@@ -394,11 +394,14 @@ def songs(records=None, speed=100):
             tun = tabs.song_tuning(sid)
         except Exception:  # noqa: BLE001
             tun = {"name": "", "source": "assumed"}
+        plan = (tabs.as_recorded(tun["strings"]) or {}) if tun.get("strings") and tun.get("source") != "assumed" else {}
         source = "file" if has_tab else "auto" if has_auto else "none"
         backing = studio.backing_path(sid, "guitar").is_file()
         card = {"id": sid, "title": (row or {}).get("song") or m.get("title") or sid,
                 "artist": (row or {}).get("artist") or _clean_artist(m.get("artist")), "inCsv": row is not None,
                 "tuning": tun.get("name", ""), "tuningSource": tun.get("source", ""), "tab": source,
+                # the pitch shift that puts a standard-tuned guitar in the record's tuning (None: unknown, or no one shift does)
+                "pitchSt": plan.get("shift") if plan and not plan.get("retune") else None,
                 "tabWords": {"file": "REAL TAB", "auto": "AUTO · GUESSED", "none": "NO TAB YET"}[source],
                 "seconds": round(float(m.get("duration") or 0)), "backing": backing,
                 "preset": (row or {}).get("preset", "")}
@@ -451,11 +454,13 @@ def _song_grid(song_id):
     return beats, beats[phase::4]
 
 
-def song_view(song_id, speed=1.0):
+def song_view(song_id, speed=1.0, shift=None):
     """The whole song as the note highway draws it (highway_bridge.load_current's shape) and as the live judge
     hears it: -> {id, name, title, artist, from, to, first_note, bars, beats, loop, loop_bars, speed, tab, tuning,
     source, status, section (the whole song as a Section: cue 0, its end the last note + TAIL_S), grid (the beats
-    and downbeats both the highway and the judge pick the level's notes by), record, backing, seconds}."""
+    and downbeats both the highway and the judge pick the level's notes by), record, backing, seconds}.
+    shift: the rig's pitch shift now (semitones; None: unknown). The frets fit it (D115), over NOTES' own choice:
+    what's on the lanes is what the hands play on the rig as it's set."""
     notes, practice, studio, tabs = _repo()
     from .notes_bridge import default_part
     import live_levels
@@ -470,6 +475,10 @@ def song_view(song_id, speed=1.0):
     section = {"name": title, "record": str(rec), "cue": 0.0, "first_note": 0.0, "end": max(dur, 1.0), "song_id": song_id}
     section.update({k: v for k, v in song_sound(song_id).items() if k == "pitch_st"})
     try:
+        plan = tabs.as_recorded(tabs.song_tuning(song_id)["strings"]) or {}
+        fit = notes.fitting_mode(plan, section.get("pitch_st", shift))
+        if fit:
+            section["tab_mode"] = fit
         sn = notes.section_notes(section, lead=0.0, part=default_part(section))
     except Exception:  # noqa: BLE001 - said on the card
         sn = None

@@ -156,15 +156,17 @@ class Gig(QObject):
     _pedalJob = Signal(str)         # a pedal press, from the router's thread
     _loaded = Signal("QVariant")    # the loading thread's view (or its error)
     _watchEnd = Signal()            # the watcher saw the song's end
+    _tabJob = Signal(str, str, str)  # (kind, song, json or "!why"): notes.py read or imported a tab file
     _say = Signal(str)              # a status line from another thread (the loader, the judge's notify)
 
     def __init__(self, live=None, highway=None, learn_highway=None, act=None, stop_learn=None, sound=None, play_sound=None,
                  count_sound=None, no_rig=False, store=None, grids_dir=None, player_factory=None, view_loader=None,
-                 songs_loader=None, clock=time.monotonic, parent=None):
+                 songs_loader=None, clock=time.monotonic, parent=None, shift=None, tab_tool=None):
         """live: the live judge (or a FakeLive); highway: GIG's own highway_bridge.Highway; learn_highway: LEARN's,
         let go of the judge while a song plays; act(action, arg): a Practice action (the bridge's shortsAction);
         sound(sound, pitch_st, name): the song's preset and pitch shift (the router's ("sound", ...)); play_sound(name)
-        and count_sound(dir, name): the cues (None: silent); store: GIG's dir (gig.gig_dir())."""
+        and count_sound(dir, name): the cues (None: silent); store: GIG's dir (gig.gig_dir()); shift(): the rig's
+        pitch shift now (the frets fit it, D115); tab_tool(*args): notes.py's tracks / import (notes_bridge.run_tabs)."""
         super().__init__(parent)
         self.live = live
         self.hwy = highway
@@ -179,7 +181,12 @@ class Gig(QObject):
         self.grids_dir = Path(grids_dir) if grids_dir else self.dir / "grids"
         self.records = g.Records(self.dir / "records.json")
         self.player_factory = player_factory
-        self.view_loader = view_loader or g.song_view
+        self.shift = shift or (lambda: None)
+        self.view_loader = view_loader or (lambda song, speed: g.song_view(song, speed, shift=self.shift()))
+        self.tab_tool = tab_tool
+        self._picker = None  # a tab file with several guitar tracks: {song, file, title, tracks, pick}
+        self._tab_busy = False
+        self._tabJob.connect(self._tab_done)
         self.songs_loader = songs_loader or g.songs
         self.clock = clock
         self._lock = threading.Lock()
@@ -258,7 +265,7 @@ class Gig(QObject):
                 "levelWords": g.LEVEL_WORDS.get(self._level, ""), "speed": self._speed, "nextSpeed": nxt,
                 "speeds": list(g.SPEEDS), "source": self._source(), "guessed": self._source() != "file",
                 "record": ({"score": rec["score"], "scoreText": g.group(rec["score"]), "stars": rec["stars"]} if rec else {}),
-                "status": self._status, "run": {**tally, "total": req, "count": self._count, "countOf": self._count_n,
+                "status": self._status, "picker": self._picker, "tabBusy": self._tab_busy, "run": {**tally, "total": req, "count": self._count, "countOf": self._count_n,
                                                 "beat": self._beat, "step": self._last_step or {}, "runNo": self._run_no},
                 "result": self._result, "lines": g.end_lines(self._result) if self._result else [],
                 "jobs": {str(sw): job for sw, job in g.SWITCHES.get(self._pedal_phase(), {}).items()},
@@ -380,6 +387,73 @@ class Gig(QObject):
               "practise": self.practise}.get(job)
         if fn is not None:
             fn()
+
+    # ---------------------------------------------------------------- a real tab for the song chosen (D115)
+    def _tab_run(self, kind, song, *args):
+        tool = self.tab_tool
+        if tool is None:
+            from .notes_bridge import run_tabs as tool
+        self._tab_busy = True
+        self._changed()
+
+        def run():
+            try:
+                self._tabJob.emit(kind, song, json.dumps(tool(*args)))
+            except Exception as e:  # noqa: BLE001 - said on the page
+                self._tabJob.emit(kind, song, "!" + str(e))
+        threading.Thread(target=run, daemon=True, name=f"gig-tab-{kind}").start()
+
+    @Slot(str)
+    def importTab(self, url):
+        """A Guitar Pro or MusicXML file for the song chosen: its tracks first, and with several the owner picks."""
+        from .notes_bridge import _local
+        import tabs
+        if not self._song or self._tab_busy or self._phase in RUNNING or self._phase == "loading":
+            return
+        path = _local(url)
+        name = Path(path).name
+        if not path.lower().endswith(tabs.EXTS):
+            self._status = f"{name} isn't a Guitar Pro or MusicXML file"
+            return self._changed()
+        self._picker, self._status, self._tab_file = None, f"Reading {name}…", path
+        self._tab_run("tracks", self._song, "tracks", path)
+
+    @Slot(int)
+    def chooseTrack(self, index):
+        pk = self._picker
+        if pk and index >= 0 and not self._tab_busy:
+            self._picker, self._status = None, f"Laying {Path(pk['file']).name} on the record…"
+            self._tab_run("import", pk["song"], "import", pk["song"], pk["file"], "--track", str(index))
+
+    @Slot()
+    def cancelImport(self):
+        self._picker, self._status = None, ""
+        self._changed()
+
+    @Slot(str, str, str)
+    def _tab_done(self, kind, song, result):
+        self._tab_busy = False
+        if result.startswith("!"):
+            self._status = f"The tab didn't load: {result[1:]}"
+            return self._changed()
+        r = json.loads(result)
+        if kind == "tracks":
+            ts = [t for t in r["tracks"] if t["notes"]]
+            if not ts:
+                self._status = "No track in that file has notes"
+                return self._changed()
+            self._picker = {"song": song, "file": self._tab_file, "title": r.get("title") or Path(self._tab_file).stem,
+                            "tracks": ts, "pick": r["pick"]}
+            if len(ts) == 1:
+                return self.chooseTrack(ts[0]["index"])
+            self._status = ""
+            return self._changed()
+        import history
+        import tabs
+        history.record("tab", f"Tab · {song}: imported", [tabs.tab_path(song), tabs.settings_path(song)])
+        self._status = f"Real tab in: {r['track_name'] or 'track ' + str(r['track'] + 1)}, {r['tuning']}, {r['played']} bars"
+        self._view = None if self._view is not None and self._view.get("song") == song else self._view
+        self.refresh()
 
     # ---------------------------------------------------------------- a run
     @Slot()

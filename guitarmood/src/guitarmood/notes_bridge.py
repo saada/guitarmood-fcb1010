@@ -437,13 +437,7 @@ class Notes(QObject):
         return notes.song_of(self._raw) if self._raw is not None else ""
 
     def _tabs(self, *args, timeout=300):
-        """tabs.py in its own uv environment (PyGuitarPro), quietly. -> its last stdout line as JSON."""
-        out = subprocess.run(practice_coach.quiet(["uv", "run", "--quiet", str(ROOT / "tabs.py"), *args]),
-                             capture_output=True, text=True, timeout=timeout, env=practice_coach.quiet_env())
-        if out.returncode != 0:
-            lines = [x for x in (out.stderr or "").strip().splitlines() if x.strip()]
-            raise RuntimeError(lines[-1].removeprefix("tabs: ") if lines else f"tabs.py exited {out.returncode}")
-        return json.loads(out.stdout.strip().splitlines()[-1])
+        return run_tabs(*args, timeout=timeout)
 
     def _run_job(self, kind, song, *args):
         self._importing = True
@@ -604,6 +598,16 @@ class Notes(QObject):
             p.close()
         if self._state.get("listening", -1) != -1:
             self._set(listening=-1)
+
+
+def run_tabs(*args, timeout=300):
+    """tabs.py in its own uv environment (PyGuitarPro), quietly. -> its last stdout line as JSON."""
+    out = subprocess.run(practice_coach.quiet(["uv", "run", "--quiet", str(ROOT / "tabs.py"), *args]),
+                         capture_output=True, text=True, timeout=timeout, env=practice_coach.quiet_env())
+    if out.returncode != 0:
+        lines = [x for x in (out.stderr or "").strip().splitlines() if x.strip()]
+        raise RuntimeError(lines[-1].removeprefix("tabs: ") if lines else f"tabs.py exited {out.returncode}")
+    return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 def _local(url):

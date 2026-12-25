@@ -473,3 +473,51 @@ def test_the_song_list_shows_the_mini_games_and_opens_their_one_page():
     main = (qml / "Main.qml").read_text()
     assert 'function onMinigamePicked(id) { if (typeof games !== "undefined" && games) games.pick(id); win.open("games") }' in main
     assert "win.gamesRound" in main and '(win.mode === "gig" && win.page === "")' in main  # GIG's strip is compact too
+
+
+# ---------------------------------------------------------------- D115: the frets fit the rig's pitch shift; a real tab from GIG
+def test_the_frets_fit_the_rigs_pitch_shift():
+    import notes
+    import tabs
+    c_std, e_std = (60, 55, 51, 46, 41, 36), tabs.STANDARD
+    plan = tabs.as_recorded(c_std)
+    assert plan["shift"] == -4
+    assert notes.fitting_mode(plan, -4) == "recorded" and notes.fitting_mode(plan, 0) == "mine"
+    assert notes.fitting_mode(plan, -2) is None and notes.fitting_mode(plan, None) is None
+    assert notes.fitting_mode(tabs.as_recorded(e_std), 0) == "mine" and notes.fitting_mode(tabs.as_recorded(e_std), -4) is None
+
+
+def test_gig_reads_the_shift_when_a_song_starts(qapp, tmp_path, monkeypatch):
+    from guitarmood import gig_bridge
+    from guitarmood.gig_bridge import Gig
+    seen, st = [], [0]
+    monkeypatch.setattr(gig_bridge.g, "song_view", lambda song, speed, shift=None: seen.append(shift) or {"tab": []})
+    gig = Gig(store=tmp_path / "gig", songs_loader=lambda r, s: [], no_rig=True, shift=lambda: st[0])
+    gig.view_loader("x", 1.0)
+    st[0] = -4
+    gig.view_loader("x", 1.0)
+    assert seen == [0, -4]
+
+
+def test_a_real_tab_goes_in_from_gig_and_asks_which_track(qapp, tmp_path, monkeypatch):
+    import history
+    monkeypatch.setattr(history, "record", lambda *a, **k: None)
+    calls = []
+
+    def tool(*args):
+        calls.append(args)
+        if args[0] == "tracks":
+            return {"title": "Riff", "pick": 1, "tracks": [{"index": 0, "name": "Bass", "notes": 9, "tuning_name": "C standard"},
+                                                           {"index": 1, "name": "Guitar", "notes": 40, "tuning_name": "C standard"},
+                                                           {"index": 2, "name": "Empty", "notes": 0, "tuning_name": "E standard"}]}
+        return {"track_name": "Guitar", "track": 1, "tuning": "C standard", "played": 16}
+    gig, _, _ = make_gig(tmp_path, synth_view(source="auto"), tab_tool=tool)
+    gig.importTab(str(tmp_path / "song.pdf"))
+    assert not calls and "isn't a Guitar Pro" in gig.state["status"]
+    gig.importTab("file:///tmp/My%20Riff.gp5")
+    assert run_until(qapp, lambda: gig.state["picker"], 5)
+    assert [t["name"] for t in gig.state["picker"]["tracks"]] == ["Bass", "Guitar"] and gig.state["picker"]["pick"] == 1
+    gig.chooseTrack(1)
+    assert run_until(qapp, lambda: "Real tab in" in gig.state["status"], 5)
+    assert calls == [("tracks", "/tmp/My Riff.gp5"), ("import", "synth", "/tmp/My Riff.gp5", "--track", "1")]
+    assert not gig.state["picker"] and not gig.state["tabBusy"]

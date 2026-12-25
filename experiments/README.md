@@ -7718,3 +7718,35 @@ the heel is left out. The user-facing spelling is "practice" throughout (job key
 The new rule has not yet run on the live rig.
 
 **Tests.** `pytest -n 6`: 1,059 passed, 9 skipped.
+
+## D115 — GIG's frets fit the rig's pitch shift; the shift on the tuner and in the top bar; a real tab from GIG
+
+**Question.** The owner on GIG: "the tab is hilariously wrong for As I Am and probably In the Name of God too … I'm
+using standard tuning with a tune shift 4 semitones off … which I can't find anymore". Is it the fingering or the notes?
+
+**Hypothesis.** AUTO tabs default to B E A D G B E at the record's pitch, whatever the rig is shifted to, so at -4 the
+frets are 4 semitones out. E standard shifted -4 is C standard, both records' tuning.
+
+**Method.** `d115/fit.py`: each GIG note's string and fret on the owner's guitar, minus 4, against the pitch the tab
+holds. Reads the owner's stems and settings, changes nothing.
+
+**Result** (`d115/fit.csv`), notes at the tab's pitch with the rig at -4:
+
+| song | before | after |
+|---|---|---|
+| In the Name of God | 0 % of 10,521 | 100 % of 10,488 |
+| As I Am (NOTES set to AS RECORDED at 12:53 that day) | 100 % of 4,873 | 100 % of 4,873 |
+
+**Conclusion.**
+- In the Name of God was our bug. `notes.fitting_mode` now picks the record's shapes when the rig's shift is the one they
+  need, and the guitar's own tuning at no shift. GIG always follows it; NOTES and LEARN follow it for an AUTO tab with no
+  choice saved, live, as the shift changes.
+- As I Am's frets were already right for its notes. What's wrong there is basic-pitch's guess (D61: ~78 % of its notes
+  match). Only a real tab fixes that, so GIG has ADD REAL TAB (Guitar Pro / MusicXML, with a track picker).
+- The pitch shift was only on PLAY and in SETUP. It's now on the tuner (− / +, the owner's idea), a top-bar chip on every
+  screen while it's on, and one press on GIG when a record needs another shift.
+
+**Simulated / not measured.** This checks frets against the tab's own notes, not that those notes are what the record
+plays. Not played on the live rig yet. No real tab of either song was available to import.
+
+**Tests.** `pytest -n 6`: 1,062 passed, 9 skipped. Layout audit with the shift at -4: 7 panels × 10 sizes, 0 hard, 0 soft.

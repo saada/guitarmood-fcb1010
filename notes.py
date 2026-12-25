@@ -268,13 +268,32 @@ def song_of(section):
     return section.get("song_id") or Path(section["record"]).stem
 
 
+def rig_shift():
+    """The rig's pitch shift now, in semitones, or None when nobody knows (the CLI, tests). GuitarMood
+    replaces this with the live one (app.py), so the suggested frets are the ones that sound right on the
+    rig as it's set (experiments D115)."""
+    return None
+
+
+def fitting_mode(plan, shift):
+    """How a tab is fingered for a rig shifted `shift` semitones: "recorded" (the record's shapes) when that's
+    exactly the shift those shapes need, "mine" (B E A D G B E at the record's pitch) with no shift, None
+    when neither sounds right (or the shift isn't known)."""
+    if shift is None:
+        return None
+    if shift and shift == plan.get("shift") and not plan.get("retune"):
+        return "recorded"
+    return "mine" if not shift else None
+
+
 def section_notes(section, song_id=None, lead=0.0, part="all", corrections=None, mode=None):
     """The Section's notes (first_note - lead .. end) with their fingering and the owner's corrections
     (notes.corrections.json: they win), or None if the song has neither a tab nor a transcription.
     A real tab (tabs.py: imported from a Guitar Pro or MusicXML file, D107) wins over the AUTO guess.
     part: "all", or "top" (an AUTO guess's top line only, its own fingering; notes the owner touched stay).
     mode: "recorded" (the record's tuning and shapes) or "mine" (fingered on the owner's seven-string);
-    default: the song's choice (tabs.settings), else "recorded" for a real tab and "mine" for AUTO.
+    default: the Section's "tab_mode" (GIG's), the song's choice (tabs.settings), else "recorded" for a real
+    tab, and for AUTO what fits the rig's pitch shift (fitting_mode, D115), "mine" when that's unknown.
     -> {"notes": [{"id", "t", "d", "midi" (the record's pitch), "amp", "string" (1 = high E .. 7 = low B,
     the owner's string), "fret", "tech", "techs", "edited", "added", ...}], "from", "to", "source": "file"|"auto",
     "mode", "tuning" (the record's: tabs.song_tuning), "plan" (tabs.as_recorded), "score" (the drawn bars,
@@ -299,7 +318,9 @@ def _section_notes(section, song_id, lead, part, corrections, mode):
     st = tabs.settings(song_id)
     tun = tabs.song_tuning(song_id, tab)
     plan = tabs.as_recorded(tun["strings"]) or {"offset": 0, "shift": 0, "retune": [], "unused": []}
-    mode = mode or st.get("mode") or ("recorded" if tab else "mine")
+    shift = section.get("pitch_st")
+    mode = mode or section.get("tab_mode") or st.get("mode") or (
+        "recorded" if tab else fitting_mode(plan, rig_shift() if shift is None else int(shift)) or "mine")
     a = float(section.get("first_note", section["cue"])) - lead
     b = float(section["end"])
     c = load_corrections(song_id) if corrections is None else corrections

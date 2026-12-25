@@ -12,6 +12,9 @@ import QtQuick.Layouts
 Rectangle {
     id: view
     required property var t       // rig.tunerState
+    property int pitchSt: 0      // the rig's shift, in semitones (Main.qml's, with the presses still settling)
+    property string pitchWords: "off"
+    signal pitchStep(int step)
     // Not a panel with a Close: SW10, T or ▶ PLAY take it back to playing (the board's own key,
     // shown on the button), so the audit's "no Close on screen" doesn't apply here.
     property var audit: ["no-close"]
@@ -234,6 +237,27 @@ Rectangle {
                     opacity: view.pitched ? (view.absC <= 2 ? 0.75 : 0.45) : 0.08
                 }
             }
+        }
+
+        // ---------------------------------------------------------------- the rig's pitch shift (D115): the strings stay
+        // in the guitar's own tuning (the tuner hears them before the shift), the rig plays them lower or higher
+        RowLayout {
+            objectName: "tunerPitch"
+            Layout.fillWidth: true
+            spacing: Ui.gapS
+            UiText { visible: !Ui.narrow; role: "label"; elide: Text.ElideNone; text: "PITCH SHIFT" }
+            UiButton { objectName: "tunerPitchDown"; text: "−"; size: Ui.short ? "s" : "m"; Accessible.name: "Pitch shift down a semitone"
+                       onClicked: view.pitchStep(-1) }
+            UiChip { text: view.pitchWords.toUpperCase(); tone: view.pitchSt ? "warn" : "neutral"; filled: view.pitchSt !== 0 }
+            UiButton { objectName: "tunerPitchUp"; text: "+"; size: Ui.short ? "s" : "m"; Accessible.name: "Pitch shift up a semitone"
+                       onClicked: view.pitchStep(1) }
+            UiText {
+                Layout.fillWidth: true
+                visible: Ui.width >= 900
+                role: "body"
+                text: view.pitchSt ? "tune your strings as usual: the rig does the shift" : "for a record tuned lower or higher"
+            }
+            Item { Layout.fillWidth: true; visible: Ui.width < 900 }
         }
 
         // ---------------------------------------------------------------- the strings

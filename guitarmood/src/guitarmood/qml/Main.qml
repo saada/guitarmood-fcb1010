@@ -251,7 +251,7 @@ Window {
     function pitchWords(st) {  // a shift in the owner's words: "off", "down 1 semitone (E flat)", "up 2 semitones"
         if (!st) return "off"
         const n = Math.abs(st), unit = n === 1 ? " semitone" : " semitones"
-        return (st < 0 ? "down " : "up ") + n + unit + (st === -1 ? " (E flat)" : st === -2 ? " (D standard)" : "")
+        return (st < 0 ? "down " : "up ") + n + unit + (st === -1 ? " (E flat)" : st === -2 ? " (D standard)" : st === -4 ? " (C standard)" : "")
     }
     function pitchLine() {
         if (!pitch) return ""
@@ -474,6 +474,8 @@ Window {
                 onFind: win.openSearch()
                 onSetup: win.toggle("setup")
                 onGuitar: win.guitarsOpen = true
+                pitchSt: win.pitch ? win.pitch.st : 0
+                onPitch: win.pitchOpen = true
             }
 
             // ---- the banner slot: the one thing wrong right now, in words, with where to look
@@ -1006,10 +1008,13 @@ Window {
                     active: views.gig && (win.mode === "gig" || win.gigBusy)
                     visible: active && win.mode === "gig" && win.page === ""
                     source: views.gig ? "GigView.qml" : ""
+                    onLoaded: item.rigPitch = Qt.binding(() => win.pitch ? win.pitch.st : 0)
                 }
                 Connections {  // GIG's mini-games row (D110, D111's cards): the one mini-games page, on the game picked
                     target: gigLoader.item; ignoreUnknownSignals: true
                     function onMinigamePicked(id) { if (typeof games !== "undefined" && games) games.pick(id); win.open("games") }
+                    function onPitchPicked(st) { win.retuneTo(st) }
+                    function onPitchOpened() { win.pitchOpen = true }
                 }
 
                 // ------------------------------------------------ TONE: agent H's ToneView when it's there; else the pedalboard over VIBE
@@ -1166,7 +1171,7 @@ Window {
             role: "bodyLarge"
             wrapMode: Text.WordWrap
             text: "Your guitar stays in standard tuning and the rig plays it lower or higher. Down 1 semitone "
-                  + "plays along with an E flat record. Keys: [ down, ] up."
+                  + "plays along with an E flat record. It's on the tuner too (SW10 or T). Keys: [ down, ] up."
         }
         RowLayout {
             Layout.fillWidth: true
@@ -1267,6 +1272,9 @@ Window {
         anchors.fill: parent
         visible: !!rig.tunerState.on
         t: rig.tunerState
+        pitchSt: win.pendingSt !== null ? win.pendingSt : win.pitch ? win.pitch.st : 0
+        pitchWords: win.pitchWords(pitchSt)
+        onPitchStep: step => win.retune(step)
         opacity: visible ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 160 } }
     }
