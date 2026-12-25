@@ -112,7 +112,7 @@ def make_gig(bridge, live, learn_highway):
             r.inject(("sound", snd, pitch, name))
 
     gig = Gig(live=live, highway=ghwy, learn_highway=learn_highway, act=bridge.shortsAction, stop_learn=stop_learn,
-              sound=sound, play_sound=play, count_sound=count, no_rig=no_rig)
+              sound=sound, play_sound=play, count_sound=count, no_rig=no_rig, shift=bridge.pitch_st)
     gig.setParent(bridge)
     bridge.gig = gig
     bridge.engine.gig = gig.pedal
@@ -252,6 +252,10 @@ class Bridge(QObject):
     @Property("QVariantMap", notify=statusChanged)
     def status(self):
         return self._statusv
+
+    def pitch_st(self):
+        """The rig's pitch shift now, in semitones (0: off): what the tabs' frets fit (D115)."""
+        return int((self._statusv.get("pitch") or {}).get("st") or 0)
 
     @Property("QVariantMap", notify=themeChanged)
     def colors(self):
@@ -1212,6 +1216,17 @@ def run():
     app.aboutToQuit.connect(gms.shutdown)
     if demo := os.environ.get("GUITARMOOD_GAMES_DEMO"):  # tests / the layout audit: a pinned state (minigames_bridge.demo)
         gms.demo(demo)
+    import notes  # the suggested frets fit the rig's pitch shift, live (D115): a change redraws LEARN's lanes and NOTES
+    notes.rig_shift = bridge.pitch_st
+    fitted = [bridge.pitch_st()]
+
+    def refit():
+        st = bridge.pitch_st()
+        if st != fitted[0]:
+            fitted[0] = st
+            hwy.refresh()
+            nv.refresh()
+    bridge.statusChanged.connect(refit)
     gig = make_gig(bridge, lv, hwy)  # GIG (D110): a whole song for fun, the score at the end
     engine.rootContext().setContextProperty("gig", gig)
     app.aboutToQuit.connect(gig.shutdown)

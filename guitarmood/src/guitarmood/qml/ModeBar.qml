@@ -28,6 +28,8 @@ Rectangle {
     property bool doctorOn: false
     property var guitars: null            // rig.guitars, for the chip (only with room)
     property bool gigTab: false           // GIG (D110): the fifth mode, when GigView.qml is there
+    property int pitchSt: 0               // the rig's pitch shift: a chip on every screen while it isn't 0 (D115)
+    signal pitch()
     signal picked(string mode)
     signal status()
     signal find()
@@ -176,7 +178,17 @@ Rectangle {
 
         Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
 
-        // ---- Find, the guitar, SETUP
+        // ---- the pitch shift while it's on (every note is off by it), Find, the guitar, SETUP
+        UiButton {
+            objectName: "pitchButton"
+            visible: bar.pitchSt !== 0
+            Layout.alignment: Qt.AlignVCenter
+            size: bar.tight ? "m" : "l"
+            tone: "warn"; checked: true
+            text: (Ui.width >= 1100 ? "PITCH " : "") + (bar.pitchSt < 0 ? "−" : "+") + Math.abs(bar.pitchSt)
+            Accessible.name: "Pitch shift, " + bar.pitchSt + " semitones"
+            onClicked: bar.pitch()
+        }
         UiButton {
             objectName: "findButton"
             Layout.alignment: Qt.AlignVCenter

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 // GIG (experiments D110): play a whole song start to finish, for fun, and get a big score at the end.
 // The fifth mode (Main.qml mounts it when this file is there: app.views()["gig"]). From the `gig` context
@@ -25,6 +26,13 @@ Item {
     readonly property var songs: typeof gig !== "undefined" && gig ? gig.songs : []
     readonly property bool reducedMotion: typeof gig !== "undefined" && !!gig && !!gig.model && !!gig.model.reducedMotion
     signal minigamePicked(string id)
+    // the rig's pitch shift, and the one that puts a standard-tuned guitar in the chosen record's tuning (D115)
+    property int rigPitch: 0
+    signal pitchPicked(int st)
+    signal pitchOpened()
+    readonly property var wantPitch: s.card && s.card.pitchSt !== undefined && s.card.pitchSt !== null ? s.card.pitchSt : null
+    readonly property bool pitchOff: wantPitch !== null && wantPitch !== rigPitch
+    function st(n) { return n === 0 ? "OFF" : (n < 0 ? "−" : "+") + Math.abs(n) }
     // the song cards fill the page (D110 follow-up): about square columns, as many rows as the songs need, each card at
     // least a readable height (the rest scrolls), the mini-games row under them
     readonly property int cardCols: Math.max(1, Math.min(songs.length, 5, Math.floor((scroll.width + Ui.gapM) / (Ui.dp(290) + Ui.gapM))))
@@ -103,27 +111,57 @@ Item {
             }
             UiText { role: "caption"; height: Ui.touch; visible: Ui.level >= 1; text: "SW4" }
         }
-        RowLayout {
+        Flow {  // the record's tuning against the rig's pitch shift, and where its tab comes from
             Layout.fillWidth: true
             spacing: Ui.gapS
-            visible: (!!root.s.card && !!root.s.guessed) || !!root.s.status
-            UiChip {
-                visible: false  // the chosen card shows the record at this level, big
-                size: Ui.short ? "s" : "m"
-                text: root.s.record && root.s.record.score !== undefined
-                      ? "RECORD " + root.s.record.scoreText + " · " + root.stars(root.s.record.stars)
-                      : "NO RECORD AT LEVEL " + root.s.level + " · " + root.s.speed + " % YET"
-                tone: root.s.record && root.s.record.score !== undefined ? "yellow" : "neutral"
+            visible: !!root.s.card
+            UiButton {
+                objectName: "gigPitch"
+                size: "s"; tone: "warn"; primary: root.pitchOff
+                text: root.pitchOff ? (Ui.level >= 2 ? (root.s.card.tuning || "").toUpperCase() + " RECORD: " : "") + "SET PITCH " + root.st(root.wantPitch)
+                                    : "PITCH " + root.st(root.rigPitch) + (root.wantPitch !== null && Ui.level >= 2 ? " ✓ FITS THIS RECORD" : "")
+                onClicked: root.pitchOff ? root.pitchPicked(root.wantPitch) : root.pitchOpened()
+            }
+            UiButton {
+                objectName: "gigAddTab"
+                visible: !!root.s.guessed && !root.s.picker
+                size: "s"; tone: "info"; enabled: !root.s.tabBusy && root.phase === "list"
+                text: root.s.tabBusy ? "READING…" : "ADD REAL TAB…"
+                onClicked: tabFile.item ? tabFile.item.open() : tabFile.active = true
             }
             UiChip {
-                visible: !!root.s.card && !!root.s.guessed
+                visible: !!root.s.guessed && !root.s.picker && !root.s.status
                 size: Ui.short ? "s" : "m"; filled: true; tone: "warn"
-                text: Ui.level >= 2 ? "AUTO TAB · GUESSED: TIMING ONLY, RECORDS KEPT APART" : "AUTO TAB · TIMING ONLY"
+                text: Ui.level >= 2 ? "GUESSED TAB: EXPECT WRONG NOTES · TIMING ONLY" : "GUESSED TAB"
             }
             UiText {
-                Layout.fillWidth: true
+                visible: !root.s.picker && !!root.s.status
                 role: "body"; tone: "warn"
+                width: Math.min(implicitWidth, parent.width)
                 text: root.s.status || ""
+            }
+            UiText { visible: !!root.s.picker; role: "body"; width: Math.min(implicitWidth, parent.width); text: "Which track is your part?" }
+            Repeater {
+                model: root.s.picker ? root.s.picker.tracks : []
+                UiButton {
+                    required property var modelData
+                    size: "s"; tone: "info"
+                    checked: modelData.index === root.s.picker.pick
+                    text: (modelData.name || "Track " + (modelData.index + 1)) + " · " + modelData.tuning_name
+                    onClicked: gig.chooseTrack(modelData.index)
+                }
+            }
+            UiButton { visible: !!root.s.picker; size: "s"; text: "CANCEL"; onClicked: gig.cancelImport() }
+        }
+        Loader {  // made on the first press: the file dialog costs nothing until then
+            id: tabFile
+            active: false
+            visible: false
+            onLoaded: item.open()
+            sourceComponent: FileDialog {
+                title: "A tab of this song"
+                nameFilters: ["Tabs (*.gp *.gp3 *.gp4 *.gp5 *.gpx *.musicxml *.xml *.mxl)", "All files (*)"]
+                onAccepted: gig.importTab(selectedFile.toString())
             }
         }
 
