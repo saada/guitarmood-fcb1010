@@ -130,3 +130,8 @@ def test_captions_are_readable_on_every_theme(tmp_path, monkeypatch):
         got = theme.palette()["dark_foreground"]
         assert theme.contrast(got, bg) >= 4.5 and got != fg
     assert theme.readable("#ffffff", "#000000", ("#000000",)) == "#ffffff"
+
+
+def test_an_offline_render_is_not_the_owner_playing():
+    assert quiet.hosting("12 /x/rigd /x/config.json") and quiet.hosting("12 qtractor rig.qtr")
+    assert not quiet.hosting("12 /x/rigd render cfg i in.wav out.wav") and not quiet.hosting("12 /x/rigd metronome a b")

@@ -25,11 +25,18 @@ def live(every=2.0):
     now = time.monotonic()
     if now - _seen[0] >= every or not _seen[0]:
         try:
-            _seen[1] = subprocess.run(["pgrep", "-x", "qtractor|rigd"], capture_output=True).returncode == 0
+            out = subprocess.run(["pgrep", "-ax", "qtractor|rigd"], capture_output=True, text=True).stdout
+            _seen[1] = any(hosting(line) for line in out.splitlines())
         except OSError:  # no pgrep: not the owner's laptop
             _seen[1] = False
         _seen[0] = now
     return _seen[1]
+
+
+def hosting(line):
+    """A `pgrep -a` line is a host the owner plays through, not an offline `rigd render` or its `rigd metronome`."""
+    words = line.split()[1:]
+    return bool(words) and not (len(words) > 1 and words[1] in ("render", "metronome"))
 
 
 def why(what):
