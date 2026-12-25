@@ -1,0 +1,55 @@
+test fx::tests::a_tail_keeps_ringing_unchanged_when_the_sound_changes_or_the_block_goes_off ... another preset, side 0: the tail against an unswitched one: -198.2 dB
+another preset, side 1: the tail against an unswitched one: -198.2 dB
+a preset without effects, side 0: the tail against an unswitched one: -198.2 dB
+a preset without effects, side 1: the tail against an unswitched one: -198.2 dB
+both switched off, side 0: the tail against an unswitched one: -198.2 dB
+both switched off, side 1: the tail against an unswitched one: -198.2 dB
+test fx::tests::each_modulation_has_its_own_image ... ce2        left -0.41 dB, right -0.41 dB, L/R correlation +1.00, mono -0.41 dB
+ce1        left -0.54 dB, right -0.54 dB, L/R correlation +1.00, mono -0.54 dB
+jc120      left +0.00 dB, right -0.78 dB, L/R correlation -0.00, mono -3.39 dB
+tri        left -0.19 dB, right -0.19 dB, L/R correlation +0.71, mono -0.87 dB
+dimension  left -0.10 dB, right -0.11 dB, L/R correlation +0.46, mono -1.49 dB
+flanger    left -2.29 dB, right -2.29 dB, L/R correlation +1.00, mono -2.29 dB
+phaser     left -2.64 dB, right -2.64 dB, L/R correlation +1.00, mono -2.64 dB
+test fx::tests::it_ducks_under_the_playing_and_comes_back ... ducking 8 dB: -8.00 dB while playing, 0.00 dB 0.9 s after
+test fx::tests::it_ends_in_exact_silence_and_stops_working ... the last non-zero sample: 1.88 s (1.6940659e-21), 0 delays and 0 rooms still at work
+test fx::tests::no_change_clicks ... the sine's own corner -61.6 dB; the sharpest: 
+  -41.1 dB  level.db
+  -41.5 dB  delay.duck_db
+  -42.3 dB  double.ms
+  -44.6 dB  delay.db
+  -47.0 dB  reverb.db
+  -47.0 dB  level.low_cut_hz
+  -47.5 dB  the tuner
+  -47.7 dB  delay.drive
+  -49.5 dB  delay.feedback
+  -49.7 dB  double.db
+  -49.8 dB  mod.depth
+  -50.9 dB  level.mid_db
+test fx::tests::ping_pong_goes_left_right_left ... left [(9599, 1.0), (33599, 0.36), (57599, 0.12960002)]
+right [(23999, 0.6), (47999, 0.21600002), (71999, 0.07776001)]
+test fx::tests::repeats_land_on_the_sample_and_fall_by_the_feedback ... left [(16799, 0.5011872), (33599, 0.2505936), (50399, 0.1252968), (67199, 0.0626484)]
+right [(17999, 0.5011872), (35999, 0.2505936), (53999, 0.1252968)]
+test fx::tests::tape_and_bbd_repeats_darken_and_digital_ones_do_not ... digital: over 5 kHz, dB of the whole: repeat 1 -8.0, repeat 4 -8.0
+tape: over 5 kHz, dB of the whole: repeat 1 -13.2, repeat 4 -19.2
+bbd: over 5 kHz, dB of the whole: repeat 1 -19.7, repeat 4 -29.2
+test fx::tests::the_cycle_length_does_not_change_the_sound ... 512 against 256: -153.6 dB
+512 against 1024: -218.9 dB
+test fx::tests::the_double_wanders_by_the_cents_it_says ... double at 5 cents: -4.83 to +4.74 cents over 20 s
+test fx::tests::the_phaser_and_the_flanger_sweep_notches ... phaser: an 800 Hz sine moves 38.9 dB in a sweep
+flanger: an 800 Hz sine moves 19.5 dB in a sweep
+test fx::tests::the_reverb_is_as_loud_as_it_says_stereo_and_late_by_its_pre_delay ... reverb at -12 dB: -11.82 dB against the dry, L/R correlation +0.05
+a 40 ms pre-delay: the room starts at sample 1920
+test fx::tests::the_side_double_vanishes_in_mono_and_the_wide_one_does_not ... double side: mono sum minus dry -152.2 dB, side -3.4 dB, left over right 0.01 dB
+double wide: mono sum minus dry -6.4 dB, side -6.5 dB, left over right 0.06 dB
+test tests::heel_down_silences_the_guitar_and_the_tails_ring_on ... no section, heel down: -240.0 dB
+tails after the heel, each 0.5 s: [-27.6, -33.2, -38.5] dB; against the playing stopped: -207.9 dB
+test tests::the_pedal_has_no_zipper ... still: the sharpest corner -60.3 dB
+a sweep in 0.3 s: the sharpest corner -61.5 dB
+heel to toe at once: the sharpest corner -53.3 dB
+test tests::the_pedal_keeps_the_sessions_law ... pedal 0: the plugin 0.000000, with the section 0.000000
+pedal 1000: the plugin 0.015260, with the section 0.015260
+pedal 5000: the plugin 0.076299, with the section 0.076299
+pedal 8192: the plugin 0.125008, with the section 0.125008
+pedal 12000: the plugin 0.183117, with the section 0.183117
+pedal 16383: the plugin 0.250000, with the section 0.250000

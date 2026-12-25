@@ -305,6 +305,11 @@ impl Slot {
             .collect()
     }
 
+    /// A control input's value now.
+    pub fn control(&self, port: usize) -> Option<f32> {
+        self.insts[0].control_input(PortIndex(port))
+    }
+
     /// One MIDI message: whatever bindings it drives. Realtime-safe.
     pub fn midi(&mut self, msg: &[u8]) {
         for k in 0..self.binds.len() {

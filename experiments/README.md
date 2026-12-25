@@ -7786,3 +7786,49 @@ any theme (they were 2.8:1 on the owner's).
 
 **Simulated / not measured.** The sync was measured on virtual outputs, not the interface, and its table at 0.5x is a
 middle value between two materials (28 and 50 ms). Nobody has played it on the live rig yet.
+
+## D120 — One effects section in rigd: tails that survive a change, a double that vanishes in mono, 1 % of the cycle
+
+*Data:* `d120/bench.txt` (`rigd fx bench`), `d120/tests.txt` (`cargo test`, the numbers each test prints).
+Code: `rig-host/src/fx.rs`, `rig-host/src/fx/`. Design: `docs/board-redesign.md`.
+
+**Question.** Can delay, modulation, double and reverb run once, in stereo, after the amps, with no latency on the guitar,
+no tail cut by a sound change, and all of it in series under 0.05 of a 512-frame cycle?
+
+**Hypothesis.** Yes for the delay lines and filters. The reverb decides it: the tails' convolver (uniform 512-frame
+partitions) costs the same work each cycle, but a lot of it.
+
+**Method.** All offline.
+- Impulses, sines and noise bursts through the section (`fx/tests.rs`). Clicks: a 220 Hz sine while each parameter jumps
+  across its range and back, measured as the largest second difference against the sine's level (a step of size s makes s).
+- Cost: thread CPU time per cycle, 3 passes of 4,688 cycles, nice 19, with other agents' renders on the machine (load 9).
+  "Own max" takes each cycle at its cheapest pass, which leaves out interrupts and neighbors.
+- `rigd render` of the heavy instance: the shipped binary against this one, without `fx`.
+
+**Result.**
+- Reverb with the tails' convolver, 2 s stereo: 0.047 mean, 0.058 p99 (one pass, 9,375 cycles). That is the whole budget.
+  With the response after 8,192 samples in 4,096-frame partitions, their work spread over eight cycles: 0.0042 / 0.0070.
+
+| of the cycle | mean | p99 | own max | max |
+|---|---|---|---|---|
+| level + double + `tri` + tape delay + 2 s stereo reverb | 0.0080 | 0.0100 | 0.0096 | 0.0781 |
+| the same, a new preset every second (3 delays, 3 rooms ringing) | 0.0189 | 0.0250 | 0.0250 | 0.0652 |
+
+- Repeats land on the sample (350 ms, and a dotted eighth at 120) and fall by the feedback to 1e-5.
+- Side double: mono sum minus dry −152 dB. Wide: −6 dB.
+- A tail across a preset change, or with its block switched off, against one left alone: −198 dB.
+- Sharpest corner of any change: −41 dB (`level.db` over its whole 36 dB range). The sine's own is −62.
+- EXP B before the tails: heel down, the dry is silent and the tail matches one whose playing stopped (−208 dB). The LSP
+  volume plugin steps its gain once per block: a 0.3 s sweep has a corner of −29 dB. With the section rigd draws the line
+  itself: −61 dB, at the plugin's own gain within 1e-5.
+- No allocation in 2,000 cycles of random CCs, Program Changes and tuner presses.
+- Without `fx`, old binary against new: left −130 dB. The right differs by −6.5 dB, but so do two renders by the new
+  binary (−5.0): TONE3000's right side varies from run to run (D83). The section's own tests are bit-exact.
+
+**Conclusion.** The section fits in a fifth of its budget, half with changes every second. The single-pass maxima over
+0.05 aren't its own work, but only a live run can say what they do beside the rig.
+
+**Simulated / not measured.** Nothing ran live, so there is no xrun count, and nobody has listened to it. The modulation
+voicings are estimates, not measured from the pedals they are named after.
+
+**Tests.** `cargo test`: 50 passed.
