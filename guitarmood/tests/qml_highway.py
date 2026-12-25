@@ -8,6 +8,10 @@ its own process (a QGuiApplication), and by hand for a look:
                                                      (--best: this Section's best before the pass, at its speed and level)
   python qml_highway.py bench SECONDS WxH [--dense] [--log LOG.json] [--rate HZ]
                                                      a real-speed replay; prints frame and CPU numbers as JSON
+  python qml_highway.py film DIR WxH T SECONDS [--skill P] [--fps N]
+                                                     stills of a real-speed replay from song time T (a hit's glow, the
+                                                     beat, the streak's light), DIR/0000.png on; prints what moved as JSON
+  --met [ERROR]                                      a pretend metronome, on (with why it can't click)
 """
 
 import json
@@ -22,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "fixtures"))
 sys.path.insert(0, str(HERE.parent / "src"))
 
-from PySide6.QtCore import QPointF, QObject, QTimer, QUrl  # noqa: E402
+from PySide6.QtCore import Property, QPointF, QObject, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickWindow  # noqa: E402, F401 - root objects come back as QQuickWindow
@@ -101,7 +105,38 @@ def recorded_levels(log):
     return lambda tab, lv: [n for n in tab if lv >= top or (lv == at and n["id"] in asked)]
 
 
-def world(dense=False, log_path=None, speed=0.85, level=None, store=None, loop=None, six=False, source="auto"):
+class FakeMetronome(QObject):
+    """metronome_bridge.Metronome's face, with no thread and no sound."""
+    changed = Signal()
+
+    def __init__(self, error=""):
+        super().__init__()
+        self._on, self._sound, self._level, self._error = True, 0, 3, error
+
+    on = Property(bool, lambda self: self._on, notify=changed)
+    sound = Property(str, lambda self: ["wood", "stick"][self._sound], notify=changed)
+    level = Property(int, lambda self: self._level, notify=changed)
+    levels = Property(int, lambda self: 5, constant=True)
+    sounds = Property("QVariantList", lambda self: [{"key": "wood", "word": "Woodblock"}, {"key": "stick", "word": "Stick"}], constant=True)
+    error = Property(str, lambda self: self._error, notify=changed)
+
+    @Slot()
+    def toggle(self):
+        self._on = not self._on
+        self.changed.emit()
+
+    @Slot(str)
+    def setSound(self, name):
+        self._sound = ["wood", "stick"].index(name)
+        self.changed.emit()
+
+    @Slot(int)
+    def setLevel(self, n):
+        self._level = n
+        self.changed.emit()
+
+
+def world(dense=False, log_path=None, speed=0.85, level=None, store=None, loop=None, six=False, source="auto", skill=0.86):
     given = None
     if log_path:
         given = fake_live.from_jsonl(log_path) if str(log_path).endswith(".jsonl") else json.loads(Path(log_path).read_text())
@@ -118,7 +153,7 @@ def world(dense=False, log_path=None, speed=0.85, level=None, store=None, loop=N
                "loop": loop, "loop_bars": None, "speed": speed, "tab": tab, "status": "",
                "tuning": C_STANDARD if six else None, "source": source}
     log = given if given else fake_live.make_log(
-        tab, speed=speed, a=first - 1.0, b=end, bars=bars, weak_bars=(2, 5), seed=11)
+        tab, speed=speed, a=first - 1.0, b=end, bars=bars, weak_bars=(2, 5) if skill < 1 else (), seed=11, skill=skill)
     feed = fake_live.FakeLive(log)
     calls = []
     hw = Highway(live=feed, act=lambda a, b: calls.append([a, b]), load=lambda: section,
@@ -145,10 +180,12 @@ Window {
 """
 
 
-def open_window(feed, hw, size):
+def open_window(feed, hw, size, met=None):
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("live", feed)
     engine.rootContext().setContextProperty("highway", hw)
+    if met is not None:
+        engine.rootContext().setContextProperty("metronome", met)
     errors = []
     engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
     engine.loadData(HARNESS, QUrl.fromLocalFile(str(QML / "HighwayHarness.qml")))
@@ -212,7 +249,12 @@ def main(argv):
     level = int(argv[argv.index("--level") + 1]) if "--level" in argv else None
     app = QGuiApplication(sys.argv[:1])
     feed, hw, calls, section = world(dense, log_path, level=level, six="--six" in argv,
-                                     source="file" if "--file" in argv else "auto")
+                                     source="file" if "--file" in argv else "auto",
+                                     skill=float(argv[argv.index("--skill") + 1]) if "--skill" in argv else 0.86)
+    met = None
+    if "--met" in argv:
+        k = argv.index("--met") + 1
+        met = FakeMetronome(argv[k] if len(argv) > k and not argv[k].startswith("--") else "")
     if "--best" in argv:  # a best kept before this pass, where the bridge looks for it
         key = f"{round(float(hw.view.get('speed') or 1.0) * 100)}|{hw.level}"
         hw._saved.setdefault("best", {}).setdefault(hw.view.get("id", ""), {})[key] = {"accuracy": int(argv[argv.index("--best") + 1])}
@@ -222,7 +264,9 @@ def main(argv):
     if mode == "snap":
         out, size = argv[1], argv[2]
         when = argv[3] if len(argv) > 3 and not argv[3].startswith("--") else "8"
-        engine, win, view, errors = open_window(feed, hw, size)
+        engine, win, view, errors = open_window(feed, hw, size, met)
+        if "--more" in argv:
+            view.setProperty("toolsMore", True)
 
         def go():
             if when in ("finish", "results"):
@@ -233,13 +277,41 @@ def main(argv):
 
         def grab():
             win.grabWindow().save(out)
+            err, row = view.findChild(QObject, "metronomeError"), view.findChild(QObject, "highwayTools")
             print(json.dumps({"errors": errors, "card": bool(view.property("cardOpen")), "px": text_px(view, win),
-                              "cardTexts": card_texts(view), "top": view.findChild(QObject, "accuracy").property("text"),
+                              "cardTexts": card_texts(view), "metError": err.property("text") if err.isVisible() else "",
+                              "tools": [k.objectName() for k in row.childItems() if k.isVisible()], "toolsInside": row.x() >= 0 and row.x() + row.width() <= view.width(), "top": view.findChild(QObject, "accuracy").property("text"),
                               "results": dict(hw.results or {}),
                               "levelChip": view.findChild(QObject, "levelChip").property("text"),
                               "required": hw.view.get("required"), "ghosts": hw.view.get("ghosts"), "notes": len(hw.view.get("notes") or [])}))
             app.exit(0)
         QTimer.singleShot(1500, grab)
+        app.exec()
+        return
+
+    if mode == "film":
+        out, size, at, seconds = Path(argv[1]), argv[2], float(argv[3]), float(argv[4])
+        out.mkdir(parents=True, exist_ok=True)
+        engine, win, view, errors = open_window(feed, hw, size, met)
+        seen = {"beat": 0.0, "burn": 0, "tier": 0, "flare": 0.0, "pips": 0, "frames": 0, "streak": 0}
+
+        def begin():
+            feed.start()
+            feed._wall0 -= at / feed.speed
+
+        def grab():
+            win.grabWindow().save(str(out / f"{seen['frames']:04d}.png"))
+            seen["frames"] += 1
+            seen["beat"] = max(seen["beat"], view.findChild(QObject, "beatGlow").opacity())
+            seen["burn"] = max(seen["burn"], len(find_all(view, "holdBurn")))
+            seen["tier"] = max(seen["tier"], view.property("tier"))
+            seen["streak"] = max(seen["streak"], view.property("streakNow"))
+            seen["flare"] = max(seen["flare"], view.findChild(QObject, "stageLight").property("flare"))
+            seen["pips"] = max(seen["pips"], view.property("moveIn"))
+        shots = QTimer(interval=int(1000 / (float(argv[argv.index("--fps") + 1]) if "--fps" in argv else 25)), timeout=grab)
+        QTimer.singleShot(400, begin)
+        QTimer.singleShot(700, shots.start)
+        QTimer.singleShot(int(700 + 1000 * seconds), lambda: (shots.stop(), feed.stop(), print(json.dumps({**seen, "errors": errors})), app.exit(0)))
         app.exec()
         return
 
@@ -250,7 +322,7 @@ def main(argv):
         if alone:
             engine, win, view, errors = None, None, None, []
         else:
-            engine, win, view, errors = open_window(feed, hw, size)
+            engine, win, view, errors = open_window(feed, hw, size, met)
             win.frameSwapped.connect(lambda: frames.append(time.perf_counter()))
         feed.noteJudged.connect(lambda e: py.__setitem__(0, py[0] + 1))  # the bridge's only Python per note
         state = {}

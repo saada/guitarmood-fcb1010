@@ -471,3 +471,42 @@ def test_the_zoom_is_kept_and_the_lanes_speed_buttons_are_practices(tmp_path):
     b.nudgeSpeed(-1)
     b.nudgeSpeed(1)
     assert [c[0] for c in calls][-2:] == ["slower", "faster"]
+
+
+# ---------------------------------------------------------------- the game's feel (D119)
+def run_view(*args):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", OMP_NUM_THREADS="1")
+    out = subprocess.run([sys.executable, str(HERE / "qml_highway.py"), *map(str, args)], env=env, capture_output=True, text=True, timeout=90)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+    assert res["errors"] == [] and "TypeError" not in out.stderr and "ReferenceError" not in out.stderr, (res["errors"], out.stderr)
+    return res
+
+
+def test_a_chord_is_named_only_when_its_notes_say_so():
+    midi = [64, 59, 55, 50, 45, 40, 35]
+    assert [hw.chord_name(x) for x in ([40, 47, 52], [45, 52], [40, 47, 52, 55], [48, 52, 55], [40, 44], [40], [None, 47])] \
+        == ["E5", "A5", "Em", "C", "", "", ""]
+    tab = [n("a", 1.0, 7, 5), n("b", 1.0, 6, 7),   # E5
+           n("c", 2.0, 7, 5), n("d", 2.0, 6, 7),   # E5 again: not announced twice
+           n("e", 3.0, 7, 7), n("f", 3.0, 6, 9),   # F#5
+           n("g", 9.0, 7, 7), n("h", 9.0, 6, 9)]   # after a rest: said again
+    gems = hw.lane_notes(tab)
+    got = hw.named(hw.chords(gems), gems, midi, [1.0, 9.02])
+    assert [(c["name"], c["fresh"], c["onBar"]) for c in got] == [("E5", True, True), ("E5", False, False), ("F#5", True, False), ("F#5", True, True)]
+
+
+def test_a_clean_run_lights_the_stage_and_answers_at_the_line(tmp_path):
+    """At real speed, every note right: the line pulses on the beat, held notes burn down, 50 in a row is the third
+    light, and the hand's move is counted in beats. Nothing here judges: the verdicts are FakeLive's."""
+    r = run_view("film", tmp_path, "1280x800", 4, 3.5, "--skill", 1, "--fps", 12)
+    assert r["beat"] > 0.1 and r["burn"] >= 1 and r["streak"] >= 50 and r["tier"] == 3 and r["pips"] >= 1
+
+
+def test_the_metronome_says_why_it_is_silent_and_its_sound_is_there_on_a_narrow_window(tmp_path):
+    why = "No steady beat here to click on"
+    r = run_view("snap", tmp_path / "a.png", "760x900", 5, "--met", why)
+    assert r["metError"] == why and "metronomeSound" not in r["tools"] and "toolsMore" in r["tools"]
+    r = run_view("snap", tmp_path / "b.png", "760x900", 5, "--met", "--more", "--level", 2)
+    assert r["metError"] == "" and {"levelStep", "waitButton", "metronomeSound", "metronomeLevel", "toolsMore"} == set(r["tools"])
+    assert r["toolsInside"]

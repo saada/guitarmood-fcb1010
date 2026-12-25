@@ -15,6 +15,10 @@ import QtQuick.Layouts
 // and "PLAYED 7 · WANTED 5" when `live.heard` gave the pitch), miss (fades). Okabe-Ito colours with
 // words and shapes, so nothing depends on colour alone; reducedMotion keeps the colours and drops the motion.
 //
+// The game's feel (D119) is on top of that and never over a number: a note played right answers at the line (its
+// string glows, a few sparks, the gem pops), a held one burns down to its end, the line breathes on the beat, and a
+// streak lights the stage's edges. A miss only fades. Every one of these has a cause (a note, a beat, a streak).
+//
 // Root API (README-UI.md "LEARN's note highway"):
 //   feed      the live bridge (default: the `live` context property; tests pass FakeLive)
 //   model     the highway bridge (default: the `highway` context property, highway_bridge.Highway)
@@ -33,6 +37,7 @@ Item {
     readonly property var v: model && model.view ? model.view : ({})
     property real speed: model && model.speed > 0 ? model.speed : v.speed > 0 ? v.speed : 1
     property bool reducedMotion: !!model && !!model.reducedMotion
+    readonly property bool moves: !reducedMotion && Fx.on
     property bool showResults: true
     // zoom, in bars ahead of the line (D116): the owner's (− / +, the wheel, a pinch), kept by the model; 0: picked here
     readonly property var barSteps: [0.5, 1, 1.5, 2, 3, 4, 6, 8]
@@ -130,7 +135,7 @@ Item {
     readonly property real barsShown: barsWanted > 0 ? barsWanted : barsAuto
     readonly property real ppsAim: roadW / (barsShown * barS)
     property real pps: ppsAim
-    Behavior on pps { enabled: !hw.reducedMotion && hw.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on pps { enabled: hw.moves && hw.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     readonly property real aheadVis: roadW / ppsAim
     readonly property real behindVis: hitX / ppsAim
     onBarsShownChanged: rewindow()
@@ -154,6 +159,25 @@ Item {
         return d.length ? Math.round(60 / d[d.length >> 1] * speed) : 0
     }
     onSpeedChanged: bpm = bpmAt(now)
+    // every beat, the bars' first ones too (v.beats leaves those out: they're drawn as bar lines)
+    readonly property var beatList: (v.barLines || []).map(b => ({ t: b.t, one: true })).concat((v.beats || []).map(t => ({ t: t, one: false })))
+                                                      .sort((x, y) => x.t - y.t)
+    property int beatAt: 0          // the next beat's index
+    property real beatT: 1e9        // and its time: `now` is compared with one number a frame
+    property real pulsedAt: 0
+    property int moveIn: -1         // beats until the hand moves (its pips), -1: it stays
+    function findBeat() { beatAt = lowerBound(beatList, now + 1e-4); beatT = beatAt < beatList.length ? beatList[beatAt].t : 1e9 }
+    function beat() {
+        const b = beatList[beatAt], w = Date.now()
+        findBeat()
+        countMove()
+        if (!b || !moves || !feed || !feed.running || now - b.t > 0.1 || w - pulsedAt < 340) return  // at most 3 a second
+        pulsedAt = w
+        linePulse.from = b.one ? 0.75 : 0.4
+        linePulse.restart()
+    }
+    function countMove() { moveIn = handNext ? Math.max(0, lowerBound(beatList, handNext.t0 - 0.02) - beatAt + 1) : -1 }
+    onBeatListChanged: findBeat()
 
     // one gem size for the song, from its tightest runs at this zoom: numbers all alike are quicker to read
     readonly property real gemW: Math.max(Math.round(Ui.label * 1.7), Math.min(gemH * 1.12, Math.max(0.05, v.dense || 1) * ppsAim * 0.92))
@@ -192,6 +216,8 @@ Item {
         gLo = gHi = lowerBound(gemsAll, t - behindVis - 4)
         cLo = cHi = lowerBound(chordsAll, t - behindVis - 1)
         fill()
+        for (let i = 0; i < strings; i++) { const t = targets.itemAt(i); if (t) t.holdTo = -1e9 }
+        findBeat()
         posTick()
         findNext()
     }
@@ -209,7 +235,10 @@ Item {
         for (let i = lowerBound(gemsAll, from); i < gemsAll.length; i++) if (gemsAll[i].req && !verdicts[i]) { nextT = gemsAll[i].t; return }
         nextT = 1e9
     }
-    onNowChanged: if (now - 0.07 * speed > nextT) findNext()
+    onNowChanged: {
+        if (now - 0.07 * speed > nextT) findNext()
+        if (now >= beatT) beat()
+    }
     function fill() {
         const a = now - behindVis - 0.6, b = now + aheadVis + 1.2
         while (gems.count > 0 && gLo < gemsAll.length && gemsAll[gLo].t + gemsAll[gLo].d < a) { gems.remove(0); gLo++ }
@@ -254,7 +283,11 @@ Item {
         }
         lastCall = { verdict: e.verdict, dt: e.dt_ms, s: g.s, f: g.f, t: e.t, req: g.req, played: played }
         stamp++
-        if (e.verdict === "hit" || e.verdict === "early" || e.verdict === "late") targets.itemAt(g.s - 1).flash(e.verdict)
+        if (e.verdict === "hit" || e.verdict === "early" || e.verdict === "late") {
+            const tg = targets.itemAt(g.s - 1)
+            tg.flash(e.verdict)
+            if (g.req && g.d * pps > gemW * 0.75) tg.holdTo = g.t + g.d  // its tail burns down at the line
+        }
     }
     function heardOne(h) {
         if (!h) return
@@ -293,6 +326,7 @@ Item {
         handNow = k >= 0 && now <= handsAll[k].t1 + 0.6 ? handsAll[k] : null
         const n = handsAll[k + 1]
         handNext = n && n.t0 - now <= aheadVis && (!handNow || Math.abs(n.lo - handNow.lo) >= 2 || Math.abs(n.hi - handNow.hi) >= 3) ? n : null
+        countMove()
     }
     function frets(h) { return !h ? "" : h.lo === h.hi ? String(h.lo) : h.lo + "–" + h.hi }
     function span(h) { return !h ? "" : h.lo === h.hi ? "FRET " + h.lo : "FRETS " + h.lo + "–" + h.hi }
@@ -307,6 +341,18 @@ Item {
         cardOpen = true
         cardAt = Date.now()
         wrapped = false
+    }
+
+    // ---- the streak lights the stage: 10, 25, 50, 100 notes in a row, each its own light
+    readonly property int streakNow: game ? (game.streak || 0) : (stats.streak || 0)
+    readonly property int tier: streakNow >= 100 ? 4 : streakNow >= 50 ? 3 : streakNow >= 25 ? 2 : streakNow >= 10 ? 1 : 0
+    readonly property var tierHues: [Ui.c.bright_foreground, Ui.c.cyan, Ui.c.green, Ui.c.yellow, Ui.c.magenta]
+    property int tierSeen: 0
+    property color tierHue: tierHues[1]   // kept while the light goes out
+    onTierChanged: {
+        if (tier > 0) tierHue = tierHues[tier]
+        if (tier > tierSeen && moves) lightUp.restart()
+        tierSeen = tier
     }
 
     // ---------------------------------------------------------------- the heads-up row
@@ -351,7 +397,7 @@ Item {
                 color: m >= 4 ? Ui.c.magenta : m >= 3 ? Ui.c.green : m >= 2 ? Ui.c.cyan : Ui.c.foreground
                 transformOrigin: Item.Left
                 property int seen: 1
-                onMChanged: { if (m > seen && !hw.reducedMotion) multPop.restart(); seen = m }
+                onMChanged: { if (m > seen && hw.moves) multPop.restart(); seen = m }
                 SequentialAnimation { id: multPop
                     NumberAnimation { target: multText; property: "scale"; to: 1.4; duration: 120; easing.type: Easing.OutQuad }
                     NumberAnimation { target: multText; property: "scale"; to: 1; duration: 320; easing.type: Easing.OutBack } }
@@ -361,31 +407,39 @@ Item {
             visible: hw.width >= Ui.dp(720) && !hw.game
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 5
             spacing: 0
-            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground
-                     visible: hw.hudH >= Ui.label * 3
-                     text: hw.handNext ? "HAND · NEXT" : "HAND" }
             UiStageText {
                 objectName: "handNow"
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
                 max: Math.round(Ui.stage * 0.8); min: Ui.label; fitHeight: true
                 text: hw.handNext ? (hw.handNow ? hw.frets(hw.handNow) + " → " : "→ ") + hw.frets(hw.handNext)
                                   : hw.handNow ? hw.span(hw.handNow) : hw.gemsAll.length ? "—" : ""
+                Accessible.name: hw.handNext ? "Move the hand: frets " + hw.frets(hw.handNext) + (hw.moveIn > 0 ? " in " + hw.moveIn + " beats" : "") : text
                 color: hw.handNext ? Ui.c.yellow : Ui.c.bright_foreground
+            }
+            Row {  // the beats left before the hand moves, one pip each
+                objectName: "movePips"
+                Layout.preferredHeight: Math.max(5, Ui.dp(8))
+                spacing: Ui.gapXs
+                opacity: hw.moveIn > 0 ? 1 : 0
+                Repeater {
+                    model: 8
+                    Rectangle { required property int index
+                                width: Math.max(12, Ui.dp(22)); height: Math.max(5, Ui.dp(8)); radius: height / 2
+                                visible: index < Math.min(8, hw.moveIn); color: Ui.c.yellow }
+                }
             }
         }
         ColumnLayout {  // what the last note was: the words, not just a colour
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 5; Layout.minimumWidth: 0
             spacing: 0
-            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
-                     text: hw.waiting ? "WAITING FOR" : "LAST NOTE" }
             UiStageText {
                 id: callout
                 Layout.minimumWidth: 0
                 objectName: "callout"
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
-                max: Math.round(Ui.stage * 0.8); min: Ui.label; fitHeight: true
+                max: Ui.stage; min: Ui.label; fitHeight: true
                 property bool fresh: false
-                text: hw.waiting && hw.nextWanted ? hw.nextWanted
+                text: hw.waiting && hw.nextWanted ? "PLAY " + hw.nextWanted
                       : !hw.lastCall ? (hw.feed ? "" : "no live listening yet")
                       : hw.lastCall.verdict === "hit" ? "HIT"
                       : hw.lastCall.verdict === "early" ? "◂ EARLY " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
@@ -394,31 +448,36 @@ Item {
                       : "MISSED " + hw.lastCall.f + " ON " + hw.names[hw.lastCall.s - 1]
                 color: hw.waiting ? Ui.c.cyan : !hw.lastCall ? Ui.c.dark_foreground : hw.markHue[hw.lastCall.verdict] || Ui.c.foreground
                 opacity: fresh || hw.waiting ? 1 : 0.8
-                Behavior on opacity { enabled: !hw.reducedMotion; NumberAnimation { duration: 400 } }
+                Behavior on opacity { enabled: hw.moves; NumberAnimation { duration: 400 } }
                 Timer { id: calloutTimer; interval: 1400; onTriggered: callout.fresh = false }
                 Connections { target: hw; function onStampChanged() { callout.fresh = true; calloutTimer.restart() } }
             }
         }
-        ColumnLayout {  // the streak
-            Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.4); Layout.maximumWidth: Math.round(Ui.stage * 2.4)
+        RowLayout {  // the streak: the number, big, and what it counts beside it
+            Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.7); Layout.maximumWidth: Math.round(Ui.stage * 2.7)
             Layout.minimumWidth: Ui.label * 5
-            spacing: 0
-            UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3; text: "STREAK" }
+            spacing: Ui.gapS
             UiStageText {
                 id: streakText
                 objectName: "streak"
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
+                Layout.maximumWidth: hw.hudH >= Ui.label * 3 ? Math.ceil(ink * 1.02) + 2 : -1
+                readonly property real ink: String(text).length * 0.62 * Math.min(max, height)
                 max: Ui.stage; min: Ui.label; fitHeight: true
-                readonly property int n: hw.game ? (hw.game.streak || 0) : (hw.stats.streak || 0)
+                readonly property int n: hw.streakNow
                 text: hw.hudH >= Ui.label * 3 ? String(n) : "STREAK " + n
-                color: n >= 25 ? Ui.c.green : Ui.c.bright_foreground
+                Accessible.name: n + " notes in a row"
+                color: hw.tierHues[hw.tier]
                 transformOrigin: Item.Left
                 property int milestone: [10, 25, 50, 100, 200].filter(m => streakText.n >= m).length
-                onMilestoneChanged: if (milestone > 0 && !hw.reducedMotion) pop.restart()
+                property int milestoneSeen: 0
+                onMilestoneChanged: { if (milestone > milestoneSeen && hw.moves) pop.restart(); milestoneSeen = milestone }
                 SequentialAnimation { id: pop
-                    NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: 110; easing.type: Easing.OutQuad }
-                    NumberAnimation { target: streakText; property: "scale"; to: 1; duration: 260; easing.type: Easing.OutBack } }
+                    NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: Fx.tap; easing.type: Fx.out }
+                    NumberAnimation { target: streakText; property: "scale"; to: 1; duration: Fx.swap; easing.type: Fx.pop } }
             }
+            UiText { visible: hw.hudH >= Ui.label * 3; role: "label"; elide: Text.ElideNone; color: Ui.c.light_foreground; text: "IN A\nROW" }
+            Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
         }
         ColumnLayout {  // accuracy, live, with a meter
             visible: !hw.game
@@ -444,7 +503,7 @@ Item {
                     readonly property real pct: hw.hasStats ? Number(hw.stats.accuracy_pct) : hw.last ? hw.last.accuracy : 0
                     width: parent.width * Math.max(0, Math.min(1, pct / 100)); height: parent.height; radius: parent.radius
                     color: pct >= 90 ? Ui.c.green : pct >= 70 ? Ui.c.yellow : Ui.c.red
-                    Behavior on width { enabled: !hw.reducedMotion; NumberAnimation { duration: 180 } }
+                    Behavior on width { enabled: hw.moves; NumberAnimation { duration: 180 } }
                 }
                 Rectangle { x: parent.width * 0.9 - width / 2; width: Math.max(2, Ui.line * 2); height: parent.height * 2; y: -parent.height / 2; color: Ui.c.bright_foreground; opacity: 0.6 }
             }
@@ -475,7 +534,7 @@ Item {
         }
         UiChip {
             anchors.verticalCenter: parent.verticalCenter
-            visible: chips.own && !!hw.v.tuning
+            visible: chips.own && !!hw.v.tuning && hw.v.tuning !== "B E A D G B E"  // another tuning than the owner's: worth saying
             text: hw.strings + " STRINGS · " + (hw.v.tuning || "")
             tone: "neutral"; size: "s"
         }
@@ -505,13 +564,16 @@ Item {
         visible: chips.visible && hw.width >= Ui.dp(700) && hw.controls
         UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "◂"; text: "HOME"; hint: Ui.level >= 2 ? "Esc" : ""
                    Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
-        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "FEWER NOTES"; Accessible.name: "Fewer notes (level down)"
+        // with the tools row there, the level and WAIT are under its MORE; a short window has them here
+        UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "FEWER NOTES"; Accessible.name: "Fewer notes (level down)"
                    enabled: (hw.v.level || 1) > 1; onClicked: hw.model.setLevel((hw.v.level || 1) - 1) }
-        UiButton { visible: (hw.v.maxLevel || 0) > 1; size: "s"; text: "MORE NOTES"; Accessible.name: "More notes (level up)"
+        UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "MORE NOTES"; Accessible.name: "More notes (level up)"
                    enabled: (hw.v.level || 1) < hw.v.maxLevel; onClicked: hw.model.setLevel((hw.v.level || 1) + 1) }
-        UiButton { size: "s"; text: "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
+        UiButton { visible: !hw.toolsFit; size: "s"; text: "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
                    Accessible.name: "Wait mode: the record waits for each note"
                    onClicked: hw.model.setWait(!hw.model.wait) }
+        UiButton { visible: !hw.toolsFit && !!hw.met && hw.width >= Ui.dp(1000); size: "s"; text: "METRONOME"; tone: "warn"; checked: !!hw.met && hw.met.on
+                   onClicked: hw.met.toggle() }
         UiButton { size: "s"; text: "TAB"; tone: "info"; onClicked: hw.openPanel("tab") }
     }
 
@@ -519,13 +581,40 @@ Item {
     Item {
         id: road
         anchors { left: parent.left; right: parent.right; top: chips.visible ? chips.bottom : hud.bottom
-                  bottom: tools.visible ? tools.top : parent.bottom; bottomMargin: tools.visible ? Ui.gapXs : 0
+                  bottom: metError.visible ? metError.top : tools.visible ? tools.top : parent.bottom; bottomMargin: tools.visible || metError.visible ? Ui.gapXs : 0
                   topMargin: Math.max(2, Ui.gapXs / 2) }
 
         Rectangle {  // the road's bed
             anchors.fill: parent
             radius: Ui.radiusM
             color: Ui.c.darker_background
+            border.width: hw.tier > 0 ? 2 * Ui.line : 0
+            border.color: Qt.alpha(hw.tierHue, 0.7)
+        }
+        Item {  // the streak's light, from the stage's top and bottom edges in; the notes' middle stays dark
+            id: light
+            objectName: "stageLight"
+            anchors { fill: parent; margins: 2 * Ui.line }
+            property real flare: 0
+            opacity: hw.tier === 0 ? 0 : 0.45 + 0.1 * hw.tier + flare
+            visible: opacity > 0
+            Behavior on opacity { enabled: hw.moves && !lightUp.running; NumberAnimation { duration: Fx.swap; easing.type: Fx.out } }
+            Repeater {
+                model: 2
+                Rectangle {
+                    required property int index
+                    width: light.width; height: Math.round(light.height * 0.16)
+                    y: index ? light.height - height : 0
+                    radius: Ui.radiusM
+                    gradient: Gradient {
+                        GradientStop { position: index ? 1 : 0; color: Qt.alpha(hw.tierHue, 0.30) }
+                        GradientStop { position: index ? 0 : 1; color: Qt.alpha(hw.tierHue, 0) }
+                    }
+                }
+            }
+            SequentialAnimation { id: lightUp
+                NumberAnimation { target: light; property: "flare"; to: 0.6; duration: Fx.quick; easing.type: Fx.out }
+                NumberAnimation { target: light; property: "flare"; to: 0; duration: Fx.show; easing.type: Fx.out } }
         }
 
         // the position ribbon: where the hand sits, as boxes along the time line
@@ -546,11 +635,12 @@ Item {
                         y: Math.round(ribbon.height * 0.12)
                         width: Math.max(2, w - Ui.gapXs); height: Math.round(ribbon.height * 0.76)
                         radius: height / 2
-                        color: Qt.alpha(Ui.c.yellow, 0.10)
-                        border.width: Ui.line; border.color: Qt.alpha(Ui.c.yellow, 0.45)
+                        readonly property bool coming: !!hw.handNext && hw.handNext.t0 === modelData.t0  // the move ahead: lit
+                        color: Qt.alpha(Ui.c.yellow, coming ? 0.34 : 0.10)
+                        border.width: Ui.line; border.color: Qt.alpha(Ui.c.yellow, coming ? 1 : 0.45)
                         UiText {  // at the box's start: it comes in ahead of the line, a hint of where the hand goes
                             anchors { left: parent.left; leftMargin: Ui.gapS; verticalCenter: parent.verticalCenter }
-                            visible: implicitWidth + 2 * Ui.gapS <= parent.width
+                            visible: implicitWidth + 2 * Ui.gapS <= parent.width && !(edgeHand.visible && hw.handNow.t0 === modelData.t0)
                             role: "label"; elide: Text.ElideNone
                             font.pixelSize: Math.max(Ui.minFont, Math.round(parent.height * 0.7))
                             text: modelData.lo === modelData.hi ? modelData.lo : modelData.lo + "–" + modelData.hi
@@ -562,6 +652,7 @@ Item {
         }
 
         UiText {  // the box the hand is in began off the left edge: its frets, held at the edge
+            id: edgeHand
             visible: !!hw.handNow && (hw.handNow.t0 - hw.now) * hw.pps + hw.hitX < hw.namesW
             x: hw.namesW + Ui.gapS; y: ribbon.y + (ribbon.height - height) / 2
             width: Math.max(implicitWidth, 1)
@@ -591,6 +682,27 @@ Item {
                         font.pixelSize: Math.max(Ui.minFont, Math.round(barRow.height * 0.62))
                         text: modelData.n
                         color: Ui.c.light_foreground
+                    }
+                }
+                Repeater {  // a new chord's name under it, seen as soon as it comes on
+                    model: chordModel
+                    UiText {
+                        objectName: "chordName"
+                        required property real t
+                        required property string name
+                        required property bool fresh
+                        required property bool onBar
+                        required property bool req
+                        visible: fresh && name !== ""
+                        // beside the bar's number when it starts the bar, else under its gems
+                        x: (t - hw.t0) * hw.pps + (onBar ? Ui.gapXs + barRow.height * 1.5 : -width / 2)
+                        width: Math.max(implicitWidth, 1)
+                        y: (barRow.height - height) / 2
+                        role: "label"; elide: Text.ElideNone; font.bold: true
+                        font.pixelSize: Math.max(Ui.minFont, Math.round(barRow.height * 0.78))
+                        text: name
+                        color: Ui.c.bright_foreground
+                        opacity: req ? 1 : 0.5
                     }
                 }
             }
@@ -637,6 +749,21 @@ Item {
                 x: hw.namesW; width: hw.hitX - hw.namesW; height: lanes.height
                 color: Qt.alpha(Ui.c.background, 0.55)  // the past, a shade back
             }
+            Rectangle {  // the beat: a glow either side of the line that goes out before the next one
+                id: beatGlow
+                objectName: "beatGlow"
+                width: Math.round(hw.gemW * 1.5); height: lanes.height
+                x: hw.hitX - width / 2
+                opacity: 0
+                visible: opacity > 0
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.alpha(Ui.c.bright_foreground, 0) }
+                    GradientStop { position: 0.5; color: Qt.alpha(Ui.c.bright_foreground, 0.55) }
+                    GradientStop { position: 1; color: Qt.alpha(Ui.c.bright_foreground, 0) }
+                }
+                NumberAnimation on opacity { id: linePulse; running: false; to: 0; duration: Fx.swap; easing.type: Fx.out }
+            }
             Rectangle {
                 id: line
                 x: hw.hitX - width / 2
@@ -651,6 +778,74 @@ Item {
                     width: Math.max(8, Math.round(hw.laneH * 0.13)); height: width; radius: width / 2
                     x: hw.hitX - width / 2; y: hw.laneY(index + 1) - height / 2
                     color: hw.hues[index]
+                }
+            }
+            // a note played right answers here. Under the gems: light never crosses a number
+            Repeater {
+                id: targets
+                model: hw.strings
+                Item {
+                    id: target
+                    required property int index
+                    x: hw.hitX; y: hw.laneY(index + 1)
+                    readonly property color hue: hw.hues[index]
+                    property real holdTo: -1e9     // a held note played right: when its tail ends
+                    readonly property bool holding: holdTo > hw.now   // (compared a frame, but it changes twice a note)
+                    function flash(kind) {
+                        ringFlash.color = hw.markHue[kind] || Ui.c.green
+                        if (!hw.moves) { still.restart(); return }
+                        burst.restart()
+                        sparks.burst(x, y, hue, kind === "hit" ? 7 : 4)
+                    }
+                    Rectangle {  // its string lights up where it was played
+                        id: stringGlow
+                        x: -hw.gemW * 1.5; y: -height / 2
+                        width: hw.gemW * 7; height: Math.round(hw.laneH * 0.34)
+                        opacity: 0; visible: opacity > 0
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.alpha(target.hue, 0) }
+                            GradientStop { position: 0.22; color: Qt.alpha(target.hue, 0.6) }
+                            GradientStop { position: 1; color: Qt.alpha(target.hue, 0) }
+                        }
+                    }
+                    Loader {  // a held note, burning down to its end (the tab's length: what's judged is its start)
+                        active: target.holding
+                        sourceComponent: Item {
+                            objectName: "holdBurn"
+                            Rectangle {
+                                y: -height / 2
+                                width: Math.max(0, (target.holdTo - hw.now) * hw.pps); height: Math.max(6, Math.round(hw.gemTall * 0.3)); radius: height / 2
+                                color: target.hue
+                            }
+                            Rectangle {  // the ember, on the line
+                                width: Math.round(hw.gemTall * 0.44); height: width; radius: width / 2
+                                x: -width / 2; y: -height / 2
+                                color: Ui.c.bright_foreground
+                                border.width: Math.max(2, Math.round(width * 0.18)); border.color: target.hue
+                            }
+                        }
+                    }
+                    Rectangle {
+                        id: ringFlash
+                        x: -width / 2; y: -height / 2
+                        width: hw.gemW * 1.12; height: hw.gemTall * 1.12; radius: Math.min(width, height) * 0.3
+                        color: "#009E73"
+                        opacity: 0
+                    }
+                    ParallelAnimation {
+                        id: burst
+                        NumberAnimation { target: ringFlash; property: "opacity"; from: 0.85; to: 0; duration: 320; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: ringFlash; property: "scale"; from: 1; to: 1.7; duration: 320; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: stringGlow; property: "opacity"; from: 1; to: 0; duration: Fx.swap; easing.type: Fx.out }
+                    }
+                    SequentialAnimation {  // reduced motion: a still flash, no growth
+                        id: still
+                        PropertyAction { target: ringFlash; property: "scale"; value: 1 }
+                        PropertyAction { target: ringFlash; property: "opacity"; value: 0.6 }
+                        PauseAnimation { duration: 200 }
+                        PropertyAction { target: ringFlash; property: "opacity"; value: 0 }
+                    }
                 }
             }
             Item {  // the moving part: everything at its song time, the strip slides under the line
@@ -707,12 +902,13 @@ Item {
                             required property int lo
                             required property int hi
                             required property bool req
+                            readonly property bool next: req && Math.abs(t - hw.nextT) < 0.035  // this one now
                             x: (t - hw.t0) * hw.pps - width / 2
                             y: hw.laneY(lo) - hw.gemH * 0.62
                             width: Math.round(hw.gemH * 0.5); height: hw.laneY(hi) - hw.laneY(lo) + hw.gemH * 1.24
                             radius: width / 2
-                            color: Qt.alpha(Ui.c.bright_foreground, req ? 0.10 : 0.04)
-                            border.width: Math.max(1, Ui.line); border.color: Qt.alpha(Ui.c.bright_foreground, req ? 0.35 : 0.15)
+                            color: Qt.alpha(Ui.c.bright_foreground, next ? 0.30 : req ? 0.14 : 0.04)
+                            border.width: Math.max(1, Ui.line); border.color: Qt.alpha(Ui.c.bright_foreground, next ? 0.9 : req ? 0.45 : 0.15)
                         }
                     }
                     Repeater {  // the gems
@@ -722,39 +918,7 @@ Item {
                 }
             }
 
-            Repeater {
-                id: targets
-                model: hw.strings
-                Item {
-                    id: target
-                    required property int index
-                    x: hw.hitX; y: hw.laneY(index + 1)
-                    function flash(kind) {
-                        ringFlash.color = hw.markHue[kind] || Ui.c.green
-                        if (hw.reducedMotion) { still.restart(); return }
-                        burst.restart()
-                    }
-                    Rectangle {
-                        id: ringFlash
-                        x: -width / 2; y: -height / 2
-                        width: hw.gemW * 1.12; height: hw.gemTall * 1.12; radius: Math.min(width, height) * 0.3
-                        color: "#009E73"
-                        opacity: 0
-                    }
-                    ParallelAnimation {
-                        id: burst
-                        NumberAnimation { target: ringFlash; property: "opacity"; from: 0.85; to: 0; duration: 320; easing.type: Easing.OutCubic }
-                        NumberAnimation { target: ringFlash; property: "scale"; from: 1; to: 1.7; duration: 320; easing.type: Easing.OutCubic }
-                    }
-                    SequentialAnimation {  // reduced motion: a still flash, no growth
-                        id: still
-                        PropertyAction { target: ringFlash; property: "scale"; value: 1 }
-                        PropertyAction { target: ringFlash; property: "opacity"; value: 0.6 }
-                        PauseAnimation { duration: 200 }
-                        PropertyAction { target: ringFlash; property: "opacity"; value: 0 }
-                    }
-                }
-            }
+            FxBurst { id: sparks; anchors.fill: parent; most: 60 }
 
             UiText {  // nothing to draw: why, in words
                 anchors.centerIn: parent
@@ -793,14 +957,26 @@ Item {
         }
         UiButton { text: "+"; enabled: step.canMore; Accessible.name: step.more; onClicked: step.moved(1) }
     }
+    readonly property bool toolsFit: height >= Ui.dp(400) && width >= Ui.dp(620)
+    property bool toolsMore: false   // the row's second page: what's set once in a while
+    UiText {  // why there's no click: said where the metronome is
+        id: metError
+        objectName: "metronomeError"
+        visible: !!hw.met && hw.met.on && !!hw.met.error && !hw.cardOpen
+        anchors { left: parent.left; right: parent.right; bottom: tools.visible ? tools.top : parent.bottom; bottomMargin: tools.visible ? Ui.gapXs : 0 }
+        horizontalAlignment: Text.AlignHCenter
+        role: "body"; tone: "warn"; font.bold: true
+        text: hw.met ? hw.met.error : ""
+    }
     Row {
         id: tools
         objectName: "highwayTools"
-        visible: hw.height >= Ui.dp(400) && hw.width >= Ui.dp(620) && !hw.cardOpen
+        visible: hw.toolsFit && !hw.cardOpen
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-        spacing: hw.width >= Ui.dp(980) ? Ui.gapL : Ui.gapM
+        spacing: hw.width >= Ui.dp(980) ? Ui.gapL : hw.width >= Ui.dp(760) ? Ui.gapM : Ui.gapS
         Step {
             objectName: "speedStep"
+            visible: !hw.toolsMore
             label: "SPEED"; value: Math.round(hw.speed * 100) + " %"; widest: "100 %"
             less: "Slower"; more: "Faster"
             canLess: hw.speed > 0.505; canMore: hw.speed < 1.195
@@ -808,36 +984,60 @@ Item {
         }
         Step {
             objectName: "zoomStep"
+            visible: !hw.toolsMore
             label: "SHOW"; value: hw.barsWord(hw.barsShown) + (hw.barsShown > 1 ? " BARS" : " BAR"); widest: "1½ BARS"
             less: "Zoom in: fewer bars"; more: "Zoom out: more bars"
             canLess: hw.barsShown > hw.barSteps[0]; canMore: hw.barsShown < hw.barSteps[hw.barSteps.length - 1]
             onMoved: d => hw.zoomBy(d)
         }
-        Row {
-            spacing: Ui.gapXs
-            visible: !!hw.met
-            UiButton {
-                objectName: "metronomeButton"
-                tone: "warn"; checked: !!hw.met && hw.met.on
-                text: (hw.width >= Ui.dp(820) ? "METRONOME " : "") + (hw.bpm > 0 ? hw.bpm + " BPM" : hw.width >= Ui.dp(820) ? "" : "CLICK")
-                Accessible.name: "Metronome, " + hw.bpm + " beats per minute"
-                onClicked: hw.met.toggle()
-            }
-            UiButton {  // its sound, one press to the next
-                visible: !!hw.met && hw.met.on && hw.width >= Ui.dp(1080)
-                readonly property var all: hw.met ? hw.met.sounds : []
-                readonly property int at: all.findIndex(x => x.key === hw.met.sound)
-                text: at >= 0 ? all[at].word : ""
-                Accessible.name: "Metronome sound: " + text + ". Press for the next one"
-                onClicked: hw.met.setSound(all[(at + 1) % all.length].key)
-            }
-            Step {
-                visible: !!hw.met && hw.met.on && hw.width >= Ui.dp(1080)
-                label: "LEVEL"; value: hw.met ? String(hw.met.level) : ""
-                less: "Metronome quieter"; more: "Metronome louder"
-                canLess: !!hw.met && hw.met.level > 1; canMore: !!hw.met && hw.met.level < hw.met.levels
-                onMoved: d => hw.met.setLevel(hw.met.level + d)
-            }
+        UiButton {
+            objectName: "metronomeButton"
+            visible: !!hw.met && !hw.toolsMore
+            tone: "warn"; checked: !!hw.met && hw.met.on
+            text: (hw.width >= Ui.dp(820) ? "METRONOME " : "") + (hw.bpm > 0 ? hw.bpm + " BPM" : hw.width >= Ui.dp(820) ? "" : "CLICK")
+            Accessible.name: "Metronome, " + hw.bpm + " beats per minute"
+            onClicked: hw.met.toggle()
+        }
+        // ---- the second page: how many notes, WAIT, the metronome's sound and level
+        Step {
+            objectName: "levelStep"
+            visible: hw.toolsMore && hw.controls && (hw.v.maxLevel || 0) > 1
+            label: "NOTES"; value: "LEVEL " + (hw.v.level || 1) + "/" + (hw.v.maxLevel || 1)
+            less: "Fewer notes (level down)"; more: "More notes (level up)"
+            canLess: (hw.v.level || 1) > 1; canMore: (hw.v.level || 1) < (hw.v.maxLevel || 1)
+            onMoved: d => hw.model.setLevel((hw.v.level || 1) + d)
+        }
+        UiButton {
+            objectName: "waitButton"
+            visible: hw.toolsMore && hw.controls
+            text: hw.width >= Ui.dp(820) ? "WAIT FOR ME" : "WAIT"; checked: !!hw.model && !!hw.model.wait; tone: "info"
+            Accessible.name: "Wait mode: the record waits for each note"
+            onClicked: hw.model.setWait(!hw.model.wait)
+        }
+        UiButton {  // its sound, one press to the next
+            objectName: "metronomeSound"
+            visible: !!hw.met && hw.toolsMore
+            readonly property var all: hw.met ? hw.met.sounds : []
+            readonly property int at: all.findIndex(x => x.key === hw.met.sound)
+            text: (hw.width >= Ui.dp(980) ? "METRONOME: " : "") + (at >= 0 ? all[at].word : "")
+            tone: "warn"
+            Accessible.name: "Metronome sound: " + (at >= 0 ? all[at].word : "") + ". Press for the next one"
+            onClicked: hw.met.setSound(all[(at + 1) % all.length].key)
+        }
+        Step {
+            objectName: "metronomeLevel"
+            visible: !!hw.met && hw.toolsMore
+            label: "ITS LEVEL"; value: hw.met ? String(hw.met.level) : ""
+            less: "Metronome quieter"; more: "Metronome louder"
+            canLess: !!hw.met && hw.met.level > 1; canMore: !!hw.met && hw.met.level < hw.met.levels
+            onMoved: d => hw.met.setLevel(hw.met.level + d)
+        }
+        UiButton {
+            objectName: "toolsMore"
+            visible: hw.controls || !!hw.met
+            text: hw.toolsMore ? "DONE" : "MORE"; checked: hw.toolsMore
+            Accessible.name: hw.toolsMore ? "Back to speed and zoom" : "More: how many notes, wait mode, the metronome's sound and level"
+            onClicked: hw.toolsMore = !hw.toolsMore
         }
     }
     Shortcut { sequence: "-"; enabled: hw.visible; onActivated: hw.zoomBy(1) }
@@ -924,7 +1124,7 @@ Item {
         y: hw.laneY(s)
         z: next ? 3 : req ? 2 : 1
         opacity: vd === "miss" ? 0.3 : past ? 0.5 : req ? 1 : 0.45
-        Behavior on opacity { enabled: !hw.reducedMotion; NumberAnimation { duration: 260 } }
+        Behavior on opacity { enabled: hw.moves; NumberAnimation { duration: 260 } }
 
         Rectangle {  // the sustain's tail
             visible: !g.dot && g.d * hw.pps > g.w * 0.75
@@ -941,8 +1141,8 @@ Item {
         }
         Rectangle {
             id: body
-            x: -g.w / 2; y: -g.h / 2 + (g.vd === "miss" && !hw.reducedMotion ? g.h * 0.22 : 0)
-            Behavior on y { enabled: !hw.reducedMotion; NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
+            x: -g.w / 2; y: -g.h / 2 + (g.vd === "miss" && hw.moves ? g.h * 0.22 : 0)
+            Behavior on y { enabled: hw.moves; NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
             width: g.w; height: g.h
             radius: g.dot ? g.w / 2 : Math.round(Math.min(g.w, g.h) * 0.24)
             color: g.dot ? (g.vd ? g.mark : g.hue) : g.solid ? g.hue
@@ -995,7 +1195,7 @@ Item {
         SequentialAnimation {
             id: pulse
             ParallelAnimation {
-                NumberAnimation { target: body; property: "scale"; to: 1.22; duration: 90; easing.type: Easing.OutQuad }
+                NumberAnimation { target: body; property: "scale"; to: 1.3; duration: 90; easing.type: Easing.OutQuad }
                 NumberAnimation { target: ring; property: "opacity"; from: 0.9; to: 0.9; duration: 1 }
             }
             ParallelAnimation {
@@ -1004,6 +1204,6 @@ Item {
                 NumberAnimation { target: ring; property: "opacity"; to: 0; duration: 300; easing.type: Easing.OutCubic }
             }
         }
-        onVdChanged: if (vd === "hit" && req && !hw.reducedMotion) pulse.restart()
+        onVdChanged: if (vd === "hit" && req && hw.moves) pulse.restart()
     }
 }
