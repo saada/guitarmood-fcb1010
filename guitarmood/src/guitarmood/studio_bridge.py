@@ -14,6 +14,7 @@ players never overlap. GUITARMOOD_STUDIO_AO=null plays to nowhere (tests, snapsh
 import json
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -32,6 +33,8 @@ import tabs  # noqa: E402
 TAB_EXTS = tabs.EXTS  # a dropped tab is the selected song's (D107)
 
 SOURCES = {"song": None, "guitar": "guitar", "guitar+vocals": "guitar+vocals"}  # what the preview plays
+NO_WAVE = "This song's sound can't be read. Add the song again."
+NO_GUITAR_WAVE = "The guitar's part can't be read, so the waveform shows the song alone."
 
 
 def song_grid(song_id):
@@ -220,8 +223,12 @@ class Studio(QObject):
     def _load_wave(self, song_id, record):
         try:
             p = studio.peaks(record)
-        except Exception as e:  # noqa: BLE001 - shown, not fatal
-            p = {"error": str(e)}
+        except Exception as e:  # noqa: BLE001 - said in a sentence (_on_peaks); ffmpeg's own words go to the log
+            print(f"studio: waveform of {song_id}: {e}", file=sys.stderr)
+            try:  # the guitar stem may be the only broken file: the song alone still draws
+                p = {**studio.peaks(record, guitar=os.devnull), "note": NO_GUITAR_WAVE}
+            except Exception:  # noqa: BLE001
+                p = {"error": NO_WAVE}
         self._peaks.emit(song_id, p)
         if song_id not in self._gains:
             try:
@@ -233,11 +240,11 @@ class Studio(QObject):
     def _on_peaks(self, song_id, p):
         if song_id != self._song.get("id"):
             return
-        if "error" in p:
-            self._say(f"Waveform: {p['error'][-200:]}")
-            return
-        self._peaksv = {"id": song_id, **p}
+        note = p.pop("note", "")
+        self._peaksv = {"id": song_id, **p}  # with "error", the waveform's place says it
         self.peaksChanged.emit()
+        if note:
+            self._say(note)
 
     # ---------------------------------------------------------------- the beat grid, and snapping onto it
     def _load_grid(self, song_id):

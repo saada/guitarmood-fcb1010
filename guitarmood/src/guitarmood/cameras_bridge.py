@@ -24,6 +24,15 @@ def config_path():
     return practice.SECTION.with_name("angles.json")
 
 
+def plain_why(why):
+    """Why there's no picture, in words the owner can act on (ffmpeg's own line is for a log)."""
+    if "already in use" in why:
+        return "another app is using this phone's port: close it, or remove this camera and add it again"
+    if any(w in why for w in ("error", "invalid", "input/output", "conversion failed", "could not")):
+        return "no picture: reconnect it, then wait a few seconds"
+    return why
+
+
 class Cameras(QObject):
     changed = Signal()
     _thumb = Signal(str, bool, str)
@@ -111,7 +120,7 @@ class Cameras(QObject):
         except Exception as e:  # noqa: BLE001 - shown on the card
             ok, why = False, str(e)[-160:]
         if self._open.is_set():
-            self._thumb.emit(name, ok, why)
+            self._thumb.emit(name, ok, plain_why(why))
 
     def _on_thumb(self, name, ok, why):
         out = THUMBS / f"{name}.jpg"
