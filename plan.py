@@ -27,7 +27,7 @@ step comes first (the warm-up's Section, 20 % under its usual comfort speed, tra
 it), and a jump in practice minutes (load_guard: the last 7 days against the 3 weeks before, or today
 against a usual day) is said on the plan card in plain words. Neither ever blocks the plan.
 A brand-new user (no passes) gets FIRST PASSES at 50 %, a SPEED LADDER from there and a MOCK TAKE pass;
-no Section at all, a pointer to GET STARTED. The main Section is the one practised last; with the
+no Section at all, a pointer to GET STARTED. The main Section is the one practiced last; with the
 TRACK PIPELINE's hints (D75), among that day's the song closest to its gate, and never a filmed song's.
 
 A step moves on when its time is up and the pass playing ends (never mid-pass), after its passes
@@ -111,7 +111,7 @@ def stats(passes):
 
 
 def pick_main(sections, st, current=None, priority=None, filmed=()):
-    """The Section being worked on: the library Section practised last (ties: library order); with
+    """The Section being worked on: the library Section practiced last (ties: library order); with
     none played, the current one; else the library's first.
     With the TRACK PIPELINE's hints (pipeline.plan_hints, D75): a filmed song's Sections are never the
     main one while another Section was played (they stay in the REVIEW rotation), and among the

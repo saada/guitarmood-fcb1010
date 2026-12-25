@@ -46,6 +46,12 @@ def test_the_owners_own_silences_never_read_as_a_stuck_rig():
         assert v["cause"] in ("tuner", "volume") and not any(x["cause"] == "silence" for x in v["findings"])
 
 
+def test_a_guitar_that_just_stopped_is_not_a_stuck_rig():
+    base = next(s["facts"] for s in SCENARIOS if s["id"] == "healthy")
+    v = doctor.diagnose({**base, "in_peak": -18.0, "in_db": -80.0, "out_db": -120.0, "silent": False})  # D114
+    assert v["level"] == "ok" and not v["findings"]
+
+
 def test_nothing_known_is_not_all_good():
     assert doctor.diagnose({})["headline"] == "Checking…"
     assert doctor.diagnose({"engine": "demo"})["headline"].startswith("View only")

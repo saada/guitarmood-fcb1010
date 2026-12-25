@@ -48,15 +48,15 @@ Window {
     property var trail: []                // pages over the mode's root, the one on screen last
     readonly property string page: trail.length ? trail[trail.length - 1] : ""
     // LEARN's root: the practice stage while the pedal is in the LEARN bank or a loop plays, its home otherwise.
-    // Back from the stage picks the home; a click on ▶ PRACTISE picks the stage; the pedal arriving resets it.
+    // Back from the stage picks the home; a click on ▶ PRACTICE picks the stage; the pedal arriving resets it.
     property string learnPick: "auto"     // auto | home | stage
-    readonly property bool practising: !!rig.shorts && (!!rig.shorts.playing || (!!rig.shorts.plan && rig.shorts.plan.state === "running"))
+    readonly property bool practicing: !!rig.shorts && (!!rig.shorts.playing || (!!rig.shorts.plan && rig.shorts.plan.state === "running"))
     readonly property bool learnStage: mode === "learn" && page === ""
-                                       && (learnPick === "stage" || (learnPick === "auto" && (st.mode === "learn" || practising)))
+                                       && (learnPick === "stage" || (learnPick === "auto" && (st.mode === "learn" || practicing)))
     readonly property bool learnView: learnStage  // (D99's name: the practice stage is on screen, so no toasts)
     // the note highway (D106) takes LEARN's stage while a loop plays, or while pinned (the audit's fixtures)
     readonly property bool highwayPinned: typeof highway !== "undefined" && !!highway && highway.pinned
-    readonly property bool highwayOn: !!views.highway && (practising || highwayPinned)
+    readonly property bool highwayOn: !!views.highway && (practicing || highwayPinned)
     // ... and the whole width of it: its gems are read from 2 m (D106 follow-up), so NOTES is a page then
     readonly property bool highwayWide: learnStage && highwayOn
     // a mini-game's round (D111): the target is read from 2 m, so the foot strip steps down to its one row, as for the highway
@@ -170,7 +170,7 @@ Window {
     }
     property string pedalMode: "play"
     Component.onCompleted: { pedalMode = st.mode || "play"; mode = pedalMode }
-    onPractisingChanged: if (practising && learnPick === "home") learnPick = "auto"  // a loop started: onto the stage
+    onPracticingChanged: if (practicing && learnPick === "home") learnPick = "auto"  // a loop started: onto the stage
     // FILM is FILM IT: entering it opens the pre-flight on the current Section; leaving it closes the
     // pre-flight (a session that's filming goes on, filming.py)
     readonly property bool filmingNow: !!filming && !!filming.state.session
@@ -463,7 +463,7 @@ Window {
                 gigTab: views.gig
                 statusLevel: win.statusLevel
                 statusText: win.statusWord
-                busy: ({ learn: win.practising, film: win.filmingNow, gig: win.gigBusy,
+                busy: ({ learn: win.practicing, film: win.filmingNow, gig: win.gigBusy,
                          tone: !!rig.vibeState.jobs && rig.vibeState.jobs.some(j => j.state === "running" || j.state === "done") })
                 setupBadge: !!getStarted && getStarted.chip ? getStarted.done + "/" + getStarted.total : ""
                 setupOn: win.page === "setup" || win.page === "fcb"
@@ -983,7 +983,7 @@ Window {
                             visible: win.mode === "film" && win.page === "" && !(!!filming && !!filming.state.open)
                             spacing: Ui.gapM
                             UiText { Layout.fillWidth: true; role: "title"; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-                                     text: "Film the Section you're practising: the pre-flight checks the rig, the tuning and the cameras, then 3 Takes keep the best." }
+                                     text: "Film the Section you're practicing: the pre-flight checks the rig, the tuning and the cameras, then 3 Takes keep the best." }
                             UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; primary: true; tone: "red"; text: "● FILM IT"
                                        onClicked: filming.filmSection("") }
                         }

@@ -65,7 +65,7 @@ JOB_WORDS = {  # (on the switch, under it)
     "speed": ("SPEED", "the record's speed"), "next-song": ("NEXT SONG", "the next song"),
     "pause": ("PAUSE", "the song waits"), "resume": ("▶ RESUME", "play on"), "restart": ("RESTART", "from the top"),
     "quit": ("QUIT", "back to the songs"), "again": ("▶ AGAIN", "the same song again"),
-    "practise": ("PRACTISE", "the hardest bars, in LEARN"),
+    "practise": ("PRACTICE", "the hardest bars, in LEARN"),
 }
 
 
@@ -267,7 +267,7 @@ def end_lines(r):
     lines.append(" · ".join(f"{w} {c.get(v, 0)}" for v, w in (("hit", "HIT"), ("early", "EARLY"), ("late", "LATE"),
                                                                ("wrong", "WRONG"), ("miss", "MISSED"))))
     h = r.get("hardest")
-    lines.append(f"HARDEST STRETCH {bars_words(h)} · {h['slips']} SLIPS" if h else "NO SLIPS TO PRACTISE: A CLEAN GIG")
+    lines.append(f"HARDEST STRETCH {bars_words(h)} · {h['slips']} SLIPS" if h else "NO SLIPS TO PRACTICE: A CLEAN GIG")
     lines.append(context_line(r))
     if r.get("guessed"):
         lines.append("AUTO TAB · GUESSED: JUDGED ON TIMING ONLY, ITS RECORDS KEPT APART")

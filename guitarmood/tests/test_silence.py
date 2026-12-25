@@ -118,3 +118,26 @@ def test_the_watch_is_off_in_tests_and_by_its_switch(monkeypatch):
     assert not silence.enabled()  # conftest: never a real tap
     monkeypatch.setenv("GUITARMOOD_SILENCE", "1")
     assert silence.enabled()
+
+
+def test_stopping_between_passes_is_not_a_dead_rig():
+    """D114: the banner took the loudest guitar of the last 10 s against the sound right now, so every stop
+    (the guitar rings off, the gate closes) read as "the guitar comes in but nothing comes out"."""
+    lin = levels(0, 6, -18) + levels(6, 12, -75)
+    lout = levels(0, 6.2, -20) + levels(6.2, 12, -120)
+    assert not any(silence.dead_now(lin, lout, now / 10) for now in range(5, 121))
+
+
+def test_a_dead_rig_shows_within_a_second_even_when_picked_with_gaps():
+    lin = [(t, -18 if int(t / 0.2) % 2 else -60) for t, _ in levels(0, 12, 0)]
+    lout = levels(0, 5, -20) + levels(5, 12, -120)
+    assert not silence.dead_now(lin, lout, 5.0)
+    assert silence.dead_now(lin, lout, 7.0) and silence.dead_now(lin, [], 7.0)  # quiet, or no blocks at all
+    back = [(t, d) for t, d in lout if t < 9] + levels(9, 12, -20)
+    assert not silence.dead_now(lin, back, 10.0), "the sound came back: the banner goes"
+
+
+def test_what_was_played_under_the_tuners_mute_is_not_a_dead_rig():
+    lin, lout = levels(0, 8, -18) + levels(8, 12, -75), levels(0, 12, -120)
+    assert silence.dead_now(lin, lout, 9.0)
+    assert not silence.dead_now(lin, lout, 9.0, excused_at=[k / 2 for k in range(0, 18)])

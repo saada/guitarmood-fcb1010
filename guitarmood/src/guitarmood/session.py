@@ -14,7 +14,7 @@ is session_bridge.Session.
                   and it ends with the tuner on, the rig muted, which is where a session ends anyway.
                   It arms a countdown of ARM_S seconds that any other press cancels.
   jobs_view()     the queue's jobs since "done" (or still active), with plain names and progress.
-  recap()         minutes played, Sections practised, clean passes, speed gains, takes kept, the
+  recap()         minutes played, Sections practiced, clean passes, speed gains, takes kept, the
                   camera gap, Shorts ready to upload, the load guard and tomorrow's plan.
 """
 

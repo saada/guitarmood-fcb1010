@@ -171,8 +171,8 @@ SETUP), an optional banner line, the page slot, the foot strip. `win.mode` is th
 mode: `rig.state.mode` (state.py, from the router's LEARN and FILM banks, `rig.state.modeBanks`) changing
 brings its mode up at its root. A click on a tab changes the screen only, never the sound.
 
-- Each mode's root: PLAY the board; LEARN `LearnHome` (today's plan, next up, practise, Sections, songs,
-  progress) or `LearnStage` while practising or with the pedal in LEARN's bank; FILM the FILM IT pre-flight
+- Each mode's root: PLAY the board; LEARN `LearnHome` (today's plan, next up, practice, Sections, songs,
+  progress) or `LearnStage` while practicing or with the pedal in LEARN's bank; FILM the FILM IT pre-flight
   then TAKES; TONE `ToneView` when it's there, else the pedalboard over VIBE.
 - Pages fill the slot: a panel with `page: true` (UiModal's page mode, Close reads Back). `win.homeOf`
   says which mode a page belongs to (options, studio, notes, progress, pipeline are LEARN's; takes is
@@ -194,7 +194,7 @@ line, last in Main.qml (`id: sessionRecap`): it shows itself by `session.state.p
 its `done()`, and Main's Esc stands down while it's up (its own Esc cancels the countdown).
 
 **The highway slot** (LEARN, wave 4): `highwayLoader` (objectName `highwaySlot`) in LEARN's stage column.
-With `HighwayView.qml` in qml/ it takes the stage while a loop plays (`win.practising`: the router's
+With `HighwayView.qml` in qml/ it takes the stage while a loop plays (`win.practicing`: the router's
 practice on, or today's plan running) and LearnStage is the stage otherwise. While it's up (`win.highwayWide`)
 it has the stage's whole width and height under the mode bar: NOTES' pane beside the stage steps aside (TAB, N
 and the view's own TAB open NOTES' page) and the LEARN HOME row folds into the view's controls (`homeButton`:
@@ -407,7 +407,7 @@ orange). It reads the `gig` context property (`gig_bridge.Gig`; the rules are `g
   streak and the last note in its heads-up row; the hand and the accuracy step aside), `controls: false` (the
   level and speed are fixed in a run) and `showResults: false`. The count-in and PAUSED sit over the lanes.
 - `done`: **GigEnd.qml**, the end screen: the score (hero type), the stars, NEW RECORD (or FIRST RECORD) with the
-  record before, accuracy, best streak, hit/early/late/wrong/missed, the hardest stretch with PRACTISE IT IN LEARN
+  record before, accuracy, best streak, hit/early/late/wrong/missed, the hardest stretch with PRACTICE IT IN LEARN
   (`gig.practise()`: Main.qml's `gig.practiseIn(id)` opens LEARN's stage on that Section), ▶ AGAIN, NEXT SONG, SONGS.
 
 The `gig` property: `songs` (the cards, their own signal: a judged note never rebuilds them), `state` {phase, shown, songCount, song, card, level, levelName, speed, speeds, source, guessed,

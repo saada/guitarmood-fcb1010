@@ -5,7 +5,7 @@ stages to a published Short, each stage read from disk, each card with one next 
   BACKING READY   both Backings are in RECORDS/backing/ (Demucs; its job in backing-queue/ says
                   waiting, rendering or failed)
   SECTIONS MARKED a Section of the library (sections/*.json) is made from the song
-  PRACTISING      a pass of one of its Sections is in the pass log
+  PRACTICING      a pass of one of its Sections is in the pass log
   READY TO FILM   THE GATE: every Section of the song has GATE_CLEAN clean whole passes at 100 %,
                   scored under the current score rule (progress.passes' `current`: coach.RULE, or
                   scored again from the kept DI, D72)
@@ -52,7 +52,7 @@ STAGES = [
     ("imported", "IMPORTED"),
     ("backing", "BACKING READY"),
     ("sections", "SECTIONS MARKED"),
-    ("practising", "PRACTISING"),
+    ("practicing", "PRACTICING"),
     ("ready", "READY TO FILM"),
     ("filmed", "FILMED"),
     ("rendered", "RENDERED"),
@@ -184,7 +184,7 @@ def gate(sections, passes, title=""):
 
 
 def bottleneck(g):
-    """The Section to practise next for the gate: the least far along (ties: library order)."""
+    """The Section to practice next for the gate: the least far along (ties: library order)."""
     todo = [r for r in g["sections"] if not r["met"]]
     return min(todo, key=lambda r: (r["progress"], not r["played"])) if todo else None  # ties: one already begun
 
@@ -347,7 +347,7 @@ def _action(kind, label, why, enabled=True, **target):
 
 def next_action(card, plan=None):
     """The one thing to do next for a song (pure: from its card). plan: {"main": section id, "state"}
-    of TODAY'S PLAN. kinds: studio, backing, wait, plan, practise, film, render, preview, url, done."""
+    of TODAY'S PLAN. kinds: studio, backing, wait, plan, practice, film, render, preview, url, done."""
     sid, g, b, t = card["id"], card["gate"], card["backing"], card["take"]
     bj = b["job"]
     backing_wait = bj and bj["state"] in ACTIVE
@@ -406,7 +406,7 @@ def next_action(card, plan=None):
             return _action("plan", label, f"Today's plan centres on {main['short']}. {through}", song=sid, section=main["id"],
                            state=plan["state"])
         sp = practise_speed(r)
-        return _action("practise", f"PRACTISE {r['short'].upper()} AT {pct(sp)}", f"{r['words']}. {through}",
+        return _action("practise", f"PRACTICE {r['short'].upper()} AT {pct(sp)}", f"{r['words']}. {through}",
                        song=sid, section=r["id"], speed=sp)
 
     if not b["ready"]:
@@ -423,7 +423,7 @@ def stages_of(card):
         "imported": True,
         "backing": b["ready"],
         "sections": g["total"] > 0,
-        "practising": any(r["played"] for r in g["sections"]),
+        "practicing": any(r["played"] for r in g["sections"]),
         "ready": g["met"],
         "filmed": bool(t and t["kept"]) or bool(t and (t["short"] or t["youtube"])),
         "rendered": bool(t and t["short"]),
@@ -434,7 +434,7 @@ def stages_of(card):
     notes = {
         "backing": "ready" if b["ready"] else (job_words(bj, "Backing") if bj else "not made"),
         "sections": f"{g['total']} Section{'' if g['total'] == 1 else 's'}" if g["total"] else "none yet",
-        "practising": f"{sum(r['passes'] for r in g['sections'])} passes" if reached["practising"] else "not yet",
+        "practicing": f"{sum(r['passes'] for r in g['sections'])} passes" if reached["practicing"] else "not yet",
         "ready": f"{g['done']} of {g['total']} Sections through the gate" if g["total"] else "",
         "filmed": (t["section_name"] if t else "") if reached["filmed"] else "",
         "rendered": "short.mp4" if reached["rendered"] else (job_words(t["job"], "Short") if t and t.get("job") else ""),

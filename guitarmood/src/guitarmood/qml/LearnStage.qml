@@ -61,7 +61,7 @@ Item {
         anchors.fill: parent
         spacing: Ui.gapS
 
-        // ---- what's practised, and TODAY'S PLAN's step
+        // ---- what's practiced, and TODAY'S PLAN's step
         RowLayout {
             Layout.fillWidth: true
             spacing: Ui.gapM

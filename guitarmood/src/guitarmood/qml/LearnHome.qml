@@ -8,7 +8,7 @@ import QtQuick.Layouts
 //   TODAY     the plan's line, its steps as chips, its one action (START, RESUME, NEXT STEP) and the
 //             pedal's way in; the whole plan is a sheet (PlanCard) a click away
 //   NEXT UP   the PIPELINE's one thing to do now, with its button
-//   PRACTISE  the Section that's loaded, its speed and best, and the way onto the stage
+//   PRACTICE  the Section that's loaded, its speed and best, and the way onto the stage
 //   SECTIONS  the library, the current one lit: a click picks it (its own sound comes with it, D100)
 //   SONGS     each song's stage and its one next action (the PIPELINE's cards, short)
 //   PROGRESS  the streak, this week's minutes and the passes; the charts are a page away
@@ -111,7 +111,7 @@ Item {
             columnSpacing: Ui.gapL
             rowSpacing: Ui.gapM
 
-            ColumnLayout {  // ------------------------------------------------ the left column: today, next, practise, Sections
+            ColumnLayout {  // ------------------------------------------------ the left column: today, next, practice, Sections
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.alignment: Qt.AlignTop
@@ -213,7 +213,7 @@ Item {
 
                 Card {  // the Section on the stand, and the way onto the stage
                     objectName: "practiseCard"
-                    title: "PRACTISE"
+                    title: "PRACTICE"
                     visible: home.sections.length > 0
                     RowLayout {
                         Layout.fillWidth: true
@@ -240,7 +240,7 @@ Item {
                             objectName: "toStage"
                             Layout.maximumWidth: Ui.dp(260)
                             size: "l"; primary: true; tone: "cyan"
-                            text: "▶ PRACTISE"
+                            text: "▶ PRACTICE"
                             onClicked: home.stage()
                         }
                     }

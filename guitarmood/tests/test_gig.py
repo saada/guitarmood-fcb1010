@@ -69,7 +69,7 @@ def test_the_hardest_stretch_is_where_the_slips_are():
     h = g.hardest(e, bars)
     assert (h["first"], h["last"], h["slips"]) == (11, 13, 4) and h["t0"] == 21.0 and h["t1"] == 27.0
     assert g.bars_words(h) == "BARS 11–13"
-    assert g.hardest(ev(*["hit"] * 5), bars) is None  # a clean run: nothing to practise
+    assert g.hardest(ev(*["hit"] * 5), bars) is None  # a clean run: nothing to practice
     assert g.hardest(e, []) is None
 
 
