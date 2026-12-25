@@ -22,6 +22,14 @@ never another game's art, names or sounds.
 - Animate opacity, scale, x/y and rotation; not width/height/font size/layout. No `layer.enabled` on anything bigger than a card.
 - Nothing flashes more than 3 times a second, and no full-screen flash.
 
+## Less, then the show (the owner's deslop-ui skill, ~/.claude/skills/deslop-ui)
+The final UI is reviewed against that skill and /impeccable. Its text, layout and "less UI" rules hold here: delete text nobody
+needs to act, one term per thing, each fact once per screen, one filled primary button and one dominant element per view, no
+nested borders, no `a · b · c` strings, no eyebrow labels, badges only for exceptions, no emoji, no layout shift, sentence case
+for new text. Where it meets the owner's own "make it feel like a video game, with animations and effects", the owner wins:
+glow, light and motion are allowed when they mean something (pressed, chosen, hit, won), never as decoration at rest. The app's
+font stays the theme's.
+
 ## Files: one owner each
 | agent | owns (qml/ unless said) |
 |---|---|
