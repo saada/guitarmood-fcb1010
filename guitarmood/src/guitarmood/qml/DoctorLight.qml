@@ -12,8 +12,9 @@ Item {
     readonly property string level: d ? d.level : "ok"
     property bool showHeadline: true
     property bool openOnClick: true
+    property bool idle: false          // the rig is off: nothing wrong, and nothing to call good
     property bool framed: true         // its own pill (off where the parent draws one)
-    readonly property color hue: level === "stop" ? Ui.c.red : level === "warn" ? Ui.c.orange : Ui.c.green
+    readonly property color hue: level === "stop" ? Ui.c.red : level === "warn" ? Ui.c.orange : idle ? Ui.c.foreground : Ui.c.green
     signal clicked()
 
     implicitWidth: row.implicitWidth + 2 * Ui.gapS
@@ -30,7 +31,7 @@ Item {
         id: row
         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapS; rightMargin: Ui.gapS }
         spacing: Ui.gapS
-        UiIcon { name: light.level === "stop" ? "stop" : light.level === "warn" ? "warn" : "check"; size: Ui.title; color: light.hue }
+        UiIcon { name: light.level === "stop" ? "stop" : light.level === "warn" ? "warn" : light.idle ? "minus" : "check"; size: Ui.title; color: light.hue }
         UiText {
             Layout.fillWidth: true
             visible: light.showHeadline && light.level !== "ok"

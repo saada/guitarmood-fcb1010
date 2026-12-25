@@ -243,7 +243,7 @@ Item {
             visible: cell.mark !== ""
             anchors { left: cell.compact ? num.right : parent.left; leftMargin: Ui.gapS; verticalCenter: job.verticalCenter }
             name: cell.mark
-            size: Math.round(Math.min(job.height * 0.7, Ui.stage * 0.8))
+            size: Math.round(Math.min(cell.height * 0.5, Ui.stage * 0.8, cell.width * 0.14))
             color: cell.on ? cell.hh : Ui.c.foreground
         }
         UiStageText {  // its job, as large as the cell allows

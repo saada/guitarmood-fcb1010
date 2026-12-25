@@ -92,6 +92,7 @@ Item {
                     Layout.fillWidth: !light.fine
                     Layout.maximumWidth: Ui.dp(360)
                     framed: false
+                    idle: bar.statusLevel === "off"
                     openOnClick: false
                     showHeadline: !bar.tight && Ui.level >= 2
                     onClicked: bar.status()

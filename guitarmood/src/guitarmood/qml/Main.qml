@@ -558,7 +558,7 @@ Window {
                     readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), board.sh * (Ui.short ? 0.24 : board.sh < 720 ? 0.2 : 0.25))))
                     // the playing sound's size (D99): stage type, as big as the hero card can hold
                     // (an eighth of the window's height, a tenth under 720 px, so a short window's foot strip keeps its words)
-                    readonly property int soundPx: tiny ? Ui.stage : Math.round(Math.min(Ui.hero * 0.9, Math.max(Ui.stage, board.sh * (board.sh >= 720 ? 0.145 : 0.115))))
+                    readonly property int soundPx: tiny ? Math.round(Math.max(Ui.stage, Math.min(Ui.hero, board.sh * 0.17))) : Math.round(Math.min(Ui.hero * 0.9, Math.max(Ui.stage, board.sh * (board.sh >= 720 ? 0.145 : 0.115))))
 
                     RowLayout {
                         anchors.fill: parent
@@ -573,30 +573,27 @@ Window {
                             RowLayout {
                                 id: header
                                 Layout.fillWidth: true
-                                visible: !board.setlistBeside && (!Ui.short || board.sh >= 480)
+                                visible: !board.setlistBeside && !board.setlistBelow
                                 spacing: Ui.gapM
                                 UiText {
-                                    visible: !board.setlistBelow
                                     role: "headline"
                                     font.pixelSize: board.tiny ? Ui.title : Ui.headline
                                     text: win.st.synced ? win.st.bank : "?"
                                     color: win.c.accent
                                 }
                                 UiText {
-                                    visible: !board.setlistBelow
                                     Layout.fillWidth: true
                                     role: "headline"
                                     font.pixelSize: board.tiny ? Ui.title : Ui.headline
                                     text: win.st.name || win.st.title || ""
                                 }
                                 UiButton {  // the setlist, when it isn't on the board (L)
-                                    visible: !board.setlistBelow
                                     icon: "menu"; text: board.tiny ? "" : "Setlist"; hint: board.tiny ? "" : "L"
                                     Accessible.name: "Setlist"
                                     onClicked: win.setlistOpen = true
                                 }
                             }
-                            Item { Layout.fillHeight: true; Layout.fillWidth: true; visible: !board.tiny && !board.setlistBelow }
+                            Item { Layout.fillHeight: true; Layout.fillWidth: true; visible: !board.setlistBelow }
 
                             // ---------------------------------------------------- now playing: the sound on the stage, in its own light
                             ColumnLayout {
