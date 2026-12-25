@@ -75,8 +75,9 @@ UiModal {
         if (phase !== "end" || !end.newBest || Fx.off) return
         celebrated++
         const p = bestLine.mapToItem(sparks, bestLine.width / 2, bestLine.height / 2)
-        sparks.burst(p.x - Ui.dp(120), p.y, Ui.c.yellow, 24)
-        sparks.burst(p.x + Ui.dp(120), p.y, view.hue, 24)
+        const side = bestLine.width / 2 + Ui.gapXl  // beside the words, not on them
+        sparks.burst(p.x - side, p.y, Ui.c.yellow, 24)
+        sparks.burst(p.x + side, p.y, view.hue, 24)
     }
     SequentialAnimation {
         id: endSeq
