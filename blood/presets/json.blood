@@ -320,3 +320,34 @@ priv fn push_unit(mut s: str, c: u32) {
         s.push(HEX[d..d + 1])
     }
 }
+
+/// Python's `repr` of a value, for a message.
+pub fn Json.py(j: Json, v: u64) -> str {
+    match j.cells[v].kind {
+        .Null => "None",
+        .Bool => if j.cells[v].i != 0 { "True" } else { "False" },
+        .Int | .Num => j.n(v).repr(),
+        .Str => quoted(j.cells[v].s),
+        .List => {
+            let parts: Vec<str> = []
+            for k in j.kids(v) { parts.push(j.py(k)) }
+            "[${std.text.join(parts, ", ")}]"
+        }
+        .Obj => {
+            let parts: Vec<str> = []
+            for i in 0..j.cells[v].kids.len() { parts.push("${quoted(j.cells[v].keys[i])}: ${j.py(j.cells[v].kids[i])}") }
+            "{${std.text.join(parts, ", ")}}"
+        }
+    }
+}
+
+/// Python's `repr` of text: single quotes, or double when it holds only single ones.
+pub fn quoted(s: str) -> str {
+    let body = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    if s.contains("'") && !s.contains("\"") { "\"$body\"" } else { "'${body.replace("'", "\\'")}'" }
+}
+
+/// Python's `min(a, b)` and `max(a, b)`: the first of equals, its type kept.
+pub fn least(a: N, b: N) -> N { if b.f() < a.f() { b } else { a } }
+
+pub fn most(a: N, b: N) -> N { if b.f() > a.f() { b } else { a } }

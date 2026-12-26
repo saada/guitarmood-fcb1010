@@ -123,12 +123,93 @@ priv fn node_of(j: presets.Json, v: u64) -> presets.Node {
     n
 }
 
+priv fn no_echo(_j: presets.Json, _b: u64, _old: f64, _new: f64) -> Option<f64> { .None }
+
+priv fn members(g: presets.Json, c: u64, key: str) -> Vec<u64> {
+    let .Some(v) = g.get(c, key) else { return [] }
+    g.kids(v)
+}
+
+/// One value's text, or its CRC when the golden file holds only that.
+priv fn same(mut t: Tally, got: str, j: presets.Json, v: u64, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if j.is_str(v) { check(mut t, got, j.cells[v].s, what) ? }
+    else { check(mut t, "crc ${std.hash.crc32(std.bytes.of_str(got))}", "crc ${j.cells[v].i}", what)? }
+}
+
+priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let sets = g.kids(g.get(root, "file_sets") ?? 0)
+    for c in g.kids(g.get(root, "sheets") ?? 0) {
+        let what = g.text(c, "name")
+        let set = g.kids(sets[g.number(c, "files", .I(0)).f().to_u64()])
+        let files: Vec<presets.RigFile> = []
+        let stems: Vec<str> = []
+        for f in set {
+            let name = g.text(f, "name")
+            stems.push(presets.stem_of(name))
+            files.push(presets.RigFile { name, text: g.text(f, "text") })
+        }
+        let csv = g.text(c, "csv")
+        if csv.is_empty() { csv = g.text(root, "tone_csv") }
+        for e in members(g, c, "edits") {
+            let p = g.kids(e)
+            csv = presets.cells_text(csv, g.cells[p[0]].s, [presets.CellEdit { col: g.cells[p[1]].s.clone(), text: g.cells[p[2]].s.clone() }]) catch { presets.NoColumn { name } => "no column $name" }
+        }
+        if g.get(c, "edited") is .Some(want) { same(mut t, csv, g, want, "$what: csv")? }
+        let sheet = presets.tone_sheet(csv, stems, "tone.csv")
+        let j = presets.Json.new()
+        let rigs: Vec<u64> = []
+        let failed = ""
+        try { rigs = presets.load_rigs(mut j, files, sheet, no_echo)? } catch {
+            presets.ToneError { errors } => { failed = "ERRORS ${std.text.join(errors, "\n")}" }
+            _ => ?
+        }
+        let want = members(g, c, "rigs")
+        if !failed.is_empty() || g.has(c, "errors") {
+            check(mut t, failed, g.text(c, "errors"), "$what: errors")?
+            continue
+        }
+        check(mut t, "${rigs.len()} rigs", "${want.len()} rigs", what)?
+        for i in 0..std.num.min(rigs.len(), want.len()) {
+            let w = g.kids(want[i])
+            let r = rigs[i]
+            let name = "$what: ${j.text(r, "name")}"
+            same(mut t, j.dumps(r, presets.Style {}), g, w[0], "$name resolved")?
+            let settings = presets.tone_settings(mut j, r)
+            same(mut t, j.dumps(settings, presets.Style {}), g, w[1], "$name settings")?
+            let params = presets.preset_params(mut j, r)
+            same(mut t, j.dumps(params, presets.Style {}), g, w[2], "$name params")?
+            let a = presets.file_pitch(j, params, false)
+            let b = presets.file_pitch(j, params, true)
+            check(mut t, "${presets.repr(a.enabled)} ${presets.repr(a.semitones)} ${presets.repr(b.enabled)} ${presets.repr(b.semitones)}", g.cells[w[3]].s, "$name pitch")?
+            let knobs = j.obj()
+            for k in presets.knob_list() { if presets.knob_value(mut j, r, k.name) is .Some(v) { j.set_num(knobs, k.name, .F(v)) } }
+            same(mut t, j.dumps(knobs, presets.Style {}), g, w[4], "$name knobs")?
+        }
+        for q in members(g, c, "reach") {
+            let p = g.kids(q)
+            check(mut t, std.text.join(presets.affected(j, rigs, sheet, g.cells[p[0]].s), "|"), g.cells[p[1]].s, "$what: reach of ${g.cells[p[0]].s}")?
+        }
+        for q in members(g, c, "turns") {
+            let p = g.kids(q)
+            let knob = g.cells[p[1]].s
+            for f in files {
+                if f.name != "${g.cells[p[0]].s}.json" { continue }
+                let cell = try { presets.cell_for(mut j, f, knob, g.n(p[2]).f(), sheet, no_echo)? } catch { _ => .None }
+                check(mut t, match cell { .Some(n) => "${n.repr()} ${presets.knob_text(n)}", .None => "none" }, g.cells[p[3]].s, "$what: ${f.name} $knob to ${g.n(p[2]).f()}")?
+                let d = try { presets.knob_default(mut j, f, knob, sheet, g.text(root, "tone_csv"), no_echo)? } catch { _ => .None }
+                check(mut t, match d { .Some(x) => presets.repr(x), .None => "None" }, g.cells[p[4]].s, "$what: ${f.name} $knob default")?
+            }
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let total = Tally {}
     for path in std.os.args() {
         let j = presets.Json.new()
         let root = j.parse(std.sys.Fs.read_text(path)?)?
         let t = Tally {}
+        if j.has(root, "sheets") { sheets(j, root, mut t)? }
         if j.has(root, "trees") { t3kb(j, root, mut t)? }
         std.sys.Stdio.write_out("$path: ${t.checked} checks, ${t.wrong} wrong\n")?
         total.checked += t.checked

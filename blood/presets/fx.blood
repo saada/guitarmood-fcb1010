@@ -1,0 +1,422 @@
+/// A preset's effects, as data: fx.py. What a preset's `fx` object says as two whole scenes, the rhythm and the
+/// lead, and the MIDI that sets it live. The parameters are rig-host/src/fx/params.rs's, written out here; the
+/// golden check compares every one with what fx.py reads from that file.
+namespace presets
+
+pub const CHANNEL: i64 = 11
+pub const CC_LEAD: i64 = 110
+pub const CC_STORE: i64 = 118
+pub const CC_FINE: i64 = 119
+const BLOCKS: str = "level, double, mod, delay, reverb"
+
+@derive(Copy, Eq)
+pub enum FxKind { Lin, Log, Switch, Choice, Ir }
+
+pub struct FxParam { name: str, cc: i64, kind: FxKind, min: f64, max: f64, default: f64, names: Vec<str> }
+
+/// Every parameter, a line each: name, CC, kind, lowest, highest, default, and a choice's names.
+const FX_TABLE: str = """
+    bpm 1 lin 30 300 120
+    level.db 2 lin -24 12 0
+    level.low_cut_hz 3 log 20 500 20
+    level.mid_db 4 lin -12 12 0
+    level.mid_hz 5 log 200 5000 900
+    level.mid_q 7 log 0.3 4 0.7
+    double.on 10 switch 0 1 0
+    double.mode 11 choice 0 1 0 side,wide
+    double.ms 12 lin 5 40 17
+    double.cents 13 lin 0 20 4
+    double.db 14 lin -60 6 -3
+    double.low_cut_hz 15 log 20 1000 120
+    double.high_cut_hz 16 log 1000 20000 20000
+    mod.on 20 switch 0 1 0
+    mod.mode 21 choice 0 6 0 ce2,ce1,jc120,tri,dimension,flanger,phaser
+    mod.rate_hz 22 log 0.05 10 0.8
+    mod.depth 23 lin 0 1 0.5
+    mod.mix 24 lin 0 1 0.5
+    mod.feedback 25 lin -0.95 0.95 0
+    mod.width 26 lin 0 1 0
+    delay.on 40 switch 0 1 0
+    delay.type 41 choice 0 2 0 digital,tape,bbd
+    delay.pattern 42 choice 0 1 0 stereo,pingpong
+    delay.ms_l 43 log 20 2700 400
+    delay.ms_r 44 log 20 2700 400
+    delay.div_l 45 choice 0 14 0 ms,1/32,1/16t,1/16,1/8t,1/16.,1/8,1/4t,1/8.,1/4,1/2t,1/4.,1/2,1/2.,1/1
+    delay.div_r 46 choice 0 14 0 ms,1/32,1/16t,1/16,1/8t,1/16.,1/8,1/4t,1/8.,1/4,1/2t,1/4.,1/2,1/2.,1/1
+    delay.feedback 47 lin 0 0.95 0.35
+    delay.db 48 lin -60 6 -12
+    delay.low_cut_hz 49 log 20 1000 20
+    delay.high_cut_hz 50 log 500 20000 20000
+    delay.duck_db 51 lin 0 24 0
+    delay.duck_at_db 52 lin -70 0 -30
+    delay.duck_ms 53 log 20 2000 300
+    delay.mod_ms 54 lin 0 10 0
+    delay.mod_hz 55 log 0.05 10 0.7
+    delay.drive 56 lin 0 1 0
+    delay.balance 57 lin -1 1 0
+    reverb.on 70 switch 0 1 0
+    reverb.ir 71 ir 0 127 0
+    reverb.db 72 lin -60 6 -15
+    reverb.predelay_ms 73 lin 0 250 0
+    reverb.low_cut_hz 74 log 20 1000 180
+    reverb.high_cut_hz 75 log 1000 20000 20000
+    reverb.from_delay 76 lin 0 1 0.3
+    """
+
+/// What a type or mode brings where the preset is silent: the field, the name, then each value.
+const CHARACTERS: str = """
+    delay.type digital delay.low_cut_hz=20 delay.high_cut_hz=20000 delay.mod_ms=0 delay.drive=0
+    delay.type tape delay.low_cut_hz=120 delay.high_cut_hz=4500 delay.mod_ms=0.5 delay.mod_hz=0.6 delay.drive=0.35
+    delay.type bbd delay.low_cut_hz=60 delay.high_cut_hz=2800 delay.drive=0.2
+    mod.mode ce2 mod.rate_hz=0.8 mod.depth=0.5 mod.mix=0.5
+    mod.mode ce1 mod.rate_hz=0.5 mod.depth=0.5 mod.mix=0.5
+    mod.mode jc120 mod.rate_hz=0.7 mod.depth=0.5 mod.mix=1
+    mod.mode tri mod.rate_hz=0.45 mod.depth=0.5 mod.mix=0.5
+    mod.mode dimension mod.rate_hz=0.3 mod.depth=0.5 mod.mix=0.4
+    mod.mode flanger mod.rate_hz=0.25 mod.depth=0.6 mod.mix=0.5 mod.feedback=0.5
+    mod.mode phaser mod.rate_hz=0.5 mod.depth=0.8 mod.mix=0.5
+    """
+
+priv fn dec(s: str) -> f64 { std.num.parse_f64(s) catch { std.Malformed { .. } => 0.0 } }
+
+pub fn fx_params() -> Vec<FxParam> {
+    let out: Vec<FxParam> = []
+    for line in FX_TABLE.lines() {
+        let w = line.trim().split(" ")
+        if w.len() < 6 { continue }
+        let kind: FxKind = if w[2] == "lin" { .Lin } else if w[2] == "log" { .Log } else if w[2] == "switch" { .Switch }
+            else if w[2] == "choice" { .Choice } else { .Ir }
+        out.push(FxParam { name: w[0].clone(), cc: dec(w[1]).to_i64(), kind, min: dec(w[3]), max: dec(w[4]), default: dec(w[5]),
+            names: if w.len() > 6 { w[6].split(",") } else { [] } })
+    }
+    out
+}
+
+pub fn fx_param(name: str) -> Option<FxParam> {
+    for p in fx_params() { if p.name == name { return .Some(p.clone()) } }
+    .None
+}
+
+/// Sets what a type or mode brings. False when the name is no type or mode.
+priv fn character(mut j: Json, scene: u64, field: str, name: str, write: bool) -> bool {
+    for line in CHARACTERS.lines() {
+        let w = line.trim().split(" ")
+        if w.len() < 3 || w[0] != field || w[1] != name { continue }
+        if write {
+            for i in 2..w.len() {
+                let kv = w[i].split("=")
+                j.set_num(scene, kv[0], .F(dec(kv[1])))
+            }
+        }
+        return true
+    }
+    false
+}
+
+priv fn is_block(name: str) -> bool { BLOCKS.split(", ").contains(name) }
+
+/// Lays one `fx` object over a scene. A lead scene (`inherit`) keeps the rhythm's character when it doesn't change
+/// the type or mode.
+priv fn lay(mut j: Json, scene: u64, obj: u64, inherit: bool) {
+    let blocks = j.keys(obj)
+    let values = j.kids(obj)
+    for b in 0..blocks.len() {
+        let block = blocks[b]
+        let v = values[b]
+        if block == "bpm" { j.set(scene, "bpm", v) }
+        if !is_block(block) { continue }
+        if j.has(scene, "${block}.on") { j.set_bool(scene, "${block}.on", true) }
+        for key in ["mode", "type"] {
+            let name = "${block}.$key"
+            let was = j.text(scene, name)
+            let new = if j.has(v, key) { j.text(v, key) } else { was.clone() }
+            if character(mut j, scene, name, new, false) && (!inherit || new != was) {
+                j.set_str(scene, name, new)
+                character(mut j, scene, name, new, true)
+            }
+        }
+        let fields = j.keys(v)
+        let xs = j.kids(v)
+        for k in 0..fields.len() {
+            if fields[k] == "time" {
+                let pair = if j.is_list(xs[k]) { j.shallow(xs[k]) } else { j.list([xs[k], xs[k]]) }
+                j.set(scene, "delay.time", pair)
+            } else { j.set(scene, "${block}.${fields[k]}", xs[k]) }
+        }
+    }
+}
+
+pub struct Scenes { rhythm: u64, lead: u64 }
+
+/// Every parameter's value in both scenes, as rigd resolves them. `delay.time` is a [left, right] pair.
+pub fn scenes(mut j: Json, fx: u64) -> Scenes {
+    let rhythm = j.obj()
+    for p in fx_params() {
+        match p.kind {
+            .Choice => j.set_str(rhythm, p.name, p.names[p.default.to_u64()]),
+            .Switch => j.set_bool(rhythm, p.name, p.default != 0.0),
+            .Ir => {
+                let none = j.null()
+                j.set(rhythm, p.name, none)
+            }
+            _ => j.set_num(rhythm, p.name, .F(p.default)),
+        }
+    }
+    let l = j.get(rhythm, "delay.ms_l") ?? 0
+    let r = j.get(rhythm, "delay.ms_r") ?? 0
+    let pair = j.list([l, r])
+    j.set(rhythm, "delay.time", pair)
+    lay(mut j, rhythm, fx, false)
+    let lead = j.shallow(rhythm)
+    let over = match j.get(fx, "lead") { .Some(o) => o, .None => j.obj() }
+    if j.has(over, "mod") && !j.has(fx, "mod") {
+        let now = j.text(lead, "mod.mode")
+        character(mut j, lead, "mod.mode", now, true)
+    }
+    if j.has(over, "delay") && !j.has(fx, "delay") {
+        let now = j.text(lead, "delay.type")
+        character(mut j, lead, "delay.type", now, true)
+    }
+    lay(mut j, lead, over, true)
+    Scenes { rhythm, lead }
+}
+
+const BEATS: str = "1/32 1/16t 1/16 1/8t 1/16. 1/8 1/4t 1/8. 1/4 1/2t 1/4. 1/2 1/2. 1/1"
+
+/// A note value's length in quarter notes.
+priv fn beats_of(t: str) -> Option<f64> {
+    let lengths: [f64; 14] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0, 3.0, 4.0]
+    let names = BEATS.split(" ")
+    for i in 0..names.len() { if names[i] == t { return .Some(lengths[i]) } }
+    .None
+}
+
+/// The two sides' delay times in ms.
+pub fn times_ms(j: Json, scene: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let .Some(pair) = j.get(scene, "delay.time") else { return out }
+    for t in j.kids(pair) {
+        out.push(if j.is_str(t) { (beats_of(j.cells[t].s) ?? 0.0) * 60000.0 / j.number(scene, "bpm", .I(120)).f() } else { j.n(t).f() })
+    }
+    out
+}
+
+/// A delay's time as one number: the left side's, the right keeping its ratio to it.
+pub fn set_time(mut j: Json, delay: u64, ms: N) {
+    let new = j.num(ms)
+    if j.get(delay, "time") is .Some(t) && j.is_list(t) {
+        let at = j.kids(t)
+        let plain = at.len() > 1
+        for x in at { plain = plain && j.is_num(x) }
+        if plain && !j.n(at[0]).is_zero() {
+            let l = j.n(at[0]).f()
+            let r = j.n(at[1]).f()
+            let right = if l != r { j.num(most(.F(20.0), least(.F(2700.0), .F(ms.f() * r / l))).round(1)) } else { new }
+            let pair = j.list([new, right])
+            j.set(delay, "time", pair)
+            return
+        }
+    }
+    j.set(delay, "time", new)
+}
+
+/// Mistakes in a preset's `fx` object, each naming its field.
+pub fn validate_fx(mut j: Json, fx: u64) -> Vec<str> {
+    let errs: Vec<str> = []
+    let lead = match j.get(fx, "lead") { .Some(o) => o, .None => j.obj() }
+    let table = fx_params()
+    for side in 0..2u64 {
+        let whole = if side == 0 { "fx" } else { "fx.lead" }
+        let obj = if side == 0 { fx } else { lead }
+        let blocks = j.keys(obj)
+        let values = j.kids(obj)
+        for b in 0..blocks.len() {
+            let block = blocks[b]
+            if side == 0 && (block == "lead" || block == "note") { continue }
+            let fields: Vec<str> = [""]
+            let xs: Vec<u64> = [values[b]]
+            if block != "bpm" {
+                if !is_block(block) || !j.is_obj(values[b]) {
+                    errs.push("$whole.$block: no such block ($BLOCKS, bpm, lead, note)")
+                    continue
+                }
+                fields = j.keys(values[b])
+                xs = j.kids(values[b])
+            }
+            for k in 0..fields.len() { check_field(j, table, mut errs, whole, if fields[k].is_empty() { block.clone() } else { "$block.${fields[k]}" }, xs[k]) }
+        }
+    }
+    errs
+}
+
+priv fn check_field(j: Json, table: Vec<FxParam>, mut errs: Vec<str>, whole: str, name: str, x: u64) {
+    if name == "delay.time" {
+        let times: Vec<u64> = if j.is_list(x) { j.kids(x) } else { [x] }
+        for t in times {
+            let ms = j.n(t).f()
+            let ok = if j.is_str(t) { beats_of(j.cells[t].s).is_some() } else { 20.0 <= ms && ms <= 2700.0 }
+            if !ok { errs.push("$whole.delay.time ${j.py(t)}: ms in 20..2700 or a note value (${BEATS.replace(" ", ", ")})") }
+        }
+        return
+    }
+    for p in table {
+        if p.name != name { continue }
+        let v = j.n(x).f()
+        match p.kind {
+            .Choice => if !(j.is_str(x) && p.names.contains(j.cells[x].s)) { errs.push("$whole.$name ${j.py(x)}: one of ${std.text.join(p.names, ", ")}") },
+            .Switch => if !j.is_bool(x) { errs.push("$whole.$name: true or false") },
+            .Ir => if !(j.is_obj(x) && (j.truthy(x, "file") || j.truthy(x, "tone_id") && j.truthy(x, "model_id"))) {
+                errs.push("$whole.$name: {tone_id, model_id} or {file}")
+            },
+            _ => if !(j.is_num(x) && p.min <= v && v <= p.max) { errs.push("$whole.$name = ${j.py(x)}: outside ${general(p.min)}..${general(p.max)}") },
+        }
+        return
+    }
+    errs.push("$whole.$name: no such parameter")
+}
+
+/// A MIDI message: a controller change, or a program change (its program in `a`). Channels count from 0.
+@derive(Copy, Eq)
+pub enum Midi { Cc { ch: i64, a: i64, b: i64 }, Pc { ch: i64, a: i64 } }
+
+priv fn cc(a: i64, b: i64) -> Midi { .Cc { ch: CHANNEL, a, b } }
+
+/// The MIDI that sets one parameter live: the fine half first, then the controller.
+pub fn messages(j: Json, name: str, value: u64) -> Vec<Midi> {
+    let .Some(p) = fx_param(name) else { return [] }
+    match p.kind {
+        .Switch => [cc(p.cc, if j.truth(value) { 127 } else { 0 })],
+        .Choice => {
+            if !j.is_str(value) { return [cc(p.cc, j.n(value).f().to_i64())] }
+            for i in 0..p.names.len() { if p.names[i] == j.cells[value].s { return [cc(p.cc, i.to_i64())] } }
+            []
+        }
+        _ => amount(p, j.n(value).f()),
+    }
+}
+
+priv fn amount(p: FxParam, value: f64) -> Vec<Midi> {
+    let x = if p.kind == .Lin { (value - p.min) / (p.max - p.min) } else { (value / p.min).ln() / (p.max / p.min).ln() }
+    let raw = (std.f64.clamp(x, 0.0, 1.0) * 16383.0).round_ties_even().to_i64()
+    [cc(CC_FINE, raw % 128), cc(p.cc, raw / 128)]
+}
+
+/// What the pedal's switches say.
+@derive(Copy, Eq)
+pub struct Lamps { lead: bool = false, delay: bool = false, modulation: bool = false }
+
+/// The absolute controller for one footswitch job: "lead", "delay" or "mod".
+pub fn switch_message(what: str, on: bool) -> Midi {
+    cc(if what == "lead" { CC_LEAD } else if what == "delay" { 40 } else { 20 }, if on { 127 } else { 0 })
+}
+
+/// What plays now, again: after a reload, or a scene that was visited to be stored.
+pub fn restore_messages(s: Lamps) -> Vec<Midi> {
+    [switch_message("lead", s.lead), switch_message("delay", s.delay), switch_message("mod", s.modulation)]
+}
+
+pub struct FieldScenes { rhythm: bool, lead: bool, name: str }
+
+/// Which scenes a preset's field sets. A rhythm value the lead doesn't override is the lead's too.
+pub fn scenes_of(j: Json, fx: u64, field: str) -> FieldScenes {
+    if field.starts_with("lead.") { return FieldScenes { rhythm: false, lead: true, name: field[5..].clone() } }
+    let parts = field.split(".")
+    let own = false
+    if j.get(fx, "lead") is .Some(lead) { if j.get(lead, parts[0]) is .Some(b) { own = j.has(b, parts[1]) } }
+    FieldScenes { rhythm: true, lead: !own, name: field.clone() }
+}
+
+/// One field of a preset, already changed in `fx`, set in the running rigd and kept in its copy of the preset. The
+/// scene playing now comes last.
+pub fn set_messages(mut j: Json, fx: u64, field: str, state: Lamps) -> Vec<Midi> {
+    let want = scenes_of(j, fx, field)
+    let both = scenes(mut j, fx)
+    let out: Vec<Midi> = []
+    for lead in [!state.lead, state.lead] {
+        if if lead { !want.lead } else { !want.rhythm } { continue }
+        let scene = if lead { both.lead } else { both.rhythm }
+        out.push(switch_message("lead", lead))
+        for what in ["delay", "mod"] { out.push(switch_message(what, j.truthy(scene, "$what.on"))) }
+        if want.name == "delay.time" {
+            for m in time_messages(times_ms(j, scene)) { out.push(m) }
+        } else {
+            for m in messages(j, want.name, j.get(scene, want.name) ?? 0) { out.push(m) }
+        }
+        out.push(cc(CC_STORE, 127))
+    }
+    for m in restore_messages(state) { out.push(m) }
+    out
+}
+
+priv fn time_messages(ms: Vec<f64>) -> Vec<Midi> {
+    let out: Vec<Midi> = []
+    let sides: [str; 2] = ["delay.ms_l", "delay.ms_r"]
+    for i in 0..2u64 {
+        let .Some(p) = fx_param(sides[i]) else { continue }
+        for m in amount(p, ms[i]) { out.push(m) }
+    }
+    out
+}
+
+/// A field still turning: its value alone, heard now, nothing kept. None when the scene that plays has its own.
+pub fn preview_messages(mut j: Json, fx: u64, field: str, value: N, state: Lamps) -> Vec<Midi> {
+    let want = scenes_of(j, fx, field)
+    if if state.lead { !want.lead } else { !want.rhythm } { return [] }
+    if want.name != "delay.time" {
+        let v = j.num(value)
+        return messages(j, want.name, v)
+    }
+    let both = scenes(mut j, fx)
+    let now = times_ms(j, if state.lead { both.lead } else { both.rhythm })
+    let l = j.float(now[0])
+    let r = j.float(now[1])
+    let pair = j.list([l, r])
+    let d = j.obj()
+    j.set(d, "time", pair)
+    set_time(mut j, d, value)
+    let t = j.get(d, "time") ?? 0
+    let ms: Vec<f64> = []
+    for x in j.kids(t) { ms.push(j.n(x).f()) }
+    time_messages(ms)
+}
+
+/// The lamps after a preset change, and after SW8: [rhythm, lead].
+pub fn switch_state(mut j: Json, fx: u64) -> Vec<Lamps> {
+    let both = scenes(mut j, fx)
+    let out: Vec<Lamps> = []
+    for s in [both.rhythm, both.lead] {
+        out.push(Lamps { lead: false, delay: j.truthy(s, "delay.on"), modulation: j.truthy(s, "mod.on") })
+    }
+    out
+}
+
+priv fn signed(x: f64) -> str { if x < 0.0 || x.to_bits() >> 63 == 1 { general(x) } else { "+${general(x)}" } }
+
+priv fn say_time(j: Json, t: u64) -> str { if j.is_str(t) { j.cells[t].s.clone() } else { "${general(j.n(t).f())} ms" } }
+
+priv fn amount_of(j: Json, s: u64, key: str) -> str { general(j.number(s, key, .I(0)).f()) }
+
+/// One scene in words.
+pub fn describe(j: Json, s: u64) -> str {
+    let out: Vec<str> = []
+    if j.truthy(s, "level.db") || j.truthy(s, "level.mid_db") {
+        let mids = if j.truthy(s, "level.mid_db") {
+            ", mids ${signed(j.number(s, "level.mid_db", .I(0)).f())} dB at ${amount_of(j, s, "level.mid_hz")} Hz"
+        } else { "" }
+        out.push("level ${signed(j.number(s, "level.db", .I(0)).f())} dB$mids")
+    }
+    if j.truthy(s, "double.on") { out.push("double ${j.text(s, "double.mode")} ${amount_of(j, s, "double.ms")} ms ${amount_of(j, s, "double.db")} dB") }
+    if j.truthy(s, "mod.on") {
+        out.push("${j.text(s, "mod.mode")} ${amount_of(j, s, "mod.rate_hz")} Hz, depth ${amount_of(j, s, "mod.depth")}, mix ${amount_of(j, s, "mod.mix")}")
+    }
+    if j.truthy(s, "delay.on") {
+        let t = j.kids(j.get(s, "delay.time") ?? 0)
+        let l = say_time(j, t[0])
+        let r = say_time(j, t[1])
+        let same = if j.is_str(t[0]) || j.is_str(t[1]) { l == r } else { j.n(t[0]).f() == j.n(t[1]).f() }
+        let both = if same { l.clone() } else { "$l / $r" }
+        out.push("${j.text(s, "delay.type")} delay $both, ${amount_of(j, s, "delay.db")} dB, feedback ${amount_of(j, s, "delay.feedback")}")
+    }
+    if j.truthy(s, "reverb.on") { out.push("reverb ${amount_of(j, s, "reverb.db")} dB") }
+    if out.is_empty() { "dry" } else { std.text.join(out, "; ") }
+}

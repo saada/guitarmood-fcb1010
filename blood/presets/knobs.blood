@@ -1,0 +1,178 @@
+/// The pedalboard's knobs: knobs.py. A knob is a name over one tone.csv column; turning it writes that preset's cell
+/// and nothing else in the file.
+namespace presets
+
+pub struct Knob { name: str, column: str, step: f64 }
+
+const KNOB_TABLE: str = """
+    delay.db delay_db 0.5
+    delay.time delay_ms 5
+    delay.feedback delay_fb 0.02
+    reverb.db reverb_db 0.5
+    double.db double_db 0.5
+    mod.mix mod_mix 0.02
+    lead.db lead_db 0.25
+    lead.delay lead_delay_db 0.5
+    delay.mix echo_mix 0.01
+    delay2.mix echo2_mix 0.01
+    room.mix amb_mix 0.01
+    hicut.freq hicut_hz 200
+    """
+
+pub fn knob_list() -> Vec<Knob> {
+    let out: Vec<Knob> = []
+    for line in KNOB_TABLE.lines() {
+        let w = line.trim().split(" ")
+        if w.len() == 3 { out.push(Knob { name: w[0].clone(), column: w[1].clone(), step: limit(w[2]).f() }) }
+    }
+    out
+}
+
+/// The column a knob turns, by its place in `columns()`.
+priv fn knob_column(knob: str) -> Option<u64> {
+    for k in knob_list() { if k.name == knob { return column_at(columns(), k.column) } }
+    .None
+}
+
+/// Do the pedalboard's knobs drive this block? Delays, but not the level lift (a dry impulse), and ambience IRs.
+priv fn adjustable(j: Json, b: u64) -> bool {
+    let role = j.text(b, "role")
+    let kind = j.text(b, "type")
+    if role == "echo" || role == "echo2" { return kind == "echo" && !(j.number(b, "wet_db", .F(0.0)).f() <= -60.0) }
+    role == "ambience" && kind == "ir"
+}
+
+/// What the knob reads on a resolved preset, or none when the preset has no such knob.
+pub fn knob_value(mut j: Json, rig: u64, knob: str) -> Option<f64> {
+    let .Some(at) = knob_column(knob) else { return .None }
+    let c = columns()[at].clone()
+    if c.role == "daw" {
+        let v = 7000.0
+        if j.get(rig, "daw") is .Some(d) { v = j.number(d, c.field, .F(v)).f() }
+        return .Some(v)
+    }
+    if c.role == "fx" {
+        // without its own delay the lead plays the rhythm's: one knob, delay.db
+        if knob == "lead.delay" {
+            let .Some(p) = fx_place(j, rig, c.field) else { return .None }
+            if !j.has(p.block, p.key) { return .None }
+        }
+        return fx_value(mut j, rig, c.field)
+    }
+    for b in tone_targets(j, rig, c) { if adjustable(j, b) { return .Some(block_value(j, b, c).f()) } }
+    .None
+}
+
+/// A knob's value held to its column's range.
+pub fn clamp_knob(knob: str, v: f64) -> N {
+    let .Some(at) = knob_column(knob) else { return .F(v) }
+    let cols = columns()
+    most(cols[at].lo, least(cols[at].hi, .F(v)))
+}
+
+/// The preset with one cell of its row at `cell` (none is empty).
+pub fn resolve(mut j: Json, file: RigFile, sheet: Sheet, col: u64, cell: Option<N>, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> u64 fails { ToneError, std.json.Bad } {
+    let s = sheet.clone()
+    let stem = stem_of(file.name)
+    if s.row(stem).is_none() { s.rows.push(PresetRow { stem: stem.clone(), cells: no_cells(), tags: [] }) }
+    let r = s.row(stem) ?? 0
+    s.rows[r].cells.at[col] = cell
+    let rig = j.parse(file.text)?
+    j.set_str(rig, "_file", file.name)
+    apply_tone(mut j, rig, s, echo_scale)?
+    rig
+}
+
+/// The cell that makes the preset's knob read `v`, or none when it has no such knob. A mix that `verb_db` rescales is
+/// solved for.
+pub fn cell_for(mut j: Json, file: RigFile, knob: str, v: f64, sheet: Sheet, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> Option<N> fails { ToneError, std.json.Bad } {
+    let .Some(col) = knob_column(knob) else { return .None }
+    let want = clamp_knob(knob, v).round(4)
+    let first = resolve(mut j, file, sheet, col, .Some(want), echo_scale)?
+    let .Some(got) = knob_value(mut j, first, knob) else { return .None }
+    let c = columns()[col].clone()
+    if (got - want.f()).abs() < 1e-4 || !c.name.ends_with("mix") { return .Some(want) }
+    let a = c.lo.f()
+    let b = c.hi.f() * 0.999
+    for _ in 0..40u64 {
+        let m = (a + b) / 2.0
+        let rig = resolve(mut j, file, sheet, col, .Some(.F(m)), echo_scale)?
+        if (knob_value(mut j, rig, knob) ?? 0.0) < want.f() { a = m } else { b = m }
+    }
+    .Some(.F(round_to((a + b) / 2.0, 4)))
+}
+
+/// What the knob reads as shipped: its cell as committed, every other cell as it is now.
+pub fn knob_default(mut j: Json, file: RigFile, knob: str, sheet: Sheet, shipped: str, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> Option<f64> fails { ToneError, std.json.Bad, std.Malformed } {
+    let .Some(col) = knob_column(knob) else { return .None }
+    let rig = resolve(mut j, file, sheet, col, parse_number(cell_text(shipped, stem_of(file.name), columns()[col].name))?, echo_scale)?
+    knob_value(mut j, rig, knob)
+}
+
+/// Is a knob off its default by more than a hundredth of a wheel notch?
+pub fn knob_off(knob: str, v: f64, default: f64) -> bool {
+    for k in knob_list() { if k.name == knob { return (v - default).abs() > k.step / 100.0 } }
+    false
+}
+
+/// One cell's text in a tone.csv, "" when it's empty or there's no such row.
+pub fn cell_text(text: str, key: str, col: str) -> str {
+    let records = csv_records(split_lines(text, false))
+    for r in 1..records.len() {
+        if records[r].is_empty() || records[r][0].trim() != key { continue }
+        for i in 1..std.num.min(records[r].len(), records[0].len()) { if records[0][i].trim() == col { return records[r][i].trim() } }
+        return ""
+    }
+    ""
+}
+
+pub struct CellEdit { col: str, text: str }
+
+/// A cell as a turned knob writes it.
+pub fn knob_text(n: N) -> str { general(n.f()) }
+
+/// The csv's text with those cells of one row set and every other byte as it was. A preset without a row gets one at
+/// the end; a preset's row left with nothing in it goes. Fails with the first column the csv hasn't got.
+pub fn cells_text(text: str, key: str, edits: Vec<CellEdit>) -> str fails { NoColumn } {
+    let lines = split_lines(text, true)
+    let header: Vec<str> = []
+    for h in first_record(lines[0]) { header.push(h.trim()) }
+    let any = false
+    for e in edits {
+        if !header.contains(e.col) { fail NoColumn { name: e.col.clone() } }
+        any = any || !e.text.trim().is_empty()
+    }
+    let at: Option<u64> = .None
+    for i in 0..lines.len() {
+        let c = first_record(lines[i])
+        if at.is_none() && !c.is_empty() && c[0].trim() == key { at = .Some(i) }
+    }
+    if at.is_none() {
+        if !any { return text.clone() }
+        let last = lines.len() - 1
+        if !lines[last].ends_with("\n") { lines[last].push("\n") }
+        lines.push("$key\n")
+    }
+    let i = at ?? lines.len() - 1
+    let cells = first_record(lines[i])
+    while cells.len() < header.len() { cells.push("") }
+    for e in edits { for k in 0..header.len() {
+        if header[k] == e.col {
+            cells[k] = e.text.trim()
+            break
+        }
+    } }
+    let left = false
+    for k in 1..cells.len() { left = left || !cells[k].trim().is_empty() }
+    let gone = !left && !key.starts_with("*") && !key.starts_with("@") && !key.starts_with("#")
+    let ending = if lines[i].ends_with("\r\n") { "\r\n" } else if lines[i].ends_with("\r") { "\r" } else { "\n" }
+    lines[i] = if gone { "" } else { csv_line(cells, ending) }
+    std.text.join(lines, "")
+}
+
+pub struct NoColumn { name: str }
+
+priv fn first_record(line: str) -> Vec<str> {
+    let all = csv_records([line.clone()])
+    if all.is_empty() { [] } else { all[0].clone() }
+}
