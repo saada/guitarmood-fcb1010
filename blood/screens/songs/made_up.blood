@@ -2,7 +2,7 @@
 namespace screens.songs
 
 /// One beat from a few words: "8 3/5" an eighth on string 3 fret 5; "4. r" a dotted quarter's rest; "16 2/7h 3/7" two notes, the first hammered;
-/// "8t" an eighth of a triplet. A last word in [] is the whole beat's: [pm], [~].
+/// "8t" an eighth of a triplet. A last word in [] is on every note of it: [pm], [~].
 priv fn beat(words: str, q: f64) -> tabs.Beat {
     let parts = words.split(" ")
     let len = parts[0].clone()
@@ -13,7 +13,7 @@ priv fn beat(words: str, q: f64) -> tabs.Beat {
     let out = tabs.Beat { q, dur, value, dots: if dot { 1 } else { 0 }, tup: if trip { .Some([3, 2]) } else { .None }, rest: false, grace: false, techs: [], notes: [] }
     for i in 1..parts.len() {
         let p = parts[i].clone()
-        if p == "r" { out.rest = true } else if p.starts_with("[") { out.techs.push(p[1..p.len() - 1].clone()) } else {
+        if p == "r" { out.rest = true } else if p.starts_with("[") { for n in mut out.notes { n.techs.push(p[1..p.len() - 1].clone()) } } else {
             let s = p.byte(0).to_i64() - 48
             let k: u64 = 2
             while k < p.len() && p.byte(k) >= '0' && p.byte(k) <= '9' { k += 1 }
@@ -52,7 +52,7 @@ priv fn riff() -> tabs.Tab {
     tabs.Tab { version: 1, source: "gp", file: "example-song.gp5", title: "Example Song", artist: "The Made Ups", tempo: 120.0, tracks: [], track: 1, track_name: "Lead guitar", filled: [], tuning: tabs.owner(), capo: 0, bars }
 }
 
-/// The tab screen on the made-up song: `real`, a tab from a file; else a guess, with the last pass's marks on it.
+/// The tab screen on the made-up song: `real`, a tab from a file; else a guess, with the last passes' marks on it.
 pub fn made_notes(real: bool) -> Notes {
     let tab = riff()
     let laid: Vec<tabs.Laid> = []
@@ -61,22 +61,39 @@ pub fn made_notes(real: bool) -> Notes {
     let al = tabs.Alignment { offset: 10.0, scale: 1.0, bars: laid, error_ms: .Some(11.4), found: .Some(0.86), method: "notes" }
     let end = al.bars[al.bars.len() - 1].t1
     let score = tabs.section_score(10.0, end, tab, al, false, tabs.owner())
-    let bars = score.bars.clone()
-    tabs.layout(mut bars)
     let starts: Vec<f64> = []
-    for b in bars { starts.push(b.t0) }
-    tabs.cb_map(mut bars, starts)
+    for b in score.bars { starts.push(b.t0) }
     let notes: Vec<tabs.TabNote> = []
-    for n in score.notes { notes.push(tabs.TabNote { id: n.id.clone(), t: n.t, d: n.d, midi: n.midi, amp: 0.7, string: n.string, fret: n.fret, tech: n.tech.clone(), techs: n.techs.clone(), edited: false, added: false }) }
+    for n in score.notes { notes.push(tabs.TabNote { id: n.id.clone(), t: n.t, d: n.d, midi: n.midi, amp: 0.7, string: n.string, fret: n.fret, tech: n.tech.clone(), techs: n.techs.clone(), edited: n.id == score.notes[3].id, added: false }) }
+    let passes: Vec<learning.pass_marks.Record> = []
+    if !real { for k in 0..5u64 {
+        let r = learning.pass_marks.Record { pass: "20260131-18${45 - 3 * k}02", score: .Some(78.0 - 6.0 * k.to_f64()), clean: .Some(false), speed: .Some(0.85), pitch_ok: .Some(1.0) }
+        for i in 0..notes.len() {
+            let bar: i64 = 0
+            for j in 0..starts.len() { if starts[j] <= notes[i].t + 0.001 { bar = j.to_i64() } }
+            r.t.push(notes[i].t)
+            r.bar.push(.Some(bar))
+            r.beat.push(.Some(0.0))
+            r.midi.push(.Some(notes[i].midi))
+            let slip = (i * 7 + k * 5) % 23
+            let hard = bar == 9 && i % 2 == 0
+            r.ms.push(if slip == 9 || hard { .None } else if slip == 4 { .Some(70.0) } else if slip == 7 { .Some(-65.0) } else { .Some(8.0) })
+            r.ok.push(.Some(slip != 10))
+            r.played.push(.Some(notes[i].midi + (if slip == 10 { 1 } else { 0 })))
+        }
+        passes.push(r)
+    } }
     let verified: Vec<bool> = []
-    for i in 0..bars.len() { verified.push(i < 3) }
-    let marks: Vec<Marked> = []
-    if !real { for i in 0..notes.len() { marks.push(Marked { id: notes[i].id.clone(), mark: match i % 11 { 4 => .Late, 7 => .Early, 9 => .Missed, 10 => .Wrong, _ => .Hit } }) } }
+    for i in 0..starts.len() { verified.push(i < 3) }
     let s = learning.notes_screen.State.new()
-    let view = learning.notes_screen.View { song: "example-song", id: "example-riff", name: "Riff and lead", to: end, speed: 0.85, bars: starts, loop_bars: .Some(learning.progress.LoopBars { first: 2, last: 3 }), verified, notes: .Some(notes), shown: tabs.owner(), first: 1, has_tab: real, from_tab: real, stem: true, transcribed: true }
+    let view = learning.notes_screen.View { song: "example-song", id: "example-riff", name: "Riff and lead", to: end, speed: 0.85, bars: starts.clone(), loop_bars: .Some(learning.progress.LoopBars { first: 2, last: 3 }), verified, notes: .Some(notes.clone()), shown: tabs.owner(), first: 1, has_tab: real, from_tab: real, stem: true, transcribed: true }
     let _ = learning.notes_screen.on(mut s, .Open)
     let _ = learning.notes_screen.on(mut s, .Loaded(view))
-    Notes { s, bars, names: tabs.labels(tabs.owner()), marks, about: if real { About { file: "example-song.gp5", track: "Lead guitar", error_ms: .Some(11.4), found: .Some(0.86), tuning: "Eb standard", differs: true, shift: -1 } } else { About {} } }
+    let out = Notes { s, about: if real { About { file: "example-song.gp5", track: "Lead guitar", error_ms: .Some(11.4), found: .Some(0.86), tuning: "Eb standard", differs: true, shift: -1 } } else { About {} } }
+    let sn = tabs.SectionNotes { from: 10.0, to: end, source: "file", mode: "recorded", tuning: tabs.song_tuning(.Some(tabs.owner()), "", .None), plan: score.plan.clone(), shown: tabs.owner(), first: 1, notes, bars: .Some(score.bars.clone()) }
+    let now = learning.weak_spots.Bars { starts: starts.clone(), end: .Some(end), beats: [] }
+    out.show(learning.drawn.sheet(sn, end, learning.drawn.Grid { bars: starts }, learning.notes_screen.marked_passes(passes), learning.notes_files.status(passes, now)))
+    out
 }
 /// A dropped file with more than one track.
 pub fn made_picker() -> Notes {

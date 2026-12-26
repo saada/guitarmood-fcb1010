@@ -213,6 +213,13 @@ test "no control leaves its place, at either size, in both looks" {
             let sh = ui.FakeShell {}
             let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
             assert ui.lint_layout(w, ui.LayoutLintConfig.strict()).is_empty()
+            let seen: u64 = 0
+            let foot = ui.key("root").child("page").child("foot")
+            for i in 0..16 { for row in [body().child("tools"), body().child("source").child("all"), foot] { if w.rect_of(nth(row, i)) is .Some(r) {
+                assert r.x >= 0.0 && r.x.to_f64() + r.w.to_f64() <= size.0 - kit.margin(t) + 0.5
+                seen += 1
+            } } }
+            assert seen >= 8
         }
         for k in 0..6u64 {
             let s = made_studio(k)
@@ -220,6 +227,13 @@ test "no control leaves its place, at either size, in both looks" {
             let sh = ui.FakeShell {}
             let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
             assert ui.lint_layout(w, ui.LayoutLintConfig.strict()).is_empty()
+            let side = if kit.narrow(t) { body() } else { body().child("both").child("right") }
+            let seen: u64 = 0
+            for i in 0..4 { for row in [side.child("sound").child("play"), side.child("song").child("job")] { if w.rect_of(nth(row, i)) is .Some(r) {
+                assert r.x >= 0.0 && r.x.to_f64() + r.w.to_f64() <= size.0 - kit.margin(t) + 0.5
+                seen += 1
+            } } }
+            assert seen >= 4
         }
     } }
 }
@@ -236,4 +250,22 @@ test "while it plays, the line being played comes first" {
     let k: u64 = 0
     for i in 0..lines.len() { if lines[i].at.first <= 6 { k = i } }
     assert k > 0 && w.rect_of(nth_of(body(), "line", k)).is_some() && w.rect_of(nth_of(body(), "line", k - 1)).is_none()
+}
+
+test "marks, weak bars and the last pass come from learning's sheet" {
+    let s = made_notes(false)
+    assert s.sheet is .Some(y) && y.pass.is_some()
+    let .Some(x) = s.sheet else { return }
+    let .Some(p) = x.pass else { return }
+    assert p.when == "18:45" && x.weak.len() > 0 && s.weak(x.weak[0].bar).is_some() && s.weak(99).is_none()
+    // a pass is laid on the tab by time alone, as in pass_marks.py: a chord's notes share its first note's mark
+    let seen: Vec<str> = []
+    for bar in s.bars { for beat in bar.beats { for i in 0..beat.notes.len() {
+        let m = s.over(beat.notes[i], beat).marks
+        assert m.len() == 3 && m[0].is_some() && m == s.over(beat.notes[0], beat).marks
+        if m[0] is .Some(k) { seen.push(k.name()) }
+    } } }
+    let c = drawing.Palette.night()
+    for want in [("hit", "", learning.pass_marks.Mark.Hit), ("early", "E", .Early), ("late", "L", .Late), ("wrong", "W", .Wrong), ("missed", "M", .Missed)] { assert seen.contains(want.0) && mark_look(want.2, c).1 == want.1 }
+    assert made_notes(true).sheet is .Some(r) && r.pass.is_none()
 }

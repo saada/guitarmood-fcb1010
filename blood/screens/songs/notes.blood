@@ -2,11 +2,6 @@
 /// everything; this draws it and turns clicks and keys into its messages. What it asks for waits in `asks` for the app.
 namespace screens.songs
 
-/// What the last pass made of a note.
-@derive(Copy, Eq)
-pub enum Mark { Hit, Early, Late, Wrong, Missed }
-pub struct Marked { id: str, mark: Mark }
-
 /// What the tab is and how it's tuned, in words the app has ready.
 pub struct About {
     file: str = "", track: str = ""
@@ -31,9 +26,10 @@ pub enum Ask {
 pub struct Notes {
     s: learning.notes_screen.State
     about: About = About {}
+    /// What to draw, from `show`: the sheet, and its bars and string names beside it, read on every frame.
+    sheet: Option<learning.drawn.Sheet> = .None
     bars: Vec<tabs.DrawnBar> = []
     names: Vec<str> = []
-    marks: Vec<Marked> = []
     zoom: f64 = 1.0
     /// The note being corrected, or where a new one would go.
     picked: str = ""
@@ -58,6 +54,13 @@ pub enum NotesMsg {
 
 priv const TECHS: [str; 11] = ["", "h", "p", "b", "b½", "b1½", "r", "/", "\\", "~", "pm"]
 pub const TUNINGS: [str; 8] = ["E standard", "Eb standard", "D standard", "C# standard", "C standard", "B standard (7)", "Drop D", "Drop C"]
+
+/// The app worked out what to draw, after `Effect.Load`.
+pub fn Notes.show(mut s: Notes, move sheet: learning.drawn.Sheet) {
+    s.bars = sheet.bars.clone()
+    s.names = sheet.labels.clone()
+    s.sheet = .Some(move sheet)
+}
 
 pub fn Notes.update(mut s: Notes, move m: NotesMsg) {
     match move m {
@@ -190,7 +193,10 @@ pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
                 kit.panel(mut v, t, "none", "", .None) { mut v =>
                     kit.say(mut v, t, "words", if s.s.status != "" { s.s.status.clone() } else if s.s.importing { "Reading the tab…" } else { "No notes here" }, .Body, t.c.light)
                 }
-            } else { s.tab(t, w, mut v) }
+            } else {
+                s.tab(t, w, mut v)
+                s.pass(t, mut v)
+            }
         }, { mut v =>
             kit.say(mut v, t, "words", s.words(real, kit.narrow(t)), .Label, if s.editing() { t.c.bright } else { t.c.light })
             let all: Vec<kit.Choice<NotesMsg>> = []
@@ -288,6 +294,18 @@ priv fn Notes.source(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.V
             choice(mut all, "10 ms later", kit.Btn {}, tell(.Nudge(10)))
         } else { for name in TUNINGS { choice(mut all, name, kit.Btn { on: a.tuning == name, tone: .Info }, tell(.Tuning(name.clone()))) } }
         kit.buttons(mut v, t, "all", all, w - 2.0 * t.ui.gap_l)
+    }
+}
+
+/// The last pass in words, under the tab, with what the marks' letters mean.
+priv fn Notes.pass(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
+    let .Some(x) = s.sheet else { return }
+    let .Some(p) = x.pass else { return }
+    let n = p.summary.counts
+    let score = if p.score is .Some(k) { ": ${drawing.round(k).to_i64()} %" } else { "" }
+    kit.panel(mut v, t, "pass", "The last pass${if p.when == "" { "" } else { " at ${p.when}" }}$score", .None) { mut v =>
+        kit.say(mut v, t, "counts", "${n.hit} right, ${n.early} early (E), ${n.late} late (L), ${n.wrong} wrong (W), ${n.missed} missed (M). Dots under a number are the passes before.", .Label, t.c.light)
+        for i in 0..p.lines.len() { kit.say(mut v, t, "line$i", p.lines[i], .Body, t.c.bright) }
     }
 }
 

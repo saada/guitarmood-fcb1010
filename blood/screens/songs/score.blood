@@ -125,18 +125,21 @@ priv fn Notes.heads(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg
             v.row("in", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32(), align: .Center }) { mut v =>
                 kit.button(mut v, t, "number", "${b.n}", kit.Btn { small: true, on: looped, tone: if looped { .Info } else { .Calm } }, tell(.TapBar(b.cb)))
                 if b.cb.to_u64() < x.verified.len() && x.verified[b.cb.to_u64()] { kit.mark(mut v, t, "checked", .Good, t.ui.label) }
+                if s.weak(b.cb) is .Some(k) && l.at.w[j] > 150.0 { kit.word(mut v, t, "weak", "Weak ${k.rank}", .Label, if k.level > 1 { t.c.red } else { t.c.yellow }, true) }
             }
         }
     }
 }
 
-priv fn Notes.mark(s: Notes, id: str) -> Option<Mark> {
-    for m in s.marks { if m.id == id { return .Some(m.mark) } }
-    .None
-}
+/// What's laid over a note, by `learning.drawn`.
+pub fn Notes.over(s: Notes, n: tabs.DrawnNote, b: tabs.DrawnBeat) -> learning.drawn.Marked { if s.sheet is .Some(x) { x.mark_of(n, b) } else { learning.drawn.Marked { t: b.t } } }
 /// A mark's color, and its letter for eyes that can't tell the colors apart.
-priv fn mark_look(m: Mark, c: drawing.Palette) -> (drawing.Rgba, str) {
+pub fn mark_look(m: learning.pass_marks.Mark, c: drawing.Palette) -> (drawing.Rgba, str) {
     match m { .Hit => (c.green, ""), .Early => (c.cyan, "E"), .Late => (c.yellow, "L"), .Wrong => (c.magenta, "W"), .Missed => (c.red, "M") }
+}
+pub fn Notes.weak(s: Notes, cb: i64) -> Option<learning.drawn.WeakBar> {
+    if s.sheet is .Some(x) { for w in x.weak { if w.bar == cb { return .Some(w) } } }
+    .None
 }
 
 /// The straight parts, then the numbers and the words.
@@ -215,6 +218,14 @@ priv fn Notes.staff(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg
             for n in beat.notes {
                 let k = n.s - l.first
                 if k < 0 || k >= z.strings.to_i64() { continue }
+                let old = s.over(n, beat).marks
+                let dot = std.f64.max(3.0, drawing.round(z.fret * 0.16))
+                for i in 1..old.len() {
+                    if old[i] is .Some(m) {
+                        let hue = mark_look(m, c).0
+                        kit.fill(mut v, kit.at(x + ((i - 1).to_f64() - (old.len() - 1).to_f64() / 2.0) * dot * 1.6, z.string(k) + z.fret * 0.54, dot, dot), hue.alpha(if i == 1 { 0.9 } else { 0.5 }).on(c.background), dot / 2.0)
+                    }
+                }
                 // the string stops at the number, and the picked one has an edge
                 let wide = kit.ink_width(s.shown(n), s.digit_px(z, beat)) + 4.0
                 let r = kit.at(x - wide / 2.0, z.string(k) - z.fret * 0.52, wide, z.fret * 1.04)
@@ -264,10 +275,12 @@ priv fn Notes.staff(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg
                 let label = s.shown(n)
                 let size = s.digit_px(z, beat)
                 let wide = kit.ink_width(label, size)
-                let look = if s.mark(n.id) is .Some(m) { mark_look(m, c) } else { (c.bright, "") }
+                let on = s.over(n, beat)
+                let newest: Option<learning.pass_marks.Mark> = if on.marks.is_empty() { .None } else { on.marks[0] }
+                let look = if newest is .Some(m) { mark_look(m, c) } else if on.missed { (c.red, "M") } else { (c.bright, "") }
                 kit.text(mut v, label, kit.at(x - wide / 2.0 - 1.0, z.string(k) - z.gap / 2.0, wide + 2.0, z.gap), kit.Ink { px: size, color: look.0, bold: true, align: .Center })
                 if look.1 != "" && next - x > wide + z.small { kit.text(mut v, look.1, kit.at(x + wide / 2.0 + 1.0, z.string(k) - z.gap * 0.75, z.small, z.gap), kit.Ink { px: drawing.MIN_FONT, color: look.0, bold: true }) }
-                if n.edited == .Some(true) || n.added == .Some(true) { kit.text(mut v, "‾", kit.at(x - wide / 2.0, z.string(k) + z.fret * 0.45, wide, z.fret), kit.Ink { px: size, color: c.accent, align: .Center }) }
+                if on.edited || on.added { kit.text(mut v, "‾", kit.at(x - wide / 2.0, z.string(k) + z.fret * 0.45, wide, z.fret), kit.Ink { px: size, color: c.accent, align: .Center }) }
             }
         }
     }
