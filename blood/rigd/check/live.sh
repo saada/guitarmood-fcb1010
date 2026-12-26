@@ -24,19 +24,15 @@ exec 3>"$dir/go"
 until grep -q ready "$out/guitar"; do sleep 0.05; done
 env STALL=${STALL-} LD_PRELOAD=${PRELOAD-} HEAP_LOG="$out/heap" ${HELD:+HEAP_HELD="$out/held"} taskset -c "${CPUS:-0-$(($(nproc --all) - 1))}" "$rigd" run "$out/rigd/config.json" ${ARGS-} >"$out/run" 2>"$out/err" & rig=$!; pids="$pids $rig"
 for _ in $(seq 300); do grep -q 'Ctrl+C stops' "$out/run" && break; kill -0 $rig || break; sleep 0.1; done
-if [ -n "${TAPS-}" ]; then # the doctor's two taps (app/silence.blood), as GuitarMood runs them beside the rig
-    for w in in out; do "$TAPS" doctor tap $w >"$out/tap-$w" 2>"$out/tap-$w.err" & pids="$pids $!"; done
-fi
-taps() { cat /proc/[0-9]*/stat 2>/dev/null | grep -E '\((pw-record|guitarmood)\)' || true; }
 sleep "${SETTLE:-3}" # TONE3000 loads its preset
 ( last=; while sleep 0.02; do now=$(cat "$out/rigd/state.json" 2>/dev/null) || continue
     [ "$now" = "$last" ] || { echo "$now"; last=$now; }; done ) >"$out/states" & pids="$pids $!"
 [ -z "${EARS-}" ] || { python3 /repo/blood/rigd/check/live_ears.py "$out/rigd/ears.sock" "$out" "$dir/hold" & pids="$pids $!"; }
 date +%T.%N >"$out/when"; echo go >&3
 if [ -n "${PROFILE-}" ]; then # after a warm-up: every client's times in PROFILE cycles, and the CPU rigd used meanwhile
-    sleep "${WARM:-5}"; cat /proc/$rig/stat >"$out/stat-from"; taps >"$out/taps-from"; date +%s.%N >"$out/span"
+    sleep "${WARM:-5}"; cat /proc/$rig/stat >"$out/stat-from"; date +%s.%N >"$out/span"
     timeout "${PROFILE_LIMIT:-60}" pw-profiler -J -n "$PROFILE" >"$out/profile" 2>"$out/profiler" || true
-    cat /proc/$rig/stat >"$out/stat-to"; taps >"$out/taps-to"; date +%s.%N >>"$out/span"
+    cat /proc/$rig/stat >"$out/stat-to"; date +%s.%N >>"$out/span"
 fi
 [ -z "${INSTR-}" ] || { sleep "${WARM:-5}"; /t/instr $rig "$INSTR" >"$out/instr" || true; } # what it does in that many seconds, in instructions (instr.c)
 until grep -q done "$out/guitar"; do kill -0 $hands; sleep 0.05; done
