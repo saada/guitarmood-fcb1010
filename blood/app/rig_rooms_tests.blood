@@ -414,6 +414,9 @@ test "TONE3000's no, and a program that dies, are said on the page, and it can b
     assert asks(r.on(.Do(.Connect { client: "another key" }), h)).starts_with("keep connect2: vibe connect; tell connect2")
     let _ = r.hear(.Ended { key: "connect2", code: 1, err: "x" }, h)
     assert r.page is .Some(x) && x.s.sign_in is .Failed { why } && why.contains("Try again")
-    // the older one's words are nobody's now
-    assert r.hear(line("connect1", "{\"word\": \"ok\"}"), h).is_empty() && !(r.page is .Some(x) && x.s.sign_in is .In)
+    // a third shows its code, and the older ones' words are nobody's now
+    let _ = r.on(.Do(.Connect { client: "another key" }), h)
+    let _ = r.hear(line("connect3", "{\"code\": \"ABCD-1234\", \"uri\": \"https://example.com/device\", \"interval\": 2.0, \"expires\": 60.0}"), h)
+    for old in ["connect1", "connect2"] { assert r.hear(line(old, "{\"word\": \"ok\"}"), h).is_empty() }
+    assert r.page is .Some(x) && x.s.sign_in is .Code { .. }
 }
