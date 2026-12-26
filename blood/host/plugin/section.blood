@@ -300,7 +300,7 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
     wait(rig.keeper)
     let input: Vec<f32> = Vec.filled(LEAD_IN, 0.0)
     for x in di { input.push(x) }
-    let out: Vec<f32> = Vec.filled(2 * input.len(), 0.0)
+    let out: Vec<f32> = Vec.filled(2 * input.len(), 1.0) // not zeros: its pages are there from the start
     let fl: Vec<f32> = Vec.filled(BLOCK, 0.0)
     let fr: Vec<f32> = Vec.filled(BLOCK, 0.0)
     let l: Vec<f32> = Vec.filled(BLOCK, 0.0)
