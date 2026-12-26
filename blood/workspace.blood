@@ -13,6 +13,7 @@ Workspace {
         "rigapp",
         "learning",
         "learning/golden",
+        "learning/play",
         "applogic",
         "filming",
         "filming/golden",

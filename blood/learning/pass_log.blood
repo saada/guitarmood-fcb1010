@@ -178,19 +178,22 @@ pub fn pending(rows: Vec<learning.json.Value>, again: Vec<learning.json.Value>, 
     out
 }
 
-/// Where a Section's beat grid is kept.
-pub fn grid_file(s: learning.sections.Section, folder: str) -> str {
-    let digest = std.crypto.sha1(std.bytes.of_str("${s.key()}|$GRID_VERSION"))
+/// The first 16 letters of `text`'s SHA-1: a file name that says what the file was made from.
+pub fn digest(text: str) -> str {
+    let bytes = std.crypto.sha1(std.bytes.of_str(text))
     let hex = "0123456789abcdef"
     let name = ""
     for i in 0..8u64 {
-        let high = (digest[i] / 16).to_u64()
-        let low = (digest[i] % 16).to_u64()
+        let high = (bytes[i] / 16).to_u64()
+        let low = (bytes[i] % 16).to_u64()
         name.push(hex[high..high + 1])
         name.push(hex[low..low + 1])
     }
-    std.path.join(folder, "$name.json")
+    name
 }
+
+/// Where a Section's beat grid is kept.
+pub fn grid_file(s: learning.sections.Section, folder: str) -> str { std.path.join(folder, "${digest("${s.key()}|$GRID_VERSION")}.json") }
 
 pub struct NotScored { why: str }
 

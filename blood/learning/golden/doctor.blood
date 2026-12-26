@@ -1,0 +1,90 @@
+/// The golden cases of the doctor on screen (blood/golden/learning/make_doctor.py): each message goes in, and what the app
+/// must do and what the screen shows must be the Python's. Everything is exact.
+namespace learning.golden
+
+@derive(std.Json, Eq)
+struct DoctorView {
+    top: applogic.doctor.Finding
+    findings: Vec<Vec<str>>
+    checks: u64
+    open: bool
+    busy: str
+    said: str
+    banner: bool
+    since: i64
+    action: str
+}
+
+@derive(std.Json)
+struct DoctorStep {
+    op: str
+    at: f64
+    facts: Option<applogic.doctor.Facts> = .None
+    slow: learning.doctor_screen.Slow = learning.doctor_screen.Slow {}
+    on: bool = false
+    text: str = ""
+    why: str = ""
+    effects: Vec<Vec<str>>
+    view: Option<DoctorView> = .None
+}
+
+@derive(std.Json)
+struct DoctorCase { steps: Vec<DoctorStep> }
+
+@derive(std.Json)
+struct DoctorGolden { doctor: Vec<DoctorCase> }
+
+fn bit(x: bool) -> str { if x { "1" } else { "0" } }
+
+/// What the Python logs of these effects.
+fn logged(all: Vec<learning.doctor_screen.Effect>, mut out: Vec<Vec<str>>) {
+    for e in all {
+        match e {
+            .ReadSlow { links, full, journal } => out.push(["slow", "${bit(links)}${bit(full)}${bit(journal)}"]),
+            .Run(id) => out.push(["run", id.clone()]),
+            .SetBuffer(q) => out.push(["buffer", "$q"]),
+            .Heard(x) => out.push(["heard", learning.json.float_text(x)]),
+            .LookAgain => out.push(["again", "${learning.doctor_screen.LOOK_AGAIN_MS}"]),
+        }
+    }
+}
+
+fn run_doctor(c: DoctorCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let state = learning.doctor_screen.State.new(128, true)
+    let view: Option<DoctorView> = .None
+    for i in 0..c.steps.len() {
+        let s: view DoctorStep = c.steps[i]
+        let what = "$name step $i (${s.op})"
+        let m: learning.doctor_screen.Msg = .Facts(s.facts.clone() ?? applogic.doctor.Facts {})
+        if s.op == "read" { m = .Read(s.slow.clone()) }
+        if s.op == "open" { m = .Open(s.on) }
+        if s.op == "hide" { m = .Hide }
+        if s.op == "recheck" { m = .Recheck }
+        if s.op == "lookagain" { m = .LookAgain }
+        if s.op == "fix" { m = .Fix(s.text.clone()) }
+        let got: Vec<Vec<str>> = []
+        let more = learning.doctor_screen.on(mut state, m, s.at)
+        logged(more, mut got)
+        for e in more {
+            if e is .Run(id) { logged(learning.doctor_screen.on(mut state, .Fixed("$id is done"), s.at), mut got) }
+            if e is .SetBuffer(_) {
+                let why: Option<str> = if s.why.is_empty() { .None } else { .Some(s.why.clone()) }
+                logged(learning.doctor_screen.on(mut state, .BufferSet(why), s.at), mut got)
+            }
+        }
+        check(mut t, got == s.effects, "$what: does ${std.json.encode(got)} NOT ${std.json.encode(s.effects)}")?
+        if s.view.is_some() { view = s.view.clone() }
+        let findings: Vec<Vec<str>> = []
+        for f in state.verdict.findings { findings.push([f.cause.clone(), f.headline.clone(), f.fix.clone()]) }
+        let now = DoctorView {
+            top: state.verdict.top.clone(), findings, checks: state.verdict.checks.len(), open: state.open, busy: state.busy.clone(), said: state.said.clone()
+            banner: state.banner(), since: state.since(s.at), action: state.action()
+        }
+        check(mut t, view == .Some(now.clone()), "$what: shows ${std.json.encode(now)} NOT ${std.json.encode(view)}")?
+    }
+}
+
+fn run_doctor_file(text: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let golden = std.json.decode<DoctorGolden>(text)?
+    for i in 0..golden.doctor.len() { run_doctor(golden.doctor[i], "doctor $i", mut t)? }
+}

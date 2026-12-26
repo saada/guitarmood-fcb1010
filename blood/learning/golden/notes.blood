@@ -1,0 +1,186 @@
+/// The golden cases of the NOTES view (blood/golden/learning/make_notes.py): each message goes in, and what the app must
+/// do and what the view shows must be the Python's. Everything is exact.
+namespace learning.golden
+
+@derive(std.Json, Eq)
+struct NotesView {
+    section: Option<str>
+    status: str
+    message: str
+    part: str
+    busy: bool
+    importing: bool
+    listening: i64
+    picker: Option<learning.notes_screen.Picker>
+    pos: f64
+}
+
+@derive(std.Json)
+struct NotesStep {
+    op: str
+    effects: Vec<Vec<str>>
+    loads: Vec<learning.notes_screen.View> = []
+    before: tabs.Corrections = tabs.Corrections {}
+    words: str = ""
+    bad: str = ""
+    text: str = ""
+    tech: str = ""
+    k: i64 = 0
+    fret: i64 = 0
+    t: f64 = 0.0
+    song: str = ""
+    why: str = ""
+    realign: str = ""
+    title: str = ""
+    tracks: Vec<learning.notes_screen.Track> = []
+    pick: i64 = 0
+    keep: Option<str> = .None
+    result: learning.notes_screen.Import = learning.notes_screen.Import {}
+    pos: Option<f64> = .None
+    added: str = ""
+    view: Option<NotesView> = .None
+}
+
+@derive(std.Json)
+struct NotesCase { steps: Vec<NotesStep> }
+
+@derive(std.Json)
+struct Guess { times: Vec<f64>, end: f64, want: Vec<f64> }
+
+@derive(std.Json)
+struct Strip { record: str, bars: u64, when: str, want: Vec<learning.notes_screen.PassBar> }
+
+@derive(std.Json)
+struct NotesHelpers { names: Vec<Vec<str>>, locals: Vec<Vec<str>>, guesses: Vec<Guess>, strips: Vec<Strip> }
+
+@derive(std.Json)
+struct NotesGolden { helpers: NotesHelpers, notes: Vec<NotesCase> }
+
+fn message_of(s: NotesStep) -> learning.notes_screen.Msg {
+    let why: Option<str> = if s.why.is_empty() { .None } else { .Some(s.why.clone()) }
+    match s.op {
+        "open" => .Open,
+        "close" => .Close,
+        "follow" => .Follow,
+        "part" => .Part(s.text.clone()),
+        "bar" => .TapBar(s.k),
+        "all" => .LoopAll,
+        "set" => .SetNote { id: s.text.clone(), string: s.k, fret: s.fret },
+        "move" => .MovePitch { id: s.text.clone(), by: s.k },
+        "string" => .MoveString { id: s.text.clone(), by: s.k },
+        "tech" => .SetTech { id: s.text.clone(), tech: s.tech.clone() },
+        "delete" => .Delete(s.text.clone()),
+        "add" => .Add { t: s.t, string: s.k, fret: s.fret },
+        "verify" => .ToggleVerified(s.k),
+        "file" => .File { url: s.text.clone() },
+        "known" => .File { url: s.text.clone(), track: .Some(s.k) },
+        "pick" => .PickTrack(s.k),
+        "cancel" => .CancelImport,
+        "tracks" => .Tracks { song: s.song.clone(), title: s.title.clone(), tracks: s.tracks.clone(), pick: s.pick, keep: s.keep.clone() },
+        "imported" => .Imported { song: s.song.clone(), result: s.result.clone() },
+        "failed" => .JobFailed { song: s.song.clone(), why: s.why.clone() },
+        "mode" => .Mode(s.text.clone()),
+        "pitch" => .Pitch(s.k),
+        "nudge" => .Nudge(s.k),
+        "remove" => .RemoveTab,
+        "tuning" => .Tuning(s.text.clone()),
+        "listen" => .Listen(s.k),
+        "quiet" => .StopListening,
+        "listened" => .Listened(why),
+        "transcribed" => .Transcribed { song: s.song.clone(), why },
+        _ => .Position(s.pos),
+    }
+}
+
+/// Runs what a message asks for, as the app would with the step's files, and logs it as the Python does.
+fn carry_out(mut state: learning.notes_screen.State, s: NotesStep, m: learning.notes_screen.Msg, mut read: u64, mut out: Vec<Vec<str>>) fails { std.json.Bad } {
+    let bad: Option<str> = if s.bad.is_empty() { .None } else { .Some(s.bad.clone()) }
+    for e in learning.notes_screen.on(mut state, m) {
+        match e {
+            .Load => {
+                out.push(["load"])
+                if read < s.loads.len() {
+                    read += 1
+                    carry_out(mut state, s, .Loaded(s.loads[read - 1].clone()), mut read, mut out)?
+                } else { carry_out(mut state, s, .NoSection, mut read, mut out)? }
+            },
+            .Transcribe(song) => out.push(["transcribe", song.clone()]),
+            .Realign(_) => { if !s.realign.is_empty() { carry_out(mut state, s, .Said(s.realign.clone()), mut read, mut out)? } },
+            .Practice { action, word } => {
+                out.push(["practice", action.clone(), word.clone()])
+                if action == "loop" && !s.words.is_empty() { carry_out(mut state, s, .Said(s.words.clone()), mut read, mut out)? }
+            },
+            .Correct { song, title, change } => {
+                let c = s.before.clone()
+                let made = try learning.notes_screen.correct(mut c, change)
+                if made is .Err(_) { carry_out(mut state, s, .Gone, mut read, mut out)? }
+                let .Ok(added) = made else { continue }
+                out.push(["save", song.clone(), title.clone(), std.json.encode(c)])
+                carry_out(mut state, s, .Saved { added, why: bad.clone() }, mut read, mut out)?
+            },
+            .ReadTracks { song, file } => out.push(["tracks", song.clone(), file.clone()]),
+            .Import { song, file, track } => out.push(["import", song.clone(), file.clone(), "$track"]),
+            .History { title, .. } => out.push(["history", title.clone()]),
+            .Setting { song, name, word } => out.push(["setting", song.clone(), name.clone(), word.clone()]),
+            .SetPitch { id, st } => {
+                out.push(["pitch", id.clone(), if st is .Some(x) { "$x" } else { "None" }])
+                carry_out(mut state, s, .PitchSet(bad.clone()), mut read, mut out)?
+            },
+            .MoveTab { song, by } => {
+                out.push(["nudge", song.clone(), "$by"])
+                carry_out(mut state, s, .Nudged { by, total: s.t }, mut read, mut out)?
+            },
+            .RemoveTab(song) => out.push(["remove", song.clone()]),
+            .Listen { song, from, to, speed } => out.push(["listen", song.clone(), learning.json.float_text(from), learning.json.float_text(to), learning.json.float_text(speed)]),
+            .StopListening => out.push(["quiet"]),
+        }
+    }
+}
+
+/// The corrections the Python wrote, in this port's own order of keys.
+fn in_order(e: Vec<str>) -> Vec<str> fails { std.json.Bad, std.Malformed, std.Overflow } {
+    if e[0] != "save" { return e.clone() }
+    [e[0].clone(), e[1].clone(), e[2].clone(), std.json.encode(std.json.decode<tabs.Corrections>(e[3])?)]
+}
+
+fn run_notes(c: NotesCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.Overflow } {
+    let state = learning.notes_screen.State.new()
+    let view: Option<NotesView> = .None
+    for i in 0..c.steps.len() {
+        let s: view NotesStep = c.steps[i]
+        let what = "$name step $i (${s.op})"
+        let got: Vec<Vec<str>> = []
+        let read: u64 = 0
+        carry_out(mut state, s, message_of(s), mut read, mut got)?
+        let want: Vec<Vec<str>> = []
+        for e in s.effects { want.push(in_order(e)?) }
+        check(mut t, got == want, "$what: does ${std.json.encode(got)} NOT ${std.json.encode(want)}")?
+        if s.op == "add" { check(mut t, state.added == s.added, "$what: added ${state.added} NOT ${s.added}")? }
+        if s.view is .Some(v) {
+            let shown = v.clone()
+            // the Python shows a KeyError, which is only the note's id
+            if shown.message == "Tab: '${s.text}'" { shown.message = "Tab: that note isn't there any more" }
+            view = .Some(shown)
+        }
+        let section: Option<str> = if state.view is .Some(v) { .Some("${v.id}|${v.name}") } else { .None }
+        let now = NotesView {
+            section, status: state.status.clone(), message: state.message.clone(), part: state.part.clone(), busy: state.busy, importing: state.importing
+            listening: state.listening ?? -1, picker: state.picker.clone(), pos: state.position
+        }
+        check(mut t, view == .Some(now.clone()), "$what: shows ${std.json.encode(now)} NOT ${std.json.encode(view)}")?
+    }
+}
+
+fn run_notes_file(text: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let golden = std.json.decode<NotesGolden>(text)?
+    let h = golden.helpers.clone()
+    for x in h.names { check(mut t, learning.notes_screen.default_part(x[0]) == x[1], "the part for ${x[0]}")? }
+    for x in h.locals { check(mut t, learning.notes_screen.local(x[0]) == x[1], "the path in ${x[0]}: ${learning.notes_screen.local(x[0])}")? }
+    for x in h.guesses { check(mut t, learning.notes_screen.guess_bars(x.times, x.end) == x.want, "guessed bars to ${x.end}")? }
+    for x in h.strips {
+        let r = std.json.decode<learning.pass_marks.Record>(x.record)?
+        check(mut t, learning.notes_screen.pass_bars(r, x.bars) == x.want, "the pass's bars, ${x.bars} of them")?
+        check(mut t, learning.notes_screen.pass_time(r.pass) == x.when, "the pass's time, ${r.pass}")?
+    }
+    for i in 0..golden.notes.len() { run_notes(golden.notes[i], "notes $i", mut t)? }
+}

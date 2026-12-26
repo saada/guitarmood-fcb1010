@@ -1,5 +1,5 @@
 Package {
     name: "learning.golden"
     entry: "learning.golden.main"
-    deps: [Dep { name: "learning" }]
+    deps: [Dep { name: "learning" }, Dep { name: "applogic" }, Dep { name: "tabs" }]
 }
