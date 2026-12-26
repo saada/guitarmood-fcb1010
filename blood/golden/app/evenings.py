@@ -66,7 +66,7 @@ AFTER = [
     ("3 on", lambda: says(RIG / "host") == "blood" and (REPO / "rig-host/target/blood/rigd").exists()),
     ("3 back", lambda: says(RIG / "host") == "rigd"),
     ("4 look", lambda: all((HOME / f".local/bin/guitarmood{x}").exists() for x in ("", "-film", "-guard", "-click"))),
-    ("4 on", lambda: f"{HOME}/.local/bin/guitarmood window rig=1 repo={REPO} " in says(ENTRY)),
+    ("4 on", lambda: f"{HOME}/.local/bin/guitarmood window look=forge rig=1 repo={REPO} " in says(ENTRY)),
     ("4 back", lambda: "uv run" in says(ENTRY) and "window rig=1" not in says(ENTRY)),
 ]
 blocks = re.findall(r"^```sh\n(.*?)^```", (REPO / "docs/blood-trial.md").read_text(), re.M | re.S)
