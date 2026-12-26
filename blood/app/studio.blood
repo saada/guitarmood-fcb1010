@@ -299,6 +299,8 @@ fn acts_said(acts: Vec<Act>) -> Vec<str> {
             .Forget { key } => "forget $key",
             .Go(.Back) => "back",
             .NotYet(x) => "not yet $x",
+            // it brings the preset only: learn_tests.blood
+            .Practice { section, .. } => "practice $section",
             .Router(x) => "RIG router $x",
             .Go(_) => "RIG go",
             _ => "RIG other",

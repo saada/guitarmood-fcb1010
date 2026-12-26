@@ -106,8 +106,9 @@ priv fn Desk.section(d: Desk) -> Option<learning.sections.Section> needs { std.s
 /// The Section's own preset, once, as practice starts on it. Its pitch isn't sent: the shift is one setting for the whole rig (D124).
 priv fn Desk.sound(mut d: Desk, s: learning.sections.Section) needs { std.sys.Fs, std.sys.Stdio } {
     d.sounds = s.key()
-    let words = playing.sound_line(learning.sections.sound(s, d.rig.section))
-    if words != "" { tell(Told { sound: .Some(words) }) }
+    let v = learning.sections.sound(s, d.rig.section)
+    // one without a preset of its own leaves the board as it is
+    if v.truthy_at("sound") { tell(Told { sound: .Some(playing.sound_line(v)) }) }
 }
 
 /// Another Section, or what's saved for this one: the loop goes on with it, or waits for a press.

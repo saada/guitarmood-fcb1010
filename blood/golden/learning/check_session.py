@@ -34,7 +34,7 @@ the last bar until it's done. Said before it ran:
 (Those places count from the first note that's due, and the player links itself to the ear: `late` and `edges` found that the
 test's own late link and the 50 ms poll put a sound at a recording's start on either side.)
 
-    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat   (see check_session.sh)
+    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching   (see check_session.sh)
 """
 import json
 import os
@@ -642,6 +642,105 @@ def crossed():
         ok([[n[x] for n in r["notes"]] for x in ("t", "midi", "ms", "ok", "played_midi")] == [kept[x] for x in ("t", "midi", "ms", "ok", "played")]
            and all(r[x] == p[x] for x in ("score", "extra", "hit", "latency_ms", "timing", "bars")), f"Blood's recording {k + 1}, scored by coach.py")
     worker.close()
+
+
+class Served:
+    """`guitarmood practice REPO serve` as the window keeps it."""
+
+    def __init__(self, home, ao):
+        import threading
+        self.home, self.said, self.at, self.got = home, [], None, []
+        audio = home / "audio.json"
+        audio.write_text(json.dumps({"guitar": os.environ["SHORTS_CAPTURE"].split(), "args": ao[0], "env": [f"{k}={v}" for k, v in ao[1].items()]}))
+        env = {**os.environ, "SHORTS_SECTION": str(home / "section.json")}
+        self.p = subprocess.Popen([os.environ["APP"], "practice", str(Path(__file__).resolve().parents[3]), "serve", "512", str(DIR / "served.sock"), str(audio)],
+                                  env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for x in self.p.stdout:
+            d = json.loads(x)
+            if "at" in d:
+                self.at = d["at"]
+                continue
+            self.got.append(d)
+            if "say" in d:
+                self.said.append(d["say"])
+            if "playing" in d:
+                self.at = None
+
+    def tell(self, words):
+        self.p.stdin.write(words + "\n")
+        self.p.stdin.flush()
+
+    def reach(self, scored, past, limit=60):
+        until = time.monotonic() + limit
+        while time.monotonic() < until:
+            if len(lines(self.home)) >= scored and self.at and (self.at.get("pos") or -1) >= past:
+                return
+            time.sleep(.02)
+        print("served: gave up waiting")
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(8)
+
+
+def two(name):
+    """A folder with a second Section, which has a preset and a pitch."""
+    import practice_coach as pc
+    home = fresh(name, "clean", speeds=1.0)
+    s = {"name": "The verse", "record": str(DIR / "records/clean.wav"), "cue": 2.5, "end": 6.0, "first_note": 3.5, "sound": {"pc": 7, "bank": 1, "switch": 2, "name": "Made Up"}, "pitch_st": -3}
+    (home / "sections/verse.json").write_text(json.dumps({**s, "id": "verse"}, indent=1) + "\n")
+    beats = [round(.5 * k, 3) for k in range(18)]
+    pc._grid_file(s, home / "grids").write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": 3.5, "steady": True}))
+    return home
+
+
+def switching():
+    """Another Section in the middle of a pass, as the pedal's SW5 asks for it, and back again.
+    Said before it ran, against practice.py doing the same: exactly the words but the scores, the saved state but the latency's hints, and
+    each logged pass's Section, speed, loop, notes expected and hit, clean and best. The pass that was cut isn't logged. Blood's program
+    names the preset once for each Section and never a pitch."""
+    import re
+    plain = lambda ws: [re.sub(r"^Pass · [0-9.]+", "Pass", re.sub(r" · New best at.*", "", w)) for w in ws]
+    always_heard()
+    two("switch-old")
+    steps = [{"scored": 1, "past": HALF, "presses": ["next"], "again": True}, {"scored": 2, "past": HALF, "presses": ["next"], "again": True}, {"scored": 3, "past": HALF}]
+    a = pressed_old("switch-old", steps, ao=OPEN)
+    home = two("switch-new")
+    s = Served(home, OPEN)
+    s.tell("go")
+    for k in (1, 2):
+        s.reach(k, HALF)
+        s.at = None
+        t0 = time.monotonic()
+        s.tell("next")
+        while len([d for d in s.got if "playing" in d]) <= k or not s.at:
+            time.sleep(.005)
+        print(f"switch {k}: the other Section plays after {time.monotonic() - t0:.2f} s")
+    s.reach(3, HALF)
+    s.tell("stop")
+    time.sleep(1)
+    s.close()
+    b = s.said
+    ok(b[0].startswith("Practice 100 %") and b[-1] == "Practice off", f"switch: the first and last words {b}")
+    ok(plain(a) == plain(b[1:-1]), f"switch: the words {a} NOT {b[1:-1]}")
+    x, y = lines(DIR / "switch-old"), lines(home)
+    ok(len(x) == len(y) == 3, f"switch: {len(x)} and {len(y)} passes")
+    for p, q in zip(x, y):
+        for key in ("section", "name", "key", "speed", "loop", "expected", "hit", "missed", "clean", "rule"):
+            ok(p[key] == q[key], f"switch: {key} {p[key]} NOT {q[key]}")
+    m, n = (json.loads((h / "practice-state.json").read_text()) for h in (DIR / "switch-old", home))
+    for h in (m, n):
+        h.pop("latency_hints", None), h.pop("latency_ms", None)
+    ok(m == n, f"switch: the state {m} NOT {n}")
+    sounds = [d["sound"] for d in s.got if "sound" in d]
+    ok(sounds == ["7 1 2 - Made Up"], f"switch: the presets {sounds}")
+    ok(not any("-3" in json.dumps(d) for d in s.got if "at" not in d), "switch: a pitch is named")
+    print(f"switch: {b}; sections {[q['section'] for q in y]}")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
 
 
 def compare():

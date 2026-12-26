@@ -239,7 +239,7 @@ priv fn Screen.owe(mut s: Screen, room: Room, key: str, timer: bool) -> u64 {
     id
 }
 
-priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
+fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
     let out: Vec<Work> = []
     let name = room_name(room)
     for a in acts {

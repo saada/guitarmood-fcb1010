@@ -214,7 +214,9 @@ priv fn LearnRoom.listen(mut r: LearnRoom, here: Here) -> Vec<Act> {
     j.wait = false
     r.judge = .Some(move j)
     if !here.rig { return [] }
-    let out = r.judged(.Host { rigd: r.ears != "" }, here)
+    // rigd may have come after the page did
+    let out: Vec<Act> = [.Read { key: "state", path: here.state.clone() }]
+    for a in r.judged(.Host { rigd: r.ears != "" }, here) { out.push(a.clone()) }
     for a in r.judged(.Start, here) { out.push(a.clone()) }
     out
 }

@@ -40,7 +40,7 @@ priv fn rig_of(p: playing.Place, me: str, quantum: u64, socket: str, audio: str)
         out = learning.player.Output { args: a.args.clone(), env: a.env.clone() }
         guitar = a.guitar.clone()
     }
-    learning.practicing.Rig { section: p.section(), guitar, scorer: [me.clone(), "listen", "worker"], out, socket: socket.clone(), stems: "${p.studio.records}/stems", beats: [me.clone(), "listen"], metronome: true }
+    learning.practicing.Rig { section: p.section(), guitar, scorer: [me.clone(), "listen"], out, socket: socket.clone(), stems: "${p.studio.records}/stems", beats: [me.clone(), "listen"], metronome: true }
 }
 
 /// `me` is this program, whose other parts score passes, find beats and work the queue.

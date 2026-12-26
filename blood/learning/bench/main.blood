@@ -5,6 +5,7 @@
 ///
 ///     cd blood && blood run learning.bench.main -- practice CASE.json      Practice, with the steps to take
 ///     cd blood && blood run learning.bench.main -- replay CASE.json        scores passes that are on disk
+///     cd blood && blood run learning.bench.main -- clicks                  the metronome against the beat, for five minutes
 ///     cd blood && blood run learning.bench.main -- progress LOG.jsonl TODAY
 ///     cd blood && blood run learning.bench.main -- coach SECTION.json      what Practice shows, for check_coach.py
 ///
@@ -108,6 +109,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "clip" => clip()?,
             "practice" => practice()?,
             "replay" => replay()?,
+            "clicks" => clicks()?,
             "progress" => progress()?,
             "coach" => coach()?,
             _ => std.sys.Stdio.write_out("${fix()?}\n")?,

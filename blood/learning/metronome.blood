@@ -69,7 +69,11 @@ pub fn beats_of(grid: learning.grid.Grid, from: f64, first: f64, to: f64, mode: 
 pub struct Hit { t: f64, beat: f64 }
 
 /// Follows the player from its polls. `asked` keeps a beat from being struck twice in one lap.
-pub struct Follower { priv clock: learning.live_judge.SongClock, priv moving: bool = false, priv asked: Vec<Hit> = [], priv polls: u64 = 0 }
+pub struct Follower { priv clock: learning.live_judge.SongClock, priv moving: bool = false, priv asked: Vec<Hit> = [], priv polls: u64 = 0
+    /// A hit sounds this long before its `t`, as `hit_line` was told. Without it a beat just struck counted as still to come, and a new
+    /// speed struck it again, 13 ms later: that's in the Python too.
+    priv behind: f64 = 0.0
+}
 
 pub fn Follower.new(speed: f64) -> Follower { Follower { clock: learning.live_judge.SongClock.new(speed, POLLS_KEPT) } }
 
@@ -83,7 +87,7 @@ pub fn Follower.moved(mut f: Follower, speed: f64, at: f64) {
 /// The hits not struck yet are asked for again. The ones just struck aren't.
 priv fn forget(mut f: Follower, at: f64) {
     let kept: Vec<Hit> = []
-    for h in f.asked { if at - 0.2 < h.t && h.t <= at + 0.005 { kept.push(h) } }
+    for h in f.asked { if at - 0.2 < h.t - f.behind && h.t - f.behind <= at + 0.005 { kept.push(h) } }
     f.asked = kept
     f.polls = 0
 }
@@ -313,6 +317,7 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         if new { follow(mut s, p.track) }
         if s.speed.is_some() { out.push(.Tell("clear")) }
         s.follower.moved(p.speed, at)
+        s.follower.behind = position_lag(p.speed)
         s.speed = .Some(p.speed)
         s.held = .None
         s.still = 0
