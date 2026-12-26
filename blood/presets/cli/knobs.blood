@@ -11,7 +11,7 @@ priv fn step_file(files: Vec<presets.RigFile>, stem: str) -> presets.RigFile fai
 priv fn known(names: Vec<str>, name: str) -> bool { names.contains(name) }
 
 /// knobs: what a preset's knobs read, a knob turned, or knobs put back as committed.
-pub fn knobs(p: Places, args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+pub fn knobs(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" { return say(KNOBS_HELP)? }
     let list = presets.knob_list()
     let names: Vec<str> = []
@@ -109,12 +109,12 @@ priv fn edited(text: str, stem: str, edits: Vec<presets.CellEdit>) -> str fails 
 }
 
 /// The preset as another tone.csv would have it. Every preset has to resolve, or nothing is written.
-priv fn turned_rig(mut j: presets.Json, p: Places, files: Vec<presets.RigFile>, csv: str, stem: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn turned_rig(mut j: presets.Json, p: Places, files: Vec<presets.RigFile>, csv: str, stem: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let rigs = resolved(mut j, p, files, csv)?
     presets.find_rig(j, rigs, stem) ?? 0
 }
 
-priv fn show(mut j: presets.Json, rig: u64, p: Places, file: presets.RigFile, csv: str, files: Vec<presets.RigFile>, has: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn show(mut j: presets.Json, rig: u64, p: Places, file: presets.RigFile, csv: str, files: Vec<presets.RigFile>, has: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let head = ""
     let shipped = true
     try { head = head_text(p.csv())? } catch {

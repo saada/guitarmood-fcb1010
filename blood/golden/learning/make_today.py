@@ -130,11 +130,12 @@ def today_case(seed):
     run = plan.new_run(pr.today_plan(path, DAY), 1000.0, True)
     run["started"], run["drilled"] = "2026-03-02T12:00:00", [None, [0, 1], [1, 1]][seed % 3]
     if plan.current(run) is not None:
-        folder = root / "passes" / pr.slug(secs[0]["name"])
-        for i in range(5):
-            times = [round(14.0 + 0.25 * j, 3) for j in range(16)]
-            wav, res = folder / f"20260302-12{10 + i}00.wav", result_of(r, times, 0.7, 0.8)
-            c.step("notes", str(ws.save(wav, ws.pass_notes(res, grids[0], secs[0], {}))), wav, json.dumps(res), "s0", "{}")
+        k = 0 if run["plan"]["main"] == "s0" else 1
+        folder, starts = root / "passes" / pr.slug(secs[k]["name"]), pc.bars(grids[k], secs[k])
+        for i in range(6):
+            times = [round(starts[0] + 0.5 * j, 3) for j in range(14)]
+            wav, res = folder / f"20260302-12{8 + i:02}00.wav", {**result_of(r, times, 0.7, 0.75), "pitch_ok": 0.9}
+            c.step("notes", str(ws.save(wav, ws.pass_notes(res, grids[k], secs[k], {}))), wav, json.dumps(res), f"s{k}", "{}")
         plan.count(run, True, 1001.5)
         for k in range(3):
             live = types.SimpleNamespace(plan_live=lambda: plan.current(run) is not None, plan_snapshot=lambda: json.loads(json.dumps(run)), playing_now=lambda: k != 1)
@@ -146,7 +147,7 @@ def today_case(seed):
         c.step("put_run", "", json.dumps(run))
         status(1700.0)
         plan.finish(run, 1700.0, r.choice(("stopped", "done")))
-        run["ended"] = r.choice(("2026-03-02T12:12:30", "2026-03-02T23:59:50"))
+        run["ended"] = r.choice(("2026-03-02T12:12:45", "2026-03-02T23:59:50"))
         run["log"][-1]["at"] = run["ended"]
         pr.save_run(run, path)
         c.step("put_run", "", json.dumps(run))

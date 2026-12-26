@@ -1,0 +1,47 @@
+/// GuitarMood's parts in the order they are made, what each is given (`app.py`'s run()).
+namespace shell.wiring
+
+pub struct Part {
+    /// The name its screen knows it by.
+    pub name: str
+    /// What it asks of other parts, as "part.what". A part that is made later is asked only when it's needed.
+    pub given: Vec<str> = []
+    /// What makes it look again.
+    pub hears: Vec<str> = []
+}
+
+pub fn parts() -> Vec<Part> {
+    [
+        Part { name: "rig", hears: ["theme"] }
+        Part { name: "studio", given: ["rig.stop_practice", "rig.refresh_shorts", "rig.playing_sound"] }
+        Part {
+            name: "undoHistory"
+            given: ["rig.refresh_shorts", "studio.refresh", "rig.set_guitar", "rig.refresh_guitars", "rig.restart", "rig.knobs_undone", "tone.after_undo", "notesView.refresh"]
+            hears: ["rig.knob_kept"]
+        }
+        Part { name: "tone", given: ["rig.playing_preset", "rig.engine", "rig.port", "undoHistory", "rig.show_preset"] }
+        Part { name: "cameras", given: ["rig.reload_angles"] }
+        Part { name: "takes", given: ["rig.stop_practice"] }
+        Part { name: "remote", given: ["rig", "takes", "rig.router", "tone", "pipeline.rows", "filming"], hears: ["rig.shorts", "rig.state", "theme"] }
+        Part { name: "notesView", given: ["rig.practice_position", "rig.shorts_action", "rig.pitch"], hears: ["rig.shorts", "rig.pitch"] }
+        Part { name: "fcbSetup", given: ["rig.router"], hears: ["rig.pedal_pressed"] }
+        Part { name: "getStarted", given: ["remote.phones"] }
+        Part { name: "progressView", given: ["rig.router"] }
+        Part { name: "pipeline", given: ["rig.plan", "filming.film_song", "takes.open_short"] }
+        Part { name: "health", given: ["rig.silence_meant"], hears: ["rig.preset_sent"] }
+        Part { name: "live", given: ["gig.current_run", "rig.practice", "health.latency"] }
+        Part { name: "doctor", given: ["health", "rig"] }
+        Part { name: "highway", given: ["live", "rig.shorts_action", "rig.pitch"], hears: ["rig.pitch"] }
+        Part { name: "games", given: ["rig.games_pedal", "gig.current_run", "rig.practice", "health.latency", "rig.tuning"], hears: ["rig.games_pressed"] }
+        Part { name: "gig", given: ["live", "highway", "rig.shorts_action", "rig.sound", "rig.pitch", "metronome.sound"], hears: ["rig.gig_pressed"] }
+        Part { name: "metronome", given: ["gig.current_run", "rig.practice", "rig.shorts_action"], hears: ["rig.shorts"] }
+        Part { name: "filming", given: ["rig.router", "health", "remote"], hears: ["rig.tuner_reading"] }
+        Part { name: "session", given: ["rig.rest", "rig.stop", "rig.start", "rig.engine", "rig.plan"], hears: ["rig.pedal_pressed", "rig.tuner_tapped", "rig.engine"] }
+    ]
+}
+
+/// The parts that close at the end, in order. `rig.ab` is a tune's A/B in the headphones.
+pub const CLOSING: [str; 17] = [
+    "tone", "studio", "cameras", "takes", "remote", "notesView", "fcbSetup", "rig.ab", "progressView", "pipeline", "health", "live", "games", "gig"
+    "metronome", "filming", "session"
+]

@@ -41,6 +41,54 @@ The port matches the old behavior unless an entry says otherwise.
   then. The Blood router drops that one burst and joins the new rig at its next check, within 1 s.
 - **Two paths into the rig at shutdown.** `_close()` links the pedal straight to the rig before the router's own client is gone, so a
   message in that moment can arrive twice. The Blood router takes its own link out first.
+
+## `remote.py`, the phone page
+
+- A POST that is refused (403 or 404) or longer than 4,096 bytes keeps its connection open with the body unread. The server then
+  reads that body as the next request. It still needs the token, so nothing gets in.
+- Every connection gets its own thread, with no limit and no timeout. 100 unfinished requests from anyone on the network held
+  100 threads. The Blood server keeps 64 connections, drops the oldest unfinished one for a new one, and gives a request 30 s
+  (`blood/remote/side/limits.py` tries it with 200 strangers).
+- `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
+- A Take whose file is gone ends the connection with no answer. The Blood server does the same.
+
+### The token travels in the open
+
+The page is plain HTTP, and the token is in its address (`?t=`). Anyone who can read the network's traffic, the phone's history or
+a photo of the QR code can press switches, and watch and delete Takes, until the remote is turned off. On a home Wi-Fi with a
+password that is few people. On a venue's or a hotel's it can be anyone. The Blood server has the same exposure.
+
+| Option | Stops | Doesn't stop | Costs |
+|---|---|---|---|
+| The token expires: after 12 hours, and after 30 minutes with no phone | an old link, a photo of the code | someone listening now | a new scan now and then |
+| The QR code holds a code for one use, traded for a cookie | history, screenshots, a second scan of the code | someone listening now, who can copy the cookie | a new code for each phone |
+| The token works only from the first phone's address | most copies on the same network | someone who takes over that address | a new scan when the phone's address changes, one phone a code |
+| HTTPS with a certificate of our own | listening | a person who accepts any certificate | a full-page warning on each phone |
+| A private network between phone and laptop (WireGuard, Tailscale) | listening, and strangers reaching the page at all | | an app on the phone |
+
+Recommended: the first two together. They need nothing on the phone, and end what a leaked address is worth. Against someone
+listening, only the last two help: until then, turn the remote off on a network that isn't yours. Nothing here is built yet, and
+the live server is unchanged.
+
+## `app.py` and `engine.py`, starting and closing
+
+`blood/shell/rig.blood` differs on purpose in all of these.
+
+- **Closing the window while the rig starts can leave it on.** `stop()` sees no rig yet and the program ends, while the start's
+  thread has just asked for one. The port waits for that step, then stops what it started.
+- **It can join and stop somebody else's rigd.** `pid()` takes the first `rigd` that `pgrep` names, also a `--silent` test copy.
+  The port passes those over, and stops only the process id it started or took over.
+- **A second GuitarMood takes the first one's rig along when it closes.** The launcher prevents it, a terminal doesn't. In the
+  port the second one is a guest: it starts no router while another runs, and leaves the rig on.
+- **A failed start leaves its rigd running** until the window closes. The port stops it at once.
+- **GuitarMood killed in the middle of a start leaves rigd on.** The port has a small guard program for those seconds
+  (`blood/shell/guard`). Once the rig is live, a crash leaves it on as today, and the next start joins it.
+
+## `Main.qml`
+
+- LEARN's tab, pressed on the practice stage, should go to LEARN's home. `pickMode` sets `learnPick` to "home", and `go()` then
+  sets it back to "auto", so the stage stays. The port does the same (`blood/shell/nav.blood`).
+
 # Bugs the port found in the old code
 
 Each is matched on purpose or fixed in both, so old and new can be compared.

@@ -1,0 +1,92 @@
+/// The PROGRESS panel: its state, what can happen to it, and what the app must do about it. A port of
+/// `progress_bridge.py`. The app reads the files and runs the scorer; nothing here does either.
+namespace learning.progress_screen
+
+pub const OPEN_MS: u64 = 2000
+pub const CLOSED_MS: u64 = 30000
+pub const RESCORE_FIRST_MS: u64 = 30000
+pub const RESCORE_MS: u64 = 120000
+
+/// The log as the app read it. The versions change when the files do.
+pub struct Log { version: u64, rescored_version: u64, passes: Vec<learning.progress.Pass>, waiting: u64, today: i64 }
+
+pub struct State {
+    open: bool = false
+    summary: Option<learning.progress.Summary> = .None
+    /// The load warnings, without the rest reminders the plan's card shows.
+    guards: Vec<learning.plan.GuardLine> = []
+    /// Passes under an older rule whose recording is still kept.
+    waiting: u64 = 0
+    /// What the panel says while older passes are scored again, else "".
+    rescoring: str = ""
+    priv scoring: bool = false
+    priv seen: Option<(u64, u64, i64)> = .None
+}
+
+pub fn State.new() -> State { State {} }
+
+pub enum Msg {
+    /// The timer: `interval_ms` apart.
+    Tick
+    Open(bool)
+    Read(Log)
+    /// The other timer, `RESCORE_MS` apart. `waiting` is how many passes there are to score now.
+    RescoreDue { busy: bool, waiting: u64 }
+    Rescored
+}
+
+/// `ReadLog` answers with `Msg.Read`. `Rescore` runs `pass_log.rescore` in the background and answers with `Msg.Rescored`.
+@derive(Copy, Eq)
+pub enum Effect { ReadLog, Rescore }
+
+pub fn interval_ms(s: State) -> u64 { if s.open { OPEN_MS } else { CLOSED_MS } }
+
+/// What Practice is doing. None of it: no rig of ours is running.
+@derive(Copy)
+pub struct Playing { looping: bool, recording: bool, scoring: bool }
+
+/// Whether older passes must wait: the owner is playing, or there's no rig of ours. `rig` is none without one, and its
+/// `Playing` is none before Practice starts.
+pub fn busy(rig: Option<Option<Playing>>) -> bool {
+    let .Some(practice) = rig else { return true }
+    if practice is .Some(p) { p.looping || p.recording || p.scoring } else { false }
+}
+
+pub fn on(mut s: State, m: Msg) -> Vec<Effect> fails { std.Malformed, std.Overflow } {
+    match m {
+        .Tick => [.ReadLog],
+        .Open(is_open) => {
+            s.open = is_open
+            if is_open { [.ReadLog] } else { [] }
+        },
+        .Read(log) => {
+            read(mut s, log)?
+            []
+        },
+        .RescoreDue { busy, waiting } => {
+            if s.scoring || busy || waiting == 0 { return [] }
+            s.scoring = true
+            s.rescoring = "Scoring $waiting older ${if waiting == 1 { "pass" } else { "passes" }} again under today's rule…"
+            s.seen = .None
+            [.Rescore, .ReadLog]
+        },
+        .Rescored => {
+            s.scoring = false
+            s.rescoring = ""
+            s.seen = .None
+            [.ReadLog]
+        },
+    }
+}
+
+/// Works the panel out again, only when a file, the day or the scoring changed.
+priv fn read(mut s: State, log: Log) fails { std.Malformed, std.Overflow } {
+    let seen = (log.version, log.rescored_version, log.today)
+    if s.seen == .Some(seen) { return }
+    s.seen = .Some(seen)
+    s.waiting = log.waiting
+    let guards: Vec<learning.plan.GuardLine> = []
+    for g in learning.plan.guard_lines(log.passes, learning.days.iso(log.today))? { if g.kind != "rest" { guards.push(g.clone()) } }
+    s.guards = move guards
+    s.summary = .Some(learning.progress.summary(log.passes, log.today)?)
+}

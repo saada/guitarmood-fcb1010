@@ -94,5 +94,12 @@ for k in bad[:12]:
         continue
     at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
     print(f"{k} differs at byte {at} of {len(a)}/{len(b)}\n  python {a[max(0, at - 60):at + 80]}\n  blood  {b[max(0, at - 60):at + 80]}")
+said = subprocess.run([app, "rig", "layout"], capture_output=True, text=True)
+rows = subprocess.run([sys.executable, repo / "rig.py", "layout"], capture_output=True, text=True)
+if not rows.stdout or said.stdout != rows.stdout:
+    bad.append("layout")
+    at = next((i for i, (x, y) in enumerate(zip(rows.stdout, said.stdout)) if x != y), 0)
+    print(f"rig layout differs at {at}\n  python {rows.stdout[max(0, at - 80):at + 120]}\n  blood  {said.stdout[max(0, at - 80):at + 120]}\n{said.stderr[-400:]}{rows.stderr[-400:]}")
+print(f"rig layout: {len(rows.stdout)} characters")
 print(f"{len(want)} files, {sum(map(len, want.values()))} bytes, {len(bad)} wrong")
 sys.exit(1 if bad else 0)

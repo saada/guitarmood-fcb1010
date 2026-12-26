@@ -1,0 +1,414 @@
+/// The FILM IT screen (`filming_bridge.py`) without its drawing: the checks before filming, START once nothing fails, the
+/// session as it runs, and the keeper handed on. The session itself is `filming.session`, run beside the pedal.
+namespace filming.filmdesk
+
+const LISTEN_S: f64 = 90.0
+const REDRAW_S: f64 = 0.2
+const HANDOFF_S: f64 = 5.0
+
+/// What's true around the screen when a message arrives. `clock` only moves forward; `wall` is the time of day (s).
+pub struct World {
+    clock: f64
+    wall: f64
+    rig: bool = false
+    take_state: str = ""
+    take_n: i64 = 0
+    plan_running: bool = false
+    /// The live session's status, or none.
+    session: filming.py.Val = .Null
+    tuning: Vec<str> = []
+    drops: Vec<filming.preflight.Drop> = []
+    load: Option<i64> = .None
+    remote: bool = false
+    phones: u64 = 0
+}
+
+/// A Section of the library.
+@derive(std.Json)
+pub struct Section { id: str, name: str, record: str, seconds: f64, keeper: bool = false }
+
+pub struct Shot { name: str, picture: filming.preflight.Picture, before: Vec<f64> = [] }
+
+/// What a round of checks read.
+pub struct Readings {
+    id: str
+    /// The Section's name, its Short's length and the whole Take's (s), or none with `error`.
+    section: Option<(str, f64, f64)> = .None
+    error: str = ""
+    specs: Vec<filming.py.Val> = []
+    specs_error: str = ""
+    shots: Vec<Shot> = []
+    free: Option<f64> = .None
+    di: Option<filming.preflight.Input> = .None
+    ms: i64 = 0
+}
+
+pub struct State {
+    open: bool = false
+    song: str = ""
+    sections: Vec<Section> = []
+    section: str = ""
+    name: str = ""
+    checks: Vec<filming.preflight.Check> = []
+    checking: bool = false
+    session: filming.py.Val = .Null
+    message: str = ""
+    handoff_in: Option<i64> = .None
+    checked_ms: Option<i64> = .None
+    view: str = "preflight"
+    rechecking: bool = false
+    /// Whether to look twice a second, or every other.
+    quick: bool = true
+    readings: Option<Readings> = .None
+    heard: Vec<filming.preflight.Strum> = []
+    strum: Option<f64> = .None
+    dirty: bool = false
+    drawn_at: f64 = 0.0
+    listening: bool = false
+    listen_until: f64 = 0.0
+    running: bool = false
+    again: bool = false
+    armed: str = ""
+    handed: str = ""
+    result: bool = false
+    handoff_at: Option<f64> = .None
+    read_at: f64 = -1e9
+}
+
+pub enum Msg {
+    /// FILM IT for a song: `record` is its file, or "" when there's no such song.
+    FilmSong { song: str, record: str, library: Vec<Section> }
+    /// FILM IT for a Section; `current` is Practice's.
+    FilmSection { section: str, current: str, library: Vec<Section> }
+    Choose { section: str, library: Vec<Section> }
+    Close
+    Check
+    Recheck
+    Checked { readings: Readings }
+    Heard { reading: filming.preflight.Reading, level: Option<f64>, error: bool }
+    TunerFailed { error: str }
+    Start
+    Stop
+    Next
+    Tick
+    LastRead { status: filming.py.Val }
+    HandOff
+    Settled { gone: u64 }
+}
+
+pub enum Do {
+    Preflight { section: str }
+    StartTuner
+    StopTuner
+    /// To the pedal's Practice: "arm:ID", "disarm", "start:ID", "stop" or "next".
+    Tell { film: str }
+    ReadLast
+    SaveFraming { dir: str }
+    /// TAKES opens on the keeper.
+    KeeperReady { dir: str, section: str }
+}
+
+/// A session past arming: no picture, no tuner, no new checks.
+priv fn filming_now(w: World) -> bool {
+    if w.session is .Null { return false }
+    let now = w.session.text_at("state")
+    now != "armed" && now != "done" && now != "stopped" && now != "failed"
+}
+
+pub fn State.verdict(s: State) -> filming.py.Val { filming.preflight.verdict(s.checks.map { c => c.level.clone() }) }
+
+priv fn State.can_start(s: State) -> bool { !s.checks.any { c => c.level == "fail" } }
+
+priv fn State.stop_tuner(mut s: State, mut out: Vec<Do>) {
+    if s.listening { out.push(.StopTuner) }
+    s.listening = false
+}
+
+priv fn State.disarm(mut s: State, w: World, mut out: Vec<Do>) {
+    if !s.armed.is_empty() && !filming_now(w) && w.rig { out.push(.Tell { film: "disarm" }) }
+    s.armed = ""
+}
+
+/// Armed while the screen is open and nothing fails: the pedal can start it too.
+priv fn State.arm(mut s: State, w: World, mut out: Vec<Do>) {
+    if filming_now(w) { return }
+    let ready = s.can_start()
+    if s.open && ready && !s.section.is_empty() && s.armed != s.section {
+        if w.rig {
+            out.push(.Tell { film: "arm:${s.section}" })
+            s.armed = s.section.clone()
+        }
+    } else if (!ready || !s.open) && !s.armed.is_empty() { s.disarm(w, mut out) }
+}
+
+priv fn State.check(mut s: State, w: World, mut out: Vec<Do>) {
+    if filming_now(w) || s.section.is_empty() { return }
+    if s.running {
+        s.again = true
+        return
+    }
+    s.again = false
+    s.checking = true
+    s.running = true
+    out.push(.Preflight { section: s.section.clone() })
+}
+
+/// Every check, from the last readings and what's known now.
+priv fn State.assemble(mut s: State, w: World, mut out: Vec<Do>) {
+    let .Some(r) = s.readings.clone() else { return }
+    let all: Vec<filming.preflight.Check> = [match r.section {
+        .Some(x) => filming.preflight.check_section(x.0, x.1),
+        .None => filming.preflight.Check { id: "section", label: "Section", level: "fail", detail: if r.error.is_empty() { "no Section" } else { r.error.clone() }, fix: "Pick the Section in SHORTS or make it in STUDIO" },
+    }]
+    all.push(filming.preflight.check_rig(w.rig, w.take_state, w.take_n, w.plan_running))
+    let kinds: Vec<str> = []
+    if !r.specs_error.is_empty() {
+        all.push(filming.preflight.Check { id: "cameras", label: "Cameras", level: "fail", detail: "angles.json: ${r.specs_error}", fix: "Film, Cameras: save the cameras again" })
+    } else if r.specs.is_empty() { all.push(filming.preflight.check_no_cameras()) }
+    for v in r.specs {
+        let spec = filming.angles.spec_of(v) catch { filming.py.NotWhole { .. } => filming.angles.Spec { name: .Some(v.text_at("name")), kind: .Some(v.text_at("kind")) } }
+        kinds.push(spec.kind.clone() ?? "")
+        let name = spec.name.clone() ?? "angle"
+        let shot = Shot { name, picture: filming.preflight.Picture { why: "no answer" } }
+        for x in r.shots { if x.name == shot.name { shot = x.clone() } }
+        if !shot.picture.thumb.is_empty() { shot.picture.thumb = "file://${shot.picture.thumb}?${filming.py.fx(w.wall, 3)}" }
+        all.push(filming.preflight.check_camera(spec, shot.picture, shot.before))
+    }
+    if r.section is .Some(x) && r.free is .Some(free) { all.push(filming.preflight.check_disk(free, x.2, kinds)) }
+    all.push(filming.preflight.check_drops(w.drops, w.wall, w.load))
+    all.push(filming.preflight.check_tuning(filming.preflight.tuning_readings(s.heard), w.tuning, s.listening))
+    all.push(filming.preflight.check_di(r.di, s.strum))
+    all.push(filming.preflight.check_remote(w.remote, w.phones))
+    s.checks = all
+    s.arm(w, mut out)
+}
+
+priv fn State.redraw(mut s: State, w: World, mut out: Vec<Do>) {
+    if s.dirty && s.readings is .Some(_) && s.open {
+        s.dirty = false
+        s.drawn_at = w.clock
+        s.assemble(w, mut out)
+    }
+}
+
+priv fn State.show(mut s: State, id: str, song: str, mine: Vec<Section>, w: World, mut out: Vec<Do>) {
+    if id != s.section { s.disarm(w, mut out) }
+    if !filming_now(w) { s.result = false }
+    s.open = true
+    s.song = song.clone()
+    s.section = id.clone()
+    s.name = id.clone()
+    for x in mine { if x.id == id { s.name = x.name.clone() } }
+    s.sections = mine.clone()
+    s.message = ""
+    s.handoff_in = .None
+    s.view = if s.result { "session" } else { "preflight" }
+    if !s.listening && w.rig {
+        s.heard = []
+        s.strum = .None
+        s.listening = true
+        s.listen_until = w.clock + LISTEN_S
+        out.push(.StartTuner)
+    }
+    s.check(w, mut out)
+    s.rechecking = true
+    s.quick = true
+}
+
+priv fn State.nothing(mut s: State, song: Option<str>, why: str) {
+    s.open = true
+    if song is .Some(x) { s.song = x.clone() }
+    s.sections = []
+    s.section = ""
+    s.name = ""
+    s.message = why.clone()
+}
+
+priv fn State.start(mut s: State, w: World, mut out: Vec<Do>) {
+    if filming_now(w) { return }
+    let ready = s.can_start()
+    if s.readings is .None || (s.checking && !ready) {
+        s.message = "The pre-flight is still checking"
+        return
+    }
+    if !ready {
+        let n: u64 = 0
+        for c in s.checks { if c.level == "fail" { n += 1 } }
+        s.message = "$n to fix first: each says how"
+        return
+    }
+    s.rechecking = false
+    s.stop_tuner(mut out)
+    if !w.rig {
+        s.message = "The rig isn't running"
+        return
+    }
+    out.push(.Tell { film: "start:${s.section}" })
+    s.armed = ""
+    s.handed = ""
+    s.result = true
+    s.message = ""
+    s.handoff_in = .None
+    s.view = "session"
+}
+
+priv fn State.hand_off(mut s: State, mut out: Vec<Do>) {
+    s.handoff_at = .None
+    if s.session.at("keeper") is .Some(k) && k.truth_at("dir") { out.push(.KeeperReady { dir: k.text_at("dir"), section: s.session.text_at("section") }) }
+}
+
+/// The session as it stands, and the countdown to the hand-off.
+priv fn State.follow(mut s: State, st: filming.py.Val, w: World, mut out: Vec<Do>) {
+    if filming_now(w) { s.result = true }
+    if st.text_at("state") == "done" && st.truth_at("live") && st.at("keeper") is .Some(k) && st.truth_at("keeper") && k.text_at("dir") != s.handed {
+        s.handed = k.text_at("dir")
+        out.push(.SaveFraming { dir: s.handed.clone() })
+        s.handoff_at = .Some(w.clock + HANDOFF_S)
+    }
+    let left: Option<f64> = match s.handoff_at { .Some(t) => .Some(std.f64.max(0.0, t - w.clock)), .None => .None }
+    s.session = st.clone()
+    s.handoff_in = match left { .Some(x) => if x <= 0.0 { .None } else { .Some(filming.py.whole(x)) }, .None => .None }
+    s.view = if s.result { "session" } else { "preflight" }
+    if left is .Some(x) && x <= 0.0 { s.hand_off(mut out) }
+    s.quick = s.open || !(w.session is .Null) || s.handoff_at is .Some(_) || s.listening
+}
+
+pub fn on(mut s: State, m: Msg, w: World) -> Vec<Do> {
+    let out: Vec<Do> = []
+    match m {
+        .FilmSong { song, record, library } => {
+            let mine = library.filter { x => x.id == song }
+            if mine.is_empty() && !record.is_empty() { mine = library.filter { x => x.record == record } }
+            if mine.is_empty() { s.nothing(.Some(song.clone()), "No Section of ${filming.py.quoted(song)} to film") } else {
+                let pick = mine[0].id.clone()
+                for x in mine {
+                    if !x.keeper {
+                        pick = x.id.clone()
+                        break
+                    }
+                }
+                s.show(pick, song, mine, w, mut out)
+            }
+        },
+        .FilmSection { section, current, library } => {
+            let found: Option<Section> = .None
+            for want in [current.clone(), section.clone()] { for x in library { if x.id == want { found = .Some(x.clone()) } } }
+            if found is .None && !library.is_empty() { found = .Some(library[0].clone()) }
+            match found {
+                .Some(f) => s.show(f.id, "", library.filter { x => x.record == f.record }, w, mut out),
+                .None => s.nothing(.None, "No Sections yet: make one in STUDIO"),
+            }
+        },
+        .Choose { section, library } => {
+            if filming_now(w) || section == s.section { return out }
+            for x in library {
+                if x.id == section {
+                    s.disarm(w, mut out)
+                    s.section = x.id.clone()
+                    s.name = x.name.clone()
+                    s.message = ""
+                    s.check(w, mut out)
+                    break
+                }
+            }
+        },
+        .Close => {
+            s.rechecking = false
+            s.stop_tuner(mut out)
+            s.disarm(w, mut out)
+            s.handoff_at = .None
+            if s.open {
+                s.open = false
+                s.handoff_in = .None
+            }
+        },
+        .Check => s.check(w, mut out),
+        .Recheck => if s.open { s.check(w, mut out) },
+        .Checked { readings } => {
+            s.running = false
+            s.checking = false
+            if readings.id != s.section {
+                s.check(w, mut out)
+                return out
+            }
+            s.checked_ms = .Some(readings.ms)
+            s.readings = .Some(readings.clone())
+            s.assemble(w, mut out)
+            if s.again { s.check(w, mut out) }
+        },
+        .Heard { reading, level, error } => {
+            if error {
+                s.stop_tuner(mut out)
+                return out
+            }
+            filming.preflight.fold_tuning(mut s.heard, reading)
+            if reading.pitched && level is .Some(db) { s.strum = .Some(std.f64.max(s.strum ?? -200.0, db)) }
+            if s.listening && (filming.preflight.tuning_readings(s.heard).len() >= w.tuning.len() || w.clock > s.listen_until) { s.stop_tuner(mut out) }
+            s.dirty = true
+            if w.clock - s.drawn_at >= REDRAW_S { s.redraw(w, mut out) }
+        },
+        .TunerFailed { error } => {
+            s.listening = false
+            s.message = "Tuner: $error"
+        },
+        .Start => s.start(w, mut out),
+        .Stop => if w.rig { out.push(.Tell { film: "stop" }) },
+        .Next => if w.rig { out.push(.Tell { film: "next" }) },
+        .Tick => {
+            s.redraw(w, mut out)
+            if !(w.session is .Null) && w.session.text_at("state") != "armed" { s.follow(w.session, w, mut out) } else if !s.open { s.follow(.Null, w, mut out) } else if w.clock - s.read_at >= 2.0 || s.session.truth_at("live") {
+                s.read_at = w.clock
+                out.push(.ReadLast)
+            } else { s.follow(s.session.clone(), w, mut out) }
+        },
+        .LastRead { status } => s.follow(if status.text_at("section") == s.section { status.clone() } else { .Null }, w, mut out),
+        .HandOff => s.hand_off(mut out),
+        .Settled { gone } => if gone > 0 { s.message = "$gone other Take${filming.py.plural(gone)} deleted: the keeper's Short is rendered" },
+    }
+    out
+}
+
+/// What the phone's film button means: a message, or why not. `library` and `current` are for "open".
+pub fn act(s: State, arg: str, w: World, library: Vec<Section>, current: str) -> Result<Msg, str> {
+    let at = arg.find(":") ?? arg.len()
+    let cmd = arg[0..at].clone()
+    let id = if at < arg.len() { arg[at + 1..arg.len()].clone() } else { "" }
+    match cmd {
+        "open" => .Ok(.FilmSection { section: id, current: current.clone(), library: library.clone() }),
+        "check" => .Ok(.Check),
+        "close" => .Ok(.Close),
+        _ => {
+            if cmd != "start" && cmd != "stop" && cmd != "next" { return .Err("film: ${filming.py.quoted(arg)}?") }
+            if !w.rig { return .Err("The rig isn't running: open it in GuitarMood") }
+            if cmd == "stop" { return .Ok(.Stop) }
+            if cmd == "next" { return .Ok(.Next) }
+            if s.open { .Ok(.Start) } else { .Err("Open FILM IT first: the pre-flight runs before the Takes") }
+        },
+    }
+}
+
+priv fn pick(v: filming.py.Val, keys: Vec<str>) -> filming.py.Val {
+    let out: Vec<filming.py.Pair> = []
+    for k in keys { out.push(filming.py.pair(k, v.at(k) ?? .Null)) }
+    .Obj(out)
+}
+
+/// What the phone shows: the checks without their pictures, and the session without its folders.
+pub fn State.brief(s: State) -> filming.py.Val {
+    let session: filming.py.Val = .Null
+    if s.session.truth_at("state") {
+        let ps = filming.py.fields(s.session).filter { p => p.key != "takes" && p.key != "keeper" && p.key != "job" }
+        let takes: Vec<filming.py.Val> = []
+        if s.session.at("takes") is .Some(.List(xs)) { for t in xs { takes.push(pick(t, ["n", "state", "score", "clean", "dropped"])) } }
+        ps.push(filming.py.pair("takes", .List(takes)))
+        ps.push(filming.py.pair("keeper", if s.session.at("keeper") is .Some(k) && s.session.truth_at("keeper") { pick(k, ["n", "score", "clean"]) } else { .Null }))
+        ps.push(filming.py.pair("job", if s.session.at("job") is .Some(j) && s.session.truth_at("job") { pick(j, ["state", "progress", "note"]) } else { .Null }))
+        session = .Obj(ps)
+    }
+    .Obj([
+        filming.py.pair("open", .Bool(s.open)), filming.py.pair("section", filming.py.text(s.section)), filming.py.pair("name", filming.py.text(s.name)),
+        filming.py.pair("sections", .List(s.sections.map { x => filming.py.Val.Obj([filming.py.pair("id", filming.py.text(x.id)), filming.py.pair("name", filming.py.text(x.name)), filming.py.pair("seconds", .Num(x.seconds)), filming.py.pair("keeper", .Bool(x.keeper))]) })),
+        filming.py.pair("checks", .List(s.checks.map { c => filming.py.Val.Obj([filming.py.pair("id", filming.py.text(c.id)), filming.py.pair("label", filming.py.text(c.label)), filming.py.pair("level", filming.py.text(c.level)), filming.py.pair("detail", filming.py.text(c.detail)), filming.py.pair("fix", filming.py.text(c.fix))]) })),
+        filming.py.pair("verdict", s.verdict()), filming.py.pair("checking", .Bool(s.checking)), filming.py.pair("message", filming.py.text(s.message)), filming.py.pair("view", filming.py.text(s.view)), filming.py.pair("session", session),
+    ])
+}

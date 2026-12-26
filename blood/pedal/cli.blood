@@ -10,10 +10,10 @@ namespace pedal.cli
 const USAGE: str = "usage: show REPO | verify REPO | layout REPO FACTS\n"
 
 @derive(std.Json)
-struct Facts { after: Vec<pedal.AfterPc>, exp_a: str, fx: std.json.Value }
+pub struct Facts { after: Vec<pedal.AfterPc>, exp_a: str, fx: std.json.Value }
 
 /// The files in `rigs/` by PC, then the generated harmony partner of each heavy one.
-priv fn read_rigs(repo: str) -> Vec<pedal.RigInfo> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn read_rigs(repo: str) -> Vec<pedal.RigInfo> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let rigs: Vec<pedal.RigInfo> = []
     for e in std.sys.Fs.list("$repo/rigs")? {
         if !e.name.ends_with(".json") { continue }
@@ -43,7 +43,7 @@ priv fn read_rigs(repo: str) -> Vec<pedal.RigInfo> needs { std.sys.Fs } fails { 
 }
 
 /// `rig.py layout`'s line.
-priv fn layout_line(b: pedal.Board, rigs: Vec<pedal.RigInfo>, facts: Facts) -> str fails { std.json.Bad } {
+pub fn layout_line(b: pedal.Board, rigs: Vec<pedal.RigInfo>, facts: Facts) -> str fails { std.json.Bad } {
     let dives: Vec<str> = []
     let pcs: Vec<u8> = []
     for r in rigs { pcs.push(r.pc) }

@@ -1,0 +1,5 @@
+Package {
+    name: "remote.app"
+    entry: "remote.app.main"
+    deps: [Dep { name: "remote" }]
+}

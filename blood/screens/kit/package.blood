@@ -1,0 +1,2 @@
+/// GuitarMood's look for Blood's `ui`: the theme, text, rectangles, buttons, chips and panels every screen shares.
+Package { name: "kit", deps: [Dep { name: "drawing" }, Dep { name: "ui", allow_ffi: true }] }

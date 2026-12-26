@@ -23,6 +23,11 @@ Workspace {
         "router/alsa/bench",
         "router/app",
         "router/side",
+        "remote",
+        "remote/app",
+        "shell",
+        "shell/golden",
+        "shell/guard",
         "tabs",
         "tabs/golden",
         "tabs/cli",
@@ -38,6 +43,11 @@ Workspace {
         "vendor/ui.handoff",
         "vendor/ui.render_plan",
         "vendor/ui.tokens",
+        "screens/drawing",
+        "screens/kit",
+        "screens/highway",
+        "screens/drawing/golden",
+        "presets/bench",
     ]
     toolchain: "0.0.23"
 }

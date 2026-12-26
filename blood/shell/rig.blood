@@ -1,0 +1,389 @@
+/// The rig's life under GuitarMood: start it or join it, run the one router, and take it down again (`engine.py`'s
+/// start and stop, `app.py`'s shutdown). `on` touches nothing: it returns each `Do`, and what came of it comes back as a `Msg`.
+///
+/// What holds at every step, also when a step fails or the window closes in the middle of one:
+/// - only the rig this GuitarMood started or took over is ever stopped, by its process id;
+/// - what a failed start began is stopped again;
+/// - a router starts only when no other one is there and the last one has ended;
+/// - the program ends only after all that.
+namespace shell.rig
+
+/// A program that looks like the rig's host, as the process list shows it.
+@derive(std.Eq, std.Show)
+pub struct Proc { pid: u64, args: str }
+
+/// The rig's own process among them. A rigd that renders a file or runs `--silent` is somebody's test, never the rig.
+pub fn rig_among(procs: Vec<Proc>, host: str) -> Option<u64> {
+    for p in procs {
+        let words: Vec<str> = []
+        for w in p.args.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+        if words.is_empty() { continue }
+        let path = words[0].split("/")
+        let name = path[path.len() - 1].clone()
+        if name == host && plays(words) { return .Some(p.pid) }
+    }
+    .None
+}
+
+priv fn plays(words: Vec<str>) -> bool {
+    if !words[0].ends_with("rigd") { return true }
+    words.len() > 1 && words[1] == "run" && !words.contains("--silent")
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Phase { New, Looking, Joining, Building, Starting, Live, Demo, Failed, Stopping, Off, Ended }
+
+/// Whose rig it is. `Guest`: another GuitarMood plays it, so it's looked at and never stopped.
+@derive(std.Eq, std.Show, Copy)
+pub enum Owner { Nobody, Started { pid: u64 }, Joined { pid: u64 }, Guest { pid: u64 } }
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Router { Down, Asking, Up, Waiting, Closing }
+
+@derive(std.Eq, std.Show)
+pub enum Goal { Play, Rest, Exit, Again { press: str, pull: bool } }
+
+pub struct Rig {
+    /// GUITARMOOD_NO_RIG: look at the pedal, never at the rig.
+    pub no_rig: bool = false
+    pub no_build: bool = false
+    /// A log is replayed (GUITARMOOD_MIDI_SOURCE): the program reads it, and runs no router.
+    pub replay: bool = false
+    pub host: str = "rigd"
+    pub phase: Phase = .New
+    pub owner: Owner = .Nobody
+    pub router: Router = .Down
+    pub goal: Goal = .Play
+    pub port: str = ""
+    pub tuning: bool = false
+    /// The rig is started again after a rest: the board begins from a fresh state.
+    pub again: bool = false
+    /// A step was asked for and hasn't answered. A teardown waits for it, so nothing it starts is missed.
+    pub busy: bool = false
+    pub killed: bool = false
+    /// The guard watches over a rig that isn't live yet.
+    pub armed: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    Start
+    /// `rig` is `rig_among` the running programs. `other` is the host that isn't chosen, if it runs.
+    Looked { rig: Option<u64>, other: str }
+    /// `router`: one is still there now that the rig's own helper has ended.
+    HelperStopped { router: bool }
+    Adopted { port: str, tuning: bool, error: str }
+    Built { error: str }
+    /// `pid` also comes with an error, when something was started that didn't come up.
+    RigUp { pid: Option<u64>, port: str, error: str }
+    RouterSeen { there: bool }
+    RouterUp
+    RouterEnded { why: str }
+    /// The 2 s between two tries are over.
+    TryRouter
+    Tuning { on: bool }
+    /// DONE FOR TODAY: the rig goes, the window stays.
+    Rest
+    PlayAgain
+    /// The window, SIGTERM, SIGINT, SIGHUP, or a snapshot that is taken.
+    Close
+    /// Close, and come back: after an install (`pull`), or the doctor's restart. `press` is "bank,switch" or "".
+    Restart { press: str, pull: bool }
+    RigStopped { error: str }
+    RigKilled { error: str }
+}
+
+@derive(std.Eq, std.Show)
+pub enum Do {
+    /// -> Looked
+    Look
+    /// The rig's own router (`qtractor-rig-helper`). -> HelperStopped
+    StopHelper
+    /// Which effects are on, and the MIDI port. -> Adopted
+    Adopt
+    /// `tone3000.py build`. -> Built
+    BuildPresets
+    /// Starts the guard (shell.guard): if this program dies before `Disarm`, the rig that is being started goes too.
+    Arm { host: str }
+    Disarm
+    /// Builds the session, starts the host and waits for its port. -> RigUp
+    StartRig { host: str }
+    /// The first song's echo and harmony, so the session begins on the first scene bank.
+    FirstSong { port: str }
+    SetGuitar
+    /// Reads the pedal without a router: the display-only mode, or a log.
+    Listen
+    StopListening
+    /// -> RouterSeen
+    SeeRouter
+    /// -> RouterUp, and RouterEnded whenever it ends
+    StartRouter
+    /// -> RouterEnded
+    StopRouter
+    /// -> TryRouter
+    RetryRouter { ms: u64 }
+    TunerOff
+    /// Its service, then this process if it's still there. No other. -> RigStopped
+    StopRig { host: str, pid: u64 }
+    /// -> RigKilled
+    KillRig { host: str, pid: u64 }
+    /// What the board shows of the rig.
+    Tell { engine: str, detail: str }
+    Warn { text: str }
+    RouterState { up: bool, why: str }
+    /// The board starts from a fresh state.
+    Fresh
+    /// `shell.wiring.CLOSING`, in its order.
+    CloseParts
+    Exit { code: u8 }
+    /// `pull`: update the checkout first. Then this program again, which presses `press` once it's live.
+    ExecAgain { press: str, pull: bool }
+}
+
+const RETRY_MS: u64 = 2000
+
+/// Adds what follows to `out`.
+priv fn push_all(mut out: Vec<Do>, more: Vec<Do>) { for d in more { out.push(d.clone()) } }
+
+priv fn Rig.name(r: Rig) -> str { if r.host == "qtractor" { "Qtractor" } else { r.host.clone() } }
+
+priv fn Rig.ending(r: Rig) -> bool { r.goal != .Play }
+
+/// The next piece of the way down, or the end of it.
+priv fn Rig.down(mut r: Rig) -> Vec<Do> {
+    if r.busy { return [] }
+    let out: Vec<Do> = []
+    match r.router {
+        .Up | .Asking => {
+            r.router = .Closing
+            return [.StopRouter]
+        }
+        .Closing => return [],
+        .Down | .Waiting => { r.router = .Down }
+    }
+    match r.owner {
+        .Started { pid } | .Joined { pid } => {
+            r.busy = true
+            r.killed = false
+            if r.tuning { out.push(.TunerOff) }
+            r.tuning = false
+            out.push(.StopRig { host: r.host.clone(), pid })
+            return out
+        }
+        .Guest { .. } | .Nobody => { r.owner = .Nobody }
+    }
+    push_all(mut out, r.disarm())
+    if r.no_rig || r.replay { out.push(.StopListening) }
+    match r.goal {
+        .Play => { r.phase = .Failed }
+        .Rest => {
+            r.phase = .Off
+            r.goal = .Play
+            out.push(.Tell { engine: "off", detail: "Rig off: done for today. PLAY AGAIN or any switch brings it back." })
+        }
+        .Exit => {
+            r.phase = .Ended
+            out.push(.CloseParts)
+            out.push(.Exit { code: 0 })
+        }
+        .Again { press, pull } => {
+            r.phase = .Ended
+            out.push(.CloseParts)
+            out.push(.ExecAgain { press: press.clone(), pull })
+        }
+    }
+    out
+}
+
+/// Starts the way down, or changes where it leads. Only the end of the program outranks a rest.
+priv fn Rig.head_for(mut r: Rig, goal: Goal) -> Vec<Do> {
+    if r.phase == .Ended || r.goal is .Exit | .Again { .. } { return [] }
+    let was_ending = r.ending()
+    r.goal = goal.clone()
+    if was_ending { return [] }
+    let had = r.phase == .Off || r.phase == .New || r.no_rig
+    r.phase = .Stopping
+    let out: Vec<Do> = []
+    if !had {
+        out.push(.Tell { engine: "stopping", detail: if r.host == "qtractor" { "Saving the session and closing Qtractor…" } else { "Stopping rigd…" } })
+    }
+    push_all(mut out, r.down())
+    out
+}
+
+/// It didn't start: what it began goes, and the window stays to say why.
+priv fn Rig.failed(mut r: Rig, why: str) -> Vec<Do> {
+    let out: Vec<Do> = [.Tell { engine: "error", detail: if why.is_empty() { "the rig did not start" } else { why.clone() } }]
+    r.phase = .Failed
+    push_all(mut out, r.down())
+    out
+}
+
+priv fn Rig.look(mut r: Rig) -> Vec<Do> {
+    r.phase = .Looking
+    r.busy = true
+    [.Look]
+}
+
+priv fn Rig.disarm(mut r: Rig) -> Vec<Do> {
+    let was = r.armed
+    r.armed = false
+    if was { [.Disarm] } else { [] }
+}
+
+priv fn Rig.start_host(mut r: Rig) -> Vec<Do> {
+    r.armed = true
+    r.phase = .Starting
+    r.busy = true
+    [
+        .Tell { engine: "starting", detail: "Building the session and starting ${r.name()}…" }
+        .Arm { host: r.host.clone() }, .StartRig { host: r.host.clone() }
+    ]
+}
+
+priv fn Rig.live(mut r: Rig, detail: str) -> Vec<Do> {
+    r.phase = .Live
+    let out: Vec<Do> = [.Tell { engine: "live", detail: detail.clone() }]
+    push_all(mut out, r.disarm())
+    out.push(.SetGuitar)
+    if r.again { out.push(.Fresh) }
+    r.again = false
+    if r.replay {
+        out.push(.Listen)
+    } else {
+        r.router = .Waiting
+        out.push(.SeeRouter)
+    }
+    out
+}
+
+priv fn Rig.demo(mut r: Rig) -> Vec<Do> {
+    r.phase = .Demo
+    let out: Vec<Do> = [.Tell { engine: "demo", detail: "Display only: the rig is not started" }]
+    if r.again { out.push(.Fresh) }
+    // a replayed log isn't replayed again
+    if !r.again || !r.replay { out.push(.Listen) }
+    r.again = false
+    out
+}
+
+pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
+    match m {
+        .Start => {
+            if r.phase != .New { return [] }
+            if r.no_rig { r.demo() } else { r.look() }
+        }
+        .Looked { rig, other } => {
+            r.busy = false
+            if r.ending() { return r.down() }
+            if rig is .Some(pid) {
+                r.phase = .Joining
+                r.owner = .Guest { pid: pid.clone() }
+                r.busy = true
+                return [.Tell { engine: "starting", detail: "Joining the running rig…" }, .StopHelper]
+            }
+            if !other.is_empty() {
+                return r.failed("$other is running too (the rig's host is ${r.host} now): close it first, or `qtractor_rig.py host $other` to keep it")
+            }
+            if r.no_build { return r.start_host() }
+            r.phase = .Building
+            r.busy = true
+            [.Tell { engine: "starting", detail: "Installing the presets from rigs/…" }, .BuildPresets]
+        }
+        .HelperStopped { router } => {
+            r.busy = false
+            if !router && r.owner is .Guest { pid } { r.owner = .Joined { pid } }
+            if r.ending() { return r.down() }
+            r.busy = true
+            [.Adopt]
+        }
+        .Adopted { port, tuning, error } => {
+            r.busy = false
+            r.port = port.clone()
+            r.tuning = tuning && !(r.owner is .Guest { .. })
+            if r.ending() { return r.down() }
+            // The rig was playing before we came: a failed look at it is no reason to stop it.
+            if !error.is_empty() {
+                r.owner = .Nobody
+                return r.failed(error)
+            }
+            r.live(if r.owner is .Guest { .. } { "Another GuitarMood runs this rig: closing this one leaves it on" } else { "Joined the running rig" })
+        }
+        .Built { error } => {
+            r.busy = false
+            if r.ending() { return r.down() }
+            let out: Vec<Do> = []
+            if !error.is_empty() { out.push(.Warn { text: "presets not rebuilt ($error): starting on the installed ones" }) }
+            push_all(mut out, r.start_host())
+            out
+        }
+        .RigUp { pid, port, error } => {
+            r.busy = false
+            r.port = port.clone()
+            if pid is .Some(p) { r.owner = .Started { pid: p.clone() } }
+            let out: Vec<Do> = []
+            let next = if r.ending() {
+                r.down()
+            } else if !error.is_empty() || pid.is_none() {
+                r.failed(error)
+            } else {
+                if !port.is_empty() { out.push(.FirstSong { port: port.clone() }) }
+                r.live("${r.name()} up")
+            }
+            push_all(mut out, next)
+            out
+        }
+        .RouterSeen { there } => {
+            if r.ending() || r.phase != .Live || r.router != .Waiting { return [] }
+            if there {
+                return [.RouterState { up: r.owner is .Guest { .. }, why: "another router is running" }, .RetryRouter { ms: RETRY_MS }]
+            }
+            r.router = .Asking
+            [.StartRouter]
+        }
+        .RouterUp => {
+            if r.router == .Asking { r.router = .Up }
+            [.RouterState { up: true, why: "" }]
+        }
+        .RouterEnded { why } => {
+            let asked = r.router == .Closing
+            r.router = .Down
+            if asked || r.ending() { return r.down() }
+            if r.phase != .Live { return [] }
+            r.router = .Waiting
+            [.RouterState { up: false, why: why.clone() }, .RetryRouter { ms: RETRY_MS }]
+        }
+        .TryRouter => { if r.router == .Waiting && r.phase == .Live && !r.ending() { [.SeeRouter] } else { [] } }
+        .Tuning { on: t } => {
+            r.tuning = t && !(r.owner is .Guest { .. })
+            []
+        }
+        .Rest => { if r.phase == .Off { [] } else { r.head_for(.Rest) } }
+        .PlayAgain => {
+            if r.phase != .Off { return [] }
+            r.again = true
+            if r.no_rig { r.demo() } else { r.look() }
+        }
+        .Close => r.head_for(.Exit),
+        .Restart { press, pull } => r.head_for(.Again { press: press.clone(), pull }),
+        .RigStopped { error } => {
+            r.busy = false
+            let pid = match r.owner { .Started { pid: p } | .Joined { pid: p } => p, .Guest { .. } | .Nobody => return r.down() }
+            if !error.is_empty() && !r.killed {
+                r.busy = true
+                r.killed = true
+                return [.Tell { engine: "error", detail: error.clone() }, .KillRig { host: r.host.clone(), pid }]
+            }
+            r.owner = .Nobody
+            r.down()
+        }
+        .RigKilled { error } => {
+            r.busy = false
+            r.owner = .Nobody
+            let out: Vec<Do> = []
+            if !error.is_empty() { out.push(.Warn { text: error.clone() }) }
+            push_all(mut out, r.down())
+            out
+        }
+    }
+}
