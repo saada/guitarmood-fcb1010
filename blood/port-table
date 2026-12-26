@@ -17,7 +17,7 @@ while IFS='|' read -r file modules proof wired missing; do
         if [ -f "blood/$m" ]; then n=$((n + $(lines "blood/$m"))); else say "$file: no blood/$m"; ported=0; fi
     done
     [ -z "$modules" ] && ported=0
-    [ -n "$proof" ] && [ ! -e "blood/$proof" ] && { say "$file: no blood/$proof"; proof=; }
+    for p in $proof; do [ -e "blood/$p" ] || { say "$file: no blood/$p"; proof=; }; done
     if [ -n "$wired" ] && ! grep -qsF "${wired#*:}" "${wired%%:*}"; then say "$file: ${wired%%:*} doesn't call it"; wired=; fi
     state="not started"
     [ $ported = 1 ] && state=ported
@@ -33,7 +33,7 @@ done <blood/port-map.txt
 
 while read -r f; do
     [ -n "${known[$f]:-}" ] || say "$f has no line in blood/port-map.txt"
-done < <(git ls-files '*.py' '*.rs' bootstrap.sh | grep -vE '^(blood|experiments|guitarmood-host)/|/tests/|/tools/|/audit/|__init__.py$|/tests.rs$|^biasfx2.py$')
+done < <(git ls-files '*.py' '*.rs' bootstrap.sh | grep -vE '^(blood|experiments)/|/tests/|/tools/|/audit/|__init__.py$|/tests.rs$|^biasfx2.py$')
 
 table=$(
     echo "| State | Files | Lines |"

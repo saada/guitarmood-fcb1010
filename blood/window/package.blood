@@ -2,5 +2,5 @@ Package {
     name: "window"
     caps: [.Fs, .Env]
     deps: [Dep { name: "applogic" }, Dep { name: "live_levels" }]
-    ffi: Ffi { symbols: ["gm_describe", "gm_call", "gm_job", "localtime_r", "chmod", "getrlimit", "nanosleep", "@indirect"] }
+    ffi: Ffi { symbols: ["gm_describe", "gm_call", "localtime_r", "chmod", "getrlimit"] }
 }

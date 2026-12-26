@@ -1,0 +1,54 @@
+/// The window's part between Practice's program and the metronome's, without the window: `app/learn.blood`'s `moved` and `clicked`.
+namespace learning.bench
+
+fn follow() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let kept = learning.json.dict()
+    kept.set("click", .Str("on"))
+    kept.set("click_sound", .Str("click"))
+    let s = learning.metronome.State.new(kept)
+    let over: Option<practice.Loop> = .None
+    let held = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Stdio.read_in_max(mut held, 65536)? == 0 { return }
+        let b = held.view_of()
+        let from: u64 = 0
+        for i in 0..b.len() {
+            if b[i] == '\n' {
+                heard(std.text.from_utf8_lossy(b[from..i]), mut s, mut over)?
+                from = i + 1
+            }
+        }
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(b[from..b.len()])
+        held = move rest
+    }
+}
+
+priv fn heard(line: str, mut s: learning.metronome.State, mut over: Option<practice.Loop>) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let told = std.json.decode<practice.Told>(line) catch { _ => return }
+    if told.playing is .Some(o) { over = .Some(o.clone()) }
+    let .Some(p) = told.at else { return }
+    let .Some(o) = over.clone() else { return }
+    let track = learning.metronome.Track { what: "learn", key: o.key.clone(), from: o.from, first: o.first, to: o.to }
+    let m: learning.metronome.Msg = .Tick(.Some(learning.metronome.Playing { track: track.clone(), speed: p.speed, position: p.pos }))
+    // its programs and files are there already: the answers come at once, and the same tick again
+    for _ in 0..4u64 {
+        let again = false
+        for e in learning.metronome.on(mut s, m, p.t) {
+            match e {
+                .Start => {
+                    let _ = learning.metronome.on(mut s, .Ready, p.t)
+                    again = true
+                }
+                .ReadBeats(t) => {
+                    let _ = learning.metronome.on(mut s, .Beats { track: t.clone(), grid: o.grid.clone(), lag: o.lag }, p.t)
+                    again = true
+                }
+                .Load(_) => std.sys.Stdio.write_out("${learning.metronome.sound_line(std.os.args()[1], std.os.args()[2])}\n")?,
+                .Tell(words) => std.sys.Stdio.write_out("$words\n")?,
+                _ => {}
+            }
+        }
+        if !again { break }
+    }
+}

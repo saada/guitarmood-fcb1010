@@ -1,16 +1,284 @@
-/// The page for a phone on the same Wi-Fi.
+/// The page for a phone: `guitarmood phone` serves it (remote/README.md) and this room answers. A phone pairs with a one-use code and
+/// then sees and presses Practice, today's plan and the pedalboard's sounds.
+///
+/// The server listens on this laptop alone. Opening it to the Wi-Fi is a decision for the day GuitarMood moves over (docs/blood-screens.md).
+/// The address holds a code: it goes to the screen and nowhere else, neither in words nor in a log.
 namespace app
 
-pub struct PhoneRoom { pub page: Option<screens.rig.Phone> = .None }
+const PHONE_HOST: str = "127.0.0.1"
 
-pub fn PhoneRoom.hear(mut _r: PhoneRoom, _h: Heard, _here: Here) -> Vec<Act> {
+pub struct PhoneRoom {
+    pub page: Option<screens.rig.Phone> = .None
+    /// It's the real one, not a made-up page.
+    live: bool = false
+    /// Which start of the server this is, and whether it runs.
+    turn: u64 = 0
+    up: bool = false
+    port: str = ""
+    /// The newest state and its number, as the phones have it.
+    sent: str = ""
+    version: u64 = 0
+}
+
+priv fn PhoneRoom.key(r: PhoneRoom) -> str { "phone${r.turn}" }
+
+// ---- the state, as remote.py's snapshot has it
+
+@derive(std.Json)
+priv struct PhoneSection { id: str, name: str, seconds: f64, backing: bool }
+@derive(std.Json)
+priv struct PhoneProgress { best: str = "", streak: u64 = 0 }
+@derive(std.Json)
+priv struct PhoneDrill {
+    @std.Json(rename: "loop") bars: Vec<i64>
+    speed: f64
+}
+@derive(std.Json)
+priv struct PhoneWeak { top: Vec<i64>, drill: Option<PhoneDrill>, min_passes: u64 = 4, passes: u64, bars: Vec<learning.coach.WeakBar> }
+@derive(std.Json)
+priv struct PhonePass { score: f64, clean: bool, speed: f64, best: str, hit: Option<i64>, expected: Option<i64>, extra: Option<i64>, pitch_ok: Option<f64> }
+@derive(std.Json)
+priv struct PhoneCoach {
+    click: str, trainer: bool, speed: Option<f64>, guide: i64, hear_first: bool, guide_ok: bool
+    @std.Json(rename: "loop") over: Option<Vec<i64>>
+    grid: bool, steady: bool, bars: Vec<f64>
+    progress: PhoneProgress = PhoneProgress {}
+    passes: Vec<PhonePass>, weak: PhoneWeak, last: Option<PhonePass>
+}
+@derive(std.Json)
+priv struct PhoneStep { title: str, what: str, why: str, minutes: f64, optional: bool, take: bool, state: str }
+@derive(std.Json)
+priv struct PhoneRecap { lines: Vec<str>, bests: Vec<str> }
+@derive(std.Json)
+priv struct PhonePlan {
+    state: str, step: i64, steps: Vec<PhoneStep>, minutes: f64, main: str, note: str, left_s: Option<i64>, ends_at: Option<f64>
+    counting: bool, up: bool, played: f64, recap: Option<PhoneRecap>
+}
+@derive(std.Json)
+priv struct PhoneSwitch { sw: u64, label: str, kind: str }
+@derive(std.Json)
+priv struct PhoneBank { n: u64, title: str, name: str, sw: Vec<PhoneSwitch> }
+@derive(std.Json)
+priv struct PhonePlay { bank: u64, title: str, name: str, playing: str, facts: Vec<str>, switches: Vec<applogic.rig.Cell>, banks: Vec<PhoneBank> }
+@derive(std.Json)
+priv struct PhoneMix { ok: bool = false, on: bool = false, why: str = "", custom: bool = false, parts: Vec<learning.panel.Fader> = [] }
+/// `take`, `film`, `tone`, `takes` and `songs` stay empty: they aren't on the phone in Blood yet.
+@derive(std.Json)
+priv struct PhoneState {
+    live: bool, engine: str, on: bool, sections: Vec<PhoneSection>, current: str, name: str, hear: str, text: str
+    coach: Option<PhoneCoach>, plan: Option<PhonePlan>, mix: PhoneMix, play: Option<PhonePlay>
+    take: Option<str> = .None, film: Option<str> = .None, tone: Option<str> = .None, takes: Vec<str> = [], songs: Vec<str> = []
+}
+
+priv fn pass_of(p: learning.coach.Done) -> PhonePass {
+    PhonePass { score: p.score ?? 0.0, clean: p.clean, speed: p.speed ?? 0.0, best: p.best.clone(), hit: p.hit, expected: p.expected, extra: p.extra, pitch_ok: p.pitch_ok }
+}
+
+priv fn coach_of(c: learning.coach.Coach) -> PhoneCoach {
+    let passes: Vec<PhonePass> = []
+    for i in (c.passes.len() - std.num.min(12, c.passes.len()))..c.passes.len() { passes.push(pass_of(c.passes[i])) }
+    let last: Option<PhonePass> = if c.passes.is_empty() { .None } else { .Some(pass_of(c.passes[c.passes.len() - 1])) }
+    let drill: Option<PhoneDrill> = if c.drill is .Some(d) { .Some(PhoneDrill { bars: [d.first, d.last], speed: d.speed }) } else { .None }
+    PhoneCoach {
+        click: c.click.clone(), trainer: c.trainer, speed: c.speed, guide: c.guide, hear_first: c.hear_first, guide_ok: c.hear == "backing"
+        over: if c.loop_bars is .Some(l) { .Some([l.first, l.last]) } else { .None }, grid: c.grid, steady: c.steady, bars: c.bars.clone(), passes: move passes, last: move last
+        weak: PhoneWeak { top: c.top.clone(), drill: move drill, passes: c.passes.len(), bars: c.weak.clone() }
+    }
+}
+
+priv fn plan_of(p: learning.today.Status) -> PhonePlan {
+    let steps: Vec<PhoneStep> = []
+    for i in 0..p.plan.steps.len() {
+        let x = p.plan.steps[i]
+        steps.push(PhoneStep { title: x.title.clone(), what: x.name.clone(), why: x.why.clone(), minutes: x.minutes, optional: x.optional, take: x.take, state: if i < p.states.len() { p.states[i].clone() } else { "todo" } })
+    }
+    PhonePlan {
+        state: p.state.clone(), step: if p.step is .Some(i) { i.to_i64() } else { -1 }, steps: move steps, minutes: p.plan.minutes, main: p.plan.main_name.clone(), note: p.plan.note.clone()
+        left_s: p.left_s, ends_at: p.ends_at, counting: p.counting, up: p.up, played: p.minutes_played, recap: if p.recap is .Some(x) { .Some(PhoneRecap { lines: x.lines.clone(), bests: x.bests.clone() }) } else { .None }
+    }
+}
+
+priv fn play_of(here: Here) -> Option<PhonePlay> {
+    let .Some(s) = here.snap else { return .None }
+    let banks: Vec<PhoneBank> = []
+    if here.desk is .Some(d) {
+        for b in d.board.banks {
+            let sw: Vec<PhoneSwitch> = []
+            for x in b.switches { if x.kind != "empty" { sw.push(PhoneSwitch { sw: x.sw, label: x.label.clone(), kind: x.kind.clone() }) } }
+            banks.push(PhoneBank { n: b.number, title: b.title.clone(), name: b.name.clone(), sw: move sw })
+        }
+    }
+    .Some(PhonePlay { bank: s.bank.number, title: s.bank.title.clone(), name: s.bank.name.clone(), playing: s.playing.clone(), facts: s.facts.clone(), switches: s.switches.clone(), banks: move banks })
+}
+
+/// The whole state, without its number.
+fn phone_state(learn: LearnRoom, here: Here) -> str {
+    let s = PhoneState { live: here.rig && here.engine == "live", engine: here.engine.clone(), on: learn.on, sections: [], current: "", name: "", hear: "song", text: learn.said.clone(), coach: .None, plan: .None, mix: PhoneMix {}, play: play_of(here) }
+    if learn.look is .Some(l) {
+        for x in l.sections { s.sections.push(PhoneSection { id: x.id.clone(), name: x.name.clone(), seconds: 0.0, backing: true }) }
+        s.current = l.current.clone()
+        s.name = l.coach.name.clone()
+        s.hear = l.coach.hear.clone()
+        s.coach = .Some(coach_of(l.coach))
+        if l.plan is .Some(p) { s.plan = .Some(plan_of(p)) }
+        if l.mixer is .Some(m) { s.mix = PhoneMix { ok: m.ok, on: m.on, why: m.why.clone(), custom: m.custom, parts: m.parts.clone() } }
+    }
+    std.json.encode(s)
+}
+
+// ---- what a phone may ask
+
+priv fn digits(s: str) -> bool { s != "" && (std.text.parse_u64(s) ?? 1000000) < 1000000 }
+
+/// One of Practice's own presses.
+priv fn one(what: str, with: str) -> (Vec<Act>, str) { ([Act.Shorts { action: what.clone(), arg: with.clone() }], "") }
+
+/// What it does, or why not. Only what's in these lists gets through, as remote.py has it.
+fn phone_act(action: str, arg: str, learn: LearnRoom, here: Here) -> (Vec<Act>, str) {
+    let live = here.rig && here.engine == "live"
+    let plays: Vec<str> = ["practice", "slower", "faster", "next", "drill", "click", "trainer", "loop", "plan", "guide", "hearfirst", "mix"]
+    if plays.contains(action) && !live { return ([], "The rig isn't running: open it in GuitarMood to practice") }
+    let choices: [(str, str); 6] = [("click", "off count-in on"), ("trainer", "on off"), ("hear", "song backing"), ("plan", "start next resume stop"), ("guide", "0 25 50 100"), ("hearfirst", "on off")]
+    for c in choices {
+        if c.0 != action { continue }
+        return if c.1.split(" ").contains(arg) { one(action, arg) } else { ([], "$action: \"$arg\"?") }
+    }
+    match action {
+        "practice" => one(if learn.on { "stop" } else { "play" }, ""),
+        "slower" | "faster" | "next" | "drill" => one(action, ""),
+        "select" => {
+            if learn.look is .Some(l) { for x in l.sections { if x.id == arg { return one("select", arg) } } }
+            ([], "no such Section")
+        }
+        "loop" => {
+            let ends = arg.split("-")
+            if arg != "" && (ends.len() != 2 || !digits(ends[0]) || !digits(ends[1])) { return ([], "loop: \"$arg\"?") }
+            one("loop", arg)
+        }
+        "mix" => {
+            let part = arg.split("=")
+            let ok = arg == "reset" || (part.len() == 2 && (part[0] == "guitar" || part[0] == "drums" || part[0] == "bass" || part[0] == "vocals") && (std.text.parse_u64(part[1]) ?? 101) <= 100)
+            if ok { one("mix", arg) } else { ([], "mix: \"$arg\"?") }
+        }
+        "refresh" | "tone_open" => ([], ""),
+        "press" => ([], "Pressing a switch from the phone isn't in Blood yet: use the pedal"),
+        "record" | "discard" | "film" => ([], "Filming from the phone isn't in Blood yet: use Film on the laptop"),
+        _ => ([], "Not on the phone in Blood yet: use GuitarMood on the laptop"),
+    }
+}
+
+// ---- the room
+
+priv fn PhoneRoom.show(mut r: PhoneRoom, change: (mut screens.rig.Phone) -> ()) {
+    let held = std.mem.replace(mut r.page, .None)
+    let x = held ?? screens.rig.Phone { laptop_only: true }
+    change(mut x)
+    r.page = .Some(move x)
+}
+
+/// The state, when it's another one than the phones have.
+priv fn PhoneRoom.publish(mut r: PhoneRoom, learn: LearnRoom, here: Here) -> Vec<Act> {
+    let body = phone_state(learn, here)
+    if body == r.sent { return [] }
+    r.sent = body.clone()
+    r.version += 1
+    [.Tell { key: r.key(), text: "state {\"v\": ${r.version}, ${body[1..]}\n" }]
+}
+
+@derive(std.Json)
+priv struct PhoneAsk { action: str, arg: Option<str> = .None }
+@derive(std.Json)
+priv struct PhoneAnswer { ok: bool, error: str, v: u64 }
+
+pub fn PhoneRoom.hear(mut r: PhoneRoom, h: Heard, learn: LearnRoom, here: Here) -> Vec<Act> {
+    match h {
+        .Shown(true) => {
+            // a made-up page stays; the real one starts as off
+            if r.page.is_none() && here.repo != "" {
+                r.live = true
+                r.page = .Some(screens.rig.Phone { laptop_only: true })
+            }
+            []
+        }
+        .Started { key } if key == r.key() => {
+            r.up = true
+            r.sent = ""
+            let out: Vec<Act> = [.Tell { key: r.key(), text: "pair\n" }]
+            for a in r.publish(learn, here) { out.push(a.clone()) }
+            out.push(.Shorts { action: "look", arg: "" })
+            out.push(.After { key: "again", ms: 300 })
+            out
+        }
+        .Fired { key: "again" } if r.up => {
+            let out = r.publish(learn, here)
+            out.push(.After { key: "again", ms: 300 })
+            out
+        }
+        .Line { key, text } if key == r.key() => r.told(text, learn, here),
+        .Ended { key, err, .. } if key == r.key() => {
+            let asked = !r.up && r.port == "off"
+            r.up = false
+            r.port = ""
+            r.show({ mut p => p = screens.rig.Phone { laptop_only: true, error: if asked { "" } else { "The phone page stopped: ${err.trim()}" } } })
+            [.Forget { key: "again" }]
+        }
+        _ => [],
+    }
+}
+
+/// One line from the server.
+priv fn PhoneRoom.told(mut r: PhoneRoom, text: str, learn: LearnRoom, here: Here) -> Vec<Act> {
+    let w = text.split(" ")
+    if w.len() < 2 || !r.up { return [] }
+    match w[0] {
+        "listening" => { r.port = w[1].clone() }
+        "code" => {
+            let url = "http://$PHONE_HOST:${r.port}/?c=${w[1]}"
+            let rows = qr(url)
+            r.show({ mut p => {
+                p.on = true
+                p.url = url.clone()
+                p.qr = rows.clone()
+                p.error = ""
+            } })
+        }
+        "stream" => {
+            let more = w[1] == "1"
+            r.show({ mut p => { p.clients = if more { p.clients + 1 } else { std.num.max(p.clients, 1) - 1 } } })
+        }
+        "media" => return [.Tell { key: r.key(), text: "media ${w[1]} none\n" }],
+        "ask" if w.len() > 2 => {
+            let ask = std.json.decode<PhoneAsk>(std.text.join(w.slice(2, w.len()), " ")) catch { _ => PhoneAsk { action: "?" } }
+            let (acts, error) = phone_act(ask.action, ask.arg ?? "", learn, here)
+            let out: Vec<Act> = [.Tell { key: r.key(), text: "answer ${w[1]} ${std.json.encode(PhoneAnswer { ok: error == "", error, v: r.version })}\n" }]
+            for a in acts { out.push(a.clone()) }
+            return out
+        }
+        _ => {}
+    }
     []
 }
 
-pub fn PhoneRoom.on(mut _r: PhoneRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
-    sheet_acts(m, .Phone, "The phone page")
+pub fn PhoneRoom.on(mut r: PhoneRoom, move m: screens.rig.SheetMsg, here: Here) -> Vec<Act> {
+    match m {
+        .Phone { on: true } if r.live && !r.up => {
+            r.turn += 1
+            r.port = ""
+            r.version = 0
+            [.Keep { key: r.key(), argv: [here.me.clone(), "phone", PHONE_HOST, "0", "${here.repo}/guitarmood/src/guitarmood/remote.html"], how: runner.How {} }]
+        }
+        .Phone { on: false } if r.live && r.up => {
+            r.up = false
+            r.port = "off"
+            r.show({ mut p => p = screens.rig.Phone { laptop_only: true } })
+            // its end closes every open page
+            [.Tell { key: r.key(), text: "stop\n" }, .Forget { key: "again" }, .End { key: r.key() }]
+        }
+        .Phone { .. } if r.live => [],
+        _ => sheet_acts(m, .Phone, "The phone page"),
+    }
 }
 
 pub fn PhoneRoom.draw(r: PhoneRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn PhoneRoom.missing(r: PhoneRoom) -> str { if r.page.is_some() { "" } else { "The phone page isn't connected in Blood yet" } }
+pub fn PhoneRoom.missing(r: PhoneRoom) -> str { if r.page.is_some() { "" } else { "The phone page needs GuitarMood's folder" } }

@@ -37,14 +37,14 @@ priv fn saved_state(path: str) -> presets.Node needs { std.sys.Fs } fails { std.
 }
 
 /// The guitar in use, its voice resolved.
-priv fn active_guitar(p: presets.cli.Places, saved: str) -> pedal.Guitar needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Broken, pedal.BadBands } {
+fn active_guitar(p: presets.cli.Places, saved: str) -> pedal.Guitar needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Broken, pedal.BadBands } {
     let f = pedal.Folders { shipped: "${p.rigs}/guitars", saved: saved.clone(), history: "" }
     let id = pedal.active_id(f) catch {
         pedal.Refused { what } => fail Broken { what }
         _ => ?
     }
     let .Some(g) = pedal.get_guitar(f, id) else { fail Broken { what: "no guitar $id" } }
-    pedal.resolve(std.json.decode<pedal.Guitar>(g.to_text(0))?)?
+    pedal.resolve(pedal.guitar_of(g)?)?
 }
 
 /// The first preset of a scene: an instance starts on it.

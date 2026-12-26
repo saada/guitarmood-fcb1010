@@ -2,7 +2,7 @@
 namespace songwork
 
 /// Practice's Section, and the song it's from.
-priv fn Place.current(p: Place) -> (learning.sections.Section, str) needs { std.sys.Fs } fails { Refused } {
+fn Place.current(p: Place) -> (learning.sections.Section, str) needs { std.sys.Fs } fails { Refused } {
     let s = learning.sections.load(p.section) catch { learning.sections.SectionError { message } => fail Refused { why: message } }
     s.id = learning.sections.id_of(s, p.section)
     let song = learning.files.stem(s.record)

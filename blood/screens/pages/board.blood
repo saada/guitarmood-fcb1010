@@ -56,10 +56,10 @@ fn stage_words(t: drawing.Theme, mut v: ui.View<Ask>, words: str, r: drawing.Rec
 }
 /// How many letters of `px` go in a width.
 priv fn chars_in(w: f64, px: f64) -> u64 { std.num.max(1, (w / (px * kit.ADVANCE)).floor().to_u64()) }
-/// "+0.0 dB" is "0 dB", and "-3.0 dB" is "-3 dB".
+/// EXP B in words: all the way down is full volume, which is the most it gives. "-3.0 dB" is "-3 dB".
 fn plain_db(readout: str) -> str {
     let x = readout.replace(".0 dB", " dB")
-    if x == "+0 dB" || x == "-0 dB" || x == "−0 dB" { "0 dB" } else { x }
+    if x == "+0 dB" || x == "-0 dB" || x == "−0 dB" { "Full" } else if x == "mute" { "Mute" } else { x }
 }
 fn small(t: drawing.Theme, mut v: ui.View<Ask>, words: str, r: drawing.Rect, px: f64, ink: drawing.Rgba, align: ui.TextAlign, bold: bool) {
     kit.text(mut v, drawing.cut(words, std.num.max(1, (r.w / (px * kit.ADVANCE)).floor().to_u64())), r, kit.Ink { px: px, color: ink, bold: bold, align: align })

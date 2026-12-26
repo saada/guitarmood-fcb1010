@@ -124,6 +124,11 @@ pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
     let pitch = s.rooms.pitch.start(s.here)
     for w in s.act(.Pitch, pitch) { out.push(w.clone()) }
     for w in s.act(.Setlist, s.rooms.setlist.start(s.here)) { out.push(w.clone()) }
+    if s.rooms.guitars.page.is_none() && s.here.repo != "" { for w in s.act(.Guitars, [rig_work(s.here, "guitars", [])]) { out.push(w.clone()) } }
+    if s.doctor.is_none() && s.here.repo != "" {
+        let look = s.rooms.banner.start(s.here)
+        for w in s.act(.Banner, look) { out.push(w.clone()) }
+    }
     out
 }
 
@@ -238,10 +243,22 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
 
 /// A live screen hears `h`, and what it asks for is on its way.
 fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
-    s.here.theme = .Some(s.under())
+    // the page as it's drawn: the pedal's strip takes its height
+    s.here.theme = .Some(drawing.Theme.new(s.skin, s.w, s.room_h(), s.still))
     s.here.lights = s.lights
     let acts = s.rooms.hear(room, h, s.here)
     if room == .Pitch { s.tuned() }
+    if room == .Banner { s.looked() }
+    if room == .Guitars && s.rooms.guitars.live {
+        // the board's treadle is the picked guitar's
+        let whammy = s.rooms.guitars.whammy()
+        let held = std.mem.replace(mut s.here.desk, .None)
+        if move held is .Some(d) {
+            d.rig.whammy = whammy
+            s.here.desk = .Some(move d)
+        }
+        s.look()
+    }
     s.act(owner(room), acts)
 }
 
@@ -256,6 +273,19 @@ priv fn Screen.learned(mut s: Screen) -> Vec<Work> {
     f.recap = s.rooms.learn.recap()
     if f != s.nav.facts { for w in turn(mut s, .Nav { msg: .Facts { facts: f } }) { out.push(w.clone()) } }
     out
+}
+
+/// The doctor's page and the light say what it found.
+priv fn Screen.looked(mut s: Screen) {
+    if s.rooms.banner.doctor is .Some(d) { s.doctor = .Some(screens.learn.doctor_page(d, s.rooms.banner.log(), s.here.wall_ns.to_f64() / 1.0e9, .None)) }
+}
+
+/// What the owner does with the doctor.
+priv fn Screen.doctor_told(mut s: Screen, m: learning.doctor_screen.Msg) -> Vec<Work> {
+    if s.rooms.banner.doctor.is_none() { return [s.not_yet("The doctor")] }
+    let acts = s.rooms.banner.tell(m, s.here)
+    s.looked()
+    s.act(.Banner, acts)
 }
 
 /// The shell counts the next press from where the rig is.
@@ -340,6 +370,7 @@ fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
                 for w in turn(mut s, .Nav { msg: .Open { name: "takes" } }) { out.push(w.clone()) }
                 for w in s.act(.Takes, s.rooms.takes.on(.See { dir: dir.clone(), ask }, s.here)) { out.push(w.clone()) }
             }
+            .Shorts { action, arg } => for w in s.act(.Practice, s.rooms.learn.shorts(action, arg, s.here)) { out.push(w.clone()) },
             .StopPractice => for w in s.act(.Practice, s.rooms.learn.stop(s.here)) { out.push(w.clone()) },
             .Rig(m) => out.push(.Runner { ask: .Rig(m.clone()) }),
             .CloseApp => { s.closing = true }
@@ -397,6 +428,7 @@ priv fn Screen.room_now(s: Screen) -> Option<Room> {
 fn Screen.settle(mut s: Screen) -> Vec<Work> {
     let out = s.learned()
     defer s.fit()
+    if s.rooms.banner.doctor is .Some(d) && d.open != s.nav.doctor { for w in s.doctor_told(.Open(s.nav.doctor)) { out.push(w.clone()) } }
     for _ in 0..4u64 {
         let now = s.room_now()
         if now == s.room { break }
@@ -449,6 +481,15 @@ fn Screen.look(mut s: Screen) {
 
 /// `event BANK,SW|pc 0 5;cc 0 81 127`: a burst the router has played (router/README.md, "News").
 pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
+    if line.starts_with("missing ") { return [s.say("${line[8..]}: its sound isn't on the board now")] }
+    // A Section starts whose record is tuned another way than the rig. A note only: the pitch is the owner's one setting (D124, D138)
+    if line.starts_with("pitch ") {
+        let w = line[6..].split_once(" ") ?? return []
+        let note = applogic.gig_screen.record_note(std.text.parse_i64(w.before) ?? 0, s.rooms.pitch.st)
+        if note == "" { return [] }
+        // its sound isn't on the board: said just before, and kept
+        return [s.say(if s.toast.starts_with("${w.after}: its sound") { "${s.toast}. $note" } else { note })]
+    }
     if !line.starts_with("event ") { return [] }
     let cut = line[6..].split_once("|") ?? return []
     let held = std.mem.replace(mut s.here.desk, .None)
@@ -569,8 +610,8 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Check => [.Setup { id: s.id(), skip: .None, dismiss: .None }],
         .Skip { id, on } => [.Setup { id: s.id(), skip: .Some((id.clone(), on)), dismiss: .None }],
         .Dismiss { on } => [.Setup { id: s.id(), skip: .None, dismiss: .Some(on) }],
-        .Fix { .. } => [s.not_yet("The doctor's fix")],
-        .Recheck => [s.not_yet("Checking the rig again")],
+        .Fix { action } => s.doctor_told(.Fix(action.clone())),
+        .Recheck => s.doctor_told(.Recheck),
         .Press { sw } => s.press(.None, sw),
         .Job { key } => s.job(key),
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
@@ -670,6 +711,7 @@ priv fn engine_words(s: Screen) -> str { if s.engine == "live" { if s.router_up 
 
 /// The guitar in the hands, as its file has it.
 priv fn in_hand(s: Screen) -> screens.rig.InHand {
+    if s.rooms.guitars.in_hand(s.nav.facts.listening) is .Some(g) { return g }
     let .Some(d) = s.here.desk else { return screens.rig.InHand { name: "" } }
     let g = d.guitar
     let voice = ""
@@ -678,7 +720,8 @@ priv fn in_hand(s: Screen) -> screens.rig.InHand {
 }
 priv fn light(s: Screen) -> screens.rig.Light {
     let l = screens.rig.Light { open: s.nav.doctor }
-    if s.doctor is .Some(d) {
+    // no rig was asked for, so nothing is wrong with it
+    if s.here.rig && s.doctor is .Some(d) {
         l.level = d.verdict.top.level.clone()
         l.headline = d.verdict.top.headline.clone()
     }
@@ -727,9 +770,40 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
 
 priv fn wrap_page(move a: screens.pages.Ask) -> Msg { .Page { ask: move a } }
 
+/// Why the page can't be drawn, "" when it can.
+pub fn Screen.empty(s: Screen) -> str {
+    if s.nav.doctor { return if s.doctor.is_some() { "" } else { "The doctor's look at the rig isn't connected in Blood yet" } }
+    if s.nav.shows(.History) { return "" }
+    if s.room is .Some(room) { return s.rooms.missing(room) }
+    let page = s.nav.page()
+    match if page == "" { s.nav.mode.clone() } else { page } {
+        "setup" => "",
+        "play" => if s.board.is_some() { "" } else { "The board needs board= and presets= so far" },
+        "progress" => if s.progress.is_some() { "" } else { "Progress isn't connected to your passes in Blood yet" },
+        _ => {
+            if s.nav.highway_wide() {
+                if s.highway.is_some() { return "" }
+                if s.song_error != "" { return "The song can't be shown: ${s.song_error}" }
+            }
+            "${if s.nav.learn_stage() { "The practice stage" } else { title(if page == "" { s.nav.mode } else { page }) }} isn't drawn in Blood yet"
+        }
+    }
+}
+
+/// The bar's red words, "" when nothing is wrong.
+pub fn Screen.alarm(s: Screen) -> str {
+    let l = light(s)
+    if l.words() == "Doctor" { "" } else { l.words() }
+}
+
 priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
+    let why = s.empty()
+    if why != "" {
+        nothing(s, t, mut v, why)
+        return
+    }
     if s.nav.doctor {
-        if s.doctor is .Some(d) { v.scope("doctor", wrap_page) { mut v => d.draw(t, mut v) } } else { nothing(s, t, mut v, "The doctor's look at the rig isn't connected in Blood yet") }
+        if s.doctor is .Some(d) { v.scope("doctor", wrap_page) { mut v => d.draw(t, mut v) } }
         return
     }
     if s.nav.shows(.History) {
@@ -737,28 +811,22 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
         return
     }
     if s.room is .Some(room) {
-        let why = s.rooms.missing(room)
-        if why != "" { nothing(s, t, mut v, why) } else { v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(room, t, mut v) } }
+        v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(room, t, mut v) }
         return
     }
     let page = s.nav.page()
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => v.scope("setup", |move m: screens.pages.StartMsg| -> Msg { .Start { msg: move m } }) { mut v => s.start.draw(t, mut v) },
-        "play" => { if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) }; return }; nothing(s, t, mut v, "The board needs board= and presets= so far") }
-        "progress" => { if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) }; return }; nothing(s, t, mut v, "Progress isn't connected to your passes in Blood yet") }
-        _ => {
-            if s.nav.highway_wide() && s.highway is .Some(h) {
-                v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
-                    match s.skin {
-                        .Forge => screens.highway.draw_forge(h, mut v, true),
-                        .Plain => screens.highway.draw_today(h, mut v),
-                    }
+        "play" => if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) } },
+        "progress" => if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) } },
+        _ => if s.highway is .Some(h) {
+            v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
+                match s.skin {
+                    .Forge => screens.highway.draw_forge(h, mut v, true),
+                    .Plain => screens.highway.draw_today(h, mut v),
                 }
-                return
             }
-            let place = if s.nav.learn_stage() { "The practice stage" } else { title(if page == "" { s.nav.mode } else { page }) }
-            nothing(s, t, mut v, if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "$place isn't drawn in Blood yet" })
-        }
+        },
     }
 }
 
@@ -774,17 +842,21 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
         kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, high), true) { mut v => body(s, drawing.Theme.new(s.skin, s.w, high, s.still), mut v) }
         let strip = s.strip()
         if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => b.draw_strip(strip, t, mut v) } } }
-        if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, t.ui.touch * 3.5), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
-        // over the highway it takes the free end of the tools' row: anywhere else it would cover notes
+        if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, s.h * 0.6), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
+        // over the highway it takes the free end of the tools' row, or the line under it: anywhere else it would cover notes
         let free: Option<f64> = if s.toast != "" && s.room == .Some(.Practice) { s.rooms.learn.spare(t) } else { .None }
         let need = kit.toast_width(t, s.toast) + t.ui.gap_s
         if free is .Some(x) && s.w - x > need {
             kit.place(mut v, "toast", kit.at(s.w - need, s.bar() + t.ui.gap_s, need, t.ui.touch + t.ui.gap_s), false) { mut v => kit.toast_card(mut v, t, s.toast, .Warn) }
+        } else if free is .Some(_) {
+            kit.place(mut v, "toast", kit.at((s.w - need) / 2.0, s.bar() + t.ui.touch + 2.0 * t.ui.gap_s, need, t.ui.touch + t.ui.gap_s), false) { mut v => kit.toast_card(mut v, t, s.toast, .Warn) }
         } else if film && note > 0.0 {
             kit.place(mut v, "toast", kit.at(0.0, s.h - note, s.w, note), false) { mut v =>
                 v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => kit.toast_card(mut v, t, s.toast, .Warn) }
             }
-        } else { kit.toast(mut v, t, "toast", s.toast, .Warn) }
+        } else if s.toast != "" {
+            kit.place(mut v, "toast", kit.at(0.0, s.bar(), s.w, s.room_h()), false) { mut v => kit.toast(mut v, t, "toast", s.toast, .Warn) }
+        }
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
 }

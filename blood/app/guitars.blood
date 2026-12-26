@@ -1,4 +1,5 @@
-/// GUITARS: which one is in the hand, and its voice. `rigwork` reads and writes the profiles; what listens to a guitar isn't here yet.
+/// GUITARS: which one is in the hand, and its voice. `rigwork` reads and writes the profiles, and `guitarmood guitar`
+/// (guitar_work.blood) listens to one and sends its match to the rig.
 namespace app
 
 pub struct GuitarsRoom {
@@ -6,6 +7,12 @@ pub struct GuitarsRoom {
     /// It shows the owner's guitars, not made-up ones.
     live: bool = false
     error: str = ""
+    /// The listener: a number of its own for each, what it measures, and whether it's still at it. It stays after that, for it holds the
+    /// take until the owner keeps it or not.
+    turn: u64 = 0
+    verb: str = ""
+    listening: bool = false
+    open: bool = false
 }
 
 /// `rigwork` beside the window. The answer is one line of JSON, for `work_said`.
@@ -30,54 +37,166 @@ fn work_said(h: Heard) -> Option<WorkSaid> {
     }
 }
 
+priv fn GuitarsRoom.ear(r: GuitarsRoom) -> str { "ear${r.turn}" }
+
 pub fn GuitarsRoom.hear(mut r: GuitarsRoom, h: Heard, here: Here) -> Vec<Act> {
     if r.page.is_some() && !r.live { return [] }
-    if h is .Shown(true) { return [rig_work(here, "guitars", [])] }
+    match h {
+        .Shown(true) => return [rig_work(here, "guitars", [])],
+        // nobody can stop it or see it now
+        .Shown(false) => return if r.listening { r.cancelled(here) } else { [] },
+        .Line { key, text } => if key.starts_with("ear") { return if key == r.ear() { r.heard(pyjson.Json.read(text) ?? pyjson.Json.of_object(), here) } else { [] } },
+        .Ended { key, code, err } => if key.starts_with("ear") {
+            if key != r.ear() || !r.open { return [] }
+            r.open = false
+            if !r.listening { return [] }
+            let j = pyjson.Json.of_object()
+            j.put("phase", pyjson.Json.of_text("error"))
+            j.put("detail", pyjson.Json.of_text("Listening stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}"))
+            let _ = code
+            return r.heard(j, here)
+        },
+        _ => {}
+    }
     let a = work_said(h) ?? return []
+    if a.verb == "send" { return if a.error == "" { [] } else { [.Say("The rig keeps its last match: ${a.error}")] } }
     if a.error != "" {
         if r.page.is_none() { r.error = "Your guitars can't be read: ${a.error}" }
         return [.Say("Guitars: ${a.error}")]
     }
-    let view = pyjson.Json.read(a.text) ?? pyjson.Json.of_object()
+    r.shows(pyjson.Json.read(a.text) ?? pyjson.Json.of_object())
+    if a.verb == "guitars" { [] } else { r.follow(here) }
+}
+
+/// The guitars as they are on disk now.
+priv fn GuitarsRoom.shows(mut r: GuitarsRoom, view: pyjson.Json) {
     r.live = true
     r.error = ""
     let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(x) {
-        x.view = move view
+        x.view = view.clone()
         r.page = .Some(move x)
-    } else { r.page = .Some(screens.rig.Guitars { view: move view }) }
-    if a.verb == "guitars" || !here.rig { return [] }
-    // the pedal's EXP A follows the guitar at once; its match goes with the rig's next start
+    } else { r.page = .Some(screens.rig.Guitars { view: view.clone() }) }
+}
+
+/// The rig follows the guitar in the hand at once: its match and gate, and the pedal's EXP A.
+priv fn GuitarsRoom.follow(r: GuitarsRoom, here: Here) -> Vec<Act> {
+    if !here.rig { return [] }
     let whammy = false
     if r.page is .Some(x) { for g in x.view.at("items").items() { if g.at("id") == x.view.at("active") { whammy = g.at("whammy").is_set() } } }
-    [.Router("exp_a ${if whammy { "whammy" } else { "wah" }}"), .Say("The running rig keeps its last match: sending a new one isn't connected in Blood yet")]
+    [.Router("exp_a ${if whammy { "whammy" } else { "wah" }}"), .Run { key: "send", argv: [here.me.clone(), "guitar", "send", here.home.clone(), here.repo.clone(), here.client.clone()], folder: "", limit_ms: 20000 }]
+}
+
+/// A line of the listener's.
+priv fn GuitarsRoom.heard(mut r: GuitarsRoom, j: pyjson.Json, here: Here) -> Vec<Act> {
+    let hum = r.verb == "noise"
+    let phase = j.at("phase").as_text()
+    match phase {
+        "kept" | "gated" | "referenced" => {
+            r.shows(j.at("view"))
+            // the reference take can still be kept as the JP70's level
+            if phase == "referenced" { return [] }
+            let out = r.tell(if hum { .GateAnswer(.None) } else { .KeepAnswer(.None) }, here)
+            for x in r.dropped() { out.push(x.clone()) }
+            for x in r.follow(here) { out.push(x.clone()) }
+            out
+        }
+        "refused" => {
+            let why: Option<str> = .Some(j.at("why").as_text())
+            r.tell(if hum { .GateAnswer(why) } else { .KeepAnswer(why) }, here)
+        }
+        _ => {
+            let out: Vec<Act> = []
+            let over = phase == "done" || phase == "error"
+            if over {
+                r.listening = false
+                out = r.tell(if hum { .NoiseOver } else { .CalibrationOver { analyzed: phase == "done" } }, here)
+            }
+            for x in r.tell(if hum { .Noise(j.clone()) } else { .Calibration(j.clone()) }, here) { out.push(x.clone()) }
+            out
+        }
+    }
+}
+
+/// Ends the listener, and the take with it.
+priv fn GuitarsRoom.dropped(mut r: GuitarsRoom) -> Vec<Act> {
+    if !r.open { return [] }
+    r.open = false
+    r.listening = false
+    [.End { key: r.ear() }]
+}
+
+priv fn GuitarsRoom.cancelled(mut r: GuitarsRoom, here: Here) -> Vec<Act> {
+    let out = r.dropped()
+    let j = pyjson.Json.of_object()
+    j.put("phase", pyjson.Json.of_text("cancelled"))
+    for x in r.heard(j, here) { out.push(x.clone()) }
+    for x in r.tell(if r.verb == "noise" { .NoiseOver } else { .CalibrationOver { analyzed: false } }, here) { out.push(x.clone()) }
+    out
+}
+
+/// The guitar in the hands as the files have it, once they're read.
+fn GuitarsRoom.in_hand(r: GuitarsRoom, listening: bool) -> Option<screens.rig.InHand> {
+    if !r.live { return .None }
+    let x = r.page?
+    for g in x.view.at("items").items() {
+        if g.at("id") != x.view.at("active") { continue }
+        let voice = ""
+        if g.at("voices").items().len() > 1 { for v in g.at("voices").items() { if v.at("id") == g.at("voice") { voice = v.at("name").as_text() } } }
+        return .Some(screens.rig.InHand { name: g.at("name").as_text(), voice, matched: g.at("reference").is_set() || g.at("gain").is_set(), listening })
+    }
+    .None
+}
+/// EXP A and SW6 are the whammy with it.
+fn GuitarsRoom.whammy(r: GuitarsRoom) -> bool {
+    if r.page is .Some(x) { for g in x.view.at("items").items() { if g.at("id") == x.view.at("active") { return g.at("whammy").is_set() } } }
+    false
 }
 
 pub fn GuitarsRoom.on(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, here: Here) -> Vec<Act> {
     if m is .Close { return [.Go(.Close { sheet: .Guitars })] }
-    // these need the guitar's sound: the page stays as it is
-    if m is .Do(x) {
-        if x is .Calibrate { .. } | .MeasureNoise { .. } | .SaveToneReference { return [.NotYet("Listening to a guitar")] }
-    }
-    let out: Vec<Act> = []
+    r.moved(move m, here)
+}
+
+priv fn GuitarsRoom.tell(mut r: GuitarsRoom, move m: rigapp.guitar_screen.Msg, here: Here) -> Vec<Act> { r.moved(.Do(move m), here) }
+
+priv fn GuitarsRoom.moved(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, here: Here) -> Vec<Act> {
+    // made-up guitars have no sound: the page stays as it is
+    if !r.live && m is .Do(x) { if x is .Calibrate { .. } | .MeasureNoise { .. } | .SaveToneReference { return [.NotYet("Listening to a guitar")] } }
+    // Discard: the take goes too
+    let discards = if m is .Do(x) { x is .CancelCalibration && !r.listening } else { false }
     let held = std.mem.replace(mut r.page, .None)
-    if move held is .Some(x) {
-        let does = x.on(m) catch { pedal.BadBands { .. } => [] }
-        for d in does {
-            if !r.live {
-                out.push(.NotYet("That part of Guitars"))
-                break
-            }
-            out.push(match d {
-                .Select(id) => rig_work(here, "guitar", [id.clone()]),
-                .Voice { guitar, voice } => rig_work(here, "voice", [guitar.clone(), voice.clone()]),
-                .Delete(id) => rig_work(here, "forget", [id.clone()]),
-                .Warn(why) => .Say(why.clone()),
-                _ => .NotYet("Listening to a guitar"),
-            })
+    let .Some(page) = move held else { return [] }
+    let does = page.on(m) catch { pedal.BadBands { .. } => [] }
+    r.page = .Some(move page)
+    let out: Vec<Act> = if discards { r.dropped() } else { [] }
+    for d in does {
+        if !r.live { return [.NotYet("That part of Guitars")] }
+        let more: Vec<Act> = match d {
+            .Select(id) => [rig_work(here, "guitar", [id.clone()])],
+            .Voice { guitar, voice } => [rig_work(here, "voice", [guitar.clone(), voice.clone()])],
+            .Delete(id) => [rig_work(here, "forget", [id.clone()])],
+            .Warn(why) => [.Say(why.clone())],
+            .Listen(id) => r.listen("listen", id, here),
+            .ListenQuiet(id) => r.listen("noise", id, here),
+            .StopListening => [.Tell { key: r.ear(), text: "done\n" }],
+            .CancelListening | .CancelQuiet => r.cancelled(here),
+            .Keep { mode, name, .. } => [.Tell { key: r.ear(), text: "keep $mode ${name.replace("\n", " ")}\n" }],
+            .SaveGate(_) => [.Tell { key: r.ear(), text: "gate\n" }],
+            .SaveToneReference => [.Tell { key: r.ear(), text: "reference\n" }],
         }
-        r.page = .Some(move x)
+        for a in more { out.push(a.clone()) }
     }
+    out
+}
+
+priv fn GuitarsRoom.listen(mut r: GuitarsRoom, verb: str, id: str, here: Here) -> Vec<Act> {
+    let out = r.dropped()
+    r.turn += 1
+    r.verb = verb.clone()
+    r.listening = true
+    r.open = true
+    out.push(.Keep { key: r.ear(), argv: [here.me.clone(), "guitar", verb.clone(), here.home.clone(), here.repo.clone(), id.clone(), "${here.quantum}"], how: runner.How {} })
     out
 }
 

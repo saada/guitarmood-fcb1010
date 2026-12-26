@@ -11,6 +11,7 @@ Pictures and what the window said stay in SCRATCH.
 
 import csv
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -35,6 +36,9 @@ import pitch as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
+PHONE_ON = (90, 669)
+VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
+SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
 checks, wrong = 0, []
 
 
@@ -117,7 +121,7 @@ class Mood:
                 f"history={SCRATCH}/history", "log=1", *(["made-up=1"] if made_up else [])]
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
-            env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
+            env |= case.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{case.dir}/sys"}
             args += ["rig=1", f"repo={repo}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
                      f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
         args += more  # the last word counts
@@ -242,20 +246,58 @@ def asked(desk, m):
     quiet(m)
 
 
-# reached by a name: no key or button leads there from the bar
+# every place `try-it` can open. Not all of them have a key or a button on the bar
 PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |"),
-          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |")]
+          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |"),
+          ("board", "at play |"), ("learn", "at learn |"), ("film", "at film |"), ("tone", "at tone |"), ("gig", "at gig |"), ("gear", "at gear |"), ("studio", "/studio |"),
+          ("notes", "/notes |"), ("pipeline", "/pipeline |"), ("options", "/options |"), ("progress", "/progress |"), ("setup", "/setup |"), ("drops", "/drops |"),
+          ("guitars", "at guitars |"), ("pitch", "at pitch |"), ("phone", "at phone |"), ("plan", "at plan |"), ("metronome", "/metronome |"), ("history", "at history |"), ("doctor", "at doctor |"), ("done", "at day |")]
 
 
 def places(desk):
     for name, where in PLACES:
-        m = Mood(desk, name, "look=plain", f"open={name}")
+        m = Mood(desk, name, "look=plain", *([f"open={name}"] if name != "board" else []))
         ok(f"open={name}", m.until(where), m.at())
-        time.sleep(0.8)
+        time.sleep(0.5)
+        ok(f"{name} has a page and no alarm", "| empty  |" in m.at() and "| alarm  |" in m.at(), m.at())
         desk.picture(name)
         quiet(m)
         m.p.terminate()
         ok(f"{name} ends", m.ends(5) != "killed")
+
+
+def practice(desk):
+    """Practice in a look around: its made-up player plays, is scored, and waits. The plan runs."""
+    m = Mood(desk, "gig-pitch", "look=plain", "open=gig")
+    m.until("at gig |")
+    time.sleep(0.5)
+    desk.click(870, 205)  # the song whose record is a semitone down
+    time.sleep(0.4)
+    desk.picture("gig-pitch")
+    m.p.terminate()
+    m.ends(5)
+    m = Mood(desk, "practice", "look=forge", "open=learn-stage")
+    m.until("at learn stage |")
+    time.sleep(0.5)
+    desk.key("p")
+    ok("Practice plays", m.until("practice plays 5 passes") and m.until("says A made-up song and player"), m.at())
+    time.sleep(3)
+    roads = [desk.pixels("300,150 600x450") for _ in range(2) if not time.sleep(0.3)]
+    ok("its road moves", roads[0] != roads[1])
+    desk.picture("practice-plays")
+    desk.key("l")  # the weak bars
+    ok("a pass is scored", m.until("practice plays 6 passes", 14), m.at())
+    ok("with its card", m.until("card true", 3), m.at())
+    time.sleep(0.4)
+    desk.picture("practice-result")
+    m.until("card false", 5)  # it makes way for the next pass
+    desk.click(558, 58)  # "Wait for me"
+    ok("“Wait for me” stands at a note", m.until("practice stands", 12), m.at())
+    desk.picture("practice-waits")
+    ok("and goes on when it's played", m.until("practice plays", 3), m.at())
+    quiet(m)
+    m.p.terminate()
+    ok("it ends", m.ends(5) != "killed")
 
 
 def real(desk):
@@ -395,6 +437,318 @@ def rig(desk, result):
         c.close()
 
 
+def plug(c, there=True):
+    """A made-up audio interface in a made-up /sys, or none."""
+    card = c.dir / "sys/class/sound/card1"
+    if card.is_symlink():
+        card.unlink()
+    card.parent.mkdir(parents=True, exist_ok=True)
+    face = c.dir / "sys/devices/3-1/3-1:1.0"
+    (face / "sound/card1").mkdir(parents=True, exist_ok=True)
+    (face / "bInterfaceClass").write_text("01\n")
+    (c.dir / "sys/devices/3-1/product").write_text("Example 2i2 USB\n")
+    if not (face / "sound/card1/device").exists():
+        (face / "sound/card1/device").symlink_to(face)
+    if there:
+        card.symlink_to(face / "sound/card1")
+
+
+def doctor(desk):
+    """The doctor on a stand-in rig: all good, the interface unplugged, late samples, a lost link and its fix, and the rig down."""
+    c = life.Case("doctor")
+    plug(c)
+    try:
+        m = Mood(desk, "doctor", "open=doctor", case=c, made_up=False)
+        ok("the doctor opens beside a live rig", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        ok("the light is good", m.until("light ok All good", 8), m.at())
+        desk.picture("doctor-good")
+        plug(c, False)
+        ok("unplugged: the light says so", m.until("light stop The Example 2i2 is unplugged", 8), m.at())
+        desk.picture("doctor-unplugged")
+        desk.key("Escape")
+        m.until("at play |")
+        time.sleep(0.4)
+        desk.picture("banner-unplugged")
+        plug(c)
+        ok("plugged in again: good again", m.until("light ok All good", 9), m.at())
+        (c.dir / "late").touch()
+        ok("late samples: a warning with a count", m.until("light warn Crackles: ", 6), m.at())
+        ok("and no banner over the page", "banner no" in m.at(), m.at())
+        desk.picture("light-late")
+        (c.dir / "late").unlink()
+        (c.dir / "unlinked").write_text("rigd-front:in")
+        ok("a lost link stops the sound", m.until("light stop The guitar isn't patched into the rig", 9), m.at())
+        ok("nothing was linked by itself", "pw-link" not in c.log())
+        time.sleep(0.4)
+        desk.picture("banner-link")
+        os.kill(c.pid("unit"), signal.SIGKILL)
+        os.kill(c.pid("rigd"), signal.SIGKILL)
+        ok("the rig down: the light says so", m.until("light stop The rig stopped", 8), m.at())
+        time.sleep(0.4)
+        desk.picture("banner-down")
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def scan(desk, size=(1200, 700)):
+    """Reads the QR code on the screen, as a phone's camera does. -> its text, or "" without one"""
+    raw = desk.pixels(f"0,0 {size[0]}x{size[1]}")
+    raw = raw[len(raw) - size[0] * size[1] * 3:]
+    white = [raw[i * 3:i * 3 + 3] == b"\xff\xff\xff" for i in range(size[0] * size[1])]
+    rows = [y for y in range(size[1]) if sum(white[y * size[0]:(y + 1) * size[0]]) > 60]
+    if not rows:
+        return ""
+    y0, line = rows[0], white[rows[0] * size[0]:(rows[0] + 1) * size[0]]
+    x0 = line.index(True)
+    side = line[x0:].index(False)
+    for n in (21, 25, 29, 33, 37, 41):
+        cell = side / (n + 8)
+        m = [[not white[int(y0 + (y + 4.5) * cell) * size[0] + int(x0 + (x + 4.5) * cell)] for x in range(n)] for y in range(n)]
+        if cell == int(cell) and all(m[0][:7]) and not any(m[1][1:6]) and all(m[0][-7:]) and all(m[-1][:7]):
+            break
+    else:
+        return ""
+    mask = int("".join(str(int(m[8][x])) for x in (2, 3, 4)), 2) ^ 5
+    flips = [lambda x, y: (x + y) % 2, lambda x, y: y % 2, lambda x, y: x % 3, lambda x, y: (x + y) % 3, lambda x, y: (y // 2 + x // 3) % 2,
+             lambda x, y: x * y % 2 + x * y % 3, lambda x, y: (x * y % 2 + x * y % 3) % 2, lambda x, y: ((x + y) % 2 + x * y % 3) % 2]
+
+    def fixed(x, y):
+        return (x < 9 and y < 9) or (x >= n - 8 and y < 9) or (x < 9 and y >= n - 8) or x == 6 or y == 6 or (n > 21 and n - 9 <= x < n - 4 and n - 9 <= y < n - 4)
+
+    bits, up, right = "", True, n - 1
+    while right > 0:
+        for i in range(n):
+            y = n - 1 - i if up else i
+            bits += "".join(str(int(m[y][x] ^ (flips[mask](x, y) == 0))) for x in (right, right - 1) if not fixed(x, y))
+        up, right = not up, 5 if right == 8 else right - 2
+    words = [int(bits[i:i + 8], 2) for i in range(0, len(bits) - 7, 8)]
+    blocks, each = {21: (1, 16), 25: (1, 28), 29: (1, 44), 33: (2, 32), 37: (2, 43), 41: (4, 27)}[n]
+    data = "".join(f"{words[i * blocks + b]:08b}" for b in range(blocks) for i in range(each))
+    size_ = int(data[4:12], 2)
+    return bytes(int(data[12 + 8 * i:20 + 8 * i], 2) for i in range(size_)).decode("latin-1")
+
+
+def ask_phone(port, path, cookie="", body=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST" if body else "GET", path, body, {"Cookie": cookie} if cookie else {})
+    r = c.getresponse()
+    return r, r.read()
+
+
+def phone(desk):
+    """The phone page beside a stand-in rig: off until it's turned on, on this laptop alone, one code for one phone."""
+    c = life.Case("phone")
+    plug(c)
+    try:
+        m = Mood(desk, "phone", "open=phone", case=c, made_up=False)
+        ok("the phone page opens, off", m.until("rig live", 15) and m.until("at phone |", 3) and scan(desk) == "", m.at())
+        time.sleep(0.4)
+        desk.picture("phone-off")
+        desk.click(*PHONE_ON)
+        url = ""
+        for _ in range(60):
+            time.sleep(0.1)
+            url = scan(desk)
+            if url:
+                break
+        port = int(url.split(":")[2].split("/")[0]) if url.startswith("http://127.0.0.1:") else 0
+        ok("the code on the screen can be read", port > 0 and re.fullmatch(r"http://127\.0\.0\.1:\d+/\?c=[0-9a-f]{32}", url))
+        if not port:
+            return
+        heard = [x.split()[1] for x in Path("/proc/net/tcp").read_text().splitlines()[1:] if x.split()[3] == "0A" and x.split()[1].endswith(f":{port:04X}")]
+        ok("it listens on this laptop alone", heard == [f"0100007F:{port:04X}"], str(heard))
+        ok("nobody comes in without the code", ask_phone(port, "/")[0].status == 403 and ask_phone(port, "/api/state?t=paired")[0].status == 403)
+        code = url.split("127.0.0.1")[1].split("/", 1)[1]
+        r, _ = ask_phone(port, "/" + code)
+        me = r.getheader("Set-Cookie", "").split(";")[0]
+        ok("one scan lets one phone in", r.status == 303 and me and ask_phone(port, "/?t=paired", me)[0].status == 200)
+        ok("a second phone needs another code", ask_phone(port, "/" + code)[0].status == 403)
+        time.sleep(0.5)
+        ok("and the screen has it", scan(desk) not in ("", url))
+        state = json.loads(ask_phone(port, "/api/state?t=paired", me)[1])
+        ok("the phone sees the rig and the board", state["live"] and len(state["play"]["banks"]) > 3 and state["play"]["banks"][0]["sw"], str(state)[:200])
+        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "pitch", "arg": "-1"}')[1])
+        ok("what isn't on its list is refused", not said["ok"] and said["error"])
+        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "press", "arg": "1:1"}')[1])
+        ok("nor does it say it pressed a switch", not said["ok"])
+        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "click", "arg": "on"}')[1])
+        ok("Practice's own presses go through", said["ok"], str(said))
+        ok("no pitch moved", " pitch " not in c.log(), "")
+        desk.picture("phone-on")
+        desk.click(*PHONE_ON)
+        time.sleep(1.0)
+        ok("off: no code, no server", scan(desk) == "" and not any(x.split()[1].endswith(f":{port:04X}") and x.split()[3] == "0A" for x in Path("/proc/net/tcp").read_text().splitlines()[1:]))
+        words = m.log.read_text() + c.log()
+        ok("neither the code nor the address is in a log", code[3:] not in words and f":{port}" not in words)
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def program(case, name, text):
+    """A stand-in on the case's PATH, before the real one."""
+    f = case.dir / "bin" / name
+    f.write_text("#!/bin/sh\n" + text)
+    f.chmod(0o755)
+
+
+# Claude, git and gh of a made-up kind: they write down what they're asked, and an agent ends when the case says so
+CLAUDE = """echo "claude $TONE3000_NO_LIVE $PWD" >>"$LIFE_DIR/said"
+echo $$ >"$LIFE_DIR/agent"
+while [ "$1" != --add-dir ]; do shift; done
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Listening to the record."}]}}'
+while [ ! -e "$LIFE_DIR/enough" ]; do sleep 0.1; done
+echo '{"summary":"A glassy clean","pr_url":"https://example.com/pull/7","pr_number":7,"bank":3,"switch":5}' >"$2/result.json"
+echo '{"type":"result","is_error":false,"duration_ms":61000,"total_cost_usd":1.25}'
+"""
+GIT = """echo "git $*" >>"$LIFE_DIR/said"
+case "$1 $2" in
+  "rev-parse --git-common-dir") echo "$LIFE_DIR/repo/.git";;
+  "worktree add") mkdir -p "$6";;
+  "worktree remove") rm -r "$4";;
+esac
+"""
+GH = """echo "gh $*" >>"$LIFE_DIR/said"
+[ "$2" = view ] && echo 0123456789abcdef
+exit 0
+"""
+
+
+def vibe(desk):
+    """A build from its words to the PR, with stand-ins for Claude, git and gh. It outlives the window."""
+    c = life.Case("vibe")
+    plug(c)
+    try:
+        (c.dir / "repo/.git").mkdir(parents=True)
+        for name, text in (("claude", CLAUDE), ("git", GIT), ("gh", GH)):
+            program(c, name, text)
+
+        def said():
+            f = c.dir / "said"
+            return f.read_text() if f.exists() else ""
+
+        m = Mood(desk, "vibe", "open=vibe", case=c, made_up=False)
+        ok("Vibe opens beside a live rig", m.until("rig live", 15) and m.until("at tone/vibe |", 3), m.at())
+        time.sleep(0.5)
+        desk.picture("vibe-empty")
+        desk.click(*VIBE_FIELD)
+        time.sleep(0.2)
+        subprocess.run(["wtype", "-s", "80", "-d", "15", "a glassy clean for the verse"], env=desk.env, check=True)
+        time.sleep(0.3)
+        desk.key("ctrl", "Return")
+        c.wait("the agent starts", lambda: (c.dir / "agent").exists(), 8)
+        agent = int((c.dir / "agent").read_text())
+        time.sleep(1.8)
+        desk.picture("vibe-building")
+        ok("its worktree comes off origin/main", "git fetch -q origin main\n" in said() and "origin/main" in said())
+        ok("the agent works in it, and can't reach the live rig", f"claude 1 {c.dir}/repo/.claude/worktrees/vibe-" in said(), said())
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
+        ok("the build goes on", Path(f"/proc/{agent}").exists())
+        (c.dir / "enough").touch()
+        c.wait("the build ends", lambda: not Path(f"/proc/{agent}").exists(), 5)
+        m = Mood(desk, "vibe-after", "open=vibe", case=c, made_up=False)
+        ok("the next window finds it", m.until("rig live", 15) and m.until("at tone/vibe |", 3))
+        time.sleep(1.5)
+        desk.picture("vibe-done")
+        ok("nothing went in by itself", "gh " not in said(), said())
+        desk.click(*VIBE_INSTALL)
+        c.wait("one press merges its PR", lambda: "gh pr merge 7 --squash --delete-branch" in said(), 5)
+        c.wait("history has it", lambda: any("Installed: a glassy clean" in f.read_text() for f in c.dir.rglob("meta.json")), 5)
+        ok("it was merged once", said().count("gh pr merge") == 1)
+        time.sleep(1)
+        m.p.terminate()
+        m.ends(15)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def library(c):
+    """A made-up song with two Sections in the case's home, Practice on the second. -> its id"""
+    wav = c.dir / "in.flac"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=196:duration=30,volume='0.2+0.8*mod(t,1)':eval=frame", "-metadata",
+                    "title=Made-up Song", "-metadata", "artist=Nobody", str(wav)], check=True)
+
+    def ask(do, **more):
+        r = subprocess.run([str(APP), "songs", "one", str(BLOOD.parent), json.dumps({"do": do, **more})], env=c.env | {"SHORTS_NO_WORKER": "1"}, capture_output=True, text=True, check=True)
+        r = json.loads(r.stdout)
+        assert not r["error"], r
+        return r
+
+    song = ask("add", path=str(wav))["song"]["id"]
+    for name, first, end in (("Intro", 2.0, 8.0), ("Riff", 12.0, 20.0)):
+        last = ask("save", song=song, edit={"id": "", "name": name, "cue": first - 1, "first_note": first, "end": end, "remove": "guitar", "bpm": 120})["section"]["id"]
+    ask("practice", section=last)
+    return last
+
+
+def section(desk):
+    """The Section editor on a made-up song: it opens on Practice's Section, and a moved marker is in the file once it's saved."""
+    c = life.Case("section")
+    plug(c)
+    try:
+        last = library(c)
+        file = next(f for f in c.dir.rglob(f"sections/{last}.json"))
+        before = json.loads(file.read_text())
+        m = Mood(desk, "section", "open=section", case=c, made_up=False)
+        ok("the Section editor opens beside a live rig", m.until("rig live", 15) and m.until("at section |", 3), m.at())
+        time.sleep(2.5)
+        desk.picture("section-live")
+        desk.click(*SECTION_LATER)
+        time.sleep(0.2)
+        ok("a marker that moved isn't saved yet", json.loads(file.read_text()) == before)
+        desk.click(*SECTION_SAVE)
+        c.wait("Save writes it", lambda: json.loads(file.read_text()) != before, 5)
+        after = json.loads(file.read_text())
+        ok("the end is 0.1 s later, and nothing else moved", abs(after["end"] - before["end"] - 0.1) < 0.002 and after["name"] == "Riff" and after["cue"] == before["cue"], f"{before} {after}")
+        time.sleep(0.3)
+        desk.picture("section-saved")
+        ok("no pitch moved", " pitch " not in c.log())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+LIVE = ["", "learn", "learn-stage", "plan", "metronome", "studio", "notes", "section", "film", "takes", "pipeline", "cameras", "gig", "games", "tone", "gear", "vibe",
+        "guitars", "fcb", "search", "pitch", "setlist", "drops", "phone", "keys", "band", "history", "doctor", "setup"]
+
+
+def sheet(desk):
+    """Every live screen as the window draws it, a picture each, beside the stand-in rig and a made-up song: `only sheet`, or `only sheet_forge`."""
+    look = "forge" if MODE[-1:] == ["sheet_forge"] else "plain"
+    c = life.Case("sheet")
+    plug(c)
+    try:
+        library(c)
+        for name in LIVE:
+            m = Mood(desk, f"sheet-{name}", f"open={name or 'play'}", f"look={look}", case=c, made_up=False)
+            ok(f"{name or 'play'} opens beside a live rig", m.until("rig live", 15), m.at())
+            time.sleep(1.6)
+            desk.picture(f"sheet-{look}-{name or 'play'}")
+            m.p.terminate()
+            ok(f"{name or 'play'} ends", m.ends(15) != "killed")
+    finally:
+        c.close()
+
+
+sheet_forge = sheet
+
+
 def clicks(desk):
     """The board's switches clicked, beside the same presses on the pedal: the rig hears the same, once each."""
     c = life.Case("clicks")
@@ -518,6 +872,7 @@ def pitch(desk):
     """The owner's pitch shift, live: the stand-in rig's MIDI port hears it, then a scratch tone.csv and made-up presets have it. A
     preset change leaves it, and the next start comes up there."""
     c = life.Case("pitch")
+    plug(c)
     try:
         repo = files.copy(c.dir)
         files.python(c.dir, "make", HOME=str(c.dir))
@@ -564,6 +919,50 @@ def pitch(desk):
         ok("SIGTERM ends that too", m.ends(12) != "killed")
         c.wait("nothing is left", lambda: not left(c), 5)
         ok("the repo's own rigs/ are untouched", whole == {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()})
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def guitar(desk):
+    """A guitar calibrated live: its sound is a made-up take from a stand-in recorder, and the match reaches the stand-in rig."""
+    import numpy as np
+    sys.path[:0] = [str(BLOOD.parent), str(BLOOD / "golden/rigapp")]
+    import make_match as made
+    c = life.Case("guitar")
+    try:
+        repo = files.copy(c.dir)
+        take = made.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6)
+        (c.dir / "take.f32").write_bytes(made.play(take).astype("<f4").tobytes())
+        hush = {"seconds": 4.0, "hiss": 0.001, "seed": 9, "plucks": []}
+        (c.dir / "hush.f32").write_bytes(made.play(hush).astype("<f4").tobytes())
+        # the first listening hears the take, the second the muted strings
+        (c.dir / "recorder").write_text(f"#!/bin/sh\nif [ -e {c.dir}/heard ]; then cat {c.dir}/hush.f32; else touch {c.dir}/heard; cat {c.dir}/take.f32; fi\n")
+        (c.dir / "recorder").chmod(0o755)
+        c.env["GUITARMOOD_CAPTURE_SOURCE"] = str(c.dir / "recorder")
+        home = Path(c.env["HOME"]) / ".config/guitarmood/guitars"
+        m = Mood(desk, "guitar", "look=plain", "open=guitars", case=c, made_up=False, repo=repo)
+        ok("Guitars opens on the rig", m.until("at guitars |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        time.sleep(0.8)
+        desk.picture("guitar-before")
+        desk.click(128, 669)  # Match this guitar
+        time.sleep(1.5)
+        desk.picture("guitar-measured")
+        before = c.log()
+        desk.click(100, 671)  # Use level
+        time.sleep(1.2)
+        desk.picture("guitar-kept")
+        kept = json.loads((home / "jp70.json").read_text()) if (home / "jp70.json").exists() else {}
+        ok("the match is kept", kept.get("calibration", {}).get("quality") == "good", kept)
+        ok("and the rig has it", c.log()[len(before):].count(" midi ") >= 7 or "aseqsend" in c.log()[len(before):], c.log()[-300:])
+        desk.click(702, 345)  # Measure noise
+        time.sleep(1.0)
+        desk.picture("guitar-noise")
+        ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(12) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
         for w in c.wrong:
             ok(w, False)
     finally:
@@ -622,10 +1021,6 @@ def main():
         ok("the display has no screen", [o["name"] for o in json.loads(desk.tell("-t", "get_outputs"))] == ["HEADLESS-1"])
         if MODE[:1] == ["own"]:
             own(desk)
-        if MODE[:1] == ["covers"]:
-            covers(desk)
-        if MODE[:1] == ["clicks"]:
-            clicks(desk)
         for look in () if MODE else ("plain", "forge"):
             m = Mood(desk, look, f"look={look}")
             result[f"{look} opens after, s"] = round(m.until("at play |") or -1, 2)
@@ -645,18 +1040,35 @@ def main():
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
         if not MODE:
             places(desk)
+            practice(desk)
             real(desk)
             try_it(desk)
             rig(desk, result)
             pitch(desk)
             clicks(desk)
             covers(desk)
+            guitar(desk)
             own(desk)
+            doctor(desk)
+            phone(desk)
+            vibe(desk)
+            section(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")
     return 1 if wrong else 0
 
 
+def only(names):
+    """These cases by themselves: `window.py APP GUARD SCRATCH only phone doctor`."""
+    with Desk() as desk:
+        for x in names:
+            globals()[x](desk)
+    print(f"{checks} checks, {len(wrong)} wrong")
+    return 1 if wrong else 0
+
+
 if __name__ == "__main__":
+    if MODE[:1] == ["only"]:
+        sys.exit(only(MODE[1:]))
     sys.exit(opens() if MODE[:1] == ["opens"] else main())

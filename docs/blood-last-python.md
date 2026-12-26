@@ -24,11 +24,11 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `youtube.py` | Sign-in, status, upload | `filming/youtube.blood` against a stand-in (golden/filming/youtube_fake.py) | Real requests, and all of `auth` and `setup-help` | sign-in: here |
 | `studio.py`, `tabs.py`, `notes.py` | Songs, Backings, tabs, corrections | `guitarmood songs` (golden/songwork/check.py), `tabs/`, `listen/` | Nothing but the two models below | done |
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
-| `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py) | The recorders in the rooms | blood-all, blood-live-rig |
-| `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py) | Reading the system, doing the fixes | blood-live-rig |
-| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py) | The rooms | blood-live-rig |
+| `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
+| `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the doctor's room (`app/doctor.blood`) | A real laptop's faults | done |
+| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | Connecting TONE3000 from Vibe | here |
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its buttons aren't joined to the commands below | here |
-| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py) | Nothing in the app starts it; its actions and the Takes' phone copies | blood-live-rig |
+| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room, on this laptop's own address only | Opening it to the Wi-Fi; pressing a switch, filming and Takes from the phone | here |
 | `history.py` | Undo | files and cells (pedal/golden/make_files.py) | Taking an installed tone back; the app says "isn't connected" | here |
 | `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; the board and the setlist show what's on the disk (golden/app/window.py covers) | The downloads, and a song's own cover from its file | here |
 | `theme.py` | The desktop's colors, followed live | `shell/theme.blood` (golden/shell/make_shell.py) | Nothing reads it: the window has its own two palettes | owner |
@@ -52,8 +52,8 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 
 ## Can go
 
-- With the switch: `biasfx2.py` with its step in `bootstrap.sh`, `blood_router.py`, `rig_host.py`, `coach_worker.py`, `quiet.py`, `guitarmood/tests`, the layout audit, `guitarmood-host/`
-  and `blood/window`'s Qt bridge, `rig-host/export.py`.
+- With the switch: `biasfx2.py` with its step in `bootstrap.sh`, `blood_router.py`, `rig_host.py`, `coach_worker.py`, `quiet.py`, `guitarmood/tests`, the layout audit,
+  `rig-host/export.py`.
 - `rigsim_validate.py`: a one-off check of rigsim against recordings (its numbers are in the notebook).
 - `rig.py syx` without `--universal`, `send --legacy`: the old layout for the pedal, which AGENTS.md forbids sending.
 

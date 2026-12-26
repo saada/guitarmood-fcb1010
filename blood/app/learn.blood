@@ -34,6 +34,9 @@ pub struct LearnRoom {
     sounds: Map<str, str> = Map.new()
     cues: bool = true
     engine: str = "", watches: u64 = 0
+    /// The page is made up, and so is who plays (learn_made.blood).
+    made: bool = false
+    player: Option<Made> = .None
 }
 
 /// The clicker, as qtractor_rig.py names it.
@@ -63,6 +66,7 @@ priv fn plays_now(line: str) -> bool { line == "play" || line == "go" || line.st
 
 /// One line for the program, now or once it runs.
 priv fn LearnRoom.send(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
+    if r.pretends(here) { return r.made_line(line, here) }
     if !here.rig && plays_now(line) { return [.Say("Practice plays through the rig: start it first")] }
     if r.up { return [.Tell { key: r.serve_key(), text: "$line\n" }] }
     r.asked.push(line.clone())
@@ -71,6 +75,7 @@ priv fn LearnRoom.send(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
 
 /// Reads again what the screens show. One at a time.
 priv fn LearnRoom.fresh(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    if r.pretends(here) { return r.made_look(here) }
     if r.looking {
         r.stale = true
         return []
@@ -84,6 +89,7 @@ priv fn LearnRoom.fresh(mut r: LearnRoom, here: Here) -> Vec<Act> {
 
 priv fn LearnRoom.shown(mut r: LearnRoom, here: Here) -> Vec<Act> {
     let out = r.fresh(here)
+    if r.pretends(here) { return out }
     out.push(.Read { key: "live", path: shorts(here, "live-state.json") })
     if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
     out
@@ -100,12 +106,19 @@ pub fn LearnRoom.practice(mut r: LearnRoom, section: str, bars: Option<(i64, i64
 pub fn LearnRoom.stop(mut r: LearnRoom, here: Here) -> Vec<Act> { if r.on { r.send("stop", here) } else { [] } }
 
 /// The shell's own words for Practice (`shell.nav.Do.Shorts`).
-pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> { r.send(if arg == "" { action.clone() } else { "$action $arg" }, here) }
+pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> {
+    // the phone's: read what the screens show, without a page
+    if action == "look" { return r.fresh(here) }
+    r.send(if arg == "" { action.clone() } else { "$action $arg" }, here)
+}
 
 // ---------------------------------------------------------------- what Practice says
 
 priv fn LearnRoom.told(mut r: LearnRoom, text: str, here: Here) -> Vec<Act> {
-    let t = std.json.decode<practice.Told>(text) catch { _ => return [] }
+    r.tells(std.json.decode<practice.Told>(text) catch { _ => return [] }, here)
+}
+
+fn LearnRoom.tells(mut r: LearnRoom, t: practice.Told, here: Here) -> Vec<Act> {
     let out: Vec<Act> = []
     if t.say is .Some(words) {
         r.said = words.clone()
@@ -141,7 +154,7 @@ priv fn LearnRoom.each(mut r: LearnRoom, f: (mut screens.learn.Practice) -> ()) 
 }
 
 /// The page from what was read last.
-priv fn LearnRoom.rewrite(mut r: LearnRoom) {
+fn LearnRoom.rewrite(mut r: LearnRoom) {
     let .Some(l) = r.look.clone() else { return }
     let next = screens.learn.Practice.new(l.coach.clone(), l.plan.clone(), r.wall, r.said)
     next.playing = r.on
@@ -185,6 +198,11 @@ priv fn LearnRoom.road_of(mut r: LearnRoom, over: practice.Loop, here: Here) -> 
     r.road_for = over.key.clone()
     r.road = .None
     r.live = .None
+    if r.pretends(here) {
+        if r.player is .Some(m) { r.road = .Some(m.road()) }
+        r.lay(here)
+        return []
+    }
     let words: Vec<str> = ["road"]
     if here.rig { words.push("${r.rig_pitch}") }
     [.Run { key: "road", argv: practice_part(here, words), folder: "", limit_ms: 60000 }]
@@ -211,6 +229,7 @@ priv fn LearnRoom.listen(mut r: LearnRoom, here: Here) -> Vec<Act> {
     r.numbers = false
     let j = learning.live_screen.State.new(as_dict(r.live_kept), here.quantum, .None)
     r.judge = .Some(move j)
+    if r.pretends(here) { return r.judged(.Start, here) }
     if !here.rig { return [] }
     // rigd may have come after the page did
     let out: Vec<Act> = [.Read { key: "state", path: here.state.clone() }]
@@ -231,7 +250,7 @@ priv fn LearnRoom.quiet(mut r: LearnRoom, here: Here) -> Vec<Act> {
     out
 }
 
-priv fn LearnRoom.judged(mut r: LearnRoom, m: learning.live_screen.Msg, here: Here) -> Vec<Act> { r.judged_at(m, here.now, here) }
+fn LearnRoom.judged(mut r: LearnRoom, m: learning.live_screen.Msg, here: Here) -> Vec<Act> { r.judged_at(m, here.now, here) }
 
 priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f64, here: Here) -> Vec<Act> {
     let held = std.mem.replace(mut r.judge, .None)
@@ -249,7 +268,14 @@ priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f
     r.judge = .Some(move s)
     if level != r.level && r.road is .Some(_) { r.lay(here) }
     let out: Vec<Act> = []
+    let made = r.pretends(here)
     for e in asked {
+        // the made-up player is heard without a socket, and nothing is kept
+        if made && e is .Listen(_) | .Tell(_) | .Unlisten { continue }
+        if made && e is .Save(text) {
+            r.live_kept = text.clone()
+            continue
+        }
         match e {
             .Listen(line) => {
                 r.hears += 1
@@ -272,6 +298,7 @@ priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f
                     x.on(e, bars, .None)
                     r.live = .Some(move x)
                 }
+                if made { for a in r.made_heard(e, here) { out.push(a.clone()) } }
             }
             .PausePlayer => for a in r.send("pause", here) { out.push(a.clone()) },
             .ResumePlayer => if r.on { for a in r.send("resume", here) { out.push(a.clone()) } },
@@ -294,7 +321,7 @@ priv fn LearnRoom.waited(mut r: LearnRoom, waits: bool, stands: bool) {
 
 // ---------------------------------------------------------------- the metronome
 
-priv fn LearnRoom.clicked(mut r: LearnRoom, m: learning.metronome.Msg, at: f64, here: Here) -> Vec<Act> {
+fn LearnRoom.clicked(mut r: LearnRoom, m: learning.metronome.Msg, at: f64, here: Here) -> Vec<Act> {
     let held = std.mem.replace(mut r.click, .None)
     let .Some(s) = move held else { return [] }
     let asked = learning.metronome.on(mut s, m, at)
@@ -352,7 +379,19 @@ pub fn LearnRoom.day_on(mut r: LearnRoom, m: learning.session_screen.Msg, here: 
     if !s.counting() && counted { out.push(.Forget { key: "countdown" }) }
     if s.poll_ms() is .Some(ms) && (!polled || m is .Jobs { .. }) { out.push(.After { key: "queue", ms }) }
     r.day = .Some(move s)
+    let made = r.pretends(here)
     for e in asked {
+        // no queue, and no pedal to watch
+        if made && e is .WakeQueue | .WatchPedal { continue }
+        if made && e is .ReadJobs {
+            for a in r.day_on(.Jobs { jobs: [], broken: [] }, here) { out.push(a.clone()) }
+            continue
+        }
+        if made && e is .MakeRecap {
+            let d = r.made_day(here)
+            for a in r.day_is(d, true, here) { out.push(a.clone()) }
+            continue
+        }
         match e {
             .BeforeStop => for a in r.stop(here) { out.push(a.clone()) },
             // without the rig there's nothing to close
@@ -382,10 +421,14 @@ pub fn LearnRoom.engine_is(mut r: LearnRoom, engine: str, detail: str, here: Her
 
 priv fn LearnRoom.day_came(mut r: LearnRoom, text: str, whole: bool, here: Here) -> Vec<Act> {
     let d = std.json.decode<practice.Day>(text) catch { _ => return if whole { r.day_on(.Recapped(.Failed("No recap: today's passes can't be read")), here) } else { [] } }
+    r.day_is(d, whole, here)
+}
+
+priv fn LearnRoom.day_is(mut r: LearnRoom, d: practice.Day, whole: bool, here: Here) -> Vec<Act> {
     let out = r.day_on(.Jobs { jobs: d.jobs.clone(), broken: d.broken.clone() }, here)
     if !whole { return out }
     let recap: learning.session_screen.Recap = if d.recap is .Some(x) { .Today { head: d.head.clone(), practice: x.clone() } } else { .Failed("No recap: ${d.error}") }
-    r.day_got = d
+    r.day_got = d.clone()
     for a in r.day_on(.Recapped(recap), here) { out.push(a.clone()) }
     out
 }
@@ -450,7 +493,7 @@ pub fn LearnRoom.ask(mut r: LearnRoom, a: screens.learn.Ask, here: Here) -> Vec<
         .Plan { what } => {
             let out = r.send("plan $what", here)
             // it plays on Practice's own page
-            if here.rig && what != "stop" { out.push(.Go(.Open { name: "learn-stage" })) }
+            if (here.rig || r.made) && what != "stop" { out.push(.Go(.Open { name: "learn-stage" })) }
             out
         }
         .Level { n } => r.judged(.Level { level: n, key: if r.over is .Some(o) { .Some(o.key.clone()) } else { .None } }, here),
@@ -561,6 +604,7 @@ pub fn LearnRoom.hear(mut r: LearnRoom, h: Heard, here: Here) -> Vec<Act> {
             r.rig_pitch = v.int_at("pitch") ?? 0
             r.judged(.Host { rigd: r.ears != "" }, here)
         }
+        .Fired { key: "made" } => r.made_poll(here),
         .Fired { key: "countdown" } => r.day_on(.Count, here),
         .Fired { key: "queue" } => [.Run { key: "jobs", argv: practice_part(here, ["day", "queue"]), folder: "", limit_ms: 20000 }],
         .Ended { key: "look", code, err } => {
@@ -646,10 +690,21 @@ pub fn LearnRoom.draw_metronome(r: LearnRoom, t: drawing.Theme, mut v: ui.View<s
 
 pub fn LearnRoom.missing(r: LearnRoom) -> str { if r.page.is_some() { "" } else if r.said != "" { r.said.clone() } else { "Reading your Sections" } }
 
+/// For the checks: what plays, and how many passes are in the book.
+pub fn LearnRoom.state(r: LearnRoom) -> str {
+    let does = if !r.on { "off" } else if r.judge is .Some(j) && j.stands() { "stands" } else { "plays" }
+    let n = if r.page is .Some(p) { p.coach.passes.len() } else { 0 }
+    "$does ${n} passes, plan ${if r.plan is .Some(p) { p.st.state } else { "none" }}, card ${if r.live is .Some(x) { x.result.is_some() } else { false }}"
+}
+
+/// The page is up and has no Section to show.
+pub fn LearnRoom.bare(r: LearnRoom) -> bool { if r.page is .Some(p) { p.coach.speed.is_none() } else { true } }
+
 pub fn LearnRoom.click_known(r: LearnRoom) -> bool { r.click.is_some() }
 
-/// Made-up content, for the pictures.
+/// Made-up content, for the pictures and for looking around. The page and the plan come when it's on the screen.
 pub fn LearnRoom.made_up(mut r: LearnRoom) {
+    r.made = true
     try {
         r.page = .Some(screens.learn.made_practice("")?)
         r.plan = .Some(screens.learn.Plan { st: screens.learn.made_status("ready")?, now: 1.0e9 })

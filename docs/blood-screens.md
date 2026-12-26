@@ -145,6 +145,7 @@ over any page while `BannerRoom.page` has a finding.
 - **`here`** has the paths, the time, the board (`here.desk`) and `here.rig`. While `here.rig` is false nothing may reach the rig, a camera or the network.
 - **Made-up content** (`guitarmood window made-up=1`) goes in `Rooms.made_up`; the real one comes with `Shown(true)`.
 - **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
+- **Guitars listens with `guitarmood guitar listen`** (`app/guitar_work.blood`), a program of its own that holds the take until the owner keeps it. `golden/app/guitar.py` compares it with today's on made-up takes.
 - **The rig's screens ask `rigwork`** (`blood/rigwork`, "guitarmood rigwork HOME REPO VERB"): one small job on files, one line of JSON back. Guitars, Find,
   Learn's home, the band's levels, the dropouts and the pedal's setup are live. Not yet: listening to a guitar, sending a new match to the running rig, today's
   plan, and the pedal's upload, which is a dry run that says how much it would send.
@@ -174,6 +175,23 @@ no rig. `golden/app/window.py` checks the real window on a display of its own; `
 
 **The graphics card.** The app uses the built-in one unless `~/.config/guitarmood/gpu` says `any` (or `gpu=any`). The board is on the display 0.27 s
 after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s when the NVIDIA card has to wake up.
+
+### The doctor, practice, the phone, Vibe and the Section editor
+
+- **Doctor** (`app/banner.blood`, `guitarmood doctor`). Once a second it looks at the engine, rigd's process and `pw-top`; the interface, the
+  links and the mixer are read more seldom. The light is in the top bar on every page, and the banner is only for what stops the sound. It
+  fixes something only on a press. Not looked at yet: heat and busy programs, the disk, TONE3000's log, and silence while playing.
+- **Practice** starts with one act: `.Practice { section, bars }`. The plan's buttons are `.Shorts { action: "plan", arg }`, because the plan
+  runs in Practice's own program.
+- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). `PHONE_HOST` is 127.0.0.1, so no phone reaches it yet. Opening it to
+  the Wi-Fi is a decision for the day GuitarMood moves over. The address holds a one-use code: it goes to the screen, never to a log. A phone
+  sees Practice, the plan and the board. It can't press switches, film, change the tone or see Takes yet, and it says so when asked.
+- **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connecting TONE3000 stays in
+  Python: only tone3000.py may touch the sign-in, and it has no command for it.
+- **Section editor** (`app/section.blood`) is Studio's room with another page, so there is one way to read, play and save a Section.
+
+`golden/app/window.py APP GUARD SCRATCH only NAME...` runs single cases, and `only sheet` or `only sheet_forge` takes a picture of every live
+screen.
 
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:

@@ -146,7 +146,9 @@ class Helper(Python):
         qr.start_router = started
         self.t = threading.Thread(target=qr.helper, daemon=True)
         self.t.start()
-        time.sleep(0.5)
+        end = time.monotonic() + 10  # a busy laptop takes its time
+        while not hasattr(self, "r") and time.monotonic() < end:
+            time.sleep(0.05)
         self.r.ready.wait(5)
         self.after()
 

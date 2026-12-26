@@ -1,11 +1,11 @@
-"""What the golden makers and replays of blood/window share: the built library behind ctypes, called as the host calls it, and
+"""What the golden makers and replays of blood/window share: the built library behind ctypes, called over its C functions, and
 a folder's files as data."""
 import ctypes
 import json
 
 
 class Bridge:
-    """One bridge of LIB, its state kept between calls as guitarmood-host does."""
+    """One bridge of LIB, its state kept between calls by the caller."""
 
     def __init__(self, path, name):
         self.lib, self.name, self.state = ctypes.CDLL(path), name, b""

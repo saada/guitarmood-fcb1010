@@ -34,7 +34,7 @@ the last bar until it's done. Said before it ran:
 (Those places count from the first note that's due, and the player links itself to the ear: `late` and `edges` found that the
 test's own late link and the 50 ms poll put a sound at a recording's start on either side.)
 
-    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching   (see check_session.sh)
+    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching|seam   (see check_session.sh)
 """
 import json
 import os
@@ -747,6 +747,94 @@ def switching():
     ok(sounds == ["7 1 2 - Made Up"], f"switch: the presets {sounds}")
     ok(not any("-3" in json.dumps(d) for d in s.got if "at" not in d), "switch: a pitch is named")
     print(f"switch: {b}; sections {[q['section'] for q in y]}")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
+
+
+def seam():
+    """The metronome beside the real mpv, as the window has them: `practice serve`'s news into `learning.bench follow`, its lines into `rigd metronome`.
+    The record's own ticks and the clicks go into two channels of one recording, so their distance doesn't depend on any clock.
+    Said before it ran: a loop of 40 s at 100 % for five minutes (SEAM_S); every tick has one click and none is alone; the clicks are the ticks' accents;
+    each is less than 5 ms from its tick; the last minute's mean is less than 1 ms from the first's."""
+    import metronome
+    import practice_coach as pc
+    seconds, speed = float(os.environ.get("SEAM_S", 300)), float(os.environ.get("SEAM_SPEED", 1.0))
+    beat, first, end = .4137, 4, 100
+    beats = [round(beat * k, 4) for k in range(end + 9)]
+    y = np.zeros((int((beats[-1] + 1) * SR), 2))
+    t = np.arange(len(y)) / SR
+    y[:, 1] = sum(np.sin(2 * np.pi * f * t + f) for f in (82.4, 123.5, 164.8, 247.1)) * .002  # a bed, so the player has music between them
+    for k, b in enumerate(beats):
+        x = metronome.hit("click", k % 4 == 0, SR) * 1.5
+        i = int(round(b * SR))
+        y[i:i + len(x), 1] += x[:len(y) - i]
+    home = DIR / "seam"
+    (home / "sections").mkdir(parents=True)
+    (home / "grids").mkdir()
+    rec = home / "ticks.wav"
+    with wave.open(str(rec), "wb") as w:
+        w.setparams((2, 2, SR, 0, "NONE", ""))
+        w.writeframes((y * 32767).astype("<i2").tobytes())
+    s = {"name": "Ticks", "record": str(rec), "cue": beats[first - 4], "first_note": beats[first], "end": beats[end]}
+    (home / "section.json").write_text(json.dumps(s))
+    pc._grid_file(s, home / "grids").write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": s["first_note"], "steady": True}))
+    (home / "practice-state.json").write_text(json.dumps({"click": "on", "click_sound": "click", "speeds": {f"{rec}|{s['cue']:.3f}|{s['end']:.3f}": speed}}))
+    (home / "audio.json").write_text(json.dumps({"guitar": ["sleep", "9999"], "args": [a.replace("Nowhere", "(Nowhere:playback_FL|Both:input_1)") for a in AO[0]], "env": [f"{k}={v}" for k, v in AO[1].items()]}))
+    env = {**os.environ, "SHORTS_SECTION": str(home / "section.json")}
+    sounds = subprocess.run([os.environ["APP"], "practice", ".", "click", "click"], env=env, capture_output=True, text=True, check=True).stdout.strip().split("\t")
+    raw = home / "both.raw"
+    both = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "jack", "-channels", "2", "-i", "Both", "-f", "f32le", str(raw)], env={**os.environ, "PIPEWIRE_QUANTUM": "512/48000"})
+    time.sleep(1)
+    serve = subprocess.Popen([os.environ["APP"], "practice", str(Path(__file__).resolve().parents[3]), "serve", "512", str(DIR / "seam.sock"), str(home / "audio.json")],
+                             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    follow = subprocess.Popen([os.environ["BENCH"], "follow", sounds[1], sounds[2]], stdin=serve.stdout, stdout=subprocess.PIPE)
+    click = subprocess.Popen([os.environ["RIGD"], "metronome", "Both:input_2", "Nowhere:playback_FR"], stdin=follow.stdout, stdout=subprocess.DEVNULL, env={**os.environ, "PIPEWIRE_QUANTUM": "512/48000"})
+    serve.stdin.write(b"go\n"), serve.stdin.flush()
+    load = []
+    until = time.monotonic() + seconds + 4
+    while time.monotonic() < until:
+        time.sleep(5)
+        load.append(os.getloadavg()[0])
+    both.terminate(), both.wait(5)
+    serve.stdin.close()
+    for p in (serve, follow, click):
+        p.wait(8)
+    z = np.fromfile(raw, "<f4")
+    z = np.abs(z[:len(z) // 2 * 2].reshape(-1, 2))
+
+    def hits(x):
+        """Each hit: when it passes 30 % of its own peak, and that peak."""
+        out, i = [], 0
+        hot = np.flatnonzero(x > .04)
+        while len(hot):
+            i = hot[0]
+            peak = x[i:i + 1400].max()
+            out.append(((i + int(np.argmax(x[i:i + 1400] > .3 * peak))) / SR, peak))
+            hot = hot[hot > i + int(.15 * SR)]
+        return out
+    ticks, clicks = hits(z[:, 0]), hits(z[:, 1])
+    a, c = np.array([x[0] for x in ticks]), np.array([x[0] for x in clicks])
+    if not len(a) or not len(c):
+        print(f"seam: {len(a)} ticks and {len(c)} clicks recorded")
+        return 1
+    keep = (a > c[0] - .05) & (a < min(a[-1], c[-1]) - .01)
+    near_ = np.abs(a[:, None] - c[None, :]).argmin(1)
+    off = 1000 * (c[near_] - a)
+    lost, alone = int((np.abs(off[keep]) > 100).sum()), int((np.abs(c[:, None] - a[None, :]).min(1) > .1).sum())
+    pairs = keep & (np.abs(off) <= 100)
+    d, at = off[pairs], a[pairs] - a[pairs][0]
+    strong = lambda v: np.array(v) > (min(v) + max(v)) / 2
+    accents = int((strong([x[1] for x in ticks])[pairs] != strong([x[1] for x in clicks])[near_[pairs]]).sum())
+    drift = d[at > at[-1] - 60].mean() - d[at < 60].mean()
+    gaps = np.flatnonzero(np.abs(np.diff(a) * speed - beat) > .003)
+    print(f"seam: {len(d)} ticks over {at[-1]:.0f} s at {speed}, {len(gaps)} places where the record's own gap is over 3 ms off, load {min(load):.1f} to {max(load):.1f}")
+    print(f"seam: off {d.mean():+.2f} ms on average, {np.abs(d).max():.2f} at most, 95 % within {np.quantile(np.abs(d), .95):.2f}; drift {drift:+.3f} ms; {lost} lost, {alone} alone, {accents} accents wrong")
+    print("seam: the farthest, s and ms:", [(round(float(at[i]), 1), round(float(d[i]), 2)) for i in np.argsort(-np.abs(d))[:8]])
+    ok(at[-1] > seconds - 15, f"seam: only {at[-1]:.0f} s")
+    ok(lost == alone == 0, "seam: a tick without its click, or a click without a tick")
+    ok(accents == 0, "seam: the accents")
+    ok(np.abs(d).max() < 5, f"seam: {(np.abs(d) >= 5).sum()} clicks are 5 ms or more off")
+    ok(abs(drift) < 1, "seam: drift")
     print(f"{checked} checks, {bad} wrong")
     return 1 if bad else 0
 

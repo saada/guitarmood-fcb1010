@@ -74,14 +74,6 @@ fn Turn.answer(move t: Turn) -> Answer {
     Answer { reply: o.finish().encode(), state: t.state.clone() }
 }
 
-/// From a job: call `slot` on the Qt thread. -> false when it's time to stop.
-fn JobHost.post(h: JobHost, slot: str, args: Vec<std.json.Value>) -> bool needs { HostCalls } {
-    let line = std.bytes.of_str(call_of(slot, args).encode())
-    HostCalls.post(h.post, h.ctx, line) != 0
-}
-/// From a job: sleep. -> false when it's time to stop.
-fn JobHost.wait(h: JobHost, ms: u32) -> bool needs { HostCalls } { HostCalls.wait(h.wait, h.ctx, ms) != 0 }
-
 // ---- JSON
 
 fn string(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
@@ -219,7 +211,6 @@ pub shareable extern service Libc {
     fn localtime_r(@ptr t: [i64], mut out: Tm) -> u64 = "localtime_r"
     fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
     fn getrlimit(what: i32, @ptr mut out: [u64]) -> i32 = "getrlimit"
-    fn nanosleep(@ptr t: [i64], @ptr mut left: [i64]) -> i32 = "nanosleep"
 }
 
 /// Local clock parts of a Unix time.

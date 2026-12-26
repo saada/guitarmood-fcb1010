@@ -15,9 +15,9 @@
 /// It never reaches the rig, the pedal, a sound card or the network. A mistake is {"error": "..."}, and the exit is 1.
 namespace rigwork
 
-pub struct No { why: str }
+pub struct No { pub why: str }
 
-pub struct Place { home: str, repo: str }
+pub struct Place { pub home: str, pub repo: str }
 
 pub fn Place.config(p: Place) -> str { "${p.home}/.config/guitarmood" }
 pub fn Place.section(p: Place) -> str { "${p.home}/Music/fcb-rig/shorts/section.json" }
@@ -59,9 +59,9 @@ pub fn answer(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
 }
 
 /// The time of day: seconds since 1970, and here as 2026-01-31T09:05:07.
-pub struct Now { ns: i64, local: str }
+pub struct Now { pub ns: i64, pub local: str }
 
-priv fn now() -> Now needs { std.sys.Clock } fails { No } {
+pub fn now() -> Now needs { std.sys.Clock } fails { No } {
     let t = std.sys.Clock.wall()
     let off = std.sys.Clock.zone_offset(t) catch { std.sys.IoError { path, kind } => fail No { why: "$path: $kind" } }
     Now { ns: t.ns, local: presets.civil(t.ns / 1000000000 + off) }
