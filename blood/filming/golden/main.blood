@@ -616,7 +616,12 @@ priv fn of_board(b: Board) -> filming.py.Val needs { std.sys.Fs } fails { std.sy
 
 struct Count { checked: u64 = 0, wrong: u64 = 0 }
 
+/// Two runs at once would share the scratch folder, so the second waits.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.with_lock("$ROOT.lock", .Exclusive) { run_all()? }?
+}
+
+priv fn run_all() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let all = Count {}
     let by: Map<str, u64> = Map.new()
     let bad: Map<str, u64> = Map.new()
