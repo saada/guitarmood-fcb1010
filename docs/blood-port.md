@@ -201,6 +201,17 @@ That file is the only new Python this plan adds, and it goes in step 9.
 | **9. The window** | First the PySide6 bridges become Blood behind a thin C++ Qt program that shows the same QML. **GuitarMood's Python is gone.** Then, panel by panel, QML becomes Blood `ui` | The offscreen screenshots and the layout audit, before and after |
 | **10. The end** | Demucs, the leftover tests, `AGENTS.md` and the READMEs | No `.py` or `.rs` outside `experiments/` |
 
+**How the live judge hears, once Python goes:** only through rigd's ears (`rig-host/src/ears.rs`). `live_judge.py serve`, the
+detector GuitarMood falls back to when the host has no ears, isn't ported and goes with Python. So with Qtractor as the host,
+LEARN's live mode and its note highway can't hear the guitar. Scoring after a pass doesn't use the ears. In Blood,
+`learning.live_screen` takes the ears' lines as messages and says so when they're gone.
+
+**Deliberate differences in `blood/learning`:**
+- "can't read" messages for a Section's file say what to do (fix line 3, give read permission, mark it again in STUDIO)
+  instead of the system's own words.
+- A JSON file with `NaN` or `Infinity` in it is refused.
+- When rigd's ears go away, live mode says why and tries again each second. The Python stays silent.
+
 Step 7 can run beside 3 to 6, because it touches other files. Step 9 keeps QML first because that removes Python without
 redrawing 72 files, and because it leaves time for Blood's `ui` to grow. The C++ in between is small and temporary.
 
