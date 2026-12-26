@@ -67,12 +67,12 @@ def plan(packet):
 
 
 def strokes(beats):
-    """How the made-up player picks Pocket's beats: every 7th left out, every 5th 45 ms late. The ears hear what the player heard
+    """How the made-up player picks Pocket's beats: every 7th left out, every 5th 40 ms later than the rest, none near a limit. The ears hear what the player heard
     LEAD late already, so they're given the pick itself."""
     out = []
     for k, b in enumerate(x for x in beats if not x["count"]):
         if k % 7 != 3:
-            out.append((b["t"] + (0.045 if k % 5 == 4 else 0.005), 40))
+            out.append((b["t"] + (0.065 if k % 5 == 4 else 0.025), 40))
     return out
 
 
