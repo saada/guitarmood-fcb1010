@@ -1,0 +1,89 @@
+/// What Practice's screen shows of the coaching, read from the files: a port of `practice.py`'s `coach_status`, without the
+/// mixer (`panel.mixer`) and the clean rule's numbers.
+namespace learning.coach
+
+const HISTORY: u64 = 40
+const FIRST_SPEED: f64 = 0.5
+
+/// A scored pass as the log has it. `on_beat` is the share within 25 ms, and `bars` each bar's share of notes hit.
+@derive(std.Json)
+pub struct Done {
+    t: str = ""
+    speed: Option<f64> = .None
+    loop_bars: Option<learning.progress.LoopBars> = .None
+    score: Option<f64> = .None
+    clean: bool = false
+    hit: Option<i64> = .None
+    expected: Option<i64> = .None
+    extra: Option<i64> = .None
+    pitch_ok: Option<f64> = .None
+    on_beat: Option<f64> = .None
+    bars: Vec<Option<f64>> = []
+    best: str = ""
+}
+
+@derive(std.Json)
+pub struct WeakBar { bar: i64, miss: f64, ready: bool }
+
+/// `speed` is none without a Section. `need` is how many more passes the weak spots want.
+@derive(std.Json)
+pub struct Coach {
+    name: str = ""
+    hear: str = "song"
+    click: str = "off"
+    trainer: bool = false
+    hear_first: bool = false
+    guide: i64 = 0
+    speed: Option<f64> = .None
+    loop_bars: Option<learning.progress.LoopBars> = .None
+    /// Each bar's start, once the beat is found.
+    grid: bool = false
+    steady: bool = false
+    bars: Vec<f64> = []
+    /// Newest last.
+    passes: Vec<Done> = []
+    weak: Vec<WeakBar> = []
+    top: Vec<i64> = []
+    need: u64 = 0
+    drill: Option<learning.weak_spots.Drill> = .None
+}
+
+priv fn done(e: learning.json.Value) -> Done {
+    let bars: Vec<Option<f64>> = []
+    if e.get("bars") is .Some(.List(all)) { for b in all { bars.push(b.number_at("hit")) } }
+    Done {
+        t: e.text_at("t") ?? "", speed: e.number_at("speed"), loop_bars: if e.get("loop") is .Some(l) { l.pair() } else { .None }
+        score: e.number_at("score"), clean: e.truthy_at("clean"), hit: e.int_at("hit"), expected: e.int_at("expected"), extra: e.int_at("extra")
+        pitch_ok: e.number_at("pitch_ok"), on_beat: if e.get("timing") is .Some(t) { t.number_at("within_25ms") } else { .None }, bars, best: e.text_at("best") ?? ""
+    }
+}
+
+pub fn read(section_path: str) -> Coach needs { std.sys.Fs } {
+    let state = learning.practice_state.load(section_path)
+    let out = Coach {
+        hear: learning.practice_state.hearing(state), click: state.text_at("click") ?? "off", trainer: state.truthy_at("trainer"), hear_first: state.truthy_at("hear_first")
+        guide: state.int_at("guide") ?? 0
+    }
+    let s = learning.sections.load(section_path) catch { _ => return out }
+    let key = s.key()
+    out.name = s.name.clone()
+    out.guide = learning.practice_state.mix_levels(state, s).guitar
+    out.speed = .Some(if state.get("speeds") is .Some(all) { all.number_at(key) ?? FIRST_SPEED } else { FIRST_SPEED })
+    if state.get("loops") is .Some(all) && all.get(key) is .Some(l) { out.loop_bars = l.pair() }
+    let grid = learning.grid.cached(s, learning.grid.folder_of(section_path))
+    if grid is .Some(g) {
+        out.grid = true
+        out.steady = g.steady ?? false
+        for b in learning.practice.bars(g.downbeats, s.span()) { out.bars.push(learning.num.round_to(b, 3)) }
+    }
+    let w = learning.notes_files.of_section(s, grid, section_path)
+    for b in w.bars { out.weak.push(WeakBar { bar: b.bar, miss: b.miss, ready: b.ready }) }
+    out.top = w.top.clone()
+    out.need = w.need
+    out.drill = w.drill
+    let log = learning.pass_log.Lines.new(learning.files.beside(section_path, "practice-log.jsonl"))
+    log.read()
+    for e in log.rows { if (e.text_at("key") ?? "") == key { out.passes.push(done(e)) } }
+    if out.passes.len() > HISTORY { out.passes = out.passes.slice(out.passes.len() - HISTORY, out.passes.len()) }
+    out
+}

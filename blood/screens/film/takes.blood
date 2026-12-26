@@ -15,6 +15,8 @@ pub struct Takes {
     rig_idle: bool = false
     /// The question before anything goes to YouTube.
     asking: bool = false
+    /// The Short to ask about as soon as it's read, from the recap.
+    ask_when: str = ""
     show_all: bool = false
     /// Words typed and not kept yet, by field.
     typed: Vec<Named> = []
@@ -28,6 +30,8 @@ pub enum TakesMsg {
     Open { url: str }
     FilmIt
     DoneForToday
+    /// A Short's preview, from another screen; `ask` opens the question over it when it could go up.
+    See { dir: str, ask: bool }
     /// Asks. Only `Publish`, from the question, sends.
     AskPublish
     Publish
@@ -64,10 +68,20 @@ pub fn Takes.on(mut s: Takes, m: TakesMsg) -> Vec<TakesDo> {
             if x is .CloseShort { s.keep_words(mut out) }
             if x is .CloseShort || x is .OpenShort { .. } {
                 s.asking = false
+                s.ask_when = ""
                 s.show_all = false
             }
+            let read = x is .ShortRead { .. } || x is .YoutubeSaid { .. }
             if x is .Show { .. } || x is .Keep { .. } || x is .Render { .. } { s.more = "" }
             s.tell(x, mut out)
+            if read && s.ask_when != "" && s.ask_when == s.desk.short_dir && s.can_publish() {
+                s.ask_when = ""
+                s.asking = true
+            }
+        },
+        .See { dir, ask } => {
+            for d in s.on(.Do(.OpenShort { dir: dir.clone(), is_take: true })) { out.push(d.clone()) }
+            s.ask_when = if ask { dir.clone() } else { "" }
         },
         .More { dir } => {
             s.tell(.CancelConfirm, mut out)

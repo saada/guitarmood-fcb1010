@@ -112,6 +112,29 @@ pub fn Board.draw(b: Board, t: drawing.Theme, mut v: ui.View<Ask>) {
     }
 }
 
+/// The pedal under another page, `strip.high(t.ui)` high: the same switches as on the board. On one row the far switches and the bank
+/// steps are only on the pedal.
+pub fn Board.draw_strip(b: Board, strip: drawing.Strip, t: drawing.Theme, mut v: ui.View<Ask>) {
+    if strip == .No { return }
+    let c = t.c
+    let r = drawing.BoardRoom.strip(t.ui, strip, kit.LINE)
+    let h = strip.high(t.ui)
+    v.stack("strip", ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, t.ui.w, h), c.background)
+        kit.fill(mut v, kit.at(0.0, 0.0, t.ui.w, t.ui.line), c.selection)
+        if strip == .Both { for sw in 6..11u64 { cell(b, t, mut v, sw, r.cell(sw)) } }
+        for sw in 1..6u64 { cell(b, t, mut v, sw, r.cell(sw)) }
+        if strip == .Both && r.steps_w > 0.0 {
+            bank_step(b.snap, t, mut v, true, r.step(false))
+            bank_step(b.snap, t, mut v, false, r.step(true))
+        }
+        if r.treadles_w > 0.0 {
+            if strip == .Both { treadle("EXP A", b.snap.exp_a, t, mut v, r.treadle(false), c.magenta) }
+            treadle("EXP B", b.snap.exp_b, t, mut v, r.treadle(true), c.accent)
+        }
+    }
+}
+
 /// The gear of the record itself, as much as fits on the line.
 priv fn on_record(x: applogic.rig.Record, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
     let u = t.ui
@@ -130,8 +153,10 @@ priv fn on_record(x: applogic.rig.Record, t: drawing.Theme, mut v: ui.View<Ask>,
 /// Which gear shows, and how wide each is. Too many for the room: what's off goes first.
 /// What's off is only a name, so it's narrower.
 priv struct Path { shown: Vec<u64>, at: Vec<f64>, w: Vec<f64>, end: f64, gap: f64 }
-priv fn Path.new(s: applogic.rig.Snapshot, t: drawing.Theme, r: drawing.Rect) -> Path {
+priv fn add_width(t: drawing.Theme) -> f64 { std.f64.max(drawing.MIN_TOUCH, kit.ink_width("pedal", t.ui.caption) + 2.0 * t.ui.gap_xs + 2.0) }
+priv fn Path.new(s: applogic.rig.Snapshot, t: drawing.Theme, all_: drawing.Rect) -> Path {
     let gap = t.ui.gap_s
+    let r = drawing.Rect { w: all_.w - add_width(t) - gap, ..all_ }  // the last place is "Add pedal"'s
     let n = s.chain.len()
     let most = std.num.max(1, ((r.w + gap) / (t.ui.dp(74.0) + gap)).floor().to_u64())
     let all: Vec<u64> = []
@@ -171,6 +196,18 @@ priv fn path(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
     for i in 0..p.shown.len() {
         let k = p.shown[i]
         kit.place(mut v, "gear$k", kit.at(r.x + p.at[i], r.y, p.w[i], r.h), false) { mut v => b.gear(t, mut v, b.snap.chain[k], p.w[i], r.h) }
+    }
+    if p.shown.is_empty() { return }
+    // the open end of the chain
+    let u = t.ui
+    let w = add_width(t)
+    let line = u.caption * kit.LINE
+    kit.place(mut v, "add", kit.at(r.x + p.end + p.gap, r.y, w, r.h), false) { mut v =>
+        kit.framed(mut v, kit.at(0.0, 0.0, w, r.h), t.c.background, u.radius_m, 1.0, t.c.quiet)
+        let top = (r.h - u.title * kit.LINE - 2.0 * line) / 2.0
+        kit.text(mut v, "+", kit.at(0.0, top, w, u.title * kit.LINE), kit.Ink { px: u.title, color: t.c.bright, bold: true, align: .Center })
+        for i in 0..2u64 { kit.text(mut v, ["Add", "pedal"][i], kit.at(0.0, top + u.title * kit.LINE + line * i.to_f64(), w, line), kit.Ink { px: u.caption, color: t.c.light, align: .Center }) }
+        kit.over(mut v, t, "Add pedal: ask Vibe for one", w, r.h, u.radius_m, .AddPedal)
     }
 }
 priv struct Shown { k: applogic.gear.Knob, words: str }
@@ -275,11 +312,13 @@ priv fn treadle(name: str, p: applogic.rig.Treadle, t: drawing.Theme, mut v: ui.
         kit.fill(mut v, kit.at(0.0, 0.0, r.w, r.h), c.lighter, u.radius_m)
         let line = u.label * kit.LINE
         let w = r.w - 2.0 * u.gap_s
-        kit.text(mut v, name, kit.at(u.gap_s, u.gap_xs, w, line), kit.Ink { px: u.label, color: if p.live { mine } else { c.quiet }, bold: true })
+        // too low for three lines: what it moves goes, and "off" goes beside its name
+        let tight = r.h < 4.0 * line + u.gap_s + 2.0 * u.gap_xs
+        kit.text(mut v, if tight && !p.live { "$name, off" } else { name }, kit.at(u.gap_s, u.gap_xs, w, line), kit.Ink { px: u.label, color: if p.live { mine } else { c.quiet }, bold: true })
         let bar = std.f64.max(5.0, u.dp(7.0))
         let said = if p.readout != "" { plain_db(p.readout) } else if p.value is .Some(x) { "${drawing.round(x * 100.0).to_i64()} %" } else { "—" }
-        stage_words(t, mut v, said, kit.at(u.gap_s, u.gap_xs + line, w, r.h - 2.0 * line - bar - u.gap_s - 2.0 * u.gap_xs), u.stage, if p.live { c.bright } else { c.quiet }, .Left)
-        small(t, mut v, if p.live { p.label } else { "${p.label}, off" }, kit.at(u.gap_s, r.h - bar - u.gap_s - line, w, line), u.label, c.light, .Left, false)
+        stage_words(t, mut v, said, kit.at(u.gap_s, u.gap_xs + line, w, r.h - (if tight { 1.0 } else { 2.0 }) * line - bar - u.gap_s - 2.0 * u.gap_xs), u.stage, if p.live { c.bright } else { c.quiet }, .Left)
+        if !tight { small(t, mut v, if p.live { p.label } else { "${p.label}, off" }, kit.at(u.gap_s, r.h - bar - u.gap_s - line, w, line), u.label, c.light, .Left, false) }
         kit.fill(mut v, kit.at(u.gap_s, r.h - bar - u.gap_xs, w, bar), c.selection, bar / 2.0)
         if p.value is .Some(x) { if x > 0.02 { kit.fill(mut v, kit.at(u.gap_s, r.h - bar - u.gap_xs, w * drawing.clamp(x, 0.0, 1.0), bar), if p.live { mine } else { c.quiet }, bar / 2.0) } }
     }

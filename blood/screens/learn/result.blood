@@ -1,0 +1,87 @@
+/// A pass's result (ResultsCard.qml), over the highway: how it went, the bars that cost the most, and the one thing to do next.
+/// Its numbers are `applogic.highway.pass_result`'s.
+namespace screens.learn
+
+pub struct Result { r: applogic.highway.PassResult, pass_no: u64 = 1, partial: bool = false, levels: bool = false, guessed: bool = false }
+
+/// What the next step's button does. An arg is "3", or "2-4" for bars.
+pub fn next_ask(n: applogic.highway.Next, speed: Option<i64>, level: i64) -> Ask {
+    let at = speed ?? 100
+    match n.kind {
+        "level-up" => .Level { n: level + 1 },
+        "level-down" => .Level { n: level - 1 },
+        "speed-up" => .Speed { pct: stepped(at, 5) },
+        "slower" => .Speed { pct: stepped(at, -5) },
+        "film" => .Open { panel: "film" },
+        "drill" => {
+            let cut = n.arg.find("-") ?? 0
+            let first = std.num.parse_i64(n.arg[0..cut]) catch { _ => return .Drill }
+            let last = std.num.parse_i64(n.arg[cut + 1..n.arg.len()]) catch { _ => return .Drill }
+            .Loop { first: first, last: last }
+        },
+        _ => .Play,
+    }
+}
+
+pub fn Result.title(s: Result) -> str {
+    if s.partial { "Pass ${s.pass_no}, cut short" } else if s.r.new_best && !s.r.first_best { "New best" } else if s.r.clean { "Clean pass" } else { "Pass ${s.pass_no}" }
+}
+
+/// Against the best before it, in the accuracy's own points.
+pub fn Result.against(s: Result) -> str {
+    let .Some(d) = s.r.delta else { return "" }
+    let best = s.r.best_before ?? 0
+    if d == 0 { "the same as your best" } else if d > 0 { "$d better than your best of $best" } else { "${-d} under your best of $best" }
+}
+
+pub fn cost_words(b: applogic.highway.BarCost) -> str {
+    let w: Vec<str> = []
+    if b.miss > 0 { w.push("${b.miss} missed") }
+    if b.wrong > 0 { w.push("${b.wrong} wrong") }
+    if w.is_empty() { w.push(if b.early >= b.late { "${b.early} early" } else { "${b.late} late" }) }
+    "Bar ${b.bar + 1}: ${std.text.join(w, ", ")}"
+}
+
+/// Everything but the title, `w` wide.
+pub fn Result.draw<Msg: std.Clone>(s: Result, t: drawing.Theme, mut v: ui.View<Msg>, w: f64, wrap: (Ask) -> Msg) {
+    let u = t.ui
+    let c = t.c
+    let tone: drawing.Tone = if s.r.accuracy >= 90 { .Good } else if s.r.accuracy >= 70 { .Warn } else { .Bad }
+    let at: Vec<str> = []
+    if s.r.speed is .Some(x) { at.push("$x % speed") }
+    if s.levels { at.push("level ${s.r.level}") }
+    kit.say(mut v, t, "at", std.text.join(at, ", "), .Body, c.light)
+    let wide = w >= u.dp(480.0)
+    let side = if wide { drawing.round((w - u.gap_xl) * 0.55) } else { w }
+    kit.grid(mut v, "how", 2, if wide { 2 } else { 1 }, u.gap_xl) { mut v, i =>
+        if i == 0 {
+            v.row("number", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+                let m = u.headline
+                kit.mark(mut v, t, "mark", tone, m)
+                big(mut v, t, "value", "${s.r.accuracy} %", (if wide { (w - u.gap_xl) / 2.0 } else { side }) - m - u.gap_m, u.h * 0.2, std.f64.min(u.hero, u.h * 0.16), c.tone(tone))
+            }
+            kit.say(mut v, t, "right", "${s.r.right} of ${s.r.total} notes right${if s.guessed { " in a guessed tab" } else { "" }}", .Large, c.light)
+            kit.say(mut v, t, "best", s.against(), .Large, if (s.r.delta ?? 0) > 0 { c.green } else { c.light })
+        } else {
+            let ms = s.r.tendency_ms
+            let even = s.r.tendency == "on time"
+            kit.grid(mut v, "facts", 2, if wide { 1 } else { 2 }, u.gap_m) { mut v, k =>
+                if k == 0 { kit.tile(mut v, t, "streak", "${s.r.best_streak} in a row", "your longest run") }
+                else { kit.tile(mut v, t, "lean", if even { "On time" } else { "${if ms < 0 { -ms } else { ms }} ms ${s.r.tendency}" }, if even { "neither early nor late" } else if s.r.tendency == "late" { "play a little sooner" } else { "wait a little longer" }) }
+            }
+        }
+    }
+    if s.r.bars.len() > 0 {
+        kit.say(mut v, t, "drill", "Loop a bar that cost you", .Body, c.light)
+        let all: Vec<kit.Choice<Msg>> = []
+        for b in s.r.bars { all.push(kit.Choice { label: cost_words(b), look: kit.Btn {}, msg: wrap(.Loop { first: b.bar.to_i64(), last: b.bar.to_i64() }) }) }
+        kit.buttons(mut v, t, "bars", all, w)
+    }
+    kit.say(mut v, t, "why", s.r.next.why, .Body, c.light)
+    let words = parts(s.r.next.label)
+    let label = if words.is_empty() { "Again" } else { say(words[0]) }
+    for i in 1..words.len() { label.push(", ${say(words[i]).lower()}") }
+    let next: Vec<kit.Choice<Msg>> = [kit.Choice { label: label, look: kit.Btn { primary: true, tone: .Good }, msg: wrap(next_ask(s.r.next, s.r.speed, s.r.level)) }]
+    if s.r.next.kind != "again" { next.push(kit.Choice { label: "Again", look: kit.Btn {}, msg: wrap(.Play) }) }
+    kit.buttons(mut v, t, "next", next, w)
+}

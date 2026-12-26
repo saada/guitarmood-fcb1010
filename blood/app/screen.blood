@@ -77,6 +77,27 @@ fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h
 fn Screen.bar(s: Screen) -> f64 { drawing.Tokens.new(s.w, s.h).touch + 2.0 * drawing.Tokens.new(s.w, s.h).gap_xs }
 fn Screen.under(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h - s.bar(), s.still) }
 
+/// The pedal's strip under the page. Sheets, the doctor and the history have the whole window.
+fn Screen.strip(s: Screen) -> drawing.Strip {
+    if s.board is .None || s.nav.doctor || s.over.is_some() || s.room == .Some(.Tuner) { return .No }
+    for x in [shell.nav.Sheet.History, .Guitars, .Search, .Pitch, .Setlist, .Plan, .Phone] { if s.nav.shows(x) { return .No } }
+    let page = s.nav.page()
+    drawing.strip_for(s.nav.mode, page == "", s.nav.learn_stage(), page == "" && s.nav.highway_wide() || page == "games" && s.nav.facts.game_back, s.w, s.h)
+}
+/// The page's own height, between the bar and the strip.
+fn Screen.room_h(s: Screen) -> f64 { s.h - s.bar() - s.strip().high(s.under().ui) }
+/// The highway has the page's size, whatever was opened, closed or pressed.
+priv fn Screen.fit(mut s: Screen) {
+    let room = s.room_h()
+    if s.highway is .Some(x) {
+        if x.w == s.w && x.h == room { return }
+        let r = x.clone()
+        r.w = s.w
+        r.h = room
+        s.highway = .Some(move r)
+    }
+}
+
 priv fn Screen.id(mut s: Screen) -> u64 {
     let id = s.next
     s.next += 1
@@ -98,13 +119,7 @@ pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
 pub fn Screen.resize(mut s: Screen, w: f64, h: f64) {
     s.w = w
     s.h = h
-    let room = h - s.bar()
-    if s.highway is .Some(x) {
-        let r = x.clone()
-        r.w = w
-        r.h = room
-        s.highway = .Some(move r)
-    }
+    s.fit()
 }
 
 priv fn Screen.ask_history(mut s: Screen, ask: history.Ask) -> Work { .History { id: s.id(), folder: s.store.clone(), panel: s.history.clone(), ask: ask.clone() } }
@@ -175,7 +190,7 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
             s.song_error = error.clone()
             if error == "" {
                 try {
-                    let h = read_song(text, s.w, s.h - s.bar())?
+                    let h = read_song(text, s.w, s.room_h())?
                     h.still = s.still
                     h.skin = s.skin
                     h.lights = s.lights
@@ -287,6 +302,7 @@ priv fn Screen.room_now(s: Screen) -> Option<Room> {
 /// Tells the live screens who came and who left.
 priv fn Screen.settle(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = []
+    defer s.fit()
     for _ in 0..4u64 {
         let now = s.room_now()
         if now == s.room { break }
@@ -409,6 +425,7 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Press { .. } | .Job { .. } => [s.not_yet("Pressing a switch on the screen")],
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
         .NewSong { .. } => [s.not_yet("Vibe")],
+        .AddPedal => turn(mut s, .Nav { msg: .Vibe { kind: "pedal", at: "" } }),
         _ => [s.not_yet("That")],
     }
 }
@@ -485,6 +502,25 @@ priv fn title(place: str) -> str {
 
 priv fn sheet(s: Screen) -> str { if s.nav.shows(.Plan) { "Today's plan" } else { "" } }
 
+priv fn engine_words(s: Screen) -> str { if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail }, 40) } }
+
+/// The guitar in the hands, as its file has it.
+priv fn in_hand(s: Screen) -> screens.rig.InHand {
+    let .Some(d) = s.here.desk else { return screens.rig.InHand { name: "" } }
+    let g = d.guitar
+    let voice = ""
+    if g.voices.len() > 1 { for x in g.voices { if g.voice == .Some(x.id) { voice = x.name.clone() } } }
+    screens.rig.InHand { name: g.name.clone(), voice, matched: g.id == "jp70" || g.match_.is_some(), listening: s.nav.facts.listening }
+}
+priv fn light(s: Screen) -> screens.rig.Light {
+    let l = screens.rig.Light { open: s.nav.doctor }
+    if s.doctor is .Some(d) {
+        l.level = d.verdict.top.level.clone()
+        l.headline = d.verdict.top.headline.clone()
+    }
+    l
+}
+
 priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     let small = kit.narrow(t)
     let edge = v.style(ui.Style { bg: .Some(kit.color(t.c.lighter)) })
@@ -493,15 +529,34 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
             let name = match m { "play" => "Play", "learn" => "Learn", "film" => "Film", "tone" => "Tone", _ => "Gig" }
             kit.button(mut v, t, m, name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
         }
-        if small { return }
-        if s.engine != "" {
+        // what the mode buttons leave: the doctor's light first, then the guitar, then the rest
+        let gap = t.ui.gap_xs
+        let free = s.w - 2.0 * t.ui.gap_s
+        for m in ["Play", "Learn", "Film", "Tone", "Gig"] { free -= kit.button_width(t, m, true) + gap }
+        let l = light(s)
+        let g = in_hand(s)
+        if !small { for m in ["History", "Setup"] { free -= kit.button_width(t, m, true) + gap } }
+        let engine_w = t.ui.label + 4.0 * gap + kit.ink_width(engine_words(s), t.ui.label) + 4.0
+        let engine = !small && s.engine != "" && free - engine_w >= l.width(t, 0.0) + 2.0 * gap
+        if engine { free -= engine_w }
+        let light_w = l.width(t, free - gap)
+        free -= light_w + 2.0 * gap
+        let guitar_w = g.width(t, free - gap)
+        if small {
+            v.spacer("gap", .Fill, kit.pt(1.0))
+            g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
+            if free >= -gap { l.draw<Msg>(t, light_w, mut v, .Nav { msg: .Key { key: "D" } }) }
+            return
+        }
+        if engine {
             v.spacer("gap", .Fill, kit.pt(1.0))
             kit.mark(mut v, t, "mark", if s.engine == "live" { .Good } else if s.engine == "error" { .Bad } else { .Warn }, t.ui.label)
-            kit.word(mut v, t, "engine", if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail }, 40) }, .Label, t.c.foreground)
+            kit.word(mut v, t, "engine", engine_words(s), .Label, t.c.foreground)
         }
         v.spacer("gap2", .Fill, kit.pt(1.0))
+        g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
+        l.draw<Msg>(t, light_w, mut v, .Nav { msg: .Key { key: "D" } })
         kit.button(mut v, t, "history", "History", kit.Btn { small: true, on: s.nav.shows(.History) }, .Nav { msg: .Key { key: "H" } })
-        kit.button(mut v, t, "doctor", "Doctor", kit.Btn { small: true, on: s.nav.doctor }, .Nav { msg: .Key { key: "D" } })
         kit.button(mut v, t, "setup", "Setup", kit.Btn { small: true, on: s.nav.page() == "setup" }, .Nav { msg: .Key { key: "?" } })
     }
 }
@@ -553,7 +608,9 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => modes(s, t, mut v) }
-        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.h - s.bar()), true) { mut v => body(s, t, mut v) }
+        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.room_h()), true) { mut v => body(s, drawing.Theme.new(s.skin, s.w, s.room_h(), s.still), mut v) }
+        let strip = s.strip()
+        if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => b.draw_strip(strip, t, mut v) } } }
         if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, t.ui.touch * 3.5), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
         kit.toast(mut v, t, "toast", s.toast, .Warn)
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }

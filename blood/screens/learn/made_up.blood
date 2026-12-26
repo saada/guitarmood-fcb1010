@@ -1,0 +1,123 @@
+/// Made-up data for the pictures and the tests, through the real logic. None of it is anyone's.
+namespace screens.learn
+
+priv const NOW: f64 = 1.0e9
+
+pub fn made_coach(passes: u64) -> learning.coach.Coach {
+    let done: Vec<learning.coach.Done> = []
+    for i in 0..passes {
+        let bars: Vec<Option<f64>> = []
+        for b in 0..12u64 { bars.push(.Some(if b == 6 { 0.5 } else if b % 4 == 3 { 0.8 } else { 1.0 })) }
+        done.push(learning.coach.Done { t: "2026-12-26T18:0$i:00", speed: .Some(0.75), score: .Some(84.0 + i.to_f64()), clean: i > 2, hit: .Some(if i > 2 { 60 } else { 52 }), expected: .Some(64), extra: .Some(7),
+            pitch_ok: .Some(0.94), on_beat: .Some(if i > 2 { 0.81 } else { 0.62 }), bars: bars, best: if i == 4 { "Your best score at 75 %" } else { "" } })
+    }
+    let misses: [f64; 12] = [0.0, 0.03, 0.0, 0.12, 0.02, 0.0, 0.41, 0.33, 0.0, 0.08, 0.0, 0.19]
+    learning.coach.Coach {
+        name: "Night study solo", click: "count-in", trainer: true, speed: .Some(0.75), grid: true, steady: true, bars: [2.0 * i.to_f64() for i in 0..12u64], passes: done
+        weak: if passes < 4 { [] } else { [learning.coach.WeakBar { bar: i.to_i64(), miss: misses[i], ready: true } for i in 0..12u64] }, top: if passes < 4 { [] } else { [6, 7, 11] }, need: if passes < 4 { 4 - passes } else { 0 }
+        drill: if passes < 4 { .None } else { .Some(learning.weak_spots.Drill { first: 6, last: 7, speed: 0.65, clean_at: .None, played_at: .Some(0.75) }) }
+    }
+}
+
+priv fn pass(day: str, n: u64, section: str, speed: f64, score: f64) -> learning.progress.Pass {
+    learning.progress.Pass { t: "${day}T18:${10 + n}:00", day: day.clone(), section: section.clone(), name: section.clone(), speed: speed, seconds: 58.0, score: .Some(score), clean: score > 84.0, timing: .Some(80.0), pitch: .Some(92.0), rule: .Some(3), current: true }
+}
+
+/// `state` is "ready", "running", "paused" or "done".
+pub fn made_status(state: str) -> learning.today.Status fails { std.Malformed, std.Overflow } {
+    let sections: Vec<learning.plan.Section> = [learning.plan.Section { id: "night-study-solo", name: "Night study solo", seconds: .Some(24.0) }, learning.plan.Section { id: "glass-river-intro", name: "Glass River intro", seconds: .Some(18.0) }]
+    let passes: Vec<learning.progress.Pass> = []
+    for n in 0..8u64 { passes.push(pass("2026-12-2${3 + n / 4}", n, "night-study-solo", 0.7 + 0.05 * (n / 4).to_f64(), 74.0 + 1.6 * n.to_f64())) }
+    let weak = learning.plan.Weak { drill: .Some(learning.plan.Drill { loop_bars: learning.progress.LoopBars { first: 6, last: 7 }, speed: 0.65 }), passes: 8 }
+    let p = learning.plan.build("2026-12-26", sections, passes, .Some("night-study-solo"), .Some(weak), learning.plan.Hints {})?
+    let r = learning.plan.Run.new(p.clone(), NOW, "2026-12-26T18:00:00", false)
+    let _ = r.count(true, NOW)
+    r.advance(NOW + 180.0, "time", "2026-12-26T18:03:00")
+    let _ = r.count(true, NOW + 180.0)
+    if state == "done" { r.finish(NOW + 900.0, "done", "2026-12-26T18:15:00") }
+    if state == "ready" { return learning.today.Status { state: state.clone(), plan: p.clone(), states: ["next"] } }
+    let left = r.left(NOW + 220.0)
+    for n in 0..5u64 { passes.push(pass("2026-12-26", n, "night-study-solo", 0.8, 82.0 + 2.0 * n.to_f64())) }
+    learning.today.Status {
+        state: state.clone(), plan: p.clone(), step: if state == "done" { .None } else { .Some(r.step) }, states: r.step_states(), left_s: .Some(whole(left)), ends_at: if state == "running" { .Some(NOW + 220.0 + left) } else { .None }
+        counting: state == "running", recap: if state == "done" { .Some(learning.plan.recap(r, passes, .None)?) } else { .None }
+    }
+}
+
+/// `which` is "play", "first" (nothing scored yet), "loop", "plan", "none" or "" (stopped).
+pub fn made_practice(which: str) -> Practice fails { std.Malformed, std.Overflow } {
+    let c = made_coach(if which == "first" { 0 } else { 5 })
+    if which == "none" { return Practice.new(learning.coach.Coach {}, .None, NOW, "") }
+    if which == "loop" { c.loop_bars = .Some(learning.progress.LoopBars { first: 6, last: 7 }) }
+    let plan: Option<learning.today.Status> = if which == "plan" { .Some(made_status("running")?) } else { .None }
+    let s = Practice.new(c, plan, NOW + 220.0, if which == "first" { "Practice: the loop starts with its run-in" } else { "Pass, 88, clean, 2 of 3 at 75 %" })
+    s.playing = which != ""
+    s.sections = [Section { id: "night-study-solo", name: "Night study solo" }, Section { id: "glass-river-intro", name: "Glass River intro" }, Section { id: "slow-machines", name: "Slow Machines, the long bridge" }]
+    s.explain = which == ""
+    s
+}
+
+/// Twelve bars over seven strings, judged up to `notes` of them through `learning.live_screen`'s own events. `ended` shows the result.
+pub fn made_live(t: drawing.Theme, notes: u64, ended: bool) -> Live fails { std.Malformed, std.Overflow } {
+    let gems: Vec<drawing.Gem> = []
+    let ids: Vec<str> = []
+    let techs: Vec<str> = []
+    for i in 0..64u64 {
+        gems.push(drawing.Gem { t: 2.0 + 0.25 * i.to_f64(), d: if i % 8 == 7 { 0.6 } else { 0.1 }, s: (7 - (i * 3) % 7).to_i64(), f: (3 + (i * 5) % 9).to_i64(), req: true, rep: false, room: 0.5, tech: false })
+        ids.push("n$i")
+        techs.push("")
+    }
+    let view = drawing.View {
+        song: drawing.Song { from: 0.0, strings: 7, bar_s: 2.0, dense: 0.25 }, to: 20.0, gems: gems, ids: ids, techs: techs, brackets: [], chords: [], hands: [drawing.Hand { t0: 2.0, t1: 9.0, lo: 3, hi: 7 }, drawing.Hand { t0: 10.0, t1: 18.0, lo: 7, hi: 11 }]
+        bars: [drawing.BarLine { t: 2.0 * i.to_f64(), n: i.to_i64() + 1 } for i in 0..10u64], beats: [0.5 * i.to_f64() for i in 0..40u64], names: ["E", "B", "G", "D", "A", "E", "B"], guessed: false, level: 3, required: 64, ghosts: 0
+    }
+    let s = Live { road: screens.highway.State.new(view, [], 100.0, 100.0), view: view_of(made_coach(5), .None, ""), level: 3 }
+    s.fit(t)
+    let c = learning.live_judge.Counts {}
+    for i in 0..notes {
+        let v: learning.live_judge.Verdict = if i % 16 == 9 || i % 16 == 10 { .Miss } else if i % 13 == 5 { .Late } else if i == 30 { .Wrong } else { .Hit }
+        match v { .Hit => { c.hit += 1 }, .Late => { c.late += 1 }, .Wrong => { c.wrong += 1 }, .Miss => { c.miss += 1 }, .Early => { c.early += 1 } }
+        let n = learning.live_judge.Judged { id: "n$i", t: 2.0 + 0.25 * i.to_f64(), string: 1, fret: 5, midi: .Some(60), verdict: v, dt_ms: .Some(if v == .Late { 42.0 } else { 8.0 }), cents: .None, played_midi: .None, at: 0.0, pluck_at: .None, pitch_judged: true }
+        s.on(.Judged { pass: 4, note: n }, [], .None)
+    }
+    s.song_at(2.0 + 0.25 * notes.to_f64() - 0.05)
+    if ended {
+        let right = c.hit + c.late
+        let st = learning.live_judge.Stats { counts: c, streak: 3, best_streak: 15, notes: 64, judged: notes, accuracy_pct: 100.0 * right.to_f64() / std.num.max(1, notes).to_f64(), score: 80.0, mean_ms: .Some(10.0), extra: 4 }
+        s.on(.PassEnded(learning.live_screen.PassEnd { stats: st, pass: 4, partial: false, level: 3, latency_ms: .Some(38.0), wait: false }), [2.0 * i.to_f64() for i in 0..10u64], .Some(76))
+    }
+    s
+}
+
+priv fn day_pass(day: str, section: str, speed: f64, clean: bool, score: f64) -> applogic.session.Pass { applogic.session.Pass { day: day.clone(), section: section.clone(), name: section.clone(), speed: speed, score: score, seconds: 61.0, clean: clean } }
+
+/// "Done for today" as the app walks it: `phase` is "arming", "stopping", "finishing", "recap" or "broken".
+pub fn made_day(phase: str) -> Day fails { std.Malformed, std.Overflow } {
+    let s = learning.session_screen.State.new(false)
+    let at = learning.session_screen.Now { at: 100.0, wall: NOW }
+    if phase == "arming" {
+        for k in 0..3u64 { let _ = learning.session_screen.on(mut s, .TunerTap, learning.session_screen.Now { at: 100.0 + 0.3 * k.to_f64(), wall: NOW }) }
+        return Day { s: s }
+    }
+    let _ = learning.session_screen.on(mut s, .Stop, at)
+    if phase == "stopping" { return Day { s: s } }
+    let _ = learning.session_screen.on(mut s, .Stopped, at)
+    let jobs: Vec<applogic.session.Job> = made_jobs(phase == "recap")
+    let broken: Vec<str> = if phase == "broken" { ["jobs/example.json isn't JSON"] } else { [] }
+    let _ = learning.session_screen.on(mut s, .Jobs { jobs: jobs, broken: broken }, at)
+    let rows: Vec<applogic.session.Pass> = [day_pass("2026-12-25", "night-study-solo", 0.75, true, 88.0)]
+    for i in 0..14u64 { rows.push(day_pass("2026-12-26", if i % 3 == 2 { "glass-river-intro" } else { "night-study-solo" }, if i > 8 { 0.85 } else { 0.8 }, i > 5 && i % 3 != 2, 70.0 + i.to_f64())) }
+    let r = applogic.session.practice_recap(rows, "2026-12-26")
+    let _ = learning.session_screen.on(mut s, .Recapped(.Today { head: learning.session_screen.head(r, 0.0), practice: r }), at)
+    let ready: Vec<Ready> = if phase == "recap" { [Ready { dir: "/t/night-3", name: "Night study solo", take: 3, checked: .Fine }, Ready { dir: "/t/glass-1", name: "Glass River intro", take: 1, checked: .Failed }, Ready { dir: "/t/night-2", name: "Night study solo", take: 2, checked: .Warned(2), busy: "Uploading, 40 %" }] } else { [] }
+    Day { s: s, tomorrow: .Some(made_status("ready")?.plan), ready: ready }
+}
+
+priv fn made_jobs(finished: bool) -> Vec<applogic.session.Job> {
+    let on = if finished { "done" } else { "running" }
+    [
+        applogic.session.Job { id: "a", kind: "short", name: "Night study solo, take 3", state: "done", at: NOW + 40.0, progress: 1.0 }
+        applogic.session.Job { id: "b", kind: "backing", name: "Glass River", state: on, at: NOW + 60.0, progress: if finished { 1.0 } else { 0.62 }, note: "splitting the stems" }
+        applogic.session.Job { id: "c", kind: "short", name: "Slow Machines, take 1", state: if finished { "failed" } else { "waiting" }, at: NOW + 70.0, error: "the camera's file is empty" }
+    ]
+}

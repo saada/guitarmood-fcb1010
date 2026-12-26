@@ -260,6 +260,7 @@ priv fn bar_row(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<M
 fn chips(s: State, look: drawing.Theme, mut v: ui.View<Msg>, x: f64, y: f64) {
     let from = x
     if s.view.guessed { from += kit.chip(mut v, look, "Guessed tab", from, y, look.c.yellow, true) + look.ui.gap_s }
+    if s.wait { from += kit.chip(mut v, look, if s.waiting == "" { "The record waits for you" } else { "Play ${s.waiting}" }, from, y, look.c.cyan, s.waiting != "") + look.ui.gap_s }
     let of_ = s.view.required + s.view.ghosts
     let _ = kit.chip(mut v, look, "Level ${s.view.level}: ${s.view.required} of $of_ notes", from, y, look.c.light, false)
 }

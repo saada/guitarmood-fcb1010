@@ -47,6 +47,7 @@ pub fn Find.with(s: Find, covers: Vec<Cover>) -> Find { Find { all: s.all.clone(
 /// The small sheets, by name.
 fn made_sheet(which: str, covers: Vec<Cover>, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
     match which {
+        "bar" => made_bar(t, mut v),
         "pitch" => Pitch {}.draw(t, mut v),
         "pitch-down" => Pitch { st: -1 }.draw(t, mut v),
         "setlist" => {
@@ -125,4 +126,26 @@ pub fn made_section(which: str) -> Section {
     s.s.play = .Obj([filming.py.pair("playing", .Bool(false)), filming.py.pair("pos", .Num(31.0)), filming.py.pair("source", filming.py.text("song"))])
     if which != "section-new" { let _ = s.on(.Load { id: "a" }) }
     s
+}
+
+/// The bar's two parts as they look on a good day and on bad ones, one under the other.
+priv fn made_bar(t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    let mine = made_guitars("guitars").view.at("items").items()
+    let days: [(Light, InHand); 4] = [
+        (Light { level: "ok", headline: "Everything works" }, InHand { name: "Sterling JP70", look: mine[0].at("look") }),
+        (Light { level: "warn", headline: "The laptop is busy, so the sound may crackle" }, InHand { name: "Strandberg Boden N2.7", matched: false, look: mine[1].at("look") }),
+        (Light { level: "stop", headline: "The sound card is gone, so nothing reaches the rig", open: true }, InHand { name: "Strandberg Boden N2.7", voice: "Voice 2", listening: true, look: mine[1].at("look") }),
+        (Light {}, InHand { name: "Strandberg Boden N2.7", voice: "Voice 2", look: mine[1].at("look") }),
+    ]
+    let room = t.ui.w - 2.0 * t.ui.gap_l
+    v.col("bars", ui.Box { w: .Fill, h: .Fill, gap: t.ui.gap_m.to_f32(), pad: kit.pad(t.ui.gap_l, t.ui.gap_l), style: v.style(ui.Style { bg: .Some(kit.color(t.c.background)) }) }) { mut v =>
+        for i in 0..days.len() {
+            let (l, g) = days[i]
+            v.row_at("day", i, ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32() }) { mut v =>
+                let light = l.width(t, room * 0.55)
+                g.draw<SheetMsg>(t, g.width(t, room - light - t.ui.gap_xs), mut v, .Open { panel: "guitars" })
+                l.draw<SheetMsg>(t, light, mut v, .Doctor)
+            }
+        }
+    }
 }

@@ -18,6 +18,9 @@ pub struct State {
     skin: drawing.Skin = .Plain
     /// Only the road: GIG puts its own words and buttons in the rows above and below it.
     bare: bool = false
+    /// The record waits for each note, and the one it stands still for now, "" while it plays.
+    wait: bool = false
+    waiting: str = ""
     lights: kit.Lights = kit.Lights {}
     marks: Vec<drawing.Mark>
     /// How many of `played` were judged by now, and the one before.

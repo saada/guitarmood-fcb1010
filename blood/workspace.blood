@@ -63,6 +63,7 @@ Workspace {
         "screens/highway",
         "screens/pages",
         "screens/songs",
+        "screens/learn",
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",
