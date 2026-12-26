@@ -6,9 +6,9 @@ pub const ZOOM_MIN: f64 = 0.5
 pub const ZOOM_MAX: f64 = 2.5
 pub const ZOOM_STEP: f64 = 1.2
 
-/// The lanes over the staff that are used: names and tempos, P.M. and let ring, bends and vibrato. An unused one takes no room.
+/// The lanes over the staff that are used: one for names and tempos, and as many rows as the effects' words need.
 @derive(Copy, Eq)
-pub struct Lanes { names: bool = false, mutes: bool = false, bends: bool = false }
+pub struct Lanes { names: bool = false, rows: u64 = 0 }
 
 /// A drawn tab's sizes, in pixels; heights are from the top of a line of bars.
 @derive(Copy)
@@ -34,8 +34,8 @@ pub fn TabSize.new(u: Tokens, zoom: f64, strings: u64, lanes: Lanes) -> TabSize 
     let gap = round(fret * 1.15)
     let lane = max(small + u.gap_xs, round(fret * 0.62))
     let head = max(MIN_TOUCH, round(u.caption * 1.45))
-    let used = (if lanes.names { 1.0 } else { 0.0 }) + (if lanes.mutes { 1.0 } else { 0.0 }) + (if lanes.bends { 1.0 } else { 0.0 })
-    let top = head + used * lane + round(gap * 0.6)
+    let used = (if lanes.names { 1.0 } else { 0.0 }) + lanes.rows.to_f64()
+    let top = head + used * lane + round(gap * 0.8)
     let bottom = top + (strings.to_f64() - 1.0) * gap
     let stem_top = bottom + round(gap * 0.6)
     let stem = round(fret * 1.25)
@@ -52,29 +52,29 @@ pub fn TabSize.string_at(z: TabSize, y: f64) -> Option<i64> {
     let s = round((y - z.top) / z.gap)
     if s < 0.0 || s >= z.strings.to_f64() || (y - z.top - s * z.gap).abs() > z.gap / 2.0 { .None } else { .Some(s.to_i64()) }
 }
-/// The top of a lane: 0 names, 1 mutes, 2 bends.
-pub fn TabSize.lane_y(z: TabSize, k: u64) -> f64 { z.head + (if k > 0 && z.lanes.names { z.lane } else { 0.0 }) + (if k > 1 && z.lanes.mutes { z.lane } else { 0.0 }) }
+/// The top of a row of effect words, 0 the one next to the strings.
+pub fn TabSize.row_y(z: TabSize, k: u64) -> f64 { z.head + (if z.lanes.names { z.lane } else { 0.0 }) + (z.lanes.rows.to_f64() - 1.0 - k.to_f64()) * z.lane }
 
 /// Bars on one line: the first one, and each one's left edge and width.
 pub struct TabLine { first: u64, x: Vec<f64>, w: Vec<f64>, end: f64 }
 
-/// Bars packed on lines `room` wide after `left`, and stretched to fill them. A last line that's less than three quarters full keeps its own width.
-/// A bar wider than the room is squeezed into it.
-pub fn tab_lines(weights: Vec<f64>, cell: f64, left: f64, room: f64) -> Vec<TabLine> {
+/// Bars of these widths packed on lines `room` wide after `left`, and stretched to fill them. A last line that's less than three quarters
+/// full keeps its own widths. A bar wider than the room is squeezed into it.
+pub fn tab_lines(widths: Vec<f64>, left: f64, room: f64) -> Vec<TabLine> {
     let out: Vec<TabLine> = []
     let first: u64 = 0
-    while first < weights.len() {
-        let own = weights[first] * cell
+    while first < widths.len() {
+        let own = widths[first]
         let n: u64 = 1
-        while first + n < weights.len() && own + weights[first + n] * cell <= room {
-            own += weights[first + n] * cell
+        while first + n < widths.len() && own + widths[first + n] <= room {
+            own += widths[first + n]
             n += 1
         }
-        let k = if first + n == weights.len() && own < room * 0.75 { 1.0 } else { room / own }
+        let k = if first + n == widths.len() && own < room * 0.75 { 1.0 } else { room / own }
         let x = left
         let line = TabLine { first: first, x: [], w: [], end: left }
         for i in 0..n {
-            let w = weights[first + i] * cell * k
+            let w = widths[first + i] * k
             line.x.push(x)
             line.w.push(w)
             x += w
@@ -86,39 +86,89 @@ pub fn tab_lines(weights: Vec<f64>, cell: f64, left: f64, room: f64) -> Vec<TabL
     out
 }
 
-/// A bar's time and beats, enough to place things in it. `ts`: its time signature is drawn.
-pub struct TabBar { w: f64, ts: bool, from: f64, to: f64, x: Vec<f64>, t: Vec<f64> }
+/// What needs room at one place in a bar: `u` is how far through the bar it is, 0 to 1, and `left` and `right` how far it reaches.
+@derive(Copy)
+pub struct TabSpot { u: f64, left: f64, right: f64 }
 
-priv const TS_ROOM: f64 = 1.2
-priv fn TabBar.unit(b: TabBar, px: f64) -> f64 { px / b.w }
-priv fn TabBar.before(b: TabBar, px: f64) -> f64 { ((if b.ts { TS_ROOM } else { 0.0 }) + 0.3) * b.unit(px) }
-/// The middle of the thing at `x` (0 to 1 across the notes), from the left of a bar drawn `px` wide.
-pub fn TabBar.at(b: TabBar, px: f64, x: f64) -> f64 {
-    let room = b.w - (if b.ts { TS_ROOM } else { 0.0 }) - 0.6
-    b.before(px) + (x * room + 0.5) * b.unit(px)
+/// Where a bar's beats are, in pixels from its left. The clef end (a repeat's dots, the time signature) is `lead` wide and no beat is in it.
+pub struct TabBar { lead: f64, end: f64, u: Vec<f64>, px: Vec<f64>, from: f64, to: f64, x: Vec<f64>, t: Vec<f64> }
+
+/// A bar as narrow as it can be drawn: beats are as far apart as their time says (`natural` pixels for a whole bar), or farther where
+/// they'd touch, `gap` apart. `tail` is what a repeat at the end takes, `least` the narrowest the bar may be, and `cut` a bar that goes on on
+/// the next line.
+pub fn TabBar.new(spots: Vec<TabSpot>, natural: f64, lead: f64, tail: f64, least: f64, gap: f64, cut: bool = false) -> TabBar {
+    let out = TabBar { lead: lead, end: 0.0, u: [], px: [], from: 0.0, to: 0.0, x: [], t: [] }
+    let at = lead
+    let reach = lead
+    for i in 0..spots.len() {
+        let s = spots[i]
+        at = if i == 0 { lead + s.left + gap } else { max(at + (s.u - spots[i - 1].u) * natural, reach + gap + s.left) }
+        reach = at + s.right
+        out.u.push(s.u)
+        out.px.push(at)
+    }
+    let last = if spots.is_empty() { 0.0 } else { spots[spots.len() - 1].u }
+    out.end = max(least, max(reach + gap + tail, if cut { 0.0 } else { at + (1.0 - last) * natural }))
+    out
+}
+
+/// The same bar drawn `w` wide.
+pub fn TabBar.wide(b: TabBar, w: f64) -> TabBar {
+    let k = (w - b.lead) / max(1.0, b.end - b.lead)
+    let out = b.clone()
+    out.end = w
+    out.px = [b.lead + (x - b.lead) * k for x in b.px]
+    out.x = [b.lead + (x - b.lead) * k for x in b.x]
+    out
+}
+
+/// The middle of the thing at `u`, 0 to 1 through the bar.
+pub fn TabBar.at(b: TabBar, u: f64) -> f64 {
+    let x = b.lead
+    let from: f64 = 0.0
+    for i in 0..b.u.len() {
+        if u <= b.u[i] { return if b.u[i] - from < 1e-9 || i == 0 { b.px[i] } else { x + (b.px[i] - x) * (u - from) / (b.u[i] - from) } }
+        x = b.px[i]
+        from = b.u[i]
+    }
+    x + (b.end - x) * clamp((u - from) / max(1e-9, 1.0 - from), 0.0, 1.0)
 }
 /// Where a time in the bar is, and the other way round: straight from one beat to the next.
-pub fn TabBar.x_of(b: TabBar, px: f64, t: f64) -> f64 {
-    let x = b.before(px)
+pub fn TabBar.x_of(b: TabBar, t: f64) -> f64 {
+    let x = b.lead
     let from = b.from
     for i in 0..b.x.len() {
-        let next = b.at(px, b.x[i])
-        if t < b.t[i] { return if from >= b.t[i] { next } else { x + (next - x) * clamp((t - from) / (b.t[i] - from), 0.0, 1.0) } }
-        x = next
+        if t < b.t[i] { return if from >= b.t[i] { b.x[i] } else { x + (b.x[i] - x) * clamp((t - from) / (b.t[i] - from), 0.0, 1.0) } }
+        x = b.x[i]
         from = b.t[i]
     }
-    if b.to > from { x + (px - x) * clamp((t - from) / (b.to - from), 0.0, 1.0) } else { x }
+    if b.to > from { x + (b.end - x) * clamp((t - from) / (b.to - from), 0.0, 1.0) } else { x }
 }
-pub fn TabBar.t_of(b: TabBar, px: f64, at: f64) -> f64 {
-    let x = b.before(px)
+pub fn TabBar.t_of(b: TabBar, at: f64) -> f64 {
+    let x = b.lead
     let from = b.from
     for i in 0..b.x.len() {
-        let next = b.at(px, b.x[i])
-        if at < next { return from + (b.t[i] - from) * clamp((at - x) / max(1.0, next - x), 0.0, 1.0) }
-        x = next
+        if at < b.x[i] { return from + (b.t[i] - from) * clamp((at - x) / max(1.0, b.x[i] - x), 0.0, 1.0) }
+        x = b.x[i]
         from = b.t[i]
     }
-    from + (b.to - from) * clamp((at - x) / max(1.0, px - x), 0.0, 1.0)
+    from + (b.to - from) * clamp((at - x) / max(1.0, b.end - x), 0.0, 1.0)
+}
+
+/// The lowest row where each word fits beside the ones before it, `gap` apart. The words are (from, to) in pixels.
+pub fn stacked(words: Vec<(f64, f64)>, gap: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..words.len() {
+        let row: u64 = 0
+        loop {
+            let free = true
+            for k in 0..i { if out[k] == row && words[k].0 < words[i].1 + gap && words[i].0 < words[k].1 + gap { free = false } }
+            if free { break }
+            row += 1
+        }
+        out.push(row)
+    }
+    out
 }
 
 /// How a beam is drawn at one level of a beat: on to the next beat, a stub to the side it hangs on, a flag when it's alone, or nothing (the

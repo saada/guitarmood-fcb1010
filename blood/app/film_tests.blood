@@ -16,6 +16,8 @@ priv fn wants(acts: Vec<Act>) -> str {
             .Go(.Go { mode, page }) => "go $mode/$page",
             .Go(.Open { name }) => "open $name",
             .Go(.Back) => "back",
+            .Rest => "rest",
+            .Picture { key, rgba, .. } => "picture $key ${rgba[0]} ${rgba.len()}",
             .Say(x) => "say $x",
             .NotYet(x) => "not yet $x",
             _ => "other",
@@ -31,7 +33,7 @@ test "filming: opened, checked, filmed, a program that dies, and a hand-over to 
     let h = Here { home: "/h", me: "/bin/guitarmood", now: 10.0, wall_ns: 1000000000000 }
     let r = FilmingRoom {}
     assert wants(r.hear(.Shown(true), h)) == "forget tick; read /h/.cache/guitarmood/open-next.json; after tick 500"
-    assert wants(r.hear(.Text { key: "note", text: "", error: "none" }, h)) == "sections"
+    assert wants(r.hear(.Text { key: "note", text: "", error: "none" }, h)) == "sections; angles"
     assert wants(r.hear(.Line { key: "sections|", text: LIBRARY.clone() }, h)).contains("preflight lanterns-solo")
     let _ = r.hear(.Line { key: "preflight|lanterns-solo", text: CHECKED.clone() }, h)
     assert r.page is .Some(p) && p.desk.verdict().truth_at("can_start")
@@ -82,6 +84,80 @@ priv fn after(argv: Vec<str>) -> str {
     let out: Vec<str> = []
     for i in 2..argv.len() { out.push(argv[i].clone()) }
     std.text.join(out, " ")
+}
+
+priv fn filming_now(h: Here) -> FilmingRoom {
+    let r = FilmingRoom {}
+    let _ = r.hear(.Shown(true), h)
+    let _ = r.hear(.Text { key: "note", text: "", error: "none" }, h)
+    let _ = r.hear(.Line { key: "sections|", text: LIBRARY.clone() }, h)
+    let _ = r.hear(.Line { key: "preflight|lanterns-solo", text: CHECKED.clone() }, h)
+    r
+}
+
+/// The tuner's switch, as the screen passes it on.
+priv fn sw10(mut r: FilmingRoom, h: Here) -> Vec<Act> {
+    let out = r.hear(.Router("event 8,10|cc 0 28 127"), h)
+    for a in r.hear(.TunerSwitch, h) { out.push(a.clone()) }
+    out
+}
+
+test "the pedal: SW1 starts and stops the filming, the tuner three times ends the day once the filming has stopped" {
+    let h = Here { home: "/h", rig: true, now: 10.0 }
+    let r = filming_now(h)
+    assert wants(r.hear(.Router("event 8,1|shorts press film-go"), h)).contains("keep session1 session lanterns-solo")
+    assert wants(r.hear(.Router("event 8,2|shorts press retake"), h)) == "write /w/.word redo"
+    assert wants(r.hear(.Router("event 8,1|shorts press film-go"), h)) == "write /w/.word stop"
+    // a preset's switch isn't filming's
+    assert wants(r.hear(.Router("event 2,1|pc 0 5"), h)) == ""
+    for i in 0..2u64 {
+        h.now += 0.5
+        assert wants(sw10(mut r, h)) == ""
+    }
+    h.now += 0.5
+    assert wants(sw10(mut r, h)).contains("after day 5000")
+    // any switch cancels it
+    assert wants(r.hear(.Router("event 2,1|pc 0 5"), h)).starts_with("forget day")
+    assert wants(r.hear(.Fired { key: "day" }, h)) == ""
+    for i in 0..3u64 {
+        h.now += 0.5
+        let _ = sw10(mut r, h)
+    }
+    assert wants(r.hear(.Fired { key: "day" }, h)) == "write /w/.word stop"
+    assert wants(r.hear(.Ended { key: "session1", code: 0, err: "" }, h)).ends_with("rest; renders")
+    // three slow ones are the owner tuning
+    for i in 0..3u64 {
+        h.now += 1.5
+        assert wants(sw10(mut r, h)) == ""
+    }
+}
+
+test "the strings are heard through the rig's ears, and without the rig it says that nothing hears them" {
+    let h = Here { home: "/h", state: "/s.json", now: 10.0 }
+    let r = filming_now(h)
+    assert r.page is .Some(p) && !p.desk.listening && p.deaf.contains("The rig is off")
+    h.rig = true
+    let q = FilmingRoom {}
+    let _ = q.hear(.Shown(true), h)
+    let _ = q.hear(.Text { key: "note", text: "", error: "none" }, h)
+    let v = LIBRARY.clone()
+    assert wants(q.hear(.Line { key: "sections|", text: v }, h)).contains("read /s.json")
+    let _ = q.hear(.Text { key: "state", text: "{\"ears\": \"/run/ears.sock\"}", error: "" }, h)
+    for _ in 0..8u64 {
+        h.now += 0.1
+        let _ = q.hear(.Line { key: "ears1", text: "{\"hz\": 110.0, \"db\": -20.0}" }, h)
+    }
+    assert q.page is .Some(p) && p.deaf == "" && filming.preflight.tuning_readings(p.desk.heard).len() == 1
+}
+
+test "a row of pictures is cut up, the newest whole one wins, and a piece waits for its rest" {
+    let s = Show {}
+    let _ = s.start(filming.py.parse("{\"argv\": [\"x\"], \"names\": [\"a\", \"b\"], \"wide\": 1, \"high\": 2}") ?? .Null)
+    let some: Vec<u8> = []
+    for k in 0..2u64 { for y in 0..2u64 { for i in 0..2u64 { for _ in 0..4u64 { some.push((k * 10 + i + 1).to_u8()) } } } }
+    for _ in 0..5u64 { some.push(99) }
+    assert wants(s.bytes(some)) == "picture a 11 8; picture b 12 8"
+    assert s.held.len() == 5
 }
 
 test "opened on a place, its screen's first requests go out; and without the filming program the screen says so" {

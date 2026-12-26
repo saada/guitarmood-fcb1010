@@ -97,7 +97,7 @@ struct Desk {
 }
 
 /// What a line leads to in the loop that plays.
-enum Then { Nothing, Stop, Switch { mock: bool }, Press(learning.practicing.Press), Speed(f64) }
+enum Then { Nothing, Stop, Switch { mock: bool }, Press(learning.practicing.Press), Speed(f64), Pause(bool) }
 
 priv fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
 
@@ -210,6 +210,7 @@ priv fn Desk.does(mut d: Desk, line: str) -> (str, Then) needs { std.sys.Fs, std
             learning.practice_state.save(d.rig.section, state) ?? ()
             ("", .Nothing)
         }
+        "pause" | "resume" => ("", if d.on { .Pause(w[0] == "pause") } else { .Nothing }),
         "slower" => d.press(.Step(-0.05)),
         "faster" => d.press(.Step(0.05)),
         "click" => d.press(.Click(arg)),
@@ -451,6 +452,7 @@ priv fn Desk.between(mut d: Desk, v: learning.practicing.View, mut l: Lines) -> 
         .Switch { mock } => .Switch { mock },
         .Press(p) => .Press(p.clone()),
         .Speed(x) => .Speed(x),
+        .Pause(on) => .Pause(on),
     }
 }
 

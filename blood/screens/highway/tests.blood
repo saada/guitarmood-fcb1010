@@ -58,7 +58,7 @@ test "nothing is drawn over a chord as it's struck, a little early or late" {
 }
 
 test "words and buttons are clear of the edges, in both looks and at every size" {
-    let sizes: [(f64, f64); 4] = [(1200.0, 700.0), (900.0, 560.0), (1920.0, 1080.0), (2560.0, 1440.0)]
+    let sizes: [(f64, f64); 7] = [(420.0, 800.0), (600.0, 800.0), (700.0, 800.0), (1200.0, 700.0), (900.0, 560.0), (1920.0, 1080.0), (2560.0, 1440.0)]
     let skins: [drawing.Skin; 2] = [.Plain, .Forge]
     let found: Vec<str> = []
     for skin in skins { for z in sizes { for t in [3.0f64, 7.9, 9.4] {
@@ -68,9 +68,12 @@ test "words and buttons are clear of the edges, in both looks and at every size"
         s.update(.SongAt { t: t })
         let w = drawn(s)
         for f in kit.faults(w, z.0, z.1, .Some(s.road())) { found.push("${z.0.to_i64()} at ${(t * 10.0).to_i64()}: $f") }
+        s.update(.More)
+        s.wait = true
+        s.waiting = "5 on B"
+        for f in kit.faults(drawn(s), z.0, z.1, .Some(s.road())) { found.push("${z.0.to_i64()}, more, at ${(t * 10.0).to_i64()}: $f") }
     } } }
-    let none: Vec<str> = []
-    assert found == none
+    assert std.text.join(found, "\n") == ""
 }
 
 test "a busy forge stays cheap: lights are pictures, and tails are its only triangles" {
@@ -92,5 +95,22 @@ test "a busy forge stays cheap: lights are pictures, and tails are its only tria
         let embers = 0u64
         for p in e.paints { if at < e.len() && p.node.to_u64() > at && p.node.to_u64() < e.end[at].to_u64() { embers += 1 } }
         assert embers > 0 && 10 * embers <= e.paints.len() - embers + e.paint_texts.len() + e.strokes.len() + e.images.len()
+    }
+}
+
+test "a chip over a button is found, and a panel that opened over it is not" {
+    let look = drawing.Theme.new(.Plain, 400.0, 300.0)
+    for face in [false, true] {
+        let w = ui.Scene.open<Msg>(64, 400.0, 300.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(face, mut sh, ui.OutlineText {}) { face, mut v =>
+            v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                kit.place(mut v, "under", kit.at(20.0, 100.0, 120.0, 60.0), false) { mut v => kit.button(mut v, look, "b", "Under", kit.Btn {}, .Tab) }
+                let st = v.style(ui.Style { bg: if face { .Some(kit.color(look.c.lighter)) } else { .None } })
+                kit.place(mut v, "over", kit.at(10.0, 80.0, 300.0, 120.0), false) { mut v => v.stack("face", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => let _ = kit.chip(mut v, look, "Level 5", 10.0, 45.0, look.c.light, false) } }
+            }
+        }
+        let found = [c.why.clone() for c in kit.cuts(w, 400.0, 300.0)]
+        assert found.len() == (if face { 0u64 } else { 1u64 })
     }
 }

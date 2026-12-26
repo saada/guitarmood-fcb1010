@@ -449,12 +449,13 @@ pub fn Turning.next(mut t: Turning, answer: Answer) -> Option<Do> {
 /// A knob change's line in HISTORY: "Van Halen I: Delay MIX 12% → 20%", or what a reset puts back. None when a reset
 /// changes nothing. `was` and `to` are the values of the names, in order.
 pub fn history_title(place: str, names: Vec<str>, mode: Mode, was: Vec<Option<f64>>, to: Vec<Option<f64>>, differs: Vec<bool>) -> Option<str> {
+    if mode == .Undo { return .None }
     let moves: Vec<str> = []
     for i in 0..names.len() {
         if mode == .Reset && !differs[i] { continue }
         let label = applogic.turns.label(names[i])
         moves.push("${if label.is_empty() { names[i].clone() } else { label }} ${applogic.turns.say(names[i], was[i])} → ${applogic.turns.say(names[i], to[i])}")
     }
-    if moves.is_empty() || mode == .Undo { return .None }
+    if moves.is_empty() { return .None }
     .Some("$place: ${if mode == .Reset { "reset " } else { "" }}${std.text.join(moves, ", ")}")
 }

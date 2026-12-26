@@ -25,8 +25,11 @@ APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
 MODE = sys.argv[4:]
 sys.argv = [sys.argv[0], str(APP), str(GUARD), str(APP)]  # as life.py reads them: SIDE GUARD ROUTER
 sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
+try:
+    from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
+except ImportError:
+    sys.exit("this Python has no alsa_midi. Run it from blood/ with `uv run --project ../guitarmood python golden/app/window.py ...`")
 import life  # noqa: E402
-from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -105,16 +108,17 @@ class Desk:
 class Mood:
     """One GuitarMood on it, with the rig's programs of a life.Case."""
 
-    def __init__(self, desk, name, *more, case=None):
+    def __init__(self, desk, name, *more, case=None, made_up=True):
         self.desk, self.log = desk, SCRATCH / f"{name}.log"
         g = BLOOD / "golden"
         args = [f"board={g}/applogic/view.json", f"presets={g}/applogic/presets.json", f"song={BLOOD}/screens/highway/demo.json",
-                f"history={SCRATCH}/history", "made-up=1", "log=1", *more]
+                f"history={SCRATCH}/history", "log=1", *(["made-up=1"] if made_up else [])]
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
             env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
             args += ["rig=1", f"repo={BLOOD.parent}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
                      f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
+        args += more  # the last word counts
         self.began = time.monotonic()
         self.p = subprocess.Popen([str(APP), "window", *args], env=env, cwd=case.dir if case else SCRATCH, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=open(self.log, "w"), start_new_session=True)
@@ -149,12 +153,12 @@ class Mood:
 
 
 # what is clicked or typed, where that must lead, and the picture's name
-BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1040, "Doctor": 1107, "Setup": 1167}
+BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1103, "Doctor": 1030, "Setup": 1167}
 TOUR = [
     (("click", "History"), "at history |", "history"),
     (("key", "Escape"), "at play |", ""),
     (("click", "Doctor"), "at doctor |", "doctor"),
-    (("click", "Tone"), "at tone |", "gear"),
+    (("click", "Tone"), "at tone |", "tone"),
     (("click", "Gig"), "at gig |", "gig"),
     (("click", "Film"), "at film |", "filming"),
     (("click", "Learn"), "at learn |", "home"),
@@ -225,7 +229,7 @@ def asked(desk, m):
     desk.click(BAR["Film"], 18)
     m.until("at film |")
     time.sleep(0.4)
-    desk.click(143, 669)
+    desk.click(143, 496)
     ok("Start filming says it isn't connected", m.until("says Filming", 2), m.at())
     quiet(m)
     desk.key("i")
@@ -250,6 +254,26 @@ def places(desk):
         quiet(m)
         m.p.terminate()
         ok(f"{name} ends", m.ends(5) != "killed")
+
+
+def real(desk):
+    """The rig's screens on a home folder that has next to nothing, with no rig: they read it, and a dead end says so in words."""
+    home = SCRATCH / "home"
+    log = home / ".local/state/guitarmood/drops.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"id": "a", "t": time.time() - 60, "kind": "cut", "title": "An example cable fell out", "clues": ["a made-up cable"]}) + "\n")
+    shots = []
+    for name, where in (("guitars", "at guitars |"), ("search", "at find |"), ("learn", "at learn |"), ("band", "at band |"), ("drops", "/drops |"), ("fcb", "/fcb |")):
+        m = Mood(desk, f"real-{name}", "look=plain", f"open={name}", f"repo={BLOOD.parent}", made_up=False)
+        ok(f"{name} opens without made-up content", m.until(where), m.at())
+        time.sleep(1.2)
+        desk.picture(f"real-{name}")
+        shots.append((SCRATCH / f"real-{name}.png").read_bytes())
+        quiet(m)
+        m.p.terminate()
+        ok(f"{name} ends", m.ends(5) != "killed")
+    ok("each has its own page", len(set(shots)) == len(shots))
+    ok("looking writes nothing", [str(f.relative_to(home)) for f in home.rglob("*") if f.is_file() and "/.cache/" not in str(f) and "guitars" in str(f)] == [] and log.exists())
 
 
 def left(case):
@@ -319,6 +343,12 @@ def try_it(desk):
         time.sleep(0.05)
     time.sleep(0.8)
     desk.picture("try-it")
+    # the made-up song plays, and its player's score climbs
+    desk.key("Return")
+    time.sleep(5.5)
+    desk.picture("try-it-gig")
+    roads = [desk.pixels("300,150 600x450") for _ in range(2) if not time.sleep(0.3)]
+    ok("Gig plays in try-it", roads[0] != roads[1])
     ok("try-it has a home of its own", len(list(tmp.iterdir())) == 1, list(tmp.iterdir()))
     desk.tell("[app_id=guitarmood] kill")
     try:
@@ -370,6 +400,7 @@ def main():
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
         places(desk)
+        real(desk)
         try_it(desk)
         rig(desk, result)
     ok("the user session's environment is as it was", session() == was)

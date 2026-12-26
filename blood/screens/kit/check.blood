@@ -88,7 +88,86 @@ pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Re
             else if button && d.font[i].size_pt.to_f64() > 0.0 && ink_width(words, d.font[i].size_pt.to_f64()) > r.w.to_f64() { "wider than its button" } else { "" }
         if why != "" { out.push(Cut { words: words, why: why.clone(), x: r.x.to_f64(), y: r.y.to_f64() }) }
     }
+    for c in covers(w, road) { out.push(c.clone()) }
     out
+}
+
+/// Words or a button, where they show.
+priv struct Thing { node: u64, words: str, button: bool, painted: bool, l: f64, t: f64, r: f64, b: f64 }
+
+/// Words and buttons that lie over one another. What's under a dialog, or under anything with a face of its own, is covered on purpose,
+/// and so is a plate by its light: on the road only what isn't of it counts.
+fn covers<Msg>(w: ui.Scene<Msg>, road: Option<drawing.Rect> = Option.None) -> Vec<Cut> {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let all: Vec<Thing> = []
+    for p in d.paint_texts {
+        let i = p.node.to_u64()
+        if s.alpha[i] <= 0.02 || p.color_a <= 0.02 { continue }
+        let words = letters(d.bytes.view_of(), p.byte_off.to_u64(), p.byte_len.to_u64())
+        let px = p.size_pt.to_f64()
+        let room = p.w.to_f64() - ink_width(words, px)
+        let x = s.presented[i].x.to_f64() + p.x.to_f64() + (if p.align & 3 == 0 { 0.0 } else if p.align & 3 == 1 { room / 2.0 } else { room })
+        let mid = (s.presented[i].y + p.y).to_f64() + p.h.to_f64() / 2.0
+        if road is .Some(b) && mid >= b.y && mid <= b.y + b.h { continue }
+        push_shown(mut all, w, Thing { node: i, words, button: false, painted: true, l: x, t: mid - px * 0.37, r: x + p.w.to_f64() - room, b: mid + px * 0.37 })
+    }
+    for i in 0..d.len() {
+        let button = d.kind[i] is ui.engine.Kind.Button
+        let px = d.font[i].size_pt.to_f64()
+        // `over` is a button of no words of its own: a card's words are under it on purpose
+        if s.alpha[i] <= 0.02 || !button && !(d.kind[i] is ui.engine.Kind.Text) || d.text_len[i] == 0 || px <= 0.0 { continue }
+        let r = s.presented[i]
+        let mid = r.y.to_f64() + r.h.to_f64() / 2.0
+        let high = if button { r.h.to_f64() / 2.0 } else { std.f64.min(r.h.to_f64() / 2.0, std.f64.max(px * 0.37, r.h.to_f64() / 2.0 - px * 0.4)) }
+        push_shown(mut all, w, Thing { node: i, words: letters(d.bytes.view_of(), d.text_at[i].to_u64(), d.text_len[i].to_u64()), button, painted: false, l: r.x.to_f64(), t: mid - high, r: (r.x + r.w).to_f64(), b: mid + high })
+    }
+    let out: Vec<Cut> = []
+    for a in 0..all.len() { for b in 0..a {
+        let x = all[a]
+        let y = all[b]
+        if std.f64.min(x.r, y.r) - std.f64.max(x.l, y.l) <= 1.5 || std.f64.min(x.b, y.b) - std.f64.max(x.t, y.t) <= 1.5 { continue }
+        if behind(w, x, y) || behind(w, y, x) { continue }
+        out.push(Cut { words: x.words.clone(), why: "and \"${y.words}\" lie over one another", x: std.f64.max(x.l, y.l), y: std.f64.max(x.t, y.t) })
+    } }
+    out
+}
+
+/// Keeps what shows of it: a list or a clipping group cuts what's outside.
+priv fn push_shown<Msg>(mut all: Vec<Thing>, w: ui.Scene<Msg>, x: Thing) {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let y = x.clone()
+    let i = x.node
+    loop {
+        if s.style[i].clip_children || d.kind[i] is ui.engine.Kind.Scroll {
+            let r = s.presented[i]
+            y.l = std.f64.max(y.l, r.x.to_f64())
+            y.t = std.f64.max(y.t, r.y.to_f64())
+            y.r = std.f64.min(y.r, (r.x + r.w).to_f64())
+            y.b = std.f64.min(y.b, (r.y + r.h).to_f64())
+        }
+        if d.parent[i] == ui.NO_NODE { break }
+        i = d.parent[i].to_u64()
+    }
+    if y.r > y.l && y.b > y.t { all.push(move y) }
+}
+
+/// Whether `x` is part of `y`, or `y` lies under a face that `x` stands on: a dialog, a panel that opened over it.
+priv fn behind<Msg>(w: ui.Scene<Msg>, x: Thing, y: Thing) -> bool {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let ups: Vec<u64> = [y.node]
+    while d.parent[ups[ups.len() - 1]] != ui.NO_NODE { ups.push(d.parent[ups[ups.len() - 1]].to_u64()) }
+    let i = x.node
+    loop {
+        if ups.contains(i) { return i == y.node && i != x.node }
+        let r = s.presented[i]
+        let face = if s.style[i].bg is .Some(c) { c.a > 0.5 } else { false }
+        if face && (i != x.node || x.painted) && r.x.to_f64() <= y.l + 1.0 && r.y.to_f64() <= y.t + 1.0 && (r.x + r.w).to_f64() >= y.r - 1.0 && (r.y + r.h).to_f64() >= y.b - 1.0 { return true }
+        if d.parent[i] == ui.NO_NODE { return false }
+        i = d.parent[i].to_u64()
+    }
 }
 
 priv fn letters(all: [u8], from: u64, n: u64) -> str { std.text.from_utf8_slice(all[from..from + n]) catch { std.Malformed { .. } => "?" } }

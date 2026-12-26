@@ -288,11 +288,13 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         if s.bare { return }
         kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }
         kit.place(mut v, "tools", kit.at(0.0, g.f.tools_y, s.w, look.ui.touch), false) { mut v =>
-            chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0)
+            let bars = g.f.ahead / s.view.song.bar_s
+            chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0, s.w - steppers_width(s, look, bars) - kit.button_width(look, "Tab") - 3.0 * look.ui.gap_l)
             v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: look.ui.gap_l.to_f32(), bottom: 0.0 } }) { mut v =>
-                steppers(s, look, mut v, g.f.ahead / s.view.song.bar_s)
+                steppers(s, look, mut v, bars)
                 kit.button(mut v, look, "tab", "Tab", kit.Btn {}, .Tab)
             }
         }
+        opened(s, look, mut v, g.f.ahead / s.view.song.bar_s, s.w, g.f.tools_y)
     }
 }

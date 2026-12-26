@@ -79,6 +79,8 @@ pub enum Press {
 
 pub enum Do {
     Go, Speed(f64), Press(Press), Stop
+    /// Stand still, or go on: wait mode at a note. The pass isn't scored.
+    Pause(bool)
     /// The Section's file or what's saved for it is another now: play that. `mock` counts its first played pass as a mock take.
     Switch { mock: bool }
 }
@@ -632,6 +634,10 @@ priv fn rounds(rig: Rig, now: Now, first_turn: Option<learning.player.Turn>, mut
                     },
                 }
             },
+            .Pause(on) => {
+                mpv.pause(on)?
+                if on { passes.speed_changed(speed) }
+            }
             .Speed(x) => {
                 if x == speed { continue }
                 speed = x

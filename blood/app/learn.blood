@@ -114,7 +114,7 @@ priv fn LearnRoom.told(mut r: LearnRoom, text: str, here: Here) -> Vec<Act> {
     }
     if t.planning is .Some(x) { r.planning = x }
     if t.sound is .Some(line) && here.rig { out.push(.Router("sound ${preset_only(line)}")) }
-    if t.cues is .Some(names) && here.rig && r.cues { for n in names { out.push(sounds("${here.repo}/sounds/cues/$n.flac")) } }
+    if t.cues is .Some(names) && here.rig && r.cues { for n in names { out.push(sound_file("${here.repo}/sounds/cues/$n.flac")) } }
     if t.film.is_some() { out.push(.Go(.Go { mode: "film", page: "" })) }
     if t.on is .Some(x) {
         r.on = x
@@ -210,8 +210,6 @@ priv fn LearnRoom.lay(mut r: LearnRoom, here: Here) {
 priv fn LearnRoom.listen(mut r: LearnRoom, here: Here) -> Vec<Act> {
     r.numbers = false
     let j = learning.live_screen.State.new(as_dict(r.live_kept), here.quantum, .None)
-    // waiting for a note would need the player's pause, which Practice doesn't have
-    j.wait = false
     r.judge = .Some(move j)
     if !here.rig { return [] }
     // rigd may have come after the page did
@@ -247,6 +245,7 @@ priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f
         for e in learning.live_screen.on(mut s, m, at) { asked.push(e.clone()) }
     }
     let level = s.level.to_i64()
+    let (waits, stands) = (s.wait, s.stands())
     r.judge = .Some(move s)
     if level != r.level && r.road is .Some(_) { r.lay(here) }
     let out: Vec<Act> = []
@@ -274,10 +273,23 @@ priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f
                     r.live = .Some(move x)
                 }
             }
-            _ => {}
+            .PausePlayer => for a in r.send("pause", here) { out.push(a.clone()) },
+            .ResumePlayer => if r.on { for a in r.send("resume", here) { out.push(a.clone()) } },
+            // the program knows a pass it paused
+            .PassSpoiled | .ReadTab(_) | .Extra { .. } => {}
         }
     }
+    r.waited(waits, stands)
     out
+}
+
+/// The highway says whether the record waits, and for what.
+priv fn LearnRoom.waited(mut r: LearnRoom, waits: bool, stands: bool) {
+    let held = std.mem.replace(mut r.live, .None)
+    if move held is .Some(x) {
+        x.waits(waits, stands)
+        r.live = .Some(move x)
+    }
 }
 
 // ---------------------------------------------------------------- the metronome
@@ -413,6 +425,8 @@ pub fn LearnRoom.ask(mut r: LearnRoom, a: screens.learn.Ask, here: Here) -> Vec<
             [.Go(if panel == "film" { .Go { mode: "film", page: "" } } else { .Open { name: panel.clone() } })]
         }
         .Play => r.send("go", here),
+        .Wait { on } => r.judged(.Wait(on), here),
+        .Short { dir, ask } => [.Short { dir: dir.clone(), ask }],
         .Stop => r.send("stop", here),
         .Speed { pct } => {
             r.speed_shown(pct)
@@ -594,10 +608,13 @@ priv fn LearnRoom.roll(mut r: LearnRoom, here: Here) {
     r.live = .Some(move x)
 }
 
-/// LEARN's bank, as the router names its switches. Any press at all cancels the end of the day.
+/// Any press at all cancels the end of the day.
+fn LearnRoom.stays_on(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> { if r.recap() == "arming" && line.starts_with("event ") && !line.starts_with("event -") { r.day_on(.Pressed, here) } else { [] } }
+
+/// LEARN's bank, as the router names its switches.
 priv fn LearnRoom.pressed(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
     let cut = line.split_once("|") ?? return []
-    let out: Vec<Act> = if r.recap() == "arming" && cut.before != "event -" { r.day_on(.Pressed, here) } else { [] }
+    let out = r.stays_on(line, here)
     for e in cut.after.split(";") {
         if !e.starts_with("shorts press ") { continue }
         match e[13..].clone() {
@@ -614,6 +631,9 @@ pub fn LearnRoom.draw(r: LearnRoom, t: drawing.Theme, mut v: ui.View<screens.lea
 
 /// The highway has the page while the loop plays and the Section has notes.
 pub fn LearnRoom.rolls(r: LearnRoom) -> bool { r.on && r.live.is_some() && !r.numbers }
+
+/// Where the free part of the highway's tools' row begins, while it's up.
+pub fn LearnRoom.spare(r: LearnRoom, t: drawing.Theme) -> Option<f64> { if r.rolls() && r.live is .Some(x) { .Some(x.tools_end(t)) } else { .None } }
 
 pub fn LearnRoom.draw_day(r: LearnRoom, t: drawing.Theme, mut v: ui.View<screens.learn.Ask>) {
     let .Some(s) = r.day.clone() else { return }

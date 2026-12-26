@@ -64,3 +64,40 @@ test "every key and every mode leads to a page, and a page that isn't here says 
     }
     assert !s.missed.is_empty()
 }
+
+priv fn road_h(s: Screen) -> f64 { if s.highway is .Some(x) { x.h } else { 0.0 } }
+
+test "the strip takes its height from the page, the highway follows, and sheets have the whole window" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    let whole = 700.0 - s.bar()
+    let _ = on(mut s, .Mode { mode: "tone" })
+    assert s.strip() == .No && s.room_h() == whole  // no board, no strip
+    s.board = .Some(screens.pages.made_board(""))
+    s.highway = .Some(screens.highway.State.new(drawing.View.read(std.json.Value.Null), [], 1.0, 1.0))
+    let _ = on(mut s, .Mode { mode: "tone" })
+    assert s.strip() == .Both && s.room_h() < whole - 100.0
+    assert road_h(s) == s.room_h()
+    let _ = on(mut s, .Nav { msg: .Key { key: "G" } })
+    assert s.strip() == .No && s.room_h() == whole && road_h(s) == whole
+    let _ = on(mut s, .Nav { msg: .Key { key: "Escape" } })
+    let _ = on(mut s, .Mode { mode: "play" })
+    assert s.strip() == .No
+}
+
+test "the bar never runs out of the window, with the longest words in it" {
+    provide { std.sys.Host } {
+    let none: Vec<str> = []
+    let out: Vec<str> = []
+    for w in [420.0f64, 600.0, 760.0, 900.0, 1200.0, 2560.0] { for skin in [drawing.Skin.Plain, .Forge] { for engine in ["", "live"] {
+        let s = Screen.new(skin, w, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+        s.engine = engine.clone()
+        s.made_up()
+        let scene = ui.Scene.open<Msg>(8192, w.to_f32(), 700.0)
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw(s, mut v) }
+        for f in kit.faults(scene, w, 700.0) { out.push("$w: $f") }
+    } } }
+    for f in out { std.sys.Stdio.eprintln(f) }
+    assert out == none
+    }
+}

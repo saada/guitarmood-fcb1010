@@ -426,3 +426,29 @@ test "Before held is heard only while it's held; tapped, it stays" {
     w.input_with(mut asked, .Key { key: .Enter }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked.len() == 3 && asked[2] == .Before
 }
+
+test "the pedal's strip fits its room and its switches press, and the chain ends in Add pedal" {
+    let none: Vec<str> = []
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 760.0), (600.0, 760.0), (900.0, 560.0), (1200.0, 660.0), (2560.0, 1400.0)]
+    for z in sizes { for skin in [drawing.Skin.Plain, .Forge] { for strip in [drawing.Strip.Row, .Both] {
+        let t = drawing.Theme.new(skin, z.0, z.1)
+        let h = strip.high(t.ui)
+        let b = made_board(if strip == .Row { "job" } else { "" })
+        let w = ui.Scene.open<Ask>(4096, z.0.to_f32(), h.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(b, mut sh, ui.OutlineText {}) { b, mut v => b.draw_strip(strip, t, mut v) }
+        for f in kit.faults(w, z.0, h) { out.push("${z.0}: $f") }
+        let asked: Vec<Ask> = []
+        w.input_with(mut asked, .Activate { id: ui.key("strip").child("sw1").child("in").child("press") }, { _a, mut v => b.draw_strip(strip, t, mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+        assert asked == [if strip == .Row { Ask.Job { key: "start" } } else { Ask.Press { sw: 1 } }]
+    } } }
+    assert out == none
+    let b = made_board("")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("add").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.AddPedal]
+}

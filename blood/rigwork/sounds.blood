@@ -1,0 +1,37 @@
+/// Everything FIND looks in: the board's songs and scenes, and the recipes of rigs/songs.csv.
+namespace rigwork
+
+/// The banks' titles (rig.py BANK_NAMES).
+const TITLES: [str; 8] = ["Dream Theater", "Maiden", "80s", "80s Clean", "Variety", "Modern", "80s Leads", "Legends"]
+
+priv fn read(path: str) -> pyjson.Json needs { std.sys.Fs } { pyjson.Json.read(std.sys.Fs.read_text(path) ?? "") ?? pyjson.Json.of_object() }
+
+/// The record each preset is after (rigs/albums/index.json).
+priv fn records(repo: str) -> Vec<rigapp.board.Record> needs { std.sys.Fs } {
+    let out: Vec<rigapp.board.Record> = []
+    for m in read("$repo/rigs/albums/index.json").members() {
+        if m.key.starts_with("_") { continue }
+        let y = m.value.at("year")
+        out.push(rigapp.board.Record { preset: m.key.clone(), artist: m.value.at("artist").as_text(), album: m.value.at("album").as_text(), year: if y.is_null() { "" } else if y.as_text() != "" { y.as_text() } else { y.to_text(0) }, cover: "" })
+    }
+    out
+}
+
+priv fn sounds(p: Place) -> str needs { std.sys.Fs } fails { No } {
+    try {
+        let infos = pedal.cli.read_rigs(p.repo)?
+        let rigs: Vec<pyjson.Json> = []
+        for e in std.sys.Fs.list("${p.repo}/rigs")? { if e.name.ends_with(".json") { rigs.push(pyjson.Json.read(std.sys.Fs.read_text("${p.repo}/rigs/${e.name}")?)?) } }
+        let songs: Vec<pedal.Song> = []
+        for s in pedal.SONGS { songs.push(s.clone()) }
+        let titles: Vec<str> = []
+        for t in TITLES { titles.push(t.clone()) }
+        let b = rigapp.board.Board.new(pedal.Board.new(move songs, infos, [])?, move rigs, titles, read("${p.repo}/guitarmood/src/guitarmood/bank_names.json"))
+        let recipes = b.layout.recipes(std.sys.Fs.read_text("${p.repo}/rigs/songs.csv")?)?
+        "{\"found\": ${std.json.encode(b.index(records(p.repo), recipes))}}"
+    } catch {
+        std.sys.IoError { path, kind } => fail No { why: "$path: $kind" }
+        pedal.Wrong { what } => fail No { why: what.clone() }
+        _ => fail No { why: "a file in rigs/ can't be read" }
+    }
+}

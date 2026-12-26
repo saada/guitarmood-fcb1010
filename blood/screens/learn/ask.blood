@@ -32,6 +32,10 @@ pub enum Ask {
     Plan { what: str }
     /// How many of the notes are asked for.
     Level { n: i64 }
+    /// "Wait for me": the record stands still at each note until it's played.
+    Wait { on: bool }
+    /// A rendered Short's preview in Takes (`TakesMsg.See`). `ask` opens the question before an upload over it; nothing here uploads.
+    Short { dir: str, ask: bool }
     /// "Done for today", from here or from the pedal.
     Done
     StopNow

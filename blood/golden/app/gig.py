@@ -31,11 +31,10 @@ def main():
             ears = gig_world.Ears(c.dir / "judge.sock", notes, find)
             records = c.dir / ".config/guitarmood/gig/records.json"
             look = sys.argv[4] if len(sys.argv) > 4 else "forge"
-            m = Mood(desk, "gig", f"look={look}", "made-up=0", case=c)
+            m = Mood(desk, "gig", f"look={look}", "made-up=0", "open=gig", case=c)
             ok("the rig is live", m.until("rig live", 15), m.at())
             state = json.loads((c.dir / "state.json").read_text())
             (c.dir / "state.json").write_text(json.dumps(state | {"ears": str(c.dir / "judge.sock")}))
-            desk.click(window.BAR["Gig"], 18)
             ok("Gig opens", m.until("at gig |"), m.at())
             time.sleep(1.5)
             desk.picture("gig-list")

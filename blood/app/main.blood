@@ -13,9 +13,11 @@ const USAGE: str = """
     guitarmood window ...                  the window: today only for trying it out
     guitarmood songs ...                   what the window's Studio and Notes ask for, done to files
     guitarmood wire SOCKET                 a local socket as a program: stdin goes in, what it says comes out
+    guitarmood rigwork HOME REPO VERB      what the window's rig screens ask for: guitars, sounds, learn, mix
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
     guitarmood practice REPO serve|look|road   LEARN's Practice and today's plan, for the window
     guitarmood listen ...                  the scorer and the beat finder, as programs of their own
+    guitarmood tone serve REPO LIVE ...     what Gear and Tone ask for: knobs and words, kept and heard
     guitarmood shot OUT.png ...            a picture of the window, without opening one
     """
 
@@ -46,10 +48,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "shot" => provide { std.tasks.PoolTasks, ui.WindowHost, window.Libc } { shot(rest) },
         "window" => provide { std.tasks.PoolTasks, ui.WindowHost, window.Libc, runner.System, std.sys.ProcSys } { window_command(rest) },
         "wire" => wire(rest),
+        "rigwork" => rigwork.command(rest),
+        "songs" => songwork.command(rest, [std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood", "songs"]),
         "play" => playing.command(rest),
         "practice" => practice.command(rest, std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"),
         "listen" => listen.cli.command(rest),
-        "songs" => songwork.command(rest, [std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood", "songs"]),
+        "tone" => provide { window.Libc } { tone_work(rest) },
         "help" | "--help" | "-h" => {
             std.sys.Stdio.write_out(USAGE) ?? ()
             0

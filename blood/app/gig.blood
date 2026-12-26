@@ -4,8 +4,6 @@
 /// Without the rig (`here.rig`) the song's clock runs alone, as in GuitarMood with no rig: nothing plays and nothing is heard.
 namespace app
 
-/// The rig's block, as window.blood starts it.
-const GIG_QUANTUM: u64 = 128
 const GIG_OPENS_S: f64 = 5.0
 const GIG_WATCH_S: f64 = 0.25
 /// The pass closes this long before the record's end: every note's window has shut by then.
@@ -36,6 +34,8 @@ pub struct GigRoom {
     asks: Vec<Option<f64>> = []
     /// Where the road is: it never goes back in one run.
     shown_at: f64 = 0.0
+    /// How far the made-up player has played.
+    made_to: f64 = 0.0
     end: f64 = 0.0, watch: bool = false, watched: f64 = 0.0, polls: bool = false
     count_ms: u64 = 0
     /// The Section being made is opened with LEARN once LEARN has it.
@@ -123,7 +123,7 @@ priv fn play_part(here: Here, words: Vec<str>) -> Vec<str> {
 
 priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here) -> Vec<Act> {
     match e {
-        .ReadSongs { .. } => [.Run { key: "songs", argv: play_part(here, ["songs"]), folder: "", limit_ms: 60000 }],
+        .ReadSongs { .. } => if r.read { [.Run { key: "songs", argv: play_part(here, ["songs"]), folder: "", limit_ms: 60000 }] } else { [] },
         .SavePrefs { level, speed } => {
             let p = learning.json.dict()
             p.set("level", learning.json.int_of(level))
@@ -138,6 +138,11 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
         .StopLearn => [.StopPractice],
         .Load { song, .. } => {
             r.asked_ai = false
+            // a made-up page has a made-up song, and a player who plays it
+            if !r.read {
+                r.loads += 1
+                return [.Say("A made-up song and player. Nothing sounds without the rig"), .After { key: "made up", ms: 1 }]
+            }
             let out: Vec<Act> = [.Read { key: "live", path: shorts(here, "live-state.json") }, .Read { key: "practice", path: shorts(here, "practice-state.json") }]
             if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
             out.push(r.load(song, here))
@@ -187,7 +192,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             out.push(.After { key: "settle", ms: applogic.gig_screen.SETTLE_MS.to_u64() })
             out
         }
-        .Cue(name) => if here.rig && r.cues { [sounds("${here.repo}/sounds/cues/$name.flac")] } else { [] },
+        .Cue(name) => if here.rig && r.cues { [sound_file("${here.repo}/sounds/cues/$name.flac")] } else { [] },
         .MakeSection { song, name, t0, t1, bpm } => [.Run { key: "section", argv: play_part(here, ["section", song.clone(), "$t0", "$t1", "$bpm", name.clone()]), folder: "", limit_ms: 30000 }],
         .OpenSection(id) => [.Practice { section: id.clone(), bars: .None }],
         .ReadTab { .. } | .LayTab { .. } => [.NotYet("Adding a tab file")],
@@ -196,7 +201,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
 }
 
 /// One short sound, into the interface the rig plays through.
-priv fn sounds(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
+priv fn sound_file(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
 
 priv fn GigRoom.load(mut r: GigRoom, song: str, here: Here) -> Act {
     r.loads += 1
@@ -213,6 +218,7 @@ priv fn GigRoom.open(mut r: GigRoom, speed: f64, here: Here) -> Vec<Act> {
     r.plays += 1
     r.speed = speed
     r.pos = 0.0
+    r.made_to = 0.0
     r.pos_at = here.now
     r.rolls = false
     r.asks = []
@@ -225,7 +231,7 @@ priv fn GigRoom.open(mut r: GigRoom, speed: f64, here: Here) -> Vec<Act> {
     } else {
         r.player = .Opening
         let play = learning.player.Playback { record: p.file.clone(), cue: 0.0, end: p.view.to, speed, gain_db: p.gain_db, looped: false, paused: true }
-        let to = learning.player.jack(OUTPUT, GIG_QUANTUM)
+        let to = learning.player.jack(OUTPUT, here.quantum)
         let argv: Vec<str> = ["env"]
         for x in to.env { argv.push(x.clone()) }
         argv.push("mpv")
@@ -292,11 +298,14 @@ priv fn GigRoom.poll(mut r: GigRoom, here: Here) -> Vec<Act> {
 
 /// The player was at `pos` at `asked`.
 priv fn GigRoom.place(mut r: GigRoom, pos: f64, asked: f64, here: Here) -> Vec<Act> {
+    let since = r.made_to
+    r.made_to = pos
     r.pos = pos
     r.pos_at = asked
     let .Some(p) = r.packet else { return [] }
     let over = p.over()
     let out = if r.listens { r.judge_at(.Tick(.Some(learning.live_screen.Playing { over: over.clone(), position: .Some(pos), speed: r.speed, fixed_level: true })), asked, here) } else { [] }
+    if !r.read && r.rolls { for n in made_judged(p, since, pos) { for a in r.judged(n, here) { out.push(a.clone()) } } }
     if r.watch && here.now - r.watched >= GIG_WATCH_S {
         r.watched = here.now
         if pos >= r.end - GIG_EARLY_S { for a in r.ended(here) { out.push(a.clone()) } }
@@ -333,7 +342,7 @@ priv fn GigRoom.mpv_said(mut r: GigRoom, text: str, here: Here) -> Vec<Act> {
 // ---------------------------------------------------------------- the judge
 
 priv fn GigRoom.attach(mut r: GigRoom, level: i64, here: Here) -> Vec<Act> {
-    let live = learning.live_screen.State.new(as_dict(r.live_kept), GIG_QUANTUM, .None)
+    let live = learning.live_screen.State.new(as_dict(r.live_kept), here.quantum, .None)
     // nothing waits for a note in a gig, and LEARN's choice stays as it is
     live.wait = false
     r.live = .Some(move live)
@@ -419,7 +428,7 @@ priv fn GigRoom.pitched(mut r: GigRoom) {
     }
 }
 
-/// A song is read: its road, and then the player.
+/// A song is read.
 priv fn GigRoom.loaded(mut r: GigRoom, text: str, here: Here) -> Vec<Act> {
     let p = std.json.decode<playing.Packet>(text) catch { _ => return r.say_to(.LoadFailed("the song's notes can't be read"), here) }
     if !p.loaded.tab && here.rig && !r.asked_ai {
@@ -429,6 +438,11 @@ priv fn GigRoom.loaded(mut r: GigRoom, text: str, here: Here) -> Vec<Act> {
         out.push(.Run { key: r.write_key(), argv: ["nice", "-n", "19", "uv", "run", "--quiet", "${here.repo}/notes.py", "transcribe", p.loaded.song.clone()], folder: here.repo.clone(), limit_ms: 1800000 })
         return out
     }
+    r.laid(move p, here)
+}
+
+/// The song's road, and then the player.
+priv fn GigRoom.laid(mut r: GigRoom, move p: playing.Packet, here: Here) -> Vec<Act> {
     let level = if r.page is .Some(g) { g.s.level } else { 3 }
     let view = p.road(level)
     r.gems = Map.new()
@@ -530,7 +544,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         .Line { key, text } if key == r.load_key() => r.loaded(text, here),
         .Line { key, text } if key == r.wire() => r.mpv_said(text, here),
         .Line { key, text } if key == r.ear() => if learning.ears.heard(text) is .Some(x) { r.judge(.Ears(x), here) } else { [] },
-        .Line { key: "count sound", text } => if r.page is .Some(g) && g.s.phase is .CountIn { [sounds(text)] } else { [] },
+        .Line { key: "count sound", text } => if r.page is .Some(g) && g.s.phase is .CountIn { [sound_file(text)] } else { [] },
         .Line { key: "section", text } => {
             r.section = text.clone()
             r.say_to(.SectionReady(text.clone()), here)
@@ -540,6 +554,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
             if r.count_ms > 0 { out.push(.After { key: "count", ms: r.count_ms }) }
             out
         }
+        .Fired { key: "made up" } => if r.page is .Some(g) && !r.read && g.s.phase is .Loading { r.laid(made_packet(g.s.song), here) } else { [] },
         .Fired { key: "poll" } => if r.player is .Mpv | .Clock { r.poll(here) } else { [] },
         .Fired { key: "connect" } => r.connect(here),
         .Fired { key: "again" } => if r.player is .Opening {

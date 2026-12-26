@@ -1,0 +1,15 @@
+/// What the window's rig screens ask for: small jobs on files, each run beside the window and answered in one line of JSON.
+Package {
+    name: "rigwork"
+    caps: [.Fs, .Clock, .Env, .Stdio]
+    test_caps: [.Fs, .Clock, .Env, .Stdio]
+    deps: [
+        Dep { name: "filming" }
+        Dep { name: "learning" }
+        Dep { name: "pedal" }
+        Dep { name: "presets" }
+        Dep { name: "presets.cli" }
+        Dep { name: "pyjson" }
+        Dep { name: "rigapp" }
+    ]
+}

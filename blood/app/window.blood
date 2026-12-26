@@ -88,7 +88,21 @@ priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools {
     t
 }
 
-struct App { s: Screen, asks: Vec<Work> = [] }
+/// A picture the window has, so the next one takes its place.
+struct Held { room: Room, key: str, image: ui.ImageId }
+
+struct App { s: Screen, asks: Vec<Work> = [], held: Vec<Held> = [] }
+
+/// Hands the newest pictures to the window, each in place of the one before. A few times a second at most, and small ones.
+priv fn App.show(mut a: App, mut sh: ui.Window, due: Vec<Due>) needs { ui.WindowHost } {
+    for d in due {
+        let at: Option<u64> = .None
+        for i in 0..a.held.len() { if a.held[i].room == d.room && a.held[i].key == d.key { at = .Some(i) } }
+        let image = if at is .Some(i) { sh.replace_image(a.held[i].image, d.rgba, d.wide, d.high) } else { sh.upload_image(d.rgba, d.wide, d.high) }
+        if at is .Some(i) { a.held[i].image = image } else { a.held.push(Held { room: d.room, key: d.key.clone(), image }) }
+        for w in a.s.tell(d.room, .Pictured { key: d.key.clone(), image }) { a.asks.push(w.clone()) }
+    }
+}
 
 priv fn App.news(mut a: App, n: runner.News) -> bool {
     match n {
@@ -165,6 +179,11 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
             if a.news(n) { return 0 }
             changed = true
         }
+        if !a.s.due.is_empty() {
+            let due = std.mem.take(mut a.s.due)
+            let _ = r.with_window(ui.app.MAIN) { mut sh => a.show(mut sh, due) }
+            changed = true
+        }
         if a.s.closing {
             if !told { let _ = asks.send(.Rig(.Close)) }
             told = true
@@ -210,6 +229,8 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.python = o.python.clone()
     s.here.me = me.clone()
     s.here.state = tools(o, home, me, quantum).state.clone()
+    s.here.client = tools(o, home, me, quantum).client.clone()
+    s.here.store = o.store.clone()
     s.here.rig = o.rig
     if o.pedal != "" { s.here.pedal = o.pedal.clone() }
     s.here.film = std.sys.Fs.exists("$me-film") ?? false
