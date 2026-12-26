@@ -1,11 +1,11 @@
 /// HighwayView.qml in Blood: the same rows, lanes and gems.
 namespace screens.highway
 
-priv fn span(lo: i64, hi: i64) -> str { if lo == hi { "$lo" } else { "$lo–$hi" } }
-priv fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
+fn span(lo: i64, hi: i64) -> str { if lo == hi { "$lo" } else { "$lo–$hi" } }
+fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
 
 /// The hand's box now and the one it moves to, by index; -1 for none.
-priv fn hands(s: State, r: drawing.Room) -> (i64, i64) {
+fn hands(s: State, r: drawing.Room) -> (i64, i64) {
     let k: i64 = -1
     for i in 0..s.view.hands.len() { if s.view.hands[i].t0 <= s.now + 0.05 { k = i.to_i64() } else { break } }
     let here = if k >= 0 && s.now <= s.view.hands[k.to_u64()].t1 + 0.6 { k } else { -1 }
@@ -20,14 +20,14 @@ priv fn hands(s: State, r: drawing.Room) -> (i64, i64) {
     (here, n.to_i64())
 }
 
-priv fn beats_until(s: State, t: f64) -> i64 {
+fn beats_until(s: State, t: f64) -> i64 {
     let n: i64 = 0
     for b in s.view.beats { if b > s.now + 0.0001 && b < t - 0.02 { n += 1 } }
     for b in s.view.bars { if b.t > s.now + 0.0001 && b.t < t - 0.02 { n += 1 } }
     n + 1
 }
 
-priv fn said(s: State) -> (str, drawing.Rgba) {
+fn said(s: State) -> (str, drawing.Rgba) {
     if s.seen == 0 { return ("", drawing.rgb(0)) }
     let e = s.played[s.seen - 1]
     let g = s.view.gems[e.gem]
@@ -37,7 +37,7 @@ priv fn said(s: State) -> (str, drawing.Rgba) {
     (words, e.mark.word_color())
 }
 
-priv fn hud(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, here: i64, coming: i64) {
+priv fn rows(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, here: i64, coming: i64) {
     let u = look.ui
     let c = look.c
     let gap = if s.w >= u.dp(720.0) { u.gap_l } else { u.gap_s }
@@ -88,14 +88,11 @@ priv fn hud(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, here
     kit.fill(mut v, kit.at(acc_x + acc_w * 0.9 - 1.0, r.hud_h - bar * 1.5, 2.0, bar * 2.0), c.bright.alpha(0.6).on(c.background))
     // the chips
     let y = r.chips_y + r.ribbon_h / 2.0
-    let x = 0.0
-    if s.view.guessed { x += kit.chip(mut v, look, "Guessed tab", x, y, c.yellow, true) + u.gap_s }
-    let of_ = s.view.required + s.view.ghosts
-    let _ = kit.chip(mut v, look, "Level ${s.view.level}: ${s.view.required} of $of_ notes", x, y, c.light, false)
+    chips(s, look, mut v, 0.0, y)
 }
 
 /// The bed, the strings and the line: what the gems pass over.
-priv fn bed(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
+priv fn bed(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
     let c = look.c
     let u = look.ui
     let tier = drawing.tier(s.streak)
@@ -131,7 +128,7 @@ priv fn bed(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
 }
 
 /// The streak's light, from the road's top and bottom edges in.
-priv fn light(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
+priv fn light(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
     let n = drawing.tier(s.streak)
     if n == 0 { return }
     let hue = look.c.tier(n)
@@ -143,7 +140,7 @@ priv fn light(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
 }
 
 /// The notes' strip. `x0` and `y0` are its own corner in the window.
-priv fn tape(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
+priv fn tape(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
     let c = look.c
     let x0 = r.names_w
     let bed = c.darker
@@ -167,7 +164,7 @@ priv fn tape(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn rings(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
+priv fn rings(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
     let i = s.seen
     while i > 0 {
         i -= 1
@@ -193,7 +190,7 @@ priv fn rings(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
 /// A color as faint as its gem, over the bed.
 priv fn faded(k: drawing.Rgba, alpha: f64, under: drawing.Rgba) -> drawing.Rgba { k.alpha(k.a * alpha).on(under) }
 
-priv fn gem(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, i: u64, x0: f64) {
+priv fn gem(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, i: u64, x0: f64) {
     let c = look.c
     let g = s.view.gems[i]
     let q = r.gem(g, s.marks[i], s.next, s.now, c.string(g.s), c)
@@ -218,7 +215,7 @@ priv fn gem(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, i: u
     }
 }
 
-priv fn ribbon(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, here: i64, coming: i64) {
+priv fn ribbon(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, here: i64, coming: i64) {
     let c = look.c
     let u = look.ui
     let held = here >= 0 && r.x(s.view.hands[here.to_u64()].t0, s.now) < r.names_w
@@ -241,7 +238,7 @@ priv fn ribbon(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, h
     }
 }
 
-priv fn bar_row(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) {
+priv fn bar_row(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
     let c = look.c
     let u = look.ui
     for b in s.view.bars {
@@ -259,8 +256,23 @@ priv fn bar_row(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>) 
     }
 }
 
+/// What's known about the tab, from `x`, its middle at `y`.
+fn chips(s: State, look: drawing.Theme, mut v: ui.View<Msg>, x: f64, y: f64) {
+    let from = x
+    if s.view.guessed { from += kit.chip(mut v, look, "Guessed tab", from, y, look.c.yellow, true) + look.ui.gap_s }
+    let of_ = s.view.required + s.view.ghosts
+    let _ = kit.chip(mut v, look, "Level ${s.view.level}: ${s.view.required} of $of_ notes", from, y, look.c.light, false)
+}
+
+/// Speed and Show, then More.
+fn steppers(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
+    stepper(look, mut v, "speed", "Speed", "${whole(s.speed * 100.0)} %", .Speed { by: -1 }, .Speed { by: 1 })
+    stepper(look, mut v, "zoom", "Show", bars_word(bars), .Zoom { by: -1 }, .Zoom { by: 1 })
+    kit.button(mut v, look, "more", "More", kit.Btn {}, .More)
+}
+
 /// − value +
-priv fn stepper(look: kit.Look, mut v: ui.View<Msg>, key: str, label: str, value: str, move less: Msg, move more: Msg) {
+priv fn stepper(look: drawing.Theme, mut v: ui.View<Msg>, key: str, label: str, value: str, move less: Msg, move more: Msg) {
     let u = look.ui
     let c = look.c
     let plain = v.style(ui.Style { color: .Some(kit.color(c.light)), font: kit.Ink { px: u.label, color: c.light, bold: true, tracking: u.tracking }.font() })
@@ -268,19 +280,19 @@ priv fn stepper(look: kit.Look, mut v: ui.View<Msg>, key: str, label: str, value
     kit.row(mut v, key, u.gap_xs) { mut v =>
         v.text_box("label", label, .Fixed { pt: (kit.ink_width(label, u.label, u.tracking) + 3.0).to_f32() }, .Hug, plain)
         v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 1.0 })
-        kit.button(mut v, look, "less", "−", c.foreground, false, false, move less)
+        kit.button(mut v, look, "less", "−", kit.Btn {}, move less)
         v.text("value", value, strong)
-        kit.button(mut v, look, "more", "+", c.foreground, false, false, move more)
+        kit.button(mut v, look, "more", "+", kit.Btn {}, move more)
     }
 }
 
 pub fn draw_today(s: State, mut v: ui.View<Msg>) {
-    let look = kit.Look.new(s.w, s.h)
+    let look = s.theme()
     let r = s.room()
     let (here, coming) = hands(s, r)
     let back = v.style(ui.Style { bg: .Some(kit.color(look.c.background)) })
     v.stack("highway", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-        hud(s, r, look, mut v, here, coming)
+        rows(s, r, look, mut v, here, coming)
         bed(s, r, look, mut v)
         light(s, r, look, mut v)
         kit.place(mut v, "ribbon", kit.at(r.names_w, r.road.y, s.w - r.names_w, r.ribbon_h), true) { mut v => ribbon(s, r, look, mut v, here, coming) }
@@ -289,12 +301,10 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
         kit.place(mut v, "tape", kit.at(r.names_w, r.lanes.y, s.w - r.names_w, r.lanes.h), true) { mut v => tape(s, r, look, mut v) }
         kit.place(mut v, "bars", kit.at(r.names_w, r.lanes.y + r.lanes.h, s.w - r.names_w, r.ribbon_h), true) { mut v => bar_row(s, r, look, mut v) }
         let tab = 36.0
-        kit.place(mut v, "tab", kit.at(s.w - tab, r.chips_y - 1.0, tab, 28.0), false) { mut v => kit.button(mut v, look, "tab", "Tab", look.c.foreground, false, true, .Tab) }
+        kit.place(mut v, "tab", kit.at(s.w - tab, r.chips_y - 1.0, tab, 28.0), false) { mut v => kit.button(mut v, look, "tab", "Tab", kit.Btn { small: true }, .Tab) }
         kit.place(mut v, "tools", kit.at(0.0, r.tools_y, s.w, look.ui.touch), false) { mut v =>
             v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .Center }) { mut v =>
-                stepper(look, mut v, "speed", "Speed", "${whole(s.speed * 100.0)} %", .Speed { by: -1 }, .Speed { by: 1 })
-                stepper(look, mut v, "zoom", "Show", bars_word(r.bars), .Zoom { by: -1 }, .Zoom { by: 1 })
-                kit.button(mut v, look, "more", "More", look.c.foreground, false, false, .More)
+                steppers(s, look, mut v, r.bars)
             }
         }
     }

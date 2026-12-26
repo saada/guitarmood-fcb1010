@@ -1,0 +1,153 @@
+/// What the forge promises. Its picture has no older version to compare with.
+namespace drawing
+
+priv fn seven() -> Song { Song { from: 0.0, bar_s: 2.0, dense: 0.125 } }
+priv fn gem(f: i64) -> Gem { Gem { t: 0.0, d: 0.1, s: 3, f: f, req: true, rep: false, room: 9.0, tech: false } }
+
+test "numbers on the forge are at least today's size for the next second" {
+    let sizes: [(f64, f64); 4] = [(1200.0, 700.0), (1280.0, 800.0), (2560.0, 1440.0), (900.0, 560.0)]
+    for size in sizes {
+        let today = Room.new(size.0, size.1, seven(), 0.0)
+        let f = Forge.new(size.0, size.1, seven(), today.bars)
+        for n in [7i64, 12] {
+            let old = today.gem(gem(n), .Open, 0.0, -1.0, rgb(0), Palette.night()).px
+            for i in 0..11 {
+                let ahead = i.to_f64() / 10.0
+                assert f.plate(gem(n), f.spot(ahead).k, 999.0).px >= old
+                // and in a fast run, where the next note is the limit
+                let fast = Gem { room: 0.125, ..gem(n) }
+                let near = f.plate(fast, f.spot(ahead).k, f.spot(ahead + 0.125).x - f.spot(ahead).x)
+                assert near.px >= today.gem(fast, .Open, 0.0, -1.0, rgb(0), Palette.night()).px
+            }
+        }
+    }
+}
+
+test "the road only runs one way, and things only shrink along it" {
+    let f = Forge.new(1200.0, 700.0, seven(), 2.0)
+    for i in 0..60 {
+        let a = f.spot(i.to_f64() / 10.0 - 1.0)
+        let b = f.spot(i.to_f64() / 10.0 - 0.9)
+        assert b.x > a.x && b.k <= a.k
+    }
+    assert (f.spot(0.0).x - f.hit_x).abs() < 0.001 && f.spot(0.0).k == 1.0
+    assert (f.spot(f.ahead).x - 1200.0).abs() < 0.001 && f.spot(f.ahead).k >= FAR - 0.001
+}
+
+test "a chord's plates never touch, near or far" {
+    let f = Forge.new(1200.0, 700.0, seven(), 2.0)
+    for i in 0..40 {
+        let k = f.spot(i.to_f64() / 10.0).k
+        let p = f.plate(gem(12), k, 999.0)
+        for s in 1..7 { assert f.y(s.to_f64() + 1.0, k) - f.y(s.to_f64(), k) >= p.h + p.thick }
+    }
+}
+
+test "more heat is always brighter, and a number is easy to read on every face" {
+    for i in 0..50 {
+        let a = i.to_f64() / 50.0
+        let c = Palette.forge()
+        assert c.hot(a + 0.02).luminance() > c.hot(a).luminance()
+        for k in 1..8i64 { assert contrast(c.face(c.string(k), a), c.ink) >= 7.0 }
+    }
+}
+
+test "a combo heats, a slip cools, and the words follow" {
+    for n in 0..200i64 { assert heat(n + 1) > heat(n) && heat(n) < 1.0 }
+    assert heat(0) == 0.0 && heat_word(heat(0)) == "Cold" && heat_word(heat(10)) == "Warm" && heat_word(heat(50)) == "Hot" && heat_word(heat(120)) == "White hot"
+    assert cooling(0.9, 0.0) == 0.9 && cooling(0.9, 1.0) < 0.05
+}
+
+test "a plate is hot exactly on time" {
+    assert warmth(0.0) == 1.0 && warmth(0.6) == 0.0
+    for i in 0..60 { assert warmth(i.to_f64() / 100.0) > warmth(i.to_f64() / 100.0 + 0.01) }
+}
+
+test "sparks start at the anvil, never fly at the notes to come, and go out" {
+    for n in 0..40 { for i in 0..14 {
+        let s = spark(n, i, 0.0)
+        assert s.x == 0.0 && s.y == 0.0 && s.alpha == 1.0
+        for k in 1..60 { assert spark(n, i, k.to_f64() / 100.0).x <= 0.0 }
+        assert spark(n, i, 0.53).alpha == 0.0
+    } }
+}
+
+test "a spring comes to rest" {
+    assert spring(0.0, 1.0) == 1.0 && spring(-1.0, 1.0) == 0.0
+    for i in 50..100 { assert spring(i.to_f64() / 100.0, 1.0).abs() < 0.02 }
+}
+
+test "a cold anvil has no embers" { for i in 0..60 { assert ember(i, 3.7, 0.0).alpha == 0.0 } }
+
+test "a struck plate is gone before the next one on its string gets there" {
+    let f = Forge.new(1200.0, 700.0, seven(), 2.0)
+    let fade = Theme.new(.Forge, 1200.0, 700.0).m.fade
+    let rooms: [f64; 4] = [0.0625, 0.125, 0.25, 1.0]
+    for room in rooms {
+        assert leaving(0.0, room, fade) == 1.0 && leaving(room * 0.55, room, fade) == 0.0 && leaving(fade, room, fade) == 0.0
+    }
+    assert leaving(0.01, 1.0, 0.0) == 0.0
+    assert f.spot(0.125 * 0.45).x > f.hit_x
+}
+
+test "never more than 40 sparks" {
+    let live = 0u64
+    for _ in 0..20 { live += strikes(true, live) }
+    assert live == SPARKS && strikes(true, 0) == 10 && strikes(false, 0) == 4
+}
+
+test "every word reads on every surface, in both looks" {
+    let skins: [Skin; 2] = [.Plain, .Forge]
+    for skin in skins {
+        let c = Theme.new(skin, 1200.0, 700.0).c
+        let behind: [Rgba; 2] = [c.background, c.lighter]
+        for b in behind {
+            let words: [Rgba; 5] = [c.bright, c.light, c.foreground, c.quiet, c.accent]
+            for w in words { assert contrast(w, b) >= 4.5 }
+            let tones: [Tone; 5] = [.Calm, .Info, .Good, .Warn, .Bad]
+            for t in tones { assert contrast(c.tone(t), b) >= 4.5 }
+        }
+        assert contrast(c.ink, c.accent) >= 4.5
+    }
+}
+
+test "the forge's strings stay apart: no two hues are close" {  // plain keeps today's hues, where E and low B are only 0.22 apart
+    let c = Palette.forge()
+    for a in 1..8i64 { for b in a + 1..8 {
+        let x = c.string(a)
+        let y = c.string(b)
+        assert (x.r - y.r).abs() + (x.g - y.g).abs() + (x.b - y.b).abs() > 0.35
+    } }
+}
+
+test "less motion means none" {
+    let m = Theme.new(.Forge, 1200.0, 700.0, true).m
+    assert !m.on && m.tap + m.swap + m.fade + m.kick == 0.0
+}
+
+test "a row of buttons wraps before it's cut off" {
+    let widths: Vec<f64> = [100.0, 150.0, 80.0, 220.0]
+    let rooms: [f64; 4] = [230.0, 260.0, 400.0, 900.0]
+    for room in rooms {
+        let f = flow(widths, 32.0, 8.0, 8.0, room)
+        for i in 0..4 {
+            assert f.at[i].x + widths[i] <= room && f.at[i].y + 32.0 <= f.high
+            if i > 0 { assert f.at[i].y > f.at[i - 1].y || f.at[i].x >= f.at[i - 1].x + widths[i - 1] + 8.0 }
+        }
+    }
+}
+
+test "a chart's day names never touch, the newest is always there, and nothing leaves the chart" {
+    let widths: [f64; 3] = [300.0, 560.0, 1100.0]
+    for w in widths { for n in 1..40 {
+        let c = Chart.new(w, 150.0, n, 60.0, 7.2, 5, 3, 16.0, true, 8.0)
+        assert c.named(n - 1) && c.x(0) >= c.left && c.x(n - 1) + 18.0 <= w
+        assert c.every.to_f64() * c.slot >= 36.0
+        assert c.y(0.0) == c.base && c.y(60.0) == c.head && c.y(99.0) == c.head && c.base + 40.0 <= 150.0
+    } }
+    assert nice_top(0.0) == 5.0 && nice_top(41.0) == 60.0 && nice_top(481.0) == 600.0
+}
+
+test "columns fit their room" {
+    assert columns(560.0, 170.0, 12.0, 3) == 3 && columns(400.0, 170.0, 12.0, 3) == 2 && columns(100.0, 170.0, 12.0, 3) == 1 && columns(5000.0, 170.0, 12.0, 4) == 4
+}

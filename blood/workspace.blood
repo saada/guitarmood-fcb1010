@@ -43,6 +43,7 @@ Workspace {
         "screens/drawing",
         "screens/kit",
         "screens/highway",
+        "screens/pages",
         "screens/drawing/golden",
         "presets/bench",
     ]
