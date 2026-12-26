@@ -52,6 +52,7 @@ def main():
     was = window.session()
     with Desk() as desk:
         c = life.Case("tone")
+        window.plug(c)
         try:
             repo, store = SCRATCH / "repo", SCRATCH / "history"
             make(c.dir, repo)
