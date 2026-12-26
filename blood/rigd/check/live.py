@@ -1,9 +1,10 @@
 """Two runs of live.sh side by side: live.py OUT_A OUT_B. The sound and the takes sample by sample, and state.json (each one it
 had), the log, what the ears said, what's left behind, line by line. Needs numpy.
+FRAMES: the block size of both runs, 1024 if not said.
 Aside: the process id, the folder's name, and in the ears' lines the clocks and where the stream began (rigd was up for longer
 in one run). A tuner's Hz may be 1e-6 off: its transform isn't Rust's (blood/dsp/parity).
 """
-import json, re, sys
+import json, os, re, sys
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +34,8 @@ def states(d):
     return re.findall(r"^\{.*?^\}", "\n".join(text(d, "states")), re.M | re.S)
 
 
-a, b = (np.fromfile(d / "out.f32", "<f4").reshape(-1, 1024, 2) for d in (A, B))
+FRAMES = int(os.environ.get("FRAMES", 1024))
+a, b = (np.fromfile(d / "out.f32", "<f4").reshape(-1, FRAMES, 2) for d in (A, B))
 say("samples", int((a != b).sum()), a.size)
 if (a != b).any():
     print("  cycles that differ:", *(int(k) for k in np.flatnonzero((a != b).any((1, 2)))[:12]), "... at most", abs(a - b).max())
