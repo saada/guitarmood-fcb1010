@@ -212,7 +212,7 @@ pub fn start(state: learning.json.Value, s: learning.sections.Section, speed: f6
                 .Err(e) => { out.say = .Some("Loop: ${no_bars(e)}") },
             }
         }
-        if mode != "off" && !g.steady {
+        if mode != "off" && !(g.steady ?? false) {
             out.say = .Some("No steady beat in this Section, so no click: its run-in counts you in")
         } else if mode != "off" && !found.metronome {
             // a Backing starts later than the song it was made from
