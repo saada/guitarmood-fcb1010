@@ -66,7 +66,7 @@ test "a switch pressed on a screen does what the pedal's own press does, and non
         assert !pedal.events.is_empty() && screen.burst.at == pedal.at && screen.burst.events == pedal.events
         assert one.after(pedal.events) == two.after(screen.burst.events)
     }
-    for bad in ["press", "press 0", "press 0 0", "press 0 11", "press 10 1", "press 0 1 2", "press x 1"] { assert !((try parse_command(bad)) is .Ok(_)) }
+    for bad in ["press", "press 0", "press 0 0", "press 0 11", "press 10 1", "press 0 1 2", "press x 1"] { assert (try parse_command(bad)).ok().is_none() }
 }
 
 test "two decimals round from the exact value" {
