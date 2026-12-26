@@ -22,6 +22,15 @@ pub struct PitchRoom {
     /// Where rigd says it is, or none while it says nothing.
     at: Option<i64> = .None
     why: str = ""
+    /// What tone.csv has, for a rig that doesn't say.
+    kept: i64 = 0
+    engine: str = ""
+}
+
+/// Where rigd's state file says it is. 0 is an answer too: Python's `if` would drop it.
+priv fn pitch_in(text: str) -> Option<i64> {
+    let x = (pyjson.Json.read(text) ?? pyjson.Json.of_object()).at("pitch")
+    if x.is_null() { .None } else { .Some(x.as_f64().to_i64()) }
 }
 
 priv fn PitchRoom.sheet(here: Here) -> Act { .Read { key: "sheet", path: "${here.repo}/rigs/tone.csv" } }
@@ -31,6 +40,13 @@ pub fn PitchRoom.start(mut r: PitchRoom, here: Here) -> Vec<Act> {
     if here.repo == "" || r.page.is_some() { return [] }
     r.live = true
     [PitchRoom.sheet(here)]
+}
+
+/// The rig came up, or went: what it plays now is what counts, whatever the files say.
+pub fn PitchRoom.engine_is(mut r: PitchRoom, engine: str, here: Here) -> Vec<Act> {
+    if engine == r.engine { return [] }
+    r.engine = engine.clone()
+    if !r.live || r.busy || engine != "live" { [] } else { [PitchRoom.sheet(here)] }
 }
 
 /// The page as things stand.
@@ -72,8 +88,17 @@ pub fn PitchRoom.hear(mut r: PitchRoom, h: Heard, here: Here) -> Vec<Act> {
         .Shown(true) => if r.busy { [] } else { [PitchRoom.sheet(here)] },
         .Text { key: "sheet", text, error } => {
             if r.busy { return [] }
-            if error == "" { r.st = applogic.retune.star_of(text) }
+            if error == "" { r.kept = applogic.retune.star_of(text) }
+            // a rig that's up says itself where it is
+            if error == "" && here.engine == "live" && here.state != "" { return [.Read { key: "now", path: here.state.clone() }] }
+            if error == "" { r.st = r.kept }
             r.show(r.st, if error == "" { "" } else { "tone.csv can't be read: $error" })
+            []
+        }
+        .Text { key: "now", text, .. } => {
+            if r.busy { return [] }
+            r.st = pitch_in(text) ?? r.kept
+            r.show(r.st, "")
             []
         }
         .Text { key: "clients", text, .. } => {
@@ -84,8 +109,7 @@ pub fn PitchRoom.hear(mut r: PitchRoom, h: Heard, here: Here) -> Vec<Act> {
             [.Router("pitch ${r.want}"), .Read { key: "state", path: here.state.clone() }]
         }
         .Text { key: "state", text, .. } => {
-            let j = pyjson.Json.read(text) ?? pyjson.Json.of_object()
-            r.at = if j.at("pitch").is_set() { .Some(j.at("pitch").as_f64().to_i64()) } else { .None }
+            r.at = pitch_in(text)
             if r.at != .Some(r.want) {
                 if here.now - r.since < TAKES_S { return [.After { key: "look", ms: LOOK_MS }] }
                 r.why = if r.at is .Some(x) { "the rig didn't take it (it's at $x): it comes with the next start" } else { "the rig didn't answer: it comes with the next start" }

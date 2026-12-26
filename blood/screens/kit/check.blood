@@ -201,3 +201,16 @@ pub fn content<Msg>(w: ui.Scene<Msg>, high: f64) -> Option<f64> {
     }
     .None
 }
+
+/// Where the button that says `words` shows, or none: a check presses it in its middle.
+pub fn button_at<Msg>(w: ui.Scene<Msg>, words: str) -> Option<drawing.Rect> {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    for i in 0..d.len() {
+        if !(d.kind[i] is ui.engine.Kind.Button) || s.alpha[i] <= 0.02 || d.text_len[i] == 0 { continue }
+        if letters(d.bytes.view_of(), d.text_at[i].to_u64(), d.text_len[i].to_u64()) != words { continue }
+        let r = s.presented[i]
+        return .Some(at(r.x.to_f64(), r.y.to_f64(), r.w.to_f64(), r.h.to_f64()))
+    }
+    .None
+}
