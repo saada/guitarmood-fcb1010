@@ -13,7 +13,7 @@ priv const LOOK_MS: i64 = 100
 priv const LOOKS: u32 = 10
 priv const SET_DUMPABLE: i32 = 4
 
-struct Watched { name: str, beat: u64 }
+struct Watched { name: str, beat: u64, thread: u64 }
 
 /// One client as the watching thread sees it.
 @derive(Copy)
@@ -26,13 +26,49 @@ priv fn Look.at(mut l: Look, now: u64) -> bool {
     l.same >= LOOKS
 }
 
+/// A thread as the kernel counts it, in ns: what it ran, and what it waited for a core while it could have run.
+@derive(Copy)
+struct Spent { ran: u64 = 0, waited: u64 = 0, at: u64 = 0 }
+
+priv fn proc_text(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+
+priv fn number(s: str) -> u64 { try { std.num.parse_u64(s)? } catch { _ => 0 } }
+
+priv fn spent(thread: u64) -> Spent needs { std.sys.Fs, std.sys.Clock } {
+    let parts = proc_text("/proc/self/task/$thread/schedstat").split(" ")
+    if parts.len() < 2 { return Spent { at: std.sys.Clock.now() } }
+    Spent { ran: number(parts[0]), waited: number(parts[1]), at: std.sys.Clock.now() }
+}
+
+/// What the thread did between the two: it never got a core, it never let go of one, or it slept in the kernel.
+priv fn verdict(ran: u64, waited: u64, wall: u64) -> str {
+    if waited * 2 >= wall { return "starved: it could have run, but other programs had the cores" }
+    if ran * 2 >= wall { return "busy: it ran all along, so a loop without an end or far too much work" }
+    if (ran + waited) * 2 >= wall { return "short of a core and busy, about equally" }
+    "blocked: it slept, waiting for a lock, a file or another thread"
+}
+
+priv fn explain(thread: u64, from: Spent) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let to = spent(thread)
+    let (ran, waited, wall) = (to.ran - from.ran, to.waited - from.waited, std.num.max(to.at - from.at, 1))
+    let where = proc_text("/proc/self/task/$thread/wchan")
+    let load = proc_text("/proc/loadavg").split(" ")
+    let slept = if ran + waited < wall { wall - ran - waited } else { 0 }
+    "rigd: of the last ${wall / 1_000_000} ms its thread $thread ran ${ran / 1_000_000}, waited for a core ${waited / 1_000_000} and slept ${slept / 1_000_000} (in ${if where.is_empty() || where == "0" { "nothing" } else { where }}); load ${load[0]}. ${verdict(ran, waited, wall)}"
+}
+
 priv fn watch(clients: Vec<Watched>, note: str, me: str, stop: std.sync.WaitFlag) needs { End, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let looks: Vec<Look> = Vec.filled(clients.len(), Look {})
+    let begun: Vec<Spent> = Vec.filled(clients.len(), Spent {})
     while !stop.is_set() {
         std.sys.Clock.sleep(std.time.millis(LOOK_MS))
         for i in 0..clients.len() {
-            if !looks[i].at(word_at(clients[i].beat)) { continue }
+            let stuck = looks[i].at(word_at(clients[i].beat))
+            // what it had done when it was first seen in this cycle twice: the next looks say what it did since
+            if looks[i].same == 1 { begun[i] = spent(word_at(clients[i].thread)) }
+            if !stuck { continue }
             std.sys.Stdio.eprintln("rigd: ${clients[i].name}'s audio callback has been stuck for 1 s: ending rigd, so it can start again")
+            std.sys.Stdio.eprintln(explain(word_at(clients[i].thread), begun[i]))
             std.sys.Fs.write_atomic(note, std.bytes.of_str(me)) ?? ()
             // no core dump: it takes seconds, and TONE3000's memory holds the owner's sign-in
             let _ = End.prctl(SET_DUMPABLE, 0)
@@ -53,4 +89,11 @@ test "only a cycle that stays inside is stuck" {
     for i in 0..1000u64 { assert(!l.at(2 * i + 1)) }
     for _ in 0..LOOKS - 1 { assert(!l.at(1999)) }
     assert(l.at(1999))
+}
+
+test "why a cycle was stuck" {
+    assert(verdict(20, 900, 1000).starts_with("starved"))
+    assert(verdict(990, 5, 1000).starts_with("busy"))
+    assert(verdict(300, 400, 1000).starts_with("short"))
+    assert(verdict(1, 2, 1000).starts_with("blocked"))
 }

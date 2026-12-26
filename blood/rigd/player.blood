@@ -46,6 +46,8 @@ pub struct Seat {
     news: u64
     /// Goes up by one when a cycle starts and by one when it ends (watch.blood).
     beat: u64
+    /// Its number for the kernel, once it runs.
+    thread: u64
     /// For the state file: a word for each plugin, for the three inserts, for the tuning, and for the effects section
     /// (preset + 1, lead, then every value). 0: not told.
     switches: u64
@@ -96,6 +98,7 @@ priv fn thread(s: Seat) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.C
     scope {
         let maker = fork { make(s, made, done) }
         let _ = host.plugin.denormals_off()
+        put(s.thread, audio.Buffers.thread().to_u64())
         cycles(s, made, done)
         done.close()
         maker.join_ok()
