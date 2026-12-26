@@ -78,6 +78,11 @@ pub fn Live.on(mut s: Live, e: learning.live_screen.Effect, bars: Vec<f64>, best
             s.shown_at = s.road.now
             let at = applogic.highway.PassAt { speed: s.view.speed, level: p.level.to_i64(), max_level: .Some(live_levels.LEVELS.to_i64()), best: best }
             let r = applogic.highway.pass_result(notes, bars, at, applogic.gig.PassStats { accuracy_pct: .Some(p.stats.accuracy_pct), best_streak: .Some(p.stats.best_streak.to_i64()) })
+            // the Python's own reason is a share of a cost ("10 in 10 of what went wrong is there")
+            if r.next.kind == "drill" && next_ask(r.next, .None, 1) is .Loop { first, last } {
+                let (there, all) = applogic.highway.slips(notes, bars, first.to_u64(), last.to_u64())
+                r.next.why = slip_words(there, all, first, last)
+            }
             s.result = .Some(Result { r: move r, pass_no: p.pass, partial: p.partial, levels: true, guessed: s.road.view.guessed })
         },
         _ => {},
@@ -107,19 +112,25 @@ pub fn Live.update(mut s: Live, move m: LiveMsg) -> Vec<Ask> {
     }
 }
 
-/// Wait mode as `learning.live_screen` has it: on, and whether the record stands still now, at the next note.
-pub fn Live.waits(mut s: Live, on: bool, still: bool) {
+/// Wait mode as `learning.live_screen` has it: on, and the time of the note the record stands still for now.
+pub fn Live.waits(mut s: Live, on: bool, still: Option<f64>) {
     s.road.wait = on
-    s.road.waiting = if on && still { s.next_note() } else { "" }
+    s.road.waits_at = if on { still } else { .None }
+    s.road.next = s.road.waits_at ?? drawing.next_time(s.road.view.gems, s.road.marks, s.road.now, s.road.speed)
+    s.road.waiting = if on && still is .Some(t) { s.wanted(t) } else { "" }
 }
-/// The first note that's asked for and not judged, "5 on B" (HighwayView.qml's `nextWanted`).
-priv fn Live.next_note(s: Live) -> str {
+priv fn string_of(r: screens.highway.State, gem: u64) -> str { r.view.names[(r.view.gems[gem].s - 1).to_u64()].clone() }
+/// The note at `t`, "A string, fret 5", or a chord's notes, "A 5, D 7".
+priv fn Live.wanted(s: Live, t: f64) -> str {
     let r = s.road
-    for i in 0..r.view.gems.len() {
-        let g = r.view.gems[i]
-        if g.req && g.t >= r.now - 0.05 && r.marks[i] == .Open { return "${g.f} on ${r.view.names[(g.s - 1).to_u64()]}" }
-    }
-    "the next note"
+    let all: Vec<u64> = []
+    for i in 0..r.view.gems.len() { if r.view.gems[i].req && (r.view.gems[i].t - t).abs() < 0.03 { all.push(i) } }
+    if all.is_empty() { return "the next note" }
+    let fret = r.view.gems[all[0]].f
+    if all.len() == 1 { return "${string_of(r, all[0])} string, ${if fret == 0 { "open" } else { "fret $fret" }}" }
+    let words: Vec<str> = []
+    for i in all { words.push("${string_of(r, i)} ${r.view.gems[i].f}") }
+    std.text.join(words, ", ")
 }
 
 fn Live.tools(s: Live) -> Vec<kit.Choice<LiveMsg>> {

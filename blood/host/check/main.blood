@@ -235,6 +235,7 @@ priv fn line_text(line: str) -> str {
             .Hit { t, kind, gain } => "hit ${if std.f64.is_nan(t) { 0 } else { std.f64.to_bits(t) }} $kind ${if std.f32.is_nan(gain) { 0 } else { std.f32.to_bits(gain) }}",
             .Clear => "clear",
             .Quit => "quit",
+            .Beat(_) | .Stop | .Where => "beat", // not in the Rust
         }
     } catch { e => "error: ${e.why}" }
 }

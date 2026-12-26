@@ -215,6 +215,7 @@ priv fn Desk.does(mut d: Desk, line: str) -> (str, Then) needs { std.sys.Fs, std
         "faster" => d.press(.Step(0.05)),
         "click" => d.press(.Click(arg)),
         "click-sound" => d.press(.ClickSound(arg)),
+        "beat" => d.press(.ClickBeat(std.text.join(w[1..w.len()].to_vec(), " "))),
         "click-level" => d.press(.ClickLevel(std.num.parse_i64(arg) ?? 3)),
         "loop" => d.press(.Loop(bars_of(arg))),
         "drill" => d.press(.Drill),

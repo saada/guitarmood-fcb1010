@@ -306,7 +306,7 @@ priv fn Made.ears(mut m: Made, j: learning.live_screen.State, at: f64, quantum: 
     let from = m.played
     m.played = now
     let last = -1.0
-    if j.stands() {
+    if j.stands().is_some() {
         let since = m.stands ?? at
         m.stands = .Some(since)
         if at - since < MADE_THINKS_S { return out }

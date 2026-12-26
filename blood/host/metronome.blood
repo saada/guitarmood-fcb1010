@@ -2,6 +2,7 @@
 namespace host
 
 const HITS: u64 = 64
+/// Enough for sixteenths at 300 a minute: 20 a second, and the longest sound, the bell, rings for 0.32 s.
 const VOICES: u64 = 8
 /// A hit this late (s) is dropped: a click off the beat is worse than none.
 const LATE_S: f64 = 0.030
@@ -17,7 +18,10 @@ priv struct Hit { on: bool = false, t: f64 = 0.0, kind: u8 = 0, gain: f32 = 0.0 
 priv struct Voice { on: bool = false, at: u64 = 0, kind: u8 = 0, gain: f32 = 0.0 }
 
 /// What strikes. It allocates only when it's made.
-pub struct Clicker { sounds: Option<Sounds> = .None, hits: Vec<Hit>, voices: Vec<Voice> }
+pub struct Clicker { sounds: Option<Sounds> = .None, hits: Vec<Hit>, voices: Vec<Voice>
+    /// Its own beats, when no record gives them.
+    beat: Beat = Beat {}
+}
 
 pub fn Clicker.new() -> Clicker { Clicker { hits: Vec.filled(HITS, Hit {}), voices: Vec.filled(VOICES, Voice {}) } }
 
@@ -52,14 +56,21 @@ pub fn Clicker.process(mut c: Clicker, t0: f64, sr: f64, mut out: [f32]) {
         if at >= out.len().to_f64() { continue }
         c.hits[i].on = false
         if at < -LATE_S * sr { continue }
-        let v = Voice { on: true, at: 0, kind: h.kind, gain: h.gain }
-        strike(mut v, sounds, if at > 0.0 { at.to_u64() } else { 0 }, mut out)
-        if !v.on { continue }
-        for k in 0..VOICES {
-            if !c.voices[k].on {
-                c.voices[k] = v
-                break
-            }
+        sound(mut c.voices, Voice { on: true, at: 0, kind: h.kind, gain: h.gain }, sounds, if at > 0.0 { at.to_u64() } else { 0 }, mut out)
+    }
+    while c.beat.strike(out.len()) is .Some(s) { sound(mut c.voices, Voice { on: true, at: 0, kind: s.kind.to_u8(), gain: s.gain.to_f32() }, sounds, s.at, mut out) }
+    c.beat.pass(out.len())
+}
+
+/// Strikes `v` at `from`, and keeps what rings on.
+priv fn sound(mut voices: Vec<Voice>, first: Voice, sounds: Sounds, from: u64, mut out: [f32]) {
+    let v = first
+    strike(mut v, sounds, from, mut out)
+    if !v.on { return }
+    for k in 0..VOICES {
+        if !voices[k].on {
+            voices[k] = v
+            return
         }
     }
 }
@@ -81,6 +92,11 @@ pub enum Line {
     Sound { plain: str, accent: str }
     Hit { t: f64, kind: u8, gain: f32 }
     Clear
+    /// Its own beats, from now or changed as they run. A `bpm` of 0 keeps the one that is.
+    Beat(Tempo)
+    Stop
+    /// Which beat was the last, and when: the answer comes with the next line's.
+    Where
     Quit
 }
 
@@ -106,5 +122,13 @@ pub fn parse_line(line: str) -> Line fails { NoLine } {
     }
     if w.len() == 1 && w[0] == "clear" { return .Clear }
     if w.len() == 1 && w[0] == "quit" { return .Quit }
+    if w.len() == 7 && w[0] == "beat" {
+        let bar = number_or(try parse_u8(w[2]))?
+        let parts = number_or(try parse_u8(w[3]))?
+        let every = number_or(try parse_u8(w[5]))?
+        return .Beat(Tempo { bpm: number_or(try parse_f64(w[1]))?, bar: bar.to_u64(), parts: parts.to_u64(), raise: number_or(try parse_f64(w[4]))?, every: every.to_u64(), gain: number_or(try parse_f64(w[6]))? }.sane())
+    }
+    if w.len() == 1 && w[0] == "stop" { return .Stop }
+    if w.len() == 1 && w[0] == "where" { return .Where }
     fail NoLine { why: "metronome: ${debug_str(line)}?" }
 }

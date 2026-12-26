@@ -75,6 +75,8 @@ pub enum Press {
     /// The metronome's sound and its level, 1 to 5.
     ClickSound(str)
     ClickLevel(i64)
+    /// The metronome's own tempo and bar, as `learning.metronome` keeps them.
+    ClickBeat(str)
 }
 
 pub enum Do {
@@ -139,6 +141,10 @@ pub fn pressed(rig: Rig, s: learning.sections.Section, p: Press, mut speed: f64,
         .ClickSound(name) => {
             state.set("click_sound", .Str(name.clone()))
             ("Metronome: $name", .Nothing)
+        },
+        .ClickBeat(words) => {
+            state.set("click_beat", .Str(words.clone()))
+            ("", .Nothing)
         },
         .ClickLevel(n) => {
             let level = std.num.clamp(n, 1, learning.metronome.LEVELS)
