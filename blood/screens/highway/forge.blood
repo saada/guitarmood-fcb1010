@@ -30,7 +30,9 @@ priv fn hud(s: State, g: Stage, mut v: ui.View<Msg>) {
     kit.text(mut v, now, kit.at(left, y, wide, h - y), kit.Ink { px: px, color: g.steel(1.0), bold: true })
     kit.text(mut v, words, kit.at(left + kit.ink_width(now, px) + px * kit.ADVANCE, y, wide, h - y), kit.Ink { px: px, color: g.look.c.yellow, bold: true })
     // the last note, in words
-    let (what, hue) = said(s)
+    let (last, last_hue) = said(s)
+    let what = if s.waiting == "" { last } else { "Play ${s.waiting}" }
+    let hue = if s.waiting == "" { last_hue } else { g.look.c.cyan }
     let mid = s.w * 0.36
     let most = drawing.fit_px(kit.chars(what), mid, h, u.stage, u.label, kit.ADVANCE, kit.LINE)
     kit.text(mut v, what, kit.at(s.w * 0.32, 0.0, mid, h), kit.Ink { px: most, color: hue, bold: true, align: .Center })

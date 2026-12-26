@@ -230,7 +230,8 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
 
 /// A live screen hears `h`, and what it asks for is on its way.
 fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
-    s.here.theme = .Some(s.under())
+    // the page as it's drawn: the pedal's strip takes its height
+    s.here.theme = .Some(drawing.Theme.new(s.skin, s.w, s.room_h(), s.still))
     s.here.lights = s.lights
     let acts = s.rooms.hear(room, h, s.here)
     s.act(owner(room), acts)
@@ -715,12 +716,16 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
         let strip = s.strip()
         if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => b.draw_strip(strip, t, mut v) } } }
         if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, t.ui.touch * 3.5), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
-        // over the highway it takes the free end of the tools' row: anywhere else it would cover notes
+        // over the highway it takes the free end of the tools' row, or the line under it: anywhere else it would cover notes
         let free: Option<f64> = if s.toast != "" && s.room == .Some(.Practice) { s.rooms.learn.spare(t) } else { .None }
         let need = kit.toast_width(t, s.toast) + t.ui.gap_s
         if free is .Some(x) && s.w - x > need {
             kit.place(mut v, "toast", kit.at(s.w - need, s.bar() + t.ui.gap_s, need, t.ui.touch + t.ui.gap_s), false) { mut v => kit.toast_card(mut v, t, s.toast, .Warn) }
-        } else { kit.toast(mut v, t, "toast", s.toast, .Warn) }
+        } else if free is .Some(_) {
+            kit.place(mut v, "toast", kit.at((s.w - need) / 2.0, s.bar() + t.ui.touch + 2.0 * t.ui.gap_s, need, t.ui.touch + t.ui.gap_s), false) { mut v => kit.toast_card(mut v, t, s.toast, .Warn) }
+        } else if s.toast != "" {
+            kit.place(mut v, "toast", kit.at(0.0, s.bar(), s.w, s.room_h()), false) { mut v => kit.toast(mut v, t, "toast", s.toast, .Warn) }
+        }
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
 }
