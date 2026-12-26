@@ -193,6 +193,38 @@ fn sysex() -> Vec<Value> {
     v.iter().map(|b| json!({"bytes": b, "pitch": midi::pitch(b), "mmc": midi::mmc(b)})).collect()
 }
 
+/// A reader exactly as far behind as the ring is long, and one more.
+fn far_behind() -> Value {
+    let bus = midi::Broadcast::new();
+    let mut reader = bus.reader();
+    let mut ops = vec![];
+    for n in [1023u64, 1024, 1025, 1026] {
+        for i in 0..n { bus.push(&[0xB0, 7, i as u8]) }
+        ops.push(json!({"op": "push", "n": n, "msg": [0xB0, 7, 0], "seen": 0, "sum": 0}));
+        let (mut seen, mut sum) = (0u64, 7u64);
+        reader.each(true, |m| { seen += 1; sum = (sum * 31 + m.len() as u64) % 1_000_000_007; for b in m { sum = (sum * 257 + *b as u64) % 1_000_000_007 } });
+        ops.push(json!({"op": "live", "n": 0, "msg": [], "seen": seen, "sum": sum}));
+    }
+    json!({"ops": ops})
+}
+
+/// One hit a cycle, around the latest that still strikes (1440 samples) and the cycle's own end.
+fn edges() -> Value {
+    let mut c = Clicker::new();
+    let two = [vec![1.0f32, 0.5], vec![0.25f32]];
+    let mut steps = vec![json!({"cmds": [{"op": "sounds", "plain": bits(&two[0]), "accent": bits(&two[1]), "t": 0, "kind": 0, "gain": 0, "old": 0}], "t0": 0, "out": []})];
+    c.command(Cmd::Sounds(Box::new(two)));
+    for (k, late) in [-1439.0, -1440.0, -1440.4, -1441.0, -1465.0, -0.5, 0.0, 0.5, 2.5, 3.0, 3.49, 3.5, 4.0].into_iter().enumerate() {
+        let (t0, gain) = (10.0 + k as f64, 1.5f32);
+        let t = t0 + late / 48000.0;
+        c.command(Cmd::Hit { t, kind: 0, gain });
+        let mut out = [0.0f32; 4];
+        c.process(t0, 48000.0, &mut out);
+        steps.push(json!({"cmds": [{"op": "hit", "plain": [], "accent": [], "t": t.to_bits(), "kind": 0, "gain": gain.to_bits(), "old": 0}], "t0": t0.to_bits(), "out": bits(&out)}));
+    }
+    json!({"sr": 48000.0, "steps": steps})
+}
+
 fn broadcasts(r: &mut Rng) -> Vec<Value> {
     (0..5).map(|k| {
         let bus = midi::Broadcast::new();
@@ -359,7 +391,7 @@ pub fn run() -> anyhow::Result<()> {
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     let rounds: Vec<Value> = (0..60).map(|i| { let x = if i < 8 { (i as f64 + 0.5) / 10000.0 } else { r.unit() * 1e5 }; json!({"x": x.to_bits(), "want": pitch::round_to(x, 4).to_bits()}) }).collect();
     let all = json!({"configs": configs(&mut r), "controls": controls(&mut r), "ramps": ramps(&mut r), "tails": tails(&mut r), "splits": splits(&mut r),
-        "sysex": sysex(), "broadcasts": broadcasts(&mut r), "lines": lines(), "clicks": clicks(&mut r), "takes": takes(&scratch), "wavs": wavs(&scratch),
+        "sysex": sysex(), "broadcasts": ([broadcasts(&mut r), vec![far_behind()]].concat()), "lines": lines(), "clicks": ([clicks(&mut r), vec![edges()]].concat()), "takes": takes(&scratch), "wavs": wavs(&scratch),
         "listeners": listeners(), "feeds": feeds(), "rounds": rounds});
     let mut text = String::from("{");
     for (i, (k, v)) in all.as_object().unwrap().iter().enumerate() {
