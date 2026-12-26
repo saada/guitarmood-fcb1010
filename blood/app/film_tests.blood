@@ -237,3 +237,47 @@ test "an empty screen's one button goes where its words say" {
         assert s.toast == ""
     }
 }
+
+priv fn made_wav(channels: u8, said: u64, frames: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(if said == 0 { 0 } else { (said + 60).to_u32() })
+    b.push_str("WAVEfmt ")
+    while b.len() < 32 { b.push_byte(0) }
+    b.push_byte(4 * channels)
+    while b.len() < 60 { b.push_byte(0) }
+    b.push_str("data")
+    b.push_u32_le(said.to_u32())
+    for _ in 0..frames * 4 * channels.to_u64() { b.push_byte(7) }
+    b
+}
+
+test "a Take's own files: what wasn't there or has grown, and only its own when more were made since" {
+    let was: Vec<WasThere> = [WasThere { name: "rig-DI-1.wav", size: 9 }, WasThere { name: "rig-DI-2.wav", size: 9 }]
+    let now: Vec<WasThere> = [WasThere { name: "rig-DI-1.wav", size: 9 }, WasThere { name: "rig-Rig_Print-3.wav", size: 5 }, WasThere { name: "rig-DI-2.wav", size: 10 }]
+    assert new_wavs(was, now) == ["rig-DI-2.wav", "rig-Rig_Print-3.wav"] && new_wavs(now, now).is_empty()
+    let later: Vec<WasThere> = []
+    for n in [10u64, 9, 11] { for part in ["Rig_Print", "DI", "Record_Print"] { later.push(WasThere { name: "rig-$part-$n.wav", size: 1 }) } }
+    assert new_wavs(was, later) == ["rig-DI-9.wav", "rig-Record_Print-9.wav", "rig-Rig_Print-9.wav"]
+}
+
+test "WAVs cut off in the middle get heads for the frames that all of them have" {
+    let whole = made_wav(2, 80, 10)
+    assert is_whole(whole, whole.len()) && !is_whole(whole, whole.len() + 1) && !is_whole(made_wav(2, 0, 10), 148)
+    let heads = mended([made_wav(2, 0, 10), made_wav(1, 0, 7)], [148 + 3, 96 + 2]) ?? []
+    assert heads.len() == 2 && heads[0].len() == 68
+    // 7 frames: the shorter one's whole ones
+    assert is_whole(heads[0], 68 + 7 * 8) && is_whole(heads[1], 68 + 7 * 4) && heads[0].byte(64) == 56 && heads[1].byte(64) == 28 && heads[0].byte(32) == 8
+    assert mended([whole, made_wav(0, 0, 0)], [148, 68]).is_none() && mended([std.bytes.Bytes.new()], [0]).is_none() && mended([], []).is_none()
+}
+
+test "nothing records while the rig is off, and Film doesn't call it live" {
+    let h = Here { rig: true, engine: "live" }
+    let r = FilmingRoom { live: true, rig: true, needs_rig: true, word: "/w" }
+    assert r.no_take("one", h) == "" && r.world(h).rig
+    h.engine = "off"
+    assert r.no_take("one", h).starts_with("The rig is off") && !r.world(h).rig
+    // a stand-in for the rig needs none
+    r.needs_rig = false
+    assert r.no_take("one", h) == "" && r.world(h).rig
+}
