@@ -8359,6 +8359,9 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   wrong), and that rule fails this bench.
 - **Later (D142).** d141/clicks.csv is from a truer player: like mpv it stands at a loop's start for the last 0.2 s of a round, and one case has dropouts. The Python's
   rule then loses 18 and 27 at the loops' starts; Blood's rule was repaired for it.
+- **Later (D144).** Today's Python has the loops and the speeds right too. The golden cases were made again from it, with six more in which the player stands still at a
+  loop's start: 64,508 checks, 0 wrong. `State.as_python` now leaves out only what Blood alone does: it follows a player that slipped anew, and skips a click that can only
+  come late. With those two on, 5 checks differ. On this bench the Python's rule now fails the dropouts alone: 183 clicks over 10 ms off, 8 in Blood.
 - **Not measured.** The player is made up: a sound card and any of it by ear.
 
 ## D142 — Beside a real mpv the metronome lost a click each round, as today's app does; now none

@@ -9,7 +9,7 @@
 ///   - after a dropout that makes the record 41 ms late, only the click that was on its way is over 10 ms off;
 ///   - around a new speed no beat is lost or doubled, and the gap between two clicks is within 15 ms of the beats' own.
 ///
-/// `clicks python` follows the player by the Python's rule instead: it must fail the loops and the changes of speed.
+/// `clicks python` follows the player by the Python's rule instead: it must fail the dropouts.
 namespace learning.bench
 
 const SR: f64 = 48000.0

@@ -79,6 +79,7 @@ pub struct Follower { priv clock: learning.live_judge.SongClock, priv moving: bo
     priv behind: f64 = 0.0
     /// Polls running that were late (below 0: early) by more than `SLIP_S`.
     priv slipped: i64 = 0
+    priv mends: bool = true
 }
 
 pub fn Follower.new(speed: f64) -> Follower { Follower { clock: learning.live_judge.SongClock.new(speed, POLLS_KEPT) } }
@@ -112,7 +113,7 @@ pub fn Follower.poll(mut f: Follower, at: f64, pos: Option<f64>, beats: Vec<f64>
     let was: Option<f64> = if f.moving { f.clock.position(at) } else { .None }
     let jumped = f.clock.poll(at, pos)
     if pos.is_some() { f.moving = true }
-    if f.behind > 0.0 && !jumped && was is .Some(w) && pos is .Some(p) {
+    if f.mends && !jumped && was is .Some(w) && pos is .Some(p) {
         let off = (w - p) / speed
         f.slipped = if off > SLIP_S { std.num.max(f.slipped, 0) + 1 } else if off < -SLIP_S { std.num.min(f.slipped, 0) - 1 } else { 0 }
         if f.slipped.abs() >= SLIP_POLLS {
@@ -258,7 +259,8 @@ pub struct State {
     alone: Alone = Alone {}
     /// A record plays, as the last tick said.
     record: bool = false
-    /// Follow the player as the Python does, for its golden cases.
+    /// Without what only Blood does, for the Python's golden cases: a player that slipped is followed again (`SLIP_S`), and a hit that can only
+    /// come late isn't struck (`LATE_S`).
     as_python: bool = false
 }
 
@@ -438,11 +440,12 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         if new { follow(mut s, p.track) }
         if s.speed.is_some() { out.push(.Tell("clear")) }
         s.follower.moved(p.speed, at)
-        if !s.as_python { s.follower.behind = position_lag(p.speed) }
+        s.follower.behind = position_lag(p.speed)
+        s.follower.mends = !s.as_python
         s.speed = .Some(p.speed)
         s.held = .None
         s.still = 0
-        if new && !s.as_python { s.resting = .Some(at) }
+        if new { s.resting = .Some(at) }
     }
     if s.resting is .Some(since) && at - since < WRAP_S {
         if p.position.is_none() { return }
@@ -462,7 +465,7 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         }
         return
     }
-    if !s.as_python && s.beats.loops is .Some(l) && s.held is .Some(was) && p.position is .Some(now) && now < was && l.1 - was < 2.0 * WRAP_S * p.speed { s.resting = .Some(at) }
+    if s.beats.loops is .Some(l) && s.held is .Some(was) && p.position is .Some(now) && now < was && l.1 - was < 2.0 * WRAP_S * p.speed { s.resting = .Some(at) }
     s.held = p.position
     s.still = 0
     let lag = s.lag
