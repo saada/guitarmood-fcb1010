@@ -11,12 +11,14 @@ struct Options {
     log: bool = false
     /// Made-up songs, passes, gear and a made-up doctor's look, for the screens that can't read the owner's yet.
     made_up: bool = false
+    /// "integrated", "any", or "" for what the owner's file says (gpu.blood).
+    gpu: str = ""
     /// The rig's life. Off until the owner switches over.
     rig: bool = false
     repo: str = "", python: str = "python3", guard: str = "", stand_ins: str = "", layout: str = "", own: str = "", pedal: str = "", client: str = ""
 }
 
-const WINDOW_USAGE: str = "guitarmood window [look=plain|forge] [board=BOARD.json presets=PRESETS.json] [song=VIEW.json] [history=FOLDER] [made-up=1] [open=PLACE] [width=1200] [height=700] [still=1] [rig=1 repo=FOLDER python= guard= ...]"
+const WINDOW_USAGE: str = "guitarmood window [look=plain|forge] [board=BOARD.json presets=PRESETS.json] [song=VIEW.json] [history=FOLDER] [made-up=1] [open=PLACE] [width=1200] [height=700] [still=1] [gpu=integrated|any] [rig=1 repo=FOLDER python= guard= ...]"
 
 priv fn options(args: Vec<str>) -> Option<Options> {
     let o = Options {}
@@ -36,6 +38,7 @@ priv fn options(args: Vec<str>) -> Option<Options> {
             "log" => { o.log = x == "1" }
             "made-up" => { o.made_up = x == "1" }
             "rig" => { o.rig = x == "1" }
+            "gpu" => { o.gpu = if x == "any" || x == "integrated" { x } else { return .None } }
             "repo" => { o.repo = x }
             "python" => { o.python = x }
             "guard" => { o.guard = x }
@@ -181,6 +184,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
         std.sys.Stdio.eprintln(WINDOW_USAGE)
         return 2
     }
+    // the whole path: a program that is started gets it through another one, whose own /proc/self/exe isn't this
+    let me = std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"
+    choose_gpu(o.gpu, me, args)
     if o.store == "" { o.store = history.store() }
     let facts = shell.nav.Facts { pedal: "play", pinned: o.song != "", roomy: o.w >= 1500.0 }
     let s = Screen.new(o.look, o.w, o.h, o.store, o.song, facts)
@@ -194,8 +200,6 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     }
     if o.made_up { s.made_up() }
     let home = std.sys.Env.var("HOME") ?? ""
-    // the whole path: a program that is started gets it through another one, whose own /proc/self/exe isn't this
-    let me = std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"
     s.here.home = home.clone()
     s.here.config = "$home/.config/guitarmood"
     s.here.repo = o.repo.clone()

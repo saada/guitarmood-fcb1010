@@ -1,0 +1,16 @@
+/// The rig's pitch shift.
+namespace app
+
+pub struct PitchRoom { pub page: Option<screens.rig.Pitch> = .None }
+
+pub fn PitchRoom.hear(mut _r: PitchRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn PitchRoom.on(mut _r: PitchRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    sheet_acts(m, .Pitch, "Retuning")
+}
+
+pub fn PitchRoom.draw(r: PitchRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn PitchRoom.missing(r: PitchRoom) -> str { if r.page.is_some() { "" } else { "The pitch shift isn't connected in Blood yet" } }

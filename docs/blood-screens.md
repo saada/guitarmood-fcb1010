@@ -109,8 +109,10 @@ is built. Give `HoldBefore` and the time to a `Hold`: it answers with `Before` o
 
 ## A live screen
 A drawn screen comes alive in one file of its own, `blood/app/NAME.blood`. **`tuner.blood` is the example**: read it first, then the contract
-at the top of `live.blood`. Gig, the mini games, gear, Studio, Notes, Filming, Takes, Songs and Cameras have their files and their lines in the
-lists already, and today only say "isn't connected in Blood yet". So wiring one touches only its own file.
+at the top of `live.blood`. Every screen of `screens.play`, `screens.songs`, `screens.film` and `screens.rig` has its file and its lines
+in the lists already, and what isn't wired says "isn't connected in Blood yet". So wiring one touches only its own file. The Section editor, the
+keys and the band have no place in the shell: `.Go(.Open { name: "section" })` opens them over the page, and `Leave` closes them. The banner shows
+over any page while `BannerRoom.page` has a finding.
 
 | Its struct has | |
 |---|---|

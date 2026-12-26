@@ -1,0 +1,28 @@
+/// VIBE: describe a sound, and Claude builds it.
+namespace app
+
+pub struct VibeRoom { pub page: Option<screens.rig.Vibe> = .None }
+
+pub fn VibeRoom.hear(mut _r: VibeRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn VibeRoom.on(mut r: VibeRoom, move m: screens.rig.VibeMsg, _here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        for d in x.on(m) {
+            out.push(match d {
+                .Close => .Go(.Back),
+                .OpenTone => .Go(.Go { mode: "tone", page: "" }),
+                .Do(_) => .NotYet("Vibe"),
+            })
+        }
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn VibeRoom.draw(r: VibeRoom, t: drawing.Theme, mut v: ui.View<screens.rig.VibeMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn VibeRoom.missing(r: VibeRoom) -> str { if r.page.is_some() { "" } else { "Vibe isn't connected in Blood yet" } }
