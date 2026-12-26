@@ -375,7 +375,7 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
             return []
         }
         .GigShown { .. } => return [],
-        .FilmSection if s.rooms.filming.missing() == "" => return [],
+        .FilmSection => return [],
         .RefreshPipeline | .FocusSearch | .RecapCancel | .FilmClose => return [],
         _ => {}
     }
@@ -385,7 +385,7 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         .RecapDone => "Done for today",
         .Shorts { .. } => "Practicing a Section",
         .OpenVibe { .. } => "Vibe",
-        .FilmSection | .FilmSong { .. } => "Filming a Section",
+        .FilmSong { .. } => "Filming a Section",
         .CloseShort | .OpenShort { .. } | .RenderShort { .. } => "Shorts",
         .GameBack => "Going back in a game",
         _ => "This",
