@@ -5,11 +5,11 @@ because fast compiles matter to them. This file has the facts, the gaps, and the
 
 **Status, 25 December 2026:** Blood 0.0.23 runs on this laptop. The first module, `live_levels`, is ported and gives
 every golden answer. Nothing in the live app uses it: the Python is still in place and wired up. rigd's cut
-filter is ported too, behind a switch that is off by default (step 3, D126): the same bits, but 19 % more CPU in the
-effects and no faster rebuild.
+filter is ported too, behind a switch that is off by default (step 3, D126): the same bits and 6 % less CPU in
+the effects (D128), but no faster rebuild.
 
 Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
-ourselves is in experiments D125 and D126.
+ourselves is in experiments D125, D126 and D128.
 
 **Waiting for the owner:** how step 3 goes on (see "rigd's cut filter").
 
@@ -192,7 +192,7 @@ That file is the only new Python this plan adds, and it goes in step 9.
 | **0. Compiler** | The pinned toolchain, `workspace.blood`, and an empty package with a test | **Done** (D125) |
 | **1. `live_levels`** | The first module, and the bridge from Python to Blood | **The port is done:** 6,060 checks, 0 wrong. The bridge isn't started |
 | **2. Realtime trial** | A small Blood audio client on `libjack`. Nothing ships | Same samples as rigd's cut filter. Zero allocations after warm-up, no dropouts in 10 minutes, and the callback's worst time beside Rust's. **If it fails, steps 3 and 6 wait** and the rest goes on. **Offline half:** failed its first limits (D125); against Rust, passes at 64 and 128 frames, 1024 not judged (D126) |
-| **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, linked into today's rigd as a static library | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU. **Started:** the cut filter is bit-exact but costs more CPU (D126) |
+| **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, linked into today's rigd as a static library | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU. **Started:** the cut filter is bit-exact and costs less CPU (D126, D128) |
 | **4. Rig files** | `knobs`, `guitars`, `history`, `whammy`, then `fx`, `rig` and `tone3000` together, then `qtractor_rig` and `export` | Every generated file (presets, `RIGS.md`, `rig.qtr`, rigd's config, the pedal's SysEx), byte for byte, built in a scratch folder |
 | **5. Pedal router** | `fcb_router`, as its own program | The 20,807 recorded lines in `experiments/lang_bench/data/router.trace`: same messages, and no slower. First check that the trace still matches today's layout |
 | **6. The rest of rigd** | `midi`, `recorder`, `metronome`, `ears`, then `lv2`, `clap`, `rig` and `main`. **Rust is gone** | Both hosts render the same guitar file through every preset; then a long soak. The last Rust build stays selectable in `rig_host` until the owner has played a week without trouble |
@@ -252,8 +252,10 @@ BLOOD=~/.local/opt/blood-0.0.23/blood cargo build --release --features blood
 ```
 
 Without `--features blood` rigd is all Rust and needs no Blood compiler. The two builds give the same bits in every render we
-tried, TONE3000 included. The Blood one uses 1.19 times the CPU with all effects on. The likely reason is that rigd calls it
-once per sample.
+tried, TONE3000 included. Called once per
+sample, the Blood one used 1.19 times the CPU, because entering a Blood export costs about 40 cycles (it guards against traps).
+Called per block, with both sides in one SIMD register, it uses 0.94 times the shipped Rust's (D128). The same algorithm in
+Rust is about 2 % cheaper still. **Rule for every port: cross into Blood once per block.**
 
 **Rebuilds, one line changed:** the filter alone takes 0.17 s in Blood and 0.09 s in Rust. Inside rigd both take about 15 s, because
 cargo recompiles all of rigd when a library linked into it changes.

@@ -64,7 +64,7 @@ dly = {"time": ["1/8.", "1/4"], "feedback": 0.5, "low_cut_hz": 150, "high_cut_hz
 CASES = {
     "level": {"level": lvl},
     "double": {"double": {"mode": "wide", "db": -6, "low_cut_hz": 200, "high_cut_hz": 5000}},
-    **{f"mod {m}": {"mod": {"mode": m}} for m in ("ce2", "ce1", "jc120", "tri", "dimension")},
+    **{f"mod {m}": {"mod": {"mode": m}} for m in ("ce2", "ce1", "jc120", "tri", "dimension", "flanger", "phaser")},
     "delay digital": {"delay": dly},
     "delay tape": {"delay": dly | {"type": "tape"}},
     "delay bbd": {"delay": {"type": "bbd", "time": 300}},

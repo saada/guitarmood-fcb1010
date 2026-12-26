@@ -67,8 +67,6 @@ impl Double {
         }
         self.lc.set(s[DBL_LC]);
         self.hc.set(s[DBL_HC]);
-        self.lc.tick();
-        self.hc.tick();
         self.ms += 0.01 * (s[DBL_MS] as f64 - self.ms);
         self.cents += 0.01 * (s[DBL_CENTS] - self.cents);
         self.warm = self.warm.saturating_sub(n);
@@ -77,11 +75,14 @@ impl Double {
             self.pos[k].to(to, n);
         }
         let side = self.mode == 0;
-        for (l, r) in l.iter_mut().zip(r.iter_mut()) {
+        let x = &mut [[0.0; 2]; CTRL][..n];
+        for (x, (l, r)) in x.iter_mut().zip(l.iter().zip(r.iter())) {
             self.line.push(0.5 * (*l + *r));
             let a = self.line.read(self.pos[0].next() + 1.0);
-            let b = if side { a } else { self.line.read(self.pos[1].next() + 1.0) };
-            let [a, b] = self.hc.run(self.lc.run([a, b]));
+            *x = [a, if side { a } else { self.line.read(self.pos[1].next() + 1.0) }];
+        }
+        self.lc.block_then(&mut self.hc, x);
+        for ([a, b], (l, r)) in x.iter().zip(l.iter_mut().zip(r.iter_mut())) {
             let g = self.wet.next();
             if side {
                 *l += g * a;
@@ -193,13 +194,15 @@ impl Mod {
         }
         self.dry.to(dry as f64, n);
         self.wet.to(wet as f64, n);
-        self.hc.tick();
         self.ap.iter_mut().for_each(settle);
         settle(&mut self.last);
+        if self.mode < 5 {
+            return self.chorus(l, r);
+        }
         let fb = self.now[3];
         for (l, r) in l.iter_mut().zip(r.iter_mut()) {
             let x = [*l, *r];
-            let [a, b, c] = [self.voices[0].next(), self.voices[1].next(), self.voices[2].next()];
+            let [a, b] = [self.voices[0].next(), self.voices[1].next()];
             let (d, g) = (self.dry.next() as f32, self.wet.next() as f32);
             let y = if self.mode == PHASER {
                 let k = [a as f32, b as f32];
@@ -216,33 +219,52 @@ impl Mod {
                 }
                 y
             } else {
-                let feed = if self.mode == 5 { fb } else { 0.0 };
                 for ch in 0..2 {
-                    self.lines[ch].push(x[ch] + feed * soft(self.last[ch], 2.0));
+                    self.lines[ch].push(x[ch] + fb * soft(self.last[ch], 2.0));
                 }
                 let [ll, lr] = &self.lines;
-                match self.mode {
-                    2 => {
-                        let w = self.hc.run([0.0, lr.read(b)]);
-                        [x[0], d * x[1] + g * w[1]] // the left speaker is the guitar itself
-                    }
-                    3 => {
-                        // three voices left, centre and right; the centre 3 dB down in each
-                        let w = self.hc.run([ll.read(a), lr.read(c)]);
-                        let mid = 0.5 * (ll.read(b) + lr.read(b)) * 0.707;
-                        [d * x[0] + g * 0.816 * (w[0] + mid), d * x[1] + g * 0.816 * (w[1] + mid)]
-                    }
-                    4 => {
-                        // each side hears its own voice and a little of the other's, inverted
-                        let w = self.hc.run([ll.read(a), lr.read(b)]);
-                        [d * x[0] + g * (w[0] - 0.4 * w[1]), d * x[1] + g * (w[1] - 0.4 * w[0])]
-                    }
-                    _ => {
-                        let w = self.hc.run([ll.read(a), lr.read(b)]);
-                        self.last = w;
-                        [d * x[0] + g * w[0], d * x[1] + g * w[1]]
-                    }
+                let w = [ll.read(a), lr.read(b)]; // no high cut: it's off here
+                self.last = w;
+                [d * x[0] + g * w[0], d * x[1] + g * w[1]]
+            };
+            let k = self.amt.next();
+            *l += k * (y[0] - x[0]);
+            *r += k * (y[1] - x[1]);
+        }
+    }
+
+    /// The five without feedback: the voices are read, cut and mixed a chunk at a time.
+    fn chorus(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len();
+        let (w, mids) = (&mut [[0.0; 2]; CTRL][..n], &mut [0.0; CTRL][..n]);
+        for (i, (l, r)) in l.iter().zip(r.iter()).enumerate() {
+            let [a, b, c] = [self.voices[0].next(), self.voices[1].next(), self.voices[2].next()];
+            self.lines[0].push(*l);
+            self.lines[1].push(*r);
+            let [ll, lr] = &self.lines;
+            w[i] = match self.mode {
+                2 => [0.0, lr.read(b)],
+                3 => {
+                    mids[i] = 0.5 * (ll.read(b) + lr.read(b)) * 0.707;
+                    [ll.read(a), lr.read(c)]
                 }
+                _ => [ll.read(a), lr.read(b)],
+            };
+        }
+        self.hc.block(w);
+        if self.mode < 2 {
+            self.last = w[n - 1];
+        }
+        for (i, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+            let (x, w, mid) = ([*l, *r], w[i], mids[i]);
+            let (d, g) = (self.dry.next() as f32, self.wet.next() as f32);
+            let y = match self.mode {
+                2 => [x[0], d * x[1] + g * w[1]], // the left speaker is the guitar itself
+                // three voices left, centre and right; the centre 3 dB down in each
+                3 => [d * x[0] + g * 0.816 * (w[0] + mid), d * x[1] + g * 0.816 * (w[1] + mid)],
+                // each side hears its own voice and a little of the other's, inverted
+                4 => [d * x[0] + g * (w[0] - 0.4 * w[1]), d * x[1] + g * (w[1] - 0.4 * w[0])],
+                _ => [d * x[0] + g * w[0], d * x[1] + g * w[1]],
             };
             let k = self.amt.next();
             *l += k * (y[0] - x[0]);

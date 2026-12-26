@@ -1,0 +1,109 @@
+build,run,block,cpu_mean,cpu_p99,cpu_max,own_max,wall_p99,wall_max
+shipped Rust,1,nothing on,0.0001,0.0001,0.0004,0.0001,0.0001,0.0012
+shipped Rust,1,"level, low cut, mids",0.0004,0.0005,0.0012,0.0004,0.0005,0.0012
+shipped Rust,1,double side,0.0005,0.0006,0.0442,0.0005,0.0007,0.0442
+shipped Rust,1,double wide,0.0007,0.0008,0.0015,0.0007,0.0009,0.0127
+shipped Rust,1,mod ce2,0.0009,0.0010,0.0013,0.0009,0.0011,0.0014
+shipped Rust,1,mod ce1,0.0009,0.0011,0.0015,0.0009,0.0012,0.0052
+shipped Rust,1,mod jc120,0.0006,0.0007,0.0009,0.0006,0.0008,0.0016
+shipped Rust,1,mod tri,0.0011,0.0015,0.0036,0.0011,0.0015,0.0036
+shipped Rust,1,mod dimension,0.0008,0.0011,0.0016,0.0009,0.0011,0.0022
+shipped Rust,1,mod flanger,0.0008,0.0009,0.0012,0.0008,0.0010,0.0054
+shipped Rust,1,mod phaser,0.0008,0.0009,0.0023,0.0009,0.0010,0.0026
+shipped Rust,1,delay digital,0.0010,0.0011,0.0017,0.0010,0.0012,0.0020
+shipped Rust,1,delay tape,0.0016,0.0018,0.0028,0.0017,0.0018,0.0059
+shipped Rust,1,delay bbd,0.0011,0.0014,0.0028,0.0012,0.0015,0.0076
+shipped Rust,1,reverb stereo,0.0035,0.0050,0.0434,0.0047,0.0051,0.0437
+shipped Rust,1,reverb true stereo,0.0057,0.0077,0.0093,0.0076,0.0078,0.0113
+shipped Rust,1,"all, in series",0.0068,0.0084,0.0543,0.0083,0.0085,0.0544
+shipped Rust,1,"all, a new preset every second",0.0161,0.0208,0.0537,0.0215,0.0210,0.0538
+shipped Rust,2,nothing on,0.0001,0.0001,0.0022,0.0001,0.0001,0.0047
+shipped Rust,2,"level, low cut, mids",0.0004,0.0005,0.0010,0.0005,0.0006,0.0073
+shipped Rust,2,double side,0.0006,0.0007,0.0011,0.0006,0.0007,0.0020
+shipped Rust,2,double wide,0.0007,0.0010,0.0013,0.0008,0.0010,0.0020
+shipped Rust,2,mod ce2,0.0009,0.0012,0.0015,0.0010,0.0012,0.0035
+shipped Rust,2,mod ce1,0.0010,0.0013,0.0018,0.0010,0.0014,0.0073
+shipped Rust,2,mod jc120,0.0006,0.0010,0.0013,0.0007,0.0011,0.0057
+shipped Rust,2,mod tri,0.0012,0.0015,0.0022,0.0015,0.0016,0.0027
+shipped Rust,2,mod dimension,0.0009,0.0011,0.0035,0.0009,0.0011,0.0060
+shipped Rust,2,mod flanger,0.0008,0.0010,0.0014,0.0008,0.0010,0.0022
+shipped Rust,2,mod phaser,0.0008,0.0010,0.0029,0.0009,0.0011,0.0097
+shipped Rust,2,delay digital,0.0011,0.0012,0.0019,0.0011,0.0014,0.0026
+shipped Rust,2,delay tape,0.0017,0.0018,0.0024,0.0018,0.0019,0.0041
+shipped Rust,2,delay bbd,0.0012,0.0013,0.0026,0.0012,0.0014,0.0041
+shipped Rust,2,reverb stereo,0.0035,0.0048,0.0075,0.0048,0.0049,0.0087
+shipped Rust,2,reverb true stereo,0.0059,0.0081,0.0393,0.0077,0.0082,0.0399
+shipped Rust,2,"all, in series",0.0071,0.0087,0.0122,0.0086,0.0088,0.0123
+shipped Rust,2,"all, a new preset every second",0.0164,0.0209,0.0695,0.0214,0.0211,0.0699
+"Rust, same algorithm",1,nothing on,0.0000,0.0000,0.0004,0.0000,0.0001,0.0011
+"Rust, same algorithm",1,"level, low cut, mids",0.0005,0.0005,0.0016,0.0005,0.0006,0.0016
+"Rust, same algorithm",1,double side,0.0005,0.0005,0.0008,0.0005,0.0006,0.0013
+"Rust, same algorithm",1,double wide,0.0007,0.0007,0.0010,0.0007,0.0008,0.0012
+"Rust, same algorithm",1,mod ce2,0.0007,0.0008,0.0015,0.0007,0.0009,0.0020
+"Rust, same algorithm",1,mod ce1,0.0007,0.0008,0.0019,0.0007,0.0009,0.0033
+"Rust, same algorithm",1,mod jc120,0.0005,0.0007,0.0014,0.0005,0.0007,0.0021
+"Rust, same algorithm",1,mod tri,0.0010,0.0011,0.0031,0.0010,0.0012,0.0089
+"Rust, same algorithm",1,mod dimension,0.0007,0.0009,0.0344,0.0007,0.0010,0.0344
+"Rust, same algorithm",1,mod flanger,0.0007,0.0011,0.0018,0.0008,0.0012,0.0018
+"Rust, same algorithm",1,mod phaser,0.0008,0.0010,0.0012,0.0008,0.0010,0.0015
+"Rust, same algorithm",1,delay digital,0.0009,0.0010,0.0029,0.0009,0.0010,0.0032
+"Rust, same algorithm",1,delay tape,0.0012,0.0014,0.0036,0.0013,0.0015,0.0046
+"Rust, same algorithm",1,delay bbd,0.0008,0.0009,0.0015,0.0008,0.0010,0.0034
+"Rust, same algorithm",1,reverb stereo,0.0032,0.0046,0.0062,0.0045,0.0046,0.0087
+"Rust, same algorithm",1,reverb true stereo,0.0056,0.0077,0.0554,0.0076,0.0077,0.0557
+"Rust, same algorithm",1,"all, in series",0.0064,0.0082,0.0106,0.0079,0.0083,0.0116
+"Rust, same algorithm",1,"all, a new preset every second",0.0146,0.0189,0.0598,0.0196,0.0191,0.0599
+"Rust, same algorithm",2,nothing on,0.0000,0.0000,0.0002,0.0000,0.0001,0.0006
+"Rust, same algorithm",2,"level, low cut, mids",0.0005,0.0005,0.0016,0.0005,0.0006,0.0025
+"Rust, same algorithm",2,double side,0.0005,0.0006,0.0010,0.0005,0.0007,0.0038
+"Rust, same algorithm",2,double wide,0.0007,0.0008,0.0013,0.0008,0.0008,0.0017
+"Rust, same algorithm",2,mod ce2,0.0007,0.0009,0.0023,0.0007,0.0009,0.0037
+"Rust, same algorithm",2,mod ce1,0.0007,0.0008,0.0023,0.0007,0.0009,0.0048
+"Rust, same algorithm",2,mod jc120,0.0005,0.0005,0.0007,0.0005,0.0005,0.0011
+"Rust, same algorithm",2,mod tri,0.0010,0.0012,0.0016,0.0011,0.0012,0.0058
+"Rust, same algorithm",2,mod dimension,0.0007,0.0009,0.0011,0.0007,0.0009,0.0014
+"Rust, same algorithm",2,mod flanger,0.0007,0.0009,0.0018,0.0008,0.0010,0.0073
+"Rust, same algorithm",2,mod phaser,0.0008,0.0008,0.0013,0.0008,0.0009,0.0048
+"Rust, same algorithm",2,delay digital,0.0009,0.0010,0.0512,0.0009,0.0011,0.0518
+"Rust, same algorithm",2,delay tape,0.0012,0.0014,0.0027,0.0013,0.0015,0.0045
+"Rust, same algorithm",2,delay bbd,0.0008,0.0009,0.0021,0.0008,0.0009,0.0023
+"Rust, same algorithm",2,reverb stereo,0.0034,0.0048,0.0072,0.0047,0.0049,0.0073
+"Rust, same algorithm",2,reverb true stereo,0.0059,0.0086,0.0415,0.0079,0.0087,0.0415
+"Rust, same algorithm",2,"all, in series",0.0064,0.0078,0.0100,0.0077,0.0080,0.0124
+"Rust, same algorithm",2,"all, a new preset every second",0.0149,0.0195,0.0534,0.0202,0.0197,0.0538
+Blood,1,nothing on,0.0000,0.0000,0.0014,0.0000,0.0001,0.0029
+Blood,1,"level, low cut, mids",0.0005,0.0005,0.0009,0.0005,0.0006,0.0026
+Blood,1,double side,0.0005,0.0006,0.0365,0.0006,0.0007,0.0366
+Blood,1,double wide,0.0007,0.0008,0.0014,0.0008,0.0010,0.0042
+Blood,1,mod ce2,0.0007,0.0010,0.0017,0.0007,0.0011,0.0018
+Blood,1,mod ce1,0.0007,0.0009,0.0012,0.0008,0.0009,0.0017
+Blood,1,mod jc120,0.0005,0.0006,0.0008,0.0005,0.0006,0.0011
+Blood,1,mod tri,0.0011,0.0012,0.0022,0.0011,0.0013,0.0025
+Blood,1,mod dimension,0.0007,0.0009,0.0012,0.0008,0.0009,0.0027
+Blood,1,mod flanger,0.0007,0.0008,0.0020,0.0008,0.0009,0.0020
+Blood,1,mod phaser,0.0008,0.0009,0.0048,0.0008,0.0009,0.0057
+Blood,1,delay digital,0.0009,0.0010,0.0033,0.0009,0.0011,0.0067
+Blood,1,delay tape,0.0012,0.0014,0.0029,0.0013,0.0015,0.0063
+Blood,1,delay bbd,0.0008,0.0009,0.0019,0.0009,0.0010,0.0019
+Blood,1,reverb stereo,0.0034,0.0049,0.0426,0.0047,0.0050,0.0428
+Blood,1,reverb true stereo,0.0058,0.0082,0.0121,0.0082,0.0083,0.0151
+Blood,1,"all, in series",0.0066,0.0084,0.0586,0.0081,0.0085,0.0587
+Blood,1,"all, a new preset every second",0.0152,0.0196,0.0621,0.0199,0.0198,0.0622
+Blood,2,nothing on,0.0000,0.0000,0.0002,0.0000,0.0001,0.0007
+Blood,2,"level, low cut, mids",0.0005,0.0005,0.0009,0.0005,0.0005,0.0022
+Blood,2,double side,0.0005,0.0006,0.0007,0.0006,0.0006,0.0033
+Blood,2,double wide,0.0007,0.0009,0.0019,0.0008,0.0011,0.0022
+Blood,2,mod ce2,0.0007,0.0009,0.0499,0.0007,0.0009,0.0504
+Blood,2,mod ce1,0.0007,0.0008,0.0019,0.0008,0.0009,0.0031
+Blood,2,mod jc120,0.0005,0.0006,0.0009,0.0006,0.0007,0.0012
+Blood,2,mod tri,0.0011,0.0012,0.0016,0.0012,0.0013,0.0057
+Blood,2,mod dimension,0.0007,0.0009,0.0014,0.0007,0.0009,0.0019
+Blood,2,mod flanger,0.0007,0.0008,0.0013,0.0008,0.0009,0.0021
+Blood,2,mod phaser,0.0008,0.0009,0.0018,0.0008,0.0009,0.0035
+Blood,2,delay digital,0.0009,0.0011,0.0021,0.0010,0.0012,0.0037
+Blood,2,delay tape,0.0013,0.0015,0.0029,0.0014,0.0017,0.0036
+Blood,2,delay bbd,0.0008,0.0011,0.0019,0.0009,0.0013,0.0026
+Blood,2,reverb stereo,0.0034,0.0049,0.0072,0.0049,0.0049,0.0103
+Blood,2,reverb true stereo,0.0058,0.0078,0.0584,0.0077,0.0079,0.0589
+Blood,2,"all, in series",0.0065,0.0080,0.0467,0.0078,0.0081,0.0467
+Blood,2,"all, a new preset every second",0.0152,0.0196,0.0681,0.0208,0.0198,0.0684

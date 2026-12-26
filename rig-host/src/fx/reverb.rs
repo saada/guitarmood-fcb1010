@@ -65,7 +65,7 @@ pub fn prepare(mut ch: Vec<Vec<f32>>, rate: u32, seconds: f32) -> Result<Vec<Vec
         }
     }
     let weigh = |c: &[f32]| -> f32 {
-        let (mut hp, mut lp) = (Filter::new(Cut::Low, false), Filter::new(Cut::High, true));
+        let (mut hp, mut lp) = (RustFilter::new(Cut::Low, false), RustFilter::new(Cut::High, true));
         hp.start(100.0, false);
         lp.start(2000.0, true);
         c.iter().map(|x| lp.run(hp.run([*x; 2]))[0].powi(2)).sum()
@@ -100,6 +100,7 @@ struct Room {
 pub struct Reverb {
     rooms: Vec<Room>,
     cur: usize,
+    frames: Vec<[f32; 2]>,
     send_l: Vec<f32>,
     send_r: Vec<f32>,
     wet_l: Vec<f32>,
@@ -118,7 +119,7 @@ impl Reverb {
                 left: 0, len: ir[0].len(), age: 0, again: 0.0,
             });
         }
-        Ok(Reverb { rooms, cur: 0, send_l: vec![0.0; max_frames], send_r: vec![0.0; max_frames], wet_l: vec![0.0; max_frames], wet_r: vec![0.0; max_frames] })
+        Ok(Reverb { rooms, cur: 0, frames: vec![[0.0; 2]; max_frames], send_l: vec![0.0; max_frames], send_r: vec![0.0; max_frames], wet_l: vec![0.0; max_frames], wet_r: vec![0.0; max_frames] })
     }
 
     pub fn set(&mut self, s: &Scene) {
@@ -182,26 +183,34 @@ impl Reverb {
             let (sl, sr) = (&mut self.send_l[..n], &mut self.send_r[..n]);
             let mut loud = false;
             let dd = (from_delay.1 - from_delay.0) / n as f32;
-            for at in (0..n).step_by(CTRL) {
-                room.lc.tick();
-                room.hc.tick();
-                for i in at..(at + CTRL).min(n) {
-                    let mut x = [0.0; 2];
-                    if fed {
-                        let d = from_delay.0 + dd * i as f32;
-                        let g = room.send.next();
-                        x = room.hc.run(room.lc.run([l[i] + d * dly_l[i], r[i] + d * dly_r[i]])).map(|v| v * g);
+            let frames = &mut self.frames[..n];
+            if fed {
+                for (i, x) in frames.iter_mut().enumerate() {
+                    let d = from_delay.0 + dd * i as f32;
+                    *x = [l[i] + d * dly_l[i], r[i] + d * dly_r[i]];
+                }
+                room.lc.block_then(&mut room.hc, frames);
+                frames.iter_mut().for_each(|x| {
+                    let g = room.send.next();
+                    *x = x.map(|v| v * g);
+                });
+            } else {
+                frames.fill([0.0; 2]);
+                for _ in (0..n).step_by(CTRL) {
+                    room.lc.tick();
+                    room.hc.tick();
+                }
+            }
+            for (i, x) in frames.iter().enumerate() {
+                let f = room.pre_fade as f32 / PRE_XFADE as f32;
+                room.pre_fade = room.pre_fade.saturating_sub(1);
+                for (line, (x, y)) in room.pre.iter_mut().zip(x.iter().zip([&mut sl[i], &mut sr[i]])) {
+                    line.push(if x.abs() < TINY { 0.0 } else { *x });
+                    *y = line.at(room.pre_at + 1);
+                    if f > 0.0 {
+                        *y += f * (line.at(room.pre_old + 1) - *y);
                     }
-                    let f = room.pre_fade as f32 / PRE_XFADE as f32;
-                    room.pre_fade = room.pre_fade.saturating_sub(1);
-                    for (line, (x, y)) in room.pre.iter_mut().zip(x.into_iter().zip([&mut sl[i], &mut sr[i]])) {
-                        line.push(if x.abs() < TINY { 0.0 } else { x });
-                        *y = line.at(room.pre_at + 1);
-                        if f > 0.0 {
-                            *y += f * (line.at(room.pre_old + 1) - *y);
-                        }
-                        loud |= x.abs() >= TINY;
-                    }
+                    loud |= x.abs() >= TINY;
                 }
             }
             if loud {

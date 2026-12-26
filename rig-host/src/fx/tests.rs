@@ -153,7 +153,7 @@ fn tape_and_bbd_repeats_darken_and_digital_ones_do_not() {
         // over 5 kHz against the whole, per repeat
         let bright = |k: usize| {
             let part = &l[9600 * k..9600 * k + 4800];
-            let mut f = Filter::new(Cut::Low, true);
+            let mut f = RustFilter::new(Cut::Low, true);
             f.start(5000.0, true);
             let hi: Vec<f32> = part.iter().map(|v| f.run([*v; 2])[0]).collect();
             db(rms(&hi)) - db(rms(part))
@@ -278,8 +278,8 @@ fn the_phaser_and_the_flanger_sweep_notches() {
 #[test]
 fn the_reverb_is_as_loud_as_it_says_stereo_and_late_by_its_pre_delay() {
     // a guitar-shaped noise: 100 Hz - 2 kHz
-    let mut lp = Filter::new(Cut::High, true);
-    let mut hp = Filter::new(Cut::Low, false);
+    let mut lp = RustFilter::new(Cut::High, true);
+    let mut hp = RustFilter::new(Cut::Low, false);
     lp.start(2000.0, true);
     hp.start(100.0, false);
     let mut seed = 3u32;

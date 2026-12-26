@@ -2,7 +2,7 @@
 
 use super::dsp::Cut;
 
-/// blood/cut/cut.blood's `Cut` and `Pair`, field for field.
+/// blood/cut/cut.blood's `Cut`, field for field.
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct Filter {
@@ -18,17 +18,12 @@ pub struct Filter {
     z: [f32; 4],
 }
 
-#[repr(C)]
-struct Pair {
-    l: f32,
-    r: f32,
-}
-
 extern "C" {
     fn cut_set(c: *mut Filter, hz: f32);
     fn cut_start(c: *mut Filter, hz: f32, two: u32);
     fn cut_tick(c: *mut Filter);
-    fn cut_run(c: *mut Filter, l: f32, r: f32) -> Pair;
+    fn cut_one(c: *mut Filter, x: *mut f32, n: usize);
+    fn cut_two(a: *mut Filter, b: *mut Filter, x: *mut f32, n: usize);
 }
 
 // Each call gets a live, exclusive pointer, and the Blood side keeps nothing.
@@ -60,13 +55,19 @@ impl Filter {
         self.z = [0.0; 4];
     }
 
-    #[inline(always)]
-    pub fn run(&mut self, x: [f32; 2]) -> [f32; 2] {
-        if self.idle() {
-            return x;
+    /// See `RustFilter::block`. One call for the whole block: each costs about 40 cycles to enter (D128).
+    pub fn block(&mut self, x: &mut [[f32; 2]]) {
+        if !self.idle() {
+            unsafe { cut_one(self, x.as_mut_ptr().cast(), 2 * x.len()) }
         }
-        let y = unsafe { cut_run(self, x[0], x[1]) };
-        [y.l, y.r]
+    }
+
+    pub fn block_then(&mut self, next: &mut Self, x: &mut [[f32; 2]]) {
+        match (self.idle(), next.idle()) {
+            (true, _) => next.block(x),
+            (_, true) => self.block(x),
+            _ => unsafe { cut_two(self, next, x.as_mut_ptr().cast(), 2 * x.len()) },
+        }
     }
 }
 
@@ -86,24 +87,33 @@ mod tests {
             if case == 200 {
                 crate::no_denormals();
             }
-            let cut = if case % 2 == 0 { Cut::Low } else { Cut::High };
-            let (mut a, mut b) = (RustFilter::new(cut, case % 4 > 1), Filter::new(cut, case % 4 > 1));
-            for i in 0..9600 {
-                if i % 32 == 0 {
-                    a.tick();
-                    b.tick();
-                }
-                if i % 700 == 0 {
+            // A low cut and a high cut of one or two poles, alone or one after the other, in blocks of any length.
+            let twos = [case % 4 == 1, case % 4 > 1];
+            let mut a = [RustFilter::new(Cut::Low, twos[0]), RustFilter::new(Cut::High, twos[1])];
+            let mut b = [Filter::new(Cut::Low, twos[0]), Filter::new(Cut::High, twos[1])];
+            for i in 0..60 {
+                let k = (rnd() * 1.99) as usize;
+                if i % 4 == 0 {
                     let hz = 10.0 * 2200f32.powf(rnd()); // 10 Hz to 22 kHz: past both off points
                     match (rnd() * 4.0) as u32 {
-                        0 => (a.start(hz, case % 3 == 0), b.start(hz, case % 3 == 0)),
-                        1 => (a.forget(), b.forget()),
-                        _ => (a.set(hz), b.set(hz)),
+                        0 => (a[k].start(hz, twos[k]), b[k].start(hz, twos[k])),
+                        1 => (a[k].forget(), b[k].forget()),
+                        _ => (a[k].set(hz), b[k].set(hz)),
                     };
                 }
-                let x = if i % 2400 > 1200 { [0.0; 2] } else { [rnd() - 0.5, rnd() - 0.5] };
-                assert_eq!(a.run(x).map(f32::to_bits), b.run(x).map(f32::to_bits), "case {case}, sample {i}");
-                assert_eq!(a.idle(), b.idle());
+                let n = 1 + (rnd() * 299.0) as usize;
+                let loud = if i % 5 == 4 { 0.0 } else { 1.0 };
+                let mut x: Vec<_> = (0..n).map(|_| [loud * (rnd() - 0.5), loud * (rnd() - 0.5)]).collect();
+                let mut y = x.clone();
+                let ([a0, a1], [b0, b1]) = (&mut a, &mut b);
+                match i % 3 {
+                    0 => (a0.block(&mut x), b0.block(&mut y)),
+                    1 => (a1.block(&mut x), b1.block(&mut y)),
+                    _ => (a0.block_then(a1, &mut x), b0.block_then(b1, &mut y)),
+                };
+                let bits = |x: &[[f32; 2]]| x.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+                assert!(bits(&x) == bits(&y), "case {case}, block {i}");
+                assert_eq!((a0.idle(), a1.idle()), (b0.idle(), b1.idle()));
             }
         }
     }

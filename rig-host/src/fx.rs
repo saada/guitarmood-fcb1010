@@ -92,6 +92,8 @@ pub struct Fx {
 
     level: Lin,
     low_cut: Filter,
+    /// Room for one block, left and right side by side.
+    frames: Vec<[f32; 2]>,
     mid: Mid,
     double: modulation::Double,
     modulation: modulation::Mod,
@@ -196,7 +198,7 @@ impl Fx {
             bank, by_pc, cc: cc_table(), irs: irs.len(),
             pcs: [fx.start; 2], selector: false, tuner: false, lead: false, reload: true, fine: None, s: defaults(), dirty: true,
             mirror: Arc::new(mirror),
-            level: Lin::new(1.0), low_cut: Filter::new(Cut::Low, true), mid: Mid::default(),
+            level: Lin::new(1.0), low_cut: Filter::new(Cut::Low, true), frames: vec![[0.0; 2]; max_frames], mid: Mid::default(),
             double: modulation::Double::new(), modulation: modulation::Mod::new(), delay: delay::Delay::new(),
             reverb: reverb::Reverb::new(&irs, PARTITION, max_frames)?, from_delay: 0.0, ret: Lin::new(1.0), env: 0.0,
             wet: [vec![0.0; max_frames], vec![0.0; max_frames]], dly: [vec![0.0; max_frames], vec![0.0; max_frames]],
@@ -303,13 +305,18 @@ impl Fx {
                 a.store(v.to_bits(), Ordering::Relaxed);
             }
         }
+        if !self.low_cut.idle() {
+            let x = &mut self.frames[..l.len()];
+            x.iter_mut().zip(l.iter().zip(r.iter())).for_each(|(x, (l, r))| *x = [*l, *r]);
+            self.low_cut.block(x);
+            x.iter().zip(l.iter_mut().zip(r.iter_mut())).for_each(|(x, (l, r))| (*l, *r) = (x[0], x[1]));
+        }
         for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
-            self.low_cut.tick();
             let mid = self.mid.tick(&self.s, l.len());
-            if mid || !self.low_cut.idle() || !self.level.is(1.0) {
+            if mid || !self.level.is(1.0) {
                 for (l, r) in l.iter_mut().zip(r.iter_mut()) {
                     let g = self.level.next();
-                    let mut x = self.low_cut.run([*l, *r]);
+                    let mut x = [*l, *r];
                     if mid {
                         x = self.mid.run(x);
                     }

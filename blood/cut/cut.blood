@@ -1,29 +1,32 @@
-/// rigd's cut filter (rig-host/src/fx/dsp.rs, `Filter`), line for line: a stereo low or high cut, 6 or 12 dB/oct,
-/// that fades in and out and glides to a new frequency. Off is the signal itself, bit for bit.
+/// rigd's cut filter (rig-host/src/fx/dsp.rs, `RustFilter`): a stereo low or high cut, 6 or 12 dB/oct, that fades in and
+/// out and glides to a new frequency. Off is the signal itself, bit for bit, and so is every other result.
 /// rigd links it with `--features blood`; the state lives in Rust, and nothing here allocates.
+///
+/// Entering an `@export` costs about 40 cycles: it saves the caller's place (`_setjmp`), so that a trap returns to C
+/// instead of ending the program (experiments D128). So Rust calls once per chunk, never once per sample.
+/// Samples come as frames: left, right, left, right.
 namespace cut
 
-const RATE: f32 = 48000.0f32
-const PI: f32 = 3.1415927f32
+priv const RATE: f32 = 48000.0
+priv const PI: f32 = 3.1415927
+/// 32 frames, in samples.
+priv const CHUNK: u64 = 64
 /// A switch takes this long: 20 ms.
-const FADE: u32 = 960
+priv const FADE: u32 = 960
 /// A low cut at or under the first, or a high cut at or over the second, is off.
-const LOW_OFF: f32 = 20.0f32
-const HIGH_OFF: f32 = 20000.0f32
+priv const LOW_OFF: f32 = 20.0
+priv const HIGH_OFF: f32 = 20000.0
 
 /// A value that goes to its target in a straight line, and is then exactly its target.
-@repr(C)
-pub struct Lin { v: f32, to: f32, step: f32, left: u32 }
+@repr(C) @derive(Copy)
+pub struct Lin { pub v: f32, pub to: f32, pub step: f32, pub left: u32 }
 
 /// `z` is each pole's memory: pole 1 left and right, then pole 2.
-@repr(C)
-pub struct Cut { high: u32, two: u32, f: f32, to: f32, g: f32, amt: Lin, z: [f32; 4] }
-
-@repr(C)
-pub struct Pair { l: f32, r: f32 }
+@repr(C) @derive(Copy)
+pub struct Cut { pub high: u32, pub two: u32, pub f: f32, pub to: f32, pub g: f32, pub amt: Lin, pub z: [f32; 4] }
 
 @inline(always)
-priv fn is(a: Lin, v: f32) -> bool { a.left == 0 && a.v == v }
+priv fn idle(c: Cut) -> bool { c.amt.left == 0 && c.amt.v == 0.0 }
 
 priv fn glide(mut a: Lin, to: f32) {
     if to != a.to {
@@ -37,30 +40,26 @@ priv fn off(c: Cut, hz: f32) -> bool {
     if c.high != 0 { hz >= HIGH_OFF } else { hz <= LOW_OFF }
 }
 
-priv fn clear(mut c: Cut) {
-    for i in 0..4u64 { c.z[i] = 0.0f32 }
-}
-
 priv fn tune(mut c: Cut, hz: f32) {
     c.f = hz
-    let top = RATE * 0.45f32
+    let top = RATE * 0.45
     let g = std.f32.tan(PI * (if hz < top { hz } else { top }) / RATE)
-    c.g = g / (1.0f32 + g)
+    c.g = g / (1.0 + g)
 }
 
 /// Ask for a frequency: it glides there, or fades in or out.
 @export("cut_set")
 pub fn set(mut c: Cut, hz: f32) {
     if off(c, hz) {
-        glide(mut c.amt, 0.0f32)
+        glide(mut c.amt, 0.0)
         return
     }
-    if is(c.amt, 0.0f32) {
-        clear(mut c)
+    if idle(c) {
+        c.z = [0.0; 4]
         tune(mut c, hz)
     }
     c.to = hz
-    glide(mut c.amt, 1.0f32)
+    glide(mut c.amt, 1.0)
 }
 
 /// Set at once, memory cleared: a voice that starts.
@@ -69,64 +68,137 @@ pub fn start(mut c: Cut, hz: f32, two: u32) { begin(mut c, hz, two) }
 
 priv fn begin(mut c: Cut, hz: f32, two: u32) {
     c.two = two
-    clear(mut c)
+    c.z = [0.0; 4]
     let on = !off(c, hz)
     if on {
         tune(mut c, hz)
         c.to = hz
     }
-    let v = if on { 1.0f32 } else { 0.0f32 }
-    c.amt = Lin { v: v, to: v, step: 0.0f32, left: 0 }
+    let v: f32 = if on { 1.0 } else { 0.0 }
+    c.amt = Lin { v: v, to: v, step: 0.0, left: 0 }
 }
 
-/// Once per 32 samples: end a decay, and glide towards the frequency asked for.
+/// Once per 32 frames: end a decay, and glide towards the frequency asked for.
 @export("cut_tick")
-pub fn tick(mut c: Cut) {
-    for i in 0..4u64 {
-        if c.z[i].abs() < 1e-12f32 { c.z[i] = 0.0f32 }
+pub fn tick(mut c: Cut) { settle(mut c) }
+
+@inline
+priv fn settle(mut c: Cut) {
+    for i in 0..4 {
+        if c.z[i].abs() < 1e-12 { c.z[i] = 0.0 }
     }
     if c.f != c.to {
-        let next = c.f + 0.08f32 * (c.to - c.f)
-        tune(mut c, if (next / c.to - 1.0f32).abs() < 1e-3f32 { c.to } else { next })
+        let next = c.f + 0.08 * (c.to - c.f)
+        tune(mut c, if (next / c.to - 1.0).abs() < 1e-3 { c.to } else { next })
     }
 }
 
-@inline(always)
-priv fn pole(mut c: Cut, x: f32, at: u64) -> f32 {
-    let v = (x - c.z[at]) * c.g
-    let lp = v + c.z[at]
-    c.z[at] = lp + v
-    if c.high != 0 { lp } else { x - lp }
+/// A block in place, with a tick before every 32 frames.
+@export("cut_one")
+pub fn one(mut c: Cut, mut x: [f32]) {
+    let i: u64 = 0
+    while i < x.len() {
+        let end = std.num.min(i + CHUNK, x.len())
+        settle(mut c)
+        filter(mut c, mut x[i..end])
+        i = end
+    }
 }
 
-@inline(always)
-priv fn step(mut c: Cut, x: f32, ch: u64, a: f32) -> f32 {
-    let one = pole(mut c, x, ch)
-    let v = if c.two != 0 { pole(mut c, one, 2 + ch) } else { one }
-    x + a * (v - x)
+/// The same through `a` and then `b`, in one pass: their memories don't depend on each other, so the CPU works on both
+/// at once.
+@export("cut_two")
+pub fn two(mut a: Cut, mut b: Cut, mut x: [f32]) {
+    let i: u64 = 0
+    while i < x.len() {
+        let end = std.num.min(i + CHUNK, x.len())
+        both(mut a, mut b, mut x[i..end])
+        i = end
+    }
 }
 
+priv fn both(mut a: Cut, mut b: Cut, mut x: [f32]) {
+    settle(mut a)
+    settle(mut b)
+    if a.high == 0 && a.two == 0 && b.high != 0 && a.amt.left == 0 && b.amt.left == 0 && !idle(a) && !idle(b) {
+        if b.two != 0 { cascade(mut a, mut b, true, mut x) } else { cascade(mut a, mut b, false, mut x) }
+    } else {
+        filter(mut a, mut x)
+        filter(mut b, mut x)
+    }
+}
+
+/// Both sides through one pole. -> what the pole lets through.
 @inline(always)
-priv fn sample(mut c: Cut, l: f32, r: f32) -> Pair {
-    if is(c.amt, 0.0f32) { return Pair { l: l, r: r } }
-    if c.amt.left > 0 {
+priv fn pole(x: simd<f32, 2>, mut z: simd<f32, 2>, g: simd<f32, 2>, high: bool) -> simd<f32, 2> {
+    let v = (x - z) * g
+    let lp = v + z
+    z = lp + v
+    if high { lp } else { x - lp }
+}
+
+/// One pole's memory, both sides.
+@inline(always)
+priv fn pair(l: f32, r: f32) -> simd<f32, 2> { std.simd.f32x2.from_array([l, r]) }
+
+/// A low cut of one pole, then a high cut of one or two, both fully on. `x + (y - x)` isn't `y`: it rounds, as the
+/// fading form does at 1.
+/// The index can't wrap: C's lengths are checked under 2^48 on the way in.
+@inline(always) @overflow(wrap)
+priv fn cascade(mut a: Cut, mut b: Cut, twice: bool, mut x: [f32]) {
+    let ga = std.simd.f32x2.splat(a.g)
+    let gb = std.simd.f32x2.splat(b.g)
+    let za = pair(a.z[0], a.z[1])
+    let zb = pair(b.z[0], b.z[1])
+    let zc = pair(b.z[2], b.z[3])
+    let i: u64 = 0
+    while i + 2 <= x.len() {
+        let dry = std.simd.f32x2.load_slice(x, i)
+        let low = dry + (pole(dry, mut za, ga, false) - dry)
+        let wet = pole(low, mut zb, gb, true)
+        if twice { wet = pole(wet, mut zc, gb, true) }
+        std.simd.f32x2.store_slice(low + (wet - low), mut x, i)
+        i += 2
+    }
+    std.simd.f32x2.store_slice(za, mut a.z, 0)
+    std.simd.f32x2.store_slice(zb, mut b.z, 0)
+    if twice { std.simd.f32x2.store_slice(zc, mut b.z, 2) }
+}
+
+priv fn filter(mut c: Cut, mut x: [f32]) {
+    if idle(c) { return }
+    if c.high != 0 {
+        if c.two != 0 { run(mut c, true, true, mut x) } else { run(mut c, true, false, mut x) }
+    } else {
+        if c.two != 0 { run(mut c, false, true, mut x) } else { run(mut c, false, false, mut x) }
+    }
+}
+
+/// One filter, fading or not.
+@inline(always) @overflow(wrap)
+priv fn run(mut c: Cut, high: bool, twice: bool, mut x: [f32]) {
+    let g = std.simd.f32x2.splat(c.g)
+    let z = pair(c.z[0], c.z[1])
+    let y = pair(c.z[2], c.z[3])
+    let i: u64 = 0
+    while i + 2 <= x.len() && c.amt.left > 0 {
         c.amt.left -= 1
         c.amt.v = if c.amt.left == 0 { c.amt.to } else { c.amt.v + c.amt.step }
+        let dry = std.simd.f32x2.load_slice(x, i)
+        let wet = pole(dry, mut z, g, high)
+        if twice { wet = pole(wet, mut y, g, high) }
+        std.simd.f32x2.store_slice(dry + std.simd.f32x2.splat(c.amt.v) * (wet - dry), mut x, i)
+        i += 2
     }
-    let a = c.amt.v
-    Pair { l: step(mut c, l, 0, a), r: step(mut c, r, 1, a) }
-}
-
-/// One stereo sample.
-@export("cut_run")
-pub fn run(mut c: Cut, l: f32, r: f32) -> Pair { sample(mut c, l, r) }
-
-/// A block in place, with one crossing from C instead of one per sample.
-@export("cut_block")
-pub fn block(mut c: Cut, mut l: [f32], mut r: [f32]) {
-    for i in 0..l.len() {
-        let y = sample(mut c, l[i], r[i])
-        l[i] = y.l
-        r[i] = y.r
+    if c.amt.v != 0.0 {
+        while i + 2 <= x.len() {
+            let dry = std.simd.f32x2.load_slice(x, i)
+            let wet = pole(dry, mut z, g, high)
+            if twice { wet = pole(wet, mut y, g, high) }
+            std.simd.f32x2.store_slice(dry + (wet - dry), mut x, i)
+            i += 2
+        }
     }
+    std.simd.f32x2.store_slice(z, mut c.z, 0)
+    if twice { std.simd.f32x2.store_slice(y, mut c.z, 2) }
 }
