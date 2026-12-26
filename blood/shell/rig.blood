@@ -291,7 +291,7 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
                 return [.Tell { engine: "starting", detail: "Joining the running rig…" }, .StopHelper]
             }
             if !other.is_empty() {
-                return r.failed("$other is running too (the rig's host is ${r.host} now): close it first, or `qtractor_rig.py host $other` to keep it")
+                return r.failed("$other is running too (the rig's host is ${r.host} now): close it first, or `guitarmood rig host $other` to keep it")
             }
             if r.no_build { return r.start_host() }
             r.phase = .Building

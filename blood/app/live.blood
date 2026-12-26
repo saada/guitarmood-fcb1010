@@ -115,7 +115,6 @@ pub struct Here {
     pub config: str = ""
     /// The repo, and the Python that runs its scripts.
     pub repo: str = ""
-    pub python: str = "python3"
     /// This program, to run a part of it beside the window.
     pub me: str = "guitarmood"
     /// The rig's cycle in samples: what records or plays beside it asks for the same.

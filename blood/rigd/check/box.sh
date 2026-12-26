@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs a command where a rigd finds an empty home, no network, no devices and no server but the one it starts: box.sh SCRATCH
 # COMMAND... SCRATCH holds rust and blood (the two rigds), guitar (guitar.c, built) and t/, which is /t inside, with home/ and
-# what host/plugin/golden/tone3000/rig.py made. As that box.sh, and with the ALSA sequencer, which the whole machine shares:
+# what host/plugin/golden/tone3000/rig.py made (the tag old-python has it). As that box.sh, and with the ALSA sequencer, which the whole machine shares:
 # a config here needs a `seq_client` of its own, never `rigd`. RIGD_FX_LIB and RIGD_DSP_LIB may be in SCRATCH/libs.
 set -eu
 "$(dirname "$0")/../../quiet-check" "The live rigd check"

@@ -4,15 +4,23 @@
 namespace rigapp.vibe
 
 const ALLOWED: [str; 23] = [
-    "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Bash(uv run:*)", "Bash(nice:*)", "Bash(git:*)", "Bash(gh pr create:*)",
+    "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Bash(guitarmood:*)", "Bash(nice:*)", "Bash(git:*)", "Bash(gh pr create:*)",
     "Bash(gh pr view:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(grep:*)", "Bash(find:*)", "Bash(mkdir:*)",
     "Bash(cp:*)", "Bash(mv:*)",
 ]
-const ALLOWED_MORE: [str; 3] = ["Bash(diff:*)", "Bash(python3:*)", "Bash(jq:*)"]
-const DENIED: [str; 14] = [
-    "Bash(uv run tone3000.py build:*)", "Bash(nice -n 19 uv run tone3000.py build:*)", "Bash(uv run qtractor_rig.py:*)",
-    "Bash(nice -n 19 uv run qtractor_rig.py:*)", "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(gh pr merge:*)", "Bash(rm -rf:*)",
-    "Bash(aseqsend:*)", "Bash(pw-play:*)", "Bash(pw-record:*)", "Bash(pkill:*)", "Bash(kill:*)", "Bash(systemctl:*)",
+const ALLOWED_MORE: [str; 5] = ["Bash(diff:*)", "Bash(python3:*)", "Bash(jq:*)", "Bash(blood/check-board:*)", "Bash(blood/check-all:*)"]
+const DENIED: [str; 40] = [
+    "Bash(guitarmood tone3000 build:*)", "Bash(nice -n 19 guitarmood tone3000 build:*)", "Bash(guitarmood tone3000 configure:*)",
+    "Bash(nice -n 19 guitarmood tone3000 configure:*)", "Bash(guitarmood rig build:*)", "Bash(nice -n 19 guitarmood rig build:*)",
+    "Bash(guitarmood rig up:*)", "Bash(nice -n 19 guitarmood rig up:*)", "Bash(guitarmood rig down:*)", "Bash(nice -n 19 guitarmood rig down:*)",
+    "Bash(guitarmood rig host:*)", "Bash(nice -n 19 guitarmood rig host:*)", "Bash(guitarmood rig helper:*)",
+    "Bash(nice -n 19 guitarmood rig helper:*)", "Bash(guitarmood rig send:*)", "Bash(nice -n 19 guitarmood rig send:*)",
+    "Bash(guitarmood rig record:*)", "Bash(nice -n 19 guitarmood rig record:*)", "Bash(guitarmood rig stop:*)",
+    "Bash(nice -n 19 guitarmood rig stop:*)", "Bash(guitarmood router:*)", "Bash(nice -n 19 guitarmood router:*)", "Bash(guitarmood window:*)",
+    "Bash(nice -n 19 guitarmood window:*)", "Bash(guitarmood install:*)", "Bash(nice -n 19 guitarmood install:*)", "Bash(guitarmood uninstall:*)",
+    "Bash(nice -n 19 guitarmood uninstall:*)", "Bash(guitarmood youtube:*)", "Bash(nice -n 19 guitarmood youtube:*)", "Bash(git push --force:*)",
+    "Bash(git push -f:*)", "Bash(gh pr merge:*)", "Bash(rm -rf:*)", "Bash(aseqsend:*)", "Bash(pw-play:*)", "Bash(pw-record:*)", "Bash(pkill:*)",
+    "Bash(kill:*)", "Bash(systemctl:*)",
 ]
 
 @derive(Copy, Eq)

@@ -72,7 +72,7 @@ def main():
             time.sleep(0.5)
             desk.picture("add-a-tab")
             desk.click(200, 486)
-            subprocess.run(["wtype", "-s", "60", f"{REPO}/guitarmood/tests/fixtures/d107-riff.gp5", "-s", "60"], env=desk.env, check=True)
+            subprocess.run(["wtype", "-s", "60", f"{window.HERE}/files/riff.gp5", "-s", "60"], env=desk.env, check=True)
             desk.key("Return")
             time.sleep(1.5)
             desk.picture("tab-tracks")

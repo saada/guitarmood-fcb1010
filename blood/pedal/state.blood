@@ -104,5 +104,5 @@ pub fn stale_message(stale: Vec<str>) -> Option<str> {
     if stale.is_empty() { return .None }
     let first: Vec<str> = []
     for i in 0..std.num.min(4, stale.len()) { first.push(stale[i].clone()) }
-    .Some("TONE3000 presets don't match the DAW tails (${std.text.join(first, ", ")}): run `uv run tone3000.py build` first, then this build.")
+    .Some("TONE3000 presets don't match the DAW tails (${std.text.join(first, ", ")}): run `guitarmood tone3000 build` first, then this build.")
 }

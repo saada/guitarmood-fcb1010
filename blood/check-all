@@ -1,11 +1,11 @@
 #!/bin/bash
-# blood/check-all [-v] [--full] [NAME...]: every package's unit tests and its golden comparison, JOBS at a time (3), one line each.
-# Ends with 1 if anything failed, and says what. `-v` also prints what each failure said. `--full` adds the FULL table: minutes long,
-# before a change to rigfx or dsp ships.
+# blood/check-all [-v] [NAME...]: every package's unit tests and its golden comparison, JOBS at a time (3), one line each.
+# Ends with 1 if anything failed, and says what. `-v` also prints what each failure said.
 #
-# A golden comparison is a program that reads the answers the old code gave and compares the port's. Add a line below for a
-# new one: name, entry, arguments. @ is a scratch folder of its own. sh:FILE is a script instead, given that folder.
-# Not here, because they need cargo, Python or the owner's own files: ELSEWHERE below says what runs instead.
+# A golden comparison is a program that reads the answers kept in a file and compares this code's. The files were written by the
+# Python and the Rust this replaced (the tag old-python has their makers). Add a line below for a new one: name, entry, arguments.
+# @ is a scratch folder of its own. sh:FILE is a script instead, given that folder.
+# Not here, because they need a display, a Python package or minutes: ELSEWHERE below says what to run.
 set -u
 cd "$(dirname "$(realpath "$0")")"
 BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}
@@ -37,25 +37,22 @@ screens|drawing.golden.main|golden/window/drawing.json screens/highway/demo.json
 window|sh:golden/window/replay.sh|@
 shell|shell.golden.main|golden/shell
 app|sh:golden/app/shots.sh|@
+app|sh:golden/app/pitch-rule.sh|@
 rigfx|sh:golden/effects/quick.sh|@
 audio|sh:golden/audio.sh|@
 shell|sh:shell/side/check.sh|@
 "
-# With --full only.
-FULL="
-rigfx|sh:golden/effects/full.sh|@
-"
 # Compared elsewhere, and why. A package with no tests, no golden line and no line here fails.
 ELSEWHERE="
-dsp|against rigd's Rust in rigfx's line; every tuning with --full rigfx
-rigd|its ears and metronome against the Rust rigd's, two rigds on a private server: rigd/check
-learning|its player with mpv itself: golden/learning/check_play.py, and learning/play/check.sh on a graph of its own; the listen clip and the doctors fixes (stand-in programs only): golden/learning/check_clip.py, check_fixes.py, and what Practice's panel gets: check_coach.py, with learning/bench; a whole session on an audio server of its own: golden/learning/check_session.sh
+dsp|the pitch shift in rigd itself: rigd/check
+rigd|a week of evenings in minutes, clicks, xruns and memory, on an audio server of its own: rigd/check
+learning|its player with mpv itself, on a graph of its own: learning/play/check.sh; and learning/bench
 screens|pictures: tools/compare in its own folder
-app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py; the rig's own commands beside Python's, in a made-up laptop: golden/app/rig_commands.py; what the rig hears of every press, needs alsa-midi: golden/app/effects.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; install, uninstall and the old names in made-up homes: golden/app/installed.py; a fresh laptop set up by bootstrap-blood.sh, stand-ins only: golden/app/bootstrap_blood.py; the pedal's MIDI on ports of its own, needs python-rtmidi: golden/app/pedal_midi.py; calibrating a guitar beside Python's, on made-up takes: golden/app/guitar.py
+app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; a fresh laptop set up by bootstrap.sh, stand-ins only: golden/app/bootstrap.py; the way back to the old programs: golden/app/evenings.py
 playing|a whole song and the mini-games in the real window: golden/app/gig.py and golden/app/games.py; its road and judge are applogics and learnings, checked there
 practice|a Section played, scored and changed in the real window: golden/app/learn.py; its player and plan are learnings, checked there
-songwork|the library, tabs and Studio against the Python, with pyguitarpro: golden/songwork/check.py; the window with them: golden/songwork/see.py
-remote|its answers against remote.py: remote/side/compare.py, limits.py and pairing.py, with Python
+songwork|the library, tabs and Studio in the real window: golden/songwork/see.py
+remote|limits.py and pairing.py in remote/side, with Python
 runner|the rig's whole life with stand-ins, a minute: runner/side/life.py, with Python; that no check leaves a program running: runner/side/leave_check.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
@@ -69,7 +66,7 @@ trap 'rm -rf "$T"' EXIT
 t0=$(date +%s)
 
 # Several of these compare in a fixed folder in /tmp, which another run may be using: each gets a /tmp of its own.
-alone() { timeout "${LIMIT:-100}" unshare --user --map-current-user --mount --keep-caps bash -c 'mount -t tmpfs none /tmp && exec setpriv --ambient-caps -all "$@"' - "$@"; }
+alone() { timeout 100 unshare --user --map-current-user --mount --keep-caps bash -c 'mount -t tmpfs none /tmp && exec setpriv --ambient-caps -all "$@"' - "$@"; }
 
 # The shared cache drops a build when another program wants the same package: that says nothing about the code, so try again.
 tool() {
@@ -108,7 +105,7 @@ export T
 
 verbose=0 want=()
 for a in "$@"; do
-    case $a in -v) verbose=1 ;; --full) GOLDEN+=$FULL; export LIMIT=900 ;; *) want+=("$a") ;; esac
+    case $a in -v) verbose=1 ;; *) want+=("$a") ;; esac
 done
 asked() { [ ${#want[@]} = 0 ] || [[ " ${want[*]} " = *" $1 "* ]]; }
 
@@ -126,17 +123,11 @@ while IFS='|' read -r p entry args; do
     [ -n "$p" ] && asked "$p" || continue
     jobs+=("$n $p golden $entry $args"); n=$((n + 1))
 done <<<"$GOLDEN"
-# the effects are compared inside rigd, and cargo does nothing when it's current
-if asked rigfx; then
-    export RIGD=$PWD/../rig-host/target/release/rigd
-    (cd ../rig-host && PATH=$HOME/.cargo/bin:$PATH cargo build --release --offline --quiet -j "${JOBS:-3}") || { echo "rigd doesn't build"; exit 1; }
-fi
 # The live audio check goes last and by itself: beside a compiler its server loses cycles, and then the recording is short of them.
 printf '%s\n' "${jobs[@]}" | grep -v 'sh:golden/audio.sh' | xargs -P "${JOBS:-3}" -I{} bash -c 'one {}'
 printf '%s\n' "${jobs[@]}" | grep 'sh:golden/audio.sh' | xargs -I{} bash -c 'one {}'
 
 bad=()
-[ ${#want[@]} = 0 ] && { ./port-table --check >"$T/table" 2>&1 && word="ok  " || { word=FAIL; bad+=(docs); }; printf '%s %-12s %s\n' "$word" docs "$(tail -n 1 "$T/table")"; }
 for p in $names; do
     asked "$p" || continue
     said=() failed=0 found=0

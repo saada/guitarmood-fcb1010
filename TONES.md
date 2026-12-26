@@ -15,7 +15,7 @@ The FCB1010's factory presets blast **5 Program Changes + 2 CCs simultaneously, 
 ## 2. FCB1010 configuration (automated)
 
 All FCB1010 programming — MIDI channels, direct-select off, every preset — is
-uploaded in one shot by `rig.py send` (see README.md). No front-panel
+uploaded in one shot by `guitarmood rig send` (see README.md). No front-panel
 programming. Receive-mode navigation gotcha: in global config, **tap** UP with
 short presses until the green **CONFIGURATION** LED lights (holding UP does
 nothing, and the first taps land on the MIDI FUNCTION page), then tap
@@ -64,10 +64,10 @@ BIAS FX 2's switch assignments run in **toggle mode**, so a stock FCB1010 sendin
 
 ## 4. Programming the FCB1010
 
-Fully automated: the layout above lives in `rig.py` as the `SONGS` and
-`TOGGLES` tables, and `uv run rig.py send` uploads all 26 presets over sysex.
-Verify with `uv run rig.py monitor` (per-press messages) or
-`uv run rig.py pull` (reads device memory and diffs against the rig).
+Fully automated: the layout above lives in `blood/pedal/tables.blood` as the `SONGS` and
+`TOGGLES` tables, and `guitarmood rig send` uploads all 26 presets over sysex.
+Verify with `guitarmood rig monitor` (per-press messages) or
+`guitarmood rig pull` (reads device memory and diffs against the rig).
 Procedures in README.md.
 
 ## 5. BIAS FX 2 side

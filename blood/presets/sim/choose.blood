@@ -131,8 +131,10 @@ pub struct Shared { mode: u64, take: str, base: str, plugin: u64, builder: str, 
 
 pub fn shared(mut j: pyjson.Json, p: presets.cli.Places, plugin_file: str, mode: u64, di: Vec<f64>, base: [u8], tails: bool) -> Shared needs { std.sys.Fs } fails { std.sys.IoError } {
     let plugin = stamp(mut j, plugin_file)?
-    // rigsim.py names a sound by the code that builds it too, so both programs find each other's renders
-    let builder = presets.cli.hex(std.crypto.sha256(std.sys.Fs.read("${std.path.parent(p.rigs) ?? "."}/tone3000.py")?))
+    // a sound is named by the code that builds it too, so a fix there makes new renders
+    let code: Vec<u8> = []
+    for f in ["build", "fx", "knobs", "sheet", "t3kb", "tails", "text"] { for b in std.sys.Fs.read("${std.path.parent(p.rigs) ?? "."}/blood/presets/$f.blood")? { code.push(b) } }
+    let builder = presets.cli.hex(std.crypto.sha256(code))
     Shared { mode, take: presets.cli.hex(std.crypto.sha1(f32_bytes(di))), base: presets.cli.hex(std.crypto.sha1(base)), plugin, builder, tails }
 }
 

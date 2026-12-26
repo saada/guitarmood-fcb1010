@@ -97,8 +97,7 @@ pub struct Bye { pub again: bool = false, pub press: str = "", pub code: u8 = 0 
 
 /// The programs that do the work, as this laptop has them. A list that is empty is skipped.
 pub struct Tools {
-    /// Writes the presets, and before each start the session and the host's config. With today's Python: `tone3000.py build` and
-    /// `qtractor_rig.py build`.
+    /// Writes the presets, and before each start the session and the host's config.
     pub presets: Vec<str> = []
     pub session: Vec<Vec<str>> = []
     /// What the systemd unit runs.
@@ -129,19 +128,16 @@ pub struct Tools {
     pub clients: str = "/proc/asound/seq/clients"
 }
 
-/// rigd in this checkout, run by systemd as `qtractor_rig.py up` does it.
-pub fn Tools.rigd(repo: str, home: str, python: str, guard: str, router: str, quantum: u64) -> Tools {
-    let dir = "$home/Music/fcb-rig/rigd"
+/// The tools of a made-up rig: what stands in for the presets, the session and the host comes from the caller.
+pub fn Tools.made_up(repo: str, home: str, guard: str, router: str, quantum: u64) -> Tools {
     Tools {
-        presets: [python.clone(), "$repo/tone3000.py", "build"]
-        session: [[python.clone(), "$repo/qtractor_rig.py", "build"]]
-        host: ["$repo/rig-host/target/release/rigd", "run", "$dir/config.json"]
+        host: ["rigd", "run", "config.json"]
         unit_options: [
-            "-p", "Restart=on-abnormal", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3"
+            "-p", "Restart=on-failure", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3", "-p", "TimeoutStopSec=8"
             "--setenv=PIPEWIRE_QUANTUM=$quantum/48000"
         ]
-        state: "$dir/state.json"
-        router: [router.clone(), "--hooks", "--repo", repo.clone(), "--python", python.clone()]
+        state: "$home/Music/fcb-rig/rigd/state.json"
+        router: [router.clone(), "--hooks", "--repo", repo.clone()]
         guard: guard.clone()
     }
 }

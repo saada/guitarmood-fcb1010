@@ -139,54 +139,6 @@ priv fn make_backing(at: filming.files.Studio, song: str) -> filming.py.Val need
     adopt(at, song, stems)?
 }
 
-/// How far render.py is and what it is doing, from its last " 42 % words".
-pub fn render_progress(out: str) -> (f64, str) {
-    let last = ""
-    for l in out.split("\r") { if l.contains(" %") { last = l.clone() } }
-    if last.is_empty() { return (0.0, "") }
-    let parts = last.split(" %")
-    let done = (try std.num.parse_f64(parts[0].trim())).ok() ?? 0.0
-    (done / 100.0, (if parts.len() > 1 { parts[1] } else { "" }).trim())
-}
-
-/// Makes a Take's Short with render.py, which stands still by itself while the rig is live.
-priv fn make_short(at: filming.files.Studio, job: filming.py.Val, repo: str) -> filming.py.Val needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { filming.files.Refused, std.sys.IoError } {
-    let id = job.text_at("id")
-    let take = job.text_at("take")
-    let e = follow(["uv", "run", "--quiet", "$repo/render.py", "now", take.clone()], false, { out, _, _ =>
-        let (done, note) = render_progress(out)
-        filming.files.progress(at, id, done, note, seconds_now()) catch { std.sys.IoError { .. } => true }
-    })?
-    if e.stopped { fail filming.files.Refused { why: "stopped" } }
-    if e.code != .Some(0) { fail filming.files.Refused { why: last_said(e.err) } }
-    // it says where the Short is on a line of its own, then what it is as JSON
-    let from: u64 = 0
-    while from + 1 < e.out.len() && !(e.out.byte(from) == '\n' && e.out.byte(from + 1) == '{') { from += 1 }
-    let said = filming.py.parse(e.out[from..e.out.len()]) ?? .Null
-    let short = last_said(e.out[0..from])
-    let out: Vec<filming.py.Pair> = [filming.py.pair("short", filming.py.text(short)), filming.py.pair("report", filming.py.text("${std.path.parent(short) ?? "."}/short.json"))]
-    for k in ["warnings", "qc"] { out.push(filming.py.pair(k, said.at(k) ?? .Null)) }
-    .Obj(out)
-}
-
-priv fn listed(v: Option<filming.py.Val>) -> str {
-    let out: Vec<str> = []
-    if v is .Some(l) && l is .List(xs) { for x in xs { if x is .Str(s) { out.push(s.clone()) } } }
-    std.text.join(out, "; ")
-}
-
-/// What the desktop says about a finished render.
-pub fn short_ready(name: str, made: filming.py.Val) -> (str, str) {
-    let warn = listed(made.at("warnings"))
-    let q = made.at("qc") ?? .Null
-    let checked = !filming.py.fields(q).is_empty()
-    let ok = q.truth_at("ok")
-    let wrong = listed(q.at("problems"))
-    let verdict = if !checked { "" } else if ok { " · QC: ready" } else { " · QC: ${filming.py.first_chars(if wrong.is_empty() { "not ok" } else { wrong }, 200)}" }
-    let title = if !checked || ok || q.at("ok") is .None { "Short ready" } else { "Short ready: check it before uploading" }
-    (title, "$name: ${made.text_at("short")}$verdict${if warn.is_empty() { "" } else { " (${filming.py.first_chars(warn, 200)})" }}")
-}
-
 /// A song's title, from its file's tags.
 pub fn title_of(at: filming.files.Studio, song: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let path = filming.files.record_path(at, song) catch { filming.files.Refused { .. } => return song.clone() }
@@ -195,21 +147,21 @@ pub fn title_of(at: filming.files.Studio, song: str) -> str needs { std.sys.Fs, 
 }
 
 /// Works through the queue, oldest first, one job at a time, never while the rig is live. Ends when the queue is empty or
-/// another worker is on it. `repo` is where render.py is.
-pub fn worker(at: filming.files.Studio, repo: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+/// another worker is on it. The Shorts in the queue are guitarmood-film's (`renders`).
+pub fn worker(at: filming.files.Studio) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(queue(at))?
     // the file itself, as studio.py locks it: std's lock_path takes one beside it, which the Python never sees
     let fd = std.sys.Fs.open("${queue(at)}/.worker.lock", .Append)?
     defer std.sys.Fs.close_quiet(fd)
     if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_err() { return "another worker is running" }
-    work_through(at, repo)?
+    work_through(at)?
 }
 
-priv fn work_through(at: filming.files.Studio, repo: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+priv fn work_through(at: filming.files.Studio) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let finished: u64 = 0
     loop {
         let next: Option<filming.py.Val> = .None
-        for j in filming.files.jobs(at, true) { if next is .None && j.text_at("state") == "waiting" { next = .Some(j.clone()) } }
+        for j in filming.files.jobs(at, true) { if next is .None && j.text_at("state") == "waiting" && j.text_at("kind") != "render" { next = .Some(j.clone()) } }
         let .Some(j) = next else { return "queue empty ($finished done)" }
         let id = j.text_at("id")
         if quiet.live() {
@@ -219,11 +171,10 @@ priv fn work_through(at: filming.files.Studio, repo: str) -> str needs { std.sys
         }
         let _ = filming.files.write_job(at, id, [filming.py.pair("state", filming.py.text("running")), filming.py.pair("progress", .Num(0.0)), filming.py.pair("note", filming.py.text("")),
             filming.py.pair("error", filming.py.text("")), filming.py.pair("started", .Num(seconds_now()))], seconds_now())?
-        let render = j.text_at("kind") == "render"
         let name = if j.text_at("name").is_empty() { id.clone() } else { j.text_at("name") }
         let why = ""
         let made: Option<filming.py.Val> = .None
-        try { made = .Some(if render { make_short(at, j, repo)? } else { make_backing(at, id)? }) } catch {
+        try { made = .Some(make_backing(at, id)?) } catch {
             filming.files.Refused { why: w } => { why = w.clone() },
             tabs.Error.NotATab(w) => { why = w.clone() },
             std.sys.IoError { path, .. } => { why = "can't use $path" },
@@ -233,14 +184,11 @@ priv fn work_through(at: filming.files.Studio, repo: str) -> str needs { std.sys
         if made is .Some(m) {
             let _ = filming.files.write_job(at, id, [filming.py.pair("state", filming.py.text("done")), filming.py.pair("progress", .Num(1.0)), filming.py.pair("note", filming.py.text("")),
                 filming.py.pair("finished", .Num(seconds_now())), filming.py.pair("made", m.clone())], seconds_now())?
-            if render {
-                let (title, body) = short_ready(name, m)
-                notify(title, body)
-            } else { notify("Backing ready", "${title_of(at, id)}: practice it with the guitar removed (GuitarMood ▶ SHORTS)") }
+            notify("Backing ready", "${title_of(at, id)}: practice it with the guitar removed (GuitarMood ▶ SHORTS)")
             finished += 1
         } else {
             let _ = filming.files.write_job(at, id, [filming.py.pair("state", filming.py.text("failed")), filming.py.pair("error", filming.py.text(filming.py.last_chars(why, 400)))], seconds_now())?
-            notify("${if render { "The Short" } else { "Backing" }} failed", "$name: ${filming.py.last_chars(why, 200)}")
+            notify("Backing failed", "$name: ${filming.py.last_chars(why, 200)}")
         }
     }
 }

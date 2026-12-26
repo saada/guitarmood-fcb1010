@@ -1,7 +1,7 @@
 # shell
 
-What `app.py` decides, without a window: each part takes a `Msg` and returns `Do`s, and touches nothing itself.
-It isn't used by the live GuitarMood yet.
+What the app decides, without a window: each part takes a `Msg` and returns `Do`s, and touches nothing itself. "From" names the Python it was
+ported from (the tag `old-python`).
 
 | File | What it decides | From |
 |---|---|---|
@@ -18,10 +18,7 @@ It isn't used by the live GuitarMood yet.
 `blood/runner` carries out what `rig.blood` decides. It answers every `Do` that names an answer once, also when it fails.
 The guard tries three times in 2 s. A GuitarMood started in those 2 s after a crash can lose its rig to it, and shows that as failed.
 
-`vibes.blood`'s sign-in asks `tone3000.py` for the code and the answer. Only that script touches the file that keeps the sign-in.
-
 ## Checks
 `check-all shell` runs the tests and the golden comparison. `side/guard.sh GUARD` runs the guard on fake programs.
-`listen.blood` and `vibes.blood` have tests, but no comparison with the Python yet.
-`golden/shell/make_nav.py` and `make_shell.py` make the golden data from today's code; `--check` says if that code has moved on.
+`listen.blood` and `vibes.blood` have tests alone.
 Only made-up programs and data are used. With the real rig it hasn't run.

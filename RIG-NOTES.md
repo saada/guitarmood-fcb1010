@@ -3,13 +3,13 @@
 Everything the FCB1010 needs is uploaded over MIDI — no front-panel programming.
 
 **Since the router (October 2026) the pedal is flashed once, with the universal address map,
-and never again.** Every switch sends only its own address on MIDI channel 16; `fcb_router.py`
-turns each address into the messages `rig.py`'s layout defines, live. Edit the layout
-(`SONGS` / `TOGGLES` / banks in `rig.py`, `rigs/`) and it plays at once: no upload.
+and never again.** Every switch sends only its own address on MIDI channel 16; `blood/router/`
+turns each address into the messages `blood/pedal/tables.blood`'s layout defines, live. Edit the layout
+(`SONGS` / `TOGGLES` / banks in `blood/pedal/tables.blood`, `rigs/`) and it plays at once: no upload.
 
 | Switch | The FCB sends (ch 16) | The router sends |
 |---|---|---|
-| bank b, SW1–5 | Program Change `b*10 + sw-1` (0–99) | `rig.py layout` for (b, sw): what `build()` puts on the switch, then the song's chorus CCs 89–91 after a ch-1 PC |
+| bank b, SW1–5 | Program Change `b*10 + sw-1` (0–99) | `guitarmood rig layout` for (b, sw): what `build()` puts on the switch, then the song's chorus CCs 89–91 after a ch-1 PC |
 | bank b, SW6–10 | CC 102–106 (SW6..SW10), value `b` | the same, e.g. CC 20 = 127 (wah) |
 | EXP A / EXP B | CC 27 / CC 7 on ch 1 | EXP A passed straight through; EXP B through the volume taper (`volume_cc`, D22) |
 
@@ -18,10 +18,10 @@ before. UP/DOWN still send nothing, but every press now carries its bank, so Gui
 is exact even on a toggle. Anything not on channel 16 passes through unchanged, so the old
 per-layout flash keeps working through the router until the one-time flash.
 
-The one-time flash is the upload below with `uv run rig.py send --port "USB Midi"` (it sends
+The one-time flash is the upload below with `guitarmood rig send --port "USB Midi"` (it sends
 the universal map; `--legacy` sends the old per-layout config). The same bytes are in
-`~/Music/fcb-rig/fcb1010-universal.syx` (`uv run rig.py syx --universal`). After it,
-`uv run rig.py pull` says "Device holds the universal address map", and `monitor` prints
+`~/Music/fcb-rig/fcb1010-universal.syx` (`guitarmood rig syx`). After it,
+`guitarmood rig pull` says "Device holds the universal address map", and `monitor` prints
 `= bank b SWs` next to each press.
 
 ## One-time upload
@@ -36,7 +36,7 @@ the universal map; `--legacy` sends the old per-layout config). The same bytes a
 3. Run:
 
    ```
-   uv run rig.py send --port "USB Midi"
+   guitarmood rig send --port "USB Midi"
    ```
 
    The footswitch 7 LED flashes during transfer, then goes out. Then **hold
@@ -53,7 +53,7 @@ the universal map; `--legacy` sends the old per-layout config). The same bytes a
 Cable from **FCB1010 MIDI OUT → interface MIDI IN**, then:
 
 ```
-uv run rig.py monitor
+guitarmood rig monitor
 ```
 
 Press pedals and watch: song switches print `Program Change 0–10`, the toggle
@@ -68,7 +68,7 @@ exactly what BIAS FX 2 receives.
 > pass fine both ways). `pull` needs a proper interface (e.g. Roland UM-ONE mkII).
 
 ```
-uv run rig.py pull
+guitarmood rig pull
 ```
 
 Then on the pedal: global config → tap UP to the **CONFIGURATION** LED → tap
@@ -83,7 +83,7 @@ cable test.
 `biasfx2.py` builds a dedicated **FCB1010 bank** in the app containing all 15
 rig sounds in PC order (copies — your originals stay untouched in their
 banks), maps PC 0–14 to them, and writes per-preset pedal CC wiring (scheme
-from rig.py). Tweak rig tones by editing the FCB1010-bank copies in-app.
+from the layout). Tweak rig tones by editing the FCB1010-bank copies in-app.
 Quit BIAS FX 2 before running; it flushes/overwrites these files on exit.
 
 - `uv run biasfx2.py map` — preview which preset each PC hits and which pedal
@@ -99,8 +99,8 @@ Preset choices live in the `TARGETS` table. A timestamped
 
 ## Other commands
 
-- `uv run rig.py show` — print the board layout
-- `uv run rig.py syx` — write `rig.syx` (2352 bytes, self-verified round-trip);
+- `guitarmood rig show` — print the board layout
+- `guitarmood rig syx` — write `rig.syx` (2352 bytes, self-verified round-trip);
   loadable in FCB/UnO Control Center or any sysex sender as a fallback
 
 ## Layout

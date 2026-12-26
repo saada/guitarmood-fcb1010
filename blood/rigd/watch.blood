@@ -1,6 +1,5 @@
 /// What happens when an audio callback never returns (rig-host/src/watch.rs, experiments D131): nothing else would end it, so
-/// after a second in one cycle this ends the process, and systemd starts it again: the Rust rigd then, because this one's note is
-/// still there (rig-host/blood-host.sh).
+/// after a second in one cycle this ends the process, and systemd starts it again.
 namespace rigd
 
 shareable extern service End {

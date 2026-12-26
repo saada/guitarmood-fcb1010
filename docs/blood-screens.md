@@ -97,8 +97,7 @@ the kept Takes with a Short that isn't up; its `Ask.Short` goes to Takes as `Tak
 (`drawing.record_words`) beside a button that opens Pitch shift. Send no pitch when a song, a Section or a preset starts.
 
 **How it moves.** Every key and button for it is the shell's `Retune` or `RetuneTo`. When the presses settle, `Screen.did(.SetTuning)` calls
-`PitchRoom.set` (`app/pitch.blood`), and nothing else may: `golden/app/pitch.py` reads the sources for that, and compares the files with
-retune.py's byte for byte. The rig hears it first; then `rigwork tuning ST` writes tone.csv's `*` row and the built presets, all of it or none.
+`PitchRoom.set` (`app/pitch.blood`), and nothing else may: `golden/app/pitch_rule.py` reads the sources for that. The rig hears it first; then `rigwork tuning ST` writes tone.csv's `*` row and the built presets, all of it or none.
 
 **The pedal's strip** (`drawing.strip_for`): under 600 high no page has it, under 900 it is one line of numbers and names, and from 900 it is
 the pedal's rows. Play draws its own. A page's own content, `kit.content`, gets at least half the window, and `app/screen_tests.blood` checks every
@@ -216,7 +215,7 @@ to a thing), `picture`, `big`, and `file_box` with `paths` (a pasted file path).
 it reads layout nodes, and text at a place (`kit.text`) isn't one. The picture programs fail on either, and the tests run both on every
 page in both looks at five sizes, and check that each Tab stop has the bright edge. Add a new screen to `faults` in `pages/tests.blood`.
 
-## Today's QML in `ui`
+## The old QML in `ui` (the tag `old-python` has it)
 | QML | Here |
 |---|---|
 | Repeater, ListView | a `for` loop; `v.list` with `ui.VList` for long lists |
@@ -254,7 +253,7 @@ window draws the `Sheet` and works nothing out itself. How each number maps to t
 Clicks go back as `learning.notes_screen.Msg`: a bar's number is `TapBar(bar.cb)`, a note's new fret `SetNote { id: note.id, … }`.
 The playhead is `notes_screen.State.position`, in the song's seconds, between `bar.t0` and `bar.t1`; `beat.t` places it.
 
-## Today's 72 QML files, and what replaces them
+## The old 72 QML files, and what replaced them
 Read from each file's signals, buttons and calls to the rig on December 26, 2026. Then 14 had no home and 8 left an action behind; `screens.rig` now draws
 15 of those 22, and six more pieces came after. Today: 49 are replaced, 1 are replaced but still leave an action behind, 20 are parts of the kit, 2 can go, and 0 have no home.
 "Replaced" means drawn and tested on made-up data; the app still has to connect it. "play", "songs", "film", "learn" and "rig" are `screens.play` and so on.

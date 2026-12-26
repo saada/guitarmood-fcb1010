@@ -1,24 +1,30 @@
 # guitarmood-fcb1010
 
 A free, Linux-native guitar rig that agents build and operate end to end: a Behringer FCB1010
-drives TONE3000 (NAM captures + IRs) inside a generated Qtractor session, and GuitarMood
-(`guitarmood/`) shows and drives the board. No front-panel foot-dance, no MIDI-learn clicking:
-every sound, switch and session is generated from plain files.
+drives TONE3000 (NAM captures + IRs) inside a generated session, and GuitarMood shows and drives
+the board. No front-panel foot-dance, no MIDI-learn clicking: every sound, switch and session is
+generated from plain files.
 
-- **`rig.py`** declares the FCB1010 layout; the pedal holds one universal map and
-  **`fcb_router.py`** maps its addresses live, so a layout change never needs a flash.
-- **`tone3000.py`** builds the presets from `rigs/*.json` and `rigs/tone.csv`;
-  **`qtractor_rig.py`** generates the Qtractor session around them.
-- **`practice.py`** is the LEARN bank (bank 9): loop a song's Section slowed down, pitch unchanged, drill its weak spots or chain it from the last bar; the FILM bank (bank 8, **`filming.py`**) records Takes with **`angles.py`** (the cameras); **`render.py`** makes a kept Take's Short and **`qc.py`** checks it before it can be uploaded. **`cues.py`** speaks the pedal's answers in the headphones.
-- **`guitarmood/`** is the desktop app that starts, shows and closes the rig.
+It's one program, `guitarmood`, written in [Blood](https://github.com/anomalyco/blood) 0.0.23 (`blood/`), with three small ones beside it:
 
-The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine;
-`biasfx2.py` and the BIAS FX 2 sections below are that retired rig, kept as history.
-Every script is a single-file [uv](https://docs.astral.sh/uv/) script: `uv run rig.py`.
+- **`guitarmood window`** is the desktop app that starts, shows and closes the rig.
+- **`guitarmood rig`** is the board and the session: `blood/pedal/tables.blood` declares the FCB1010 layout, the pedal holds one universal map,
+  and `blood/router/` maps its addresses live, so a layout change never needs a flash.
+- **`guitarmood tone3000`** builds the presets from `rigs/*.json` and `rigs/tone.csv`.
+- **LEARN** (bank 9, `blood/learning/`) loops a song's Section slowed down, pitch unchanged, drills its weak spots or chains it from the last bar;
+  **FILM** (bank 8, `blood/filming/`) records Takes with the cameras, makes a kept Take's Short and checks it before it can be uploaded.
+- **rigd** (`blood/rigd/`, [docs/rigd.md](docs/rigd.md)) is the audio host.
+
+`guitarmood help` lists every command. `blood/build-app ~/.local/bin/guitarmood` builds it, `blood/check-all` checks it. Two song tools are outside
+Python programs that `uv` fetches: Demucs (stems) and Basic Pitch (notes). Until December 2026 the rig was Python, QML and Rust: that is the tag
+`old-python`, and [docs/blood-trial.md](docs/blood-trial.md) has the way back to it. The scripts in `experiments/` need it too.
+
+The repo started as `fcb1010-biasfx2`, automating Positive Grid BIAS FX 2 under Wine. The BIAS FX 2 section below is that retired rig, kept as history
+(`biasfx2.py`, also under the tag).
 
 ## The layout: full pedal map
 
-Declared once, as data, in `rig.py` (`uv run rig.py show` prints it). Everything is on
+Declared once, as data, in `blood/pedal/tables.blood` (`guitarmood rig show` prints it). Everything is on
 MIDI channel 1, except PC 2 (channel 2, the DAW's clean rig) and PC 3 (channel 3, its
 harmony rig).
 
@@ -87,7 +93,7 @@ EVERY BANK:  EXP A = wah sweep (CC 27)    EXP B = volume (CC 7): heel silent, to
 Every song switch loads **exactly that song's effects** (D121): its delay, chorus, double and reverb
 come with the Program Change, LEAD goes off, and the burst switches the wah, octaver, vibe and
 harmony off by absolute CCs, so nothing of the last song's plays on. The effects are rigd's
-(`fx` in each preset, rig-host/README.md). **Under Qtractor there is no effects section:** the
+(`fx` in each preset, docs/rigd.md). **Under Qtractor there is no effects section:** the
 rig still starts and plays every song's dry amp sound with the wah, octaver, vibe, harmony, lead
 pedal and drive, but has no delay, reverb, chorus, double or lead lift.
 
@@ -97,13 +103,13 @@ Gers' bite. LEAD then adds the push on top; SW9 adds the delay.
 
 ## GuitarMood: the rig as an Omarchy app
 
-GuitarMood (`guitarmood/`) is the rig's face. Open it and the rig starts; close it and the
+GuitarMood is the rig's face. Open it and the rig starts; close it and the
 rig is saved and shut down. It shows the board as it sits under your feet, live: the bank
 and era, what every switch does in that bank, which scene and toggles are on, both
 expression pedals, the song's key, tempo and solo echo, and what UP/DOWN would take you to.
 
 ```
-uv run --project guitarmood guitarmood install   # once: Omarchy launcher entry + Hyprland rules
+guitarmood install   # once: Omarchy launcher entry + Hyprland rules
 ```
 
 Then **SUPER+SPACE → GuitarMood** turns the rig on and **SUPER+W** turns it off. Launching
@@ -111,7 +117,7 @@ it again only focuses the window, so there is never a second rig.
 
 - **Two-way:** click a switch (or press **1–9, 0** for SW1–SW10) and the rig switches exactly as
   if you stomped it. GuitarMood sends the same messages the FCB would, taken from the layout
-  `rig.py` uploads, into the same Qtractor port. Clicking a bank in the setlist or the UP/DOWN
+  `blood/pedal/tables.blood` uploads, into the same Qtractor port. Clicking a bank in the setlist or the UP/DOWN
   tile (or pressing **↑/↓**) only shows that bank: nothing plays until you press one of its
   switches (a click, 1–9/0, or the pedal), and the sound playing stays as it was (experiments D100).
   The FCB1010 itself can't be told what happened, so its display keeps its own bank, and
@@ -126,7 +132,7 @@ it again only focuses the window, so there is never a second rig.
   sends a retune message (SysEx `F0 7D 01 <st+64> F7`) to rigd's `FCB` port and rigd moves
   TONE3000's two pitch params on all three instances within a cycle. No restart, the scene and
   DAW toggles stay where they are, and rigd's state file confirms it in about 50 ms (experiments
-  D89). It then writes the `*` row's `pitch_st` in `rigs/tone.csv` so `tone3000.py build` and the next start keep it.
+  D89). It then writes the `*` row's `pitch_st` in `rigs/tone.csv` so `guitarmood tone3000 build` and the next start keep it.
   **On Qtractor** (and a rigd older than D89) it writes the same files, then restarts the rig
   (the STARTING overlay, as at launch): the shifter is global, no Program Change moves it, and
   there a rig start is the one thing that sets it (experiments D33). The FCB router reconnects
@@ -181,7 +187,7 @@ it again only focuses the window, so there is never a second rig.
   plugged-in guitar, the wah, stompboxes, the amp head, the cab, the delay and reverb, the second
   rig of a dual preset, the DAW chorus, vibe, octaver and harmony, and last on every board the
   **High Cut**, a 24 dB/oct low-pass at 7 kHz (10 kHz on cleans, 16 kHz on the acoustic) that
-  takes the fizz off the top and leaves the presence alone (`gear.py`, experiments D91).
+  takes the fizz off the top and leaves the presence alone (`blood/applogic/`, experiments D91).
   - Knobs show the settings the preset records. They're parsed from the capture labels ("D0 T6
     L10", "V4 T6 M7 B5", "3 o'clock", "dimed"), from the effects section's
     numbers (delay, reverb, double, chorus, LEAD: dB against the dry guitar), and from the vibe's. An amp capture without
@@ -191,8 +197,8 @@ it again only focuses the window, so there is never a second rig.
     reverb's, the double's and LEAD's level, the chorus's mix (D121). They move at once, with no reload.
     A preset that still has its delay or room inside TONE3000 turns its MIX with a reload. Clicking anywhere else on the pedal still stomps it (experiments D90). The High Cut's
     **FREQ** knob turns the same way and moves at once, with no reload (D91).
-  - The knobs are the repo's `knobs.py`, and VIBE's tuner turns the same ones
-    (`uv run knobs.py "Maiden Heavy" hicut.freq=6000`), so whatever the agent changes is a knob
+  - The knobs are the repo's `blood/presets/knobs.blood`, and VIBE's tuner turns the same ones
+    (`guitarmood knobs "Maiden Heavy" hicut.freq=6000`), so whatever the agent changes is a knob
     you can see and turn back.
   - A dot on a knob's ring means it's off the preset as shipped. **Double-click** it (or hover it
     and press Backspace) and it turns back, heard at once like a turn. Right-click a pedal, or
@@ -210,11 +216,11 @@ it again only focuses the window, so there is never a second rig.
     stomps that switch, exactly as the FCB would. A press from either flashes it. So the board
     shows SW1–SW5 (the scenes or songs) and UP/DOWN as tiles. The tuner is a pedal too, the first
     after the guitar (SW10, LED meter), and **▶ PLAY** on the tuner screen goes back.
-  - **Bank names:** each bank has a display name and a tagline (`guitarmood/src/guitarmood/bank_names.json`,
-    keyed by its rig.py title): Guitar Heroes, Arena Rock, Chorus & Jangle, Alt & Beyond, Modern
+  - **Bank names:** each bank has a display name and a tagline (`blood/app/files/bank_names.json`,
+    keyed by its title in blood/pedal): Guitar Heroes, Arena Rock, Chorus & Jangle, Alt & Beyond, Modern
     Metal, Legends, Iron Maiden, Dream Theater. They lead the header and the setlist.
   - **VIBE (V, or ✦ VIBE in the top bar):** describe a **song**, an **album preset** or a **whole
-    bank**. Claude Opus builds it the way every preset here was built (`vibe.py`):
+    bank**. Claude Opus builds it the way every preset here was built (`blood/rigapp/vibe.blood`):
     - It researches the record's rig with sources, picks captures, writes the preset (with `record`,
       voicing and album), levels it with rigsim (−14 LUFS, cleans −15, LEAD +2.5–3 dB), places it
       on a free switch or a new bank, runs the tests, and opens a PR.
@@ -227,7 +233,7 @@ it again only focuses the window, so there is never a second rig.
       rigs/vocab.csv words (or tone.csv columns where no word fits), keeps the level within 0.3 LU,
       and renders it again. **A · before** and **B · after** then play the two renders in your
       headphones, looping at the same level, and switching keeps your place. Every job runs with
-      `TONE3000_NO_LIVE=1`, which makes `tone3000.py` refuse `build`, `configure` and `tune --apply`.
+      `TONE3000_NO_LIVE=1`, which makes `blood/presets/` refuse `build`, `configure` and `tune --apply`.
     - **Add a pedal** puts a TONE3000 capture (a boost, a drive, another amp or cab) into the playing
       preset's fixed slot ("a Klon-style boost on SW8 for the solos"). It never moves the other slots,
       keeps the level (a lead boost +2.5–3 dB), and leaves the same before/after A/B. The board offers
@@ -238,12 +244,12 @@ it again only focuses the window, so there is never a second rig.
       GuitarMood on the new preset (the restart rebuilds presets and session). **Discard** closes the
       PR and removes the branch. One job runs at a time, and a song takes Opus roughly 10–25 minutes.
     - **TONE3000 sign-in:** the catalog's public storage refuses downloads since late 2026 (HTTP 403).
-      Without a sign-in, vibes use the captures already downloaded (`uv run tone3000.py cached`). To
+      Without a sign-in, vibes use the captures already downloaded (`guitarmood tone3000 cached`). To
       unlock the whole catalog, paste a publishable key (tone3000.com/settings → API Keys) into
       the panel's **Connect** and enter the code it shows at tone3000.com/activate (OAuth device
-      flow). The tokens stay in `~/.config/guitarmood/tone3000.json` (0600), and `tone3000.py` sends
+      flow). The tokens stay in `~/.config/guitarmood/tone3000.json` (0600), and `blood/presets/` sends
       them only to tone3000.com when a capture isn't cached, never on to a host it redirects to.
-      `uv run tone3000.py auth` shows the state. The sign-in covers capture files only: catalog lookups
+      `guitarmood tone3000 auth` shows the state. The sign-in covers capture files only: catalog lookups
       (`search`, `models`, a tone not cached yet) use the site's public key, so if the catalog answers
       401 they stop there, signed in or not. Cached tones still build.
   - **Search (/ or Ctrl+K, or SEARCH in the top bar):** finds any scene or song across the banks by
@@ -256,7 +262,7 @@ it again only focuses the window, so there is never a second rig.
     album, year); captures that aren't records have none. The images come from the Cover Art
     Archive (MusicBrainz) and are kept in `~/.config/guitarmood/covers/`, never in the repo.
     GuitarMood fetches any missing ones in the background at launch, or run
-    `uv run --project guitarmood guitarmood covers`.
+    `guitarmood covers`.
   - **The guitar lies on the board**, on its card, in the guitar list and in the top-bar chip. It
     shows its photo, `~/.config/guitarmood/guitars/<id>.png` (or .jpg/.webp, or the profile's
     `image`): a front shot with the background cut out (product shots on white work, for example
@@ -280,7 +286,7 @@ it again only focuses the window, so there is never a second rig.
 - **Out of sight:** Qtractor opens on a hidden special workspace; **SUPER+CTRL+G** peeks at it.
 - **One source of truth:** GuitarMood does the helper's job itself: it sends the per-song echo
   and harmony key, and runs the SW10 tuner. So the tuner light on screen is the real state.
-  If the rig was already running (`qtractor_rig.py up`), GuitarMood joins it. It takes over
+  If the rig was already running (`guitarmood rig up`), GuitarMood joins it. It takes over
   the helper, reads the wah, harmony and tuner states from the running session, and shows
   "?" on anything only a press can tell (bank, scene, TONE3000 blocks) until you press a switch.
 - **The state model** follows the rig's own rules. Wah, octaver, vibe and harmony are plugins
@@ -295,7 +301,7 @@ it again only focuses the window, so there is never a second rig.
 - **Clean shutdown:** closing the window, logging out (SIGTERM) or Ctrl-C all close the
   tuner, save the session (SIGUSR1) and quit Qtractor.
 - **Health strip (footer):** while the rig runs, four dots show whether it's playing right
-  (`health.py`, from the same evidence as "Measure, then claim"):
+  (`blood/rigapp/`, from the same evidence as "Measure, then claim"):
   - **AUDIO** gives Qtractor's share of each cycle (B/Q) and its dropouts in the last minute,
     from one persistent `pw-top -b`. It turns amber at 70 % or 1 dropout, and red at 90 % or 5.
   - **USB** turns red for 10 minutes after the audio interface (or a hub above it) drops off USB,
@@ -307,7 +313,7 @@ it again only focuses the window, so there is never a second rig.
 
   A problem's words show in the footer's status line, and hovering a dot shows its detail.
 - **Drops & cuts (D, or click the strip):** a log of every click and every silence, with when,
-  what was going on and the likely cause (`drops.py`, experiments D62). It's passive: journals,
+  what was going on and the likely cause (`blood/rigapp/`, experiments D62). It's passive: journals,
   sysfs, /proc and `pw-top`, with no audio node added.
   - A **drop** is a dropout (pw-top's ERR rising). It's logged with the preset, Qtractor's load, the
     quantum, the CPU temperature, the busiest processes and whatever joined the graph just before.
@@ -319,14 +325,13 @@ it again only focuses the window, so there is never a second rig.
   - The log is `~/.local/state/guitarmood/drops.jsonl` (`GUITARMOOD_DROPS`). On start it catches up
     from the journals since its last entry, so a cut while GuitarMood was closed still shows.
 
-Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.log`):
-`cd guitarmood && uv run --group dev pytest`.
+`blood/check-all` runs every package's tests and compares it with answers kept in `blood/golden`.
 
 ## Practice guide
 
 ### Once
 
-1. **Install** the packages from "DAW rig" below and the Fretwise tuner (`omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable`). Run `./bootstrap.sh` to build every preset and the session, then `uv run --project guitarmood guitarmood install`.
+1. **Install** the packages from "DAW rig" below and the Fretwise tuner (`omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable`). Run `./bootstrap.sh` to build every preset and the session, then `guitarmood install`.
 2. **Set up the FCB1010, once:** open GuitarMood and press **SET UP THE PEDAL** on the banner (or **F**).
    The guide takes you through it: pick the MIDI interface, put the pedal in receive mode, SEND, hold DOWN to save,
    calibrate the expression pedals, then press every switch and rock both pedals to check it. It puts the
@@ -346,13 +351,13 @@ Tests replay a real session from the FCB (`guitarmood/tests/fixtures/fcb-live.lo
 2. **Tune:** press SW10 (or **T** in GuitarMood). The rig mutes and GuitarMood becomes a tuner: the note, a needle and a strobe, and every string of the plugged-in guitar. Tune, then press SW10 again.
 3. **Pick a bank** with UP/DOWN. In the Dream Theater, Maiden, 80s, 80s Clean, Variety, Modern, 80s Leads and Legends banks each of SW1–5 is a song (Dream Theater: one per album and its clean; Maiden: heavy, clean, acoustic; in both, SW8 LEAD and SW9 DELAY are pedals). Dream Theater is the first bank, one DOWN from Maiden. 80s Leads is one UP from Modern, and Legends, the last bank, one UP from 80s Leads; its SW7 is **VIBE** (a Uni-Vibe-style phaser at each song's rate) instead of the chorus. The 80s Clean bank is one UP from the 80s bank: the chorus these songs live on is on when they load, at each song's own rate, depth and mix, and **SW7 CHORUS** switches it.
 4. Play along with the track in Spotify or YouTube.
-5. **Record** a take: `uv run qtractor_rig.py record` / `stop`. It saves the full rig and the dry DI in `~/Music/fcb-rig/`, so you can re-amp later.
+5. **Record** a take: `guitarmood rig record` / `stop`. It saves the full rig and the dry DI in `~/Music/fcb-rig/`, so you can re-amp later.
 6. When you're done, close GuitarMood (SUPER+W): it saves and stops the rig.
 
 ### Practice a Section slowed down (LEARN, bank 9) and film it (FILM, bank 8)
 
 The LEARN bank (bank 9, two UP from Legends) loops one part of a song in your headphones,
-slowed down with its pitch unchanged, and records nothing (`practice.py`, experiments D54).
+slowed down with its pitch unchanged, and records nothing (`blood/learning/`, experiments D54).
 The FILM bank (bank 8, one DOWN from LEARN) films it (step 4). Both are software: the router
 maps their switches live, so the pedal needed no new flash (experiments D100).
 
@@ -364,7 +369,7 @@ maps their switches live, so the pedal needed no new flash (experiments D100).
 | SW4 | DRILL: weak spots → CHAIN → whole Section | SW4 | KEEP: stop now and keep |
 | SW5 | NEXT: the plan's next step, else the next Section | SW5 | NEXT SECTION |
 
-SW6–10 stay the top row of the bank your preset came from, in both. `uv run rig.py show` prints it.
+SW6–10 stay the top row of the bank your preset came from, in both. `guitarmood rig show` prints it.
 
 1. **Make the Section in the STUDIO** (GuitarMood: `Shift+S`, or STUDIO in the SHORTS panel; experiments D57):
    - **+ ADD SONG** (or drop a song file you own on the window). It's copied to `~/Projects/shorts/records/`,
@@ -384,7 +389,7 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
      how far the record is from your guitar's tuning. It's a number, not the rig's pitch: when the
      rig is elsewhere as a Section or a GIG song starts, GuitarMood says "The record is 1 semitone
      down: set it with the pitch buttons", and you press them or don't (experiments D138).
-   - From a shell: `uv run studio.py songs | add FILE | queue ID`, and `uv run studio_analysis.py overview ID`.
+   - From a shell: `guitarmood studio songs | add FILE | queue ID`, and `guitarmood studio_analysis overview ID`.
 2. **Go UP to bank 9.** A Section with a SOUND loads its preset as it starts; one without plays
    whatever preset you picked (e.g. bank 0, SW3 TRAIN OF THOUGHT). Only the bottom row changes:
    SW6–10 are still that bank's wah / chorus / lead / delay / tuner, and both expression pedals work.
@@ -392,22 +397,21 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **SW3** speeds it up 5 %, **SW2** slows it 5 %, up to 100 %.
    The speed is remembered per Section, so the next session picks up where you stopped. SW1 again stops it.
    **SW5** moves to the **next Section** of the library (the plan's next step while a plan runs).
-   **Headphone cues** (`cues.py`, experiments D100): the speed is spoken on SW2/SW3 ("eighty five"), a
+   **Headphone cues** (`blood/learning/`, experiments D100): the speed is spoken on SW2/SW3 ("eighty five"), a
    soft chime marks a clean pass and a rising one the trainer or the chain stepping up, SW4 says
    "weak spots", "chain" or "whole section", and FILM says "take two of three". They're short files
    in `sounds/cues/` played into the interface, quiet (−20 dBFS peaks), and a chime that comes while
-   you're playing the notes waits for the loop's run-in. `uv run practice.py cues off` (or
-   ("cues", "off") from the phone) turns them off.
+   you're playing the notes waits for the loop's run-in. The CUES chip in Practice (or
+   the phone) turns them off.
    In GuitarMood, **▶ SHORTS** (or `S`) lists the Sections: click one to practice it, and pick
    **SONG** or **BACKING** (the record with the guitar removed, where the Section has one).
-   The library is `~/Music/fcb-rig/shorts/sections/*.json`; `uv run practice.py list`, `use ID` and
-   `hear song|backing` do the same from a shell. Takes always play the song.
+   The library is `~/Music/fcb-rig/shorts/sections/*.json`; Takes always play the song.
    **Lean on the record's guitar, then fade it out** (experiments D79): with BACKING playing, **GUIDE**
    (OFF, 25 %, 50 %, FULL) plays the record's own guitar stem under it at that level, and changes it live
    with no restart. **HEAR, THEN PLAY** alternates the loop: one pass with the guide at full to listen,
    the next at your level to play, and only your passes are scored. Both need the Section's Backing.
    **How close was that pass?** While the loop plays, GuitarMood listens to your dry guitar, and each time round
-   it scores the pass 0–100 against the record's own guitar (its Demucs stem; `coach.py`, experiments D59/D60): the
+   it scores the pass 0–100 against the record's own guitar (its Demucs stem; `blood/learning/`, experiments D59/D60): the
    notes you hit within ±60 ms, on the right pitch class, and how tight they were. A pass you only listened to
    isn't scored. The score shows as a toast, and in the SHORTS panel:
    - **BARS:** the Section's bars, each coloured and filled by the notes you **missed** there (blue under 5 %,
@@ -431,7 +435,7 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    - The line under it is every pass's score over time, green dots clean, with the speed beneath.
    The first few passes also learn your rig's latency, then keep it. All of this is checked on synthetic
    passes only: it hasn't heard your real playing yet. In unisons, a keyboard note Demucs left in the
-   stem counts as one to play. `uv run coach.py score DI.wav SECTION.json SPEED` scores a WAV from a shell, and
+   stem counts as one to play. `guitarmood coach score DI.wav SECTION.json SPEED` scores a WAV from a shell, and
    the last 12 passes' DI are kept in `~/Music/fcb-rig/shorts/passes/`.
    **Am I getting better?** **PROGRESS** (`P`, or SHORTS → PROGRESS; experiments D72) reads the pass log: your
    day streak, minutes played a day over four weeks, and each Section's personal bests (the fastest clean
@@ -472,9 +476,8 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **TOP LINE** keeps only the highest part: a solo opens on it, so the rhythm guitar under it stays out of
    the way. **ALL** shows every note in the stem. The fingering is a suggestion that keeps your hand in
    position, not the record's own tab, and any keyboard Demucs left in the stem shows up as notes. A song's
-   first open transcribes it (`uv run notes.py transcribe SONG_ID`, about 20 s; the first run also
-   installs the model, about 1 GB) into `stems/<id>/notes.json`. `uv run notes.py show SECTION_ID [--top]`
-   prints the tab in a shell.
+   first open transcribes it (`guitarmood listen transcribe SONG_ID`, about 20 s; the first run also
+   installs the model, about 1 GB) into `stems/<id>/notes.json`. `guitarmood tabs show SONG_ID` prints its tab in a shell.
    **The live tab** (experiments D78): after each scored pass, the notes it covered are marked **hit**
    (green), **early** (blue, E), **late** (orange, L), **wrong** (purple, W: rough, since a third of hits
    read wrong, D73) or **missed** (vermillion, M), with the two passes before it as small fading dots.
@@ -494,10 +497,10 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    counts. An AUTO tab is a guess, so it's judged on timing only and never calls a note wrong. The
    first whole pass learns how you sit against the record, so a note played on the line reads on time.
    **Levels** 1–5 ask for the anchors first (a phrase's first note, the downbeats), then each bar's
-   highest and lowest note, then every beat, every eighth, everything (`live_levels.py`); with **auto** on,
+   highest and lowest note, then every beat, every eighth, everything (`blood/live_levels/`); with **auto** on,
    two passes at 90 % move you up a level and two under 60 % move you down. **Wait** pauses the record on
    a note nobody played, until you play it right. The listening runs in its own idle-priority process
-   (`live_judge.py`), only while live mode is on, and never adds a second recorder to the rig.
+   (`blood/ear/`), only while live mode is on, and never adds a second recorder to the rig.
 4. **Takes** (experiments D55) are filmed from the FILM bank (bank 8): the song plays once at full speed
    from the Cue Point, and the rig records its Rig Print, DI and the song as heard ("Record Print",
    sample-aligned), with every camera. A Take started from GuitarMood or the phone stops by itself at the
@@ -524,8 +527,7 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **SW3 HEAR LAST** plays the last Take back. It keeps the best whole Take (clean first, then score, then timing), queues
    its Short and opens TAKES on it. The other Takes go to the desktop's trash, only
    once that Short has rendered and passed its check. If the trash can't be used, they stay and it says so.
-   `uv run filming.py sessions` lists them, and `uv run filming.py settle` runs that clean-up by hand.
-5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
+5. **The Short renders itself** (`blood/filming/`, experiments D58). A kept Take becomes
    `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
    each camera's sync, the loudness, any warning) and `thumb.jpg`. Its sound is the Backing, the
    Rig Print and a little DI under it, with the guitar 3 dB over where the record had it. It
@@ -537,19 +539,18 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    artist over it and a thin progress bar, inside the part of the screen YouTube's buttons leave
    free. It's encoded on the laptop's GPU (VAAPI, 6x faster than the CPU at the same quality), and on
    the CPU if that fails. Renders wait in the Backing queue and run only while the rig is closed: an
-   encode in progress pauses the moment Qtractor starts. From a shell: `uv run render.py takes`,
-   `render TAKE_DIR` (queue it), `now TAKE_DIR` (render it here), `preview TAKE_DIR` (just the
-   mastered sound, `preview.wav`) and `cuts TAKE_DIR` (three cuts for title tests, below).
+   encode in progress pauses the moment Qtractor starts. From a shell: `guitarmood-film home:$HOME list`,
+   `queue TAKE_DIR` and `renders` (work through the queue here).
    **In GuitarMood:** SHORTS → **TAKES** lists every Take with its cameras (a dropped one in red).
    **HEAR** plays the Short's mastered sound in the headphones, **KEEP** makes the Take the Section's keeper,
    **RENDER** queues its Short (with progress, and "paused while the rig plays"), **WATCH** plays the
    finished Short in a window, **SHORT ▸ CHECK & UPLOAD** opens its preview (below) and **DELETE**, pressed twice, moves the Take to the trash.
-6. **The Short checks itself** (`qc.py`, experiments D77). Right after a render, in the same quiet job,
+6. **The Short checks itself** (`blood/filming/`, experiments D77). Right after a render, in the same quiet job,
    QC looks for whatever would embarrass you on YouTube and writes `<take>/qc.json`: the loudness and
    peaks, clipping on the guitar input, the guitar against the song, gaps and dropouts, the length
    against the Section, the 1080x1920 60 fps format, and, for each camera on screen, its sync (measured
    again on every shot), frozen or black pictures and frames that never arrived. The TAKES row says
-   "QC: ready" or what's wrong; the notification does too. From a shell: `uv run qc.py check TAKE_DIR`.
+   "QC: ready" or what's wrong; the notification does too. `guitarmood-film home:$HOME check TAKE_DIR` does it from a shell.
    **The SHORT preview** shows the Short (▶ plays it), its shots, each problem in plain words with its fix
    ("Fretboard camera froze for 2.0 s at 0:05: record again, or render again without the Fretboard
    camera", with a **RENDER WITHOUT FRETBOARD** button where a render setting fixes it), the title,
@@ -586,7 +587,7 @@ that drops in its status line.
 ### Phone remote: Practice from the music stand
 
 GuitarMood can serve Practice to your phone, so you don't have to walk back to the laptop
-(`guitarmood/remote.py`, experiments D67). It's off until you turn it on:
+(`blood/remote/`, experiments D67). It's off until you turn it on:
 
 1. In GuitarMood, **SHORTS → PHONE → ON**. A QR code appears. Scan it with the phone's camera
    on the same Wi-Fi. The button then reads **PHONE · ON**, and the card shows how many phones are connected.
@@ -616,15 +617,15 @@ the rig off, the page can still pick the Section and SONG/BACKING, and it greys 
 
 ### Publishing a Short
 
-**UPLOAD · PRIVATE** in GuitarMood's SHORT preview (or `uv run youtube.py publish TAKE_DIR`) uploads a rendered Keeper's `short.mp4` to your guitar channel as
+**UPLOAD · PRIVATE** in GuitarMood's SHORT preview (or `guitarmood youtube publish TAKE_DIR`) uploads a rendered Keeper's `short.mp4` to your guitar channel as
 **private**, titled like `Dream Theater – In the Name of God (Unison, Part 1)` with `#guitar #dreamtheater
 #johnpetrucci` under it. It also sets `thumb.jpg` as the thumbnail, adds the Short to "Dream Theater playthroughs",
 comments "Which section next?", writes `youtube.json` and sends a notification. You make it public in the
 YouTube app, and pin the comment there with one tap (the API can't pin). `--dry-run` shows what it would send.
 Your edits to the title, description and tags in the SHORT preview are kept in `<take>/upload.json` and are what goes up.
-**Once:** `uv run youtube.py setup-help` walks you through a Google Cloud OAuth client (Personal mode, Desktop
+**Once:** `guitarmood youtube setup-help` walks you through a Google Cloud OAuth client (Personal mode, Desktop
 app, about 10 minutes, free). Save its JSON as `~/.config/guitarmood/youtube/client_secret.json`, then press
-**SIGN IN** in TAKES (or `uv run youtube.py auth`): Google's sign-in opens in the browser. Since 2 November 2026 YouTube no longer locks uploads from
+**SIGN IN** in TAKES (or `guitarmood youtube auth`): Google's sign-in opens in the browser. Since 2 November 2026 YouTube no longer locks uploads from
 unverified API projects to private, so private-then-public works. A custom thumbnail needs a verified channel.
 
 ### Song recipes
@@ -683,49 +684,49 @@ The table is what it checks, by hand:
 | A song's lead stays on after a song change | It doesn't: a song's PC puts LEAD and DELAY back off. If the pedalboard shows "?", press the song again. |
 | Crackles or dropouts | Close the tuner (SW10). Log out and in so Qtractor gets real-time priority. Avoid heavy apps while playing. |
 | Guitar too loud or quiet next to the music | Use the Scarlett monitor knob for overall level and EXP B for the guitar; leave the Linux volume at 100 %. |
-| The rig won't start | GuitarMood shows the error. Close it and open it again; from a terminal, `uv run qtractor_rig.py down`, then `up`. For details: `journalctl --user -u qtractor-rig`. |
+| The rig won't start | GuitarMood shows the error. Close it and open it again; from a terminal, `guitarmood rig down`, then `up`. For details: `journalctl --user -u rigd`. |
 | GuitarMood shows "?" | It joined a rig that was already running: press a scene switch and it syncs. |
 
 ## FCB1010 side
 
 **The pedal is a fixed address generator, flashed once; all mapping is software.** Every
 switch sends only its own address on MIDI channel 16 (bank b: SW1–5 = PC `b*10 + sw-1`, SW6–10 =
-CC 102–106 with value `b`; EXP A/B stay CC 27/7 on channel 1). `fcb_router.py`, a persistent
+CC 102–106 with value `b`; EXP A/B stay CC 27/7 on channel 1). `blood/router/`, a persistent
 ALSA sequencer client ("FCB Router"), sits between the FCB and Qtractor's "FCB" bus: it turns
-each address into exactly what `rig.py`'s layout defines for that switch (plus the song's
+each address into exactly what `blood/pedal/tables.blood`'s layout defines for that switch (plus the song's
 own settings after its PC; SW7-SW9's effects as absolute values, `fx.Pedal`), passes everything else through, and reloads the layout within a
-second of any edit to `rig.py`, `tone3000.py` or `rigs/`. **A layout change never needs a flash.**
+second of any edit to `blood/pedal/tables.blood`, `blood/presets/` or `rigs/`. **A layout change never needs a flash.**
 
 ```
-FCB1010 ──ch16 address──► FCB Router ──rig.py layout──► Qtractor "FCB" bus ──► TONE3000s, DAW plugins
+FCB1010 ──ch16 address──► FCB Router ──the layout──► the host's "FCB" port ──► TONE3000s, DAW plugins
 ```
 
-The router runs whenever the rig is up: in-process in GuitarMood, or inside the
-`qtractor-rig-helper` unit that `qtractor_rig.py up` starts (never both: GuitarMood stops the
+The router runs whenever the rig is up: inside GuitarMood, or inside the
+`qtractor-rig-helper` unit that `guitarmood rig up` starts (never both: GuitarMood stops the
 unit when it joins). It connects itself (FCB → router → Qtractor) and drops any direct
 FCB → Qtractor link, so nothing arrives twice. If no router runs, GuitarMood's footer says
 **FCB ROUTER DOWN** in red. It adds about 0.06 ms (experiments D21).
 
 ```
-uv run rig.py show              # print the board layout
-uv run fcb_router.py table      # every address and what it sends right now
-uv run rig.py syx --universal   # write ~/Music/fcb-rig/fcb1010-universal.syx (verified)
-uv run rig.py send --port "USB Midi"   # the one-time flash: the universal address map
-uv run rig.py monitor           # watch what each press sends (decodes the addresses)
-uv run rig.py pull              # read back the device's memory and check it
-uv run fcb_router.py bench      # measure the router's added latency on test ports
+guitarmood rig show              # print the board layout
+guitarmood router table      # every address and what it sends right now
+guitarmood rig syx   # write ~/Music/fcb-rig/fcb1010-universal.syx (verified)
+guitarmood rig send --port "USB Midi"   # the one-time flash: the universal address map
+guitarmood rig monitor           # watch what each press sends (decodes the addresses)
+guitarmood rig pull              # read back the device's memory and check it
+guitarmood router bench      # measure the router's added latency on test ports
 ```
 
 Upload flow (stock firmware, once; GuitarMood's **F** guide does all of it, with a press test at the end): hold DOWN while powering on → tap UP until the
-CONFIGURATION LED lights → tap footswitch 7 (SYSEX RCV) → `rig.py send --port "USB Midi"` →
+CONFIGURATION LED lights → tap footswitch 7 (SYSEX RCV) → `guitarmood rig send --port "USB Midi"` →
 **hold DOWN ~2.5 s to save** → recalibrate the expression pedals (hold 1+5
 while powering on). Full details in [RIG-NOTES.md](RIG-NOTES.md).
 
-The SysEx encoding is vendored from
+The SysEx encoding comes from
 [riban-bw/fcb1010](https://github.com/riban-bw/fcb1010) (MIT), verified
 against real V2.5 hardware.
 
-## BIAS FX 2 side
+## BIAS FX 2 side (history: `biasfx2.py` is under the tag `old-python`)
 
 BIAS FX 2 stores everything as JSON under
 `~/Documents/PositiveGrid/BIAS_FX2/` — reverse-engineered here:
@@ -768,34 +769,29 @@ SysEx and you need a proper interface (Roland UM-ONE mkII works).
 
 ## Adapting it
 
-Fork, then edit the tables at the top of each script: `SONGS`/`TOGGLES` in
-`rig.py`; `TARGETS` (source bank/preset UUIDs from your own library) and
-`ADDITIONS` in `biasfx2.py`. `TONES.md` documents the reference rig's 15
-presets — from Gilmour to djent — as a worked example.
-
-Quit the app and back up `~/Documents/PositiveGrid/BIAS_FX2/` before the
-first `wire`.
+Fork, then edit `SONGS` and `TOGGLES` in `blood/pedal/tables.blood`, the presets in `rigs/`, and build. `TONES.md` documents
+the reference rig's first 15 presets, from Gilmour to djent.
 
 ## TONE3000 side (Linux)
 
-`tone3000.py` builds the same rig for the native TONE3000 plugin (NAM
+`guitarmood tone3000` builds the rig for the native TONE3000 plugin (NAM
 captures + IRs), using full-stack captures of each player's actual record/live
 rig from the public TONE3000 catalog.
 
 The rig is built and measured against **TONE3000 v0.0.12** (linux-x64 release from
 [GitHub](https://github.com/tone-3000/tone3000-plugin/releases/tag/v0.0.12), sha256
 `c45ea5d64e6eef991b14f1883a4249ed1a883253db1a9d9f0605e0540aba5fc7`). `./bootstrap.sh`
-downloads, checks and installs that release; by hand it's `tar xzf` and the tarball's
+checks and installs that release from `~/Downloads`; by hand it's `tar xzf` and the tarball's
 `./install.sh` (VST3/LV2/CLAP/standalone + factory presets under `~/.config/TONE3000`),
-then `uv run tone3000.py configure` to restore the launcher's PipeWire quantum. Don't run
+then `guitarmood tone3000 configure` to restore the launcher's PipeWire quantum. Don't run
 an older build: v0.0.9 sized every IR convolver to the host's *maximum* block (Qtractor
 promises 2048 at a 256 quantum), which glitched the acoustic presets (experiments D15).
 
 ```
-uv run tone3000.py map        # preview presets and MIDI map
-uv run tone3000.py configure  # standalone: JACK 48k/256, guitar input, FCB MIDI in,
+guitarmood tone3000 map        # preview presets and MIDI map
+guitarmood tone3000 configure  # standalone: JACK 48k/256, guitar input, FCB MIDI in,
                               # mono input, NAM calibration, interface at unity
-uv run tone3000.py build      # download captures, write 15 presets + MIDI map
+guitarmood tone3000 build      # download captures, write 15 presets + MIDI map
 ```
 
 Quit TONE3000 first — the standalone rewrites its settings on exit.
@@ -818,22 +814,22 @@ so the stock FCB1010's constant 127 works. The tuner isn't MIDI-mappable.
 
 ## DAW rig (rigd, Linux)
 
-`qtractor_rig.py` generates the rig's session around the same TONE3000 presets. It adds real
+`guitarmood rig build` generates the rig's session around the same TONE3000 presets. It adds real
 pedals, a compressor and limiter after the amp, and recording, so there is nothing to click.
-**rigd** (`rig-host/`, Rust) hosts it: each TONE3000 runs on its own core, using about a third
+**rigd** (`blood/rigd/`) hosts it: each TONE3000 runs on its own core, using about a third
 less of each cycle than Qtractor did (experiments D83–D87).
 
 ```
-sudo pacman -S --needed rustup lilv x42-plugins-lv2 lsp-plugins-lv2 guitarix uv && rustup default stable
+sudo pacman -S --needed clang lilv x42-plugins-lv2 lsp-plugins-lv2 guitarix uv
 omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable   # the SW10 tuner
-uv run qtractor_rig.py up       # write ~/Music/fcb-rig/rig.qtr + rigd's config, build rigd, start it at quantum 512 (GuitarMood does this for you)
-uv run qtractor_rig.py record   # take: processed stereo rig + dry DI
-uv run qtractor_rig.py stop
-uv run qtractor_rig.py down
+guitarmood rig up       # write ~/Music/fcb-rig/rig.qtr + rigd's config, build rigd, start it at quantum 512 (GuitarMood does this for you)
+guitarmood rig record   # take: processed stereo rig + dry DI
+guitarmood rig stop
+guitarmood rig down
 ```
 
 Qtractor can still host the same session (`sudo pacman -S qtractor`, then, with GuitarMood closed,
-`uv run qtractor_rig.py host qtractor`; `host rigd` goes back). GuitarMood, the FCB and the takes
+`guitarmood rig host qtractor`; `host rigd` goes back). GuitarMood, the FCB and the takes
 work the same with either.
 
 ```
@@ -847,7 +843,7 @@ sweep. TONE3000 keeps its block toggles (song banks: SW8 LEAD, SW9 drive; Maiden
 DAW's Volume stage on the Rig bus, just before the limiter: it covers all three rigs, a preset
 change never resets it, and the router gives it an audio taper (heel silent, full toe = 0 dB,
 where the rig starts: the presets' level, matched to YouTube's -14 LUFS for play-along;
-`uv run fcb_router.py volume` prints the curve,
+`guitarmood router volume` prints the curve,
 experiments D22). The
 limiter keeps peaks under −1 dBFS. The compressor is in the chain but bypassed by default:
 it cut the loudness spread across presets from 9.2 to 4.6 dB (`experiments/README.md` D0–D4),
@@ -890,12 +886,12 @@ each switch sends absolute CCs, never a mid-song preset load (which would leave 
 - **Changing song or bank:** press RHYTHM, CLEAN or ACOUSTIC first; each of those loads the era.
 
 All 21 presets are levelled and both guitar sides are balanced to within 0.1 dB
-(experiments D8–D10). A small helper (`qtractor_rig.py helper`, started by `up`; GuitarMood does the same job in-process) applies
+(experiments D8–D10). A small helper (`guitarmood rig helper`, started by `up`; GuitarMood does the same job in-process) applies
 each song's echo time and harmony key when the era loads (D11–D12). The gear and its sources are in `rigs/RIGS.md` and each
 `rigs/NN-maiden-*.json`.
 
-Upload the FCB layout (`uv run rig.py syx out.syx && amidi -p hw:2,0 -s out.syx`, with the
-FCB in SYSEX RCV mode; see RIG-NOTES.md), then open GuitarMood (or `uv run qtractor_rig.py up`).
+Upload the FCB layout (`guitarmood rig syx out.syx && amidi -p hw:2,0 -s out.syx`, with the
+FCB in SYSEX RCV mode; see RIG-NOTES.md), then open GuitarMood (or `guitarmood rig up`).
 The SW10 tuner is [Fretwise](https://github.com/WayneKruger/omarchy-fretwise), a verified
 Omarchy bar plugin. It listens only while its panel is open, so SW10 sets its `captureSource`
 to the guitar input and summons the panel (`omarchy-shell shell summon`), and the next press
@@ -903,4 +899,4 @@ hides it. Off Omarchy, the helper falls back to Chromatic (Flathub), re-patched 
 
 ## License
 
-MIT. Vendored `lib/fcb1010.py` is MIT © Brian Walton (riban.co.uk).
+MIT. The pedal's SysEx encoding (`blood/pedal/`) follows riban-bw/fcb1010, MIT © Brian Walton (riban.co.uk).

@@ -1,4 +1,4 @@
-"""An ffmpeg whose cameras, microphones and phones are made up, for Python and Blood alike: named `ffmpeg` and first on PATH, it gets the
+"""An ffmpeg whose cameras, microphones and phones are made up, named `ffmpeg` and first on PATH, it gets the
 very command the real one would. A camera, a sound card or a phone in it is replaced by a moving test picture and a sound that hears the
 Take late by a known time (room-NAME.wav), at three times life's speed. Anything else goes on to the real ffmpeg.
 

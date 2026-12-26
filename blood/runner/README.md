@@ -1,7 +1,7 @@
 # runner
 
 Carries out what `shell/rig.blood` decides: the rig's programs, the one router, the guard, signals, timers and starting again.
-A window talks to it over two channels. The interface is at the top of `runner.blood`. The live GuitarMood doesn't use it yet.
+A window talks to it over two channels. The interface is at the top of `runner.blood`.
 
 `side/main.blood` is a whole program around it without a window. Such a program needs `allow_ffi: true` on `runner`, and
 `ffi: Ffi { symbols: ["execve"] }` for starting again.
@@ -28,7 +28,7 @@ isn't here: it waits for a whole command, pauses it beside a live rig, follows f
 ## Checks
 
 `blood test runner`, and the whole life with stand-ins for rigd, TONE3000 and systemd, on ALSA ports of its own and a HOME of its own.
-It needs `alsa_midi`, from GuitarMood's venv, and takes about a minute:
+It needs the Python package `alsa-midi`, and takes about a minute:
 
 ```
 blood build runner.side.main -o side && blood build shell.guard.main -o guard && blood build router.app.main -o fcb-router

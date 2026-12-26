@@ -8,12 +8,12 @@ Precedence: JSON → `*` → `@tag` rows (file order) → the preset's row. Empt
 
 Workflow, from words to sound:
 1. Say it: "make all cleans fatter".
-2. `uv run tone3000.py tune @clean fatter` edits one row of tone.csv and prints each affected preset's before → after (`x2` doubles, `--undo` reverts).
+2. `guitarmood tone3000 tune @clean fatter` edits one row of tone.csv and prints each affected preset's before → after (`x2` doubles, `--undo` reverts).
 3. `sim`: render the affected presets offline (`affected()` + `build_presets()`) before `build` puts them on the rig.
 
-`tone3000.py build` turns every `NN-slug.json` here into a TONE3000 preset and
+`guitarmood tone3000 build` turns every `NN-slug.json` here into a TONE3000 preset and
 loads them into PC order (`pc` 0–37; bank 1 = Maiden scene presets, banks 0 and 2–7 = song
-switches: Dream Theater PC 33–37 (one preset per album and its clean, D41; Octavarium, D42), 80s PC 3–7, 80s Clean PC 18–22, Variety PC 8–12, Modern PC 13–17, 80s Leads PC 23–27, Legends PC 28–32; `rig.py` SONGS
+switches: Dream Theater PC 33–37 (one preset per album and its clean, D41; Octavarium, D42), 80s PC 3–7, 80s Clean PC 18–22, Variety PC 8–12, Modern PC 13–17, 80s Leads PC 23–27, Legends PC 28–32; `blood/pedal/tables.blood` SONGS
 maps PCs to switches, so a new bank takes the next free PCs). `rigs/archive/` keeps retired presets (the seven Maiden era banks and the song
 presets no longer on the board) for their research; the builder only reads `rigs/*.json`. Captures and
 IRs come from the public [TONE3000](https://www.tone3000.com) catalog by id.
@@ -26,9 +26,9 @@ byte-identical to the build it stored. `T3K_BUILD_CACHE=0` builds everything fro
 ## Research helpers
 
 ```
-uv run tone3000.py search <words> [--gear=amp|amp-cab|pedal|cab|outboard|space|experimental] [--arch=2|1|any]
-uv run tone3000.py models <tone_id> [...]     # description + every model id/name
-uv run tone3000.py check [rigs/NN-x.json ...] # validate + resolve + build in memory
+guitarmood tone3000 search <words> [--gear=amp|amp-cab|pedal|cab|outboard|space|experimental] [--arch=2|1|any]
+guitarmood tone3000 models <tone_id> [...]     # description + every model id/name
+guitarmood tone3000 check [rigs/NN-x.json ...] # validate + resolve + build in memory
 ```
 
 `--gear=amp-cab` is a full rig (amp + cab); `amp` is a DI/preamp capture that
@@ -79,7 +79,7 @@ copies), structured so GuitarMood can draw it under the pedalboard. It is resear
   `notes` and `sources` say; gear nobody documented is one honest `undocumented` entry.
 - `name` is at most 32 characters and `detail` at most 28 (one UI chip each).
 - A new claim needs its URL in `sources`. `check` validates the block (`validate_record`),
-  `docs` prints it as "The record:" in RIGS.md, and `guitarmood/tests/test_record.py` requires
+  `docs` prints it as "The record:" in RIGS.md, and `blood/check-all` requires
   it on every preset.
 
 ### Slots are fixed (footswitch mappings are positional)
@@ -107,7 +107,7 @@ presets never reset it (experiments D22).
 Everything with a tail, a tempo or a stereo image plays in rigd's effects section, once, after the
 amps: level and mids, the double, the modulation, the delay, the reverb. A preset says what it wants in
 `fx`; docs/board-redesign.md has each song's evidence, and `fx.note` what is documented and what is
-judgment. rig-host/README.md lists every parameter, its range and its CC; `uv run fx.py STEM` prints a
+judgment. docs/rigd.md lists every parameter, its range and its CC; `guitarmood knobs STEM` prints a
 preset's two scenes.
 
 ```jsonc
@@ -134,7 +134,7 @@ this file's "echo", "ambience" and DAW-tail text is about those (rigs/archive).
 
 ### The DAW vibe (`vibe`, Legends bank)
 
-No Uni-Vibe LV2 is installed, so `qtractor_rig.py` `VIBE` is LSP Phaser Stereo set up like one:
+No Uni-Vibe LV2 is installed, so `blood/pedal/` `VIBE` is LSP Phaser Stereo set up like one:
 four all-pass stages swept together by a sine LFO, staggered across 150 Hz–2 kHz, no feedback,
 both sides in phase. It sits *before* the heavy TONE3000 (a Uni-Vibe in front of the amp),
 bypassed by default and toggled by SW7 (CC 92) in the Legends bank (experiments D28). A
@@ -179,19 +179,19 @@ presets as before; nothing in the JSON changes.
   or the same IR.
 - **What the DAW does:** the slot becomes an empty insert, so slot numbers and CC maps don't
   change.
-  - `qtractor_rig.py build` puts one x42 zeroconvolv per distinct stage right after that
+  - `guitarmood rig build` puts one x42 zeroconvolv per distinct stage right after that
     TONE3000. Its kernel is the WAV TONE3000 would load, with TONE3000's trim and normalisation,
     times the mix (`qtractor_rig.tail_wav`); the dry level is 1 − mix and the plugin's wet
     level stays 0 dB. zita-convolver runs the late partitions on its own real-time threads, on
     other cores. Until D30 the kernel went in without the mix, so every moved reverb played
     1/mix (12–22 dB) louder than designed.
   - Each preset's Program Change brings absolute CCs on MIDI ch 9/10/11 (heavy/clean/harmony
-    instance) that enable exactly that preset's convolvers (`rig.py layout`, from
+    instance) that enable exactly that preset's convolvers (`guitarmood rig layout`, from
     `~/Music/fcb-rig/tails/tails.json`).
 - **What stays in TONE3000:** echoes a footswitch toggles (the 80s banks' SW9 song delay,
   Maiden SW8/SW9) and IRs of 1.0 s or less. Short IRs run uniformly, with no bursts. So to keep
   a toggled echo cheap, keep its IR at 1.0 s or less.
-- **Build order:** `tone3000.py build`, then `qtractor_rig.py build`. The latter refuses to run
+- **Build order:** `guitarmood tone3000 build`, then `guitarmood rig build`. The latter refuses to run
   if the installed presets still hold the moved blocks, because those reverbs would play twice.
   `T3K_DAW_TAILS=0` on both builds goes back to everything inside TONE3000.
 - **Checking a preset:** `uv run experiments/callback_cost.py NAME --variant as-is --variant
@@ -257,7 +257,7 @@ measured it on 24 gain presets with `experiments/palm_boom.py` and `palm_lowb.py
 Measure before you set it.
 
 **The whammy's range** (no column): with a hardtail guitar (its profile's `"exp_a": "whammy"`,
-`whammy.py`), EXP A is a Floyd Rose bar on every preset: toe = rest, heel = strings slack, along a
+`blood/pedal/`), EXP A is a Floyd Rose bar on every preset: toe = rest, heel = strings slack, along a
 bar's tension curve (experiments D49). There is no per-preset depth.
 
 **`pitch_st`** (tone.csv, set, semitones; empty or 0 = off): TONE3000's input pitch shifter
@@ -296,7 +296,7 @@ works. A1 files may lack loudness metadata, so re-level with `out_db` after a sw
 
 ## Tone sheet (`tone.csv`)
 
-`uv run tone3000.py csv` prints what every preset resolves to (`L/R` where its two chains
+`guitarmood tone3000 csv` prints what every preset resolves to (`L/R` where its two chains
 differ, `-` where it has no such block); `column -t -s, rigs/tone.csv` shows the raw sheet.
 Rows: the header, a `#rule` row (each column's rule and unit), `*`, any `@tag` rows, then one row
 per preset keyed by its JSON stem. A preset's `tags` cell (space separated: bank `maiden` `80s`
@@ -371,8 +371,8 @@ repeats 1.4–3 dB under the dry, and Purple Rain's (35 %) 2.9 dB over it.
   always-on clean delays, −10 to −12 dB).
 - GuitarMood's pedalboard turns a Delay's or Room's MIX knob live (drag or scroll, Shift = fine):
   it writes the preset's `echo_mix`, `echo2_mix` or `amb_mix` cell (solved through `verb_db`
-  where that rescales the block), patches the live preset and reloads it (`guitarmood/turns.py`).
-  An agent turns the same knob with `uv run knobs.py STEM delay.mix=0.12` ("Knobs" below).
+  where that rescales the block), patches the live preset and reloads it (`blood/app/`).
+  An agent turns the same knob with `guitarmood knobs STEM delay.mix=0.12` ("Knobs" below).
   A taste that ends up hotter than the house level is the owner's call; check new presets with
   `uv run experiments/echo_ratio.py STEM`.
 
@@ -386,14 +386,14 @@ reverbs too. House 7 kHz, `@clean` 10 kHz, `@acoustic` 16 kHz.
   0.03) off any preset's 2–5 kHz presence; loudness moves 0.16 LU at most. A 12 dB/oct slope at
   7 kHz cuts less fizz (6.4 dB) and more presence (0.17 dB); 6 kHz at 24 dB/oct cuts 15.9 dB for
   0.06 dB of presence, so it stays a per-preset move (`less fizz`). `experiments/d91/`.
-- The cell's cutoff goes out as an absolute CC right after the preset's Program Change (rig.py
+- The cell's cutoff goes out as an absolute CC right after the preset's Program Change (the layout
   `layout()`, `qtractor_rig.hicut_ccs`): CC 102 heavy, 103 clean, 104 harmony (which follows its
   heavy), linear over the stage's 10 Hz–24 kHz, 189 Hz a step. rigsim plays the same filter.
 - Words: `less fizz` takes it 1 kHz lower (with the 8 kHz shelf), `more air` 2 kHz higher.
 - GuitarMood's pedalboard shows it as the last pedal, and its FREQ knob turns live (its CC, no
-  reload); `uv run knobs.py STEM hicut.freq=6000` is the same turn.
+  reload); `guitarmood knobs STEM hicut.freq=6000` is the same turn.
 
-### Knobs (`knobs.py`)
+### Knobs (`blood/presets/knobs.blood`)
 
 The pedalboard's knobs and the columns they turn, in one table, so the owner (GuitarMood) and an
 agent (Vibe, the CLI) turn the same knob the same way:
@@ -405,13 +405,13 @@ agent (Vibe, the CLI) turn the same knob the same way:
 | `delay.mix` `delay2.mix` `room.mix` (presets without `fx`) | `echo_mix` `echo2_mix` `amb_mix` (solved through `verb_db`) | the preset reloads with the block patched (D90) |
 | `hicut.freq` | `hicut_hz` | its CC, no reload (D91) |
 
-`uv run knobs.py STEM` lists a preset's knobs and values, `uv run knobs.py STEM delay.db=-12
+`guitarmood knobs STEM` lists a preset's knobs and values, `guitarmood knobs STEM delay.db=-12
 hicut.freq=6500` turns them (tone.csv only, the preset's own row), `--list` shows the table.
 
 A knob's **default** is the preset as shipped: what it reads with its own tone.csv cell as
 committed at HEAD of the checkout, every other cell as it is now (D92). So the voicing in tone.csv
-survives a reset, and the owner's turns (the working tree) are what goes back. `knobs.py STEM`
-marks a knob off its default with `*`; `uv run knobs.py STEM --reset [KNOB ...]` writes HEAD's cell
+survives a reset, and the owner's turns (the working tree) are what goes back. `guitarmood knobs STEM`
+marks a knob off its default with `*`; `guitarmood knobs STEM --reset [KNOB ...]` writes HEAD's cell
 text back (or empties the cell where HEAD has none) for those knobs, or all of the preset's, and
 touches no other cell. GuitarMood's double-click and pedal menu are the same reset, heard live.
 
@@ -422,7 +422,7 @@ touches no other cell. GuitarMood's double-click and pedal menu are the same res
 | `eq_3k5` | +1.5 dB | +1.5 dB at 3.5 kHz and about +0.7 dB at 2.5 and 5 kHz (bell, Q 1.4): the pick click rises against the note body. The cleanest lever. | EQ curve; not yet measured on the rig |
 | `in_db` | −1 to −3 dB | On high-gain captures less drive means less of the capture's own compression, so each pick stands further above the sustain; +3 dB does the reverse (more grind, softer edge). On clean or edge-of-breakup captures, + adds bite instead. Re-level with `out_db`. | not yet measured |
 | `gate_hold` / `gate_release` | 50 / 100 → 10 / 15 ms | Leaves the onset alone (picks at −30 to −50 dBFS pass with 0.0 dB change; a −60 dBFS pick loses 4.9 dB) but ends each chug sooner, so the next one starts from silence and reads punchier. | experiments D16, simulated |
-| bus compressor | keep bypassed | Its −18 dB threshold, 3:1 ratio and 10 ms attack take a pick 6 dB over threshold down by about 4 dB after the first 10 ms; it flattened palm mutes ("too muffled"). It is one bus for all presets (`qtractor_rig.py` `COMPRESSOR`), not a tone.csv column. | experiments D16 |
+| bus compressor | keep bypassed | Its −18 dB threshold, 3:1 ratio and 10 ms attack take a pick 6 dB over threshold down by about 4 dB after the first 10 ms; it flattened palm mutes ("too muffled"). It is one bus for all presets (`blood/pedal/` `COMPRESSOR`), not a tone.csv column. | experiments D16 |
 
 A NAM block's optional `"slim": 0` runs its A2 capture at LITE size. It costs far less CPU but
 changes the sound and adds distortion, and no preset uses it (experiments D31).
@@ -441,7 +441,7 @@ a tight high-gain preset can set e.g. release 15 / hold 10. Pitch (≥ 0.0.11, o
 while on). Unknown ids are an error. The full baseline is `BASE_PARAMS` in tone3000.py.
 Output level (+12 dB) and gate (on at −60 dB) are global (`GLOBAL_PARAMS`) and win over `params`; tone.csv's gate and tone-stack columns win over both.
 `outputLevel` is a fixed per-preset level, not the volume pedal: EXP B drives the DAW's Volume
-stage on top of it (0 dB at full toe and until the pedal moves, heel silent; `fcb_router.py`, D22).
+stage on top of it (0 dB at full toe and until the pedal moves, heel silent; `blood/router/`, D22).
 
 IRs that aren't 48 kHz, or whose data chunk has an odd byte length, load as *silence*
 in TONE3000; the builder re-encodes them
@@ -469,7 +469,7 @@ knob is the crunch). The presets keep their `scene` kinds, which pick the TONE30
 | `acoustic` | clean instance (PC on ch 1 + 2, CC 81 127) | SW3 MAIDEN ACOUSTIC |
 
 The scene machinery (`tone3000.SCENES`, CC 80 drive / CC 81 rig, five scene switches) is still in
-the code: put a bank number in `rig.py` `SCENE_BANK_NUMBERS` to play a bank's scene presets as
+the code: put a bank number in `blood/pedal/tables.blood` `SCENE_BANK_NUMBERS` to play a bank's scene presets as
 scenes again.
 
 Add `"scene"` and `"bank"` to these presets. Because SW10 only reaches the heavy
@@ -477,7 +477,7 @@ instance, `clean` and `acoustic` presets keep their delay and reverb switched *o
 
 ### Per-song settings and generated harmony presets
 
-A heavy scene preset can carry a `song` block, which `qtractor_rig.py helper` sends to the
+A heavy scene preset can carry a `song` block, which `guitarmood rig helper` sends to the
 DAW when the bank loads. `harmony_scale` names the x42 autotune scale that has the same notes,
 e.g. E natural minor = "G Major" and D Dorian = "C Major":
 

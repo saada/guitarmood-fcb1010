@@ -1,6 +1,6 @@
 """The phone page's question before an upload, pressed in a headless Chromium. On 127.0.0.1 with made-up data, about 10 s.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python blood/remote/side/upload_page.py [PICTURE.png]
+    python blood/remote/side/upload_page.py [PICTURE.png]
 
 What GuitarMood does with the presses is app/phone_tests.blood and golden/app/window.py's phone_upload.
 """

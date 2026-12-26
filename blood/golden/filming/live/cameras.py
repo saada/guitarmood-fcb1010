@@ -1,10 +1,10 @@
-"""FILM IT with cameras, by the Python and by the Blood program, and what happens when a camera, the disk or the program goes away.
+"""FILM IT with cameras, and what happens when a camera, the disk or the program goes away.
 
     python cameras.py FILM-PROGRAM WORK [same|wrong|full]      (about two minutes for both)
 
 Everything outside is made up: the cameras, their sound and the phones are made_up_ffmpeg.py behind the real command, the list of cameras is
 a folder, and the rig is a folder of WAVs. Each camera hears the guitar late by a time that's known here, so the angles' sync is checked
-against the truth and against the Python, to a picture.
+against the truth, to a picture.
 """
 import json
 import os
@@ -21,7 +21,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
-sys.path[:0] = [str(HERE), str(REPO)]
+sys.path.insert(0, str(HERE))
 import clips  # noqa: E402
 
 FILM, WORK = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
@@ -169,103 +169,46 @@ def pictures(f):
     return int((re.findall(r"\d+", r.stdout) or [0])[0])
 
 
-def plain(text, at, shorts):
-    """A file's words without the home it's in, and its Takes by number instead of by time."""
-    text = text.replace(str(at), "HOME")
-    for i, d in enumerate(takes(shorts)):
-        text = text.replace(d.name, f"TAKE{i + 1}")
-    return re.sub(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d", "WHEN", text)
-
-
-def tree(at, shorts):
-    out = {}
-    for f in sorted([*shorts.glob("takes/**/*"), *shorts.glob("film/*.json")]):
-        if f.is_dir() and not f.is_symlink() or f.name.startswith("."):
-            continue
-        out[re.sub(r"film/\d+T\d+", "film/WHEN", plain(str(f.relative_to(shorts)), at, shorts))] = f
-    return out
-
-
-SCORED = ("score", "clean", "timing")
-
-
-def bare(v):
-    """Without what the judge says: its own checks compare it (golden/ear, golden/coach), and the Python's session has none here."""
-    if isinstance(v, dict):
-        return {k: bare(x) for k, x in v.items() if k not in SCORED and k != "film"}
-    return [bare(x) for x in v] if isinstance(v, list) else v
-
-
 def same():
-    py, py_shorts = home("python")
+    bl, shorts = home("blood")
     (CLIPS / "picking.does").write_text("stops 4 2")  # it vanishes in the second Take
-    r = subprocess.run(["nice", "-n", "19", sys.executable, str(HERE / "python_films.py"), str(REPO), SECTION, "3", str(SECONDS), str(CLIPS)], env=env(py), capture_output=True, text=True, timeout=110)
-    if r.returncode:
-        sys.exit(r.stderr[-2500:])
-    p = json.loads(r.stdout.splitlines()[-1])
-    nothing_left("the Python's session")
-    bl, bl_shorts = home("blood")
-    (CLIPS / "picking.does").write_text("stops 4 2")
     ready = film(bl, "preflight", SECTION)[-1]
-    pics = {s["name"]: [s["ok"], s["why"], s["gray"] or None] for s in ready["shots"]}
-    ok("the pictures before filming are the same", pics == {k: v for k, v in p["pictures"].items()}, ([x[:2] for x in pics.values()], [x[:2] for x in p["pictures"].values()]))
-    ok("and quick: all at once", ready["ms"] < 5000, ready["ms"])
+    ok("a picture of every camera before filming, and quickly: all at once", {x["name"]: x["ok"] for x in ready["shots"]} == dict.fromkeys(LATE, True) and ready["ms"] < 5000, ready)
     lines = film(bl, "session", SECTION)
     nothing_left("a session")
     s = [x["session"] for x in lines if "session" in x][-1]
-    ok("both kept a Take", s["state"] == p["state"] == "done", (s["message"], p["state"], p["said"][-3:]))
+    ok("a Take is kept", s["state"] == "done", s["message"])
     cues = [n for x in lines for n in x.get("cues", [])]
-    ok("the same cues", cues == p["cues"] == ["take-1", "take-2", "take-3", "kept"], (cues, p["cues"]))
-    ok("the Section's preset, once", [x["sound"] for x in lines if "sound" in x] == p["sounds"], p["sounds"])
-    ok("the drop is heard too", len([x for x in lines if "beep" in x]) == 1)
-    films = lambda xs: [x for x in xs if "dropped (" in x]  # noqa: E731
-    ok("and said the same", films(p["said"]) == films(dict.fromkeys(x["session"]["message"] for x in lines if "session" in x)), p["said"])
+    ok("the cues", cues == ["take-1", "take-2", "take-3", "kept"], cues)
+    ok("the Section's preset, once", len([x for x in lines if "sound" in x]) == 1)
+    ok("the drop is heard", len([x for x in lines if "beep" in x]) == 1)
+    said = list(dict.fromkeys(x["session"]["message"] for x in lines if "session" in x))
+    ok("and said", len([x for x in said if "dropped (" in x]) == 1, said)
     listed = [x.split()[0] for x in (CLIPS / "relays").read_text().splitlines()]
     ok("one relay a phone", sorted(listed) == ["fretboard", "picking"], listed)
-    # the Short, by each one's own render and check
+    films = [f for f in shorts.glob("takes/**/*") if f.suffix in (".ts", ".mkv") and "keeper/" not in str(f) and "/work/" not in str(f) and "/.render/" not in str(f)]
+    ok("every camera's file, three Takes", len(films) == 9 and all(probe(f)[1] > 1 for f in films), films)
+    # the Short, by its own render and check
     film(bl, "renders")
-    ok("the Takes that lost went to the trash once the Short passed", len(takes(bl_shorts)) == 1, takes(bl_shorts))
-    film(bl, "unsettle")  # the Python's go when its window next looks, which isn't running here
-    a, b = tree(py, py_shorts), tree(bl, bl_shorts)
-    skip = {k for k in a.keys() | b.keys() if "/.render/" in k or k.endswith(("/framing", "/work"))}
-    # the Python keeps the numbers of its sound beside it, to not make it twice (render.py's `preview`); Blood makes it anew
-    skip |= {k for k in a if k.endswith("/preview.json")}
-    ok("the same files", a.keys() - skip == b.keys() - skip, (sorted(a.keys() - b.keys() - skip), sorted(b.keys() - a.keys() - skip)))
-    n = 0
-    for k in sorted(a.keys() & b.keys()):
-        if k.endswith("take.json") or k.startswith("film/"):
-            x, y = (bare(json.loads(plain(f.read_text(), at, sh))) for f, at, sh in ((a[k], py, py_shorts), (b[k], bl, bl_shorts)))
-            for z in (x, y):  # the Python's render worker isn't running here, so its session waits for it
-                for w in ("state", "trashed", "settled", "stays"):
-                    if k.startswith("film/"):
-                        z.pop(w, None)
-            ok(k, x == y, (x, y))
-        elif k.endswith((".ts", ".mkv")):
-            x, y = probe(a[k]), probe(b[k])
-            ok(f"{k}: the same streams, and as long to half a second of the made-up time", x[0] == y[0] and abs(x[1] - y[1]) < 1.5, (x, y))
-            n += 1
-    ok("every camera's file", n == 9, n)
-    x, y = (json.loads(next(v for k, v in t.items() if k.endswith("/short.json") and "keeper/" not in k).read_text()) for t in (a, b))
+    ok("the Takes that lost went to the trash once the Short passed", len(takes(shorts)) == 1, takes(shorts))
+    d = takes(shorts)[0]
+    x = json.loads((d / "short.json").read_text())
     for name, late in LATE.items():
         # `offset` is where the file begins, and a phone's file begins with its sound's padding (1,024 samples of AAC, 21.3 ms): the picture starts
         # `video_start` after that. How far a finished Short's pictures are from its sound is sync.py's
-        at = [r["angles"][name]["offset"] + r["angles"][name]["video_start"] for r in (x, y)]
-        ok(f"{name} is in sync to a picture, and as the Python has it", all(abs(o + late) < FRAME for o in at) and abs(at[0] - at[1]) < 0.0002, (at, late))
-        print(f"  {name}: the picture is {1000 * (at[1] + late):+.1f} ms off by Blood, {1000 * (at[0] + late):+.1f} ms by the Python")
-    q = json.loads(next(v for k, v in b.items() if k.endswith("/qc.json") and "keeper/" not in k).read_text())
-    ok("the same verdict on the Short", {"ok": q["ok"], "problems": q["problems"]} == p["qc"], (q["ok"], q["problems"], p["qc"]))
-    print("  the check:", p["qc"])
+        at = x["angles"][name]["offset"] + x["angles"][name]["video_start"]
+        ok(f"{name} is in sync to a picture", abs(at + late) < FRAME, (at, late))
+        print(f"  {name}: the picture is {1000 * (at + late):+.1f} ms off")
+    q = json.loads((d / "qc.json").read_text())
+    print("  the check:", q["ok"], q["problems"])
 
 
 def found():
-    """The list of cameras and addresses, from the same made-up answers."""
-    import angles
+    """The list of cameras and addresses, from made-up answers."""
     at, _ = home("found")
     b = film(at, "found")[-1]
-    os.environ["PATH"] = f"{BIN}:{os.environ['PATH']}"
-    angles.Path = lambda p: Path(BIN / "cards" if str(p) == "/proc/asound/cards" else p)
-    ok("the same cameras", b["devices"] == angles.devices(BIN / "by-id") and len(b["devices"]) == 1 and b["devices"][0]["audio"] == "hw:CARD=Made", (b["devices"], angles.devices(BIN / "by-id")))
-    ok("the same addresses", b["lan"] == angles.lan_addresses() == ["192.0.2.7"], b["lan"])
+    ok("the camera that's plugged in, with its microphone", len(b["devices"]) == 1 and b["devices"][0]["audio"] == "hw:CARD=Made", b["devices"])
+    ok("the laptop's address", b["lan"] == ["192.0.2.7"], b["lan"])
     # a home that isn't the owner's has no cameras, whatever is plugged in
     (at / ".config/guitarmood/film-place.json").unlink()
     ok("a scratch home looks for none", film(at, "found")[-1] == {"devices": [], "lan": []})

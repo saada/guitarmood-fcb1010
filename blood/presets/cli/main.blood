@@ -11,7 +11,7 @@ pub fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sy
 /// Refused where the owner's agents run: whatever writes the live presets stops here.
 priv fn refuse_live(what: str) needs { std.sys.Env } fails { Quit } {
     if !env("TONE3000_NO_LIVE").is_empty() {
-        fail Quit { text: "tone3000.py $what: refused (TONE3000_NO_LIVE): the live rig is the owner's; change the repo and let INSTALL build it" }
+        fail Quit { text: "tone3000 $what: refused (TONE3000_NO_LIVE): the live rig is the owner's; change the repo and let INSTALL build it" }
     }
 }
 
@@ -441,7 +441,7 @@ priv fn tune(p: Places, all: Vec<str>, sim: Vec<str>) needs { std.sys.Env, std.s
         if args.is_empty() || word.is_empty() {
             let known: Vec<str> = []
             for w in vocab.words { known.push(w.name.clone()) }
-            fail Quit { text: "usage: tone3000.py tune <@tag|preset|*> <word> [xN] | tune --undo\nwords: ${std.text.join(known, ", ")}" }
+            fail Quit { text: "usage: guitarmood tone3000 tune <@tag|preset|*> <word> [xN] | tune --undo\nwords: ${std.text.join(known, ", ")}" }
         }
         let n = std.num.parse_i64(times ?? "1") catch { _ => fail Quit { text: "x${times ?? ""}: too many times" } }
         target = args[0].clone()

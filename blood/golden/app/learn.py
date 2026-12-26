@@ -17,6 +17,7 @@ import time
 import window
 from window import SCRATCH, Desk, Mood, ok
 import gig_world
+import made
 import life  # window.py found it
 
 REPO = window.BLOOD.parent
@@ -33,11 +34,9 @@ def world(home):
     for name, s in (("alpha-riff", a), ("alpha-verse", b)):
         (shorts / f"sections/{name}.json").write_text(json.dumps(s | {"id": name}, indent=1))
     (shorts / "section.json").write_text(json.dumps(a, indent=1))
-    sys.path[:0] = [str(REPO)]
-    import practice_coach as pc
     beats = [round(0.5 * k, 3) for k in range(40)]
     for s in (a, b):
-        f = pc._grid_file(s, shorts / "grids")
+        f = made.grid_file(s, shorts / "grids")
         f.parent.mkdir(exist_ok=True)
         f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": s["first_note"], "steady": True}))
     # a second of silence at a time, as pw-record gives it

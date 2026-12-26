@@ -430,7 +430,7 @@ pub fn Board.verify(b: Board, f: Fcb) -> Vec<u8> fails { Wrong } {
         }
     }
     expect(!banks.contains(FILM_BANK) && !banks.contains(LEARN_BANK),
-        "banks 8 (FILM) and 9 (LEARN) are Practice's: the router gives their bottom rows to practice.py")?
+        "banks 8 (FILM) and 9 (LEARN) are Practice's: the router gives their bottom rows to Practice")?
     expect(parsed.channels.pc[1] == CLEAN_CHANNEL, "PC 2 must go out on the clean channel")?
     expect(parsed.channels.pc[2] == HARMONY_CHANNEL, "PC 3 must go out on the harmony channel")?
     for bank in b.scenes {
@@ -464,7 +464,7 @@ priv fn padded(s: str, width: u64) -> str {
 }
 
 priv fn show_practice(mut out: str, bank: u64, title: str, row: [PracticeSwitch; 5]) {
-    out.push("BANK 0$bank  $title (fcb_router + practice.py, D100: the preset keeps playing)\n")
+    out.push("BANK 0$bank  $title (the router and Practice, D100: the preset keeps playing)\n")
     for k in 0..row.len() {
         out.push("  SW${padded("${k + 1}", 2)} -> ${padded("${row[k].label}", 13)} ${row[k].detail}  [${row[k].action}]\n")
     }

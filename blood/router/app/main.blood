@@ -8,10 +8,9 @@ const USAGE: str = """
     router bench    what it adds between a press and the rig, on ports of its own
 
     --hooks              take commands on stdin and tell what happens on stdout (GuitarMood); the end of stdin stops it
-    --repo DIR           the checkout whose rig.py makes the layout (default: here)
-    --python PROGRAM     what runs rig.py (default: python3)
-    --program PROGRAM    GuitarMood itself, whose `rig layout --songs` makes the layout instead: then the router also
-                         sends each song's echo time and harmony after its preset, and SW10's mute
+    --repo DIR           the checkout whose rigs/ make the layout (default: here)
+    --program PROGRAM    GuitarMood, whose `rig layout --songs` makes the layout, each song's echo time and harmony with it
+                         (default: guitarmood)
     --layout FILE        read the layout from a file instead
     --state FILE         the host's state file. A host that starts, or comes back after a crash, hears everything it has to know
                          as soon as this file has its new process (default: 1.5 s after its port is there)
@@ -25,8 +24,7 @@ struct Options {
     command: str = "run"
     hooks: bool = false
     repo: str = "."
-    python: str = "python3"
-    program: str = ""
+    program: str = "guitarmood"
     layout: str = ""
     state: str = ""
     own: str = "FCB Router"
@@ -56,7 +54,6 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadUsage } {
         i += 1
         match a {
             "--repo" => { o.repo = v }
-            "--python" => { o.python = v }
             "--program" => { o.program = v }
             "--layout" => { o.layout = v }
             "--state" => { o.state = v }
@@ -223,7 +220,7 @@ priv fn run(o: Options, source: Source) needs {
 priv fn command(o: Options) -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, router.alsa.Alsa
 } fails { LoadError, std.sys.IoError, router.alsa.AlsaError, router.alsa.AlreadyRunning } {
-    let source: Source = if !o.layout.is_empty() { .File(o.layout.clone()) } else if !o.program.is_empty() { .Mood { repo: o.repo.clone(), program: o.program.clone() } } else { .Rig { repo: o.repo.clone(), python: o.python.clone() } }
+    let source: Source = if !o.layout.is_empty() { .File(o.layout.clone()) } else { .Mood { repo: o.repo.clone(), program: o.program.clone() } }
     match o.command {
         "table" => std.sys.Stdio.write_out(source.load()?.table())?,
         "volume" => std.sys.Stdio.write_out(router.volume_table())?,

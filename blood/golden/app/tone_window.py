@@ -1,9 +1,7 @@
 """Tone and Gear in the real window: a word heard, kept and taken back, and a knob turned, on window.py's private display with its
 stand-in rig, in a scratch copy of the repo. Nothing of the owner's is written.
 
-    uv run --project ../guitarmood python golden/app/tone_window.py APP GUARD SCRATCH CACHE     (from blood/; about half a minute)
-
-CACHE is the folder of captures already downloaded, only read, through links (tone.py). SCRATCH holds copies of it afterwards.
+    python golden/app/tone_window.py APP GUARD SCRATCH     (from blood/; about half a minute)
 """
 
 import json
@@ -12,11 +10,10 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
 
-CACHE = Path(sys.argv.pop(4)).resolve()
 import window  # noqa: E402
 from window import BLOOD, SCRATCH, Desk, Mood, ok  # noqa: E402
+import made  # noqa: E402
 import life  # noqa: E402  (window.py found it)
 
 
@@ -25,27 +22,19 @@ def git(repo, *a):
 
 
 def make(home, repo):
-    """rigs/ in a repo of its own, the captures linked, and the presets as `tone3000.py build` writes them."""
+    """rigs/ in a repo of its own, the captures linked, and the presets as `tone3000 build` writes them."""
     top = BLOOD.parent
     repo.mkdir()
-    for f in top.glob("*.py"):
-        shutil.copy(f, repo)
-    for d in ("lib", "rigs", "rig-host/src/fx"):
-        shutil.copytree(top / d, repo / d, ignore=shutil.ignore_patterns("__pycache__", ".tune-history"))
-    (home / ".cache/tone3000-rig").mkdir(parents=True)
-    for f in CACHE.iterdir():
-        if not f.name.startswith("builds"):
-            (home / ".cache/tone3000-rig" / f.name).symlink_to(f)
+    shutil.copytree(top / "rigs", repo / "rigs", ignore=shutil.ignore_patterns(".tune-history"))
     git(repo, "init", "-q")
     git(repo, "add", "rigs")
     git(repo, "commit", "-qm", "x")
-    # the board's presets with the files they came from, and the live file of the one it starts on
-    code = """import json, tone3000 as t
-rigs = t.load_rigs()
-open('presets.json', 'w').write(json.dumps(rigs))
-t.PRESETS.mkdir(parents=True)
-(t.PRESETS / (t.preset_id(rigs[0]['name']) + '.t3kpreset')).write_bytes(t.dump_preset(t.build_preset(rigs[0])))"""
-    subprocess.run([sys.executable, "-c", code], cwd=repo, env={"PATH": "/usr/bin", "HOME": str(home), "T3K_BUILD_CACHE": "0"}, check=True)
+    # the live file of the preset it starts on
+    made.build(window.APP, home, repo)
+    first = made.uuid(json.loads(next((repo / "rigs").glob("00-*.json")).read_text())["name"])
+    for f in (home / ".config/TONE3000/Presets").iterdir():
+        if f.name != f"{first}.t3kpreset":
+            f.unlink()
 
 
 def main():
@@ -61,7 +50,7 @@ def main():
             shipped = sheet.read_bytes()
             changed = lambda s=5: next((True for _ in range(int(s * 50)) if sheet.read_bytes() != shipped or time.sleep(0.02)), False)
             back = lambda s=5: next((True for _ in range(int(s * 50)) if sheet.read_bytes() == shipped or time.sleep(0.02)), False)
-            m = Mood(desk, "tone-live", "made-up=0", f"repo={repo}", f"presets={repo}/presets.json", "look=forge", case=c)
+            m = Mood(desk, "tone-live", "made-up=0", f"repo={repo}", "look=forge", case=c)
             ok("the rig is live", m.until("rig live", 15), m.at())
             desk.click(window.BAR["Tone"], 18)
             ok("Tone opens", m.until("at tone |"), m.at())

@@ -133,14 +133,21 @@ pub fn failure(stderr: str, started: bool) -> str {
 // Claude Code finds the part on its own, in a folder of its own. It reads and measures, and writes only its result there.
 
 const ALLOWED: [str; 17] = [
-    "Read", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Bash(uv run:*)", "Bash(nice:*)", "Bash(ffprobe:*)",
+    "Read", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Bash(guitarmood:*)", "Bash(nice:*)", "Bash(ffprobe:*)",
     "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(python3:*)", "Bash(jq:*)",
 ]
-const DENIED: [str; 20] = [
-    "Bash(uv run tone3000.py build:*)", "Bash(nice -n 19 uv run tone3000.py build:*)", "Bash(uv run qtractor_rig.py:*)",
-    "Bash(nice -n 19 uv run qtractor_rig.py:*)", "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(gh pr merge:*)",
-    "Bash(rm -rf:*)", "Bash(aseqsend:*)", "Bash(pw-play:*)", "Bash(pw-record:*)", "Bash(pkill:*)", "Bash(kill:*)",
-    "Bash(systemctl:*)", "Bash(git:*)", "Bash(gh:*)", "Bash(mpv:*)", "Bash(ffplay:*)", "Bash(paplay:*)", "Bash(aplay:*)",
+const DENIED: [str; 46] = [
+    "Bash(guitarmood tone3000 build:*)", "Bash(nice -n 19 guitarmood tone3000 build:*)", "Bash(guitarmood tone3000 configure:*)",
+    "Bash(nice -n 19 guitarmood tone3000 configure:*)", "Bash(guitarmood rig build:*)", "Bash(nice -n 19 guitarmood rig build:*)",
+    "Bash(guitarmood rig up:*)", "Bash(nice -n 19 guitarmood rig up:*)", "Bash(guitarmood rig down:*)", "Bash(nice -n 19 guitarmood rig down:*)",
+    "Bash(guitarmood rig host:*)", "Bash(nice -n 19 guitarmood rig host:*)", "Bash(guitarmood rig helper:*)",
+    "Bash(nice -n 19 guitarmood rig helper:*)", "Bash(guitarmood rig send:*)", "Bash(nice -n 19 guitarmood rig send:*)",
+    "Bash(guitarmood rig record:*)", "Bash(nice -n 19 guitarmood rig record:*)", "Bash(guitarmood rig stop:*)",
+    "Bash(nice -n 19 guitarmood rig stop:*)", "Bash(guitarmood router:*)", "Bash(nice -n 19 guitarmood router:*)", "Bash(guitarmood window:*)",
+    "Bash(nice -n 19 guitarmood window:*)", "Bash(guitarmood install:*)", "Bash(nice -n 19 guitarmood install:*)", "Bash(guitarmood uninstall:*)",
+    "Bash(nice -n 19 guitarmood uninstall:*)", "Bash(guitarmood youtube:*)", "Bash(nice -n 19 guitarmood youtube:*)", "Bash(git push --force:*)",
+    "Bash(git push -f:*)", "Bash(gh pr merge:*)", "Bash(rm -rf:*)", "Bash(aseqsend:*)", "Bash(pw-play:*)", "Bash(pw-record:*)", "Bash(pkill:*)",
+    "Bash(kill:*)", "Bash(systemctl:*)", "Bash(git:*)", "Bash(gh:*)", "Bash(mpv:*)", "Bash(ffplay:*)", "Bash(paplay:*)", "Bash(aplay:*)",
 ]
 
 /// A song of the studio, and the Sections already saved from it.
@@ -220,7 +227,7 @@ priv fn orders(s: Song, asked: str, folder: str, p: Places) -> str {
     1. Research the song's structure: what this part is (a riff, a solo, a unison with the keys...), roughly
        when it comes and how long it lasts. Tabs, Songsterr, Wikipedia, fan breakdowns with timestamps.
        Timestamps online are often for another edit: they tell you what to look for, the audio says where.
-    2. Measure: `nice -n 19 uv run ${p.repo}/studio_analysis.py overview ${s.id}` (tempo, bars, segments,
+    2. Measure: `nice -n 19 guitarmood studio_analysis overview ${s.id}` (tempo, bars, segments,
        the song's and its guitar/vocals/drums stems' levels), then `... bars ${s.id} FROM TO` around the
        candidates. In unisons Demucs may put the keys in the guitar stem; trust the structure and the drums.
     3. first_note = the bar start where the part's first note lands; end = the bar start just after its

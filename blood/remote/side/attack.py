@@ -1,6 +1,6 @@
 """Attacks on the phone page's server, on 127.0.0.1 with made-up data: each check says what must happen. About 40 s.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python blood/remote/side/attack.py
+    python blood/remote/side/attack.py
 
 Codes that are wrong, spent or too old are pairing.py's; a phone that goes quiet is limits.py's.
 """

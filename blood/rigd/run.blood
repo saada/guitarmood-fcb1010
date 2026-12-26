@@ -91,8 +91,7 @@ priv fn block_for(c: std.ffi.MutPtr<audio.Client>) -> u64 needs { audio.Jack, st
     std.num.clamp(asked, 32, MOST_FRAMES)
 }
 
-/// The note that rig-host/blood-host.sh leaves before it starts this program (RIGD_NOTE). It's gone after a run that was asked to
-/// stop and could. If it's still there at the next start, this build died, and the Rust rigd plays (the libraries' rule, D131).
+/// A caller's note (RIGD_NOTE): gone after a run that was asked to stop and could, still there after one that died.
 priv fn asked_to_stop() needs { std.sys.Env, std.sys.Fs } {
     let note = std.sys.Env.var("RIGD_NOTE") ?? ""
     if !note.is_empty() { std.sys.Fs.remove(note) ?? () }

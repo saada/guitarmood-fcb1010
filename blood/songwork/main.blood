@@ -47,7 +47,7 @@ pub fn command(args: Vec<str>, me: Vec<str>) -> u8 needs { std.sys.Host } {
     let section = tabs.expand(std.sys.Env.var("SHORTS_SECTION") ?? "~/Music/fcb-rig/shorts/section.json")
     let p = Place { at: listen.studio(), section, repo: args[1].clone(), me: me.clone() }
     try {
-        if args[0] == "worker" { std.sys.Stdio.write_out("${listen.worker(p.at, p.repo)?}\n")? } else if args[0] == "one" && args.len() == 3 {
+        if args[0] == "worker" { std.sys.Stdio.write_out("${listen.worker(p.at)?}\n")? } else if args[0] == "one" && args.len() == 3 {
             say(p.answer(filming.py.parse(args[2]) ?? .Null))?
         } else if args[0] == "serve" {
             let lines = std.io.StdinLineReader.new(std.io.Options {})

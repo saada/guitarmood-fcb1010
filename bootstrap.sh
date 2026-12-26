@@ -1,37 +1,46 @@
 #!/usr/bin/env bash
-# Bootstrap the FCB1010 rig on a fresh Linux box (PipeWire + JACK).
+# Sets up the FCB1010 rig and GuitarMood on a fresh Linux box (PipeWire + JACK). It downloads nothing itself: what isn't here is named, with where it
+# comes from, before anything is changed.
 #
-#   ./bootstrap.sh [path/to/TONE3000-*-linux-x64.tar.gz]   (default: download T3K_VERSION)
+#   ./bootstrap.sh [path/to/TONE3000-*-linux-x64.tar.gz]   (default: the pinned one in ~/Downloads)
 #
-# 1. Installs (or upgrades to) the pinned TONE3000 release, T3K_VERSION, from its tarball (given,
-#    in ~/Downloads, or downloaded from GitHub and checksum-verified).
-# 2. Opens + closes the standalone once so it writes its settings file.
-# 3. `tone3000.py configure` — audio/MIDI/calibration/oversampling for this rig.
-# 4. `tone3000.py build`     — every rigs/*.json preset, PC order, FCB MIDI map.
-# 5. If BIAS FX 2 is installed, `biasfx2.py wire` for the BIAS side too.
-# 6. `qtractor_rig.py build` — the rig's session — and rigd (rig-host/, the rig's host: needs Rust and
-#    lilv) built with cargo. Qtractor, the fallback host, is optional.
+# 1. Looks for the compiler, wgpu-native, clang 19 or newer and TONE3000, and refuses while the rig or GuitarMood runs.
+# 2. Builds GuitarMood and what stands beside it (blood/build-app) as ~/.local/bin/guitarmood, or $GUITARMOOD_OUT.
+# 3. Installs the pinned TONE3000 and opens and closes it once, so it writes its settings.
+# 4. `guitarmood tone3000 configure` and `build`: audio, MIDI and calibration for this rig, then every rigs/*.json preset.
+# 5. `guitarmood rig build`: the session (`rig up` writes rigd's config). Then rigd itself, as blood/out/rigd.
 #
-# Hardware-specific values (interface names, guitar input, MIDI port) live at
-# the top of tone3000.py (AUDIO, MIDI_PORT, CALIBRATION_DBU) — edit for your gear.
-# The FCB1010 itself is programmed separately: `uv run rig.py send` (RIG-NOTES.md).
+# It chooses nothing for you: the launcher (`guitarmood install`) is yours to switch, and so is the FCB1010's own memory
+# (`guitarmood rig send --port NAME`).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+OPT="$HOME/.local/opt"
+APP="${GUITARMOOD_OUT:-$HOME/.local/bin/guitarmood}"
 T3K_BIN="$HOME/.local/bin/TONE3000"
-# The plugin release the rig is built and measured against (README "TONE3000 side").
-# Its install.sh rewrites the desktop entry; `tone3000.py configure` below restores the quantum.
+SETTINGS="$HOME/.config/TONE3000/TONE3000.settings"
+# The versions the rig is built and measured against
 T3K_VERSION="v0.0.12"
 T3K_SHA256="c45ea5d64e6eef991b14f1883a4249ed1a883253db1a9d9f0605e0540aba5fc7"
-SETTINGS="$HOME/.config/TONE3000/TONE3000.settings"
+BLOOD_VERSION="0.0.23"
+BLOOD_SHA256="22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"
+WGPU_VERSION="29.0.1.1"
+WGPU="$OPT/wgpu-native-$WGPU_VERSION"
+export BLOOD="${BLOOD:-$OPT/blood-$BLOOD_VERSION/blood}" RIG_REPO="$HERE"
 
 say() { printf '\n==> %s\n' "$*"; }
+
+running() {
+  local who
+  for who in rigd qtractor; do pgrep -x "$who" >/dev/null && { echo "$who"; return 0; }; done
+  pgrep -f '[g]uitarmood( |$)' >/dev/null && { echo GuitarMood; return 0; }
+  return 1
+}
 
 close_tone3000() {
   pgrep -x TONE3000 >/dev/null || return 0
   if command -v hyprctl >/dev/null; then
-    hyprctl clients -j | python3 -c \
-      "import json,sys;[print(c['address']) for c in json.load(sys.stdin) if c['class']=='TONE3000']" |
+    hyprctl clients | awk '/^Window /{at = $2} $1 == "class:" && $2 == "TONE3000" {print "0x" at}' |
       while read -r addr; do
         hyprctl dispatch "hl.dsp.window.close({ window = \"address:$addr\" })" >/dev/null ||
           hyprctl dispatch closewindow "address:$addr" >/dev/null || true
@@ -40,70 +49,87 @@ close_tone3000() {
     echo "Close the TONE3000 window (it saves its state on exit)..."
   fi
   for _ in $(seq 60); do pgrep -x TONE3000 >/dev/null || return 0; sleep 0.5; done
-  echo "TONE3000 is still running — close it and re-run." >&2
+  echo "TONE3000 is still running: close it and run this again." >&2
   exit 1
 }
 
-# 1. install (or upgrade to) the pinned TONE3000 release
+# 1. what must be here first
+if who="$(running)"; then
+  echo "$who is running, and a build would disturb it. Close it and run this again." >&2
+  exit 1
+fi
+missing=()
+if [[ ! -x "$BLOOD" ]]; then
+  missing+=("Blood $BLOOD_VERSION, unpacked as $OPT/blood-$BLOOD_VERSION:
+    https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz
+    sha256 $BLOOD_SHA256")
+elif [[ "$("$BLOOD" --version)" != "blood $BLOOD_VERSION "* ]]; then
+  missing+=("Blood $BLOOD_VERSION: $BLOOD is $("$BLOOD" --version)")
+fi
+if [[ -z "${BLOOD_CC:-}" && ! -d "$WGPU/lib" ]]; then
+  missing+=("wgpu-native $WGPU_VERSION, unpacked as $WGPU:
+    https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU_VERSION/wgpu-linux-x86_64-release.zip")
+fi
+clang="$(clang -dumpversion 2>/dev/null || echo 0)"
+if ((${clang%%.*} < 19)); then missing+=("clang 19 or newer (sudo pacman -S clang)"); fi
+tarball=""
 if [[ ! -x "$T3K_BIN" ]] || ! grep -aq "${T3K_VERSION#v}" "$T3K_BIN"; then
   tarball="${1:-$HOME/Downloads/TONE3000-$T3K_VERSION-linux-x64.tar.gz}"
   if [[ ! -f "$tarball" ]]; then
-    say "Downloading TONE3000 $T3K_VERSION"
-    mkdir -p "$(dirname "$tarball")"
-    curl -fL --retry 3 -o "$tarball" \
-      "https://github.com/tone-3000/tone3000-plugin/releases/download/$T3K_VERSION/TONE3000-$T3K_VERSION-linux-x64.tar.gz"
+    missing+=("TONE3000 $T3K_VERSION, as $tarball:
+    https://github.com/tone-3000/tone3000-plugin/releases/download/$T3K_VERSION/TONE3000-$T3K_VERSION-linux-x64.tar.gz")
+  elif [[ -z "${1:-}" ]] && ! echo "$T3K_SHA256  $tarball" | sha256sum -c --quiet >/dev/null 2>&1; then
+    missing+=("a whole TONE3000 $T3K_VERSION: the checksum of $tarball is wrong, so delete it and fetch it again")
   fi
-  if [[ -z "${1:-}" ]] && ! echo "$T3K_SHA256  $tarball" | sha256sum -c --quiet; then
-    echo "Checksum mismatch for $tarball — delete it and re-run." >&2
-    exit 1
-  fi
+fi
+# build-app puts four programs there: never over somebody else's
+if [[ -e "$APP" && ! -e "$APP-guard" ]]; then missing+=("a free place for the app: $APP is something else (GUITARMOOD_OUT names another)"); fi
+if ((${#missing[@]})); then
+  echo "Nothing is changed yet. Missing:" >&2
+  printf '  - %s\n' "${missing[@]}" >&2
+  exit 1
+fi
+
+# 2. the app
+if [[ -z "${BLOOD_CC:-}" && ! -x "$WGPU/clang-wgpu" ]]; then
+  cat >"$WGPU/clang-wgpu" <<END
+#!/bin/sh
+prefix='$WGPU'
+exec clang -DUI_LINUX_HAS_WGPU=1 -I"\$prefix/include" -L"\$prefix/lib" -Wl,-rpath,"\$prefix/lib" "\$@"
+END
+  chmod +x "$WGPU/clang-wgpu"
+fi
+say "Building GuitarMood: a few minutes the first time"
+mkdir -p "$(dirname "$APP")"
+"$HERE/blood/build-app" "$APP"
+
+# 3. TONE3000, and its first run: it only writes its settings on a clean exit
+if [[ -n "$tarball" ]]; then
   close_tone3000
   say "Installing TONE3000 from $tarball"
   tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
   tar xzf "$tarball" -C "$tmp"
   (cd "$tmp"/TONE3000-*-linux-x64 && ./install.sh)
-  rm -rf "$tmp"
 fi
-
-# 2. first run: the standalone only writes its settings file on a clean exit
 if ! grep -q 'name="filterState"' "$SETTINGS" 2>/dev/null; then
   say "First run of TONE3000 to create its settings"
   setsid "$T3K_BIN" >/dev/null 2>&1 </dev/null &
-  sleep 10
-  close_tone3000
+  sleep "${T3K_FIRST_RUN_S:-10}"
 fi
-
 close_tone3000
 
-# 3 + 4. configure + build
+# 4. this rig's settings and presets
 say "Configuring TONE3000 for this rig"
-python3 "$HERE/tone3000.py" configure
+"$APP" tone3000 configure
 say "Building presets from rigs/*.json"
-python3 "$HERE/tone3000.py" build
+"$APP" tone3000 build
 
-# 5. BIAS FX 2 side (optional)
-if [[ -d "$HOME/Documents/PositiveGrid/BIAS_FX2/GlobalPresets" ]]; then
-  if pgrep -f 'BIAS FX 2(\.app|_x64\.exe)' >/dev/null; then
-    echo "BIAS FX 2 is running — skipping its wiring (quit it and run: python3 biasfx2.py wire)"
-  else
-    say "Wiring BIAS FX 2 presets"
-    python3 "$HERE/biasfx2.py" wire
-  fi
-fi
+# 5. the session, and its host
+say "Generating the rig session"
+"$APP" rig build
+say "Building rigd, the rig's audio host"
+mkdir -p "$HERE/blood/out"
+(cd "$HERE/blood" && BLOOD_CC="${BLOOD_CC:-$WGPU/clang-wgpu}" nice -n 19 "$BLOOD" build rigd.main --release -o out/rigd)
 
-# 6. The DAW rig: the generated session (pedals, dynamics, recording) and its host, rigd
-if pgrep -x qtractor >/dev/null || pgrep -x rigd >/dev/null; then
-  echo "The rig is running — skipping (run: uv run qtractor_rig.py down && uv run qtractor_rig.py build)"
-else
-  say "Generating the rig session"
-  uv run "$HERE/qtractor_rig.py" build
-fi
-CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
-if [[ -x "$CARGO" ]]; then
-  say "Building rigd, the rig's audio host"
-  (cd "$HERE/rig-host" && "$CARGO" build --release)
-else
-  echo "No Rust: install it (sudo pacman -S rustup && rustup default stable), then: cd rig-host && cargo build --release"
-fi
-
-say "Done. Open GuitarMood, or start the rig by hand: uv run qtractor_rig.py up"
+say "Done. Next: \`$APP install\` puts GuitarMood in the launcher, or \`$APP rig up\` starts the rig by hand."

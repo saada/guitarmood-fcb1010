@@ -388,7 +388,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
                 let last = ""
                 for l in err.lines() { if !l.trim().is_empty() { last = l.clone() } }
                 if last.starts_with("tabs: ") { last = last[6..last.len()].clone() }
-                s.say("Couldn't read the tab: ${if err.trim().is_empty() { "tabs.py failed" } else { last }}")
+                s.say("Couldn't read the tab: ${if err.trim().is_empty() { "it failed" } else { last }}")
             }
             []
         },

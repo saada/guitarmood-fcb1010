@@ -260,7 +260,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
         },
         .Mixed { dir, wav, error } => {
             let out = s.rest(dir)
-            if wav.is_empty() { out.push(.Say { text: "Couldn't mix it: ${last_line(error, "render.py failed")}" }) } else { out.push(.Play { dir: dir.clone(), wav: wav.clone() }) }
+            if wav.is_empty() { out.push(.Say { text: "Couldn't mix it: ${last_line(error, "it failed")}" }) } else { out.push(.Play { dir: dir.clone(), wav: wav.clone() }) }
             out
         },
         .Watch { dir, file } => {
@@ -386,7 +386,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
             let told = ""
             for line in out.lines() { if line.starts_with("OK") || line.starts_with("NOT OK") { told = line.clone() } }
             let next = s.rest("check:$dir")
-            next.push(.Say { text: if told.is_empty() { "Check: ${last_line(err, "qc.py failed")}" } else { "Checked: $told" } })
+            next.push(.Say { text: if told.is_empty() { "Check: ${last_line(err, "it failed")}" } else { "Checked: $told" } })
             next
         },
         .Alter { dir, change } => [.ReadTake { dir: dir.clone(), change: change.clone() }],
@@ -440,7 +440,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
         },
         .Uploaded { dir, ok, last, err } => {
             let next = s.rest(dir)
-            next.push(.Say { text: if ok { "Uploaded (private): pin the comment and make it public in the YouTube app" } else { "Publish: ${last_line(err, if last.is_empty() { "youtube.py failed" } else { last })}" } })
+            next.push(.Say { text: if ok { "Uploaded (private): pin the comment and make it public in the YouTube app" } else { "Publish: ${last_line(err, if last.is_empty() { "it failed" } else { last })}" } })
             next
         },
     }

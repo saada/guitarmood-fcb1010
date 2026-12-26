@@ -1,5 +1,5 @@
 """What Gig needs around it, all made up: a HOME with three songs, mpv without a sound device, and rigd's ears with a player who
-reads the tab. Used by gig.py for the window, and by gig_python.py for today's GuitarMood, so both play the same run."""
+reads the tab. Used by gig.py for the window."""
 
 import json
 import socket
@@ -34,7 +34,7 @@ def make(home, app, repo):
     # the owner's own keys in records.json must stay
     (home / ".config/guitarmood/gig").mkdir(parents=True)
     (home / ".config/guitarmood/gig/records.json").write_text(json.dumps({"version": 1, "records": {}, "runs": [], "prefs": {"level": 5, "speed": 100}, "other": 1}, indent=1))
-    subprocess.run([app, "tabs", "import", "made-alpha", f"{repo}/guitarmood/tests/fixtures/d107-riff.gp5"], env={"HOME": str(home), "PATH": "/usr/bin"}, check=True, capture_output=True)
+    subprocess.run([app, "tabs", "import", "made-alpha", f"{Path(__file__).with_name('files')}/riff.gp5"], env={"HOME": str(home), "PATH": "/usr/bin"}, check=True, capture_output=True)
 
 
 def quiet_mpv(folder):
@@ -70,9 +70,9 @@ def strokes(beats):
     """How the made-up player picks Pocket's beats: every 7th left out, every 5th 40 ms later than the rest, none near a limit. The ears hear what the player heard
     LEAD late already, so they're given the pick itself."""
     out = []
-    for k, b in enumerate(x for x in beats if not x["count"]):
+    for k, t in enumerate(beats):
         if k % 7 != 3:
-            out.append((b["t"] + (0.065 if k % 5 == 4 else 0.025), 40))
+            out.append((t + (0.065 if k % 5 == 4 else 0.025), 40))
     return out
 
 

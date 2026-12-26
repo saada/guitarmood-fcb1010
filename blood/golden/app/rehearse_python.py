@@ -1,4 +1,4 @@
-"""Today's Python, in rehearse.py's made-up home: it writes a week of state with its own code, reads it all, or adds a little more.
+"""The old Python, in rehearse.py's made-up home: it writes a week of state with its own code, reads it all, or adds a little more.
 
     python rehearse_python.py write|read|more|install REPO      (HOME and the rest of the environment are rehearse.py's)
 

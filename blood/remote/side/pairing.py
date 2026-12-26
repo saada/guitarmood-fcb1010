@@ -1,6 +1,6 @@
 """Codes for one use, as a phone sees them. On 127.0.0.1, about 10 s.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python blood/remote/side/pairing.py
+    python blood/remote/side/pairing.py
 """
 
 import http.client

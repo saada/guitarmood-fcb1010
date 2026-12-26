@@ -12,13 +12,12 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, "/repo")
 HOME, BIN = Path("/t/home"), Path("/t/bin")
 SESSION = HOME / "Music/fcb-rig"
 SHORTS = SESSION / "shorts"
 CLIENT = "rigd-take-test"
 OUT = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"  # the name alone: what's behind it plays to nowhere
-ENV = {**os.environ, "GUITARMOOD_TAKE_CLIENT": CLIENT, "RIG_HOST": "blood"}
+ENV = {**os.environ, "GUITARMOOD_TAKE_CLIENT": CLIENT}
 CUE, END, RATE = 2.0, 5.0, 48000
 checks = wrong = 0
 
@@ -162,24 +161,6 @@ def whole(what, d, least=0.0):
     return ok(f"{what}: three WAVs, whole and equally long, named in take.json", good and long >= least, f"{names} {long:.2f} s {[(n, x.shape) for (_, x, n) in got]}" if not good or long < least else f"({long:.2f} s)")
 
 
-def by_python():
-    import practice
-    import qtractor_rig
-    import rig_host
-    rig_host.CLIENT = CLIENT
-    qtractor_rig.QUANTUM = 512
-    said = []
-    p = practice.Practice(section=SHORTS / "section.json", notify=said.append, angles=[], cue=lambda: None, cues=lambda *a: None)
-    print("     ", p.press("record"))
-    until(lambda: p.take and p.take["state"] == "pending", 20)
-    print("     ", *said)
-    d = p.take["dir"]
-    p.press("record")
-    until(lambda: (d.parent / "keeper").is_symlink() and os.readlink(d.parent / "keeper") == d.name, 5)  # the last it does; it writes take.json in place
-    p.close()
-    return d
-
-
 def follows(part, all_):
     """-> (whether every sample of `part` is the loop `all_`'s, in its order, and what was skipped). A busy laptop's audio server leaves out
     whole blocks of 512 for everyone, which isn't the files' doing (`late` counts that): the sound then goes on elsewhere in the loop, or
@@ -210,62 +191,41 @@ def files():
     rig = Rig(base)
     rig.start()
 
-    print("== the same Section by Python and by Blood")
+    print("== a Section filmed to its end")
 
     def clean(d):
         x = np.flatnonzero(np.abs(wav(next(d.glob("*Record_Print*")))[1]).max(1))
         return follows(wav(next(d.glob("*DI*")))[1][:, 0], guitar) == (True, "") and x[-1] - x[0] >= (END - CUE) * RATE - 2  # the player's own block too
 
-    for _ in range(5):  # until the server skipped no block, or the songs can't be compared
-        a = by_python()
-        if clean(a):
-            break
-    for _ in range(5):
+    for _ in range(5):  # until the server skipped no block
         one = One()
         until(lambda: one.state() in ("pending", "error"), 20)
         if one.state() == "error" or clean(takes()[-1]):
             break
         one.say("stop")
         one.p.wait(5)
-    made = len(takes())
     ok("the Section ran out, and it waits for its word", one.state() == "pending" and one.why() == "", str(one.lines[-1:]))
     one.say("stop")
     one.p.wait(5)
     b = takes()[-1]
-    if not ok("Blood made a Take of its own", b != a and one.state() == "kept", str(one.lines[-1:])):
-        return  # or Python would be compared with itself
-    pa, pb = json.loads((a / "take.json").read_text()), json.loads((b / "take.json").read_text())
-    ok("take.json has the same fields in the same order", list(pa) == list(pb) and pa["section"] == {k: v for k, v in pb["section"].items() if k in pa["section"]}, f"\n{pa}\n{pb}" if list(pa) != list(pb) else "")
+    if not ok("a Take is kept", one.state() == "kept", str(one.lines[-1:])):
+        return
+    info = json.loads((b / "take.json").read_text())
     plain = lambda n: re.sub(r"\d+", "N", n)  # noqa: E731
-    ok("the same names", [plain(x) for x in pa["audio"]] == [plain(x) for x in pb["audio"]] and len(pa["audio"]) == 3, str((pa["audio"], pb["audio"])))
-    ok("the same folders' form, and the keeper is the last kept", plain(a.name) == plain(b.name) and os.readlink(a.parent / "keeper") == b.name)
-    whole("Python's", a, END - CUE)
-    whole("Blood's", b, END - CUE)
-    ok("no copy: the Take and the session share the files", all((b / n).stat().st_ino == (SESSION / n).stat().st_ino for n in pb["audio"]))
-    A, B = ({plain(n): wav(d / n) for n in i["audio"]} for d, i in ((a, pa), (b, pb)))
-    ok("the same format", all(A[n][0][8:60] == B[n][0][8:60] for n in A))
-    di = "rig-DI-N.wav"
-    for who, X in (("Python's", A), ("Blood's", B)):
-        ok(f"{who} DI is the guitar, bit for bit", *follows(X[di][1][:, 0], guitar))
-    ok("the rig's sound is the same samples as DI here, where no amp is between", all(np.array_equal(X["rig-Rig_Print-N.wav"][1][:, 0], X[di][1][:, 0]) for X in (A, B)))
-    song = [X["rig-Record_Print-N.wav"][1] for X in (A, B)]
-    first = [int(np.flatnonzero(np.abs(x).max(1) > 0)[0]) for x in song]
-    last = [int(np.flatnonzero(np.abs(x).max(1) > 0)[-1]) + 1 for x in song]
-    n = min(last[0] - first[0], last[1] - first[1])
-    d = float(np.abs(song[0][first[0]:first[0] + n] - song[1][first[1]:first[1] + n]).max())
-    ok("the song: the same length and the same samples", abs((last[0] - first[0]) - (last[1] - first[1])) <= 1 and d < 1e-6, f"{last[0] - first[0]} and {last[1] - first[1]} samples, {d:.1e} apart at most")
-    ms = [1000 * x / RATE for x in (*first, *(len(s) - e for s, e in zip(song, last)))]
-    # both look every 100 ms whether the song is over
-    ok("it begins and ends as Python's: recording first, then the song, and a little after it", all(0 < x < 600 for x in ms), "ms before the song: {:.0f} and {:.0f}, after it: {:.0f} and {:.0f}".format(*ms))
+    ok("the files' names", sorted(plain(x) for x in info["audio"]) == ["rig-DI-N.wav", "rig-Record_Print-N.wav", "rig-Rig_Print-N.wav"], info["audio"])
+    ok("the keeper is the last kept", os.readlink(b.parent / "keeper") == b.name)
+    whole("a Take", b, END - CUE)
+    ok("no copy: the Take and the session share the files", all((b / n).stat().st_ino == (SESSION / n).stat().st_ino for n in info["audio"]))
+    x = {plain(n): wav(b / n)[1] for n in info["audio"]}
+    ok("DI is the guitar, bit for bit", *follows(x["rig-DI-N.wav"][:, 0], guitar))
+    ok("the rig's sound is the same samples as DI here, where no amp is between", np.array_equal(x["rig-Rig_Print-N.wav"][:, 0], x["rig-DI-N.wav"][:, 0]))
+    on = np.flatnonzero(np.abs(x["rig-Record_Print-N.wav"]).max(1) > 0)
+    ms = 1000 * on[0] / RATE, 1000 * (len(x["rig-Record_Print-N.wav"]) - on[-1] - 1) / RATE
+    ok("recording first, then the song, and a little after it", all(0 < k < 600 for k in ms), "ms before the song: {:.0f}, after it: {:.0f}".format(*ms))
     gains = json.loads((SHORTS / "practice-state.json").read_text())["gains"]
     ok("one level, measured once and kept", len(gains) == 1, str(gains))
-
-    print("== each app opens the other's Take")
-    import render
-    found = render.audio_files(b)
-    ok("Python finds Blood's three sounds and reads their length", all(found.values()) and all(abs(render.wav_seconds(f) - render.wav_seconds(found["di"])) < 1e-9 for f in found.values()), str(found) if not all(found.values()) else "")
     mine = json.loads(subprocess.run([str(BIN / "guitarmood-film"), f"home:{HOME}", "list"], capture_output=True, text=True, env=ENV).stdout)["takes"]
-    ok("Blood lists them all, Python's too", len(mine) == made, f"{len(mine)} of {made}")
+    ok("the list has them all", len(mine) == len(takes()), f"{len(mine)} of {len(takes())}")
 
     print("== a press ends it early")
     one = One()

@@ -74,7 +74,7 @@ priv fn read_desk(o: Options) -> Desk needs { std.sys.Fs } fails { std.sys.IoErr
 priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools needs { std.sys.Env, std.sys.Fs } {
     let t = rig_tools(o.repo, home, me, o.guard)
     if o.stand_ins != "" {
-        t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, quantum)
+        t = runner.Tools.made_up(o.repo, home, o.guard, me, quantum)
         t.presets = [o.python.clone(), o.stand_ins.clone(), "presets"]
         t.session = [[o.python.clone(), o.stand_ins.clone(), "session"]]
         t.host = ["rigd", "run", "config.json"]
@@ -253,7 +253,6 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.home = home.clone()
     s.here.config = "$home/.config/guitarmood"
     s.here.repo = o.repo.clone()
-    s.here.python = o.python.clone()
     s.here.me = me.clone()
     let own = tools(o, home, me, quantum)
     s.here.state = own.state.clone()

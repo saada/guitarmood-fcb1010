@@ -1,0 +1,4 @@
+#!/bin/bash
+# blood/check-board: the board as this checkout's own tables and rigs/ have it, not the installed program's: `rig verify` built from here. Nothing is sent.
+repo=$(dirname "$(dirname "$(realpath "$0")")")
+cd "$repo/blood" && exec nice -n 19 "${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}" run app.main -- rig verify "$repo"

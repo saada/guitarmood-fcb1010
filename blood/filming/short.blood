@@ -115,7 +115,7 @@ priv fn backing_of(at: filming.files.Studio, s: filming.py.Val, song: str) -> st
     if !given.is_empty() && (std.sys.Fs.exists(given) ?? false) { return given }
     let own = filming.files.backing_path(at, song, filming.files.section_remove(s))
     if std.sys.Fs.exists(own) ?? false { return own }
-    fail refuse("the Section has no Backing yet (studio.py queue its song)")
+    fail refuse("the Section has no Backing yet (`guitarmood studio queue` its song)")
 }
 
 /// How late (s) a song's stems and Backings run against the song (experiments D60): measured once, and kept beside the stems

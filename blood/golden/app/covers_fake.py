@@ -1,4 +1,4 @@
-"""Made-up MusicBrainz and Cover Art Archive on 127.0.0.1, for covers_fetch.py and window.py: `script` says what each record gets."""
+"""Made-up MusicBrainz and Cover Art Archive on 127.0.0.1, for window.py: `script` says what each record gets."""
 
 import json
 import re

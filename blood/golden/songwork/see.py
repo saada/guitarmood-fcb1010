@@ -1,5 +1,5 @@
 """Studio and Notes in the real window, by clicks and keys on a private display (golden/app/window.py's, and its rules), on a made-up
-song in a scratch HOME. The programs beside it are check.py's stand-ins, and what plays goes to a null output.
+song in a scratch HOME. The programs beside it are stand-ins, and what plays goes to a null output.
 
     PYTHONPATH=<repo>:<repo>/guitarmood/src python golden/songwork/see.py APP SCRATCH songs|jobs     (from blood/)
 
@@ -18,13 +18,27 @@ HERE = Path(__file__).resolve().parent
 APP, SCRATCH, WHICH = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
 sys.argv = [sys.argv[0], str(APP), str(APP), str(SCRATCH)]
 sys.path[:0] = [str(HERE), str(HERE.parent / "app")]
-import check  # noqa: E402
+import made  # noqa: E402
 import window  # noqa: E402
 
 HOME = SCRATCH / "home"
 FAKES = SCRATCH / "fakes"
 RECORDS, SHORTS = HOME / "Projects/shorts/records", HOME / "Music/fcb-rig/shorts"
-SONG = check.SONG
+SONG = "made-up-song"
+REPO = HERE.parents[2]
+STAND_INS = {
+    "pgrep": "#!/bin/sh\ntest -e \"$HOME/live\" && echo '7 rigd run config.json'\n",
+    "notify-send": "#!/bin/sh\n",
+    "systemd-run": "#!/bin/sh\nexit 1\n",  # so a worker is a plain process of its own
+    "claude": "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 1\necho '{\"name\": \"Solo\", \"first_note\": 12.5, \"end\": 20, \"bpm\": 120}' > result.json\n",
+    "uv": """#!/bin/sh
+[ -e "$HOME/break" ] && { echo 'no memory left' >&2; exit 4; }
+i=0; while [ $i -lt 16 ]; do printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2; sleep 0.5; i=$((i + 1)); done
+while [ "$1" != -o ]; do shift; done
+d="$2/htdemucs_6s/$(basename "$3" .flac)"; mkdir -p "$d"
+for s in drums bass other vocals guitar piano; do cp "$HOME/stem.wav" "$d/$s.wav"; done
+""",
+}
 plain_env = window.clean
 
 
@@ -34,7 +48,7 @@ def clean(**more):
 
 
 def ask(do, **more):
-    r = subprocess.run([str(APP), "songs", "one", str(check.REPO), json.dumps({"do": do, **more})], env=clean(SHORTS_NO_WORKER="1"), capture_output=True, text=True, check=True)
+    r = subprocess.run([str(APP), "songs", "one", str(REPO), json.dumps({"do": do, **more})], env=clean(SHORTS_NO_WORKER="1"), capture_output=True, text=True, check=True)
     r = json.loads(r.stdout)
     assert not r["error"], r
     return r
@@ -66,7 +80,7 @@ def main():
     window.clean = clean
     with window.Desk() as desk:
         FAKES.mkdir()
-        for name, text in check.FAKES.items():
+        for name, text in STAND_INS.items():
             (FAKES / name).write_text(text)
             (FAKES / name).chmod(0o755)
         for f, note, extra in ((HOME / "in.flac", 196, ["-metadata", "title=Made-up Song", "-metadata", "artist=Nobody"]), (HOME / "stem.wav", 220, ["-ac", "2"])):
@@ -203,8 +217,7 @@ def jobs(desk, m):
     # its beats and the song's notes, as the analysis would have found them
     sec = json.loads((SHORTS / "section.json").read_text())
     beats = [round(12.5 + 0.5 * i, 3) for i in range(16)]
-    import practice_coach
-    f = practice_coach._grid_file(sec, SHORTS / "grids")
+    f = made.grid_file(sec, SHORTS / "grids")
     f.parent.mkdir(exist_ok=True)
     f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": 12.5, "steady": True}))
     stems = RECORDS / "stems" / SONG

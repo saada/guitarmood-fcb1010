@@ -410,7 +410,7 @@ pub fn auth(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.P
     let j = pyjson.Json.new()
     let st = auth_state(mut j, p)
     if !j.keys(st).is_empty() { return say("TONE3000: the sign-in expired: GuitarMood -> VIBE -> Connect TONE3000")? }
-    say("TONE3000: not signed in: only cached captures can be used (`tone3000.py cached`). GuitarMood -> VIBE -> Connect TONE3000 enables downloads.")?
+    say("TONE3000: not signed in: only cached captures can be used (`guitarmood tone3000 cached`). GuitarMood -> VIBE -> Connect TONE3000 enables downloads.")?
 }
 
 /// A time of day here, as 2026-01-31 09:05.

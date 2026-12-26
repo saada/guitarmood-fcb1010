@@ -1,5 +1,7 @@
 # Moving the rig to Blood
 
+**Done on `blood-switch`:** the old programs named here are under the tag `old-python` (blood-last-python.md). What follows is the port's record.
+
 The owner wants the rig in [Blood](https://github.com/anomalyco/blood), with no Python and, soon after, no Rust,
 because fast compiles matter to them. This file has the facts, the gaps, and the order of work.
 

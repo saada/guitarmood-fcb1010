@@ -7,28 +7,28 @@ entries in experiments/README.md (D32, D35, D38, D41 show the method) before you
 1. Research the record: the guitarist's guitar, pickups, amp (channel/settings), cab, mics, pedals,
    delay/reverb, tuning, tempo. Cite every source URL in the preset's `sources`. Say what is
    documented, reported or inferred (the `record` field's `sure` values). Don't invent settings.
-2. Captures: `uv run tone3000.py cached <words>` lists the captures already downloaded (usable now);
-   `uv run tone3000.py search <words>` and `uv run tone3000.py models <tone_id>` browse the catalog.
-   New downloads only work if `uv run tone3000.py auth` says signed in; if a download fails (403 /
+2. Captures: `guitarmood tone3000 cached <words>` lists the captures already downloaded (usable now);
+   `guitarmood tone3000 search <words>` and `guitarmood tone3000 models <tone_id>` browse the catalog.
+   New downloads only work if `guitarmood tone3000 auth` says signed in; if a download fails (403 /
    PermissionError), use the best cached capture instead and say so in the notes.
 3. Write rigs/NN-<slug>.json: the next PCs after the last rigs/*.json file, no gaps (the generated
-   Maiden Harmony moves to after the last file; `test_pcs_run_without_gaps` checks). Fill `reference`,
+   Maiden Harmony moves to after the last file). Fill `reference`,
    `rig`, `sources`, `notes`, `voicing` (the record's pickup, rigs/README.md "Voicing"), `record`
    (last key) and the slots in the fixed order (boost, drive, amp, cab), and `fx` (delay, reverb,
    chorus, double and the `lead` scene: rigs/README.md "The effects"; never an echo or ambience block). Add the
    preset(s) to rigs/albums/index.json (artist, album, year, type) so the cover shows.
    For an album preset: rhythm at load, LEAD = slot 1's lead pedal (off) + `fx.lead`, DELAY = `fx.delay`, exactly as rigs/34-images-and-words.json and rigs/36-train-of-thought.json do.
-4. Place it on the board in rig.py: a song or album goes on an empty SW1-SW5 of the bank that fits it
+4. Place it on the board in blood/pedal/tables.blood: a song or album goes on an empty SW1-SW5 of the bank that fits it
    best (or a new bank); a new bank takes the next free bank number (an FCB1010 has 0-9) with a
-   BANK_NAMES title, its toggles row (BANK_TOGGLES, like the album banks' LEAD/DELAY row when it holds
-   album presets) and a display name + tagline in guitarmood/src/guitarmood/bank_names.json keyed by
+   title, its toggles row (like the album banks' LEAD/DELAY row when it holds
+   album presets) and a display name + tagline in blood/app/files/bank_names.json keyed by
    that title. Never move or renumber existing banks or presets.
 5. Measure, then claim: level with rigsim --exact (experiments/level_loop.py): gain presets -14 LUFS,
    cleans -15, LEAD about +2.5 to +3 dB; check the house wet ratio (experiments/verb_ratio.py), the house delay level
    (experiments/echo_ratio.py: every delay's repeats at or under Back in Black's) and the callback cost (experiments/callback_cost.py). Run every render at `nice -n 19` with at most 2 jobs.
    Add a short lab notebook entry (the next D number) with the numbers and what was not measured.
-6. Check: `uv run tone3000.py check`, `uv run rig.py syx /tmp/vibe-check.syx`, `uv run tone3000.py docs`,
-   `cd guitarmood && uv run pytest -q`. Fix what fails.
+6. Check: `guitarmood tone3000 check`, `blood/check-board` (your board), `guitarmood tone3000 docs`,
+   `blood/check-all`. Fix what fails.
 7. Commit on this branch (commit messages end with "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"),
    `git push -u origin HEAD`, and `gh pr create` (ready for review; the body ends with
    "🤖 Generated with [Claude Code](https://claude.com/claude-code)"). Do not merge: the owner installs it.
@@ -42,7 +42,7 @@ Never commit audio (WAV/FLAC/MP3) or other large binaries: renders and auditions
 scripts are what goes in the repo. Take the next free D number by reading experiments/README.md on
 origin/main right before you write the entry.
 
-Hard rules: the owner's rig may be live. Never run `tone3000.py build`, `qtractor_rig.py`, anything that
+Hard rules: the owner's rig may be live. Never run `guitarmood tone3000 build`, `guitarmood rig` but for `show`, `verify` and `syx`, anything that
 writes ~/.config/TONE3000 or ~/Music/fcb-rig/rig.qtr, sends MIDI or opens audio devices. Never print
 or log TONE3000 tokens. Leave nothing running. If the request can't be done well (no capture comes
 close, no information exists), say so in the summary rather than shipping something bad.

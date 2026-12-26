@@ -1,20 +1,25 @@
 #!/bin/bash
-# blood/rehearse-switch [APP]: the switch from the Python GuitarMood to Blood's, and the way back, on made-up state (golden/app/rehearse.py).
+# blood/rehearse-switch OLD [APP]: the switch from the Python GuitarMood to this one, and the way back, on made-up state (golden/app/rehearse.py).
+# OLD is a checkout of the tag old-python (docs/blood-trial.md, "The way back, made ready").
 #
 # The Python writes a week of state, Blood opens it, shows it and adds to it, and the Python opens it again. It lists every file that differs after
 # each step and ends with 1 if anything was lost. About a minute, and two more to build the app when no APP is given. It never touches the real home,
 # the rig, the pedal or the network, and it won't start beside a live rig. The pictures stay in the folder it names at the end.
 set -eu
+old=$(realpath "${1:?rehearse-switch OLD [APP]: OLD is a checkout of the tag old-python}")
+[ -f "$old/practice.py" ] || { echo "$old has no practice.py: it isn't a checkout of old-python" >&2; exit 1; }
+app=${2:+$(realpath "$2")}
 cd "$(dirname "$(realpath "$0")")"
 if pgrep -ax 'rigd|qtractor' | grep -q ' run \|qtractor'; then echo "The rig is live: not now" >&2; exit 1; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/rehearse-switch-XXXXXX")
-app=${1:+$(realpath "$1")}
 if [ -z "$app" ]; then
     app=$work/guitarmood
     ./build-app "$app" >"$work/build.txt" 2>&1 || { tail -20 "$work/build.txt" >&2; exit 1; }
 fi
 code=0
 mkdir "$work/run"
-nice -n 19 uv run --offline -q --project ../guitarmood --with alsa-midi python golden/app/rehearse.py "$app" "$app-guard" "$work/run" || code=$?
+# PYTHON: another one that has GuitarMood's packages and alsa-midi, instead of uv's
+if [ -n "${PYTHON:-}" ]; then run=("$PYTHON"); else run=(uv run --offline -q --project "$old/guitarmood" --with alsa-midi python); fi
+nice -n 19 "${run[@]}" golden/app/rehearse.py "$app" "$app-guard" "$work/run" "$old" || code=$?
 echo "pictures: $work/run"
 exit $code

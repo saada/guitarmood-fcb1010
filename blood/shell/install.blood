@@ -9,6 +9,7 @@ pub const HYPR: str = ".config/hypr/hyprland.lua"
 /// Run after a change, with the applications folder.
 pub const REFRESH: str = "update-desktop-database"
 
+/// As the first GuitarMood wrote it, so its block is found.
 const BEGIN: str = "-- GuitarMood (begin): managed by `uv run guitarmood install`"
 const END: str = "-- GuitarMood (end)"
 const RULES: str = r#"
@@ -17,7 +18,7 @@ o.window("^(org\\.rncbc\\.qtractor|qtractor)$", { workspace = "special:rig silen
 o.bind("SUPER + CTRL + G", "Show the rig's Qtractor", hl.dsp.workspace.toggle_special("rig"))
 "#
 
-/// Today's program: uv runs the checkout's Python. This one's own path takes its place when it replaces it.
+/// The first GuitarMood's command line, in Python: a launcher that still says it isn't this program's.
 pub fn python_launch(uv: str, project: str) -> str { "$uv run --project $project guitarmood" }
 
 /// `launch` is a command line. An open window is brought forward, so a second launch never starts a second rig.

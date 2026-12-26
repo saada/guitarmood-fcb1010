@@ -66,11 +66,11 @@ pub fn up_plan(f: UpFacts) -> Vec<str> {
     let other: Host = if f.rigd { .Qtractor } else { .Rigd }
     let out: Vec<str> = []
     if f.other_running {
-        out.push("exit ${other.process()} is running too (the rig's host is ${host.process()} now): close it first, or `qtractor_rig.py host ${other.process()}` to keep it")
+        out.push("exit ${other.process()} is running too (the rig's host is ${host.process()} now): close it first, or `guitarmood rig host ${other.process()}` to keep it")
         return out
     }
     if f.own_running {
-        out.push("exit ${host.name()} is running — `qtractor_rig.py down` first (it rewrites its config).")
+        out.push("exit ${host.name()} is running — `guitarmood rig down` first (it rewrites its config).")
         return out
     }
     for step in ["build the tails", "check the presets", "write the session"] { out.push("do $step") }

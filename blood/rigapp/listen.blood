@@ -96,7 +96,7 @@ pub fn on(mut l: Listener, m: Msg) -> Vec<Do> {
         },
         .Router { there } => {
             if !l.watching { return [] }
-            [.RouterState { up: there, why: if there { "" } else { "no FCB router is running: start the rig (qtractor_rig.py up)" } }, .WatchAfter(WATCH_MS)]
+            [.RouterState { up: there, why: if there { "" } else { "no FCB router is running: start the rig (guitarmood rig up)" } }, .WatchAfter(WATCH_MS)]
         },
         .Watch => if l.watching { [.LookForRouter] } else { [] },
         .Stop => {

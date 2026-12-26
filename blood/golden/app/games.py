@@ -11,13 +11,11 @@ import time
 import window
 from window import SCRATCH, Desk, Mood, ok
 import gig_world
+import made
 import life  # window.py found it
 from alsa_midi import ProgramChangeEvent
 
-sys.path.insert(0, str(window.BLOOD.parent / "guitarmood/src/guitarmood"))
-import minigames  # noqa: E402
-
-STOP_AT = [b for b in minigames.beat_plan(75.0) if not b["count"]][23]["t"] + 0.3
+STOP_AT = made.pocket(75.0)[23] + 0.3
 
 
 def main():
@@ -36,7 +34,7 @@ def main():
             scores.parent.mkdir(parents=True, exist_ok=True)
             scores.write_text(json.dumps({"best": {"hunt": {"score": 1, "key": "hunt"}}, "mine": 1}, indent=1))
             find = lambda: next(iter(list(c.dir.glob("fcb-games-*.sock")) + list(window.RUN.glob("fcb-games-*.sock"))))
-            ears = gig_world.Ears(c.dir / "judge.sock", gig_world.strokes(minigames.beat_plan(75.0)), find, sweep=True)
+            ears = gig_world.Ears(c.dir / "judge.sock", gig_world.strokes(made.pocket(75.0)), find, sweep=True)
             m = Mood(desk, "games", f"look={sys.argv[4] if len(sys.argv) > 4 else 'forge'}", "made-up=0", case=c)
             ok("the rig is live", m.until("rig live", 15), m.at())
             ok("the pedal is up", m.until("pedal true", 8), m.at())

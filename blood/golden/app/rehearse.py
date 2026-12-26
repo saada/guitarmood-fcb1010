@@ -1,9 +1,11 @@
-"""One rehearsal of the switch, and of the way back. Today's Python writes a week of made-up state, the window opens on it, shows it and adds to it,
+"""One rehearsal of the switch, and of the way back. The old Python writes a week of made-up state, the window opens on it, shows it and adds to it,
 and then the Python opens it again. After each step every file is compared with how it was: nothing may be lost, and each file that differs is listed.
 
-    python golden/app/rehearse.py APP GUARD SCRATCH      (as window.py; blood/rehearse-switch runs it. Under three minutes)
+    python golden/app/rehearse.py APP GUARD SCRATCH OLD      (as window.py; blood/rehearse-switch runs it. Under three minutes)
 
-It works in a home of its own in /dev/shm with a copy of the repo's committed files and made-up songs, guitars and presets. The rig, the pedal and
+OLD is a checkout of the tag old-python: the way back goes through it, as docs/blood-trial.md says.
+
+It works in a home of its own in /dev/shm with copies of both checkouts' committed files and made-up songs, guitars and presets. The rig, the pedal and
 systemd are window.py's stand-ins, the display is private, the sound goes nowhere, and the Python has no network.
 """
 
@@ -14,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+OLD_SOURCE = Path(sys.argv.pop(4)).resolve()
 import window
 from window import BLOOD, SCRATCH, Desk, Mood, ok
 import gig_world
@@ -24,7 +27,7 @@ APP = str(window.APP)
 PLACES = (".config/guitarmood", ".local/state/guitarmood", "Music/fcb-rig/shorts", "Projects/shorts/records")
 # worked out from the other files, and made again when it's gone
 MADE = ("/grids/", "/clicks/", "covers/songs/", "/peaks/", "/stems/", "/backing/", "highway.json", "/.lock", "/backing-queue/")
-REPO = None
+REPO = OLD = None
 
 
 def files(home):
@@ -87,7 +90,7 @@ def python(c, *args, env=None):
 
 
 def half(c, what):
-    out = python(c, BLOOD / "golden/app/rehearse_python.py", what, REPO)
+    out = python(c, BLOOD / "golden/app/rehearse_python.py", what, OLD)
     return json.loads(out.splitlines()[-1]) if what == "read" else None
 
 
@@ -95,7 +98,7 @@ def python_app(c, panel):
     """The real Python GuitarMood, offscreen and without a rig, opened on a page and closed."""
     shot = SCRATCH / f"python-{panel or 'board'}-{int(time.time())}.png"
     python(c, "-c", "import sys; from guitarmood.app import main; sys.exit(main())", env={
-        "PYTHONPATH": f"{REPO}/guitarmood/src:{REPO}", "QT_QPA_PLATFORM": "offscreen", "GUITARMOOD_NO_RIG": "1", "GUITARMOOD_MIDI_SOURCE": f"cat {REPO}/guitarmood/tests/fixtures/fcb-live.log",
+        "PYTHONPATH": f"{OLD}/guitarmood/src:{OLD}", "QT_QPA_PLATFORM": "offscreen", "GUITARMOOD_NO_RIG": "1", "GUITARMOOD_MIDI_SOURCE": f"cat {OLD}/guitarmood/tests/fixtures/fcb-live.log",
         "GUITARMOOD_PANEL": panel, "GUITARMOOD_SNAPSHOT": f"{shot},1200x700", "GUITARMOOD_SILENCE": "0", "XDG_RUNTIME_DIR": str(window.RUN)})
     ok(f"the Python GuitarMood opens on {panel or 'the board'}", shot.exists())
 
@@ -222,16 +225,17 @@ def switched(desk, c, python_entry):
 
 
 def main():
-    global REPO
+    global REPO, OLD
     was = window.session()
     with Desk() as desk:
         c = life.Case("rehearse")
         window.plug(c)
         try:
-            REPO = c.dir / "repo"
-            REPO.mkdir()
-            tar = subprocess.run(["git", "-C", str(BLOOD.parent), "archive", "HEAD", "--", ".", ":!experiments", ":!blood", ":!docs"], capture_output=True, check=True).stdout
-            subprocess.run(["tar", "-x", "-C", str(REPO)], input=tar, check=True)
+            REPO, OLD = c.dir / "repo", c.dir / "old-python"
+            for source, to, leave in ((BLOOD.parent, REPO, []), (OLD_SOURCE, OLD, [":!blood"])):
+                to.mkdir()
+                tar = subprocess.run(["git", "-C", str(source), "archive", "HEAD", "--", ".", ":!experiments", ":!docs", *leave], capture_output=True, check=True).stdout
+                subprocess.run(["tar", "-x", "-C", str(to)], input=tar, check=True)
             window.laptop(c)
             c.env |= {"RIG_REPO": str(REPO), "RIG_QUANTUM": "128", "SHORTS_CAPTURE": f"{sys.executable} {window.HERE}/recorder.py {c.dir}/recorded"}
             gig_world.quiet_mpv(c.dir / "bin")
@@ -268,8 +272,8 @@ def main():
             compare("Blood adds", one, two, {f"{kept}/take.json": (".keeper",), "/keeper": ("",), "guitars/active": ("",), "practice-state.json": (".speeds", ".latency", ".trainer"), "practice-plan.json": (".step", ".acc", ".since", ".saved_at", ".log", ".up", ".wraps", ".take", ".drilled", ".state", ".ended"), "shorts/section.json": ("",)})
 
             # the way back
-            blood(c, "install", "--python")
-            ok("install --python: the launcher's files are the Python's again, byte for byte", launcher(c) == python_entry, launcher(c))
+            half(c, "install")
+            ok("the old install: the launcher's files are the Python's again, byte for byte", launcher(c) == python_entry, launcher(c))
             for panel in ("", "progress", "history"):
                 python_app(c, panel)
             compare("the Python opens it again", two, files(c.dir), {})

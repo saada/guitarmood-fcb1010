@@ -1,5 +1,5 @@
-"""How far a Short's pictures are from its sound: made-up sessions whose truth is known to the millisecond, made into Shorts by the Python and by
-Blood, and read back off the finished Shorts.
+"""How far a Short's pictures are from its sound: made-up sessions whose truth is known to the millisecond, made into Shorts
+and read back off the finished Shorts.
 
     python sync.py FILM-PROGRAM WORK [short|long [FROM:TO]]      (short: ten Takes of 10 s; long: four of 59 s, as long as a Short can be, half a minute each)
 
@@ -11,7 +11,6 @@ Short has 60 pictures a second, so half of one, 8.3 ms, can't be avoided for any
 at a moment between two it's up to that much older: half its own frame, 16.7 ms, either side of the middle.
 """
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -21,15 +20,14 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[3]
-sys.path[:0] = [str(HERE), str(REPO)]
+sys.path.insert(0, str(HERE))
 import clips  # noqa: E402
 
 FILM, WORK = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 RATE, FPS, BITS, LIMIT = 48000, 60, 16, 1000 / 60
 CUE, LEAD = 2.0, 0.25
 R = np.random.default_rng(20)
-ENV = {"PATH": "/usr/bin", "SHORTS_NO_WORKER": "1", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8", "PYTHONPATH": os.environ.get("PYTHONPATH", "")}
+ENV = {"PATH": "/usr/bin", "SHORTS_NO_WORKER": "1", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
 CAMERAS = {"fretboard": ("ts", "fretboard"), "picking": ("ts", "picking"), "wide": ("mkv", "wide")}
 
 
@@ -75,7 +73,7 @@ def camera(path, heard, seconds, late, ppm, fps, sound_after, picture_after):
 
 def session(k, seconds, cams):
     """One Take in a HOME: its rig's sound, its Record and its cameras. -> (HOME, Take)"""
-    at = WORK / f"python-{k}"
+    at = WORK / f"blood-{k}"
     shutil.rmtree(at, ignore_errors=True)
     shorts, records = at / "Music/fcb-rig/shorts", at / "Projects/shorts/records"
     d = shorts / f"takes/time-{k}/20260101-000000"
@@ -105,24 +103,29 @@ def session(k, seconds, cams):
     (shorts / "angles.json").write_text(json.dumps(specs))
     (d / "take.json").write_text(json.dumps({"take": 1, "section": section, "recorded": "2026-01-01 00:00:00", "audio": sorted(x.name for x in d.glob("*.wav")),
                                              "angles": {n: f"{n}.{CAMERAS[n][0]}" for n in cams}, "dropped": [], "keeper": True, "short": {"tab": "off"}}, indent=1))
-    bl = WORK / f"blood-{k}"
-    shutil.rmtree(bl, ignore_errors=True)
-    shutil.copytree(at, bl)
-    for f in bl.rglob("*.json"):
-        f.write_text(f.read_text().replace(str(at), str(bl)))
-    b = bl / "Music/fcb-rig/shorts"
-    (bl / ".config/guitarmood/film-place.json").write_text(json.dumps({"shorts": str(b), "records": str(bl / "Projects/shorts/records"), "cache": str(bl / ".cache"), "trash": str(bl / ".local/share/Trash"),
+    (at / ".config/guitarmood/film-place.json").write_text(json.dumps({"shorts": str(shorts), "records": str(records), "cache": str(at / ".cache"), "trash": str(at / ".local/share/Trash"),
                                                                        "wide": 108, "high": 192, "kind": "x264", "silent_ok": True}))
-    return (at, d), (bl, b / d.relative_to(shorts))
+    return at, d
 
 
-PYTHON = "import sys, json\nfrom pathlib import Path\nsys.path.insert(0, %r)\nimport render\nrender.SIZE, render.ENCODER, render.check_short = (108, 192), 'x264', lambda *a, **k: {}\nrender.render(Path(sys.argv[1]), rig_live=lambda: False)\n" % str(REPO)
+def decode(path, start=0.0, duration=None):
+    """A file's sound, mono, as f32."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *(["-ss", f"{start:.6f}"] if start > 0 else []), "-i", str(path), *(["-t", f"{duration:.6f}"] if duration else []), "-vn", "-map", "0:a:0", "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"],
+                       capture_output=True, check=True, timeout=100)
+    return np.frombuffer(r.stdout, "<f4").astype(float)
 
 
-def python(home, d):
-    r = subprocess.run(["nice", "-n", "19", sys.executable, "-c", PYTHON, str(d)], env=ENV | {"HOME": str(home), "SHORTS_RECORDS": str(home / "Projects/shorts/records")}, capture_output=True, text=True, timeout=100)
-    if r.returncode:
-        sys.exit(r.stderr[-1500:])
+def later(sig, ref, most):
+    """How much later `ref`'s sound is in `sig`, in s."""
+    n = 1 << (len(sig) + len(ref) - 1).bit_length()
+    x = np.fft.rfft(sig - sig.mean(), n) * np.conj(np.fft.rfft(ref - ref.mean(), n))
+    c = np.fft.irfft(x / (np.abs(x) ** 0.8 + 1e-12), n)
+    m = int(most * RATE)
+    c = np.concatenate([c[-m:], c[:m + 1]])
+    i = int(np.argmax(c))
+    if 0 < i < len(c) - 1 and (d := c[i - 1] - 2 * c[i] + c[i + 1]):
+        return (i - m + 0.5 * (c[i - 1] - c[i + 1]) / d) / RATE
+    return (i - m) / RATE
 
 
 def blood(home, d):
@@ -153,12 +156,11 @@ def errors(d):
         for n in range(a + 1, min(b, len(says))):
             if says[n] != says[n - 1] and says[n] > 0:
                 out.setdefault(c["angle"], []).append((start + c["src"] + (n - a) / FPS - says[n]) * 1000)
-    import render
-    got = render.decode(d / "short.mp4", 0, None, 1)[:, 0]
+    got = decode(d / "short.mp4")
     c = max(rep["cuts"], key=lambda c: c["end"] - c["start"])
     i, n = round(c["start"] * RATE), round(min(c["end"] - c["start"], 6) * RATE)
-    rig = render.decode(d / "rig-Rig_Print-1.wav", start + c["src"], n / RATE, 1)[:, 0]
-    return out, render.xcorr(got[i:i + n], rig, RATE, 0.2)[0] * 1000, rep
+    rig = decode(d / "rig-Rig_Print-1.wav", start + c["src"], n / RATE)
+    return out, later(got[i:i + n], rig, 0.2) * 1000, rep
 
 
 def cases(what):
@@ -172,36 +174,32 @@ def cases(what):
 
 
 def main():
-    from concurrent.futures import ThreadPoolExecutor
     WORK.mkdir(parents=True, exist_ok=True)
     wrong = 0
     worst = {}
     some = slice(*map(int, sys.argv[4].split(":"))) if len(sys.argv) > 4 else slice(None)
     for k, seconds, cams in list(cases(sys.argv[3] if len(sys.argv) > 3 else "short"))[some]:
-        py, bl = session(k, seconds, cams)
-        with ThreadPoolExecutor(2) as two:
-            list(two.map(lambda f: f[0](*f[1]), ((python, py), (blood, bl))))
-        for who, (_, d) in (("Python", py), ("Blood", bl)):
-            err, sound, rep = errors(d)
-            line = []
-            for name, how in cams.items():
-                a = rep["angles"][name]
-                # the first picture of the very file says when it was taken, whichever of them the Short shows
-                file = told(d / f"{name}.{CAMERAS[name][0]}")
-                i = int(np.argmax(file > 0))
-                placed = (a["offset"] + a["video_start"] + np.array([i, len(file) - 1]) / how["fps"] - file[[i, -1]]) * 1000
-                e = np.array(err.get(name, [])) - sound  # against what is heard
-                most = max(np.abs(placed).max(), np.abs(e).max() if len(e) else 0)
-                worst[who, name] = max(worst.get((who, name), 0), most)
-                bad = most > LIMIT or a["method"] != "audio"
-                wrong += bad and who == "Blood"
-                line.append(f"{name} {how['fps']} fps {how['ppm']:+} ppm: placed {placed[0]:+.1f}..{placed[1]:+.1f}" + (f", shown {e.min():+.1f}..{e.max():+.1f} (mean {e.mean():+.1f}) of {len(e)}" if len(e) else ", not shown")
-                            + f", padding {a['video_start'] * 1000:.1f}, sure {a['confidence']}" + (" WRONG" if bad else ""))
-            wrong += abs(sound) > 3 and who == "Blood"
-            print(f"{k} {who}: sound {sound:+.2f} ms\n   " + "\n   ".join(line), flush=True)
-        for h, _ in (py, bl):
-            shutil.rmtree(h)
-    print("the worst, ms:", {f"{a} {b}": round(float(v), 1) for (a, b), v in worst.items()})
+        h, d = session(k, seconds, cams)
+        blood(h, d)
+        err, sound, rep = errors(d)
+        line = []
+        for name, how in cams.items():
+            a = rep["angles"][name]
+            # the first picture of the very file says when it was taken, whichever of them the Short shows
+            file = told(d / f"{name}.{CAMERAS[name][0]}")
+            i = int(np.argmax(file > 0))
+            placed = (a["offset"] + a["video_start"] + np.array([i, len(file) - 1]) / how["fps"] - file[[i, -1]]) * 1000
+            e = np.array(err.get(name, [])) - sound  # against what is heard
+            most = max(np.abs(placed).max(), np.abs(e).max() if len(e) else 0)
+            worst[name] = max(worst.get(name, 0), most)
+            bad = most > LIMIT or a["method"] != "audio"
+            wrong += bad
+            line.append(f"{name} {how['fps']} fps {how['ppm']:+} ppm: placed {placed[0]:+.1f}..{placed[1]:+.1f}" + (f", shown {e.min():+.1f}..{e.max():+.1f} (mean {e.mean():+.1f}) of {len(e)}" if len(e) else ", not shown")
+                        + f", padding {a['video_start'] * 1000:.1f}, sure {a['confidence']}" + (" WRONG" if bad else ""))
+        wrong += abs(sound) > 3
+        print(f"{k}: sound {sound:+.2f} ms\n   " + "\n   ".join(line), flush=True)
+        shutil.rmtree(h)
+    print("the worst, ms:", {k: round(float(v), 1) for k, v in worst.items()})
     print(f"{wrong} wrong")
     return 1 if wrong else 0
 

@@ -26,7 +26,7 @@ priv fn sounds(p: Place) -> str needs { std.sys.Fs } fails { No } {
         for s in pedal.SONGS { songs.push(s.clone()) }
         let titles: Vec<str> = []
         for t in TITLES { titles.push(t.clone()) }
-        let b = rigapp.board.Board.new(pedal.Board.new(move songs, infos, [])?, move rigs, titles, read("${p.repo}/guitarmood/src/guitarmood/bank_names.json"))
+        let b = rigapp.board.Board.new(pedal.Board.new(move songs, infos, [])?, move rigs, titles, read("${p.repo}/blood/app/files/bank_names.json"))
         let recipes = b.layout.recipes(std.sys.Fs.read_text("${p.repo}/rigs/songs.csv")?)?
         "{\"found\": ${std.json.encode(b.index(records(p.repo), recipes))}}"
     } catch {
