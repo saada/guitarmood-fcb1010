@@ -25,7 +25,7 @@ APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
 sys.argv = [sys.argv[0], str(APP), str(GUARD), str(APP)]  # as life.py reads them: SIDE GUARD ROUTER
 sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
 import life  # noqa: E402
-from alsa_midi import ProgramChangeEvent  # noqa: E402
+from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -265,6 +265,18 @@ def rig(desk, result):
         ok("the board follows the pedal", m.until("bank 2 | plays ", 3) and "plays  |" not in m.at(), m.at())
         time.sleep(0.4)
         desk.picture("board-live")
+        # SW10: the tuner hears the rig's ears, and stops hearing them when it's off
+        c.client.event_output(ControlChangeEvent(channel=15, param=106, value=2), port=c.port)
+        c.client.drain_output()
+        ok("SW10 shows the tuner", m.until("at tuner |", 3), m.at())
+        time.sleep(1.0)
+        desk.picture("tuner")
+        ok("it listens to the rig", "a tuner listens" in c.log())
+        c.client.event_output(ControlChangeEvent(channel=15, param=106, value=2), port=c.port)
+        c.client.drain_output()
+        ok("SW10 again shows the board", m.until("at play |", 3), m.at())
+        time.sleep(0.5)
+        ok("and it doesn't listen any more", "the tuner left" in c.log())
         result["memory of GuitarMood, MB"] = m.memory()
         result["programs while it plays"] = len(left(c))
         desk.tell("[app_id=guitarmood] kill")

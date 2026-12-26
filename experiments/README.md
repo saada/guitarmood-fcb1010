@@ -8234,9 +8234,26 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
 - **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.
 
+## D134 — The Octaver's first switch-on can be a +122 dBFS burst, and the limiter lets +39 dBFS of it out; rigd now plays it in on silence, and mutes such a block
+
+*Data:* `octaver-spike.csv`. *Code:* `run_in` and `mute_if_wild` in `rig-host/src/lv2.rs`, and `bus_process`.
+
+- **Question:** one offline render with the Octaver peaked at +122 dBFS. Is it real, where does it come from, and would it reach the speakers?
+- **Method:** `rigd render` of the heavy instance (48 kHz, 512-frame blocks, made-up guitar), Octaver switched on by CC 106 at 0.5 s, many times. Then the plugin (guitarix 0.47.0's gx_detune) alone in a small C host, and rigd again with only the plugin's own object (421,840 bytes) filled with a chosen byte.
+- **Result, the cause:** 3 plain renders of 20 spiked. Alone, with no rigd around it, the plugin does the same: one value in its object, within bytes 291,968-291,984, is never set. With the object zeroed 0 of 10 spiked, with 0x7E or 0xFF 5 of 5. It lasts 511 samples, only at the first switch-on after a start; 19 more switch-ons in the same run were clean.
+- **Result, the speakers:** through the high cut, the effects, the volume and the limiter, 39.4 dBFS came out for about 1 ms, although the limiter's ceiling is -1 dBFS. A sound card clips that to a full-scale click. The plugin alone also gave NaN (fill 0xFF); after the high cut nothing was NaN.
+- **The fix, a run-in:** the bad value is only in the first 511 samples ever played. So rigd plays the Octaver 8192 samples of silence when it loads, for nobody, off the audio thread, then puts it back as configured. That takes under 1 ms a side. Only gx_detune gets this: no other plugin was checked for it.
+- **The guard behind it, for any plugin:** a block that holds NaN, infinity or 16 (+24 dBFS) or more is silenced after each plugin, before the effects and at the rig's output. Alone it isn't enough: memory of 0x44 makes a peak of 4, which it lets through.
+- **Result, the run-in:** the limit, set first, was -100 dBFS between the first block and a zeroed plugin's. Nine byte patterns, blocks of 64, 128, 512 and 1024, on by MIDI or from the start, three switch-ons with a song change between: 0.0 in every one. Silence in gives silence out. Without the run-in the test fails, with the guard still there.
+- **What "zeroed" had to mean:** a zeroed plugin fades in from 0 the first time, and keeps its phases from one switch-on to the next. So the reference is a zeroed one that was switched on once before, on silence.
+- **After the first block** two instances can be -78 dBFS apart. gx_detune lets FFTW choose its FFT by a stopwatch (`FFTW_MEASURE`): with that choice pinned, all 36 cases are 0.0. The test allows -60 there, a limit set after seeing this.
+- **Result, the whole rig** (peak dBFS, 0.498 to 0.512 s, memory of 0x00, 0x44, 0x45, 0x7E, 0xFF): before -8.8, -5.7, -1.0, 39.4, 39.4; now -10.3, -10.3, -10.3, -10.3, -10.3. Six presets with changes and the Octaver off: 0 of 2,064,000 samples different.
+- **The whammy** doesn't use gx_detune any more: it is SpliceShifter (commit 225874c), so this never touched it. The Octaver is the rig's only gx_detune.
+- **Not measured:** the live rig, a real sound card, the owner's actual quantum, how often it happened live.
+
 ## D135 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
 
-*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py}`.
+*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py,fallback.sh,endure.sh,endure.py}`.
 
 - **Question:** does the whole live rig work with every audio thread owning its Blood chain, and is it the same rig?
 - **Method:** in a sandbox with an empty home, no sign-in files, no network and no audio device, both programs hosted the real TONE3000 with cached captures. The same guitar file and MIDI, both counted in cycles of 1,024 frames, on a clock that waits for late clients (`FREEWHEEL`), because on the busy laptop both rigds missed cycles in real time.
@@ -8250,5 +8267,19 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   - *What the owner would notice:* the sound had stopped and a take was closed already. A crash notice may show, and state.json and ears.sock stay behind. `systemctl stop` doesn't start it again.
   - *Blood can't do it:* it sets no such callbacks, and never sets one to null.
   - *Proposed fix, not tried:* at the end of `run`, call libjack's `jack_deactivate` directly and `std::mem::forget` the clients, so their callbacks stay valid until the process ends.
-- **Real time: not measured.** At load 24 to 30 both lost most cycles, which says nothing about either. `quiet.sh` is ready: Rust, Blood, Blood, Rust, 18 s each after a warm-up, at the rig's realtime priority. Its limits, written before its first run: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. It refuses with the rig up or a load over 3. Only its refusal and its parts were tried so far, not the whole.
-- **Not proven:** real time, a sound card, the live rig, any of it by ear.
+- **Result, real time** (`quiet.sh`, a quiet laptop, no sound card): Rust, Blood, Blood, Rust, 18 s each, at the rig's realtime priority. Limits written before: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. Got 0 late in all four, 5.31 ms, 1.08 and 0.
+- **Result, where the 8 % is:** mostly which processor got the slowest amp. This laptop has fast and slow cores, and the same Rust rigd's clean amp took 2.7 ms in one run and 4.2 in the next. With both held to the slow cores (`CPUS=4-11`), one pair took 80.3 % of a core in Rust and 80.6 in Blood. A second pair was spoiled by other work on the machine. Two real savings: state.json's text is made only when something changed, and the helpers of the front and the bus wake once a second, not 100 times.
+- **Result, after those changes** (with D134's guard in both): 0 of 655,360 samples differ from a Rust run through the harmony, the Selector, the tuner, an effects knob, the whammy and a take, and all 11 states and the three take files are equal. Another Rust run in the same set differed from both by up to 0.5 from the harmony's first note, so Rust doesn't always repeat itself there.
+- **Result, `host blood` when Blood dies** (`fallback.sh`, both real programs, one config folder): after a clean stop Blood plays again. After a cycle that never ended its watchdog stopped it, and the next start was the Rust rigd. The same after a config it couldn't read. systemd itself was a stand-in in the tests.
+- **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
+
+## D136 — A slowed practice pass: Blood is inside Python's own spread
+
+*Code:* `blood/golden/learning/check_session.py` (`spread`; its rule was committed before the run). *Data:* `blood-slowed-pass.csv`.
+
+- **Question:** one live pass at 50 % came out 2 of 145 checks apart (65 and 63 extra sounds, one note 35 ms apart). Is that Blood, or two performances?
+- **Method:** six passes each of a made-up riff, Python and Blood in turn, on an audio server without devices. For each of five numbers, the gap between the two groups against all 924 ways to split the twelve; outside is p < 0.01.
+- **Result:** inside. Start of the recording p = 0.65, extra sounds 0.84, latency 0.74, score 0.27, the notes' lateness 0.35. Python's own passes differ by up to 21 ms in start, 6 extra sounds and 276 ms in latency.
+- **The note that was 35 ms apart** goes both ways on both sides (20.3 or -14.7 ms in Python, 20.3 or -14.5 in Blood). In both, it reads late when the recording starts at most 1956 ms before the first note, and early from 1961 ms: the 50 ms poll decides the cut, and the scorer then probably picks another onset.
+- **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
+- **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.

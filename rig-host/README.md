@@ -36,7 +36,12 @@ rigd is the rig's host since D87. `rig_host.py` decides: `RIG_HOST` in the envir
 `~/Music/fcb-rig/host`, else rigd. With the rig down (GuitarMood closed):
 ```
 uv run qtractor_rig.py host qtractor   # Qtractor hosts the session instead; host rigd (back); host (show)
+uv run qtractor_rig.py host blood      # rigd written in Blood (../blood/rigd, experiments D135); host rigd (back)
 ```
+`host blood` builds it first, and changes nothing if that fails. It keeps rigd's unit, process name, ports, state file and
+ears. The unit runs `blood-host.sh`, which leaves a note before each start. rigd removes it when it's asked to stop. If it's still there,
+the last run crashed, hung or never started, and the Rust rigd plays from then on, until a new Blood build or `host blood`
+again. `up` says which of the two came up.
 `qtractor_rig.py up/down/record/stop`, GuitarMood and the FCB router use the chosen host. `up` builds the
 session as before, writes rigd's config from it (`export.py`), rebuilds the binary if the source moved on,
 and starts the `rigd` user unit (`journalctl --user -u rigd`).

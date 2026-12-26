@@ -487,7 +487,8 @@ def api_download(model):
     url = model["model_url"] if "/api/v1/" in model["model_url"] else f"{API_V1}/models/{model['id']}"
     if not url.startswith("https://www.tone3000.com/"):
         raise PermissionError(f"refusing to send the TONE3000 token to {url.split('/')[2]}")
-    req = urllib.request.Request(url, headers={"authorization": "Bearer " + token})
+    req = urllib.request.Request(url)
+    req.add_unredirected_header("authorization", "Bearer " + token)  # a redirect (to a file host) must not carry the token
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = resp.read()
         kind = resp.headers.get_content_type()
@@ -1382,6 +1383,8 @@ def tone_csv_init(force=False):
     for rig in rigs:
         cells = []
         for col, v in tone_settings(rig).items():
+            if col in EQ_COLUMNS and any(pre_eq(b) for b in tone_targets(rig, col)):
+                v = None  # a voicing: it lives in the JSON, and apply_tone refuses a cell on top of it
             if isinstance(v, list):
                 print(f"{rig_stem(rig)} {col}: chains differ {v}, kept in the JSON")
                 v = None
