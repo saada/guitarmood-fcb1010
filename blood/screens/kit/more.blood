@@ -95,7 +95,7 @@ pub fn big<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, w: 
     if words == "" { return }
     let size = drawing.fit_px(chars(words), w, most * LINE + 1.0, most, t.ui.label, ADVANCE, LINE)
     let st = v.style(ui.Style { color: .Some(color(ink)), font: Ink { px: size, color: ink, bold: true, align: align }.font(), text_align: .Some(align) })
-    v.text_box(key, words, .Fill, .Hug, st)
+    v.text_box(key, drawing.joined(words), .Fill, .Hug, st)
 }
 
 /// A picture that fills `r` (an album cover), or a quiet square in its place until there is one.

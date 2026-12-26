@@ -110,6 +110,7 @@ pub fn GearRoom.hear(mut r: GearRoom, h: Heard, here: Here) -> Vec<Act> {
         }
         .Fired { key: "settle" } => r.on(.Settled, here),
         .Line { key, text } if key == r.link.key() => {
+            if midi_line(text) is .Some(a) { return [a] }
             if rig_line(text) is .Some(rig) { return [.Plays(rig)] }
             let a = std.json.decode<ToneSaid>(text) catch { _ => return [] }
             r.answer(a, here)

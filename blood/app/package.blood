@@ -31,6 +31,10 @@ Package {
         Dep { name: "practice" }
         Dep { name: "listen" }
         Dep { name: "listen.cli" }
+        Dep { name: "listen.studio" }
+        Dep { name: "presets.bench" }
+        Dep { name: "presets.sim" }
+        Dep { name: "remote.app" }
         Dep { name: "rigapp" }
         Dep { name: "rigwork", caps: [.Fs, .Clock, .Env, .Stdio] }
         Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }

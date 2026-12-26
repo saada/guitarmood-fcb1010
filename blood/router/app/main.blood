@@ -12,6 +12,8 @@ const USAGE: str = """
     --program PROGRAM    GuitarMood itself, whose `rig layout --songs` makes the layout instead: then the router also
                          sends each song's echo time and harmony after its preset, and SW10's mute
     --layout FILE        read the layout from a file instead
+    --state FILE         the host's state file. A host that comes back after a crash hears its preset, song, switches and knobs
+                         again as soon as this file has its new process (default: 1.5 s after its port is there)
     --own NAME           this ALSA client's name (default: FCB Router)
     --pedal NAME         the pedal's ALSA client (default: USB Midi)
     --rig NAME           the host's ALSA client (default: rigd; Qtractor for the fallback host)
@@ -25,6 +27,7 @@ struct Options {
     python: str = "python3"
     program: str = ""
     layout: str = ""
+    state: str = ""
     own: str = "FCB Router"
     pedal: str = "USB Midi"
     rig: str = "rigd"
@@ -55,6 +58,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadUsage } {
             "--python" => { o.python = v }
             "--program" => { o.program = v }
             "--layout" => { o.layout = v }
+            "--state" => { o.state = v }
             "--own" => { o.own = v }
             "--pedal" => { o.pedal = v }
             "--rig" => { o.rig = v }
@@ -115,16 +119,42 @@ priv fn listen(mut c: router.alsa.Client, mut pending: std.bytes.Bytes) -> bool
     true
 }
 
-priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
-    needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+/// How long a host that's back may take before it's told anyway, and how long without a state file.
+const BACK_S: f64 = 20.0
+const SETTLE_S: f64 = 1.5
+
+/// The process a state file names, "" for none.
+priv fn process_in(path: str) -> str needs { std.sys.Fs } {
+    let text = if path.is_empty() { "" } else { std.sys.Fs.read_text(path) ?? "" }
+    let cut = text.split_once("\"pid\":") ?? return ""
+    let rest = cut.after.trim()
+    let n: u64 = 0
+    while n < rest.len() && rest.byte(n) >= '0' && rest.byte(n) <= '9' { n += 1 }
+    rest[..n].clone()
+}
+
+/// A host that's back is told what it knew, once it's up. `known`: the process that was up last.
+priv fn catch_up(mut c: router.alsa.Client, state: str, mut known: str) needs { std.sys.Clock, std.sys.Fs, router.alsa.Alsa } fails { router.alsa.AlsaError } {
+    let now = process_in(state)
+    let waited = if c.back is .Some(b) { router.alsa.seconds() - b.since } else { BACK_S }
+    if waited < (if state.is_empty() { SETTLE_S } else if !now.is_empty() && now != known { 0.0 } else { BACK_S }) { return }
+    if !now.is_empty() { known = now }
+    if c.back.is_some() { c.again()? }
+}
+
+priv fn play(mut c: router.alsa.Client, state: str, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
+    needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Fs, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+    let known = ""
     let pending = std.bytes.Bytes.new()
     // What a router before this one left (GuitarMood's lines) comes before the first press.
     if hooks && router.alsa.stdin_ready() && !listen(mut c, mut pending)? { return }
     let links = c.connect()?
     say_links(links)
+    if links.rig { catch_up(mut c, state, mut known)? }
     let check_at = router.alsa.seconds() + 1.0
     loop {
         if std.sys.Signals.try_recv(signals)?.is_some() { return }
+        if c.back.is_some() { catch_up(mut c, state, mut known)? }
         for b in c.step(hooks)? { say("event ${b.text()}") }
         if news.try_recv() is .Ok(item) {
             match item {
@@ -143,6 +173,7 @@ priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News
             let now = c.connect()?
             if now != links { say_links(now) }
             links = now
+            if links.rig && c.back.is_none() { catch_up(mut c, state, mut known)? }
             check_at = router.alsa.seconds() + 1.0
         }
     }
@@ -169,7 +200,7 @@ priv fn run(o: Options, source: Source) needs {
         let watcher = fork { watch(source, paths, first, news, stop) }
         defer watcher.join_ok()
         defer stop.notify_all()
-        play(mut c, o.hooks, news, signals)?
+        play(mut c, o.state, o.hooks, news, signals)?
     }
     say("status stopped")
 }

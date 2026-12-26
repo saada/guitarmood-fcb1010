@@ -304,13 +304,14 @@ fn steppers_width(s: State, look: drawing.Theme, bars: f64) -> f64 {
     if s.tight() { more } else { more + stepper_width(look, "Speed", speed_word(s)) + stepper_width(look, "Show", bars_word(bars)) + 2.0 * look.ui.gap_l }
 }
 
-/// What More opens in a narrow window: Speed over Show, on a face of their own that ends at `foot`.
+/// What More opens in a narrow window: Speed over Show, on a face of their own that ends at `foot`. It stands at the right,
+/// where the notes are still coming: the ones at the line stay in sight.
 fn opened(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64, wide: f64, foot: f64) {
     if !s.tight() || !s.more { return }
     let u = look.ui
     let w = std.f64.min(wide, std.f64.max(stepper_width(look, "Speed", "100 %"), stepper_width(look, "Show", "1½ bars")) + 2.0 * u.gap_l + 4.0)
     let h = 2.0 * u.touch + u.gap_s + 2.0 * u.gap_m
-    kit.place(mut v, "opened", kit.at((wide - w) / 2.0, foot - u.gap_s - h, w, h), false) { mut v => kit.panel(mut v, look, "panel", "", .None) { mut v => both(s, look, mut v, bars) } }
+    kit.place(mut v, "opened", kit.at(std.f64.max(0.0, wide - w - u.gap_s), foot - u.gap_s - h, w, h), false) { mut v => kit.panel(mut v, look, "panel", "", .None) { mut v => both(s, look, mut v, bars) } }
 }
 
 /// − value +

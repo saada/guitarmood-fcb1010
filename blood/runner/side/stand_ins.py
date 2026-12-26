@@ -3,6 +3,8 @@
     systemd-run, systemctl, pgrep   by those names, first on PATH: a unit is a small supervisor that starts its program again
                                     when it's killed, as rigd's unit does
     rigd, tone3000                  a host with a MIDI port and a state file, and the plugin it starts
+    pw-top, pw-link, pw-dump, journalctl   what the doctor reads: a table in which rigd is late once a second while `late` is in the folder,
+                                    the rig's links without what `unlinked` names, no mixer, and a journal of one line
     aseqsend                        writes down what it was told to send
     presets, session                write down that they ran
 """
@@ -133,6 +135,27 @@ def ears():
     return str(path)
 
 
+def pw_top():
+    late = 0
+    while True:
+        late += (DIR / "late").exists()
+        print("S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME")
+        print("R   60    512  48000  90.1us  45.0us  0.01  0.01    0    S32LE 2 48000 alsa_output.example")
+        print(f"R   70    512  48000  90.1us 900.0us  0.01  0.12 {late:4d}    F32P 1 48000  + rigd-front", flush=True)
+        time.sleep(0.5)
+
+
+def pw_link(args):
+    links = [("Example:capture_1", "rigd-front:in"), ("rigd-bus:out_l", "Example:playback_FL"), ("rigd-bus:out_r", "Example:playback_FR")]
+    gone = (DIR / "unlinked").read_text().split() if (DIR / "unlinked").exists() else []
+    if args == ["-l"]:
+        for a, b in links:
+            if b not in gone:
+                print(f"{a}\n  |-> {b}\n{b}\n  |<- {a}")
+    else:
+        note("pw-link " + " ".join(args))
+
+
 def pitch_kept():
     """Where rigd starts: what tone.csv says, when the case has a copy of it."""
     f = DIR / "repo/rigs/tone.csv"
@@ -168,6 +191,9 @@ def rigd():
             note("tone3000 again")
             plugin = program("tone3000", str(os.getpid()))
         e = client.event_input(timeout=0.02)
+        if e is not None and e.type in (EventType.CONTROLLER, EventType.PGMCHANGE):
+            with open(DIR / "heard", "a") as f:  # every one, whole: `cc CH CC VALUE`, `pc CH PROGRAM`
+                f.write(f"cc {e.channel} {e.param} {e.value}\n" if e.type == EventType.CONTROLLER else f"pc {e.channel} {e.value}\n")
         if e is not None and e.type == EventType.CONTROLLER:
             note(f"midi {e.param} {e.value}")
         if e is not None and e.type == EventType.PGMCHANGE:
@@ -205,6 +231,14 @@ def main():
             os.execv("/usr/bin/aseqsend", ["aseqsend", *args])
     elif name in ("systemctl", "pgrep"):
         {"systemctl": systemctl, "pgrep": pgrep}[name](args)
+    elif name == "pw-top":
+        pw_top()
+    elif name == "pw-link":
+        pw_link(args)
+    elif name == "pw-dump":
+        print("[]")
+    elif name == "journalctl":
+        print("a made-up line")
     elif name == "systemd-run":
         systemd_run(args)
     else:

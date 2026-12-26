@@ -181,6 +181,14 @@ The missing first click and the slow return after a dropout are the ones to noti
   files back and GuitarMood shows the old pitch, while the rig still plays the new one until its next start. `app/pitch.blood` does the same, and
   says the error on the page.
 
+## `fcb_router.py`, after a rig crash
+
+- **A rig that crashes comes back without its echo, harmony, scene and switches until the next press** (read, and shown by
+  golden/app/effects.py: Python sends it only the whammy's rest). **Better on purpose in Blood**: `router/journal.blood` keeps what makes
+  the rig sound as it does, and tells a rig that's back once rigd's state file names the new process: the preset, SW6 to SW10 as they
+  stood, stored knobs, the song's echo and harmony, EXP B's volume and the tuner's mute. After `up`, without a crash, nothing more is sent
+  than before. Not kept: knobs stored on presets other than the one playing, which come from the preset files at the next `up`.
+
 ## `rig-host`, the Rust rigd
 
 - **It can crash while it stops** (SIGSEGV, seen in tests on a busy laptop, D135). The jack crate (0.14) deactivates a client and

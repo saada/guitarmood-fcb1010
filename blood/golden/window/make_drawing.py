@@ -66,7 +66,7 @@ def shown(w, h, zoom, at):
     for k, o in {"live": live, "highway": model, "still": True}.items():
         engine.rootContext().setContextProperty(k, o)
     c = QQmlComponent(engine)
-    c.setData((REPO / "guitarmood-host/Stage.qml").read_bytes(), QUrl.fromLocalFile(str(REPO / "guitarmood/src/guitarmood/qml/Stage.qml")))
+    c.setData((HERE / "Stage.qml").read_bytes(), QUrl.fromLocalFile(str(REPO / "guitarmood/src/guitarmood/qml/Stage.qml")))
     win = c.createWithInitialProperties({"width": w, "height": h, "panel": "HighwayView.qml"})
     win.kept = (live, model, engine, c)
     hw = win.property("item")

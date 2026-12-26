@@ -128,13 +128,13 @@ pub fn Dropouts.draw(s: Dropouts, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
 // ---- the phone page
 
 /// `qr` has a row of "0" and "1" a line. Its address has a token in it: never log or save it.
-pub struct Phone { on: bool = false, clients: u64 = 0, url: str = "", qr: Vec<str> = [], error: str = "" }
+pub struct Phone { on: bool = false, clients: u64 = 0, url: str = "", qr: Vec<str> = [], error: str = "", laptop_only: bool = false }
 pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
     let w = kit.inner(t)
     let c = t.c
     kit.page(mut v, t, "Phone remote", if !s.on { "Off" } else if s.clients == 0 { "On, no phone yet" } else if s.clients == 1 { "1 phone connected" } else { "${s.clients} phones connected" }, .Close, { mut v =>
         if !s.on {
-            kit.say(mut v, t, "what", "Start, stop and slow down practice from your phone, and hear, keep or delete your Takes. It works on this Wi-Fi only.", .Title, c.bright)
+            kit.say(mut v, t, "what", if s.laptop_only { "Start, stop and slow down practice from another screen. For now the page opens only on this laptop, and Takes aren't on it yet." } else { "Start, stop and slow down practice from your phone, and hear, keep or delete your Takes. It works on this Wi-Fi only." }, .Title, c.bright)
         } else {
             let n = s.qr.len()
             if n > 0 {
@@ -154,9 +154,9 @@ pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
                     }
                 }
             }
-            kit.say(mut v, t, "scan", "Scan it with the phone's camera, on the same Wi-Fi.", .Title, c.bright, true)
+            kit.say(mut v, t, "scan", if s.laptop_only { "Open this address in a browser on this laptop." } else { "Scan it with the phone's camera, on the same Wi-Fi." }, .Title, c.bright, true)
             kit.say(mut v, t, "url", s.url, .Body, c.light)
-            kit.say(mut v, t, "who", "The code works once, within 10 minutes. That phone can then run practice for 12 hours, or until it has been away for 30 minutes. Turning this off ends it.", .Body, c.light)
+            kit.say(mut v, t, "who", "The code works once, within 10 minutes. That ${if s.laptop_only { "browser" } else { "phone" }} can then run practice for 12 hours, or until it has been away for 30 minutes. Turning this off ends it.", .Body, c.light)
         }
         if s.error != "" { kit.say(mut v, t, "error", s.error, .Large, c.red) }
     }, { mut v => kit.buttons(mut v, t, "acts", [kit.Choice { label: if s.on { "Turn off" } else { "Turn on" }, look: kit.Btn { primary: !s.on }, msg: SheetMsg.Phone { on: !s.on } }], w) })

@@ -105,6 +105,7 @@ priv fn events_of(line: str) -> Vec<str> {
 /// Until the router ends. `more`: the router's own options, for a try on ports of its own.
 fn Place.help(r: Place, me: str, more: Vec<str>) needs { std.sys.Host } fails { Broken } {
     let argv: Vec<str> = [me.clone(), "router", "run", "--hooks", "--repo", r.repo.clone(), "--program", me.clone(), "--rig", r.host.name()]
+    if r.host == .Rigd { for x in ["--state", "${r.dir()}/rigd/state.json"] { argv.push(x.clone()) } }
     for x in more { argv.push(x.clone()) }
     let rig = r.host.name()
     for i in 1..more.len() { if more[i - 1] == "--rig" { rig = more[i].clone() } }

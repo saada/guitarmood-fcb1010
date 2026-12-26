@@ -55,6 +55,8 @@ pub enum Act {
     /// The one call for "practice this now": the library's Section `section`, from the bar `bars.0` to `bars.1` (from 0) or the whole
     /// of it. It opens Practice's page and starts the loop, at the speed kept for that Section.
     Practice { section: str, bars: Option<(i64, i64)> }
+    /// One of Practice's own presses, as the shell sends them: "plan" and "start".
+    Shorts { action: str, arg: str }
     /// Something else plays now.
     StopPractice
     /// A Short in Takes: its preview, or the question before an upload over it.
@@ -115,6 +117,11 @@ pub struct Here {
     pub store: str = ""
     /// The rig is ours to use. Without it nothing may reach the rig.
     pub rig: bool = false
+    /// What the runner says of the rig ("live", "starting", "error" ...) and of the pedal's router.
+    pub engine: str = ""
+    pub detail: str = ""
+    pub router_up: bool = false
+    pub router_why: str = ""
     /// Seconds that never go back, and the time of day in ns since 1970.
     pub now: f64 = 0.0
     pub wall_ns: i64 = 0
@@ -229,7 +236,7 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Pitch => r.pitch.hear(h, here),
         .Setlist => r.setlist.hear(h, here),
         .Dropouts => r.dropouts.hear(h, here),
-        .Phone => r.phone.hear(h, here),
+        .Phone => r.phone.hear(h, r.learn, here),
         .Keys => r.keys.hear(h, here),
         .Band => r.band.hear(h, here),
         .Banner => r.banner.hear(h, here),

@@ -290,6 +290,7 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
             let port = s.find_port()
             let tuning = state.contains("\"Tuner Mute\": true") || state.contains("\"Tuner Mute\":true")
             s.standing.tuning = tuning
+            s.standing.adopted(state)
             s.over(.Some(.Adopted { port, tuning, error: "" }), news)
         }
         .BuildPresets => {
@@ -298,7 +299,7 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
             s.over(.Some(.Built { error: why }), news)
         }
         .StartRig { host } => {
-            if g.first { s.standing.tuning = false }
+            if g.first { s.standing.fresh() }
             s.starting(j, host, g, news)
         }
         .FirstSong { .. } => s.sending(j, s.tools.first_song_by.clone(), s.tools.first_song.clone(), news),

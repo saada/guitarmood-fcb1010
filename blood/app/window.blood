@@ -96,13 +96,16 @@ struct App { s: Screen, asks: Vec<Work> = [], held: Vec<Held> = [] }
 
 /// Hands the newest pictures to the window, each in place of the one before. A few times a second at most, and small ones.
 priv fn App.show(mut a: App, mut sh: ui.Window, due: Vec<Due>) needs { ui.WindowHost } {
+    let covered = false
     for d in due {
         let at: Option<u64> = .None
         for i in 0..a.held.len() { if a.held[i].room == d.room && a.held[i].key == d.key { at = .Some(i) } }
         let image = if at is .Some(i) { sh.replace_image(a.held[i].image, d.rgba, d.wide, d.high) } else { sh.upload_image(d.rgba, d.wide, d.high) }
         if at is .Some(i) { a.held[i].image = image } else { a.held.push(Held { room: d.room, key: d.key.clone(), image }) }
         for w in a.s.tell(d.room, .Pictured { key: d.key.clone(), image }) { a.asks.push(w.clone()) }
+        if d.room == .Setlist { covered = true }
     }
+    if covered { a.s.covered() }
 }
 
 priv fn App.news(mut a: App, n: runner.News) -> bool {
@@ -110,10 +113,16 @@ priv fn App.news(mut a: App, n: runner.News) -> bool {
         .Engine { engine, detail } => {
             a.s.engine = engine.clone()
             a.s.detail = detail.clone()
+            a.s.here.engine = engine.clone()
+            a.s.here.detail = detail.clone()
             for w in a.s.settle() { a.asks.push(w.clone()) }
         }
         .Warning(w) => a.asks.push(a.s.say(w)),
-        .RouterState { up, .. } => { a.s.router_up = up }
+        .RouterState { up, why } => {
+            a.s.router_up = up
+            a.s.here.router_up = up
+            a.s.here.router_why = why.clone()
+        }
         .Router(line) => for w in a.s.router_said(line) { a.asks.push(w.clone()) },
         .Line { id, text } => for w in a.s.kept(id, { key => .Line { key: key.clone(), text: text.clone() } }) { a.asks.push(w.clone()) },
         .Bytes { id, bytes } => for w in a.s.kept(id, { key => .Bytes { key: key.clone(), bytes: bytes.clone() } }) { a.asks.push(w.clone()) },
@@ -140,6 +149,7 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
     let ready = false
     let told = false
     let was = ""
+    let covers: u64 = 0
     for w in a.s.begin() { hand(w, mut lanes, to_files, to_lanes, asks) }
     while r.next(mut a,
         { _a, mut sh => sh.window_with(ui.app.MAIN, "GuitarMood", spec); sh.on_close(.Quit) },
@@ -191,7 +201,11 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
         }
         if o.log {
             let playing = if a.s.board is .Some(b) && screens.pages.playing(b.snap) is .Some(c) { c.label.clone() } else { "" }
-            let now = "at ${a.s.place()} | bank ${if a.s.board is .Some(b) { b.snap.bank.number } else { 0 }} | plays $playing | rig ${a.s.engine} | pedal ${a.s.router_up} | practice ${a.s.rooms.learn.state()} | empty ${if a.s.room == .Some(.Practice) && a.s.rooms.learn.bare() { "no Section" } else { a.s.empty() }} | alarm ${a.s.alarm()} | says ${a.s.toast}"
+            let now = "at ${a.s.place()} | bank ${if a.s.board is .Some(b) { b.snap.bank.number } else { 0 }} | plays $playing | rig ${a.s.engine} | pedal ${a.s.router_up} | practice ${a.s.rooms.learn.state()} | empty ${if a.s.room == .Some(.Practice) && a.s.rooms.learn.bare() { "no Section" } else { a.s.empty() }} | alarm ${a.s.alarm()} | light ${if a.s.doctor is .Some(d) { "${d.verdict.top.level} ${d.verdict.top.headline}" } else { "" }} | banner ${if a.s.rooms.banner.page.is_some() { "yes" } else { "no" }} | says ${a.s.toast}"
+            if a.s.rooms.setlist.covers.len() != covers {
+                covers = a.s.rooms.setlist.covers.len()
+                std.sys.Stdio.eprintln("covers for $covers presets")
+            }
             if now != was { std.sys.Stdio.eprintln(now) }
             was = now
         }
@@ -229,9 +243,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.repo = o.repo.clone()
     s.here.python = o.python.clone()
     s.here.me = me.clone()
-    let rigs_tools = tools(o, home, me, quantum)
-    s.here.state = rigs_tools.state.clone()
-    s.here.client = rigs_tools.client.clone()
+    let own = tools(o, home, me, quantum)
+    s.here.state = own.state.clone()
+    s.here.client = own.client.clone()
     s.here.store = o.store.clone()
     s.here.rig = o.rig
     if o.pedal != "" { s.here.pedal = o.pedal.clone() }
@@ -242,7 +256,7 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     // without `rig=1` the runner keeps programs for the screens, and never looks at the rig
     let no_build = std.sys.Env.var_non_empty("GUITARMOOD_NO_BUILD").is_some()
     let rig = shell.rig.Rig { no_rig: !o.rig, no_build, host: if o.stand_ins == "" { rig_host(o.repo, home) } else { "rigd" } }
-    let bye = runner.beside(rigs_tools, rig, { asks, news =>
+    let bye = runner.beside(own, rig, { asks, news =>
         if o.rig { let _ = asks.send(.Rig(.Start)) }
         beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
     }) catch { std.sys.IoError { path, kind } => {

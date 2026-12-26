@@ -1,0 +1,247 @@
+/// A QR code of a short address: bytes, level M, versions 1 to 6. The mask is the standard's best of eight. Compared with
+/// Python's segno, module for module (golden/app/qr.py): like it, a byte of zeros stands before the padding, and the masks are judged
+/// before their own number is written in. A reader sees no difference.
+namespace app
+
+/// How many error correction bytes a block has, how many blocks, and the data bytes of each, by version.
+const SIZES: [(u64, u64, u64); 6] = [(10, 1, 16), (16, 1, 28), (26, 1, 44), (18, 2, 32), (24, 2, 43), (16, 4, 27)]
+
+/// Multiplies in GF(256) over x^8 + x^4 + x^3 + x^2 + 1.
+priv fn times(a: u64, b: u64) -> u64 {
+    let out: u64 = 0
+    let x = a
+    let y = b
+    while y > 0 {
+        if y & 1 == 1 { out = out ^ x }
+        x = x << 1
+        if x > 255 { x = x ^ 285 }
+        y = y >> 1
+    }
+    out
+}
+
+/// A block's error correction bytes.
+priv fn correction(data: Vec<u64>, n: u64) -> Vec<u64> {
+    let gen: Vec<u64> = [1]
+    let root: u64 = 1
+    for _ in 0..n {
+        let next: Vec<u64> = Vec.filled(gen.len() + 1, 0)
+        for i in 0..gen.len() {
+            next[i] = next[i] ^ gen[i]
+            next[i + 1] = next[i + 1] ^ times(gen[i], root)
+        }
+        gen = move next
+        root = times(root, 2)
+    }
+    let rest: Vec<u64> = Vec.filled(n, 0)
+    for d in data {
+        let f = d ^ rest[0]
+        for i in 0..n { rest[i] = (if i + 1 < n { rest[i + 1] } else { 0 }) ^ times(gen[i + 1], f) }
+    }
+    rest
+}
+
+priv fn put(mut to: Vec<bool>, x: u64, n: u64) { for i in 0..n { to.push((x >> (n - 1 - i)) & 1 == 1) } }
+
+/// The bits of the code, data and correction, in the order they're drawn.
+priv fn stream(text: Vec<u8>, v: u64) -> Vec<bool> {
+    let size = SIZES[v - 1]
+    let room = size.1 * size.2
+    let bits: Vec<bool> = []
+    put(mut bits, 4, 4)
+    put(mut bits, text.len(), 8)
+    for i in 0..text.len() { put(mut bits, text[i].to_u64(), 8) }
+    for _ in 0..std.num.min(4, room * 8 - bits.len()) { bits.push(false) }
+    while bits.len() % 8 != 0 { bits.push(false) }
+    if bits.len() < room * 8 { put(mut bits, 0, 8) }
+    let pad: u64 = 236
+    while bits.len() < room * 8 {
+        put(mut bits, pad, 8)
+        pad = if pad == 236 { 17 } else { 236 }
+    }
+    let blocks: Vec<Vec<u64>> = []
+    for b in 0..size.1 {
+        let one: Vec<u64> = []
+        for i in 0..size.2 {
+            let x: u64 = 0
+            for k in 0..8u64 { x = x * 2 + if bits[(b * size.2 + i) * 8 + k] { 1 } else { 0 } }
+            one.push(x)
+        }
+        blocks.push(move one)
+    }
+    let out: Vec<bool> = []
+    for i in 0..size.2 { for b in 0..size.1 { put(mut out, blocks[b][i], 8) } }
+    let checks: Vec<Vec<u64>> = []
+    for b in blocks { checks.push(correction(b, size.0)) }
+    for i in 0..size.0 { for b in 0..size.1 { put(mut out, checks[b][i], 8) } }
+    out
+}
+
+/// `fixed` marks what the mask leaves alone.
+priv struct Grid { n: u64, on: Vec<bool>, fixed: Vec<bool> }
+priv fn Grid.set(mut g: Grid, x: u64, y: u64, on: bool) {
+    g.on[y * g.n + x] = on
+    g.fixed[y * g.n + x] = true
+}
+
+/// The corner squares, the timing lines and the small square of version 2 and up.
+priv fn finders(v: u64) -> Grid {
+    let n = 17 + 4 * v
+    let g = Grid { n, on: Vec.filled(n * n, false), fixed: Vec.filled(n * n, false) }
+    for c in [(0u64, 0u64), (n - 7, 0u64), (0u64, n - 7)] {
+        // with its white edge
+        for y in 0..n {
+            for x in 0..n {
+                if x + 1 < c.0 || x > c.0 + 7 || y + 1 < c.1 || y > c.1 + 7 { continue }
+                let inside = x >= c.0 && x < c.0 + 7 && y >= c.1 && y < c.1 + 7
+                let dx = if x > c.0 + 3 { x - c.0 - 3 } else { c.0 + 3 - x }
+                let dy = if y > c.1 + 3 { y - c.1 - 3 } else { c.1 + 3 - y }
+                g.set(x, y, inside && std.num.max(dx, dy) != 2)
+            }
+        }
+    }
+    for i in 8..n - 8 {
+        g.set(i, 6, i % 2 == 0)
+        g.set(6, i, i % 2 == 0)
+    }
+    if v > 1 {
+        for y in 0..5u64 { for x in 0..5u64 { g.set(n - 9 + x, n - 9 + y, x == 0 || x == 4 || y == 0 || y == 4 || (x == 2 && y == 2)) } }
+    }
+    g.format(0)
+    // only their place is taken so far
+    for i in 0..n {
+        if i != 6 && (i < 9 || i >= n - 8) {
+            g.on[8 * n + i] = false
+            g.on[i * n + 8] = false
+        }
+    }
+    g
+}
+
+/// The level and the mask, twice, and the module that is always dark.
+priv fn Grid.format(mut g: Grid, mask: u64) {
+    // level M is 0
+    let rest = mask << 10
+    for i in 0..5u64 { if (rest >> (14 - i)) & 1 == 1 { rest = rest ^ (1335 << (4 - i)) } }
+    let word = ((mask << 10) | rest) ^ 21522
+    let n = g.n
+    for i in 0..15u64 {
+        let on = (word >> i) & 1 == 1
+        // down the first corner's right side, then along its foot
+        if i < 6 { g.set(8, i, on) } else if i < 8 { g.set(8, i + 1, on) } else if i == 8 { g.set(7, 8, on) } else { g.set(14 - i, 8, on) }
+        if i < 8 { g.set(n - 1 - i, 8, on) } else { g.set(8, n - 15 + i, on) }
+    }
+    g.set(8, n - 8, true)
+}
+
+priv fn masked(mask: u64, x: u64, y: u64) -> bool {
+    match mask {
+        0 => (x + y) % 2 == 0, 1 => y % 2 == 0, 2 => x % 3 == 0, 3 => (x + y) % 3 == 0, 4 => (y / 2 + x / 3) % 2 == 0,
+        5 => x * y % 2 + x * y % 3 == 0, 6 => (x * y % 2 + x * y % 3) % 2 == 0, _ => ((x + y) % 2 + x * y % 3) % 2 == 0,
+    }
+}
+
+/// 40 for each stretch that looks like a corner's middle with four light modules, or the edge, beside it.
+priv fn corners(line: Vec<bool>) -> u64 {
+    let shape = [true, false, true, true, true, false, true]
+    let n = line.len()
+    let out: u64 = 0
+    let i: u64 = 0
+    while i + 7 <= n {
+        let same = true
+        for k in 0..7u64 { if line[i + k] != shape[k] { same = false } }
+        if !same {
+            i += 1
+            continue
+        }
+        let before = true
+        let after = true
+        for k in 1..5u64 {
+            if i >= k && line[i - k] { before = false }
+            if i + 6 + k < n && line[i + 6 + k] { after = false }
+        }
+        if before || after {
+            out += 40
+            i += 7
+        } else { i += 4 }
+    }
+    out
+}
+
+/// The standard's four penalties: long runs, 2 x 2 blocks, what looks like a corner, and too much of one color.
+priv fn Grid.penalty(g: Grid) -> u64 {
+    let n = g.n
+    let out: u64 = 0
+    let dark: u64 = 0
+    for flip in [false, true] {
+        for a in 0..n {
+            let run: u64 = 0
+            let last = false
+            let line: Vec<bool> = []
+            for b in 0..n {
+                let on = if flip { g.on[b * n + a] } else { g.on[a * n + b] }
+                if !flip && on { dark += 1 }
+                if b > 0 && on == last { run += 1 } else { run = 1 }
+                if run == 5 { out += 3 } else if run > 5 { out += 1 }
+                last = on
+                line.push(on)
+            }
+            out += corners(line)
+        }
+    }
+    for y in 1..n {
+        for x in 1..n {
+            let c = g.on[y * n + x]
+            if g.on[y * n + x - 1] == c && g.on[(y - 1) * n + x] == c && g.on[(y - 1) * n + x - 1] == c { out += 3 }
+        }
+    }
+    // each whole 5 % away from half
+    let twice = dark * 20
+    let all = n * n * 10
+    out + (if twice > all { twice - all } else { all - twice }) / (n * n) * 10
+}
+
+/// The rows of `text`'s code, "1" a dark module; none when it's too long.
+fn qr(text: str) -> Vec<str> {
+    let b = std.bytes.of_str(text)
+    let v: u64 = 0
+    for i in 0..6u64 { if v == 0 && b.len() + 2 <= SIZES[i].1 * SIZES[i].2 { v = i + 1 } }
+    if v == 0 { return [] }
+    let bits = stream(b, v)
+    let g = finders(v)
+    let n = g.n
+    // two columns at a time from the right, up and down in turn, around the timing line
+    let at: u64 = 0
+    let up = true
+    let right = n - 1
+    while true {
+        for i in 0..n {
+            let y = if up { n - 1 - i } else { i }
+            for x in [right, right - 1] {
+                if g.fixed[y * n + x] { continue }
+                g.on[y * n + x] = at < bits.len() && bits[at]
+                at += 1
+            }
+        }
+        up = !up
+        if right < 3 { break }
+        right = if right == 8 { 5 } else { right - 2 }
+    }
+    let best: Option<(u64, Grid)> = .None
+    for mask in 0..8u64 {
+        let m = Grid { n, on: g.on.clone(), fixed: g.fixed.clone() }
+        for y in 0..n { for x in 0..n { if !g.fixed[y * n + x] && masked(mask, x, y) { m.on[y * n + x] = !m.on[y * n + x] } } }
+        let p = m.penalty()
+        if best is .Some(have) && have.0 <= p { continue }
+        m.format(mask)
+        best = .Some((p, move m))
+    }
+    let .Some(done) = move best else { return [] }
+    let out: Vec<str> = []
+    for y in 0..n {
+        let row: Vec<str> = []
+        for x in 0..n { row.push(if done.1.on[y * n + x] { "1" } else { "0" }) }
+        out.push(std.text.join(row, ""))
+    }
+    out
+}

@@ -32,6 +32,20 @@ test "a router that starts after a crash is told what the last one had" {
     assert !s.lines().contains("tuner")
 }
 
+test "a router starts from what the rig plays" {
+    let s = Standing {}
+    s.adopted("{\"fx\": {\"preset\": 7, \"lead\": true, \"params\": {\"delay.on\": true, \"mod.on\": false}}}")
+    assert s.lines() == "played pc 0 7;cc 11 110 127;cc 11 40 127;cc 11 20 0\n"
+    s.fresh()
+    assert s.lines() == "begin\n"
+    // SW6 twice is as before, once isn't
+    s.heard("event 0,1|pc 0 3", [])
+    s.heard("event 0,6|cc 0 20 127", [])
+    assert s.lines().contains("played pc 0 3;cc 0 20 127\n")
+    s.heard("event 0,6|cc 0 20 127", [])
+    assert s.lines().contains("played pc 0 3\n")
+}
+
 test "samples from bytes that come in pieces" {
     let held = std.bytes.Bytes.new()
     held.push_bytes([0u8, 0, 0, 63, 0, 0])

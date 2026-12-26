@@ -106,7 +106,11 @@ pub fn LearnRoom.practice(mut r: LearnRoom, section: str, bars: Option<(i64, i64
 pub fn LearnRoom.stop(mut r: LearnRoom, here: Here) -> Vec<Act> { if r.on { r.send("stop", here) } else { [] } }
 
 /// The shell's own words for Practice (`shell.nav.Do.Shorts`).
-pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> { r.send(if arg == "" { action.clone() } else { "$action $arg" }, here) }
+pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> {
+    // the phone's: read what the screens show, without a page
+    if action == "look" { return r.fresh(here) }
+    r.send(if arg == "" { action.clone() } else { "$action $arg" }, here)
+}
 
 // ---------------------------------------------------------------- what Practice says
 

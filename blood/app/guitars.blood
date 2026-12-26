@@ -135,6 +135,24 @@ priv fn GuitarsRoom.cancelled(mut r: GuitarsRoom, here: Here) -> Vec<Act> {
     out
 }
 
+/// The guitar in the hands as the files have it, once they're read.
+fn GuitarsRoom.in_hand(r: GuitarsRoom, listening: bool) -> Option<screens.rig.InHand> {
+    if !r.live { return .None }
+    let x = r.page?
+    for g in x.view.at("items").items() {
+        if g.at("id") != x.view.at("active") { continue }
+        let voice = ""
+        if g.at("voices").items().len() > 1 { for v in g.at("voices").items() { if v.at("id") == g.at("voice") { voice = v.at("name").as_text() } } }
+        return .Some(screens.rig.InHand { name: g.at("name").as_text(), voice, matched: g.at("reference").is_set() || g.at("gain").is_set(), listening })
+    }
+    .None
+}
+/// EXP A and SW6 are the whammy with it.
+fn GuitarsRoom.whammy(r: GuitarsRoom) -> bool {
+    if r.page is .Some(x) { for g in x.view.at("items").items() { if g.at("id") == x.view.at("active") { return g.at("whammy").is_set() } } }
+    false
+}
+
 pub fn GuitarsRoom.on(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, here: Here) -> Vec<Act> {
     if m is .Close { return [.Go(.Close { sheet: .Guitars })] }
     r.moved(move m, here)

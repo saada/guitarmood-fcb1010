@@ -689,8 +689,10 @@ priv fn run(host: str, port: u16, page: str) needs { std.sys.Poll, std.sys.Net, 
     serve(raw, page)?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
-    let args = std.os.args()
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } { command(std.os.args()) }
+
+/// HOST PORT PAGE: also `guitarmood phone`.
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     let port = if args.len() == 3 { std.text.parse_u64(args[1]) ?? 65536 } else { 65536 }
     if port > 65535 {
         std.sys.Stdio.eprintln("usage: remote HOST PORT PAGE    (a numeric address; port 0 is any free one)")

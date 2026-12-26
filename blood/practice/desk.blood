@@ -490,6 +490,8 @@ priv fn Desk.plays(mut d: Desk, mut l: Lines) needs { std.sys.Host } {
 
 /// Until stdin closes.
 fn serve(rig: learning.practicing.Rig) needs { std.sys.Host } fails { std.sys.IoError } {
+    // with nobody left to tell, it still has a player to stop
+    std.sys.Process.ignore_sigpipe()
     let p = std.sys.Poll.open()?
     std.sys.Poll.register(mut p, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
     let l = Lines { poll: move p, held: std.bytes.Bytes.new() }
