@@ -7,6 +7,7 @@ pub struct Filming { desk: filming.filmdesk.State }
 pub enum FilmingMsg {
     Do(filming.filmdesk.Msg)
     OpenTakes
+    OpenCameras
     /// The rig may close, and the renders run.
     DoneForToday
 }
@@ -15,6 +16,7 @@ pub enum FilmingMsg {
 pub enum FilmingDo {
     Desk(filming.filmdesk.Do)
     OpenTakes { section: str }
+    OpenCameras
     DoneForToday
 }
 
@@ -22,6 +24,7 @@ pub fn Filming.on(mut s: Filming, m: FilmingMsg, w: filming.filmdesk.World) -> V
     match m {
         .Do(x) => filming.filmdesk.on(mut s.desk, x, w).map { d => FilmingDo.Desk(d.clone()) },
         .OpenTakes => [.OpenTakes { section: s.desk.section.clone() }],
+        .OpenCameras => [.OpenCameras],
         .DoneForToday => [.DoneForToday],
     }
 }
@@ -98,6 +101,8 @@ pub fn Filming.actions(s: Filming) -> Vec<kit.Choice<FilmingMsg>> {
     let can = d.verdict().truth_at("can_start") && !d.checks.is_empty() && !d.checking
     out.push(kit.Choice { label: "Start filming (SW1)", look: kit.Btn { tone: .Bad, primary: true, off: !can }, msg: .Do(.Start) })
     out.push(kit.Choice { label: if d.checking { "Checking" } else { "Check again" }, look: kit.Btn { off: d.checking }, msg: .Do(.Check) })
+    out.push(kit.Choice { label: "Cameras", look: kit.Btn {}, msg: .OpenCameras })
+    out.push(kit.Choice { label: "Takes", look: kit.Btn {}, msg: .OpenTakes })
     out
 }
 
@@ -112,7 +117,7 @@ pub fn Filming.draw(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>) {
     }, { mut v =>
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
             if d.message != "" && d.section != "" { kit.say(mut v, t, "message", d.message, .Body, c.bright, true) }
-            if d.handoff_in is .Some(left) { kit.say(mut v, t, "handoff", "Takes opens in $left s. The other Takes are deleted once its Short has rendered, never before.", .Body, c.light) }
+            if d.handoff_in is .Some(left) { kit.say(mut v, t, "handoff", "Takes opens in $left s. The other Takes stay until you delete them.", .Body, c.light) }
             kit.buttons(mut v, t, "actions", s.actions(), w)
         }
     })

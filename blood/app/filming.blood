@@ -42,6 +42,7 @@ priv fn FilmingRoom.turned(mut r: FilmingRoom, m: screens.film.FilmingMsg, here:
 priv fn FilmingRoom.act(mut r: FilmingRoom, d: screens.film.FilmingDo, here: Here) -> Vec<Act> {
     match d {
         .OpenTakes { .. } => [.Go(.Go { mode: "film", page: "takes" })],
+        .OpenCameras => [.Go(.Open { name: "cameras" })],
         .DoneForToday => [hands(here, "renders", [])],
         .Desk(x) => match x {
             .Preflight { section } => [hands(here, "preflight", [section.clone()], section)],
@@ -171,7 +172,7 @@ priv fn read_checks(a: Told) -> filming.filmdesk.Readings {
 
 pub fn FilmingRoom.on(mut r: FilmingRoom, move m: screens.film.FilmingMsg, here: Here) -> Vec<Act> {
     if m is .Do(.Close) { return [.Go(.Go { mode: "play", page: "" })] }
-    if !r.live { return if m is .OpenTakes { [.Go(.Go { mode: "film", page: "takes" })] } else { [.NotYet("Filming")] } }
+    if !r.live && !(m is .OpenTakes) && !(m is .OpenCameras) { return [.NotYet("Filming")] }
     if m is .Do(.Choose { section, .. }) { return r.turned(.Do(.Choose { section: section.clone(), library: r.library.clone() }), here) }
     r.turned(m, here)
 }
