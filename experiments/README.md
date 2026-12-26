@@ -8234,7 +8234,7 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
 - **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.
 
-## D134 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
+## D135 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
 
 *Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,guitar.c,heap.c}`.
 

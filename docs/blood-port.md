@@ -291,8 +291,8 @@ cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
 ## rigd as one Blood program
 
 [`blood/rigd/`](../blood/rigd/main.blood) will replace the Rust rigd, with the same commands. So far it has `rigd run CONFIG`
-(D134), `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R` (D133). The other commands print the usage and end with 2.
-Nothing uses it yet, and `run` isn't ready for the live rig: it hasn't passed its real-time limits (D134).
+(D135), `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R` (D133). The other commands print the usage and end with 2.
+Nothing uses it yet, and `run` isn't ready for the live rig: it hasn't passed its real-time limits (D135).
 
 An audio thread can't be handed Blood values, because only flat records cross to C. There are two ways round it:
 

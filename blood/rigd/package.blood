@@ -9,7 +9,7 @@ Package {
         Dep { name: "host.plugin", allow_ffi: true, caps: [.Env, .Fs, .Stdio] }
     ]
     ffi: Ffi {
-        symbols: ["@indirect", "jack_*", "dsp_*", "rigd_*", "snd_seq_*", "snd_midi_event_*", "calloc", "free", "poll", "recv", "send", "close", "accept",
+        symbols: ["@indirect", "jack_*", "dsp_*", "rigd_*", "snd_seq_*", "snd_midi_event_*", "gettid", "calloc", "free", "poll", "recv", "send", "close", "accept",
             "sched_setscheduler", "clock_gettime", "memcpy", "prctl", "abort", "execv"]
         linux: Link { libs: ["jack", "asound"] }
     }
