@@ -15,7 +15,15 @@ What must be the same, written down before the first comparison:
 Then Blood scores and saves Python's own recordings, which takes the timing out: every byte of the notes, the log and the
 state must be the same, but for what the scorer itself differs in (check_listen.py: score 1 point, latency 1 ms, a note 6 ms).
 
-    python check_session.py song|old|new|again|compare   (see check_session.sh)
+`spread` asks whether Blood's slowed pass differs from Python's more than Python's do from each other. Said before it ran:
+  - Six slowed passes each, one of Python's then one of Blood's in turn, on one server, with nothing else building.
+  - Five numbers a pass: where the first note sits in the recording, the extra notes, the latency, the score, and each note's
+    lateness. For each, the energy statistic (the mean gap between the two groups' passes, less the mean gaps inside them)
+    against all 924 ways to call six of the twelve Blood's. Blood is outside if p < 0.01 for any (0.05 over five numbers).
+  - A dropped or doubled block moves every later note: a note over 3 ms from its usual place after the first one, in any pass,
+    is a fault of that side, whatever the statistic says.
+
+    python check_session.py song|old|new|again|compare|spread   (see check_session.sh)
 """
 import json
 import os
@@ -89,12 +97,12 @@ def lines(home):
     return [json.loads(x) for x in log.read_text().splitlines()] if log.is_file() else []
 
 
-def old():
+def old(name="old", sessions=2):
     import practice
     import practice_coach as pc
-    home = fresh("old")
+    home = fresh(name)
     worker = pc.ScoreWorker(cmd=[os.environ["COACH_PYTHON"], str(Path(practice.__file__).with_name("coach_worker.py"))])
-    for session, speeds in enumerate(([], SPEEDS)):
+    for session, speeds in enumerate(([], SPEEDS)[:sessions]):
         p = practice.Practice(section=home / "section.json", notify=lambda w: print("old:", w), ao=AO, scorer=worker.score, angles=[], cues=lambda *n: None)
         print("old:", p.press("practice"))
         until = time.monotonic() + 45
@@ -124,10 +132,11 @@ def case(home, name, **more):
     return str(path)
 
 
-def new():
-    home = fresh("new")
+def new(name="new", sessions=2):
+    home = fresh(name)
     subprocess.run([os.environ["BENCH"], "practice", case(home, "one", steps=[{"scored": 1, "past": HALF}])], check=False)
-    subprocess.run([os.environ["BENCH"], "practice", case(home, "two", steps=[{"scored": 0, "past": CUE, "speeds": SPEEDS}, {"scored": 1, "past": HALF}])], check=False)
+    if sessions == 2:
+        subprocess.run([os.environ["BENCH"], "practice", case(home, "two", steps=[{"scored": 0, "past": CUE, "speeds": SPEEDS}, {"scored": 1, "past": HALF}])], check=False)
 
 
 def again():
@@ -175,6 +184,62 @@ def sides(a, b, lag, late, points, what):
         print("    lateness", m["ms"], n["ms"])
         print("    attacks in the recordings, ms:", placed(a, p), placed(b, q))
     return x, y
+
+
+def first_note(home, p):
+    """Milliseconds from the recording's start to its first loud note, to the sample."""
+    with wave.open(str(home / "passes/the-riff" / f"{p['pass']}.wav")) as w:
+        x = np.abs(np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float))
+    return float(np.argmax(x > 1500)) / SR * 1000
+
+
+def gaps(v):
+    """How far apart every two passes are in one number; for lists, the mean over the notes both hit."""
+    def gap(a, b):
+        if not isinstance(a, list):
+            return abs(a - b)
+        both = [abs(x - y) for x, y in zip(a, b, strict=True) if x is not None and y is not None]
+        return sum(both) / len(both) + 100 * sum((x is None) != (y is None) for x, y in zip(a, b))
+    return np.array([[gap(a, b) for b in v] for a in v])
+
+
+def apart(d, mine):
+    other = [k for k in range(len(d)) if k not in mine]
+    return 2 * d[np.ix_(mine, other)].mean() - d[np.ix_(mine, mine)].mean() - d[np.ix_(other, other)].mean()
+
+
+def spread(n=6):
+    from itertools import combinations
+    rows = []
+    for k in range(n):
+        for side, play in (("old", old), ("new", new)):
+            name = f"{side}{k}"
+            play(name, 1)
+            home = DIR / name
+            got = lines(home)
+            if len(got) != 1:
+                print(f"{name}: {len(got)} passes logged, NOT 1")
+                return 1
+            p = got[0]
+            ms = json.loads((home / "passes/the-riff" / f"{p['pass']}.notes.json").read_text())["ms"]
+            rows.append({"run": name, "first_note": round(first_note(home, p), 2), "extra": p["extra"], "latency_ms": p["latency_ms"], "score": p["score"], "ms": ms, "hit": p["hit"],
+                         "clean": p["clean"], "seconds": p["seconds"], "attacks": placed(home, p), "load": os.getloadavg()[0]})
+    for r in sorted(rows, key=lambda r: r["run"][:3], reverse=True):
+        print(json.dumps(r))
+    outside = False
+    blood = [k for k, r in enumerate(rows) if r["run"].startswith("new")]
+    for key in ("first_note", "extra", "latency_ms", "score", "ms"):
+        d = gaps([r[key] for r in rows])
+        here = apart(d, blood)
+        every = [apart(d, list(c)) for c in combinations(range(len(rows)), n)]
+        p = sum(x >= here - 1e-9 for x in every) / len(every)
+        old_ = [k for k in range(len(rows)) if k not in blood]
+        outside |= p < .01
+        print(f"{key}: Python to Python at most {d[np.ix_(old_, old_)].max():.2f}, Blood to Python at most {d[np.ix_(blood, old_)].max():.2f}, p = {p:.3f}")
+    usual = np.median([r["attacks"] for r in rows], 0) if len({len(r["attacks"]) for r in rows}) == 1 else None
+    jumps = [r["run"] for r in rows if usual is None or np.abs(np.array(r["attacks"]) - usual).max() > 3]
+    print("Blood is", "OUTSIDE" if outside else "inside", "Python's own spread; dropped or doubled sound in:", jumps or "none")
+    return 1 if outside or jumps else 0
 
 
 def crossed():
