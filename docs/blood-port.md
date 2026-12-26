@@ -414,8 +414,11 @@ LEARN's live mode and its note highway can't hear the guitar. Scoring after a pa
 "live scoring needs rigd" in the highway's place, and starts by itself once rigd hosts the rig.
 
 `learning.coach` gives Practice's panel what `coach_status` gives (`golden/learning/check_coach.py`: 902 checks, 0 wrong; the stem mixer
-isn't in it). `learning.practicing.play` takes loop, click, trainer and drill presses while it plays, and starts the chain's next bar itself
-(D137). Not there: hear first, the stems' levels while it plays, finding the beat, and the drill in a live session is untested.
+isn't in it). `learning.practicing.play` takes every press while it plays: loop, click, trainer, drill, slower and
+faster, song or Backing, hear first, the guide and the stem mixer. It starts the chain's next bar itself, and finds a Section's beat with
+`listen grid` (D137, D139). Not there: the metronome's sound and level, switching Sections while it plays, and the plan's steps.
+
+The plan's words leave out the notebook's numbers ("(D71)"), which the Python shows; the golden files are cleaned the same way.
 
 **Deliberate differences in `blood/learning`:**
 - "can't read" messages for a Section's file say what to do (fix line 3, give read permission, mark it again in STUDIO)

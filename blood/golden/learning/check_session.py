@@ -31,6 +31,9 @@ the last bar until it's done. Said before it ran:
                their places (5 blocks: D136 found that much lost on both sides)
   not compared a note's lateness, the extra sounds, scores past 5 points: two performances (D136)
 
+(Those places count from the first note that's due, and the player links itself to the ear: `late` and `edges` found that the
+test's own late link and the 50 ms poll put a sound at a recording's start on either side.)
+
     python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat   (see check_session.sh)
 """
 import json
@@ -169,13 +172,15 @@ def near(a, b, most):
     return a is None and b is None or a is not None and b is not None and abs(a - b) <= most
 
 
-def placed(home, p):
+def placed(home, p, due=None):
     """Where each played note sits in a recording against the first, in ms off its place: a jump is sound the graph dropped."""
     with wave.open(str(home / "passes/the-riff" / f"{p['pass']}.wav")) as w:
         x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float)
     loud = np.sqrt(np.convolve(x ** 2, np.ones(240) / 240, "same"))
     at = [i for i in range(480, len(loud)) if loud[i] > 1500 and loud[i - 480] < 700]
     starts = [i for k, i in enumerate(at) if k == 0 or i - at[k - 1] > 4800]
+    if due is not None:  # what the cut caught before the first note isn't counted: it comes and goes on both sides (D139)
+        starts = [i for i in starts if i > (due / p["speed"] - .3) * SR]
     return [round((i - starts[0]) / SR * 1000) for i in starts]
 
 
@@ -227,6 +232,8 @@ def pressed_old(name, steps, record="clean", ao=None, more=None, plain=None, bea
     for step in steps:
         while time.monotonic() < until:
             at = p.player.position() if p.player is not None and p.passes is not None else None
+            if step.get("beat") and not list((home / "grids").glob("*.json")):
+                at = None
             if len(lines(home)) - had >= step["scored"] and p._scoring.acquire(blocking=False):
                 p._scoring.release()
                 if at is not None and at >= step["past"]:
@@ -260,7 +267,8 @@ def controls():
     import re
     plain = lambda words: [re.sub(r"^Pass · [0-9.]+", "Pass", re.sub(r" · New best at.*", "", w)) for w in words]
     for what, steps, state in (("controls", PRESSED, {"speeds": .9}), ("chain", CHAINED, {"speeds": 1.0, "chain": {"from": 2, "bars": 3}, "loops": [2, 2]})):
-        a, b = pressed_old(f"{what}-old", steps, **state), pressed_new(f"{what}-new", steps, **state)
+        always_heard()
+        a, b = pressed_old(f"{what}-old", steps, ao=OPEN, **state), pressed_new(f"{what}-new", steps, ao=OPEN, **state)
         ok(plain(a) == plain(b), f"{what}: the words {a} NOT {b}")
         print(f"{what}: {b}")
         x, y = lines(DIR / f"{what}-old"), lines(DIR / f"{what}-new")
@@ -269,7 +277,8 @@ def controls():
             for key in ("speed", "loop", "expected", "hit", "missed", "clean", "rule"):
                 ok(p[key] == q[key], f"{what}, pass {k + 1}: {key} {p[key]} NOT {q[key]}")
             ok(near(p["score"], q["score"], 5) and near(p["seconds"], q["seconds"], .15), f"{what}, pass {k + 1}: score {p['score']} {q['score']}, seconds {p['seconds']} {q['seconds']}")
-            m, n = placed(DIR / f"{what}-old", p), placed(DIR / f"{what}-new", q)
+            due = 1.0 if (p["loop"] or [0])[0] == 0 else 2.0  # the run-in: a second from the cue, else a bar
+            m, n = placed(DIR / f"{what}-old", p, due), placed(DIR / f"{what}-new", q, due)
             ok(len(m) == len(n) and all(near(i, j, 60) for i, j in zip(m, n)), f"{what}, pass {k + 1}: sounds at {m} NOT {n}")
             print(f"{what}, pass {k + 1}: speed {p['speed']} {q['speed']}, loop {p['loop']} {q['loop']}, {p['hit']} {q['hit']} of {p['expected']}, clean {p['clean']} {q['clean']}, score {p['score']} {q['score']}, {len(m)} {len(n)} sounds")
         s, t = (json.loads((DIR / f"{what}-{h}/practice-state.json").read_text()) for h in ("old", "new"))
@@ -454,16 +463,16 @@ def drill():
 
 
 TONES = {"backing": 3000, "guitar": 5000, "drums": 6000, "vocals": 7000}
-MIXED = [{"scored": 1, "past": 3.0, "presses": ["hearfirst off"], "again": True}, {"scored": 1, "past": 2.0, "presses": ["mix drums=50"], "again": True}, {"scored": 1, "past": 2.0, "presses": ["mix drums=20"]},
-         {"scored": 1, "past": 3.0, "presses": ["mix bass=60"], "again": True}, {"scored": 1, "past": 2.0, "presses": ["guide 60"]}, {"scored": 1, "past": 3.0, "presses": ["mix vocals=0"]}, {"scored": 1, "past": 4.0, "presses": ["mix reset"], "again": True},
-         {"scored": 1, "past": 2.0, "presses": ["mix flute=3", "mix drums=x"]}, {"scored": 1, "past": 2.5, "presses": ["hear song"], "again": True}, {"scored": 1, "past": 2.0}]
+MIXED = [{"scored": 2, "past": 3.0, "presses": ["hearfirst off"], "again": True}, {"scored": 2, "past": 2.0, "presses": ["mix drums=50"], "again": True}, {"scored": 2, "past": 2.0, "presses": ["mix drums=20"]},
+         {"scored": 2, "past": 3.0, "presses": ["mix bass=60"], "again": True}, {"scored": 2, "past": 2.0, "presses": ["guide 60"]}, {"scored": 2, "past": 3.0, "presses": ["mix vocals=0"]}, {"scored": 2, "past": 4.0, "presses": ["mix reset"], "again": True},
+         {"scored": 2, "past": 2.0, "presses": ["mix flute=3", "mix drums=x"]}, {"scored": 2, "past": 2.5, "presses": ["hear song"], "again": True}, {"scored": 2, "past": 2.0}]
 
 
 def levels(x):
     """What each part's tone does in what was heard: its level (dB) over every 50 ms, then the stretches of 0.4 s or more at one mix."""
     n = 2400
     t = np.arange(n) / SR
-    k = np.stack([np.exp(-2j * np.pi * f * t) for f in TONES.values()])
+    k = np.stack([np.exp(-2j * np.pi * f * t) * np.hanning(n) * 2 for f in TONES.values()])  # Hann: the notes leaked into the tones without it
     r = 20 * np.log10(np.abs(k @ x[:len(x) // n * n].reshape(-1, n).T).T / n * 2 + 1e-4)
     out, i = [], 0
     while i < len(r):
@@ -472,17 +481,16 @@ def levels(x):
             j += 1
         if j - i >= 8:
             m = np.median(r[i:j], 0)
-            if out and np.all(np.abs(out[-1][0] - m) < 1.0):
-                out[-1][1] += j - i
-            elif m.max() > -70:
-                out.append([m, j - i])
+            if m.max() > -70 and not (out and np.all(np.abs(out[-1][0] - m) < 1.0)):
+                out.append([m, i])
         i = j
-    return out
+    ends = [i for _, i in out[1:]] + [len(r)]
+    return [[m, e - i] for (m, i), e in zip(out, ends)]  # a mix lasts until the next one
 
 
 def mixing():
     """Hear it first, the guide and the stem mixer, on a Backing and stems that are each a steady tone, so each part's level can be read
-    in what the graph played. A heard pass, a played one, then the presses. Said before it ran: the words, the state and the log as in
+    in what the graph played. Two heard passes and two played, in turn, then the presses in a heard one. Said before it ran: the words, the state and the log as in
     `controls`; the same mixes in the same order, each part within 0.5 dB (inaudible parts under -60 dB count as the same), and each
     mix as long within 350 ms, but for the last."""
     t = np.arange(9 * SR) / SR
@@ -490,7 +498,7 @@ def mixing():
     notes = [(FIRST + .5 * k, m) for k, m in enumerate(KEYS)]
     records = DIR / "records"
     for path, x in ((records / "tones.wav", plucked(notes, 9)), (records / "tones-no-guitar.wav", plucked(notes, 9) + tone(3000)),
-                    *((records / f"stems/tones/{p}.wav", tone(TONES[p])) for p in ("guitar", "drums", "vocals"))):
+                    *((records / f"stems/tones/{p}.wav", tone(TONES[p]) + (plucked(notes, 9) if p == "guitar" else 0)) for p in ("guitar", "drums", "vocals"))):
         path.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(path), "wb") as w:
             w.setparams((2, 2, SR, 0, "NONE", ""))
@@ -531,13 +539,13 @@ def beat():
     records = DIR / "records"
     (records / "stems/drummed").mkdir(parents=True)
     full = x + plucked([(FIRST + gap * k, m) for k, m in enumerate(KEYS)], 24) * .5
-    for path, y in ((records / "drummed.wav", full), (records / "stems/drummed/drums.wav", x)):
+    for path, y in ((records / "drummed.wav", full), (records / "stems/drummed/drums.wav", x), (records / "stems/drummed/guitar.wav", full - x)):
         with wave.open(str(path), "wb") as w:
-            w.setparams((1, 2, SR, 0, "NONE", ""))
-            w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
-    d = records / "stems/drummed/drums.wav"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(d), str(d.with_suffix(".flac"))], check=True)
-    d.unlink()
+            w.setparams((2, 2, SR, 0, "NONE", ""))
+            w.writeframes((np.clip(np.stack([y, y], 1), -1, 1) * 32767).astype("<i2").tobytes())
+    for d in (records / "stems/drummed").glob("*.wav"):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(d), str(d.with_suffix(".flac"))], check=True)
+        d.unlink()
     said, grids = {}, {}
     for side, play in (("old", pressed_old), ("new", pressed_new)):
         os.environ["XDG_CACHE_HOME"] = str(DIR / f"cache-{side}")
@@ -556,6 +564,8 @@ def beat():
             ok(a[k] == b.get(k) or isinstance(a[k], float) and near(a[k], b.get(k), .001), f"beat: {k} {a[k]} NOT {b.get(k)}")
     s, t = (json.loads((DIR / f"beat-{h}/practice-state.json").read_text()) for h in ("old", "new"))
     ok(s.get("click") == t.get("click") == "on", "beat: the click")
+    made = [sorted(f.name for f in (DIR / f"beat-{h}/clicks").glob("*.flac")) for h in ("old", "new")]
+    ok(made[0] == made[1] != [], f"beat: the loop didn't start again with the click: {made}")
     print(f"beat: {tell(said['new'])}; {len(b.get('beats', []))} beats, bars {a.get('downbeats')} {b.get('downbeats')}, steady {a.get('steady')} {b.get('steady')}, first pass after it: {len(lines(DIR / 'beat-old'))} {len(lines(DIR / 'beat-new'))}")
     print(f"{checked} checks, {bad} wrong")
     return 1 if bad else 0
@@ -666,4 +676,5 @@ def compare():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
     sys.exit(globals()[sys.argv[1]]())

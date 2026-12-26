@@ -74,17 +74,15 @@ fn practice() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
         if i >= c.steps.len() { return .Stop }
         let s = c.steps[i]
         if v.scored < s.scored || v.scoring || (v.position ?? -1.0) < s.past { return .Go }
-        if k < s.speeds.len() {
-            k += 1
-            return .Speed(s.speeds[k - 1])
+        let n = s.speeds.len() + s.presses.len()
+        let at = k
+        k += 1
+        // the last one ends the step: the loop may have started again by the next look
+        if k >= n {
+            i += 1
+            k = 0
         }
-        if k < s.speeds.len() + s.presses.len() {
-            k += 1
-            return .Press(press(s.presses[k - 1 - s.speeds.len()]))
-        }
-        i += 1
-        k = 0
-        .Go
+        if at < s.speeds.len() { .Speed(s.speeds[at]) } else if at < n { .Press(press(s.presses[at - s.speeds.len()])) } else { .Go }
     }, { words => std.sys.Stdio.eprintln(words) })?
 }
 

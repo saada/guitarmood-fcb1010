@@ -91,9 +91,10 @@ def case(seed):
 if __name__ == "__main__":
     out = HERE / "plan.json"
     new = '{"cases":[\n' + ",\n".join(json.dumps(case(k), separators=(",", ":"), allow_nan=False) for k in range(44)) + "\n]}\n"
+    new = re.sub(r" \(D\d+\)", "", new)  # the notebook's numbers: Blood leaves them out of what the owner reads
     if "--check" in sys.argv:
         same = out.read_text() == new
         print("plan.json matches plan.py" if same else "plan.json differs from plan.py")
         sys.exit(0 if same else 1)
-    out.write_text(re.sub(r" \(D\d+\)", "", new))  # the notebook's numbers: Blood leaves them out of what the owner reads
+    out.write_text(new)
     print(f"{out}: {len(new)} bytes")

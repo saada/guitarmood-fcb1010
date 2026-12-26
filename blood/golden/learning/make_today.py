@@ -201,7 +201,8 @@ def build():
 
 if __name__ == "__main__":
     out, made = HERE / "today.json", build()
+    made = re.sub(r" \(D\d+\)", "", made)  # the notebook's numbers: Blood leaves them out of what the owner reads
     if "--check" in sys.argv:
         sys.exit(0 if out.read_text() == made else "today.json differs from what the Python gives now")
-    out.write_text(re.sub(r" \(D\d+\)", "", made))  # the notebook's numbers: Blood leaves them out of what the owner reads
+    out.write_text(made)
     print(f"{out}: {len(made)} bytes")

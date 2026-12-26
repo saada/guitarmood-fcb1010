@@ -7,6 +7,7 @@ export BENCH=$(realpath "$1") LISTEN=$(realpath "$2") COACH_PYTHON=$4
 python=$3 here=$(dirname "$(realpath "$0")") dir=$(mktemp -d "$5/s.XXXX")
 . "$here/../../audio/private.sh"
 trap 'kill $always $server 2>/dev/null || true' EXIT
+trap 'exit 1' TERM INT
 # Another ear that's there before any player, so a player links to it by itself as it starts: nothing is lost to a late link.
 PIPEWIRE_QUANTUM=512/48000 ffmpeg -nostdin -loglevel error -f jack -channels 1 -i Always -ac 1 -ar 48000 -flush_packets 1 -f f32le "$dir/always.raw" & always=$!
 cp "$dir/jack.conf" "$dir/client.conf"
