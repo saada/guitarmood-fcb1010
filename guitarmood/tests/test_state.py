@@ -56,6 +56,8 @@ def test_board_matches_rig(board):
     assert [board.banks[1].switches[sw].label for sw in range(1, 11)] == \
         ["Maiden Heavy", "Maiden Clean", "Maiden Acoustic", "—", "—", "Wah", "Harmony", "Lead", "Delay", "Tuner"]
     assert board.banks[1].switches[7].detail.startswith("a 3rd above ·")
+    # SW7 names the key on every Maiden song, not only the one whose file has the song block: the harmony plays the same.
+    assert [board.switches(1, pc)[7].detail for pc in (0, 1, 2)] == ["a 3rd above · E minor"] * 3
     assert [board.banks[n].title for n in (2, 3, 4)] == ["80s", "80s Clean", "Variety"]
     assert board.banks[2].switches[1].label == "Van Halen I"
     # The three 80s banks: SW7 is the song's chorus (not the octaver), SW8 LEAD, SW9 its delay (rigd, D121).
