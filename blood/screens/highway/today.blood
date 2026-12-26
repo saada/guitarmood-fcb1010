@@ -1,11 +1,11 @@
 /// HighwayView.qml in Blood: the same rows, lanes and gems.
 namespace screens.highway
 
-priv fn span(lo: i64, hi: i64) -> str { if lo == hi { "$lo" } else { "$lo–$hi" } }
-priv fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
+fn span(lo: i64, hi: i64) -> str { if lo == hi { "$lo" } else { "$lo–$hi" } }
+fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
 
 /// The hand's box now and the one it moves to, by index; -1 for none.
-priv fn hands(s: State, r: drawing.Room) -> (i64, i64) {
+fn hands(s: State, r: drawing.Room) -> (i64, i64) {
     let k: i64 = -1
     for i in 0..s.view.hands.len() { if s.view.hands[i].t0 <= s.now + 0.05 { k = i.to_i64() } else { break } }
     let here = if k >= 0 && s.now <= s.view.hands[k.to_u64()].t1 + 0.6 { k } else { -1 }
@@ -20,14 +20,14 @@ priv fn hands(s: State, r: drawing.Room) -> (i64, i64) {
     (here, n.to_i64())
 }
 
-priv fn beats_until(s: State, t: f64) -> i64 {
+fn beats_until(s: State, t: f64) -> i64 {
     let n: i64 = 0
     for b in s.view.beats { if b > s.now + 0.0001 && b < t - 0.02 { n += 1 } }
     for b in s.view.bars { if b.t > s.now + 0.0001 && b.t < t - 0.02 { n += 1 } }
     n + 1
 }
 
-priv fn said(s: State) -> (str, drawing.Rgba) {
+fn said(s: State) -> (str, drawing.Rgba) {
     if s.seen == 0 { return ("", drawing.rgb(0)) }
     let e = s.played[s.seen - 1]
     let g = s.view.gems[e.gem]
@@ -37,7 +37,7 @@ priv fn said(s: State) -> (str, drawing.Rgba) {
     (words, e.mark.word_color())
 }
 
-priv fn hud(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, here: i64, coming: i64) {
+priv fn rows(s: State, r: drawing.Room, look: kit.Look, mut v: ui.View<Msg>, here: i64, coming: i64) {
     let u = look.ui
     let c = look.c
     let gap = if s.w >= u.dp(720.0) { u.gap_l } else { u.gap_s }
@@ -280,7 +280,7 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
     let (here, coming) = hands(s, r)
     let back = v.style(ui.Style { bg: .Some(kit.color(look.c.background)) })
     v.stack("highway", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-        hud(s, r, look, mut v, here, coming)
+        rows(s, r, look, mut v, here, coming)
         bed(s, r, look, mut v)
         light(s, r, look, mut v)
         kit.place(mut v, "ribbon", kit.at(r.names_w, r.road.y, s.w - r.names_w, r.ribbon_h), true) { mut v => ribbon(s, r, look, mut v, here, coming) }

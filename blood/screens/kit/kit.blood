@@ -54,16 +54,29 @@ pub fn chars(s: str) -> u64 {
 /// How wide `s` is drawn.
 pub fn ink_width(s: str, px: f64, tracking: f64 = 0.0) -> f64 { chars(s).to_f64() * (px * ADVANCE + tracking) }
 
-/// A radial light: a fan whose middle is `c` and whose edge is clear. Drawn over the group's rectangles.
+/// A radial light, brightest in its middle and clear at its edge: a fan, and a softer ring round it. 48 triangles, drawn over the
+/// group's rectangles and texts, so give light its own group under the numbers. The colors are made once: turning sRGB into linear
+/// light is the dear part.
 pub fn glow<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, rx: f64, ry: f64, c: drawing.Rgba) {
-    if c.a <= 0.004 { return }
+    if c.a <= 0.01 { return }
     let mid = color(c)
-    let edge = color(c.alpha(0.0))
-    for k in 0..16 {
-        let a = drawing.around(k, 16)
-        let b = drawing.around(k + 1, 16)
-        v.tri(ui.engine.tri_inst(x.to_f32(), y.to_f32(), (x + a.x * rx).to_f32(), (y + a.y * ry).to_f32(), (x + b.x * rx).to_f32(), (y + b.y * ry).to_f32(),
-            mid, edge, edge, 1.0, ui.engine.NO_CLIP, 0))
+    let half = color(c.alpha(c.a * 0.3))
+    let none = color(c.alpha(0.0))
+    let a = drawing.around(0, 16)
+    for k in 1..17u64 {
+        let b = drawing.around(k, 16)
+        let ax = (x + a.x * rx).to_f32()
+        let ay = (y + a.y * ry).to_f32()
+        let bx = (x + b.x * rx).to_f32()
+        let by = (y + b.y * ry).to_f32()
+        let cx = (x + a.x * rx * 0.45).to_f32()
+        let cy = (y + a.y * ry * 0.45).to_f32()
+        let dx = (x + b.x * rx * 0.45).to_f32()
+        let dy = (y + b.y * ry * 0.45).to_f32()
+        v.tri(ui.engine.tri_inst(x.to_f32(), y.to_f32(), cx, cy, dx, dy, mid, half, half, 1.0, ui.engine.NO_CLIP, 0))
+        v.tri(ui.engine.tri_inst(cx, cy, ax, ay, bx, by, half, none, none, 1.0, ui.engine.NO_CLIP, 0))
+        v.tri(ui.engine.tri_inst(cx, cy, bx, by, dx, dy, half, none, half, 1.0, ui.engine.NO_CLIP, 0))
+        a = b
     }
 }
 
