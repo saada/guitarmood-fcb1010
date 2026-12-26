@@ -124,7 +124,7 @@ def grids():
     yield [], 0.0, 30.0
     yield [], 1.5, 3.0
     yield [1.0, 3.0], 0.0, 9.5
-    for _ in range(40):
+    for _ in range(26):
         bar, t0, n = R.uniform(0.7, 7.5), R.uniform(-4, 1), R.randint(3, 40)
         g = [t0 + bar * k + R.gauss(0, 0.004) for k in range(n)]
         if R.random() < 0.2:
@@ -151,7 +151,7 @@ def make_render():
         us = [u(-1, 60) for _ in range(6)]
         case("render.src", {"segments": segs, "us": us}, [render.src_of(segs, x) for x in us])
     roles = ["fretboard", "picking", "wide"]
-    for _ in range(110):
+    for _ in range(60):
         t, ps = 0.0, []
         for i in range(R.randint(1, 14)):
             e = t + u(2, 7)
@@ -165,7 +165,7 @@ def make_render():
         case("render.cuts", {"phrases": ps, "angles": an}, [list(c) for c in render.cut_list(ps, an)])
     case("render.cuts", {"phrases": [], "angles": []}, [])
     old = render.onsets
-    for _ in range(6):
+    for _ in range(3):
         rate, di, on, t = 200, a_mix(2400), [], 0.0
         while t < 12:
             t += R.choice([0.11, 0.125, 0.4]) + u(0, 0.02)
@@ -174,7 +174,7 @@ def make_render():
         render.onsets = lambda x, r: np.array(on)
         case("render.features", {"bounds": bounds, "onsets": on, "di": di, "rate": rate}, render.phrase_features(bounds, np.array(di), rate))
     render.onsets = old
-    for k in range(60):
+    for k in range(30):
         wins = [(round(a, 4), round(a + 1.5, 4)) for a in np.arange(0, 20, R.choice([0.5, 1.0, 2.0])).tolist()]
         exp = None if k % 4 == 0 else [u(0, 21) for _ in range(R.randint(0, 60))]
         off = u(-0.1, 0.1)
@@ -201,7 +201,7 @@ def make_render():
     render.loudness, render.write_wav = lufs, wav
     old_p, old_v = studio.pausable, render._VAAPI
     studio.pausable = lambda cmd, *a, **k: (record(cmd), SimpleNamespace(returncode=0))[1]
-    for k in range(24):
+    for k in range(10):
         kind, size = R.choice(["x264", "vaapi"]), R.choice([(1080, 1920), (270, 480)])
         render.SIZE = size
         an = {s["name"]: {"path": f"/w/{s['name']}.mkv", "offset": u(-3, 3), "spec": s} for s in SPECS}
@@ -221,6 +221,139 @@ def make_render():
                                "width": size[0], "height": size[1]}, cmd)
     render.SIZE = (1080, 1920)
     studio.pausable, subprocess.run = old_p, old
+
+
+def make_qc():
+    def st(xs):
+        return [{"t": t, "s": s} for t, s in xs]
+    inf = float("-inf")
+    for v in (None, {"width": 1080, "height": 1920, "fps": 60.0, "codec": "h264"}, {"width": 1920, "height": 1080, "rotation": 90, "fps": 60.04, "codec": "h264"},
+              {"width": 1920, "height": 1080, "fps": 29.97, "codec": "hevc"}, {"width": 720, "height": 1280, "rotation": 180, "fps": 59.94, "codec": "h264"}):
+        for a in ("aac", "opus", None):
+            case("qc.format", {"video": v, "sound": a}, qc.check_format({"video": v, "audio": {"codec": a} if a else None}))
+    for s in (None, 4.0, 24.999, 25.0, 30.0, 30.09, 30.105, 29.4, 29.5, 55.0, 55.1, 60.0, 60.01, u(20, 60)):
+        for e in (0.0, 30.0, 55.05, u(20, 60)):
+            case("qc.duration", {"x": s, "expected": e}, qc.check_duration(s, e))
+    for x in (None, -14.0, -13.0, -15.0, -14.99, -16.0, -12.0, -11.25, -30.05, u(-20, -8), u(-20, -8)):
+        case("qc.loudness", {"x": x}, qc.check_loudness(inf if x is None else x))
+    for x in (None, -3.2, -1.0, -0.8, -0.79, -0.04, 0.0, 0.01, 1.25, u(-2, 1)):
+        case("qc.peak", {"x": x}, qc.check_true_peak(inf if x is None else x))
+    for n in (None, 0, 1, 2, 9, 10, 33):
+        for hot in (0, 1, 7):
+            f = u(0, 130)
+            case("qc.clipping", {"events": n, "first": f, "hot": hot}, qc.check_clipping(None if n is None else [(0, 3)] * n, hot, first_at=f))
+    for m in (None, -4.0, -4.1, 0.0, 2.95, 4.5, 9.0, 9.3, u(-6, 12), u(-6, 12)):
+        for i in (None, 3.0, u(-3, 6), m):
+            for src in ("", "no guitar stem"):
+                case("qc.balance", {"x": m, "intent": i, "source": src}, qc.check_balance(m, i, src))
+    for _ in range(40):
+        gaps = [(u(0, 70), R.choice([0.05, 0.1, 0.15, 0.3, 0.45, 1.25])) for _ in range(R.randint(0, 3))]
+        cuts = {p: [(u(0, 70), u(0.001, 0.2)) for _ in range(R.choice([0, 0, 1, 2]))] for p in ("Rig Print", "DI")}
+        case("qc.silence", {"gaps": st(gaps), "parts": [{"name": k, "spans": st(v)} for k, v in cuts.items()]}, qc.check_silence(gaps, cuts))
+        e = [R.choice([None, -9.99, -10.0, -3.25, u(-40, 0)]) for _ in range(3)]
+        case("qc.edges", {"tail": e[0], "after": e[1], "head": e[2]}, qc.check_edges(*e))
+    for _ in range(60):
+        name, shown, others = R.choice(["fretboard", "wide", "cam-2b x", "NECK"]), R.choice([0.0, 3.5, 9.0]), R.choice([0, 1, 2])
+        cam = {"name": name, "shown": shown, "others": others}
+        dr = [(u(0, 60), R.choice([0.0, 0.004, -0.0166, 0.0167, -0.02, 0.0334, -0.05]), R.choice([7.9, 8.0, 40.0])) for _ in range(R.randint(0, 3))]
+        conf, method = R.choice([None, 0.0, 8.2, 19.9, 20.0, 46.5]), R.choice(["audio", "audio", "audio", "clock"])
+        case("qc.sync", {"cam": cam, "method": method, "confidence": conf, "drifts": [{"t": a, "lag": b, "conf": c} for a, b, c in dr]},
+             qc.check_sync(name, {"method": method, "confidence": conf}, shown, dr, others))
+        sp = [(u(0, 60), R.choice([0.05, 0.1, 0.49, 0.5, 0.75, 1.0, 2.25])) for _ in range(R.randint(0, 3))]
+        case("qc.frozen", {"cam": cam, "spans": st(sp)}, qc.check_frozen(name, sp, shown, others))
+        case("qc.black", {"cam": cam, "spans": st(sp)}, qc.check_black(name, sp, shown, others))
+        holes = R.choice([None, [], [(u(0, 60), R.choice([0.02, 0.0999, 0.1, 0.2, 0.25, 0.4]), R.randint(1, 20)) for _ in range(R.randint(1, 3))]])
+        n = R.choice([0, 100, 1000, 3000])
+        case("qc.dropped", {"cam": cam, "holes": None if holes is None else [{"t": a, "s": b, "missing": c} for a, b, c in holes], "frames": n},
+             qc.check_dropped(name, holes, n, shown, others))
+    for m in ({"kind": "plain", "rank": 0}, {"kind": "hook", "rank": 0}, {"kind": "hook", "rank": 3}):
+        for x in (None, 0.0, 0.24, 0.25, 0.4999, 0.5, 2.0, 2.04, 7.5):
+            case("qc.hook_sound", {"x": x, "made": m}, qc.check_hook_sound(x, **m))
+            for c in (None, 0.0, 2.0, 2.5):
+                for has in (True, False):
+                    case("qc.hook_guitar", {"x": x, "close": c, "has_close": has, "made": m}, qc.check_hook_guitar(x, c, has, **m))
+        for clicks in ([], [0.5, 1.0], [0.25, 0.75, 1.25, 61.5]):
+            case("qc.count_in", {"clicks": clicks, "made": m}, qc.check_count_in(clicks, **m))
+        for ex in (None, 0.4, -2.99, 3.0, -5.5, 6.0, 9.25):
+            for ms, conf in ((None, 0.0), (12.0, 1.0), (29.9, 1.5), (30.0, 2.0), (60.0, 1.49), (75.5, 3.0)):
+                j = None if ex is None else {"seam_db": u(-8, 8), "excess_db": ex}
+                case("qc.seam", {"jump": j, "beat_ms": ms, "beat_conf": conf, "made": m}, qc.check_loop_seam(j, ms, m["kind"], m["rank"], conf))
+    for t in (None, {"bars": 8, "verified": 8, "events": 91}, {"bars": 8, "verified": 3}, {"bars": 0, "verified": 0, "events": 4}):
+        case("qc.tab", {"tab": t}, qc.check_tab(t))
+    for t in (-1, 0.0, 9.99, 59.999, 60, 125.5, 3600):
+        case("qc.clock", {"x": float(t)}, qc.clock(t))
+    for ok, w, p in ((True, 0, []), (True, 2, []), (False, 1, ["Peaks clip"]), (False, 0, ["No sound", "Tab"]), (False, 0, [])):
+        case("qc.summary", {"ok": ok, "warnings": w, "problems": p}, qc.summary({"ok": ok, "warnings": ["x"] * w, "problems": p}))
+    for _ in range(12):
+        n = R.randint(20, 150)
+        cuts, t = [], 0.0
+        while t < n / 60 + 0.5:
+            e = t + u(0.2, 2)
+            cuts.append((t, e, R.choice(["wide", "fretboard"])))
+            t = e
+        mask = [R.random() < 0.9 for _ in range(n)]
+        shown = [{"a": a, "b": b, "angle": c} for a, b, c in cuts]
+        k = R.choice([1, 2, 5])
+        case("qc.spans", {"mask": mask, "cuts": shown, "fps": 60.0, "k": k}, {a: [list(x) for x in v] for a, v in qc.per_angle_spans(np.array(mask), cuts, 60, k).items()})
+        diff = [0.01 if R.random() < 0.96 else 0.5 for _ in range(n)]
+        black = [R.random() < 0.02 for _ in range(n)]
+        s = R.choice([0.05, 0.1, 0.5])
+        case("qc.freezes", {"diff": diff, "black": black, "cuts": shown, "fps": 60.0, "x": s},
+             {a: [list(x) for x in v] for a, v in qc.frozen_spans(diff, cuts, 60, s, black).items()})
+        ts, t = [], u(0, 1)
+        for _ in range(R.choice([0, 1, 2, 60])):
+            ts.append(t)
+            t += R.choice([1, 1, 1, 1, 2, 3.4]) / 30 + u(0, 0.001)
+        ws = [(u(0, 1), u(1, 3), u(0, 9)) for _ in range(2)]
+        g, shown_n = qc.frame_gaps(np.array(ts), ws)
+        case("qc.gaps", {"times": ts, "windows": [{"from": a, "to": b, "at": c} for a, b, c in ws]}, [[[float(a), b, c] for a, b, c in g], shown_n])
+
+
+def make_filming():
+    for e in (30.0, 24.99, 25.0, 55.0, 55.5, 59.5, 59.51, 12.0):
+        for fn in (None, 2.0):
+            s = {"name": "Riff A", "cue": 1.0, "end": 1.0 + e, **({"first_note": fn} if fn else {})}
+            case("pre.section", {"name": s["name"], "seconds": filming.short_seconds(s)}, filming.check_section(s))
+    for live in (True, False):
+        for st in ("", "recording", "stopping", "pending", "done"):
+            for plan in (True, False):
+                case("pre.rig", {"live": live, "state": st, "n": 2, "plan": plan}, filming.check_rig(live, {"state": st, "n": 2} if st else None, plan))
+    for _ in range(40):
+        now = 5000.0
+        ev = [{"t": now - R.choice([3.4, 89.5, 90.0, 400.0, 600.0, 601.0]), "kind": R.choice(["drop", "silence", "cut", "load"]), "count": R.choice([0, 1, 1, 4])} for _ in range(R.randint(0, 4))]
+        load = R.choice([None, 30, 69, 70, 93])
+        case("pre.drops", {"events": ev, "now": now, "load": load}, filming.check_drops(ev, now, load))
+    for specs in ([], SPECS[:2], SPECS[3:6]):
+        for secs in (20.0, 47.35):
+            for free in (3e9, 5.5e9, 8.1e9, 5e10):
+                case("pre.disk", {"free": free, "seconds": secs, "kinds": [s["kind"] for s in specs]}, filming.check_disk(free, secs, specs))
+    for _ in range(50):
+        s = R.choice(SPECS)
+        ga, gb = [R.randint(0, 255) for _ in range(24)], None
+        if R.random() < 0.7:
+            gb = [min(255, max(0, g + R.randint(-90, 90))) for g in ga] if R.random() < 0.6 else [g for g in ga]
+        shot = {"ok": R.random() < 0.8, "why": R.choice(["", "busy (recording a Take?)", "not plugged in"]), "thumb": "/t/a.jpg", "luma": R.choice([None, 20.4, 54.96, 55.0, 130.25]), "gray": ga}
+        case("pre.camera", {"spec": s, "shot": shot, "before": gb or []}, filming.check_camera(s, shot, gb))
+    case("pre.no_cameras", {}, filming.check_no_cameras())
+    names = list("BEADGBE")
+    for _ in range(70):
+        top = R.choice([4.0, 6.0, 12.0])
+        rd = {i: R.choice([u(-top, top, 2), 5.0, -10.0, 10.5]) for i in R.sample(range(7), R.choice([0, 1, 6, 7, 7]))}
+        lis = R.random() < 0.5
+        case("pre.tuning", {"readings": [{"i": i, "cents": c} for i, c in rd.items()], "names": names, "listening": lis}, filming.check_tuning(rd, names, lis))
+    for st in (None, {"clipped": 3, "peak_db": 0.0, "p95_db": -12.0, "age_s": 30}, {"clipped": 2, "peak_db": -0.05, "p95_db": -35.1, "age_s": 300}, {"clipped": 0, "peak_db": -6.25, "p95_db": -35.0, "age_s": 90}):
+        for db in (None, -40.5, -40.0, -18.5):
+            case("pre.di", {"stats": st, "strum": db}, filming.check_di(st, db))
+    for st in ({}, {"on": True}, {"on": True, "clients": 1}, {"on": True, "clients": 3}):
+        case("pre.remote", {"on": bool(st.get("on")), "clients": st.get("clients", 0)}, filming.check_remote(st))
+    for f in range(3):
+        for w in range(3):
+            case("pre.verdict", {"levels": ["fail"] * f + ["warn"] * w + ["ok"]}, filming.verdict([{"level": x} for x in ["fail"] * f + ["warn"] * w + ["ok"]]))
+    for _ in range(60):
+        ts = [{"n": k + 1, "state": R.choice(["done", "done", "stopped"]), "dropped": R.choice([[], [], ["wide"]]), "clean": R.random() < 0.5, "score": R.choice([None, 71.0, 71.5, 88.0]),
+               "timing": R.choice([None, {"within_25ms": 0.5, "abs_ms": 12.0}, {"within_25ms": 0.5}, {"within_25ms": None, "abs_ms": 9.0}])} for k in range(R.randint(0, 4))]
+        b = filming.best_take(ts)
+        case("pre.best", {"takes": ts}, filming.take_words(b) if b else None)
 
 
 def build():

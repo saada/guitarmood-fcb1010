@@ -164,9 +164,146 @@ priv fn of_render(f: str, x: In) -> filming.py.Val {
     }
 }
 
+/// What the Short's checks read.
+@derive(std.Json)
+struct Measured {
+    video: Option<filming.qc.Video> = .None
+    sound: Option<str> = .None
+    x: Option<f64> = .None
+    expected: f64 = 0.0
+    events: Option<u64> = .None
+    first: f64 = 0.0
+    hot: u64 = 0
+    intent: Option<f64> = .None
+    source: str = ""
+    gaps: Vec<filming.qc.Stretch> = []
+    parts: Vec<filming.qc.Part> = []
+    tail: Option<f64> = .None
+    after: Option<f64> = .None
+    head: Option<f64> = .None
+    cam: filming.qc.Camera = filming.qc.Camera { name: "" }
+    method: str = ""
+    confidence: Option<f64> = .None
+    drifts: Vec<filming.qc.Drift> = []
+    spans: Vec<filming.qc.Stretch> = []
+    holes: Option<Vec<filming.qc.Hole>> = .None
+    frames: u64 = 0
+    made: filming.qc.Made = filming.qc.Made {}
+    close: Option<f64> = .None
+    has_close: bool = false
+    clicks: Vec<f64> = []
+    jump: Option<filming.qc.Jump> = .None
+    beat_ms: Option<f64> = .None
+    beat_conf: f64 = 0.0
+    tab: Option<filming.qc.Tab> = .None
+    ok: bool = false
+    warnings: u64 = 0
+    problems: Vec<str> = []
+    mask: Vec<bool> = []
+    diff: Vec<f64> = []
+    black: Vec<bool> = []
+    cuts: Vec<filming.qc.Shown> = []
+    fps: f64 = 0.0
+    k: u64 = 0
+    times: Vec<f64> = []
+    windows: Vec<filming.qc.Window> = []
+}
+
+priv fn by_angle(parts: Vec<filming.qc.Part>) -> filming.py.Val {
+    let out: Vec<filming.py.Pair> = []
+    for p in parts {
+        let spans: Vec<filming.py.Val> = []
+        for s in p.spans { spans.push(nums([s.t, s.s])) }
+        out.push(filming.py.pair(p.name, .List(spans)))
+    }
+    .Obj(out)
+}
+
+priv fn of_qc(f: str, m: Measured) -> filming.py.Val {
+    let it = match f {
+        "qc.format" => filming.qc.check_format(m.video, m.sound),
+        "qc.duration" => filming.qc.check_duration(m.x, m.expected),
+        "qc.loudness" => filming.qc.check_loudness(m.x),
+        "qc.peak" => filming.qc.check_true_peak(m.x),
+        "qc.clipping" => filming.qc.check_clipping(m.events, m.first, m.hot),
+        "qc.balance" => filming.qc.check_balance(m.x, m.intent, m.source),
+        "qc.silence" => filming.qc.check_silence(m.gaps, m.parts),
+        "qc.edges" => filming.qc.check_edges(m.tail, m.after, m.head),
+        "qc.sync" => filming.qc.check_sync(m.cam, m.method, m.confidence, m.drifts),
+        "qc.frozen" => filming.qc.check_frozen(m.cam, m.spans),
+        "qc.black" => filming.qc.check_black(m.cam, m.spans),
+        "qc.dropped" => filming.qc.check_dropped(m.cam, m.holes, m.frames),
+        "qc.hook_sound" => filming.qc.check_hook_sound(m.x, m.made),
+        "qc.hook_guitar" => filming.qc.check_hook_guitar(m.x, m.close, m.has_close, m.made),
+        "qc.count_in" => filming.qc.check_count_in(m.clicks, m.made),
+        "qc.seam" => filming.qc.check_loop_seam(m.jump, m.beat_ms, m.beat_conf, m.made),
+        "qc.tab" => filming.qc.check_tab(m.tab),
+        "qc.clock" => return filming.py.text(filming.qc.clock(m.x ?? 0.0)),
+        "qc.summary" => return filming.py.text(filming.qc.summary(m.ok, m.warnings, m.problems)),
+        "qc.spans" => return by_angle(filming.qc.per_angle_spans(m.mask, m.cuts, m.fps, m.k)),
+        "qc.freezes" => return by_angle(filming.qc.frozen_spans(m.diff, m.black, m.cuts, m.fps, m.x ?? 0.0)),
+        "qc.gaps" => {
+            let g = filming.qc.frame_gaps(m.times, m.windows)
+            let out: Vec<filming.py.Val> = []
+            for h in g.holes { out.push(.List([.Num(h.t), .Num(h.s), .Int(h.missing.to_i64())])) }
+            return .List([.List(out), .Int(g.shown.to_i64())])
+        },
+        _ => return filming.py.text("unknown"),
+    }
+    it.to_val()
+}
+
+/// What the check before filming reads.
+@derive(std.Json)
+struct Before {
+    name: str = ""
+    seconds: f64 = 0.0
+    live: bool = false
+    state: str = ""
+    n: i64 = 0
+    plan: bool = false
+    events: Vec<filming.preflight.Drop> = []
+    now: f64 = 0.0
+    load: Option<i64> = .None
+    free: f64 = 0.0
+    kinds: Vec<str> = []
+    spec: filming.angles.Spec = filming.angles.Spec {}
+    shot: filming.preflight.Picture = filming.preflight.Picture {}
+    before: Vec<f64> = []
+    readings: Vec<filming.preflight.Heard> = []
+    names: Vec<str> = []
+    listening: bool = false
+    stats: Option<filming.preflight.Input> = .None
+    strum: Option<f64> = .None
+    on: bool = false
+    clients: u64 = 0
+    levels: Vec<str> = []
+    takes: Vec<filming.preflight.Take> = []
+}
+
+priv fn of_preflight(f: str, b: Before) -> filming.py.Val {
+    let c = match f {
+        "pre.section" => filming.preflight.check_section(b.name, b.seconds),
+        "pre.rig" => filming.preflight.check_rig(b.live, b.state, b.n, b.plan),
+        "pre.drops" => filming.preflight.check_drops(b.events, b.now, b.load),
+        "pre.disk" => filming.preflight.check_disk(b.free, b.seconds, b.kinds),
+        "pre.camera" => filming.preflight.check_camera(b.spec, b.shot, b.before),
+        "pre.no_cameras" => filming.preflight.check_no_cameras(),
+        "pre.tuning" => filming.preflight.check_tuning(b.readings, b.names, b.listening),
+        "pre.di" => filming.preflight.check_di(b.stats, b.strum),
+        "pre.remote" => filming.preflight.check_remote(b.on, b.clients),
+        "pre.verdict" => return filming.preflight.verdict(b.levels),
+        "pre.best" => return match filming.preflight.best_take(b.takes) { .Some(i) => filming.py.text(filming.preflight.take_words(b.takes[i])), .None => .Null },
+        _ => return filming.py.text("unknown"),
+    }
+    c.to_val()
+}
+
 priv fn answer(f: str, c: std.json.Cursor) -> str fails { std.json.Bad } {
     if f == "render.encode" { return filming.py.dumps(filming.py.texts(filming.render.encode_args(c.decode<filming.render.Encode>()?))) }
     if f.starts_with("angles.") { return filming.py.dumps(of_angles(f, c)?) }
+    if f.starts_with("qc.") { return filming.py.dumps(of_qc(f, c.decode<Measured>()?)) }
+    if f.starts_with("pre.") { return filming.py.dumps(of_preflight(f, c.decode<Before>()?)) }
     let x = c.decode<In>()?
     filming.py.dumps(if f.starts_with("cues.") { of_cues(f, x) } else { of_render(f, x) })
 }
