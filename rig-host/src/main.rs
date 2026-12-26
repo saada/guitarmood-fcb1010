@@ -302,11 +302,17 @@ impl Effects {
 /// owner's choice), so what rang before the pedal came back rings on: amps, double and modulation →
 /// compressor, volume → delay, reverb → limiter. `key`: the clean guitar, for the ducking.
 fn bus_process(fx: &mut Option<Effects>, stage: &mut Stage, l: &mut [f32], r: &mut [f32], key: &[f32]) {
-    let Some(Effects { fx, volume }) = fx else { return stage.process(l, r) };
-    fx.front(l, r);
-    stage.process_to_volume(volume, l, r);
-    fx.tails(l, r, key);
-    stage.process_after_volume(l, r);
+    // What TONE3000 and the tails made, before it can ring in the echoes.
+    lv2::mute_if_wild(l, r);
+    if let Some(Effects { fx, volume }) = fx {
+        fx.front(l, r);
+        stage.process_to_volume(volume, l, r);
+        fx.tails(l, r, key);
+        stage.process_after_volume(l, r);
+    } else {
+        stage.process(l, r);
+    }
+    lv2::mute_if_wild(l, r); // the last thing before the speakers
 }
 
 /// One instance on its audio thread: its input switch, its plugins, TONE3000, its tails.
