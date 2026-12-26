@@ -1,0 +1,467 @@
+/// A minimal CLAP host: load one plugin from a .clap file, give it a state, and run it. The port of rig-host/src/clap.rs,
+/// which says why each part is there. `Plugin` is the main thread's end and `Processor` the audio thread's.
+namespace host.plugin
+
+/// Calls through a plugin's own pointers, by shape: p is a pointer, u a u32, b a bool, d a double.
+pub shareable extern service Call {
+    @indirect fn p_b(fp: u64, a: u64) -> bool;
+    @indirect fn p(fp: u64, a: u64);
+    @indirect fn none(fp: u64);
+    @indirect fn p_p(fp: u64, a: u64) -> u64;
+    @indirect fn p_u(fp: u64, a: u64) -> u32;
+    @indirect fn pp_p(fp: u64, a: u64, b: u64) -> u64;
+    @indirect fn pp_b(fp: u64, a: u64, b: u64) -> bool;
+    @indirect fn pp_i(fp: u64, a: u64, b: u64) -> i32;
+    @indirect fn pu_p(fp: u64, a: u64, b: u32) -> u64;
+    @indirect fn pu(fp: u64, a: u64, b: u32);
+    @indirect fn puu(fp: u64, a: u64, b: u32, c: u32);
+    @indirect fn pb_u(fp: u64, a: u64, b: bool) -> u32;
+    @indirect fn ppp_p(fp: u64, a: u64, b: u64, c: u64) -> u64;
+    @indirect fn pup_b(fp: u64, a: u64, b: u32, c: u64) -> bool;
+    @indirect fn pubp_b(fp: u64, a: u64, b: u32, c: bool, d: u64) -> bool;
+    @indirect fn pduu_b(fp: u64, a: u64, b: f64, c: u32, d: u32) -> bool;
+}
+
+/// Where `clap_plugin` keeps its functions.
+priv const F_INIT: u64 = 16
+priv const F_DESTROY: u64 = 24
+priv const F_ACTIVATE: u64 = 32
+priv const F_DEACTIVATE: u64 = 40
+priv const F_START: u64 = 48
+priv const F_STOP: u64 = 56
+priv const F_PROCESS: u64 = 72
+priv const F_EXTENSION: u64 = 80
+priv const F_ON_MAIN: u64 = 88
+
+pub struct Plugin {
+    plugin: u64
+    entry: u64
+    lib: u64
+    host: u64
+    shared: u64
+    /// Channel counts of the plugin's audio ports.
+    inputs: Vec<u32> = []
+    outputs: Vec<u32> = []
+    active: bool = false
+    /// What has to be freed with it.
+    owned: Vec<u64>
+}
+
+pub struct Param { id: u32, name: str, min: f64, max: f64, value: f64 }
+
+@derive(Copy)
+priv struct PitchIds { on: u32, st: u32 }
+
+priv fn keep_text(mut owned: Vec<u64>, s: str) -> u64 needs { std.Unsafe, C } {
+    let at = c_string(s)
+    owned.push(at)
+    at
+}
+
+priv fn offer(mut owned: Vec<u64>, mut at: u64, id: str, functions: Vec<u64>) needs { std.Unsafe, C } {
+    let table = C.calloc(functions.len(), 8)
+    owned.push(table)
+    for i in 0..functions.len() { put64(table + 8 * i, functions[i]) }
+    put64(at, keep_text(mut owned, id))
+    put64(at + 8, table)
+    at += 16
+}
+
+/// The host as the plugin sees it: `clap_host` and the block its data points at.
+priv fn make_host(mut owned: Vec<u64>, name: str, verbose: bool) -> u64 needs { std.Unsafe, C, At } {
+    let s = C.calloc(S_SIZE, 1)
+    let h = C.calloc(88, 1)
+    owned.push(s)
+    owned.push(h)
+    put64(s + S_MAIN, C.pthread_self())
+    put64(s + S_NAME, keep_text(mut owned, name))
+    put32(s + S_VERBOSE, if verbose { 1 } else { 0 })
+    put32(s + S_NEXT_TIMER, 1)
+    let at = s + S_EXTENSIONS
+    offer(mut owned, mut at, "clap.thread-check", [At.is_main().raw(), At.is_audio().raw()])
+    offer(mut owned, mut at, "clap.log", [At.log().raw()])
+    offer(mut owned, mut at, "clap.params", [At.ignore_flags().raw(), At.ignore_param().raw(), At.ignore().raw()])
+    offer(mut owned, mut at, "clap.state", [At.ignore().raw()])
+    offer(mut owned, mut at, "clap.latency", [At.ignore().raw()])
+    offer(mut owned, mut at, "clap.audio-ports", [At.no_flag().raw(), At.ignore_flags().raw()])
+    offer(mut owned, mut at, "clap.note-ports", [At.note_dialects().raw(), At.ignore_flags().raw()])
+    offer(mut owned, mut at, "clap.tail", [At.ignore().raw()])
+    offer(mut owned, mut at, "clap.timer-support", [At.register_timer().raw(), At.unregister_timer().raw()])
+    offer(mut owned, mut at, "clap.posix-fd-support", [At.register_fd().raw(), At.modify_fd().raw(), At.unregister_fd().raw()])
+    for i in 0..3u64 { put32(h + 4 * i, [1u32, 2, 10][i]) } // the CLAP version rigd is built with
+    put64(h + 16, s)
+    put64(h + 24, keep_text(mut owned, "rigd"))
+    put64(h + 32, keep_text(mut owned, "guitarmood-fcb1010"))
+    put64(h + 40, keep_text(mut owned, "https://github.com/saada/guitarmood-fcb1010"))
+    put64(h + 48, keep_text(mut owned, "0.1.0"))
+    put64(h + 56, At.get_extension().raw())
+    put64(h + 64, At.request_restart().raw())
+    put64(h + 72, At.ignore().raw())
+    put64(h + 80, At.request_callback().raw())
+    h
+}
+
+/// Load the first plugin of a .clap file and init it. This thread becomes its main thread.
+pub fn Plugin.load(path: str, name: str, verbose: bool) -> Plugin needs { std.Unsafe, C, At, Call } fails { NoPlugin } {
+    let owned: Vec<u64> = []
+    let h = make_host(mut owned, name, verbose)
+    let file = keep_text(mut owned, path)
+    let lib = C.dlopen(file, 2)
+    if lib == 0 { fail NoPlugin { why: "loading $path" } }
+    let entry = C.dlsym(lib, keep_text(mut owned, "clap_entry"))
+    if entry == 0 { fail NoPlugin { why: "no clap_entry symbol" } }
+    if get64(entry + 16) == 0 { fail NoPlugin { why: "entry.init missing" } }
+    if !Call.p_b(get64(entry + 16), file) { fail NoPlugin { why: "clap_entry.init failed" } }
+    let factory = Call.p_p(get64(entry + 32), keep_text(mut owned, "clap.plugin-factory"))
+    if factory == 0 || Call.p_u(get64(factory), factory) == 0 { fail NoPlugin { why: "no plugin factory, or no plugin in it" } }
+    let descriptor = Call.pu_p(get64(factory + 8), factory, 0)
+    let plugin = Call.ppp_p(get64(factory + 16), factory, h, get64(descriptor + 16))
+    if plugin == 0 { fail NoPlugin { why: "create_plugin returned null" } }
+    if !Call.p_b(get64(plugin + F_INIT), plugin) {
+        Call.p(get64(plugin + F_DESTROY), plugin)
+        fail NoPlugin { why: "plugin init failed" }
+    }
+    let p = Plugin { plugin, entry, lib, host: h, shared: get64(h + 16), owned }
+    p.inputs = p.port_channels(true)
+    p.outputs = p.port_channels(false)
+    p
+}
+
+priv fn Plugin.extension(p: Plugin, id: str) -> u64 needs { std.Unsafe, C, Call } {
+    let name = c_string(id)
+    let at = Call.pp_p(get64(p.plugin + F_EXTENSION), p.plugin, name)
+    C.free(name)
+    at
+}
+
+priv fn Plugin.port_channels(p: Plugin, input: bool) -> Vec<u32> needs { std.Unsafe, C, Call } {
+    let ports = p.extension("clap.audio-ports")
+    if ports == 0 { return [2] }
+    let out: Vec<u32> = []
+    for i in 0..Call.pb_u(get64(ports), p.plugin, input) {
+        let info = C.calloc(288, 1)
+        out.push(if Call.pubp_b(get64(ports + 8), p.plugin, i, input, info) { get32(info + 264) } else { 0 })
+        C.free(info)
+    }
+    out
+}
+
+pub fn Plugin.params(p: Plugin) -> Vec<Param> needs { std.Unsafe, C, Call } {
+    let out: Vec<Param> = []
+    let params = p.extension("clap.params")
+    if params == 0 { return out }
+    for i in 0..Call.p_u(get64(params), p.plugin) {
+        let info = C.calloc(1320, 1)
+        if Call.pup_b(get64(params + 8), p.plugin, i, info) {
+            let id = get32(info)
+            out.push(Param {
+                id, name: from_c(info + 16), min: std.f64.from_bits(get64(info + 1296)), max: std.f64.from_bits(get64(info + 1304)),
+                value: p.param_value(id) ?? 0.0,
+            })
+        }
+        C.free(info)
+    }
+    out
+}
+
+pub fn Plugin.param_value(p: Plugin, id: u32) -> Option<f64> needs { std.Unsafe, C, Call } {
+    let params = p.extension("clap.params")
+    if params == 0 { return .None }
+    let at = C.calloc(1, 8)
+    let known = Call.pup_b(get64(params + 16), p.plugin, id, at)
+    let v = std.f64.from_bits(get64(at))
+    C.free(at)
+    if known { .Some(v) } else { .None }
+}
+
+priv fn Plugin.pitch_ids(p: Plugin) -> Option<PitchIds> needs { std.Unsafe, C, Call } {
+    let on: Option<u32> = .None
+    let st: Option<u32> = .None
+    for q in p.params() {
+        if q.name == "pitchEnabled" && on.is_none() { on = .Some(q.id) }
+        if q.name == "pitchSemitones" && st.is_none() { st = .Some(q.id) }
+    }
+    let .Some(a) = on else { return .None }
+    let .Some(b) = st else { return .None }
+    .Some(PitchIds { on: a, st: b })
+}
+
+/// The pitch shifter as the plugin has it now, in semitones (0 = off), if it has one.
+pub fn Plugin.pitch_st(p: Plugin) -> Option<i32> needs { std.Unsafe, C, Call } {
+    let .Some(ids) = p.pitch_ids() else { return .None }
+    let .Some(on) = p.param_value(ids.on) else { return .None }
+    let .Some(st) = p.param_value(ids.st) else { return .None }
+    .Some(if on > 0.5 { std.f64.round(st * 48.0 - 24.0).to_i32() } else { 0 })
+}
+
+/// The plugin's own state blob, as its `save` wrote it.
+pub fn Plugin.load_state(p: Plugin, data: [u8]) needs { std.Unsafe, C, At, Call } fails { NoPlugin } {
+    let state = p.extension("clap.state")
+    if state == 0 { fail NoPlugin { why: "the plugin has no state extension" } }
+    let bytes = C.calloc(data.len() + 1, 1)
+    put_bytes(bytes, data)
+    let at = C.calloc(5, 8) // the stream's two words, then the reader's three
+    put64(at, at + 16)
+    put64(at + 8, At.stream_read().raw())
+    put64(at + 16, bytes)
+    put64(at + 24, data.len())
+    let good = Call.pp_b(get64(state + 8), p.plugin, at)
+    C.free(at)
+    C.free(bytes)
+    if !good { fail NoPlugin { why: "the plugin refused the state (${data.len()} bytes)" } }
+}
+
+pub fn Plugin.save_state(p: Plugin) -> Vec<u8> needs { std.Unsafe, C, At, Call } fails { NoPlugin } {
+    let state = p.extension("clap.state")
+    if state == 0 { fail NoPlugin { why: "the plugin has no state extension" } }
+    let at = C.calloc(4, 8)
+    put64(at, at + 16)
+    put64(at + 8, At.stream_write().raw())
+    let good = Call.pp_b(get64(state), p.plugin, at)
+    let out = if get64(at + 16) == 0 { [] } else { get_bytes(get64(at + 16), get64(at + 24)) }
+    C.free(get64(at + 16))
+    C.free(at)
+    if !good { fail NoPlugin { why: "the plugin couldn't save its state" } }
+    out
+}
+
+/// How many samples late the plugin's sound is, once active.
+pub fn Plugin.latency(p: Plugin) -> u32 needs { std.Unsafe, C, Call } {
+    let latency = p.extension("clap.latency")
+    if latency == 0 { 0 } else { Call.p_u(get64(latency), p.plugin) }
+}
+
+pub fn Plugin.activate(mut p: Plugin, rate: f64, most: u32) needs { std.Unsafe, Call } fails { NoPlugin } {
+    if !Call.pduu_b(get64(p.plugin + F_ACTIVATE), p.plugin, rate, 1, most) { fail NoPlugin { why: "activate failed" } }
+    p.active = true
+}
+
+pub fn Plugin.restart_requested(p: Plugin) -> bool needs { std.Unsafe } { get32(p.shared + S_RESTART) != 0 }
+
+/// Run what the plugin asked for on the main thread: its callback, its due timers, and its file descriptors that are
+/// ready. Never blocks.
+pub fn Plugin.idle(p: Plugin) needs { std.Unsafe, C, Call } {
+    let s = p.shared
+    if get32(s + S_CALLBACK) != 0 {
+        put32(s + S_CALLBACK, 0) // before the call: a request made meanwhile gets the next one
+        Call.p(get64(p.plugin + F_ON_MAIN), p.plugin)
+    }
+    let now = now_ns()
+    let due: Vec<u32> = []
+    let _ = C.lock(s + S_LOCK)
+    for i in 0..get64(s + S_TIMER_COUNT) {
+        let at = s + S_TIMERS + i * TIMER_SIZE
+        if get64(at + 16) <= now {
+            put64(at + 16, std.num.max(get64(at + 16) + get64(at + 8), now)) // a late loop doesn't fire a burst
+            due.push(get32(at))
+        }
+    }
+    let fds = get_bytes(s + S_FDS, get64(s + S_FD_COUNT) * 8)
+    let _ = C.unlock(s + S_LOCK)
+    if !due.is_empty() {
+        let timers = p.extension("clap.timer-support")
+        if timers != 0 && get64(timers) != 0 { for id in due { Call.pu(get64(timers), p.plugin, id) } }
+    }
+    if fds.is_empty() { return }
+    // clap's flags: 1 read, 2 write, 4 error; poll's: 1 in, 4 out, 8 error, 16 hung up, 32 not open
+    let n = fds.len() / 8
+    let polls = C.calloc(n, 8)
+    put_bytes(polls, fds)
+    for i in 0..n {
+        let flags = get32(polls + i * 8 + 4)
+        put32(polls + i * 8 + 4, (flags & 1) | ((flags & 2) << 1))
+    }
+    let on_fd = p.extension("clap.posix-fd-support")
+    if C.poll(polls, n, 0) > 0 && on_fd != 0 && get64(on_fd) != 0 {
+        for i in 0..n {
+            let got = get16(polls + i * 8 + 6).to_u32()
+            if got == 0 { continue }
+            let flags = (got & 1) | ((got & 4) >> 1) | (if got & 56 != 0 { 4 } else { 0 })
+            Call.puu(get64(on_fd), p.plugin, get32(polls + i * 8), flags)
+        }
+    }
+    C.free(polls)
+}
+
+/// Deactivate, destroy and unload. The processor has to be stopped before.
+pub fn Plugin.close(move p: Plugin) needs { std.Unsafe, C, Call } {
+    if p.active { Call.p(get64(p.plugin + F_DEACTIVATE), p.plugin) }
+    Call.p(get64(p.plugin + F_DESTROY), p.plugin)
+    if get64(p.entry + 24) != 0 { Call.none(get64(p.entry + 24)) }
+    let _ = C.dlclose(p.lib)
+    for at in p.owned { C.free(at) }
+}
+
+/// Lets this one thread be the audio thread for a while, for an offline render: the thread checks answer by it.
+pub fn Plugin.play_audio_thread(p: Plugin, on: bool) needs { std.Unsafe, C } { put64(p.shared + S_MAIN, if on { 0 } else { C.pthread_self() }) }
+
+// ---------------------------------------------------------------- the audio side
+
+/// The most ports a side that the plugin gets.
+priv const MOST_PORTS: u64 = 4
+
+pub struct Processor {
+    plugin: u64
+    /// Every channel's samples: the inputs' ports, then the outputs'.
+    channels: Vec<Vec<u64>>
+    n_in: u64
+    events: u64
+    /// `clap_process`.
+    block: u64
+    pitch: Option<PitchIds>
+    started: bool = false
+    steady: i64 = 0
+    errors: u64 = 0
+    owned: Vec<u64>
+}
+
+/// What an audio thread needs to know of a plugin, looked up on the main one. Flat, so it can go to a thread that C started.
+@repr(C) @derive(Copy)
+pub struct Voice {
+    plugin: u64
+    inputs: [u32; 4]
+    outputs: [u32; 4]
+    n_in: u64
+    n_out: u64
+    /// The shifter's parameters, if it has them, and where it was, in semitones.
+    pitched: u64
+    pitch_on: u64
+    pitch_st: u64
+    now: i64
+}
+
+/// For the clients that play no plugin of this kind.
+pub fn Voice.none() -> Voice { Voice { plugin: 0, inputs: [0; 4], outputs: [0; 4], n_in: 0, n_out: 0, pitched: 0, pitch_on: 0, pitch_st: 0, now: 0 } }
+
+/// Its semitones as the state file's word: + 64, 64 without a shifter.
+pub fn Voice.tuning(v: Voice) -> u64 { (v.now + 64).to_u64() }
+
+pub fn Plugin.voice(p: Plugin) -> Voice needs { std.Unsafe, C, Call } {
+    let v = Voice { plugin: p.plugin, inputs: [0; 4], outputs: [0; 4], n_in: p.inputs.len(), n_out: p.outputs.len(), pitched: 0, pitch_on: 0, pitch_st: 0, now: 0 }
+    for i in 0..std.num.min(v.n_in, MOST_PORTS) { v.inputs[i] = p.inputs[i] }
+    for i in 0..std.num.min(v.n_out, MOST_PORTS) { v.outputs[i] = p.outputs[i] }
+    if p.pitch_ids() is .Some(ids) {
+        v.pitched = 1
+        v.pitch_on = ids.on.to_u64()
+        v.pitch_st = ids.st.to_u64()
+        v.now = (p.pitch_st() ?? 0).to_i64()
+    }
+    v
+}
+
+pub fn Plugin.processor(p: Plugin, most: u64) -> Processor needs { std.Unsafe, C, At, Call } { p.voice().processor(most) }
+
+/// On any thread, before the first block.
+pub fn Voice.processor(p: Voice, most: u64) -> Processor needs { std.Unsafe, C, At } {
+    let owned: Vec<u64> = []
+    let channels: Vec<Vec<u64>> = []
+    let n_in = std.num.min(p.n_in, MOST_PORTS)
+    let n_out = std.num.min(p.n_out, MOST_PORTS)
+    let buffers = C.calloc(n_in + n_out + 1, 32)
+    let events = C.calloc(E_SIZE, 1)
+    let block = C.calloc(64 + 24 + 16, 1) // clap_process, then its lists of events in and out
+    owned.push(buffers)
+    owned.push(events)
+    owned.push(block)
+    for i in 0..n_in + n_out {
+        let n = std.num.max(if i < n_in { p.inputs[i] } else { p.outputs[i - n_in] }, 1).to_u64()
+        let table = C.calloc(n, 8)
+        owned.push(table)
+        let port: Vec<u64> = []
+        for c in 0..n {
+            let samples = C.calloc(most, 4)
+            owned.push(samples)
+            port.push(samples)
+            put64(table + 8 * c, samples)
+        }
+        channels.push(port)
+        put64(buffers + 32 * i, table)
+        put32(buffers + 32 * i + 16, n.to_u32())
+    }
+    let ins = block + 64
+    let outs = block + 88
+    put64(ins, events)
+    put64(ins + 8, At.events_size().raw())
+    put64(ins + 16, At.events_get().raw())
+    put64(outs + 8, At.events_push().raw())
+    put64(block + 24, buffers)
+    put64(block + 32, buffers + 32 * n_in)
+    put32(block + 40, std.num.min(n_in, MOST_PORTS).to_u32())
+    put32(block + 44, std.num.min(n_out, MOST_PORTS).to_u32())
+    put64(block + 48, ins)
+    put64(block + 56, outs)
+    Processor { plugin: p.plugin, channels, n_in, events, block, pitch: if p.pitched == 1 { .Some(PitchIds { on: p.pitch_on.to_u32(), st: p.pitch_st.to_u32() }) } else { .None }, owned }
+}
+
+priv fn event_head(at: u64, size: u64, time: u32, kind: u16) needs { std.Unsafe } {
+    put32(at, size.to_u32())
+    put32(at + 4, time)
+    put16(at + 8, 0)
+    put16(at + 10, kind)
+    put32(at + 12, 0)
+}
+
+/// Set the pitch shifter for the next block: on and at `st` semitones, or off at 0. -24..24 st is 0..1.
+pub fn Processor.set_pitch(mut a: Processor, st: i32) needs { std.Unsafe } {
+    let .Some(ids) = a.pitch else { return }
+    a.set_param(ids.st, (st.to_f64() + 24.0) / 48.0)
+    a.set_param(ids.on, if st != 0 { 1.0 } else { 0.0 })
+}
+
+/// A parameter's value, 0..1, for the next block. What there is no room for is dropped.
+pub fn Processor.set_param(mut a: Processor, id: u32, value: f64) needs { std.Unsafe } {
+    let n = get64(a.events)
+    if n >= MOST_PARAMS { return }
+    let at = a.events + E_PARAMS + n * PARAM_SIZE
+    event_head(at, PARAM_SIZE, 0, 5)
+    put32(at + 16, id)
+    put64(at + 24, 0)
+    put32(at + 32, std.u32.MAX) // any note
+    for i in 0..3u64 { put16(at + 36 + 2 * i, std.u16.MAX) } // any port, channel and key
+    put64(at + 48, std.f64.to_bits(std.f64.clamp(value, 0.0, 1.0)))
+    put64(a.events, n + 1)
+}
+
+/// Queue one MIDI message at a frame of the next block. Messages have to come in time order.
+pub fn Processor.midi(mut a: Processor, time: u32, bytes: [u8]) needs { std.Unsafe } {
+    let n = get64(a.events + 8)
+    if n >= MAX_EVENTS || bytes.len() == 0 { return }
+    let at = a.events + E_MIDI + n * MIDI_SIZE
+    event_head(at, MIDI_SIZE, time, 10)
+    put16(at + 16, 0)
+    for i in 0..3u64 { put8(at + 18 + i, if i < bytes.len() { bytes[i] } else { 0 }) }
+    put64(a.events + 8, n + 1)
+}
+
+/// One block: the pair goes to the main input's first two channels (any more get the left), and the main output's first
+/// two come back.
+pub fn Processor.process(mut a: Processor, in_l: [f32], in_r: [f32], mut out_l: [f32], mut out_r: [f32]) needs { std.Unsafe, Call } {
+    let n = in_l.len()
+    if !a.started { a.started = Call.p_b(get64(a.plugin + F_START), a.plugin) }
+    for i in 0..a.n_in {
+        for c in 0..a.channels[i].len() {
+            let at = a.channels[i][c]
+            if i > 0 { for k in 0..n { putf(at + 4 * k, 0.0) } }
+            else if c == 1 { put_samples(at, in_r, n) }
+            else { put_samples(at, in_l, n) }
+        }
+    }
+    put64(a.block, a.steady.to_u64())
+    put32(a.block + 8, n.to_u32())
+    if Call.pp_i(get64(a.plugin + F_PROCESS), a.plugin, a.block) == 0 { a.errors += 1 }
+    put64(a.events, 0)
+    put64(a.events + 8, 0)
+    a.steady += n.to_i64()
+    let main = a.n_in
+    let right = std.num.min(a.channels[main].len(), 2) - 1
+    get_samples(a.channels[main][0], mut out_l, n)
+    get_samples(a.channels[main][right], mut out_r, n)
+}
+
+/// Before the plugin is deactivated.
+pub fn Processor.stop(mut a: Processor) needs { std.Unsafe, Call } {
+    if a.started { Call.p(get64(a.plugin + F_STOP), a.plugin) }
+    a.started = false
+}
+
+pub fn Processor.close(move a: Processor) needs { C } { for at in a.owned { C.free(at) } }

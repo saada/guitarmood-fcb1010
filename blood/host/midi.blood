@@ -1,0 +1,80 @@
+/// The message logic of rig-host/src/midi.rs. The ALSA client that feeds it isn't here.
+namespace host
+
+const SLOTS: u64 = 1024
+
+/// The last messages, one word each, and the mark that gives every client the same ones in a cycle. rigd shares it
+/// between threads through atomics: here it has one owner.
+pub struct Broadcast { slots: Vec<u32>, head: u64 = 0, mark: u64 = 0 }
+
+/// Where a client has read up to.
+@derive(Copy)
+pub struct Reader { pos: u64 }
+
+pub fn Broadcast.new() -> Broadcast { Broadcast { slots: Vec.filled(SLOTS, 0) } }
+
+/// Publish one message of up to three bytes (what's past them is cut).
+pub fn Broadcast.push(mut b: Broadcast, msg: [u8]) {
+    let n = std.num.min(msg.len(), 3)
+    let word = n.to_u32() << 24
+    if n > 0 { word |= msg[0].to_u32() << 16 }
+    if n > 1 { word |= msg[1].to_u32() << 8 }
+    if n > 2 { word |= msg[2].to_u32() }
+    b.slots[b.head % SLOTS] = word
+    b.head += 1
+}
+
+/// The cycle's messages are those published before this.
+pub fn Broadcast.set_mark(mut b: Broadcast) { b.mark = b.head }
+
+pub fn Broadcast.reader(b: Broadcast) -> Reader { Reader { pos: b.head } }
+
+/// Every message up to the cycle's mark (`live`: up to the newest). A reader too far behind loses the oldest.
+pub fn Reader.each(mut r: Reader, b: Broadcast, live: bool, f: [u8] -> ()) {
+    let end = if live { b.head } else { b.mark }
+    if end > r.pos && end - r.pos > SLOTS { r.pos = end - SLOTS }
+    while r.pos < end {
+        let w = b.slots[r.pos % SLOTS]
+        r.pos += 1
+        let bytes: [u8; 3] = [((w >> 16) & 255).to_u8(), ((w >> 8) & 255).to_u8(), (w & 255).to_u8()]
+        f(bytes[0..(w >> 24).to_u64()])
+    }
+}
+
+/// Where a channel message lies in the bytes it came with.
+@derive(Copy)
+pub struct Part { from: u64, to: u64 }
+
+/// Split decoded MIDI bytes into channel messages. SysEx, realtime bytes and a message cut short are left out.
+pub fn split(bytes: [u8]) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        let kind = bytes[i] & 0xF0
+        if kind < 0x80 || kind == 0xF0 {
+            i += 1
+            continue
+        }
+        let len: u64 = if kind == 0xC0 || kind == 0xD0 { 2 } else { 3 }
+        if i + len <= bytes.len() { out.push(Part { from: i, to: i + len }) }
+        i += len
+    }
+    out
+}
+
+/// The broadcast's retune message: `[PITCH, semitones + 64]`. No message `split` keeps can look like it.
+pub const PITCH: u8 = 0xF4
+/// The pitch shifter's range, in semitones.
+pub const PITCH_RANGE: i32 = 24
+
+/// GuitarMood's retune (`F0 7D 01 <semitones + 64> F7`) -> semitones, within the shifter's range.
+pub fn pitch(b: [u8]) -> Option<i32> {
+    if b.len() != 5 || b[0] != 0xF0 || b[1] != 0x7D || b[2] != 0x01 || b[4] != 0xF7 { return .None }
+    .Some(std.num.clamp(b[3].to_i32() - 64, -PITCH_RANGE, PITCH_RANGE))
+}
+
+/// An MMC command (`F0 7F <device> 06 <command> F7`), any device id.
+pub fn mmc(b: [u8]) -> Option<u8> {
+    if b.len() != 6 || b[0] != 0xF0 || b[1] != 0x7F || b[3] != 0x06 || b[5] != 0xF7 { return .None }
+    .Some(b[4])
+}

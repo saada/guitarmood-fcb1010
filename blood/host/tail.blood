@@ -1,0 +1,163 @@
+/// A tail's convolution (rig-host/src/rig.rs, `Tail`): a kernel in equal parts of one block, with no delay. rigd's
+/// transform is single precision and this one double, so a tail is within -110 dBFS of rigd's, not the same bits.
+namespace host
+
+priv const PART: u64 = 512
+priv const SPAN: u64 = 1024
+/// A real signal's spectrum: the other half mirrors it.
+priv const BINS: u64 = 513
+
+priv struct Turns { re: Vec<f64>, im: Vec<f64> }
+
+priv fn turns() -> Turns {
+    let t = Turns { re: [], im: [] }
+    for k in 0..SPAN / 2 {
+        let a = -2.0 * 3.141592653589793 * k.to_f64() / SPAN.to_f64()
+        t.re.push(std.f64.cos(a))
+        t.im.push(std.f64.sin(a))
+    }
+    t
+}
+
+/// In place, not scaled. Backwards when `re` and `im` are given the other way round.
+priv fn transform(mut re: [f64], mut im: [f64], t: Turns) {
+    let j: u64 = 0
+    for i in 1..SPAN {
+        let bit = SPAN >> 1
+        while j & bit != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j | bit
+        if i < j {
+            let a = re[i]
+            re[i] = re[j]
+            re[j] = a
+            let b = im[i]
+            im[i] = im[j]
+            im[j] = b
+        }
+    }
+    let len: u64 = 2
+    while len <= SPAN {
+        let half = len / 2
+        let step = SPAN / len
+        let at: u64 = 0
+        while at < SPAN {
+            for k in 0..half {
+                let wr = t.re[k * step]
+                let wi = t.im[k * step]
+                let p = at + k
+                let q = p + half
+                let xr = re[q] * wr - im[q] * wi
+                let xi = re[q] * wi + im[q] * wr
+                re[q] = re[p] - xr
+                im[q] = im[p] - xi
+                re[p] += xr
+                im[p] += xi
+            }
+            at += len
+        }
+        len *= 2
+    }
+}
+
+/// One side. The spectra lie one after another: the kernel's parts, and the past input's, a ring with the newest at `head`.
+priv struct Side { parts: u64, kr: Vec<f64>, ki: Vec<f64>, xr: Vec<f64>, xi: Vec<f64>, head: u64 = 0, window: Vec<f64>, fill: u64 = 0, re: Vec<f64>, im: Vec<f64>, wet: Vec<f32> }
+
+priv fn Side.new(kernel: [f32], t: Turns, most: u64) -> Side {
+    let end = kernel.len()
+    while end > 0 && kernel[end - 1] == 0.0 { end -= 1 }
+    let parts = std.num.max((end + PART - 1) / PART, 1)
+    let s = Side {
+        parts, kr: [], ki: [], xr: Vec.filled(parts * BINS, 0.0), xi: Vec.filled(parts * BINS, 0.0), window: Vec.filled(SPAN, 0.0),
+        re: Vec.filled(SPAN, 0.0), im: Vec.filled(SPAN, 0.0), wet: Vec.filled(most, 0.0),
+    }
+    for p in 0..parts {
+        let re: Vec<f64> = Vec.filled(SPAN, 0.0)
+        let im: Vec<f64> = Vec.filled(SPAN, 0.0)
+        for i in 0..PART { if p * PART + i < end { re[i] = kernel[p * PART + i].to_f64() } }
+        transform(mut re, mut im, t)
+        for b in 0..BINS {
+            s.kr.push(re[b])
+            s.ki.push(im[b])
+        }
+    }
+    s
+}
+
+priv fn Side.clear(mut s: Side) {
+    for v in mut s.xr { v = 0.0 }
+    for v in mut s.xi { v = 0.0 }
+    for v in mut s.window { v = 0.0 }
+    s.head = 0
+    s.fill = 0
+}
+
+/// Into `wet`.
+priv fn Side.process(mut s: Side, x: [f32], t: Turns) {
+    let done: u64 = 0
+    while done < x.len() {
+        let n = std.num.min(PART - s.fill, x.len() - done)
+        for i in 0..n { s.window[PART + s.fill + i] = x[done + i].to_f64() }
+        for i in 0..SPAN {
+            s.re[i] = s.window[i]
+            s.im[i] = 0.0
+        }
+        transform(mut s.re, mut s.im, t)
+        for b in 0..BINS {
+            s.xr[s.head * BINS + b] = s.re[b]
+            s.xi[s.head * BINS + b] = s.im[b]
+            s.re[b] = 0.0
+            s.im[b] = 0.0
+        }
+        for p in 0..s.parts {
+            let k = p * BINS
+            let h = (s.head + s.parts - p) % s.parts * BINS
+            for b in 0..BINS {
+                s.re[b] += s.xr[h + b] * s.kr[k + b] - s.xi[h + b] * s.ki[k + b]
+                s.im[b] += s.xr[h + b] * s.ki[k + b] + s.xi[h + b] * s.kr[k + b]
+            }
+        }
+        for b in 1..PART {
+            s.re[SPAN - b] = s.re[b]
+            s.im[SPAN - b] = -s.im[b]
+        }
+        transform(mut s.im, mut s.re, t)
+        for i in 0..n { s.wet[done + i] = (s.re[PART + s.fill + i] / SPAN.to_f64()).to_f32() }
+        s.fill += n
+        done += n
+        if s.fill == PART {
+            for i in 0..PART {
+                s.window[i] = s.window[PART + i]
+                s.window[PART + i] = 0.0
+            }
+            s.fill = 0
+            s.head = (s.head + 1) % s.parts
+        }
+    }
+}
+
+/// One moved reverb or echo: the kernel's two sides, and the gains it blends with.
+pub struct Tail { gains: TailGains, turns: Turns, l: Side, r: Side }
+
+/// `most`: the longest block. After this nothing is allocated.
+pub fn Tail.new(l: [f32], r: [f32], mix: f32, on: bool, most: u64) -> Tail {
+    let t = turns()
+    Tail { gains: TailGains.new(mix, on), l: Side.new(l, t, most), r: Side.new(r, t, most), turns: t }
+}
+
+/// On, with its history cleared so that no stale tail rings out, or off.
+pub fn Tail.set(mut t: Tail, on: bool) {
+    if t.gains.set(on) {
+        t.l.clear()
+        t.r.clear()
+    }
+}
+
+pub fn Tail.process(mut t: Tail, mut l: [f32], mut r: [f32]) {
+    if !t.gains.on || l.len() == 0 { return }
+    t.l.process(l, t.turns)
+    t.r.process(r, t.turns)
+    t.gains.blend(mut l, mut r, t.l.wet, t.r.wet)
+}

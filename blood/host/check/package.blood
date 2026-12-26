@@ -1,0 +1,5 @@
+Package {
+    name: "host.check"
+    entry: "host.check.main"
+    deps: [Dep { name: "host", caps: [.Fs] }]
+}

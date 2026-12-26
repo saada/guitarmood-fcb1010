@@ -1,0 +1,85 @@
+/// Memory C code reads and writes, by address. A plugin holds pointers into it for as long as it lives, so none of it is
+/// a Blood value: every block comes from `calloc` and is freed by hand.
+namespace host.plugin
+
+pub shareable extern service C {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc";
+    fn realloc(p: u64, size: u64) -> u64 = "realloc";
+    fn free(p: u64) = "free";
+    fn memcpy(to: u64, from: u64, n: u64) -> u64 = "memcpy";
+    fn memset(p: u64, v: i32, n: u64) -> u64 = "memset";
+    fn strlen(p: u64) -> u64 = "strlen";
+    fn strcmp(a: u64, b: u64) -> i32 = "strcmp";
+    fn write(fd: i32, p: u64, n: u64) -> i64 = "write";
+    fn poll(p: u64, n: u64, ms: i32) -> i32 = "poll";
+    fn usleep(us: u32) -> i32 = "usleep";
+    fn mallopt(what: i32, value: i32) -> i32 = "mallopt";
+    fn clock_gettime(clock: i32, p: u64) -> i32 = "clock_gettime";
+    fn fegetenv(at: u64) -> i32 = "fegetenv";
+    fn fesetenv(at: u64) -> i32 = "fesetenv";
+    fn pthread_self() -> u64 = "pthread_self";
+    fn lock(p: u64) -> i32 = "pthread_mutex_lock";
+    fn unlock(p: u64) -> i32 = "pthread_mutex_unlock";
+    fn dlopen(path: u64, flags: i32) -> u64 = "dlopen";
+    fn dlsym(lib: u64, name: u64) -> u64 = "dlsym";
+    fn dlclose(lib: u64) -> i32 = "dlclose";
+}
+
+priv fn get64(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
+priv fn get32(at: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(at).read() }
+priv fn get16(at: u64) -> u16 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u16>(at).read() }
+priv fn put64(at: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(v) }
+priv fn put32(at: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(v) }
+priv fn put16(at: u64, v: u16) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u16>(at).write(v) }
+priv fn put8(at: u64, v: u8) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(at).write(v) }
+priv fn get_int(at: u64) -> i32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<i32>(at).read() }
+priv fn put_int(at: u64, v: i32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(at).write(v) }
+priv fn getf(at: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(at).read() }
+priv fn putf(at: u64, v: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(at).write(v) }
+
+/// `n` samples into C's memory, and out of it.
+priv fn put_samples(at: u64, x: [f32], n: u64) needs { std.Unsafe } {
+    let p = std.ffi.MutPtr.from_raw<f32>(at)
+    for i in 0..n { p.write_at(i, x[i]) }
+}
+
+priv fn get_samples(at: u64, mut x: [f32], n: u64) needs { std.Unsafe } {
+    let p = std.ffi.Ptr.from_raw<f32>(at)
+    for i in 0..n { x[i] = p.read_at(i) }
+}
+
+priv fn put_bytes(at: u64, b: [u8]) needs { std.Unsafe } {
+    let p = std.ffi.MutPtr.from_raw<u8>(at)
+    for i in 0..b.len() { p.write_at(i, b[i]) }
+}
+
+priv fn get_bytes(at: u64, n: u64) -> Vec<u8> needs { std.Unsafe } {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    let p = std.ffi.Ptr.from_raw<u8>(at)
+    for i in 0..n { out.push(p.read_at(i)) }
+    out
+}
+
+/// A C string of `s`, to be freed.
+priv fn c_string(s: str) -> u64 needs { std.Unsafe, C } {
+    let at = C.calloc(s.len() + 1, 1)
+    put_bytes(at, s)
+    at
+}
+
+priv fn from_c(at: u64) -> str needs { std.Unsafe, C } {
+    if at == 0 { return "" }
+    std.text.from_utf8_lossy(get_bytes(at, C.strlen(at)))
+}
+
+/// The monotonic clock, ns.
+priv fn now_ns() -> u64 needs { std.Unsafe, C } {
+    let at = C.calloc(2, 8)
+    let _ = C.clock_gettime(1, at)
+    let t = get64(at) * 1_000_000_000 + get64(at + 8)
+    C.free(at)
+    t
+}
+
+/// Why a plugin can't be used, as rigd prints it.
+pub struct NoPlugin { why: str }
