@@ -535,6 +535,48 @@ priv fn check_setup(mut r: Report, cases: SetupCases) needs { std.sys.Stdio } fa
     }
 }
 
+// ---------------------------------------------------------------- rig
+
+@derive(std.Json)
+struct RigStep {
+    op: str
+    args: Vec<u64>
+    action: str = ""
+    boost: Option<bool> = .None
+    drive: Option<bool> = .None
+    rig: applogic.rig.Rig
+}
+
+@derive(std.Json)
+struct RigRun { start_bank: u64, whammy: bool, first: applogic.rig.Rig, steps: Vec<RigStep> }
+
+@derive(std.Json)
+struct RigCases { board: applogic.rig.Board, runs: Vec<RigRun> }
+
+priv fn check_rig(mut r: Report, cases: RigCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let board = cases.board.clone()
+    for k in 0..cases.runs.len() {
+        let c = cases.runs[k]
+        board.start_bank = c.start_bank
+        let g = applogic.rig.Rig.new(board, c.whammy)
+        check(mut r, g == c.first, "rig $k starts ${std.json.encode(g)}")?
+        for i in 0..c.steps.len() {
+            let s = c.steps[i]
+            let action: applogic.rig.Action = .None
+            match s.op {
+                "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: true, octaver: g.daw.octaver, harmony: g.daw.harmony }, false) },
+                "addr" => { g.address(board, s.args[0], s.args[1]) },
+                "pc" => { action = g.feed(board, .Program { ch: s.args[0], program: s.args[1] }) },
+                _ => { action = g.feed(board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
+            }
+            let did = match action { .None => "", .Song(pc) => "song $pc", .Tuner(on) => if on { "tuner 1" } else { "tuner 0" } }
+            check(mut r, g == s.rig, "rig $k step $i ${s.op} ${std.json.encode(s.args)}: ${std.json.encode(g)}")?
+            check(mut r, did == s.action, "rig $k step $i: did $did")?
+            if s.op != "adopt" { check(mut r, g.block_on(board, false) == s.boost && g.block_on(board, true) == s.drive, "rig $k step $i: blocks")? }
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let dir = std.os.args()[0]
     let r = Report {}
@@ -546,6 +588,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     check_arcade(mut r, std.json.decode<ArcadeCases>(std.sys.Fs.read_text("$dir/arcade.json")?)?)?
     check_gear(mut r, std.json.decode<GearCases>(std.sys.Fs.read_text("$dir/gear.json")?)?)?
     check_setup(mut r, std.json.decode<SetupCases>(std.sys.Fs.read_text("$dir/setup.json")?)?)?
+    check_rig(mut r, std.json.decode<RigCases>(std.sys.Fs.read_text("$dir/rig.json")?)?)?
     std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
     if r.wrong == 0 { 0 } else { 1 }
 }
