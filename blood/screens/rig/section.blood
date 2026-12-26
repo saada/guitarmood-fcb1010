@@ -219,7 +219,7 @@ priv fn Section.sound(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>, 
     kit.heading(mut v, t, "sound", "The sound it starts on")
     let name = snd.text_at("name")
     let what = if name == "" { "No preset, so it plays on whatever is on" } else { "$name, bank ${snd.int_at("bank") ?? 0}, SW${snd.int_at("switch") ?? 0}${if kept is .None { ", suggested. Save the Section to keep it" } else { "" }}" }
-    kit.say(mut v, t, "what", "$what${if st != 0 { ". Pitch: ${pitch_words(st).lower()}" } else { "" }}", .Body, c.light)
+    kit.say(mut v, t, "what", "$what${if st != 0 { ". Pitch: ${pitch_words(st).replace("Down", "down").replace("Up", "up")}" } else { "" }}", .Body, c.light)
     if kept is .None { return }
     let id = s.id.clone()
     let all: Vec<kit.Choice<SectionMsg>> = [kit.Choice { label: "Use what's playing", look: kit.Btn {}, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Playing { now: s.playing.clone() } }) }]

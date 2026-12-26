@@ -51,7 +51,7 @@ pub fn Home.draw(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>) {
     let p = s.plan.plan
     let going = s.plan.state == "running" || s.plan.state == "paused"
     let back = v.style(ui.Style { bg: .Some(kit.color(c.background)), pad: kit.pad(kit.margin(t), u.gap_l) })
-    v.scroll("home", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32(), style: back }) { mut v =>
+    v.col("home", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v => v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32() }) { mut v =>
         v.col("today", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
             kit.say(mut v, t, "head", if going { "Today's plan, ${s.left()}" } else { "Today's plan" }, .Large, c.light)
             kit.big(mut v, t, "line", s.today(), w, u.stage, c.bright)
@@ -89,7 +89,7 @@ pub fn Home.draw(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>) {
             v.col("songs", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, w) }
         }
         kit.buttons(mut v, t, "more", [open(if s.week_minutes > 0.0 { "Progress: ${screens.pages.minutes(s.week_minutes)} this week" } else { "Progress" }, "progress", false), open(if s.phone { "Phone remote is on" } else { "Phone remote" }, "phone", false)], w)
-    }
+    } }
 }
 priv fn open(label: str, panel: str, primary: bool) -> kit.Choice<HomeMsg> { kit.Choice { label: label.clone(), look: kit.Btn { primary: primary }, msg: HomeMsg.Open { panel: panel.clone() } } }
 
@@ -120,7 +120,7 @@ priv fn Home.to_do(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>, w: f64) {
     if s.songs.is_empty() { kit.say(mut v, t, "none", "Each song you add shows up here with its next step, up to a finished Short.", .Body, t.c.light) }
     for i in 0..std.num.min(SHOWN_HERE, s.songs.len()) {
         let x = s.songs[i]
-        let does = drawing.calm(x.next.text_at("label"))
+        let does = drawing.calm(x.next.text_at("label")).replace(" section", " Section").replace(" short", " Short").replace(" take", " Take")
         let why = if i == 0 { x.next.text_at("why") } else { x.artist.clone() }
         if x.next.truth_at("enabled") {
             kit.card(mut v, t, "song", i, false, "$does: ${x.title}", .Hug, .Go { next: x.next.clone() }) { mut v => song_words(t, mut v, x.title, why, does, t.c.accent) }

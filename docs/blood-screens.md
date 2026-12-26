@@ -6,7 +6,7 @@
 |---|---|---|
 | `drawing` | every number and color: `theme.blood`, places, curves, wrapping, charts | no |
 | `kit` | `kit.blood` draws at a place (the highway); `controls.blood` has the controls and lays pages out; `more.blood` has knobs, cards and focus; `check.blood` finds what's cut | yes |
-| `highway`, `pages` | what's drawn, and what it asks | through `kit` first |
+| `highway`, `pages`, `rig` | what's drawn, and what it asks | through `kit` first |
 
 ## Rules
 1. **One theme, two looks.** `drawing.Theme.new(.Forge or .Plain, w, h, still)` once a frame. Sizes come from `t.ui`, colors from `t.c`,
@@ -59,6 +59,22 @@ state, hands `draw` the theme, and does what comes back:
 | Metronome | `Metronome { m: learning.metronome.State, bpm }` | `s.draw(t, mut v)` | `Ask`; `metronome_msg(ask)` gives the state's message |
 | Tone | the ported Tone state | `draw_tone(s, t, mut v)` | `Ask`; `tone_msg(ask)` gives the state's message |
 | Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
+
+The panels around the rig (`screens.rig`; pictures `rig-…`, drawn by `blood build screens.rig.main`) have messages of their own:
+
+| Screen | State | Messages |
+|---|---|---|
+| Vibe | `Vibe { s: shell.vibes.Vibes, jobs, log, at, current }`: `jobs` are `rigapp.vibe.status`' and `log` the picked one's lines | `VibeMsg`; `s.on(msg)` gives `VibeDo`s |
+| Guitars | `Guitars { view, s: rigapp.guitar_screen.State }`: `view` is what app.py's `_guitars` returns | `GuitarsMsg`; `s.on(msg)` gives the state's effects. Keep it open while `locked()` |
+| Pedal setup, calibration too | `rigapp.setup.State` | `PedalMsg`: `Do` is the state's own message. Nothing here sends to the pedal |
+| Find | `Find { all: board.index(..), covers }` | `FindMsg`; `s.on(msg)` gives the bank and switch to press |
+| Learn's home | `Home { plan: learning.today.Status, now, sections, current, songs, week_minutes, phone }` | `HomeMsg` |
+| Section editor | `Section { s: filming.desk.State, playing }` | `SectionMsg`; `s.on(msg)` gives `SectionDo`s |
+| Pitch, setlist, dropouts, phone, keys, the band | `Pitch`, `draw_setlist`, `Dropouts`, `Phone`, `draw_keys`, `Band` | `SheetMsg` |
+| Banner over any page | `draw_banner(finding, busy, t, mut v)`, while the doctor says "stop" | `BannerMsg` |
+
+`Band.faders` also fits inside Practice. The phone's address has a token in it: don't log it. In the editor the wheel doesn't zoom and Shift doesn't place
+a marker freely: "Zoom in" and the 0.1 s buttons do.
 
 `Ask` (`pages/ask.blood`) is everything a page can want:
 
@@ -133,27 +149,16 @@ Clicks go back as `learning.notes_screen.Msg`: a bar's number is `TapBar(bar.cb)
 The playhead is `notes_screen.State.position`, in the song's seconds, between `bar.t0` and `bar.t1`; `beat.t` places it.
 
 ## Today's 72 QML files, and what replaces them
-28 are replaced by a screen, 8 are replaced but leave an action behind, 20 are parts of the kit, 2 can go, and 14 have no home yet.
-Read from each file's signals, buttons and calls to the rig on December 26. "play", "songs", "film" and "learn" are `screens.play` and so on.
+Read from each file's signals, buttons and calls to the rig on December 26, 2026. Then 14 had no home and 8 left an action behind; `screens.rig` now draws
+15 of those 22. Today: 43 are replaced, 5 are replaced but still leave an action behind, 20 are parts of the kit, 2 can go, and 2 have no home.
+"Replaced" means drawn and tested on made-up data; the app still has to connect it. "play", "songs", "film", "learn" and "rig" are `screens.play` and so on.
 
 **No home yet**
 
 | QML | What is lost without it |
 |---|---|
-| DoctorBanner | the one cause and its fix across every page when the sound stops |
 | DoctorLight | the doctor's level as a shape, which opens it |
-| DropsPanel | every dropout with its likely cause; Clear the log; Open the doctor |
-| FcbSetupPanel | the five steps, calibration among them: Send the layout, It's saved, The light never flashed, Skip the test, Look again |
-| GuitarArt | the drawn guitar |
 | GuitarChip | the guitar and voice in use, or "not matched"; opens Guitars |
-| GuitarPanel | pick a guitar and voice, match it, name a new one, the tone reference, noise gate, reset or delete |
-| HelpLayer | it only holds the banner and the doctor's sheet |
-| LearnHome | Learn's first page: today's plan, Practice, Options, Tab, Add a song, each song's next step, Progress, phone |
-| RemoteCard | phone remote on and off, its code and address, who's connected |
-| SearchPanel | find a song or sound, and press its switch |
-| SettingsPage | every key, and the way to Pitch shift, History and Doctor |
-| StemMixer | the band's parts at their own levels, Reset |
-| VibePanel | ask for a sound, watch it build, hear before and after, install, stop, discard, connect TONE3000 |
 
 **Replaced, with something missing**
 
@@ -161,12 +166,29 @@ Read from each file's signals, buttons and calls to the rig on December 26. "pla
 |---|---|---|
 | FootStrip | pages Board, its bottom rows | the pedal's strip under Learn, Film, Tone and Gig |
 | HighwayView | `screens.highway`, learn `live`, pages Metronome | "Wait for me" (the judge has it: `learning.live_judge` `wait`) |
-| Main | `blood/app`, pages Board | the pitch shift sheet and the setlist sheet |
 | ModeBar | the bar in `blood/app/window.blood` and `screen.blood` | Search, the pitch and the guitar in the bar; the doctor's level (it shows the engine's) |
 | Pedalboard | pages Board, play `gear` | "Add pedal", which opens Vibe |
 | SessionRecap | learn `day` | uploading the Shorts that are ready |
-| ShortsPanel | learn `practice`, pages Metronome | how loud the record's guitar is (`guide`) |
-| StudioView | songs `studio`, play `ask` | the Section editor: Set here, Cue, First note, End, its sound, its pitch, Save, Save and practice, Delete (`filming.desk` has them all) |
+
+**Had no home until `screens.rig`**
+
+| QML | Blood | What was missing |
+|---|---|---|
+| DoctorBanner | rig `draw_banner` | the one cause and its fix across every page when the sound stops |
+| DropsPanel | rig `Dropouts` | every dropout with its likely cause; Clear the log; Open the doctor |
+| FcbSetupPanel | rig `draw_pedal` | the five steps, calibration among them: Send the layout, It's saved, The light never flashed, Skip the test, Look again |
+| GuitarArt | rig `Guitars` | the drawn guitar |
+| GuitarPanel | rig `Guitars` | pick a guitar and voice, match it, name a new one, the tone reference, noise gate, reset or delete |
+| HelpLayer | rig `draw_banner` and pages Doctor, over any page | it only holds the banner and the doctor's sheet |
+| LearnHome | rig `Home` | Learn's first page: today's plan, Practice, Options, Tab, Add a song, each song's next step, Progress, phone |
+| Main | `blood/app`, pages Board, rig `Pitch` and `draw_setlist` | the pitch shift sheet and the setlist sheet |
+| RemoteCard | rig `Phone` | phone remote on and off, its code and address, who's connected |
+| SearchPanel | rig `Find` | find a song or sound, and press its switch |
+| SettingsPage | rig `draw_keys`, pages Start | every key, and the way to Pitch shift, History and Doctor |
+| ShortsPanel | learn `practice`, pages Metronome, rig `Band` | how loud the record's guitar is (`Band` with only its Guitar part) |
+| StemMixer | rig `Band` | the band's parts at their own levels, Reset |
+| StudioView | songs `studio`, play `ask`, rig `Section` | the Section editor: Set here, Cue, First note, End, its sound, its pitch, Save, Save and practice, Delete |
+| VibePanel | rig `Vibe` | ask for a sound, watch it build, hear before and after, install, stop, discard, connect TONE3000 |
 
 **Replaced**
 
@@ -184,7 +206,7 @@ Read from each file's signals, buttons and calls to the rig on December 26. "pla
 | GigStars | `kit.stars` |
 | GigView | play `gig` |
 | HistoryPanel | pages History |
-| LearnQuest | learn `plan`, as the list of steps |
+| LearnQuest | rig `Home`, learn `plan` |
 | LearnStage | learn `practice` |
 | MiniGameArt | play `games` |
 | MiniGameCard | play `games` |
