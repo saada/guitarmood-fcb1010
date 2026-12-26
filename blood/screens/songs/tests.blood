@@ -114,9 +114,9 @@ test "a click picks the note under it, and an empty place on a string takes a ne
     let s = made_notes(false)
     let t = drawing.Theme.new(.Forge, 1200.0, 700.0)
     let l = s.lines(t, kit.inner(t))[0].clone()
-    let b = s.bars[l.at.first + 1]
+    let b = l.bars[1]
     let n = b.beats[3].notes[0]
-    let x = l.at.x[1] + shape(b).at(l.at.w[1], b.beats[3].x)
+    let x = l.at.x[1] + l.places[1].at(b.beats[3].x)
     assert s.under(l, x + 3.0, l.size.string(n.s - 1) + 4.0) is .Some(.Note { id }) && id == n.id
     assert s.under(l, x, l.size.string(0)) is .Some(.Empty { t, string }) && string == 1 && (t - b.beats[3].t).abs() < 0.01
     assert s.under(l, x, l.size.top - 2.0 * l.size.gap).is_none()
@@ -190,12 +190,12 @@ test "nothing on the tab is cut off, at either size and any zoom" {
         for l in s.lines(t, w) {
             assert l.at.end <= w && l.size.label > kit.ink_width("e", l.size.fret * 0.62)
             for j in 0..l.at.x.len() {
-                let b = s.bars[l.at.first + j]
-                let sh = shape(b)
+                let b = l.bars[j]
+                let sh = l.places[j]
                 let before: f64 = l.at.x[j]
                 for beat in b.beats { for n in beat.notes {
                     let half = kit.ink_width(s.shown(n), s.digit_px(l.size, beat)) / 2.0
-                    let x = l.at.x[j] + sh.at(l.at.w[j], beat.x)
+                    let x = l.at.x[j] + sh.at(beat.x)
                     assert x - half >= before - 0.5 && x + half <= l.at.x[j] + l.at.w[j]
                     if n.id == beat.notes[beat.notes.len() - 1].id { before = x + half }
                 } }
@@ -249,7 +249,7 @@ test "while it plays, the line being played comes first" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
     let lines = s.lines(t, kit.inner(t))
     let k: u64 = 0
-    for i in 0..lines.len() { if lines[i].at.first <= 6 { k = i } }
+    for i in 0..lines.len() { if lines[i].bars[0].t0 <= s.bars[6].t0 + 0.5 { k = i } }
     assert k > 0 && w.rect_of(nth_of(body(), "line", k)).is_some() && w.rect_of(nth_of(body(), "line", k - 1)).is_none()
 }
 
@@ -269,4 +269,117 @@ test "marks, weak bars and the last pass come from learning's sheet" {
     let c = drawing.Palette.night()
     for want in [("hit", "", learning.pass_marks.Mark.Hit), ("early", "E", .Early), ("late", "L", .Late), ("wrong", "W", .Wrong), ("missed", "M", .Missed)] { assert seen.contains(want.0) && mark_look(want.2, c).1 == want.1 }
     assert made_notes(true).sheet is .Some(r) && r.pass.is_none()
+}
+
+/// Where the ink of a line's words, numbers and signatures is, and each bend's line.
+priv struct Ink { what: str, x: f64, y: f64, w: f64, h: f64 }
+priv fn inks(s: Notes, t: drawing.Theme, wide: f64, line: u64) -> Vec<Ink> {
+    let w = ui.Scene.open<NotesMsg>(16384, wide.to_f32(), 6000.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+    let out: Vec<Ink> = []
+    let .Some(at) = w.rect_of(nth_of(body(), "line", line)) else { return out }
+    let d = w.slab.v.decl
+    for p in d.paint_texts {
+        let box = w.slab.shown.presented[p.node.to_u64()]
+        if (box.y - at.y).abs() > 0.5 || (box.h - at.h).abs() > 0.5 { continue }
+        let from = p.byte_off.to_u64()
+        let words = std.text.from_utf8_slice(d.bytes.view_of()[from..from + p.byte_len.to_u64()]) ?? "?"
+        if words == "" || words == "‾" { continue }
+        let px = p.size_pt.to_f64()
+        let long = kit.ink_width(words, px)
+        let room = p.w.to_f64() - long
+        let x = p.x.to_f64() + (if p.align & 3 == 0 { 0.0 } else if p.align & 3 == 1 { room / 2.0 } else { room })
+        let mid = p.y.to_f64() + p.h.to_f64() / 2.0
+        out.push(Ink { what: words.clone(), x, y: mid - px * 0.39, w: long, h: px * 0.76 })
+    }
+    let l = s.lines(t, kit.inner(t))[line].clone()
+    for j in 0..l.bars.len() { for beat in l.bars[j].beats { for n in beat.notes { if n.bend > 0.0 {
+        let top = l.size.row_y(0) + l.size.lane
+        out.push(Ink { what: "a bend's line", x: l.at.x[j] + l.places[j].at(beat.x) + s.bend_at(l.size, beat, n) - 1.0, y: top, w: 2.0, h: l.size.string(n.s - l.first) - top })
+    } } } }
+    out
+}
+
+test "nothing on a crowded tab touches anything else, at 700, 1000 and 1200, in both looks and at any zoom" {
+    let bad: Vec<str> = []
+    let seen: u64 = 0
+    for skin in [drawing.Skin.Plain, .Forge] { for wide in [700.0f64, 1000.0, 1200.0] { for zoom in [0.5f64, 1.0, 2.0] { for real in [true, false] {
+        let s = made_from(crowd(), real)
+        s.zoom = zoom
+        let t = drawing.Theme.new(skin, wide, 700.0)
+        let room = kit.inner(t)
+        let lines = s.lines(t, room)
+        for i in 0..lines.len() {
+            let all = inks(s, t, wide, i)
+            assert all.len() > 3
+            seen += all.len()
+            for a in 0..all.len() {
+                let x = all[a]
+                if x.x < -0.5 || x.x + x.w > room + 0.5 { bad.push("$wide $zoom: “${x.what}” leaves the page") }
+                for b in a + 1..all.len() {
+                    let y = all[b]
+                    if x.x + x.w > y.x + 0.5 && y.x + y.w > x.x + 0.5 && x.y + x.h > y.y + 0.5 && y.y + y.h > x.y + 0.5 { bad.push("$wide $zoom line $i: “${x.what}” on “${y.what}” at ${y.x.to_i64()}, ${y.y.to_i64()}") }
+                }
+            }
+        }
+    } } } }
+    if bad.len() > 12 { bad = bad.slice(0, 12) }
+    assert std.text.join(bad, "; ") == ""
+    assert seen > 3000
+}
+
+test "a crowded bar is cut in two, and all its notes are drawn once, in order" {
+    let s = made_from(crowd(), true)
+    let t = drawing.Theme.new(.Plain, 700.0, 700.0)
+    let want: Vec<str> = []
+    for b in s.bars { for x in b.beats { for n in x.notes { want.push(n.id.clone()) } } }
+    let got: Vec<str> = []
+    let parts: u64 = 0
+    for l in s.lines(t, kit.inner(t)) { for j in 0..l.bars.len() {
+        if l.more[j] { parts += 1 }
+        for x in l.bars[j].beats { for n in x.notes { got.push(n.id.clone()) } }
+    } }
+    assert got == want && parts > 0
+}
+
+test "a pass hears a chord as one stroke: one mark for it, and none on a string" {
+    let s = made_notes(false)
+    let chords: u64 = 0
+    for bar in s.bars { for b in bar.beats {
+        let m = s.mark_on(b)
+        if b.notes.is_empty() { continue }
+        assert m.chord == (b.notes.len() > 1) && m.look.is_some()
+        if m.chord { chords += 1 }
+    } }
+    assert chords > 3
+    // the page's own letters: as many as strokes that weren't right, so a chord never has two
+    let t = drawing.Theme.new(.Plain, 1200.0, 700.0)
+    let l = s.lines(t, kit.inner(t))[0].clone()
+    let strokes: u64 = 0
+    for b in l.bars { for x in b.beats { if s.mark_on(x).letter != "" { strokes += 1 } } }
+    let letters: u64 = 0
+    for x in inks(s, t, 1200.0, 0) { if (x.what == "E" || x.what == "L" || x.what == "W" || x.what == "M") && x.x > l.size.label { letters += 1 } }
+    assert letters == strokes && strokes > 0
+}
+
+test "a tab that fits badly says so once" {
+    let s = made_notes(true)
+    s.about.found = .Some(0.22)
+    let _ = learning.notes_screen.on(mut s.s, .Said("Tab: Gtr. 1, F# standard, 7 bars · aligned ±2 ms, 22 % of its notes heard"))
+    let t = drawing.Theme.new(.Plain, 1200.0, 700.0)
+    let w = ui.Scene.open<NotesMsg>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+    let d = w.slab.v.decl
+    let said: u64 = 0
+    let warned: u64 = 0
+    for i in 0..d.len() {
+        if d.text_len[i] == 0 { continue }
+        let from = d.text_at[i].to_u64()
+        let words = std.text.from_utf8_slice(d.bytes.view_of()[from..from + d.text_len[i].to_u64()]) ?? ""
+        if words.contains("22 %") { said += 1 }
+        if words == "Only 22 % of these notes were heard on the record. Is it the right track?" { warned += 1 }
+    }
+    assert said == 1 && warned == 1
 }

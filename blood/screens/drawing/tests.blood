@@ -171,12 +171,22 @@ test "columns fit their room" {
 
 // ---- the tab
 
-priv fn a_bar() -> TabBar { TabBar { w: 8.0, ts: true, from: 10.0, to: 12.0, x: [0.0, 0.25, 0.5, 0.75], t: [10.0, 10.5, 11.0, 11.5] } }
+priv fn a_bar() -> TabBar {
+    let spots: Vec<TabSpot> = []
+    for u in [0.0f64, 0.25, 0.5, 0.75] { spots.push(TabSpot { u: u, left: 8.0, right: if u == 0.25 { 90.0 } else { 8.0 } }) }
+    let b = TabBar.new(spots, 200.0, 40.0, 0.0, 0.0, 4.0)
+    b.from = 10.0
+    b.to = 12.0
+    b.x = b.px.clone()
+    b.t = [10.0, 10.5, 11.0, 11.5]
+    b
+}
 
 test "bars fill their lines, in order, and never leave the room" {
-    let weights: Vec<f64> = [8.0, 6.0, 7.0, 12.0, 5.0, 5.0, 40.0, 3.0]
+    let units: Vec<f64> = [8.0, 6.0, 7.0, 12.0, 5.0, 5.0, 40.0, 3.0]
     for cell in [6.0f64, 14.0, 24.0, 55.0] {
-        let lines = tab_lines(weights, cell, 30.0, 560.0)
+        let weights: Vec<f64> = [x * cell for x in units]
+        let lines = tab_lines(weights, 30.0, 560.0)
         let next: u64 = 0
         for k in 0..lines.len() {
             let l = lines[k]
@@ -191,35 +201,40 @@ test "bars fill their lines, in order, and never leave the room" {
 
 test "zooming out puts more bars on a line, and the numbers stay readable" {
     let u = Tokens.new(1200.0, 700.0)
-    let weights: Vec<f64> = []
-    for _ in 0..24 { weights.push(9.0) }
     let was: u64 = 0
     let z = ZOOM_MAX
     while z >= ZOOM_MIN {
         let s = TabSize.new(u, z, 7, Lanes {})
-        let n = tab_lines(weights, s.cell, s.label, 1100.0 - s.label)[0].x.len()
+        let n = tab_lines(Vec.filled<f64>(24, 9.0 * s.cell), s.label, 1100.0 - s.label)[0].x.len()
         assert n >= was && s.fret >= MIN_FONT && s.gap >= s.fret
         was = n
         z /= ZOOM_STEP
     }
-    assert was >= 8 && tab_lines(weights, TabSize.new(u, ZOOM_MAX, 7, Lanes {}).cell, 0.0, 1100.0)[0].x.len() <= 2
+    assert was >= 8 && tab_lines(Vec.filled<f64>(24, 9.0 * TabSize.new(u, ZOOM_MAX, 7, Lanes {}).cell), 0.0, 1100.0)[0].x.len() <= 2
 }
 
 test "a place in a bar gives its time back" {
-    let b = a_bar()
-    for i in 0..40 {
-        let t = 10.0 + i.to_f64() * 0.05
-        assert (b.t_of(300.0, b.x_of(300.0, t)) - t).abs() < 1e-9
+    for w in [0.0f64, 700.0] {
+        let b = if w > 0.0 { a_bar().wide(w) } else { a_bar() }
+        for i in 0..40 {
+            let t = 10.0 + i.to_f64() * 0.05
+            if i > 0 { assert (b.t_of(b.x_of(t)) - t).abs() < 1e-9 }
+        }
+        for i in 0..4 { assert (b.x_of(b.t[i]) - b.at(b.u[i])).abs() < 1e-9 }
+        // the wide one pushes the next away, and nothing is where the time signature is
+        assert b.px[0] >= 48.0 && b.px[2] - b.px[1] >= 98.0 && b.px[3] + 8.0 < b.end && (w == 0.0 || b.end == w)
     }
-    for i in 0..4 { assert (b.x_of(300.0, b.t[i]) - b.at(300.0, b.x[i])).abs() < 1e-9 }
-    assert b.at(300.0, 0.0) > 300.0 * 1.2 / 8.0 && b.at(300.0, 0.75) < 300.0
+}
+
+test "words stack only where they'd touch" {
+    assert stacked([(0.0, 10.0), (20.0, 30.0), (5.0, 25.0), (31.0, 40.0), (8.0, 9.0)], 2.0) == [0, 0, 1, 1, 2]
 }
 
 test "a click finds the string it's on" {
-    let s = TabSize.new(Tokens.new(1200.0, 700.0), 1.0, 7, Lanes { names: true, bends: true })
+    let s = TabSize.new(Tokens.new(1200.0, 700.0), 1.0, 7, Lanes { names: true, rows: 2 })
     for i in 0i64..7 { assert s.string_at(s.string(i) + s.gap * 0.4) == .Some(i) && s.string_at(s.string(i) - s.gap * 0.4) == .Some(i) }
     assert s.string_at(s.top - s.gap).is_none() && s.string_at(s.bottom + s.gap).is_none()
-    assert s.lane_y(0) == s.head && s.lane_y(1) == s.head + s.lane && s.lane_y(2) == s.head + s.lane && s.lane_y(2) + s.lane < s.top
+    assert s.row_y(1) == s.head + s.lane && s.row_y(0) == s.head + 2.0 * s.lane && s.row_y(0) + s.lane < s.top
     assert s.stem_top > s.bottom && s.high > s.stem_top + s.stem
 }
 
