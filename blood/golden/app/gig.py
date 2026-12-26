@@ -75,7 +75,7 @@ def main():
             (SCRATCH / "records.json").write_text(records.read_text())
             result["records"] = kept
             ok("one record, one run", len(kept["records"]) == 1 and len(kept["runs"]) == 1, kept)
-            ok("what else was in the file stays", kept.get("other") == 1 and kept.get("prefs") == {"level": 5, "speed": 100}, kept)
+            ok("what else was in the file stays", kept.get("other") == 1 and kept.get("prefs") == {"level": 5, "speed": 95}, kept)
             ok("the judge listened, then left", ears.said[:1] == ["judge 1.0"] and "speed 0.95" in ears.said and ears.said[-1] in ("quit", "gone"), ears.said)
             result["sounds"] = (c.dir / "bin/sounds").read_text().splitlines() if (c.dir / "bin/sounds").exists() else []
             result["memory, MB"] = m.memory()

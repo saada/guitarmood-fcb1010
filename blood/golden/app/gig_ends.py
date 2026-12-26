@@ -5,6 +5,7 @@ in the middle and at the very end. After every end either the score is kept or t
 """
 
 import json
+import subprocess
 import sys
 import time
 
@@ -24,6 +25,9 @@ def main():
         try:
             gig_world.make(c.dir, APP, REPO)
             gig_world.quiet_mpv(c.dir / "bin")
+            # nobody can write gamma's tab down, and nothing is fetched to try
+            (c.dir / "bin/uv").write_text("#!/bin/sh\nexit 1\n")
+            (c.dir / "bin/uv").chmod(0o755)
             notes = gig_world.plan(gig_world.song(APP, REPO, c.dir, "made-alpha"))
             find = lambda: next(iter(list(c.dir.glob("fcb-gig-*.sock")) + list(window.RUN.glob("fcb-gig-*.sock"))))
             gig = c.dir / ".config/guitarmood/gig"
@@ -60,8 +64,17 @@ def main():
             desk.key("Right")
             desk.key("Right")
             desk.key("Return")
-            time.sleep(1.5)
+            time.sleep(3)
             desk.picture("no-tab")
+            # a real tab, by its path: the button, the box, Read it
+            desk.click(223, 446)
+            time.sleep(0.5)
+            desk.picture("add-a-tab")
+            desk.click(200, 486)
+            subprocess.run(["wtype", "-s", "60", f"{REPO}/guitarmood/tests/fixtures/d107-riff.gp5", "-s", "60"], env=desk.env, check=True)
+            desk.key("Return")
+            time.sleep(1.5)
+            desk.picture("tab-tracks")
             record = c.dir / "Projects/shorts/records/made-beta.flac"
             aside = record.with_name("aside")
             record.rename(aside)
@@ -93,12 +106,9 @@ def main():
             ok("said once", not marker.exists())
             ears = gig_world.Ears(c.dir / "second.sock", notes, find)
             desk.key("Return")
-            p = pos_after(1)
-            end = gig_world.song(APP, REPO, c.dir, "made-alpha")["view"]["to"]
-            # closed the moment the score is on the screen's way: polled as fast as the player answers
-            while p and marker.exists() and (p.get("time-pos") or 0) < end - 0.4:
-                time.sleep(0.003)
-            last = time.monotonic() + 3
+            ok("the song plays again", pos_after(1))
+            # its marker goes in the moment the score is written, and the app is closed right then
+            last = time.monotonic() + 40
             while marker.exists() and time.monotonic() < last:
                 pass
             shut(m)

@@ -206,7 +206,7 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     speeds.push(kit.Choice { label: "Faster", look: kit.Btn { off: s.speed >= 120 }, msg: GigMsg.Do(.NudgeSpeed(1)) })
     kit.buttons(mut v, t, "speeds", speeds, w)
 
-    if s.picker is .Some(p) {
+    if s.picker is .Some(p) && p.song == s.song {
         kit.say(mut v, t, "which", "Which track is your part?", .Large, c.bright, true)
         let tracks: Vec<kit.Choice<GigMsg>> = []
         for x in p.tracks {

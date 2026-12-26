@@ -151,9 +151,17 @@ test "a song with no tab, and one whose record is gone, say so in plain words an
     let (r, o, h) = started(true)
     o.add(r.on(.Do(.Start), h))
     let p = playing.Packet { loaded: applogic.gig_screen.Loaded { song: "a", title: "A", tab: false, end: 0.0 }, view: applogic.gig.SongView { to: 0.0, first_note: 0.0, bars: [], beats: [], tab: [], status: "" }, notes: [], file: "/a.flac" }
+    o.all = []
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    // Notes writes one down first
+    assert r.page is .Some(g) && g.s.phase is .Loading
+    assert says(r) == "No tab yet, so one is being written down from the guitar. That takes a few minutes."
+    assert o.all[o.all.len() - 1] is .Run { key: "notes-hear a", .. }
+    o.add(r.hear(.Line { key: "notes-hear a", text: "{\"do\": \"notes-hear\", \"song\": \"a\", \"error\": \"a has no guitar stem yet\"}" }, h))
+    o.add(r.hear(.Ended { key: "notes-hear a", code: 0, err: "" }, h))
     o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
     assert r.page is .Some(g) && g.s.phase is .List
-    assert says(r) == "This song has no tab yet. Add a real tab here, or let Notes write one down."
+    assert says(r) == "This song has no tab, and none could be written down: a has no guitar stem yet. Add a real tab here."
     o.add(r.on(.Do(.Start), h))
     o.add(r.hear(.Ended { key: r.load_key(), code: 1, err: "its record isn't in your songs folder any more\n" }, h))
     assert r.page is .Some(g) && g.s.phase is .List
@@ -181,4 +189,29 @@ test "a tab is read and laid by Notes' own jobs, and its history is kept" {
     o.add(r.on(.TakeTab, h))
     o.add(r.hear(.Ended { key: "tab-tracks a", code: 1, err: "boom\n" }, h))
     assert r.page is .Some(g) && !g.s.tab_busy && says(r).contains("boom")
+}
+
+test "a player that was killed in the middle leaves no score, and an app that closes then keeps the note of it" {
+    let (r, o, h) = playing_song()
+    o.all = []
+    o.wrote = []
+    o.add(r.hear(.Ended { key: "player${r.plays}", code: 4, err: "" }, h))
+    for a in o.all { assert !(a is .Remove { key: "marker", .. }) }
+    assert o.wrote.is_empty()
+    // the app is still here
+    o.add(r.hear(.Fired { key: "cut off" }, h))
+    assert r.page is .Some(g) && g.s.phase is .List && o.wrote.is_empty()
+    assert says(r) == "The record's player stopped in the middle, so this run has no score."
+}
+
+test "a record that stops while notes are still to come says so, and one that ends after them says nothing" {
+    for left in [true, false] {
+        let (r, o, h) = playing_song()
+        // the one note is at 0.5 s
+        o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": null, \"error\": \"success\"}" }, h))
+        h.now += if left { 0.1 } else { 1.0 }
+        o.add(r.hear(.Ended { key: "player${r.plays}", code: 0, err: "" }, h))
+        assert r.page is .Some(g) && g.s.phase is .Done
+        assert says(r) == if left { "The record stopped early, so the rest of the notes count as missed." } else { "" }
+    }
 }
