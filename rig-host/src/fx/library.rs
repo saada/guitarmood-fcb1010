@@ -8,10 +8,10 @@ use anyhow::{ensure, Context, Result};
 use super::params::{Scene, N};
 
 /// blood/rigfx/rigfx.blood's `ABI`.
-const ABI: u32 = 3;
+const ABI: u32 = 4;
 
 type Block = unsafe extern "C" fn(*mut u64, *const f32, usize, *mut f32, usize, *mut f32, usize) -> u32;
-type Delay = unsafe extern "C" fn(*mut u64, *const f32, usize, *const f32, usize, *const f32, usize, *const f32, usize, *mut f32, usize, *mut f32, usize) -> u32;
+type Tails = unsafe extern "C" fn(*mut u64, *const f32, usize, *const f32, usize, *mut f32, usize, *const f32, usize, *const f32, usize, *const f32, usize, *mut f32, usize, *mut f32, usize) -> u32;
 type Apply = unsafe extern "C" fn(*mut u64, *const f32, usize, u32) -> u32;
 
 pub struct Library {
@@ -19,8 +19,11 @@ pub struct Library {
     state: Vec<u64>,
     front: Block,
     apply: Apply,
-    delay: Delay,
-    kill: unsafe extern "C" fn(*mut u64) -> u32,
+    tails: Tails,
+    kill: unsafe extern "C" fn(*mut u64, u32) -> u32,
+    /// The rooms' spectra, and those of what they were sent. The library's too, but their size depends on the rooms.
+    spectra: Vec<f32>,
+    past: Vec<f32>,
     #[cfg(test)]
     trip: unsafe extern "C" fn(*mut u64, u32) -> u32,
     /// The block as it came, for a trap half way through.
@@ -28,13 +31,13 @@ pub struct Library {
     /// It trapped: its state is anyone's guess, so it's never called again.
     dead: bool,
     told: bool,
-    /// Where its repeats stopped.
+    /// Where its tails stopped.
     last: [f32; 2],
 }
 
 impl Library {
-    /// `max_frames`: the longest block.
-    pub fn load(path: &Path, max_frames: usize) -> Result<Self> {
+    /// `irs`: prepared impulse responses. `max_frames`: the longest block.
+    pub fn load(path: &Path, irs: &[Vec<Vec<f32>>], max_frames: usize) -> Result<Self> {
         // Never unloaded: its runtime keeps per-thread state.
         let lib = Box::leak(Box::new(unsafe { libloading::Library::new(path) }.with_context(|| format!("loading {}", path.display()))?));
         unsafe {
@@ -46,9 +49,22 @@ impl Library {
             let init: unsafe extern "C" fn(*mut u64, *const f32, usize) -> u32 = *lib.get(b"fx_init\0")?;
             let mut state = vec![0u64; size().div_ceil(8) as usize];
             ensure!(!state.is_empty() && init(state.as_mut_ptr(), super::params::defaults().as_ptr(), N) == 1, "{}: it didn't start", path.display());
+            let floats: unsafe extern "C" fn(u64) -> u64 = *lib.get(b"fx_room_floats\0")?;
+            let room: unsafe extern "C" fn(*mut u64, *mut f32, usize, u64, *const f32, usize, u64) -> u32 = *lib.get(b"fx_room\0")?;
+            let need = |ir: &Vec<Vec<f32>>| floats(ir[0].len() as u64) as usize;
+            let mut spectra = vec![0.0f32; irs.iter().map(|ir| need(ir) * if ir.len() == 4 { 4 } else { 2 }).sum()];
+            let mut past = vec![0.0f32; irs.iter().map(|ir| need(ir) * 2).sum()];
+            past.fill(f32::MIN_POSITIVE); // the pages are there before the first note
+            past.fill(0.0);
+            for (i, ir) in irs.iter().enumerate() {
+                let x = ir.concat();
+                let ok = room(state.as_mut_ptr(), spectra.as_mut_ptr(), spectra.len(), past.len() as u64, x.as_ptr(), x.len(), ir.len() as u64);
+                ensure!(ok == 1, "{}: room {i} doesn't fit", path.display());
+            }
             Ok(Library {
                 state, front: *lib.get(b"fx_front\0")?, apply: *lib.get(b"fx_apply\0")?,
-                delay: *lib.get(b"fx_delay\0")?, kill: *lib.get(b"fx_kill\0")?,
+                tails: *lib.get(b"fx_tails\0")?, kill: *lib.get(b"fx_kill\0")?,
+                spectra, past,
                 #[cfg(test)]
                 trip: *lib.get(b"fx_trip\0")?,
                 dry: [vec![0.0; max_frames], vec![0.0; max_frames]], dead: false, told: false, last: [0.0; 2],
@@ -79,12 +95,12 @@ impl Library {
         false
     }
 
-    /// The delay's repeats alone, over what `dl` and `dr` held. -> whether it played.
-    pub fn delay(&mut self, s: &Scene, l: &[f32], r: &[f32], key: &[f32], dl: &mut [f32], dr: &mut [f32]) -> bool {
+    /// The delay and the reverb without the guitar, over what `dl` and `dr` held. -> whether it played.
+    pub fn tails(&mut self, s: &Scene, l: &[f32], r: &[f32], key: &[f32], dl: &mut [f32], dr: &mut [f32]) -> bool {
         if !self.dead {
             let n = l.len();
             self.dead = unsafe {
-                (self.delay)(self.state.as_mut_ptr(), s.as_ptr(), N, l.as_ptr(), n, r.as_ptr(), r.len(), key.as_ptr(), key.len(), dl.as_mut_ptr(), dl.len(), dr.as_mut_ptr(), dr.len())
+                (self.tails)(self.state.as_mut_ptr(), s.as_ptr(), N, self.spectra.as_ptr(), self.spectra.len(), self.past.as_mut_ptr(), self.past.len(), l.as_ptr(), n, r.as_ptr(), r.len(), key.as_ptr(), key.len(), dl.as_mut_ptr(), dl.len(), dr.as_mut_ptr(), dr.len())
             } != 1;
             if !self.dead && n > 0 {
                 self.last = [dl[n - 1], dr[n - 1]];
@@ -93,8 +109,8 @@ impl Library {
         !self.dead
     }
 
-    /// After a trap: Rust's delay starts empty, so the repeats that were sounding would end in a click. This block lets
-    /// their last sample down to 0.
+    /// After a trap: Rust's delay and reverb start empty, so what was sounding would end in a click. This block lets
+    /// its last sample down to 0.
     pub fn let_down(&mut self, dl: &mut [f32], dr: &mut [f32]) {
         let n = dl.len() as f32;
         for (d, last) in [dl, dr].into_iter().zip(std::mem::take(&mut self.last)) {
@@ -109,10 +125,10 @@ impl Library {
         self.dead && !std::mem::replace(&mut self.told, true)
     }
 
-    /// Empty the delay, for a muted section.
-    pub fn kill(&mut self) {
+    /// Empty the delay and one room, or `all` rooms, for a muted section.
+    pub fn kill(&mut self, all: bool) {
         if !self.dead {
-            self.dead = unsafe { (self.kill)(self.state.as_mut_ptr()) } != 1;
+            self.dead = unsafe { (self.kill)(self.state.as_mut_ptr(), all as u32) } != 1;
         }
     }
 
@@ -121,7 +137,7 @@ impl Library {
         self.dead
     }
 
-    /// The next front (1) or delay (2) traps half way.
+    /// The next front (1) or tails (2) traps half way.
     #[cfg(test)]
     pub fn trip(&mut self, which: u32) {
         unsafe { (self.trip)(self.state.as_mut_ptr(), which) };
