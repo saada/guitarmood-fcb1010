@@ -1,0 +1,27 @@
+/// How loud each part of the record is.
+namespace app
+
+pub struct BandRoom { pub page: Option<screens.rig.Band> = .None }
+
+pub fn BandRoom.hear(mut _r: BandRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn BandRoom.on(mut r: BandRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    match m {
+        .Part { part, level, .. } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                for p in mut x.parts { if p.part == part { p.level = level } }
+                r.page = .Some(move x)
+            }
+            []
+        }
+        .Close => [.Leave],
+        _ => sheet_acts(m, .Search, "The band's levels"),
+    }
+}
+
+pub fn BandRoom.draw(r: BandRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn BandRoom.missing(r: BandRoom) -> str { if r.page.is_some() { "" } else { "The band's levels aren't connected in Blood yet" } }

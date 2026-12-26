@@ -18,6 +18,7 @@ Workspace {
         "learning/bench",
         "applogic",
         "filming",
+        "filming/hands",
         "filming/golden",
         "window",
         "router",
@@ -38,6 +39,7 @@ Workspace {
         "tabs/cli",
         "listen",
         "listen/golden",
+        "songwork",
         "listen/cli",
         "listen/studio",
         "quiet",
@@ -65,6 +67,7 @@ Workspace {
         "presets/bench",
         "presets/sim",
         "screens/play",
+        "screens/rig",
         "screens/film",
         "playing",
     ]

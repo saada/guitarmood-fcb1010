@@ -2,7 +2,8 @@
 ///
 ///     songs SCREEN SKIN W H OUT.png [TABS] [SCROLL]
 ///
-/// SCREEN is notes (a guess with marks), tab (from a file), out (zoomed out), in (zoomed in), playing, edit, details, tracks, studio, job or no-songs; SKIN is plain or
+/// SCREEN is notes (a guess with marks), tab (from a file), out (zoomed out), in (zoomed in), playing, edit, details, tracks, studio, job, no-songs, or Studio
+/// with a Section: new, section, asking, asked, refused, file; SKIN is plain or
 /// forge. TABS presses Tab that many times; SCROLL turns the wheel down that far. It fails when `ui`'s layout checks find something.
 namespace screens.songs
 
@@ -40,9 +41,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     let o = Shot { w: std.num.parse_f64(args[a + 2])?, h: std.num.parse_f64(args[a + 3])?, out: args[a + 4].clone(),
         tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 } }
     let t = drawing.Theme.new(skin, o.w, o.h)
+    let sections: Vec<str> = ["new", "section", "asking", "asked", "refused", "file"]
     provide { ui.WindowHost } {
-        let found = if name == "studio" || name == "job" || name == "no-songs" {
-            shoot<Studio, StudioMsg>(o, t, if name == "studio" { made_studio(0) } else if name == "job" { made_studio(1) } else { Studio { s: filming.desk.State {} } }) { x, mut v => x.s.draw(x.t, mut v) }
+        let found = if name == "studio" || name == "job" || name == "no-songs" || sections.contains(name) {
+            shoot<Studio, StudioMsg>(o, t, if name == "studio" { made_studio(0) } else if name == "job" { made_studio(1) } else if sections.contains(name) { made_section(name) } else { Studio { s: filming.desk.State {} } }) { x, mut v => x.s.draw(x.t, mut v) }
         } else {
             let s = if name == "tracks" { made_picker() } else { made_notes(name == "tab" || name == "details" || name == "out") }
             if name == "out" { s.zoom = 0.5 }

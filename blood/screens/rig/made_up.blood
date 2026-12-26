@@ -1,0 +1,128 @@
+/// Made-up states of every screen here, for the pictures and the tests. No song, sound or address in it is real.
+namespace screens.rig
+
+priv fn read(s: str) -> pyjson.Json { pyjson.Json.read(s) ?? pyjson.Json.of_object() }
+
+pub fn made_vibe(which: str) -> Vibe {
+    if which == "vibe-new" { return Vibe { at: "3,5" } }
+    let s = shell.vibes.Vibes { jobs: [
+        shell.vibes.Job { id: "a", state: "done", renders: [shell.vibes.Render { which: "before", file: "", lufs: .None }, shell.vibes.Render { which: "after", file: "", lufs: .None }] },
+        shell.vibes.Job { id: "b", state: "failed" }, shell.vibes.Job { id: "c", state: "installed" }], selected: "a", sign_in: .In }
+    Vibe { s: move s, kind: "tune", prompt: "less fizz on the low strings", current: "Night Lead", jobs: [
+        read("{\"id\":\"a\",\"state\":\"done\",\"prompt\":\"The lead is too thin on the low strings\",\"elapsed\":754,\"cost\":3.4,\"result\":{\"summary\":\"Two dB more at 180 Hz and a softer top end. The low strings hold up now.\",\"pr_url\":\"https://example.com/pull/12\"}}"),
+        read("{\"id\":\"b\",\"state\":\"failed\",\"prompt\":\"Glass River by the Example Band, the solo\",\"elapsed\":95,\"cost\":null,\"result\":null,\"error\":\"No capture of that amp\"}"),
+        read("{\"id\":\"c\",\"state\":\"installed\",\"prompt\":\"A bank for The Placeholders\",\"elapsed\":1290,\"cost\":8.1,\"result\":{}}")],
+        log: [rigapp.vibe.Line { kind: "say", text: "Rendering the guitar through the sound as it is." }, rigapp.vibe.Line { kind: "tool", text: "Measured 14 renders" }, rigapp.vibe.Line { kind: "done", text: "Done" }] }
+}
+
+const GUITARS: str = "{\"active\":\"two\",\"toneReference\":false,\"bands\":[\"100\",\"250\",\"630\",\"1.6k\",\"3.5k\",\"7k\"],\"items\":[{\"id\":\"one\",\"name\":\"Sterling JP70\",\"reference\":true,\"calibrated\":true,\"look\":{\"shape\":\"doublecut\",\"colors\":[\"#5a7f99\",\"#27455c\",\"#101c26\"],\"hardware\":\"#c9ccd1\"},\"voices\":[]},{\"id\":\"two\",\"name\":\"Example Seven\",\"calibrated\":true,\"saved\":true,\"shipped\":true,\"mode\":\"tone\",\"gain\":-2.4,\"eq\":[1.5,-0.8,0.0,2.2,-3.1,-5.4],\"voice\":\"v1\",\"voices\":[{\"id\":\"v1\",\"name\":\"Voice 1\"},{\"id\":\"v2\",\"name\":\"Voice 2\"}],\"gate\":-62,\"gateMeasured\":true,\"look\":{\"shape\":\"headless\",\"colors\":[\"#d0833f\",\"#8a3d1c\",\"#2c120a\"],\"hardware\":\"#2b2b2e\"}},{\"id\":\"three\",\"name\":\"Borrowed Six\",\"calibrated\":false,\"look\":{\"shape\":\"doublecut\",\"colors\":[\"#e8dcc0\",\"#c9b88f\",\"#6b5c3c\"],\"hardware\":\"#c9ccd1\"},\"voices\":[]}]}"
+pub fn made_guitars(which: str) -> Guitars {
+    let g = Guitars { view: read(GUITARS) }
+    if which == "guitars-listening" { g.s.calibration = .Some(read("{\"phase\":\"listening\",\"played\":12.4,\"target\":30,\"note\":\"E2\",\"level_db\":-18,\"peak_db\":-7}")) }
+    if which == "guitars-done" { g.s.calibration = .Some(read("{\"phase\":\"done\",\"summaryTone\":\"2.4 dB quieter\",\"toneEq\":[1.5,-0.8,0.0,2.2,-3.1,-5.4],\"isReference\":false,\"result\":{\"level_db\":2.4,\"warnings\":[\"The low strings were played only twice.\"]}}")) }
+    g
+}
+
+pub fn made_pedal(step: str) -> rigapp.setup.State {
+    let s = rigapp.setup.State { step: step.clone(), ports: ["Example 2i2:Example 2i2 MIDI 1 24:0"], port: "Example 2i2:Example 2i2 MIDI 1 24:0" }
+    if step == "test" {
+        s.pressed = ["0-1", "0-2", "0-3", "0-7"]
+        s.exp_a = .Some(rigapp.setup.Travel { low: 0, high: 127 })
+        s.exp_b = .Some(rigapp.setup.Travel { low: 30, high: 90 })
+    }
+    s
+}
+
+priv fn hit(bank: u64, sw: u64, label: str, artist: str, album: str, year: str, cover: str, tip: str, on: str) -> rigapp.board.Found {
+    rigapp.board.Found { bank: bank, sw: sw, label: label.clone(), detail: "", kind: if on == "" { "song" } else { "recipe" }, bank_name: "Example Band", preset: label.clone(), artist: artist.clone(), album: album.clone(), year: year.clone(), cover: cover.clone(), tip: tip.clone(), on: on.clone(), text: "$label $artist $album $year bank $bank".lower() }
+}
+pub fn made_find(which: str) -> Find {
+    Find { text: if which == "find-text" { "night" } else { "" }, all: [
+        hit(2, 1, "Night Lead", "Example Band", "First Light", "1984", "a", "", ""), hit(2, 2, "Glass River", "Example Band", "Night Water", "1991", "b", "", ""),
+        hit(2, 3, "Slow Machines", "The Placeholders", "Slow Machines", "2003", "", "", ""), hit(2, 4, "Paper Lanterns Over the Harbor", "Sample Trio", "Harbor", "1977", "a", "", ""),
+        hit(4, 2, "Night Study", "Sample Trio", "", "", "b", "Neck pickup, volume at 7", "Clean Glass")] }
+}
+pub fn Find.with(s: Find, covers: Vec<Cover>) -> Find { Find { all: s.all.clone(), text: s.text.clone(), pick: s.pick, covers: covers.clone() } }
+
+/// The small sheets, by name.
+fn made_sheet(which: str, covers: Vec<Cover>, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    match which {
+        "pitch" => Pitch {}.draw(t, mut v),
+        "pitch-down" => Pitch { st: -1 }.draw(t, mut v),
+        "setlist" => {
+            let all: Vec<applogic.rig.BankCard> = []
+            let names: [str; 9] = ["The lead bank", "Example Band", "The Placeholders", "Sample Trio", "", "Heavy", "Acoustic", "Practice", "Gig"]
+            for i in 0..9u64 { all.push(applogic.rig.BankCard { number: i + 1, title: "Bank ${i + 1}", subtitle: "", name: names[i].clone(), tagline: "", current: i == 1, kind: "song", cover: match i { 1 => "a", 3 => "b", _ => "" } }) }
+            draw_setlist(all, 2, covers, t, mut v)
+        },
+        "dropouts" => {
+            let log = applogic.drops.Log {}
+            let _ = log.add(applogic.drops.Event { kind: "cut", title: "Example 2i2 left USB", detail: "It came back 2 seconds later.", key: "usb", rank: 3, ports: ["3-1"], t: 1000.0, clues: ["a loose cable", "a hub that ran out of power"] })
+            let _ = log.add(applogic.drops.Event { kind: "drop", title: "3 samples late", key: "xrun", rank: 1, t: 11800.0, clues: ["example-browser was busy"] })
+            let open = log.entries[log.entries.len() - 1].id.clone()
+            Dropouts { log: log.entries.clone(), top: applogic.doctor.Finding { cause: "ok", level: "ok", headline: "The rig is fine", fix: "" }, now: 13000.0, open: open }.draw(t, mut v)
+        },
+        "phone" => {
+            // not a real code: a pattern of the same size
+            let qr: Vec<str> = []
+            for y in 0..29u64 { qr.push(std.text.join([if (x * 7 + y * 13 + x * y) % 5 < 2 { "1" } else { "0" } for x in 0..29u64], "")) }
+            Phone { on: true, clients: 1, url: "http://phone.example:8000/", qr: qr }.draw(t, mut v)
+        },
+        "phone-off" => Phone {}.draw(t, mut v),
+        "keys" => draw_keys(t, mut v),
+        _ => Band { parts: [Part { part: "guitar", label: "Guitar", level: 20 }, Part { part: "drums", label: "Drums", level: 100 }, Part { part: "bass", label: "Bass and keys", level: 80 }, Part { part: "vocals", label: "Vocals", level: 45 }], custom: true }.draw(t, mut v),
+    }
+}
+
+pub fn made_covers(mut sh: ui.Window) -> Vec<Cover> needs { ui.WindowHost } {
+    let out: Vec<Cover> = []
+    for which in ["a", "b"] {
+        let px: Vec<u8> = []
+        for j in 0..192u64 { for i in 0..192u64 {
+            let x = i.to_f64() / 192.0 - 0.5
+            let y = j.to_f64() / 192.0 - 0.5
+            let c = if which == "a" {
+                let sun = x * x + (y + 0.08) * (y + 0.08) < 0.07
+                if y > 0.14 { if sun || x.abs() < 0.26 && (j / 7) % 2 == 0 { drawing.rgb(0xf2b071) } else { drawing.rgb(0x1f4a5c) } } else if sun { drawing.rgb(0xf7d9a0) } else { drawing.rgb(0xc4553d) }
+            } else if y > 0.18 + 0.10 * std.f64.sin(x * 9.0) { drawing.rgb(0x22352b) } else if y > 0.10 * std.f64.sin(x * 7.0 + 2.0) { drawing.rgb(0x4d7a57) } else { drawing.rgb(0xe8dcc0) }
+            for part in [c.r, c.g, c.b, 1.0] { px.push((part * 255.0 + 0.5).to_u8()) }
+        } }
+        out.push(Cover { name: which.clone(), image: sh.upload_image(px, 192, 192) })
+    }
+    out
+}
+
+pub fn made_stop() -> applogic.doctor.Finding {
+    applogic.doctor.Finding { cause: "usb", level: "stop", headline: "The interface isn't plugged in", fix: "Plug the Example 2i2 into a USB port on the laptop, not into the hub.", action: "restart", action_label: "Restart the rig" }
+}
+
+priv fn step(i: u64, title: str) -> learning.plan.Step { learning.plan.Step { i: i, kind: "loop", title: title.clone(), section: "a", name: "Night Study, intro", speed: 0.8, minutes: 4.0, why: "" } }
+pub fn made_home(which: str) -> Home {
+    let empty = learning.plan.Plan { day: "2026-01-02", kind: "none", note: "" }
+    if which == "home-new" { return Home { plan: learning.today.Status { state: "none", plan: empty }, now: 0.0 } }
+    let plan = learning.plan.Plan { day: "2026-01-02", kind: "study", main_name: "Night Study, intro", minutes: 21.0, note: "", steps: [step(0, "Warm up"), step(1, "Slow and clean"), step(2, "The weak bars"), step(3, "Up to speed"), step(4, "One Take")] }
+    Home { plan: learning.today.Status { state: "running", plan: plan, step: .Some(1), states: ["done", "now", "todo", "todo", "todo"], left_s: .Some(200) }, now: 0.0, current: "b", week_minutes: 84.0,
+        sections: [HomeSection { id: "a", name: "Night Study, intro", song: "Night Study", clean: .Some(85) }, HomeSection { id: "b", name: "Night Study, solo", song: "Night Study", clean: .Some(70) }, HomeSection { id: "c", name: "Paper Lanterns Over the Harbor, the long bridge", song: "Paper Lanterns Over the Harbor" }],
+        songs: [HomeSong { id: "s1", title: "Night Study", artist: "Sample Trio", next: act("film", "FILM IT", "Two clean passes at full speed: it's ready to film.", true) }, HomeSong { id: "s2", title: "Glass River", artist: "Example Band", next: act("studio", "MARK A SECTION", "", true) }, HomeSong { id: "s3", title: "Slow Machines", artist: "The Placeholders", next: act("wait", "BACKING 42 %", "", false) }] }
+}
+priv fn act(kind: str, label: str, why: str, on: bool) -> filming.py.Val { .Obj([filming.py.pair("kind", filming.py.text(kind)), filming.py.pair("label", filming.py.text(label)), filming.py.pair("why", filming.py.text(why)), filming.py.pair("enabled", .Bool(on))]) }
+
+pub fn made_section(which: str) -> Section {
+    let s = Section { s: filming.desk.State {} }
+    s.s.song = filming.py.parse("{\"id\":\"example-song\",\"title\":\"Example Song\",\"duration\":200.0,\"suggested\":{\"name\":\"Night Lead\",\"bank\":2,\"switch\":1},\"sections\":[{\"id\":\"a\",\"name\":\"Riff and lead\",\"cue\":21.0,\"first_note\":25.0,\"end\":47.0,\"bpm\":120.0,\"sound\":{\"name\":\"Night Lead\",\"bank\":2,\"switch\":1},\"hasPitch\":true,\"pitch_st\":-1},{\"id\":\"b\",\"name\":\"Bridge\",\"cue\":98.0,\"first_note\":102.0,\"end\":121.0}]}") ?? .Null
+    let peaks: Vec<filming.py.Val> = []
+    let guitar: Vec<filming.py.Val> = []
+    let beats: Vec<filming.py.Val> = []
+    for i in 0..4000u64 {
+        let x = i.to_f64() / 20.0
+        let part = (x / 17.0).floor() % 4.0
+        peaks.push(.Int(drawing.round((120.0 + 34.0 * part) * (0.55 + 0.45 * std.f64.sin(x * 9.0).abs())).to_i64()))
+        guitar.push(.Int(if part == 0.0 { 0 } else { drawing.round((40.0 + 40.0 * part) * (0.5 + 0.5 * std.f64.sin(x * 3.1).abs())).to_i64() }))
+    }
+    for i in 0..400u64 { beats.push(.List([.Num(i.to_f64() * 0.5), .Bool(i < 300)])) }
+    s.s.wave = .Obj([filming.py.pair("id", filming.py.text("example-song")), filming.py.pair("rate", .Int(20)), filming.py.pair("duration", .Num(200.0)), filming.py.pair("peaks", .List(peaks)), filming.py.pair("guitar", .List(guitar))])
+    s.s.grid = .Obj([filming.py.pair("id", filming.py.text("example-song")), filming.py.pair("state", filming.py.text("ready")), filming.py.pair("beats", .List(beats))])
+    s.s.play = .Obj([filming.py.pair("playing", .Bool(false)), filming.py.pair("pos", .Num(31.0)), filming.py.pair("source", filming.py.text("song"))])
+    if which != "section-new" { let _ = s.on(.Load { id: "a" }) }
+    s
+}

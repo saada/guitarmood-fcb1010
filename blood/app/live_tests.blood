@@ -55,3 +55,22 @@ test "every live screen has a name of its own, and only one shows at a time" {
     let _ = on(mut s, .Mode { mode: "play" })
     assert s.room is .None
 }
+
+test "the integrated chip is asked only when there is another one to leave out" {
+    assert without_nvidia(["nvidia_icd.json", "intel_icd.json", "intel_hasvk_icd.json"]) == "/usr/share/vulkan/icd.d/intel_hasvk_icd.json:/usr/share/vulkan/icd.d/intel_icd.json"
+    assert without_nvidia(["intel_icd.json"]) == ""
+    assert without_nvidia(["nvidia_icd.json", "lvp_icd.json"]) == ""
+}
+
+test "each panel opens by its name, and Esc leaves it" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play", tone_view: true })
+    s.rooms.made_up()
+    for p in [("vibe", Room.Vibe), ("guitars", Room.Guitars), ("fcb", Room.Pedal), ("search", Room.Find), ("pitch", Room.Pitch), ("setlist", Room.Setlist), ("drops", Room.Dropouts), ("section", Room.Section), ("keys", Room.Keys), ("band", Room.Band), ("phone", Room.Phone)] {
+        let _ = on(mut s, .Nav { msg: .Open { name: p.0.clone() } })
+        assert s.room is .Some(x) && x == p.1
+        let _ = on(mut s, .Nav { msg: .Key { key: "Escape" } })
+        assert !(s.room is .Some(x) && x == p.1)
+    }
+    let _ = on(mut s, .Mode { mode: "learn" })
+    assert s.room is .Some(.Home)
+}

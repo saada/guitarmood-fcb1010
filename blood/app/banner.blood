@@ -1,0 +1,23 @@
+/// What stops the sound and how to fix it, over whatever page is up: while `page` has a finding.
+namespace app
+
+pub struct BannerRoom { pub page: Option<applogic.doctor.Finding> = .None }
+
+pub fn BannerRoom.hear(mut _r: BannerRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn BannerRoom.on(mut r: BannerRoom, move m: screens.rig.BannerMsg, _here: Here) -> Vec<Act> {
+    match m {
+        .Fix { .. } => [.NotYet("The doctor's fix")],
+        .Doctor => [.Go(.Open { name: "doctor" })],
+        .Hide => {
+            r.page = .None
+            []
+        }
+    }
+}
+
+pub fn BannerRoom.draw(r: BannerRoom, t: drawing.Theme, mut v: ui.View<screens.rig.BannerMsg>) { if r.page is .Some(x) { screens.rig.draw_banner(x, false, t, mut v) } }
+
+pub fn BannerRoom.missing(_r: BannerRoom) -> str { "" }

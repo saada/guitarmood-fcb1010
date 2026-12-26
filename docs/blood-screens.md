@@ -6,7 +6,7 @@
 |---|---|---|
 | `drawing` | every number and color: `theme.blood`, places, curves, wrapping, charts | no |
 | `kit` | `kit.blood` draws at a place (the highway); `controls.blood` has the controls and lays pages out; `more.blood` has knobs, cards and focus; `check.blood` finds what's cut | yes |
-| `highway`, `pages` | what's drawn, and what it asks | through `kit` first |
+| `highway`, `pages`, `rig` | what's drawn, and what it asks | through `kit` first |
 
 ## Rules
 1. **One theme, two looks.** `drawing.Theme.new(.Forge or .Plain, w, h, still)` once a frame. Sizes come from `t.ui`, colors from `t.c`,
@@ -60,6 +60,22 @@ state, hands `draw` the theme, and does what comes back:
 | Tone | the ported Tone state | `draw_tone(s, t, mut v)` | `Ask`; `tone_msg(ask)` gives the state's message |
 | Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
 
+The panels around the rig (`screens.rig`; pictures `rig-…`, drawn by `blood build screens.rig.main`) have messages of their own:
+
+| Screen | State | Messages |
+|---|---|---|
+| Vibe | `Vibe { s: shell.vibes.Vibes, jobs, log, at, current }`: `jobs` are `rigapp.vibe.status`' and `log` the picked one's lines | `VibeMsg`; `s.on(msg)` gives `VibeDo`s |
+| Guitars | `Guitars { view, s: rigapp.guitar_screen.State }`: `view` is what app.py's `_guitars` returns | `GuitarsMsg`; `s.on(msg)` gives the state's effects. Keep it open while `locked()` |
+| Pedal setup, calibration too | `rigapp.setup.State` | `PedalMsg`: `Do` is the state's own message. Nothing here sends to the pedal |
+| Find | `Find { all: board.index(..), covers }` | `FindMsg`; `s.on(msg)` gives the bank and switch to press |
+| Learn's home | `Home { plan: learning.today.Status, now, sections, current, songs, week_minutes, phone }` | `HomeMsg` |
+| Section editor | `Section { s: filming.desk.State, playing }` | `SectionMsg`; `s.on(msg)` gives `SectionDo`s |
+| Pitch, setlist, dropouts, phone, keys, the band | `Pitch`, `draw_setlist`, `Dropouts`, `Phone`, `draw_keys`, `Band` | `SheetMsg` |
+| Banner over any page | `draw_banner(finding, busy, t, mut v)`, while the doctor says "stop" | `BannerMsg` |
+
+`Band.faders` also fits inside Practice. The phone's address has a token in it: don't log it. In the editor the wheel doesn't zoom and Shift doesn't place
+a marker freely: "Zoom in" and the 0.1 s buttons do.
+
 `Ask` (`pages/ask.blood`) is everything a page can want:
 
 | Ask | The app |
@@ -81,8 +97,10 @@ is built. Give `HoldBefore` and the time to a `Hold`: it answers with `Before` o
 
 ## A live screen
 A drawn screen comes alive in one file of its own, `blood/app/NAME.blood`. **`tuner.blood` is the example**: read it first, then the contract
-at the top of `live.blood`. Gig, the mini games, gear, Studio, Notes, Filming, Takes, Songs and Cameras have their files and their lines in the
-lists already, and today only say "isn't connected in Blood yet". So wiring one touches only its own file.
+at the top of `live.blood`. Every screen of `screens.play`, `screens.songs`, `screens.film` and `screens.rig` has its file and its lines
+in the lists already, and what isn't wired says "isn't connected in Blood yet". So wiring one touches only its own file. The Section editor, the
+keys and the band have no place in the shell: `.Go(.Open { name: "section" })` opens them over the page, and `Leave` closes them. The banner shows
+over any page while `BannerRoom.page` has a finding.
 
 | Its struct has | |
 |---|---|
@@ -99,6 +117,13 @@ lists already, and today only say "isn't connected in Blood yet". So wiring one 
 - **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
 - **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
   `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
+
+**Building and looking around.** `blood/build-app OUT` makes the app and what must stand beside it: `OUT-film`, which the filming screens ask for
+everything, and `OUT-guard`. `blood/try-it [plain|forge] [PLACE]` opens it for the owner with made-up songs, a home folder that's thrown away, and
+no rig. `golden/app/window.py` checks the real window on a display of its own; `golden/filming/live/window.py` films made-up clips there.
+
+**The graphics card.** The app uses the built-in one unless `~/.config/guitarmood/gpu` says `any` (or `gpu=any`). The board is on the display 0.27 s
+after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s when the NVIDIA card has to wake up.
 
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:
@@ -152,3 +177,110 @@ window draws the `Sheet` and works nothing out itself. How each number maps to t
 
 Clicks go back as `learning.notes_screen.Msg`: a bar's number is `TapBar(bar.cb)`, a note's new fret `SetNote { id: note.id, … }`.
 The playhead is `notes_screen.State.position`, in the song's seconds, between `bar.t0` and `bar.t1`; `beat.t` places it.
+
+## Today's 72 QML files, and what replaces them
+Read from each file's signals, buttons and calls to the rig on December 26, 2026. Then 14 had no home and 8 left an action behind; `screens.rig` now draws
+15 of those 22. Today: 43 are replaced, 5 are replaced but still leave an action behind, 20 are parts of the kit, 2 can go, and 2 have no home.
+"Replaced" means drawn and tested on made-up data; the app still has to connect it. "play", "songs", "film", "learn" and "rig" are `screens.play` and so on.
+
+**No home yet**
+
+| QML | What is lost without it |
+|---|---|
+| DoctorLight | the doctor's level as a shape, which opens it |
+| GuitarChip | the guitar and voice in use, or "not matched"; opens Guitars |
+
+**Replaced, with something missing**
+
+| QML | Blood | No home yet |
+|---|---|---|
+| FootStrip | pages Board, its bottom rows | the pedal's strip under Learn, Film, Tone and Gig |
+| HighwayView | `screens.highway`, learn `live`, pages Metronome | "Wait for me" (the judge has it: `learning.live_judge` `wait`) |
+| ModeBar | the bar in `blood/app/window.blood` and `screen.blood` | Search, the pitch and the guitar in the bar; the doctor's level (it shows the engine's) |
+| Pedalboard | pages Board, play `gear` | "Add pedal", which opens Vibe |
+| SessionRecap | learn `day` | uploading the Shorts that are ready |
+
+**Had no home until `screens.rig`**
+
+| QML | Blood | What was missing |
+|---|---|---|
+| DoctorBanner | rig `draw_banner` | the one cause and its fix across every page when the sound stops |
+| DropsPanel | rig `Dropouts` | every dropout with its likely cause; Clear the log; Open the doctor |
+| FcbSetupPanel | rig `draw_pedal` | the five steps, calibration among them: Send the layout, It's saved, The light never flashed, Skip the test, Look again |
+| GuitarArt | rig `Guitars` | the drawn guitar |
+| GuitarPanel | rig `Guitars` | pick a guitar and voice, match it, name a new one, the tone reference, noise gate, reset or delete |
+| HelpLayer | rig `draw_banner` and pages Doctor, over any page | it only holds the banner and the doctor's sheet |
+| LearnHome | rig `Home` | Learn's first page: today's plan, Practice, Options, Tab, Add a song, each song's next step, Progress, phone |
+| Main | `blood/app`, pages Board, rig `Pitch` and `draw_setlist` | the pitch shift sheet and the setlist sheet |
+| RemoteCard | rig `Phone` | phone remote on and off, its code and address, who's connected |
+| SearchPanel | rig `Find` | find a song or sound, and press its switch |
+| SettingsPage | rig `draw_keys`, pages Start | every key, and the way to Pitch shift, History and Doctor |
+| ShortsPanel | learn `practice`, pages Metronome, rig `Band` | how loud the record's guitar is (`Band` with only its Guitar part) |
+| StemMixer | rig `Band` | the band's parts at their own levels, Reset |
+| StudioView | songs `studio`, play `ask`, rig `Section` | the Section editor: Set here, Cue, First note, End, its sound, its pitch, Save, Save and practice, Delete |
+| VibePanel | rig `Vibe` | ask for a sound, watch it build, hear before and after, install, stop, discard, connect TONE3000 |
+
+**Replaced**
+
+| QML | Blood |
+|---|---|
+| CamerasPanel | film `cameras` |
+| DoctorSheet | pages Doctor, which the app shows over any page |
+| DoctorView | pages Doctor |
+| FilmItPanel | film `filming` |
+| GetStartedPanel | pages Start |
+| GigArt | play `gig` |
+| GigButton | play `gig` |
+| GigEnd | play `gig` |
+| GigSongRow | play `gig` |
+| GigStars | `kit.stars` |
+| GigView | play `gig` |
+| HistoryPanel | pages History |
+| LearnQuest | rig `Home`, learn `plan` |
+| LearnStage | learn `practice` |
+| MiniGameArt | play `games` |
+| MiniGameCard | play `games` |
+| MiniGamesView | play `games` |
+| NotesPanel | songs `notes` |
+| PipelinePanel | film `songs` |
+| PlanCard | learn `plan` |
+| ProgressChart | `kit.chart` |
+| ProgressPanel | pages Progress |
+| ResultsCard | learn `result` |
+| SetupView | pages Start |
+| ShortPreview | film `short` |
+| TakesPanel | film `takes` |
+| ToneView | pages Tone |
+| TunerView | pages Tuner |
+
+**Parts of the kit**
+
+| QML | Blood |
+|---|---|
+| Fx | `t.m` in the theme, off with `still` |
+| FxBackdrop | `kit.Lights`, on the highway |
+| FxBurst | the highway's sparks |
+| FxCount | numbers show their value at once |
+| FxEnter | nothing slides in: pages are there at once |
+| FxPanel | `kit.panel`, `card` |
+| FxShake | nothing shakes |
+| ScrollMark | `ui`'s own bar |
+| Ui | `drawing.Theme` |
+| UiButton | `kit.button`, `buttons` |
+| UiChip | `kit.chip`, `word` |
+| UiFitRow | `kit.buttons` wraps instead of hiding |
+| UiGrid | `kit.grid`, `drawing.columns` |
+| UiIcon | `kit.mark` for states; the other icons became words |
+| UiList | `ui`'s own scrolling |
+| UiModal | `kit.page`, `kit.dialog` |
+| UiRow | `kit.narrow(t)` picks one column |
+| UiScroll | the middle of `kit.page` |
+| UiStageText | `kit.big` |
+| UiText | `kit.say`, `word`, `heading` |
+
+**Can go**
+
+| QML | Why |
+|---|---|
+| Scroller | nothing uses it today |
+| UiKeyHints | nothing uses it today; the Keys sheet has every key |

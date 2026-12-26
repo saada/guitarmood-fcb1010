@@ -1,0 +1,24 @@
+/// When the sound was cut, and what probably did it.
+namespace app
+
+pub struct DropoutsRoom { pub page: Option<screens.rig.Dropouts> = .None }
+
+pub fn DropoutsRoom.hear(mut _r: DropoutsRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn DropoutsRoom.on(mut r: DropoutsRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    if m is .Read { id } {
+        let held = std.mem.replace(mut r.page, .None)
+        if move held is .Some(x) {
+            x.open = id.clone()
+            r.page = .Some(move x)
+        }
+        return []
+    }
+    sheet_acts(m, .Search, "Clearing the dropouts")
+}
+
+pub fn DropoutsRoom.draw(r: DropoutsRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn DropoutsRoom.missing(r: DropoutsRoom) -> str { if r.page.is_some() { "" } else { "The dropouts aren't connected in Blood yet" } }

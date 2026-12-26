@@ -141,3 +141,35 @@ pub fn made_studio(pick: u64) -> Studio {
     let _ = filming.desk.on(mut s, .At { pos: 61.0 })
     Studio { s }
 }
+
+/// The first song with a beat grid (120 a minute, steady but for its last bars) and Studio at work on a Section: "new" has none, "section" one
+/// loaded, "asking" Claude looking, "asked" his answer in the markers, "refused" an answer that failed, "file" a path being pasted.
+pub fn made_section(what: str) -> Studio {
+    let s = made_studio(0)
+    let beats: Vec<str> = []
+    let bars: Vec<str> = []
+    for i in 0..428u64 {
+        beats.push("[${i.to_f64() * 0.5}, ${i < 400}]")
+        if i % 4 == 0 { bars.push("${i.to_f64() * 0.5}") }
+    }
+    let grid = filming.py.parse("{\"beats\": [${std.text.join(beats, ", ")}], \"bars\": [${std.text.join(bars, ", ")}], \"beat\": 0.5}") ?? .Null
+    s.update(.Do { m: .Gridded { song: "example-song", grid: grid.clone(), error: "" } })
+    let song = filming.py.parse(a_song("example-song", "Example Song", "The Made Ups", 214.0, "")) ?? .Null
+    let secs = filming.py.parse("[{\"id\": \"a\", \"name\": \"Riff and lead\", \"cue\": 21.0, \"first_note\": 25.0, \"end\": 47.0, \"bpm\": 120.0, \"sound\": {\"bank\": 2, \"switch\": 3, \"name\": \"Example Lead\"}, \"pitch_st\": -1}, {\"id\": \"b\", \"name\": \"Bridge\", \"cue\": 98.0, \"first_note\": 102.0, \"end\": 121.0}]") ?? .Null
+    let hint = filming.py.parse("{\"bank\": 1, \"switch\": 4, \"name\": \"Example Crunch\", \"record_st\": -1}") ?? .Null
+    let state = match what { "asking" => "running", "asked" => "done", "refused" => "failed", _ => "" }
+    let ask = if state == "" { "{}" } else { "{\"id\": \"one\", \"part\": \"the solo\", \"state\": \"$state\", \"error\": \"${if what == "refused" { "it didn't start" } else { "" }}\", \"elapsed\": 74, \"result\": ${if what == "asked" { "{\"name\": \"Example Song solo\", \"first_note\": 141.88, \"end\": 176.09, \"bpm\": 120.0, \"remove\": \"guitar+vocals\", \"confidence\": \"high\", \"why\": \"The lead guitar starts on the bar after the second chorus and rings out over the drum fill.\"}" } else { "{}" }}, \"log\": [\"Reading the song's bars\"]}" }
+    s.s.song = .Obj([filming.py.pair("id", filming.py.text("example-song"))])
+    s.update(.Do { m: .Picked { song, sections: secs, suggested: hint, ask: filming.py.parse(ask) ?? .Null, error: "" } })
+    s.s.wave = made_studio(0).s.wave
+    s.update(.Do { m: .Gridded { song: "example-song", grid, error: "" } })
+    s.update(.Do { m: .At { pos: 61.0 } })
+    if what == "asking" || what == "asked" || what == "refused" { s.part = "the solo" }
+    if what == "section" { s.update(.Load { id: "a" }) }
+    if what == "file" {
+        s.update(.PickFile)
+        s.update(.Path { s: "/home/example/Music/Example Song.flac" })
+    }
+    s.asks = []
+    s
+}

@@ -1,0 +1,20 @@
+/// The banks. It has the real ones: the board says them.
+namespace app
+
+pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0 }
+
+pub fn SetlistRoom.hear(mut r: SetlistRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Shown(true) | .Board { if here.snap is .Some(s) {
+        r.page = .Some(s.banks.clone())
+        r.now = s.bank.number
+    } }
+    []
+}
+
+pub fn SetlistRoom.on(mut _r: SetlistRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    sheet_acts(m, .Setlist, "That")
+}
+
+pub fn SetlistRoom.draw(r: SetlistRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { screens.rig.draw_setlist(x, r.now, [], t, mut v) } }
+
+pub fn SetlistRoom.missing(r: SetlistRoom) -> str { if r.page.is_some() { "" } else { "The setlist needs the board" } }

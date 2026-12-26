@@ -295,3 +295,13 @@ test "the tuner's parts never touch, and the note and the cents get the room" {
         assert r.string(6, 7).x + r.string(6, 7).w <= r.strings.x + r.strings.w + 0.01
     }
 }
+
+test "words in a small place are whole words: what comes after a dot goes first" {
+    assert short("Panama · 1984", 21, 2) == ["Panama · 1984"]
+    assert short("Uni-Vibe · the song's own", 21, 2) == ["Uni-Vibe"]
+    assert short("Where the Streets Have No Name · 1987", 21, 2) == ["Where the Streets", "Have No Name"]
+    assert short("Marshall Super Lead", 8, 1) == ["Marshall"]
+    assert short("reference", 6, 1) == ["refer…"]
+    assert short("Marshall 1960TV 4x12 G12M…", 12, 3) == ["Marshall", "1960TV 4x12"]
+    assert short("", 6, 1) == [""]
+}
