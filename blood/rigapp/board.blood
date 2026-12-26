@@ -1,5 +1,5 @@
-/// What every switch of the pedal says on the board (`board.py`), for banks of songs. Banks that play one song's scenes
-/// aren't here: today's rig has none. The presets are the ones `presets` loads, tone sheet and all.
+/// What every switch of the pedal says and sends (`board.py`), and what the search finds. The presets are the ones
+/// `presets` loads, tone sheet and all.
 namespace rigapp.board
 
 /// A switch as the board draws it. `key` is a song's PC or a toggle's name.
@@ -86,7 +86,7 @@ pub fn key_name(song: pedal.Json) -> str {
 
 /// A toggle's name on the board, by the CC the layout gives it.
 priv fn toggle_key(cc: u8) -> str {
-    match cc { 20 => "wah", 21 => "octaver", 25 => "harmony", 92 => "vibe", 22 => "boost", 23 => "drive", 26 => "lead", 24 => "delay", 31 => "mod", _ => "tuner" }
+    match cc { 20 => "wah", 21 => "octaver", 25 => "harmony", 92 => "vibe", 22 => "boost", 23 => "drive", 26 => "lead", 24 => "delay", 31 => "mod", 28 => "tuner", _ => "echo" }
 }
 
 priv fn toggle(sw: u64, cc: u8, song: pedal.Json) -> Switch {
@@ -101,7 +101,8 @@ priv fn toggle(sw: u64, cc: u8, song: pedal.Json) -> Switch {
         "lead" => ("Lead", "the solo: louder, mids"),
         "delay" => ("Delay", ""),
         "mod" => ("Chorus", "the song's own"),
-        _ => ("Tuner", "mutes the rig"),
+        "tuner" => ("Tuner", "mutes the rig"),
+        _ => ("Echo", ""),
     }
     let says = if key == "harmony" && song.is_set() { "a 3rd above · ${key_name(song)}" } else { detail.clone() }
     Switch { sw, kind: "toggle", key, label: label.clone(), detail: says }
@@ -116,6 +117,13 @@ pub fn Board.rig(b: Board, pc: u64) -> pedal.Json {
 pub fn Board.new(move layout: pedal.Board, move rigs: Vec<pedal.Json>, titles: Vec<str>, names: pedal.Json) -> Board {
     let b = Board { layout: move layout, rigs: move rigs, banks: [] }
     for n in b.layout.banks_in_use() {
+        let scenes: Option<pedal.SceneBank> = .None
+        for s in b.layout.scenes { if s.bank == n { scenes = .Some(pedal.SceneBank { bank: n, heavy: s.heavy.clone(), clean: s.clean.clone(), acoustic: s.acoustic.clone(), harmony: s.harmony.clone() }) } }
+        if scenes is .Some(x) {
+            let bank = b.scene_bank(x, titles, names)
+            b.banks.push(bank)
+            continue
+        }
         let title = if n < titles.len() { titles[n].clone() } else { "Songs $n" }
         let songs: Vec<pedal.Song> = [s.clone() for s in b.layout.songs if s.bank == n]
         let switches: Vec<Switch> = []
@@ -153,6 +161,8 @@ pub fn Board.switches(b: Board, bank: u64, pc: u64, boost: bool) -> Vec<Switch> 
     if !b.layout.songs.any({ s => s.bank == bank && s.pc.to_u64() == pc }) { return out }
     let rig = b.rig(pc)
     let song = rig.at("song")
+    // The harmony plays in one key on every song of the bank, so SW7 names it on each.
+    for x in b.layout.songs { if song.is_null() && x.bank == bank { song = b.rig(x.pc.to_u64()).at("song") } }
     let j = presets.Json.new()
     let fx = j.parse(rig.at("fx").dumps(0))?
     let has = rig.at("fx").is_set()
@@ -191,4 +201,126 @@ pub fn Board.block(b: Board, pc: u64, drive: bool) -> (Option<bool>, str) {
     let i: u64 = if drive { 1 } else { 0 }
     if i >= left.len() || left[i].at("type").is_text("insert") { return (.None, "empty slot") }
     (.Some(!left[i].has("enabled") || left[i].at("enabled").is_set()), short(left[i].at("label").as_text(), 40))
+}
+
+// ---------------------------------------------------------------- banks that play one song's scenes
+
+priv fn scene_label(scene: str) -> str {
+    match scene { "rhythm" => "Rhythm", "solo" => "Lead", "clean" => "Clean", "acoustic" => "Acoustic", _ => "Crunch" }
+}
+
+/// Without the spaces and dots around it.
+priv fn bare(s: str) -> str {
+    let out = s.trim().clone()
+    while out.ends_with("·") || out.starts_with("·") {
+        if out.ends_with("·") { out = out[0..out.len() - 2].trim().clone() } else { out = out[2..out.len()].trim().clone() }
+    }
+    out
+}
+
+/// A scene bank, its presets by what they play: the bottom row is one song's scenes.
+priv fn Board.scene_bank(b: Board, s: pedal.SceneBank, titles: Vec<str>, names: pedal.Json) -> Bank {
+    let song = b.rig(s.heavy.pc.to_u64()).at("song")
+    let title = short(s.heavy.name, 48)
+    if s.bank < titles.len() { title = titles[s.bank].clone() }
+    let switches: Vec<Switch> = []
+    let scenes: Vec<str> = ["rhythm", "solo", "clean", "acoustic", "crunch"]
+    for i in 0..5u64 {
+        let detail = match i {
+            0 => "both guitars · unity",
+            1 => "amps pushed · +2 dB",
+            2 => short(s.clean.name, 48),
+            3 => short(s.acoustic.name, 48),
+            _ => "volume rolled back",
+        }
+        switches.push(Switch { sw: i + 1, kind: "scene", key: scenes[i].clone(), label: scene_label(scenes[i]), detail })
+    }
+    for t in b.layout.toggles(s.bank) {
+        let own = toggle(t.switch, t.cc, song)
+        if own.key == "echo" { own.label = short(t.name, 48) }
+        switches.push(own)
+    }
+    let tagline = names.at(title).at("tagline").as_text()
+    if tagline.is_empty() { tagline = bare("Brave New World tone · ${song.at("reference").as_text()}") }
+    Bank { number: s.bank, title: title.clone(), name: if names.at(title).has("name") { names.at(title).at("name").as_text() } else { title }, tagline, switches }
+}
+
+/// What a press of that switch reaches the rig as while song `pc` plays. `rows` is the router's layout. Empty for a switch
+/// that does nothing.
+pub fn Board.messages(b: Board, rows: Vec<pedal.SwitchMessages>, bank: u64, sw: u64, pc: Option<u64>) -> Vec<pedal.Msg> {
+    if sw > 5 { if pc is .Some(p) {
+        if b.layout.songs.any({ s => s.bank == bank && s.pc.to_u64() == p }) {
+            let plain = b.layout.toggles(bank)
+            let own = b.layout.song_toggles(bank, p.to_u8())
+            for i in 0..own.len() { if own[i].switch == sw && (own[i].cc != plain[i].cc || own[i].name != plain[i].name) { return [pedal.press_message(own[i].cc)] } }
+        }
+    } }
+    for r in rows { if r.bank == bank && r.switch == sw { return r.messages.clone() } }
+    []
+}
+
+// ---------------------------------------------------------------- the search
+
+/// A preset's record, and its cover's address when there's a file.
+pub struct Record { pub preset: str, pub artist: str, pub album: str, pub year: str, pub cover: str }
+
+/// Something the search can find. `text` is what it looks in; `on` the switch a recipe is on.
+@derive(Eq, std.Json)
+pub struct Found {
+    pub bank: u64
+    pub sw: u64
+    pub label: str
+    pub detail: str
+    pub kind: str
+    @std.Json(rename: "bankName")
+    pub bank_name: str
+    pub preset: str
+    pub artist: str
+    pub album: str
+    pub year: str
+    pub cover: str
+    pub tip: str = ""
+    pub on: str = ""
+    pub text: str
+}
+
+priv fn record_of(records: Vec<Record>, preset: str) -> Record {
+    for r in records { if r.preset == preset { return r.clone() } }
+    Record { preset: "", artist: "", album: "", year: "", cover: "" }
+}
+
+/// Every song and scene on the board, then every recipe.
+pub fn Board.index(b: Board, records: Vec<Record>, recipes: Vec<pedal.Recipe>) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for bank in b.banks {
+        for s in bank.switches {
+            if s.kind != "song" && s.kind != "scene" { continue }
+            let rig: pedal.Json = .Null
+            if s.kind == "song" { rig = b.rig(std.num.parse_u64(s.key) ?? 1000) }
+            for x in b.layout.scenes { if s.kind == "scene" && x.bank == bank.number { rig = b.rig((match s.key { "clean" => x.clean.pc, "acoustic" => x.acoustic.pc, _ => x.heavy.pc }).to_u64()) } }
+            let preset = rig.at("name").as_text()
+            let r = record_of(records, preset)
+            let words: Vec<str> = [s.label.clone(), s.detail.clone(), bank.name.clone(), bank.title.clone(), preset.clone(), r.artist.clone(), r.album.clone(), r.year.clone(), rig.at("reference").as_text()]
+            out.push(Found {
+                bank: bank.number, sw: s.sw, label: s.label.clone(), detail: s.detail.clone(), kind: s.kind.clone(), bank_name: bank.name.clone(), preset
+                artist: r.artist.clone(), album: r.album.clone(), year: r.year.clone(), cover: r.cover.clone(), text: std.text.join(words, " ").lower()
+            })
+        }
+    }
+    for x in recipes {
+        let .Some(at) = b.bank(x.bank) else { continue }
+        let bank = b.banks[at].clone()
+        let rig = b.rig(x.pc.to_u64())
+        let preset = rig.at("name").as_text()
+        let r = record_of(records, preset)
+        let on = x.preset.clone()
+        for s in bank.switches { if s.sw == x.switch { on = s.label.clone() } }
+        let words: Vec<str> = [x.song.clone(), x.artist.clone(), x.preset.clone(), bank.name.clone(), x.tip.clone(), r.album.clone()]
+        out.push(Found {
+            bank: x.bank, sw: x.switch, label: x.song.clone(), detail: x.tip.clone(), kind: "recipe", bank_name: bank.name.clone(), preset: if rig.is_null() { x.preset.clone() } else { preset }
+            artist: if x.artist.is_empty() { r.artist.clone() } else { x.artist.clone() }, album: r.album.clone(), year: r.year.clone(), cover: r.cover.clone()
+            tip: x.tip.clone(), on, text: std.text.join(words, " ").lower()
+        })
+    }
+    out
 }

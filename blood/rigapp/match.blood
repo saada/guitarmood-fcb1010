@@ -64,6 +64,7 @@ pub fn note_name(n: i64) -> str {
     "${names[n.rem_floor(12).to_u64()]}${n.div_floor(12) - 1}"
 }
 
+@derive(Copy)
 priv struct Attack { db: f64, at: f64 }
 
 /// Each picked note: a rise of 9 dB within 60 ms, at its loudest 10 ms.
@@ -123,7 +124,7 @@ priv fn harmonics(mag: Vec<f64>, f0: f64, df: f64) -> Vec<Option<f64>> {
             prev = found
         } else { prev = guess }
     }
-    while out.len() < count { out.push(.None) }
+    for _ in out.len()..count { out.push(.None) }
     out
 }
 
@@ -135,7 +136,7 @@ priv fn round1_of(x: f64) -> f64 { applogic.num.round_to(x, 1) }
 /// The fingerprint of a mono take at 48 kHz.
 pub fn fingerprint(x: Vec<f64>) -> Fingerprint {
     let padded = x.clone()
-    while padded.len() < FRAME { padded.push(0.0) }
+    if padded.len() < FRAME { padded.append_copy(Vec.filled<f64>(FRAME - padded.len(), 0.0)) }
     let count = 1 + (padded.len() - FRAME) / HOP
     let window: Vec<f64> = [0.5 - 0.5 * std.f64.cos(6.283185307179586 * i.to_f64() / (FRAME - 1).to_f64()) for i in 0..FRAME]
     let rms: Vec<f64> = []

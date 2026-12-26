@@ -8,6 +8,7 @@
 /// decimal) passes and is counted, a larger difference fails. Words that quote such a number must still be equal.
 namespace rigapp.golden_match
 
+@derive(Copy)
 struct Tally { checked: u64 = 0, wrong: u64 = 0, numbers: u64 = 0, stepped: u64 = 0 }
 
 fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -17,7 +18,7 @@ fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.
     if t.wrong <= 14 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 struct Pluck { at: f64, midi: i64, amp: f64, decay: f64, dull: f64, stiff: f64 }
 
 @derive(std.Json)
@@ -164,9 +165,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let t = Tally {}
     let prints = takes(c, mut t)?
     let shipped = print_of(json_of(c.reference)?)
+    let all = prints.clone()
+    all.push(shipped.clone())
     for i in 0..c.compared.len() {
         let x = c.compared[i].clone()
-        let got = rigapp.match_.compare(prints[x.new], if x.against is .Some(j) { prints[j].clone() } else { shipped.clone() })?
+        let got = rigapp.match_.compare(prints[x.new], all[x.against ?? prints.len()])?
         check(mut t, same_compared(mut t, got, json_of(x.says)?), "comparison $i: ${std.text.join(got.warnings, "; ")} not ${std.text.join(texts(json_of(x.says)?.at("warnings")), "; ")}")?
     }
     for i in 0..c.calibrated.len() {

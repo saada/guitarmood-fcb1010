@@ -32,7 +32,22 @@ struct DetailCase { name: str, reference: str, says: str }
 struct KeyCase { song: std.json.Value, says: str }
 
 @derive(std.Json)
+struct RecordRow { preset: str, artist: str, album: str, year: str, cover: str }
+
+@derive(std.Json)
+struct MessageCase { bank: u64, sw: u64, pc: Option<u64>, says: str }
+
+fn said(m: pedal.Msg) -> str {
+    match m {
+        .Pc { ch, program } => "pc,$ch,$program",
+        .Cc { ch, cc, value } => "cc,$ch,$cc,$value",
+        .Fx(job) => "fx,${job.name()}",
+    }
+}
+
+@derive(std.Json)
 struct BoardCases {
+    scene_banks: Vec<u64>, after: Vec<pedal.AfterPc>, csv: str, records: Vec<RecordRow>, messages: Vec<MessageCase>, index: Vec<rigapp.board.Found>
     songs: Vec<SongRow>, infos: Vec<pedal.RigInfo>, rigs: Vec<std.json.Value>, titles: Vec<str>, names: std.json.Value
     banks: Vec<BankCase>, playing: Vec<PlayingCase>, blocks: Vec<BlockCase>, details: Vec<DetailCase>, keys: Vec<KeyCase>
 }
@@ -41,17 +56,26 @@ fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.
 
 fn row(xs: Vec<rigapp.board.Switch>) -> str { std.text.join(["${s.sw} ${s.kind} ${s.key} ${s.label} (${s.detail})" for s in xs], "; ") }
 
-fn run_board(c: BoardCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, pedal.Wrong } {
+fn run_board(c: BoardCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong } {
     let songs: Vec<pedal.Song> = [pedal.Song { bank: s.bank, switch: s.sw, pc: s.pc, name: s.name.clone() } for s in c.songs]
     let rigs: Vec<pedal.Json> = []
     for r in c.rigs { rigs.push(json_of(r)?) }
-    let b = rigapp.board.Board.new(pedal.Board.new(move songs, c.infos, [])?, move rigs, c.titles, json_of(c.names)?)
+    let b = rigapp.board.Board.new(pedal.Board.new(move songs, c.infos, c.scene_banks)?, move rigs, c.titles, json_of(c.names)?)
     check(mut t, b.banks.len() == c.banks.len(), "banks")?
     for i in 0..b.banks.len() {
         let w = c.banks[i].clone()
         check(mut t, b.banks[i].number == w.number && b.banks[i].title == w.title && b.banks[i].name == w.name && b.banks[i].tagline == w.tagline, "bank $i: its names")?
         check(mut t, b.banks[i].switches == w.switches, "bank $i: ${row(b.banks[i].switches)} not ${row(w.switches)}")?
     }
+    let rows = b.layout.layout(c.after)
+    for m in c.messages {
+        let got = std.text.join([said(x) for x in b.messages(rows, m.bank, m.sw, m.pc)], " ")
+        check(mut t, got == m.says, "bank ${m.bank} SW${m.sw} sends '$got' not '${m.says}'")?
+    }
+    let records: Vec<rigapp.board.Record> = [rigapp.board.Record { preset: r.preset.clone(), artist: r.artist.clone(), album: r.album.clone(), year: r.year.clone(), cover: r.cover.clone() } for r in c.records]
+    let index = b.index(records, b.layout.recipes(c.csv)?)
+    check(mut t, index.len() == c.index.len(), "search: ${index.len()} not ${c.index.len()}")?
+    for i in 0..std.num.min(index.len(), c.index.len()) { check(mut t, index[i] == c.index[i], "search $i: ${std.json.encode(index[i])} not ${std.json.encode(c.index[i])}")? }
     for p in c.playing {
         let got = b.switches(p.bank, p.pc, p.boost)?
         check(mut t, got == p.switches, "bank ${p.bank}, song ${p.pc}: ${row(got)} not ${row(p.switches)}")?
@@ -235,7 +259,7 @@ fn run_engine(c: EngineCases, mut t: Tally) needs { std.sys.Stdio } fails { std.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands } {
     let dir = std.os.args()[0].clone()
     let t = Tally {}
-    run_board(std.json.decode<BoardCases>(std.sys.Fs.read_text("$dir/board.json")?)?, mut t)?
+    for c in std.json.decode<Vec<BoardCases>>(std.sys.Fs.read_text("$dir/board.json")?)? { run_board(c, mut t)? }
     run_calibrate(std.json.decode<CalibrateCases>(std.sys.Fs.read_text("$dir/calibrate.json")?)?, mut t)?
     run_engine(std.json.decode<EngineCases>(std.sys.Fs.read_text("$dir/engine.json")?)?, mut t)?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
