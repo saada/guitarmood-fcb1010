@@ -77,7 +77,7 @@ state, hands `draw` the theme, and does what comes back:
 
 Set `since` to the seconds since the last press while it's under half a second, so the switch answers.
 `covers` are the loaded pictures by the snapshot's paths, and `record` is `applogic.rig.Rig.record`. `made_up.blood` shows how each state
-is built. Holding Before on Tone to hear it only while held isn't ported.
+is built. Give `HoldBefore` and the time to a `Hold`: it answers with `Before` or `Now`.
 
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:

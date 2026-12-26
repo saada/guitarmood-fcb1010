@@ -7,7 +7,7 @@ pub struct RecordGear { name: str, sure: str }
 pub struct Record { guitar: str = "", chain: Vec<RecordGear> = [], right: Vec<RecordGear> = [] }
 
 /// The playing preset's record, or none when the preset has none or the rig can't tell what plays.
-pub fn Rig.record(r: Rig, mut rigs: presets.Json, roots: Vec<u64>) -> Option<Record> {
+pub fn Rig.record(r: Rig, mut rigs: pyjson.Json, roots: Vec<u64>) -> Option<Record> {
     if !r.synced { return .None }
     let pc = r.playing_pc()?
     for x in roots { if rigs.number(x, "pc", .I(-1)).f() == pc.to_f64() {
@@ -18,7 +18,7 @@ pub fn Rig.record(r: Rig, mut rigs: presets.Json, roots: Vec<u64>) -> Option<Rec
     } }
     .None
 }
-priv fn gear_of(j: presets.Json, lane: u64) -> Vec<RecordGear> {
+priv fn gear_of(j: pyjson.Json, lane: u64) -> Vec<RecordGear> {
     let out: Vec<RecordGear> = []
     if j.get(lane, "chain") is .Some(c) { for k in j.kids(c) { out.push(RecordGear { name: j.text(k, "name"), sure: j.text(k, "sure") }) } }
     out

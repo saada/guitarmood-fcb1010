@@ -21,3 +21,27 @@ test "a guessed tab's record never meets a real tab's" {
     assert record_key("a", 3, 90, "file") == "a|L3|90|file"
     assert record_key("a", 3, 90, "none") == "a|L3|90|auto"
 }
+
+namespace applogic.rig
+
+priv fn said(r: Option<Record>) -> Vec<str> { if r is .Some(x) { x.words() } else { [] } }
+
+test "the record's rig is the playing preset's, clean or heavy, and none until the pedal is known" {
+    let j = pyjson.Json.new()
+    let list = j.parse("[{\"pc\": 3, \"record\": {\"guitar\": \"G\", \"chain\": [{\"name\": \"Amp\", \"sure\": \"documented\"}, {\"name\": \"Fuzz\", \"sure\": \"guess\"}], \"right\": {\"chain\": [{\"name\": \"Combo\"}]}}}, {\"pc\": 4}, {\"pc\": 5, \"record\": {\"guitar\": \"H\"}}]")?
+    let roots = j.kids(list)
+    let r = Rig { bank: 0, heavy_pc: 3, clean_pc: .Some(5), last: "" }
+    assert said(r.record(mut j, roots)) == ["G", "Amp", "Fuzz ?", "2nd guitar: Combo"]
+    r.select = 64
+    assert said(r.record(mut j, roots)) == ["H"]
+    r.clean_pc = .None
+    assert r.record(mut j, roots) is .None
+    r.select = 63
+    r.heavy_pc = 4
+    assert r.record(mut j, roots) is .None
+    r.heavy_pc = 9
+    assert r.record(mut j, roots) is .None
+    r.heavy_pc = 3
+    r.synced = false
+    assert r.record(mut j, roots) is .None
+}
