@@ -8448,5 +8448,8 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Said before it ran.** `guitarmood take` tells rigd every 5 s to go on (`F0 7D 02 F7`, which the Rust rigd and Qtractor pass over). A take that has heard it ends 30 s after the last one, after
   15 minutes (`practice.py` has no limit), or with under 2 GB free. One that never has goes on as before.
 - **Method.** `blood/golden/app/take.sh` as in D146, both programs killed with -9 each time, on a disk of 2.7 GB. The 15 minutes are 2 s there (`RIGD_TAKE_MOST`); the 30 s and the 2 GB are the real ones.
-- **Result.** RESULT
+- **Result.** 87 checks, 0 wrong. Nobody there: it ended after 30.6 s and was still recording at 20 s. At the longest Take and on a full disk it ended too. Each Take was whole, with the guitar's own samples to
+  its end, and the app said once what happened. A Section of 33 s with the recorder there ran to its end, and a recording started by plain MMC was still going after 33 s.
+- **Late cycles: not settled.** One run, with other programs starting beside it: 0 late of 1,873 with the first Take (load 2.8), and 359 late of 1,873 with the second (load 6.6), where the Take also came out
+  2.4 s short. It has to be run again on a quiet laptop.
 - **Not measured.** 15 real minutes, a real interface. The Rust rigd and Qtractor as the host still record until the app opens.
