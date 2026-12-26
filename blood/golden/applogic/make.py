@@ -796,6 +796,8 @@ def doctor_cases(r):
             f["volume_db"] = r.choice((0.0, 0.0, -0.4, 1.6, -6.5, -40.0, -40.1, None)) if not calm else -3.2
         if r.random() < .7:
             f["journal"] = r.choice(("", "", "rigd crashed"))
+        if k % 6 == 0:  # today's part plays in place of the Blood one
+            f["fallback"] = [["host died"], ["host missing"], ["router stopped"], ["router missing"], ["host died", "router stopped"]][k // 6 % 5]
         f = {q: v for q, v in f.items() if v is not None or q == "volume_db"}
         want = doctor.diagnose(f)
         fix = lambda x: {"action_label" if q == "actionLabel" else q: v for q, v in x.items()}  # noqa: E731

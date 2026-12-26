@@ -63,6 +63,8 @@ pub struct Facts {
     top: Vec<Busy> = []
     preset: Part = Part {}
     disk: Disk = Disk {}
+    /// Today's part plays where the owner chose the Blood one: "host died", "host missing", "router stopped", "router missing".
+    fallback: Vec<str> = []
     journal: Option<str> = .None
     /// The player opened the doctor, so a silent guitar input is worth naming.
     asked: bool = false
@@ -206,6 +208,27 @@ priv fn silence(f: Facts) -> Option<Finding> {
         "Not the tuner, not the volume pedal, and every port is linked: a plugin or the rig stuck. Restart the rig.", "restart"))
 }
 
+/// The Blood host was chosen and the Rust one plays (rig-host/blood-host.sh). It sounds, so it's no stop.
+priv fn host_fallback(f: Facts) -> Option<Finding> {
+    let head = if f.fallback.contains("host died") { "The Blood host died: today's plays" } else if f.fallback.contains("host missing") { "The Blood host isn't built: today's plays" } else { return .None }
+    .Some(found("host_fallback", "warn", head,
+        "Play on: it's the rig you know. To try the Blood one again, close GuitarMood and run, in its folder: uv run qtractor_rig.py host blood. To stay with today's: host rigd.", ""))
+}
+
+/// The Blood router was chosen and the Python one plays. Only today's app has two: the Blood one starts its own again.
+priv fn router_fallback(f: Facts) -> Option<Finding> {
+    if f.fallback.contains("router stopped") {
+        return .Some(found("router_fallback", "warn", "The Blood router stopped three times: today's plays",
+            "The pedal works as before. To try the Blood one again, close GuitarMood and open it. To stay with today's, run in its folder: uv run qtractor_rig.py router python.", ""))
+    }
+    if !f.fallback.contains("router missing") { return .None }
+    .Some(found("router_fallback", "warn", "The Blood router isn't built: today's plays",
+        "The pedal works as before. To build the Blood one, close GuitarMood and run, in its folder: uv run qtractor_rig.py router blood.", ""))
+}
+
+/// Over whatever page is up: what stops the sound, and a part that isn't the one the owner chose.
+pub fn shows_banner(x: Finding) -> bool { x.level == "stop" || x.cause.ends_with("_fallback") }
+
 priv fn pedal_link(f: Facts) -> Option<Finding> {
     if f.engine != "live" && f.engine != "demo" { return .None }
     if f.router == .Some(false) {
@@ -289,7 +312,7 @@ priv fn input_silent(f: Facts) -> Option<Finding> {
 
 /// Everything wrong: what stops the sound first, then in the README's order.
 pub fn findings(f: Facts) -> Vec<Finding> {
-    let all: [Option<Finding>; 16] = [rig(f), interface(f), links(f), capture(f), tuner(f), volume(f), silence(f), pedal_link(f), graph(f), crackles(f),
+    let all: [Option<Finding>; 18] = [rig(f), interface(f), links(f), capture(f), tuner(f), volume(f), silence(f), host_fallback(f), router_fallback(f), pedal_link(f), graph(f), crackles(f),
         load(f), preset(f), disk(f), usb(f), heat(f), input_silent(f)]
     let out: Vec<Finding> = []
     for level in ["stop", "warn"] { for x in all { if x is .Some(y) && y.level == level { out.push(y.clone()) } } }

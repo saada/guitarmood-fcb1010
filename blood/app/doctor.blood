@@ -52,7 +52,16 @@ priv fn said(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
     out.stdout.clone()
 }
 
-priv fn slow_facts(sys: str, links: bool, full: bool, journal: bool) -> learning.doctor_screen.Slow needs { std.sys.Fs, std.sys.Process } {
+/// The Rust rigd runs though the Blood one was chosen: "host died", or "host missing" when it isn't built.
+priv fn fell_back() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let r = place() catch { _ => return .None }
+    if r.word != "blood" { return .None }
+    let program = std.sys.Fs.read_text("/proc/${state_pid(r)?}/cmdline") ?? return .None
+    if program.split("\0")[0] != r.rust() { return .None }
+    .Some(if std.sys.Fs.exists(r.blood()) ?? false { "host died" } else { "host missing" })
+}
+
+priv fn slow_facts(sys: str, links: bool, full: bool, journal: bool) -> learning.doctor_screen.Slow needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let host: pedal.Host = .Rigd
     let cards = usb_cards(sys)
     let out = learning.doctor_screen.Slow { interface: applogic.doctor.Interface { present: .Some(!cards.is_empty()), name: if cards.is_empty() { "" } else { cards[0].name.clone() } }, usb: cards.clone(), hubs: usb_hubs(sys, cards) }
@@ -60,6 +69,7 @@ priv fn slow_facts(sys: str, links: bool, full: bool, journal: bool) -> learning
         let ends = host.rig_out()
         let all: Vec<applogic.doctor.Link> = [applogic.doctor.Link { from: x.from.clone(), to: x.to.clone() } for x in rigapp.silence.links(said("pw-link", ["-l"]))]
         out.links = .Some(applogic.doctor.link_state(all, host.guitar_in(), [ends.0.clone(), ends.1.clone()]))
+        if fell_back() is .Some(word) { out.fallback = [word] }
         if full { out.capture = .Some(applogic.doctor.capture_state(said("pw-dump", []), GUITAR_CLIENT)) }
     }
     if journal {

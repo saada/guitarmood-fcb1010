@@ -30,6 +30,8 @@ Facts (a dict; anything missing is unknown, never a fault):
   temp, throttled, top    the CPU's temperature, whether it throttled lately, the busiest processes [(name, %)]
   preset                  health's preset part {"level", "detail", "name"}
   disk                    health's disk part {"level", "free_gb"}
+  fallback                today's part plays where the owner chose the Blood one: "host died", "host missing" (not
+                          built), "router stopped", "router missing"
   journal                 the rig's journal, a telltale line (journal_clue) or ""
   asked                   the owner opened the doctor: a silent guitar input is worth naming then
 """
@@ -63,7 +65,7 @@ ACTIONS = {
 
 # the causes the doctor can name, in the order it weighs them (a stop beats a warn; then this order)
 CAUSES = ["rig_error", "rig_down", "interface", "guitar_link", "out_link", "input_muted", "tuner", "volume",
-          "silence", "router", "fcb", "graph", "crackles", "load", "preset", "disk", "usb", "hot", "input_silent"]
+          "silence", "host_fallback", "router_fallback", "router", "fcb", "graph", "crackles", "load", "preset", "disk", "usb", "hot", "input_silent"]
 
 
 def short_name(name):
@@ -182,6 +184,33 @@ def _silence(f):
               "restart")
 
 
+def _host_fallback(f):
+    """The Blood host was chosen and the Rust one plays (rig-host/blood-host.sh). It sounds, so it's no stop."""
+    for word, head in (("host died", "The Blood host died: today's plays"), ("host missing", "The Blood host isn't built: today's plays")):
+        if word in (f.get("fallback") or ()):
+            return _f("host_fallback", "warn", head,
+                      "Play on: it's the rig you know. To try the Blood one again, close GuitarMood and run, in its folder: "
+                      "uv run qtractor_rig.py host blood. To stay with today's: host rigd.")
+    return None
+
+
+def _router_fallback(f):
+    """The Blood router was chosen and the Python one plays (blood_router.py)."""
+    if "router stopped" in (f.get("fallback") or ()):
+        return _f("router_fallback", "warn", "The Blood router stopped three times: today's plays",
+                  "The pedal works as before. To try the Blood one again, close GuitarMood and open it. "
+                  "To stay with today's, run in its folder: uv run qtractor_rig.py router python.")
+    if "router missing" in (f.get("fallback") or ()):
+        return _f("router_fallback", "warn", "The Blood router isn't built: today's plays",
+                  "The pedal works as before. To build the Blood one, close GuitarMood and run, in its folder: uv run qtractor_rig.py router blood.")
+    return None
+
+
+def shows_banner(v):
+    """Over whatever page is up: what stops the sound, and a part that isn't the one the owner chose."""
+    return v["level"] == "stop" or v["cause"].endswith("_fallback")
+
+
 def _pedal(f):
     if f.get("engine") not in ("live", "demo"):
         return None
@@ -280,7 +309,7 @@ def _input_silent(f):
     return None
 
 
-RULES = [_rig, _interface, _links, _capture, _tuner, _volume, _silence, _pedal, _graph, _crackles, _load, _preset,
+RULES = [_rig, _interface, _links, _capture, _tuner, _volume, _silence, _host_fallback, _router_fallback, _pedal, _graph, _crackles, _load, _preset,
          _disk, _usb, _hot, _input_silent]
 
 

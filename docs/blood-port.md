@@ -13,7 +13,7 @@ ourselves is in experiments D125, D126 and D128 to D131.
 
 ## What's still open
 
-Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D150) and the code. What an older section says against this list is
+Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D151) and the code. What an older section says against this list is
 out of date, and so is much of the "Missing" column below. "Shows" is what the owner would notice.
 
 **Only stand-ins so far.** It passed on made-up things and has never met the real one:
@@ -33,12 +33,10 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 
 **Known to be so:**
 
-- Nothing in the app says that the Blood host died and the Rust one plays. Shows: only `pgrep -a rigd`, which then names `target/release/rigd`.
 - A part of the host that hangs costs the sound for about 6 s. Shows: silence, then the rig is back.
 - A mistake in an audio block (a trap) makes the rest of that block silent. Shows: one click or a short hole.
 - A Take's beginning can make one cycle late: seen twice in the benches (D146, D147), cause unknown. Shows: a click just as a Take starts.
 - With the Rust host or Qtractor, a Take whose programs both died records on until the app opens. Shows: the disk fills, and a very long Take.
-- A camera's recorder that's cut off in the millisecond it starts can stay (D150). Shows: a camera whose light stays on after closing.
 - With Qtractor as the host there's no live scoring and no highway that hears. Shows: "live scoring needs rigd".
 - Knobs turned on a preset other than the one playing reach the rig at its next start, when the rig came back by itself. Shows: after a crash, a turned sound is back as it was.
 - `ui` can't take a file dropped on the window. Shows: a tab or a song has to be pasted as a path or picked with the button.
@@ -53,6 +51,8 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 **Fixed since it was written down:**
 
 - ~~Practice plays on when Studio or Takes plays~~: one thing plays at a time, and what starts last is heard; only a Take that records isn't cut (`app/one_plays.blood`).
+- ~~Nothing in the app says that the Blood host died~~: the doctor's banner says when today's host or router plays instead, and what to do. It goes when the Blood one is back.
+- ~~A camera's recorder that's cut off in the millisecond it starts can stay~~: D151, `lifeline/`.
 - ~~No JACK or CLAP host in Blood~~: `rigd run` (D135).
 - ~~The `libjack` client beside TONE3000 never tried~~: three amps at 512, 0 late cycles (D146, D147).
 - ~~FILM IT opens no camera~~: `filming/devices.blood`, `golden/filming/live/cameras.py`.

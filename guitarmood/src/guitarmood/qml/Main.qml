@@ -487,8 +487,7 @@ Window {
                 id: banner
                 readonly property string text: win.status.router === false ? "The pedal isn't reaching the rig: " + (win.status.routerDetail || "check the FCB's USB cable")
                     : win.status.warning ? win.status.warning
-                    : win.status.routerWarning ? win.status.routerWarning
-                    : win.pitchLine()  // (health's warnings are the doctor's: the status light's headline, D103)
+                    : win.pitchLine()  // (health's warnings, and a Blood part that fell back, are the doctor's: the status light's headline, D103)
                 readonly property bool bad: win.status.router === false || (!!win.pitch && win.pitch.phase === "error")
                 readonly property color hue: bad ? win.c.red : win.c.orange
                 visible: text !== ""

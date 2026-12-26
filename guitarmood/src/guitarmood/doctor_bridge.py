@@ -19,6 +19,7 @@ import os
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -48,6 +49,19 @@ def journal_unit():
     return "rigd" if _qr().rig_host.RIGD else "qtractor-rig"
 
 
+def host_fallback(qr, proc="/proc"):
+    """"host died" or "host missing" while the Rust rigd runs though the Blood one was chosen, else ""."""
+    if qr.rig_host.HOST != "blood":
+        return ""
+    try:
+        program = Path(proc, str((qr.rigd_state() or {}).get("pid")), "cmdline").read_bytes().split(b"\0")[0].decode()
+    except OSError:
+        return ""
+    if program != str(qr.RIGD_BIN):
+        return ""
+    return "host died" if os.access(qr.BLOOD_RIGD_BIN, os.X_OK) else "host missing"
+
+
 def gather_slow(rig_running, engine, watched, full=True):
     """The facts that need a subprocess or sysfs. Read only: nothing is linked, muted or started here.
     full: also pw-dump for the guitar input's mixer state (left out of the cheap reads between, D98's idle)."""
@@ -60,6 +74,8 @@ def gather_slow(rig_running, engine, watched, full=True):
     qr = _qr()
     if rig_running:
         from . import silence
+        if gone := host_fallback(qr):
+            out["fallback"] = [gone]
         out["links"] = doctor.link_state(silence.links(), qr.rig_host.GUITAR_IN, qr.rig_host.RIG_OUT)
         if full:
             out["capture"] = doctor.capture_state(qr.pw_objects(), qr.t3k.AUDIO["audioInputDeviceName"])
@@ -232,6 +248,8 @@ class Doctor(QObject):
                     f[k] = v[k]
             self._watched = v.get("watched") or {}
         f.update(self._slowv)
+        if b is not None and (warning := (b.status or {}).get("routerWarning")):
+            f["fallback"] = [*f.get("fallback", ()), "router missing" if "isn't built" in warning else "router stopped"]
         if self.raised:
             f["raised"] = self.raised
         f["asked"] = self._open
@@ -335,8 +353,8 @@ class Doctor(QObject):
 
     @Property(bool, notify=changed)
     def banner(self):
-        """A stage banner on whatever page is up: something stops the sound (and the owner hasn't hidden it)."""
-        return self._v["level"] == "stop" and self._v["cause"] != self._hidden
+        """A stage banner on whatever page is up (doctor.shows_banner), until the owner hides it."""
+        return doctor.shows_banner(self._v) and self._v["cause"] != self._hidden
 
     @Property("QVariantList", notify=changed)
     def findings(self):
