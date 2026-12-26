@@ -609,7 +609,7 @@ struct ViewStep {
 }
 
 @derive(std.Json)
-struct ViewRun { guitar: pedal.Guitar, whammy: bool, steps: Vec<ViewStep> }
+struct ViewRun { guitar: pedal.Guitar, whammy: bool, stage: bool, steps: Vec<ViewStep> }
 
 @derive(std.Json)
 struct KnobCase { knob: str, v: f64, say: str, label: str, how: str }
@@ -618,7 +618,7 @@ struct KnobCase { knob: str, v: f64, say: str, label: str, how: str }
 struct TurnCase { pc: i64, knob: str, v: f64, channel: u64, lead: bool, delay: bool, mod: bool, cc: Vec<Vec<i64>>, preview: Vec<Vec<i64>> }
 
 @derive(std.Json)
-struct ViewCases { board: applogic.rig.Board, runs: Vec<ViewRun>, shipped: Vec<applogic.turns.Shipped>, knobs: Vec<KnobCase>, turned: Vec<TurnCase> }
+struct ViewCases { board: applogic.rig.Board, stage: applogic.rig.Bank, runs: Vec<ViewRun>, shipped: Vec<applogic.turns.Shipped>, knobs: Vec<KnobCase>, turned: Vec<TurnCase> }
 
 priv fn numbers(ms: Vec<presets.Midi>) -> Vec<Vec<i64>> {
     let out: Vec<Vec<i64>> = []
@@ -631,21 +631,26 @@ priv fn check_view(mut r: Report, cases: ViewCases, text: str) needs { std.sys.S
     let list = j.parse(text)?
     let roots = j.kids(list)
     let size = j.cells.len()
+    let staged = cases.board.clone()
+    for i in 0..staged.banks.len() { if staged.banks[i].number == cases.stage.number { staged.banks[i] = cases.stage.clone() } }
+    staged.start_bank = cases.stage.number
+    staged.songs = [x.clone() for x in cases.board.songs if x.bank != cases.stage.number]
     for k in 0..cases.runs.len() {
         let c = cases.runs[k]
-        let g = applogic.rig.Rig.new(cases.board, c.whammy)
+        let board = if c.stage { staged.clone() } else { cases.board.clone() }
+        let g = applogic.rig.Rig.new(board, c.whammy)
         check(mut r, pedal.plays_whammy(c.guitar) == c.whammy, "view $k: whammy")?
         for i in 0..c.steps.len() {
             let s = c.steps[i]
             let w = s.want
             match s.op {
                 "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: false, octaver: g.daw.octaver, harmony: g.daw.harmony }, false, .None) },
-                "addr" => { g.address(cases.board, s.args[0], s.args[1]) },
-                "pc" => { let _ = g.feed(cases.board, .Program { ch: s.args[0], program: s.args[1] }) },
-                _ => { let _ = g.feed(cases.board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
+                "addr" => { g.address(board, s.args[0], s.args[1]) },
+                "pc" => { let _ = g.feed(board, .Program { ch: s.args[0], program: s.args[1] }) },
+                _ => { let _ = g.feed(board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
             }
             let desk = applogic.rig.Desk { guitar: c.guitar.clone(), practice: s.practice.clone(), gig: s.gig.clone(), games: s.games.clone(), shipped: cases.shipped.clone(), on_screen: s.on_screen }
-            let got = g.snapshot(cases.board, mut j, roots, desk)?
+            let got = g.snapshot(board, mut j, roots, desk)?
             let at = "view $k step $i"
             check(mut r, got.foot.mode.name() == w.mode && got.foot.bank == w.foot_bank && got.foot.preset_bank == w.preset_bank, "$at: mode")?
             check(mut r, got.foot.cells == w.foot, "$at foot ${std.json.encode(got.foot.cells)}\n want ${std.json.encode(w.foot)}")?
