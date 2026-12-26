@@ -1,0 +1,361 @@
+/// The tab itself, drawn like Guitar Pro's: thin strings with the frets on them, bar numbers over them and the rhythm under them.
+namespace screens.songs
+
+priv const FULL: ui.Box = ui.Box { w: .Fill, h: .Fill }
+
+priv fn lanes_of(bars: Vec<tabs.DrawnBar>) -> drawing.Lanes {
+    let l = drawing.Lanes {}
+    for bar in bars {
+        if bar.marker != "" || bar.tempo_shown || !bar.alt.is_empty() || bar.close > 2 { l.names = true }
+        for b in bar.beats {
+            if b.run.pm != "" || b.run.lr != "" { l.mutes = true }
+            if over(b) != "" { l.bends = true }
+        }
+    }
+    l
+}
+
+/// What's written over a beat: tapping, harmonics, how far a bend goes, vibrato, an accent.
+pub fn over(b: tabs.DrawnBeat) -> str {
+    let techs = b.techs.clone()
+    let bend: f64 = 0.0
+    for n in b.notes {
+        for x in n.techs { techs.push(x.clone()) }
+        if n.bend > bend { bend = n.bend }
+    }
+    let out: Vec<str> = []
+    if techs.contains("T") { out.push("T") }
+    for h in [("AH", "A.H."), ("PH", "P.H."), ("TH", "T.H."), ("SH", "S.H.")] { if techs.contains(h.0) { out.push(h.1.clone()) } }
+    if bend > 0.0 { out.push(bend_words(bend)) } else if techs.contains("r") { out.push("rel.") }
+    if techs.contains("~") { out.push("~~") }
+    if techs.contains("acc") { out.push(">") }
+    if techs.contains("tp") { out.push("tr.p.") }
+    std.text.join(out, " ")
+}
+priv fn bend_words(semitones: f64) -> str {
+    match drawing.round(semitones).to_i64() { 1 => "½", 2 => "full", 3 => "1½", 4 => "2", n => "${n.to_f64() / 2.0}" }
+}
+
+pub fn shape(b: tabs.DrawnBar) -> drawing.TabBar {
+    let out = drawing.TabBar { w: b.w, ts: b.ts_shown, from: b.t0, to: b.t1, x: [], t: [] }
+    for x in b.beats { if x.voice == 1 {
+        out.x.push(x.x)
+        out.t.push(x.t)
+    } }
+    out
+}
+
+/// A line of bars with what's needed to place things on it.
+pub struct Line { size: drawing.TabSize, at: drawing.TabLine, first: i64 }
+pub fn Notes.lines(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> {
+    let size = drawing.TabSize.new(t.ui, s.zoom, std.num.max(1, s.names.len()), lanes_of(s.bars))
+    let weights: Vec<f64> = []
+    for b in s.bars { weights.push(b.w) }
+    let out: Vec<Line> = []
+    for l in drawing.tab_lines(weights, size.cell, size.label, w - size.label - 2.0) { out.push(Line { size: size, at: l.clone(), first: s.first() }) }
+    out
+}
+
+/// The note under a place on a line of bars, else the string and the time there. Outside the staff, none.
+pub enum Hit { Note { id: str }, Empty { t: f64, string: i64 } }
+pub fn Notes.under(s: Notes, l: Line, x: f64, y: f64) -> Option<Hit> {
+    let .Some(k) = l.size.string_at(y) else { return .None }
+    let string = k + l.first
+    let near = std.f64.max(drawing.MIN_TOUCH / 2.0 + 4.0, l.size.fret * 0.8)
+    let best: Option<Hit> = .None
+    for j in 0..l.at.x.len() {
+        let b = s.bars[l.at.first + j]
+        let sh = shape(b)
+        for beat in b.beats { for n in beat.notes {
+            let d = (l.at.x[j] + sh.at(l.at.w[j], beat.x) - x).abs()
+            if n.s == string && d < near {
+                near = d
+                best = .Some(.Note { id: n.id.clone() })
+            }
+        } }
+    }
+    if best.is_some() { return best }
+    for j in 0..l.at.x.len() { if x >= l.at.x[j] && x < l.at.x[j] + l.at.w[j] { return .Some(.Empty { t: shape(s.bars[l.at.first + j]).t_of(l.at.w[j], x - l.at.x[j]), string }) } }
+    .None
+}
+
+/// Every line of bars; while it plays, the line being played comes first, so it stays in sight.
+pub fn Notes.tab(s: Notes, t: drawing.Theme, w: f64, mut v: ui.View<NotesMsg>) {
+    let lines = s.lines(t, w)
+    let from: u64 = 0
+    if s.playing() is .Some(b) { for i in 0..lines.len() { if lines[i].at.first <= b { from = i } } }
+    for i in from..lines.len() {
+        let l = lines[i]
+        v.stack_at("line", i, ui.Box { w: kit.pt(w), h: kit.pt(l.size.high) }) { mut v =>
+            s.staff(t, l, mut v)
+            s.curves(t, l, mut v)
+            kit.place(mut v, "hit", kit.at(0.0, l.size.head, w, l.size.high - l.size.head), false) { mut v =>
+                let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(kit.color(t.c.bright)), radius: t.ui.radius_s.to_f32() })
+                v.stack("area", ui.Box { w: .Fill, h: .Fill, style: none }) { mut v =>
+                    v.on_click(s.first_on(l))
+                    v.describe(0u8, "Bars ${s.bars[l.at.first].n} to ${s.bars[l.at.first + l.at.x.len() - 1].n}: pick a note")
+                    v.on_drag { ev =>
+                        if !(ev.kind is .Start) { return .None }
+                        match s.under(l, (ev.x - ev.rect.x).to_f64(), (ev.y - ev.rect.y).to_f64() + l.size.head) {
+                            .Some(.Note { id }) => .Some(.Pick { id: id.clone() }),
+                            .Some(.Empty { t, string }) => .Some(.Spot { t, string }),
+                            .None => .None,
+                        }
+                    }
+                }
+            }
+            s.heads(t, l, mut v)
+        }
+    }
+}
+/// What Enter picks on a line: its first note.
+priv fn Notes.first_on(s: Notes, l: Line) -> NotesMsg {
+    for j in 0..l.at.x.len() { for b in s.bars[l.at.first + j].beats { for n in b.notes { return .Pick { id: n.id.clone() } } } }
+    .Settle
+}
+
+/// Over each bar: its number, which loops the bar, and a tick once it's checked by ear.
+priv fn Notes.heads(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg>) {
+    let .Some(x) = s.s.view.clone() else { return }
+    for j in 0..l.at.x.len() {
+        let b = s.bars[l.at.first + j]
+        if b.cb < 0 { continue }
+        let looped = if x.loop_bars is .Some(p) { b.cb >= p.first && b.cb <= p.last } else { false }
+        kit.place(mut v, "head$j", kit.at(l.at.x[j] + 1.0, 0.0, l.at.w[j] - 2.0, l.size.head), false) { mut v =>
+            v.row("in", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32(), align: .Center }) { mut v =>
+                kit.button(mut v, t, "number", "${b.n}", kit.Btn { small: true, on: looped, tone: if looped { .Info } else { .Calm } }, tell(.TapBar(b.cb)))
+                if b.cb.to_u64() < x.verified.len() && x.verified[b.cb.to_u64()] { kit.mark(mut v, t, "checked", .Good, t.ui.label) }
+            }
+        }
+    }
+}
+
+priv fn Notes.mark(s: Notes, id: str) -> Option<Mark> {
+    for m in s.marks { if m.id == id { return .Some(m.mark) } }
+    .None
+}
+/// A mark's color, and its letter for eyes that can't tell the colors apart.
+priv fn mark_look(m: Mark, c: drawing.Palette) -> (drawing.Rgba, str) {
+    match m { .Hit => (c.green, ""), .Early => (c.cyan, "E"), .Late => (c.yellow, "L"), .Wrong => (c.magenta, "W"), .Missed => (c.red, "M") }
+}
+
+/// The straight parts, then the numbers and the words.
+priv fn Notes.staff(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg>) {
+    let c = t.c
+    let z = l.size
+    let string = c.quiet.alpha(0.55).on(c.background)
+    let stem = c.light
+    let tall = z.bottom - z.top + z.line
+    let thick = std.f64.max(3.0, t.ui.dp(4.0))
+    let now = s.playing()
+    let loops: Option<learning.progress.LoopBars> = if s.s.view is .Some(x) { x.loop_bars } else { .None }
+    for j in 0..l.at.x.len() {
+        let b = s.bars[l.at.first + j]
+        let looped = if loops is .Some(p) { b.cb >= p.first && b.cb <= p.last } else { false }
+        let back = if looped { c.accent.alpha(0.12).on(c.background) } else if now == .Some(l.at.first + j) { c.green.alpha(0.08).on(c.background) } else { c.background }
+        if looped || now == .Some(l.at.first + j) { kit.fill(mut v, kit.at(l.at.x[j], z.head, l.at.w[j], z.stem_top + z.stem - z.head), back) }
+    }
+    for k in 0..z.strings.to_i64() { kit.fill(mut v, kit.at(z.label, z.string(k), l.at.end - z.label, z.line), string) }
+    kit.fill(mut v, kit.at(l.at.end - z.line, z.top, z.line, tall), c.quiet)
+    for j in 0..l.at.x.len() {
+        let b = s.bars[l.at.first + j]
+        let x0 = l.at.x[j]
+        let px = l.at.w[j]
+        let sh = shape(b)
+        let unit = px / b.w
+        kit.fill(mut v, kit.at(x0, z.top, z.line, tall), c.quiet)
+        if b.open {
+            kit.fill(mut v, kit.at(x0, z.top, thick, tall), stem)
+            kit.fill(mut v, kit.at(x0 + thick * 1.8, z.top, z.line, tall), stem)
+            dots(mut v, z, x0 + thick * 2.6, stem)
+        }
+        if b.close > 0 {
+            kit.fill(mut v, kit.at(x0 + px - thick, z.top, thick, tall), stem)
+            kit.fill(mut v, kit.at(x0 + px - thick * 1.8, z.top, z.line, tall), stem)
+            dots(mut v, z, x0 + px - thick * 3.8, stem)
+        }
+        if !b.alt.is_empty() { kit.fill(mut v, kit.at(x0, z.lane_y(0), px - t.ui.gap_s, z.line), stem) }
+        for i in 0..b.beats.len() {
+            let beat = b.beats[i]
+            let x = x0 + sh.at(px, beat.x)
+            let next = if i + 1 < b.beats.len() { x0 + sh.at(px, b.beats[i + 1].x) } else { x0 + px }
+            if beat.voice == 1 && beat.rest && beat.value <= 2 {
+                // a whole rest hangs from its line, a half rest sits on it
+                let y = z.string(z.strings.to_i64() / 2)
+                kit.fill(mut v, kit.at(x - z.fret * 0.35, if beat.value == 1 { y } else { y - z.fret * 0.3 }, z.fret * 0.7, z.fret * 0.3), stem)
+            }
+            if beat.voice == 1 && !beat.rest && beat.value >= 2 {
+                let top = if beat.value == 2 { z.stem_top + z.stem / 2.0 } else { z.stem_top }
+                let foot = z.stem_top + z.stem
+                kit.fill(mut v, kit.at(x - z.line / 2.0, top, std.f64.max(z.line, drawing.round(z.beam * 0.5)), foot - top), stem)
+                for k in 0..beat.dots { kit.fill(mut v, kit.at(x + t.ui.gap_xs + k.to_f64() * z.beam * 2.0, foot - z.stem * 0.55, z.beam * 1.3, z.beam * 1.3), stem, z.beam * 0.65) }
+                for k in 1..=beat.nb {
+                    let y = foot - z.beam - (k - 1).to_f64() * z.beam * 1.9
+                    let stub = drawing.round(unit * 0.45)
+                    match drawing.beam_at(k, beat.nb, beat.bl, beat.br) {
+                        .Join => kit.fill(mut v, kit.at(x, y, next - x, z.beam), stem),
+                        .Left => kit.fill(mut v, kit.at(x - stub, y, stub, z.beam), stem),
+                        .Right => kit.fill(mut v, kit.at(x, y, stub, z.beam), stem),
+                        .Flag => {},
+                        .None => {},
+                    }
+                }
+            }
+            // palm mute and let ring: dashes on to where they stop
+            for r in [(beat.run.pm.clone(), "P.M."), (beat.run.lr.clone(), "let ring")] {
+                let run = r.0.clone()
+                if run != "start" && run != "on" { continue }
+                let from = if run == "start" { x + kit.ink_width(r.1, z.small) } else { x }
+                let at = from
+                while at + t.ui.gap_xs < next {
+                    kit.fill(mut v, kit.at(at, z.lane_y(1) + z.lane / 2.0, t.ui.gap_xs, z.line), stem)
+                    at += 2.0 * t.ui.gap_xs
+                }
+            }
+            for n in beat.notes {
+                let k = n.s - l.first
+                if k < 0 || k >= z.strings.to_i64() { continue }
+                // the string stops at the number, and the picked one has an edge
+                let wide = kit.ink_width(s.shown(n), s.digit_px(z, beat)) + 4.0
+                let r = kit.at(x - wide / 2.0, z.string(k) - z.fret * 0.52, wide, z.fret * 1.04)
+                let looped = if loops is .Some(p) { b.cb >= p.first && b.cb <= p.last } else { false }
+                let back = if looped { c.accent.alpha(0.12).on(c.background) } else if now == .Some(l.at.first + j) { c.green.alpha(0.08).on(c.background) } else { c.background }
+                if n.id == s.picked { kit.framed(mut v, r, c.accent.alpha(0.30).on(c.background), t.ui.radius_s, 2.0, c.bright) } else { kit.fill(mut v, r, back, 0.0) }
+            }
+        }
+        if s.spot is .Some(p) && p.0 >= b.t0 && p.0 < b.t1 {
+            let k = p.1 - l.first
+            kit.framed(mut v, kit.at(x0 + sh.x_of(px, p.0) - z.fret * 0.5, z.string(k) - z.fret * 0.52, z.fret, z.fret * 1.04), c.accent.alpha(0.30).on(c.background), t.ui.radius_s, 2.0, c.bright)
+        }
+        if now == .Some(l.at.first + j) { kit.fill(mut v, kit.at(x0 + sh.x_of(px, s.s.position), z.head, std.f64.max(2.0, z.line * 2.0), z.stem_top + z.stem - z.head), c.green) }
+    }
+    // words
+    for k in 0..s.names.len() { kit.text(mut v, s.names[k], kit.at(0.0, z.string(k.to_i64()) - z.gap / 2.0, z.label - t.ui.gap_s, z.gap), kit.Ink { px: std.f64.max(drawing.MIN_FONT, drawing.round(z.fret * 0.62)), color: c.quiet, bold: true, align: .Right }) }
+    let small = kit.Ink { px: z.small, color: c.light, bold: true }
+    for j in 0..l.at.x.len() {
+        let b = s.bars[l.at.first + j]
+        let x0 = l.at.x[j]
+        let px = l.at.w[j]
+        let sh = shape(b)
+        if b.ts_shown && b.ts.len() == 2 {
+            let mid = (z.top + z.bottom) / 2.0
+            let big = drawing.round(std.f64.min(z.gap * (z.strings.to_f64() - 1.0) / 2.6, z.fret * 1.6))
+            let r = 1.2 * px / b.w
+            for k in 0..2u64 { kit.text(mut v, "${b.ts[k]}", kit.at(x0 + 0.3 * px / b.w + (if b.open { thick * 2.6 } else { 0.0 }), mid + (if k == 0 { -big } else { 0.0 }), r, big), kit.Ink { px: big, color: c.bright, bold: true, align: .Center }) }
+        }
+        let said: Vec<str> = []
+        if !b.alt.is_empty() { said.push("${b.alt[0]}.") }
+        if b.marker != "" { said.push(b.marker.clone()) }
+        if b.tempo_shown { said.push("${drawing.round(b.tempo).to_i64()} bpm") }
+        if b.close > 2 { said.push("×${b.close}") }
+        let words = std.text.join(said, "  ")
+        if words != "" { kit.text(mut v, words, kit.at(x0 + t.ui.gap_xs, z.lane_y(0), px, z.lane), kit.Ink { px: drawing.fit_px(kit.chars(words), px - 2.0 * t.ui.gap_xs, z.lane, z.small, 8.0, kit.ADVANCE, kit.LINE), color: if b.marker != "" { c.accent } else { c.light }, bold: true }) }
+        for i in 0..b.beats.len() {
+            let beat = b.beats[i]
+            let x = x0 + sh.at(px, beat.x)
+            let next = if i + 1 < b.beats.len() { x0 + sh.at(px, b.beats[i + 1].x) } else { x0 + px }
+            if beat.run.pm == "start" || beat.run.pm == "one" { kit.text(mut v, "P.M.", kit.at(x - z.fret * 0.3, z.lane_y(1), px, z.lane), small) } else if beat.run.lr == "start" || beat.run.lr == "one" { kit.text(mut v, "let ring", kit.at(x - z.fret * 0.3, z.lane_y(1), px, z.lane), small) }
+            let top = over(beat)
+            if top != "" { kit.text(mut v, top, kit.at(x - z.fret * 0.3, z.lane_y(2), px, z.lane), small) }
+            if beat.voice == 1 && beat.tg > 0 { kit.text(mut v, "${beat.tg}", kit.at(x, z.stem_top + z.stem, x0 + sh.at(px, beat.tgx) - x, z.small * 1.4), kit.Ink { align: .Center, ..small }) }
+            for n in beat.notes {
+                let k = n.s - l.first
+                if k < 0 || k >= z.strings.to_i64() { continue }
+                let label = s.shown(n)
+                let size = s.digit_px(z, beat)
+                let wide = kit.ink_width(label, size)
+                let look = if s.mark(n.id) is .Some(m) { mark_look(m, c) } else { (c.bright, "") }
+                kit.text(mut v, label, kit.at(x - wide / 2.0 - 1.0, z.string(k) - z.gap / 2.0, wide + 2.0, z.gap), kit.Ink { px: size, color: look.0, bold: true, align: .Center })
+                if look.1 != "" && next - x > wide + z.small { kit.text(mut v, look.1, kit.at(x + wide / 2.0 + 1.0, z.string(k) - z.gap * 0.75, z.small, z.gap), kit.Ink { px: drawing.MIN_FONT, color: look.0, bold: true }) }
+                if n.edited == .Some(true) || n.added == .Some(true) { kit.text(mut v, "‾", kit.at(x - wide / 2.0, z.string(k) + z.fret * 0.45, wide, z.fret), kit.Ink { px: size, color: c.accent, align: .Center }) }
+            }
+        }
+    }
+}
+/// A fret's number, or what's typed so far on the picked note.
+pub fn Notes.shown(s: Notes, n: tabs.DrawnNote) -> str { if n.id == s.picked && s.typed != "" { "${s.typed}_" } else { n.lbl.clone() } }
+pub fn Notes.digit_px(_s: Notes, z: drawing.TabSize, b: tabs.DrawnBeat) -> f64 { if b.grace || b.voice != 1 { std.f64.max(drawing.MIN_FONT, drawing.round(z.fret * 0.72)) } else { z.fret } }
+
+priv fn dots(mut v: ui.View<NotesMsg>, z: drawing.TabSize, x: f64, c: drawing.Rgba) {
+    let n = std.f64.max(4.0, z.beam * 1.6)
+    let mid = (z.top + z.bottom) / 2.0
+    for k in [-0.5f64, 0.5] { kit.fill(mut v, kit.at(x, mid + k * z.gap * 2.0 - n / 2.0, n, n), c, n / 2.0) }
+}
+
+/// What isn't straight: flags, short rests, hammers and pulls, slides and bends. One picture a bar.
+priv fn Notes.curves(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg>) {
+    let z = l.size
+    let ink = kit.color(t.c.light)
+    let soft = kit.color(t.c.quiet)
+    for j in 0..l.at.x.len() {
+        let b = s.bars[l.at.first + j]
+        let px = l.at.w[j]
+        let sh = shape(b)
+        kit.place(mut v, "curves$j", kit.at(l.at.x[j], 0.0, px, z.high), false) { mut v =>
+            v.canvas("in", ui.Size { w: px.to_f32(), h: z.high.to_f32() }) { mut g, _t =>
+                let pen = ui.canvas.StrokeStyle { width: std.f64.max(1.5, z.beam * 0.6).to_f32(), ink }
+                for i in 0..b.beats.len() {
+                    let beat = b.beats[i]
+                    let x = sh.at(px, beat.x)
+                    let unit = px / b.w
+                    if beat.voice == 1 && beat.rest && beat.value >= 4 { rest(mut g, x, (z.top + z.bottom) / 2.0, z.fret, beat.value, pen) }
+                    if beat.voice == 1 && !beat.rest && beat.value >= 2 {
+                        for k in 1..=beat.nb { if drawing.beam_at(k, beat.nb, beat.bl, beat.br) == .Flag {
+                            let y = z.stem_top + z.stem - (k - 1).to_f64() * z.beam * 2.2
+                            g.quad_bezier(pt(x, y), pt(x + z.fret * 0.45, y - z.fret * 0.1), pt(x + z.fret * 0.45, y - z.fret * 0.55), pen)
+                        } }
+                    }
+                    for n in beat.notes {
+                        let k = n.s - l.first
+                        if k < 0 || k >= z.strings.to_i64() { continue }
+                        let y = z.string(k)
+                        let half = kit.ink_width(n.lbl, z.fret) / 2.0 + 2.0
+                        let to = if n.nx is .Some(q) { sh.at(px, q) } else { std.f64.min(px, x + unit) }
+                        let up = n.techs.contains("/") || n.techs.contains("s/") || n.techs.contains("/o")
+                        let down = n.techs.contains("\\") || n.techs.contains("s\\") || n.techs.contains("\\o")
+                        if n.techs.contains("h") || n.techs.contains("p") {
+                            let over = y - z.gap * 0.62
+                            g.quad_bezier(pt(x, y - z.gap * 0.5), pt((x + to) / 2.0, over - z.gap * 0.35), pt(to, y - z.gap * 0.5), ui.canvas.StrokeStyle { width: 1.5, ink: soft })
+                        }
+                        if (up || down) && to - half > x + half {
+                            let d = if up { z.gap * 0.28 } else { -z.gap * 0.28 }
+                            g.line(pt(x + half, y + d), pt(to - half, y - d), pen)
+                        }
+                        if n.bend > 0.0 {
+                            let top = z.lane_y(2) + z.lane
+                            let a = x + half + z.fret * 0.35
+                            g.quad_bezier(pt(x + half, y), pt(a, y), pt(a, top + 3.0), pen)
+                            g.line(pt(a, top), pt(a - 3.5, top + 5.0), pen)
+                            g.line(pt(a, top), pt(a + 3.5, top + 5.0), pen)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+priv fn pt(x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32(), y.to_f32()) }
+
+/// A quarter's rest is a zigzag; shorter ones lean, with a hook for each halving.
+priv fn rest(mut g: ui.canvas.Ctx, x: f64, y: f64, n: f64, value: i64, pen: ui.canvas.StrokeStyle) {
+    if value == 4 {
+        g.line(pt(x - n * 0.12, y - n * 0.6), pt(x + n * 0.18, y - n * 0.22), pen)
+        g.line(pt(x + n * 0.18, y - n * 0.22), pt(x - n * 0.12, y + n * 0.05), pen)
+        g.line(pt(x - n * 0.12, y + n * 0.05), pt(x + n * 0.2, y + n * 0.38), pen)
+        g.quad_bezier(pt(x + n * 0.2, y + n * 0.38), pt(x - n * 0.3, y + n * 0.25), pt(x + n * 0.02, y + n * 0.66), pen)
+        return
+    }
+    let hooks: i64 = 0
+    let v = value
+    while v > 4 {
+        hooks += 1
+        v /= 2
+    }
+    let high = n * (0.5 + 0.18 * hooks.to_f64())
+    g.line(pt(x + n * 0.22, y - high / 2.0), pt(x - n * 0.02, y + high / 2.0 + n * 0.2), pen)
+    for k in 0..hooks {
+        let top = y - high / 2.0 + k.to_f64() * n * 0.28
+        let right = x + n * (0.22 - 0.07 * k.to_f64())
+        g.quad_bezier(pt(right, top), pt(right - n * 0.12, top + n * 0.18), pt(right - n * 0.36, top + n * 0.05), pen)
+    }
+}

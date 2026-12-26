@@ -1,0 +1,7 @@
+/// The two screens for a song: Notes (its tab, corrections and import) and Studio (songs, Backings and their jobs).
+Package {
+    name: "screens.songs"
+    entry: "screens.songs.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "tabs" }, Dep { name: "learning" }, Dep { name: "filming" }, Dep { name: "ui", allow_ffi: true }]
+}
