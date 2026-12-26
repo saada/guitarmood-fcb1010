@@ -8538,7 +8538,10 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Audio: the check's timing.** At nice 19 beside 12 busy loops, 6 of 13 failed. Four had late cycles during the takes (1 to 6), and the 7 that passed had none: the source's sound never came, so the recording was
   short of it. Two said "not connected": `jack_activate` returns before the other client has heard of the ports.
 - **Fix.** The check tries for 3 s to connect. It makes its own first late cycles, because libjack keeps the first one to itself, and runs again only after a late cycle in the takes. Wrong samples without one fail at once.
-- **Not measured.** The audio check after its fix: the loop was stopped at 13 runs because it slowed other checks.
+- **After it, beside 11 busy loops, 20 runs each.** A single run fails as often as before: 10 of 20, old 8 of 20. All 10 had late cycles in the takes (1 to 12), and every run with wrong samples, old or new, had one
+  too. So the machine makes them, not the recorder, and the check now says so. "Not connected" came in 1 of 20 before and 0 of 20 after, which is too few to prove that part.
+- **Does it hold? Only in part.** What passes is the five tries. In the order they ran, the 20 runs make 12 whole checks that all pass, one of them on its fifth try. At 10 of 20 about 3 in 100 would still fail
+  under that load (three tries at the old 8 of 20: about 6). `check-all` runs this check last and alone, where the load is far lower. A failure that says "late cycles" is the machine's; any other is ours.
 
 ## D153 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
 
