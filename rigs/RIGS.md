@@ -68,8 +68,8 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 
 *Effects (rigd, `fx`; dB against the dry guitar):*
 
-- Rhythm: reverb -13.5 dB
-- LEAD (SW8): level +2.9 dB, mids +1.5 dB at 900 Hz; reverb -13.5 dB
+- Rhythm: reverb -7 dB
+- LEAD (SW8): level +2.9 dB, mids +1.5 dB at 900 Hz; reverb -7 dB
 - Off at load, on a switch: digital delay 375 ms, -9.6 dB, feedback 0.3
 - Why: Two guitarists' rigs left and right at the same instant; the room in stereo; SW9 the Evil That Men Do delay.
 

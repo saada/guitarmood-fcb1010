@@ -1,6 +1,7 @@
 """The High Cut every pedalboard ends with (experiments D91): tone.csv hicut_hz, its CCs after each
 Program Change, the session's three LSP stages, and the knob an agent turns (knobs.py)."""
 
+import csv
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -19,13 +20,15 @@ def sheet(tmp_path, monkeypatch):
 
 
 def test_every_preset_has_a_cutoff_by_its_kind():
-    """House 7 kHz (the fizz cut that costs no presence, D91), @clean 10 kHz, @acoustic 16 kHz."""
+    """House 7 kHz (the fizz cut that costs no presence, D91), @clean 10 kHz, @acoustic 16 kHz; a cutoff on the preset's own row is the owner's."""
     rigs = t3k.load_rigs()
+    with open(t3k.TONE_CSV) as f:
+        own = {row["preset"]: float(row["hicut_hz"]) for row in csv.DictReader(f) if row["preset"][:1] != "@" and row["hicut_hz"]}
     sheet = t3k.tone_sheet()
     for r in rigs:
         hz = r["daw"]["hicut_hz"]
         tags = sheet["tags"].get(t3k.rig_stem(r) or "", [])
-        want = 16000 if "acoustic" in tags else 10000 if "clean" in tags else 7000
+        want = own.get(t3k.rig_stem(r)) or (16000 if "acoustic" in tags else 10000 if "clean" in tags else 7000)
         if r.get("_file", "").endswith(".json"):
             assert hz == want, r["name"]
     harmony = [r for r in rigs if not t3k.rig_stem(r)]
