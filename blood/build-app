@@ -4,7 +4,7 @@
 set -eu
 out=$(realpath -m "${1:?build-app OUT}")
 cd "$(dirname "$(realpath "$0")")"
-export BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu} BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-4}
+export BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu} BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-3}
 for x in app.main: filming.hands.main:-film shell.guard.main:-guard; do
     nice -n 19 "${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}" build "${x%:*}" --release -o "$out.new"
     mv "$out.new" "$out${x#*:}"

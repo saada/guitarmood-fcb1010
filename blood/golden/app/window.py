@@ -9,6 +9,7 @@ its environment is compared before and after, by names and a hash. At the end ev
 Pictures and what the window said stay in SCRATCH.
 """
 
+import csv
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ try:
 except ImportError:
     sys.exit("this Python has no alsa_midi. Run it from blood/ with `uv run --project ../guitarmood python golden/app/window.py ...`")
 import life  # noqa: E402
+import pitch as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -108,7 +110,7 @@ class Desk:
 class Mood:
     """One GuitarMood on it, with the rig's programs of a life.Case."""
 
-    def __init__(self, desk, name, *more, case=None, made_up=True):
+    def __init__(self, desk, name, *more, case=None, made_up=True, repo=BLOOD.parent):
         self.desk, self.log = desk, SCRATCH / f"{name}.log"
         g = BLOOD / "golden"
         args = [f"board={g}/applogic/view.json", f"presets={g}/applogic/presets.json", f"song={BLOOD}/screens/highway/demo.json",
@@ -116,7 +118,7 @@ class Mood:
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
             env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
-            args += ["rig=1", f"repo={BLOOD.parent}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
+            args += ["rig=1", f"repo={repo}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
                      f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
         args += more  # the last word counts
         self.began = time.monotonic()
@@ -229,7 +231,7 @@ def asked(desk, m):
     desk.click(BAR["Film"], 18)
     m.until("at film |")
     time.sleep(0.4)
-    desk.click(143, 496)
+    desk.click(143, 633)
     ok("Start filming says it isn't connected", m.until("says Filming", 2), m.at())
     quiet(m)
     desk.key("i")
@@ -393,6 +395,67 @@ def rig(desk, result):
         c.close()
 
 
+def star(repo):
+    rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
+    return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
+
+
+def pitch(desk):
+    """The owner's pitch shift, live: the stand-in rig's MIDI port hears it, then a scratch tone.csv and made-up presets have it. A
+    preset change leaves it, and the next start comes up there."""
+    c = life.Case("pitch")
+    try:
+        repo = files.copy(c.dir)
+        files.python(c.dir, "make", HOME=str(c.dir))
+        whole = {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()}
+
+        def heard():
+            return [x.split()[-1] for x in c.log().splitlines() if " pitch " in x]
+
+        def at_rig():
+            return json.loads((c.dir / "state.json").read_text())["pitch"]
+        m = Mood(desk, "pitch", "open=pitch", case=c, made_up=False, repo=repo)
+        ok("the pitch shift opens", m.until("at pitch |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        c.plays()
+        desk.picture("pitch-none")
+        for _ in range(2):
+            desk.key("bracketleft")
+        ok("two presses are one retune", m.until("says Down 2 semitones", 6) and heard() == ["-2"], f"{m.at()} {heard()}")
+        ok("and the sheet has it", star(repo) == "-2", star(repo))
+        desk.picture("pitch-down")
+        c.client.event_output(ProgramChangeEvent(channel=0, value=9), port=c.port)
+        c.client.drain_output()
+        ok("a preset change reaches the rig", c.wait("the preset", lambda: "preset 9" in c.log(), 5))
+        desk.key("Escape")
+        m.until("at play |")
+        for k in ("Up", "l", "g"):
+            desk.key(k)
+        time.sleep(0.5)
+        ok("the pitch stays", at_rig() == -2 and heard() == ["-2"] and star(repo) == "-2")
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(12) != "killed")
+        c.wait("the rig is down", lambda: not left(c), 5)
+        m = Mood(desk, "pitch-again", "open=pitch", case=c, made_up=False, repo=repo)
+        ok("the next start is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        ok("at the same pitch", at_rig() == -2)
+        time.sleep(0.4)
+        desk.picture("pitch-again")
+        desk.key("bracketright")
+        ok("and a press counts from there", m.until("says Down 1 semitone", 6) and star(repo) == "-1", m.at())
+        (c.dir / "faults/deaf").touch()
+        desk.key("bracketright")
+        ok("a rig that doesn't take it: the page says so", m.until("the rig didn't take it", 8), m.at())
+        desk.picture("pitch-deaf")
+        m.p.terminate()
+        ok("SIGTERM ends that too", m.ends(12) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        ok("the repo's own rigs/ are untouched", whole == {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()})
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def try_it(desk):
     """The owner's command to look around, with this app: it opens, and takes its home folder with it when it's closed."""
     tmp = SCRATCH / "try"
@@ -467,6 +530,7 @@ def main():
             real(desk)
             try_it(desk)
             rig(desk, result)
+            pitch(desk)
             own(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

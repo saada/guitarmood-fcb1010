@@ -55,7 +55,7 @@ fn number_in(json: str, key: str) -> Option<u64> {
 }
 
 /// The client with this name on ALSA's list, as "128:0".
-fn client_port(list: str, name: str) -> str {
+pub fn client_port(list: str, name: str) -> str {
     for l in list.split("\n") {
         if !l.starts_with("Client ") || !l.contains("\"$name\"") { continue }
         let colon = std.text.find(l, ":") ?? 7

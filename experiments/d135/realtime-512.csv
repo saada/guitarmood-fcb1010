@@ -1,0 +1,10 @@
+run,program,processors,frames,cycles,late,worst_callback_ms,worst_cycle_ms,cpu_percent_of_a_core,own_heap_calls_in_cycles
+18 s,rust,all,512,1685,0,3.34,3.85,68.8,
+18 s,rust,all,512,1685,0,3.47,4.27,65.9,
+18 s,blood,all,512,1685,0,3.03,3.45,63.0,0
+18 s,blood,all,512,1685,0,2.96,4.06,73.6,0
+18 s,rust,4-11,512,1685,0,3.04,3.92,73.2,
+18 s,rust,4-11,512,1685,0,2.92,3.65,77.6,
+18 s,blood,4-11,512,1685,0,3.07,3.96,81.5,
+18 s,blood,4-11,512,1685,0,3.20,3.84,80.9,
+5 min,blood,all,512,28123,0,4.39,4.77,48.0,0

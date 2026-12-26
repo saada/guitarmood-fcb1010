@@ -1,0 +1,7 @@
+program,run,thousand_instructions_a_cycle,tone3000,own_code,other_libraries,main_thread
+rust,1,75447,70773,1117,3554,29
+rust,2,71151,66526,1106,3515,30
+blood before,1,76753,,,,593
+blood before,2,73380,,,,586
+blood after,1,75127,70765,801,3556,15
+blood after,2,71596,67271,796,3525,14

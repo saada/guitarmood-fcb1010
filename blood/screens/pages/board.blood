@@ -112,11 +112,20 @@ pub fn Board.draw(b: Board, t: drawing.Theme, mut v: ui.View<Ask>) {
     }
 }
 
-/// The pedal under another page, `strip.high(t.ui)` high: the same switches as on the board. On one row the far switches and the bank
+/// The pedal under another page, `strip.high(t.ui)` high: the same switches as on the board. On a line each is its number and its name. On one row the far switches and the bank
 /// steps are only on the pedal.
 pub fn Board.draw_strip(b: Board, strip: drawing.Strip, t: drawing.Theme, mut v: ui.View<Ask>) {
     if strip == .No { return }
     let c = t.c
+    if strip == .Line {
+        v.stack("strip", ui.Box { w: .Fill, h: kit.pt(strip.high(t.ui)) }) { mut v =>
+            kit.fill(mut v, kit.at(0.0, 0.0, t.ui.w, strip.high(t.ui)), c.background)
+            kit.fill(mut v, kit.at(0.0, 0.0, t.ui.w, t.ui.line), c.selection)
+            let all = drawing.line_cells(t.ui)
+            for i in 0..all.len() { slim_cell(b, t, mut v, i + 1, all[i]) }
+        }
+        return
+    }
     let r = drawing.BoardRoom.strip(t.ui, strip, kit.LINE)
     let h = strip.high(t.ui)
     v.stack("strip", ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
@@ -248,16 +257,58 @@ priv fn Board.gear(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, g: applogic.
 }
 priv fn Board.at(b: Board, l: applogic.turns.Live) -> f64 { if b.turned is .Some(x) && x.0 == l.knob { x.1 } else { l.v } }
 
-priv fn cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: drawing.Rect) {
-    let c = t.c
-    let u = t.ui
-    let x = applogic.rig.Cell { sw: sw, kind: "empty" }
-    for y in b.snap.foot.cells { if y.sw == sw { x = y.clone() } }
+/// How a switch looks: its color, its face, its edge, and whether it's empty.
+priv struct Face { mine: drawing.Rgba, face: drawing.Rgba, edge: drawing.Rgba, none: bool, dim: bool }
+priv fn Board.face(b: Board, c: drawing.Palette, x: applogic.rig.Cell) -> Face {
     let none = x.kind == "empty" || x.label == "" || x.label == "—"
     let mine = hue(c, x)
     let dim = b.snap.tuning && x.key != "tuner"
     let face = if x.on { mine.alpha(if dim { 0.12 } else { 0.26 }).on(c.background) } else if none { c.background } else { c.lighter }
-    let edge = if x.on { mine } else if none { c.selection } else { face }
+    Face { mine: mine, face: face, edge: if x.on { mine } else if none { c.selection } else { face }, none: none, dim: dim }
+}
+priv fn Board.at_foot(b: Board, sw: u64) -> applogic.rig.Cell {
+    for y in b.snap.foot.cells { if y.sw == sw { return y.clone() } }
+    applogic.rig.Cell { sw: sw, kind: "empty" }
+}
+priv fn press_words(sw: u64, x: applogic.rig.Cell, word: str, none: bool) -> str { if none { "Switch $sw, empty: ask for a song" } else { "Switch $sw, $word, ${if !x.known { "unknown" } else if x.on { "on" } else { "off" }}" } }
+
+/// A switch on the line: its number and its name. One that's on has a frame and a filled light, and brighter words.
+priv fn slim_cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let x = b.at_foot(sw)
+    let f = b.face(c, x)
+    let (shape, word) = if x.kind == "job" { job_mark(x.label) } else { ("", x.label.clone()) }
+    kit.place(mut v, "sw$sw", r, false) { mut v =>
+        kit.framed(mut v, kit.at(0.0, 0.0, r.w, r.h), f.face, u.radius_s, 2.0, f.edge)
+        let line = u.label * kit.LINE
+        let y = (r.h - line) / 2.0
+        let number = kit.ink_width("$sw", u.label)
+        kit.text(mut v, "$sw", kit.at(u.gap_s, y, number + 2.0, line), kit.Ink { px: u.label, color: if x.on { f.mine } else { c.quiet }, bold: true })
+        let from = u.gap_s + number + u.gap_s
+        let led = std.f64.max(8.0, u.dp(10.0))
+        let end = r.w - u.gap_s - (if x.on { led + u.gap_xs } else { 0.0 })
+        if x.on { kit.fill(mut v, kit.at(r.w - u.gap_s - led, (r.h - led) / 2.0, led, led), f.mine, led / 2.0) }
+        let glyph = if shape == "" { 0.0 } else { u.label + u.gap_xs }
+        let ink = if f.none || f.dim { c.quiet } else if x.on { c.bright } else { c.light }
+        if shape != "" { mark_shape(mut v, shape, from, (r.h - u.label) / 2.0, u.label, ink, c.red) }
+        small(t, mut v, if f.none { "—" } else if x.known { word } else { "$word ?" }, kit.at(from + glyph, y, end - from - glyph, line), u.label, ink, .Left, x.on)
+        if pressed(b.snap, x) is .Some(ask) { kit.over(mut v, t, press_words(sw, x, word, f.none), r.w, r.h, u.radius_s, ask.clone()) }
+    }
+}
+priv fn mark_shape(mut v: ui.View<Ask>, shape: str, x: f64, y: f64, k: f64, ink: drawing.Rgba, red: drawing.Rgba) {
+    match shape {
+        "stop" => kit.fill(mut v, kit.at(x, y, k, k), ink, 2.0),
+        "record" => kit.fill(mut v, kit.at(x, y, k, k), red, k / 2.0),
+        _ => kit.quad(mut v, [(x, y), (x + k, y + k / 2.0), (x, y + k), (x, y + k / 2.0)], [ink, ink, ink, ink]),
+    }
+}
+
+priv fn cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let x = b.at_foot(sw)
+    let Face { mine, face, edge, none, dim } = b.face(c, x)
     let (shape, word) = if x.kind == "job" { job_mark(x.label) } else { ("", x.label.clone()) }
     kit.place(mut v, "sw$sw", r, false) { mut v =>
         // a press answers at once: a ring that goes out, or none for less motion
@@ -278,13 +329,9 @@ priv fn cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: drawin
         if shape != "" {
             let k = glyph - u.gap_s
             let y = u.gap_xs + line + (h - k) / 2.0
-            match shape {
-                "stop" => kit.fill(mut v, kit.at(u.gap_s, y, k, k), ink, 2.0),
-                "record" => kit.fill(mut v, kit.at(u.gap_s, y, k, k), c.red, k / 2.0),
-                _ => kit.quad(mut v, [(u.gap_s, y), (u.gap_s + k, y + k / 2.0), (u.gap_s, y + k), (u.gap_s, y + k / 2.0)], [ink, ink, ink, ink]),
-            }
+            mark_shape(mut v, shape, u.gap_s, y, k, ink, c.red)
         }
-        if pressed(b.snap, x) is .Some(ask) { kit.over(mut v, t, if none { "Switch $sw, empty: ask for a song" } else { "Switch $sw, $word, ${if !x.known { "unknown" } else if x.on { "on" } else { "off" }}" }, r.w, r.h, u.radius_m, ask.clone()) }
+        if pressed(b.snap, x) is .Some(ask) { kit.over(mut v, t, press_words(sw, x, word, none), r.w, r.h, u.radius_m, ask.clone()) }
     }
 }
 
