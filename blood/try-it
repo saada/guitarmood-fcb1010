@@ -24,6 +24,6 @@ display=$WAYLAND_DISPLAY
 [[ $display = /* ]] || display=$XDG_RUNTIME_DIR/$display
 # only the display's own socket is passed on: no sound server, no D-Bus, no ALSA sequencer client, no sign-in
 env -i PATH=/usr/bin LANG="${LANG:-C.UTF-8}" HOME="$home" XDG_RUNTIME_DIR="$home/run" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
-    XDG_STATE_HOME="$home/.local/state" XDG_CACHE_HOME="$home/.cache" WAYLAND_DISPLAY="$display" \
+    XDG_STATE_HOME="$home/.local/state" XDG_CACHE_HOME="$home/.cache" GUITARMOOD_REMOTE_HOST=127.0.0.1 WAYLAND_DISPLAY="$display" \
     "$app" window look="$look" made-up=1 board="$PWD/golden/applogic/view.json" presets="$PWD/golden/applogic/presets.json" \
     song="$PWD/screens/highway/demo.json" history="$home/history" ${2:+open="$2"}

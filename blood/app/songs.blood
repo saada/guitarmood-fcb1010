@@ -44,7 +44,7 @@ fn step_to(next: filming.py.Val, here: Here) -> Vec<Act> {
             out
         }
         "practise" | "plan" => [.Go(.Go { mode: "learn", page: "" })],
-        "url" => [.NotYet("Opening YouTube")],
+        "url" => [.Url(next.text_at("url"))],
         _ => [.Go(.Go { mode: "learn", page: "studio" })],
     }
 }

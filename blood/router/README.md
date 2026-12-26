@@ -40,6 +40,7 @@ straight to the rig, as the Python router does.
 | `arm` | SW6 pressed on screen in whammy mode |
 | `exp_a whammy` or `exp_a wah` | the guitar changed |
 | `preset_bank 3` | a preset picked on screen, in that bank |
+| `press 3 2` | a switch pressed on screen or on a phone: what the pedal's own press of bank 3, SW2 does, and its `event` |
 | `played pc 0 5;cc 0 81 127` | what a press on screen sent the rig (`pc CH PROGRAM`, `cc CH CC VALUE`, channels from 0) |
 | `games 1=JOB 3=JOB` or `games off` | the mini-games came on screen, or went. A job has no spaces |
 | `sound PC BANK SW PITCH NAME` | a Section's sound. `-` for what isn't given; the name may have spaces |

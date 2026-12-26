@@ -134,7 +134,7 @@ pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
     let c = t.c
     kit.page(mut v, t, "Phone remote", if !s.on { "Off" } else if s.clients == 0 { "On, no phone yet" } else if s.clients == 1 { "1 phone connected" } else { "${s.clients} phones connected" }, .Close, { mut v =>
         if !s.on {
-            kit.say(mut v, t, "what", if s.laptop_only { "Start, stop and slow down practice from another screen. For now the page opens only on this laptop, and Takes aren't on it yet." } else { "Start, stop and slow down practice from your phone, and hear, keep or delete your Takes. It works on this Wi-Fi only." }, .Title, c.bright)
+            kit.say(mut v, t, "what", "Practice, film, change the sound and press switches from your phone, and hear, keep or delete your Takes. It works on this Wi-Fi only.", .Title, c.bright)
         } else {
             let n = s.qr.len()
             if n > 0 {

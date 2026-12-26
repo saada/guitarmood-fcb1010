@@ -57,7 +57,7 @@ def session():
 
 
 def clean(**more):
-    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN)}
+    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
     return env | {f"XDG_{x.upper()}_HOME": str(SCRATCH / f"xdg-{x}") for x in ("config", "data", "state", "cache")} | more
 
 

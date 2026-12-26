@@ -14,6 +14,10 @@ pub struct TakesRoom {
     /// The change to a Take that's being read, and what to say once it's written.
     change: Option<filming.takes.Change> = .None
     then: str = ""
+    /// How many Takes were kept, thrown away or put back: whoever lists them besides this page reads them again.
+    changes: u64 = 0
+    /// What came of the last upload asked for: "" when it's on its way, "confirm" when the page asks first, else why not.
+    upload_said: Option<str> = .None
 }
 
 priv fn TakesRoom.key(r: TakesRoom) -> str { "play${r.turn}" }
@@ -38,7 +42,7 @@ priv fn TakesRoom.play(mut r: TakesRoom, what: str, file: str, clear: bool, here
 
 priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> Vec<Act> {
     match d {
-        .Open { .. } => [.NotYet("Opening YouTube")],
+        .Open { url } => [.Url(url.clone())],
         .FilmIt { .. } => [.Go(.Go { mode: "film", page: "" })],
         .DoneForToday => [hands(here, "renders", [])],
         .UndoRest => [hands(here, "unsettle", [])],
@@ -84,6 +88,12 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             let out: Vec<Act> = [.Forget { key: "poll" }, .Read { key: "note", path: note_path(here) }, hands(here, "sections", []), .After { key: "poll", ms: 2000 }]
             for a in r.turned(.Do(.Open { section: "" }), here) { out.push(a.clone()) }
             return out
+        }
+        // a phone keeps and throws away through this page, which then needn't be on the window
+        .Watched(true) => {
+            r.live = true
+            if r.page.is_none() { r.page = .Some(screens.film.Takes { desk: filming.takes.State {} }) }
+            return [hands(here, "account", [])]
         }
         .Shown(false) => {
             r.shown = false
@@ -140,17 +150,25 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             if r.page is .Some(p) && p.desk.short_dir != a.about { return [] }
             .ShortRead { view: a.v.at("view") ?? .Null, error }
         }
-        "upload" => .UploadRead { view: a.v.at("view") ?? .Null, anyway: false, error },
-        "upload-anyway" => .UploadRead { view: a.v.at("view") ?? .Null, anyway: true, error },
+        "upload" | "upload-anyway" => {
+            let out = r.turned(.Do(.UploadRead { view: a.v.at("view") ?? .Null, anyway: a.verb == "upload-anyway", error }), here)
+            if r.page is .Some(p) { r.upload_said = .Some(if p.desk.upload_confirm == dir { "confirm" } else if p.desk.busy.any({ b => b.key == dir }) { "" } else if p.desk.message == "" { "Couldn't upload it" } else { p.desk.message.clone() }) }
+            return out
+        }
         "mix" => .Mixed { dir, wav: a.v.text_at("wav"), error },
-        "keep" => .Kept { error },
+        "keep" => {
+            r.changes += 1
+            .Kept { error }
+        }
         "delete" => {
+            r.changes += 1
             if error == "" { r.gone = filming.py.dumps(a.v.at("gone") ?? .Null) }
             r.offer(error == "")
             .Removed { error }
         }
         "restore" | "unsettle" => {
             r.gone = ""
+            r.changes += 1
             let out = r.turned(.Do(.Say { text: if error == "" { if a.verb == "restore" { "It's back" } else { "They're back" } } else { "Undo: $error" } }), here)
             for b in r.turned(.Do(.Poll), here) { out.push(b.clone()) }
             return out

@@ -7,6 +7,8 @@ pub struct FilmingRoom {
     /// It shows the owner's Sections, not made-up ones.
     live: bool = false
     shown: bool = false
+    /// A phone looks at it: it opens, checks and films without its screen.
+    watched: bool = false
     /// Whether anything here can play a Section and record it.
     rig: bool = false
     /// Where a running session reads its next word.
@@ -156,7 +158,7 @@ priv fn FilmingRoom.pedal(mut r: FilmingRoom, line: str, here: Here) -> Vec<Act>
     out
 }
 
-priv fn FilmingRoom.world(r: FilmingRoom, here: Here) -> filming.filmdesk.World {
+fn FilmingRoom.world(r: FilmingRoom, here: Here) -> filming.filmdesk.World {
     let tuning: Vec<str> = STRINGS.split(" ")
     filming.filmdesk.World { clock: here.now, wall: here.wall_ns.to_f64() / 1.0e9, rig: r.rig, session: r.session.clone(), tuning }
 }
@@ -243,6 +245,13 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             if r.page.is_none() { r.page = .Some(screens.film.Filming { desk: filming.filmdesk.State {} }) }
             return [.Forget { key: "tick" }, .Read { key: "note", path: note_path(here) }, .After { key: "tick", ms: 500 }]
         }
+        .Watched(on) => {
+            r.watched = on
+            if !on { return if r.shown || r.running { [] } else { r.turned(.Do(.Close), here) } }
+            r.live = true
+            if r.page.is_none() { r.page = .Some(screens.film.Filming { desk: filming.filmdesk.State {} }) }
+            return [hands(here, "sections", [])]
+        }
         // one that films goes on without its screen
         .Shown(false) => {
             r.shown = false
@@ -258,7 +267,7 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             return out
         }
         .Fired { key: "tick" } => {
-            if !r.shown && !r.running { return [] }
+            if !r.shown && !r.running && !r.by_phone() { return [] }
             r.ticks += 1
             let out: Vec<Act> = [.After { key: "tick", ms: 500 }]
             for a in r.turned(.Do(.Tick), here) { out.push(a.clone()) }
@@ -356,11 +365,19 @@ priv fn read_checks(a: Told) -> filming.filmdesk.Readings {
 }
 
 pub fn FilmingRoom.on(mut r: FilmingRoom, move m: screens.film.FilmingMsg, here: Here) -> Vec<Act> {
-    if m is .Do(.Close) { return [.Go(.Go { mode: "play", page: "" })] }
+    if m is .Do(.Close) && (r.shown || !r.watched) { return [.Go(.Go { mode: "play", page: "" })] }
     if !r.live && !(m is .OpenTakes) && !(m is .OpenCameras) { return [.NotYet("Filming")] }
     if m is .Do(.Choose { section, .. }) { return r.turned(.Do(.Choose { section: section.clone(), library: r.library.clone() }), here) }
-    r.turned(m, here)
+    let out = r.turned(m, here)
+    if r.by_phone() {
+        out.push(.Forget { key: "tick" })
+        out.push(.After { key: "tick", ms: 500 })
+    }
+    out
 }
+
+/// Open on a phone alone.
+priv fn FilmingRoom.by_phone(r: FilmingRoom) -> bool { r.watched && !r.shown && r.page is .Some(p) && p.desk.open }
 
 pub fn FilmingRoom.draw(r: FilmingRoom, t: drawing.Theme, mut v: ui.View<screens.film.FilmingMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 

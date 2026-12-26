@@ -46,6 +46,8 @@ pub enum Command {
     Arm
     ExpA(bool)
     PresetBank(u64)
+    /// A switch pressed on a screen or a phone: all the pedal's own press does.
+    Press(Address)
     Played(Vec<Event>)
     Games(Vec<Game>)
     Sound { sound: Sound, pitch: Option<i64>, name: str }
@@ -68,6 +70,11 @@ pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow }
         "exp_a" if w[1] == "whammy" || w[1] == "wah" => .ExpA(w[1] == "whammy"),
         "tuner" if w[1] == "on" || w[1] == "off" => .Tuner(w[1] == "on"),
         "preset_bank" => .PresetBank(std.num.parse_u64(w[1])?),
+        "press" if w.len() == 3 => {
+            let at = Address { bank: std.num.parse_u64(w[1])?, sw: std.num.parse_u64(w[2])? }
+            if at.bank > 9 || at.sw < 1 || at.sw > 10 { fail bad }
+            .Press(at)
+        }
         "played" => {
             let events: Vec<Event> = []
             for m in std.text.join(w.slice(1, w.len()), " ").split(";") { events.push(parse_message(m)?) }
@@ -108,6 +115,10 @@ pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
         .PresetBank(bank) => {
             t.preset_bank = .Some(bank)
             Reply {}
+        }
+        .Press(at) => {
+            let b = t.translate(at.message(), now)
+            Reply { burst: Burst { at: b.at, events: b.events.clone() } }
         }
         .Played(events) => quiet(t.played(events, now)),
         .Games(games) => {
