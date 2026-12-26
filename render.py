@@ -559,7 +559,7 @@ def hook_windows(downbeats, start, end):
         starts = sorted(float(d) + j * 2 * beat for d in downbeats for j in (0, 1))
     else:
         length = HOOK_AIM_S
-        starts = list(np.arange(start, end, 0.25))
+        starts = np.arange(start, end, 0.25).tolist()  # plain numbers: short.json takes no numpy ones
     return [(round(a, 4), round(a + length, 4)) for a in starts if a >= start - 1e-6 and a + length <= end + 1e-6]
 
 

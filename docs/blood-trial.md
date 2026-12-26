@@ -3,13 +3,14 @@
 Each evening moves one more part of the rig to Blood. Play as you always do. Each step turns on with one command and off with one, and it stays as you
 left it, also after a restart of the laptop (step 1 alone ends with a restart). Only stand-ins have played with these parts so far, never your guitar.
 
-**Before each one:** close GuitarMood, and open a terminal in the folder it runs from (`grep Exec ~/.local/share/applications/guitarmood.desktop` names it).
+**Before each one:** close GuitarMood, open a terminal, and go to the folder that GuitarMood runs from:
+`cd "$(sed -n 's/^Exec=.*--project \(.*\)\/guitarmood guitarmood.*/\1/p; s/^Exec=.* repo=\([^ ]*\).*/\1/p' ~/.local/share/applications/guitarmood.desktop)"`.
 Nothing may be left playing: `pgrep -a rigd` prints nothing. **If the sound is ever wrong, too loud or gone:** pull EXP B back, close GuitarMood, and run the
 step's *back* line. Take one step an evening, and the next one only after a good one.
 
 ## 1. The shifter, the tuner and the note finder
 
-Look first: this builds them, and ends with `ok: built`.
+Look first: this builds them from what that folder holds now, and ends with `ok: built`. Nothing else builds them again, so run it also when an older one is there, and after every update.
 ```sh
 (cd blood && ~/.local/opt/blood-0.0.23/blood build dsp --release --emit cdylib -o ~/.local/lib/libdsp.so)
 ```
@@ -17,7 +18,7 @@ On, then open GuitarMood:
 ```sh
 systemctl --user set-environment RIGD_DSP_LIB=$HOME/.local/lib/libdsp.so
 ```
-- **It's on when** `journalctl --user -u rigd | grep shifter | tail -1` says "from Blood". "In Rust" means today's part plays.
+- **It's on when**, with GuitarMood open, `journalctl --user _PID=$(pgrep -x rigd) | grep shifter` says "from Blood". "In Rust", or nothing at all, means that today's part plays.
 - **Play:** SW10 and tune all seven strings, the low B too. Turn the tuning down a half step and play chords and fast single notes. Then a loop in Practice.
 - **Wrong would be:** a needle that jumps or sticks, attacks that smear or come late with the tuning down, notes you played counted as missed. If the sound
   stops for some 6 seconds and comes back, the part hung and today's has taken over.

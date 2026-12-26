@@ -70,10 +70,15 @@ AFTER = [
     ("4 back", lambda: "uv run" in says(ENTRY) and "window rig=1" not in says(ENTRY)),
 ]
 blocks = re.findall(r"^```sh\n(.*?)^```", (REPO / "docs/blood-trial.md").read_text(), re.M | re.S)
+HERE = re.findall(r'^`(cd "\$\(sed .*)`\.$', (REPO / "docs/blood-trial.md").read_text(), re.M)
+ok("the page has one way into the folder", len(HERE) == 1, HERE)
 ok("the page has the blocks this knows", len(blocks) == len(AFTER), len(blocks))
 for (what, good), text in zip(AFTER, blocks):
     ok(f"{what}: one line", text.count("\n") == 1, text)
     r = subprocess.run(["bash", "-c", text], cwd=REPO, env=ENV, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
     ok(f"{what}: {text.strip()}", r.returncode == 0 and good(), f"{r.returncode} {r.stdout} {r.stderr} {ears() if what == '1 on' else ''}")
+    if what in ("4 on", "4 back"):  # the launcher names the folder in two ways
+        r = subprocess.run(["bash", "-c", f"cd / && {HERE[0]} && pwd"], env=ENV, capture_output=True, text=True)
+        ok(f"after {what}, the page's way into the folder", r.stdout.strip() == str(REPO), r.stdout + r.stderr)
 print(f"{checks} checks, {wrong} wrong")
 sys.exit(wrong > 0)

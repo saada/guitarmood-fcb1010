@@ -8440,7 +8440,7 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result: late cycles** (d146/late.csv), at a load of 2.1 to 2.8: 0 of 3,746 cycles with a Take and 0 of 3,746 without, no client over 5.2 ms, and 3.73 ms against 3.79 for the slowest hundredth.
   **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
   owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
-- **A very busy laptop.** With the word that keeps a Take going (D148), at a load of 6.6 from other programs' builds: 359 of 1,873 cycles late in one of two runs with a Take, and that Take 2.4 s short of its 25 s.
+- **A very busy laptop.** With the word that keeps a Take going (D149), at a load of 6.6 from other programs' builds: 359 of 1,873 cycles late in one of two runs with a Take, and that Take 2.4 s short of its 25 s.
   At a load of 2.8 the other had 0 late and was whole. Again on a quiet laptop, with the engine as merged in #162: 0 late of 3,746 with a Take, 0 without, both Takes whole. So it was the load.
   But a Take can come out short, and then the app has to say so: rigd now counts what the sound server leaves out, by the server's own clock, and the recorder compares the files with its own.
   With rigd frozen for 1.0 s in a Section of 6 s, the Take says "Lost 1.0 s of sound" (0.992 s measured), when it's kept too, and with both programs dead when the app opens again. It has failed among the Takes, in the
@@ -8462,7 +8462,23 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   reason. This one had one clock, so that isn't all of it. It comes before the host records.
 - **Not measured.** A real interface, the desktop's session manager, a load over 3, the Rust rigd.
 
-## D148 — A Take whose programs all died ends by itself, and the app says so when it opens
+## D148 — The recorder that outlived GuitarMood: one that nothing is linked to never notices that its reader is gone
+
+- **Question.** The window check failed now and then on "never: nothing is left", also on a quiet laptop. What was left, and would it be left on the owner's laptop too?
+- **Hypotheses.** A program of ours that outlives the window; one that ends late; the check's own stand-in.
+- **Method.** The check now names the scene and each program left, with its parent and age (`life.Case.gone`). That scene alone was looped on the build before and after the fix, 20 times each
+  (d148/loop.csv). Then the same with the real `pw-record` on an audio server of its own (`blood/audio/private.sh`), nothing linked: `guitarmood doctor tap in` ended by TERM and by KILL.
+- **Result.** The scene is `taken-back`, where the rig starts again and the window closes about a second later. 5 of 20 runs failed before (and 5 of 14 in the look for it), 0 of 20 after. One to
+  four programs were left each time, all of them the taps' `pw-record`, up to 7 s old.
+- **Cause.** Ours. When the window closes, each of the doctor's two taps gets a SIGTERM and dies. Its `pw-record` had a process group of its own and only ended when it wrote to the closed pipe, and it
+  writes only once it's linked. A window closed in the moment before that, just after the rig's start, left both running, and so did a restart of the rig. The stand-in did as the real one
+  does: the real `pw-record` still ran 5 s after its tap's end, by TERM and by KILL. Nothing was linked to it, so it heard and kept nothing.
+- **Fix.** `ear.record`: a recorder is killed when the program that started it ends, however that ends (`setpriv --pdeathsig`), and stays in its group, so the runner's last kill reaches it too.
+  The mini-games' ear and the guitar's calibration start theirs the same way, and Practice its recorder and its beat finder. All had the same fault. The 5 s stayed as they were.
+- **Checks.** `blood/golden/app/recorders.py`: the tap, the ear and the calibration, by TERM and by KILL: 6 of 6 wrong before, 0 after. `golden/app/learn.py` closes Practice while it plays, its recorder silent.
+- **Not measured.** The owner's own sound server; `practice.py` and the Python GuitarMood, which weren't looked at.
+
+## D149 — A Take whose programs all died ends by itself, and the app says so when it opens
 
 - **Question.** When GuitarMood and its recorder both die, rigd recorded until the app opened again (D146), for hours and until the disk was full. Can the recording side end it, without cutting what others record?
 - **Said before it ran.** `guitarmood take` tells rigd every 5 s to go on (`F0 7D 02 F7`, which the Rust rigd and Qtractor pass over). A take that has heard it ends 30 s after the last one, after
