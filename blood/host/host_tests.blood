@@ -1,0 +1,27 @@
+namespace host
+
+test "a wrong config says what and where" {
+    let e = try { let _ = Config.parse("{\n  \"plugin\": 5}")?; "" } catch { e => e.text() }
+    assert e == "invalid type: integer `5`, expected a string at line 2 column 13"
+}
+
+test "the selector moves the guitar and the tuner mutes it" {
+    let ccs = Ccs { select: 81, tuner_mute: 29, harmony: 25 }
+    let c = Controls {}
+    let _ = c.handle([0xB0, 81, 127], ccs, 0, 8)
+    assert c.input_open(.Clean) && !c.input_open(.Heavy)
+    let _ = c.handle([0xB0, 29, 127], ccs, 0, 8)
+    assert !c.input_open(.Clean)
+}
+
+test "a reader gets the cycle up to the mark" {
+    let b = Broadcast.new()
+    let r = b.reader()
+    b.push([0xC1, 5])
+    let n: u64 = 0
+    r.each(b, false) { _ => n += 1 }
+    assert n == 0
+    b.set_mark()
+    r.each(b, false) { m => n += m.len() }
+    assert n == 2
+}

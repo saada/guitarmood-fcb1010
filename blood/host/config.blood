@@ -1,0 +1,525 @@
+/// rigd's config: the port of `Config::load` in rig-host/src/rig.rs, with its messages.
+namespace host
+
+@derive(Copy, Eq)
+pub enum Role {
+    /// The guitar unless the Selector sends it to the clean rig.
+    Heavy
+    /// The guitar only through the Selector.
+    Clean
+    /// The guitar while SW7 has the harmony on (and the Selector doesn't take it).
+    Harmony
+}
+
+@derive(Copy, Eq)
+pub enum Downshift { Tone3000, Rigd }
+
+/// A plugin port's index, as a string, and its value. A slot keeps them sorted by that string.
+pub struct Param { port: str, value: f32 }
+
+/// The controllers rigd listens to itself. `harmony_state` sets the harmony on (64 and up) or off: a song change's own
+/// state (D121). Older configs have none.
+pub struct Ccs {
+    control_channel: u8 = 0
+    select: u8 = 0
+    tuner_mute: u8 = 0
+    harmony: u8 = 0
+    harmony_state: Option<u8> = .None
+}
+
+/// A moved reverb or echo: its kernel file, the mix that carries, and whether it starts on.
+pub struct TailCfg {
+    file: str = ""
+    mix: f32 = 0.0
+    enabled: bool = false
+}
+
+/// What moves one of a plugin's ports: `port` is its index or "activate", `kind` is "cc", "cc14" or "pitchbend".
+pub struct BindingCfg {
+    port: Value = .Null
+    kind: str = ""
+    channel: u8 = 0
+    cc: u8 = 0
+    log: bool = false
+    invert: bool = false
+    hook: bool = false
+    latch: bool = false
+}
+
+/// One LV2 plugin with its port values.
+pub struct SlotCfg {
+    uri: str = ""
+    label: str = ""
+    activated: bool = false
+    params: Vec<Param> = []
+    bindings: Vec<BindingCfg> = []
+}
+
+/// One TONE3000, with the plugins before and after it.
+pub struct InstanceCfg {
+    name: str = ""
+    role: Role = .Heavy
+    channel: u8 = 0
+    tail_channel: u8 = 0
+    state: str = ""
+    tails: Vec<TailCfg> = []
+    pre: Vec<SlotCfg> = []
+    post: Vec<SlotCfg> = []
+}
+
+/// What export.py writes for rigd. rig-host/src/rig.rs says what each field is for.
+pub struct Config {
+    plugin: str = ""
+    guitar_port: str = ""
+    guitar_ports: Vec<str> = []
+    out_ports: Vec<str> = []
+    seq_client: str = "rigd"
+    record_dir: Option<str> = .None
+    ccs: Ccs = Ccs {}
+    front: Vec<SlotCfg> = []
+    instances: Vec<InstanceCfg> = []
+    downshift: Downshift = .Tone3000
+    bus: Vec<SlotCfg> = []
+    fx: Option<Value> = .None
+}
+
+priv fn missing(name: str) -> Bad { loose("missing field `$name`") }
+
+/// Marks field `bit` as read, once.
+priv fn once(mut seen: u64, bit: u64, name: str) fails { Bad } {
+    if seen & (1 << bit) != 0 { fail loose("duplicate field `$name`") }
+    seen |= 1 << bit
+}
+
+priv fn role(mut s: Scan) -> Role fails { Bad } {
+    match choice(mut s, ["heavy", "clean", "harmony"])? { 0 => .Heavy, 1 => .Clean, _ => .Harmony }
+}
+
+priv fn downshift(mut s: Scan) -> Downshift fails { Bad } {
+    if choice(mut s, ["tone3000", "rigd"])? == 0 { .Tone3000 } else { .Rigd }
+}
+
+priv fn texts(mut s: Scan) -> Vec<str> fails { Bad } {
+    open_list(mut s, "a sequence")?
+    let inside = try texts_inside(mut s)
+    leave(mut s, move inside, true)?
+}
+
+priv fn texts_inside(mut s: Scan) -> Vec<str> fails { Bad } {
+    let out: Vec<str> = []
+    let first = true
+    while more(mut s, mut first)? { out.push(text(mut s)?) }
+    out
+}
+
+priv fn tails(mut s: Scan) -> Vec<TailCfg> fails { Bad } {
+    open_list(mut s, "a sequence")?
+    let inside = try tails_inside(mut s)
+    leave(mut s, move inside, true)?
+}
+
+priv fn tails_inside(mut s: Scan) -> Vec<TailCfg> fails { Bad } {
+    let out: Vec<TailCfg> = []
+    let first = true
+    while more(mut s, mut first)? { out.push(tail(mut s)?) }
+    out
+}
+
+priv fn bindings(mut s: Scan) -> Vec<BindingCfg> fails { Bad } {
+    open_list(mut s, "a sequence")?
+    let inside = try bindings_inside(mut s)
+    leave(mut s, move inside, true)?
+}
+
+priv fn bindings_inside(mut s: Scan) -> Vec<BindingCfg> fails { Bad } {
+    let out: Vec<BindingCfg> = []
+    let first = true
+    while more(mut s, mut first)? { out.push(binding(mut s)?) }
+    out
+}
+
+priv fn slots(mut s: Scan) -> Vec<SlotCfg> fails { Bad } {
+    open_list(mut s, "a sequence")?
+    let inside = try slots_inside(mut s)
+    leave(mut s, move inside, true)?
+}
+
+priv fn slots_inside(mut s: Scan) -> Vec<SlotCfg> fails { Bad } {
+    let out: Vec<SlotCfg> = []
+    let first = true
+    while more(mut s, mut first)? { out.push(slot(mut s)?) }
+    out
+}
+
+priv fn instances(mut s: Scan) -> Vec<InstanceCfg> fails { Bad } {
+    open_list(mut s, "a sequence")?
+    let inside = try instances_inside(mut s)
+    leave(mut s, move inside, true)?
+}
+
+priv fn instances_inside(mut s: Scan) -> Vec<InstanceCfg> fails { Bad } {
+    let out: Vec<InstanceCfg> = []
+    let first = true
+    while more(mut s, mut first)? { out.push(instance(mut s)?) }
+    out
+}
+
+priv fn two_texts(mut s: Scan) -> Vec<str> fails { Bad } {
+    open_list(mut s, "an array of length 2")?
+    let inside = try two_inside(mut s)
+    leave(mut s, move inside, true)?
+}
+
+priv fn two_inside(mut s: Scan) -> Vec<str> fails { Bad } {
+    let out: Vec<str> = []
+    let first = true
+    for i in 0..2u64 {
+        if !more(mut s, mut first)? { fail loose("invalid length $i, expected an array of length 2") }
+        out.push(text(mut s)?)
+    }
+    out
+}
+
+priv fn params(mut s: Scan) -> Vec<Param> fails { Bad } {
+    open_dict(mut s, "a map")?
+    let inside = try params_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn params_inside(mut s: Scan) -> Vec<Param> fails { Bad } {
+    let out: Vec<Param> = []
+    let first = true
+    while key(mut s, mut first)? is .Some(port) {
+        colon(mut s)?
+        let v = single(mut s)?
+        let at: u64 = 0
+        while at < out.len() && out[at].port.cmp(port) == Ordering.Less { at += 1 }
+        if at < out.len() && out[at].port == port { out[at].value = v } else { out.insert(at, Param { port: port.clone(), value: v }) ?? () } // `at` is never past the end
+    }
+    out
+}
+
+priv fn ccs(mut s: Scan) -> Ccs fails { Bad } {
+    open_struct(mut s, "Ccs", 5)?
+    let inside = try ccs_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn ccs_inside(mut s: Scan) -> Ccs fails { Bad } {
+    let out = Ccs {}
+    let seen: u64 = 0
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        if k == "control_channel" {
+            once(mut seen, 0, k)?
+            colon(mut s)?
+            out.control_channel = byte(mut s)?
+        } else if k == "select" {
+            once(mut seen, 1, k)?
+            colon(mut s)?
+            out.select = byte(mut s)?
+        } else if k == "tuner_mute" {
+            once(mut seen, 2, k)?
+            colon(mut s)?
+            out.tuner_mute = byte(mut s)?
+        } else if k == "harmony" {
+            once(mut seen, 3, k)?
+            colon(mut s)?
+            out.harmony = byte(mut s)?
+        } else if k == "harmony_state" {
+            once(mut seen, 4, k)?
+            colon(mut s)?
+            out.harmony_state = if nothing(mut s)? { .None } else { .Some(byte(mut s)?) }
+        } else {
+            colon(mut s)?
+            skip(mut s)?
+        }
+    }
+    if seen & 1 == 0 { fail missing("control_channel") }
+    if seen & 2 == 0 { fail missing("select") }
+    if seen & 4 == 0 { fail missing("tuner_mute") }
+    if seen & 8 == 0 { fail missing("harmony") }
+    out
+}
+
+priv fn tail(mut s: Scan) -> TailCfg fails { Bad } {
+    open_struct(mut s, "TailCfg", 3)?
+    let inside = try tail_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn tail_inside(mut s: Scan) -> TailCfg fails { Bad } {
+    let out = TailCfg {}
+    let seen: u64 = 0
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        if k == "file" {
+            once(mut seen, 0, k)?
+            colon(mut s)?
+            out.file = text(mut s)?
+        } else if k == "mix" {
+            once(mut seen, 1, k)?
+            colon(mut s)?
+            out.mix = single(mut s)?
+        } else if k == "enabled" {
+            once(mut seen, 2, k)?
+            colon(mut s)?
+            out.enabled = flag(mut s)?
+        } else {
+            colon(mut s)?
+            skip(mut s)?
+        }
+    }
+    if seen & 1 == 0 { fail missing("file") }
+    if seen & 2 == 0 { fail missing("mix") }
+    if seen & 4 == 0 { fail missing("enabled") }
+    out
+}
+
+priv fn binding(mut s: Scan) -> BindingCfg fails { Bad } {
+    open_struct(mut s, "BindingCfg", 8)?
+    let inside = try binding_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn binding_inside(mut s: Scan) -> BindingCfg fails { Bad } {
+    let out = BindingCfg {}
+    let seen: u64 = 0
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        if k == "port" {
+            once(mut seen, 0, k)?
+            colon(mut s)?
+            out.port = value(mut s)?
+        } else if k == "kind" {
+            once(mut seen, 1, k)?
+            colon(mut s)?
+            out.kind = text(mut s)?
+        } else if k == "channel" {
+            once(mut seen, 2, k)?
+            colon(mut s)?
+            out.channel = byte(mut s)?
+        } else if k == "cc" {
+            once(mut seen, 3, k)?
+            colon(mut s)?
+            out.cc = byte(mut s)?
+        } else if k == "log" {
+            once(mut seen, 4, k)?
+            colon(mut s)?
+            out.log = flag(mut s)?
+        } else if k == "invert" {
+            once(mut seen, 5, k)?
+            colon(mut s)?
+            out.invert = flag(mut s)?
+        } else if k == "hook" {
+            once(mut seen, 6, k)?
+            colon(mut s)?
+            out.hook = flag(mut s)?
+        } else if k == "latch" {
+            once(mut seen, 7, k)?
+            colon(mut s)?
+            out.latch = flag(mut s)?
+        } else {
+            colon(mut s)?
+            skip(mut s)?
+        }
+    }
+    if seen & 1 == 0 { fail missing("port") }
+    if seen & 2 == 0 { fail missing("kind") }
+    if seen & 4 == 0 { fail missing("channel") }
+    if seen & 8 == 0 { fail missing("cc") }
+    out
+}
+
+priv fn slot(mut s: Scan) -> SlotCfg fails { Bad } {
+    open_struct(mut s, "SlotCfg", 5)?
+    let inside = try slot_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn slot_inside(mut s: Scan) -> SlotCfg fails { Bad } {
+    let out = SlotCfg {}
+    let seen: u64 = 0
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        if k == "uri" {
+            once(mut seen, 0, k)?
+            colon(mut s)?
+            out.uri = text(mut s)?
+        } else if k == "label" {
+            once(mut seen, 1, k)?
+            colon(mut s)?
+            out.label = text(mut s)?
+        } else if k == "activated" {
+            once(mut seen, 2, k)?
+            colon(mut s)?
+            out.activated = flag(mut s)?
+        } else if k == "params" {
+            once(mut seen, 3, k)?
+            colon(mut s)?
+            out.params = params(mut s)?
+        } else if k == "bindings" {
+            once(mut seen, 4, k)?
+            colon(mut s)?
+            out.bindings = bindings(mut s)?
+        } else {
+            colon(mut s)?
+            skip(mut s)?
+        }
+    }
+    if seen & 1 == 0 { fail missing("uri") }
+    if seen & 2 == 0 { fail missing("label") }
+    if seen & 4 == 0 { fail missing("activated") }
+    out
+}
+
+priv fn instance(mut s: Scan) -> InstanceCfg fails { Bad } {
+    open_struct(mut s, "InstanceCfg", 8)?
+    let inside = try instance_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn instance_inside(mut s: Scan) -> InstanceCfg fails { Bad } {
+    let out = InstanceCfg {}
+    let seen: u64 = 0
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        if k == "name" {
+            once(mut seen, 0, k)?
+            colon(mut s)?
+            out.name = text(mut s)?
+        } else if k == "role" {
+            once(mut seen, 1, k)?
+            colon(mut s)?
+            out.role = role(mut s)?
+        } else if k == "channel" {
+            once(mut seen, 2, k)?
+            colon(mut s)?
+            out.channel = byte(mut s)?
+        } else if k == "tail_channel" {
+            once(mut seen, 3, k)?
+            colon(mut s)?
+            out.tail_channel = byte(mut s)?
+        } else if k == "state" {
+            once(mut seen, 4, k)?
+            colon(mut s)?
+            out.state = text(mut s)?
+        } else if k == "tails" {
+            once(mut seen, 5, k)?
+            colon(mut s)?
+            out.tails = tails(mut s)?
+        } else if k == "pre" {
+            once(mut seen, 6, k)?
+            colon(mut s)?
+            out.pre = slots(mut s)?
+        } else if k == "post" {
+            once(mut seen, 7, k)?
+            colon(mut s)?
+            out.post = slots(mut s)?
+        } else {
+            colon(mut s)?
+            skip(mut s)?
+        }
+    }
+    if seen & 1 == 0 { fail missing("name") }
+    if seen & 2 == 0 { fail missing("role") }
+    if seen & 4 == 0 { fail missing("channel") }
+    if seen & 8 == 0 { fail missing("tail_channel") }
+    if seen & 16 == 0 { fail missing("state") }
+    out
+}
+
+priv fn config(mut s: Scan) -> Config fails { Bad } {
+    open_struct(mut s, "Config", 12)?
+    let inside = try config_inside(mut s)
+    leave(mut s, move inside, false)?
+}
+
+priv fn config_inside(mut s: Scan) -> Config fails { Bad } {
+    let out = Config {}
+    let seen: u64 = 0
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        if k == "plugin" {
+            once(mut seen, 0, k)?
+            colon(mut s)?
+            out.plugin = text(mut s)?
+        } else if k == "guitar_port" {
+            once(mut seen, 1, k)?
+            colon(mut s)?
+            out.guitar_port = text(mut s)?
+        } else if k == "guitar_ports" {
+            once(mut seen, 2, k)?
+            colon(mut s)?
+            out.guitar_ports = texts(mut s)?
+        } else if k == "out_ports" {
+            once(mut seen, 3, k)?
+            colon(mut s)?
+            out.out_ports = two_texts(mut s)?
+        } else if k == "seq_client" {
+            once(mut seen, 4, k)?
+            colon(mut s)?
+            out.seq_client = text(mut s)?
+        } else if k == "record_dir" {
+            once(mut seen, 5, k)?
+            colon(mut s)?
+            out.record_dir = if nothing(mut s)? { .None } else { .Some(text(mut s)?) }
+        } else if k == "ccs" {
+            once(mut seen, 6, k)?
+            colon(mut s)?
+            out.ccs = ccs(mut s)?
+        } else if k == "front" {
+            once(mut seen, 7, k)?
+            colon(mut s)?
+            out.front = slots(mut s)?
+        } else if k == "instances" {
+            once(mut seen, 8, k)?
+            colon(mut s)?
+            out.instances = instances(mut s)?
+        } else if k == "downshift" {
+            once(mut seen, 9, k)?
+            colon(mut s)?
+            out.downshift = downshift(mut s)?
+        } else if k == "bus" {
+            once(mut seen, 10, k)?
+            colon(mut s)?
+            out.bus = slots(mut s)?
+        } else if k == "fx" {
+            once(mut seen, 11, k)?
+            colon(mut s)?
+            out.fx = if nothing(mut s)? { .None } else { .Some(value(mut s)?) }
+        } else {
+            colon(mut s)?
+            skip(mut s)?
+        }
+    }
+    if seen & 1 == 0 { fail missing("plugin") }
+    if seen & 2 == 0 { fail missing("guitar_port") }
+    if seen & 8 == 0 { fail missing("out_ports") }
+    if seen & 64 == 0 { fail missing("ccs") }
+    if seen & 256 == 0 { fail missing("instances") }
+    out
+}
+
+pub fn Config.parse(json: str) -> Config fails { Bad } {
+    let s = scan(json)
+    let c = config(mut s)?
+    if gap(mut s) != END { fail ahead(s, "trailing characters") }
+    c
+}
+
+/// Why the config can't be used, as rigd prints it.
+pub struct Unusable { why: str }
+
+pub fn Config.load(path: str) -> Config needs { std.sys.Fs } fails { Unusable } {
+    let json = try { std.sys.Fs.read_text(path)? } catch { _ => fail Unusable { why: "reading $path" } }
+    try { Config.parse(json)? } catch { e => fail Unusable { why: "parsing $path: ${e.text()}" } }
+}
+
+/// The guitar ports to try, in order: `guitar_ports`, else the one `guitar_port` (older configs).
+pub fn Config.guitar_candidates(c: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in c.guitar_ports { if !p.is_empty() && !out.contains(p) { out.push(p.clone()) } }
+    if !c.guitar_port.is_empty() && !out.contains(c.guitar_port) { out.push(c.guitar_port.clone()) }
+    out
+}
