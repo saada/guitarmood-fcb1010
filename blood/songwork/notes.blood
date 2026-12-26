@@ -1,0 +1,227 @@
+/// Notes' side: the Section being practiced with its tab, its corrections and its marks, on the same files as notes.py and tabs.py.
+namespace songwork
+
+/// Practice's Section, and the song it's from.
+priv fn Place.current(p: Place) -> (learning.sections.Section, str) needs { std.sys.Fs } fails { Refused } {
+    let s = learning.sections.load(p.section) catch { learning.sections.SectionError { message } => fail Refused { why: message } }
+    s.id = learning.sections.id_of(s, p.section)
+    let song = learning.files.stem(s.record)
+    (s, song)
+}
+
+/// The rows of a CSV text by its headings.
+priv fn rows(csv: str) -> Vec<Map<str, str>> {
+    let all: Vec<Vec<str>> = []
+    for line in csv.lines() {
+        let row: Vec<str> = []
+        let cell = ""
+        let quoted = false
+        for c in line.chars() {
+            if c == '"' { quoted = !quoted } else if c == ',' && !quoted { row.push(std.mem.take(mut cell)) } else { std.text.push_scalar(mut cell, c) }
+        }
+        row.push(cell)
+        all.push(row)
+    }
+    let out: Vec<Map<str, str>> = []
+    for i in 1..all.len() {
+        let m: Map<str, str> = Map.new()
+        for k in 0..std.num.min(all[0].len(), all[i].len()) { m.insert(all[0][k].clone(), all[i][k].clone()) }
+        out.push(m)
+    }
+    out
+}
+
+/// The song's row in rigs/songs.csv: the same title, else the longest one of 12 letters or more inside the song's name.
+priv fn Place.row(p: Place, song: str) -> Option<tabs.SongRow> needs { std.sys.Fs } {
+    let csv = (try std.sys.Fs.read_text("${p.repo}/rigs/songs.csv")).ok()?
+    let me = pedal.title_key(song.replace("-", " ").replace("_", " "))
+    let best: Option<tabs.SongRow> = .None
+    let long: u64 = 0
+    for r in rows(csv) {
+        let title = r.lookup("song") ?? ""
+        let key = pedal.title_key(title)
+        let row = tabs.SongRow { song: title, tuning: r.lookup("tuning") ?? "", record_st: std.num.parse_i64((r.lookup("record_st") ?? "").replace("+", "")) ?? 0 }
+        if key == me { return .Some(row) }
+        if key.len() >= 12 && " $me ".contains(" $key ") && key.len() > long {
+            long = key.len()
+            best = .Some(row)
+        }
+    }
+    best
+}
+
+@derive(std.Json)
+struct LoopOf { first: i64, last: i64 }
+
+/// Everything Notes shows, read again.
+pub fn Place.notes_now(p: Place, part: str) -> Vec<filming.py.Pair> needs { std.sys.Host } fails { Refused, tabs.Error, std.sys.IoError } {
+    let (s, song) = p.current()?
+    let sound = learning.sections.sound(s, p.section)
+    let pitch = sound.int_at("pitch_st")
+    let from = (s.first_note ?? s.cue) - learning.notes_screen.LEAD
+    let tab = tabs.load(song)
+    let st = tabs.settings(song)
+    let tuning = tabs.song_tuning(if tab is .Some(t) { Option.Some(t.tab.tuning.clone()) } else { Option.None }, st.tuning ?? "", p.row(song))
+    let plan = tabs.as_recorded(tuning.strings, tabs.owner()) ?? tabs.Plan { offset: 0, shift: 0, retune: [], unused: [] }
+    let mode = st.mode ?? ""
+    if mode == "" { mode = if tab.is_some() { "recorded" } else { tabs.fitting_mode(plan, pitch) } }
+    if mode == "" { mode = "mine" }
+    let c = tabs.corrections(song)?
+    let heard = tabs.heard_notes(song)
+    let notes: Option<tabs.SectionNotes> = .None
+    if tab is .Some(t) {
+        if t.align is .Some(al) { notes = .Some(tabs.tab_notes(t.tab, al, from, s.end, c, mode == "mine", tuning, plan)) }
+    } else if !heard.is_empty() {
+        let top = (if part == "" { learning.notes_screen.default_part(s.name) } else { part }) == "top"
+        notes = .Some(tabs.auto_notes(heard, from, s.end, c, top, mode, tuning, plan))
+    }
+    let grid = learning.grid.cached(s, learning.grid.folder_of(p.section))
+    let bars: Vec<f64> = []
+    if grid is .Some(g) { for b in learning.practice.bars(g.downbeats, s.span()) { bars.push(learning.num.round_to(b, 3)) } }
+    let state = learning.practice_state.load(p.section)
+    let loop_bars: Option<learning.progress.LoopBars> = if state.get("loops") is .Some(l) && l.get(s.key()) is .Some(x) { x.pair() } else { .None }
+    let verified: Vec<bool> = []
+    for b in bars { verified.push(tabs.is_verified(c, b)) }
+    let view = learning.notes_screen.View {
+        song: song.clone(), id: s.id.clone() ?? "", name: s.name.clone(), to: s.end, speed: learning.practicing.saved_speed(state, s.key()), bars: bars.clone(), loop_bars, verified,
+        notes: if notes is .Some(n) { Option.Some(n.notes.clone()) } else { Option.None }, shown: if notes is .Some(n) { n.shown.clone() } else { [] }, first: if notes is .Some(n) { n.first.to_i64() } else { 1 },
+        has_tab: tab.is_some(), from_tab: if notes is .Some(n) { n.source == "file" } else { false }, stem: learning.files.is_file("${tabs.stems_dir(song)}/guitar.flac"), transcribed: !heard.is_empty(),
+    }
+    let out: Vec<filming.py.Pair> = [
+        field("view", filming.py.parse(std.json.encode(view)) ?? .Null), field("notes", if notes is .Some(n) { filming.py.parse(std.json.encode(n)) ?? .Null } else { .Null }),
+        field("beats", .List(if grid is .Some(g) { [filming.py.Val.Num(x) for x in g.beats] } else { [] })), field("grid", .Bool(grid.is_some())),
+        field("tuning", words(tuning.name)), field("differs", .Bool(tuning.strings != tabs.owner() && tuning.source != "assumed")), field("mode", words(mode)), field("shift", .Int(plan.shift)), field("pitch", .Int(pitch ?? 0)),
+    ]
+    let passes: Vec<filming.py.Val> = []
+    for r in learning.notes_files.load(learning.notes_files.folder_of(p.section, s.name)) { passes.push(filming.py.parse(std.json.encode(r)) ?? .Null) }
+    out.push(field("passes", .List(passes)))
+    if tab is .Some(t) {
+        out.push(field("file", words(t.tab.file)))
+        out.push(field("track", words(t.tab.track_name)))
+        if t.align is .Some(al) {
+            out.push(field("error_ms", filming.py.opt_num(al.error_ms)))
+            out.push(field("found", filming.py.opt_num(al.found)))
+        }
+    }
+    out
+}
+
+/// One of the tab's own commands, and its last line.
+fn Place.notes(mut p: Place, name: str, x: filming.py.Val) -> Vec<filming.py.Pair> needs { std.sys.Host } fails { Refused, filming.files.Refused, tabs.Error, std.sys.IoError } {
+    let song = x.text_at("song")
+    let dir = tabs.stems_dir(song)
+    match name {
+        "notes" => p.notes_now(x.text_at("part"))?,
+        // the change comes as learning.notes_screen's Correction, and is made on the corrections as they are now
+        "notes-correct" => {
+            let c = tabs.corrections(song)?
+            let e = x.at("edit") ?? .Null
+            let change: learning.notes_screen.Correction = if e.at("bar") is .Some(_) { .Verify { bar: e.num_at("bar") ?? 0.0, yes: e.truth_at("yes") } } else if e.at("t") is .Some(_) {
+                .Add { t: e.num_at("t") ?? 0.0, string: e.int_at("string") ?? 1, fret: e.int_at("fret") ?? 0, midi: e.int_at("midi") ?? 0 }
+            } else {
+                .Edit { id: e.text_at("id"), edit: tabs.Edit { del: if e.truth_at("del") { Option.Some(true) } else { Option.None }, string: e.int_at("string"), fret: e.int_at("fret"), tech: if e.at("tech") is .Some(_) { Option.Some(e.text_at("tech")) } else { Option.None }, midi: e.int_at("midi") } }
+            }
+            let gone = false
+            let added = learning.notes_screen.correct(mut c, change) catch { _ => {
+                gone = true
+                ""
+            } }
+            if !gone {
+                keep("tab", x.text_at("title"), ["$dir/notes.corrections.json"], "")
+                tabs.save_corrections(song, c)?
+            }
+            [field("gone", .Bool(gone)), field("added", words(added))]
+        }
+        "notes-loop" => {
+            let (s, _) = p.current()?
+            let state = learning.practice_state.load(p.section)
+            let w = x.text_at("word").split("-")
+            let two: (i64, i64) = if w.len() == 2 { (std.num.parse_i64(w[0]) ?? -1, std.num.parse_i64(w[1]) ?? -1) } else { (-1, -1) }
+            if two.0 < 0 { learning.practice_state.forget(mut state, "loops", s.key()) } else {
+                learning.practice_state.remember(mut state, "loops", s.key(), learning.json.pair_of(learning.progress.LoopBars { first: two.0, last: two.1 }))
+            }
+            learning.practice_state.save(p.section, state)?
+            []
+        }
+        "notes-set" => {
+            let st = tabs.settings(song)
+            if x.text_at("name") == "mode" { st.mode = .Some(x.text_at("word")) } else { st.tuning = .Some(x.text_at("word")) }
+            tabs.save_settings(song, st)?
+            []
+        }
+        "notes-move" => {
+            let by = x.int_at("by") ?? 0
+            let st = tabs.nudge(song, by.to_f64() / 1000.0)?
+            [field("by", .Int(by)), field("total", .Num(st.nudge ?? 0.0))]
+        }
+        "notes-remove" => {
+            tabs.remove(song)?
+            []
+        }
+        "notes-history" => {
+            let files: Vec<str> = ["$dir/tab.json"]
+            if x.truth_at("settings") { files.push("$dir/tab.settings.json") }
+            keep("tab", x.text_at("title"), files, "")
+            []
+        }
+        "notes-hear" => {
+            let _ = listen.transcribe(song, false)?
+            []
+        }
+        "notes-realign" => {
+            if tabs.load(song) is .Some(t) && t.align is .Some(al) && al.method == "tempo" { let _ = tabs.realign(song)? }
+            []
+        }
+        "tab" | "tab-import" => {
+            // Studio keeps the best track straight away; Notes says which
+            let track = x.int_at("track")
+            let t = tabs.import_file(song, x.text_at("path"), track)?
+            let .Some(a) = t.align else { fail Refused { why: "the tab couldn't be laid on the song" } }
+            [field("track_name", words(t.tab.track_name)), field("track", .Int(t.tab.track.to_i64())), field("tuning", words(tabs.tuning_name(t.tab.tuning))), field("played", .Int(a.bars.len().to_i64())), field("error_ms", filming.py.opt_num(a.error_ms)), field("found", filming.py.opt_num(a.found))]
+        }
+        "tab-tracks" => {
+            let path = tabs.expand(x.text_at("path"))
+            let score = tabs.read(tabs.file_name(path), std.sys.Fs.read(path)?)?
+            let all = tabs.summary(score)
+            let some = false
+            for t in all { some = some || t.notes > 0 }
+            let pick: i64 = if some { tabs.pick_track(score, .None, "")?.to_i64() } else { 0 }
+            [field("title", words(score.title)), field("tracks", filming.py.parse(std.json.encode(all)) ?? .Null), field("pick", .Int(pick)), field("keep", words(tabs.settings(song).track_name ?? ""))]
+        }
+        "notes-listen" => {
+            // the bar as a plucked string, half a second of quiet, then the record's own guitar, each as loud as the other
+            let (from, to) = (x.num_at("from") ?? 0.0, x.num_at("to") ?? 0.0)
+            let now = p.notes_now("")?
+            let notes: Vec<tabs.TabNote> = []
+            for f in now { if f.key == "notes" { if (try std.json.decode<tabs.SectionNotes>(filming.py.dumps(f.val))).ok() is .Some(n) { for y in n.notes { if y.string != 0 { notes.push(y.clone()) } } } } }
+            let out: Vec<f64> = []
+            for v in listen.synth(notes, from, to, CLIP_RATE) { out.push(v.to_f64()) }
+            for _ in 0..CLIP_RATE / 2 { out.push(0.0) }
+            let lag = tabs.stem_lag(song)?
+            let guitar = stretch("$dir/guitar.flac", std.f64.max(0.0, from + lag), to - from)?
+            let most = 0.0
+            for v in guitar { most = std.f64.max(most, v.abs()) }
+            for v in guitar { out.push(v / (if most > 0.0 { most } else { 1.0 }) * 0.5) }
+            let whole: Vec<i16> = []
+            for v in out { whole.push((std.f64.min(1.0, std.f64.max(-1.0, v)) * 32767.0).to_i16()) }
+            let path = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/guitarmood-listen.wav"
+            std.sys.Fs.write_atomic(path, listen.wav(whole, CLIP_RATE))?
+            [field("path", words(path)), field("speed", x.at("speed") ?? .Num(1.0))]
+        }
+        _ => fail Refused { why: "nothing does “$name”" },
+    }
+}
+
+const CLIP_RATE: u64 = 48000
+
+priv fn stretch(path: str, from: f64, long: f64) -> Vec<f64> needs { std.sys.Process } fails { Refused, std.sys.IoError } {
+    let got = std.sys.run_bytes(std.sys.argv_command(["ffmpeg", "-nostdin", "-v", "error", "-ss", learning.num.fixed(from, 3), "-t", learning.num.fixed(long, 3), "-i", path.clone(), "-ac", "1", "-ar", "$CLIP_RATE", "-f", "f32le", "-"]), 200_000_000)?
+    if !(got.status is .Code(0)) { fail Refused { why: "the song's guitar can't be read" } }
+    let out: Vec<f64> = []
+    for i in 0..got.stdout.len() / 4 {
+        let bits: u32 = 0
+        for j in 0..4 { bits = bits * 256 + got.stdout[4 * i + 3 - j].to_u32() }
+        out.push(std.f32.from_bits(bits).to_f64())
+    }
+    out
+}

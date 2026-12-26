@@ -1,0 +1,70 @@
+/// Ask Claude's jobs (suggest.py): a folder each, with the command running beside the app and outliving it.
+namespace songwork
+
+priv fn jobs() -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("GUITARMOOD_SUGGEST_DIR") ?? "~/.cache/guitarmood/suggest") }
+priv fn text_of(path: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() }
+
+priv fn folder(id: str) -> Option<applogic.suggest.Folder> needs { std.sys.Env, std.sys.Fs } {
+    let d = "${jobs()}/$id"
+    let job = text_of("$d/job.json")?
+    let pid = if filming.py.parse(job) is .Some(j) { j.int_at("pid") ?? 0 } else { 0 }
+    .Some(applogic.suggest.Folder {
+        job, result: text_of("$d/result.json"), events: text_of("$d/events.jsonl"), stderr: text_of("$d/stderr.log"),
+        alive: pid > 0 && applogic.suggest.still_runs(text_of("/proc/$pid/stat")),
+    })
+}
+
+/// The song's newest job as Studio shows it, or nothing.
+pub fn Place.asked(p: Place, song: str) -> filming.py.Val needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let _ = p
+    if song == "" { return .Null }
+    let all: Vec<applogic.suggest.Listed> = []
+    for e in std.sys.Fs.list(jobs()) ?? [] { if text_of("${jobs()}/${e.name}/job.json") is .Some(job) { all.push(applogic.suggest.Listed { id: e.name.clone(), job }) } }
+    let .Some(id) = applogic.suggest.latest(all, song) else { return .Null }
+    let .Some(f) = folder(id) else { return .Null }
+    let .Some(s) = applogic.suggest.status(f, listen.seconds_now()) else { return .Null }
+    let log: Vec<str> = []
+    for l in rigapp.vibe.event_lines(f.events ?? "", 6) { log.push(l.text.clone()) }
+    filming.desk.ask_val(filming.py.parse(std.json.encode(s)) ?? .Null, log)
+}
+
+pub fn Place.ask(mut p: Place, song: str, part: str) needs { std.sys.Host } fails { Refused, filming.files.Refused, std.sys.IoError } {
+    let record = filming.files.record_path(p.at, song)?
+    let t = p.tags_of(record)
+    let saved: Vec<applogic.suggest.Saved> = []
+    for s in learning.sections.library(p.section) { if s.record == record { saved.push(applogic.suggest.Saved { name: s.name.clone(), first_note: s.first_note ?? s.cue, end: s.end }) } }
+    let model = std.sys.Env.var("GUITARMOOD_SUGGEST_MODEL") ?? std.sys.Env.var("GUITARMOOD_VIBE_MODEL") ?? "claude-opus-5-6"
+    let c = std.sys.argv_command(["date", "+%Y%m%d-%H%M%S"])
+    c.stdout = .Capture
+    let at = std.sys.Process.run_status(c)?.stdout.trim().clone()
+    let s = applogic.suggest.start(applogic.suggest.Song { id: song.clone(), title: t.text_at("title"), artist: t.text_at("artist"), seconds: t.num_at("duration") ?? 0.0, record, sections: saved }, part, at,
+        applogic.suggest.Places { jobs: jobs(), repo: p.repo.clone(), model: model.clone() }, on_path("claude")) catch { applogic.suggest.Refused { why } => fail Refused { why } }
+    std.sys.Fs.make_dir_all(s.folder)?
+    let cmd = std.sys.argv_command(s.args)
+    std.sys.in_dir(mut cmd, s.folder)
+    // a session of its own: it goes on when the app closes, and Cancel can end all it started
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: "${s.folder}/events.jsonl" }, stderr: .File { path: "${s.folder}/stderr.log" }, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, how)?
+    let pid = child.pid()
+    match move child.detach() {
+        .Ok(_) => {}
+        .Err(std.sys.IoDetachError { child: stuck, error: _ }) => {
+            stuck.abort()
+            fail Refused { why: "Claude Code didn't start" }
+        }
+    }
+    std.sys.Fs.write_atomic("${s.folder}/job.json", std.bytes.of_str(applogic.suggest.job_json(s, model, listen.seconds_now(), pid.to_u64())))?
+}
+
+priv fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    for d in (std.sys.Env.var("PATH") ?? "").split(":") { if learning.files.is_file("$d/$program") { return true } }
+    false
+}
+
+pub fn Place.cancel_ask(p: Place, id: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let _ = p
+    let .Some(f) = folder(id) else { return }
+    let .Some(c) = applogic.suggest.cancel(f) else { return }
+    if c.stop is .Some(pid) { let _ = std.sys.Process.run_status(std.sys.argv_command(["kill", "-TERM", "--", "-$pid"]))? }
+    std.sys.Fs.write_atomic("${jobs()}/$id/job.json", std.bytes.of_str(c.job))?
+}
