@@ -65,6 +65,12 @@ priv fn GigRoom.zone(r: GigRoom) -> i64 { if r.packet is .Some(p) { p.zone_s } e
 /// The player's socket, beside rigd's.
 priv fn GigRoom.socket(r: GigRoom, here: Here) -> str { "${std.path.parent(here.state) ?? "/tmp"}/fcb-gig-${r.plays}.sock" }
 
+/// A song is on, or about to be. One that's paused is silent.
+fn GigRoom.sounds(r: GigRoom) -> bool { if r.page is .Some(g) { g.s.phase is .Loading | .CountIn | .Playing } else { false } }
+
+/// Something else plays now: the song waits, and one that hasn't begun won't.
+fn GigRoom.hush(mut r: GigRoom, here: Here) -> Vec<Act> { r.say_to(if r.page is .Some(g) && g.s.phase is .Loading { .Quit } else { .Pause }, here) }
+
 // ---------------------------------------------------------------- what's kept
 
 /// The records in records.json. One that can't be read is left out here and stays in the file.
@@ -140,7 +146,8 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             if r.page is .Some(g) { r.keep_records(g.s.records.clone()) }
             r.save(here)
         }
-        .StopLearn => [.StopPractice],
+        // one_plays.blood has stopped it
+        .StopLearn => [],
         .Load { song, .. } => {
             r.writes = ""
             r.unwritten = ""
@@ -229,7 +236,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
 }
 
 /// One short sound, into the interface the rig plays through.
-priv fn one_sound(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
+fn one_sound(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
 
 priv fn GigRoom.load(mut r: GigRoom, song: str, here: Here) -> Act {
     r.loads += 1

@@ -1,0 +1,165 @@
+namespace app
+
+/// What a list of work ends, tells and starts, in words.
+priv fn words_of(all: Vec<Work>) -> str {
+    let out: Vec<str> = []
+    for w in all {
+        match w {
+            .Runner { ask } => match ask {
+                .End { id } => out.push("end $id"),
+                .Tell { id, text } => out.push("tell $id ${text.trim()}"),
+                .KeepAs { id, .. } => out.push("start $id"),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    std.text.join(out, "; ")
+}
+
+priv fn playback() -> learning.player.Playback { learning.player.Playback { record: "/a.wav", cue: 0.0, end: 9.0, looped: false } }
+
+/// Everything that plays, by name.
+const ALL_PLAY: [str; 8] = ["practice", "metronome", "gig", "games", "studio", "notes", "vibe", "takes"]
+
+/// A window whose pages are all real and still.
+priv fn still_screen() -> Screen {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here = Here { home: "/h", config: "/h/c", state: "/run/x/state.json", repo: "/repo", me: "gm", rig: true, engine: "live", now: 10.0 }
+    s.rooms.studio.live = true
+    s.rooms.studio.page = .Some(screens.songs.Studio { s: filming.desk.State {}, home: "/h" })
+    s.rooms.notes.page = .Some(screens.songs.made_notes(true))
+    s.rooms.vibe.live = true
+    s.rooms.vibe.page = .Some(screens.rig.Vibe {})
+    s.rooms.takes.live = true
+    s.rooms.takes.page = .Some(screens.film.Takes { desk: filming.takes.State {} })
+    s.rooms.learn.click = .Some(learning.metronome.State.new(learning.json.dict()))
+    s
+}
+
+/// Starts one of them as its own page or the pedal does.
+priv fn starts(mut s: Screen, what: str) -> Vec<Work> {
+    match what {
+        "practice" => {
+            let out = s.act(.Practice, s.rooms.learn.ask(.Play, s.here))
+            for w in s.tell(.Practice, .Started { key: "practice1" }) { out.push(w.clone()) }
+            for w in s.tell(.Practice, .Line { key: "practice1", text: "{\"on\": true}" }) { out.push(w.clone()) }
+            out
+        }
+        "metronome" => s.act(.Practice, s.rooms.learn.on_metronome(.Click, s.here)),
+        "gig" => {
+            let (r, o, h) = started(true)
+            o.add(r.on(.Do(.Start), h))
+            counted(mut r, mut o, h)
+            s.rooms.gig = move r
+            s.act(.Gig, [])
+        }
+        "games" => {
+            s.rooms.games.page = .Some(screens.play.made_games(.Pocket))
+            s.rooms.games.plays = 1
+            s.rooms.games.click = .Plays
+            s.act(.Games, [])
+        }
+        "studio" => s.act(.Studio, s.rooms.studio.player.start(playback(), s.here)),
+        "notes" => s.act(.Notes, s.rooms.notes.player.start(playback(), s.here)),
+        "vibe" => s.act(.Vibe, s.rooms.vibe.player.start(playback(), s.here)),
+        "takes" => s.act(.Takes, s.rooms.takes.on(.Do(.Mixed { dir: "/t", wav: "/t/mix.wav", error: "" }), s.here)),
+        _ => s.tell(.Filming, .Router("event 9,3|shorts press hear-last")),
+    }
+}
+
+/// How each of them is stopped, in the words of `words_of`.
+priv fn ends_with(what: str) -> str {
+    match what {
+        "practice" => "tell practice/practice1 stop",
+        "metronome" => "end practice/click1",
+        "gig" => "\"pause\", true",
+        "games" => "end games/player1",
+        "takes" => "end takes/play1",
+        "last" => "end filming/last take",
+        _ => "end $what/play1",
+    }
+}
+
+test "one thing plays at a time: whatever starts stops whatever played" {
+    let all: Vec<str> = ALL_PLAY.to_vec()
+    all.push("last")
+    let two: Vec<str> = []
+    for a in all { for b in all {
+        // Practice brings its own click, and follows it
+        if a == b || (a == "practice" || a == "metronome") && (b == "practice" || b == "metronome") { continue }
+        let s = still_screen()
+        let _ = starts(mut s, a)
+        let did = words_of(starts(mut s, b))
+        if !did.contains(ends_with(a)) { two.push("$b over $a") }
+    } }
+    provide { std.sys.Host } { for x in two { std.sys.Stdio.eprintln("both play: $x") } }
+    assert two.is_empty()
+}
+
+test "what stops goes before what starts, and whoever plays alone is left in peace" {
+    let s = still_screen()
+    let first = words_of(starts(mut s, "studio"))
+    assert first == "start studio/play1"
+    let did = words_of(starts(mut s, "vibe"))
+    assert did == "end studio/play1; start vibe/play1"
+    // another part of the same page is its own business, and a line of news starts nothing
+    assert words_of(s.act(.Vibe, [])) == ""
+    // Practice's own click goes with it
+    let t = still_screen()
+    let _ = starts(mut t, "metronome")
+    let both = words_of(starts(mut t, "practice"))
+    assert !both.contains("end practice/click1") && !both.contains("practice1 stop")
+}
+
+test "nothing cuts a Take that records: what starts meanwhile stops again, and the owner is told" {
+    for state in ["starting", "recording"] { for x in ALL_PLAY {
+        let s = still_screen()
+        s.rooms.filming.one = OneTake { state: state.clone() }
+        let _ = s.act(.Filming, [])
+        let did = words_of(starts(mut s, x))
+        assert did.contains(ends_with(x)) && !did.contains("filming/")
+        assert s.toast == "A Take is recording: end it first"
+        assert s.rooms.filming.one.state == state
+    } }
+    // and the Take itself stops what played
+    for x in ALL_PLAY {
+        let s = still_screen()
+        let _ = starts(mut s, x)
+        s.rooms.filming.one = OneTake { state: "starting" }
+        assert words_of(s.act(.Filming, [])).contains(ends_with(x))
+    }
+    // one that waits to be kept is silent
+    let s = still_screen()
+    s.rooms.filming.one = OneTake { state: "pending" }
+    let _ = s.act(.Filming, [])
+    assert words_of(starts(mut s, "studio")) == "start studio/play1"
+}
+
+test "Practice pressed and at once something else: Practice's late word doesn't stop the other" {
+    let s = still_screen()
+    let _ = s.act(.Practice, s.rooms.learn.ask(.Play, s.here))
+    let _ = starts(mut s, "studio")
+    assert words_of(s.tell(.Practice, .Started { key: "practice1" })) == "tell practice/practice1 go; tell practice/practice1 stop"
+    assert !words_of(s.tell(.Practice, .Line { key: "practice1", text: "{\"on\": true}" })).contains("studio")
+    let _ = s.tell(.Practice, .Line { key: "practice1", text: "{\"on\": false}" })
+    assert s.rooms.studio.player.on
+    // pressed again, it's Practice's turn
+    assert words_of(s.act(.Practice, s.rooms.learn.ask(.Play, s.here))) == "end studio/play1; tell practice/practice1 go"
+}
+
+test "a Take whose sound was still being mixed isn't played over what began meanwhile" {
+    let s = still_screen()
+    let _ = s.act(.Takes, s.rooms.takes.on(.Do(.Hear { dir: "/t" }), s.here))
+    let _ = starts(mut s, "studio")
+    let late = s.tell(.Takes, .Line { key: "mix|/t", text: "{\"do\": \"mix\", \"about\": \"/t\", \"wav\": \"/t/mix.wav\"}" })
+    assert words_of(late) == "" && s.rooms.studio.player.on
+}
+
+test "the phone's Practice button stops a song in Gig, which then waits" {
+    let s = still_screen()
+    let _ = starts(mut s, "gig")
+    let did = words_of(s.act(.Phone, [.Shorts { action: "play", arg: "" }]))
+    assert did.contains("\"pause\", true")
+    assert s.rooms.gig.page is .Some(g) && g.s.phase is .Paused
+}

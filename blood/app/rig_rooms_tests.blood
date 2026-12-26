@@ -411,10 +411,10 @@ test "Vibe: a build is asked for with its words, watched, heard against the one 
     assert r.page is .Some(x) && x.log.is_empty() && x.jobs.len() == 1
     // both at -16 LUFS, and the other one goes on where this one was
     let first = r.on(.Do(.Hear { id: "a", which: "before" }), h)
-    assert first[0] is .StopPractice && first[1] is .Keep { argv, .. } && std.text.join(argv, " ").contains("volume=2") && !argv.contains("--loop-file=inf")
+    assert first[0] is .Keep { argv, .. } && std.text.join(argv, " ").contains("volume=2") && !argv.contains("--loop-file=inf")
     let _ = r.hear(line(r.player.key(), "3.5"), h)
     let other = r.on(.Do(.Hear { id: "a", which: "after" }), h)
-    assert other[0] is .End { .. } && other[2] is .Keep { argv, .. } && std.text.join(argv, " ").contains("3.5")
+    assert other[0] is .End { .. } && other[1] is .Keep { argv, .. } && std.text.join(argv, " ").contains("3.5")
     // a new one is a song, with no words of the preset that plays
     let _ = r.on(.Type("a glassy clean for the verse"), h)
     assert asks(r.on(.Build, h)) == "run start: vibe start /r song a glassy clean for the verse  "
@@ -559,14 +559,14 @@ test "an undone install starts the rig again on the checkout as it is now, and o
 test "only the installed app, in its user's own home and with no trial about it, may leave the laptop" {
     let entry = shell.install.entry("/opt/x/guitarmood window rig=1 repo=/r guard=/opt/x/guitarmood-guard")
     let me = "/opt/x/guitarmood"
-    assert why_inside(me, entry, "/home/made", "/home/made", []) == ""
-    assert why_inside(me, entry, "/tmp/scratch", "/home/made", []) != ""
-    assert why_inside(me, entry, "", "", []) != ""
-    assert why_inside("/tmp/build/guitarmood", entry, "/home/made", "/home/made", []) != ""
-    assert why_inside("x/guitarmood", entry, "/home/made", "/home/made", []) != ""
-    assert why_inside(me, "", "/home/made", "/home/made", []) != ""
-    assert why_inside(me, shell.install.entry(shell.install.python_launch("/u/uv", "/r/guitarmood")), "/home/made", "/home/made", []) != ""
-    assert why_inside(me, entry, "/home/made", "/home/made", ["TONE3000_NO_LIVE"]).starts_with("TONE3000_NO_LIVE is set")
+    assert filming.installed.why_inside(me, entry, "/home/made", "/home/made", []) == ""
+    assert filming.installed.why_inside(me, entry, "/tmp/scratch", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, entry, "", "", []) != ""
+    assert filming.installed.why_inside("/tmp/build/guitarmood", entry, "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside("x/guitarmood", entry, "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, "", "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, shell.install.entry(shell.install.python_launch("/u/uv", "/r/guitarmood")), "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, entry, "/home/made", "/home/made", ["TONE3000_NO_LIVE"]).starts_with("TONE3000_NO_LIVE is set")
 }
 
 test "an empty switch opens Vibe on that switch, and what's typed already stays" {

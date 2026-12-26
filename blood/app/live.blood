@@ -67,8 +67,6 @@ pub enum Act {
     Practice { section: str, bars: Option<(i64, i64)> }
     /// One of Practice's own presses, as the shell sends them: "plan" and "start".
     Shorts { action: str, arg: str }
-    /// Something else plays now.
-    StopPractice
     /// A Short in Takes: its preview, or the question before an upload over it.
     Short { dir: str, ask: bool }
     /// The rig rests, or plays again.

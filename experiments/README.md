@@ -8488,3 +8488,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   its end, and the app said once what happened. A Section of 33 s with the recorder there ran to its end, and a recording started by plain MMC was still going after 33 s.
 - **Late cycles.** The numbers after this change are in D146.
 - **Not measured.** 15 real minutes, a real interface. The Rust rigd and Qtractor as the host still record until the app opens.
+
+## D150 — A camera that hangs would stay on after GuitarMood closed: ffmpeg can't hear one SIGINT while it's stuck in a read
+
+- **Question.** Do the cameras' recorders and the phones' relays end with the program that started them, as the audio recorders do since D148?
+- **Method.** The real ffmpeg, a SIGINT each, in a network namespace of its own with made-up streams, and on a pipe that gives a little and then nothing, as a stuck camera would. Then
+  `blood/golden/app/recorders.py`, now also with the relays, a Take's camera, a phone's recorder and a camera's picture. The camera is a stand-in that ignores SIGINT.
+- **Result.** A relay that waits for its phone, one with its phone and one whose phone went quiet end in 1.0 to 1.6 s, and a phone's recorder with nothing coming in 0.1 s. On the stuck pipe ffmpeg
+  still ran after 8 s. In `recorders.py` 6 of 14 were left, by TERM and by KILL alike: both recorders and the relays. A picture's ffmpeg wasn't.
+- **Cause.** They got a SIGINT when their starter died, so that ffmpeg can close its file. The SIGKILL 3 s later came from the starter, which was gone.
+- **Fix.** `filming.child.beside` starts them through `timeout --signal=INT --kill-after=3 0`, which has no time limit, passes the SIGINT on and gives the SIGKILL itself. 0 of 14 are left, and on
+  the stuck pipe the real ffmpeg ended after 3.0 s.
+- **Not measured.** A real camera or phone. Whether a real camera's driver ever gets stuck like that isn't known. A starter killed in the millisecond before `setpriv` has run would still leave its recorder.

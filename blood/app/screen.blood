@@ -81,6 +81,8 @@ pub struct Screen {
     /// Work that hasn't answered, by id.
     pub waits: Vec<u64> = []
     pub closing: bool = false
+    /// Who plays, as `one_plays` saw it last.
+    heard: Vec<Room> = []
     next: u64 = 1
 }
 
@@ -355,7 +357,7 @@ priv fn Screen.owe(mut s: Screen, room: Room, key: str, timer: bool) -> u64 {
 }
 
 fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
-    let out: Vec<Work> = []
+    let (out, after) = s.one_plays(room)
     let name = room_name(room)
     for a in acts {
         if !s.here.film { if of_film(a) is .Some(key) {
@@ -420,13 +422,13 @@ fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
                 for w in s.act(.Takes, s.rooms.takes.on(.See { dir: dir.clone(), ask }, s.here)) { out.push(w.clone()) }
             }
             .Shorts { action, arg } => for w in s.act(.Practice, s.rooms.learn.shorts(action, arg, s.here)) { out.push(w.clone()) },
-            .StopPractice => for w in s.act(.Practice, s.rooms.learn.stop(s.here)) { out.push(w.clone()) },
             .Rig(m) => out.push(.Runner { ask: .Rig(m.clone()) }),
             .CloseApp => { s.closing = true }
             .Say(words) => out.push(s.say(words)),
             .NotYet(what) => out.push(s.not_yet(what)),
         }
     }
+    for w in after { out.push(w.clone()) }
     out
 }
 

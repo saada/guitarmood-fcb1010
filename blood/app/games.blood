@@ -166,6 +166,13 @@ priv fn GamesRoom.does(mut r: GamesRoom, d: applogic.games_screen.Effect, here: 
     }
 }
 
+/// Something else plays now: Pocket's round ends with its click.
+fn GamesRoom.hush(mut r: GamesRoom, here: Here) -> Vec<Act> {
+    let out = r.say_to(.Stop(r.time(here)), here)
+    for a in r.silence(here) { out.push(a.clone()) }
+    out
+}
+
 // ---------------------------------------------------------------- the ear
 
 priv fn GamesRoom.listen(mut r: GamesRoom, pitch: applogic.games_screen.Pitch, here: Here) -> Vec<Act> {

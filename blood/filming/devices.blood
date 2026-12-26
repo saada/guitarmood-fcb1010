@@ -1,0 +1,125 @@
+/// Which cameras are plugged in, from what the system says of them (`angles.py`'s `devices`): the names under /dev/v4l/by-id, `v4l2-ctl`'s
+/// list of a camera's sizes, and ALSA's list of cards. Nothing here asks: `filming.hands` does, and a test gives made-up answers.
+namespace filming.devices
+
+pub const FIRST: str = "-video-index0"
+
+priv fn above(a: (i64, i64, i64), b: (i64, i64, i64)) -> bool { a.0 * a.1 > b.0 * b.1 || a.0 * a.1 == b.0 * b.1 && a.2 > b.2 }
+
+pub struct Card { id: str, long: str }
+
+priv fn digits(s: str) -> str {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) >= '0' && s.byte(n) <= '9' { n += 1 }
+    s[0..n].clone()
+}
+
+priv fn all_digits(s: str) -> bool { !s.is_empty() && digits(s).len() == s.len() }
+
+/// A camera's MJPEG sizes, each with the most pictures a second it gives, largest first: "1920x1080@30".
+pub fn modes(told: str) -> Vec<str> {
+    let out: Vec<(i64, i64, i64)> = []
+    let mjpg = false
+    let size: Option<(i64, i64)> = .None
+    for line in told.lines() {
+        if line.contains("[") && line.contains("]: '") {
+            mjpg = line.contains("]: 'MJPG'")
+            size = .None
+            continue
+        }
+        if !mjpg { continue }
+        if line.contains("Size: Discrete ") {
+            let c = line.split_once("Size: Discrete ") ?? continue
+            let x = c.after.trim().split("x")
+            size = if x.len() == 2 { .Some((std.num.parse_i64(digits(x[0])) ?? 0, std.num.parse_i64(digits(x[1])) ?? 0)) } else { .None }
+            continue
+        }
+        let .Some((w, h)) = size else { continue }
+        let c = line.split_once(" fps)") ?? continue
+        let words = c.before.split("(")
+        let fps = filming.py.whole(std.num.parse_f64(words[words.len() - 1]) ?? 0.0)
+        let known = false
+        for m in mut out {
+            if m.0 == w && m.1 == h {
+                known = true
+                if fps > m.2 { m.2 = fps }
+            }
+        }
+        if !known { out.push((w, h, fps)) }
+    }
+    out.sort_by { a, b => if above(a, b) { .Less } else if above(b, a) { .Greater } else { .Equal } }
+    out.map { m => "${m.0}x${m.1}@${m.2}" }
+}
+
+/// "usb-046d_Logitech_BRIO_1234ABCD-video-index0" -> "Logitech BRIO".
+pub fn label(name: str) -> str {
+    let s = if name.ends_with(FIRST) { name[0..name.len() - FIRST.len()].clone() } else { name.clone() }
+    if s.starts_with("usb-") {
+        s = s[4..s.len()].clone()
+        let maker = s.len() > 5 && s.byte(4) == '_'
+        for i in 0..std.num.min(4, s.len()) { maker = maker && ((s.byte(i) >= '0' && s.byte(i) <= '9') || (s.byte(i) >= 'a' && s.byte(i) <= 'f')) }
+        if maker { s = s[5..s.len()].clone() }
+    }
+    // its serial number, or its version
+    let parts = s.split("_")
+    if parts.len() > 1 {
+        let end = parts[parts.len() - 1].clone()
+        let serial = end.len() >= 6
+        for i in 0..end.len() { serial = serial && ((end.byte(i) >= '0' && end.byte(i) <= '9') || (end.byte(i) >= 'A' && end.byte(i) <= 'F')) }
+        let dots = end.split(".")
+        let version = dots.len() > 1
+        for d in dots { version = version && all_digits(d) }
+        if serial || version { s = s[0..s.len() - end.len() - 1].clone() }
+    }
+    s.replace("_", " ").replace(" Inc ", " ").trim().clone()
+}
+
+/// ALSA's cards, from /proc/asound/cards.
+pub fn cards(told: str) -> Vec<Card> {
+    let out: Vec<Card> = []
+    for line in told.lines() {
+        let c = line.split_once("]: ") ?? continue
+        let open = c.before.split_once("[") ?? continue
+        if !all_digits(open.before.trim()) { continue }
+        let long = c.after.split_once(" - ") ?? continue
+        out.push(Card { id: open.after.trim().clone(), long: long.after.clone() })
+    }
+    out
+}
+
+/// The words that tell one maker's things from another's.
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for b in std.bytes.of_str("${filming.py.lower(s)} ") {
+        if b >= 'a' && b <= 'z' { now.push(std.text.from_utf8_slice([b]) ?? "") } else {
+            if now.len() >= 3 && now != "inc" && now != "usb" && now != "camera" && now != "integrated" && now != "audio" { out.push(now.clone()) }
+            now = ""
+        }
+    }
+    out
+}
+
+/// A camera as the Cameras screen lists it, or none for one that gives no MJPEG.
+pub fn camera(path: str, told: str, all: Vec<Card>) -> Option<filming.py.Val> {
+    let sizes = modes(told)
+    if sizes.is_empty() { return .None }
+    let name = label(std.path.file_name(path) ?? path)
+    let mine = words(name)
+    let audio: filming.py.Val = .Null
+    for c in all { if audio is .Null && words("${c.id} ${c.long}").any({ w => mine.contains(w) }) { audio = filming.py.text("hw:CARD=${c.id}") } }
+    .Some(.Obj([
+        filming.py.pair("device", filming.py.text(path)), filming.py.pair("label", filming.py.text(name)), filming.py.pair("modes", filming.py.texts(sizes)), filming.py.pair("audio", move audio),
+    ]))
+}
+
+/// This laptop's own addresses, from `ip -4 -o addr show scope global`: a phone streams to one.
+pub fn addresses(told: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in told.lines() {
+        let c = line.split_once("inet ") ?? continue
+        let a = c.after.split("/")
+        if a.len() > 1 && a[0].split(".").len() == 4 { out.push(a[0].clone()) }
+    }
+    out
+}

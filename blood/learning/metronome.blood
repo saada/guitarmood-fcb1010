@@ -204,6 +204,8 @@ pub enum Msg {
     Turn(Turn)
     /// The page is up, and it's this moment.
     Look
+    /// Its own beats stop, and stay as they were set.
+    SomethingElsePlays
     /// The process says where its own beats are.
     Said(str)
     /// The process went away, or the beat couldn't be read.
@@ -300,6 +302,11 @@ pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
         },
         .Turn(x) => turn(mut s, x, at, mut out),
         .Look => look(mut s, at, mut out),
+        .SomethingElsePlays => if s.alone.on {
+            s.alone.on = false
+            s.alone.told = .None
+            if !s.record { finish(mut s, mut out) }
+        },
         .Said(line) => if s.alone_sounds() { s.alone.hear(line, at) },
         .SetOn(yes) => choose_mode(mut s, if yes { Mode.On } else { Mode.Off }, at, mut out),
         .SetSound(name) => {
