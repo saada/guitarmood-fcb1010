@@ -8500,3 +8500,30 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Fix.** `filming.child.beside` starts them through `timeout --signal=INT --kill-after=3 0`, which has no time limit, passes the SIGINT on and gives the SIGKILL itself. 0 of 14 are left, and on
   the stuck pipe the real ffmpeg ended after 3.0 s.
 - **Not measured.** A real camera or phone. Whether a real camera's driver ever gets stuck like that isn't known. A starter killed in the millisecond before `setpriv` has run would still leave its recorder.
+
+## D151 — Blood's rigd didn't end when GuitarMood closed: its audio threads left, and each then took a core in the realtime class
+
+- **Question.** After 9 minutes on the owner's rig, "sound is great", Blood's rigd didn't end on SIGTERM, and systemd killed it after 8 s. The stand-in checks had never shown that. What waits, and for whom?
+- **What the real stop left.** The note was gone 3 ms after the signal, so rigd had heard it. No line in the log, and `ears.sock` and `state.json` were still there.
+- **Method.** `blood/rigd/check/stops.sh`: a private PipeWire with WirePlumber, three amps with SpliceShifter at 512, the doctor's two taps, two at the ears, preset changes by MIDI, and a SIGTERM at a
+  random moment, the taps ended before it or not. On all 12 cores the old build ended 80 of 80 times, in 0.10 to 0.24 s. Then with two cores, as if other programs had the rest: either for the sound
+  server, rigd and the guitar, or for everything in the box. A stop over 8 s counts as a hang, and gdb takes its threads' stacks.
+- **Cause.** libjack's process thread has to leave `jack_cycle_wait` before `jack_deactivate`, which would wait for it for ever. But once it has left, libjack still wakes its loop for every cycle, and
+  nobody takes the wake-up away, so the loop never sleeps: 100 % of a core each, in the realtime class (measured per thread). `jack_deactivate` waits without a limit for the sound server's answer,
+  through threads that then don't get a core. The stacks of a hang show the main thread there. Rust's rigd has no such threads.
+- **A second one, found on the way.** Each of the five clients had its own time limit for its last answers. With the sound's clock gone none answers, and that came to 8.0 s.
+- **Fix.** The thread gives up the realtime class before it leaves, and all clients share one limit (0.5 s, then 1 s).
+- **Last resort.** A stop that isn't done 3 s after the bus was told to go silent logs where it stood, removes its socket and state file, and ends with 0. The next start is Blood's again, because the note
+  is gone. A take that's still being written gets its 3 s before that.
+- **Result.** `rigd-stop-d151.csv`, stops over 8 s:
+
+  | cores | before | after |
+  |---|---|---|
+  | two, for the sound | 3 of 33 | 0 of 33, slowest 0.24 s |
+  | two, for everything | 7 of 31 (12 more took over 1 s) | 0 of 33, slowest 0.87 s |
+  | all 12 | 0 of 80 | 0 of 28, slowest 0.35 s |
+
+  With the clock gone it ends after 1.7 s (8.1 before), and with a server that never answers (`nostop.c`) after 3.0 s, by the last resort. The sound is still Rust's: 0 of 819,200 samples differ with one amp
+  and 0 of 573,440 with three. `take.sh`: 103 checks, 0 wrong.
+- **Counted by hand.** Two of the 7 passed 8 s and ended just before the check would have killed them, which stopped the check. They have no time in the CSV.
+- **Not measured.** The owner's stop itself: nobody had its stacks, so that this was its cause is likely, not proven. A real interface, the real unit, and why a core was short there.

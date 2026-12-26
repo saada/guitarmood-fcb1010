@@ -6,6 +6,8 @@ namespace rigd
 shareable extern service End {
     fn prctl(what: i32, value: u64) -> i32 = "prctl"
     fn abort() = "abort"
+    /// At once: no other thread is asked, and nothing is cleared up.
+    fn now(code: i32) = "_exit"
 }
 
 priv const LOOK_MS: i64 = 100
@@ -73,6 +75,38 @@ priv fn watch(clients: Vec<Watched>, stop: std.sync.WaitFlag) needs { End, std.U
             let _ = End.prctl(SET_DUMPABLE, 0)
             End.abort()
         }
+    }
+}
+
+/// Where a stop is, for the log if it never ends. 0: nobody asked.
+priv const LEAVES: u64 = 1
+priv const CLIENTS_CLOSE: u64 = 2
+priv const PLUGINS_CLOSE: u64 = 3
+priv const TASKS_END: u64 = 4
+priv const STOP_LOOKS: u32 = 30
+
+priv fn stage(at: u64) -> str {
+    match at {
+        1 => "the audio threads were leaving",
+        2 => "the audio clients were closing",
+        3 => "TONE3000 was closing",
+        _ => "the threads for MIDI, takes and the ears were ending",
+    }
+}
+
+/// The last resort: a stop that isn't done 3 s after the sound went silent ends here, whatever it waits for. With 0, and without its
+/// note (asked_to_stop), so the next start is this build's again. systemd would end it after 8 s, as a failure.
+priv fn last_resort(at: u64, over: std.sync.WaitFlag, leftovers: Vec<str>) needs { End, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let looks = 0u32
+    while !over.is_set() {
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+        let now = word_at(at)
+        if now == 0 { continue }
+        looks += 1
+        if looks < STOP_LOOKS { continue }
+        std.sys.Stdio.eprintln("rigd: not stopped after 3 s: ${stage(now)}. It's silent, so it ends now")
+        for x in leftovers { std.sys.Fs.remove(x) ?? () }
+        End.now(0)
     }
 }
 
