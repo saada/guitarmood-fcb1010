@@ -123,7 +123,7 @@ fn run_retunes(c: Cases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.I
     for i in 0..c.retunes.len() {
         let x = c.retunes[i].clone()
         let now = rigapp.work.Now { host: host(x.rigd), runs: true, tuning: x.tuning, quantum: 512 }
-        let r = rigapp.work.Retune.new(x.st, now, true, x.pitch, .Some(0))
+        let r = rigapp.work.Retune.new(x.st, now, x.pitch, .Some(0))
         let log: Vec<Vec<str>> = []
         let answer: rigapp.work.Answer = .Ok
         let looks = 0u64
