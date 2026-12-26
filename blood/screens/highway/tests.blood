@@ -67,7 +67,7 @@ test "words and buttons are clear of the edges, in both looks and at every size"
         s.h = z.1
         s.update(.SongAt { t: t })
         let w = drawn(s)
-        for c in kit.cuts(w, z.0, z.1) { found.push("${z.0.to_i64()} at ${(t * 10.0).to_i64()}: ${c.words} ${c.why}") }
+        for f in kit.faults(w, z.0, z.1, .Some(s.road())) { found.push("${z.0.to_i64()} at ${(t * 10.0).to_i64()}: $f") }
     } } }
     let none: Vec<str> = []
     assert found == none

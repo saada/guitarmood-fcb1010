@@ -1,0 +1,211 @@
+/// Knobs, stars, pressable cards, a file's place, and scrolling to a thing.
+namespace kit
+
+/// How a knob looks at `k` of its range: a cap with a pointer, the way from the start lit round it, and a mark at `was`. In the open group.
+pub fn knob<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, r: drawing.Rect, k: f64, was: Option<f64>, live: bool) {
+    let c = t.c
+    let size = std.f64.min(r.w, r.h)
+    let line = std.f64.max(2.5, size * 0.07)
+    let cap = size * 0.68
+    place(mut v, key, at(r.x + (r.w - size) / 2.0, r.y + (r.h - size) / 2.0, size, size), false) { mut v =>
+        framed(mut v, at((size - cap) / 2.0, (size - cap) / 2.0, cap, cap), c.darker, cap / 2.0, std.f64.max(1.5, size * 0.03), if live { c.foreground } else { c.dim })
+        v.canvas("lines", ui.Size { w: size.to_f32(), h: size.to_f32() }) { mut g, _t =>
+            let mid = size / 2.0
+            let far = mid - line / 2.0
+            let last = drawing.knob_way(0.0)
+            for i in 1..25u64 {
+                let x = i.to_f64() / 24.0
+                let to = drawing.knob_way(x)
+                let ink = if x <= k + 0.0001 && live { c.accent } else { c.selection }
+                g.line(knob_pt(mid, far, last), knob_pt(mid, far, to), ui.canvas.StrokeStyle { width: line.to_f32(), ink: color(ink) })
+                last = to
+            }
+            if was is .Some(x) { g.line(knob_pt(mid, far - line * 1.2, drawing.knob_way(x)), knob_pt(mid, mid, drawing.knob_way(x)), ui.canvas.StrokeStyle { width: line.to_f32(), ink: color(c.yellow) }) }
+            let way = drawing.knob_way(k)
+            g.line(knob_pt(mid, cap * 0.12, way), knob_pt(mid, cap * 0.44, way), ui.canvas.StrokeStyle { width: (line * 1.1).to_f32(), ink: color(if live { c.bright } else { c.quiet }) })
+        }
+    }
+}
+priv fn knob_pt(mid: f64, r: f64, way: (f64, f64)) -> ui.canvas.Pt { ui.canvas.Pt.new((mid + way.0 * r).to_f32(), (mid + way.1 * r).to_f32()) }
+
+/// A knob to turn: drag round it, or the arrows by `step`, with Home and End for the ends. `send` gets the value, and whether the hand let
+/// go (a key lets go at once). A slider is the usual control; a dial is for gear that has knobs.
+pub fn dial<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: f64, lo: f64, hi: f64, step: f64, size: f64, was: Option<f64>, send: (f64, bool) -> Msg) {
+    v.stack(key, ui.Box { w: pt(size), h: pt(size) }) { mut v =>
+        knob(mut v, t, "look", at(0.0, 0.0, size, size), (value - lo) / (hi - lo), was.map({ move x => (x - lo) / (hi - lo) }), true)
+        v.button_box("knob", label, pt(size), pt(size), bare(mut v, t, size / 2.0), send(drawing.clamp(value + step, lo, hi), true))
+        v.describe_u64(0u8, (drawing.clamp((value - lo) / (hi - lo), 0.0, 1.0) * 100.0 + 0.5).to_u64())
+        v.on_drag { ev =>
+            let done = ev.kind is .End || ev.kind is .Cancel
+            if ev.kind is .Cancel { return .Some(send(value, true)) }
+            let to = drawing.knob_at((ev.x - ev.rect.x).to_f64() - size / 2.0, (ev.y - ev.rect.y).to_f64() - size / 2.0)
+            if to is .Some(k) { .Some(send(drawing.clamp(lo + drawing.round((hi - lo) * k / step) * step, lo, hi), done)) } else if done { .Some(send(value, true)) } else { .None }
+        }
+        v.on_key(.Left, ui.Mods {}, send(drawing.clamp(value - step, lo, hi), true))
+        v.on_key(.Right, ui.Mods {}, send(drawing.clamp(value + step, lo, hi), true))
+        v.on_key(.Home, ui.Mods {}, send(lo, true))
+        v.on_key(.End, ui.Mods {}, send(hi, true))
+    }
+}
+
+/// What a control drawn by hand puts on top to be pressed: only the focus edge shows.
+fn bare<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, radius: f64) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)),
+        radius: radius.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
+}
+
+/// Five stars, `got` of them filled and the rest an outline, so it reads without the color. Drawn: the font has no star.
+pub fn stars<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, got: i64, size: f64) {
+    let step = size * 1.2
+    v.canvas(key, ui.Size { w: (step * 5.0 - size * 0.2).to_f32(), h: size.to_f32() }) { mut g, _t =>
+        for i in 0..5i64 {
+            let x = step * i.to_f64() + size / 2.0
+            for k in 0..10i64 {
+                if i < got { g.tri_solid(ui.canvas.Pt.new(x.to_f32(), (size / 2.0).to_f32()), star_tip(x, size, k), star_tip(x, size, k + 1), color(t.c.yellow), 0) }
+                else { g.line(star_tip(x, size * 0.9, k), star_tip(x, size * 0.9, k + 1), ui.canvas.StrokeStyle { width: std.f64.max(1.0, size * 0.06).to_f32(), ink: color(t.c.quiet) }) }
+            }
+        }
+    }
+    v.describe(0, "$got of 5 stars")
+}
+priv fn star_tip(x: f64, size: f64, k: i64) -> ui.canvas.Pt {
+    let r = size / 2.0 * (if k % 2 == 0 { 1.0 } else { 0.45 })
+    let a = std.f64.PI * (k.to_f64() / 5.0 - 0.5)
+    ui.canvas.Pt.new((x + r * std.f64.cos(a)).to_f32(), (size / 2.0 + r * std.f64.sin(a)).to_f32())
+}
+
+/// A card that is one button: Tab stops on it, Enter and Space press it, and a click anywhere on it. `label` is what it's called. Buttons in
+/// `body` still work by themselves.
+@inline
+pub fn card<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit: bool, label: str, high: ui.Sizing, move msg: Msg, body: (mut ui.View<Msg>) -> ()) {
+    let u = t.ui
+    let face = if lit { t.c.accent.alpha(0.20).on(t.c.background) } else { t.c.lighter }
+    let back = v.style(ui.Style { bg: .Some(color(face)), radius: u.radius_m.to_f32() })
+    let press = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.c.bright.alpha(0.07))), pressed_bg: .Some(color(t.c.bright.alpha(0.07))), border_w: 2.0,
+        border: .Some(if lit { color(t.c.accent) } else { ui.Color.clear() }), pressed_border: .Some(color(t.c.bright)), radius: u.radius_m.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
+    v.stack_at(name, ix, ui.Box { w: .Fill, h: high, style: back }) { mut v =>
+        v.button_box("press", label, .Fill, .Fill, press, move msg)
+        if lit { v.describe(ui.SELECTED, "") }
+        v.row("body", ui.Box { w: .Fill, h: high, gap: u.gap_m.to_f32(), align: .Center, pad: pad(u.gap_m, u.gap_s) }) { mut v => body(mut v) }
+    }
+}
+
+/// One line as large as fits in `w`, up to `most`.
+pub fn big<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, w: f64, most: f64, ink: drawing.Rgba, align: ui.TextAlign = ui.TextAlign.Left) {
+    if words == "" { return }
+    let size = drawing.fit_px(chars(words), w, most * LINE + 1.0, most, t.ui.label, ADVANCE, LINE)
+    let st = v.style(ui.Style { color: .Some(color(ink)), font: Ink { px: size, color: ink, bold: true, align: align }.font(), text_align: .Some(align) })
+    v.text_box(key, words, .Fill, .Hug, st)
+}
+
+/// A picture that fills `r` (an album cover), or a quiet square in its place until there is one.
+pub fn picture<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, r: drawing.Rect, image: ui.ImageId) {
+    if image.is_none() {
+        framed(mut v, r, t.c.lighter, t.ui.radius_s, 1.0, t.c.selection)
+        return
+    }
+    let st = v.style(ui.Style { radius: t.ui.radius_s.to_f32() })
+    place(mut v, key, r, false) { mut v => v.image_styled("image", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, image, st) }
+}
+
+/// Where a file goes in: paste its path (a file copied in the file manager pastes as one), or the button for the file picker. `ui` can't take
+/// a dropped file yet: its Linux window refuses every drag.
+pub fn file_box<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: str, choose: str, w: f64, typed: (move str) -> Msg, move pick: Msg) {
+    let u = t.ui
+    let narrow = w < 460.0
+    let st = v.style(ui.Style { bg: .Some(color(t.c.background)), radius: u.radius_m.to_f32(), border_w: 1.5, border: .Some(color(t.c.quiet)), pad: pad(u.gap_m, u.gap_m) })
+    v.col(key, ui.Box { w: pt(w), h: .Hug, gap: u.gap_s.to_f32(), style: st }) { mut v =>
+        say(mut v, t, "label", label, .Body, t.c.bright, true)
+        if narrow {
+            field(mut v, t, "path", label, value) { move s => typed(move s) }
+            button(mut v, t, "choose", choose, Btn {}, move pick)
+        } else {
+            v.row("in", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+                field(mut v, t, "path", label, value) { move s => typed(move s) }
+                button(mut v, t, "choose", choose, Btn {}, move pick)
+            }
+        }
+    }
+}
+
+/// The files in what was pasted: paths, or `file://` addresses with their %20s, one a line.
+pub fn paths(pasted: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in pasted.split("\n") {
+        let s = line.trim()
+        if s == "" || s.starts_with("#") { continue }
+        if s.starts_with("file://") {
+            let rest = s[7..s.len()].clone()
+            let from = (try rest.find("/")).ok() ?? 0  // a computer's name can stand before the path
+            out.push(unescaped(rest[from..rest.len()].clone()))
+        } else { out.push(s.clone()) }
+    }
+    out
+}
+priv fn unescaped(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '%' && i + 2 < b.len() && hex(b[i + 1]) is .Some(hi) && hex(b[i + 2]) is .Some(lo) {
+            out.push(hi * 16 + lo)
+            i += 3
+        } else {
+            out.push(b[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_slice(out) catch { std.Malformed { .. } => s.clone() }
+}
+priv fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None }
+}
+
+/// Scrolls the page so that `id` shows, `margin` clear of the edge. Call it after a frame, and draw again when it says so.
+pub fn show<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, margin: f64 = 12.0) -> bool {
+    let .Some(node) = w.slab.v.decl.find(id) else { return false }
+    let i = node.to_u64()
+    let r = w.slab.shown.presented[i]
+    let .Some(up) = scroller(w, i) else { return false }
+    let box = w.slab.shown.presented[up]
+    let gap = std.f64.min(margin, std.f64.max(0.0, (box.h - r.h).to_f64() / 2.0)).to_f32()
+    let above = r.y - gap - box.y
+    let below = r.y + r.h + gap - box.y - box.h
+    let by = if above < 0.0 || r.h > box.h { above } else if below > 0.0 { below } else { 0.0 }
+    if by == 0.0 { return false }
+    let .Some(range) = w.scroll_range(box.x + box.w / 2.0, box.y + box.h / 2.0) else { return false }
+    let scroll = w.slab.v.decl.id[up]
+    let now = w.now_ns
+    if !w.eph.scroll_by(scroll, by, range.most, now) { return false }
+    w.invalidate()
+    true
+}
+
+/// Tab over the fold. `ui` gives the keyboard only to what shows, so on a long page Tab would go round and round the first screenful. Call this
+/// before giving `ui` a Tab: when the next control is scrolled away, it scrolls there and returns it. Then draw a frame, and send
+/// `.Focus { id }` in the Tab's place. Otherwise the Tab is `ui`'s.
+pub fn tab<Msg>(mut w: ui.Scene<Msg>, back: bool) -> Option<ui.Id> {
+    let from = w.slab.v.decl.find(w.eph.focus)?.to_u64()
+    let home = scroller(w, from)?
+    let next: Option<ui.Id> = .None
+    let n = w.slab.v.decl.len()
+    let i = from
+    while next.is_none() {
+        if back && i == 0 || !back && i + 1 >= n { return .None }
+        i = if back { i - 1 } else { i + 1 }
+        if w.slab.v.decl.msg[i] is .None && !(w.slab.v.decl.kind[i] is ui.engine.Kind.Button) { continue }
+        if scroller(w, i) != .Some(home) { return .None }
+        next = .Some(w.slab.v.decl.id[i])
+    }
+    let id = next?
+    if w.control(id).is_some() { return .None }
+    if show(mut w, id) { .Some(id) } else { .None }
+}
+priv fn scroller<Msg>(w: ui.Scene<Msg>, node: u64) -> Option<u64> {
+    let up = node
+    while !(w.slab.v.decl.kind[up] is ui.engine.Kind.Scroll) {
+        if w.slab.v.decl.parent[up] == ui.NO_NODE { return .None }
+        up = w.slab.v.decl.parent[up].to_u64()
+    }
+    .Some(up)
+}

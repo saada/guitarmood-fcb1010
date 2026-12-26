@@ -7,9 +7,32 @@ pub struct Cut { words: str, why: str, x: f64, y: f64 }
 /// The least room between words or a button and the window's edge.
 pub const EDGE: f64 = 4.0
 
-/// Everything cut, or too near the window's edge. In a group that clips (`kit.place(.., true)`) things slide in and out sideways, so there
-/// only a cut at the top or the bottom counts.
-pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64) -> Vec<Cut> {
+/// Everything wrong with a drawn screen, in words: what `ui.lint_layout` finds and what `cuts` finds. `road` is the band notes ride through,
+/// from one side of the window to the other: there, and only there, the sides may cut a plate, its number or its light. Above and
+/// below the band they may not, and nothing else may be cut anywhere.
+pub fn faults<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Rect> = Option.None) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) {
+        if f.rule.slug() == "clip_violation" && rides(f.detail, f.rect, road) { continue }
+        out.push("${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}")
+    }
+    for c in cuts(w, wide, high, road) { out.push("\"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}") }
+    out
+}
+
+/// Whether something past the window's edge is meant to be. `ui` measures a text's box, which is wider than its letters: `cuts` measures those.
+priv fn rides(what: str, r: ui.Rect, road: Option<drawing.Rect>) -> bool {
+    if what.starts_with("run:") { return true }
+    let .Some(b) = road else { return false }
+    let top = r.y.to_f64()
+    let foot = top + r.h.to_f64()
+    // a light has no edge to cut: it counts by its middle
+    if what.starts_with("image:") { let mid = (top + foot) / 2.0; return mid >= b.y && mid <= b.y + b.h }
+    top >= b.y && foot <= b.y + b.h
+}
+
+/// Words and buttons that are cut, or too near the window's edge.
+pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Rect> = Option.None) -> Vec<Cut> {
     let out: Vec<Cut> = []
     let d = w.slab.v.decl
     let s = w.slab.shown
@@ -30,8 +53,12 @@ pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64) -> Vec<Cut> {
         let top = if clips { std.f64.max(0.0, box.y.to_f64()) } else { EDGE }
         let foot = if clips { std.f64.min(high, (box.y + box.h).to_f64()) } else { high - EDGE }
         let scrolls = in_scroll(w, i)
+        // on the road a number slides in and out at the sides; its own height must stay on it
+        let rides = if road is .Some(b) { clips && mid - up >= b.y && mid + down <= b.y + b.h } else { false }
+        let side = if clips { std.f64.max(EDGE, box.x.to_f64()) } else { EDGE }
+        let end = if clips { std.f64.min(wide - EDGE, (box.x + box.w).to_f64()) } else { wide - EDGE }
         let why = if !scrolls && mid - up < top { "cut or crowded at the top" } else if !scrolls && mid + down > foot { "cut or crowded at the bottom" }
-            else if !clips && x < EDGE { "cut or crowded at the left" } else if !clips && x + long > wide - EDGE { "cut or crowded at the right" } else { "" }
+            else if !rides && x < side { "cut or crowded at the left" } else if !rides && x + long > end { "cut or crowded at the right" } else { "" }
         if why != "" { out.push(Cut { words: words, why: why.clone(), x: x, y: mid }) }
     }
     for i in 0..d.len() {
