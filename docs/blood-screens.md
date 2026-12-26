@@ -131,3 +131,104 @@ window draws the `Sheet` and works nothing out itself. How each number maps to t
 
 Clicks go back as `learning.notes_screen.Msg`: a bar's number is `TapBar(bar.cb)`, a note's new fret `SetNote { id: note.id, … }`.
 The playhead is `notes_screen.State.position`, in the song's seconds, between `bar.t0` and `bar.t1`; `beat.t` places it.
+
+## Today's 72 QML files, and what replaces them
+28 are replaced by a screen, 8 are replaced but leave an action behind, 20 are parts of the kit, 2 can go, and 14 have no home yet.
+Read from each file's signals, buttons and calls to the rig on December 26. "play", "songs", "film" and "learn" are `screens.play` and so on.
+
+**No home yet**
+
+| QML | What is lost without it |
+|---|---|
+| DoctorBanner | the one cause and its fix across every page when the sound stops |
+| DoctorLight | the doctor's level as a shape, which opens it |
+| DropsPanel | every dropout with its likely cause; Clear the log; Open the doctor |
+| FcbSetupPanel | the five steps, calibration among them: Send the layout, It's saved, The light never flashed, Skip the test, Look again |
+| GuitarArt | the drawn guitar |
+| GuitarChip | the guitar and voice in use, or "not matched"; opens Guitars |
+| GuitarPanel | pick a guitar and voice, match it, name a new one, the tone reference, noise gate, reset or delete |
+| HelpLayer | it only holds the banner and the doctor's sheet |
+| LearnHome | Learn's first page: today's plan, Practice, Options, Tab, Add a song, each song's next step, Progress, phone |
+| RemoteCard | phone remote on and off, its code and address, who's connected |
+| SearchPanel | find a song or sound, and press its switch |
+| SettingsPage | every key, and the way to Pitch shift, History and Doctor |
+| StemMixer | the band's parts at their own levels, Reset |
+| VibePanel | ask for a sound, watch it build, hear before and after, install, stop, discard, connect TONE3000 |
+
+**Replaced, with something missing**
+
+| QML | Blood | No home yet |
+|---|---|---|
+| FootStrip | pages Board, its bottom rows | the pedal's strip under Learn, Film, Tone and Gig |
+| HighwayView | `screens.highway`, learn `live`, pages Metronome | "Wait for me" (the judge has it: `learning.live_judge` `wait`) |
+| Main | `blood/app`, pages Board | the pitch shift sheet and the setlist sheet |
+| ModeBar | the bar in `blood/app/window.blood` and `screen.blood` | Search, the pitch and the guitar in the bar; the doctor's level (it shows the engine's) |
+| Pedalboard | pages Board, play `gear` | "Add pedal", which opens Vibe |
+| SessionRecap | learn `day` | uploading the Shorts that are ready |
+| ShortsPanel | learn `practice`, pages Metronome | how loud the record's guitar is (`guide`) |
+| StudioView | songs `studio`, play `ask` | the Section editor: Set here, Cue, First note, End, its sound, its pitch, Save, Save and practice, Delete (`filming.desk` has them all) |
+
+**Replaced**
+
+| QML | Blood |
+|---|---|
+| CamerasPanel | film `cameras` |
+| DoctorSheet | pages Doctor, which the app shows over any page |
+| DoctorView | pages Doctor |
+| FilmItPanel | film `filming` |
+| GetStartedPanel | pages Start |
+| GigArt | play `gig` |
+| GigButton | play `gig` |
+| GigEnd | play `gig` |
+| GigSongRow | play `gig` |
+| GigStars | `kit.stars` |
+| GigView | play `gig` |
+| HistoryPanel | pages History |
+| LearnQuest | learn `plan`, as the list of steps |
+| LearnStage | learn `practice` |
+| MiniGameArt | play `games` |
+| MiniGameCard | play `games` |
+| MiniGamesView | play `games` |
+| NotesPanel | songs `notes` |
+| PipelinePanel | film `songs` |
+| PlanCard | learn `plan` |
+| ProgressChart | `kit.chart` |
+| ProgressPanel | pages Progress |
+| ResultsCard | learn `result` |
+| SetupView | pages Start |
+| ShortPreview | film `short` |
+| TakesPanel | film `takes` |
+| ToneView | pages Tone |
+| TunerView | pages Tuner |
+
+**Parts of the kit**
+
+| QML | Blood |
+|---|---|
+| Fx | `t.m` in the theme, off with `still` |
+| FxBackdrop | `kit.Lights`, on the highway |
+| FxBurst | the highway's sparks |
+| FxCount | numbers show their value at once |
+| FxEnter | nothing slides in: pages are there at once |
+| FxPanel | `kit.panel`, `card` |
+| FxShake | nothing shakes |
+| ScrollMark | `ui`'s own bar |
+| Ui | `drawing.Theme` |
+| UiButton | `kit.button`, `buttons` |
+| UiChip | `kit.chip`, `word` |
+| UiFitRow | `kit.buttons` wraps instead of hiding |
+| UiGrid | `kit.grid`, `drawing.columns` |
+| UiIcon | `kit.mark` for states; the other icons became words |
+| UiList | `ui`'s own scrolling |
+| UiModal | `kit.page`, `kit.dialog` |
+| UiRow | `kit.narrow(t)` picks one column |
+| UiScroll | the middle of `kit.page` |
+| UiStageText | `kit.big` |
+| UiText | `kit.say`, `word`, `heading` |
+
+**Can go**
+
+| QML | Why |
+|---|---|
+| Scroller | nothing uses it today |
+| UiKeyHints | nothing uses it today; the Keys sheet has every key |
