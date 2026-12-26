@@ -460,6 +460,13 @@ priv fn tape(name: str, input: str, mute: bool, armed: bool) -> Xml {
 
 /// The whole session file.
 pub fn session_xml(s: SessionInput) -> str fails { BadBands } {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE qtractorSession>\n"
+    write_xml(mut out, session_tree(s)?, 0)
+    out.push("\n")
+    out
+}
+
+priv fn session_tree(s: SessionInput) -> Xml fails { BadBands } {
     let root = with(with(xml("session"), "name", "rig"), "version", "Qtractor 1.6.4")
     let props = xml("properties")
     text_field(mut props, "directory", s.dir)
@@ -471,10 +478,7 @@ pub fn session_xml(s: SessionInput) -> str fails { BadBands } {
     root.kids.push(move props)
     root.kids.push(devices(s))
     root.kids.push(tracks(s)?)
-    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE qtractorSession>\n"
-    write_xml(mut out, root, 0)
-    out.push("\n")
-    out
+    root
 }
 
 // The CCs a song sends

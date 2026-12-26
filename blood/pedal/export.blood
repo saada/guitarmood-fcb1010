@@ -1,0 +1,228 @@
+/// rigd's config, from the session's own tree (`rig-host/export.py`).
+namespace pedal
+
+/// The file behind one of the effects' impulse responses that a preset names by its catalog ids.
+@derive(std.Json)
+pub struct IrFile { pub tone_id: u64, pub model_id: u64, pub path: str }
+
+@derive(std.Json)
+pub struct RigdInput {
+    pub session: SessionInput
+    /// Where the instances' states are.
+    pub out: str
+    /// The guitar's ports, best first.
+    pub guitar_ports: Vec<GraphPort>
+    pub home: str
+    pub ir_files: Vec<IrFile>
+    pub downshift: str
+}
+
+priv fn Xml.attr(x: Xml, name: str) -> str {
+    for a in x.attrs { if a.name == name { return a.value.clone() } }
+    ""
+}
+
+/// The text of the first child with this tag.
+priv fn Xml.field(x: Xml, tag: str) -> str {
+    for k in x.kids { if k.tag == tag { return k.text.clone() } }
+    ""
+}
+
+/// Every element with this tag below `x`, in document order.
+priv fn Xml.below(x: Xml, tag: str) -> Vec<Xml> {
+    let out: Vec<Xml> = []
+    for k in x.kids {
+        if k.tag == tag { out.push(k.clone()) }
+        for deeper in k.below(tag) { out.push(deeper.clone()) }
+    }
+    out
+}
+
+priv fn Xml.is_on(x: Xml, tag: str) -> bool { x.field(tag) == "1" }
+
+priv fn whole(n: u64) -> Json { .Number("$n") }
+
+priv fn object(members: Vec<(str, Json)>) -> Json {
+    let j = Json.Object([])
+    for m in members { j.set(m.0, m.1.clone()) }
+    j
+}
+
+/// One controller as rigd binds it: a CC or the pitch bend to a port, or to the plugin's bypass.
+priv fn binding(c: Xml) -> Json {
+    let kind = match c.attr("type") {
+        "PITCHBEND" => "pitchbend",
+        "CONTROL14" => "cc14",
+        _ => "cc",
+    }
+    object([
+        ("port", if c.attr("name") == "Activate" { Json.text("activate") } else { .Number(c.attr("index")) })
+        ("kind", Json.text(kind)), ("channel", .Number(c.field("channel"))), ("cc", .Number(c.field("param")))
+        ("log", .Bool(c.is_on("logarithmic"))), ("invert", .Bool(c.is_on("invert"))), ("hook", .Bool(c.is_on("hook"))), ("latch", .Bool(c.is_on("latch")))
+    ])
+}
+
+/// The effects a song change switches off by an absolute CC of their own.
+priv fn off_cc(label: str) -> Option<u64> {
+    match label.lower() {
+        "wah" => .Some(105),
+        "octaver" => .Some(106),
+        "vibe" => .Some(107),
+        "harmony" => .Some(HARMONY_OFF_CC),
+        _ => .None,
+    }
+}
+
+const HARMONY_OFF_CC: u64 = 116
+
+priv fn slot(p: Xml) -> Json {
+    let params = Json.Object([])
+    for k in p.kids { if k.tag == "params" { for q in k.kids { params.set(q.attr("index"), Json.float(std.num.parse_f64(q.text) ?? 0.0)) } } }
+    let bindings: Vec<Json> = []
+    for c in p.below("controller") { bindings.push(binding(c)) }
+    if off_cc(p.field("label")) is .Some(cc) {
+        bindings.push(object([
+            ("port", Json.text("activate")), ("kind", Json.text("cc")), ("channel", whole(0)), ("cc", whole(cc))
+            ("log", .Bool(false)), ("invert", .Bool(false)), ("hook", .Bool(false)), ("latch", .Bool(true))
+        ]))
+    }
+    object([
+        ("uri", Json.text(p.field("filename"))), ("label", Json.text(p.field("label"))), ("activated", .Bool(p.is_on("activated")))
+        ("params", move params), ("bindings", .List(move bindings))
+    ])
+}
+
+/// A track's plugins where rigd runs them: once for every instance, before its TONE3000, and after it.
+struct Chain { front: Vec<Json> = [], pre: Vec<Json> = [], post: Vec<Json> = [] }
+
+priv fn chain_of(root: Xml, track: str) -> Chain {
+    let out = Chain {}
+    let after = false
+    for t in root.below("track") {
+        if t.attr("name") != track { continue }
+        for ps in t.kids {
+            if ps.tag != "plugins" { continue }
+            for p in ps.kids {
+                match p.attr("type") {
+                    "Insert" => {
+                        let label = p.field("label")
+                        if track == "Heavy" && label == "Tuner Mute" {
+                            out.front = std.mem.take(mut out.pre)
+                        } else if !after && label != "Guitar" { out.pre = [] }
+                    },
+                    "CLAP" => after = true,
+                    "LV2" => if p.field("filename") != LV2_CONVOLVER { if after { out.post.push(slot(p)) } else { out.pre.push(slot(p)) } },
+                    _ => {},
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A file's name without its folder and its last ending.
+priv fn stem(path: str) -> str {
+    let from = 0u64
+    for i in 0..path.len() { if path.byte(i) == '/' { from = i + 1 } }
+    let name = path[from..path.len()].clone()
+    let end = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' && i + 1 < name.len() { end = i } }
+    name[0..end].clone()
+}
+
+/// An effect's impulse response as rigd loads it: its name, its file and how much of it to keep.
+priv fn ir_entry(spec: Json, input: RigdInput) -> Json {
+    let path = spec.at("file").as_text()
+    let name = ""
+    if path.is_empty() {
+        let tone = spec.at("tone_id").as_f64().to_u64()
+        let model = spec.at("model_id").as_f64().to_u64()
+        name = "$tone/$model"
+        for f in input.ir_files { if f.tone_id == tone && f.model_id == model { path = f.path.clone() } }
+    } else {
+        if path.starts_with("~/") { path = "${input.home}${path[1..path.len()]}" }
+        name = stem(path)
+    }
+    let seconds = if spec.has("seconds") { spec.at("seconds").as_f64() } else { 2.5 }
+    object([("name", Json.text("$name@${short_text(seconds)}")), ("file", Json.text(path)), ("seconds", Json.float(seconds))])
+}
+
+/// Takes a scene's impulse response out into `irs` and leaves its name.
+priv fn name_ir(mut scene: Json, mut irs: Json, input: RigdInput) {
+    let reverb = scene.at("reverb")
+    let ir = reverb.at("ir")
+    if !(ir is .Object(_)) { return }
+    let entry = ir_entry(ir, input)
+    let name = entry.at("name")
+    irs.set(name.as_text(), move entry)
+    reverb.set("ir", move name)
+    scene.set("reverb", move reverb)
+}
+
+/// rigd's `fx`, from the presets that have effects, or nothing when none has.
+pub fn fx_section(rigs: Vec<Json>, input: RigdInput) -> Json {
+    let irs = Json.Object([])
+    let presets: Vec<Json> = []
+    for r in rigs {
+        if !r.has("fx") { continue }
+        let fx = r.at("fx")
+        name_ir(mut fx, mut irs, input)
+        if fx.has("lead") {
+            let lead = fx.at("lead")
+            name_ir(mut lead, mut irs, input)
+            fx.set("lead", move lead)
+        }
+        let p = object([("pc", r.at("pc")), ("name", r.at("name"))])
+        for m in fx.members() { p.set(m.key, m.value.clone()) }
+        presets.push(move p)
+    }
+    if presets.is_empty() { return .Null }
+    let all: Vec<Json> = []
+    for m in irs.members() { all.push(m.value.clone()) }
+    object([("irs", .List(move all)), ("presets", .List(move presets))])
+}
+
+/// The text of rigd's config.json.
+pub fn rigd_config(input: RigdInput, rigs: Vec<Json>) -> str fails { BadBands } {
+    let s = input.session.clone()
+    let root = session_tree(s)?
+    let instances: Vec<Json> = []
+    let front: Vec<Json> = []
+    for i in 0..3u64 {
+        let name = ["heavy", "clean", "harmony"][i].clone()
+        let chain = chain_of(root, ["Heavy", "Clean", "Harmony"][i])
+        if i == 0 { front = chain.front.clone() }
+        let tails: Vec<Json> = []
+        if i < s.tails.len() { for t in s.tails[i] { tails.push(object([("file", Json.text(t.file)), ("mix", Json.float(t.mix)), ("enabled", .Bool(t.enabled))])) } }
+        instances.push(object([
+            ("name", Json.text(name)), ("role", Json.text(name)), ("channel", whole(i)), ("tail_channel", whole(i + 8))
+            ("state", Json.text("${input.out}/$name.t3kb")), ("tails", .List(move tails)), ("pre", .List(chain.pre.clone())), ("post", .List(chain.post.clone()))
+        ]))
+    }
+    let bus: Vec<Json> = []
+    for b in root.below("audio-bus") {
+        if b.attr("name") != "Rig" { continue }
+        for k in b.kids { if k.tag == "output-plugins" { for p in k.kids { bus.push(slot(p)) } } }
+    }
+    let guitars: Vec<Json> = []
+    for p in input.guitar_ports { guitars.push(Json.text("${p.client}:${p.port}")) }
+    let ccs = object([
+        ("control_channel", whole(0)), ("select", whole(SELECT_CC.to_u64())), ("tuner_mute", whole(CC_TUNER_MUTE)), ("harmony", whole(CC_HARMONY))
+        ("harmony_state", whole(HARMONY_OFF_CC)), ("volume_msb", whole(VOLUME_CC.to_u64())), ("volume_lsb", whole(VOLUME_CC.to_u64() + 32))
+    ])
+    let out = Json.Object([])
+    let fx = fx_section(rigs, input)
+    if !fx.is_null() { out.set("fx", move fx) }
+    out.set("plugin", Json.text(s.tone3000))
+    out.set("guitar_port", guitars[0].clone())
+    out.set("guitar_ports", .List(move guitars))
+    out.set("out_ports", .List([Json.text("${s.output}:playback_FL"), Json.text("${s.output}:playback_FR")]))
+    out.set("seq_client", Json.text("rigd"))
+    out.set("record_dir", Json.text(s.dir))
+    out.set("ccs", move ccs)
+    out.set("front", .List(move front))
+    out.set("instances", .List(move instances))
+    out.set("downshift", Json.text(input.downshift))
+    out.set("bus", .List(move bus))
+    "${out.dumps(1)}\n"
+}
