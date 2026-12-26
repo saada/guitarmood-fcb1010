@@ -351,6 +351,11 @@ def test_hook_windows_are_whole_beats_on_beat_one_or_three():
     assert render.hook_windows([], 0.0, 3.0)[:2] == [(0.0, 1.5), (0.25, 1.75)]  # no grid
 
 
+def test_a_section_without_beats_gives_hooks_that_short_json_can_hold():
+    hooks = render.rate_hooks(render.hook_windows([], 0.0, 30.0), [3.1, 3.4, 9.0], None)
+    assert hooks and json.loads(json.dumps(hooks)) == hooks
+
+
 def test_the_best_hook_is_the_densest_clean_one_past_the_first_two_seconds():
     w = render.hook_windows(np.arange(0, 20, 2.0), 0.0, 16.0)
     eighths = np.arange(0, 16, 0.25)
