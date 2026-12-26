@@ -68,11 +68,7 @@ def script(name, text):
     f.chmod(0o755)
 
 
-def world():
-    if (CLIPS / "room-wide.wav").exists():
-        return
-    shutil.rmtree(WORK, ignore_errors=True)
-    BIN.mkdir(parents=True)
+def sounds():
     clips.clips(CLIPS)
     with wave.open(str(CLIPS / "work/room.wav")) as w:
         heard = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2)[int(0.4 * clips.RATE):]
@@ -84,10 +80,18 @@ def world():
             w.setsampwidth(2)
             w.setframerate(clips.RATE)
             w.writeframes((x + r.normal(0, 20, x.shape)).clip(-32767, 32767).astype("<i2").tobytes())
+
+
+def world():
+    if not (CLIPS / "room-wide.wav").exists():
+        shutil.rmtree(WORK, ignore_errors=True)
+        sounds()
+    shutil.rmtree(BIN, ignore_errors=True)
+    BIN.mkdir(parents=True)
     script("ffmpeg", f'#!/bin/sh\nFILM_CLIPS="{CLIPS}" exec {sys.executable} "{HERE}/made_up_ffmpeg.py" "$@"\n')
     script("v4l2-ctl", f'#!/bin/sh\ncase "$2" in *Vesper*) cat "{BIN}/sizes";; esac\n')
     script("ip", f'#!/bin/sh\ncat "{BIN}/addresses"\n')
-    script("rig", f'#!/bin/sh\ntrap \'kill $p; cp "{CLIPS}"/rig-*.wav "$1"/; exit 4\' INT TERM\nsleep {SECONDS} & p=$!\nwait $p\ncp "{CLIPS}"/rig-*.wav "$1"/\n')
+    script("rig", f'#!/bin/sh\ntrap \'kill $p; cp "{CLIPS}"/rig-*.wav "$1"/; exit 4\' INT TERM\nsleep {SECONDS} & p=$!\nwait $p\ncp "{CLIPS}"/rig-*.wav "$1"/ || {{ echo "The disk is full: this Take ends there" >&2; exit 4; }}\n')
     (BIN / "sizes").write_text(SIZES)
     (BIN / "cards").write_text(CARDS)
     (BIN / "addresses").write_text(ADDRESSES)
@@ -96,11 +100,11 @@ def world():
         (BIN / "by-id" / n).touch()
 
 
-def home(name):
-    at = WORK / name
-    for x in at.iterdir() if at.is_dir() else ():  # it may be a disk of its own
+def home(name, at=None):
+    """A scratch home. One given as `at` isn't ours alone: nothing in it is removed."""
+    mine, at = at is None, at or WORK / name
+    for x in at.iterdir() if mine and at.is_dir() else ():  # it may be a disk of its own
         shutil.rmtree(x) if x.is_dir() and not x.is_symlink() else x.unlink()
-    shutil.rmtree(at, ignore_errors=True)
     shorts = clips.home(CLIPS, at, pause=1.0)
     section = shorts / f"sections/{SECTION}.json"
     section.write_text(json.dumps(json.loads(section.read_text()) | {"sound": {"bank": 3, "switch": 2, "pc": 32, "name": "Lead"}}, indent=1) + "\n")
@@ -157,6 +161,12 @@ def takes(shorts):
 def probe(f):
     r = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(f)], capture_output=True, text=True).stdout or "{}")
     return sorted(s["codec_name"] for s in r.get("streams", [])), float(r.get("format", {}).get("duration") or 0)
+
+
+def pictures(f):
+    """How many play."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(f)], capture_output=True, text=True)
+    return int((re.findall(r"\d+", r.stdout) or [0])[0])
 
 
 def plain(text, at, shorts):
@@ -297,6 +307,9 @@ def faults():
     time.sleep(3.0)
     shots = film(at, "preflight", SECTION)[-1]["shots"]
     ok("no picture is taken while a Take records", {s["why"] for s in shots} == {"busy (recording a Take?)"}, [s["why"] for s in shots])
+    t = time.monotonic()
+    second = film(at, "one", SECTION)
+    ok("a second one is refused at once, and the first films on", second[-1].get("error") == "A Take is recording already" and time.monotonic() - t < 3 and p.poll() is None and len(takes(shorts)) == 1, second)
     # killed in the middle of it
     p.kill()
     p.wait()
@@ -343,8 +356,10 @@ def full():
     t = takes(shorts)
     ok("a full disk loses no Take", len(t) >= 1 and all((d / "take.json").exists() for d in t), [x.get("session", {}).get("message", x.get("error")) for x in said][-3:])
     first = json.loads((t[0] / "take.json").read_text())
-    got = {k: probe(t[0] / v)[1] if v else 0 for k, v in first["angles"].items()}
-    ok("what the cameras had by then plays", all(x > 0.5 for x in got.values()), (got, first))
+    got = {k: pictures(t[0] / v) if v else 0 for k, v in first["angles"].items()}
+    ok("what the cameras had by then plays", all(x > 15 for x in got.values()), (got, first))
+    print("  pictures each camera kept:", got)
+    ok("and it says so, in words", any("disk is full" in (x.get("session", {}).get("message") or "") for x in said), said[-2:])
     print("  it says:", [x.get("session", {}).get("message") or x.get("error") for x in said][-1])
     nothing_left("a full disk")
 

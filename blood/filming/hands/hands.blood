@@ -628,6 +628,11 @@ priv fn save(at: Place, s: filming.session.Session) needs { std.sys.Fs } fails {
     std.sys.Fs.write_atomic("${at.shorts}/film/${(s.started ?? "session").replace(":", "").replace("-", "")}.json", std.bytes.of_str(s.record()))?
 }
 
+/// What was filmed is there whatever happens to its record: a full disk is said, and the filming goes on.
+priv fn saved(at: Place, s: filming.session.Session) needs { std.sys.Fs, std.sys.Stdio } {
+    save(at, s) catch { std.sys.IoError { kind, .. } => tell([p("error", t("FILM IT: couldn't save the session ($kind)"))]) }
+}
+
 /// A word while something runs: what the session says to it, and whether a Take must end ("keep", "discard") or the pause.
 priv fn press(at: Place, mut s: filming.session.Session, recording: bool) -> filming.session.Ask needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let w = heard(at)
@@ -647,7 +652,7 @@ priv fn press(at: Place, mut s: filming.session.Session, recording: bool) -> fil
                 break
             }
         }
-        save(at, s)?
+        saved(at, s)
     }
     show(s)
     r.ask
@@ -1035,6 +1040,24 @@ priv fn preview(at: Place, specs: Vec<filming.py.Val>, folder: str) -> filming.p
     .Obj([p("argv", filming.py.texts(argv)), p("names", filming.py.texts(names)), p("wide", .Int(SHOWN_W)), p("high", .Int(SHOWN_H))])
 }
 
+const TAKEN: str = "A Take is recording already"
+
+/// One films at a time, for as long as its program lives: a second is refused, and doesn't take the first one's words. One that waited to
+/// be kept may just be closing.
+priv fn alone(at: Place) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/film")?
+    let fd = std.sys.Fs.open("${at.shorts}/film/.filming.lock", .Append)?
+    let until = secs() + 2.0
+    while (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_err() {
+        if secs() > until {
+            std.sys.Fs.close(move fd)?
+            return .None
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    .Some(move fd)
+}
+
 /// "take one of three" is heard before the first Take's count-in (s).
 const CUE_LEAD_S: f64 = 1.5
 
@@ -1045,8 +1068,16 @@ priv fn say_cue(at: Place, name: str) needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
-    let _ = heard(at)
     let s = filming.session.Session { section: id.clone(), name: id.clone(), pause: at.pause }
+    let mine = alone(at)?
+    defer { if move mine is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
+    if mine.is_none() {
+        s.state = "failed"
+        s.say("FILM IT stopped: $TAKEN")
+        show(s)
+        return
+    }
+    let _ = heard(at)
     let section = match section_of(at, id) {
         .Ok(x) => x.clone(),
         .Err(e) => {
@@ -1060,7 +1091,7 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
     let r = s.start(stamp("%Y-%m-%dT%H:%M:%S")?)
     s.say(r.text)
     show(s)
-    save(at, s)?
+    saved(at, s)
     let phones = relays_beside(from)?
     defer { let _ = filming.child.end(move phones) }
     // the Section's own preset, and "take one of three" before the count-in
@@ -1081,7 +1112,7 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
                     s.not_recorded()
                     if got.why != "" { s.say("FILM IT: take $n didn't record. ${got.why}") }
                     show(s)
-                    save(at, s)?
+                    saved(at, s)
                     return
                 }
                 s.take_done(got.dir, got.dropped, got.whole, got.then)
@@ -1093,11 +1124,11 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
                     s.state = "failed"
                     s.say("FILM IT stopped. ${got.why}")
                     show(s)
-                    save(at, s)?
+                    saved(at, s)
                     return
                 }
                 show(s)
-                save(at, s)?
+                saved(at, s)
             },
             .Between { n } => {
                 s.between(n, wall())
@@ -1131,7 +1162,7 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
                     s.kept(i, stamp("%Y-%m-%dT%H:%M:%S")?, trouble)
                     say_cue(at, "kept")
                 }
-                save(at, s)?
+                saved(at, s)
                 show(s)
                 return
             },
@@ -1145,6 +1176,9 @@ priv fn one_is(n: i64, state: str, name: str, why: str = "") needs { std.sys.Std
 /// ran to the end waits for its word: "stop" or "next" keeps it, and "redo" throws it away, into the trash.
 priv fn one(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { No, filming.files.Broken, std.sys.IoError } {
     std.sys.Fs.make_dir_all("${at.shorts}/film")?  // where the words come
+    let mine = alone(at)?
+    defer { if move mine is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
+    if mine.is_none() { fail No { why: TAKEN.clone() } }
     let _ = heard(at)
     if at.rig.is_empty() { fail No { why: NO_RIG } }
     let section = match section_of(at, id) { .Ok(x) => x.clone(), .Err(_) => fail No { why: "Choose a Section first" } }
