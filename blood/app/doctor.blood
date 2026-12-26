@@ -3,6 +3,7 @@
 ///     doctor slow LINKS FULL JOURNAL     the interface, the rig's links, the guitar input in the mixer, the rig's journal (1 or 0 each); reads only
 ///     doctor relink|open_input           the fixes: only the owner's press on a fix's button starts one
 ///     doctor buffer SAMPLES
+///     doctor watch LOG FOLDER            until it's ended, a line a second (Watched): the presets TONE3000 loads, heat, what's busy, the disk
 namespace app
 
 /// USB sound cards that aren't cameras, by port: drops.py's `usb_audio_devices`.
@@ -56,6 +57,130 @@ priv fn slow_facts(sys: str, links: bool, full: bool, journal: bool) -> learning
     out
 }
 
+/// A second of `doctor watch`.
+@derive(std.Json)
+struct Watched {
+    /// TONE3000's log is there, so a preset that loads is seen.
+    log: bool = false
+    loaded: Vec<str> = []
+    temp: Option<f64> = .None
+    throttles: Option<u64> = .None
+    top: Vec<applogic.drops.Busy> = []
+    free_gb: Option<f64> = .None
+}
+
+/// The processor's heat, or the hottest part's.
+priv fn heat(sys: str) -> Option<f64> needs { std.sys.Fs } {
+    let hottest: Option<f64> = .None
+    for z in (try std.sys.Fs.list("$sys/class/thermal")).ok() ?? [] {
+        if !z.name.starts_with("thermal_zone") { continue }
+        let dir = "$sys/class/thermal/${z.name}"
+        let t = (std.num.parse_i64((std.sys.Fs.read_text("$dir/temp") ?? "").trim()) ?? continue).to_f64() / 1000.0
+        if (std.sys.Fs.read_text("$dir/type") ?? "").trim() == "x86_pkg_temp" { return .Some(pedal.round1(t)) }
+        if t > (hottest ?? -300.0) { hottest = .Some(t) }
+    }
+    if hottest is .Some(t) { .Some(pedal.round1(t)) } else { .None }
+}
+
+/// How often the processor slowed down for heat since it was started, where the kernel counts it.
+priv fn throttle_count(sys: str) -> Option<u64> needs { std.sys.Fs } {
+    let all: Option<u64> = .None
+    for c in (try std.sys.Fs.list("$sys/devices/system/cpu")).ok() ?? [] {
+        if !c.name.starts_with("cpu") || !all_digits(c.name[3..].clone()) { continue }
+        let dir = "$sys/devices/system/cpu/${c.name}/thermal_throttle"
+        for f in (try std.sys.Fs.list(dir)).ok() ?? [] {
+            if !f.name.ends_with("_throttle_count") { continue }
+            all = .Some((all ?? 0) + (std.text.parse_u64((std.sys.Fs.read_text("$dir/${f.name}") ?? "").trim()) ?? continue))
+        }
+    }
+    all
+}
+
+/// A process and the processor time it has had, in hundredths of a second.
+struct Task { pid: str, name: str, ticks: u64 }
+
+priv fn tasks() -> Vec<Task> needs { std.sys.Fs } {
+    let out: Vec<Task> = []
+    for d in (try std.sys.Fs.list("/proc")).ok() ?? [] {
+        if !all_digits(d.name) { continue }
+        let text = std.sys.Fs.read_text("/proc/${d.name}/stat") ?? continue
+        if task_of(d.name, text) is .Some(t) { out.push(Task { pid: t.pid.clone(), name: t.name.clone(), ticks: t.ticks }) }
+    }
+    out
+}
+
+/// The name stands in brackets, and may have some of its own.
+fn task_of(pid: str, stat: str) -> Option<Task> {
+    let from = stat.find("(") ?? return .None
+    let to = stat.rfind(")") ?? return .None
+    let rest = stat[to + 1..].trim().split(" ")
+    if rest.len() < 13 { return .None }
+    .Some(Task { pid: pid.clone(), name: stat[from + 1..to].clone(), ticks: (std.text.parse_u64(rest[11]) ?? return .None) + (std.text.parse_u64(rest[12]) ?? return .None) })
+}
+
+/// The five busiest between two looks `seconds` apart, in % of one core.
+fn busiest(before: Vec<Task>, now: Vec<Task>, seconds: f64) -> Vec<applogic.drops.Busy> {
+    let out: Vec<applogic.drops.Busy> = []
+    for t in now { for b in before {
+        if b.pid != t.pid || b.name != t.name || t.ticks < b.ticks { continue }
+        let pct = (t.ticks - b.ticks).to_f64() / seconds
+        if pct >= 1.0 { out.push(applogic.drops.Busy { name: t.name.clone(), pct: applogic.num.whole(pct) }) }
+    } }
+    out.sort_by { a, b => if a.pct > b.pct { .Less } else if a.pct < b.pct { .Greater } else { .Equal } }
+    out.truncate(5)
+    out
+}
+
+priv fn free_gb(folder: str) -> Option<f64> needs { std.sys.Process } {
+    let text = said("df", ["-B1", "--output=avail", folder.clone()]).trim().clone()
+    let lines = text.split("\n")
+    let n = std.num.parse_i64(lines[lines.len() - 1].trim()) ?? return .None
+    .Some(pedal.round1(n.to_f64() / 1.0e9))
+}
+
+/// What a growing file has more than `at` bytes. A shorter one began anew.
+priv fn grown(path: str, mut at: u64) -> str needs { std.sys.Fs } {
+    let size = (std.sys.Fs.stat(path) ?? return "").len
+    if size < at { at = 0 }
+    if size == at { return "" }
+    let f = std.sys.Fs.open(path, .Read) ?? return ""
+    let got = std.bytes.Bytes.new()
+    let _ = try std.sys.Fs.read_at(f, at, size - at, mut got)
+    let _ = try std.sys.Fs.close(move f)
+    std.text.from_utf8_lossy(got.view_of())
+}
+
+/// `sys` is "" for this laptop. A made-up one (the checks) has no processes, and its disk's room is in its file `free_gb`.
+priv fn watch(sys: str, log: str, folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let real = sys == ""
+    let root = if real { "/sys".clone() } else { sys.clone() }
+    let at = if (try std.sys.Fs.stat(log)).ok() is .Some(s) { s.len } else { 0 }
+    let out = Watched {}
+    let before = if real { tasks() } else { [] }
+    let before_at = std.sys.Clock.now()
+    let n = 0u64
+    while true {
+        let chunk = grown(log, mut at)
+        let (loaded, whole) = rigapp.health.loaded_presets(chunk)
+        at += whole
+        out.loaded = move loaded
+        out.log = std.sys.Fs.exists(log) ?? false
+        out.temp = heat(root)
+        out.throttles = throttle_count(root)
+        if n % 10 == 0 { out.free_gb = if real { free_gb(folder) } else { (try std.num.parse_f64((std.sys.Fs.read_text("$root/free_gb") ?? "").trim())).ok() } }
+        if real && n % 3 == 2 {
+            let now = tasks()
+            let t = std.sys.Clock.now()
+            out.top = busiest(before, now, (t - before_at).to_f64() / 1.0e9)
+            before = move now
+            before_at = t
+        }
+        std.sys.Stdio.write_out("${std.json.encode(out)}\n") catch { _ => return }
+        n += 1
+        std.time.sleep(std.time.millis(1000))
+    }
+}
+
 fn doctor_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let host: pedal.Host = .Rigd
     let ends = host.rig_out()
@@ -64,12 +189,15 @@ fn doctor_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
         "relink" => learning.doctor_fix.relink(rig),
         "open_input" => learning.doctor_fix.open_input(rig),
         _ => {
-            if args.len() == 4 && args[0] == "slow" {
+            if args.len() == 3 && args[0] == "watch" {
+                watch(std.sys.Env.var("GUITARMOOD_SYS") ?? "", args[1], args[2])
+                return 0
+            } else if args.len() == 4 && args[0] == "slow" {
                 std.json.encode(slow_facts(std.sys.Env.var("GUITARMOOD_SYS") ?? "/sys", args[1] == "1", args[2] == "1", args[3] == "1"))
             } else if args.len() == 2 && args[0] == "buffer" && (try std.num.parse_i64(args[1])).ok() is .Some(n) {
                 learning.doctor_fix.set_buffer(n) ?? ""
             } else {
-                std.sys.Stdio.eprintln("doctor slow LINKS FULL JOURNAL | relink | open_input | buffer SAMPLES")
+                std.sys.Stdio.eprintln("doctor slow LINKS FULL JOURNAL | relink | open_input | buffer SAMPLES | watch LOG FOLDER")
                 return 2
             }
         }

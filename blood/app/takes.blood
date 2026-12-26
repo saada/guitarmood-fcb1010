@@ -38,7 +38,7 @@ priv fn TakesRoom.play(mut r: TakesRoom, what: str, file: str, clear: bool, here
 
 priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> Vec<Act> {
     match d {
-        .Open { .. } => [.NotYet("Opening YouTube")],
+        .Open { url } => browse(url),
         .FilmIt { .. } => [.Go(.Go { mode: "film", page: "" })],
         .DoneForToday => [hands(here, "renders", [])],
         .UndoRest => [hands(here, "unsettle", [])],

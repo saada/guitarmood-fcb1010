@@ -1,0 +1,123 @@
+namespace learning.metronome
+
+/// What it asks for, in short.
+fn does(mut s: State, m: Msg, at: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in on(mut s, m, at) {
+        out.push(match e {
+            .Keep { action, word } => "keep $action $word", .Start => "start", .Close => "close", .Load(name) => "load $name"
+            .Tell(line) => line.replace("\t", " "), .ReadBeats(_) => "read"
+        })
+    }
+    out
+}
+
+fn a_song(position: Option<f64>) -> Msg { .Tick(.Some(Playing { track: Track { what: "learn", key: "it", from: 0.0, first: 0.0, to: 20.0 }, speed: 1.0, position })) }
+
+fn typed(mut s: State, digits: Vec<u64>, at: f64) -> i64 {
+    for d in digits { let _ = does(mut s, .Turn(.Digit(d)), at) }
+    s.alone.bpm
+}
+
+fn at(s: State, t: f64) -> u64 { if s.alone.beat(t) is .Some(b) { b.0 } else { 99 } }
+
+/// Started, and heard.
+fn started() -> State {
+    let s = State.new(learning.json.dict())
+    let _ = does(mut s, .Toggle, 1.0)
+    let _ = does(mut s, .Ready, 1.1)
+    s
+}
+
+test "one press starts it on beat 1 with the kept tempo, and another ends it" {
+    let kept = learning.json.dict()
+    kept.set("click", .Str("on"))
+    kept.set("click_beat", .Str("97 3 2 5 8"))
+    let s = State.new(kept)
+    assert !s.going() // on since another day, it waits for the press
+    assert does(mut s, .Toggle, 1.0) == ["keep click on", "start"]
+    assert does(mut s, .Ready, 1.1) == ["load wood", "beat 97.000 3 2 5 8 1.0000"]
+    assert s.going() && s.alone_sounds()
+    assert does(mut s, .Tick(.None), 1.2).is_empty()
+    assert does(mut s, .Toggle, 2.0) == ["keep click off", "close"] && !s.going()
+}
+
+test "taps make the middle of their gaps, one slip doesn't move it, and a long pause begins anew" {
+    let s = started()
+    assert does(mut s, .Turn(.Tap), 10.0).is_empty()
+    assert does(mut s, .Turn(.Tap), 10.5) == ["keep beat 120 4 1 0 4", "beat 120.000 4 1 0 4 1.0000"]
+    for t in [11.0f64, 11.62, 12.1, 12.6] { let _ = does(mut s, .Turn(.Tap), t) }
+    assert s.alone.bpm == 120
+    assert does(mut s, .Turn(.Tap), 20.0).is_empty()
+    let _ = does(mut s, .Turn(.Tap), 22.0)
+    assert s.alone.bpm == 30 // two seconds is still a tempo
+    for t in [30.0f64, 30.1, 30.2] { let _ = does(mut s, .Turn(.Tap), t) }
+    assert s.alone.bpm == 300
+}
+
+test "a number is typed: it's taken once nothing longer could be meant, or on Enter, or after a second" {
+    let s = started()
+    assert typed(mut s, [1, 2], 5.0) == 120 && s.alone.typed == "12"
+    assert typed(mut s, [5], 5.1) == 125 && s.alone.typed == ""
+    assert typed(mut s, [9, 6], 6.0) == 96
+    assert typed(mut s, [3, 0], 7.0) == 96 && typed(mut s, [0], 7.1) == 300
+    assert typed(mut s, [3, 0], 8.0) == 300
+    let _ = does(mut s, .Look, 8.5)
+    assert s.alone.bpm == 300
+    let _ = does(mut s, .Look, 9.1)
+    assert s.alone.bpm == 30
+    let _ = typed(mut s, [2, 9], 10.0)
+    assert does(mut s, .Turn(.Enter), 10.1).is_empty() && s.alone.bpm == 30 && s.alone.typed == ""
+    assert typed(mut s, [0], 11.0) == 30 && s.alone.typed == ""
+    assert typed(mut s, [9, 9, 9], 12.0) == 99 && s.alone.typed == "9"
+}
+
+test "it's set within what can be played, and only a new tempo touches the tempo" {
+    let s = started()
+    assert does(mut s, .Turn(.By(500)), 5.0) == ["keep beat 300 4 1 0 4", "beat 300.000 4 1 0 4 1.0000"]
+    assert does(mut s, .Turn(.By(-900)), 5.0) == ["keep beat 30 4 1 0 4", "beat 30.000 4 1 0 4 1.0000"]
+    assert does(mut s, .Turn(.Bar(13)), 5.0) == ["keep beat 30 12 1 0 4", "beat 0.000 12 1 0 4 1.0000"]
+    assert does(mut s, .Turn(.Parts(.Triplets)), 5.0) == ["keep beat 30 12 3 0 4", "beat 0.000 12 3 0 4 1.0000"]
+    assert does(mut s, .SetLevel(1), 5.0) == ["keep click-level 1", "beat 0.000 12 3 0 4 0.2512"]
+    assert does(mut s, .SetSound("bell"), 5.0) == ["keep click-sound bell", "load bell"]
+    // the trainer's tempo is the one that's changed from
+    let _ = does(mut s, .Said("beat\t9.0\t2\t140"), 9.1)
+    assert does(mut s, .Turn(.By(1)), 9.2)[0] == "keep beat 141 12 3 0 4"
+}
+
+test "a record takes the beat over, and gives it back at beat 1, with nothing left that would strike twice" {
+    let s = started()
+    assert does(mut s, a_song(.None), 2.0) == ["stop", "read"]
+    assert s.record && !s.alone_sounds() && s.going()
+    let _ = does(mut s, .Turn(.By(10)), 2.5)
+    assert s.alone.bpm == 130 // set, and not heard yet
+    assert does(mut s, .Tick(.None), 3.0) == ["clear", "beat 130.000 4 1 0 4 1.0000"]
+    assert does(mut s, .Tick(.None), 3.1).is_empty() // once
+    // turned off while the record played, it stays off after
+    let _ = does(mut s, a_song(.None), 4.0)
+    assert does(mut s, .Toggle, 4.1) == ["keep click off", "close"]
+    assert does(mut s, .Tick(.None), 5.0).is_empty() && !s.going()
+    // turned on for a record, it doesn't go on by itself after
+    let _ = does(mut s, a_song(.None), 6.0)
+    let _ = does(mut s, .Toggle, 6.1)
+    let _ = does(mut s, a_song(.None), 6.2)
+    assert does(mut s, .Tick(.None), 7.0) == ["close"] && !s.going()
+}
+
+test "a record that starts while the metronome is still starting has the beat" {
+    let s = State.new(learning.json.dict())
+    let _ = does(mut s, .Toggle, 1.0)
+    assert does(mut s, a_song(.None), 1.05).is_empty()
+    assert does(mut s, .Ready, 1.1).is_empty()
+}
+
+test "which beat is heard follows from the last one told of" {
+    let s = started()
+    assert s.alone.beat(9.0) is .None
+    let _ = does(mut s, .Said("beat\t9.0\t3\t120"), 9.1)
+    assert at(s, 9.1) == 3 && at(s, 9.51) == 0 && at(s, 10.01) == 1 && at(s, 8.9) == 2
+    assert does(mut s, .Look, 9.2) == ["where"] && does(mut s, .Look, 9.25).is_empty() && does(mut s, .Look, 9.31) == ["where"]
+    // it died: said once, and a press tries again
+    assert does(mut s, .Broke("no sound"), 10.0) == ["close"] && !s.going() && s.error.contains("no sound")
+    assert does(mut s, .Toggle, 10.1) == ["keep click on", "start"]
+}

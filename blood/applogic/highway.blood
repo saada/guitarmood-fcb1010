@@ -394,6 +394,18 @@ priv fn costs_by_bar(events: Vec<Judged>, bars: Vec<f64>) -> Vec<BarCost> {
     per
 }
 
+/// How many of a pass's notes weren't right on, in the bars from `i` to `j` and in all.
+pub fn slips(events: Vec<Judged>, bars: Vec<f64>, i: u64, j: u64) -> (u64, u64) {
+    let (there, all) = (0u64, 0u64)
+    for e in events {
+        if e.verdict is .Hit { continue }
+        all += 1
+        let b = bar_of(e.t, bars)
+        if b >= i && b <= j { there += 1 }
+    }
+    (there, all)
+}
+
 /// The results card for one pass: its judged notes by time, the Section's bar starts, and the judge's own numbers.
 pub fn pass_result(events: Vec<Judged>, bars: Vec<f64>, at: PassAt, stats: applogic.gig.PassStats) -> PassResult {
     let counts = applogic.gig.Counts {}

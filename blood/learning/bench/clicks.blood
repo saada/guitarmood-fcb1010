@@ -6,6 +6,7 @@
 ///   - beat 1 and only beat 1 has the accent;
 ///   - a click is within 10 ms of its beat, 3 ms on average;
 ///   - the last minute's clicks sit within 1 ms of where the first minute's did;
+///   - after a dropout that makes the record 41 ms late, only the click that was on its way is over 10 ms off;
 ///   - around a new speed no beat is lost or doubled, and the gap between two clicks is within 15 ms of the beats' own.
 ///
 /// `clicks python` follows the player by the Python's rule instead: it must fail the loops and the changes of speed.
@@ -14,6 +15,7 @@ namespace learning.bench
 const SR: f64 = 48000.0
 const BLOCK: u64 = 128
 const LONG: f64 = 300.0
+const BUFFER_S: f64 = 0.2
 
 /// From `at` on (s) it plays at `speed`.
 @derive(Copy)
@@ -22,7 +24,7 @@ struct Turn { at: f64, speed: f64 }
 struct Click { t: f64, one: bool }
 
 /// Every sound of `LONG` seconds. `loops` is where it goes round, or none for a whole song. Also when each beat was due, and if it's beat 1.
-fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64, as_python: bool) -> (Vec<Click>, Vec<Click>) fails { host.NoLine } {
+fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64, as_python: bool, slips: bool) -> (Vec<Click>, Vec<Click>) fails { host.NoLine } {
     let to = if loops is .Some(l) { l.1 } else { 1000.0 }
     let from = if loops is .Some(l) { l.0 } else { 0.0 }
     let grid = learning.grid.Grid { beats: [], downbeats: [], first_note: .None, steady: .Some(true), gig: loops.is_none() }
@@ -56,6 +58,8 @@ fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64, as
             r = (r * 1103515245 + 12345) % 2147483648
             let off = (r.to_f64() / 2147483648.0 - 0.5) * 0.008
             let said = pos - (learning.metronome.position_lag(speed) + off) * speed
+            // as mpv: it stands at the start until that's heard, and is back there 0.2 s before the end is
+            if loops.is_some() && to - pos < BUFFER_S * speed || said < from { said = from }
             let m: learning.metronome.Msg = .Tick(.Some(learning.metronome.Playing { track: track.clone(), speed, position: .Some(said) }))
             let asked = learning.metronome.on(mut s, m, t)
             for e in asked.clone() {
@@ -77,7 +81,9 @@ fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64, as
         c.process(t, SR, mut out)
         for i in 0..BLOCK { if out[i] > 0.5 { heard.push(Click { t: (n + i).to_f64() / SR, one: out[i] > 1.5 }) } }
         // the beats this block passes
-        let next = pos + BLOCK.to_f64() / SR * speed
+        // a dropout every 20 s: the record stands still for 41 ms, and says nothing of it
+        let late = slips && t > 10.0 && t % 20.0 < 0.041
+        let next = pos + (if late { 0.0 } else { 1.0 }) * BLOCK.to_f64() / SR * speed
         for i in 0..grid.beats.len() {
             let b = grid.beats[i]
             if b >= pos && b < next && b < to - 0.02 && t > 0.2 { due.push(Click { t: t + (b - pos) / speed, one: i % 4 == 0 }) }
@@ -101,10 +107,12 @@ fn clicks(as_python: bool) needs { std.sys.Stdio } fails { host.NoLine, std.sys.
         ("a song at 75 %", 0.4137, .None, [Turn { at: 0.0, speed: 0.75 }])
         ("a loop of 8 bars", 0.5, .Some((0.0, 16.0)), [Turn { at: 0.0, speed: 1.0 }])
         ("a loop of 4 bars at 60 %", 0.4137, .Some((0.0, 6.6192)), [Turn { at: 0.0, speed: 0.6 }])
+        ("a song with 14 dropouts", 0.4137, .None, [Turn { at: 0.0, speed: 1.0 }])
         ("a song with 59 changes of speed", 0.5, .None, changes)
     ]
     for (name, beat, loops, turns) in cases {
-        let (heard, due) = clicked(beat, loops, turns, 7, as_python)?
+        let slips = name.contains("dropouts")
+        let (heard, due) = clicked(beat, loops, turns, 7, as_python, slips)?
         let off: Vec<f64> = []
         let first: Vec<f64> = []
         let last: Vec<f64> = []
@@ -112,6 +120,7 @@ fn clicks(as_python: bool) needs { std.sys.Stdio } fails { host.NoLine, std.sys.
         let wrong_accent: u64 = 0
         let used: Set<u64> = Set.new()
         let worst = 0.0
+        let far: u64 = 0
         let gap = 0.0
         let before: Option<(f64, f64)> = .None
         for d in due {
@@ -127,6 +136,7 @@ fn clicks(as_python: bool) needs { std.sys.Stdio } fails { host.NoLine, std.sys.
             let x = 1000.0 * (heard[i].t - d.t)
             off.push(x.abs())
             worst = std.f64.max(worst, x.abs())
+            if x.abs() > 10.0 { far += 1 }
             if d.t < 60.0 { first.push(x) }
             if d.t > LONG - 60.0 { last.push(x) }
             if heard[i].one != d.one { wrong_accent += 1 }
@@ -139,9 +149,9 @@ fn clicks(as_python: bool) needs { std.sys.Stdio } fails { host.NoLine, std.sys.
             if i > 0 { std.sys.Stdio.eprintln("extra at ${heard[i].t}, ${heard[i].t - heard[i - 1].t} s after one") }
         } }
         let drift = mean(last) - mean(first)
-        let good = lost == 0 && extra == 0 && wrong_accent == 0 && worst < 10.0 && mean(off) < 3.0 && drift.abs() < 1.0 && gap < 15.0
+        let good = lost == 0 && extra == 0 && wrong_accent == 0 && mean(off) < 3.0 && drift.abs() < 1.0 && (if slips { far <= 14 } else { worst < 10.0 && gap < 15.0 })
         if !good { bad += 1 }
-        std.sys.Stdio.write_out("${if good { "ok " } else { "BAD" }} $name: ${due.len()} beats, $lost lost, $extra extra, $wrong_accent accents wrong, off ${learning.num.fixed(mean(off), 2)} ms, at most ${learning.num.fixed(worst, 2)}, a gap off by ${learning.num.fixed(gap, 2)}, drift ${learning.num.fixed(drift, 3)} ms in five minutes\n")?
+        std.sys.Stdio.write_out("${if good { "ok " } else { "BAD" }} $name: ${due.len()} beats, $lost lost, $extra extra, $wrong_accent accents wrong, off ${learning.num.fixed(mean(off), 2)} ms, at most ${learning.num.fixed(worst, 2)}, $far over 10, a gap off by ${learning.num.fixed(gap, 2)}, drift ${learning.num.fixed(drift, 3)} ms in five minutes\n")?
     }
     std.sys.Stdio.write_out("${cases.len()} cases, $bad wrong\n")?
 }

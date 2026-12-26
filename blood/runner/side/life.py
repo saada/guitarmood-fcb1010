@@ -52,6 +52,10 @@ class Case:
             f = self.dir / "bin" / p
             f.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE}/stand_ins.py" {p} "$@"\n')
             f.chmod(0o755)
+        # no check may open the owner's browser: the address is written down
+        browser = self.dir / "bin/xdg-open"
+        browser.write_text(f'#!/bin/sh\necho "$1" >> "{self.dir}/opened"\n')
+        browser.chmod(0o755)
         self.env = {"PATH": f"{self.dir}/bin:/usr/bin", "HOME": str(self.dir), "LIFE_DIR": str(self.dir), "LIFE_RIG": self.rig}
         self.client = SequencerClient(self.pedal)
         self.port = self.client.create_port("out", PortCaps.READ | PortCaps.SUBS_READ)

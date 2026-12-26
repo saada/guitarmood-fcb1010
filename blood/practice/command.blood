@@ -6,6 +6,8 @@ const HOW: str = """
     guitarmood practice REPO look [plan] [playing]               what Practice's screens show
     guitarmood practice REPO road [PITCH]                        the Section's notes for the highway and the judge
     guitarmood practice REPO day [queue]                         what was practiced today, and the queue
+    guitarmood practice REPO progress                            is practice paying off: the Progress page
+    guitarmood practice REPO rescore                             older passes scored again under today's rule, quietly
     guitarmood practice REPO click SOUND                         writes a click's two sounds, a beat's and beat 1's. Prints their files
     guitarmood practice REPO wake                                the queue's worker looks for work now
     """
@@ -65,6 +67,8 @@ priv fn run(args: Vec<str>, me: str) -> bool needs { std.sys.Host } fails { std.
         "look" => std.sys.Stdio.write_out("${std.json.encode(look(rig_of(p, me, 512, "", "")?, args.contains("plan"), args.contains("playing")))}\n")?,
         "road" => std.sys.Stdio.write_out("${std.json.encode(road(p, p.section(), if n > 2 { .Some(std.num.parse_i64(args[2])?) } else { .None })?)}\n")?,
         "day" => std.sys.Stdio.write_out("${std.json.encode(day(p.section(), n > 2))}\n")?,
+        "progress" => std.sys.Stdio.write_out("${std.json.encode(bettering(p.section())?)}\n")?,
+        "rescore" => rescore(p.section(), me)?,
         "click" if n == 3 => {
             if !listen.sounds().contains(args[2]) { return false }
             std.sys.Stdio.write_out("${click(args[2])?}\n")?

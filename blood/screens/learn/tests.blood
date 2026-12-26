@@ -220,7 +220,7 @@ priv fn refitted(s: Live, t: drawing.Theme) -> Live {
 
 test "live scoring cuts nothing either" {
     let now = made_live(look(), 25, false)?
-    now.waits(true, true)
+    now.waits(true, .Some(now.road.view.gems[4].t))
     assert std.text.join(faults<Live, LiveMsg>("live", now, { x => .Some(refitted(x.s, x.t).band(x.t)) }) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, "\n") == ""
     assert std.text.join(faults<Live, LiveMsg>("live result", made_live(look(), 64, true)?, { x => .Some(refitted(x.s, x.t).band(x.t)) }) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, "\n") == ""
 }
@@ -260,18 +260,33 @@ test "Wait for me asks for it, says the record waits, and names the note it stan
     let s = made_live(look(), 0, false)?
     s.road.now = 0.0
     assert s.tools().any { b => b.label == "Wait for me" && b.msg is .Do(.Wait { on: true }) }
-    s.waits(true, false)
+    s.waits(true, .None)
     assert s.road.wait && s.road.waiting == ""
-    s.waits(true, true)
+    // the record stands 0.1 s past the note, and it's still that one
     let first = s.road.view.gems[0]
-    assert s.road.waiting == "${first.f} on ${s.road.view.names[(first.s - 1).to_u64()]}"
-    s.road.marks[0] = .Hit
-    s.waits(true, true)
-    let next = s.road.view.gems[1]
-    assert s.road.waiting == "${next.f} on ${s.road.view.names[(next.s - 1).to_u64()]}"
+    s.road.now = first.t + 0.12
+    s.waits(true, .Some(first.t))
+    let name = s.road.view.names[(first.s - 1).to_u64()].clone()
+    s.road.update(.SongAt { t: first.t + 0.17 })
+    assert s.road.next == first.t
+    assert s.road.waiting.contains(name) && s.road.waiting.contains("${first.f}") || first.f == 0 && s.road.waiting == "$name string, open"
+    let v = s.road.view.clone()
+    v.gems[0].f = 0
+    v.gems[0].s = 1
+    v.gems[1].t = v.gems[0].t + 9.0
+    v.gems[2].t = v.gems[0].t + 9.0
+    v.gems[2].f = 5
+    v.gems[2].s = 2
+    v.gems[1].f = 7
+    v.gems[1].s = 3
+    s.road.view = v.clone()
+    s.waits(true, .Some(v.gems[0].t))
+    assert s.road.waiting == "${v.names[0]} string, open"
+    s.waits(true, .Some(v.gems[1].t))
+    assert s.road.waiting.contains("${v.names[2]} 7, ${v.names[1]} 5")
     assert s.tools().any { b => b.label == "Don't wait" && b.msg is .Do(.Wait { on: false }) }
-    s.waits(false, true)
-    assert !s.road.wait && s.road.waiting == ""
+    s.waits(false, .Some(1.0))
+    assert !s.road.wait && s.road.waiting == "" && s.road.next > first.t
 }
 
 test "the recap's Shorts: watch one, or ask about it; one that's going up can't be asked about" {
@@ -285,4 +300,9 @@ test "the recap's Shorts: watch one, or ask about it; one that's going up can't 
     for _ in 0..24u64 { for key in [ui.KeyIn.Tab, ui.KeyIn.Enter] { w.input_with(mut asked, .Key { key: key }, { _a, mut v => d.draw(t, mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) } }
     assert asked.contains(Ask.Short { dir: "/t/night-3", ask: true }) && asked.contains(Ask.Short { dir: "/t/night-3", ask: false })
     assert asked.contains(Ask.Short { dir: "/t/night-2", ask: false }) && !asked.contains(Ask.Short { dir: "/t/night-2", ask: true })
+}
+
+test "the reason to loop bars counts the slips" {
+    assert slip_words(10, 10, 4, 5) == "All your slips were in bars 5 and 6" && slip_words(4, 10, 4, 5) == "4 of your 10 slips were in bars 5 and 6"
+    assert slip_words(3, 5, 2, 2) == "3 of your 5 slips were in bar 3" && slip_words(1, 1, 0, 0) == "Your one slip was in bar 1"
 }

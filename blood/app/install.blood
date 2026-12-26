@@ -150,6 +150,10 @@ priv fn sleeves(repo: str, size: u64) needs { std.sys.Host } fails { std.sys.IoE
             }
         }
     }
+    show_sleeves(files, out.all, size)?
+}
+
+priv fn show_sleeves(files: Vec<str>, all: Vec<Sleeve>, size: u64) needs { std.sys.Host } fails { std.sys.IoError } {
     let good = Sleeves { size, all: [] }
     let whole = size * size * 4
     let pictures: Vec<u8> = []
@@ -160,18 +164,55 @@ priv fn sleeves(repo: str, size: u64) needs { std.sys.Host } fails { std.sys.IoE
         let got = std.sys.run_bytes(c, whole + 1) catch { std.sys.IoError { .. } => continue }
         if got.stdout.len() != whole { continue }
         pictures.append_copy(got.stdout)
-        good.all.push(out.all[i].clone())
+        good.all.push(all[i].clone())
     }
     std.sys.Stdio.write_out("${std.json.encode(good)}\n")?
     std.sys.Stdio.write_out(pictures)?
 }
 
-/// What's here and what isn't. It downloads nothing yet. `pictures REPO SIZE` is the window's.
+/// The picture in a song's own file, as `covers.py`'s `extract_song_cover` keeps it: once for each version of the file, 320 pixels wide. One
+/// without a picture leaves a mark, so it isn't tried again.
+priv fn song_cover(file: str, id: str) -> Option<str> needs { std.sys.Host } {
+    let st = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file))).ok() ?? return .None
+    let key = "${covers_folder()}/songs/$id-${st.len}-${st.modified.ns}"
+    if std.sys.Fs.exists("$key.jpg") ?? false { return .Some("$key.jpg") }
+    if std.sys.Fs.exists("$key.none") ?? false { return .None }
+    std.sys.Fs.make_dir_all("${covers_folder()}/songs") ?? return .None
+    let part = "$key.part.jpg"
+    let c = std.sys.argv_command(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", file.clone(), "-an", "-frames:v", "1", "-vf", "scale=320:-2", part.clone()])
+    c.timeout_ns = 30_000_000_000
+    let done = if (try std.sys.Process.run_status(c)).ok() is .Some(r) { r.status is .Code(0) } else { false }
+    let size: u64 = if (try std.sys.Fs.stat(part)).ok() is .Some(x) { x.len } else { 0 }
+    if done && size > 500 {
+        std.sys.Fs.rename(part, "$key.jpg") ?? return .None
+        return .Some("$key.jpg")
+    }
+    let _ = try std.sys.Fs.remove(part)
+    let _ = try std.sys.Fs.write("$key.none", [])
+    .None
+}
+
+/// The songs' own covers for the window, by each song's id, in the same form as `pictures`.
+priv fn song_sleeves(size: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    let at = listen.studio().records
+    let files: Vec<str> = []
+    let all: Vec<Sleeve> = []
+    for f in filming.files.names_in(at, filming.files.audio()) {
+        let id = listen.stem_name(f)
+        if song_cover("$at/$f", id) is .Some(picture) {
+            files.push(picture.clone())
+            all.push(Sleeve { key: id, presets: [] })
+        }
+    }
+    show_sleeves(files, all, size)?
+}
+
+/// What's here and what isn't. It downloads nothing yet. `pictures REPO SIZE` and `songs REPO SIZE` are the window's.
 fn covers_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    let size = if args.len() == 3 && args[0] == "pictures" { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
+    let size = if args.len() == 3 && (args[0] == "pictures" || args[0] == "songs") { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
     if size > 0 && size <= 512 {
         try {
-            sleeves(args[1], size)?
+            if args[0] == "songs" { song_sleeves(size)? } else { sleeves(args[1], size)? }
             return 0
         } catch { std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")

@@ -108,7 +108,7 @@ def python(c, what):
     """Today's code for the same, in the same laptop."""
     code = ("import sys, qtractor_rig as q\n"
             "try:\n    p = q.tuner_on()\n    print('on', flush=True)\n    input()\n    q.tuner_off(p)\nexcept SystemExit as e:\n    print(e, flush=True)\n")
-    return subprocess.Popen([sys.executable, "-c", code], env=c.env | {"PYTHONPATH": f"{REPO}:{os.environ['PYTHONPATH']}", "PYTHONDONTWRITEBYTECODE": "1"}, cwd=c.dir,
+    return subprocess.Popen([sys.executable, "-c", code], env=c.env | {"PYTHONPATH": f"{REPO}:{os.environ.get('PYTHONPATH', '')}", "PYTHONDONTWRITEBYTECODE": "1"}, cwd=c.dir,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 

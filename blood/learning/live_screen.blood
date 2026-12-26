@@ -157,8 +157,12 @@ pub fn State.new(saved: learning.json.Value, quantum: u64, round_trip_ms: Option
 pub fn State.problem(s: State) -> Option<str> { if s.listening && !s.rigd { .Some(NEEDS_RIGD) } else { .None } }
 
 /// Milliseconds from pluck to judgement, the middle of the last 20.
-/// Wait mode: the record stands still at a note.
-pub fn State.stands(s: State) -> bool { s.paused_at.is_some() }
+/// Wait mode: the time of the note the record stands still for.
+pub fn State.stands(s: State) -> Option<f64> {
+    if s.passes.is_empty() { return .None }
+    let j = s.passes[s.passes.len() - 1].judge
+    if s.paused_at is .Some(k) && k < j.attacks.len() { .Some(j.attacks[k].t) } else { .None }
+}
 
 pub fn State.latency_ms(s: State) -> f64 {
     if s.decided.is_empty() { return 0.0 }

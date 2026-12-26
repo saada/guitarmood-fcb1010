@@ -120,11 +120,20 @@ pub fn made_tuner(which: str) -> Tuner {
     out
 }
 
-pub fn made_metronome(on: bool) -> Metronome {
-    let s = Metronome { m: learning.metronome.State.new(learning.json.Value.Null), bpm: 124.0 }
+/// `which` is metronome, metronome-off, metronome-more or metronome-record.
+pub fn made_metronome(which: str) -> Metronome {
+    let s = Metronome { m: learning.metronome.State.new(learning.json.Value.Null), bpm: 124.0, more: which == "metronome-more", now: 10.6 }
+    let on = which != "metronome-off"
     let _ = learning.metronome.on(mut s.m, .SetSound("stick"), 1.0)
     let _ = learning.metronome.on(mut s.m, .SetLevel(4), 1.0)
-    if on { let _ = learning.metronome.on(mut s.m, .SetOn(true), 1.0) }
+    if on {
+        for m in [learning.metronome.Msg.Turn(.By(-24)), .Turn(.Raise(5)), .Toggle, .Ready] { let _ = learning.metronome.on(mut s.m, m, 1.0) }
+        let _ = learning.metronome.on(mut s.m, .Said("beat\t10.0\t1\t96"), 10.0)
+    }
+    if which == "metronome-record" {
+        let track = learning.metronome.Track { what: "it", key: "it", from: 0.0, first: 0.0, to: 9.0 }
+        let _ = learning.metronome.on(mut s.m, .Tick(.Some(learning.metronome.Playing { track, speed: 1.0, position: .None })), 11.0)
+    }
     s
 }
 

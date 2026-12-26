@@ -1,7 +1,7 @@
 /// The banks. It has the real ones: the board says them.
 namespace app
 
-pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, held: Vec<u8> = [], due: Option<Sleeves> = .None, names: Vec<(str, Vec<str>)> = [], pub covers: Vec<screens.pages.Cover> = [] }
+pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, stream: SleeveStream = SleeveStream {}, pub covers: Vec<screens.pages.Cover> = [] }
 
 /// What a preset's picture is called on the board (applogic's `cover`).
 priv fn sleeve_name(preset: str) -> str { "cover:$preset" }
@@ -14,8 +14,12 @@ fn SetlistRoom.start(_r: SetlistRoom, here: Here) -> Vec<Act> {
 
 const SLEEVE: u64 = 256
 
+/// The answer of `guitarmood covers pictures` or `songs`, as it comes: what came and isn't used yet, what's still to come, and whose
+/// each picture was.
+struct SleeveStream { held: Vec<u8> = [], due: Option<Sleeves> = .None, names: Vec<(str, Vec<str>)> = [] }
+
 /// The line that says what comes, then a picture at a time.
-priv fn SetlistRoom.bytes(mut r: SetlistRoom, more: Vec<u8>) -> Vec<Act> {
+fn SleeveStream.bytes(mut r: SleeveStream, more: Vec<u8>) -> Vec<Act> {
     r.held.append_copy(more)
     if r.due is .None {
         let end: Option<u64> = .None
@@ -45,7 +49,7 @@ priv fn SetlistRoom.bytes(mut r: SetlistRoom, more: Vec<u8>) -> Vec<Act> {
 
 /// The window has one: it goes to every preset after that record.
 priv fn SetlistRoom.pictured(mut r: SetlistRoom, key: str, image: ui.ImageId) {
-    for x in r.names { if x.0 == key {
+    for x in r.stream.names.clone() { if x.0 == key {
         for p in x.1 {
             r.covers.retain { c => c.name != sleeve_name(p) }
             r.covers.push(screens.pages.Cover { name: sleeve_name(p), image })
@@ -55,7 +59,7 @@ priv fn SetlistRoom.pictured(mut r: SetlistRoom, key: str, image: ui.ImageId) {
 
 pub fn SetlistRoom.hear(mut r: SetlistRoom, h: Heard, here: Here) -> Vec<Act> {
     match h {
-        .Bytes { bytes, .. } => return r.bytes(bytes),
+        .Bytes { bytes, .. } => return r.stream.bytes(bytes),
         .Pictured { key, image } => r.pictured(key, image),
         _ => {}
     }
