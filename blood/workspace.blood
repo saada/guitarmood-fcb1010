@@ -27,6 +27,9 @@ Workspace {
         "tabs",
         "tabs/golden",
         "tabs/cli",
+        "listen",
+        "listen/golden",
+        "listen/cli",
         "audio",
         "presets/cli",
         "app",
@@ -47,6 +50,5 @@ Workspace {
         "screens/drawing/golden",
         "presets/bench",
     ]
-    members: ["rigfx", "live_levels", "live_levels/golden", "tabs", "tabs/golden", "tabs/cli", "listen", "listen/golden", "listen/cli"]
     toolchain: "0.0.23"
 }
