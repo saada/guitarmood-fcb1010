@@ -1,0 +1,103 @@
+/// A song's waveform for STUDIO: how loud it is every 1/per_second s, and its guitar's on the same scale. The same numbers
+/// and the same cache files as `studio.py`'s `peaks`.
+namespace listen
+
+const WAVE_RATE: u64 = 4000
+/// The waveform shows the loudest 30 dB: a mastered song is a brick in peaks.
+const WAVE_RANGE_DB: f64 = 30.0
+
+/// What the waveform draws: `peaks` and `guitar` are 0 to 255; `guitar` is empty where the song has no guitar stem.
+@derive(std.Json)
+pub struct Wave { duration: f64, rate: u64, peaks: Vec<i64>, guitar: Vec<i64> }
+
+struct Loud { db: Vec<f64>, seconds: f64 }
+
+/// The sum of numbers, added in numpy's order, so that the last digit is numpy's too.
+priv fn sum_of(x: Vec<f64>, from: u64, n: u64) -> f64 {
+    if n < 8 {
+        let s: f64 = 0.0
+        for i in from..from + n { s += x[i] }
+        return s
+    }
+    if n > 128 {
+        let half = n / 2 - n / 2 % 8
+        return sum_of(x, from, half) + sum_of(x, from + half, n - half)
+    }
+    let r: Vec<f64> = []
+    for j in 0..8 { r.push(x[from + j]) }
+    let i: u64 = 8
+    while i + 8 <= n {
+        for j in 0..8 { r[j] += x[from + i + j] }
+        i += 8
+    }
+    let s = r[0] + r[1] + (r[2] + r[3]) + (r[4] + r[5] + (r[6] + r[7]))
+    while i < n {
+        s += x[from + i]
+        i += 1
+    }
+    s
+}
+
+/// The level (dB) of every 1/per_second s of samples, and how long they last.
+priv fn wave_levels(pcm: Vec<u8>, per_second: u64) -> Loud {
+    let count = pcm.len() / 4
+    let step = WAVE_RATE / per_second
+    let db: Vec<f64> = []
+    for k in 0..count / step {
+        let squares = Vec.with_capacity<f64>(step)
+        for i in k * step..(k + 1) * step {
+            let bits: u32 = 0
+            for j in 0..4 { bits = bits * 256 + pcm[4 * i + 3 - j].to_u32() }
+            let v = std.f32.from_bits(bits).to_f64()
+            squares.push(v * v)
+        }
+        let rms = (sum_of(squares, 0, step) / step.to_f64()).sqrt()
+        db.push(20.0 * std.f64.log10(rms + 1e-9))
+    }
+    Loud { db, seconds: count.to_f64() / WAVE_RATE.to_f64() }
+}
+
+priv fn loud(path: str, per_second: u64) -> Loud needs { std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let got = run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path.clone(), "-ac", "1", "-ar", "$WAVE_RATE", "-f", "f32le", "-"])?
+    if !(got.status is .Code(0)) { fail tabs.Error.NotATab("can't read the sound in $path") }
+    wave_levels(got.stdout, per_second)
+}
+
+/// Levels as heights, 255 at `top` dB and 0 at WAVE_RANGE_DB below it.
+priv fn heights(db: Vec<f64>, top: f64, most: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for d in db {
+        if out.len() == most { break }
+        let h = (d - top + WAVE_RANGE_DB) / WAVE_RANGE_DB * 255.0
+        out.push(std.f64.round_ties_even(if h < 0.0 { 0.0 } else if h > 255.0 { 255.0 } else { h }).to_i64())
+    }
+    out
+}
+
+/// The waveform of a record, `per_second` heights a second, kept in the cache for this version of the song and its guitar.
+pub fn waveform(record: str, guitar: str, per_second: u64) -> Wave needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let st = std.sys.Fs.stat(record)?
+    let stem = (try std.sys.Fs.stat(guitar)).ok()
+    let made: i64 = if stem is .Some(g) { g.modified.ns } else { 0 }
+    let home = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    let cache = "${if home.is_empty() { tabs.expand("~/.cache") } else { home }}/guitarmood/peaks"
+    let name = stem_name(record)
+    let key = "$cache/${filming.studio.slug(name)}-${st.len}-${st.modified.ns}-$per_second-$made-rms.json"
+    if (try std.sys.Fs.read_text(key)).ok() is .Some(had) {
+        if (try std.json.decode<Wave>(had)).ok() is .Some(w) { return w }
+    }
+    let song = loud(record, per_second)?
+    let top: f64 = if song.db.is_empty() { 0.0 } else { song.db[0] }
+    for d in song.db { if d > top { top = d } }
+    let n = song.db.len()
+    let out = Wave { duration: tabs.round_to(song.seconds, 2), rate: per_second, peaks: heights(song.db, top, n),
+        guitar: if stem is .Some(_) { heights(loud(guitar, per_second)?.db, top, n) } else { [] } }
+    std.sys.Fs.make_dir_all(cache)?
+    std.sys.Fs.write_atomic(key, std.bytes.of_str(std.json.encode(out)))?
+    out
+}
+
+/// The waveform of one of Studio's songs.
+pub fn song_wave(at: filming.files.Studio, id: str) -> Wave needs { std.sys.Host } fails { tabs.Error, filming.files.Refused, std.sys.IoError } {
+    waveform(filming.files.record_path(at, id)?, "${at.records}/stems/$id/guitar.flac", 20)?
+}

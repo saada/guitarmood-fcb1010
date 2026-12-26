@@ -233,7 +233,7 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/export.py` | 174 | proven | pedal/export.blood, app/session.blood |  |
 | `rigsim.py` | 723 | not started |  | all of it |
 | `rigsim_validate.py` | 146 | not started |  | all of it |
-| `studio.py` | 752 | partly proven | filming/studio.blood, filming/files.blood, filming/songs.blood, listen/jobs.blood, listen/separate.blood, listen/studio/main.blood | the waveform; Demucs stays an outside program |
+| `studio.py` | 752 | partly proven | filming/studio.blood, filming/files.blood, filming/songs.blood, listen/jobs.blood, listen/separate.blood, listen/studio/main.blood, listen/waveform.blood | Demucs stays an outside program |
 | `studio_analysis.py` | 382 | proven | listen/song.blood, listen/beat.blood, listen/cqt.blood, listen/cli/main.blood |  |
 | `tabs.py` | 1887 | proven | tabs/model.blood, tabs/align.blood, tabs/gp5.blood, tabs/gpif.blood, tabs/musicxml.blood, tabs/song.blood, tabs/cli/main.blood |  |
 | `tone3000.py` | 2424 | partly proven | presets/build.blood, presets/sheet.blood, presets/t3kb.blood, presets/tails.blood, presets/tune.blood, presets/cli/main.blood | configure |
