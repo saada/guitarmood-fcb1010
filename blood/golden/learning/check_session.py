@@ -34,7 +34,7 @@ the last bar until it's done. Said before it ran:
 (Those places count from the first note that's due, and the player links itself to the ear: `late` and `edges` found that the
 test's own late link and the 50 ms poll put a sound at a recording's start on either side.)
 
-    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching|seam   (see check_session.sh)
+    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching|seam|alone   (see check_session.sh)
 """
 import json
 import os
@@ -747,6 +747,57 @@ def switching():
     ok(sounds == ["7 1 2 - Made Up"], f"switch: the presets {sounds}")
     ok(not any("-3" in json.dumps(d) for d in s.got if "at" not in d), "switch: a pitch is named")
     print(f"switch: {b}; sections {[q['section'] for q in y]}")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
+
+
+def alone():
+    """The metronome without a record, as `rigd metronome` (CLICK) plays it on a real audio server, recorded beside its clock.
+    Said before it ran, ALONE_S seconds: every gap within one sample of the ideal, none lost or twice, at 97 and then, live, at 211 in triplets;
+    the first strike within 0.3 s of the start; what it says of its last beat is within 1 ms of the recording's grid."""
+    import metronome
+    seconds = float(os.environ.get("ALONE_S", 60))
+    home = DIR / "alone"
+    home.mkdir(parents=True)
+    for k in (0, 1):  # one sample long, so its place is exact
+        x = np.zeros(8, "<i2")
+        x[0] = 12000 * (1 + k)
+        with wave.open(str(home / f"{k}.wav"), "wb") as w:
+            w.setparams((1, 2, SR, 0, "NONE", ""))
+            w.writeframes(x.tobytes())
+    raw = home / "both.raw"
+    env = {**os.environ, "PIPEWIRE_QUANTUM": "512/48000"}
+    both = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "jack", "-channels", "2", "-i", "Both", "-f", "f32le", str(raw)], env=env)
+    time.sleep(1)
+    click = subprocess.Popen([os.environ["CLICK"], "metronome", "Both:input_1", "Both:input_2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    tell = lambda x: (click.stdin.write(x + "\n"), click.stdin.flush())
+    click.stdout.readline()
+    tell(f"sound\t{home}/0.wav\t{home}/1.wav")
+    tell("beat\t97\t4\t1\t0\t4\t1")
+    time.sleep(seconds / 2)
+    tell("where"), time.sleep(.1), tell("where")
+    where = click.stdout.readline().split("\t")
+    late = time.monotonic() - float(where[1])
+    tell("beat\t211\t7\t3\t0\t4\t1")
+    time.sleep(seconds / 2)
+    tell("stop"), time.sleep(.3), tell("quit")
+    click.wait(5), both.terminate(), both.wait(5)
+    z = np.fromfile(raw, "<f4")
+    z = z[:len(z) // 2 * 2].reshape(-1, 2)[:, 0]
+    at = np.flatnonzero(z > .05)
+    level = z[at]
+    gap = np.diff(at)
+    slow, fast = 60 * SR / 97, 60 * SR / 211 / 3
+    turn = int(np.argmax(gap < slow - 2))  # the gap in which the tempo changed
+    a, b = gap[:turn], gap[turn + 1:]
+    print(f"alone: {len(at)} strikes, {len(a)} gaps at 97 at most {np.abs(a - slow).max():.2f} samples off, {len(b)} at 211 in triplets at most {np.abs(b - fast).max():.2f} off")
+    ok(len(a) > 20 and np.abs(a - slow).max() <= 1 and np.abs(b - fast).max() <= 1, "alone: a gap is more than a sample off")
+    ok(abs((at[turn] - at[0]) - turn * slow) <= 1 and abs((at[-1] - at[turn + 1]) - (len(b)) * fast) <= 1, "alone: it drifts")
+    ok(0 < gap[turn] < slow, f"alone: the gap at the change is {gap[turn]}")
+    beats = level > .3
+    ok(((level[:turn + 1] > .6) == (np.arange(turn + 1) % 4 == 0)).all(), "alone: the accents")
+    ok(len(set(np.flatnonzero(beats[turn + 1:]) % 3)) == 1, "alone: a beat is every third strike")
+    ok(where[0] == "beat" and 0 <= int(where[2]) < 4 and where[3].strip() == "97.0" and -.1 < late < .9, f"alone: it says {where}, {late:.3f} s ago")
     print(f"{checked} checks, {bad} wrong")
     return 1 if bad else 0
 

@@ -1,13 +1,15 @@
 """Practice in the real window: the stage, the loop on the highway, scored live from made-up ears, a new speed and another Section while it plays,
 the metronome's page, today's plan, and the end of the day. On window.py's private display, with its stand-ins and mpv into no sound device.
 
-    python golden/app/learn.py APP GUARD SCRATCH [pedal]      (as window.py; under a minute)
+    python golden/app/learn.py APP GUARD SCRATCH [pedal|alone]      (as window.py; under a minute)
 
 `pedal`: the pedal's Learn bank with the drill, wait mode, and the end of the day.
+`alone`: the metronome without a record and with one, by its keys, with a stand-in for its audio client. How it sounds is check_session.sh's `alone`.
 """
 
 import json
 import shutil
+import subprocess
 import sys
 import time
 
@@ -172,14 +174,103 @@ def pedal(desk):
         c.close()
 
 
+CLICK = '''#!/usr/bin/env python3
+"""As `rigd metronome`: it writes down what it's told, and says where its beats are."""
+import os, sys, time
+f = open(os.environ["HOME"] + "/bin/clicks", "a", buffering=1)
+print("ready", flush=True)
+bpm, bar, from_ = 0.0, 4, 0.0
+for line in sys.stdin:
+    w = line.rstrip("\\n").split("\\t")
+    now = time.monotonic()
+    if w[0] != "where":
+        f.write(f"{now:.3f} {' '.join(w)}\\n")
+    if w[0] == "beat":
+        if not bpm:
+            from_ = now
+        bpm, bar = float(w[1]) or bpm, int(w[2])
+    if w[0] == "stop":
+        bpm = 0.0
+    if w[0] == "where" and bpm:
+        k = int((now - from_) * bpm / 60)
+        print(f"beat\\t{from_ + k * 60 / bpm}\\t{k % bar}\\t{bpm}", flush=True)
+'''
+
+
+def alone(desk):
+    app = SCRATCH / "app/app"  # with the stand-in beside it
+    app.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(window.APP, app)
+    (app.parent / "app-click").write_text(CLICK)
+    (app.parent / "app-click").chmod(0o755)
+    window.APP = app
+    c = life.Case("alone")
+    try:
+        shorts = world(c.dir)
+        log = c.dir / "bin/clicks"
+        said = lambda: [x.split(" ", 1)[1].strip() for x in log.read_text().splitlines()] if log.exists() else []
+        kept = lambda: json.loads((shorts / "practice-state.json").read_text()) if (shorts / "practice-state.json").exists() else {}
+
+        def soon(good, limit=5.0):
+            end = time.monotonic() + limit
+            while time.monotonic() < end:
+                if good():
+                    return True
+                time.sleep(0.02)
+            return False
+        m = Mood(desk, "alone", "look=forge", "made-up=0", "open=metronome", case=c)
+        ok("the rig is live", m.until("rig live", 15), m.at())
+        time.sleep(1.5)
+        ok("nothing sounds before it's asked for", said() == [], said())
+        t = time.monotonic()
+        desk.key("m")
+        ok("M starts it", soon(lambda: any(x.startswith("beat 120.000 4 1 0 4") for x in said())), said())
+        print(f"it was told to start {float(log.read_text().splitlines()[0].split()[0]) - t:.2f} s after the key was sent, sound first: {[x.split()[0] for x in said()]}")
+        ok("its sound came before its beat", [x.split()[0] for x in said()][:2] == ["sound", "beat"], said())
+        time.sleep(1.2)
+        desk.picture("alone")
+        for k in ("1", "2", "5"):
+            desk.key(k)
+        ok("a typed number", soon(lambda: said()[-1].startswith("beat 125.000")), said()[-3:])
+        desk.key("Up")
+        ok("Up is one more", soon(lambda: said()[-1].startswith("beat 126.000")), said()[-3:])
+        desk.key("Prior")
+        ok("Page Up is ten more", soon(lambda: said()[-1].startswith("beat 136.000")), said()[-3:])
+        for _ in range(5):
+            desk.key("t")
+            time.sleep(0.4)
+        n = len(said())
+        bpm = float(said()[-1].split()[1])
+        ok("T taps, and doesn't open the tuner", 60 <= bpm <= 135 and "metronome |" in m.at(), (said()[-5:], m.at()))
+        ok("it's kept", soon(lambda: kept().get("click_beat", "").split()[0:1] == [f"{bpm:.0f}"]) and kept().get("click") == "on", kept())
+        ok("and nothing started it anew", sum(x.startswith("sound") for x in said()) == 1 and "stop" not in said() and n == len(said()), said())
+        # ---- a record takes the beat over
+        press = lambda: (c.client.event_output(window.ProgramChangeEvent(channel=15, value=10 * LEARN), port=c.port), c.client.drain_output())
+        press()  # the pedal's Learn bank, SW1: play
+        ok("the record has the beat: its own stops, then the record's clicks come", soon(lambda: "stop" in said() and any(x.startswith("hit") for x in said()[said().index("stop"):]), 9.0), (said()[-4:], m.at()))
+        time.sleep(2.5)
+        last = said()[said().index("stop") + 1:]
+        ok("and its own are silent from there", last and not any(x.startswith("beat") for x in last), last[:6])
+        press()
+        ok("the record over, its own begin again, once", soon(lambda: said()[-1].startswith("beat")) and said()[-2] == "clear" and said()[-1].split()[1] == f"{bpm:.3f}", said()[-4:])
+        m.p.terminate()
+        ok("it ends", m.ends(12) == 0)
+        gone = lambda: subprocess.run(["pgrep", "-f", str(app.parent / "app-click")], capture_output=True).returncode == 1
+        ok("and the click's process with it", soon(gone))
+        time.sleep(0.5)
+        ok("nothing is left", not window.left(c), window.left(c))
+    finally:
+        c.close()
+
+
 LEARN = 9  # the bank with Practice's switches
 
 
 def main():
-    if window.MODE == ["pedal"]:
+    if window.MODE in (["pedal"], ["alone"]):
         was = window.session()
         with Desk() as desk:
-            pedal(desk)
+            (pedal if window.MODE == ["pedal"] else alone)(desk)
         ok("the user session's environment is as it was", window.session() == was)
         print(f"{window.checks} checks, {len(window.wrong)} wrong")
         return 1 if window.wrong else 0

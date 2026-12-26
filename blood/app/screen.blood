@@ -558,7 +558,7 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
             s.act(.Gear, acts)
         }
         .TunerOff | .Shift { .. } | .SetA4 { .. } => [s.not_yet("The tuner's buttons")],
-        .Click | .ClickSound { .. } | .ClickLevel { .. } => [s.not_yet("The metronome")],
+        .Click | .ClickSound { .. } | .ClickLevel { .. } | .ClickTurn { .. } | .ClickMore => [s.not_yet("The metronome")],
         .Say { .. } | .Before | .HoldBefore { .. } | .Now | .Shipped | .ToneUndo => [s.not_yet("Tone's words")],
     }
 }

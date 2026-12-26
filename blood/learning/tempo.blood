@@ -1,0 +1,189 @@
+/// The metronome without a record: its tempo, bar and split, tapping and typing them, and which beat it's at. `learning.metronome` decides
+/// when it sounds, and `host.Beat` counts it, in the audio client. No old code has it (experiments D143).
+namespace learning.metronome
+
+pub const BPM_LEAST: i64 = 30
+pub const BPM_MOST: i64 = 300
+pub const BAR_MOST: i64 = 12
+/// A tap this long after the last begins anew. Two at 30 a minute are 2 s apart.
+const TAP_PAUSE_S: f64 = 2.5
+/// The middle gap of this many taps is the tempo.
+const TAPS: u64 = 6
+/// What's typed stands this long: "30" may still become 300.
+const TYPED_S: f64 = 1.0
+/// The client's answer to a new tempo is this late at most: an older one doesn't move the number back.
+const ANSWER_S: f64 = 0.4
+/// How often it's asked where it is.
+const ASK_S: f64 = 0.1
+
+/// The last beat it told of: when it's heard, which in its bar (from 0), and the tempo then.
+@derive(Copy)
+pub struct Told { t: f64, in_bar: u64, bpm: f64 }
+
+@derive(Copy, Eq)
+pub enum Split { Beats, Eighths, Triplets, Sixteenths }
+
+pub fn Split.parts(s: Split) -> i64 { match s { .Beats => 1, .Eighths => 2, .Triplets => 3, .Sixteenths => 4 } }
+pub fn split_of(n: i64) -> Split { match n { 2 => .Eighths, 3 => .Triplets, 4 => .Sixteenths, _ => .Beats } }
+
+pub struct Alone {
+    /// It was started, and sounds unless a record plays.
+    on: bool = false
+    /// As it was set, and as it's now: the trainer raises that.
+    bpm: i64 = 120
+    now: f64 = 120.0
+    bar: i64 = 4
+    split: Split = .Beats
+    /// Up by `raise` every `every` bars. 0 is off.
+    raise: i64 = 0
+    every: i64 = 4
+    typed: str = ""
+    told: Option<Told> = .None
+    priv typed_at: f64 = 0.0
+    priv set_at: f64 = -10.0
+    priv asked_at: f64 = -10.0
+    priv taps: Vec<f64> = []
+}
+
+/// As it's kept, one word after another: tempo, bar, split, raise, every.
+pub fn Alone.kept(a: Alone) -> str { "${a.bpm} ${a.bar} ${a.split.parts()} ${a.raise} ${a.every}" }
+
+/// The kept words. What can't be is left as it is.
+fn Alone.read(mut a: Alone, words: str) {
+    let n: Vec<i64> = []
+    for w in words.split(" ") { n.push(std.num.parse_i64(w) catch { _ => return }) }
+    if n.len() != 5 { return }
+    a.bpm = std.num.clamp(n[0], BPM_LEAST, BPM_MOST)
+    if !a.on { a.now = a.bpm.to_f64() }
+    a.bar = std.num.clamp(n[1], 1, BAR_MOST)
+    a.split = split_of(n[2])
+    a.raise = std.num.clamp(n[3], 0, 20)
+    a.every = std.num.clamp(n[4], 1, 32)
+}
+
+fn Alone.set_bpm(mut a: Alone, bpm: i64, at: f64) {
+    a.bpm = std.num.clamp(bpm, BPM_LEAST, BPM_MOST)
+    a.now = a.bpm.to_f64()
+    a.set_at = at
+    a.typed = ""
+}
+
+/// A tap. True when it makes a tempo.
+fn Alone.tap(mut a: Alone, at: f64) -> bool {
+    if a.taps.len() > 0 && at - a.taps[a.taps.len() - 1] > TAP_PAUSE_S { a.taps = [] }
+    a.taps.push(at)
+    while a.taps.len() > TAPS { let _ = a.taps.remove(0) ?? 0.0 }
+    if a.taps.len() < 2 { return false }
+    let gaps: Vec<f64> = []
+    for i in 1..a.taps.len() { gaps.push(a.taps[i] - a.taps[i - 1]) }
+    gaps.sort_by { x, y => tabs.by_value(x, y) }
+    let n = gaps.len()
+    let middle = if n % 2 == 1 { gaps[n / 2] } else { (gaps[n / 2 - 1] + gaps[n / 2]) / 2.0 }
+    a.set_bpm(std.f64.round(60.0 / std.f64.max(middle, 0.1)).to_i64(), at)
+    true
+}
+
+/// A digit. True when the number is whole: nothing longer could be a tempo.
+fn Alone.digit(mut a: Alone, d: u64, at: f64) -> bool {
+    if a.typed.len() >= 3 { a.typed = "" }
+    if a.typed == "" && d == 0 { return false }
+    a.typed = "${a.typed}$d"
+    a.typed_at = at
+    let n = std.num.parse_i64(a.typed) ?? 0
+    if n >= BPM_LEAST && 10 * n > BPM_MOST {
+        a.set_bpm(n, at)
+        return true
+    }
+    if n > BPM_MOST { a.typed = "" }
+    false
+}
+
+/// What's typed is meant as it stands: Enter, or nothing more came. True when it's a tempo.
+fn Alone.meant(mut a: Alone, at: f64) -> bool {
+    let n = std.num.parse_i64(a.typed) ?? 0
+    a.typed = ""
+    if n < BPM_LEAST { return false }
+    a.set_bpm(n, at)
+    true
+}
+
+/// `rigd metronome`'s answer to "where".
+fn Alone.hear(mut a: Alone, line: str, at: f64) {
+    let w: Vec<str> = line.trim().split("\t")
+    if w.len() != 4 || w[0] != "beat" { return }
+    let t = std.num.parse_f64(w[1]) catch { _ => return }
+    let in_bar = std.num.parse_u64(w[2]) catch { _ => return }
+    let bpm = std.num.parse_f64(w[3]) catch { _ => return }
+    if at - a.set_at < ANSWER_S { return }
+    a.told = .Some(Told { t, in_bar, bpm })
+    a.now = bpm
+}
+
+/// The beat that's heard at `at`, from 0 in its bar, and how much of it has gone by. None while it doesn't sound.
+pub fn Alone.beat(a: Alone, at: f64) -> Option<(u64, f64)> {
+    let .Some(b) = a.told else { return .None }
+    let since = (at - b.t) * b.bpm / 60.0
+    if since < -2.0 || since > 16.0 { return .None }
+    let whole = std.f64.floor(since)
+    let bar = a.bar
+    .Some((((b.in_bar.to_i64() + whole.to_i64()) % bar + bar).to_u64() % bar.to_u64(), since - whole))
+}
+
+/// `bpm` 0 leaves the tempo as it is, wherever the trainer has brought it.
+priv fn beat_line(a: Alone, bpm: f64, gain: f64) -> str { "beat\t${learning.num.fixed(bpm, 3)}\t${a.bar}\t${a.split.parts()}\t${a.raise}\t${a.every}\t${learning.num.fixed(gain, 4)}" }
+
+/// What the owner does to it.
+@derive(Copy, Eq)
+pub enum Turn {
+    /// By so many beats a minute, from what sounds now.
+    By(i64)
+    Tap
+    Digit(u64)
+    Enter
+    Bar(i64)
+    Parts(Split)
+    /// Up by so many, 0 for off, and every so many bars.
+    Raise(i64)
+    Every(i64)
+}
+
+fn turn(mut s: State, x: Turn, at: f64, mut out: Vec<Effect>) {
+    let tempo = match x {
+        .By(n) => {
+            s.alone.set_bpm(std.f64.round(s.alone.now).to_i64() + n, at)
+            true
+        },
+        .Tap => s.alone.tap(at),
+        .Digit(d) => s.alone.digit(d, at),
+        .Enter => s.alone.meant(at),
+        .Bar(n) => {
+            s.alone.bar = std.num.clamp(n, 1, BAR_MOST)
+            false
+        },
+        .Parts(p) => {
+            s.alone.split = p
+            false
+        },
+        .Raise(n) => {
+            s.alone.raise = std.num.clamp(n, 0, 20)
+            false
+        },
+        .Every(n) => {
+            s.alone.every = std.num.clamp(n, 1, 32)
+            false
+        }
+    }
+    if !tempo && (x == .Tap || x == .Enter || x is .Digit(_)) { return }
+    s.chosen_at = .Some(at)
+    out.push(.Keep { action: "beat", word: s.alone.kept() })
+    if s.alone_sounds() { out.push(.Tell(beat_line(s.alone, if tempo { s.alone.now } else { 0.0 }, s.gain()))) }
+}
+
+/// The page's clock, while it's up.
+fn look(mut s: State, at: f64, mut out: Vec<Effect>) {
+    if s.alone.typed != "" && at - s.alone.typed_at > TYPED_S { turn(mut s, .Enter, at, mut out) }
+    if s.alone_sounds() && at - s.alone.asked_at >= ASK_S {
+        s.alone.asked_at = at
+        out.push(.Tell("where"))
+    }
+}

@@ -8377,3 +8377,19 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Wait mode.** Against live_bridge.py on made-up playing: right and wrong notes, an octave, a chord, a pitch that isn't heard, 4 s of silence, leaving, a new speed, 41 stops
   over 3 cases, 0 of 59,042 golden checks wrong. In the window with made-up ears the record goes on 0.04 to 0.09 s after the right note.
 - **Not measured.** A sound card, the rig, a slower speed beside mpv (D116's stretch wobbles by 10 ms and more there), and any of it by ear.
+
+## D143 — A metronome without a record: every gap within one sample for ten minutes, and it hands over to a record and back
+
+- **Question.** The click only came with a record. Can it stand alone at 30 to 300 BPM, paced by the interface's own clock, change while it runs, and hand over?
+- **Said before it ran.** Ten minutes each: every strike within one sample of its place (so no drift), every gap within one sample of the ideal, none lost or twice, the
+  accent on beat 1 only; the same with a new tempo, bar and split every 1.7 s; the trainer goes up on a bar's first beat. On a real audio server: the same gaps, recorded.
+- **Method.** `host.Beat` counts samples inside the audio callback; the app only sends settings and asks which beat was the last. `learning.bench alone` strikes it in blocks of 128
+  and 512 and compares with places worked out in whole numbers. `check_session.sh ... alone` records `rigd metronome` for 40 s on an audio server without devices.
+- **Result** (d143/alone.csv). 28 settings, 92,600 strikes: at most 0.50 samples from their place, a gap at most 0.95 off. 1,632 beats through a new setting every 1.7 s: 0 lost, 0 twice.
+  The trainer: 0 wrong. Recorded: 242 gaps at 97 and then 211 in triplets, at most 0.76 samples off. Rounding each gap to whole samples drifts 2,480 samples, and starting
+  anew at a new tempo doubles 1,815 beats: both fail. The Blood clicker, which now plays the record's clicks too, equals the Rust one in 207,360 samples.
+- **In the window**, on its own display with a stand-in for the audio client: M starts it 0.1 s after the key; typing, arrows and tapping set it; the pedal's Play gives the beat to the record (its
+  own stops first), and stopping the record gives it back at beat 1, once.
+- **For the pedal, a proposal.** The Learn bank has no free switch: SW1 to 5 are Practice's and SW6 to 10 the preset's. While the metronome's page is up, SW1 could start and stop
+  it, SW2 and SW3 change it by 5, and SW4 tap, as the mini-games borrow that row (D111). No address changes. Not built.
+- **Not measured.** The owner's interface, any of it by ear, and a tap from the pedal, whose own delay is unknown but the same each time.

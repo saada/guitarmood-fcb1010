@@ -199,6 +199,12 @@ pub enum Msg {
     Ready
     /// The answer to `Effect.ReadBeats`: the beat, and how late the played file runs against it.
     Beats { track: Track, grid: Option<learning.grid.Grid>, lag: f64 }
+    /// The owner sets its own beats.
+    Turn(Turn)
+    /// The page is up, and it's this moment.
+    Look
+    /// The process says where its own beats are.
+    Said(str)
     /// The process went away, or the beat couldn't be read.
     Broke(str)
 }
@@ -248,13 +254,19 @@ pub struct State {
     priv still: u64 = 0
     /// Since when the player stands at a lap's start. mpv does, for the 0.2 s its buffer still plays the lap before, and as it starts: that's no pause.
     priv resting: Option<f64> = .None
+    /// Without a record it has beats of its own.
+    alone: Alone = Alone {}
+    /// A record plays, as the last tick said.
+    record: bool = false
     /// Follow the player as the Python does, for its golden cases.
     as_python: bool = false
 }
 
 pub fn State.new(kept: learning.json.Value) -> State {
     let c = choices(kept)
-    State { mode: c.0, sound: c.1.clone(), level: c.2, follower: Follower.new(1.0) }
+    let s = State { mode: c.0, sound: c.1.clone(), level: c.2, follower: Follower.new(1.0) }
+    s.alone.read(kept.text_at("click_beat") ?? "")
+    s
 }
 
 /// The kept choices. One that can't be is the usual one.
@@ -269,19 +281,41 @@ priv fn choices(kept: learning.json.Value) -> (Mode, str, u64) {
 pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
     let out: Vec<Effect> = []
     match m {
-        .Toggle => choose_mode(mut s, if s.mode == .On { Mode.Off } else { Mode.On }, at, mut out),
+        .Toggle => {
+            if s.record || s.as_python { choose_mode(mut s, if s.mode == .On { Mode.Off } else { Mode.On }, at, mut out) } else {
+                // kept as on from another day, it's still silent until it's started
+                let yes = !s.alone.on
+                if yes { s.alone.now = s.alone.bpm.to_f64() }
+                s.alone.on = yes
+                s.alone.told = .None
+                choose_mode(mut s, if yes { Mode.On } else { Mode.Off }, at, mut out)
+                if yes {
+                    s.error = ""
+                    s.again_at = .None
+                    begin(mut s, mut out)
+                }
+            }
+        },
+        .Turn(x) => turn(mut s, x, at, mut out),
+        .Look => look(mut s, at, mut out),
+        .Said(line) => if s.alone_sounds() { s.alone.hear(line, at) },
         .SetOn(yes) => choose_mode(mut s, if yes { Mode.On } else { Mode.Off }, at, mut out),
         .SetSound(name) => {
             if listen.sounds().contains(name) {
                 s.sound = name.clone()
                 s.chosen_at = .Some(at)
                 out.push(.Keep { action: "click-sound", word: name.clone() })
+                if s.alone_sounds() {
+                    s.loaded = .Some(name.clone())
+                    out.push(.Load(name.clone()))
+                }
             }
         },
         .SetLevel(n) => {
             s.level = std.num.clamp(n, 1, LEVELS).to_u64()
             s.chosen_at = .Some(at)
             out.push(.Keep { action: "click-level", word: "${s.level}" })
+            if s.alone_sounds() { out.push(.Tell(beat_line(s.alone, 0.0, s.gain()))) }
         },
         .Kept(kept) => {
             if s.chosen_at is .Some(t) && at - t < CHOSEN_S { return out }
@@ -289,14 +323,20 @@ pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
             s.mode = c.0
             s.sound = c.1.clone()
             s.level = c.2
-            if s.mode == .Off { finish(mut s, mut out) }
+            s.alone.read(kept.text_at("click_beat") ?? "")
+            if s.mode == .Off && s.record { s.alone.on = false }
+            if s.mode == .Off && !s.alone.on { finish(mut s, mut out) }
         },
         .Tick(playing) => tick(mut s, playing, at, mut out),
-        .Ready => { if s.process == .Starting { s.process = .Ready } },
+        .Ready => {
+            if s.process == .Starting { s.process = .Ready }
+            if s.alone.on && !s.record { begin(mut s, mut out) }
+        },
         .Beats { track, grid, lag } => { s.read = .Some((track.clone(), grid.clone(), lag)) },
         .Broke(why) => {
             if s.process == .Starting { s.process = .None }
             finish(mut s, mut out)
+            s.alone.on = false
             s.error = "The metronome stopped: $why"
             s.again_at = .Some(at + TRY_AGAIN_S)
         },
@@ -308,15 +348,45 @@ priv fn choose_mode(mut s: State, mode: Mode, at: f64, mut out: Vec<Effect>) {
     s.mode = mode
     s.chosen_at = .Some(at)
     out.push(.Keep { action: "click", word: if mode == .On { "on" } else { "off" } })
-    if mode == .Off { finish(mut s, mut out) }
+    if mode == .Off {
+        s.alone.on = false
+        finish(mut s, mut out)
+    }
 }
 
 /// One record is over: nothing runs until the next.
 priv fn finish(mut s: State, mut out: Vec<Effect>) {
     if s.process != .None { out.push(.Close) }
     s.process = .None
-    s.playing = false
     s.loaded = .None
+    let_go(mut s)
+}
+
+/// Its own beats, from beat 1, once the process is there.
+priv fn begin(mut s: State, mut out: Vec<Effect>) {
+    if s.process == .None {
+        s.process = .Starting
+        out.push(.Start)
+    }
+    if s.process != .Ready { return }
+    if s.loaded != .Some(s.sound.clone()) {
+        s.loaded = .Some(s.sound.clone())
+        out.push(.Load(s.sound.clone()))
+    }
+    out.push(.Tell(beat_line(s.alone, s.alone.now, s.gain())))
+}
+
+/// Its own beats are what's heard.
+pub fn State.alone_sounds(s: State) -> bool { s.alone.on && !s.record && s.process == .Ready }
+
+/// It clicks now, or will as soon as it can: what a press stops.
+pub fn State.going(s: State) -> bool { if s.record { s.mode == .On } else { s.alone.on } }
+
+fn State.gain(s: State) -> f64 { std.f64.pow(10.0, listen.level_db(s.level.to_i64()) / 20.0) }
+
+/// Forgets the record it followed.
+priv fn let_go(mut s: State) {
+    s.playing = false
     s.following = .None
     s.read = .None
     s.speed = .None
@@ -327,9 +397,23 @@ priv fn finish(mut s: State, mut out: Vec<Effect>) {
 }
 
 priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effect>) {
+    let was = s.record
+    s.record = playing.is_some()
     let .Some(p) = playing else {
-        finish(mut s, mut out)
+        if !s.alone.on {
+            finish(mut s, mut out)
+        } else if was {
+            // the record is over: its last clicks are taken back, and its own beats begin again at beat 1
+            let_go(mut s)
+            if s.process == .Ready { out.push(.Tell("clear")) }
+            begin(mut s, mut out)
+        }
         return
+    }
+    if !was && s.alone.on {
+        // the record has the beat from here
+        s.alone.told = .None
+        if s.process == .Ready { out.push(.Tell("stop")) }
     }
     if s.mode == .Off { return }
     if s.again_at is .Some(t) && at < t { return }
@@ -385,7 +469,7 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
     let (jumped, hits) = s.follower.poll(at, p.position.map({ move x => x - lag }), s.beats.at, s.beats.loops)
     if jumped { out.push(.Tell("clear")) }
     let behind = position_lag(p.speed)
-    let gain = std.f64.pow(10.0, listen.level_db(s.level.to_i64()) / 20.0)
+    let gain = s.gain()
     for h in hits {
         // one that can only come late, as the very first beat of all, would sound beside the record's
         if !s.as_python && h.t - behind < at - LATE_S { continue }
