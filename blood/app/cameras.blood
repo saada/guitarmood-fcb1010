@@ -1,28 +1,68 @@
-/// CAMERAS: which ones film, and from where.
+/// CAMERAS: which ones film, and from where. The logic is `filming.cameras`.
 namespace app
 
-pub struct CamerasRoom { pub page: Option<filming.cameras.State> = .None }
-
-pub fn CamerasRoom.hear(mut _r: CamerasRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct CamerasRoom {
+    pub page: Option<filming.cameras.State> = .None
+    /// It shows the owner's cameras, not made-up ones.
+    live: bool = false
 }
 
-pub fn CamerasRoom.on(mut r: CamerasRoom, move m: filming.cameras.Msg, _here: Here) -> Vec<Act> {
-    if m is .Close { return [.Go(.Back)] }
-    let out: Vec<Act> = []
+priv fn CamerasRoom.turned(mut r: CamerasRoom, m: filming.cameras.Msg, here: Here) -> Vec<Act> {
     let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
     if move held is .Some(x) {
-        let does = filming.cameras.on(mut x, m)
-        r.page = .Some(move x)
-        for d in does {
+        for d in filming.cameras.on(mut x, m) {
             match d {
-                _ => { out = [.NotYet("Finding cameras")] }
+                .FindCameras => out.push(hands(here, "found", [])),
+                .StartPictures => out.push(pictures(here, x.specs)),
+                .StopPictures => out.push(.Forget { key: "again" }),
+                .WriteAngles { specs } => out.push(hands(here, "save-angles", [filming.py.dumps(.List(specs.clone()))])),
+                // the next Take reads them from the file
+                .ReloadPractice => {}
             }
         }
+        r.page = .Some(move x)
     }
     out
 }
 
+priv fn pictures(here: Here, specs: Vec<filming.py.Val>) -> Act { hands(here, "pictures", [filming.py.dumps(.List(specs.clone()))]) }
+
+pub fn CamerasRoom.hear(mut r: CamerasRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    match h {
+        .Shown(true) => {
+            r.live = true
+            if r.page.is_none() { r.page = .Some(filming.cameras.State {}) }
+            return [hands(here, "angles", [])]
+        }
+        .Shown(false) => return r.turned(.Close, here),
+        .Fired { key: "again" } => return if r.page is .Some(p) && p.open { [pictures(here, p.specs)] } else { [] },
+        _ => {}
+    }
+    let a = told(h) ?? return []
+    match a.verb {
+        "angles" => r.turned(.Open { specs: vals(a.v, "specs") }, here),
+        "found" => r.turned(.Found { devices: vals(a.v, "devices"), lan: [] }, here),
+        "pictures" => {
+            let out: Vec<Act> = [.After { key: "again", ms: 3000 }]
+            for x in vals(a.v, "shots") {
+                let thumb = x.text_at("thumb")
+                for b in r.turned(.Shot { name: x.text_at("name"), ok: x.truth_at("ok"), why: x.text_at("why"), thumb: if thumb == "" { "" } else { "file://$thumb" } }, here) { out.push(b.clone()) }
+            }
+            if r.page is .Some(p) && p.open { out } else { [] }
+        }
+        "save-angles" => r.turned(.Saved { specs: vals(a.v, "specs"), error: a.error.clone() }, here),
+        _ => [],
+    }
+}
+
+pub fn CamerasRoom.on(mut r: CamerasRoom, move m: filming.cameras.Msg, here: Here) -> Vec<Act> {
+    if m is .Close { return [.Go(.Back)] }
+    if !r.live { return [.NotYet("Finding cameras")] }
+    r.turned(m, here)
+}
+
 pub fn CamerasRoom.draw(r: CamerasRoom, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>) { if r.page is .Some(x) { screens.film.draw_cameras(x, t, mut v) } }
 
-pub fn CamerasRoom.missing(r: CamerasRoom) -> str { if r.page.is_some() { "" } else { "Cameras aren't connected in Blood yet" } }
+pub fn CamerasRoom.missing(r: CamerasRoom) -> str { if r.page.is_some() { "" } else { "Cameras hasn't opened yet" } }

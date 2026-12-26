@@ -352,6 +352,11 @@ priv fn csv_init(p: Places, force: bool) needs { std.sys.Env, std.sys.Fs, std.sy
         let values = j.kids(all)
         for i in 0..cols.len() {
             let v = values[i]
+            // a voicing: it lives in the JSON, and apply_tone refuses a cell on top of it
+            if cols[i].band >= 0 && presets.tone_targets(j, r, cols[i]).any({ b => presets.pre_eq(j, b) }) {
+                cells.push("")
+                continue
+            }
             if j.is_list(v) { say("$stem ${cols[i].name}: chains differ ${j.py(v)}, kept in the JSON")? }
             if !j.is_num(v) {
                 cells.push("")

@@ -367,7 +367,7 @@ pub fn block_value(j: pyjson.Json, b: u64, c: Column) -> pyjson.N {
 }
 
 /// Does this block's one EQ run before its model?
-priv fn pre_eq(j: pyjson.Json, b: u64) -> bool { j.truthy(b, "eq_pre") || j.truthy(b, "tight_db") }
+pub fn pre_eq(j: pyjson.Json, b: u64) -> bool { j.truthy(b, "eq_pre") || j.truthy(b, "tight_db") }
 
 /// Sets a column's value on one block; the text says why it can't.
 priv fn set_block_value(mut j: pyjson.Json, b: u64, c: Column, v: pyjson.N) -> str {

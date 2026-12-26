@@ -1,0 +1,16 @@
+/// Every key. It has nothing to read.
+namespace app
+
+pub struct KeysRoom { pub page: Option<bool> = .Some(true) }
+
+pub fn KeysRoom.hear(mut _r: KeysRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn KeysRoom.on(mut _r: KeysRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    if m is .Close { [.Leave] } else { sheet_acts(m, .Search, "That") }
+}
+
+pub fn KeysRoom.draw(r: KeysRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(_) { screens.rig.draw_keys(t, mut v) } }
+
+pub fn KeysRoom.missing(_r: KeysRoom) -> str { "" }

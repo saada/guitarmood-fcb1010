@@ -18,6 +18,7 @@ Workspace {
         "learning/bench",
         "applogic",
         "filming",
+        "filming/hands",
         "filming/golden",
         "window",
         "router",
@@ -66,6 +67,7 @@ Workspace {
         "presets/bench",
         "presets/sim",
         "screens/play",
+        "screens/rig",
         "screens/film",
     ]
     toolchain: "0.0.23"

@@ -1,0 +1,181 @@
+/// VIBE (VibePanel.qml): describe a sound, and Claude builds it. The logic is `shell.vibes`; a job's facts are `rigapp.vibe.status`' and its
+/// log `rigapp.vibe.event_lines`'. The description is one line here, because `ui`'s field is.
+namespace screens.rig
+
+pub struct Vibe {
+    s: shell.vibes.Vibes = shell.vibes.Vibes {}
+    jobs: Vec<pyjson.Json> = []
+    log: Vec<rigapp.vibe.Line> = []
+    /// "song", "album", "bank", "tune" or "pedal".
+    kind: str = "song"
+    prompt: str = ""
+    key: str = ""
+    /// "bank,switch" of the empty switch it was asked from.
+    at: str = ""
+    /// The preset that plays, in words.
+    current: str = ""
+}
+pub enum VibeMsg { Do(shell.vibes.Msg), Kind(str), Type(str), Key(str), Build, Word, Close }
+pub enum VibeDo { Do(shell.vibes.Do), OpenTone, Close }
+
+const KINDS: [(str, str, str); 5] = [
+    ("song", "Song", "Comfortably Numb, the PULSE solo"), ("album", "Album preset", "Metallica's Black Album, rhythm and the leads"),
+    ("bank", "Whole bank", "a Pink Floyd bank: Animals, The Division Bell"), ("tune", "Tune this sound", "the lead is too fizzy and thin on the low strings"),
+    ("pedal", "Add a pedal", "a Klon-style boost on SW8 for the solos"),
+]
+
+/// "" when it can start, else why not.
+pub fn Vibe.waits(s: Vibe) -> str {
+    if s.s.busy != "" { return cap(s.s.busy) }
+    for j in s.s.jobs { if j.state == "running" { return "One build at a time" } }
+    if (s.kind == "tune" || s.kind == "pedal") && s.current == "" { return "Pick a sound on the pedal first" }
+    if kit.chars(s.prompt.trim()) <= 3 { return "Say what you want to hear" }
+    ""
+}
+pub fn Vibe.on(mut s: Vibe, m: VibeMsg) -> Vec<VibeDo> {
+    match m {
+        .Do(x) => [.Do(d.clone()) for d in shell.vibes.on(mut s.s, x)],
+        .Kind(k) => {
+            s.kind = k.clone()
+            s.at = ""
+            []
+        },
+        .Type(x) => { s.prompt = x.clone(); [] },
+        .Key(x) => { s.key = x.clone(); [] },
+        .Build => {
+            if s.waits() != "" { return [] }
+            let out = shell.vibes.on(mut s.s, .Start { prompt: s.prompt.clone(), kind: s.kind.clone(), current: s.current.clone(), at: s.at.clone() })
+            s.prompt = ""
+            s.at = ""
+            [.Do(d.clone()) for d in out]
+        },
+        .Word => [.OpenTone],
+        .Close => [.Close],
+    }
+}
+priv fn Vibe.picked(s: Vibe) -> Option<pyjson.Json> {
+    for j in s.jobs { if j.at("id").as_text() == s.s.selected { return .Some(j.clone()) } }
+    .None
+}
+fn cap(s: str) -> str { if s.is_empty() { "" } else { "${s[0..1].upper()}${s[1..s.len()]}" } }
+fn mins(s: f64) -> str { if s >= 60.0 { "${(s / 60.0).to_i64()} min ${s.to_i64() % 60} s" } else { "${s.to_i64()} s" } }
+priv fn state_words(state: str) -> (str, drawing.Tone) {
+    match state { "running" => ("Building for", .Warn), "done" => ("Ready after", .Good), "installed" => ("Installed, built in", .Good), "failed" => ("Failed after", .Bad), "cancelled" => ("Stopped after", .Calm), _ => ("Discarded after", .Calm) }
+}
+
+priv fn short_state(state: str) -> str { match state { "running" => "Building", "done" => "Ready", "installed" => "Installed", "failed" => "Failed", "cancelled" => "Stopped", _ => "Discarded" } }
+
+pub fn Vibe.draw(s: Vibe, t: drawing.Theme, mut v: ui.View<VibeMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let beside = w >= 880.0
+    let left = if beside { drawing.round(w * 0.44) } else { w }
+    let right = if beside { w - left - u.gap_xl } else { w }
+    kit.page(mut v, t, "Ask Claude for a sound", "", .Close, { mut v =>
+        v.key(.Enter, ui.Mods { cmd: true }, .Build)
+        if beside {
+            v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
+                v.col("ask", ui.Box { w: kit.pt(left), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.ask(t, mut v, left) }
+                v.col("builds", ui.Box { w: kit.pt(right), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.builds(t, mut v, right) }
+            }
+        } else {
+            v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.ask(t, mut v, w) }
+            v.col("builds", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.builds(t, mut v, w) }
+        }
+    }, { mut v => kit.buttons(mut v, t, "acts", s.acts(), w) })
+}
+
+/// What the picked build can do now.
+fn Vibe.acts(s: Vibe) -> Vec<kit.Choice<VibeMsg>> {
+    let out: Vec<kit.Choice<VibeMsg>> = []
+    let .Some(j) = s.picked() else { return out }
+    let id = j.at("id").as_text()
+    let state = j.at("state").as_text()
+    if state == "done" { out.push(kit.Choice { label: "Install and play it", look: kit.Btn { primary: true, tone: .Good, off: s.s.busy != "" }, msg: VibeMsg.Do(.Install { id: id.clone() }) }) }
+    for x in s.s.jobs { if x.id == id { for r in x.renders {
+        let on = s.s.playing == .Some((id.clone(), r.which.clone()))
+        out.push(kit.Choice { label: if on { "Stop ${r.which}" } else { "Hear ${r.which}" }, look: kit.Btn { on: on }, msg: if on { VibeMsg.Do(.StopHearing) } else { VibeMsg.Do(.Hear { id: id.clone(), which: r.which.clone() }) } })
+    } } }
+    if state == "running" { out.push(kit.Choice { label: "Stop building", look: kit.Btn { tone: .Bad }, msg: VibeMsg.Do(.Cancel { id: id.clone() }) }) }
+    if state == "done" || state == "failed" || state == "cancelled" { out.push(kit.Choice { label: "Discard", look: kit.Btn {}, msg: VibeMsg.Do(.Discard { id: id.clone() }) }) }
+    out
+}
+
+priv fn Vibe.ask(s: Vibe, t: drawing.Theme, mut v: ui.View<VibeMsg>, w: f64) {
+    let c = t.c
+    let kinds: Vec<kit.Choice<VibeMsg>> = []
+    let such = ""
+    for k in KINDS {
+        kinds.push(kit.Choice { label: k.1.clone(), look: kit.Btn { on: s.kind == k.0 }, msg: VibeMsg.Kind(k.0.clone()) })
+        if s.kind == k.0 { such = k.2.clone() }
+    }
+    kit.buttons(mut v, t, "kinds", kinds, w)
+    kit.field(mut v, t, "prompt", "What do you want to hear?", s.prompt) { move x => .Type(move x) }
+    kit.say(mut v, t, "such", "Such as: $such", .Body, c.light)
+    if s.kind == "tune" || s.kind == "pedal" {
+        if s.current != "" { kit.say(mut v, t, "current", "${if s.kind == "pedal" { "Adds a pedal to" } else { "Changes" }} ${s.current}, with a before and an after to compare.", .Body, c.light) }
+    } else if s.at != "" { kit.say(mut v, t, "where", "Goes on bank ${s.at.replace(",", ", switch ")}.", .Body, c.light) }
+    let why = s.waits()
+    let all: Vec<kit.Choice<VibeMsg>> = [kit.Choice { label: "Build it", look: kit.Btn { primary: true, off: why != "" }, msg: VibeMsg.Build }]
+    if s.kind == "tune" { all.push(kit.Choice { label: "Use a word instead", look: kit.Btn {}, msg: VibeMsg.Word }) }
+    kit.buttons(mut v, t, "go", all, w)
+    if why != "" { kit.say(mut v, t, "why", why, .Body, c.light) }
+    if s.s.error != "" { kit.row(mut v, "error", t.ui.gap_s) { mut v =>
+        kit.mark(mut v, t, "mark", .Bad, t.ui.title)
+        kit.say(mut v, t, "words", cap(s.s.error), .Body, c.bright)
+    } }
+    kit.panel(mut v, t, "captures", "TONE3000", .None) { mut v =>
+        let inside = w - 2.0 * t.ui.gap_l
+        match s.s.sign_in {
+            .In => kit.say(mut v, t, "words", "Connected, so new captures download.", .Body, c.light),
+            .Code { code, uri } => {
+                kit.say(mut v, t, "words", "Enter this code at $uri, which is open in your browser:", .Body, c.light)
+                kit.say(mut v, t, "code", code, .Headline, c.bright, true)
+            },
+            _ => {
+                kit.say(mut v, t, "words", "Builds use the captures already here. For the whole catalog, paste a publishable key from tone3000.com/settings.", .Body, c.light)
+                kit.field(mut v, t, "key", "Publishable key", s.key) { move x => .Key(move x) }
+                kit.buttons(mut v, t, "connect", [kit.Choice { label: "Connect", look: kit.Btn { off: kit.chars(s.key.trim()) <= 8 || s.s.sign_in is .Asking }, msg: VibeMsg.Do(.Connect { client: s.key.clone() }) }], inside)
+                if s.s.sign_in is .Failed { why } { kit.say(mut v, t, "failed", "It didn't connect: $why", .Body, c.yellow) }
+            },
+        }
+    }
+}
+
+priv fn Vibe.builds(s: Vibe, t: drawing.Theme, mut v: ui.View<VibeMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    kit.heading(mut v, t, "title", "Builds")
+    let .Some(j) = s.picked() else {
+        kit.say(mut v, t, "none", "Your builds show up here. A song takes 10 to 25 minutes, and you can keep playing.", .Body, c.light)
+        return
+    }
+    let words = state_words(j.at("state").as_text())
+    kit.say(mut v, t, "prompt", j.at("prompt").as_text(), .Title, c.bright, true)
+    kit.row(mut v, "state", u.gap_s) { mut v =>
+        kit.mark(mut v, t, "mark", words.1, u.title)
+        let cost = if j.at("cost").is_null() { "" } else { " for $$${applogic.num.two_decimals(j.at("cost").as_f64())}" }
+        kit.say(mut v, t, "words", "${words.0} ${mins(j.at("elapsed").as_f64())}$cost", .Large, c.light, true)
+    }
+    let r = j.at("result")
+    kit.say(mut v, t, "summary", r.at("summary").as_text(), .Body, c.bright)
+    kit.say(mut v, t, "pr", r.at("pr_url").as_text(), .Label, c.light)
+    if j.at("state").is_text("failed") { kit.say(mut v, t, "why", j.at("error").as_text(), .Body, c.yellow) }
+    if !s.log.is_empty() { kit.panel(mut v, t, "log", "What it's doing", .None) { mut v =>
+        for i in std.num.max(8, s.log.len()) - 8..s.log.len() {
+            v.row_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", s.log[i].text, if s.log[i].kind == "say" { .Body } else { .Label }, match s.log[i].kind { "say" => c.light, "error" => c.red, "done" => c.green, _ => c.quiet }) }
+        }
+    } }
+    if s.jobs.len() > 1 { kit.heading(mut v, t, "others", "The others") }
+    for i in 0..std.num.min(6, s.jobs.len()) {
+        let x = s.jobs[i]
+        let id = x.at("id").as_text()
+        if id == s.s.selected { continue }
+        kit.card(mut v, t, "job", i, false, x.at("prompt").as_text(), .Hug, .Do(.Select { id: id.clone() })) { mut v =>
+            let words = state_words(x.at("state").as_text())
+            kit.mark(mut v, t, "mark", words.1, u.title)
+            kit.say(mut v, t, "prompt", x.at("prompt").as_text(), .Body, c.bright, true)
+            kit.word(mut v, t, "state", short_state(x.at("state").as_text()), .Label, c.light)
+        }
+    }
+}

@@ -1,0 +1,24 @@
+/// GUITARS: which one is in the hand, and its calibration.
+namespace app
+
+pub struct GuitarsRoom { pub page: Option<screens.rig.Guitars> = .None }
+
+pub fn GuitarsRoom.hear(mut _r: GuitarsRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn GuitarsRoom.on(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, _here: Here) -> Vec<Act> {
+    if m is .Close { return [.Go(.Close { sheet: .Guitars })] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.on(m) catch { pedal.BadBands { .. } => [] }
+        if !does.is_empty() { out.push(.NotYet("That part of Guitars")) }
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn GuitarsRoom.draw(r: GuitarsRoom, t: drawing.Theme, mut v: ui.View<screens.rig.GuitarsMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn GuitarsRoom.missing(r: GuitarsRoom) -> str { if r.page.is_some() { "" } else { "Guitars isn't connected in Blood yet" } }

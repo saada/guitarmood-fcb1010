@@ -227,6 +227,27 @@ test "typed words are kept before the question, and shown in it" {
     assert out.len() == 2 && out[0] is .Desk(.WriteMeta { key, value, .. }) && key == "title" && value == "A new title" && out[1] is .Desk(.ReadShort { .. })
 }
 
+test "the description: a line added, typed, and removed, and the question shows what's left" {
+    let s = made_short("")
+    let told = ui.key("root").child("page").child("body").child("top").child("told")
+    let was = s.words(now_shown(s), "description")
+    let n = was.split("\n").len()
+    let add = take(s, [.Activate { id: spot(told.child("more-description"), 0) }])
+    assert add.len() == 1
+    let _ = s.on(add[0])
+    assert s.words(now_shown(s), "description") == "$was\n"
+    let typed = take(s, [.Focus { id: told.child("description").index(n).child("field") }, .Commit { text: "Tab in the comments" }])
+    assert typed.len() == 1
+    let _ = s.on(typed[0])
+    assert s.words(now_shown(s), "description") == "$was\nTab in the comments"
+    let gone = take(s, [.Activate { id: told.child("description").index(0).child("remove") }])
+    assert gone.len() == 1
+    let _ = s.on(gone[0])
+    let left = s.words(now_shown(s), "description")
+    assert left == "${std.text.join(was.split("\n").slice(1, n), "\n")}\nTab in the comments"
+    assert s.on(.AskPublish).any { d => d is .Desk(.WriteMeta { key, value, .. }) && key == "description" && value == left }
+}
+
 test "the Short's own buttons" {
     let s = made_short("bad")
     let root = ui.key("root").child("page")
@@ -318,8 +339,6 @@ fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>,
         let bright = kit.color(one.t.c.bright)
         for n in 0..16u64 {
             w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
-            // kit.dialog's dark part beside the card is a Tab stop without an edge: the kit's to fix, and only that one is let by here
-            if w.eph.focus == ui.key("root").child("publish").child("beside") { continue }
             let edge = false
             for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
             if !edge { out.push("$at: no edge on Tab stop $n") }

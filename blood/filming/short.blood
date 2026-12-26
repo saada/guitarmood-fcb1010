@@ -335,6 +335,22 @@ priv fn hook_val(h: filming.render.Hook) -> filming.py.Val {
     ])
 }
 
+/// The Short's sound alone, into preview.wav. -> its path
+pub fn preview(dir: str, desk: Desk) -> str
+    needs { filming.child.Machine } fails { filming.make.Failed, filming.media.Unreadable, filming.files.Broken, filming.child.Cancelled, std.sys.IoError } {
+    let info = filming.files.read_object("$dir/take.json")?
+    let work = "$dir/.mix-${std.sys.Clock.now()}"  // its own: a render may run beside it
+    std.sys.Fs.make_dir_all(work)?
+    defer std.sys.Fs.remove_tree(work) ?? ()
+    let warnings: Vec<str> = []
+    let s = info.at("section") ?? .Null
+    let tl = timeline(dir, info, s, mut warnings)?
+    let mix = mixed(desk.at, s, tl, 0.0, work, mut warnings)?
+    let _ = mastered(mix.x, work, "master.wav")?
+    filming.make.preview("$work/master.wav", "$dir/preview.wav")?
+    "$dir/preview.wav"
+}
+
 /// Makes the Take's Short in `dir`: short.mp4, thumb.jpg, preview.wav and short.json. Its scratch folder goes however it ends.
 pub fn render(dir: str, desk: Desk) -> filming.py.Val
     needs { filming.child.Machine } fails { filming.make.Failed, filming.media.Unreadable, filming.files.Broken, filming.child.Cancelled, std.sys.IoError } {

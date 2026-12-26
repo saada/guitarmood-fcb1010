@@ -22,10 +22,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BLOOD = HERE.parents[1]
 APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
+MODE = sys.argv[4:]
 sys.argv = [sys.argv[0], str(APP), str(GUARD), str(APP)]  # as life.py reads them: SIDE GUARD ROUTER
 sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
 import life  # noqa: E402
-from alsa_midi import ProgramChangeEvent  # noqa: E402
+from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -91,6 +92,9 @@ class Desk:
     def picture(self, name):
         subprocess.run(["grim", str(SCRATCH / f"{name}.png")], env=self.env, check=True)
 
+    def pixels(self, where):
+        return subprocess.run(["grim", "-t", "ppm", "-g", where, "-"], env=self.env, capture_output=True, check=True).stdout[15:]
+
     def __exit__(self, *_):
         self.mouse.stdin.close()
         self.mouse.wait(5)
@@ -153,7 +157,7 @@ TOUR = [
     (("click", "Tone"), "at tone |", "gear"),
     (("click", "Gig"), "at gig |", "gig"),
     (("click", "Film"), "at film |", "filming"),
-    (("click", "Learn"), "at learn |", "learn-not-drawn"),
+    (("click", "Learn"), "at learn |", "home"),
     (("click", "Setup"), "at learn/setup |", "setup"),
     (("key", "Escape"), "at learn |", ""),
     (("key", "p"), "at learn/progress |", "progress"),
@@ -166,7 +170,7 @@ TOUR = [
     (("key", "ctrl", "2"), "at learn |", ""),
     (("key", "s"), "at learn/options |", ""),
     (("key", "ctrl", "1"), "at play |", ""),
-    (("key", "g"), "at Guitars (not drawn) |", "guitars-not-drawn"),
+    (("key", "g"), "at guitars |", "guitars"),
     (("key", "Escape"), "at play |", "board"),
     (("key", "Up"), "bank 2 |", "board-other-bank"),
 ]
@@ -233,7 +237,8 @@ def asked(desk, m):
 
 
 # reached by a name: no key or button leads there from the bar
-PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |")]
+PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |"),
+          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |")]
 
 
 def places(desk):
@@ -266,13 +271,13 @@ def rig(desk, result):
         time.sleep(0.4)
         desk.picture("board-live")
         # SW10: the tuner hears the rig's ears, and stops hearing them when it's off
-        c.client.event_output(ProgramChangeEvent(channel=15, value=29), port=c.port)
+        c.client.event_output(ControlChangeEvent(channel=15, param=106, value=2), port=c.port)
         c.client.drain_output()
         ok("SW10 shows the tuner", m.until("at tuner |", 3), m.at())
         time.sleep(1.0)
         desk.picture("tuner")
         ok("it listens to the rig", "a tuner listens" in c.log())
-        c.client.event_output(ProgramChangeEvent(channel=15, value=29), port=c.port)
+        c.client.event_output(ControlChangeEvent(channel=15, param=106, value=2), port=c.port)
         c.client.drain_output()
         ok("SW10 again shows the board", m.until("at play |", 3), m.at())
         time.sleep(0.5)
@@ -303,6 +308,43 @@ def rig(desk, result):
         c.close()
 
 
+def try_it(desk):
+    """The owner's command to look around, with this app: it opens, and takes its home folder with it when it's closed."""
+    tmp = SCRATCH / "try"
+    tmp.mkdir()
+    p = subprocess.Popen([str(BLOOD / "try-it"), "forge", "gig"], env=desk.env | {"TRY_APP": str(APP), "TMPDIR": str(tmp)}, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=open(SCRATCH / "try-it.log", "w"), start_new_session=True)
+    end = time.monotonic() + 6
+    while time.monotonic() < end and "guitarmood" not in desk.tell("-t", "get_tree"):
+        time.sleep(0.05)
+    time.sleep(0.8)
+    desk.picture("try-it")
+    ok("try-it has a home of its own", len(list(tmp.iterdir())) == 1, list(tmp.iterdir()))
+    desk.tell("[app_id=guitarmood] kill")
+    try:
+        code = p.wait(6)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        code = "still open"
+    ok("try-it closes, and leaves nothing", code == 0 and not list(tmp.iterdir()), code)
+
+
+def opens():
+    """How long until the first picture of the board, five times: `window.py APP GUARD SCRATCH opens [gpu=any]`."""
+    with Desk() as desk:
+        took = []
+        for i in range(5):
+            m = Mood(desk, f"open{i}", "look=plain", *MODE[1:])
+            # the sound's big name on the display itself: a window is there a while before its first picture
+            while time.monotonic() < m.began + 8 and len(set(desk.pixels("20,120 400x100"))) < 8:
+                pass
+            took.append(round(time.monotonic() - m.began, 2))
+            desk.picture(f"open{i}")
+            m.p.terminate()
+            m.ends(5)
+    print(f"the board is on the display after {sorted(took)[2]} s (five times: {took})")
+
+
 def main():
     if SCRATCH.exists() and any(SCRATCH.iterdir()):
         sys.exit(f"{SCRATCH} isn't empty")
@@ -328,6 +370,7 @@ def main():
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
         places(desk)
+        try_it(desk)
         rig(desk, result)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
@@ -336,4 +379,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(opens() if MODE[:1] == ["opens"] else main())
