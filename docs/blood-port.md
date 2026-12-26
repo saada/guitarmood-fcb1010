@@ -242,13 +242,13 @@ the retired `biasfx2.py` aren't listed.
 | State | Files | Lines |
 |---|---|---|
 | not started | 8 | 2036 |
-| partly ported | 17 | 9508 |
-| partly proven | 39 | 23070 |
+| partly ported | 17 | 9507 |
+| partly proven | 39 | 23117 |
 | partly wired in | 2 | 1328 |
 | ported | 18 | 1734 |
 | proven | 50 | 22541 |
 | wired in | 6 | 1772 |
-| QML, not started | 38 | 5093 |
+| QML, not started | 38 | 5096 |
 
 | File | Lines | State | In `blood/` | Missing |
 |---|---|---|---|---|
@@ -299,8 +299,8 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/calibrate.py` | 206 | proven | rigapp/calibrate.blood, rigapp/match.blood, rigapp/record.blood |  |
 | `guitarmood/src/guitarmood/cameras_bridge.py` | 193 | partly proven | filming/cameras.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/covers.py` | 203 | partly proven | rigapp/covers.blood | the downloads |
-| `guitarmood/src/guitarmood/doctor.py` | 475 | partly proven | applogic/doctor.blood | reading the system |
-| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
+| `guitarmood/src/guitarmood/doctor.py` | 504 | partly proven | applogic/doctor.blood | reading the system |
+| `guitarmood/src/guitarmood/doctor_bridge.py` | 442 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
 | `guitarmood/src/guitarmood/drops.py` | 407 | partly proven | applogic/drops.blood | a real cut on USB: the journals only had stand-ins |
 | `guitarmood/src/guitarmood/engine.py` | 606 | proven | rigapp/engine.blood, rigapp/work.blood, rigapp/listen.blood, runner/runner.blood |  |
 | `guitarmood/src/guitarmood/fcb_setup.py` | 242 | partly proven | rigapp/setup.blood | the MIDI port |
@@ -358,7 +358,7 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/src/fx/modulation.rs` | 274 | wired in | rigfx/modulation.blood |  |
 | `rig-host/src/fx/params.rs` | 347 | partly proven | presets/fx.blood | reading a preset inside rigd |
 | `rig-host/src/fx/reverb.rs` | 265 | wired in | rigfx/reverb.blood |  |
-| `guitarmood/src/guitarmood/qml/Main.qml` | 1276 | partly ported | app/screen.blood, app/window.blood, shell/nav.blood | the pages that aren't drawn yet, and doing what most screens ask |
+| `guitarmood/src/guitarmood/qml/Main.qml` | 1275 | partly ported | app/screen.blood, app/window.blood, shell/nav.blood | the pages that aren't drawn yet, and doing what most screens ask |
 | `guitarmood/src/guitarmood/qml/ModeBar.qml` | 269 | partly ported | app/screen.blood | the bank and the rig's buttons |
 | `guitarmood/src/guitarmood/qml/HighwayView.qml` | 1213 | partly ported | screens/highway/state.blood, screens/highway/today.blood, screens/highway/forge.blood | the live judge |
 | `guitarmood/src/guitarmood/qml/NotesPanel.qml` | 1102 | partly ported | screens/songs/notes.blood, screens/songs/score.blood | its file picker, and doing what it asks |

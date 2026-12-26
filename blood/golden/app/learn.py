@@ -120,10 +120,10 @@ def pedal(desk):
         time.sleep(0.5)
         waits = lambda: json.loads((shorts / "live-state.json").read_text()).get("wait") is True
         for _ in range(4):  # a pass that just ended has its result over the highway: "Again" closes that
-            desk.click(590, 58)
+            desk.click(590, 78)
             if soon(waits, 1.0):
                 break
-            desk.click(467, 480)
+            desk.click(467, 500)
         ok("Wait for me is on", waits())
         still = lambda: gig_world.Mpv(sock()).get("pause")
         ok("it waits at a note", soon(lambda: still() is True, 9.0), (ears.said[-3:], m.at()))
@@ -142,7 +142,7 @@ def pedal(desk):
         ok("the right one does", soon(lambda: not still() or gig_world.Mpv(sock()).get("time-pos") > at + 0.01, 1.5))
         print(f"it goes on {time.monotonic() - t0:.2f} s after the right note")
         ok("and it stops at the next", soon(lambda: still() is True and gig_world.Mpv(sock()).get("time-pos") > at + 0.05, 6.0))
-        desk.click(590, 58)
+        desk.click(590, 78)
         ok("leaving the mode lets it go", soon(lambda: still() is False, 1.5))
         time.sleep(2.5)
         ok("and it doesn't stop any more", still() is False)
@@ -280,7 +280,7 @@ def alone(desk):
         desk.click(window.BAR["Learn"], 18)
         time.sleep(1.0)
         desk.picture("alone-learn")
-        desk.click(190, 331)  # Options
+        desk.click(190, 349)  # Options
         time.sleep(0.6)
         desk.mouse.stdin.write("wheel 600 520 2000\n")
         desk.mouse.stdin.flush()
