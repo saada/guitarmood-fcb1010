@@ -87,8 +87,15 @@ impl Line {
     /// Between samples: a 4-point cubic (Hermite), exact at whole samples. `d` >= 2.
     #[inline(always)]
     pub fn read(&self, d: f64) -> f32 {
+        self.read_after(d, 0)
+    }
+
+    /// What `read(d)` will be once `k` more samples are in. They aren't needed for it: `d` >= `k` + 2.
+    #[inline(always)]
+    pub fn read_after(&self, d: f64, k: usize) -> f32 {
         let i = d as usize;
         let f = (d - i as f64) as f32;
+        let i = i - k;
         let y1 = self.at(i);
         if f == 0.0 {
             return y1;
@@ -207,6 +214,30 @@ impl Filter {
     }
 }
 
+/// A block of frames, with a tick before every CTRL of them. A filter that's off costs nothing: its frequency and its
+/// memory are set again when it comes on.
+impl Filter {
+    pub fn block(&mut self, x: &mut [[f32; 2]]) {
+        for x in x.chunks_mut(CTRL) {
+            if !self.idle() {
+                self.tick();
+                x.iter_mut().for_each(|f| *f = self.run(*f));
+            }
+        }
+    }
+
+    /// Through this filter, then `next`.
+    pub fn block_then(&mut self, next: &mut Self, x: &mut [[f32; 2]]) {
+        for x in x.chunks_mut(CTRL) {
+            if !(self.idle() && next.idle()) {
+                self.tick();
+                next.tick();
+                x.iter_mut().for_each(|f| *f = next.run(self.run(*f)));
+            }
+        }
+    }
+}
+
 /// End a decay: with denormals flushed to zero, a filter's memory stops falling near 1e-36 and
 /// would hold that for ever.
 pub fn settle<const K: usize>(z: &mut [f32; K]) {
@@ -275,18 +306,16 @@ mod tests {
         for (cut, two, want) in [(Cut::Low, false, -3.01), (Cut::High, false, -3.01), (Cut::High, true, -6.02)] {
             let mut f = Filter::new(cut, two);
             f.start(1000.0, two);
-            let mut e = 0.0;
-            for i in 0..48000 {
-                let y = f.run([(i as f32 * 1000.0 * std::f32::consts::TAU / SR).sin(); 2])[0];
-                if i >= 24000 {
-                    e += y * y;
-                }
-            }
+            let mut x: Vec<_> = (0..48000).map(|i| [(i as f32 * 1000.0 * std::f32::consts::TAU / SR).sin(); 2]).collect();
+            f.block(&mut x);
+            let e: f32 = x[24000..].iter().map(|y| y[0] * y[0]).sum();
             let db = 10.0 * (e / 12000.0).log10();
             assert!((db - want).abs() < 0.1, "{cut:?} {two}: {db}");
         }
         let mut f = Filter::new(Cut::Low, true);
         f.set(20.0);
-        assert_eq!(f.run([0.123, -0.4]), [0.123, -0.4]);
+        let mut x = [[0.123, -0.4]];
+        f.block(&mut x);
+        assert_eq!(x, [[0.123, -0.4]]);
     }
 }

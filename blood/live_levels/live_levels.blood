@@ -1,0 +1,225 @@
+/// Difficulty levels for LEARN's live mode (experiments D108): which tab notes a pass asks for.
+/// A port of `live_levels.py`, whose module doc says what each level means and why.
+/// `blood/golden/live_levels/` holds the answers both must give.
+///
+/// Notes are kept or dropped by attack (a chord is one attack). Each attack has a rank, the lowest level that
+/// asks for it: 1 phrase starts and downbeats, 2 each bar's extremes and beat 3, 3 beats, 4 eighths, 5 the rest.
+namespace live_levels
+
+pub const LEVELS: u64 = 5
+const CHORD_GAP: f64 = 0.03
+const ON_BEAT: f64 = 0.125
+const PHRASE_GAP_BEATS: f64 = 1.0
+const UP_PCT: f64 = 90.0
+const DOWN_PCT: f64 = 60.0
+const STEADY: u64 = 2
+
+/// A tab note: its time in seconds and its pitch (0 when the tab gives none).
+@derive(Copy)
+pub struct Note { t: f64, midi: i64 }
+
+/// Beats and downbeats in seconds, ascending. Fewer than two beats is no grid: one is guessed from the tab.
+pub struct Grid { beats: Vec<f64>, downbeats: Vec<f64> }
+
+@derive(Copy)
+priv struct BeatPos { beat: u64, frac: f64 }
+
+/// How many of the ascending `xs` are below `x`.
+priv fn below(xs: Vec<f64>, x: f64) -> u64 {
+    loop (lo: u64 = 0, hi: u64 = xs.len()) {
+        if lo >= hi { break lo }
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] < x { continue(mid + 1, hi) } else { continue(lo, mid) }
+    }
+}
+
+priv fn by_value(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+/// The notes' indexes by time, then pitch, then their order in the tab.
+pub fn time_order(tab: Vec<Note>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..tab.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let x = tab[a]
+        let y = tab[b]
+        if x.t != y.t { by_value(x.t, y.t) } else if x.midi != y.midi { x.midi.cmp(y.midi) } else { a.cmp(b) }
+    }
+    order
+}
+
+/// Where each attack starts in `order`. A chord is measured from its first note.
+priv fn attacks(tab: Vec<Note>, order: Vec<u64>) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    let first = 0.0
+    for i in 0..order.len() {
+        let t = tab[order[i]].t
+        if i == 0 || !(t - first <= CHORD_GAP) {
+            starts.push(i)
+            first = t
+        }
+    }
+    starts
+}
+
+/// A beat grid from the attack times alone: the middle gap, doubled until it's at least 0.3 s, four to a bar.
+pub fn guess_grid(times: Vec<f64>) -> Grid {
+    let beats: Vec<f64> = []
+    if times.len() < 2 {
+        let t0 = if times.is_empty() { 0.0 } else { times[0] }
+        for k in 0..9 { beats.push(t0 + 0.5 * k.to_f64()) }
+        return Grid { beats, downbeats: [t0, t0 + 2.0] }
+    }
+    let gaps: Vec<f64> = []
+    for i in 1..times.len() {
+        let gap = times[i] - times[i - 1]
+        if gap > CHORD_GAP { gaps.push(gap) }
+    }
+    gaps.sort_by { a, b => by_value(a, b) }
+    let beat = if gaps.is_empty() { 0.5 } else { gaps[gaps.len() / 2] }
+    while beat < 0.3 { beat *= 2.0 }
+    let n = ((times[times.len() - 1] - times[0]) / beat).to_u64() + 2
+    let downbeats: Vec<f64> = []
+    for k in 0..=n {
+        let b = times[0] + k.to_f64() * beat
+        beats.push(b)
+        if k % 4 == 0 { downbeats.push(b) }
+    }
+    Grid { beats, downbeats }
+}
+
+/// The beat at or before `t` and how far `t` is towards the next one, or none when it's well before the grid.
+priv fn beat_pos(t: f64, beats: Vec<f64>) -> Option<BeatPos> {
+    let n = below(beats, t + 1e-9)
+    if n == 0 {
+        let first_gap = if beats.len() > 1 { beats[1] - beats[0] } else { 0.5 }
+        if t < beats[0] - 0.5 * first_gap { return .None }
+    }
+    let k = if n == 0 { 0 } else { n - 1 }
+    let span = if k + 1 < beats.len() { beats[k + 1] - beats[k] } else if k > 0 { beats[k] - beats[k - 1] } else { 0.5 }
+    .Some(BeatPos { beat: k, frac: if span > 0.0 { (t - beats[k]) / span } else { 0.0 } })
+}
+
+/// The middle gap between beats.
+priv fn beat_length(beats: Vec<f64>) -> f64 {
+    if beats.len() <= 2 { return 0.5 }
+    let gaps: Vec<f64> = []
+    for i in 1..beats.len() { gaps.push(beats[i] - beats[i - 1]) }
+    gaps.sort_by { a, b => by_value(a, b) }
+    gaps[beats.len() / 2 - 1]
+}
+
+priv fn near_downbeat(t: f64, downs: Vec<f64>, beat_len: f64) -> bool {
+    let k = below(downs, t)
+    let window = ON_BEAT * beat_len
+    if k > 0 && (downs[k - 1] - t).abs() <= window { return true }
+    k < downs.len() && (downs[k] - t).abs() <= window
+}
+
+/// Which beat of its bar (0 is the downbeat) an attack on a beat falls on, or none before the first downbeat.
+priv fn beat_of_bar(pos: BeatPos, grid: Grid) -> Option<u64> {
+    let near = if pos.frac >= 1.0 - ON_BEAT { pos.beat + 1 } else { pos.beat }
+    let bt = grid.beats[std.num.min(near, grid.beats.len() - 1)]
+    let d = below(grid.downbeats, bt + 1e-6)
+    if d == 0 { return .None }
+    let down = grid.downbeats[d - 1]
+    let n = 0u64
+    for b in grid.beats { if down - 1e-6 <= b && b < bt - 1e-6 { n += 1 } }
+    .Some(n)
+}
+
+priv fn rank_by_beat(t: f64, grid: Grid) -> u64 {
+    let .Some(pos) = beat_pos(t, grid.beats) else { return 5 }
+    if pos.frac <= ON_BEAT || pos.frac >= 1.0 - ON_BEAT {
+        if beat_of_bar(pos, grid) == .Some(2) { 2 } else { 3 }
+    } else if (pos.frac - 0.5).abs() <= ON_BEAT { 4 } else { 5 }
+}
+
+/// Every note's rank, 1 to `LEVELS`, in the tab's own order.
+pub fn ranks(tab: Vec<Note>, grid: Grid) -> Vec<u64> {
+    let out = Vec.filled<u64>(tab.len(), LEVELS)
+    if tab.is_empty() { return out }
+    let order = time_order(tab)
+    let starts = attacks(tab, order)
+    let times: Vec<f64> = []
+    for s in starts { times.push(tab[order[s]].t) }
+    let used = if grid.beats.len() < 2 { guess_grid(times) } else { grid.clone() }
+    let beat_len = beat_length(used.beats)
+
+    let rank: Vec<u64> = []
+    for k in 0..times.len() {
+        let t = times[k]
+        let phrase = k == 0 || t - times[k - 1] >= PHRASE_GAP_BEATS * beat_len
+        rank.push(if phrase || near_downbeat(t, used.downbeats, beat_len) { 1 } else { rank_by_beat(t, used) })
+    }
+
+    // Each bar's highest and lowest attack, the first of equals, is rank 2 at most. The times ascend, so a bar's
+    // attacks are neighbors.
+    let from: u64 = 0
+    while from < times.len() {
+        let bar = below(used.downbeats, times[from] + ON_BEAT * beat_len)
+        let high = from
+        let low = from
+        let k = from
+        while k < times.len() && below(used.downbeats, times[k] + ON_BEAT * beat_len) == bar {
+            // an attack's notes are in time order, not pitch order
+            if pitch(tab, order, starts, k, true) > pitch(tab, order, starts, high, true) { high = k }
+            if pitch(tab, order, starts, k, false) < pitch(tab, order, starts, low, false) { low = k }
+            k += 1
+        }
+        rank[high] = std.num.min(rank[high], 2)
+        rank[low] = std.num.min(rank[low], 2)
+        from = k
+    }
+
+    for k in 0..starts.len() {
+        for i in starts[k]..attack_end(starts, order, k) { out[order[i]] = rank[k] }
+    }
+    out
+}
+
+priv fn attack_end(starts: Vec<u64>, order: Vec<u64>, k: u64) -> u64 {
+    if k + 1 < starts.len() { starts[k + 1] } else { order.len() }
+}
+
+/// Attack `k`'s highest pitch, or its lowest.
+priv fn pitch(tab: Vec<Note>, order: Vec<u64>, starts: Vec<u64>, k: u64, highest: bool) -> i64 {
+    let best = tab[order[starts[k]]].midi
+    for i in starts[k]..attack_end(starts, order, k) {
+        let m = tab[order[i]].midi
+        if highest { best = std.num.max(best, m) } else { best = std.num.min(best, m) }
+    }
+    best
+}
+
+/// The indexes of the notes a level asks for, in time order. Levels outside 1 to `LEVELS` act as the nearest.
+pub fn notes_for(tab: Vec<Note>, level: i64, grid: Grid) -> Vec<u64> {
+    let lv = std.num.clamp(level, 1, LEVELS.to_i64()).to_u64()
+    let rank = ranks(tab, grid)
+    let out: Vec<u64> = []
+    for i in time_order(tab) { if rank[i] <= lv { out.push(i) } }
+    out
+}
+
+/// How many notes each level asks for, level 1 first.
+pub fn counts(tab: Vec<Note>, grid: Grid) -> Vec<u64> {
+    let out = Vec.filled<u64>(LEVELS, 0)
+    for r in ranks(tab, grid) {
+        for lv in r..=LEVELS { out[lv - 1] += 1 }
+    }
+    out
+}
+
+/// The adaptive step: two passes in a row at 90 % or more move up a level, two under 60 % move down one.
+/// `history` is the last passes' accuracy at this level, newest last.
+pub fn next_level(level: u64, history: Vec<f64>) -> u64 {
+    if history.len() < STEADY { return level }
+    let up = true
+    let down = true
+    for i in history.len() - STEADY..history.len() {
+        up = up && history[i] >= UP_PCT
+        down = down && history[i] < DOWN_PCT
+    }
+    if up { std.num.min(LEVELS, level + 1) } else if down { std.num.max(2, level) - 1 } else { level }
+}

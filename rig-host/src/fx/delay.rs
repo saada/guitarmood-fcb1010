@@ -29,7 +29,9 @@ pub struct Settings {
 
 impl Settings {
     pub fn of(s: &Scene) -> Self {
-        let time = |side| (delay_ms(s, side).clamp(1.0, MAX_MS) * SR as f64 / 1000.0).round();
+        // Every parameter keeps a repeat 20 ms or more away, and the wow moves it by 10 at most, so a chunk (0.7 ms) never
+        // needs a sample of its own.
+        let time = |side| (delay_ms(s, side).clamp(20.0, MAX_MS) * SR as f64 / 1000.0).round();
         Settings {
             ty: s[DLY_TYPE] as u8,
             pingpong: s[DLY_PATTERN] > 0.5,
@@ -81,15 +83,15 @@ impl Tap {
     }
 
     #[inline(always)]
-    fn read(&mut self, line: &Line, wobble: f64) -> f32 {
-        let y = line.read((self.at.next() + wobble).max(2.0));
+    fn read(&mut self, line: &Line, wobble: f64, k: usize) -> f32 {
+        let y = line.read_after(self.at.next() + wobble, k);
         if self.fade == 0 {
             return y;
         }
         self.fade -= 1;
         let f = self.fade as f32 / XFADE as f32;
         let g = f * f * (3.0 - 2.0 * f);
-        y + g * (line.read((self.old + wobble).max(2.0)) - y)
+        y + g * (line.read_after(self.old + wobble, k) - y)
     }
 }
 
@@ -213,8 +215,6 @@ impl Voice {
         for t in &mut self.taps {
             t.tick(s.ty != 0, n);
         }
-        self.lc.tick();
-        self.hc.tick();
         self.drive += 0.03 * (s.drive - self.drive);
         self.mod_ms += 0.01 * (s.mod_ms - self.mod_ms);
         let soften = self.drive > 1e-4; // a drive of 0 is exactly linear
@@ -235,14 +235,18 @@ impl Voice {
             w.to((self.mod_ms * v) as f64 * ms, n);
         }
         let mut peak = 0.0f32;
-        for i in 0..n {
+        // The chunk's repeats first: all of them are in the lines already (`Settings::of`).
+        let ys = &mut [[0.0; 2]; CTRL][..n];
+        for (k, y) in ys.iter_mut().enumerate() {
+            *y = [
+                self.taps[0].read(&self.lines[0], self.wow[0].next(), k),
+                self.taps[1].read(&self.lines[1], self.wow[1].next(), k),
+            ];
+        }
+        self.lc.block_then(&mut self.hc, ys);
+        for (i, y) in ys.iter().enumerate() {
             let g = self.send.next();
             let fb = self.fb.next();
-            let y = [
-                self.taps[0].read(&self.lines[0], self.wow[0].next()),
-                self.taps[1].read(&self.lines[1], self.wow[1].next()),
-            ];
-            let y = self.hc.run(self.lc.run(y));
             let mut w = if s.pingpong {
                 [0.5 * (l[i] + r[i]) * g + fb * y[1], fb * y[0]]
             } else {

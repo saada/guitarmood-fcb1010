@@ -1,0 +1,247 @@
+/// Chorus (five kinds), flanger and phaser, one at a time (rig-host/src/fx/modulation.rs).
+namespace rigfx
+
+priv const MOD_MASK: u64 = 2047
+priv const FLANGER: u32 = 5
+priv const PHASER: u32 = 6
+/// The chorus' high cut by mode. Flanger and phaser have none.
+priv const MOD_HIGH: [f32; 7] = [7000.0, 5500.0, 8000.0, 9000.0, 8000.0, 20000.0, 20000.0]
+priv const HALF_PI: f32 = 1.5707964
+
+@repr(C)
+pub struct Mod {
+    amt: Lin
+    high: Cut
+    mode: u32
+    live: u32
+    warm: u64
+    phase: f32
+    fast: f32
+    /// Rate, depth, mix, feedback, width, on their way to the scene's.
+    now: [f32; 5]
+    last: [f32; 2]
+    voices: [Slide; 3]
+    dry: Slide
+    wet: Slide
+    /// The phaser's four stages, left and right side by side.
+    stages: [f32; 8]
+    head: Head
+    left: [f32; 2048]
+    right: [f32; 2048]
+}
+
+priv fn mod_init(mut m: Mod) { m.high = cut(true, false) }
+
+priv fn late(m: Mod, base: f32, swing: f32) -> f64 {
+    let d = ((base + swing * m.now[1]) * RATE / 1000.0).to_f64()
+    if d < 2.0 { 2.0 } else { d }
+}
+
+priv fn drift(m: Mod, o: f32) -> f64 needs { M } { late(m, 9.0, 3.0 * sine(m.phase + o) + 0.35 * sine(m.fast + o)) }
+
+priv fn sweep(m: Mod, p: f32) -> f64 needs { M } {
+    let u = 0.5 + 0.5 * sine(p)
+    late(m, 0.3, 6.0 * (u * u))
+}
+
+priv fn stage(m: Mod, p: f32) -> f64 needs { M } {
+    let f = 700.0 * M.pow(2.0, 1.9 * m.now[1] * triangle(p))
+    let t = std.f32.tan(PI * f / RATE)
+    ((t - 1.0) / (t + 1.0)).to_f64()
+}
+
+/// Where the chunk ends: each voice's delay in samples (the phaser: its two coefficients).
+priv fn targets(m: Mod) -> [f64; 3] needs { M } {
+    let p = m.phase
+    let q = p + 0.5 * m.now[4]
+    match m.mode {
+        0 => [late(m, 6.0, 3.0 * triangle(p)), late(m, 6.0, 3.0 * triangle(q)), 2.0]
+        1 => [late(m, 8.0, 4.5 * sine(p)), late(m, 8.0, 4.5 * sine(q)), 2.0]
+        2 => [2.0, late(m, 5.0, 2.5 * triangle(p)), 2.0]
+        3 => [drift(m, 0.0), drift(m, 1.0 / 3.0), drift(m, 2.0 / 3.0)]
+        4 => [late(m, 7.0, 1.5 * triangle(p)), late(m, 7.0, -1.5 * triangle(p)), 2.0]
+        5 => [sweep(m, p), sweep(m, q), 2.0]
+        _ => [stage(m, p), stage(m, q), 0.0]
+    }
+}
+
+/// One chunk of at most 32 frames.
+priv fn mod_chunk(mut m: Mod, s: [f32], mut x: [f32]) needs { M } {
+    let mode = s[MOD_MODE].to_u32()
+    let on = s[MOD_ON] > 0.5 && (mode == m.mode || m.live == 0)
+    aim(mut m.amt, if on && m.live != 0 && m.warm == 0 { 1.0 } else { 0.0 })
+    if !on && at_rest(m.amt, 0.0) {
+        m.live = 0
+        return
+    }
+    let n = x.len() / 2
+    let fresh = m.live == 0
+    for k in 0..5u64 {
+        let to = s[MOD_RATE + k]
+        m.now[k] = if fresh { to } else { m.now[k] + 0.05 * (to - m.now[k]) }
+    }
+    m.warm = if m.warm > n { m.warm - n } else { 0 }
+    let dt = n.to_f32() / RATE
+    let p = m.phase + m.now[0] * dt
+    m.phase = p - p.trunc()
+    let quick = m.now[0] * 7.3
+    let f = m.fast + (if quick < 7.0 { quick } else { 7.0 }) * dt
+    m.fast = f - f.trunc()
+    if fresh {
+        m.live = 1
+        m.mode = mode
+        m.warm = 1000
+        m.head.filled = 0
+        m.stages = [0.0; 8]
+        m.last = [0.0; 2]
+        start(mut m.high, MOD_HIGH[mode.to_u64()], 0)
+    }
+    // Chorus: equal power, so the level holds as the mix turns. Flanger, phaser: equal voltage, so their peaks stay at
+    // the dry level.
+    let mix = m.now[2]
+    let dry = (if m.mode >= FLANGER { 1.0 - mix } else { M.cos(mix * HALF_PI) }).to_f64()
+    let wet = (if m.mode >= FLANGER { mix } else { M.sin(mix * HALF_PI) }).to_f64()
+    let to = targets(m)
+    for k in 0..3u64 {
+        if fresh { m.voices[k] = Slide { at: to[k], step: 0.0 } }
+        slide(mut m.voices[k], to[k], n)
+    }
+    if fresh {
+        m.dry.at = dry
+        m.wet.at = wet
+    }
+    slide(mut m.dry, dry, n)
+    slide(mut m.wet, wet, n)
+    for k in 0..8u64 { m.stages[k] = quiet(m.stages[k]) }
+    m.last = [quiet(m.last[0]), quiet(m.last[1])]
+    match m.mode {
+        0 | 1 => chorus(mut m, 1, mut x)
+        2 => chorus(mut m, 2, mut x)
+        3 => chorus(mut m, 3, mut x)
+        4 => chorus(mut m, 4, mut x)
+        5 => flanger(mut m, mut x)
+        _ => phaser(mut m, mut x)
+    }
+}
+
+/// The five without feedback: the voices are read, cut and mixed a chunk at a time.
+@inline(always) @overflow(wrap)
+priv fn chorus(mut m: Mod, kind: u32, mut x: [f32]) {
+    let w: [f32; 64] = [0.0; 64]
+    let mids: [f32; 64] = [0.0; 64]
+    let v = m.voices
+    let i: u64 = 0
+    while i + 2 <= x.len() && i + 2 <= 64 {
+        let a = go(mut v[0])
+        let b = go(mut v[1])
+        let c = go(mut v[2])
+        let h = m.head
+        push(mut h, mut m.left, MOD_MASK, x[i])
+        push(mut m.head, mut m.right, MOD_MASK, x[i + 1])
+        if kind == 2 {
+            w[i + 1] = tap(h, m.right, MOD_MASK, b)
+        } else {
+            w[i] = tap(h, m.left, MOD_MASK, a)
+            w[i + 1] = tap(h, m.right, MOD_MASK, if kind == 3 { c } else { b })
+            if kind == 3 { mids[i] = 0.5 * (tap(h, m.left, MOD_MASK, b) + tap(h, m.right, MOD_MASK, b)) * 0.707 }
+        }
+        i += 2
+    }
+    m.voices = v
+    if !idle(m.high) { one(mut m.high, mut w[0..x.len()]) }
+    if kind == 1 { m.last = [w[x.len() - 2], w[x.len() - 1]] }
+    let dry = m.dry
+    let wet = m.wet
+    let amt = m.amt
+    i = 0
+    while i + 2 <= x.len() && i + 2 <= 64 {
+        let l = x[i]
+        let r = x[i + 1]
+        let d = go(mut dry).to_f32()
+        let g = go(mut wet).to_f32()
+        let yl = if kind == 2 { l } else if kind == 3 { d * l + g * 0.816 * (w[i] + mids[i]) } else if kind == 4 { d * l + g * (w[i] - 0.4 * w[i + 1]) } else { d * l + g * w[i] }
+        let yr = if kind == 3 { d * r + g * 0.816 * (w[i + 1] + mids[i]) } else if kind == 4 { d * r + g * (w[i + 1] - 0.4 * w[i]) } else { d * r + g * w[i + 1] }
+        let k = next(mut amt)
+        x[i] = l + k * (yl - l)
+        x[i + 1] = r + k * (yr - r)
+        i += 2
+    }
+    m.dry = dry
+    m.wet = wet
+    m.amt = amt
+}
+
+@overflow(wrap)
+priv fn flanger(mut m: Mod, mut x: [f32]) {
+    let fb = m.now[3]
+    let i: u64 = 0
+    while i + 2 <= x.len() {
+        let l = x[i]
+        let r = x[i + 1]
+        let a = go(mut m.voices[0])
+        let b = go(mut m.voices[1])
+        let d = go(mut m.dry).to_f32()
+        let g = go(mut m.wet).to_f32()
+        let h = m.head
+        push(mut h, mut m.left, MOD_MASK, l + fb * soft(m.last[0], 2.0))
+        push(mut m.head, mut m.right, MOD_MASK, r + fb * soft(m.last[1], 2.0))
+        let wl = tap(h, m.left, MOD_MASK, a)
+        let wr = tap(h, m.right, MOD_MASK, b)
+        m.last = [wl, wr]
+        let k = next(mut m.amt)
+        x[i] = l + k * ((d * l + g * wl) - l)
+        x[i + 1] = r + k * ((d * r + g * wr) - r)
+        i += 2
+    }
+}
+
+/// Four all-pass stages, both sides in one register.
+@overflow(wrap)
+priv fn phaser(mut m: Mod, mut x: [f32]) {
+    let fb = std.simd.f32x2.splat(m.now[3])
+    let z = m.stages
+    let z0 = pair(z[0], z[1])
+    let z1 = pair(z[2], z[3])
+    let z2 = pair(z[4], z[5])
+    let z3 = pair(z[6], z[7])
+    let last = pair(m.last[0], m.last[1])
+    let a = m.voices[0]
+    let b = m.voices[1]
+    let dry = m.dry
+    let wet = m.wet
+    let amt = m.amt
+    let i: u64 = 0
+    while i + 2 <= x.len() {
+        let y = std.simd.f32x2.load_slice(x, i)
+        let k = pair(go(mut a).to_f32(), go(mut b).to_f32())
+        let d = std.simd.f32x2.splat(go(mut dry).to_f32())
+        let g = std.simd.f32x2.splat(go(mut wet).to_f32())
+        // `soft(last, 2)`, both sides at once
+        let u = std.simd.f32x2.clamp(last / std.simd.f32x2.splat(2.0), -3.0, 3.0)
+        let uu = u * u
+        let top = std.simd.f32x2.splat(2.0) * u * (std.simd.f32x2.splat(27.0) + uu)
+        let v = y + fb * (top / (std.simd.f32x2.splat(27.0) + std.simd.f32x2.splat(9.0) * uu))
+        v = allpass(v, k, mut z0)
+        v = allpass(v, k, mut z1)
+        v = allpass(v, k, mut z2)
+        v = allpass(v, k, mut z3)
+        last = v
+        let t = std.simd.f32x2.splat(next(mut amt))
+        std.simd.f32x2.store_slice(y + t * ((d * y + g * v) - y), mut x, i)
+        i += 2
+    }
+    m.stages = [z0.lane(0), z0.lane(1), z1.lane(0), z1.lane(1), z2.lane(0), z2.lane(1), z3.lane(0), z3.lane(1)]
+    m.last = [last.lane(0), last.lane(1)]
+    m.voices[0] = a
+    m.voices[1] = b
+    m.dry = dry
+    m.wet = wet
+    m.amt = amt
+}
+
+@inline(always)
+priv fn allpass(v: simd<f32, 2>, k: simd<f32, 2>, mut z: simd<f32, 2>) -> simd<f32, 2> {
+    let o = k * v + z
+    z = v - k * o
+    o
+}

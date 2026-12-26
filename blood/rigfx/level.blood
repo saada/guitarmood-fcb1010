@@ -1,0 +1,92 @@
+/// The guitar's own level: a low cut, the level, and a bell for the lead's mids (rig-host/src/fx.rs).
+namespace rigfx
+
+/// The bell (a TPT state-variable filter). At 0 dB it is the signal itself.
+@repr(C)
+pub struct Mid { pub db: f32, pub hz: f32, pub q: f32, pub c: [Slide; 4], pub z: [f32; 4] }
+
+@repr(C)
+pub struct Level { pub gain: Lin, pub low: Cut, pub mid: Mid }
+
+priv fn near(v: f32, to: f32, tol: f32) -> f32 { if (to - v).abs() < tol { to } else { v + 0.04 * (to - v) } }
+
+/// Once per chunk of `n`. -> whether it does anything.
+priv fn mid_tick(mut m: Mid, s: [f32], n: u64) -> bool needs { M } {
+    let db = s[MID_DB]
+    let hz = s[MID_HZ]
+    let q = s[MID_Q]
+    let start = m.db == 0.0
+    if start {
+        if db == 0.0 { return false }
+        m.hz = hz
+        m.q = q
+        m.z = [0.0; 4]
+    }
+    for i in 0..4 {
+        m.c[i].step = 0.0
+        m.z[i] = quiet(m.z[i])
+    }
+    if m.db != db || m.hz != hz || m.q != q {
+        m.db = near(m.db, db, 0.01)
+        m.hz = near(m.hz, hz, 0.5)
+        m.q = near(m.q, q, 0.002)
+        let a = M.pow(10.0, m.db / 40.0)
+        let g = std.f32.tan(PI * m.hz / RATE)
+        let k = 1.0 / (m.q * a)
+        let a1 = 1.0 / (1.0 + g * (g + k))
+        let to: [f32; 4] = [a1, g * a1, g, k * (a * a - 1.0)]
+        for i in 0..4 {
+            if start { m.c[i].at = to[i].to_f64() }
+            slide(mut m.c[i], to[i].to_f64(), n)
+        }
+        if start {
+            m.c[3] = Slide { at: 0.0, step: 0.0 }
+            slide(mut m.c[3], to[3].to_f64(), n)
+        }
+    }
+    m.db != 0.0
+}
+
+priv fn level_run(mut v: Level, s: [f32], mut x: [f32]) needs { M } {
+    if !idle(v.low) { one(mut v.low, mut x) }
+    let i: u64 = 0
+    while i < x.len() {
+        let end = std.num.min(i + CHUNK, x.len())
+        let bell = mid_tick(mut v.mid, s, (end - i) / 2)
+        if bell { level_chunk(mut v, true, mut x[i..end]) } else if !at_rest(v.gain, 1.0) { level_chunk(mut v, false, mut x[i..end]) }
+        i = end
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn level_chunk(mut v: Level, bell: bool, mut x: [f32]) {
+    let c = v.mid.c
+    let amt = v.gain
+    let z0 = pair(v.mid.z[0], v.mid.z[1])
+    let z1 = pair(v.mid.z[2], v.mid.z[3])
+    let two = std.simd.f32x2.splat(2.0)
+    let i: u64 = 0
+    while i + 2 <= x.len() {
+        let y = std.simd.f32x2.load_slice(x, i)
+        let g = next(mut amt)
+        if bell {
+            let a1 = std.simd.f32x2.splat(go(mut c[0]).to_f32())
+            let a2 = std.simd.f32x2.splat(go(mut c[1]).to_f32())
+            let k = std.simd.f32x2.splat(go(mut c[2]).to_f32())
+            let m = std.simd.f32x2.splat(go(mut c[3]).to_f32())
+            let v1 = a1 * z0 + a2 * (y - z1)
+            let v2 = z1 + k * v1
+            z0 = two * v1 - z0
+            z1 = two * v2 - z1
+            y = y + m * v1
+        }
+        std.simd.f32x2.store_slice(y * std.simd.f32x2.splat(g), mut x, i)
+        i += 2
+    }
+    v.gain = amt
+    if bell {
+        v.mid.c = c
+        std.simd.f32x2.store_slice(z0, mut v.mid.z, 0)
+        std.simd.f32x2.store_slice(z1, mut v.mid.z, 2)
+    }
+}

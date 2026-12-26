@@ -1,0 +1,8 @@
+build,language,median_s,min_s,max_s,repeats,load_1min
+"the filter alone, optimized static library",Rust,0.09,0.08,0.09,3,3.7
+"the filter alone, optimized static library",Blood,0.17,0.17,0.17,3,3.7
+"the filter alone, optimized shared library",Blood,0.19,0.17,0.19,3,3.7
+check only,Blood,0.03,0.03,0.04,3,3.7
+"check only, rigd",Rust,0.53,0.53,0.54,3,4.6
+rigd rebuilt and linked,Rust,14.43,9.88,19.99,3,7.6
+rigd rebuilt and linked,Blood in rigd,15.87,8.88,17.49,3,8.4

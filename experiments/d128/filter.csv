@@ -1,0 +1,79 @@
+frames_per_call,cpu,case,variant,ns_median,ns_p10,ns_p90,cycles_median,parity
+32,2,low cut 2-pole,rust-shipped,2.783,2.770,2.959,14.43,same bits
+32,2,low cut 2-pole,rust-call-per-sample,3.811,3.771,4.044,19.69,same bits
+32,2,low cut 2-pole,blood-call-per-sample,11.673,11.098,12.210,59.88,same bits
+32,2,low cut 2-pole,blood,2.495,2.486,2.643,12.93,same bits
+32,2,low cut 2-pole,rust-same-algorithm,2.615,2.610,2.778,13.57,same bits
+32,2,low cut 2-pole,rust-same-algorithm-v3-checks,2.593,2.589,2.753,13.46,same bits
+32,2,low cut 2-pole,blood-opt3,2.495,2.485,2.669,12.94,same bits
+32,2,low cut 2-pole,blood-native,2.497,2.486,2.650,12.95,same bits
+32,2,low cut 2-pole,blood-lto-full,2.494,2.485,2.674,12.93,same bits
+32,2,low + high cut,rust-shipped,4.079,4.065,4.326,21.15,same bits
+32,2,low + high cut,rust-call-per-sample,5.402,4.882,5.705,27.26,same bits
+32,2,low + high cut,blood-call-per-sample,22.986,22.109,23.628,118.27,same bits
+32,2,low + high cut,blood,2.853,2.848,3.031,14.81,same bits
+32,2,low + high cut,rust-same-algorithm,2.366,2.358,2.509,12.28,same bits
+32,2,low + high cut,rust-same-algorithm-v3-checks,2.392,2.387,2.537,12.42,same bits
+32,2,low + high cut,blood-opt3,2.854,2.848,3.034,14.81,same bits
+32,2,low + high cut,blood-native,2.855,2.849,3.026,14.81,same bits
+32,2,low + high cut,blood-lto-full,2.853,2.848,3.032,14.81,same bits
+32,2,low + high cut 2-pole,rust-shipped,4.943,4.836,5.217,25.61,same bits
+32,2,low + high cut 2-pole,rust-call-per-sample,5.469,5.064,5.734,28.35,same bits
+32,2,low + high cut 2-pole,blood-call-per-sample,24.379,23.187,25.043,124.39,same bits
+32,2,low + high cut 2-pole,blood,3.073,3.059,3.282,15.90,same bits
+32,2,low + high cut 2-pole,rust-same-algorithm,2.491,2.473,2.642,12.87,same bits
+32,2,low + high cut 2-pole,rust-same-algorithm-v3-checks,2.615,2.603,2.773,13.54,same bits
+32,2,low + high cut 2-pole,blood-opt3,3.071,3.059,3.254,15.91,same bits
+32,2,low + high cut 2-pole,blood-native,3.071,3.059,3.254,15.91,same bits
+32,2,low + high cut 2-pole,blood-lto-full,3.104,3.059,3.256,15.91,same bits
+32,6,low cut 2-pole,rust-shipped,4.677,4.654,4.929,18.19,same bits
+32,6,low cut 2-pole,rust-call-per-sample,6.265,6.253,6.602,24.38,same bits
+32,6,low cut 2-pole,blood-call-per-sample,16.652,15.056,17.114,60.62,same bits
+32,6,low cut 2-pole,blood,3.782,3.774,3.982,14.72,same bits
+32,6,low cut 2-pole,rust-same-algorithm,3.711,3.693,3.904,14.43,same bits
+32,6,low cut 2-pole,rust-same-algorithm-v3-checks,3.698,3.692,3.898,14.40,same bits
+32,6,low cut 2-pole,blood-opt3,3.781,3.774,3.979,14.72,same bits
+32,6,low cut 2-pole,blood-native,3.786,3.774,3.983,14.74,same bits
+32,6,low cut 2-pole,blood-lto-full,3.785,3.774,3.996,14.73,same bits
+32,6,low + high cut,rust-shipped,8.878,8.780,9.420,34.38,same bits
+32,6,low + high cut,rust-call-per-sample,10.024,9.914,10.714,38.64,same bits
+32,6,low + high cut,blood-call-per-sample,31.677,31.163,33.503,121.40,same bits
+32,6,low + high cut,blood,4.050,4.031,4.299,15.75,same bits
+32,6,low + high cut,rust-same-algorithm,3.343,3.333,3.528,13.01,same bits
+32,6,low + high cut,rust-same-algorithm-v3-checks,3.443,3.433,3.635,13.40,same bits
+32,6,low + high cut,blood-opt3,4.048,4.031,4.360,15.75,same bits
+32,6,low + high cut,blood-native,4.047,4.030,4.322,15.75,same bits
+32,6,low + high cut,blood-lto-full,4.051,4.031,4.367,15.76,same bits
+32,6,low + high cut 2-pole,rust-shipped,10.969,10.856,11.553,42.53,same bits
+32,6,low + high cut 2-pole,rust-call-per-sample,10.594,10.552,11.166,41.20,same bits
+32,6,low + high cut 2-pole,blood-call-per-sample,33.651,33.174,36.852,130.30,same bits
+32,6,low + high cut 2-pole,blood,4.409,4.349,4.643,17.10,same bits
+32,6,low + high cut 2-pole,rust-same-algorithm,3.760,3.732,3.977,14.63,same bits
+32,6,low + high cut 2-pole,rust-same-algorithm-v3-checks,3.830,3.805,4.043,14.91,same bits
+32,6,low + high cut 2-pole,blood-opt3,4.439,4.359,4.675,17.13,same bits
+32,6,low + high cut 2-pole,blood-native,4.407,4.350,4.680,17.16,same bits
+32,6,low + high cut 2-pole,blood-lto-full,4.405,4.350,4.646,17.11,same bits
+512,2,low cut 2-pole,rust-shipped,2.601,2.596,2.782,13.50,same bits
+512,2,low cut 2-pole,blood,2.505,2.500,2.667,13.00,same bits
+512,2,low cut 2-pole,rust-same-algorithm-v3-checks,2.593,2.587,2.756,13.45,same bits
+512,2,low cut 2-pole,rust-same-algorithm,2.616,2.608,2.778,13.56,same bits
+512,2,low + high cut,rust-shipped,3.916,3.903,4.069,20.33,same bits
+512,2,low + high cut,blood,2.566,2.562,2.695,13.32,same bits
+512,2,low + high cut,rust-same-algorithm-v3-checks,2.391,2.388,2.534,12.42,same bits
+512,2,low + high cut,rust-same-algorithm,2.336,2.331,2.457,12.13,same bits
+512,2,low + high cut 2-pole,rust-shipped,4.749,4.733,5.046,24.62,same bits
+512,2,low + high cut 2-pole,blood,2.776,2.744,2.943,14.40,same bits
+512,2,low + high cut 2-pole,rust-same-algorithm-v3-checks,2.620,2.614,2.783,13.60,same bits
+512,2,low + high cut 2-pole,rust-same-algorithm,2.496,2.464,2.644,12.95,same bits
+512,6,low cut 2-pole,rust-shipped,4.381,4.360,4.620,17.05,same bits
+512,6,low cut 2-pole,blood,3.573,3.567,3.768,13.91,same bits
+512,6,low cut 2-pole,rust-same-algorithm-v3-checks,3.699,3.695,3.902,14.40,same bits
+512,6,low cut 2-pole,rust-same-algorithm,3.720,3.713,3.923,14.48,same bits
+512,6,low + high cut,rust-shipped,8.530,8.470,8.617,33.18,same bits
+512,6,low + high cut,blood,3.646,3.641,3.733,14.20,same bits
+512,6,low + high cut,rust-same-algorithm-v3-checks,3.442,3.438,3.522,13.41,same bits
+512,6,low + high cut,rust-same-algorithm,3.346,3.335,3.366,13.03,same bits
+512,6,low + high cut 2-pole,rust-shipped,10.627,10.603,10.740,41.36,same bits
+512,6,low + high cut 2-pole,blood,4.061,4.049,4.069,15.82,same bits
+512,6,low + high cut 2-pole,rust-same-algorithm-v3-checks,3.840,3.837,3.929,14.95,same bits
+512,6,low + high cut 2-pole,rust-same-algorithm,3.760,3.754,3.769,14.64,same bits

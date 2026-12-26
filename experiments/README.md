@@ -8097,6 +8097,37 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Also:** GIG re-fingered a real tab for B E A D G B E when a song started at TUNING 0 (D115's rule for guesses). A real tab now keeps the record's strings at any TUNING.
 - **Not measured:** the live rig (all renders are offline); whether the fan-made tab is right note for note.
 
+## D125 — Blood 0.0.23 on this laptop: the first module matches, builds are fast, the realtime trial fails its limits and so does Rust
+
+*Data:* `d125/`: `compile.csv`, `realtime.csv`, `side-by-side.txt`, and the trial's sources and limits in `realtime/`. The plan is `docs/blood-port.md`.
+
+- **Question:** can Blood replace this repo's Python and Rust? First: does it run here, does a ported module give the same answers, how fast does it build, and can its code be an audio callback?
+- **Hypothesis:** pure logic ports exactly. A callback that allocates nothing keeps up with Rust, because both compile through LLVM.
+- **Method, module:** `live_levels.py` ported to `blood/live_levels/` and run against golden data written from the Python, then against 5,000 more made-up riffs. Then the same 19 mistakes put in one at a time.
+- **Result, module:** 6,060 golden checks and 420,973 more, 0 wrong. 17 of the 19 mistakes are caught, the same ones as in Python. The other two remove rounding margins that no case reaches.
+- **Method, builds:** each build called directly at nice 19, three clean runs with an empty cache and five with one line changed; every change was checked to alter the binary. The large project is `live_levels` 38 times with every function made different, because Blood may compile identical ones once.
+- **Result, builds:** 9,812 lines: one-line check 0.03 s, one-line optimized build 0.49-0.53 s, clean optimized build 2.25-2.28 s. rigd (7,971 lines of Rust): 0.32-0.39 s, 8.7-17.2 s and 14.5 s. rigd is heavier code with about a hundred crates, so this isn't a like-for-like race. A first set of Blood times was thrown away: the script that watched for a live rig rounded them up to 0.3 s steps.
+- **Method, callback:** a C program's SCHED_FIFO thread calls eight stereo two-pole cuts (rigd's `Filter::pole`) once per block at 64, 128 and 1024 frames, 40 s each, Blood and Rust in turn, three times, counting every malloc. Limits written down first (`realtime/limits.txt`).
+- **Result, callback:** the samples are bit-identical and nothing is allocated after the first call. The median of the 99.9th percentiles is 1.34, 0.85 and 1.11 times Rust's (limit 1.5). *The worst-case limit fails*: 10 % of the period allowed, 21-36 % reached at 64 frames and up to 16 % at 128, with one late block. Rust fails it too: up to 19 % and 11 %, four late blocks. Both in one thread, one picked at random per block (180 s a size): over 10 % at 64 frames for 9 of 67,423 Blood calls and 7 of 67,577 Rust calls.
+- **Conclusion:** *the module and build speed hold up; the realtime trial is a fail as specified.* The long calls look like the laptop's, since Rust has them too, but the side-by-side run came after the verdict and doesn't change it.
+- **Not measured:** JACK, PipeWire or TONE3000 beside the callback, runs longer than 3 minutes, and how fast real audio code builds in Blood. What interrupted the thread wasn't traced.
+
+## D126 — rigd's cut filter in Blood gives the same bits, costs 19 % more CPU in the effects, and rebuilds no faster inside rigd
+
+*Data:* `d126/`: `realtime.csv`, `slow-64.csv`, `parity.csv`, `cpu.csv`, `compile.csv`. *Code:* `blood/cut/`, `rig-host/build.rs`, `rig-host/src/fx/blood.rs`; `d126/realtime/host3.c`, `parity.py`, `compile/`. Limits, written first: `realtime/limits.txt`, `parity-limits.txt`.
+
+- **Question:** does Blood get interrupted more than Rust on this laptop, and by what? Can one real rigd stage move to Blood with the same sound, and does that make rebuilds faster?
+- **Hypothesis:** the slow calls are the laptop's, the filter ports exactly, and a one-line change rebuilds faster.
+- **Method, realtime:** D125's callback in one SCHED_FIFO 83 thread, Blood or Rust at random per block, with cycle counters around each call. 83 is PipeWire's default, which the rig's config leaves alone; it wasn't read off a running rigd. "No worse" = the 95 % interval of Blood's rate minus Rust's ends at or under 0.03 % of calls. D125's fail stands.
+- **Result, realtime:** *64 frames pass* (10 min): over 10 % of the period in 6 of 225,381 Blood calls and 4 of 224,619 Rust calls (difference -0.002 to +0.004 %), late blocks also 6 and 4, p99.9 74.2 and 69.8 µs, worst 310 and 302 µs. *128 frames pass* (10 min): none slow or late in 112,896 and 112,104, p99.9 120.5 and 115.2 µs, worst 211 and 217. *1024 frames aren't judged:* the 20-minute run was stopped at the owner's request, because the test took too long. A 45 s smoke check had none slow or late in 1,093 and 1,016. So the test as written has no overall verdict.
+- **Cause:** seven of the ten slow calls sat on an efficiency core idling at 0.4 GHz and spent most of their time outside the program, in the kernel or an interrupt. The other three took 300 µs on CPU 3 at 5 GHz, with the usual instructions but about 1.55 million cycles: the core stalled, reason unknown. No call was switched out. The ten late blocks were all short calls (1-4 µs) whose thread woke late, so the language didn't cause them. Which interrupt it was is unknown: that diagnostic was dropped with the long run.
+- **Method, filter:** `Filter` from `fx/dsp.rs`, the smallest stage with state and a test, built by `cargo build --features blood` into a static library and linked in. Off by default, and then no Blood compiler is needed. Tolerance: none, every sample's 32 bits.
+- **Result, filter:** *pass.* 25 effect renders (`rigd fx render`, 20 s of synthetic guitar, knobs moving and presets changing) and `rigd render` through TONE3000, heavy and clean: 0 samples differ of 52 million. The control, a cut 0.1 % off, differs in 1.9 million. `cargo test`: 62 pass by default and 63 with Blood; the extra one holds both filters bit for bit through 400 random runs. Five Blood tests pass.
+- **Result, CPU:** *worse.* `rigd fx bench`, two runs each: all effects in series 1.19 times Rust's (0.0087 of a cycle against 0.0073), single blocks up to 1.45 times. Probably the crossing: Blood is called once per sample, where Rust inlines. Not isolated. The plan asks for no more CPU, so this doesn't replace the Rust filter yet.
+- **Result, rebuilds:** one line of the same filter, median of three. Alone, optimized: Rust 0.09 s, Blood 0.17 s. rigd rebuilt and linked: Rust 14.4 s (9.9-20.0), Blood 15.9 s (8.9-17.5), because cargo recompiles all of rigd when a linked library changes. Check only: Blood's filter 0.03 s, all of rigd 0.53 s, which isn't like for like.
+- **Conclusion:** Blood is safe to try for audio math, and exact. Moving rigd one linked filter at a time won't bring faster rebuilds: that takes whole stages called per block, in a library rigd loads instead of links, so a change rebuilds only that library (0.19 s for this one).
+- **Not measured:** the live rig, JACK or PipeWire around the callback, 1024 frames for long enough to judge, and the loaded-library route inside rigd.
+
 ## D127 — A tab whose sections are each a little off the record's tempo: In the Name of God
 
 (D125 and D126 are the Blood port's, on its branch.)
@@ -8106,3 +8137,76 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Method:** a Guitar Pro file from Ultimate Guitar, kept out of the repo. Each stretch of up to 16 bars was scored against the transcribed guitar over ±3 s and ±3 % of tempo. Then `_section_clocks`: pieces of up to 8 bars, each at its own steady tempo and starting where the last one ended (Viterbi over start and tempo, 95-105 %), used only when it finds more notes within 40 ms than bending every bar does.
 - **Result:** the best fits sat 1-3 % and up to 2.6 s away from the first placement. Notes found within 120 ms: 63 % before, 81 % after. Bars of one tempo now come out even (2.24-2.25 s through the verse). The bars ran a median 17 ms after the drums, by a different amount in each part, so the drums are read in stretches of 48 bars: bar lines within 25 ms of a drum hit went from 43 % to 51 %. As I Am comes out as before (73 %, offset -5.595 s).
 - **Not measured:** by ear or by playing; whether the fan-made tab is right note for note. The weakest stretches (around 1:04, 1:58, 2:24, 3:32 to 4:16, 5:15 and 11:06, 12 bars each) find 53-66 % of the notes, which can be the tab, the transcription or both.
+
+## D128 — Why D126's Blood filter was slow: one guarded call per sample. Called per block, it beats the Rust the rig ships
+
+*Data:* `d128/`: `filter.csv` (the filter alone), `cpu.csv` (rigd's effects), `parity-blood.csv`, `parity-rust.csv`. *Code:* `blood/cut/`, `rig-host/src/fx/`, `d128/bench.c`, `d128/cut.rs` (the Rust partners).
+
+- **Question:** what costs D126's extra CPU, and can the Blood filter beat the Rust one with the same bits?
+- **Method:** each variant alone on one pinned core, 200 rounds in random order, outputs compared bit for bit, machine code read with `objdump`. Then all of rigd's effects, two runs a build in random order on one fast core.
+- **Cause:** every `@export` first looks up the thread's state and calls `_setjmp`, so that a trap returns to C instead of ending the program. We entered it once per sample and filter. A two-pole cut took 60 cycles per sample that way, 20 through the same kind of call in Rust, and 14 inlined in Rust. With one call per block the two languages were level before any tuning (2.50 and 2.46 ns for one pole, 2.78 and 2.78 for two). Flags weren't it: Blood already built optimized for x86-64-v3, and Rust gained nothing from v3 with overflow checks.
+- **Fix:** the effects hand over a block of left/right pairs, both sides run in one SIMD register, and a low cut and the high cut after it share one pass. The state stays in registers, and the loops hold no bounds or overflow checks. Wrapping index math is allowed only where the length is checked to be under 2^48 on entry.
+- **Result, against today's shipped Rust** (ns per sample, 32 at a time, fast core / efficiency core): two-pole low cut 2.50 for 2.78 / 3.78 for 4.68; low and high cut 2.85 for 4.08 / 4.05 for 8.88; with a two-pole high cut 3.07 for 4.94 / 4.41 for 10.97. The 10th to 90th percentiles are within about 7 % of these. *This win is the algorithm's, not the language's.*
+- **Result, against Rust with the same algorithm and flags:** Blood is *behind* on the pairs, by 15-19 %, and level on the single filter (-4 to +2 %). Part is the call: at 512 frames a call the pairs are 6-7 % behind and the single filter 3 % ahead. The rest is about one cycle per sample that we haven't explained; the loop holds no checks.
+- **Result, all of rigd's effects:** all in series 0.94 of shipped Rust's CPU (D126: 1.19), tape delay 0.76, BBD delay 0.70, `ce1` chorus 0.74. The level block costs *more*, 0.0005 for 0.0004 of a cycle, in Rust too: the samples are now copied into pairs and back. Against the same algorithm in Rust: 1.02.
+- **Parity:** `rigd` with Blood, and the default build with its new block loops, against the shipped one: 0 samples differ in 29 effect renders each, and Blood also in the heavy and clean renders through TONE3000. The control fails as it should. `cargo test` 62 and 63 pass, five Blood tests pass, lint is clean.
+- **Where we weren't following Blood's docs:** an export per sample, speed judged against a Rust build with other flags, no `blood lint` on the filter, literal suffixes and bare names the style guide advises against, and no SIMD.
+- **Changed outside the switch:** the default Rust build calls its filter per block too. Same bits; its own CPU wasn't timed.
+- **Not tried:** `--pgo`, `blood profile`, a form with other rounding. `--opt 3`, `--lto full` and `BLOOD_CPU=native` changed nothing. Nothing ran on the live rig.
+
+## D129 — rigd's effects in one Blood library, loaded at start: an edit plays after 0.6 s instead of 8
+
+*Data:* `d129/`: `edit.csv`, `cpu.csv`, `parity-blood.csv`, `parity-rust.csv`. *Code:* `blood/rigfx/`, `rig-host/src/fx/library.rs`, `d129/edit.py`, `d126/parity.py`. It replaces D126's static library, `blood/cut` and the `blood` feature, which are in the history at `6d1bd2d`.
+
+- **Question:** D126 left cargo rebuilding all of rigd for each Blood change. Does a library that rigd opens at start fix that, with the same bits, no more CPU and a safe way out of a trap?
+- **Hypothesis:** yes, if rigd makes one call per block for a whole chain, since each entry costs about 40 cycles (D128).
+- **Method:** `RIGD_FX_LIB=/path/librigfx.so` turns it on, and without it rigd is all Rust. Two calls per block: `fx_front` (level, double, modulation) and `fx_delay`. They are two because the compressor and EXP B sit between them. Synthetic input, all offline.
+- **Result, edit to sound:** one line of the delay changed, built, rigd started and half a second rendered, four rounds each way in turn: Rust median 8.17 s (8.01-8.31), Blood 0.60 s (0.58-0.61). A round counts only if the sound changed. Starting the live rig with its TONE3000s comes on top, the same both ways, and isn't in these numbers.
+- **Done:** level and mids, double, all seven modulations, delay. **Still Rust:** the reverb. Its convolver runs on the RustFFT crates, so the same bits would need their exact order of AVX operations. A Blood FFT can be right to about -120 dBFS instead, which is a different promise.
+- **Parity:** main's rigd against the library, and against this branch's default build: 0 samples differ in 29 renders each. The control (low cut 0.1 % off) differs. So does a library with one wrong constant, in the double, in the `ce2` chorus and in the tape's wow, each only in the renders that use it. That also shows the library was really the one playing.
+- **CPU, share of a cycle against main's Rust** (three runs in shuffled order, one pinned fast core, steps of 0.0001): all in series 0.89 (0.0064 for 0.0072), a new preset every second 0.87, delay 0.58-0.73, double 0.83-0.88, chorus 0.78-0.92, level and flanger the same. The phaser is one step dearer (0.0009 for 0.0008).
+- **The default Rust build,** which D128 had changed without timing: same bits as main, all in series 0.97, tape delay 0.82. **The level block is dearer, 0.0006 for 0.0004.**
+- **A trap half way through a block,** forced in `fx_front` and in `fx_delay`: that block and all later ones play in Rust, from the dry input. rigd never calls the library again and logs one line. At the seam the largest step between samples was 0.19, where Rust alone has 0.18 to 0.19 and up to 0.39 elsewhere. The repeats that were sounding are let down over one block, and Rust's delay starts empty. The block took 43-49 us (24-28 before it) of 10,667, with no allocation by rigd.
+- **A library that is missing, has no `fx_abi`, or has another version:** rigd says so in its log and plays all in Rust.
+- **Not covered:** a loop that never ends isn't a trap, so nothing catches it. The allocation count sees rigd's allocator, not Blood's or the C library's. Nothing ran on the live rig, and no realtime test was run with the library.
+- **Careful:** the double and the modulation went in as one commit.
+
+## D130 — The reverb in Blood too, -138.5 dBFS from Rust's at worst, and the whole library in a paced realtime run
+
+*Data:* `d130/`: `reverb.csv`, `parity-blood.csv`, `parity-rust.csv`, `pace.csv`, `cpu.csv`. *Code:* `blood/rigfx/{fft,reverb}.blood`, `rigd fx pace` (`rig-host/src/fx/bench.rs`), `d130/{reverb.py,pace.py,heap.c}`. Limits, written before the paced runs: `d130/limits.txt`.
+
+- **Question:** does a Blood reverb with its own Fourier transform stay within the plan's -120 dBFS of Rust's, and is the whole library fit for a trial on the live rig?
+- **Method:** the same convolver plan as Rust (512-frame parts for the first 8192 samples, 4096-frame parts spread over the cycles). Left and right go through one complex transform instead of two real ones. Predelay, cuts, send and room changes keep Rust's arithmetic.
+- **Result, the reverb:** 31 of the owner's presets with their own impulse responses, and six runs with another preset every 0.31 or 0.7 s in mid-tail: at worst -144.5 dBFS (peak), in both. On D126's synthetic cases at worst -138.5, with every effect on. The control, Rust with the reverb 0.00007 dB louder, ends at -119.0 and fails.
+- **Everything else** is still bit for bit: 0 samples differ in the 24 renders without reverb. This branch's default Rust build: 0 in all 29.
+- **Result, realtime** (SCHED_FIFO 83, 60 s each, all effects, Blood and Rust in random order every period, with preset, lead, knob and tuner changes), in microseconds:
+
+| frames (period) | language | calls | median | p99 | p99.9 | worst | over 10 % of the period | late |
+|---|---|---|---|---|---|---|---|---|
+| 1024 (21,333) | Blood | 2,718 | 401 | 702 | 838 | 1,139 | 0 | 0 |
+| | Rust | 2,718 | 467 | 799 | 948 | 1,181 | 0 | 0 |
+| 128 (2,667) | Blood | 21,750 | 63 | 314 | 381 | 543 | 641 | 0 |
+| | Rust | 21,750 | 77 | 331 | 420 | 1,329 | 742 | 0 |
+
+  Both sizes pass all four limits. At 1024 the slow-call limit could only be "no more than Rust", as `limits.txt` says.
+- **Heap:** 0 calls on the audio thread after warm-up. The library makes one on its first call from a new thread, for its per-thread state, so one per start. The count covers malloc and its family, mmap, munmap, madvise and mprotect.
+- **CPU:** other jobs were using the machine, and one build's runs differed up to fivefold, so only the fastest of three runs a build is worth reading: all in series 0.0060 of a cycle for main's 0.0076, true-stereo reverb 0.0039 for 0.0063. `cpu.csv` has every run.
+- **The level block** in the default Rust build: main's single loop is back, and the fastest run is main's 0.0004 again (D129: 0.0006). In Blood it was level with main already.
+- **The phaser,** one try: its feedback limiter now stays in one register. It still takes 0.0009 for main's 0.0008, one step of the table. Each sample waits for four filters in a row on the sample before it, so there is little to run side by side. That is our reading, not a measurement. Left there.
+- **A trap** with a reverb sounding: as in D129, Rust's effects play on, no click, one log line. The block took 102-246 us.
+- **If audio code never returns** (read from the config and rigd's source, not tried): in any language, the effects, a plugin or a TONE3000 alike, that thread spins at FIFO 83 and rigd's sound stops until rigd is killed. Nothing ends it: `rt.time` has no limit, `sched_rt_runtime_us` equals the period (so the kernel's realtime cap is off), and rigd's unit has neither a watchdog nor `Restart`. rigd's main loop goes on and logs nothing. Closing the rig probably hangs too, until systemd kills it.
+- **Smallest guard, proposed and not built:** each of rigd's three audio callbacks stores the time when it starts and 0 when it ends. The main loop, which wakes every 10 ms anyway, logs the callback's name and calls `abort()` when one has been inside for over 1 s. With `Restart=on-failure` on the unit, the rig is back after its normal loading time. About 20 lines, but they change the live app for every build, and `Restart` needs a check against how GuitarMood closes the rig.
+- **Not covered:** the live rig, PipeWire's own thread, TONE3000 beside it, the owner's ears, runs over 60 s.
+
+## D131 — A stuck audio callback ends rigd after a second, and it comes back with the Rust effects
+
+*Data:* `d131/runs.csv`. *Code:* `rig-host/src/watch.rs`, `RIGD_RESTART` in `qtractor_rig.py`.
+
+- **Question:** D130 found that audio code which never returns silences the rig until someone kills rigd. Can rigd notice, restart once and not walk into it again, without ever firing on a healthy rig?
+- **How it works:** each callback adds 1 to an atomic when it starts and 1 when it ends, with no lock, allocation or clock. A thread outside the audio looks every 100 ms. After ten looks in a row that find the same call still running, it logs which callback and aborts, without a core dump. It counts looks, not time, so a night's sleep is one look. It covers TONE3000 and the other plugins too, not only Blood. Only `rigd run` has it, never the offline commands.
+- **Coming back:** `up` now starts the unit with `Restart=on-abnormal`, at most three starts in five minutes. A config error or a missing audio server is no reason to restart. Before rigd uses a Blood library it leaves a note, `fx-lib-in-use`, beside its config, and removes it when it's told to stop. A start that finds the note plays Rust, and says so. So a crash or a power cut with the library on also means Rust next time. A library built anew, or a deleted note, gives it another try.
+- **Method:** the real rigd with its three TONE3000s in a private PipeWire (own runtime folder, scratch HOME, dummy clock, silent input), under a throwaway unit with the generated settings.
+- **Result, a deliberately endless Blood effect:** abort about 1.0 s after the hang (the hang's moment is worked out from its call count). rigd was up again, in Rust, 4.9 s after the abort: about 6 s without sound.
+- **Result, false alarms: none** in 180 preset changes in 12 s, 4 s of a graph standing still, and 12 freezes of 1.5 s as a sleeping laptop makes them. The unit test covers a callback that is running at every look, but a different one each time, and one just under the limit.
+- **Restart limit:** after two more kills it stayed down.
+- **Not simulated:** a real suspend and wake with the audio interface, unplugging the interface, a machine so short of memory that a callback waits over 1 s for the disk (that would fire), GuitarMood open during a restart. From its code the pedal's router finds the new rigd by itself, but the song has to be picked again. A take being recorded at that moment isn't closed.

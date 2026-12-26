@@ -1,0 +1,1 @@
+Package { name: "rt", ffi: Ffi { symbols: ["rt_*"] } }

@@ -1,0 +1,6 @@
+Set 25 Dec 2026, before any run. PASS needs all of these, at 64, 128 and 1024 frames, 48 kHz:
+1. After the first call, no allocation: malloc and heap_allocs both +0.
+2. The worst call takes at most 10 % of the block's period, and no block is late.
+3. The 99.9th percentile is at most 1.5 times Rust's, same filter, same host.
+4. Samples within -120 dBFS of Rust's.
+Runs: 40 s each, Blood and Rust in turn, three repeats. Limit 3 compares the median of the three p99.9s; limits 1 and 2 hold in every run. Added before the paced runs.

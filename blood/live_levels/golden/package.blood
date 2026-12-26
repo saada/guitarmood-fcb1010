@@ -1,0 +1,5 @@
+Package {
+    name: "live_levels.golden"
+    entry: "live_levels.golden.main"
+    deps: [Dep { name: "live_levels" }]
+}
