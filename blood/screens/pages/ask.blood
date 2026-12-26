@@ -36,6 +36,8 @@ pub enum Ask {
     /// Tone: `tone_msg` turns these into `applogic.tone_screen`'s messages.
     Say { word: str }
     Before
+    /// The hand on Before, and off it: `Hold` makes `Before` or `Now` of it.
+    HoldBefore { down: bool }
     Now
     Shipped
     ToneUndo

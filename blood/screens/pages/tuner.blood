@@ -4,25 +4,32 @@
 namespace screens.pages
 
 @derive(Eq)
-pub struct TunerString { name: str, tuned: bool, near: bool }
+pub struct TunerString { name: str, tuned: bool, near: bool, cents: f64 = 0.0 }
 
 /// `rigapp.tuner`'s reading, as values.
 pub struct Reading { live: bool = false, pitched: bool = false, held: bool = false, note: str = "", cents: f64 = 0.0, a4: f64 = 440.0, strings: Vec<TunerString> = [] }
 
 pub fn Reading.from(j: pyjson.Json) -> Reading {
-    let out = Reading { live: j.at("live") is .Bool(true), pitched: j.at("pitched") is .Bool(true), held: j.at("held") is .Bool(true), note: j.at("note").as_text(), cents: j.at("cents").as_f64() }
-    if j.has("a4") { out.a4 = j.at("a4").as_f64() }
-    for s in j.at("strings").items() { out.strings.push(TunerString { name: s.at("name").as_text(), tuned: s.at("tuned") is .Bool(true), near: s.at("near") is .Bool(true) }) }
+    let out = Reading { live: j.at("live").is_set(), pitched: j.at("pitched").is_set(), held: j.at("held").is_set(), note: j.at("note").as_text(), cents: j.at("cents").as_f64() }
+    if !j.at("a4").is_null() { out.a4 = j.at("a4").as_f64() }
+    for s in j.at("strings").items() { out.strings.push(TunerString { name: s.at("name").as_text(), tuned: s.at("tuned").is_set(), near: s.at("near").is_set(), cents: if s.at("cents").is_null() { 0.0 } else { s.at("cents").as_f64() } }) }
     out
 }
 
 /// `shift` is the rig's own pitch shift in words. `phase` is where the strobe stands.
-pub struct Tuner { r: Reading = Reading {}, last: Option<u64> = .None, phase: f64 = 0.0, shift: str = "off", error: str = "" }
+/// `out` has the strings last heard out of tune: `rigapp.tuner` keeps `tuned` for good, so a check goes by both (`done`).
+pub struct Tuner { r: Reading = Reading {}, out: Vec<u64> = [], last: Option<u64> = .None, phase: f64 = 0.0, shift: str = "off", error: str = "" }
 
 /// A new reading from `rigapp.tuner`.
 pub fn Tuner.heard(mut t: Tuner, j: pyjson.Json) {
     t.r = Reading.from(j)
-    for i in 0..t.r.strings.len() { if t.r.strings[i].near { t.last = .Some(i) } }
+    for i in 0..t.r.strings.len() { if t.r.strings[i].near {
+        t.last = .Some(i)
+        if !t.r.live { continue }
+        let was = t.out.clone()
+        t.out = [k for k in was if k != i]
+        if t.r.strings[i].cents.abs() > 2.0 { t.out.push(i) }
+    } }
 }
 /// `dt` seconds later: the strobe drifts right when sharp, left when flat, and stands still in tune.
 pub fn Tuner.tick(mut t: Tuner, dt: f64) {
@@ -34,18 +41,20 @@ pub fn Tuner.tick(mut t: Tuner, dt: f64) {
 
 /// In tune: within `rigapp.tuner.IN_TUNE_CENTS`.
 pub fn Tuner.close(t: Tuner) -> bool { t.r.pitched && t.r.cents.abs() <= 2.0 }
+/// String `i` was held in tune, and wasn't out the last time it sounded.
+pub fn Tuner.done(t: Tuner, i: u64) -> bool { t.r.strings[i].tuned && !t.out.contains(i) }
 pub fn Tuner.all_done(t: Tuner) -> bool {
-    for s in t.r.strings { if !s.tuned { return false } }
+    for i in 0..t.r.strings.len() { if !t.done(i) { return false } }
     !t.r.strings.is_empty()
 }
 /// The string to play next: the first not done after the last one played, low to high. None before the first is done.
 pub fn Tuner.next(t: Tuner) -> Option<u64> {
     let n = t.r.strings.len()
     let done = 0u64
-    for s in t.r.strings { if s.tuned { done += 1 } }
+    for i in 0..n { if t.done(i) { done += 1 } }
     if done == 0 || done == n { return .None }
     let from = if t.last is .Some(i) { i + 1 } else { 0 }
-    for k in 0..n { if !t.r.strings[(from + k) % n].tuned { return .Some((from + k) % n) } }
+    for k in 0..n { if !t.done((from + k) % n) { return .Some((from + k) % n) } }
     .None
 }
 pub fn Tuner.says(t: Tuner) -> str {
@@ -174,19 +183,20 @@ priv fn arrow(mut v: ui.View<Ask>, r: drawing.Rect, up: bool, ink: drawing.Rgba)
     kit.fill(mut v, kit.at(mid - r.w * 0.17, std.f64.min(neck, foot), r.w * 0.34, r.h / 2.0), ink)
 }
 
-/// One string: its name, a tick once it was held in tune, and a border round the one that sounds or comes next.
+/// One string: its name, a tick when it was held in tune and hasn't been out since, and a border round the one that sounds or comes next.
 priv fn string_card(t: Tuner, look: drawing.Theme, mut v: ui.View<Ask>, i: u64, r: drawing.Rect, hue: drawing.Rgba) {
     let c = look.c
     let u = look.ui
     let s = t.r.strings[i]
+    let done = t.done(i)
     let next = !t.r.pitched && t.next() == .Some(i)
     let near = s.near && t.r.pitched
-    let face = if near { hue.alpha(0.28).on(c.background) } else if s.tuned { c.green.alpha(0.16).on(c.background) } else { c.lighter }
+    let face = if near { hue.alpha(0.28).on(c.background) } else if done { c.green.alpha(0.16).on(c.background) } else { c.lighter }
     kit.framed(mut v, r, face, u.radius_m, if near || next { std.f64.max(2.0, u.dp(3.0)) } else { 0.0 }, if near { hue } else { c.accent })
     let px = std.f64.min(u.display, std.f64.min(r.h * 0.6, r.w * 0.6))
     let tick = std.f64.min(u.title, px * 0.6)
-    kit.text(mut v, s.name, r, kit.Ink { px: px, color: if near { c.bright } else if s.tuned { c.green } else { c.light }, bold: true, align: .Center })
-    if s.tuned { kit.place(mut v, "done", kit.at(r.x + r.w - tick - u.gap_xs, r.y + u.gap_xs, tick, tick), false) { mut v => kit.mark(mut v, look, "mark", .Good, tick) } }
+    kit.text(mut v, s.name, r, kit.Ink { px: px, color: if near { c.bright } else if done { c.green } else { c.light }, bold: true, align: .Center })
+    if done { kit.place(mut v, "done", kit.at(r.x + r.w - tick - u.gap_xs, r.y + u.gap_xs, tick, tick), false) { mut v => kit.mark(mut v, look, "mark", .Good, tick) } }
 }
 
 /// A name, less, the value, more.

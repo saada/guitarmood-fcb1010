@@ -394,3 +394,35 @@ test "the record's rig says what's a guess" {
     let r = applogic.rig.Record { guitar: "A guitar", chain: [applogic.rig.RecordGear { name: "An amp", sure: "documented" }, applogic.rig.RecordGear { name: "A pedal", sure: "inferred" }], right: [applogic.rig.RecordGear { name: "X", sure: "" }, applogic.rig.RecordGear { name: "Y", sure: "" }] }
     assert r.words() == ["A guitar", "An amp", "A pedal ?", "2nd guitar: X, Y"]
 }
+
+test "a check goes when its string sounds out of tune, and comes back when it's in" {
+    let t = made_tuner("tuner")
+    assert t.r.strings[1].tuned && !t.done(1) && t.done(0) && !t.all_done()
+    let ear = rigapp.tuner.Tuner { tuning: "B E A D G B E" }
+    let hz = rigapp.tuner.string_targets("B E A D G B E", 440.0)[1].hz
+    for off in [0.0f64, 9.0, 0.5] {
+        for k in 0..12u64 { t.heard(ear.reading(hz * std.f64.pow(2.0, off / 1200.0), -20.0, 1.0 + off * 10.0 + k.to_f64() * 0.05)) }
+        assert t.done(1) == (off < 2.0)
+    }
+}
+
+test "Before held is heard only while it's held; tapped, it stays" {
+    let h = Hold {}
+    assert h.on(false, 0.5) is .None
+    assert h.on(true, 1.0) == .Some(Ask.Before) && h.on(false, 1.1) is .None
+    assert h.on(true, 2.0) == .Some(Ask.Before) && h.on(false, 2.4) == .Some(Ask.Now) && h.on(false, 2.5) is .None
+    let s = made_tone("tone")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => draw_tone(s, look(), mut v) }
+    let id = ui.Id.none()
+    for m in w.slab.v.decl.marks { if m.input_handler { id = w.slab.v.decl.id[m.node.to_u64()] } }
+    let .Some(node) = w.slab.v.decl.find(id) else { assert false; return }
+    let r = w.slab.shown.presented[node.to_u64()]
+    w.input_with(mut asked, .Down { x: r.x + 20.0, y: r.y + 20.0 }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Up { x: r.x + 20.0, y: r.y + 20.0 }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.HoldBefore { down: true }, Ask.HoldBefore { down: false }]
+    w.input_with(mut asked, .Key { key: .Enter }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 3 && asked[2] == .Before
+}

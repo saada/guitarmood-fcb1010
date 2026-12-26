@@ -1,11 +1,25 @@
 /// TONE (ToneView.qml): the playing sound by words. The faders show where its settings are, a word moves them, Before and Now play the
 /// sound from before this sitting and the one there is. The state is `applogic.tone_screen`'s.
-/// Not here: holding Before down to hear it only while it's held.
+/// Before plays as soon as it's pressed. Let go at once and it stays; hold it, and letting go brings Now back (`Hold`).
 namespace screens.pages
 
 /// The message `applogic.tone_screen` takes for an ask of this page.
 pub fn tone_msg(a: Ask) -> Option<applogic.tone_screen.Msg> {
     match a { .Say { word } => .Some(.Say(word.clone())), .Before => .Some(.Hear(.A)), .Now => .Some(.Hear(.B)), .Shipped => .Some(.Reset), .ToneUndo => .Some(.UndoLast), _ => .None }
+}
+
+/// Before under the hand. Give it each `HoldBefore` with the time in seconds, and do what it returns.
+pub struct Hold { since: Option<f64> = .None }
+/// As long as this, and it was held, not tapped: ToneView's 0.3 s.
+pub const HELD_S: f64 = 0.3
+pub fn Hold.on(mut h: Hold, down: bool, now: f64) -> Option<Ask> {
+    if down {
+        h.since = .Some(now)
+        return .Some(.Before)
+    }
+    let from = h.since?
+    h.since = .None
+    if now - from >= HELD_S { .Some(.Now) } else { .None }
 }
 
 /// One line: what's wrong, or what just happened.
@@ -70,7 +84,9 @@ priv fn sound(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<As
                 kit.framed(mut v, kit.at(0.0, 0.0, each, high), if on { t.c.magenta.alpha(0.28).on(t.c.background) } else { t.c.lighter }, u.radius_m, 2.0, if on { t.c.magenta } else { t.c.selection })
                 let label = if before { "Before" } else { "Now" }
                 kit.text(mut v, if on { "$label, playing" } else { label }, kit.at(0.0, 0.0, each, high), kit.Ink { px: u.body_large, color: if on { t.c.bright } else if ab { t.c.light } else { t.c.quiet }, bold: true, align: .Center })
-                if ab { kit.over(mut v, t, label, each, high, u.radius_m, if before { .Before } else { .Now }) }
+                if ab { kit.over(mut v, t, label, each, high, u.radius_m, if before { .Before } else { .Now })
+                    if before { v.on_input { move e => match e.kind { .Down { .. } => .Send(.HoldBefore { down: true }), .Up { .. } | .Cancel => .Send(.HoldBefore { down: false }), _ => .Pass } } }
+                }
             }
         }
     }
