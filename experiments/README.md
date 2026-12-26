@@ -8233,3 +8233,17 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the audio thread:** as libjack's process thread, one Blood function played 66 silent blocks while a task made its state, then 170 blocks with it. `jack_deactivate` hung until the function left its loop first.
 - **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
 - **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.
+
+## D134 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
+
+*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,guitar.c,heap.c}`.
+
+- **Question:** does the whole live rig work with every audio thread owning its Blood chain, and is it the same rig?
+- **Method:** in a sandbox with an empty home, no sign-in files, no network and no audio device, both programs hosted the real TONE3000 with cached captures. The same guitar file and MIDI, both counted in cycles of 1,024 frames, on a clock that waits for late clients (`FREEWHEEL`), because on the busy laptop both rigds missed cycles in real time.
+- **Limits for 60 s in real time with three amps, written before the run:** no more late cycles than Rust, the worst callback under the cycle's 21.3 ms, CPU at most 10% over Rust's, no heap calls in a cycle after the first 1,000.
+- **Result, one amp:** 0 of 409,600 samples differ with the effects section on. The same state.json, log, exit code and files left.
+- **Result, three amps with MIDI:** all samples equal for the first 120 cycles, through the harmony switch and the Selector. From the retune on they differ. They do in two Rust runs as well: with one amp and two retunes, Rust against Rust was up to 0.22 apart in one pair, and Blood against one of those two Rust runs 0.00016. With three amps, another Rust run differed from the first already at the harmony switch. state.json at the end is the same but for paths. Its steps in between were compared with one amp only, and were equal.
+- **Result, 60 s in real time: failed, and it settles nothing.** The load average was 24 to 30, both ran at nice 19 without realtime priority, and most cycles were lost in both: 2,389 of 2,900 output blocks were silent with Rust, 2,732 with Blood, so Blood misses the first limit. CPU for the whole process 79 s and 68 s, which can't be compared, because lost cycles cost nothing. Blood's threads made 39 heap calls inside 8,819 cycles, over the limit of 0. Where they come from (Blood, TONE3000 or an LV2 plugin) isn't known. The counter doesn't see the Rust rigd, which loads libjack in its own way. The worst callback wasn't measured: the profiler wrote no file.
+- **Result, the watchdog:** in one run at load 36 it found the clean amp's cycle stuck for 1 s, left its note and ended rigd. That may have been the load or a real hang: not settled. With that note the same build refuses with 1, or starts the program in `RIGD_RUST` with the same arguments.
+- **Seen in Rust:** its `run` died of a segmentation fault in two runs, both while it was stopping. Not looked into.
+- **Not proven:** that a take's files are the same (both write three of them), a preset change against Rust, the ears' socket inside `run` with someone listening, real time on a quiet machine, a sound card, the live rig.
