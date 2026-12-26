@@ -222,3 +222,64 @@ priv fn Notes.words_over(s: Notes, l: Line, t: drawing.Theme) -> Vec<Word> {
     for i in 0..out.len() { out[i].row = rows[i] }
     out
 }
+
+/// A hammer's or pull's slur over a string, or a slide's line along it, from the bar's left edge in pixels. `lift` is how far a slur rises.
+pub struct Stroke { slur: bool, x0: f64, y0: f64, x1: f64, y1: f64, lift: f64 }
+/// The place `k` of the way along it, 0 to 1.
+pub fn Stroke.at(q: Stroke, k: f64) -> (f64, f64) { (q.x0 + (q.x1 - q.x0) * k, q.y0 + (q.y1 - q.y0) * k - 2.0 * k * (1.0 - k) * q.lift) }
+
+/// The slurs and slides of a line's bar `j`. One goes only as far as the beat beside it, so it never runs through what's between two notes:
+/// when the note it leads to is further on, it's a short one that ends before the next beat.
+pub fn Notes.strokes(s: Notes, t: drawing.Theme, l: Line, j: u64) -> Vec<Stroke> {
+    let z = l.size
+    let b = l.bars[j]
+    let sh = l.places[j]
+    let out: Vec<Stroke> = []
+    for beat in b.beats {
+        let m = s.mark_on(beat)
+        let beside: Option<f64> = .None
+        for o in b.beats { if o.x > beat.x + 1e-6 && o.x < (beside ?? 1e9) { beside = .Some(o.x) } }
+        for n in beat.notes {
+            let k = n.s - l.first
+            if k < 0 || k >= z.strings.to_i64() { continue }
+            let slur = n.techs.contains("h") || n.techs.contains("p")
+            let up = n.techs.contains("/") || n.techs.contains("s/") || n.techs.contains("/o")
+            let down = n.techs.contains("\\") || n.techs.contains("s\\") || n.techs.contains("\\o")
+            if !slur && !up && !down { continue }
+            let x = sh.at(beat.x)
+            let half = kit.ink_width(s.shown(n), s.digit_px(z, beat)) / 2.0 + 2.0
+            let from = x + half + (if m.letter != "" && n.s == m.top { kit.ink_width(m.letter, drawing.MIN_FONT) + 2.0 } else { 0.0 })
+            // a bend on this string or a lower one rises past it
+            let bent = 0.0
+            for o in beat.notes { if o.bend > 0.0 && o.s >= n.s { bent = std.f64.max(bent, x + s.bend_at(z, beat, o) + 4.0) } }
+            let end = l.at.w[j] - (if b.close > 0 { thick(t) * 3.8 } else { 0.0 }) - 2.0
+            let stop = std.f64.min(end, x + z.cell)
+            let far = stop
+            if beside is .Some(u) {
+                let edge = sh.at(u)
+                let bar = 0.0
+                let wide = 0.0
+                let leads = false
+                for o in b.beats { if (o.x - u).abs() <= 1e-6 {
+                    wide = std.f64.max(wide, s.reach(z, t, o).left)
+                    for q in o.notes { if q.s == n.s { leads = true } }
+                    let c = s.mark_on(o)
+                    if c.chord && c.look.is_some() { bar = c.half(z) + CHORD_BAR }
+                } }
+                stop = if leads { edge - wide } else { std.f64.min(stop, edge - wide - 2.0) }
+                far = if leads && bar == 0.0 { edge } else { stop }
+            }
+            let y = z.string(k)
+            if slur {
+                let x0 = std.f64.max(x, bent)
+                if far > x0 + 3.0 { out.push(Stroke { slur: true, x0, y0: y - z.gap * 0.5, x1: far, y1: y - z.gap * 0.5, lift: z.gap * 0.32 }) }
+            }
+            let x0 = std.f64.max(from, bent)
+            if (up || down) && stop > x0 + 2.0 {
+                let d = if up { z.gap * 0.28 } else { -z.gap * 0.28 }
+                out.push(Stroke { slur: false, x0, y0: y + d, x1: stop, y1: y - d, lift: 0.0 })
+            }
+        }
+    }
+    out
+}
