@@ -16,7 +16,7 @@ enum Player { None, Clock, Opening, Mpv }
 pub struct GigRoom {
     pub page: Option<screens.play.Gig> = .None
     /// records.json as it was read: whatever else is in it stays.
-    kept: learning.json.Value = learning.json.Value.Null
+    kept: learning.json.Value = learning.json.Value.Null, read: bool = false
     /// live-state.json, and whether the owner wants the cues.
     live_kept: str = "", cues: bool = true
     live: Option<learning.live_screen.State> = .None
@@ -87,7 +87,8 @@ priv fn GigRoom.keep_records(mut r: GigRoom, all: applogic.gig.Records) {
     r.kept.set("runs", .List(runs))
 }
 
-priv fn GigRoom.save(r: GigRoom, here: Here) -> Act { .Write { key: "records", path: records_path(here), text: r.kept.indented() } }
+/// Only what was read is written back: made-up songs must never replace the owner's records.
+priv fn GigRoom.save(r: GigRoom, here: Here) -> Vec<Act> { if r.read { [.Write { key: "records", path: records_path(here), text: r.kept.indented() }] } else { [] } }
 
 // ---------------------------------------------------------------- the page and its logic
 
@@ -128,11 +129,11 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             p.set("level", learning.json.int_of(level))
             p.set("speed", learning.json.int_of(speed))
             r.kept.set("prefs", move p)
-            [r.save(here)]
+            r.save(here)
         }
         .SaveRecords => {
             if r.page is .Some(g) { r.keep_records(g.s.records.clone()) }
-            [r.save(here)]
+            r.save(here)
         }
         // LEARN has no player of its own in Blood yet
         .StopLearn => [],
@@ -496,6 +497,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         .Text { key: "records", text, .. } => {
             if r.page.is_some() { return [] }
             r.kept = as_value(text)
+            r.read = true
             if !(r.kept is .Dict(_)) {
                 r.kept = learning.json.dict()
                 r.kept.set("version", learning.json.int_of(1))

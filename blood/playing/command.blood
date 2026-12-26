@@ -6,6 +6,7 @@ const PLAY_USAGE: str = """
     guitarmood play REPO song ID [PITCH]                one of them made ready, its level measured
     guitarmood play REPO section ID T0 T1 BPM NAME      the Section over a stretch, made if there is none
     guitarmood play REPO count MS                       the count-in's sound: four beats this far apart. Prints its file
+    guitarmood play REPO pocket                         Pocket's click for a whole round. Prints its file
     guitarmood play REPO select ID                      makes a Section the one LEARN has
     """
 
@@ -23,6 +24,7 @@ priv fn run(p: Place, args: Vec<str>) -> Option<str> needs { std.sys.Env, std.sy
         return .Some(section(p, args[1], args[5], std.num.parse_f64(args[2])?, std.num.parse_f64(args[3])?, std.num.parse_f64(args[4])?)?)
     }
     if n == 2 && args[0] == "count" { return .Some(count(p, std.num.parse_i64(args[1])?)?) }
+    if n == 1 && args[0] == "pocket" { return .Some(pocket(p)?) }
     if n == 2 && args[0] == "select" { return .Some(learning.sections.select(args[1], p.section())?.name) }
     .None
 }
@@ -65,4 +67,37 @@ priv fn count(p: Place, ms: i64) -> str needs { std.sys.Fs, std.sys.Process } fa
     let click = learning.player.Click { path: path.clone(), cue: 0.0, first: 0.0, end: 4.0 * apart, count_in_only: false, rate: 48000, shift: 0.0 }
     learning.mpv.make_click(click, learning.grid.Grid { beats, downbeats: [0.0], first_note: .Some(0.0) })?
     path
+}
+
+/// Pocket's click, made once: every round has the same beats.
+priv fn pocket(p: Place) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "${p.gig}/count"
+    let path = "$dir/pocket.wav"
+    if learning.files.is_file(path) { return path }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(learning.capture.wav(pocket_track(applogic.arcade.beat_plan(applogic.games_screen.Game.Pocket.seconds())))))?
+    path
+}
+
+const POCKET_RATE: f64 = 48000.0
+
+/// A 30 ms blip for each beat, higher on a bar's first one and in the count-in, its peak at -14 dB.
+fn pocket_track(beats: Vec<applogic.arcade.Beat>) -> Vec<f32> {
+    let out = Vec.filled<f64>(((beats[beats.len() - 1].t + 1.0) * POCKET_RATE).to_u64() + 1, 0.0)
+    let peak = 0.0
+    for b in beats {
+        let from = std.f64.round_ties_even(b.t * POCKET_RATE).to_u64()
+        let tone = if b.count || (b.n - 1) % 4 == 0 { 2093.0 } else { 1318.5 }
+        for i in 0..std.num.min(1440, out.len() - from) {
+            let t = i.to_f64() / POCKET_RATE
+            // numpy adds them up as 32-bit floats
+            let v = (std.f64.sin(2.0 * std.f64.PI * tone * t) * std.f64.exp(-t / 0.006)).to_f32().to_f64()
+            out[from + i] += v
+            peak = std.f64.max(peak, out[from + i].abs())
+        }
+    }
+    let gain = std.f64.pow(10.0, -14.0 / 20.0) / peak
+    let made: Vec<f32> = []
+    for x in out { made.push((x * gain).to_f32()) }
+    made
 }

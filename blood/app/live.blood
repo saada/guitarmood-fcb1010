@@ -190,6 +190,7 @@ fn Rooms.moving(r: Rooms, room: Room) -> bool {
     match room {
         .Tuner => r.tuner.moving(),
         .Gig => r.gig.moving(),
+        .Games => r.games.moving(),
         _ => false,
     }
 }
