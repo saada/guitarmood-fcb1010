@@ -208,19 +208,6 @@ priv fn backing_step(c: Card) -> Vec<filming.py.Pair> {
     action("backing", "MAKE THE BACKING", "Demucs takes the guitar out (about five minutes, only while the rig is closed).", true, song)
 }
 
-priv fn first_chars(s: str, n: u64) -> str {
-    let i: u64 = 0
-    let seen: u64 = 0
-    while i < s.len() {
-        if s.is_char_boundary(i) {
-            if seen == n { return s[0..i].clone() }
-            seen += 1
-        }
-        i += 1
-    }
-    s.clone()
-}
-
 /// After filming: the Short, its check, its upload, then public.
 priv fn after_filming(c: Card, t: Take) -> Vec<filming.py.Pair> {
     let take: Vec<(str, str)> = [("take", t.dir.clone())]
@@ -236,7 +223,7 @@ priv fn after_filming(c: Card, t: Take) -> Vec<filming.py.Pair> {
         }
         if q.ok { return action("preview", "UPLOAD (PRIVATE)", "Checked. Upload it as a private Short, then make it public in the app.", true, seen) }
         let found: Vec<str> = if q.problems.is_empty() { ["the check failed"] } else { q.problems.clone() }
-        return action("preview", "FIX: ${first_chars(std.text.upper(found[0]), 48)}", "The check found: ${std.text.join(found, "; ")}.", true, seen)
+        return action("preview", "FIX: ${filming.py.first_chars(std.text.upper(found[0]), 48)}", "The check found: ${std.text.join(found, "; ")}.", true, seen)
     }
     if !c.backing_ready { return backing_step(c) }
     let told = said(t.job, "The Short")

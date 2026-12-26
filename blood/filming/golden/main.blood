@@ -1,7 +1,7 @@
 /// Runs the golden cases (blood/golden/filming/make.py) through the port and prints the mismatches: each function's
 /// count and its first one.
 ///
-///     cd blood && blood run filming.golden.main -- golden/filming/cases.jsonl
+///     cd blood && blood run filming.golden.main -- golden/filming/cases.jsonl golden/filming/more.jsonl
 namespace filming.golden
 
 @derive(std.Json)
@@ -41,6 +41,7 @@ struct In {
     di: Vec<f64> = []
     expected: Option<Vec<f64>> = .None
     clips: Vec<f64> = []
+    levels: Vec<f64> = []
 }
 
 priv fn num(x: f64) -> filming.py.Val { .Num(x) }
@@ -153,7 +154,11 @@ priv fn of_render(f: str, x: In) -> filming.py.Val {
             .List(out)
         },
         "render.hooks" => {
-            for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.a) { out.push(hook(h)) }
+            for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.levels, x.a) { out.push(hook(h)) }
+            .List(out)
+        },
+        "render.levels" => {
+            for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.levels, x.a) { out.push(nums([h.start, h.level_db, h.score])) }
             .List(out)
         },
         "render.part" => filming.py.text(filming.render.part_of(x.text)),
@@ -323,11 +328,92 @@ priv fn of_song(s: Song) -> filming.py.Val {
 @derive(std.Json)
 struct Strip { notes: Vec<filming.tab.Note>, segments: Vec<filming.render.Segment>, duration: f64, caption: str, sub: str, w: u64, h: u64, looping: bool, bar: f64 }
 
+@derive(std.Json)
+struct Heard {
+    x: Vec<f64> = []
+    channels: u64 = 1
+    rate: u64 = 1
+    window: f64 = 0.0
+    onsets: Vec<f64> = []
+    segments: Vec<filming.render.Segment> = []
+    pad: f64 = 0.0
+    xfade: f64 = 0.0
+    looping: bool = false
+    first: f64 = 0.0
+    start: f64 = 0.0
+    duration: f64 = 0.0
+    analysis: Option<filming.measure.Analysis> = .None
+    bpm: f64 = 0.0
+    text: str = ""
+}
+
+@derive(std.Json)
+struct Tuned { events: Vec<filming.preflight.Reading> }
+
+@derive(std.Json)
+struct Levels { xs: Vec<Option<f64>> }
+
+priv fn count(n: u64) -> filming.py.Val { .Int(n.to_i64()) }
+
+priv fn stretches(xs: Vec<filming.qc.Stretch>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for s in xs { out.push(nums([s.t, s.s])) }
+    .List(out)
+}
+
+priv fn silent(x: f64) -> filming.py.Val { if std.f64.is_finite(x) { .Num(x) } else { .Null } }
+
+priv fn of_sound(f: str, h: Heard) -> filming.py.Val {
+    let s = filming.measure.Sound { x: h.x.clone(), channels: h.channels, rate: h.rate }
+    match f {
+        "sound.clips" => {
+            let out: Vec<filming.py.Val> = []
+            for r in filming.measure.clip_events(s) { out.push(.List([count(r.from), count(r.n)])) }
+            .List(out)
+        },
+        "sound.silences" => stretches(filming.measure.silent_spans(s)),
+        "sound.dropouts" => stretches(filming.measure.dropouts(s)),
+        "sound.first_loud" => filming.py.opt_num(filming.measure.first_loud(s)),
+        "sound.first_sound" => num(filming.measure.first_sound(s, h.onsets)),
+        "sound.seam" => num(filming.measure.seam_level_db(s, h.window)),
+        "sound.jump" => {
+            let j = filming.measure.loop_jump(s, h.onsets, h.window)
+            .Obj([filming.py.pair("seam_db", num(j.seam_db)), filming.py.pair("downbeats_db", num(j.downbeats_db)), filming.py.pair("excess_db", num(j.excess_db)), filming.py.pair("downbeats", count(j.downbeats))])
+        },
+        "sound.splice" => nums(filming.measure.splice(s, h.segments, h.pad, h.xfade, h.looping)),
+        "sound.bars" => {
+            let b = filming.measure.bar_grid(h.first, h.start, h.duration, h.analysis, h.bpm)
+            .List([nums(b.times), filming.py.text(b.source)])
+        },
+        "sound.loudness" => match filming.measure.read_loudness(h.text) { .Some(l) => .List([silent(l.lufs), silent(l.peak)]), .None => filming.py.text("nothing") },
+        "sound.loudness_args" => filming.py.texts(filming.measure.loudness_args(h.text)),
+        "sound.wav_args" => filming.py.texts(filming.measure.wav_args(h.text, h.rate, h.channels)),
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn of_tuning(t: Tuned) -> filming.py.Val {
+    let heard: Vec<filming.preflight.Strum> = []
+    for e in t.events { filming.preflight.fold_tuning(mut heard, e) }
+    let all: Vec<filming.py.Val> = []
+    for s in heard { all.push(.List([count(s.i), nums(s.cents)])) }
+    let middle: Vec<filming.py.Val> = []
+    for r in filming.preflight.tuning_readings(heard) { middle.push(.List([count(r.i), num(r.cents)])) }
+    .List([.List(all), .List(middle)])
+}
+
 priv fn answer(f: str, c: std.json.Cursor) -> str fails { std.json.Bad } {
     if f == "render.encode" { return filming.py.dumps(filming.py.texts(filming.render.encode_args(c.decode<filming.render.Encode>()?))) }
     if f.starts_with("angles.") { return filming.py.dumps(of_angles(f, c)?) }
+    if f == "qc.verdict" {
+        let items: Vec<filming.qc.Item> = []
+        for x in c.decode<Levels>()?.xs { items.push(filming.qc.check_loudness(x)) }
+        return filming.py.dumps(filming.qc.verdict(items))
+    }
     if f.starts_with("qc.") { return filming.py.dumps(of_qc(f, c.decode<Measured>()?)) }
+    if f == "pre.fold" { return filming.py.dumps(of_tuning(c.decode<Tuned>()?)) }
     if f.starts_with("pre.") { return filming.py.dumps(of_preflight(f, c.decode<Before>()?)) }
+    if f.starts_with("sound.") { return filming.py.dumps(of_sound(f, c.decode<Heard>()?)) }
     if f == "pipeline.card" { return filming.py.dumps(of_song(c.decode<Song>()?)) }
     if f == "tab.script" {
         let t = c.decode<Strip>()?
@@ -349,7 +435,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let all = Count {}
     let by: Map<str, u64> = Map.new()
     let bad: Map<str, u64> = Map.new()
-    for line in std.sys.Fs.read_text(std.os.args()[0])?.lines() {
+    let lines: Vec<str> = []
+    for file in std.os.args() { for line in std.sys.Fs.read_text(file)?.lines() { lines.push(line.clone()) } }
+    for line in lines {
         let c = std.json.Cursor.new(std.bytes.of_str(line))
         let f = c.field("f")?.as_str()?
         let want = c.field("want")?.as_str()?

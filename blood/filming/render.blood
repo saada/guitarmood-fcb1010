@@ -193,8 +193,7 @@ pub fn hook_windows(downbeats: Vec<f64>, start: f64, end: f64) -> Vec<Span> {
 }
 
 /// A cold open and what the Take played there. The Record's notes are known only with its guitar stem.
-@derive(Copy)
-pub struct Hook { start: f64, end: f64, density: f64, expected: Option<u64>, hits: u64, share: f64, clipped: bool, score: f64, early: bool }
+pub struct Hook { start: f64, end: f64, density: f64, expected: Option<u64>, hits: u64, share: f64, clipped: bool, score: f64, level_db: f64, early: bool }
 
 pub fn Hook.missed(h: Hook) -> u64 {
     match h.expected { .Some(n) => n - h.hits, .None => 0 }
@@ -204,11 +203,12 @@ priv fn better(x: Hook, y: Hook) -> Ordering {
     if x.early != y.early { return if x.early { .Greater } else { .Less } }
     if x.score != y.score { return filming.py.by_value(y.score, x.score) }
     if x.missed() != y.missed() { return x.missed().cmp(y.missed()) }
+    if x.level_db != y.level_db { return filming.py.by_value(y.level_db, x.level_db) }
     filming.py.by_value(x.start, y.start)
 }
 
-/// The cold opens, best first; one that overlaps a better one comes after all that don't.
-pub fn rate_hooks(windows: Vec<Span>, onsets: Vec<f64>, expected: Option<Vec<f64>>, clips: Vec<f64>, start: f64) -> Vec<Hook> {
+/// The cold opens, best first. `levels` is the DI's level in each window, which settles a tie, or empty. One that overlaps a better one comes after all that don't.
+pub fn rate_hooks(windows: Vec<Span>, onsets: Vec<f64>, expected: Option<Vec<f64>>, clips: Vec<f64>, levels: Vec<f64>, start: f64) -> Vec<Hook> {
     let on = filming.py.sorted(onsets)
     let want = filming.py.sorted(expected.clone() ?? [])
     let near: Vec<f64> = []
@@ -220,7 +220,8 @@ pub fn rate_hooks(windows: Vec<Span>, onsets: Vec<f64>, expected: Option<Vec<f64
     }
     let off = if near.is_empty() { 0.0 } else { filming.py.median(near) }
     let all: Vec<Hook> = []
-    for w in windows {
+    for i in 0..windows.len() {
+        let w = windows[i]
         let played: u64 = 0
         for t in on { if t >= w.a && t < w.b { played += 1 } }
         let clipped = false
@@ -237,7 +238,7 @@ pub fn rate_hooks(windows: Vec<Span>, onsets: Vec<f64>, expected: Option<Vec<f64
         let share = if !known { 1.0 } else if notes > 0 { hits.to_f64() / notes.to_f64() } else if played > 0 { 0.5 } else { 0.0 }
         let density = filming.py.round_to(played.to_f64() / std.f64.max(w.b - w.a, 1e-6), 2)
         let score = filming.py.round_to(density * (share * share) * (if clipped { 0.5 } else { 1.0 }), 3)
-        all.push(Hook { start: w.a, end: w.b, density, expected: if known { .Some(notes) } else { .None }, hits, share: filming.py.round_to(share, 3), clipped, score, early: w.a < start + 2.0 })
+        all.push(Hook { start: w.a, end: w.b, density, expected: if known { .Some(notes) } else { .None }, hits, share: filming.py.round_to(share, 3), clipped, score, level_db: if levels.is_empty() { 0.0 } else { filming.py.round_to(levels[i], 1) }, early: w.a < start + 2.0 })
     }
     let order: Vec<u64> = []
     for i in 0..all.len() { order.push(i) }
@@ -248,16 +249,15 @@ pub fn rate_hooks(windows: Vec<Span>, onsets: Vec<f64>, expected: Option<Vec<f64
     let best: Vec<Hook> = []
     let rest: Vec<Hook> = []
     for i in order {
-        let h = all[i]
+        let h = all[i].clone()
         let clash = false
         for x in best { if h.start < x.end && x.start < h.end { clash = true } }
-        if clash { rest.push(h) } else { best.push(h) }
+        if clash { rest.push(h.clone()) } else { best.push(h.clone()) }
     }
-    for h in rest { best.push(h) }
+    for h in rest { best.push(h.clone()) }
     best
 }
 
-@derive(Copy)
 pub struct Plan { hook: Segment, section: Segment, start: f64, end: f64, duration: f64 }
 
 /// The hook cut: the hook, then the Section from the bar its guitar comes in on to the last downbeat that fits.

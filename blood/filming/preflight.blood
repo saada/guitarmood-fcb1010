@@ -89,8 +89,6 @@ pub fn check_disk(free_bytes: f64, seconds: f64, kinds: Vec<str>) -> Check {
 @derive(std.Json)
 pub struct Picture { ok: bool = false, why: str = "", thumb: str = "", luma: Option<f64> = .None, gray: Vec<f64> = [] }
 
-priv fn capital(s: str) -> str { if s.is_empty() { "" } else { "${std.text.upper(s[0..1])}${std.text.lower(s[1..s.len()])}" } }
-
 /// How far two grey thumbnails differ, 0 to 1, each levelled to its own mean, so a light turned on isn't a move.
 pub fn framing_change(a: Vec<f64>, b: Vec<f64>) -> Option<f64> {
     if a.is_empty() || a.len() != b.len() { return .None }
@@ -119,7 +117,7 @@ priv fn camera_fix(spec: filming.angles.Spec, why: str) -> str {
 pub fn check_camera(spec: filming.angles.Spec, shot: Picture, before: Vec<f64>) -> Check {
     let name = spec.name.clone() ?? "camera"
     let id = "camera:$name"
-    let label = "${capital(name)} camera"
+    let label = "${filming.py.capitalize(name)} camera"
     let extra: Vec<filming.py.Pair> = [
         filming.py.pair("thumb", filming.py.text(shot.thumb)), filming.py.pair("angle", filming.py.text(name)), filming.py.pair("kind", filming.py.text(spec.kind.clone() ?? "")),
     ]
@@ -141,7 +139,7 @@ pub fn check_camera(spec: filming.angles.Spec, shot: Picture, before: Vec<f64>) 
     extra.push(filming.py.pair("luma", match shot.luma { .Some(l) => filming.py.Val.Num(filming.py.round_to(l, 1)), .None => filming.py.Val.Null }))
     extra.push(filming.py.pair("moved", match moved { .Some(m) => filming.py.Val.Num(filming.py.round_to(m, 3)), .None => filming.py.Val.Null }))
     if !warns.is_empty() {
-        return Check { id, label, level: "warn", detail: "Picture · ${std.text.join(warns, " · ")}", fix: capital(std.text.join(fixes, "; ")), extra }
+        return Check { id, label, level: "warn", detail: "Picture · ${std.text.join(warns, " · ")}", fix: filming.py.capitalize(std.text.join(fixes, "; ")), extra }
     }
     let bright = match shot.luma { .Some(l) => " · brightness ${filming.py.fx(l, 0)}", .None => "" }
     let same = if moved is .Some(_) { " · framed as the last keeper" } else { "" }
@@ -274,4 +272,34 @@ pub fn best_take(takes: Vec<Take>) -> Option<u64> {
 pub fn take_words(t: Take) -> str {
     let score = match t.score { .Some(s) => "score ${filming.py.fx(s, 0)}", .None => "unscored" }
     "take ${t.n} ($score${if t.clean { ", clean" } else { "" }})"
+}
+
+/// One reading of the tuner: the string it's nearest and how far off.
+@derive(Copy, std.Json)
+pub struct Reading { live: bool = false, pitched: bool = false, string: Option<i64> = .None, cents: Option<f64> = .None }
+
+/// The last readings of a string.
+@derive(std.Json)
+pub struct Strum { i: u64, cents: Vec<f64> }
+
+/// Adds a live, pitched note near a string to what was heard, eight readings a string at most.
+pub fn fold_tuning(mut heard: Vec<Strum>, r: Reading) {
+    let i = r.string ?? -1
+    let .Some(cents) = r.cents else { return }
+    if !r.live || !r.pitched || i < 0 { return }
+    for s in mut heard {
+        if s.i == i.to_u64() {
+            s.cents.push(cents)
+            if s.cents.len() > 8 { s.cents = s.cents.slice(s.cents.len() - 8, s.cents.len()) }
+            return
+        }
+    }
+    heard.push(Strum { i: i.to_u64(), cents: [cents] })
+}
+
+/// Each string's middle reading, once it has three.
+pub fn tuning_readings(heard: Vec<Strum>) -> Vec<Heard> {
+    let out: Vec<Heard> = []
+    for s in heard { if s.cents.len() >= 3 { out.push(Heard { i: s.i, cents: filming.py.sorted(s.cents)[s.cents.len() / 2] }) } }
+    out
 }

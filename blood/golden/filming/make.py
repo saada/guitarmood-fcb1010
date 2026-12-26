@@ -29,7 +29,7 @@ import render  # noqa: E402
 import studio  # noqa: E402
 
 R = random.Random(131)
-CASES = []
+CASES, SPLIT = [], []  # SPLIT: where the second file starts
 RAN = []
 
 
@@ -224,6 +224,37 @@ def make_render():
     studio.pausable, subprocess.run = old_p, old
 
 
+def make_reach():
+    """Inputs the first round's cases didn't reach."""
+    for k in range(12):
+        n = R.randint(3, 9)
+        wins = [(2.0 + 2 * i, 3.5 + 2 * i) for i in range(n)]
+        lv = [R.choice([-3.04, -3.06, 0.0, -9.5]) for _ in wins]  # the same playing in every window: only the level tells them apart
+        on = [a + d for a, _ in wins for d in (0.1, 0.4, 0.9)]
+        exp = None if k % 3 else [x - 0.01 for x in on]
+        got = render.rate_hooks(wins, on, exp, (), lambda a, b: lv[wins.index((a, b))])
+        case("render.levels", {"windows": wins, "onsets": on, "expected": exp, "levels": lv, "a": 0.0}, [[h["start"], h["level_db"], h["score"]] for h in got])
+    for name in ("küche", "éCRAN", "ça va-2", "ÜBER ñu", "камера", "カメラ", "o'neil", "a1b"):
+        cam = {"name": name, "shown": 3.0, "others": 1}
+        case("qc.black", {"cam": cam, "spans": [{"t": 1.0, "s": 0.2}]}, qc.check_black(name, [(1.0, 0.2)], 3.0, 1))
+        s = {"name": name, "kind": "srt", "port": 9001}
+        for ok in (True, False):
+            shot = {"ok": ok, "why": "", "thumb": "", "luma": 20.0, "gray": []}
+            case("pre.camera", {"spec": s, "shot": shot, "before": []}, filming.check_camera(s, shot, None))
+        case("angles.problem", {"specs": [s]}, f"an Angle's name is lowercase letters, digits and dashes, not {name!r}" if name != "a1b" else None)
+        case("angles.role", s, angles.role_of(s))
+    for err in ("é" * 200, "x" * 100 + "ü" * 90, "first\rlast one", "a\r\nLAST", "one\u2028two"):
+        old = subprocess.run
+        subprocess.run = lambda *a, **k: SimpleNamespace(returncode=1, stderr=err)  # noqa: B023
+        with tempfile.TemporaryDirectory() as d:
+            why = angles.snapshot(SPECS[-1], Path(d) / "x.jpg")[1]
+        subprocess.run = old
+        case("angles.why", {"text": err}, why)
+    for m in (-0.04, 0.04):
+        case("qc.balance", {"x": m, "intent": None, "source": ""}, qc.check_balance(m, None))
+        case("qc.peak", {"x": m}, qc.check_true_peak(m))
+
+
 def make_qc():
     def st(xs):
         return [{"t": t, "s": s} for t, s in xs]
@@ -397,23 +428,96 @@ def make_tab():
              render.tab_ass(ns, segs, 8.75, cap, sub, size, loop, bar or None)[0])
 
 
+def make_measure():
+    # exact, splice too: its double-precision fades land in single precision, far coarser than two sin()s differ
+    def snd(n, ch, loud=0.3):
+        x = np.array([[round(R.gauss(0, loud) * 4096) / 4096 for _ in range(ch)] for _ in range(n)], np.float32).reshape(n, ch)
+        for _ in range(R.randint(0, 3)):
+            a, k = R.randrange(max(1, n)), R.choice([2, 3, 8, 60])
+            x[a:a + k] = R.choice([0.0, 0.0, 1.0, 2 ** -12])
+        return x
+
+    def inp(x, rate, **kw):
+        return {"x": [float(v) for v in x.reshape(-1)], "channels": x.shape[1], "rate": rate, **kw}
+    for k in range(12):
+        ch, rate, n = R.choice([1, 2]), 400, R.choice([0, 3, 200, 250])
+        x = snd(n, ch, R.choice([0.3, 0.3, 0.0001]))
+        if k == 5:
+            x[:] = 0
+        case("sound.clips", inp(x, rate), [list(v) for v in qc.clip_events(x)])
+        case("sound.silences", inp(x, rate), [list(v) for v in qc.silent_spans(x, rate)])
+        case("sound.dropouts", inp(x, rate), [list(v) for v in qc.dropouts(x, rate)])
+        case("sound.first_loud", inp(x, rate), qc.first_loud(x, rate))
+        on = R.choice([[], [u(0, 1)]])
+        case("sound.first_sound", inp(x[:, :1], rate, onsets=on), render.first_sound(x[:, 0], np.array(on), rate))
+        if n >= 200:
+            db_ = [u(0, n / rate) for _ in range(R.randint(0, 5))]
+            case("sound.seam", inp(x, rate, window=0.1), render.seam_level_db(x, rate, 0.1))
+            case("sound.jump", inp(x, rate, window=0.1, onsets=db_), render.loop_jump(x, db_, 0.1, rate))
+            segs = [{"out": 0.0, "src": 0.25, "len": 0.2}, {"out": 0.2, "src": R.choice([0.0, -0.05]), "len": R.choice([0.3, 0.6])}][k % 2 and 1 or 0:] if k % 5 else [{"out": 0.0, "src": 0.0, "len": 0.4}]
+            if segs[0]["out"]:
+                segs = [{**segs[0], "out": 0.0}]
+            for loop in (True, False):
+                for xf in (0.05, 0.0, 0.3):
+                    y = render.splice(x, segs, 0.1, rate, xf, loop)
+                    case("sound.splice", inp(x, rate, segments=segs, pad=0.1, xfade=xf, looping=loop), [float(v) for v in y.reshape(-1)])
+    import studio_analysis
+    old = studio_analysis.features
+    for k in range(40):
+        t0, beat = u(0, 2), u(0.3, 0.8)
+        beats = [t0 + beat * i for i in range(R.choice([3, 8, 9, 120]))]
+        an = R.choice([None, {"beats": beats, "downbeats": beats[1::4]}, {"beats": beats, "downbeats": beats[1::4]}])
+        sec = {"record": "/r/x.flac", "cue": 1.0, "first_note": R.choice([beats[-1] / 2, beats[len(beats) // 2] + u(-0.1, 0.1)]), "bpm": R.choice([None, 0, 120, 97.5])}
+        start, dur = R.choice([sec["first_note"], sec["first_note"] - 0.5]), u(5, 50)
+        studio_analysis.features = lambda _: an if an else {}["none"]  # noqa: B023
+        t, src = render.bar_grid(sec, start, dur)
+        case("sound.bars", {"first": sec["first_note"], "start": start, "duration": dur, "analysis": an, "bpm": float(sec["bpm"] or 0)}, [[float(v) for v in t], src])
+    studio_analysis.features = old
+    old = subprocess.run
+    for rep in ("  Integrated loudness:\n    I:         -14.2 LUFS\n    Threshold: -24.4 LUFS\n\n  True peak:\n    Peak:       -1.1 dBFS\n",
+                "I: -70.0 LUFS\n    I:   -inf LUFS\n Peak:  -inf dBFS\n", "    I:         nan LUFS\n    Peak:   0.3 dBFS", "nothing", "I:  -3.0 LUFS\n"):
+        subprocess.run = lambda cmd, **_: (record(cmd), SimpleNamespace(stderr=rep.encode(), returncode=0))[1]  # noqa: B023
+        try:
+            got = [None if v == float("-inf") else v for v in render.loudness(path="/t/m.wav")]
+        except render.RenderError:
+            got = "nothing"
+        case("sound.loudness", {"text": rep}, got)
+    case("sound.loudness_args", {"text": "/t/m.wav"}, RAN[-1])
+    subprocess.run = record
+    for ch in (1, 2):
+        case("sound.wav_args", {"text": "/t/m.wav", "rate": 48000, "channels": ch}, ran(render.write_wav, "/t/m.wav", np.zeros((4, ch)), 48000)[0])
+    subprocess.run = old
+    for _ in range(20):
+        ev = [{"live": R.random() < 0.9, "pitched": R.random() < 0.9, "string": R.choice([None, -1, 0, 1, 1, 2]), "cents": R.choice([None, u(-20, 20, 1), u(-20, 20, 1)])} for _ in range(R.randint(0, 45))]
+        acc = {}
+        for e in ev:
+            filming.fold_tuning(acc, {"live": e["live"], "pitched": e["pitched"], "string": e["string"], "stringCents": e["cents"]})
+        case("pre.fold", {"events": ev}, [[[i, xs] for i, xs in acc.items()], [[i, c] for i, c in filming.tuning_readings(acc).items()]])
+    for _ in range(12):
+        xs = [R.choice([-30.0, -14.0, -12.5, None]) for _ in range(R.randint(0, 5))]
+        case("qc.verdict", {"xs": xs}, qc.verdict([qc.check_loudness(x) for x in xs]))
+
+
 def build():
     old, subprocess.run = subprocess.run, record
     make_cues()
     make_angles()
     subprocess.run = old
     make_render()
-    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab"):
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session"):
         if name in globals():
+            if name == "make_reach":
+                SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
     build()
-    out, new = HERE / "cases.jsonl", "\n".join(CASES) + "\n"
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:]}
     if "--check" in sys.argv:
-        same = out.read_text() == new
-        print("cases.jsonl matches the Python" if same else "cases.jsonl differs from the Python")
+        same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
+        print("the cases match the Python" if same else "the cases differ from the Python")
         sys.exit(0 if same else 1)
-    out.write_text(new)
-    print(f"{len(CASES)} cases, {len(new.encode())} bytes")
+    for f, c in half.items():
+        (HERE / f).write_text("\n".join(c) + "\n")
+        print(f"{f}: {len(c)} cases, {(HERE / f).stat().st_size} bytes")

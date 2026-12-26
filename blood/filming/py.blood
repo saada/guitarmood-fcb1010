@@ -217,3 +217,60 @@ pub fn nearest(xs: Vec<f64>, x: f64) -> u64 {
 }
 
 pub fn plural(n: u64) -> str { if n == 1 { "" } else { "s" } }
+
+/// Where each character of `s` starts, and its end.
+priv fn char_starts(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.len() { if s.is_char_boundary(i) { out.push(i) } }
+    out.push(s.len())
+    out
+}
+
+/// `s[:n]`, counted in characters.
+pub fn first_chars(s: str, n: u64) -> str {
+    let at = char_starts(s)
+    if n + 1 >= at.len() { s.clone() } else { s[0..at[n]].clone() }
+}
+
+/// `s[-n:]`, counted in characters.
+pub fn last_chars(s: str, n: u64) -> str {
+    let at = char_starts(s)
+    if n + 1 >= at.len() { s.clone() } else { s[at[at.len() - 1 - n]..s.len()].clone() }
+}
+
+/// `s.title()` (`every`) or `s.capitalize()`: a letter is a capital at the start of a word, small inside it.
+priv fn cased(s: str, every: bool) -> str {
+    let at = char_starts(s)
+    let out = ""
+    let inside = false
+    for i in 1..at.len() {
+        let c = s[at[i - 1]..at[i]].clone()
+        let up = std.text.upper(c)
+        let low = std.text.lower(c)
+        let first = if every { !inside } else { i == 1 }
+        out.push(if first { up } else { low })
+        inside = up != low
+    }
+    out
+}
+
+pub fn title(s: str) -> str { cased(s, true) }
+
+pub fn capitalize(s: str) -> str { cased(s, false) }
+
+/// The last of `s.splitlines()`, whose lines also end at the rarer line breaks. `s` doesn't end in one.
+pub fn last_line(s: str) -> str {
+    let at = char_starts(s)
+    let from: u64 = 0
+    for i in 1..at.len() {
+        let c = s[at[i - 1]..at[i]].clone()
+        for b in ["\n", "\r", "\u{b}", "\u{c}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}"] { if c == b { from = at[i] } }
+    }
+    s[from..s.len()].clone()
+}
+
+/// `repr` of a printable string: single quotes, or double ones around a single one.
+pub fn quoted(s: str) -> str {
+    let body = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+    if s.contains("'") && !s.contains("\"") { "\"$body\"" } else { "'${body.replace("'", "\\'")}'" }
+}

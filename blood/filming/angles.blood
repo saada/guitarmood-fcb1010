@@ -94,15 +94,12 @@ pub fn snapshot_args(spec: Spec, tmp: str, timeout: f64) -> Vec<Vec<str>> {
 
 /// Why a snapshot failed, from ffmpeg's error text.
 pub fn snapshot_why(stderr: str) -> str {
-    let err = std.text.lower(stderr.trim())
-    let cut = 0u64
-    for i in 0..err.len() { if err.byte(i) == '\n' { cut = i + 1 } }
-    let last = if err.is_empty() { "no picture" } else { err[cut..err.len()] }
+    let told = stderr.trim().clone()
+    let last = if told.is_empty() { "no picture" } else { std.text.lower(filming.py.last_line(told)) }
     if last.contains("busy") { return "busy (recording a Take?)" }
     if last.contains("timed out") || last.contains("timeout") { return "no picture yet: is the phone streaming?" }
     if last.contains("no such file") { return "not plugged in" }
-    let from = if last.len() > 160 { last.len() - 160 } else { 0 }
-    last[from..last.len()].clone()
+    filming.py.last_chars(last, 160)
 }
 
 priv fn good_name(name: str) -> bool {
@@ -122,7 +119,7 @@ pub fn problem(specs: Vec<Spec>) -> Option<str> {
         let given = spec.name.clone() ?? ""
         let name = std.text.lower(given.trim())
         if !good_name(name) {
-            let shown = if given.is_empty() { "None" } else { "'$given'" }
+            let shown = if spec.name is .None { "None" } else { filming.py.quoted(given) }
             return .Some("an Angle's name is lowercase letters, digits and dashes, not $shown")
         }
         if names.contains(name) { return .Some("two Angles are called '$name'") }

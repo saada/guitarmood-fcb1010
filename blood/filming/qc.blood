@@ -197,19 +197,6 @@ pub fn check_edges(tail: Option<f64>, after: Option<f64>, head: Option<f64>) -> 
     item("edges", "Start and end", "ok", .Null, lim, if tail is .None && head is .None { "no DI to check them" } else { "starts on the first note, the last note isn't cut" }, Fix {})
 }
 
-/// Python's `str.title` of a camera's name.
-priv fn title(name: str) -> str {
-    let out = ""
-    let inside = false
-    for i in 0..name.len() {
-        let c = name.byte(i)
-        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        out.push(if letter && !inside { std.text.upper(name[i..i + 1]) } else { std.text.lower(name[i..i + 1]) })
-        inside = letter
-    }
-    out
-}
-
 priv fn of_camera(name: str, t: Option<f64>) -> Vec<filming.py.Pair> {
     let out: Vec<filming.py.Pair> = [filming.py.pair("angle", filming.py.text(name))]
     if t is .Some(x) { out.push(filming.py.pair("at", rounded(x, 2))) }
@@ -229,7 +216,7 @@ pub struct Camera { name: str, shown: f64 = 1.0, others: u64 = 0 }
 
 pub fn check_sync(cam: Camera, method: str, confidence: Option<f64>, drifts: Vec<Drift>) -> Item {
     let name = cam.name.clone()
-    let label = "${title(name)} camera"
+    let label = "${filming.py.title(name)} camera"
     if cam.shown == 0.0 { return not_shown("sync", name, "$label sync") }
     let id = "sync:$name"
     let kind = if cam.others > 0 { "render_without" } else { "refilm" }
@@ -275,7 +262,7 @@ priv fn refilm(cam: Camera, label: str, when: f64) -> Fix {
 priv fn times(n: u64) -> str { if n > 1 { " ($n times)" } else { "" } }
 
 pub fn check_frozen(cam: Camera, spans: Vec<Stretch>) -> Item {
-    let label = "${title(cam.name)} camera"
+    let label = "${filming.py.title(cam.name)} camera"
     if cam.shown == 0.0 { return not_shown("frozen", cam.name, "$label picture") }
     let id = "frozen:${cam.name}"
     let g = if spans.is_empty() { Stretch { t: 0.0, s: 0.0 } } else { longest(spans) }
@@ -285,7 +272,7 @@ pub fn check_frozen(cam: Camera, spans: Vec<Stretch>) -> Item {
 }
 
 pub fn check_black(cam: Camera, spans: Vec<Stretch>) -> Item {
-    let label = "${title(cam.name)} camera"
+    let label = "${filming.py.title(cam.name)} camera"
     if cam.shown == 0.0 { return not_shown("black", cam.name, "$label black frames") }
     let id = "black:${cam.name}"
     if spans.is_empty() { return item(id, "$label black frames", "ok", .Int(0), "none", "no black frames", Fix { extra: of_camera(cam.name, .None) }) }
@@ -299,7 +286,7 @@ pub fn check_black(cam: Camera, spans: Vec<Stretch>) -> Item {
 pub struct Hole { t: f64, s: f64, missing: u64 }
 
 pub fn check_dropped(cam: Camera, holes: Option<Vec<Hole>>, frames: u64) -> Item {
-    let label = "${title(cam.name)} camera"
+    let label = "${filming.py.title(cam.name)} camera"
     if cam.shown == 0.0 { return not_shown("dropped", cam.name, "$label frames") }
     let id = "dropped:${cam.name}"
     let plain = of_camera(cam.name, .None)
@@ -498,4 +485,28 @@ pub fn frame_gaps(times: Vec<f64>, windows: Vec<Window>) -> Holes {
 pub fn summary(ok: bool, warnings: u64, problems: Vec<str>) -> str {
     if ok { return if warnings > 0 { "ready ($warnings to look at)" } else { "ready" } }
     "${problems.len()} problem${filming.py.plural(problems.len())}: ${std.text.join(problems, "; ")}"
+}
+
+/// Every check as qc.json keeps them: the fails first, then the warnings, then the rest.
+pub fn verdict(items: Vec<Item>) -> filming.py.Val {
+    let fails: Vec<str> = []
+    let warns: Vec<str> = []
+    let first: Vec<filming.py.Val> = []
+    let next: Vec<filming.py.Val> = []
+    let rest: Vec<filming.py.Val> = []
+    for it in items {
+        if it.level == "fail" {
+            fails.push(it.label.clone())
+            first.push(it.to_val())
+        } else if it.level == "warn" {
+            warns.push(it.label.clone())
+            next.push(it.to_val())
+        } else { rest.push(it.to_val()) }
+    }
+    for v in next { first.push(v.clone()) }
+    for v in rest { first.push(v.clone()) }
+    .Obj([
+        filming.py.pair("ok", .Bool(fails.is_empty())), filming.py.pair("rule", .Int(2)), filming.py.pair("problems", filming.py.texts(fails)),
+        filming.py.pair("warnings", filming.py.texts(warns)), filming.py.pair("checks", .List(first)),
+    ])
 }
