@@ -13,7 +13,7 @@ ourselves is in experiments D125, D126 and D128 to D131.
 
 ## What's still open
 
-Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D152) and the code. What an older section says against this list is
+Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D153) and the code. What an older section says against this list is
 out of date, and so is much of the "Missing" column below. "Shows" is what the owner would notice.
 
 **Only stand-ins so far.** It passed on made-up things and has never met the real one:
@@ -52,7 +52,7 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 
 - ~~Practice plays on when Studio or Takes plays~~: one thing plays at a time, and what starts last is heard; only a Take that records isn't cut (`app/one_plays.blood`).
 - ~~Nothing in the app says that the Blood host died~~: the doctor's banner says when today's host or router plays instead, and what to do. It goes when the Blood one is back.
-- ~~A camera's recorder that's cut off in the millisecond it starts can stay~~: D152, `lifeline/`.
+- ~~A camera's recorder that's cut off in the millisecond it starts can stay~~: D153, `lifeline/`.
 - ~~No JACK or CLAP host in Blood~~: `rigd run` (D135).
 - ~~The `libjack` client beside TONE3000 never tried~~: three amps at 512, 0 late cycles (D146, D147).
 - ~~FILM IT opens no camera~~: `filming/devices.blood`, `golden/filming/live/cameras.py`.

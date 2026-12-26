@@ -46,15 +46,17 @@ pub enum BannerMsg { Fix { action: str }, Doctor, Hide }
 /// What stops the sound and how to fix it, across the top of whatever page is up. `busy` while its fix runs. `Hide` lasts until the cause changes.
 pub fn draw_banner(f: applogic.doctor.Finding, busy: bool, t: drawing.Theme, mut v: ui.View<BannerMsg>) {
     let c = t.c
-    let face = c.red.alpha(0.24).on(c.background)
+    // the sound still comes with a warning: only what stops it is red
+    let tone: drawing.Tone = if f.level == "stop" { .Bad } else { .Warn }
+    let face = c.tone(tone).alpha(0.24).on(c.background)
     v.col("banner", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), pad: kit.pad(kit.margin(t), t.ui.gap_m), style: v.style(ui.Style { bg: .Some(kit.color(face)) }) }) { mut v =>
         kit.row(mut v, "head", t.ui.gap_m) { mut v =>
-            kit.mark(mut v, t, "mark", .Bad, t.ui.headline)
+            kit.mark(mut v, t, "mark", tone, t.ui.headline)
             kit.say(mut v, t, "headline", f.headline, .Headline, c.bright, true)
         }
         kit.say(mut v, t, "fix", f.fix, .Large, c.bright)
         let all: Vec<kit.Choice<BannerMsg>> = []
-        if f.action != "" { all.push(kit.Choice { label: if busy { "Working" } else { drawing.calm(f.action_label) }, look: kit.Btn { primary: true, tone: .Bad, off: busy }, msg: BannerMsg.Fix { action: f.action.clone() } }) }
+        if f.action != "" { all.push(kit.Choice { label: if busy { "Working" } else { drawing.calm(f.action_label) }, look: kit.Btn { primary: true, tone, off: busy }, msg: BannerMsg.Fix { action: f.action.clone() } }) }
         all.push(kit.Choice { label: "Open the doctor", look: kit.Btn {}, msg: BannerMsg.Doctor })
         all.push(kit.Choice { label: "Hide", look: kit.Btn {}, msg: BannerMsg.Hide })
         kit.buttons(mut v, t, "acts", all, kit.inner(t))

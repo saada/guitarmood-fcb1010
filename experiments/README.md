@@ -8528,13 +8528,13 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Counted by hand.** Two of the 7 passed 8 s and ended just before the check would have killed them, which stopped the check. They have no time in the CSV.
 - **Not measured.** The owner's stop itself: nobody had its stacks, so that this was its cause is likely, not proven. A real interface, the real unit, and why a core was short there.
 
-## D152 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
+## D153 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
 
 - **Question.** D150 left one gap: GuitarMood killed before `setpriv` has run. Does its recorder stay, and can that be closed?
 - **Hypothesis.** `PR_SET_PDEATHSIG` tells of deaths that come after it, never of an earlier one, so the recorder stays. A look at the parent after asking closes the gap.
 - **Method.** `blood/golden/app/recorders.py`, `early`: a stand-in for `setpriv` waits 0.3 s before the real one, and the starter is killed in that time. All seven programs that listen or film, before and
   after, beside the checks by TERM and by KILL.
-- **Result.** Before: 7 of 7 left theirs running (7 of 21 checks wrong). After: 0 of 21. Raw: `d152/recorders.csv`.
+- **Result.** Before: 7 of 7 left theirs running (7 of 21 checks wrong). After: 0 of 21. Raw: `d153/recorders.csv`.
 - **Fix.** `blood/lifeline`, now the one place that ties a program to its starter: `setpriv --pdeathsig SIG -- sh -c '[ "$PPID" = "$0" ] || exit 0; exec "$@"' OUR_PID PROGRAM...`. The shell looks after the kernel has
   been asked. If the parent isn't the one that started it, the program never runs; a later death brings the signal. mpv, the click and GuitarMood's other programs start through it too.
 - **Not measured.** How often it happened without the slowed `setpriv`: the gap is about a millisecond. A real camera.
