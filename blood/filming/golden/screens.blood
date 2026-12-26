@@ -1,0 +1,165 @@
+namespace filming.golden
+
+priv fn list_of(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+priv fn arg_text(v: filming.py.Val, i: u64) -> str {
+    let xs = list_of(v, "args")
+    if i < xs.len() && xs[i] is .Str(s) { s.clone() } else { "" }
+}
+
+priv fn arg_yes(v: filming.py.Val, i: u64) -> bool {
+    let xs = list_of(v, "args")
+    if i < xs.len() && xs[i] is .Bool(b) { b } else { false }
+}
+
+/// Sends one message and does what it asks for, the script answering for the files and the programs.
+priv fn send(mut s: filming.takes.State, m: filming.takes.Msg, o: filming.py.Val, mut log: Vec<filming.py.Val>) {
+    for d in filming.takes.on(mut s, m) {
+        let code = o.int_at("code") ?? 0
+        let next: Option<filming.takes.Msg> = match d {
+            .List { section } => .Some(.Listed { takes: .List([.Obj([filming.py.pair("section", if section.is_empty() { .Null } else { filming.py.text(section) })])]), error: o.text_at("list_error") }),
+            .ReadShort { dir } => .Some(.ShortRead { view: view_of(o, dir), error: o.text_at("view_error") }),
+            .Say { text } => .Some(.Say { text: text.clone() }),
+            .ShowTakes => {
+                log.push(filming.py.texts(["show"]))
+                .None
+            },
+            .StopPractice => {
+                log.push(filming.py.texts(["stop_practice"]))
+                .None
+            },
+            .StopPlaying => .None,
+            .Mix { dir } => {
+                log.push(filming.py.texts(["preview", dir.clone()]))
+                let good = code == 0 && o.truth_at("wav")
+                let told = o.text_at("err")
+                if told.is_empty() { told = o.text_at("out") }
+                .Some(.Mixed { dir: dir.clone(), wav: if good { "$dir/preview.wav" } else { "" }, error: told })
+            },
+            .Play { dir, wav } => {
+                log.push(filming.py.texts(["play", wav.clone()]))
+                .Some(.Playing { what: dir.clone(), error: o.text_at("play_error"), clear: true })
+            },
+            .Film { what, file, title } => {
+                log.push(filming.py.texts(["film", title.clone(), file.clone()]))
+                .Some(.Playing { what: what.clone(), error: o.text_at("play_error"), clear: false })
+            },
+            .KeepTake { dir } => {
+                log.push(filming.py.texts(["keep", dir.clone()]))
+                .Some(.Kept { error: o.text_at("keep_error") })
+            },
+            .DeleteTake { dir } => {
+                log.push(filming.py.texts(["delete", dir.clone()]))
+                .Some(.Removed { error: o.text_at("delete_error") })
+            },
+            .QueueRender { dir } => {
+                log.push(filming.py.texts(["queue", dir.clone()]))
+                .Some(.Queued { error: o.text_at("queue_error") })
+            },
+            .ReadTake { dir, change } => .Some(.TakeRead { dir: dir.clone(), change: change.clone(), info: o.at("info") ?? .Null, error: o.text_at("read_error") }),
+            .WriteTake { dir, info, then } => {
+                log.push(.List([filming.py.text("write"), filming.py.text(dir), info.clone()]))
+                .Some(.TakeWritten { dir: dir.clone(), then: then.clone(), error: o.text_at("write_error") })
+            },
+            .WriteMeta { key, value, .. } => {
+                log.push(filming.py.texts(["meta", key.clone(), value.clone()]))
+                .None
+            },
+            .ForgetMeta { .. } => {
+                log.push(filming.py.texts(["forget"]))
+                .None
+            },
+            .ReadUpload { dir, anyway } => .Some(.UploadRead { view: view_of(o, dir), anyway, error: o.text_at("view_error") }),
+            .Check { dir } => if o.truth_at("held") {
+                log.push(filming.py.texts(["held"]))
+                .None
+            } else {
+                log.push(filming.py.texts(["check", dir.clone()]))
+                .Some(.Checked { dir: dir.clone(), out: o.text_at("out"), err: o.text_at("err") })
+            },
+            .AskYoutube => .Some(.YoutubeSaid { out: o.text_at("status"), err: o.text_at("err"), secret: false }),
+            .OpenSignIn => {
+                log.push(filming.py.texts(["auth"]))
+                .Some(.SignedIn { ok: code == 0, out: o.text_at("out"), err: o.text_at("err") })
+            },
+            .Publish { dir } => {
+                log.push(filming.py.texts(["publish", dir.clone()]))
+                let last = ""
+                for l in list_of(o, "lines") {
+                    if l is .Str(line) {
+                        if !line.trim().is_empty() { last = line.trim().clone() }
+                        send(mut s, .Uploading { dir: dir.clone(), line: line.clone() }, o, mut log)
+                    }
+                }
+                .Some(.Uploaded { dir: dir.clone(), ok: code == 0, last, err: o.text_at("err") })
+            },
+        }
+        if next is .Some(n) { send(mut s, n, o, mut log) }
+    }
+}
+
+priv fn view_of(o: filming.py.Val, dir: str) -> filming.py.Val {
+    let ps: Vec<filming.py.Pair> = [filming.py.pair("dir", filming.py.text(dir))]
+    if o.at("view") is .Some(v) { for p in filming.py.fields(v) { ps.push(p.clone()) } }
+    .Obj(ps)
+}
+
+priv fn press_of(o: filming.py.Val) -> filming.takes.Msg {
+    let dir = o.text_at("dir")
+    match o.text_at("op") {
+        "open" => .Open { section: arg_text(o, 0) },
+        "close" => .Close,
+        "show" => .Show { section: arg_text(o, 0) },
+        "refresh" => .Poll,
+        "hear" => .Hear { dir },
+        "watch" => .Watch { file: if o.truth_at("file") { "$dir/short.mp4" } else { "" }, dir },
+        "watchFile" => .WatchFile { path: arg_text(o, 0), there: o.truth_at("file") },
+        "stop" => .Stop,
+        "keep" => .Keep { dir },
+        "remove" => .Remove { dir },
+        "cancelConfirm" => .CancelConfirm,
+        "renderShort" => .Render { dir },
+        "openShort" => .OpenShort { dir, is_take: o.truth_at("take") },
+        "closeShort" => .CloseShort,
+        "setMeta" => .SetMeta { key: arg_text(o, 0), value: arg_text(o, 1) },
+        "resetMeta" => .ResetMeta,
+        "upload" => .Upload { dir, anyway: arg_yes(o, 1) },
+        "cancelUpload" => .CancelUpload,
+        "recheck" => .Recheck { dir },
+        "renderWith" => .Alter { dir, change: .Options { set: filming.py.fields(filming.py.parse(arg_text(o, 1)) ?? .Null) } },
+        "renderWithout" => .Alter { dir, change: .Angle { name: arg_text(o, 1), without: arg_yes(o, 2) } },
+        "signIn" => .SignIn,
+        _ => .PublishNow { dir },
+    }
+}
+
+/// The TAKES screen after each press: what it did outside, and what it shows.
+priv fn of_takes(v: filming.py.Val) -> filming.py.Val {
+    let s = filming.takes.State {}
+    let out: Vec<filming.py.Val> = []
+    for o in list_of(v, "ops") {
+        let log: Vec<filming.py.Val> = []
+        send(mut s, press_of(o), o, mut log)
+        let busy: Vec<filming.py.Pair> = []
+        for b in s.busy { busy.push(filming.py.pair(b.key, filming.py.text(b.what))) }
+        let account: filming.py.Val = match s.youtube {
+            .Some(a) => .Obj([
+                filming.py.pair("signed_in", .Bool(a.signed_in)), filming.py.pair("channel", filming.py.text(a.channel)), filming.py.pair("client_secret", .Bool(a.client_secret)), filming.py.pair("detail", filming.py.text(a.detail)),
+            ]),
+            .None => .Null,
+        }
+        let short: filming.py.Val = match s.short {
+            .Some(x) => .List([filming.py.text(x.view.text_at("dir")), .Bool(x.checking), filming.py.text(x.uploading)]),
+            .None => .List([filming.py.text(""), .Bool(false), filming.py.text("")]),
+        }
+        out.push(.List([
+            .List(log),
+            .Obj([
+                filming.py.pair("takes", s.takes.clone()), filming.py.pair("section", filming.py.text(s.section)), filming.py.pair("playing", filming.py.text(s.playing)), filming.py.pair("busy", .Obj(busy)),
+                filming.py.pair("message", filming.py.text(s.message)), filming.py.pair("youtube", account), filming.py.pair("confirm", filming.py.text(s.confirm)), filming.py.pair("upload_confirm", filming.py.text(s.upload_confirm)),
+            ]),
+            short, .Bool(s.polling),
+        ]))
+    }
+    .List(out)
+}

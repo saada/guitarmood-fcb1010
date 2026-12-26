@@ -1,0 +1,312 @@
+/// TONE's screen without the drawing: a word tapped, heard and kept, A against B, and back as shipped. tone_bridge.py's
+/// logic as a message in, the state moved, and effects out. Resolving words, writing tone.csv and HISTORY, building the
+/// preset and sending it are the worker's: it takes the jobs in order and answers each one with Done or Failed.
+namespace applogic.tone_screen
+
+/// The preset playing now.
+@derive(Eq, std.Json)
+pub struct Playing { stem: str, name: str = "", pc: i64 = 0, channel: i64 = 0 }
+
+/// One word on this sound: what it moves, whether it can, and where its faders would go.
+@derive(Eq, std.Json)
+pub struct Word { word: str, why: str = "", does: str = "", ok: bool = true, reason: str = "", diff: Vec<str> = [], to: Vec<Goal> = [] }
+
+@derive(Eq, std.Json)
+pub struct Goal { col: str, at: Option<f64> = .None }
+
+/// A setting as a fader, 0 to 1: now, before this sitting's words (A), and as shipped.
+@derive(Eq, std.Json)
+pub struct Fader { col: str, label: str = "", name: str = "", at: f64, a: Option<f64> = .None, shipped: Option<f64> = .None, text: str = "" }
+
+@derive(Copy, Eq)
+pub enum Side { A, B }
+
+pub fn Side.name(s: Side) -> str { if s is .A { "a" } else { "b" } }
+
+/// The worker's jobs.
+@derive(Eq)
+pub enum Job {
+    /// Work out every word on a preset.
+    Words(str)
+    Say { on: Playing, word: str }
+    /// `playing` is false when the preset no longer plays: its file only goes back to B.
+    Hear { on: Playing, side: Side, playing: bool }
+    Reset(Playing)
+    /// HISTORY put cells back: play them.
+    Replay(Playing)
+}
+
+/// What the last tap did.
+@derive(Eq, std.Json)
+pub struct Heard {
+    word: str
+    diff: Vec<str> = []
+    how: str = ""
+    notes: Vec<str> = []
+    say: str = ""
+    /// From the tap to the sound.
+    ms: Option<f64> = .None
+}
+
+pub enum Msg {
+    /// What plays, and whether the rig may be written (`why` when not). The host sends it when either changes.
+    Sound { playing: Option<Playing>, live: bool, why: str }
+    Shown(bool)
+    Say(str)
+    Hear(Side)
+    ToggleSide
+    Reset
+    UndoLast
+    /// HISTORY undid a tone entry of this preset.
+    Undone(str)
+    WordsDone { stem: str, words: Vec<Word>, shipped: Option<bool>, shape: Vec<Fader> }
+    /// `based` says the worker kept this preset's A. `kept` says HISTORY has a new entry.
+    Done { job: Job, heard: Heard, shape: Vec<Fader>, based: bool, kept: bool }
+    Failed { job: Job, why: str }
+}
+
+pub enum Effect {
+    /// The queue has a job for a worker that waits.
+    Wake
+    /// Undo the newest tone entry of this preset through HISTORY.
+    Undo(str)
+    RefreshHistory
+}
+
+pub struct State {
+    playing: Option<Playing> = .None
+    live: bool = false
+    why: str = "display only"
+    shown: bool = false
+    stem: str = ""
+    words: Vec<Word> = []
+    shape: Vec<Fader> = []
+    shipped: Option<bool> = .None
+    side: Side = .B
+    busy: str = ""
+    error: str = ""
+    last: Option<Heard> = .None
+    /// The presets this sitting has an A for.
+    based: Vec<str> = []
+    /// Presets with a tone entry HISTORY can undo. The host keeps it.
+    undoable: Vec<str> = []
+    jobs: Vec<Job> = []
+}
+
+/// The playing preset's name, once the screen follows it.
+pub fn State.name(s: State) -> str { if s.playing is .Some(p) && p.stem == s.stem { p.name.clone() } else { "" } }
+
+/// There is an A to hear.
+pub fn State.has_a(s: State) -> bool { s.stem != "" && s.based.contains(s.stem) }
+
+pub fn State.can_undo(s: State) -> bool { s.stem != "" && s.undoable.contains(s.stem) }
+
+/// The worker's next job, taken off the queue.
+pub fn State.take_job(mut s: State) -> Option<Job> {
+    if s.jobs.is_empty() { return .None }
+    let first = s.jobs[0].clone()
+    s.jobs = s.jobs.slice(1, s.jobs.len())
+    .Some(first)
+}
+
+/// A words list gives way to a tap: the worker asks between two words.
+pub fn State.tap_waits(s: State) -> bool {
+    for j in s.jobs { if !(j is .Words(_)) { return true } }
+    false
+}
+
+/// A tap goes ahead of the words lists still waiting. A words list replaces one for the same preset.
+priv fn queue(mut s: State, job: Job) -> Vec<Effect> {
+    let out: Vec<Job> = []
+    let placed = false
+    for j in s.jobs {
+        if job is .Words(_) {
+            if j != job { out.push(j.clone()) }
+            continue
+        }
+        if !placed && j is .Words(_) {
+            out.push(job.clone())
+            placed = true
+        }
+        out.push(j.clone())
+    }
+    if !placed { out.push(job.clone()) }
+    s.jobs = out
+    [.Wake]
+}
+
+priv fn failed(mut s: State, why: str) -> Vec<Effect> {
+    s.error = why.clone()
+    s.busy = ""
+    []
+}
+
+/// Moves the state by one message.
+pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
+    match m {
+        .Sound { playing, live, why } => {
+            s.playing = playing
+            s.live = live
+            s.why = why
+            if s.shown { follow(mut s) } else { [] }
+        },
+        .Shown(yes) => {
+            if yes == s.shown { return [] }
+            s.shown = yes
+            if yes { follow(mut s) } else if s.side is .A { hear(mut s, .B) } else { [] } // leaving never leaves A playing
+        },
+        .Say(word) => {
+            let .Some(p) = s.playing.clone() else { return failed(mut s, "No sound is playing yet: pick one on the pedal first") }
+            if !s.live { return cannot(mut s, "nothing was changed") }
+            s.busy = word.clone()
+            s.side = .B // a word lands on B
+            queue(mut s, .Say { on: p, word })
+        },
+        .Hear(side) => hear(mut s, side),
+        .ToggleSide => {
+            let other: Side = if s.side is .A { .B } else { .A }
+            hear(mut s, other)
+        },
+        .Reset => {
+            let .Some(p) = s.playing.clone() else { return [] }
+            if !s.live { return cannot(mut s, "nothing was changed") }
+            s.busy = "reset"
+            s.side = .B
+            queue(mut s, .Reset(p))
+        },
+        .UndoLast => if s.can_undo() { [.Undo(s.stem.clone())] } else { failed(mut s, "Nothing to undo on this sound") },
+        .Undone(stem) => {
+            let on = if s.playing is .Some(p) && p.stem == stem { p.clone() } else { Playing { stem } }
+            queue(mut s, .Replay(on))
+        },
+        .WordsDone { stem, words, shipped, shape } => {
+            if stem == s.stem {
+                s.words = words
+                s.shipped = shipped
+                s.shape = shape
+            }
+            []
+        },
+        .Done { job, heard, shape, based, kept } => done(mut s, job, heard, shape, based, kept),
+        .Failed { job, why } => {
+            s.busy = ""
+            s.error = why
+            if job is .Hear { .. } { s.side = .B }
+            []
+        },
+    }
+}
+
+priv fn cannot(mut s: State, so: str) -> Vec<Effect> {
+    let why = "${s.why}: $so"
+    failed(mut s, why)
+}
+
+/// Picks up the playing preset. The one left with A playing gets its B back.
+priv fn follow(mut s: State) -> Vec<Effect> {
+    let stem = if s.playing is .Some(p) { p.stem.clone() } else { "" }
+    if stem == s.stem { return [] }
+    let out: Vec<Effect> = []
+    if s.side is .A && s.stem != "" {
+        s.side = .B
+        let left = Playing { stem: s.stem.clone() }
+        out.append_move(queue(mut s, .Hear { on: left, side: .B, playing: false }))
+    }
+    s.stem = stem.clone()
+    s.words = []
+    s.shape = []
+    s.shipped = .None
+    if stem != "" { out.append_move(queue(mut s, .Words(stem))) }
+    out
+}
+
+/// A is the sound before this sitting's first word, and B is now.
+priv fn hear(mut s: State, side: Side) -> Vec<Effect> {
+    let .Some(p) = s.playing.clone() else { return [] }
+    if side is .A && !s.based.contains(p.stem) { return [] }
+    if !s.live { return cannot(mut s, "A/B plays on the rig") }
+    if side == s.side { return [] }
+    s.side = side
+    queue(mut s, .Hear { on: p, side, playing: true })
+}
+
+priv fn done(mut s: State, job: Job, heard: Heard, shape: Vec<Fader>, based: bool, kept: bool) -> Vec<Effect> {
+    let stem = match job { .Words(x) => x.clone(), .Say { on, .. } => on.stem.clone(), .Hear { on, .. } => on.stem.clone(), .Reset(p) => p.stem.clone(), .Replay(p) => p.stem.clone() }
+    s.busy = ""
+    s.error = ""
+    s.last = .Some(heard.clone())
+    if based && !s.based.contains(stem) { s.based.push(stem.clone()) }
+    let out: Vec<Effect> = []
+    let again = !(job is .Hear { .. }) && stem == s.stem
+    if again { out.append_move(queue(mut s, .Words(stem.clone()))) } // what each word does from here
+    if !shape.is_empty() && stem == s.stem { s.shape = shape.clone() }
+    if kept { out.push(.RefreshHistory) }
+    out
+}
+
+// ---------------------------------------------------------------- a tone.csv column in words
+
+/// What a column is called on screen, on a word's button, and its unit. A column no word moves goes by its own name.
+priv struct Named { name: str, short: str, unit: str }
+
+priv fn named(col: str) -> Named {
+    let (name, short, unit) = match col {
+        "eq_100" => ("100 Hz", "100", "dB"), "eq_250" => ("250 Hz body", "250", "dB"), "eq_650" => ("650 Hz mids", "650", "dB"),
+        "eq_1k6" => ("1.6 kHz", "1.6k", "dB"), "eq_3k5" => ("3.5 kHz presence", "3.5k", "dB"), "eq_8k" => ("8 kHz shelf", "8k", "dB"),
+        "in_db" => ("drive into the amp", "drive", "dB"), "out_db" => ("level", "level", "dB"), "tight_db" => ("low-B tightening", "low B", "dB"),
+        "gate_hold" => ("gate hold", "hold", "ms"), "gate_release" => ("gate release", "release", "ms"), "gate_db" => ("gate threshold", "gate_db", "dB"),
+        "hicut_hz" => ("High Cut", "hi-cut", "Hz"), "verb_db" => ("room level", "room", "dB"),
+        _ => return Named { name: col.clone(), short: col.clone(), unit: "" },
+    }
+    Named { name: name.clone(), short: short.clone(), unit: unit.clone() }
+}
+
+priv fn g(x: f64) -> str { applogic.num.general(x) }
+priv fn signed(x: f64) -> str { if std.f64.copysign(1.0, x) < 0.0 { g(x) } else { "+${g(x)}" } }
+
+/// A column's value. A dual rig whose sides differ has two, and none is a setting this sound lacks.
+pub fn say_value(col: str, values: Vec<Option<f64>>) -> str { std.text.join([say_one(named(col).unit, v) for v in values], "/") }
+
+priv fn say_one(unit: str, value: Option<f64>) -> str {
+    let .Some(v) = value else { return "—" }
+    match unit {
+        "Hz" => if v >= 1000.0 { "${g(v / 1000.0)} kHz" } else { "${g(v)} Hz" },
+        "dB" => "${signed(v)} dB",
+        _ => "${g(v)} $unit",
+    }
+}
+
+/// A word's step on a column, as short as it goes: "8k +1.5".
+pub fn say_step(col: str, step: f64) -> str {
+    let n = named(col)
+    let amount = if n.unit == "Hz" { if step.abs() >= 1000.0 { "${signed(step / 1000.0)}k" } else { "${signed(step)} Hz" } }
+        else { "${signed(step)}${if n.unit == "ms" { " ms" } else { "" }}" }
+    "${n.short} $amount"
+}
+
+const FADER_DB: f64 = 12.0
+
+/// Where a value sits on its column's fader, 0 at the bottom to 1. Sides that differ meet in the middle.
+pub fn fader(col: str, values: Vec<Option<f64>>) -> Option<f64> {
+    let there: Vec<f64> = []
+    for v in values { if v is .Some(x) { there.push(x) } }
+    if there.is_empty() { return .None }
+    let v = if values.len() == 1 { there[0] } else { applogic.num.sum(there) / there.len().to_f64() }
+    let cols = presets.columns()
+    let c = cols[presets.column_at(cols, col)?]
+    let lo = c.lo.f()
+    let hi = c.hi.f()
+    let at = match named(col).unit {
+        "dB" => if col == "verb_db" { (v + 24.0) / 36.0 } else { (v + FADER_DB) / (2.0 * FADER_DB) },
+        "Hz" => ((if v > lo { v } else { lo }) / lo).ln() / (hi / lo).ln(),
+        _ => (v - lo) / (hi - lo),
+    }
+    .Some(applogic.num.round_to(std.f64.clamp(at, 0.0, 1.0), 4))
+}
+
+/// tone.csv's own complaint in a few words.
+pub fn plain_error(message: str) -> str {
+    if message.contains("no verb block") { return "this sound has no reverb to change" }
+    if message.contains("range") { return "already at its limit" }
+    if (try message.find(": ")).ok() is .Some(at) { message[at + 2..].clone() } else { message.clone() }
+}

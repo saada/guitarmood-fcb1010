@@ -16,6 +16,9 @@ Usage:
   uv run qtractor_rig.py record   start recording (MMC): the rig in stereo + the dry DI
   uv run qtractor_rig.py stop     stop the transport and list the new takes
   uv run qtractor_rig.py map      Show the chain and the footswitch map
+  uv run qtractor_rig.py router [python|blood]
+                                   Show or choose the FCB router (rig_host.router()): python (the
+                                   default) or the Blood one (blood_router.py), which it builds first
   uv run qtractor_rig.py host [rigd|qtractor]
                                    Show or choose what hosts the rig's audio (rig_host.py): rigd (the
                                    default, rig-host/, experiments D83-D87) runs this same session's
@@ -882,8 +885,8 @@ def start_router(work):
             work.put(None)
         threading.Thread(target=feed, daemon=True).start()
         return None
-    router = fcb_router.Router(on_events=lambda addr, events: work.put(events),
-                               on_status=lambda s: print(f"router: {s}", flush=True))
+    router = fcb_router.router_class()(on_events=lambda addr, events: work.put(events),
+                                         on_status=lambda s: print(f"router: {s}", flush=True))
 
     def run():
         try:
@@ -1081,10 +1084,15 @@ def build_rigd():
         sys.exit("no rigd binary: install Rust (rustup) and run `cargo build --release` in rig-host/")
 
 
+# rigd ends itself when an audio callback is stuck (rig-host/src/watch.rs, experiments D131), and comes back at most twice in
+# five minutes. on-abnormal: killed by a signal, not a config or an audio server that it can't start with.
+RIGD_RESTART = ["-p", "Restart=on-abnormal", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3"]
+
+
 def up_rigd(helper):
     build()
     build_rigd()
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd",
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd", *RIGD_RESTART,
                     f"--setenv=PIPEWIRE_QUANTUM={QUANTUM}/48000", str(RIGD_BIN), "run", str(RIGD_DIR / "config.json")],
                    check=True)
     for i in range(120):  # TONE3000 loads its models: a few seconds
@@ -1206,6 +1214,26 @@ def choose_host(name=None):
     print(f"the rig's host is {name}: `up` and GuitarMood start it from now on")
 
 
+def choose_router(name=None):
+    """Show or set which FCB router runs (rig_host.ROUTER_FILE). "blood" builds it first. The rig must be down."""
+    if name is None:
+        src = "FCB_ROUTER" if os.environ.get("FCB_ROUTER") else str(rig_host.ROUTER_FILE) if rig_host.ROUTER_FILE.is_file() else "default"
+        return print(f"{rig_host.router()} ({src})")
+    if name not in rig_host.ROUTERS:
+        sys.exit(f"router: one of {', '.join(rig_host.ROUTERS)}")
+    if pid() or any(subprocess.run(["pgrep", "-x", p], capture_output=True).stdout for p in ("qtractor", "rigd")) or fcb_router.router_running():
+        sys.exit("the rig is running: close GuitarMood (or `qtractor_rig.py down`) first")
+    if name == "blood":
+        import blood_router
+        try:
+            blood_router.build()
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            sys.exit(f"the Blood router doesn't build, nothing was changed: {e}")
+    rig_host.ROUTER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    rig_host.ROUTER_FILE.write_text(name + "\n")
+    print(f"the FCB router is {name}: GuitarMood runs it from its next start, however it's started")
+
+
 def show_map():
     names = lambda chain: " -> ".join(f"{label}{'' if active in (True, 'heavy', 'clean') else ' (off)'}"
                                       for label, _, active, *_ in chain)
@@ -1232,5 +1260,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "map"
     if cmd == "host":
         choose_host(sys.argv[2] if len(sys.argv) > 2 else None)
+        sys.exit()
+    if cmd == "router":
+        choose_router(sys.argv[2] if len(sys.argv) > 2 else None)
         sys.exit()
     {"build": build, "up": up, "down": down, "record": record, "stop": stop, "map": show_map, "helper": helper}.get(cmd, lambda: sys.exit(__doc__))()

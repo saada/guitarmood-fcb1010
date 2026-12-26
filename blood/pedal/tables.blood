@@ -1,0 +1,127 @@
+/// The board as data: the songs, each bank's top row and Practice's two banks. A port of `rig.py`'s tables, whose
+/// comments say why each song and pedal is where it is.
+namespace pedal
+
+pub struct Song { pub bank: u64, pub switch: u64, pub pc: u8, pub name: str }
+
+/// A top-row switch: the CC it stands for and what it does.
+pub struct Toggle { pub switch: u64, pub cc: u8, pub name: str }
+
+/// A song whose record needs another effect on a switch than its bank's row.
+pub struct SongToggle { pub pc: u8, pub switch: u64, pub cc: u8, pub name: str }
+
+/// One of Practice's switches, and the action it sends.
+pub struct PracticeSwitch { pub label: str, pub detail: str, pub action: str }
+
+pub const SONGS: [Song; 38] = [
+    Song { bank: 0, switch: 1, pc: 34, name: "Images and Words" },
+    Song { bank: 0, switch: 2, pc: 33, name: "I&W Clean" },
+    Song { bank: 0, switch: 3, pc: 36, name: "Train of Thought" },
+    Song { bank: 0, switch: 4, pc: 35, name: "ToT Clean" },
+    Song { bank: 0, switch: 5, pc: 37, name: "Octavarium" },
+    Song { bank: 1, switch: 1, pc: 0, name: "Maiden Heavy" },
+    Song { bank: 1, switch: 2, pc: 1, name: "Maiden Clean" },
+    Song { bank: 1, switch: 3, pc: 2, name: "Maiden Acoustic" },
+    Song { bank: 2, switch: 1, pc: 3, name: "Van Halen I" },
+    Song { bank: 2, switch: 2, pc: 4, name: "Van Halen 1984" },
+    Song { bank: 2, switch: 3, pc: 5, name: "Def Leppard Pyromania" },
+    Song { bank: 2, switch: 4, pc: 6, name: "Def Leppard Hysteria" },
+    Song { bank: 2, switch: 5, pc: 7, name: "U2 Streets" },
+    Song { bank: 3, switch: 1, pc: 18, name: "Is This Love" },
+    Song { bank: 3, switch: 2, pc: 19, name: "Rule the World" },
+    Song { bank: 3, switch: 3, pc: 20, name: "Every Breath You Take" },
+    Song { bank: 3, switch: 4, pc: 21, name: "Hysteria Clean" },
+    Song { bank: 3, switch: 5, pc: 22, name: "This Charming Man" },
+    Song { bank: 4, switch: 1, pc: 8, name: "Comfortably Numb" },
+    Song { bank: 4, switch: 2, pc: 9, name: "Radiohead" },
+    Song { bank: 4, switch: 3, pc: 10, name: "Nirvana" },
+    Song { bank: 4, switch: 4, pc: 11, name: "Djent" },
+    Song { bank: 4, switch: 5, pc: 12, name: "Purple Rain" },
+    Song { bank: 5, switch: 1, pc: 13, name: "Satan Full Rig" },
+    Song { bank: 5, switch: 2, pc: 14, name: "Satan 50 Modern" },
+    Song { bank: 5, switch: 3, pc: 15, name: "Satan 50 Low Tuned" },
+    Song { bank: 5, switch: 4, pc: 16, name: "Satan 50 Lead" },
+    Song { bank: 5, switch: 5, pc: 17, name: "Stormblade" },
+    Song { bank: 6, switch: 1, pc: 23, name: "Who's Crying Now" },
+    Song { bank: 6, switch: 2, pc: 24, name: "Sweet Child O' Mine" },
+    Song { bank: 6, switch: 3, pc: 25, name: "Crazy Train" },
+    Song { bank: 6, switch: 4, pc: 26, name: "Master of Puppets" },
+    Song { bank: 6, switch: 5, pc: 27, name: "Eruption" },
+    Song { bank: 7, switch: 1, pc: 28, name: "Pride and Joy" },
+    Song { bank: 7, switch: 2, pc: 29, name: "Voodoo Child" },
+    Song { bank: 7, switch: 3, pc: 30, name: "Bohemian Rhapsody" },
+    Song { bank: 7, switch: 4, pc: 31, name: "Whole Lotta Love" },
+    Song { bank: 7, switch: 5, pc: 32, name: "Back in Black" },
+]
+
+const TOGGLES: [Toggle; 5] = [
+    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
+    Toggle { switch: 7, cc: 21, name: "Octaver" },
+    Toggle { switch: 8, cc: 26, name: "Lead (the song's lead scene: its boost, +3 dB, mids, delay)" },
+    Toggle { switch: 9, cc: 23, name: "Drive" },
+    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
+]
+
+const MAIDEN_TOGGLES: [Toggle; 5] = [
+    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
+    Toggle { switch: 7, cc: 25, name: "Harmony (twin lead)" },
+    Toggle { switch: 8, cc: 26, name: "Lead (Gers' GE-7 mid boost, +3 dB, mids)" },
+    Toggle { switch: 9, cc: 24, name: "Delay (The Evil That Men Do, 375 ms)" },
+    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
+]
+
+const SCENE_TOGGLES: [Toggle; 5] = [
+    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
+    Toggle { switch: 7, cc: 25, name: "Harmony (twin lead)" },
+    Toggle { switch: 8, cc: 24, name: "Evil delay (The Evil That Men Do, 375 ms)" },
+    Toggle { switch: 9, cc: 30, name: "Madness delay (Can I Play with Madness, 415 ms)" },
+    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
+]
+
+const EIGHTIES_TOGGLES: [Toggle; 5] = [
+    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
+    Toggle { switch: 7, cc: 31, name: "Chorus (the song's own)" },
+    Toggle { switch: 8, cc: 26, name: "Lead (the song's boost, +3 dB, mids, its solo delay)" },
+    Toggle { switch: 9, cc: 24, name: "Delay (the song's echo)" },
+    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
+]
+
+const LEGENDS_TOGGLES: [Toggle; 5] = [
+    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
+    Toggle { switch: 7, cc: 92, name: "Vibe (Uni-Vibe-style phaser, the song's rate/depth/mix)" },
+    Toggle { switch: 8, cc: 26, name: "Lead (the song's boost, +3 dB, mids)" },
+    Toggle { switch: 9, cc: 24, name: "Delay (the song's echo)" },
+    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
+]
+
+const DT_TOGGLES: [Toggle; 5] = [
+    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
+    Toggle { switch: 7, cc: 31, name: "Chorus (the song's own)" },
+    Toggle { switch: 8, cc: 26, name: "Lead (the album's lead pedal, +3 dB, mids, its solo delay)" },
+    Toggle { switch: 9, cc: 24, name: "Delay (the solo delay)" },
+    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
+]
+
+const SONG_TOGGLES: [SongToggle; 5] = [
+    SongToggle { pc: 3, switch: 7, cc: 92, name: "Phase 90 (Ain't Talkin' 'bout Love)" },
+    SongToggle { pc: 4, switch: 7, cc: 92, name: "Phase 90 (Drop Dead Legs)" },
+    SongToggle { pc: 27, switch: 7, cc: 92, name: "Phase 90" },
+    SongToggle { pc: 10, switch: 7, cc: 31, name: "Small Clone (the clean verses)" },
+    SongToggle { pc: 12, switch: 7, cc: 31, name: "Chorus" },
+]
+
+const FILM_ROW: [PracticeSwitch; 5] = [
+    PracticeSwitch { label: "START / STOP", detail: "3 Takes of the Section, the best kept (first press arms, second rolls)", action: "film-go" },
+    PracticeSwitch { label: "RETAKE", detail: "this Take again", action: "retake" },
+    PracticeSwitch { label: "HEAR LAST", detail: "the last Take in the headphones", action: "hear-last" },
+    PracticeSwitch { label: "KEEP", detail: "stop now and keep", action: "keep" },
+    PracticeSwitch { label: "NEXT SECTION", detail: "the next Section of the library", action: "film-next" },
+]
+
+const LEARN_ROW: [PracticeSwitch; 5] = [
+    PracticeSwitch { label: "PLAY / STOP", detail: "the loop; with no plan yet today, starts TODAY'S PLAN", action: "play" },
+    PracticeSwitch { label: "−5 %", detail: "slower", action: "slower" },
+    PracticeSwitch { label: "+5 %", detail: "faster", action: "faster" },
+    PracticeSwitch { label: "DRILL", detail: "weak spots → chain → whole Section, round and round", action: "drill-cycle" },
+    PracticeSwitch { label: "NEXT", detail: "the plan's next step, else the next Section", action: "next" },
+]

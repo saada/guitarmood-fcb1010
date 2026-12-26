@@ -1,0 +1,361 @@
+/// Rigd's sound, a block at a time, for whoever owns the threads (blood/rigd live, `section` below offline). The port of
+/// `Stage`, `Chain`, `bus_process` and the plugins' share of the main loop in rig-host/src/main.rs.
+///
+///     let rig = Rig.open(cfg, most)?            main thread: loads everything, blocks of up to `most`
+///     rig.keeper.idle()                         main thread: every few ms, for as long as the rig plays
+///     rig.front, rig.chains[i], rig.bus         one audio thread each:
+///         .midi(msg)                              before a block; every part hears every message, in order
+///         front.process(l, r)                     the guitar, in place: once, for every instance
+///         chain.process(l, r, out_l, out_r, open) open: .None = as the controls say, .Some = forced
+///         bus.process(l, r, key)                  the instances' sum, in place; key: the clean guitar
+///     rig.close()                               main thread, when no audio thread calls any more
+///
+/// `midi` and `process` allocate nothing, take no lock and touch no file. An audio thread calls `denormals_off` first, once.
+/// The parts share nothing but words in C's memory (what TONE3000's shifter must be at, and a worker's queues), so each may
+/// move to a thread of its own.
+namespace host.plugin
+
+/// A render's block: the live rig's.
+pub const BLOCK: u64 = 512
+priv const LEAD_IN: u64 = 36000
+/// GuitarMood's retune, as a made-up message: 64 is no shift. TUNING is the rig's: nothing else moves it (D124).
+priv const PITCH: u8 = 0xF4
+/// slap_delay's dry amount and output gain: EXP B's law.
+priv const VOLUME_DRY: u64 = 15
+priv const VOLUME_OUT: u64 = 21
+
+/// blood/dsp's downshifter, by its entries.
+extern service Down {
+    fn size() -> u64 = "dsp_shift_size";
+    fn init(s: u64) -> u32 = "dsp_shift_init";
+    fn set(s: u64, st: i32) -> u32 = "dsp_shift_set";
+    fn process(s: u64, l: u64, ln: u64, r: u64, rn: u64) -> u32 = "dsp_shift_process";
+}
+
+/// The plugins of one place in the chain, in order.
+pub struct Stage { slots: Vec<Slot> }
+
+priv fn stage(w: World, cfgs: Vec<host.SlotCfg>) -> Stage needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
+    let out: Vec<Slot> = []
+    for c in cfgs { out.push(w.slot(c, 48000.0)?) }
+    Stage { slots: out }
+}
+
+pub fn Stage.midi(mut s: Stage, msg: [u8]) needs { std.Unsafe } { for x in mut s.slots { x.midi(msg) } }
+
+pub fn Stage.process(mut s: Stage, mut l: [f32], mut r: [f32]) needs { std.Unsafe, C, Run } { for x in mut s.slots { x.process(mut l, mut r) } }
+
+priv fn Stage.close(move s: Stage) needs { std.Unsafe, C, Lilv, Run } { for x in move s.slots { x.close() } }
+
+/// What the main thread and an instance's audio thread say to each other about TONE3000's shifter: whether a tuning was
+/// given, where it must be, and "say so again". A preset that loads moves the shifter to what its file says, and a stale one
+/// would add to rigd's. Each word has one writer, but for AGAIN: a raise that's lost comes back at the next look.
+priv const G_OWNED: u64 = 0
+priv const G_WANT: u64 = 4
+priv const G_AGAIN: u64 = 8
+
+/// One instance on its audio thread: its gate, its plugins, TONE3000, its tails.
+pub struct Chain {
+    role: host.Role
+    channel: u8
+    tail_channel: u8
+    ccs: host.Ccs
+    proc: Processor
+    pre: Stage
+    tails: Vec<host.Tail>
+    post: Stage
+    pub controls: host.Controls
+    gate: host.Ramp
+    guard: u64
+    /// rigd's own downshift, or 0: before TONE3000, where TONE3000's is. Then its two wires.
+    down: u64
+    wire_l: u64
+    wire_r: u64
+    most: u64
+    in_l: Vec<f32>
+    in_r: Vec<f32>
+}
+
+/// `state`: the plugin's file, loaded. `own`: rigd plays the downshifts.
+priv fn Chain.new(w: World, cfg: host.Config, i: u64, plugin: Plugin, guard: u64, most: u64) -> Chain
+    needs { std.Unsafe, C, At, Call, Lilv, Run, AtLv2, Down, std.sys.Fs } fails { NoPlugin, host.NoWav, std.sys.IoError } {
+    let inst = cfg.instances[i]
+    let tails: Vec<host.Tail> = []
+    for t in inst.tails {
+        let wav = host.read_wav(std.sys.Fs.read(t.file)?)?
+        if wav.rate != 48000 { fail NoPlugin { why: "${t.file}: ${wav.rate} Hz, the rig runs at 48 kHz" } }
+        tails.push(host.Tail.new(wav.channels[0], wav.channels[std.num.min(wav.channels.len(), 2) - 1], t.mix, t.enabled, most))
+    }
+    let controls = host.Controls {}
+    let c = Chain {
+        role: inst.role, channel: inst.channel, tail_channel: inst.tail_channel, ccs: cfg.ccs.clone(), proc: plugin.processor(most),
+        pre: stage(w, inst.pre)?, tails, post: stage(w, inst.post)?, controls, gate: host.Ramp { value: if controls.input_open(inst.role) { 1.0 } else { 0.0 } },
+        guard, down: 0, wire_l: C.calloc(most, 4), wire_r: C.calloc(most, 4), most, in_l: Vec.filled(most, 0.0), in_r: Vec.filled(most, 0.0),
+    }
+    let now = plugin.pitch_st()
+    if cfg.downshift == .Rigd {
+        c.down = C.calloc(Down.size() / 8 + 1, 8)
+        let _ = Down.init(c.down)
+        c.retune(now ?? 0)
+    } else if now is .Some(st) { c.retune(st) }
+    c
+}
+
+/// The whole tuning, in semitones. rigd plays -1..-12 when it plays the downshifts, and TONE3000 the rest.
+pub fn Chain.retune(mut c: Chain, st: i32) needs { std.Unsafe, Down } {
+    let theirs = st
+    if c.down != 0 {
+        let ours = if st >= -12 && st < 0 { st } else { 0 }
+        theirs = st - ours
+        let _ = Down.set(c.down, ours)
+    }
+    put_int(c.guard + G_WANT, theirs)
+    std.sync.fence(.Release)
+    put32(c.guard + G_OWNED, 1)
+    c.proc.set_pitch(theirs)
+}
+
+pub fn Chain.midi(mut c: Chain, msg: [u8]) needs { std.Unsafe, Down } {
+    if msg.len() == 2 && msg[0] == PITCH { return c.retune(msg[1].to_i32() - 64) }
+    let fx = c.controls.handle(msg, c.ccs, c.channel, c.tail_channel)
+    if fx.forward { c.proc.midi(0, msg) }
+    if fx.tail is .Some(t) { if t.index < c.tails.len() { c.tails[t.index].set(t.on) } }
+    if fx.tail_mix is .Some(t) { if t.index < c.tails.len() { c.tails[t.index].gains.set_mix(t.mix) } }
+    c.pre.midi(msg)
+    c.post.midi(msg)
+}
+
+pub fn Chain.process(mut c: Chain, in_l: [f32], in_r: [f32], mut l: [f32], mut r: [f32], open: Option<bool>) needs { std.Unsafe, C, Call, Run, Down } {
+    let n = in_l.len()
+    for i in 0..n {
+        c.in_l[i] = in_l[i]
+        c.in_r[i] = in_r[i]
+    }
+    let to: f32 = if open ?? c.controls.input_open(c.role) { 1.0 } else { 0.0 }
+    let right = c.gate // the same glide on both sides
+    c.gate.apply(to, mut c.in_l[0..n])
+    right.apply(to, mut c.in_r[0..n])
+    c.pre.process(mut c.in_l[0..n], mut c.in_r[0..n])
+    if c.down != 0 {
+        put_samples(c.wire_l, c.in_l, n)
+        put_samples(c.wire_r, c.in_r, n)
+        if Down.process(c.down, c.wire_l, n, c.wire_r, n) == 1 {
+            get_samples(c.wire_l, mut c.in_l, n)
+            get_samples(c.wire_r, mut c.in_r, n)
+        }
+    }
+    if get32(c.guard + G_AGAIN) != 0 {
+        put32(c.guard + G_AGAIN, 0)
+        c.proc.set_pitch(get_int(c.guard + G_WANT))
+    }
+    c.proc.process(c.in_l[0..n], c.in_r[0..n], mut l, mut r)
+    for t in mut c.tails { t.process(mut l, mut r) }
+    c.post.process(mut l, mut r)
+}
+
+/// The Rig bus. With an effects section EXP B sits before its delay and reverb, so what rang before the pedal came back
+/// rings on: amps, double and modulation, compressor, volume, delay, reverb, limiter.
+pub struct Bus {
+    stage: Stage
+    /// The effects section, or nothing.
+    pub fx: Vec<Effects>
+    /// Where the volume pedal is, or past the end: a bus without one.
+    volume: u64
+    ramp: Option<host.Ramp> = .None
+}
+
+pub fn Bus.midi(mut b: Bus, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
+    b.stage.midi(msg)
+    for x in mut b.fx { x.midi(msg) }
+}
+
+pub fn Bus.process(mut b: Bus, mut l: [f32], mut r: [f32], key: [f32]) needs { std.Unsafe, C, Run, Fx } {
+    if b.fx.is_empty() { return b.stage.process(mut l, mut r) }
+    for x in mut b.fx { x.front(mut l, mut r) }
+    let at = b.volume
+    let n = b.stage.slots.len()
+    if at < n {
+        for i in 0..at { b.stage.slots[i].process(mut l, mut r) }
+        // The pedal's plugin takes the MIDI, so the law is the session's own, but it steps its gain once a block, which
+        // zips: here the gain goes in a straight line.
+        let gain: f32 = if b.stage.slots[at].active { (b.stage.slots[at].control(VOLUME_DRY) ?? 1.0) * (b.stage.slots[at].control(VOLUME_OUT) ?? 1.0) } else { 1.0 }
+        let ramp = b.ramp ?? host.Ramp { value: gain }
+        let right = ramp
+        ramp.apply(gain, mut l)
+        right.apply(gain, mut r)
+        b.ramp = .Some(ramp)
+    }
+    for x in mut b.fx { x.tails(mut l, mut r, key) }
+    for i in (if at < n { at + 1 } else { 0 })..n { b.stage.slots[i].process(mut l, mut r) }
+}
+
+/// The main thread's: the plugins themselves, and where their workers' queues are.
+pub struct Keeper { plugins: Vec<Plugin>, guards: Vec<u64>, workers: Vec<Work>, pub world: World }
+
+/// What the plugins asked of the main thread. Never blocks on an audio thread.
+pub fn Keeper.idle(k: Keeper) needs { std.Unsafe, C, Call, Run, AtLv2 } {
+    for i in 0..k.plugins.len() {
+        k.plugins[i].idle()
+        let g = k.guards[i]
+        if get32(g + G_OWNED) == 0 { continue }
+        if k.plugins[i].pitch_st() is .Some(have) { if have != get_int(g + G_WANT) { put32(g + G_AGAIN, 1) } }
+    }
+    for w in k.workers { w.run() }
+}
+
+pub struct Rig { pub front: Stage, pub chains: Vec<Chain>, pub bus: Bus, pub keeper: Keeper }
+
+/// Everything a config names, loaded and activated. This thread becomes the plugins' main thread.
+pub fn Rig.open(cfg: host.Config, most: u64) -> Rig
+    needs { std.Unsafe, C, At, Call, Lilv, Run, AtLv2, Down, Fx, std.sys.Fs } fails { NoPlugin, host.NoWav, std.sys.IoError } {
+    let w = World.new(most)
+    let front = stage(w, cfg.front)?
+    let plugins: Vec<Plugin> = []
+    let guards: Vec<u64> = []
+    let chains: Vec<Chain> = []
+    for i in 0..cfg.instances.len() {
+        let plugin = Plugin.load(cfg.plugin, cfg.instances[i].name, false)?
+        plugin.load_state(std.sys.Fs.read(cfg.instances[i].state)?)?
+        plugin.activate(48000.0, most.to_u32())?
+        let guard = C.calloc(4, 4)
+        chains.push(Chain.new(w, cfg, i, plugin, guard, most)?)
+        guards.push(guard)
+        plugins.push(move plugin)
+    }
+    let bus = Bus { stage: stage(w, cfg.bus)?, fx: Effects.new(cfg, most)?, volume: std.u64.MAX }
+    for i in 0..cfg.bus.len() { if cfg.bus[i].label == "Volume" && bus.volume == std.u64.MAX { bus.volume = i } }
+    let workers: Vec<Work> = []
+    front.work(mut workers)
+    for c in chains {
+        c.pre.work(mut workers)
+        c.post.work(mut workers)
+    }
+    bus.stage.work(mut workers)
+    Rig { front, chains, bus, keeper: Keeper { plugins, guards, workers, world: w } }
+}
+
+priv fn Stage.work(s: Stage, mut to: Vec<Work>) { for x in s.slots { x.work(mut to) } }
+
+pub fn Rig.close(move rig: Rig) needs { std.Unsafe, C, Call, Lilv, Run } {
+    let Rig { front, chains, bus, keeper } = move rig
+    let Keeper { plugins, guards, world, .. } = move keeper
+    for p in plugins { p.play_audio_thread(true) }
+    for c in move chains {
+        c.proc.stop()
+        let Chain { pre, post, proc, down, wire_l, wire_r, .. } = move c
+        for at in [down, wire_l, wire_r] { C.free(at) }
+        pre.close()
+        post.close()
+        proc.close()
+    }
+    for p in plugins { p.play_audio_thread(false) }
+    for p in move plugins { p.close() }
+    let Bus { stage, fx, .. } = move bus
+    stage.close()
+    for x in move fx { x.close() }
+    front.close()
+    world.close()
+    for g in guards { C.free(g) }
+}
+
+// ---------------------------------------------------------------- offline
+
+/// A message, and the sample of the DI it comes at. None: before the lead-in.
+pub struct Event { at: Option<u64>, msg: Vec<u8> }
+
+/// "B0:51:7F" or "1.5@B0:51:7F", as `rigd render` takes them.
+pub fn Event.parse(text: str) -> Option<Event> {
+    let e = Event { at: .None, msg: [] }
+    let hex = text
+    let parts = text.split("@")
+    if parts.len() == 2 {
+        let t = try { std.num.parse_f64(parts[0])? } catch { _ => return .None }
+        e.at = .Some((t * 48000.0).to_u64())
+        hex = parts[1]
+    }
+    for b in hex.split(":") {
+        let v: u32 = 0
+        if b.len() == 0 || b.len() > 2 { return .None }
+        for c in std.bytes.of_str(b) {
+            let d: u32 = if c >= 48 && c <= 57 { c.to_u32() - 48 } else if c | 32 >= 97 && c | 32 <= 102 { (c | 32).to_u32() - 87 } else { return .None }
+            v = v * 16 + d
+        }
+        e.msg.push(v.to_u8())
+    }
+    .Some(e)
+}
+
+/// What a render does besides: `live`: gates as the controls say, and the instances' sum through one bus, as live. Otherwise
+/// each instance has its gate forced open and the bus to itself, as `rigd render` gives it, so there has to be one of them.
+/// `settle`: after a Program Change it waits for TONE3000 to load the preset, so that every render is the same.
+@derive(Copy)
+pub struct How { live: bool, settle: bool }
+
+/// The DI through the rig, on one thread. -> left and right by turns, as bytes. The events have to be in time order.
+pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std.bytes.Bytes
+    needs { std.Unsafe, C, At, Call, Lilv, Run, AtLv2, Down, Fx, Pow, std.sys.Fs } fails { NoPlugin, host.NoWav, std.sys.IoError } {
+    if !how.live && cfg.instances.len() != 1 { fail NoPlugin { why: "one instance at a time, or live" } }
+    let rig = Rig.open(cfg, BLOCK)?
+    let mode = Mode.new()
+    wait(rig.keeper)
+    let input: Vec<f32> = Vec.filled(LEAD_IN, 0.0)
+    for x in di { input.push(x) }
+    let out = std.bytes.Bytes.with_capacity(8 * input.len())
+    let fl: Vec<f32> = Vec.filled(BLOCK, 0.0)
+    let fr: Vec<f32> = Vec.filled(BLOCK, 0.0)
+    let l: Vec<f32> = Vec.filled(BLOCK, 0.0)
+    let r: Vec<f32> = Vec.filled(BLOCK, 0.0)
+    let sl: Vec<f32> = Vec.filled(BLOCK, 0.0)
+    let sr: Vec<f32> = Vec.filled(BLOCK, 0.0)
+    let open: Option<bool> = if how.live { .None } else { .Some(true) }
+    let next: u64 = 0
+    let at: u64 = 0
+    while at < input.len() {
+        let n = std.num.min(BLOCK, input.len() - at)
+        let loads = false
+        mode.sound()
+        for p in rig.keeper.plugins { p.play_audio_thread(true) }
+        while next < events.len() && (events[next].at is .None || (events[next].at ?? 0) + LEAD_IN < at + n) {
+            rig.front.midi(events[next].msg)
+            for c in mut rig.chains { c.midi(events[next].msg) }
+            rig.bus.midi(events[next].msg)
+            if events[next].msg[0] & 0xF0 == 0xC0 { loads = true }
+            next += 1
+        }
+        for i in 0..n {
+            fl[i] = input[at + i]
+            fr[i] = input[at + i]
+            sl[i] = 0.0
+            sr[i] = 0.0
+        }
+        rig.front.process(mut fl[0..n], mut fr[0..n])
+        for c in mut rig.chains {
+            c.process(fl[0..n], fr[0..n], mut l[0..n], mut r[0..n], open)
+            for i in 0..n {
+                sl[i] += l[i]
+                sr[i] += r[i]
+            }
+        }
+        rig.bus.process(mut sl[0..n], mut sr[0..n], input[at..at + n])
+        for p in rig.keeper.plugins { p.play_audio_thread(false) }
+        mode.main()
+        for k in 0..n {
+            out.push_u32_le(std.f32.to_bits(sl[k]))
+            out.push_u32_le(std.f32.to_bits(sr[k]))
+        }
+        rig.keeper.idle()
+        if loads && how.settle { wait(rig.keeper) }
+        at += n
+    }
+    rig.close()
+    mode.close()
+    out
+}
+
+/// 1.5 s for the plugins to finish loading.
+priv fn wait(k: Keeper) needs { std.Unsafe, C, Call, Run, AtLv2 } {
+    for _ in 0..150u64 {
+        k.idle()
+        let _ = C.usleep(10000)
+    }
+}

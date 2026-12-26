@@ -1,0 +1,128 @@
+#!/bin/bash
+# blood/check-all [NAME...]: every package's unit tests and its golden comparison, six at a time, one line each.
+# Ends with 1 if anything failed, and says what. `-v` also prints what each failure said.
+#
+# A golden comparison is a program that reads the answers the old code gave and compares the port's. Add a line below for a
+# new one: name, entry, arguments. @ is a scratch folder of its own. sh:FILE is a script instead, given that folder.
+# Not here, because they need cargo, Python or the owner's own files: ELSEWHERE below says what runs instead.
+set -u
+cd "$(dirname "$(realpath "$0")")"
+BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}
+export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-20}
+GOLDEN="
+live_levels|live_levels.golden.main|golden/live_levels/cases.json
+applogic|applogic.golden.main|golden/applogic
+pedal|pedal.golden.main|pedal/golden/cases.json
+pedal|pedal.golden_files.main|pedal/golden/files.json @
+pedal|pedal.golden_session.main|pedal/golden/session.json
+pedal|pedal.golden_rig.main|pedal/golden/rig.json @
+learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json @
+presets|presets.golden.main|golden/presets/build.json golden/presets/fx.json golden/presets/sheet.json golden/presets/check.json golden/presets/t3kb.json
+host|host.check.main|host/golden/cases.json
+router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
+tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json golden/tabs/notes.json
+filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl golden/filming/desk.jsonl golden/filming/film.jsonl golden/filming/screens.jsonl
+rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
+rigapp|rigapp.golden_app.main|golden/rigapp
+screens|drawing.golden.main|golden/window/drawing.json screens/highway/demo.json
+window|sh:golden/window/replay.sh|@
+"
+# Compared elsewhere, and why. A package with no tests, no golden line and no line here fails.
+ELSEWHERE="
+rigfx|its samples against rigd's Rust: experiments/d126/parity.py and d130/reverb.py, a minute each, with cargo builds
+dsp|its samples against rigd's Rust: dsp/parity, with a cargo build
+audio|a graph of its own: audio/check.sh
+screens|pictures: tools/compare in its own folder
+app|the rig it makes against Python's, needs numpy: golden/app/end_to_end.py
+vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
+"
+
+T=$(mktemp -d /dev/shm/blood-check-all.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+t0=$(date +%s)
+
+# Several of these compare in a fixed folder in /tmp, which another run may be using: each gets a /tmp of its own.
+alone() { timeout 100 unshare --user --map-current-user --mount --keep-caps bash -c 'mount -t tmpfs none /tmp && exec setpriv --ambient-caps -all "$@"' - "$@"; }
+
+# The shared cache drops a build when another program wants the same package: that says nothing about the code, so try again.
+tool() {
+    local out=$1 i
+    shift
+    for i in 1 2 3; do
+        "$BLOOD" "$@" >"$out" 2>&1 && return 0
+        grep -q 'superseded by a newer owner' "$out" || return 1
+    done
+    return 1
+}
+export -f alone tool
+
+# one ID PACKAGE KIND ENTRY ARGS...: writes ID.out and ID.code
+one() {
+    local id=$1 kind=$3 entry=$4 args=() a
+    shift 4
+    if [ "$kind" = tests ]; then
+        tool "$T/$id.out" test "$entry"
+    elif [[ $entry = sh:* ]]; then
+        mkdir "$T/$id.dir"
+        alone bash "${entry#sh:}" "$T/$id.dir" >"$T/$id.out" 2>&1
+    elif ! tool "$T/$id.out" build "$entry" -o "$T/$id.bin"; then
+        false
+    else
+        for a in "$@"; do
+            if [ "$a" = @ ]; then mkdir "$T/$id.dir"; a=$T/$id.dir; fi
+            args+=("$a")
+        done
+        alone "$T/$id.bin" "${args[@]}" >"$T/$id.out" 2>&1
+    fi
+    echo $? >"$T/$id.code"
+}
+export -f one
+export T
+
+want=("$@")
+[ "${1:-}" = -v ] && want=("${@:2}")
+asked() { [ ${#want[@]} = 0 ] || [[ " ${want[*]} " = *" $1 "* ]]; }
+
+members=$(grep -oE '^ +"[a-z_./]+' workspace.blood | tr -d ' "' | sort -u)
+names=$(cut -d/ -f1 <<<"$members" | sort -u)
+jobs=() n=0
+for m in $members; do
+    p=${m%%/*}
+    [ "$p" != vendor ] && asked "$p" || continue
+    if grep -qsE '^test ' "$m"/*.blood; then jobs+=("$n $p tests ${m//\//.}"); n=$((n + 1)); fi
+done
+while IFS='|' read -r p entry args; do
+    [ -n "$p" ] && asked "$p" || continue
+    jobs+=("$n $p golden $entry $args"); n=$((n + 1))
+done <<<"$GOLDEN"
+printf '%s\n' "${jobs[@]}" | xargs -P 6 -I{} bash -c 'one {}'
+
+bad=()
+[ ${#want[@]} = 0 ] && { ./port-table --check >"$T/table" 2>&1 && word="ok  " || { word=FAIL; bad+=(docs); }; printf '%s %-12s %s\n' "$word" docs "$(tail -n 1 "$T/table")"; }
+for p in $names; do
+    asked "$p" || continue
+    said=() failed=0 found=0
+    for j in "${jobs[@]}"; do
+        read -r id of kind entry _ <<<"$j"
+        [ "$of" = "$p" ] || continue
+        found=1
+        last=$(tail -n 1 "$T/$id.out" 2>/dev/null | cut -c 1-110)
+        [ "$kind" = tests ] && last="tests: $(grep -oE '(passed|failed)=[0-9]+' <<<"$last" | tr '\n' ' ')"
+        if [ "$(cat "$T/$id.code" 2>/dev/null)" != 0 ]; then
+            failed=1
+            last="$last <- $entry"
+            [ "${1:-}" = -v ] && head -n 20 "$T/$id.out" | cut -c 1-300
+        fi
+        said+=("$last")
+    done
+    note=$(sed -n "s/^$p|//p" <<<"$ELSEWHERE")
+    [ -n "$note" ] && said+=("elsewhere: $note")
+    if [ $failed = 1 ] || { [ $found = 0 ] && [ -z "$note" ]; }; then
+        bad+=("$p"); word=FAIL
+        [ $found = 0 ] && said+=("nothing checks it")
+    elif [ $found = 0 ]; then word="----"; else word="ok  "; fi
+    text=$(printf '%s; ' "${said[@]}")
+    printf '%s %-12s %s\n' "$word" "$p" "${text%; }"
+done
+echo
+if [ ${#bad[@]} = 0 ]; then echo "PASS in $(($(date +%s) - t0)) s"; else echo "FAIL in $(($(date +%s) - t0)) s: ${bad[*]}"; exit 1; fi

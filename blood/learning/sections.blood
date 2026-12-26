@@ -1,0 +1,183 @@
+/// The Section being practiced (section.json) and the library beside it (sections/<id>.json). A port of the reading
+/// and writing in `practice.py`; its messages are the same, but for why a file won't read: that names what to do about it.
+namespace learning.sections
+
+pub struct SectionError { message: str }
+
+pub struct Section {
+    /// The library id. When the file itself has it, it's written after the times, else last.
+    id: Option<str> = .None
+    id_in_file: bool = false
+    name: str
+    record: str
+    cue: f64
+    end: f64
+    first_note: Option<f64> = .None
+    backing_record: Option<str> = .None
+    sound: Option<learning.json.Value> = .None
+    pitch_st: Option<i64> = .None
+    /// What only the library adds: its place, tempo and backing.
+    extra: Vec<learning.json.Member> = []
+}
+
+priv fn time_of(v: learning.json.Value) -> f64 fails { SectionError } {
+    learning.practice.seconds(v.to_text()) catch {
+        learning.practice.NotATime { .. } => fail SectionError { message: "not a time: ${v.to_repr()} (use seconds or m:ss)" }
+    }
+}
+
+priv fn needed(s: learning.json.Value, key: str, path: str) -> learning.json.Value fails { SectionError } {
+    if s.get(key) is .Some(v) { return v.to_owned() }
+    fail SectionError { message: "$path has no '$key'" }
+}
+
+/// Python's `int(x)` of a JSON value, or none where it would refuse.
+pub fn whole_number(v: learning.json.Value) -> Option<i64> {
+    match v {
+        .Int(t) => (try std.num.parse_i64(t)).ok(),
+        .Float(f) => .Some(f.to_i64()),
+        .Bool(b) => .Some(if b { 1 } else { 0 }),
+        .Str(s) => (try std.num.parse_i64(s.trim())).ok(),
+        _ => .None,
+    }
+}
+
+/// A Section's file, or what to do about one that won't read.
+priv fn read(path: str) -> learning.json.Value needs { std.sys.Fs } fails { SectionError } {
+    match (try learning.files.read_why(path)) {
+        .Ok(v) => v,
+        .Err(e) => fail SectionError { message: "can't read $path: ${e.why}" },
+    }
+}
+
+/// Reads and checks a Section's file.
+pub fn load(path: str) -> Section needs { std.sys.Fs } fails { SectionError } {
+    if !(std.sys.Fs.exists(path) ?? false) { fail SectionError { message: "no Section yet ($path)" } }
+    let s = read(path)?
+    let record = needed(s, "record", path)?.to_text()
+    let name = if s.truthy_at("name") { needed(s, "name", path)?.to_text() } else { learning.files.stem(record) }
+    let cue = time_of(needed(s, "cue", path)?)?
+    let end = time_of(needed(s, "end", path)?)?
+    if !learning.files.is_file(record) { fail SectionError { message: "the Record isn't there: $record" } }
+    if !(0.0 <= cue && cue < end) {
+        let a = learning.json.float_text(cue)
+        fail SectionError { message: "the cue ($a s) must come before the end (${learning.json.float_text(end)} s)" }
+    }
+    let out = Section { name, record, cue, end }
+    if s.get("id") is .Some(id) && id.truthy() {
+        out.id = .Some(id.to_text())
+        out.id_in_file = true
+    }
+    if s.get("first_note") is .Some(t) && !(t is .Null) { out.first_note = .Some(time_of(t)?) }
+    if s.get("backing_record") is .Some(b) && b.truthy() && learning.files.is_file(b.to_text()) { out.backing_record = .Some(b.to_text()) }
+    if s.get("sound") is .Some(x) && x.get("bank") is .Some(bank) && !(bank is .Null) {
+        let sound = learning.json.dict()
+        for k in ["bank", "switch", "pc", "name"] { if x.get(k) is .Some(v) { sound.set(k, v.to_owned()) } }
+        out.sound = .Some(move sound)
+    }
+    if s.get("pitch_st") is .Some(p) { out.pitch_st = whole_number(p) }
+    out
+}
+
+/// The Section as the app hands it round.
+pub fn Section.to_json(s: Section) -> learning.json.Value {
+    let out = learning.json.dict()
+    out.set("name", .Str(s.name.clone()))
+    out.set("record", .Str(s.record.clone()))
+    out.set("cue", .Float(s.cue))
+    out.set("end", .Float(s.end))
+    if s.id is .Some(id) && s.id_in_file { out.set("id", .Str(id.clone())) }
+    if s.first_note is .Some(t) { out.set("first_note", .Float(t)) }
+    if s.backing_record is .Some(b) { out.set("backing_record", .Str(b.clone())) }
+    if s.sound is .Some(x) { out.set("sound", x.clone()) }
+    if s.pitch_st is .Some(p) { out.set("pitch_st", learning.json.int_of(p)) }
+    if s.id is .Some(id) { out.set("id", .Str(id.clone())) }
+    for m in s.extra { out.set(m.key, m.value.clone()) }
+    out
+}
+
+pub fn Section.span(s: Section) -> learning.practice.Span {
+    learning.practice.Span { cue: s.cue, end: s.end, first_note: s.first_note }
+}
+
+pub fn key_of(record: str, cue: f64, end: f64) -> str { "$record|${learning.num.fixed(cue, 3)}|${learning.num.fixed(end, 3)}" }
+
+/// What names a Section in the log and the saved state: its Record and times.
+pub fn Section.key(s: Section) -> str { key_of(s.record, s.cue, s.end) }
+
+pub fn library_dir(path: str) -> str { learning.files.beside(path, "sections") }
+
+priv fn library_file(path: str, id: str) -> str { std.path.join(library_dir(path), "$id.json") }
+
+/// The library in its order. Broken files are left out.
+pub fn library(path: str) -> Vec<Section> needs { std.sys.Fs } {
+    let found: Vec<Section> = []
+    let places: Vec<f64> = []
+    for name in learning.files.names(library_dir(path), ".json") {
+        let file = std.path.join(library_dir(path), name)
+        if (try load(file)).ok() is .Some(s) && learning.files.read_json(file) is .Some(raw) {
+            let one = s.clone()
+            one.id = .Some(learning.files.stem(name))
+            let place: learning.json.Value = if raw.get("order") is .Some(o) { o.to_owned() } else { .Int("999") }
+            places.push(place.as_number() ?? 999.0)
+            one.extra.push(learning.json.Member { key: "order", value: place })
+            for k in ["bpm", "backing"] {
+                if raw.get(k) is .Some(v) && v.truthy() { one.extra.push(learning.json.Member { key: k.clone(), value: v.to_owned() }) }
+            }
+            found.push(move one)
+        }
+    }
+    let order: Vec<u64> = []
+    for i in 0..found.len() { order.push(i) }
+    order.sort_by { a, b =>
+        if places[a] != places[b] { learning.num.compare(places[a], places[b]) } else { (found[a].id.clone() ?? "").cmp(found[b].id.clone() ?? "") }
+    }
+    let out: Vec<Section> = []
+    for i in order { out.push(found[i].clone()) }
+    out
+}
+
+/// A Section's library id: its own, else the one with the same Record and times.
+pub fn id_of(s: Section, path: str) -> Option<str> needs { std.sys.Fs } {
+    if s.id is .Some(id) { return .Some(id.clone()) }
+    for x in library(path) { if x.key() == s.key() { return x.id.clone() } }
+    .None
+}
+
+/// The library id of the current Section.
+pub fn current_id(path: str) -> Option<str> needs { std.sys.Fs } {
+    if (try load(path)).ok() is .Some(s) { id_of(s, path) } else { .None }
+}
+
+/// One library Section by its id, or none when it's gone or broken.
+pub fn from_library(id: str, path: str) -> Option<Section> needs { std.sys.Fs } {
+    if (try load(library_file(path, id))).ok() is .Some(s) {
+        let out = s.clone()
+        out.id = .Some(id.clone())
+        return .Some(move out)
+    }
+    .None
+}
+
+/// Makes a library Section the current one.
+pub fn select(id: str, path: str) -> Section needs { std.sys.Fs } fails { SectionError, std.sys.IoError } {
+    let file = library_file(path, id)
+    if !learning.files.is_file(file) {
+        fail SectionError { message: "no Section ${learning.json.Value.Str(id.clone()).to_repr()} in ${library_dir(path)}" }
+    }
+    let s = read(file)?
+    let chosen = s.clone()
+    chosen.set("id", .Str(id.clone()))
+    learning.files.replace(path, learning.files.with_suffix(path, ".tmp"), "${chosen.indented()}\n")?
+    load(path)?
+}
+
+/// The Section's sound as saved now: the library's file wins over the copy made when it was picked.
+pub fn sound(s: Section, path: str) -> learning.json.Value needs { std.sys.Fs } {
+    let from = s.clone()
+    if s.id is .Some(id) && from_library(id, path) is .Some(fresh) { from = fresh.clone() }
+    let out = learning.json.dict()
+    if from.sound is .Some(x) { out.set("sound", x.clone()) }
+    if from.pitch_st is .Some(p) { out.set("pitch_st", learning.json.int_of(p)) }
+    out
+}

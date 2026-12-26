@@ -1,0 +1,126 @@
+/// A pedalboard knob turned live: turns.py's numbers and words, and the messages that make a turn heard. The knobs
+/// themselves are presets.knob_list. Writing tone.csv, HISTORY and the live preset file is the caller's.
+namespace applogic.turns
+
+const HOW_RELOAD: str = "reload"
+
+/// What a dial needs to turn a knob: where it is, its range, one wheel notch, and the dial's scale:
+/// 0 to 10 is (v - lo) * dial. `how` is "reload" when a turn is heard only once the preset loads again. `shipped` is
+/// the preset's committed value, where the dial's mark sits.
+@derive(Eq, std.Json)
+pub struct Live { knob: str, v: f64, lo: f64, hi: f64, step: f64, dial: f64, unit: str, how: str, shipped: Option<f64> = .None }
+
+/// A knob's committed value.
+@derive(std.Json)
+pub struct Shipped { knob: str, v: f64 }
+
+/// "reload" for a knob inside TONE3000, "cc" for one a message turns, none for a name that is no knob.
+pub fn how(knob: str) -> Option<str> {
+    let c = column(knob)?
+    .Some(if c.role == "fx" || c.role == "daw" { "cc" } else { HOW_RELOAD })
+}
+
+priv fn column(knob: str) -> Option<presets.Column> {
+    for k in presets.knob_list() {
+        if k.name == knob {
+            let cols = presets.columns()
+            return .Some(cols[presets.column_at(cols, k.column)?].clone())
+        }
+    }
+    .None
+}
+
+pub fn is_fx(knob: str) -> bool { if column(knob) is .Some(c) { c.role == "fx" } else { false } }
+
+/// The live side of a knob at `v`. `dial` none spreads the whole range over the dial.
+pub fn spec(knob: str, v: f64, dial: Option<f64>) -> Option<Live> {
+    let c = column(knob)?
+    let step = 0.0
+    for k in presets.knob_list() { if k.name == knob { step = k.step } }
+    let lo = c.lo.f()
+    let hi = c.hi.f()
+    let unit = if c.unit == "0-1" { "%" } else if c.unit.starts_with("0-") { "" } else { c.unit.clone() }
+    .Some(Live { knob: knob.clone(), v, lo, hi, step, dial: dial ?? (10.0 / (hi - lo)), unit, how: how(knob)? })
+}
+
+priv fn short(x: f64, digits: u64) -> str { applogic.num.general(applogic.num.round_to(x, digits)) }
+
+/// A knob's value as the pedalboard reads it: 12%, 7 kHz, 380 ms.
+pub fn say(knob: str, v: Option<f64>) -> str {
+    let .Some(x) = v else { return "?" }
+    let .Some(c) = column(knob) else { return "?" }
+    match c.unit {
+        "0-1" => "${short(x * 100.0, 1)}%",
+        "Hz" => if x >= 1000.0 { "${short(x / 1000.0, 2)} kHz" } else { "${short(x, 0)} Hz" },
+        "ms" => "${short(x, 2)} ms",
+        "dB" => "${short(x, 2)} dB",
+        _ => short(x, 3),
+    }
+}
+
+/// What HISTORY and the toasts call a knob.
+pub fn label(knob: str) -> str {
+    match knob {
+        "delay.db" => "Delay LEVEL", "delay.time" => "Delay TIME", "delay.feedback" => "Delay FDBK",
+        "reverb.db" => "Reverb LEVEL", "double.db" => "Double LEVEL", "mod.mix" => "Chorus MIX",
+        "lead.db" => "Lead LEVEL", "lead.delay" => "Lead delay LEVEL", "delay.mix" => "Delay MIX",
+        "delay2.mix" => "Delay 2 MIX", "room.mix" => "Room MIX", "hicut.freq" => "High Cut FREQ",
+        _ => "",
+    }
+}
+
+/// The MIX knob of a delay or a room, by its block's role.
+pub fn mix_knob(role: str) -> str { match role { "echo" => "delay.mix", "echo2" => "delay2.mix", _ => "room.mix" } }
+
+/// Do the pedalboard's knobs drive this block? Delays, but not the level lift, and rooms.
+pub fn adjustable(j: presets.Json, block: u64) -> bool {
+    let role = j.text(block, "role")
+    let kind = j.text(block, "type")
+    if role == "echo" || role == "echo2" { return kind == "echo" && !(j.number(block, "wet_db", .F(0.0)).f() <= -60.0) }
+    role == "ambience" && kind == "ir"
+}
+
+priv fn hicut(channel: u64, hz: f64) -> Vec<presets.Midi> {
+    let out: Vec<presets.Midi> = []
+    for c in pedal.hicut_ccs(channel, hz) { out.push(.Cc { ch: 0, a: c.cc.to_i64(), b: c.value.to_i64() }) }
+    out
+}
+
+/// A knob's CCs once it's set: the High Cut's for the instance on `channel`, or the effects section's.
+pub fn cc_messages(mut j: presets.Json, rig: u64, knob: str, channel: u64, state: presets.Lamps) -> Vec<presets.Midi> {
+    let .Some(c) = column(knob) else { return [] }
+    if c.role == "fx" {
+        let .Some(fx) = section(j, rig) else { return [] }
+        return presets.set_messages(mut j, fx, c.field, state)
+    }
+    if knob != "hicut.freq" { return [] }
+    let .Some(hz) = presets.knob_value(mut j, rig, knob) else { return [] }
+    hicut(channel, hz)
+}
+
+/// Every effects knob the preset has, as it is now: for a change that didn't name one.
+pub fn fx_messages(mut j: presets.Json, rig: u64, state: presets.Lamps) -> Vec<presets.Midi> {
+    let out: Vec<presets.Midi> = []
+    for k in presets.knob_list() {
+        if !is_fx(k.name) || presets.knob_value(mut j, rig, k.name).is_none() { continue }
+        for m in cc_messages(mut j, rig, k.name, 0, state) { out.push(m) }
+    }
+    out
+}
+
+/// What makes `v` heard while an effects knob or the High Cut still turns, with nothing kept. Empty for a mix inside
+/// TONE3000, which is heard at the release.
+pub fn preview_messages(mut j: presets.Json, rig: u64, knob: str, v: f64, channel: u64, state: presets.Lamps) -> Vec<presets.Midi> {
+    let .Some(c) = column(knob) else { return [] }
+    let to = presets.clamp_knob(knob, v)
+    if c.role == "fx" {
+        let .Some(fx) = section(j, rig) else { return [] }
+        return presets.preview_messages(mut j, fx, c.field, .F(to.f()), state)
+    }
+    if knob == "hicut.freq" { hicut(channel, to.f()) } else { [] }
+}
+
+priv fn section(j: presets.Json, rig: u64) -> Option<u64> {
+    let fx = j.get(rig, "fx")?
+    if j.truth(fx) { .Some(fx) } else { .None }
+}

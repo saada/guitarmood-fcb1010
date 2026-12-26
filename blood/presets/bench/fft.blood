@@ -1,0 +1,148 @@
+/// A Fourier transform in double precision, for measuring: any power of two, and any other length through one.
+namespace presets.bench
+
+/// A signal's or a spectrum's complex numbers, real and imaginary parts apart.
+pub struct Wave { re: Vec<f64>, im: Vec<f64> }
+
+pub fn zeros(n: u64) -> Vec<f64> { Vec.filled<f64>(n, 0.0) }
+
+/// The turns of a transform of n points, each worked out by itself so that no error builds up.
+pub struct Turns { n: u64, cos: Vec<f64>, sin: Vec<f64> }
+
+pub fn Turns.of(n: u64) -> Turns {
+    assert n > 0 && n & (n - 1) == 0
+    let t = Turns { n, cos: [], sin: [] }
+    for k in 0..n / 2 {
+        let a = std.f64.TAU * k.to_f64() / n.to_f64()
+        t.cos.push(std.f64.cos(a))
+        t.sin.push(-std.f64.sin(a))
+    }
+    t
+}
+
+/// In place. Going back isn't divided by n.
+@overflow(wrap)
+pub fn transform(t: Turns, mut w: Wave, back: bool) {
+    let n = t.n
+    assert w.re.len() == n && w.im.len() == n
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n / 2
+        while j & bit != 0 {
+            j = j ^ bit
+            bit = bit / 2
+        }
+        j = j | bit
+        if i < j {
+            let a = w.re[i]
+            w.re[i] = w.re[j]
+            w.re[j] = a
+            let b = w.im[i]
+            w.im[i] = w.im[j]
+            w.im[j] = b
+        }
+    }
+    let side = if back { -1.0 } else { 1.0 }
+    let half: u64 = 1
+    while half < n {
+        let step = n / (2 * half)
+        let at: u64 = 0
+        while at < n {
+            for k in 0..half {
+                let c = t.cos[k * step]
+                let s = side * t.sin[k * step]
+                let p = at + k
+                let q = p + half
+                let r = w.re[q] * c - w.im[q] * s
+                let i = w.re[q] * s + w.im[q] * c
+                w.re[q] = w.re[p] - r
+                w.im[q] = w.im[p] - i
+                w.re[p] = w.re[p] + r
+                w.im[p] = w.im[p] + i
+            }
+            at += 2 * half
+        }
+        half = half * 2
+    }
+}
+
+/// `x`, padded with zeros or cut to t.n, transformed. Every bin is there, the mirrored half too.
+pub fn spectrum(t: Turns, x: [f64]) -> Wave {
+    let w = Wave { re: zeros(t.n), im: zeros(t.n) }
+    for i in 0..std.num.min(x.len(), t.n) { w.re[i] = x[i] }
+    transform(t, mut w, false)
+    w
+}
+
+/// Back to the first `keep` samples of a real signal.
+pub fn signal(t: Turns, move w: Wave, keep: u64) -> Vec<f64> {
+    transform(t, mut w, true)
+    let out: Vec<f64> = []
+    for i in 0..std.num.min(keep, t.n) { out.push(w.re[i] / t.n.to_f64()) }
+    out
+}
+
+/// The smallest power of two that's at least n.
+pub fn room(n: u64) -> u64 {
+    let k: u64 = 1
+    while k < n { k = k * 2 }
+    k
+}
+
+/// Each bin of a transform of `x`'s own length times `gain` (a frequency in cycles a sample, 0 to 0.5), and back: by
+/// Bluestein's way through a power of two.
+pub fn filtered(x: [f64], gain: f64 -> f64) -> Vec<f64> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let w = Wave { re: x.to_vec(), im: zeros(n) }
+    let bins = chirped(w, false)
+    for k in 0..n {
+        let g = gain(std.num.min(k, n - k).to_f64() / n.to_f64())
+        bins.re[k] = bins.re[k] * g
+        bins.im[k] = bins.im[k] * g
+    }
+    let back = chirped(bins, true)
+    let out: Vec<f64> = []
+    for v in back.re { out.push(v / n.to_f64()) }
+    out
+}
+
+priv fn chirped(x: Wave, back: bool) -> Wave {
+    let n = x.re.len()
+    let side = if back { 1.0 } else { -1.0 }
+    let cos = zeros(n)
+    let sin = zeros(n)
+    for k in 0..n {
+        let a = std.f64.PI * (k * k % (2 * n)).to_f64() / n.to_f64()
+        cos[k] = std.f64.cos(a)
+        sin[k] = side * std.f64.sin(a)
+    }
+    let t = Turns.of(room(2 * n))
+    let a = Wave { re: zeros(t.n), im: zeros(t.n) }
+    let b = Wave { re: zeros(t.n), im: zeros(t.n) }
+    for k in 0..n {
+        a.re[k] = x.re[k] * cos[k] - x.im[k] * sin[k]
+        a.im[k] = x.re[k] * sin[k] + x.im[k] * cos[k]
+        b.re[k] = cos[k]
+        b.im[k] = -sin[k]
+        if k > 0 {
+            b.re[t.n - k] = cos[k]
+            b.im[t.n - k] = -sin[k]
+        }
+    }
+    transform(t, mut a, false)
+    transform(t, mut b, false)
+    for k in 0..t.n {
+        let r = a.re[k] * b.re[k] - a.im[k] * b.im[k]
+        a.im[k] = a.re[k] * b.im[k] + a.im[k] * b.re[k]
+        a.re[k] = r
+    }
+    transform(t, mut a, true)
+    let out = Wave { re: zeros(n), im: zeros(n) }
+    let m = t.n.to_f64()
+    for k in 0..n {
+        out.re[k] = (a.re[k] * cos[k] - a.im[k] * sin[k]) / m
+        out.im[k] = (a.re[k] * sin[k] + a.im[k] * cos[k]) / m
+    }
+    out
+}

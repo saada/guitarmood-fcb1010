@@ -1,0 +1,91 @@
+/// rigd's tuner, downshifter and onset detector as one library. Each entry is one call for a whole block, because entering
+/// an `@export` costs about 40 cycles (experiments D128). The caller holds the state: ask for its size, hand in that many
+/// zeroed bytes aligned to 8. An entry that returns a number answers 0 after a trap.
+///
+///     cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
+///
+/// rigd loads it when `RIGD_DSP_LIB` names it (rig-host/src/blood.rs). blood/dsp/parity compares it with the Rust in rig-host/src.
+namespace dsp
+
+/// Raise it with every change to an entry's shape.
+priv const ABI: u32 = 2
+
+@export("dsp_abi")
+pub fn abi() -> u32 { ABI }
+
+@export("dsp_tuner_size")
+pub fn tuner_size() -> u64 { std.mem.size_of<Tuner>() }
+
+@export("dsp_tuner_init")
+pub fn tuner_start(mut t: Tuner, sr: f64) -> u32 {
+    provide { M } { tuner_init(mut t, sr) }
+    1
+}
+
+/// Any number of samples. -> the readings written to `out`, plus one. `out` needs room for one per 1024 samples, and one.
+@export("dsp_tuner_feed")
+pub fn tuner(mut t: Tuner, x: [f32], mut out: [Reading]) -> u64 { provide { M } { tuner_feed(mut t, x, mut out) + 1 } }
+
+@export("dsp_shift_size")
+pub fn shift_size() -> u64 { std.mem.size_of<Shift>() }
+
+@export("dsp_shift_init")
+pub fn shift_start(mut s: Shift) -> u32 {
+    provide { M } { shift_init(mut s) }
+    1
+}
+
+/// From the next block: -12..=-1 semitones, or 0 for the guitar as it is.
+@export("dsp_shift_set")
+pub fn shift_to(mut s: Shift, st: i32) -> u32 {
+    provide { M } { shift_set(mut s, st) }
+    1
+}
+
+/// In place, up to 8192 frames.
+@export("dsp_shift_process")
+pub fn shift(mut s: Shift, mut l: [f32], mut r: [f32]) -> u32 {
+    provide { M } { shift_run(mut s, mut l, mut r) }
+    1
+}
+
+@export("dsp_detect_size")
+pub fn detect_size() -> u64 { std.mem.size_of<Detector>() }
+
+@export("dsp_detect_init")
+pub fn detect_start(mut d: Detector, sr: f64, speed: f64) -> u32 {
+    provide { M } { detect_init(mut d, sr, speed) }
+    1
+}
+
+@export("dsp_detect_speed")
+pub fn detect_at(mut d: Detector, speed: f64) -> u32 {
+    detect_speed(mut d, speed)
+    1
+}
+
+/// Up to 8192 samples, the first of them number `start`: one that isn't the next expected starts the detector again.
+/// -> the onsets written to `out` (room for 256 is always enough), plus one.
+@export("dsp_detect_feed")
+pub fn detect(mut d: Detector, start: i64, x: [f32], mut out: [Onset]) -> u64 {
+    provide { M } { detect_feed(mut d, start, x, mut out) + 1 }
+}
+
+/// For the tests of rigd's way out: the next call traps.
+@export("dsp_shift_trip")
+pub fn shift_trip(mut s: Shift) -> u32 {
+    s.trip = 1
+    1
+}
+
+@export("dsp_tuner_trip")
+pub fn tuner_trip(mut t: Tuner) -> u32 {
+    t.trip = 1
+    1
+}
+
+@export("dsp_detect_trip")
+pub fn detect_trip(mut d: Detector) -> u32 {
+    d.trip = 1
+    1
+}

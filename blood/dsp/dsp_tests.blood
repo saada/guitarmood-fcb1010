@@ -1,0 +1,135 @@
+/// Against numbers the Rust printed (`dsp-parity golden`, blood/dsp/parity), on four made-up notes.
+namespace dsp
+
+/// Four strings of 400, 583, 292 and 218 samples a turn, a quarter of a second each (the harness's `golden`).
+@overflow(wrap)
+priv fn notes() -> Vec<f32> {
+    let x: Vec<f32> = Vec.filled(60000, 0.0)
+    let seed: u64 = 7
+    let at: u64 = 6000
+    for p in [400u64, 583, 292, 218] {
+        let line: Vec<f32> = []
+        for _ in 0..p {
+            seed = seed * 6364136223846793005 + 1442695040888963407
+            line.push(((seed >> 33).to_f64() / 2147483648.0).to_f32() - 0.5)
+        }
+        for v in mut line { v = v * 0.8 }
+        for i in 0..12000u64 {
+            let v = line[i % p]
+            line[i % p] = 0.498 * (v + line[(i + 1) % p])
+            x[at + i] += v
+        }
+        at += 12000
+    }
+    x
+}
+
+priv fn no_plan() -> Plan { Plan { cos: [0.0; 8192], sin: [0.0; 8192], back: [0; 4096] } }
+
+priv fn no_work() -> Work { Work { re: [0.0; 4097], im: [0.0; 4097] } }
+
+priv fn no_yin() -> Yin { Yin { a: no_work(), b: no_work(), sq: [0.0; 8193], dn: [0.0; 4096] } }
+
+priv fn no_spectra() -> Spectra { Spectra { n: 0, now: 0, hops: 0, win: [0.0; 8192], slot: [no_work(), no_work()] } }
+
+priv fn no_fade() -> Fade { Fade { on: 0, to: 0.0, at: 0.0, step: 0.0, ncc: 0.0 } }
+
+priv fn no_cells() -> Cells { Cells { sum: 0.0, n: 0, cells: [0.0; 128] } }
+
+priv fn no_shift() -> Shift {
+    let picks = Picks {
+        z: [0.0; 4], bright: no_cells(), fresh: no_cells(), coef: [0.0; 32], learned: 0, fill: 0, last: 0
+        hann: [0.0; 2048], seg: [0.0; 2048]
+    }
+    Shift {
+        left: [0.0; 16384], right: [0.0; 16384], control: [0.0; 32768], now: 0, picks, attacks: [0; 64], semitones: 0, trip: 0
+        on: 0, ratio: 0.0, target: 0.0, tap: 0.0, fade: no_fade(), attack: no_fade(), wet: 0.0, look: 0
+    }
+}
+
+priv fn shifted(x: [f32], st: i32, block: u64) -> Vec<f32> needs { M } {
+    let s = no_shift()
+    shift_init(mut s)
+    shift_set(mut s, st)
+    let l: Vec<f32> = []
+    for v in x { l.push(v) }
+    let r = l.clone()
+    let i: u64 = 0
+    while i < x.len() {
+        let end = std.num.min(i + block, x.len())
+        shift_run(mut s, mut l.items.slice_mut(i, end), mut r.items.slice_mut(i, end))
+        i = end
+    }
+    l
+}
+
+test "four semitones down is the Rust shifter's sound, to the bit" {
+    provide { M } {
+        let hash: u64 = 0xcbf29ce484222325
+        for v in shifted(notes(), -4, 512) { hash = (hash ^ v.to_bits().to_u64()).wrapping_mul(0x100000001b3) }
+        assert hash == 0xb1d2342d272ffcba
+    }
+}
+
+test "no shift is the guitar itself" {
+    provide { M } {
+        let x = notes()
+        assert shifted(x, 0, 512) == x
+    }
+}
+
+test "the tuner reads what the Rust one reads" {
+    provide { M } {
+        let t = Tuner {
+            sr: 0.0, trip: 0, fill: 0, buf: [0.0; 8192], next: [0.0; 1024], sq: [0.0; 2048], plan: no_plan(), yin: no_yin()
+            short: no_spectra(), long: no_spectra()
+        }
+        tuner_init(mut t, 48000.0)
+        let out: Vec<Reading> = Vec.filled(60, Reading { hz: 0.0, db: 0.0 })
+        assert tuner_feed(mut t, notes(), mut out) == 58
+        let want: Vec<(u64, f64, f64)> = [
+            (10, 120.14854458652432, -21.04175965661635), (16, 120.15021034028703, -24.198372599071423),
+            (28, 82.40333342802376, -21.577786386564604), (40, 164.6654588445835, -24.59853629384301),
+            (50, 220.68976465059833, -23.775637480075652),
+        ]
+        for w in want {
+            assert (out[w.0].hz - w.1).abs() < 1e-6
+            assert out[w.0].db == w.2
+        }
+        assert out[2].hz == 0.0
+    }
+}
+
+test "every note is an onset, with the Rust detector's pitch, level and strength" {
+    provide { M } {
+        let none = Onset { i: 0, read: 0, midi: 0.0, db: 0.0, env: 0.0 }
+        let d = Detector {
+            sr: 0.0, trip: 0, pre_avg: 0, post_avg: 0, after: 0, norm_n: 0, loud_n: 0, wait: 0, pre_max: 0, plan: no_plan(), yin: no_yin()
+            first: [0; 128], width: [0; 128], start: [0; 128], weights: [0.0; 2304], win: [0.0; 2048], frame: [0.0; 2048]
+            work: no_work(), power: [0.0; 1025], batch: [0.0; 4352], batch_rms: [0.0; 34], prev: [0.0; 128], has_prev: 0
+            diff: [0.0; 128], tape: [0.0; 262144], base: 0, processed: 0, k: 0, origin: 0, flux: [0.0; 8192], level: [0.0; 1024]
+            kept: 0, loud: [Loud { k: 0, db: 0.0 }; 16384], loud_a: 0, loud_z: 0, scale: 0.0, scale_at: 0, top: 0.0
+            last_peak: 0, next_pick: 0, waiting: [none; 256], waits: 0, sorted: [0.0; 8192], vals: [0.0; 256], ywin: [0.0; 8192]
+        }
+        detect_init(mut d, 48000.0, 1.0)
+        let x = notes()
+        let got: Vec<Onset> = []
+        let out: Vec<Onset> = Vec.filled(256, none)
+        let i: u64 = 0
+        while i < x.len() {
+            let end = std.num.min(i + 512, x.len())
+            for k in 0..detect_feed(mut d, i.to_i64(), x.view_of()[i..end], mut out) { got.push(out[k]) }
+            i = end
+        }
+        let want: Vec<(i64, f64, f64, f64)> = [
+            (6235, 46.53, -16.2, 1.566), (18779, 40.0, -15.1, 0.142), (30811, 51.98, -17.0, 0.247), (42587, 57.05, -17.4, 1.237),
+            (54619, 85.12, -25.8, 0.762),
+        ]
+        assert got.len() == want.len()
+        for k in 0..want.len() {
+            let w = want[k]
+            assert got[k].read == 1 && got[k].i == w.0
+            assert got[k].midi == w.1 && got[k].db == w.2 && got[k].env == w.3
+        }
+    }
+}

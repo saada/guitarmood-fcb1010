@@ -1,0 +1,500 @@
+/// Runs the golden cases (blood/golden/presets/FORMAT.md) through the port and prints every mismatch.
+///
+///     cd blood && blood run presets.golden.main -- golden/presets/t3kb.json ...
+namespace presets.golden
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+pub fn check(mut t: Tally, got: str, want: str, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if got != want {
+        t.wrong += 1
+        if t.wrong <= 40 { std.sys.Stdio.write_out("MISMATCH $what\n  got  ${clip(got, want)}\n  want ${clip(want, got)}\n")? }
+    }
+}
+
+/// `a` around the first place it differs from `b`.
+priv fn clip(a: str, b: str) -> str {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a.byte(i) == b.byte(i) { i += 1 }
+    let from = a.floor_char_boundary(if i > 60 { i - 60 } else { 0 })
+    let to = a.floor_char_boundary(std.num.min(a.len(), i + 120))
+    "at $i: ${a[from..to]}"
+}
+
+priv fn t3kb(j: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in j.kids(j.get(root, "trees") ?? 0) {
+        let want = j.dumps(j.get(c, "tree") ?? 0, presets.Style {})
+        for name in ["t3kb", "preset"] {
+            let hex = j.text(c, name)
+            let got = try { tree_text(presets.load_t3kb(unhex(hex))?) } catch { presets.BadPreset { at, why } => "refused at $at: $why" }
+            check(mut t, got, want, "$name read")?
+        }
+        let node = node_of(j, j.get(c, "tree") ?? 0)
+        check(mut t, hex_of(presets.dump_t3kb(node)), j.text(c, "t3kb"), "t3kb written")?
+        check(mut t, hex_of(presets.dump_preset(node)), j.text(c, "preset"), "preset written")?
+    }
+    for b in j.kids(j.get(root, "broken") ?? 0) {
+        let got = try { tree_text(presets.load_t3kb(unhex(j.cells[b].s))?) } catch { presets.BadPreset { .. } => "refused" }
+        check(mut t, got, "refused", "broken ${j.cells[b].s}")?
+    }
+    for c in members(j, root, "cints") {
+        let p = j.kids(c)
+        let v = j.cells[p[0]].i
+        check(mut t, hex_of(presets.cint_bytes(v)), j.cells[p[1]].s, "compressed $v")?
+        let back = try { "${presets.cint_of(unhex(j.cells[p[1]].s))?}" } catch { presets.BadPreset { why, .. } => why.clone() }
+        check(mut t, back, "$v", "compressed $v read")?
+    }
+    for c in members(j, root, "odd") {
+        let p = j.kids(c)
+        let got = try { tree_text(presets.load_t3kb(unhex(j.cells[p[0]].s))?) } catch { presets.BadPreset { at, why } => "refused at $at: $why" }
+        check(mut t, got, j.dumps(p[1], presets.Style {}), "negative counts")?
+    }
+    for c in members(j, root, "base64") {
+        let p = j.kids(c)
+        check(mut t, presets.juce_b64encode(unhex(j.cells[p[0]].s)), j.cells[p[1]].s, "base64")?
+        check(mut t, hex_of(presets.juce_b64decode(j.cells[p[1]].s) catch { _ => [] }), j.cells[p[0]].s, "base64 back")?
+    }
+    for c in members(j, root, "decoded") {
+        let p = j.kids(c)
+        check(mut t, hex_of(presets.juce_b64decode(j.cells[p[0]].s) catch { _ => [] }), j.cells[p[1]].s, "base64 of ${j.cells[p[0]].s}")?
+    }
+    for c in members(j, root, "headers") {
+        let p = j.kids(c)
+        let got = try { presets.preset_header(unhex(j.cells[p[0]].s), "the-file")? } catch { presets.BadPreset { why, .. } => presets.Listed { id: why.clone(), name: "" } }
+        check(mut t, "${got.id}|${got.name}", "${j.cells[p[1]].s}|${j.cells[p[2]].s}", "header")?
+    }
+    for row in j.kids(j.get(root, "floats") ?? 0) {
+        let r = j.kids(row)
+        let x = std.f64.from_bits(bits(unhex(j.cells[r[1]].s)))
+        let name = j.cells[r[2]].s
+        check(mut t, presets.repr(x), name, "repr")?
+        check(mut t, presets.general(x), j.cells[r[3]].s, "general $name")?
+        check(mut t, presets.format_number(.F(x)), j.cells[r[10]].s, "format_number $name")?
+        let places: Vec<u64> = [0, 1, 2, 3, 4, 6]
+        for k in 0..places.len() {
+            check(mut t, presets.repr(presets.round_to(x, places[k])), j.cells[r[4 + k]].s, "round $name to ${places[k]}")?
+        }
+    }
+}
+
+priv fn bits(b: Vec<u8>) -> u64 {
+    let v: u64 = 0
+    for x in b { v = (v << 8) | x.to_u64() }
+    v
+}
+
+priv fn nibble(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
+
+pub fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() / 2 { out.push(nibble(s.byte(2 * i)) * 16 + nibble(s.byte(2 * i + 1))) }
+    out
+}
+
+pub fn hex_of(b: Vec<u8>) -> str {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity<u8>(b.len() * 2)
+    for x in b {
+        out.push(digits[(x >> 4).to_u64()])
+        out.push(digits[(x & 15).to_u64()])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// A tree as the golden file writes it: [type, [[name, value type, value]], [children]].
+pub fn tree_text(n: presets.Node) -> str {
+    let j = presets.Json.new()
+    let v = tree_json(mut j, n)
+    j.dumps(v, presets.Style {})
+}
+
+priv fn tree_json(mut j: presets.Json, n: presets.Node) -> u64 {
+    let props: Vec<u64> = []
+    for p in n.props {
+        let name = j.str(p.name)
+        let pair = match p.value {
+            .Void => ("void", j.null()),
+            .Undef => ("undef", j.null()),
+            .Int(x) => ("int", j.num(.I(x.to_i64()))),
+            .Int64(x) => ("int64", j.num(.I(x))),
+            .Bool(x) => ("bool", j.bool(x)),
+            .Double(x) => ("double", j.float(x)),
+            .Str(s) => ("str", j.str(s)),
+            .Bin(b) => ("bin", j.str(hex_of(b))),
+        }
+        let kind = j.str(pair.0)
+        props.push(j.list([name, kind, pair.1]))
+    }
+    let kids: Vec<u64> = []
+    for c in n.children { kids.push(tree_json(mut j, c)) }
+    let kind = j.str(n.kind)
+    let p = j.list(props)
+    let k = j.list(kids)
+    j.list([kind, p, k])
+}
+
+priv fn node_of(j: presets.Json, v: u64) -> presets.Node {
+    let at = j.kids(v)
+    let n = presets.Node.new(j.cells[at[0]].s)
+    for p in j.kids(at[1]) {
+        let f = j.kids(p)
+        let x = j.cells[f[2]].clone()
+        let kind = j.cells[f[1]].s
+        n.set(j.cells[f[0]].s, if kind == "void" { .Void } else if kind == "undef" { .Undef }
+            else if kind == "int" { .Int(x.i.to_i32()) } else if kind == "int64" { .Int64(x.i) }
+            else if kind == "bool" { .Bool(x.i != 0) } else if kind == "double" { .Double(x.f) }
+            else if kind == "str" { .Str(x.s.clone()) } else { .Bin(unhex(x.s)) })
+    }
+    for c in j.kids(at[2]) { n.children.push(node_of(j, c)) }
+    n
+}
+
+priv fn no_echo(_j: presets.Json, _b: u64, _level: f64) -> Option<f64> { .None }
+
+priv fn members(g: presets.Json, c: u64, key: str) -> Vec<u64> {
+    let .Some(v) = g.get(c, key) else { return [] }
+    g.kids(v)
+}
+
+/// One value's text, or its CRC when the golden file holds only that.
+priv fn same(mut t: Tally, got: str, j: presets.Json, v: u64, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if j.is_str(v) { check(mut t, got, j.cells[v].s, what) ? }
+    else { check(mut t, "crc ${std.hash.crc32(std.bytes.of_str(got))}", "crc ${j.cells[v].i}", what)? }
+}
+
+priv fn layout_text(b: presets.Board) -> str {
+    let out = ""
+    for r in b.banks {
+        out.push("${r.bank}:")
+        for c in r.ccs { out.push("$c,") }
+    }
+    for s in b.songs { out.push(" ${s.bank}:${s.pc}") }
+    out
+}
+
+/// The pedal's layout, and the delay switch's controller.
+priv fn board_of(g: presets.Json, root: u64) -> (presets.Board, i64) {
+    let out = presets.Board { banks: [], songs: [] }
+    let .Some(b) = g.get(root, "board") else { return (out, 0) }
+    for r in members(g, b, "banks") {
+        let p = g.kids(r)
+        let ccs: Vec<i64> = []
+        for c in g.kids(p[1]) { ccs.push(g.cells[c].i) }
+        out.banks.push(presets.BankRow { bank: g.cells[p[0]].i, ccs })
+    }
+    for r in members(g, b, "songs") {
+        let p = g.kids(r)
+        out.songs.push(presets.SongSpot { bank: g.cells[p[0]].i, pc: g.cells[p[1]].i })
+    }
+    (out, g.number(b, "delay_cc", .I(0)).f().to_i64())
+}
+
+priv fn files_of(g: presets.Json, set: u64) -> Vec<presets.RigFile> {
+    let out: Vec<presets.RigFile> = []
+    for f in g.kids(set) { out.push(presets.RigFile { name: g.text(f, "name"), text: g.text(f, "text") }) }
+    out
+}
+
+/// A tune worked out and written, as the golden file says it: row, cells, reach, notes, then the csv's CRC.
+priv fn tuned(target: str, word: str, times: i64, csv: str, files: Vec<presets.RigFile>, vocab: presets.Vocab) -> str {
+    let after = ""
+    let said = ""
+    try {
+        let u = presets.tune_cells(target, word, times, csv, files, vocab, no_echo)?
+        after = presets.tuned_text(csv, u)
+        let o = presets.Json.new()
+        let cells = o.obj()
+        for e in u.cells { o.set_str(cells, e.col, e.text) }
+        said = "${u.key} ${o.dumps(cells, presets.Style {})} ${std.text.join(u.names, "|")} ${std.text.join(u.notes, "|")}"
+    } catch {
+        presets.TuneError { why } => return why.clone(),
+        presets.ToneError { errors } => return std.text.join(errors, "\n"),
+        std.json.Bad { .. } => return "bad json",
+        std.Malformed { .. } => return "not a number",
+    }
+    let stems: Vec<str> = []
+    for f in files { stems.push(presets.stem_of(f.name)) }
+    let j = presets.Json.new()
+    try { let _ = presets.load_rigs(mut j, files, presets.tone_sheet(after, stems, "tone.csv"), no_echo)? } catch {
+        presets.ToneError { errors } => return "tune left tone.csv unchanged:\n${std.text.join(errors, "\n")}",
+        std.json.Bad { .. } => return "bad json",
+    }
+    "$said ${std.hash.crc32(std.bytes.of_str(after))}"
+}
+
+priv fn tunes(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let vocab = presets.read_vocab(g.text(root, "vocab_csv"), "vocab.csv")
+    let sets = members(g, root, "file_sets")
+    for c in members(g, root, "tunes") {
+        let csv = if g.has(c, "csv") { g.text(c, "csv") } else { g.text(root, "tone_csv") }
+        let files = files_of(g, sets[g.number(c, "files", .I(0)).f().to_u64()])
+        let got = tuned(g.text(c, "target"), g.text(c, "word"), g.number(c, "times", .I(1)).f().to_i64(), csv, files, vocab)
+        let want = if g.has(c, "refused") { g.text(c, "refused") } else {
+            "${g.text(c, "key")} ${g.dumps(g.get(c, "cells") ?? 0, presets.Style {})} ${lines_of(g, g.get(c, "names") ?? 0).replace("\n", "|")} ${lines_of(g, g.get(c, "notes") ?? 0).replace("\n", "|")} ${g.number(c, "after", .I(0)).f().to_u64()}"
+        }
+        check(mut t, got, want, "tune ${g.text(c, "target")} ${g.text(c, "word")}")?
+    }
+    let cols = presets.columns()
+    for c in members(g, root, "vocabs") {
+        let p = g.kids(c)
+        let v = presets.read_vocab(g.cells[p[0]].s, "vocab.csv")
+        let o = presets.Json.new()
+        let words: Vec<u64> = []
+        for w in v.words {
+            let moves: Vec<u64> = []
+            for m in w.moves {
+                let a = o.str(cols[m.col].name)
+                let b = o.float(m.step)
+                moves.push(o.list([a, b]))
+            }
+            let a = o.str(w.name)
+            let b = o.list(moves)
+            let d = o.str(w.why)
+            words.push(o.list([a, b, d]))
+        }
+        let all = o.list(words)
+        check(mut t, "${o.dumps(all, presets.Style {})} ${std.text.join(v.errors, "\n")}", "${g.dumps(p[1], presets.Style {})} ${lines_of(g, p[2])}", "vocabulary")?
+    }
+}
+
+priv fn checks(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n: u64 = 0
+    for c in members(g, root, "rigs") {
+        n += 1
+        let p = g.kids(c)
+        let j = g.clone()
+        let got = presets.validate(mut j, p[0], "/home/me", { f => f.ends_with("here.wav") })
+        check(mut t, std.text.join(got, "\n"), lines_of(g, p[1]), "preset $n checked")?
+    }
+    for c in members(g, root, "lines") {
+        let p = g.kids(c)
+        check(mut t, presets.record_line(g, p[0]), g.cells[p[1]].s, "record line")?
+    }
+    for c in members(g, root, "adopted") {
+        let p = g.kids(c)
+        check(mut t, midi(presets.adopted(g, p[0])), g.cells[p[1]].s, "adopted")?
+    }
+}
+
+priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let sets = g.kids(g.get(root, "file_sets") ?? 0)
+    for c in g.kids(g.get(root, "sheets") ?? 0) {
+        let what = g.text(c, "name")
+        let set = g.kids(sets[g.number(c, "files", .I(0)).f().to_u64()])
+        let files: Vec<presets.RigFile> = []
+        let stems: Vec<str> = []
+        for f in set {
+            let name = g.text(f, "name")
+            stems.push(presets.stem_of(name))
+            files.push(presets.RigFile { name, text: g.text(f, "text") })
+        }
+        let csv = g.text(c, "csv")
+        if csv.is_empty() { csv = g.text(root, "tone_csv") }
+        for e in members(g, c, "edits") {
+            let p = g.kids(e)
+            csv = presets.cells_text(csv, g.cells[p[0]].s, [presets.CellEdit { col: g.cells[p[1]].s.clone(), text: g.cells[p[2]].s.clone() }]) catch { presets.NoColumn { name } => "no column $name" }
+        }
+        if g.get(c, "edited") is .Some(want) { same(mut t, csv, g, want, "$what: csv")? }
+        let sheet = presets.tone_sheet(csv, stems, "tone.csv")
+        let j = presets.Json.new()
+        let rigs: Vec<u64> = []
+        let failed = ""
+        try { rigs = presets.load_rigs(mut j, files, sheet, no_echo)? } catch {
+            presets.ToneError { errors } => { failed = "ERRORS ${std.text.join(errors, "\n")}" }
+            _ => ?
+        }
+        let want = members(g, c, "rigs")
+        if !failed.is_empty() || g.has(c, "errors") {
+            check(mut t, failed, g.text(c, "errors"), "$what: errors")?
+            continue
+        }
+        check(mut t, "${rigs.len()} rigs", "${want.len()} rigs", what)?
+        for i in 0..std.num.min(rigs.len(), want.len()) {
+            let w = g.kids(want[i])
+            let r = rigs[i]
+            let name = "$what: ${j.text(r, "name")}"
+            same(mut t, j.dumps(r, presets.Style {}), g, w[0], "$name resolved")?
+            let settings = presets.tone_settings(mut j, r)
+            same(mut t, j.dumps(settings, presets.Style {}), g, w[1], "$name settings")?
+            let params = presets.preset_params(mut j, r)
+            same(mut t, j.dumps(params, presets.Style {}), g, w[2], "$name params")?
+            let a = presets.file_pitch(j, params, false)
+            let b = presets.file_pitch(j, params, true)
+            check(mut t, "${presets.repr(a.enabled)} ${presets.repr(a.semitones)} ${presets.repr(b.enabled)} ${presets.repr(b.semitones)}", g.cells[w[3]].s, "$name pitch")?
+            let knobs = j.obj()
+            for k in presets.knob_list() { if presets.knob_value(mut j, r, k.name) is .Some(v) { j.set_num(knobs, k.name, .F(v)) } }
+            same(mut t, j.dumps(knobs, presets.Style {}), g, w[4], "$name knobs")?
+        }
+        let board = board_of(g, root)
+        check(mut t, "${layout_text(presets.layout_board())} ${presets.DELAY_CC}", "${layout_text(board.0)} ${board.1}", "the layout built in")?
+        let pedal = presets.pedal_presets(mut j, rigs, board.0, board.1)
+        let wp = members(g, c, "pedal")
+        for i in 0..std.num.min(wp.len(), pedal.len()) {
+            let p = pedal[i].clone()
+            let o = presets.Json.new()
+            let row: Vec<u64> = [o.num(.I(p.pc))]
+            let both: Vec<u64> = []
+            for l in p.scenes {
+                let a = o.bool(l.delay)
+                let b = o.bool(l.modulation)
+                both.push(o.list([a, b]))
+            }
+            row.push(o.list(both))
+            row.push(o.bool(p.boost))
+            let old: Vec<u64> = []
+            if p.legacy is .Some(l) { for x in [l.lead, l.delay, l.modulation] { old.push(o.num(.I(x))) } }
+            row.push(o.list(old))
+            let all = o.list(row)
+            check(mut t, o.dumps(all, presets.Style {}), g.dumps(wp[i], presets.Style {}), "$what: pedal")?
+        }
+        for q in members(g, c, "reach") {
+            let p = g.kids(q)
+            check(mut t, std.text.join(presets.affected(j, rigs, sheet, g.cells[p[0]].s), "|"), g.cells[p[1]].s, "$what: reach of ${g.cells[p[0]].s}")?
+        }
+        for q in members(g, c, "turns") {
+            let p = g.kids(q)
+            let knob = g.cells[p[1]].s
+            for f in files {
+                if f.name != "${g.cells[p[0]].s}.json" { continue }
+                let cell = try { presets.cell_for(mut j, f, knob, g.n(p[2]).f(), sheet, no_echo)? } catch { _ => .None }
+                check(mut t, match cell { .Some(n) => "${n.repr()} ${presets.knob_text(n)}", .None => "none" }, g.cells[p[3]].s, "$what: ${f.name} $knob to ${g.n(p[2]).f()}")?
+                let d = try { presets.knob_default(mut j, f, knob, sheet, g.text(root, "tone_csv"), no_echo)? } catch { _ => .None }
+                check(mut t, match d { .Some(x) => presets.repr(x), .None => "None" }, g.cells[p[4]].s, "$what: ${f.name} $knob default")?
+            }
+        }
+    }
+}
+
+priv fn midi(events: Vec<presets.Midi>) -> str {
+    let out: Vec<str> = []
+    for e in events { out.push(match e { .Cc { ch, a, b } => "cc/$ch/$a/$b", .Pc { ch, a } => "pc/$ch/$a" }) }
+    std.text.join(out, " ")
+}
+
+priv fn lines_of(g: presets.Json, v: u64) -> str {
+    let out: Vec<str> = []
+    for x in g.kids(v) { out.push(g.cells[x].s.clone()) }
+    std.text.join(out, "\n")
+}
+
+priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let table = presets.fx_params()
+    let want = members(g, root, "params")
+    check(mut t, "${table.len()} parameters", "${want.len()} parameters", "table")?
+    for i in 0..std.num.min(table.len(), want.len()) {
+        let p = table[i]
+        let kind = match p.kind { .Lin => "lin", .Log => "log", .Switch => "switch", .Choice => "choice", .Ir => "ir" }
+        let w = g.kids(want[i])
+        let got = "${p.name} ${p.cc} $kind ${presets.repr(p.min)} ${presets.repr(p.max)} ${presets.repr(p.default)} ${std.text.join(p.names, ",")}"
+        check(mut t, got, "${g.cells[w[0]].s} ${g.cells[w[1]].i} ${g.cells[w[2]].s} ${g.n(w[3]).repr()} ${g.n(w[4]).repr()} ${g.n(w[5]).repr()} ${g.cells[w[6]].s}", "parameter")?
+    }
+    let n: u64 = 0
+    for c in members(g, root, "fx") {
+        n += 1
+        let j = g.clone()
+        let fx = j.get(c, "fx") ?? 0
+        let both = presets.scenes(mut j, fx)
+        same(mut t, j.dumps(both.rhythm, presets.Style {}), g, g.get(c, "rhythm") ?? 0, "fx $n rhythm")?
+        same(mut t, j.dumps(both.lead, presets.Style {}), g, g.get(c, "lead") ?? 0, "fx $n lead")?
+        let words = members(g, c, "words")
+        check(mut t, presets.describe(j, both.rhythm), g.cells[words[0]].s, "fx $n in words")?
+        check(mut t, presets.describe(j, both.lead), g.cells[words[1]].s, "fx $n lead in words")?
+        let lamps = presets.switch_state(mut j, fx)
+        let wl = members(g, c, "lamps")
+        for i in 0..2u64 {
+            let l = g.kids(wl[i])
+            check(mut t, "${lamps[i].delay} ${lamps[i].modulation}", "${g.truth(l[0])} ${g.truth(l[1])}", "fx $n lamps")?
+        }
+        check(mut t, std.text.join(presets.validate_fx(mut j, fx), "\n"), lines_of(g, g.get(c, "errors") ?? 0), "fx $n mistakes")?
+        for s in members(g, c, "set") {
+            let p = g.kids(s)
+            let state = presets.Lamps { lead: g.truth(p[1]), delay: g.truth(p[2]), modulation: g.truth(p[3]) }
+            check(mut t, midi(presets.set_messages(mut j, fx, g.cells[p[0]].s, state)), g.cells[p[4]].s, "fx $n set ${g.cells[p[0]].s}")?
+        }
+        for s in members(g, c, "turning") {
+            let p = g.kids(s)
+            let state = presets.Lamps { lead: g.truth(p[2]), delay: g.truth(p[3]), modulation: g.truth(p[4]) }
+            check(mut t, midi(presets.preview_messages(mut j, fx, g.cells[p[0]].s, g.n(p[1]), state)), g.cells[p[5]].s, "fx $n turning ${g.cells[p[0]].s}")?
+        }
+    }
+    for w in members(g, root, "wrong") {
+        let j = g.clone()
+        let p = g.kids(w)
+        check(mut t, std.text.join(presets.validate_fx(mut j, p[0]), "\n"), lines_of(g, p[1]), "mistakes in ${g.dumps(p[0], presets.Style {})}")?
+    }
+}
+
+/// How many samples, and the CRC of their bits.
+priv fn sum_text(x: Vec<f64>) -> str {
+    let b = std.bytes.Bytes.with_capacity(x.len() * 8)
+    for v in x { b.push_u64_le(v.to_bits()) }
+    "${x.len()} ${std.hash.crc32(b)}"
+}
+
+priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let catalog: Vec<presets.Capture> = []
+    for c in members(g, root, "captures") {
+        catalog.push(presets.Capture { tone: g.number(c, "tone", .I(0)).f().to_i64(), model: g.number(c, "model", .I(0)).f().to_i64(),
+            record: g.text(c, "record"), data: unhex(g.text(c, "data")) })
+    }
+    let files: Vec<presets.LocalFile> = []
+    for f in members(g, root, "files") {
+        let p = g.kids(f)
+        files.push(presets.LocalFile { path: g.cells[p[0]].s.clone(), data: unhex(g.cells[p[1]].s) })
+    }
+    let shop = presets.Shop { captures: catalog.clone(), files, board: board_of(g, root).0.clone() }
+    for c in members(g, root, "builds") {
+        shop.tails = g.truthy(c, "tails")
+        let what = g.text(c, "name")
+        let j = presets.Json.new()
+        let rig = j.parse(g.text(c, "rig"))?
+        let verb = g.text(c, "verb_csv")
+        if !verb.is_empty() {
+            let sheet = presets.tone_sheet(verb, [presets.stem_of(j.text(rig, "_file"))], "tone.csv")
+            let why = try {
+                presets.apply_tone(mut j, rig, sheet, { x, b, level => presets.echo_scale(x, b, level, catalog) })?
+                ""
+            } catch { presets.ToneError { errors } => std.text.join(errors, "\n") }
+            check(mut t, if why.is_empty() { j.dumps(rig, presets.Style {}) } else { why }, g.text(c, "resolved"), "$what resolved")?
+        }
+        let got = ""
+        let stages: Vec<presets.Stage> = []
+        try {
+            let b = presets.build_preset(mut j, rig, shop, { n => "id$n" })?
+            got = hex_of(presets.dump_preset(b.root))
+            stages = b.stages.clone()
+        } catch { presets.NoBuild { why } => { got = "refused: $why" } }
+        let said: Vec<str> = []
+        for s in stages { said.push("${presets.repr(s.mix)} ${std.text.join(s.labels, "|")} ${sum_text(s.left)} ${sum_text(s.right)}") }
+        let want: Vec<str> = []
+        for s in members(g, c, "stages") { want.push(lines_of(g, s).replace("\n", " ")) }
+        check(mut t, std.text.join(said, "\n"), std.text.join(want, "\n"), "$what tails")?
+        check(mut t, "${got.len()} ${std.hash.crc32(std.bytes.of_str(got))}", g.text(c, "preset"), "$what bytes")?
+        if g.has(c, "bytes") { check(mut t, got, g.text(c, "bytes"), "$what bytes in full")? }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() == 6 && args[0] == "--real" { return real_presets(args.slice(1, 6))? }
+    if args.len() == 2 && args[0] == "--bench" { return bench(args[1])? }
+    let total = Tally {}
+    for path in args {
+        let j = presets.Json.new()
+        let root = j.parse(std.sys.Fs.read_text(path)?)?
+        let t = Tally {}
+        if j.has(root, "builds") { builds(j, root, mut t)? }
+        if j.has(root, "fx") { effects(j, root, mut t)? }
+        if j.has(root, "sheets") {
+            sheets(j, root, mut t)?
+            tunes(j, root, mut t)?
+        }
+        if j.has(root, "lines") { checks(j, root, mut t)? }
+        if j.has(root, "trees") { t3kb(j, root, mut t)? }
+        std.sys.Stdio.write_out("$path: ${t.checked} checks, ${t.wrong} wrong\n")?
+        total.checked += t.checked
+        total.wrong += t.wrong
+    }
+    if total.wrong == 0 && total.checked > 0 { 0 } else { 1 }
+}

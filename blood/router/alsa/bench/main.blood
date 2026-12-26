@@ -1,0 +1,206 @@
+/// Plays the golden trace's presses through the real ALSA client, between two ports made here. No pedal, no rig.
+///
+///     cd blood && blood run router.alsa.bench.main -- golden/router/layout.json golden/router/trace.txt
+namespace router.alsa.bench
+
+const PEDAL: str = "Blood Test Pedal"
+const RIG: str = "Blood Test Rig"
+const RIG_PORT: str = "FCB"
+const OWN: str = "Blood Test Router"
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if same { return }
+    t.wrong += 1
+    if t.wrong <= 20 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+priv fn names() -> router.alsa.Names {
+    router.alsa.Names { own: OWN, pedal: PEDAL, rig: RIG, rig_port: RIG_PORT }
+}
+
+/// The MIDI of a burst, as text: what should reach the rig.
+priv fn midi(burst: Vec<router.Event>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in burst {
+        match e {
+            .Pc { ch, program } => { out.push("pc $ch $program") }
+            .Cc { ch, cc, value } => { out.push("cc $ch $cc $value") }
+            .PitchBend { ch, value } => { out.push("pb $ch $value") }
+            .Cc14 { ch, cc, value } => { out.push("c14 $ch $cc $value") }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Bends and 14-bit CCs arrive as raw events: the type at 0, the channel at 16, the controller at 20, the value at 24.
+priv fn raw_text(raw: Vec<u8>) -> str {
+    let v = raw[24].to_i64() + raw[25].to_i64() * 256 + raw[26].to_i64() * 65536 + raw[27].to_i64() * 16777216
+    if raw[0] == 14 { return "c14 ${raw[16]} ${raw[20]} $v" }
+    if raw[0] == 13 {
+        let signed = if v >= 2147483648 { v - 4294967296 } else { v }
+        return "pb ${raw[16]} ${signed + 8192}"
+    }
+    "raw ${raw[0]} ${raw[16]} ${raw[17]} ${raw[18]}"
+}
+
+/// Everything that has reached the rig's port.
+priv fn arrived(rig: router.alsa.Seq) -> Vec<str> needs { router.alsa.Alsa } fails { router.alsa.AlsaError } {
+    let out: Vec<str> = []
+    let wait: i32 = 20
+    while rig.receive(wait)? is .Some(got) {
+        match got {
+            .Message(e) => { for m in midi([e.clone()]) { out.push(m.clone()) } }
+            .Other(raw) => { out.push(raw_text(raw)) }
+            .Link => {}
+        }
+        wait = 0
+    }
+    out
+}
+
+/// Steps the router until nothing glides. -> what it says it sent.
+priv fn settle(mut c: router.alsa.Client) -> Vec<str> needs { router.alsa.Alsa, std.sys.Clock } fails { router.alsa.AlsaError } {
+    let out: Vec<str> = []
+    loop {
+        for b in c.step()? { for m in midi(b.events) { out.push(m.clone()) } }
+        if !c.translator.gliding() { break }
+    }
+    out
+}
+
+/// Does a second router with the same name refuse to start?
+priv fn refused(json: str) -> bool needs { router.alsa.Alsa } fails { router.alsa.AlsaError, std.json.Bad, std.Malformed, std.Overflow } {
+    try {
+        router.alsa.Client.open(names(), router.Layout.parse(json)?)?.close()
+        false
+    } catch {
+        router.alsa.AlreadyRunning { .. } => true,
+        _ => ?,
+    }
+}
+
+priv fn by_time(a: u64, b: u64) -> Ordering { a.cmp(b) }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails {
+    std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, router.alsa.AlsaError, router.alsa.AlreadyRunning
+} {
+    provide { router.alsa.Alsa } { run(std.os.args())? }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails {
+    std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, router.alsa.AlsaError, router.alsa.AlreadyRunning
+} {
+    let json = std.sys.Fs.read_text(args[0])?
+    let trace = std.sys.Fs.read_text(args[1])?
+    let t = Tally {}
+
+    let pedal = router.alsa.Seq.open(PEDAL)?
+    defer pedal.close()
+    let tx = pedal.output("out")?
+    session(pedal, tx, json, trace, mut t)?
+    std.sys.Stdio.write_out("${t.wrong} wrong of ${t.checked}\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}
+
+/// The router's whole life: a rig, no rig, a new rig, and the pedal handed back to it.
+priv fn session(pedal: router.alsa.Seq, tx: router.alsa.Port, json: str, trace: str, mut t: Tally) needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails {
+    std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, router.alsa.AlsaError, router.alsa.AlreadyRunning
+} {
+    let again = router.alsa.Seq.open("$RIG probe")?
+    defer again.close()
+    let rx: Option<router.alsa.Port> = .None
+    {
+        let c = router.alsa.Client.open(names(), router.Layout.parse(json)?)?
+        defer c.close()
+        play(mut c, pedal, tx, json, trace, mut t)?
+        check(mut t, !c.connect()?.rig, "the rig is gone")?
+        again.rename(RIG)?
+        let back = again.input(RIG_PORT)?
+        rx = .Some(back)
+        check(mut t, c.connect()?.rig && pedal.listeners(c.output)? == [back], "the rig is back")?
+        pedal.send(tx, [.Pc { ch: 1, program: 3 }])?
+        c.step()?
+        check(mut t, arrived(again)? == ["pc 1 3"], "a message after the restart")?
+    }
+    if rx is .Some(back) { check(mut t, pedal.listeners(tx)? == [back], "closing hands the pedal back to the rig")? }
+}
+
+/// The first rig: links, presses, glides and a note. The rig leaves at the end.
+priv fn play(mut c: router.alsa.Client, pedal: router.alsa.Seq, tx: router.alsa.Port, json: str, trace: str, mut t: Tally) needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails {
+    std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, router.alsa.AlsaError
+} {
+    let rig = router.alsa.Seq.open(RIG)?
+    defer rig.close()
+    let rx = rig.input(RIG_PORT)?
+    pedal.link(tx, rx, true)?
+    check(mut t, pedal.listeners(tx)? == [rx], "the direct link")?
+
+    let links = c.connect()?
+    check(mut t, links.pedal && links.rig, "both links up")?
+    check(mut t, pedal.listeners(tx)? == [c.input], "the direct link is out and the router's is in")?
+    check(mut t, pedal.listeners(c.output)? == [rx], "the router plays into the rig")?
+    c.connect()?
+    check(mut t, pedal.listeners(tx)?.len() == 1 && pedal.listeners(c.output)?.len() == 1, "connecting again changes nothing")?
+    check(mut t, refused(json)?, "a second router stays out")?
+
+    // Presses and passed-on messages: what arrives is what the translator alone answers.
+    let alone = router.Translator.new(router.Layout.parse(json)?)
+    let took: Vec<u64> = []
+    let sent: u64 = 0
+    for line in trace.lines() {
+        let w = line.split(" ")
+        if w[0] != "E" || (w[2] == "cc" && w[3] == "0" && w[4] == "7") { continue }
+        let e: router.Event = if w[2] == "pc" {
+            .Pc { ch: std.num.parse_u64(w[3])?, program: std.num.parse_u64(w[4])? }
+        } else {
+            .Cc { ch: std.num.parse_u64(w[3])?, cc: std.num.parse_u64(w[4])?, value: std.num.parse_u64(w[5])? }
+        }
+        let want = midi(alone.translate(e, 0.0).events)
+        let start = std.sys.Clock.now()
+        pedal.send(tx, [e])?
+        c.step()?
+        if want.is_empty() { continue }
+        let got = arrived(rig)?
+        took.push(std.sys.Clock.now() - start)
+        sent += want.len()
+        check(mut t, got == want, "$line: got $got, not $want")?
+        if took.len() == 1500 { break }
+    }
+    took.sort_by { a, b => by_time(a, b) }
+
+    // EXP B glides on the wall clock: every step the router says it sent arrives, in order, and it ends on its value.
+    for raw in [100u64, 40, 0, 127] {
+        pedal.send(tx, [.Cc { ch: 0, cc: 7, value: raw }])?
+        let said = settle(mut c)?
+        let got = arrived(rig)?
+        let end = router.volume14_for_db(router.taper_db(raw.to_f64() / 127.0) ?? -200.0)
+        check(mut t, got == said && got.len() > 3 && got[got.len() - 1] == "c14 0 7 $end", "EXP B to $raw: ${got.len()} steps")?
+    }
+    for e in c.translator.set_exp_a(true) { if e.is_midi() { c.seq.send(c.output, [e.clone()])? } }
+    check(mut t, arrived(rig)? == ["pb 0 8192", "cc 0 118 127", "cc 0 115 127"], "the whammy at rest")?
+    for raw in [90u64, 0, 127] {
+        pedal.send(tx, [.Cc { ch: 0, cc: 27, value: raw }])?
+        let said = settle(mut c)?
+        let got = arrived(rig)?
+        let end = router.pitchbend(router.shift_for(raw, router.DIVE_ST))
+        check(mut t, got == said && got.len() > 3 && got[got.len() - 1] == "pb 0 $end", "EXP A to $raw: ${got.len()} steps")?
+    }
+
+    // A note goes straight on.
+    let note: Vec<u8> = Vec.filled(28, 0)
+    note[0] = 6
+    note[16] = 3
+    note[17] = 60
+    note[18] = 99
+    pedal.send_raw(tx, move note)?
+    pedal.flush()?
+    c.step()?
+    check(mut t, arrived(rig)? == ["raw 6 3 60 99"], "a note")?
+    let mid = took[took.len() / 2] / 1000
+    let high = took[took.len() * 99 / 100] / 1000
+    std.sys.Stdio.write_out("${took.len()} bursts, $sent messages over ALSA, pedal to rig $mid us (99 %: $high us)\n")?
+}

@@ -1,0 +1,74 @@
+namespace router
+
+/// The effects' channel in rigd, and its CCs (rig-host params.rs, `fx.py`).
+const FX_CHANNEL: u64 = 11
+const CC_LEAD: u64 = 110
+const CC_DELAY: u64 = 40
+const CC_MOD: u64 = 20
+/// TONE3000's own toggle for a lead pedal that starts off.
+const CC_BOOST: u64 = 22
+
+/// SW7-SW9's state (`fx.Pedal`), so a stomp goes out as an absolute value. It follows what reaches the rig.
+pub struct Effects { pc: Option<u64> = .None, lead: bool = false, delay: bool = false, mod: bool = false }
+
+priv fn Effects.preset(x: Effects, l: Layout) -> Preset {
+    if x.pc is .Some(pc) { l.presets.lookup(pc) ?? Preset {} } else { Preset {} }
+}
+
+priv fn Effects.set_scene(mut x: Effects, l: Layout, lead: bool) {
+    let p = x.preset(l)
+    let s = if lead { p.lead } else { p.rhythm }
+    x.lead = lead
+    x.delay = s.delay
+    x.mod = s.mod
+}
+
+pub fn Effects.follow(mut x: Effects, l: Layout, e: Event) {
+    match e {
+        .Pc { ch, program } if ch == 0 => {
+            x.pc = .Some(program)
+            x.set_scene(l, false)
+        }
+        .Cc { ch, cc, value } if ch == 0 && value >= 64 => {
+            if x.preset(l).legacy is .Some(old) {
+                if old.lead == cc { x.lead = !x.lead }
+                if old.delay == cc { x.delay = !x.delay }
+                if old.mod == cc { x.mod = !x.mod }
+            }
+        }
+        .Cc { ch, cc, value } if ch == FX_CHANNEL => {
+            if cc == CC_LEAD { x.set_scene(l, value >= 64) }
+            if cc == CC_DELAY { x.delay = value >= 64 }
+            if cc == CC_MOD { x.mod = value >= 64 }
+        }
+        _ => {}
+    }
+}
+
+/// One stomp as the messages to send.
+priv fn Effects.press(x: Effects, l: Layout, job: Job) -> Vec<Event> {
+    let p = x.preset(l)
+    if p.legacy is .Some(old) {
+        let cc = match job { .Lead => old.lead, .Delay => old.delay, .Mod => old.mod }
+        return [.Cc { ch: 0, cc, value: 127 }]
+    }
+    let (cc, on) = match job { .Lead => (CC_LEAD, x.lead), .Delay => (CC_DELAY, x.delay), .Mod => (CC_MOD, x.mod) }
+    let out: Vec<Event> = []
+    if job == .Lead && p.boost { out.push(.Cc { ch: 0, cc: CC_BOOST, value: 127 }) }
+    out.push(.Cc { ch: FX_CHANNEL, cc, value: if on { 0 } else { 127 } })
+    out
+}
+
+/// A burst with its `Fx` markers turned into messages, the state following each one.
+pub fn Effects.resolve(mut x: Effects, l: Layout, burst: Vec<Event>) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for e in burst {
+        let got: Vec<Event> = [e.clone()]
+        if e is .Fx(job) { got = x.press(l, job) }
+        for g in move got {
+            x.follow(l, g)
+            out.push(g)
+        }
+    }
+    out
+}

@@ -1,0 +1,22 @@
+namespace presets
+
+test "a preset's bytes read back as the same tree" {
+    let n = Node.new("T")
+    n.set("id", .Str("a"))
+    n.set("db", .Double(-1.5))
+    n.children.push(Node.new("Kid"))
+    let b = dump_preset(n)
+    assert dump_preset(load_t3kb(b)?) == b
+    assert load_t3kb(dump_t3kb(n))?.children.len() == 1
+}
+
+test "a cell keeps whether it was written whole" {
+    assert parse_number(" 375 ")? is .Some(.I(375))
+    assert parse_number("375.0")? is .Some(.F(_))
+    assert parse_number("")? is .None
+}
+
+test "setting a cell leaves every other byte alone" {
+    let text = "preset,tags,out_db\r\n# a note\r\n00-a,x,\"1\"\r\n"
+    assert cells_text(text, "00-a", [CellEdit { col: "out_db", text: "2" }])? == "preset,tags,out_db\r\n# a note\r\n00-a,x,2\r\n"
+}

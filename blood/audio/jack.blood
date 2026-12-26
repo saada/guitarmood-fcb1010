@@ -1,0 +1,82 @@
+/// libjack, as rigd's live side uses it: a client, its ports, the callbacks, and libjack's lock-free ring.
+namespace audio
+
+/// What libjack hands out. Only it looks inside.
+@repr(C) @derive(Copy)
+pub struct Client { priv opaque: u8 }
+
+@repr(C) @derive(Copy)
+pub struct Port { priv opaque: u8 }
+
+@repr(C) @derive(Copy)
+pub struct Ring { priv opaque: u8 }
+
+priv const NO_START_SERVER: i32 = 1
+priv const INPUT: u64 = 1
+priv const OUTPUT: u64 = 2
+
+/// One end of a ring writes, the other reads, each from one thread, and neither ever waits.
+/// It's `shareable` on that condition: every ring here has one thread at each end, for as long as it lives.
+shareable extern service Rings {
+    fn create(bytes: u64) -> Option<std.ffi.MutPtr<Ring>> = "jack_ringbuffer_create"
+    fn free(r: std.ffi.MutPtr<Ring>) = "jack_ringbuffer_free"
+    fn mlock(r: std.ffi.MutPtr<Ring>) -> i32 = "jack_ringbuffer_mlock"
+    fn space(r: std.ffi.MutPtr<Ring>) -> u64 = "jack_ringbuffer_write_space"
+    fn waiting(r: std.ffi.MutPtr<Ring>) -> u64 = "jack_ringbuffer_read_space"
+    fn put_samples(r: std.ffi.MutPtr<Ring>, @ptr x: [f32], bytes: u64) -> u64 = "jack_ringbuffer_write"
+    fn take_samples(r: std.ffi.MutPtr<Ring>, @ptr mut x: [f32], bytes: u64) -> u64 = "jack_ringbuffer_read"
+    fn put_words(r: std.ffi.MutPtr<Ring>, @ptr x: [u64], bytes: u64) -> u64 = "jack_ringbuffer_write"
+    fn take_words(r: std.ffi.MutPtr<Ring>, @ptr mut x: [u64], bytes: u64) -> u64 = "jack_ringbuffer_read"
+}
+
+/// What a callback may call.
+extern service Buffers {
+    fn thread() -> i32 = "gettid"
+    fn of(p: std.ffi.MutPtr<Port>, frames: u32) -> std.ffi.MutPtr<f32> = "jack_port_get_buffer"
+}
+
+extern service Jack {
+    fn open(name: std.ffi.CStr, options: i32, status: Option<std.ffi.MutPtr<i32>>) -> Option<std.ffi.MutPtr<Client>> = "jack_client_open"
+    fn close(c: std.ffi.MutPtr<Client>) -> i32 = "jack_client_close"
+    fn rate(c: std.ffi.MutPtr<Client>) -> u32 = "jack_get_sample_rate"
+    fn block(c: std.ffi.MutPtr<Client>) -> u32 = "jack_get_buffer_size"
+    fn ask_block(c: std.ffi.MutPtr<Client>, frames: u32) -> i32 = "jack_set_buffer_size"
+    fn port(c: std.ffi.MutPtr<Client>, name: std.ffi.CStr, kind: std.ffi.CStr, flags: u64, size: u64) -> Option<std.ffi.MutPtr<Port>> = "jack_port_register"
+    fn link(c: std.ffi.MutPtr<Client>, from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "jack_connect"
+    fn activate(c: std.ffi.MutPtr<Client>) -> i32 = "jack_activate"
+    fn deactivate(c: std.ffi.MutPtr<Client>) -> i32 = "jack_deactivate"
+    fn on_thread(c: std.ffi.MutPtr<Client>, f: std.ffi.CFn<fn(std.ffi.MutPtr<Ring>) -> ()>, to: std.ffi.MutPtr<Ring>) -> i32 = "jack_set_thread_init_callback"
+    fn on_block(c: std.ffi.MutPtr<Client>, f: std.ffi.CFn<fn(u32, std.ffi.MutPtr<Ring>) -> i32>, to: std.ffi.MutPtr<Ring>) -> i32 = "jack_set_buffer_size_callback"
+    fn on_xrun(c: std.ffi.MutPtr<Client>, f: std.ffi.CFn<fn(std.ffi.MutPtr<Ring>) -> i32>, to: std.ffi.MutPtr<Ring>) -> i32 = "jack_set_xrun_callback"
+    fn on_shutdown(c: std.ffi.MutPtr<Client>, f: std.ffi.CFn<fn(std.ffi.MutPtr<Ring>) -> ()>, to: std.ffi.MutPtr<Ring>) = "jack_on_shutdown"
+}
+
+/// One word into `r`, unless it's full.
+priv fn say(r: std.ffi.MutPtr<Ring>, word: u64) needs { Rings } {
+    if Rings.space(r) >= 8 {
+        let w: [u64; 1] = [word]
+        let _ = Rings.put_words(r, w, 8)
+    }
+}
+
+/// The next word in `r`, if there is one.
+priv fn hear(r: std.ffi.MutPtr<Ring>) -> Option<u64> needs { Rings } {
+    if Rings.waiting(r) < 8 { return .None }
+    let w: [u64; 1] = [0]
+    let _ = Rings.take_words(r, mut w, 8)
+    .Some(w[0])
+}
+
+/// The callbacks' addresses, for libjack.
+extern service Callbacks {
+    @c_symbol("audio_bus_process")
+    fn bus() -> std.ffi.CFn<fn(u32, mut Bus) -> i32>
+    @c_symbol("audio_thread_ready")
+    fn ready() -> std.ffi.CFn<fn(std.ffi.MutPtr<Ring>) -> ()>
+    @c_symbol("audio_block_changed")
+    fn block() -> std.ffi.CFn<fn(u32, std.ffi.MutPtr<Ring>) -> i32>
+    @c_symbol("audio_xrun")
+    fn xrun() -> std.ffi.CFn<fn(std.ffi.MutPtr<Ring>) -> i32>
+    @c_symbol("audio_gone")
+    fn gone() -> std.ffi.CFn<fn(std.ffi.MutPtr<Ring>) -> ()>
+}

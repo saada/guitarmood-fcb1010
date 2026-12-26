@@ -1,0 +1,5 @@
+Package {
+    name: "applogic"
+    entry: "applogic.golden.main"
+    deps: [Dep { name: "live_levels" }, Dep { name: "pedal" }, Dep { name: "presets" }]
+}
