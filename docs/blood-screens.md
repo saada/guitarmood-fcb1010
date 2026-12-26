@@ -140,6 +140,16 @@ over any page while `BannerRoom.page` has a finding.
 - **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
   `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
 
+**Practice, for other screens.** `.Practice { section, bars }` as an `Act` makes that library Section the one that's practiced, opens
+Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
+never moves the rig's pitch shift.
+
+**Another speed in the middle of a song.** mpv takes it while it plays, without a gap and without another pitch: send
+`learning.player.line(.Speed(0.85))` into its `--input-ipc-server` socket (a `Wire` that stays, then `Tell`), or call `learning.mpv.Mpv.set_speed(0.85)`
+from a program that holds the `Mpv`. Start it with `--af=scaletempo2`, as `learning.player.Playback.args` does. Whoever follows its position must
+hear of the new speed too: `learning.capture.Passes.speed_changed`, `learning.metronome.Follower.moved`, and `.Tick(.Some(Playing { speed, .. }))` for
+`learning.live_screen`. The pass it happens in isn't scored. Practice takes 50 % to 120 %; 42 changes in two passes match Python's (experiments D139).
+
 **Building and looking around.** `blood/build-app OUT` makes the app and what must stand beside it: `OUT-film`, which the filming screens ask for
 everything, and `OUT-guard`. `blood/try-it [plain|forge] [PLACE]` opens it for the owner with made-up songs, a home folder that's thrown away, and
 no rig. `golden/app/window.py` checks the real window on a display of its own; `golden/filming/live/window.py` films made-up clips there.
