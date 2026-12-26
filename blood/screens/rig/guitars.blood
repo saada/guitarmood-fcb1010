@@ -1,0 +1,235 @@
+/// GUITARS (GuitarPanel.qml, GuitarArt.qml): the one in your hands, its voice, and its match to the reference guitar in three steps. The
+/// logic is `rigapp.guitar_screen`; `view` is what app.py's `_guitars` puts together: active, items, toneReference, bands.
+namespace screens.rig
+
+pub struct Guitars { view: pyjson.Json, s: rigapp.guitar_screen.State = rigapp.guitar_screen.State {}, name: str = "" }
+pub enum GuitarsMsg { Do(rigapp.guitar_screen.Msg), Name(str), Close }
+
+pub const PLAY: str = "Pick each open string 4 times, lowest to highest, in whatever tuning you are in, then play your usual riffs: palm mutes, open chords, a few single notes up the neck. Normal picking."
+pub const HUSH: str = "Rest your hand on the strings so nothing rings, volume up, and keep still."
+
+priv fn phase(j: Option<pyjson.Json>) -> str { if j is .Some(x) { x.at("phase").as_text() } else { "idle" } }
+priv fn short_name(j: pyjson.Json) -> str { j.at("name").as_text().replace("Sterling ", "").replace("Strandberg ", "") }
+pub fn Guitars.active(s: Guitars) -> str { s.view.at("active").as_text() }
+priv fn Guitars.mine(s: Guitars) -> pyjson.Json {
+    for g in s.view.at("items").items() { if g.at("id").as_text() == s.active() { return g.clone() } }
+    pyjson.Json.of_object()
+}
+/// While it listens the take would be lost, so nothing closes or changes guitars.
+pub fn Guitars.locked(s: Guitars) -> bool { phase(s.s.calibration) == "listening" || phase(s.s.noise) == "listening" }
+pub fn Guitars.on(mut s: Guitars, m: GuitarsMsg) -> Vec<rigapp.guitar_screen.Effect> fails { pedal.BadBands } {
+    match m {
+        .Do(x) => {
+            if x is .Keep { .. } { s.name = "" }
+            s.s.on(x)?
+        },
+        .Name(x) => { s.name = x.clone(); [] },
+        .Close => [],
+    }
+}
+
+/// How the guitar is matched, in a sentence.
+pub fn match_words(g: pyjson.Json) -> str {
+    if g.at("error").as_text() != "" { return g.at("error").as_text() }
+    if g.at("reference").is_set() { return "Every sound is made for this guitar, so it needs no match." }
+    if !g.at("calibrated").is_set() { return "Not matched yet, so sounds may come out too loud, too quiet or too bright." }
+    let db = g.at("gain").as_f64()
+    let how = if db.abs() < 0.1 { "level as it is" } else { "${applogic.num.one_decimal(db.abs(), false)} dB ${if db > 0.0 { "louder" } else { "quieter" }}" }
+    "Matched to the JP70: $how${if g.at("mode").is_text("tone") { ", with this tone:" } else { "." }}"
+}
+
+pub fn Guitars.draw(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let beside = w >= 880.0
+    let left = if beside { drawing.round(w * 0.5) } else { w }
+    let right = if beside { w - left - u.gap_xl } else { w }
+    kit.page(mut v, t, "Guitars", if s.locked() { "Listening" } else { "" }, .Close, { mut v =>
+        if beside {
+            v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
+                v.col("mine", ui.Box { w: kit.pt(left), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.hands(t, mut v, left) }
+                v.col("match", ui.Box { w: kit.pt(right), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.steps(t, mut v, right) }
+            }
+        } else {
+            v.col("mine", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.hands(t, mut v, w) }
+            v.col("match", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.steps(t, mut v, w) }
+        }
+    }, { mut v => kit.buttons(mut v, t, "acts", s.acts(), w) }, s.locked())
+}
+
+fn Guitars.acts(s: Guitars) -> Vec<kit.Choice<GuitarsMsg>> {
+    let now = phase(s.s.calibration)
+    let c = s.s.calibration ?? pyjson.Json.of_object()
+    let tone = c.at("summaryTone").as_text() != ""
+    let out: Vec<kit.Choice<GuitarsMsg>> = []
+    if now == "idle" || now == "error" { out.push(kit.Choice { label: "Match this guitar", look: kit.Btn { primary: true, off: phase(s.s.noise) == "listening" }, msg: GuitarsMsg.Do(.Calibrate { guitar: "", active: s.active() }) }) }
+    if now == "listening" {
+        out.push(kit.Choice { label: "Done playing", look: kit.Btn { primary: true, off: c.at("played").as_f64() < 8.0 }, msg: GuitarsMsg.Do(.Finish) })
+        out.push(kit.Choice { label: "Cancel", look: kit.Btn {}, msg: GuitarsMsg.Do(.CancelCalibration) })
+    }
+    if now == "done" {
+        if tone { out.push(kit.Choice { label: "Use level and tone", look: kit.Btn { primary: true }, msg: GuitarsMsg.Do(.Keep { mode: "tone", name: "" }) }) }
+        out.push(kit.Choice { label: "Use level", look: kit.Btn { primary: !tone }, msg: GuitarsMsg.Do(.Keep { mode: "level", name: "" }) })
+        if c.at("isReference").is_set() && !c.at("toneSaved").is_set() { out.push(kit.Choice { label: "Save as tone reference", look: kit.Btn {}, msg: GuitarsMsg.Do(.SaveToneReference) }) }
+        out.push(kit.Choice { label: "Discard", look: kit.Btn {}, msg: GuitarsMsg.Do(.CancelCalibration) })
+    }
+    out
+}
+
+/// The guitar in your hands, and the others.
+priv fn Guitars.hands(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>, w: f64) {
+    let u = t.ui
+    let c = t.c
+    let g = s.mine()
+    let high = drawing.clamp(u.h * 0.24, 110.0, 240.0)
+    v.stack("hero", ui.Box { w: .Fill, h: kit.pt(high) }) { mut v => guitar_art(t, mut v, g.at("look"), w, high) }
+    kit.big(mut v, t, "name", short_name(g), w, u.stage, c.bright)
+    let voices = g.at("voices").items()
+    if voices.len() > 1 {
+        let all: Vec<kit.Choice<GuitarsMsg>> = []
+        for x in voices { all.push(kit.Choice { label: x.at("name").as_text(), look: kit.Btn { on: x.at("id").as_text() == g.at("voice").as_text(), off: s.locked() }, msg: GuitarsMsg.Do(.Voice { guitar: s.active(), voice: x.at("id").as_text() }) }) }
+        kit.buttons(mut v, t, "voices", all, w)
+    }
+    kit.say(mut v, t, "words", match_words(g), .Body, if g.at("error").as_text() != "" { c.yellow } else { c.light })
+    if g.at("mode").is_text("tone") { bands(t, mut v, "eq", [x.as_f64() for x in g.at("eq").items()], s.view.at("bands"), w) }
+    if g.at("saved").is_set() && !g.at("reference").is_set() && !s.locked() { kit.button(mut v, t, "delete", if g.at("shipped").is_set() { "Reset match" } else { "Delete" }, kit.Btn { small: true }, .Do(.Delete(s.active()))) }
+    let items = s.view.at("items").items()
+    if items.len() < 2 { return }
+    kit.heading(mut v, t, "others", "Plugged in instead?")
+    for i in 0..items.len() {
+        if items[i].at("id").as_text() == s.active() { continue }
+        if s.locked() { kit.say(mut v, t, "g$i", short_name(items[i]), .Body, c.quiet); continue }
+        kit.card(mut v, t, "guitar", i, false, short_name(items[i]), .Hug, .Do(.Select(items[i].at("id").as_text()))) { mut v =>
+            v.stack("art", ui.Box { w: kit.pt(u.dp(96.0)), h: kit.pt(u.dp(40.0)) }) { mut v => guitar_art(t, mut v, items[i].at("look"), u.dp(96.0), u.dp(40.0)) }
+            kit.say(mut v, t, "name", short_name(items[i]), .Large, c.bright, true)
+            if !items[i].at("calibrated").is_set() { kit.word(mut v, t, "match", "Not matched", .Label, c.yellow) }
+        }
+    }
+}
+
+/// The match: play, measure, keep.
+priv fn Guitars.steps(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>, w: f64) {
+    let u = t.ui
+    let c = t.c
+    let now = phase(s.s.calibration)
+    let j = s.s.calibration ?? pyjson.Json.of_object()
+    let at = match now { "listening" => 0i64, "analysing" => 1, "done" => 2, _ => -1 }
+    kit.row(mut v, "steps", u.gap_l) { mut v =>
+        let names: [str; 3] = ["Play", "Measure", "Keep"]
+        for i in 0..3u64 {
+            if i.to_i64() < at { kit.mark(mut v, t, "done$i", .Good, u.title) }
+            kit.word(mut v, t, "step$i", "${i + 1} ${names[i]}", .Large, if i.to_i64() == at { c.accent } else { c.light }, i.to_i64() == at)
+        }
+    }
+    match now {
+        "listening" => {
+            let played = j.at("played").as_f64()
+            let target = std.f64.max(1.0, j.at("target").as_f64())
+            kit.big(mut v, t, "played", "${played.to_i64()} of ${target.to_i64()} s", w, u.stage, c.bright)
+            kit.progress(mut v, t, "bar", played / target, w, .Calm)
+            if j.at("note").as_text() != "" { kit.say(mut v, t, "note", "Hearing ${j.at("note").as_text()}", .Title, c.accent, true) }
+            kit.say(mut v, t, "how", PLAY, .Large, c.light)
+            let hot = j.at("peak_db").as_f64() > -1.0
+            kit.say(mut v, t, "input", if hot { "Input: too loud, turn the interface down" } else { "Input" }, .Body, if hot { c.red } else { c.light }, hot)
+            kit.progress(mut v, t, "level", drawing.clamp((j.at("level_db").as_f64() + 60.0) / 60.0, 0.0, 1.0), w, if hot { .Bad } else { .Good })
+        },
+        "analysing" => kit.say(mut v, t, "measuring", "Measuring", .Headline, c.bright, true),
+        "done" => {
+            let db = j.at("result").at("level_db")
+            kit.say(mut v, t, "result", if db.is_null() { "No notes to measure the level from" } else { "Hits ${applogic.num.one_decimal(db.as_f64().abs(), false)} dB ${if db.as_f64() >= 0.0 { "harder" } else { "softer" }} than the JP70" }, .Headline, c.bright, true)
+            bands(t, mut v, "eq", [x.as_f64() for x in j.at("toneEq").items()], s.view.at("bands"), w)
+            let warnings = j.at("result").at("warnings").items()
+            for i in 0..warnings.len() { kit.say(mut v, t, "warning$i", warnings[i].as_text(), .Body, c.yellow) }
+            if j.at("toneSaved").is_set() { kit.say(mut v, t, "saved", "Saved as the tone reference: match the other guitars with the same riffs.", .Body, c.light) }
+            kit.field(mut v, t, "new", "Or name a new guitar", s.name) { move x => .Name(move x) }
+            kit.button(mut v, t, "save", "Save as new", kit.Btn { off: s.name.trim().is_empty() }, .Do(.Keep { mode: if j.at("summaryTone").as_text() != "" { "tone" } else { "level" }, name: s.name.clone() }))
+        },
+        _ => {
+            if now == "error" { kit.say(mut v, t, "error", j.at("detail").as_text(), .Large, c.yellow) }
+            kit.say(mut v, t, "how", PLAY, .Large, c.light)
+            if !s.view.at("toneReference").is_set() { kit.say(mut v, t, "first", "To match tone as well as level, do this with the JP70 first and save it as the tone reference.", .Body, c.light) }
+            s.gate(t, mut v, w)
+        },
+    }
+}
+
+/// The noise gate before the amps, set from this guitar's own hum.
+priv fn Guitars.gate(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>, w: f64) {
+    let c = t.c
+    let g = s.mine()
+    let n = s.s.noise ?? pyjson.Json.of_object()
+    let db = g.at("gate").as_f64()
+    kit.panel(mut v, t, "gate", if db > -95.0 { "Noise gate at ${drawing.round(db).to_i64()} dB" } else { "Noise gate off" }, .None) { mut v =>
+        let now = phase(s.s.noise)
+        let rings = now == "listening" && n.at("level_db").as_f64() > -45.0
+        kit.say(mut v, t, "words", match now {
+            "listening" => "${if rings { "Something is ringing. " } else { "" }}$HUSH", "saved" => "Saved: this guitar's hum stays shut out, your notes come through.", "error" => n.at("detail").as_text(),
+            _ => if g.at("gateMeasured").is_set() { "Set from this guitar's own hum." } else { "Not measured for this guitar. Mute the strings for 3 seconds and it's set just above the hum." },
+        }, .Body, if rings || now == "error" { c.yellow } else { c.light })
+        if now == "listening" {
+            kit.progress(mut v, t, "bar", n.at("elapsed").as_f64() / std.f64.max(1.0, n.at("target").as_f64()), w - 2.0 * t.ui.gap_l, if rings { .Warn } else { .Calm })
+            kit.button(mut v, t, "cancel", "Cancel", kit.Btn {}, .Do(.CancelNoise))
+        } else { kit.button(mut v, t, "measure", "Measure noise", kit.Btn {}, .Do(.MeasureNoise { guitar: "", active: s.active() })) }
+    }
+}
+
+/// The match's six bands around 0 dB: up is a boost, down a cut, 6 dB at most.
+fn bands(t: drawing.Theme, mut v: ui.View<GuitarsMsg>, key: str, eq: Vec<f64>, names: pyjson.Json, w: f64) {
+    if eq.is_empty() { return }
+    let u = t.ui
+    let labels = names.items()
+    let line = u.caption * kit.LINE
+    let tall = u.dp(84.0)
+    v.stack(key, ui.Box { w: .Fill, h: kit.pt(tall + line * 2.0) }) { mut v =>
+        let each = std.f64.min(u.dp(90.0), w / eq.len().to_f64())
+        kit.fill(mut v, kit.at(0.0, line + tall / 2.0 - 0.5, each * eq.len().to_f64(), 1.0), t.c.quiet)
+        for i in 0..eq.len() {
+            let db = drawing.clamp(eq[i], -6.0, 6.0)
+            let h = std.f64.max(2.0, db.abs() / 6.0 * tall / 2.0)
+            kit.fill(mut v, kit.at(each * (i.to_f64() + 0.25), line + tall / 2.0 - (if db > 0.0 { h } else { 0.0 }), each * 0.5, h), t.c.accent, 2.0)
+            kit.text(mut v, "${if eq[i] > 0.0 { "+" } else { "" }}${applogic.num.one_decimal(eq[i], false)}", kit.at(each * i.to_f64(), 0.0, each, line), kit.Ink { px: u.caption, color: t.c.bright, align: .Center })
+            if i < labels.len() { kit.text(mut v, labels[i].as_text(), kit.at(each * i.to_f64(), line + tall, each, line), kit.Ink { px: u.caption, color: t.c.light, align: .Center }) }
+        }
+    }
+}
+
+priv fn hex(s: str, or_: u32) -> drawing.Rgba {
+    let n = or_
+    let b = std.bytes.of_str(s)
+    if b.len() == 7 {
+        n = 0
+        for i in 1..7u64 { n = n * 16 + (if b[i] >= 'a' { b[i] - 'a' + 10 } else if b[i] >= 'A' { b[i] - 'A' + 10 } else { b[i] - '0' }).to_u32() }
+    }
+    drawing.rgb(n)
+}
+priv fn spot(k: f64, mid: f64, x: f64, y: f64, a: f64, b: f64) -> drawing.Rect { kit.at(x * k, mid + y * k, a * k, b * k) }
+/// A guitar on its side in its own finish, body left: a double cut with a headstock, or a headless one. In the open group.
+fn guitar_art(t: drawing.Theme, mut v: ui.View<GuitarsMsg>, look: pyjson.Json, w: f64, h: f64) {
+    let colors = look.at("colors").items()
+    let finish = if colors.len() == 3 { hex(colors[1].as_text(), 0x4a4a55) } else { drawing.rgb(0x4a4a55) }
+    let light = if colors.len() == 3 { hex(colors[0].as_text(), 0x7a7a86) } else { drawing.rgb(0x7a7a86) }
+    let metal = hex(look.at("hardware").as_text(), 0xbdbdbd)
+    let k = std.f64.min(w / 200.0, h / 84.0)
+    let mid = h / 2.0
+    let headless = look.at("shape").is_text("headless")
+    // the same shapes twice: a little bigger in the edge's color, then in the finish, so the outline has no seams
+    let body: [(f64, f64, f64, f64, f64); 5] = [(2.0, -40.0, 52.0, 80.0, 28.0), (30.0, -31.0, 40.0, 62.0, 14.0), (48.0, -38.0, 44.0, 20.0, 10.0), (48.0, 19.0, 36.0, 18.0, 9.0), (24.0, -36.0, 40.0, 72.0, 18.0)]
+    let edge = 1.5 / k
+    for b in body { kit.fill(mut v, spot(k, mid, b.0 - edge, b.1 - edge, b.2 + 2.0 * edge, b.3 + 2.0 * edge), t.c.quiet, (b.4 + edge) * k) }
+    for b in body { kit.fill(mut v, spot(k, mid, b.0, b.1, b.2, b.3), finish, b.4 * k) }
+    // the burst: lighter toward the middle
+    for i in 0..5u64 {
+        let d = i.to_f64() * 3.0
+        kit.fill(mut v, spot(k, mid, 10.0 + d, -28.0 + d, 52.0 - 2.0 * d, 56.0 - 2.0 * d), drawing.blend(finish, light, 0.16 * (i + 1).to_f64()), std.f64.max(4.0, 20.0 - d) * k)
+    }
+    kit.fill(mut v, spot(k, mid, 62.0, -6.0, if headless { 128.0 } else { 112.0 }, 12.0), drawing.rgb(0x5b4636), 1.0)
+    for i in 0..9u64 { kit.fill(mut v, spot(k, mid, 92.0 + i.to_f64() * 9.0, -6.0, 1.2, 12.0), metal) }
+    if headless { kit.fill(mut v, spot(k, mid, 188.0, -7.0, 6.0, 14.0), metal, 1.0) } else {
+        kit.framed(mut v, spot(k, mid, 172.0, -9.0, 26.0, 17.0), finish, 4.0 * k, 1.0, t.c.quiet)
+        for i in 0..4u64 { kit.fill(mut v, spot(k, mid, 176.0 + i.to_f64() * 5.5, -13.0, 3.0, 4.0), metal, 1.0) }
+        for i in 0..3u64 { kit.fill(mut v, spot(k, mid, 178.0 + i.to_f64() * 5.5, 8.0, 3.0, 4.0), metal, 1.0) }
+    }
+    kit.fill(mut v, spot(k, mid, 36.0, -12.0, 9.0, 24.0), drawing.rgb(0x111114), 1.0)
+    kit.fill(mut v, spot(k, mid, 60.0, -12.0, 9.0, 24.0), drawing.rgb(0x111114), 1.0)
+    kit.fill(mut v, spot(k, mid, 18.0, -10.0, 9.0, 20.0), metal, 1.0)
+}
