@@ -51,7 +51,7 @@ pub struct Skipped { pass: str, why: str }
 pub struct Spots { passes: u64, skipped: Vec<Skipped>, bars: Vec<BarSpot>, notes: Vec<NoteSpot> }
 
 /// Which bars to loop and how fast.
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Drill { first: i64, last: i64, speed: f64, clean_at: Option<f64>, played_at: Option<f64> }
 
 /// The bar, from 0, holding song time `t`, or none outside them.

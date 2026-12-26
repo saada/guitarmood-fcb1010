@@ -1,0 +1,257 @@
+/// Clicks, keys and layouts of LEARN's screens, without a window.
+namespace screens.learn
+
+priv fn look() -> drawing.Theme { drawing.Theme.new(.Forge, 1200.0, 700.0) }
+
+/// What the app is asked when these keys are pressed, one after another.
+priv fn typed(s: Practice, all: Vec<u32>) -> Vec<Ask> {
+    let w = ui.Scene.open<PracticeMsg>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => s.draw(look(), mut v) }
+    for k in all { w.input_with(mut asked, .Key { key: .Char { ch: k } }, { _a, mut v => s.draw(look(), mut v) }, { mut a, move m, move c => { if move m is .Do(x) { a.push(move x) }; move c } }) }
+    w.input_with(mut asked, .Key { key: .Escape }, { _a, mut v => s.draw(look(), mut v) }, { mut a, move m, move c => { if move m is .Do(x) { a.push(move x) }; move c } })
+    asked
+}
+
+test "during a pass, slower, faster, the loop and stop are one key away" {
+    assert typed(made_practice("play")?, [45, 61, 108, 112]) == [Ask.Speed { pct: 70 }, Ask.Speed { pct: 80 }, Ask.Drill, Ask.Stop, Ask.Close]
+    assert typed(made_practice("loop")?, [108]) == [Ask.Whole, Ask.Close]
+    assert typed(made_practice("")?, [112, 45]) == [Ask.Play, Ask.Speed { pct: 70 }, Ask.Close]
+}
+
+test "the same keys work over the highway" {
+    let s = made_live(look(), 25, false)?
+    let w = ui.Scene.open<LiveMsg>(8192, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => s.draw(look(), mut v) }
+    let keys: [u32; 4] = [45, 61, 108, 112]
+    for k in keys { w.input_with(mut asked, .Key { key: .Char { ch: k } }, { _a, mut v => s.draw(look(), mut v) }, { mut a, move m, move c => { if move m is .Do(x) { a.push(move x) }; move c } }) }
+    assert asked == [Ask.Speed { pct: 70 }, Ask.Speed { pct: 80 }, Ask.Drill, Ask.Stop]
+}
+
+test "the speed stays within what Practice plays" {
+    assert stepped(50, -5) == 50 && stepped(100, 5) == 105 && stepped(120, 5) == 120 && stepped(75, 5) == 80
+    let s = made_live(look(), 3, false)?
+    assert s.update(.Road(.Speed { by: -1 })) == [Ask.Speed { pct: 70 }]
+    assert s.update(.Road(.Tab)) == [Ask.Open { panel: "notes" }] && s.update(.Road(.Zoom { by: 1 })).is_empty()
+}
+
+test "nothing the owner reads has a notebook number, or a file name for a song" {
+    assert plain("Your most-missed bars 7-8 across your last 8 passes (D71), at 65 %; it speeds up (D139).") == "Your most-missed bars 7-8 across your last 8 passes, at 65 %; it speeds up."
+    assert plain("(D) and (D7x) and D71 stay, (75 %) too") == "(D) and (D7x) and D71 stay, (75 %) too" && plain(" (D") == " (D"
+    let names: Vec<Section> = [Section { id: "slow-machines", name: "Slow Machines, the long bridge" }]
+    assert title_of("slow-machines", "slow-machines", names) == "Slow Machines, the long bridge" && title_of("glass-river", "", names) == "Glass river" && title_of("x-y", "Kept", names) == "Kept"
+    for k in ["recap", "finishing"] { let all = shown<Day, Ask>(made_day(k)?) { x, mut v => x.s.draw(x.t, mut v) }
+        for w in all { assert !w.contains("-study-") && !w.contains("(D") } }
+    for k in ["ready", "running", "done"] { let all = shown<Plan, PlanMsg>(Plan { st: made_status(k)?, now: 1.0e9, open: .Some(1) }) { x, mut v => x.s.draw(x.t, mut v) }
+        for w in all { assert !w.contains("-study-") && !w.contains("(D") } }
+}
+
+test "a best looks like a win, whatever its number, and a pass cut short doesn't" {
+    let r = made_live(look(), 64, true)?.result ?? { assert false; return }
+    assert r.title() == "New best" && r.tone() == .Good
+    r.r.new_best = false
+    assert r.tone() == .Warn
+    r.r.new_best = true
+    r.partial = true
+    assert r.tone() == .Warn
+}
+
+test "the countdown says what it counts" {
+    let all = shown<Day, Ask>(made_day("arming")?) { x, mut v => x.s.draw(x.t, mut v) }
+    assert all.contains("The rig stops in") && any_ends(all, " seconds")
+}
+
+test "two bars make a loop, in either order" {
+    let s = made_practice("")?
+    assert s.on(.Bar { i: 7 }).is_empty() && s.from == .Some(7)
+    assert s.on(.Bar { i: 4 }) == [Ask.Loop { first: 4, last: 7 }] && s.from.is_none()
+    let _ = s.on(.Bar { i: 2 })
+    assert s.on(.Do(.Whole)) == [Ask.Whole] && s.from.is_none()
+}
+
+test "the stage has the coach's numbers" {
+    let s = made_practice("loop")?
+    assert s.view.speed == .Some(75) && s.view.score == .Some(88) && s.view.clean && s.view.clean_run == 2 && s.view.where_words == "bars 7–8" && s.view.heat[6] == 0.41
+    assert made_practice("first")?.view.score.is_none() && made_practice("none")?.view.name == ""
+    assert weak_words(made_coach(5)) == "Weakest: bar 7 41 % missed, bar 8 33 %, bar 12 19 %. The drill loops bars 7 to 8 at 65 %."
+    assert weak_words(made_coach(3)) == "Weak spots show once a bar has been scored 4 times: 1 more pass."
+    assert next_words(made_coach(2).passes[1]) == "Next: tighten the timing (62, 75 wanted), then hit more of the notes (81, 93 wanted)" && next_words(made_coach(5).passes[4]) == ""
+}
+
+test "what the judge hears lands on the highway, and the pass ends in a result" {
+    let s = made_live(look(), 25, false)?
+    assert s.road.seen == 25 && s.road.hits == 21 && s.road.marks[9] == .Miss && s.road.marks[5] == .Late
+    let n = learning.live_judge.Judged { id: "elsewhere", t: 1.0, string: 1, fret: 1, midi: .None, verdict: .Hit, dt_ms: .None, cents: .None, played_midi: .None, at: 0.0, pluck_at: .None, pitch_judged: true }
+    s.heard(4, n)
+    assert s.road.seen == 25
+    let e = made_live(look(), 64, true)?
+    let .Some(r) = e.result else { assert false; return }
+    assert r.r.total == 64 && r.r.miss == 8 && r.r.accuracy == 86 && r.against() == "10 better than your best of 76" && r.title() == "New best" && r.r.speed == .Some(75)
+    assert e.update(.Dismiss).is_empty() && e.result.is_none()
+}
+
+priv fn note(i: u64, v: learning.live_judge.Verdict) -> learning.live_judge.Judged {
+    learning.live_judge.Judged { id: "n$i", t: 2.0 + 0.25 * i.to_f64(), string: 1, fret: 1, midi: .None, verdict: v, dt_ms: .Some(0.0), cents: .None, played_midi: .None, at: 0.0, pluck_at: .None, pitch_judged: true }
+}
+
+test "a pass's last notes, judged after the loop went back, count in it and not in the new one" {
+    let s = made_live(look(), 25, false)?
+    s.song_at(2.0)
+    assert s.road.seen == 0 && s.road.streak == 0 && s.road.marks[9] == .Open
+    s.heard(4, note(63, .Miss))
+    s.song_at(2.4)
+    assert s.road.seen == 0 && s.road.marks[63] == .Open
+    s.heard(5, note(0, .Hit))
+    let c = learning.live_judge.Counts {}
+    let st = learning.live_judge.Stats { counts: c, streak: 0, best_streak: 1, notes: 64, judged: 26, accuracy_pct: 80.0, score: 80.0, mean_ms: .None, extra: 0 }
+    s.on(.PassEnded(learning.live_screen.PassEnd { stats: st, pass: 4, partial: false, level: 3, latency_ms: .None, wait: false }), [], .None)
+    let .Some(r) = s.result.clone() else { assert false; return }
+    s.song_at(2.6)
+    s.heard(5, note(2, .Hit))
+    assert s.result.is_some()
+    s.song_at(4.0)
+    s.heard(5, note(8, .Hit))
+    assert s.result.is_none() && r.r.total == 26 && s.road.seen == 3 && s.road.marks[0] == .Hit
+    s.on(.PassEnded(learning.live_screen.PassEnd { stats: st, pass: 5, partial: false, level: 3, latency_ms: .None, wait: false }), [], .None)
+    let .Some(q) = s.result else { assert false; return }
+    assert q.r.total == 3
+}
+
+priv fn n(kind: str, arg: str) -> applogic.highway.Next { applogic.highway.Next { kind: kind.clone(), label: "", why: "", arg: arg.clone() } }
+
+test "a result's next step does what it says" {
+    assert next_ask(n("drill", "2-4"), .Some(75), 1) == Ask.Loop { first: 2, last: 4 } && next_ask(n("speed-up", ""), .Some(75), 1) == Ask.Speed { pct: 80 }
+    assert next_ask(n("slower", ""), .Some(50), 1) == Ask.Speed { pct: 50 } && next_ask(n("level-down", "2"), .None, 3) == Ask.Level { n: 2 } && next_ask(n("again", ""), .None, 3) == Ask.Play
+}
+
+test "the plan counts down, and a step says why" {
+    let p = Plan { st: made_status("running")?, now: 1.0e9 + 220.0 }
+    let was = left_words(p.st, p.now)
+    assert was.ends_with(" left") && left_words(p.st, p.now + 9999.0) == "Time's up" && left_words(made_status("ready")?, p.now) == ""
+    assert p.on(.Why { i: 2 }).is_empty() && p.open == .Some(2) && p.on(.Why { i: 2 }).is_empty() && p.open.is_none()
+    assert made_practice("plan")?.plan.starts_with("Step 2 of ") && made_practice("plan")?.plan.ends_with(" left")
+}
+
+test "Done for today: Escape keeps playing, and the presses reach the session" {
+    let d = made_day("arming")?
+    assert d.s.phase == .Arming && d.s.countdown == 5
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => d.draw(look(), mut v) }
+    w.input_with(mut asked, .Key { key: .Escape }, { _a, mut v => d.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.KeepPlaying]
+    let .Some(m) = day_msg(asked[0]) else { assert false; return }
+    let _ = learning.session_screen.on(mut d.s, m, learning.session_screen.Now { at: 1.0, wall: 1.0 })
+    assert d.s.phase == .Idle && made_day("recap")?.s.phase == .Recap && made_day("finishing")?.s.phase == .Finishing
+}
+
+test "Doctor and Progress draw the learning side's own state" {
+    let s = learning.doctor_screen.State.new(128, true)
+    let _ = learning.doctor_screen.on(mut s, .Fixed("Linked again"), 1.0)
+    let p = doctor_page(s, [], 1.0, .None)
+    assert p.verdict.top.cause == s.verdict.top.cause && p.said == "Linked again"
+    let on_looks = learning.doctor_screen.State.new(128, false)
+    assert doctor_page(on_looks, [], 1.0, .None).verdict.top.action == ""
+    let .Some(m) = doctor_msg(.Fix { action: "relink" }) else { assert false; return }
+    assert learning.doctor_screen.on(mut s, m, 2.0) == [learning.doctor_screen.Effect.Run("relink")] && doctor_msg(.UndoLast).is_none()
+    assert progress_page(learning.progress_screen.State.new(), "x").current == "x"
+}
+
+priv fn any_ends(all: Vec<str>, end: str) -> bool {
+    for w in all { if w.ends_with(end) { return true } }
+    false
+}
+
+/// Every word a screen shows.
+priv fn shown<S, Msg: std.Clone + std.Storable>(move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 3000.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Lit { s: move s, t: drawing.Theme.new(.Plain, 1200.0, 3000.0) }, mut sh, ui.OutlineText {}, draw)
+    let out: Vec<str> = []
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        let at = d.text_at[i].to_u64()
+        out.push(std.text.from_utf8_slice(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) catch { std.Malformed { .. } => "?" })
+    }
+    out
+}
+
+// ---- every screen, in both looks, small and large: nothing cut, and the keyboard's place always shows
+
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, band: (Lit<S>) -> Option<drawing.Rect>, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let out: Vec<str> = []
+    let sizes: Vec<(f64, f64)> = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    if !name.starts_with("live") { sizes.push((420.0, 800.0)) }  // the shared highway's own steppers don't fit there
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let one = Lit { s: move s, t: look() }
+    for z in sizes { for skin in skins {
+        one.t = drawing.Theme.new(skin, z.0, z.1)
+        let at = "$name ${z.0.to_i64()} ${if skin == .Plain { "plain" } else { "forge" }}"
+        let w = ui.Scene.open<Msg>(8192, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
+        for f in kit.faults(w, z.0, z.1, band(one)) { out.push("$at: $f") }
+        let bright = kit.color(one.t.c.bright)
+        for n in 0..12u64 {
+            w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
+            let edge = false
+            for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
+        }
+    } }
+    out
+}
+
+test "no screen cuts a word, and every Tab stop has the bright edge" {
+    let none: Vec<str> = []
+    for k in ["", "play", "first", "loop", "plan", "none", "mixer", "finding", "listen", "turn"] { assert faults<Practice, PracticeMsg>("practice $k", made_practice(k)?, { _x => .None }) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["ready", "running", "paused", "done"] { assert faults<Plan, PlanMsg>("plan $k", Plan { st: made_status(k)?, now: 1.0e9 }, { _x => .None }) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["arming", "finishing", "broken", "recap"] { assert faults<Day, Ask>("day $k", made_day(k)?, { _x => .None }) { x, mut v => x.s.draw(x.t, mut v) } == none }
+}
+
+priv fn refitted(s: Live, t: drawing.Theme) -> Live {
+    let out = s.clone()
+    out.fit(t)
+    out
+}
+
+test "live scoring cuts nothing either" {
+    let none: Vec<str> = []
+    assert faults<Live, LiveMsg>("live", made_live(look(), 25, false)?, { x => .Some(refitted(x.s, x.t).band(x.t)) }) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
+    assert faults<Live, LiveMsg>("live result", made_live(look(), 64, true)?, { x => .Some(refitted(x.s, x.t).band(x.t)) }) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
+}
+
+test "during a pass the speed is the biggest thing on the screen" {
+    let sizes: [(f64, f64); 4] = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    for z in sizes {
+        let s = made_practice("loop")?
+        let w = ui.Scene.open<PracticeMsg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(drawing.Theme.new(.Forge, z.0, z.1), mut v) }
+        let most: f64 = 0.0
+        let next: f64 = 0.0
+        let d = w.slab.v.decl
+        for i in 0..d.len() {
+            let at = d.text_at[i].to_u64()
+            let words = std.text.from_utf8_slice(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) catch { std.Malformed { .. } => "?" }
+            let p = d.font[i].size_pt.to_f64()
+            if words == "75 %" { most = p } else if words != "" { next = std.f64.max(next, p) }
+        }
+        assert most >= z.1 * 0.09 && most >= 1.3 * next
+    }
+}
+
+test "the keys still work with a result showing" {
+    let s = made_live(look(), 64, true)?
+    let w = ui.Scene.open<LiveMsg>(8192, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => s.draw(look(), mut v) }
+    let keys: [u32; 3] = [45, 61, 112]
+    for k in keys { w.input_with(mut asked, .Key { key: .Char { ch: k } }, { _a, mut v => s.draw(look(), mut v) }, { mut a, move m, move c => { if move m is .Do(x) { a.push(move x) }; move c } }) }
+    assert asked == [Ask.Speed { pct: 70 }, Ask.Speed { pct: 80 }, Ask.Stop]
+}

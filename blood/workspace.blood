@@ -62,6 +62,7 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
+        "screens/learn",
         "screens/songs",
         "screens/drawing/golden",
         "presets/bench",
