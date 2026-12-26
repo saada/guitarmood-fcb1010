@@ -149,8 +149,9 @@ pub fn learn_hint(mut state: learning.json.Value, result: learning.json.Value) -
     true
 }
 
-/// The pass being played: its Section's key and loop, its speed, and whether it's still the one playing.
-pub struct Now { key: str, loop_bars: Option<learning.progress.LoopBars>, speed: f64, live: bool }
+/// The pass being played: its Section's key and loop, its speed, and whether it's still the one playing. `speed_now` is the
+/// player's speed by now, when it may have changed since.
+pub struct Now { key: str, loop_bars: Option<learning.progress.LoopBars>, speed: f64, live: bool, speed_now: Option<f64> = .None }
 
 /// What a scored pass leads to: the words, the cues, a new speed for the player, and whether its loop moved.
 pub struct Next { said: str, cues: Vec<str>, speed: Option<f64>, moved: bool, saved: bool }
@@ -189,7 +190,7 @@ pub fn after_pass(mut m: Memory, mut state: learning.json.Value, now: Now, resul
         }
     }
     if !now.live || !state.truthy_at("trainer") { return Next { said: text, cues, speed: .None, moved: false, saved: false } }
-    if m.clean_run < CLEAN_RUN {
+    if m.clean_run < CLEAN_RUN || (now.speed_now ?? now.speed) != now.speed {
         let at = learning.progress.percent(now.speed)
         return Next { said: "$text · ${m.clean_run}/$CLEAN_RUN at $at", cues, speed: .None, moved: false, saved: false }
     }

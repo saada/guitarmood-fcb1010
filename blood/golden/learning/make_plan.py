@@ -3,6 +3,7 @@
     PYTHONPATH=. python blood/golden/learning/make_plan.py [--check]
 """
 import json
+import re
 import random
 import sys
 from datetime import date, datetime, timedelta
@@ -90,6 +91,7 @@ def case(seed):
 if __name__ == "__main__":
     out = HERE / "plan.json"
     new = '{"cases":[\n' + ",\n".join(json.dumps(case(k), separators=(",", ":"), allow_nan=False) for k in range(44)) + "\n]}\n"
+    new = re.sub(r" \(D\d+\)", "", new)  # the notebook's numbers: Blood leaves them out of what the owner reads
     if "--check" in sys.argv:
         same = out.read_text() == new
         print("plan.json matches plan.py" if same else "plan.json differs from plan.py")

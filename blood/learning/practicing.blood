@@ -1,5 +1,5 @@
 /// Practice itself: plays a Section round and round, hears the guitar, and scores, logs and keeps each whole pass. A port of
-/// `practice.Practice`'s loop and of `practice_coach.Capture` and `Passes`. What to play is `player`'s, and what a scored
+/// `practice.Practice`'s loop, its coaching controls and of `practice_coach.Capture` and `Passes`. What to play is `player`'s, and what a scored
 /// pass changes is `practice_state`'s. The app's switches come in through `play`'s `next`.
 namespace learning.practicing
 
@@ -26,13 +26,141 @@ pub struct Rig {
     scorer: Vec<str>
     out: learning.player.Output
     socket: str
+    /// The folder with a folder of stems per song.
+    stems: str = ""
+    /// The program that finds a song's beats, as `listen grid` does.
+    beats: Vec<str> = []
 }
 
 /// What Practice knows between two polls.
 @derive(Copy)
 pub struct View { position: Option<f64>, speed: f64, scored: u64, scoring: bool }
 
-pub enum Do { Go, Speed(f64), Stop }
+/// The coaching controls. Each is saved.
+pub enum Press {
+    /// "off", "count-in" or "on".
+    Click(str)
+    /// These bars, or none for the whole Section.
+    Loop(Option<learning.progress.LoopBars>)
+    Trainer(bool)
+    /// The weak bars, slower, with the trainer on.
+    Drill
+    /// A step slower or faster.
+    Step(f64)
+    /// "song" or "backing".
+    Hear(str)
+    /// One pass the record's guitar, the next yours.
+    HearFirst(bool)
+    /// The record's guitar under the Backing, in percent.
+    Guide(i64)
+    /// The stem mixer: "drums=80", or "reset".
+    Mix(str)
+}
+
+pub enum Do { Go, Speed(f64), Press(Press), Stop }
+
+/// What a press does to the loop that plays.
+@derive(Copy, Eq)
+enum After { Nothing, Again, Mix, Guide, Speed }
+
+/// Saves a control's press. -> the words for the owner, and what the loop does next. `speed` becomes the new one.
+priv fn pressed(rig: Rig, s: learning.sections.Section, p: Press, mut speed: f64, mut m: learning.practice_state.Memory) -> (str, After) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let state = learning.practice_state.load(rig.section)
+    let key = s.key()
+    let out: (str, After) = match p {
+        .Click(mode) => {
+            if mode != "off" && mode != "count-in" && mode != "on" { return ("Click: ${quoted(mode)}? (off, count-in or on)", .Nothing) }
+            state.set("click", .Str(mode.clone()))
+            (if mode == "off" { "Click off" } else if mode == "on" { "Click on" } else { "Click: a count-in only" }, .Again)
+        },
+        .Trainer(on) => {
+            state.set("trainer", .Bool(on))
+            m.clean_run = 0
+            (if on { "Speed trainer on: 3 clean passes speed it up 5 %" } else { "Speed trainer off" }, .Nothing)
+        },
+        .Loop(bars) => {
+            learning.practice_state.forget(mut state, "chain", key)  // a loop by hand ends a chain
+            if bars is .Some(b) {
+                if b.first < 0 || b.last < b.first { return ("Loop: '${b.first}-${b.last}'? (bars as 3-4)", .Nothing) }
+                learning.practice_state.remember(mut state, "loops", key, learning.json.pair_of(b))
+                (if b.first == b.last { "Loop: bar ${b.first + 1}" } else { "Loop: bars ${b.first + 1}–${b.last + 1}" }, .Again)
+            } else {
+                if state.get("loops").is_none() { state.set("loops", learning.json.dict()) }
+                learning.practice_state.forget(mut state, "loops", key)
+                ("Loop: all of ${s.name}", .Again)
+            }
+        },
+        .Drill => {
+            let grid = learning.grid.cached(s, learning.grid.folder_of(rig.section))
+            let status: Option<learning.notes_files.Status> = if grid.is_some() { .Some(learning.notes_files.of_section(s, grid, rig.section)) } else { .None }
+            let words = learning.panel.drill_words(s.name, status)
+            if status is .Some(x) && x.drill is .Some(d) {
+                learning.practice_state.start_drill(mut state, key, d)
+                m.clean_run = 0
+                speed = d.speed
+                (words, .Again)
+            } else { return (words, .Nothing) }
+        },
+        .Step(by) => {
+            let new = stepped(speed, by)
+            if new == speed { return ("Practice ${learning.progress.percent(new)} · ${if by > 0.0 { "the fastest" } else { "the slowest" }}", .Nothing) }
+            speed = new
+            learning.practice_state.remember(mut state, "speeds", key, .Float(new))
+            ("Practice ${learning.progress.percent(new)} · ${s.name}", .Speed)
+        },
+        .Hear(what) => {
+            if what != "song" && what != "backing" { return ("Hear: ${quoted(what)}? (song or backing)", .Nothing) }
+            state.set("hear", .Str(what.clone()))
+            speed = saved_speed(state, key)
+            ("Practice ${learning.progress.percent(speed)} · ${label(rig.section, state, s)}", .Again)
+        },
+        .HearFirst(on) => {
+            state.set("hear_first", .Bool(on))
+            (if on { "Hear, then play: on (one pass the record's guitar, the next yours)" } else { "Hear, then play: off" }, .Again)
+        },
+        .Guide(level) => {
+            let pct = std.num.clamp(level, 0, 100)
+            let record = learning.player.playing(state, s).0.clone()
+            let had = learning.player.guide_of(state, s, record, stems_of(rig, s)).is_some()
+            state.set("guide", learning.json.int_of(pct))
+            if state.get("mixes") is .Some(all) && all.truthy_at(key) { learning.practice_state.set_mix(mut state, s, "guitar", pct) }
+            let words = if pct > 0 { "Guide guitar $pct %" } else { "Guide guitar off" }
+            if learning.practice_state.hearing(state) != "backing" { ("$words (it plays under the Backing: hear the Backing to use it)", .Nothing) }
+            else { (words, if had { .Guide } else { .Again }) }
+        },
+        .Mix(ask) => {
+            let names: Vec<str> = []
+            for x in stems_of(rig, s) { names.push(learning.files.stem(x.path)) }
+            let r = learning.panel.mix_press(mut state, s, names, learning.practice_state.hearing(state), ask)
+            if !r.saved { return (r.said.clone(), .Nothing) }
+            (r.said.clone(), if r.heard { .Mix } else { .Nothing })
+        },
+    }
+    learning.practice_state.save(rig.section, state)?
+    out
+}
+
+priv fn quoted(text: str) -> str { learning.json.Value.Str(text.clone()).to_repr() }
+
+/// "2/5 The riff · Backing": the Section's place in the library, its name, and what plays unless it's the song.
+priv fn label(section_path: str, state: learning.json.Value, s: learning.sections.Section) -> str needs { std.sys.Fs } {
+    let what = learning.player.playing(state, s).1.clone()
+    let all = learning.sections.library(section_path)
+    let id = learning.sections.id_of(s, section_path)
+    let at = ""
+    for i in 0..all.len() { if id.is_some() && all[i].id == id { at = "${i + 1}/${all.len()} " } }
+    "$at${s.name}${if what == "song" { "" } else { " · $what" }}"
+}
+
+/// The song's stems that are there.
+priv fn stems_of(rig: Rig, s: learning.sections.Section) -> Vec<learning.player.Stem> needs { std.sys.Fs } {
+    let out: Vec<learning.player.Stem> = []
+    for part in ["guitar", "drums", "vocals"] {
+        let path = std.path.join(std.path.join(rig.stems, learning.files.stem(s.record)), "$part.flac")
+        if learning.files.is_file(path) { out.push(learning.player.Stem { path, level: 1.0 }) }
+    }
+    out
+}
 
 /// A pass being played: the Section and the part of it that loops.
 struct Now { section: learning.sections.Section, cue: f64, first: f64, end: f64, loop_bars: Option<learning.progress.LoopBars> }
@@ -96,7 +224,7 @@ priv fn keep_sound(section_path: str, name: str, at: str, sound: Vec<f32>, long:
 }
 
 /// Keeps what a scored pass leaves: the latency it taught, its notes, its line in the log, and the trainer's next step.
-priv fn passed(section_path: str, now: Now, speed: f64, wav: str, at: str, result: learning.json.Value, mut m: learning.practice_state.Memory) -> learning.practice_state.Next
+priv fn passed(section_path: str, now: Now, speed: f64, speed_now: f64, wav: str, at: str, result: learning.json.Value, mut m: learning.practice_state.Memory) -> learning.practice_state.Next
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let state = learning.practice_state.load(section_path)
     if state.number_at("latency_ms").is_none() {
@@ -115,7 +243,7 @@ priv fn passed(section_path: str, now: Now, speed: f64, wav: str, at: str, resul
         let grid = learning.grid.cached(s, learning.grid.folder_of(section_path))
         let _ = learning.notes_files.save(wav, learning.notes_files.pass_notes(result, grid, .Some(s.span()), meta))?
     }
-    let at_speed = learning.practice_state.Now { key, loop_bars: now.loop_bars, speed, live: true }
+    let at_speed = learning.practice_state.Now { key, loop_bars: now.loop_bars, speed, live: true, speed_now: .Some(speed_now) }
     let line = learning.pass_log.entry(at, learning.sections.id_of(s, section_path), wav, s.name, at_speed, result, "")
     let best = learning.pass_log.log_pass(learning.files.beside(section_path, "practice-log.jsonl"), move line)?
     let next = learning.practice_state.after_pass(mut m, mut state, at_speed, result, "")
@@ -129,7 +257,7 @@ pub fn replay(rig: Rig, wav: str, speed: f64, at: str, mut m: learning.practice_
     let s = learning.sections.load(rig.section)?
     let now = Now { cue: s.cue, first: s.first_note ?? s.cue, end: s.end, loop_bars: .None, section: s }
     let result = answer(std.sys.Process.run_status(scoring(rig, now, wav, speed)?)?)?
-    passed(rig.section, now, speed, wav, at, result, mut m)?.said
+    passed(rig.section, now, speed, speed, wav, at, result, mut m)?.said
 }
 
 /// The scorer's command for one pass.
@@ -152,7 +280,10 @@ priv fn answer(out: std.sys.Output) -> learning.json.Value fails { learning.mpv.
 }
 
 /// The pass being scored.
-priv struct Job { wav: str, at: str, speed: f64 }
+priv struct Job { wav: str, at: str, speed: f64, now: Now }
+
+/// The guitar as it comes in, and the pass being scored: both go on when the loop starts again.
+priv struct Ears { rest: std.bytes.Bytes, heard: Vec<f32> = [], last: f64 = 0.0, job: Option<Job> = .None, said: std.bytes.Bytes, scored: u64 = 0, beat: Vec<std.sys.IoChild> = [], beat_said: std.bytes.Bytes }
 
 /// Takes what the scorer has written so far. True once it has written all.
 priv fn finished(mut c: std.sys.IoChild, mut out: std.bytes.Bytes) -> bool {
@@ -180,13 +311,9 @@ priv fn hear(mut guitar: std.sys.IoChild, mut rest: std.bytes.Bytes, mut heard: 
     true
 }
 
-/// Plays the current Section until `next` says stop. `say` gets the words for the owner. A pass that isn't played to its
-/// end leaves nothing.
-pub fn play(rig: Rig, mut m: learning.practice_state.Memory, next: (View) -> Do, say: (str) -> ()) needs { std.sys.Host }
-    fails { learning.sections.SectionError, learning.mpv.NoPlayer, std.sys.IoError } {
-    let s = learning.sections.load(rig.section)?
+/// What the loop plays now, from the saved state, with its click made.
+priv fn set_up(rig: Rig, s: learning.sections.Section, speed: f64, say: (str) -> ()) -> learning.player.Start needs { std.sys.Host } fails { learning.mpv.NoPlayer, std.sys.IoError } {
     let state = learning.practice_state.load(rig.section)
-    let speed = saved_speed(state, s.key())
     let record = learning.player.playing(state, s).0.clone()
     let gain = learning.player.known_gain(state, s, record) ?? {
         let g = learning.mpv.measure(record, s.cue, s.end)?
@@ -195,82 +322,156 @@ pub fn play(rig: Rig, mut m: learning.practice_state.Memory, next: (View) -> Do,
         g
     }
     let grid = learning.grid.cached(s, learning.grid.folder_of(rig.section))
-    let found = learning.player.Found { clicks: learning.files.beside(rig.section, "clicks"), rate: learning.mpv.sample_rate(record)? }
+    let found = learning.player.Found { clicks: learning.files.beside(rig.section, "clicks"), rate: learning.mpv.sample_rate(record)?, stems: stems_of(rig, s) }
     let start = learning.player.start(state, s, speed, gain, grid, found)
     if start.click is .Some(c) && grid is .Some(g) { learning.mpv.make_click(c, g)? }
     if start.say is .Some(w) { say(w) }
-    let now = Now { section: s, cue: start.playback.cue, first: start.first, end: start.playback.end, loop_bars: start.bars }
+    start
+}
+
+/// Plays the current Section until `next` says stop. `say` gets the words for the owner. A pass that isn't played to its
+/// end leaves nothing.
+pub fn play(rig: Rig, mut m: learning.practice_state.Memory, next: (View) -> Do, say: (str) -> ()) needs { std.sys.Host }
+    fails { learning.sections.SectionError, learning.mpv.NoPlayer, std.sys.IoError } {
+    let s = learning.sections.load(rig.section)?
+    let speed = saved_speed(learning.practice_state.load(rig.section), s.key())
+    let first = set_up(rig, s, speed, say)?
     let cmd = std.sys.command(rig.guitar[0])
     cmd.args = rig.guitar.slice(1, rig.guitar.len())
     let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false }
-    let mpv = learning.mpv.start(start.playback, rig.out, rig.socket, learning.player.STRETCH)?
     let started = try std.sys.spawn_io(cmd, how)
     if move started is .Ok(guitar) {
         let why: Option<str> = .None
         let scorers: Vec<std.sys.IoChild> = []
-        try { rounds(rig, now, mut mpv, mut guitar, mut scorers, speed, mut m, next, say)? } catch {
+        let ears = Ears { rest: std.bytes.Bytes.new(), said: std.bytes.Bytes.new(), beat_said: std.bytes.Bytes.new() }
+        try { loops(rig, s, first, mut guitar, mut scorers, mut ears, mut speed, mut m, next, say)? } catch {
             learning.mpv.NoPlayer { why: w } => { why = .Some(w.clone()) },
             std.sys.IoError { path, .. } => { why = .Some("Practice: couldn't save or run $path") },
         }
         for c in move scorers { std.sys.IoChild.abort(move c) }
+        let Ears { beat, .. } = move ears
+        for c in move beat { std.sys.IoChild.abort(move c) }
         std.sys.IoChild.abort(move guitar)
+        if why is .Some(w) { fail learning.mpv.NoPlayer { why: w.clone() } }
+    } else { fail learning.mpv.NoPlayer { why: "Scoring off: can't hear the guitar (${rig.guitar[0]} can't be run)" } }
+}
+
+/// One player after another: a control's press, or the chain's next bar, starts the loop again.
+priv fn loops(rig: Rig, s: learning.sections.Section, first: learning.player.Start, mut guitar: std.sys.IoChild, mut scorers: Vec<std.sys.IoChild>, mut ears: Ears, mut speed: f64, mut m: learning.practice_state.Memory, next: (View) -> Do, say: (str) -> ())
+    needs { std.sys.Host } fails { learning.mpv.NoPlayer, std.sys.IoError } {
+    let start = first.clone()
+    loop {
+        if start.find_beat && ears.beat.is_empty() && !rig.beats.is_empty() {
+            say("Finding the beat in ${s.name} (the first time takes a minute)")
+            ears.beat_said = std.bytes.Bytes.new()
+            ears.beat.push(std.sys.spawn_io(beat_command(rig, s), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })?)
+        }
+        let now = Now { section: s.clone(), cue: start.playback.cue, first: start.first, end: start.playback.end, loop_bars: start.bars }
+        let mpv = learning.mpv.start(start.playback, rig.out, rig.socket, learning.player.STRETCH)?
+        let why: Option<str> = .None
+        let again = try { rounds(rig, now, start.turn, mut mpv, mut guitar, mut scorers, mut ears, mut speed, mut m, next, say)? } catch {
+            learning.mpv.NoPlayer { why: w } => { why = .Some(w.clone()); false },
+            std.sys.IoError { path, .. } => { why = .Some("Practice: couldn't save or run $path"); false },
+        }
         learning.mpv.close(move mpv, rig.socket)
         if why is .Some(w) { fail learning.mpv.NoPlayer { why: w.clone() } }
-    } else {
-        learning.mpv.close(move mpv, rig.socket)
-        fail learning.mpv.NoPlayer { why: "Scoring off: can't hear the guitar (${rig.guitar[0]} can't be run)" }
+        if !again { return }
+        start = set_up(rig, s, speed, say)?
     }
 }
 
-priv fn rounds(rig: Rig, now: Now, mut mpv: learning.mpv.Mpv, mut guitar: std.sys.IoChild, mut scorers: Vec<std.sys.IoChild>, first_speed: f64, mut m: learning.practice_state.Memory, next: (View) -> Do, say: (str) -> ())
+/// The record's guitar's level while the owner plays, in percent.
+priv fn guide_pct(rig: Rig, s: learning.sections.Section) -> i64 needs { std.sys.Fs } { learning.practice_state.mix_levels(learning.practice_state.load(rig.section), s).guitar }
+
+/// The beat finder's command, as quiet background work.
+priv fn beat_command(rig: Rig, s: learning.sections.Section) -> std.sys.Command needs { std.sys.Fs } {
+    let words = rig.beats.clone()
+    for a in ["grid", learning.files.stem(s.record), learning.json.float_text(s.cue), learning.json.float_text(s.end)] { words.push(a.clone()) }
+    let all = learning.capture.quiet(words, learning.files.is_file("/usr/bin/chrt"))
+    let cmd = std.sys.command(all[0])
+    cmd.args = all.slice(1, all.len())
+    cmd
+}
+
+/// Keeps the beats that were found and says how many bars. True when the loop starts again with them.
+priv fn found_beat(rig: Rig, s: learning.sections.Section, out: std.sys.Output, said: std.bytes.Bytes, say: (str) -> ()) -> bool needs { std.sys.Fs } {
+    let text = std.bytes.Bytes.new()
+    text.push_bytes(said.view_of())
+    let code: i64 = if out.status is .Code { code } { code.to_i64() } else { 1 }
+    let g = learning.grid.keep(s, learning.grid.folder_of(rig.section), code, text.into_str_lossy(), out.stderr) catch {
+        learning.grid.NoGrid { why } => {
+            say("Couldn't find the beat: $why")
+            return false
+        },
+        std.sys.IoError { path, .. } => {
+            say("Couldn't find the beat: can't save $path")
+            return false
+        },
+    }
+    let n = learning.practice.bars(g.downbeats, s.span()).len()
+    say(if n == 0 { "No bars found in ${s.name}" } else { "$n bars in ${s.name}${if g.steady ?? false { "" } else { " · no steady beat for a click" }}" })
+    true
+}
+
+/// True when the loop must start again, false when it's over.
+priv fn rounds(rig: Rig, now: Now, first_turn: Option<learning.player.Turn>, mut mpv: learning.mpv.Mpv, mut guitar: std.sys.IoChild, mut scorers: Vec<std.sys.IoChild>, mut ears: Ears, mut speed: f64, mut m: learning.practice_state.Memory, next: (View) -> Do, say: (str) -> ()) -> bool
     needs { std.sys.Host } fails { learning.mpv.NoPlayer, std.sys.IoError } {
-    let speed = first_speed
     let passes = learning.capture.Passes.new(now.cue, speed)
-    let rest = std.bytes.Bytes.new()
-    let heard: Vec<f32> = []
-    let last = 0.0
-    let view = View { position: .None, speed, scored: 0, scoring: false }
+    let view = View { position: .None, speed, scored: ears.scored, scoring: false }
     let ended: Option<learning.capture.Pass> = .None
+    let turn = first_turn
     let polled = 0.0
-    let job = Job { wav: "", at: "", speed }
-    let said = std.bytes.Bytes.new()
     while mpv.alive() {
-        let there = hear(mut guitar, mut rest, mut heard, mut last, 0.02)
+        let there = hear(mut guitar, mut ears.rest, mut ears.heard, mut ears.last, 0.02)
         if !there { fail learning.mpv.NoPlayer { why: "Scoring off: the guitar's recorder stopped" } }
         if seconds() - polled < POLL_S { continue }
         view.position = mpv.position()
         polled = seconds()
-        let (_, done) = passes.poll(polled, view.position)
-        if done is .Some(p) && ended.is_none() && scorers.is_empty() { ended = .Some(p) }
+        let (wrapped, done) = passes.poll(polled, view.position)
+        if done is .Some(p) && turn != .Some(.Hear) && ended.is_none() && scorers.is_empty() { ended = .Some(p) }
+        if wrapped && turn is .Some(x) {
+            let (other, level, words) = learning.player.other_turn(x, guide_pct(rig, now.section))
+            turn = .Some(other)
+            let _ = mpv.set_guide(level)?
+            say(words)
+        }
+        if !ears.beat.is_empty() && finished(mut ears.beat[0], mut ears.beat_said) {
+            let last_one = try ears.beat.pop()
+            if move last_one is .Ok(child) && found_beat(rig, now.section, std.sys.IoChild.close(move child)?, ears.beat_said, say) { return true }
+        }
         // one score at a time: a pass that ends meanwhile goes unscored
         if ended is .Some(p) && polled >= p.ended + SETTLE_S {
             ended = .None
-            let range = learning.capture.between(heard.len(), last, p.began, p.ended)
-            let sound: Vec<f32> = if range is .Some(r) { heard.slice(r.0, r.1) } else { [] }
+            let range = learning.capture.between(ears.heard.len(), ears.last, p.began, p.ended)
+            let sound: Vec<f32> = if range is .Some(r) { ears.heard.slice(r.0, r.1) } else { [] }
             let at = wall()
             if keep_sound(rig.section, now.section.name, at, sound, p.ended - p.began)? is .Some(wav) {
                 let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: false }
                 scorers.push(std.sys.spawn_io(scoring(rig, now, wav, p.speed)?, how)?)
-                job = Job { wav, at, speed: p.speed }
-                said = std.bytes.Bytes.new()
+                ears.job = .Some(Job { wav, at, speed: p.speed, now: now.clone() })
+                ears.said = std.bytes.Bytes.new()
             }
         }
-        if !scorers.is_empty() && finished(mut scorers[0], mut said) {
+        if !scorers.is_empty() && finished(mut scorers[0], mut ears.said) {
             let last_one = try scorers.pop()
             if move last_one is .Ok(child) {
                 let out = std.sys.IoChild.close(move child)?
                 let all = std.bytes.Bytes.new()
-                all.push_bytes(said.view_of())
+                all.push_bytes(ears.said.view_of())
                 out.stdout = all.into_str_lossy()
                 match (try answer(out)) {
                     .Ok(result) => {
-                        let step = passed(rig.section, now, job.speed, job.wav, job.at, result, mut m)?
-                        view.scored += 1
-                        say(step.said)
-                        if step.speed is .Some(x) {
-                            speed = x
-                            mpv.set_speed(x)?
-                            passes.speed_changed(x)
+                        if ears.job.clone() is .Some(job) {
+                            let step = passed(rig.section, job.now, job.speed, speed, job.wav, job.at, result, mut m)?
+                            ears.scored += 1
+                            view.scored = ears.scored
+                            say(step.said)
+                            if step.speed is .Some(x) {
+                                speed = x
+                                mpv.set_speed(x)?
+                                passes.speed_changed(x)
+                            }
+                            if step.moved { return true }
                         }
                     },
                     .Err(e) => say(e.why),
@@ -283,8 +484,31 @@ priv fn rounds(rig: Rig, now: Now, mut mpv: learning.mpv.Mpv, mut guitar: std.sy
             .Go => {},
             .Stop => {
                 // a pass that was played whole is still scored
-                if scorers.is_empty() { return }
+                if scorers.is_empty() { return false }
                 mpv.pause(true)?
+            },
+            .Press(p) => {
+                let (words, after) = pressed(rig, now.section, p, mut speed, mut m)?
+                say(words)
+                match after {
+                    .Nothing => {},
+                    .Again => return true,
+                    .Speed => {
+                        mpv.set_speed(speed)?
+                        passes.speed_changed(speed)
+                    },
+                    // on a heard pass the guide is at full: its level is for the played ones
+                    .Guide => { if turn != .Some(.Hear) { let _ = mpv.set_guide(guide_pct(rig, now.section).to_f64() / 100.0)? } },
+                    .Mix => {
+                        let state = learning.practice_state.load(rig.section)
+                        let record = learning.player.playing(state, now.section).0.clone()
+                        let all = stems_of(rig, now.section)
+                        let (stems, main) = learning.player.mix_of(state, now.section, record, all)
+                        let level = if turn == .Some(.Hear) { 1.0 } else { guide_pct(rig, now.section).to_f64() / 100.0 }
+                        let guide: Option<f64> = if learning.player.guide_of(state, now.section, record, all).is_some() { .Some(level) } else { .None }
+                        if !mpv.set_mix(guide, stems, main)? { return true }
+                    },
+                }
             },
             .Speed(x) => {
                 if x == speed { continue }

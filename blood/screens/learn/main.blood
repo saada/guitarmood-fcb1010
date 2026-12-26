@@ -1,0 +1,69 @@
+/// Draws one of LEARN's screens to a file, without a window, and says what its layout gets wrong.
+///
+///     learn SCREEN SKIN W H OUT.png [TABS] [SCROLL]
+///
+/// SCREEN is practice, practice-play, practice-first, practice-loop, practice-plan, practice-none, live, live-result, live-deaf,
+/// plan-ready, plan-running, plan-paused, plan-done, day-arming, day-stopping, day-finishing, day-broken or day-recap; SKIN is plain or
+/// forge. TABS and SCROLL as in screens/pages. It fails when `ui`'s layout checks or `kit.cuts` find something.
+namespace screens.learn
+
+priv fn print(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
+
+priv struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64 }
+
+/// A screen's state and its look, as one thing to draw.
+priv struct Lit<S> { s: S, t: drawing.Theme }
+
+priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, light: (mut S, kit.Lights) -> (), band: Option<drawing.Rect>, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<str>> needs { ui.WindowHost } {
+    let s = Lit { s: move first, t: t }
+    let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "learn", .Dark, .Headless { scale: .Scale1x })
+    defer sh.close()
+    let _ = kit.fonts(mut sh)
+    light(mut s.s, kit.Lights.new(mut sh, t.c))
+    let w = ui.Scene.new<Msg>(o.w.to_f32(), o.h.to_f32())
+    let kind = w.step_host_with(s, mut sh, draw)
+    let _ = sh.present(mut w, kind, true)
+    for _ in 0..o.tabs { w.input_with(mut s, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c }) }
+    if o.scroll > 0.0 { w.input_with(mut s, .Wheel { x: (o.w / 2.0).to_f32(), y: (o.h / 2.0).to_f32(), dy: o.scroll.to_f32() }, draw, { mut _s, move _m, move c => move c }) }
+    for k in 1..40u64 {
+        w.input_with(mut s, .Tick { now_ns: k * 16666667 }, draw, { mut _s, move _m, move c => move c })
+        let kind = w.step_host_with(s, mut sh, draw)
+        let _ = sh.present(mut w, kind, true)
+    }
+    if !sh.screenshot(o.out) { return .None }
+    .Some(kit.faults(w, o.w, o.h, band))
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let a: u64 = if args.len() > 0 && !args[0].contains("/") && args[0] != "learn" { 0 } else { 1 }
+    let name = args[a]
+    let o = Shot { w: std.num.parse_f64(args[a + 2])?, h: std.num.parse_f64(args[a + 3])?, out: args[a + 4].clone(),
+        tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 } }
+    let t = drawing.Theme.new(if args[a + 1] == "forge" { .Forge } else { .Plain }, o.w, o.h)
+    let cut = name.find("-") ?? name.len()
+    let part = if cut < name.len() { name[cut + 1..name.len()].clone() } else { "" }
+    provide { ui.WindowHost } {
+        let found = if name.starts_with("practice") { shoot<Practice, PracticeMsg>(o, t, made_practice(part)?, { mut _s, _l => }, .None) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("live") { shoot<Live, LiveMsg>(o, t, named_live(t, part)?, { mut s, l => s.road.lights = l }, .Some(named_live(t, part)?.band(t))) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("plan") { shoot<Plan, PlanMsg>(o, t, Plan { st: made_status(part)?, now: 1.0e9 + 220.0 }, { mut _s, _l => }, .None) { x, mut v => x.s.draw(x.t, mut v) } }
+            else { shoot<Day, Ask>(o, t, made_day(part)?, { mut _s, _l => }, .None) { x, mut v => x.s.draw(x.t, mut v) } }
+        let .Some(all) = found else {
+            print("couldn't save ${o.out}")?
+            return 1
+        }
+        for f in all { print("  $f")? }
+        print("$name ${args[a + 1]} ${o.w.to_i64()} x ${o.h.to_i64()}: ${all.len()} found")?
+        return if all.is_empty() { 0 } else { 1 }
+    }
+    0
+}
+
+fn named_live(t: drawing.Theme, part: str) -> Live fails { std.Malformed, std.Overflow } {
+    let s = made_live(t, if part == "result" { 64 } else { 25 }, part == "result")?
+    if part == "deaf" {
+        s.problem = learning.live_screen.NEEDS_RIGD
+        s.fit(t)
+    }
+    s
+}
