@@ -4,3 +4,5 @@ __pycache__/
 device-backup.syx
 .claude/settings.local.json
 rigs/.tune-history
+blood/router/app/fcb-router
+blood/remote/app/phone-server

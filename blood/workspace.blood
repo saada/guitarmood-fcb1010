@@ -1,4 +1,18 @@
 Workspace {
-    members: ["rigfx", "dsp", "audio", "live_levels", "live_levels/golden"]
+    members: [
+        "rigfx",
+        "live_levels",
+        "live_levels/golden",
+        "router",
+        "router/golden",
+        "router/alsa",
+        "router/alsa/bench",
+        "router/app",
+        "router/side",
+        "remote",
+        "remote/app",
+        "dsp",
+        "audio",
+    ]
     toolchain: "0.0.23"
 }

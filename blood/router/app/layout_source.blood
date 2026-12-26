@@ -1,0 +1,81 @@
+namespace router.app
+
+/// Where the layout comes from: `rig.py layout` in a checkout, or a file that holds its output.
+pub enum Source { Rig { repo: str, python: str }, File(str) }
+
+const LOAD_TIMEOUT_NS: u64 = 60_000_000_000
+const WATCH_NS: u64 = 1_000_000_000
+/// Time for an editor to finish writing.
+const SAVE_NS: u64 = 300_000_000
+
+struct LoadError { why: str }
+
+/// Loads in a fresh interpreter, so every edit is seen and a half-saved one can't break this process.
+pub fn Source.load(s: Source) -> router.Layout needs { std.sys.Fs, std.sys.Process } fails { LoadError } {
+    let json = try {
+        match s {
+            .File(path) => std.sys.Fs.read_text(path)?,
+            .Rig { repo, python } => {
+                let cmd = std.sys.command(python)
+                cmd.args = ["$repo/rig.py", "layout"]
+                cmd.timeout_ns = LOAD_TIMEOUT_NS
+                std.sys.Process.run(cmd)?.stdout.clone()
+            }
+        }
+    } catch {
+        std.sys.IoError { path, kind } => fail LoadError { why: "$path: $kind" },
+        std.sys.Nonzero { output } => fail LoadError { why: last_line(output.stderr) },
+        std.Malformed { .. } => fail LoadError { why: "not text" },
+    }
+    let parsed: Option<router.Layout> = try router.Layout.parse(json)
+    let .Some(layout) = parsed else { fail LoadError { why: "the layout isn't what rig.py layout prints" } }
+    layout
+}
+
+priv fn last_line(s: str) -> str {
+    let lines = s.trim().lines()
+    if lines.is_empty() || lines[lines.len() - 1].is_empty() { "rig.py layout failed" } else { lines[lines.len() - 1].clone() }
+}
+
+/// What to watch: a change in any of these makes a new layout.
+pub fn Source.paths(s: Source) -> Vec<str> needs { std.sys.Env } {
+    match s {
+        .File(path) => [path.clone()],
+        .Rig { repo, .. } => {
+            let out: Vec<str> = []
+            for name in ["rig.py", "tone3000.py", "lib/fcb1010.py", "rigs", "whammy.py"] { out.push("$repo/$name") }
+            let guitars = std.sys.Env.var("GUITARMOOD_GUITARS") ?? "${std.sys.Env.var("HOME") ?? ""}/.config/guitarmood/guitars"
+            out.push("$guitars/active")
+            out
+        }
+    }
+}
+
+/// Every watched file with the time it changed.
+pub fn stamp(paths: Vec<str>) -> str needs { std.sys.Fs } {
+    let out = ""
+    let todo = paths.clone()
+    while (try todo.pop()).ok() is .Some(path) {
+        let .Some(st) = (try std.sys.Fs.stat(path)).ok() else { continue }
+        if st.kind is .Dir {
+            for e in std.sys.Fs.list(path) ?? [] { todo.push("$path/${e.name}") }
+        } else {
+            out.push("$path ${st.modified.ns}\n")
+        }
+    }
+    out
+}
+
+pub enum News { Layout(router.Layout), Warning(str) }
+
+/// Sends a new layout whenever a watched file changes, until `stop`. A broken edit is said and the last good layout stays.
+pub fn watch(s: Source, paths: Vec<str>, first: str, news: std.sync.Channel<News>, stop: std.sync.WaitFlag) needs { std.sys.Fs, std.sys.Process } {
+    let seen = first.clone()
+    while !stop.wait_timeout(WATCH_NS) {
+        if stamp(paths) == seen { continue }
+        if stop.wait_timeout(SAVE_NS) { return }
+        seen = stamp(paths)
+        let item: News = try { News.Layout(s.load()?) } catch { LoadError { why } => News.Warning(why) }
+        let _ = news.send(move item)
+    }
+}

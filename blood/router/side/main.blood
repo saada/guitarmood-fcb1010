@@ -1,0 +1,143 @@
+/// The load for comparing two routers (compare.py): plays the pedal, is the rig, and writes down what arrives and when.
+///
+///     router.side PEDAL RIG TRACE OUT PRESSES
+namespace router.side
+
+const GAP_NS: u64 = 10_000_000
+
+priv fn hex(data: Vec<u8>) -> str {
+    let out = ""
+    for b in data { out.push("${b} ") }
+    out
+}
+
+priv fn text(got: router.alsa.Incoming) -> str needs { router.alsa.Alsa } {
+    match got {
+        .Message(e) => e.text(),
+        .Link => "",
+        .Other(raw) => {
+            if router.alsa.payload(raw) is .Some(data) { return "sysex ${data.len()} ${hex(data)}" }
+            if raw[0] == 14 { return "c14 ${raw[16]} ${raw[20]} ${raw[24].to_u64() + raw[25].to_u64() * 256}" }
+            let kept: Vec<u8> = raw.slice(16, 28)
+            "raw ${raw[0]} ${hex(kept)}"
+        }
+    }
+}
+
+struct Heard { words: Vec<str> = [], times: Vec<u64> = [], first: u64 = 0, last: u64 = 0 }
+
+/// What reaches the rig until `end`, with its first and last times.
+priv fn hear(rig: router.alsa.Seq, end: u64) -> Heard needs { router.alsa.Alsa, std.sys.Clock } fails { router.alsa.AlsaError } {
+    let h = Heard {}
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= end { break }
+        if rig.receive(((end - now) / 1000000 + 1).to_i32())? is .Some(got) {
+            let at = std.sys.Clock.now()
+            let w = text(got)
+            if w.is_empty() { continue }
+            if h.words.is_empty() { h.first = at }
+            h.last = at
+            h.times.push(at)
+            h.words.push(w)
+        }
+    }
+    h
+}
+
+/// Every step of a glide: `MICROSECONDS:VALUE,`.
+priv fn steps(h: Heard, t0: u64) -> str {
+    let out = ""
+    for i in 0..h.words.len() {
+        let w = h.words[i].split(" ")
+        out.push("${(h.times[i] - t0) / 1000}:${w[w.len() - 1]},")
+    }
+    out
+}
+
+priv fn session(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails {
+    std.sys.IoError, std.Malformed, std.Overflow, router.alsa.AlsaError
+} {
+    let pedal = router.alsa.Seq.open(args[0])?
+    defer pedal.close()
+    let tx = pedal.output("out")?
+    let rig = router.alsa.Seq.open(args[1])?
+    defer rig.close()
+    rig.input("FCB")?
+    let out = ""
+    let wait_until = std.sys.Clock.now() + 10_000_000_000
+    while pedal.listeners(tx)?.is_empty() && std.sys.Clock.now() < wait_until { hear(rig, std.sys.Clock.now() + 50_000_000)? }
+    // The stage put at rest 1.5 s after the rig appeared.
+    out.push("start 0 0 ${std.text.join(hear(rig, std.sys.Clock.now() + 2_500_000_000)?.words, ";")}\n")
+
+    let presses = std.num.parse_u64(args[4])?
+    let n: u64 = 0
+    for line in std.sys.Fs.read_text(args[2])?.lines() {
+        if n == presses { break }
+        if !line.starts_with("E ") { continue }
+        let w = line.split(" ")
+        let e = router.parse_message(std.text.join(w.slice(2, w.len()), " "))?
+        if e is .Cc { ch, cc, .. } && ch == 0 && cc == router.VOLUME_CC { continue }
+        n += 1
+        let t0 = std.sys.Clock.now()
+        if n % 50 == 0 {
+            // A long message, a note and a bend in between: none of them is the router's.
+            let data: Vec<u8> = [240]
+            for k in 0..n % 700 { data.push((k % 128).to_u8()) }
+            data.push(247)
+            pedal.send_sysex(tx, move data)?
+        } else if n % 50 == 25 {
+            let raw: Vec<u8> = Vec.filled(28, 0)
+            raw[0] = if n % 100 == 25 { 6 } else { 13 }
+            raw[16] = 3
+            raw[17] = 60
+            raw[18] = 99
+            raw[24] = 200
+            raw[25] = 1
+            if n % 100 != 25 {
+                raw[17] = 0
+                raw[18] = 0
+            }
+            pedal.send_raw(tx, move raw)?
+            pedal.flush()?
+        } else {
+            pedal.send(tx, [e])?
+        }
+        let h = hear(rig, t0 + GAP_NS)?
+        let first = if h.words.is_empty() { 0 } else { h.first - t0 }
+        let last = if h.words.is_empty() { 0 } else { h.last - t0 }
+        out.push("press $first $last ${std.text.join(h.words, ";")}\n")
+    }
+    // EXP B glides on each router's own clock: compare where it ends and that it only moves one way.
+    for k in 0..20u64 {
+        let t0 = std.sys.Clock.now()
+        pedal.send(tx, [.Cc { ch: 0, cc: router.VOLUME_CC, value: k * 53 % 128 }])?
+        let h = hear(rig, t0 + 250_000_000)?
+        let end = if h.words.is_empty() { "" } else { h.words[h.words.len() - 1] }
+        out.push("glide ${h.words.len()} 0 $end\n")
+        out.push("path ${h.words.len()} 0 ${steps(h, t0)}\n")
+    }
+    // Rocked: a new value every 10 ms, as the pedal sends them, heel to toe and back.
+    let t0 = std.sys.Clock.now()
+    let path = ""
+    let count: u64 = 0
+    for k in 0..200u64 {
+        let phase = k % 100
+        let raw = if phase < 50 { phase * 127 / 49 } else { (99 - phase) * 127 / 49 }
+        pedal.send(tx, [.Cc { ch: 0, cc: router.VOLUME_CC, value: raw }])?
+        let h = hear(rig, t0 + (k + 1) * GAP_NS)?
+        path.push(steps(h, t0))
+        count += h.words.len()
+    }
+    let h = hear(rig, std.sys.Clock.now() + 250_000_000)?
+    path.push(steps(h, t0))
+    out.push("path ${count + h.words.len()} 0 $path\n")
+    std.sys.write_text(args[3], out)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails {
+    std.sys.IoError, std.Malformed, std.Overflow, router.alsa.AlsaError
+} {
+    provide { router.alsa.Alsa } { session(std.os.args())? }
+    0
+}
