@@ -1,0 +1,143 @@
+/// Today's plan run as it's saved (practice-plan.json), to pick it up after a restart the same day.
+namespace learning.plan_file
+
+const VERSION: i64 = 1
+
+pub fn path_of(section_path: str) -> str { learning.files.beside(section_path, "practice-plan.json") }
+
+priv fn pair_or_null(b: Option<learning.progress.LoopBars>) -> learning.json.Value {
+    if b is .Some(l) { learning.json.pair_of(l) } else { .Null }
+}
+
+priv fn step_json(s: learning.plan.Step) -> learning.json.Value {
+    let out = learning.json.dict()
+    out.set("kind", .Str(s.kind.clone()))
+    out.set("title", .Str(s.title.clone()))
+    out.set("section", .Str(s.section.clone()))
+    out.set("name", .Str(s.name.clone()))
+    out.set("loop", pair_or_null(s.loop_bars))
+    out.set("speed", .Float(s.speed))
+    out.set("trainer", .Bool(s.trainer))
+    out.set("minutes", .Float(s.minutes))
+    out.set("why", .Str(s.why.clone()))
+    out.set("passes", if s.passes is .Some(n) { learning.json.int_of(n.to_i64()) } else { .Null })
+    out.set("take", .Bool(s.take))
+    out.set("optional", .Bool(s.optional))
+    out.set("drill", .Bool(s.drill))
+    out.set("speed_from", .Str(s.speed_from.clone()))
+    if s.guard { out.set("guard", .Bool(true)) }
+    if s.mock { out.set("mock", .Bool(true)) }
+    out.set("what", .Str(s.what.clone()))
+    out.set("i", learning.json.int_of(s.i.to_i64()))
+    out
+}
+
+/// The plan as `plan.py` gives it: a first session's note comes before its guards.
+pub fn plan_json(p: learning.plan.Plan) -> learning.json.Value {
+    let steps: Vec<learning.json.Value> = []
+    for s in p.steps { steps.push(step_json(s)) }
+    let guards: Vec<learning.json.Value> = []
+    for g in p.guards {
+        let line = learning.json.dict()
+        line.set("kind", .Str(g.kind.clone()))
+        line.set("tone", .Str(g.tone.clone()))
+        line.set("text", .Str(g.text.clone()))
+        guards.push(move line)
+    }
+    let out = learning.json.dict()
+    out.set("v", learning.json.int_of(VERSION))
+    out.set("day", .Str(p.day.clone()))
+    out.set("steps", .List(steps))
+    out.set("main", learning.json.text_or_null(p.main))
+    out.set("main_name", .Str(p.main_name.clone()))
+    out.set("minutes", .Float(p.minutes))
+    out.set("kind", .Str(p.kind.clone()))
+    if p.kind == "plan" { out.set("guards", .List(guards)) }
+    out.set("note", .Str(p.note.clone()))
+    if p.kind == "new" { out.set("guards", .List([])) }
+    out
+}
+
+pub fn run_json(r: learning.plan.Run) -> learning.json.Value {
+    let acc: Vec<learning.json.Value> = []
+    for a in r.acc { acc.push(.Float(a)) }
+    let log: Vec<learning.json.Value> = []
+    for e in r.log {
+        let line = learning.json.dict()
+        line.set("step", learning.json.int_of(e.step.to_i64()))
+        line.set("how", .Str(e.how.clone()))
+        line.set("at", .Str(e.at.clone()))
+        line.set("played", .Float(e.played))
+        log.push(move line)
+    }
+    let out = learning.json.dict()
+    out.set("v", learning.json.int_of(VERSION))
+    out.set("day", .Str(r.plan.day.clone()))
+    out.set("plan", plan_json(r.plan))
+    out.set("step", learning.json.int_of(r.step.to_i64()))
+    out.set("acc", .List(acc))
+    out.set("since", learning.json.float_or_null(r.since))
+    out.set("saved_at", learning.json.float_or_null(r.saved_at))
+    out.set("wraps", learning.json.int_of(r.wraps.to_i64()))
+    out.set("started", .Str(r.started.clone()))
+    out.set("ended", learning.json.text_or_null(r.ended))
+    out.set("state", .Str(r.state.clone()))
+    out.set("log", .List(log))
+    out.set("take", learning.json.text_or_null(r.take))
+    out.set("up", .Bool(r.up))
+    out.set("drilled", pair_or_null(r.drilled))
+    out.set("trainer_before", .Bool(r.trainer_before))
+    out
+}
+
+priv fn text(v: learning.json.Value, key: str) -> str { v.text_at(key) ?? "" }
+
+priv fn count(v: learning.json.Value, key: str) -> u64 { std.num.max(0, v.int_at(key) ?? 0).to_u64() }
+
+priv fn pair(v: learning.json.Value, key: str) -> Option<learning.progress.LoopBars> { if v.get(key) is .Some(l) { l.pair() } else { .None } }
+
+priv fn items(v: learning.json.Value, key: str) -> Vec<learning.json.Value> {
+    if v.get(key) is .Some(l) && l is .List(xs) { xs.clone() } else { [] }
+}
+
+priv fn step_of(v: learning.json.Value) -> learning.plan.Step {
+    learning.plan.Step {
+        i: count(v, "i"), kind: text(v, "kind"), title: text(v, "title"), section: text(v, "section"), name: text(v, "name")
+        loop_bars: pair(v, "loop"), speed: v.number_at("speed") ?? 0.5, trainer: v.truthy_at("trainer"), minutes: v.number_at("minutes") ?? 0.0
+        why: text(v, "why"), passes: if v.truthy_at("passes") { .Some(count(v, "passes")) } else { .None }, take: v.truthy_at("take")
+        optional: v.truthy_at("optional"), drill: v.truthy_at("drill"), speed_from: text(v, "speed_from"), guard: v.truthy_at("guard")
+        mock: v.truthy_at("mock"), what: text(v, "what")
+    }
+}
+
+priv fn run_of(v: learning.json.Value, p: learning.json.Value) -> learning.plan.Run {
+    let steps: Vec<learning.plan.Step> = []
+    for s in items(p, "steps") { steps.push(step_of(s)) }
+    let guards: Vec<learning.plan.GuardLine> = []
+    for g in items(p, "guards") { guards.push(learning.plan.GuardLine { kind: text(g, "kind"), tone: text(g, "tone"), text: text(g, "text") }) }
+    let log: Vec<learning.plan.Ended> = []
+    for e in items(v, "log") {
+        log.push(learning.plan.Ended { step: count(e, "step"), how: text(e, "how"), at: text(e, "at"), played: e.number_at("played") ?? 0.0 })
+    }
+    learning.plan.Run {
+        plan: learning.plan.Plan {
+            day: text(p, "day"), kind: text(p, "kind"), main: p.text_at("main"), main_name: text(p, "main_name"), steps
+            minutes: p.number_at("minutes") ?? 0.0, guards, note: text(p, "note")
+        }
+        step: count(v, "step"), acc: learning.pass_log.numbers_at(v, "acc"), since: v.number_at("since"), saved_at: v.number_at("saved_at")
+        wraps: count(v, "wraps"), started: text(v, "started"), ended: v.text_at("ended"), state: text(v, "state"), log
+        take: v.text_at("take"), up: v.truthy_at("up"), drilled: pair(v, "drilled"), trainer_before: v.truthy_at("trainer_before")
+    }
+}
+
+/// Today's run as saved, or none: another day's, another version's or a broken one doesn't count.
+pub fn load(section_path: str, today: str) -> Option<learning.plan.Run> needs { std.sys.Fs } {
+    let .Some(v) = learning.files.read_json(path_of(section_path)) else { return .None }
+    if v.int_at("v") != .Some(VERSION) || text(v, "day") != today || !v.truthy_at("plan") { return .None }
+    if v.get("plan") is .Some(p) { .Some(run_of(v, p)) } else { .None }
+}
+
+pub fn save(r: learning.plan.Run, section_path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_of(section_path)
+    learning.files.replace(path, learning.files.with_suffix(path, ".tmp"), run_json(r).indented())?
+}

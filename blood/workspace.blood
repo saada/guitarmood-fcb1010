@@ -10,6 +10,8 @@ Workspace {
         "presets",
         "presets/golden",
         "pedal",
+        "learning",
+        "learning/golden",
     ]
     toolchain: "0.0.23"
 }
