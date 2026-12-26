@@ -53,6 +53,10 @@ pub struct Screen {
     over: Option<Room> = .None
     pub here: Here = Here {}
     owed: Vec<Owed> = []
+    /// Pictures the window hasn't taken yet: the newest of each.
+    pub due: Vec<Due> = []
+    /// Changes when a key, not the bar, picks another mode: the bar's button that was clicked last then loses its focus edge.
+    picked: u64 = 0
     /// What the rig says of itself.
     pub engine: str = ""
     pub detail: str = ""
@@ -72,6 +76,9 @@ pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, store: str, song: str, fac
 }
 
 fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still) }
+
+/// A picture on its way to the window.
+pub struct Due { room: Room, key: str, wide: u64, high: u64, rgba: Vec<u8> }
 
 /// The bar over the pages: its height, and the look of what's under it.
 fn Screen.bar(s: Screen) -> f64 { drawing.Tokens.new(s.w, s.h).touch + 2.0 * drawing.Tokens.new(s.w, s.h).gap_xs }
@@ -240,6 +247,11 @@ priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
             .Router(line) => out.push(.Runner { ask: .Router(line.clone()) }),
             .Press { .. } => out.push(s.not_yet("Pressing a switch on the screen")),
             .Bank { number } => for w in s.did(.LoadBank { bank: number.to_i64() }) { out.push(w.clone()) },
+            .Picture { key, wide, high, rgba } => {
+                s.due.retain { d => !(d.room == room && d.key == key) }
+                s.due.push(Due { room, key: key.clone(), wide, high, rgba: rgba.clone() })
+            }
+            .Rest => if s.here.rig { out.push(.Runner { ask: .Rig(.Rest) }) },
             .Leave => { s.over = .None }
             .Go(msg) => for w in turn(mut s, .Nav { msg: msg.clone() }) { out.push(w.clone()) },
             .Say(words) => out.push(s.say(words)),
@@ -418,9 +430,12 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
             let over = s.over.is_some()
             if !(msg is .Facts { .. }) { s.over = .None }
             if over && (msg is .Back || msg is .Key { key: "Escape" }) { return [] }
+            let mode = s.nav.mode.clone()
+            let by_bar = msg is .PickMode { .. }
             let shown = s.nav.shows(.History)
             let setup = s.nav.page() == "setup"
             for d in shell.nav.on(mut s.nav, msg) { for w in s.did(d) { out.push(w.clone()) } }
+            if s.nav.mode != mode && !by_bar { s.picked += 1 }
             if !shown && s.nav.shows(.History) { out.push(s.ask_history(.Look)) }
             if !setup && s.nav.page() == "setup" { out.push(.Setup { id: s.id(), skip: .None, dismiss: .None }) }
         }
@@ -477,7 +492,7 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     v.row("bar", ui.Box { w: .Fill, h: kit.pt(s.bar()), gap: t.ui.gap_xs.to_f32(), align: .Center, pad: kit.pad(t.ui.gap_s, 0.0), style: edge }) { mut v =>
         for m in s.nav.modes() {
             let name = match m { "play" => "Play", "learn" => "Learn", "film" => "Film", "tone" => "Tone", _ => "Gig" }
-            kit.button(mut v, t, m, name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
+            kit.button(mut v, t, "$m${s.picked}", name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
         }
         if small { return }
         if s.engine != "" {

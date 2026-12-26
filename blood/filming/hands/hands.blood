@@ -902,7 +902,7 @@ priv fn publish(at: Place, dir: str) -> str needs { std.sys.Fs, std.sys.Process,
         }
     }
     std.sys.Fs.write_atomic(at.outbox, std.bytes.of_str("${filming.py.pretty_plain(v)}\n"))?
-    "nothing was sent: what would go is in ${at.outbox}"
+    "Test mode: nothing was uploaded"
 }
 
 // ---------------------------------------------------------------- the command
@@ -972,9 +972,48 @@ priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sy
         "save-angles" => .Obj([p("specs", .List(filming.angles.save("${at.shorts}/angles.json", if filming.py.parse(x) is .Some(.List(xs)) { xs.clone() } else { [] })?))]),
         "found" => .Obj([p("devices", if at.found == "" { .List([]) } else { filming.files.read_json(at.found) ?? .List([]) })]),
         "pictures" => .Obj([p("shots", .List(pictures(at, if filming.py.parse(x) is .Some(.List(xs)) { xs.clone() } else { [] }, "cameras")))]),
-        "songs" => .Obj([p("board", filming.board.snapshot(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }, [], [], filming.pipeline.Plan {}, true))]),
+        "songs" => .Obj([p("board", filming.board.snapshot(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }, names(at)?, [], filming.pipeline.Plan {}, true))]),
         _ => fail No { why: "$verb?" },
     }
+}
+
+/// The songs' own names: each file's tags are read once and kept. One without a name goes by its file's, as a title.
+priv fn names(at: Place) -> Vec<filming.board.Tags> needs { std.sys.Fs, std.sys.Process } fails { No, std.sys.IoError } {
+    let file = "${at.cache}/song-names.json"
+    let ps = filming.py.fields(filming.files.read_json(file) ?? .Null)
+    let had = ps.len()
+    let out: Vec<filming.board.Tags> = []
+    for f in filming.files.names_in(at.records, filming.files.audio()) {
+        let id = listen.stem_name(f)
+        let known: Option<filming.py.Val> = .None
+        for x in ps { if x.key == id { known = .Some(x.val.clone()) } }
+        let v = known ?? {
+            let read = filming.songs.tags("${at.records}/$f") catch { _ => continue }
+            filming.py.put(mut ps, id, read.clone())
+            read
+        }
+        let title = v.text_at("title")
+        if title == "" || title == id { title = titled(id) }
+        out.push(filming.board.Tags { id, title, artist: v.text_at("artist") })
+    }
+    if ps.len() > had {
+        std.sys.Fs.make_dir_all(at.cache)?
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps))}\n"))?
+    }
+    out
+}
+
+/// "paper-lanterns" -> "Paper Lanterns".
+priv fn titled(id: str) -> str {
+    let out = ""
+    let start = true
+    for c in id.replace("-", " ").replace("_", " ").chars() {
+        let letter = ""
+        std.text.push_scalar(mut letter, c)
+        out = "$out${if start { letter.upper() } else { letter.clone() }}"
+        start = letter == " "
+    }
+    out
 }
 
 /// The newest session on disk, as the screen shows it once nothing films.

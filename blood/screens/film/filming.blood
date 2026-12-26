@@ -2,7 +2,12 @@
 /// and the cameras; while filming, each Take as it comes in. The logic is `filming.filmdesk`.
 namespace screens.film
 
-pub struct Filming { desk: filming.filmdesk.State }
+pub struct Filming {
+    desk: filming.filmdesk.State
+    pictures: Vec<Picture> = []
+    /// Why nothing hears the strings, or "".
+    deaf: str = ""
+}
 
 pub enum FilmingMsg {
     Do(filming.filmdesk.Msg)
@@ -117,7 +122,7 @@ pub fn Filming.draw(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>) {
     }, { mut v =>
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
             if d.message != "" && d.section != "" { kit.say(mut v, t, "message", d.message, .Body, c.bright, true) }
-            if d.handoff_in is .Some(left) { kit.say(mut v, t, "handoff", "Takes opens in $left s. The other Takes stay until you delete them.", .Body, c.light) }
+            if d.handoff_in is .Some(left) { kit.say(mut v, t, "handoff", "Takes opens in $left s. The other Takes go to the trash once its Short has passed its check. You can put them back.", .Body, c.light) }
             kit.buttons(mut v, t, "actions", s.actions(), w)
         }
     })
@@ -175,8 +180,9 @@ fn Filming.before(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>, w: f
             kit.item(mut v, t, "fix", i, false) { mut v =>
                 kit.mark(mut v, t, "mark", level_tone(k.level), u.title)
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-                    kit.say(mut v, t, "what", "${k.label}: ${k.detail}", .Large, c.bright, true)
-                    kit.say(mut v, t, "fix", k.fix, .Large, c.light)
+                    let deaf = k.id == "tuning" && s.deaf != "" && k.level == "warn"
+                    kit.say(mut v, t, "what", "${k.label}: ${if deaf { "not checked. ${s.deaf}" } else { k.detail.clone() }}", .Large, c.bright, true)
+                    kit.say(mut v, t, "fix", if deaf { "Start the rig, then strum each open string once" } else { k.fix.clone() }, .Large, c.light)
                 }
             }
         }
@@ -191,7 +197,7 @@ fn Filming.before(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>, w: f
             for i in 0..std.num.min(n, cams.len()) {
                 let name = filming.py.Val.Obj(cams[i].extra.clone()).text_at("angle")
                 v.col_at("camera", i, ui.Box { w: kit.pt(wide), h: .Hug, gap: 4.0 }) { mut v =>
-                    viewfinder(mut v, t, "frame", wide, high, name, cams[i].level != "fail", level_tone(cams[i].level))
+                    viewfinder(mut v, t, "frame", wide, high, name, cams[i].level != "fail", level_tone(cams[i].level), picture_of(s.pictures, name))
                     kit.say(mut v, t, "name", filming.py.title(name), .Body, c.light)
                 }
             }

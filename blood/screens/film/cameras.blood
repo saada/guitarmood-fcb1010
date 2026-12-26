@@ -11,7 +11,7 @@ fn choices(i: i64, key: str, all: [(str, str); 3], now: str) -> Vec<kit.Choice<f
     out
 }
 
-pub fn draw_cameras(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>) {
+pub fn draw_cameras(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, pictures: Vec<Picture> = []) {
     let c = t.c
     let u = t.ui
     let w = kit.inner(t)
@@ -25,7 +25,7 @@ pub fn draw_cameras(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<f
             }
         }
         let (n, wide) = split(w, u.dp(480.0), u.gap_m, 2)
-        kit.grid(mut v, "cameras", all.len(), n, u.gap_m) { mut v, i => camera(all[i], i.to_i64(), t, mut v, wide) }
+        kit.grid(mut v, "cameras", all.len(), n, u.gap_m) { mut v, i => camera(all[i], i.to_i64(), t, mut v, wide, picture_of(pictures, all[i].text_at("name"))) }
     }, { mut v =>
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
             kit.say(mut v, t, "message", s.message, .Body, c.bright, true)
@@ -38,7 +38,7 @@ pub fn draw_cameras(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<f
     })
 }
 
-fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, wide: f64) {
+fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, wide: f64, image: ui.ImageId) {
     let c = t.c
     let u = t.ui
     let ok = x.truth_at("ok")
@@ -50,7 +50,7 @@ fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.ca
             kit.button(mut v, t, "remove", "Remove", kit.Btn { tone: .Bad }, .Remove { i: i })
         }
         v.row("mid", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
-            viewfinder(mut v, t, "picture", pic, high, x.text_at("role"), ok, if ok { .Good } else { .Bad })
+            viewfinder(mut v, t, "picture", pic, high, x.text_at("role"), ok, if ok { .Good } else { .Bad }, image)
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
                 v.row("state", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
                     kit.mark(mut v, t, "mark", if ok { .Good } else { .Bad }, u.body_large)

@@ -39,6 +39,10 @@ pub enum Act {
     /// Presses a switch, in the bank on the screen or another; and looks at a bank.
     Press { bank: Option<u64>, sw: u64 }
     Bank { number: u64 }
+    /// Shows raw RGBA in place of the last picture with this key. -> Pictured
+    Picture { key: str, wide: u64, high: u64, rgba: Vec<u8> }
+    /// The rig stops and the window stays: done for today.
+    Rest
     /// Closes a screen that has no place in the shell: the Section editor, the keys, the band.
     Leave
     /// Somewhere else, as the shell's keys and buttons do it.
@@ -66,6 +70,7 @@ pub enum Heard {
     /// `code` is -1 when it was killed or never started. `err` is the end of what it said on stderr.
     Ended { key: str, code: i64, err: str }
     Fired { key: str }
+    Pictured { key: str, image: ui.ImageId }
     /// A line of the router's news. Every screen hears these, shown or not.
     Router(str)
 }
