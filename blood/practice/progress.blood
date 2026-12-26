@@ -1,0 +1,50 @@
+/// The Progress page out of the pass log, and older passes scored again under today's rule (`progress_bridge.py`).
+namespace practice
+
+/// What the page shows. `current` is the Section that Practice has open.
+@derive(std.Json)
+pub struct Bettering { summary: learning.progress.Summary, guards: Vec<learning.plan.GuardLine>, waiting: u64, current: str }
+
+/// A line of `rescore`: how many it will score.
+@derive(std.Json)
+pub struct Rescoring { todo: u64 }
+
+priv fn log_of(section: str) -> str { learning.files.beside(section, "practice-log.jsonl") }
+
+priv fn waiting(log: str) -> u64 needs { std.sys.Fs } {
+    let rows = learning.pass_log.Lines.new(log)
+    let again = learning.pass_log.Lines.new(learning.pass_log.rescore_path(log))
+    rows.read()
+    again.read()
+    learning.pass_log.pending(rows.rows, again.rows, learning.files.beside(log, "passes")).len()
+}
+
+fn bettering(section: str) -> Bettering needs { std.sys.Fs, std.sys.Clock } fails { std.Malformed, std.Overflow } {
+    let today = learning.days.of_iso(learning.practicing.wall()[0..10].clone())?
+    let page = learning.progress_screen.State.new()
+    let log = learning.progress_screen.Log { version: 0, rescored_version: 0, passes: learning.today.passes(section), waiting: waiting(log_of(section)), today }
+    let _ = learning.progress_screen.on(mut page, .Read(log))?
+    let .Some(summary) = page.summary else { fail std.Malformed { at: 0 } }
+    Bettering { summary: summary.clone(), guards: page.guards.clone(), waiting: page.waiting, current: learning.sections.current_id(section) ?? "" }
+}
+
+/// Scores what can be scored again, one pass at a time and as quiet as Practice's own scorer. The window ends it when the owner plays:
+/// the pass it was on is scored the next time. GUITARMOOD_RESCORE=0 turns it off.
+fn rescore(section: str, me: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let log = log_of(section)
+    let todo = if (std.sys.Env.var("GUITARMOOD_RESCORE") ?? "1") == "0" { 0u64 } else { waiting(log) }
+    std.sys.Stdio.write_out("${std.json.encode(Rescoring { todo })}\n")?
+    if todo == 0 { return }
+    let scorer = listen.Scorer.new([me.clone(), "listen", "worker"])
+    let done = try learning.pass_log.rescore(log, section, learning.practicing.wall(), || false, { wav, s, speed, hint =>
+        let at = std.json.decode<listen.Section>(s.dumps()) catch { _ => return .Err("its Section can't be read") }
+        let r = scorer.score(listen.Pass { di: wav.clone(), section: at, speed, hint_ms: hint }) catch {
+            tabs.Error.NotATab(why) => return .Err(why.clone())
+            _ => return .Err("it can't be scored")
+        }
+        let v = learning.json.parse(std.json.encode(r)) catch { _ => return .Err("its score can't be read") }
+        .Ok(move v)
+    })
+    scorer.finish()
+    let _ = done?
+}

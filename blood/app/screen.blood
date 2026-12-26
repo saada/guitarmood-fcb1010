@@ -10,7 +10,6 @@ pub enum Msg {
     SongAt { t: f64 }
     Page { ask: screens.pages.Ask }
     Start { msg: screens.pages.StartMsg }
-    Progress { msg: screens.pages.ProgressMsg }
     /// A live screen's own message (live.blood).
     Room { msg: RoomMsg }
     /// A mode's button in the bar: that mode, with nothing over it.
@@ -45,7 +44,6 @@ pub struct Screen {
     pub board: Option<screens.pages.Board> = .None
     pub start: screens.pages.Start = screens.pages.Start { data: onboarding.Shown {} }
     pub doctor: Option<screens.pages.Doctor> = .None
-    pub progress: Option<screens.pages.Progress> = .None
     /// The live screens, which of them is on the window, and what they may look at.
     pub rooms: Rooms = Rooms {}
     room: Option<Room> = .None
@@ -202,7 +200,14 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
                     for w in s.tell(if e.0 == "knob" { .Gear } else { .Tone }, back) { out.push(w.clone()) }
                     continue
                 }
-                if e.0 != "after" { out.push(s.not_yet(if e.0 == "restart" { "Restarting the rig after an undo" } else { "Taking an installed tone back" })) }
+                if e.0 == "restart" {
+                    if s.here.rig {
+                        out.push(s.say("Undone. Restarting the rig on the previous presets"))
+                        out.push(.Runner { ask: .Rig(.Restart { press: "", pull: true }) })
+                    } else { out.push(s.say("Undone. The rig plays it from its next start")) }
+                    continue
+                }
+                if e.0 != "after" { out.push(s.not_yet("Taking an installed tone back")) }
             }
             return out
         }
@@ -268,6 +273,8 @@ priv fn owner(room: Room) -> Room { if room == .Plan || room == .Day || room == 
 /// Practice's part of what the shell knows: does it play, and is the end of the day up?
 priv fn Screen.learned(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = s.act(.Practice, s.rooms.learn.engine_is(s.engine, s.detail, s.here))
+    let filming = if s.rooms.filming.page is .Some(p) { p.sign().recording } else { false }
+    for w in s.act(.Progress, s.rooms.progress.beside(s.rooms.learn.on || s.rooms.gig.has_pedal() || filming, s.here)) { out.push(w.clone()) }
     let f = s.nav.facts.clone()
     f.practicing = s.rooms.learn.on || s.rooms.learn.planning
     f.recap = s.rooms.learn.recap()
@@ -673,14 +680,6 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
         .Came { answer } => return s.came(answer),
         .Page { ask } => return s.asked(ask),
         .Start { msg } => for a in s.start.on(move msg) { for w in s.asked(a) { out.push(w.clone()) } },
-        .Progress { msg } => {
-            let held = std.mem.replace(mut s.progress, .None)
-            if move held is .Some(p) {
-                let asks = p.on(move msg)
-                s.progress = .Some(move p)
-                for a in asks { for w in s.asked(a) { out.push(w.clone()) } }
-            }
-        }
         .Room { msg } => {
             let (room, acts) = s.rooms.on(move msg, s.here)
             return s.act(room, acts)
@@ -779,7 +778,6 @@ pub fn Screen.empty(s: Screen) -> str {
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => "",
         "play" => if s.board.is_some() { "" } else { "The board needs board= and presets= so far" },
-        "progress" => if s.progress.is_some() { "" } else { "Progress isn't connected to your passes in Blood yet" },
         _ => {
             if s.nav.highway_wide() {
                 if s.highway.is_some() { return "" }
@@ -818,7 +816,6 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => v.scope("setup", |move m: screens.pages.StartMsg| -> Msg { .Start { msg: move m } }) { mut v => s.start.draw(t, mut v) },
         "play" => if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) } },
-        "progress" => if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) } },
         _ => if s.highway is .Some(h) {
             v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
                 match s.skin {

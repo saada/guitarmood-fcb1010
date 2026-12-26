@@ -3,7 +3,8 @@
 /// Once a second it puts together what's known (`applogic.doctor.Facts`): the engine and the pedal from the runner's and the router's news,
 /// whether rigd still runs, and `pw-top`'s table through `rigapp.health`. `guitarmood doctor slow` adds what needs another program.
 /// `learning.doctor_screen` makes the verdict. A fix runs when the owner presses its button, and never else.
-/// Not looked at yet: heat and what's busy, the disk, TONE3000's log, and a silence while the guitar plays.
+/// `guitarmood doctor watch` stays beside it while the rig runs: the presets that TONE3000 loads, heat, what's busy and the disk.
+/// Not looked at yet: the kernel's and PipeWire's journals, and a silence while the guitar plays.
 namespace app
 
 pub struct BannerRoom {
@@ -16,6 +17,11 @@ pub struct BannerRoom {
     /// Each `pw-top` has a number.
     turn: u64 = 0
     topping: bool = false
+    /// `doctor watch`, numbered too, and its last line. The presets it saw load wait here for the next second.
+    watch_turn: u64 = 0
+    watching: bool = false
+    watched: Watched = Watched {}
+    loaded: Vec<str> = []
     runs: Option<bool> = .None
     fcb: Option<bool> = .None
     /// An interface was there while this window was open.
@@ -25,6 +31,7 @@ pub struct BannerRoom {
 /// The dropouts of this window, newest first.
 pub fn BannerRoom.log(r: BannerRoom) -> Vec<applogic.drops.Entry> { r.health.log.entries.clone() }
 
+priv fn BannerRoom.watch(r: BannerRoom) -> str { "watch${r.watch_turn}" }
 priv fn BannerRoom.top(r: BannerRoom) -> str { "top${r.turn}" }
 
 pub fn BannerRoom.start(mut r: BannerRoom, here: Here) -> Vec<Act> {
@@ -54,6 +61,14 @@ priv fn BannerRoom.facts(r: BannerRoom, here: Here) -> applogic.doctor.Facts {
             f.xruns = .Some(r.health.strip.xruns.to_i64())
             f.load = r.health.strip.load
         }
+    }
+    if r.watching {
+        let s = r.health.strip
+        f.preset = applogic.doctor.Part { level: s.preset.grade.name(), detail: s.preset.detail.clone() }
+        f.disk = applogic.doctor.Disk { level: s.disk.grade.name(), free_gb: r.watched.free_gb }
+        f.temp = r.watched.temp
+        f.top = [applogic.doctor.Busy { name: b.name.clone(), pct: b.pct } for b in r.watched.top]
+        f.throttled = if r.health.throttled_at is .Some(at) { here.now - at <= 5.0 } else { false }
     }
     f
 }
@@ -91,11 +106,32 @@ priv fn doctor_run(here: Here, key: str, args: Vec<str>) -> Act {
     .Run { key: key.clone(), argv, folder: "", limit_ms: 30000 }
 }
 
+/// The bank and switch of the sound that plays, when the board knows.
+fn where_now(here: Here) -> Option<(u64, u64)> {
+    let .Some(d) = here.desk else { return .None }
+    if !d.rig.synced { return .None }
+    for b in d.board.banks {
+        if b.number != d.rig.bank || !b.scenes || d.rig.scene == "" { continue }
+        for s in b.switches { if s.key == d.rig.scene { return .Some((b.number, s.sw)) } }
+    }
+    if d.rig.song_sw is .Some(sw) { .Some((d.rig.bank, sw)) } else { .None }
+}
+
 /// A press on a fix's button.
 priv fn fix(id: str, here: Here) -> Vec<Act> {
     match id {
         "relink" | "open_input" => [doctor_run(here, "fix", [id.clone()])],
-        "restart" => [.Say(learning.doctor_screen.restarting()), .Rig(.Restart { press: "", pull: false })],
+        "restart" => [.Say(learning.doctor_screen.restarting()), .Rig(.Restart { press: if where_now(here) is .Some(w) { "${w.0},${w.1}" } else { "" }, pull: false })],
+        "tuner_off" => {
+            let on = if here.desk is .Some(d) { d.rig.tuning } else { false }
+            let out: Vec<Act> = [.After { key: if on { "tuner off" } else { "tuner was off" }, ms: 1 }]
+            if on { out.push(.Press { bank: .None, sw: 10 }) }
+            out
+        }
+        "reload_preset" => {
+            let w = where_now(here) ?? return [.After { key: "preset unknown", ms: 1 }]
+            [.Press { bank: .Some(w.0), sw: w.1 }, .After { key: "preset sent", ms: 1 }]
+        }
         "reconnect_pedal" => [.Router("stop"), .After { key: "pedal", ms: 1 }],
         _ => [.NotYet("That fix"), .After { key: "no fix", ms: 1 }],
     }
@@ -114,7 +150,15 @@ pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
                 r.rows = []
                 out.push(.Keep { key: r.top(), argv: ["pw-top", "-b"], how: runner.How { quiet: true } })
             } else if !live && r.topping { out.push(.End { key: r.top() }) }
-            r.health.tick(rigapp.health.Seen { now: here.now, wall: here.wall_ns.to_f64() / 1.0e9, host_runs: live, rows: r.rows.clone() })
+            if live && !r.watching {
+                r.watch_turn += 1
+                r.watching = true
+                r.watched = Watched {}
+                out.push(.Keep { key: r.watch(), argv: [here.me.clone(), "doctor", "watch", "${here.home}/.config/TONE3000/TONE3000.log", here.home.clone()], how: runner.How { quiet: true } })
+            } else if !live && r.watching { out.push(.End { key: r.watch() }) }
+            let seen = rigapp.health.Seen { now: here.now, wall: here.wall_ns.to_f64() / 1.0e9, host_runs: live, rows: r.rows.clone(), temp: r.watched.temp, top: r.watched.top.clone(), throttles: r.watched.throttles, free_gb: r.watched.free_gb }
+            seen.loaded = std.mem.replace(mut r.loaded, [])
+            r.health.tick(seen)
             let f = r.facts(here)
             for a in r.tell(.Facts(f), here) { out.push(a.clone()) }
             out
@@ -139,6 +183,15 @@ pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
             r.topping = false
             []
         }
+        .Line { key, text } if key == r.watch() => {
+            r.watched = std.json.decode<Watched>(text) ?? Watched {}
+            for x in r.watched.loaded { r.loaded.push(x.clone()) }
+            []
+        }
+        .Ended { key, .. } if key == r.watch() => {
+            r.watching = false
+            []
+        }
         .Line { key: "slow", text } => {
             let x = std.json.decode<learning.doctor_screen.Slow>(text) ?? learning.doctor_screen.Slow {}
             if x.interface.name != "" { r.seen = x.interface.name.clone() }
@@ -154,9 +207,22 @@ pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
         .Ended { key: "buffer", code, .. } => if code == 0 { [] } else { r.tell(.BufferSet(.Some("it stopped")), here) },
         .Fired { key: "look again" } => r.tell(.LookAgain, here),
         .Fired { key: "pedal" } => r.tell(.Fixed(learning.doctor_screen.pedal_reconnected(true)), here),
+        .Fired { key: "tuner off" } => r.tell(.Fixed(learning.doctor_screen.tuner_off(true)), here),
+        .Fired { key: "tuner was off" } => r.tell(.Fixed(learning.doctor_screen.tuner_off(false)), here),
+        .Fired { key: "preset sent" } => r.tell(.Fixed(learning.doctor_screen.preset_sent(true)), here),
+        .Fired { key: "preset unknown" } => r.tell(.Fixed(learning.doctor_screen.preset_sent(false)), here),
         .Fired { key: "no fix" } => r.tell(.Fixed("Blood can't do that yet"), here),
         .Router(line) => {
             if line.starts_with("status links ") { r.fcb = .Some(line[13..].starts_with("1")) }
+            // a preset was sent, so TONE3000 must log that it loads. Without its log nothing can be said
+            if line.starts_with("event ") && r.watched.log && here.desk is .Some(d) {
+                let news = (line[6..].split_once("|") ?? return []).after.clone()
+                for e in news.split(";") {
+                    let w = e.split(" ")
+                    if w.len() != 3 || w[0] != "pc" { continue }
+                    for x in d.roots { if "${presets.pc_of(d.rigs, x)}" == w[2] { r.health.preset_sent(d.rigs.text(x, "name"), here.now) } }
+                }
+            }
             []
         }
         _ => [],

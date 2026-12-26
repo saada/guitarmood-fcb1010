@@ -403,6 +403,16 @@ fn told(h: Heard) -> Option<Told> {
     }
 }
 
+/// A video on YouTube, in the owner's browser. The address comes from a file, so nothing else is opened. `setsid` lets the browser live on
+/// when this window closes.
+fn browse(url: str) -> Vec<Act> {
+    let parts = url.split("/")
+    let host = if url.starts_with("https://") && parts.len() > 3 { parts[2].clone() } else { "" }
+    let known: Vec<str> = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "studio.youtube.com"]
+    if !known.contains(host) { return [.Say("That isn't a YouTube address")] }
+    [.Run { key: "browser", argv: ["setsid", "-f", "xdg-open", url.clone()], folder: "", limit_ms: 10000 }, .Say("Opening it in your browser")]
+}
+
 fn vals(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
 
 /// {"film": a song} or {"short": a Take's folder}. Files are done in order, so whoever comes next reads it after it's written.

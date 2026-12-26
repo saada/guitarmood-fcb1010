@@ -6,6 +6,8 @@ pub struct Songs {
     board: filming.songboard.State
     /// A stage picked: only its songs.
     lane: str = ""
+    /// The covers that the songs' files have, by the song's id.
+    covers: Vec<Picture> = []
 }
 
 pub enum SongsMsg {
@@ -55,8 +57,12 @@ pub fn Songs.listed(s: Songs) -> Vec<filming.py.Val> {
     list_of(s.board.data, "songs").filter { x => if s.lane != "" { x.text_at("stage") == s.lane } else { next == "" || x.text_at("id") != next } }
 }
 
-fn cover(mut v: ui.View<SongsMsg>, t: drawing.Theme, n: f64, title: str) {
+fn cover(mut v: ui.View<SongsMsg>, t: drawing.Theme, n: f64, title: str, image: ui.ImageId) {
     v.stack("cover", ui.Box { w: kit.pt(n), h: kit.pt(n) }) { mut v =>
+        if !image.is_none() {
+            kit.picture(mut v, t, "art", kit.at(0.0, 0.0, n, n), image)
+            return
+        }
         kit.fill(mut v, kit.at(0.0, 0.0, n, n), t.c.selection, t.ui.radius_s)
         kit.text(mut v, initials(title), kit.at(0.0, 0.0, n, n), kit.Ink { px: n * 0.36, color: t.c.light, bold: true, align: .Center })
     }
@@ -97,7 +103,7 @@ pub fn Songs.draw(s: Songs, t: drawing.Theme, mut v: ui.View<SongsMsg>) {
         s.stages(t, mut v, w)
         let shown = s.listed()
         let (n, wide) = split(w, u.dp(430.0), u.gap_m, 2)
-        kit.grid(mut v, "songs", shown.len(), n, u.gap_m) { mut v, i => card(shown[i], t, mut v, wide) }
+        kit.grid(mut v, "songs", shown.len(), n, u.gap_m) { mut v, i => card(shown[i], s.covers, t, mut v, wide) }
     }, { mut v => kit.say(mut v, t, "message", said(s.board.message), .Body, c.bright, true) })
 }
 
@@ -121,11 +127,10 @@ fn Songs.stages(s: Songs, t: drawing.Theme, mut v: ui.View<SongsMsg>, w: f64) {
 fn Songs.big(s: Songs, n: filming.py.Val, songs: Vec<filming.py.Val>, t: drawing.Theme, mut v: ui.View<SongsMsg>, w: f64) {
     let c = t.c
     let u = t.ui
-    let _ = s
     kit.panel(mut v, t, "next", "", .Some(.Info)) { mut v =>
         let side = u.dp(if kit.narrow(t) { 64.0 } else { 104.0 })
         v.row("song", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32() }) { mut v =>
-            cover(mut v, t, side, n.text_at("title"))
+            cover(mut v, t, side, n.text_at("title"), picture_of(s.covers, n.text_at("song")))
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
                 kit.say(mut v, t, "now", "Do this next", .Label, c.light, true)
                 kit.say(mut v, t, "title", n.text_at("title"), .Headline, c.bright, true)
@@ -137,14 +142,14 @@ fn Songs.big(s: Songs, n: filming.py.Val, songs: Vec<filming.py.Val>, t: drawing
     }
 }
 
-fn card(x: filming.py.Val, t: drawing.Theme, mut v: ui.View<SongsMsg>, wide: f64) {
+fn card(x: filming.py.Val, covers: Vec<Picture>, t: drawing.Theme, mut v: ui.View<SongsMsg>, wide: f64) {
     let c = t.c
     let u = t.ui
     kit.panel(mut v, t, "song", "", .None) { mut v =>
         let side = u.dp(64.0)
         let next = x.at("next") ?? .Null
         v.row("row", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
-            cover(mut v, t, side, x.text_at("title"))
+            cover(mut v, t, side, x.text_at("title"), picture_of(covers, x.text_at("id")))
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
                 kit.say(mut v, t, "title", x.text_at("title"), .Large, c.bright, true)
                 kit.say(mut v, t, "artist", artist(x.text_at("artist")), .Body, c.light)

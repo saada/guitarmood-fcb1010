@@ -863,6 +863,70 @@ def covers(desk):
         c.close()
 
 
+WATCH_IT = (667, 468)
+
+
+def paying(desk):
+    """Progress out of a made-up pass log, a pass that comes while it's open, a song's own cover, and its video in a stand-in for the browser."""
+    import datetime
+    import gig_world
+    c = life.Case("paying")
+    plug(c)
+    try:
+        gig_world.make(c.dir, str(APP), BLOOD.parent)
+        shorts, records = c.dir / "Music/fcb-rig/shorts", c.dir / "Projects/shorts/records"
+        song = records / "made-alpha.flac"
+        art = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(song), "-f", "lavfi", "-i", "color=c=0xff00ff:s=400x400,noise=alls=9", "-frames:v", "1", "-map", "0:a", "-map", "1:v",
+                              "-c:a", "copy", "-c:v", "mjpeg", "-disposition:v", "attached_pic", str(c.dir / "with.flac")], capture_output=True, text=True)
+        ok("the made-up song has a picture", art.returncode == 0, art.stderr)
+        (c.dir / "with.flac").rename(song)
+        riff = {"name": "Alpha riff", "record": str(song), "cue": 1.0, "first_note": 2.0, "end": 8.0}
+        (shorts / "sections/alpha-riff.json").write_text(json.dumps(riff | {"id": "alpha-riff"}))
+        (shorts / "section.json").write_text(json.dumps(riff))
+        day = datetime.datetime.now().replace(hour=0, minute=1)
+        row = lambda n, score: json.dumps({"t": (day + datetime.timedelta(seconds=n)).isoformat(timespec="seconds"), "section": "alpha-riff", "name": "Alpha riff", "key": f"{song}|1.000|8.000", "speed": 0.8,
+                                           "loop": None, "score": score, "clean": score > 90, "rule": 3, "seconds": 9.0, "timing": {"within_25ms": 0.7}, "pitch_ok": 0.95}) + "\n"
+        log = shorts / "practice-log.jsonl"
+        log.write_text("".join(row(n, 80 + n) for n in range(12)))
+        before = log.read_bytes()
+        take = shorts / "takes/alpha-riff/20260101-100000"
+        take.mkdir(parents=True)
+        (take / "take.json").write_text(json.dumps({"section": riff | {"id": "alpha-riff"}, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
+        (take / "short.mp4").write_bytes(b"0")
+        (take / "youtube.json").write_text(json.dumps({"url": "https://youtube.com/shorts/made-up", "privacy": "public"}))
+        m = Mood(desk, "paying", "open=progress", case=c, made_up=False)
+        ok("Progress opens beside a live rig", m.until("rig live", 15) and m.until("/progress |", 3), m.at())
+        time.sleep(1.5)
+        desk.picture("progress-live")
+        ok("it has the passes", m.p.poll() is None and "Reading" not in m.at() and "can't" not in m.at(), m.at())
+        one = desk.pixels("0,0 1200x700")
+        with log.open("a") as f:
+            f.write(row(13, 97))
+        time.sleep(3.0)
+        ok("a new pass shows up by itself", desk.pixels("0,0 1200x700") != one)
+        desk.picture("progress-more")
+        ok("reading changes nothing", log.read_bytes().startswith(before) and not (shorts / "practice-rescore.jsonl").exists())
+        desk.key("Escape")
+        desk.key("i")
+        m.until("/pipeline |", 3)
+        time.sleep(3.5)
+        desk.picture("songs-cover")
+        px = desk.pixels("0,0 1200x700")
+        ok("the song's own cover shows", sum(px[i] > 200 and px[i + 1] < 70 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)) > 1500)
+        ok("and is kept as Python keeps it", len(list((c.dir / ".config/guitarmood/covers/songs").glob("made-alpha-*.jpg"))) == 1 and len(list((c.dir / ".config/guitarmood/covers/songs").glob("*.none"))) == 2)
+        opened = c.dir / "opened"
+        ok("no browser by itself", not opened.exists())
+        desk.click(*WATCH_IT)
+        c.wait("the video's address goes to the browser", lambda: opened.exists() and opened.read_text() == "https://youtube.com/shorts/made-up\n", 3)
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -1048,6 +1112,7 @@ def main():
             pitch(desk)
             clicks(desk)
             covers(desk)
+            paying(desk)
             guitar(desk)
             own(desk)
             doctor(desk)
