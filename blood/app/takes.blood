@@ -14,6 +14,8 @@ pub struct TakesRoom {
     /// The change to a Take that's being read, and what to say once it's written.
     change: Option<filming.takes.Change> = .None
     then: str = ""
+    /// What `guitarmood youtube` said last.
+    said: str = ""
 }
 
 priv fn TakesRoom.key(r: TakesRoom) -> str { "play${r.turn}" }
@@ -67,9 +69,10 @@ priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> 
             .ForgetMeta { dir } => [hands(here, "forget", [dir.clone()])],
             .ReadUpload { dir, anyway } => [hands(here, if anyway { "upload-anyway" } else { "upload" }, [dir.clone()], dir)],
             .Check { dir } => [hands(here, "check", [dir.clone()], dir)],
-            .AskYoutube => [hands(here, "account", [])],
-            .OpenSignIn => r.turned(.Do(.SignedIn { ok: false, out: "", err: "Signing in to YouTube isn't connected in Blood yet" }), here),
-            .Publish { dir } => [hands(here, "publish", [dir.clone()], dir)],
+            .AskYoutube => [tube(here, "status", "", 120000)],
+            .OpenSignIn => [tube(here, "auth", "", 600000)],
+            // only from the owner's own press: UPLOAD, and once more for a Short that didn't pass its check
+            .Publish { dir } => [tube(here, "publish", dir, 0)],
         },
     }
 }
@@ -110,6 +113,20 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
         }
         .Ended { key, .. } if key == r.key() => {
             return if r.page is .Some(p) && p.desk.playing != "" { r.turned(.Do(.Stop), here) } else { [] }
+        }
+        .Line { key, text } if key.starts_with("youtube|") => {
+            r.said = text.clone()
+            let w = key.split("|")
+            return if w[1] == "publish" { r.turned(.Do(.Uploading { dir: w[2].clone(), line: text.clone() }), here) } else { [] }
+        }
+        .Ended { key, code, err } if key.starts_with("youtube|") => {
+            let w = key.split("|")
+            let last = std.mem.replace(mut r.said, "")
+            return r.turned(.Do(match w[1] {
+                "status" => .YoutubeSaid { out: last, err: err.clone(), secret: !err.contains("setup-help") && !last.contains("setup-help") },
+                "auth" => .SignedIn { ok: code == 0, out: last, err: err.clone() },
+                _ => .Uploaded { dir: w[2].clone(), ok: code == 0, last, err: err.clone() },
+            }), here)
         }
         _ => {}
     }
@@ -172,12 +189,6 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             if a.v.truth_at("ok") { out.push(hands(here, "settle", [])) }
             return out
         }
-        "account" => .YoutubeSaid { out: a.v.text_at("said"), err: error, secret: false },
-        "publish" => {
-            let out = r.turned(.Do(.Uploaded { dir, ok: false, last: a.v.text_at("told"), err: error }), here)
-            if a.error == "" { for b in r.turned(.Do(.Say { text: a.v.text_at("told") }), here) { out.push(b.clone()) } }
-            return out
-        }
         "renders" => return if error != "" { [.Say("Render: $error")] } else { r.turned(.Do(.Poll), here) },
         _ => return if error != "" { [.Say(error)] } else { [] },
     }
@@ -201,3 +212,10 @@ pub fn TakesRoom.on(mut r: TakesRoom, move m: screens.film.TakesMsg, here: Here)
 pub fn TakesRoom.draw(r: TakesRoom, t: drawing.Theme, mut v: ui.View<screens.film.TakesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
 pub fn TakesRoom.missing(r: TakesRoom) -> str { if r.page.is_some() { "" } else { "Takes hasn't opened yet" } }
+
+/// `guitarmood youtube VERB`, whose lines come back with the key "youtube|VERB|DIR". An upload has a session of its own, so it goes on when
+/// the window closes.
+priv fn tube(here: Here, verb: str, dir: str, limit_ms: u64) -> Act {
+    let argv: Vec<str> = if dir == "" { [here.me.clone(), "youtube", verb.clone()] } else { ["setsid", "-f", "-w", here.me.clone(), "youtube", verb.clone(), dir.clone(), "--send"] }
+    .Run { key: "youtube|$verb|$dir", argv, folder: "", limit_ms }
+}

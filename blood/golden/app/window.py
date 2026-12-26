@@ -804,6 +804,69 @@ def taken_back(desk):
         c.close()
 
 
+def published(desk):
+    """A Short from Takes to a made-up YouTube: only after UPLOAD and a yes, private, and it goes on when the window closes."""
+    import urllib.request
+    c = life.Case("published")
+    plug(c)
+    server = None
+    try:
+        shorts = c.dir / "Music/fcb-rig/shorts"
+        take = shorts / "takes/night-song/20260101-100000"
+        take.mkdir(parents=True)
+        (shorts / "sections").mkdir()
+        riff = {"id": "night-song", "name": "Night Song solo", "artist": "Nobody", "song": "Night Song", "record": "/nowhere.flac", "cue": 1.0, "first_note": 2.0, "end": 8.0}
+        (shorts / "sections/night-song.json").write_text(json.dumps(riff))
+        (take / "take.json").write_text(json.dumps({"take": 1, "section": riff, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160:r=5:d=2", str(take / "short.mp4")], check=True)
+        (c.dir / ".cache/guitarmood").mkdir(parents=True)
+        note = c.dir / ".cache/guitarmood/open-next.json"
+        note.write_text(json.dumps({"short": str(take)}))
+        account = c.dir / "account"
+        account.mkdir()
+        (account / "token.json").write_text(json.dumps({"token": "made-up-token", "refresh_token": "r", "token_uri": "https://oauth2.googleapis.com/token", "client_id": "x", "client_secret": "y", "expiry": "2099-01-01T00:00:00Z"}))
+        (c.dir / "t").write_text("made-up-token")
+        server = subprocess.Popen([sys.executable, str(BLOOD / "golden/filming/youtube_fake.py"), str(c.dir / "port"), str(c.dir / "t"), "https://youtube.googleapis.com"])
+        c.wait("the made-up YouTube", lambda: (c.dir / "port").exists(), 5)
+        base = f"http://127.0.0.1:{(c.dir / 'port').read_text()}"
+        ask = lambda path, body=None: json.loads(urllib.request.urlopen(base + path, json.dumps(body).encode() if body is not None else None).read())  # noqa: E731
+        busy = [503, {"error": {"errors": [{"reason": "backendError"}]}}]
+        ask("/script", {"upload": [busy], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
+        calls = lambda: [x[0] for x in ask("/log")["log"] if x[0] != "channels.list"]  # noqa: E731
+        c.env |= {"GUITARMOOD_YOUTUBE": str(account), "GUITARMOOD_YOUTUBE_STAND_IN": base}
+        m = Mood(desk, "published", "open=takes", case=c, made_up=False)
+        ok("the Short opens beside a live rig", m.until("rig live", 15) and m.until("/takes |", 3), m.at())
+        time.sleep(3)
+        desk.picture("publish-1")
+        ok("nothing goes up by itself", calls() == [])
+        desk.click(*UPLOAD)
+        time.sleep(0.8)
+        desk.picture("publish-2")
+        ok("UPLOAD asks first", calls() == [])
+        desk.click(*YES_UPLOAD)
+        time.sleep(0.8)
+        desk.picture("publish-3")
+        if not calls():
+            desk.click(*UPLOAD_ANYWAY)
+        c.wait("the yes sends it", lambda: "videos.insert" in calls(), 8)
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
+        c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("comment_id") == "C1", 8)
+        ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
+        ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
+        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+        c.close()
+
+
+UPLOAD, YES_UPLOAD, UPLOAD_ANYWAY = (600, 600), (600, 400), (600, 400)
+
+
 def library(c):
     """A made-up song with two Sections in the case's home, Practice on the second. -> its id"""
     wav = c.dir / "in.flac"
