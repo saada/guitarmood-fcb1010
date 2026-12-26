@@ -373,28 +373,50 @@ priv fn check(id: str, p: Paths, flags: std.json.Value, phones: i64) -> Found ne
 
 priv fn group_title(id: str) -> str { match id { "play" => "TO PLAY", "learn" => "TO LEARN", "film" => "TO FILM", _ => "MORE" } }
 
-priv fn show_all(mut t: Turn, p: Paths) needs { std.sys.Fs, std.sys.Env, Libc } {
+/// The checklist as SETUP shows it. `first_run` opens it by itself, `chip` keeps the reminder up; `dismissed` hid that.
+pub struct onboarding.Shown {
+    steps: Vec<applogic.onboarding.Step> = []
+    done: i64 = 0, total: i64 = 0, skipped: i64 = 0
+    complete: bool = false, dismissed: bool = false, first_run: bool = false, chip: bool = false
+}
+
+/// The checklist now, read from the owner's files. `phones` is how many are connected.
+pub fn onboarding.look(phones: i64) -> onboarding.Shown needs { std.sys.Fs, std.sys.Env, Libc } { look(paths(), phones) }
+/// Skips a step, or takes that back.
+pub fn onboarding.skip(id: str, on: bool) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } { keep_skip(paths(), id, on)? }
+/// Hides the reminder, or brings it back.
+pub fn onboarding.dismiss(on: bool) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } { set_flag(paths(), "dismissed", flag(on))? }
+/// SETUP was opened: it never opens by itself again.
+pub fn onboarding.seen() needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let p = paths()
+    if !truthy(flags(p), "seen") { set_flag(p, "seen", flag(true))? }
+}
+
+priv fn keep_skip(p: Paths, id: str, on: bool) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let ids: Vec<std.json.Value> = []
+    for x in list_of(flags(p), "skipped") { if (x.as_str() ?? "") != id { ids.push(x.clone()) } }
+    if on { ids.push(string(id)) }
+    set_flag(p, "skipped", list(ids))?
+}
+
+priv fn look(p: Paths, phones: i64) -> onboarding.Shown needs { std.sys.Fs, std.sys.Env, Libc } {
     let kept = flags(p)
     let skips: Set<str> = Set.new()
     for x in list_of(kept, "skipped") { skips.insert(x.as_str() ?? "") }
-    let phones = number(member(t.read, "remote.state"), "clients", 0.0).to_i64()
-    let rows: Vec<std.json.Value> = []
+    let all = onboarding.Shown { dismissed: truthy(kept, "dismissed") }
     let next_seen = false
     let used = false
-    let done: i64 = 0
     let settled: i64 = 0
-    let total: i64 = 0
-    let skipped: i64 = 0
     for s in steps() {
         let f = check(s.id, p, kept, phones) catch { std.sys.IoError { kind, path } => found(false, "couldn't read it: ${words(std.sys.IoError { kind: kind, path: path })}") }
         let skip = skips.contains(s.id) && !f.done
         let next = s.required && !f.done && !skip && !next_seen
         if next { next_seen = true }
         if f.done && (s.id == "pedal" || s.id == "guitar" || s.id == "song") { used = true }
-        if skip { skipped += 1 }
+        if skip { all.skipped += 1 }
         if s.required {
-            total += 1
-            if f.done { done += 1 }
+            all.total += 1
+            if f.done { all.done += 1 }
             if f.done || skip { settled += 1 }
         }
         let action = s.action.clone()
@@ -403,32 +425,44 @@ priv fn show_all(mut t: Turn, p: Paths) needs { std.sys.Fs, std.sys.Env, Libc } 
             action = a.0.clone()
             label = a.1.clone()
         }
+        all.steps.push(applogic.onboarding.Step { id: s.id.clone(), group: s.group.clone(), group_title: group_title(s.group), title: s.title.clone(), why: s.why.clone(), how: s.how.clone(),
+            done: f.done, skipped: skip, detail: f.detail.clone(), action: action, label: label, required: s.required, next: next })
+    }
+    all.complete = settled == all.total
+    all.first_run = !truthy(kept, "seen") && !used
+    all.chip = !all.complete && !all.dismissed
+    all
+}
+
+priv fn show_all(mut t: Turn, p: Paths) needs { std.sys.Fs, std.sys.Env, Libc } {
+    let s = look(p, number(member(t.read, "remote.state"), "clients", 0.0).to_i64())
+    let rows: Vec<std.json.Value> = []
+    for r in s.steps {
         let o = std.json.object()
-        o.push("id", string(s.id))
-        o.push("group", string(s.group))
-        o.push("groupTitle", string(group_title(s.group)))
-        o.push("title", string(s.title))
-        o.push("why", string(s.why))
-        o.push("how", string(s.how))
-        o.push("done", flag(f.done))
-        o.push("skipped", flag(skip))
-        o.push("detail", string(f.detail))
-        o.push("action", string(action))
-        o.push("label", string(label))
-        o.push("required", flag(s.required))
-        o.push("next", flag(next))
+        o.push("id", string(r.id))
+        o.push("group", string(r.group))
+        o.push("groupTitle", string(r.group_title))
+        o.push("title", string(r.title))
+        o.push("why", string(r.why))
+        o.push("how", string(r.how))
+        o.push("done", flag(r.done))
+        o.push("skipped", flag(r.skipped))
+        o.push("detail", string(r.detail))
+        o.push("action", string(r.action))
+        o.push("label", string(r.label))
+        o.push("required", flag(r.required))
+        o.push("next", flag(r.next))
         rows.push(o.finish())
     }
-    let dismissed = truthy(kept, "dismissed")
     let all = std.json.object()
     all.push("steps", list(rows))
-    all.push("done", int(done))
-    all.push("total", int(total))
-    all.push("complete", flag(settled == total))
-    all.push("skipped", int(skipped))
-    all.push("dismissed", flag(dismissed))
-    all.push("firstRun", flag(!truthy(kept, "seen") && !used))
-    all.push("chip", flag(settled != total && !dismissed))
+    all.push("done", int(s.done))
+    all.push("total", int(s.total))
+    all.push("complete", flag(s.complete))
+    all.push("skipped", int(s.skipped))
+    all.push("dismissed", flag(s.dismissed))
+    all.push("firstRun", flag(s.first_run))
+    all.push("chip", flag(s.chip))
     let now = all.finish()
     let text = now.encode()
     if text == t.state { return } // nothing moved: no property set, no signal
@@ -449,15 +483,12 @@ fn onboarding.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Li
         "setOpen" => {
             t.every("refresh", if t.arg_bool(0) { OPEN_MS } else { CLOSED_MS })
             if t.arg_bool(0) {
-                if !truthy(flags(p), "seen") { set_flag(p, "seen", flag(true))? }
+                onboarding.seen()?
                 show_all(mut t, p)
             }
         },
         "setSkipped" => {
-            let ids: Vec<std.json.Value> = []
-            for x in list_of(flags(p), "skipped") { if (x.as_str() ?? "") != t.arg_str(0) { ids.push(x.clone()) } }
-            if t.arg_bool(1) { ids.push(t.arg(0)) }
-            set_flag(p, "skipped", list(ids))?
+            keep_skip(p, t.arg_str(0), t.arg_bool(1))?
             show_all(mut t, p)
         },
         "setDismissed" => {
