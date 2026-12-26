@@ -153,12 +153,19 @@ pub fn record_beats(song: str) -> Vec<f64> needs { std.sys.Env, std.sys.Fs } {
     out
 }
 
+/// A command whose output is kept (std's `argv_command` drops it).
+priv fn command_of(argv: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    cmd
+}
+
 /// ffmpeg's mono decode of `path` at `sr`.
 priv fn decode(path: str, sr: u64, from: Option<f64>) -> Vec<f32> needs { std.sys.Process } fails { std.sys.IoError } {
     let args: Vec<str> = ["ffmpeg", "-nostdin", "-threads", "1", "-v", "error"]
     if from is .Some(s) { for a in ["-ss", "$s", "-t", "30"] { args.push(a.clone()) } }
     for a in ["-i", path.clone(), "-ac", "1", "-ar", "$sr", "-f", "f32le", "-"] { args.push(a.clone()) }
-    let got = std.sys.run_bytes(std.sys.argv_command(args), 1_073_741_824)?
+    let got = std.sys.run_bytes(command_of(args), 1_073_741_824)?
     let out: Vec<f32> = []
     if !(got.status is .Code(0)) { return out }
     for i in 0..got.stdout.len() / 4 {
@@ -212,7 +219,7 @@ priv fn stem_lag(song: str) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     if text_at("${stems_dir(song)}/timeline.json") is .Some(text) {
         if (try std.json.decode<LagFile>(text)).ok() is .Some(c) && c.stamp == stamp { return c.lag_s }
     }
-    let probe = std.sys.argv_command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", record.clone()])
+    let probe = command_of(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", record.clone()])
     let long = float_or(trimmed(std.text.from_utf8(std.sys.run_bytes(probe, 4096)?.stdout) ?? ""), 0.0)?
     let from = std.f64.max(0.0, long / 2.0 - 15.0)
     let lag = lag_between(decode(record, 44_100, .Some(from))?, decode(drums, 44_100, .Some(from))?, 44_100)
