@@ -18,6 +18,7 @@ The tails' WAVs are written where `qtractor_rig.py build` writes them (the same 
 """
 
 import json
+import os
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -78,6 +79,14 @@ def chains(xml):
     return out
 
 
+def downshift():
+    """Who plays a retune below 0 (D122): "rigd", its own shifter with the attacks on time, when RIG_DOWNSHIFT or
+    ~/Music/fcb-rig/downshift says so, else "tone3000", as always."""
+    f = qr.SESSION_DIR / "downshift"
+    word = os.environ.get("RIG_DOWNSHIFT") or (f.read_text().strip() if f.is_file() else "")
+    return "rigd" if word == "rigd" else "tone3000"
+
+
 def config(out, guitar=None):
     """guitar: the guitar's JACK ports, best first (qtractor_rig.guitar_ports(): the raw capture
     channel, then the split source). rigd links the first it can (D97)."""
@@ -110,6 +119,7 @@ def config(out, guitar=None):
                 "harmony": qr.CC_HARMONY, "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
         "front": lv2["front"],
         "instances": instances,
+        "downshift": downshift(),
         "bus": lv2["bus"],
     }
 
