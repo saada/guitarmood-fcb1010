@@ -192,7 +192,7 @@ priv fn Studio.song(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMs
     let state = x.text_at("backing")
     let long = x.num_at("duration") ?? 0.0
     kit.panel(mut v, t, "song", x.text_at("title"), .None) { mut v =>
-        kit.say(mut v, t, "facts", "${x.text_at("artist")}${if x.text_at("artist") == "" { "" } else { " · " }}${filming.studio.fmt(long)}", .Label, t.c.light)
+        kit.say(mut v, t, "facts", "${x.text_at("artist")}${if x.text_at("artist") == "" { "" } else { ", " }}${filming.studio.fmt(long)}", .Label, t.c.light)
         v.row("state", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), align: .Center }) { mut v =>
             kit.mark(mut v, t, "mark", state_tone(state), t.ui.body)
             let why = x.text_at("error")

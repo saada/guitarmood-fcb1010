@@ -7,6 +7,7 @@
     presets, session                write down that they ran
 """
 
+import csv
 import json
 import os
 import re
@@ -55,7 +56,7 @@ def program(name, *args, **kw):
 
 
 def systemd_run(args):
-    note("systemd-run")
+    note("systemd-run" + "".join(" " + a for a in args))
     if fault("no-unit"):
         sys.exit("Failed to start transient service unit: made up")
     if pid_in("unit"):
@@ -132,8 +133,18 @@ def ears():
     return str(path)
 
 
+def pitch_kept():
+    """Where rigd starts: what tone.csv says, when the case has a copy of it."""
+    f = DIR / "repo/rigs/tone.csv"
+    if not f.exists():
+        return 0
+    rows = list(csv.reader(f.read_text().splitlines()))
+    return round(float(next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")] or 0))
+
+
 def rigd():
     from alsa_midi import EventType, PortCaps, SequencerClient
+    pitch = pitch_kept()
     if fault("rigd-fails"):
         sys.exit(0)
     (DIR / "rigd").write_text(str(os.getpid()))
@@ -150,7 +161,8 @@ def rigd():
     port = client.create_port("FCB", PortCaps.WRITE | PortCaps.SUBS_WRITE)
     time.sleep(0.3)
     if not fault("half"):  # up as a process, and never ready
-        (DIR / "state.json").write_text(json.dumps({"pid": os.getpid(), "plugins": {"Tuner Mute": False}, "ears": ears()}))
+        state = {"pid": os.getpid(), "plugins": {"Tuner Mute": False}, "ears": ears(), "pitch": pitch}
+        (DIR / "state.json").write_text(json.dumps(state))
     while going:
         if plugin.poll() is not None:  # rigd starts a plugin's process again
             note("tone3000 again")
@@ -158,6 +170,13 @@ def rigd():
         e = client.event_input(timeout=0.02)
         if e is not None and e.type == EventType.CONTROLLER:
             note(f"midi {e.param} {e.value}")
+        if e is not None and e.type == EventType.PGMCHANGE:
+            note(f"preset {e.value}")
+        if e is not None and e.type == EventType.SYSEX and bytes(e.data)[:3] == b"\xf0\x7d\x01" and not fault("deaf"):
+            state["pitch"] = bytes(e.data)[3] - 64
+            note(f"pitch {state['pitch']}")
+            (DIR / "state.tmp").write_text(json.dumps(state))
+            (DIR / "state.tmp").rename(DIR / "state.json")
     plugin.kill()
     plugin.wait()
     del port
@@ -181,6 +200,9 @@ def main():
     elif name == "aseqsend":
         note("aseqsend " + " ".join(args[2:]))
         assert re.fullmatch(r"\d+:0", args[1])
+        if args[2:5] == ["F0", "7D", "01"]:  # a retune really goes there, and only to our own rig
+            assert re.search(rf'^Client +{args[1][:-2]} : "{re.escape(os.environ["LIFE_RIG"])}"', Path("/proc/asound/seq/clients").read_text(), re.M)
+            os.execv("/usr/bin/aseqsend", ["aseqsend", *args])
     elif name in ("systemctl", "pgrep"):
         {"systemctl": systemctl, "pgrep": pgrep}[name](args)
     elif name == "systemd-run":

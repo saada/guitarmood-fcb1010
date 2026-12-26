@@ -81,7 +81,7 @@ UiModal {
     scrollBody: false
     dismissOnScrim: true
     footerText: done ? (st.handoff_in !== null && st.handoff_in !== undefined ? "Takes opens in " + st.handoff_in + " s. " : "")
-                       + "The other Takes are deleted once its Short has rendered, never before."
+                       + "The other Takes go to the trash once its Short has passed its check, never before."
               : sessionView || !checks.length ? "" : st.message ? st.message : preHead.visible ? "" : headline
     footerTone: sessionView || st.message ? "" : v.can_start ? "good" : "bad"
     footerRole: "body"

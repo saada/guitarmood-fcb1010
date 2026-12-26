@@ -281,6 +281,7 @@ priv fn Games.end(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
     let .Some(e) = g.s.end else { return }
     let age = g.now.mono - g.since
     v.stack("ended", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    behind(mut v, t, age, e.new_best, hue(e.game, c))
     kit.page(mut v, t, e.game.name(), "", .Back, { mut v =>
         g.moves(mut v)
         kit.big(mut v, t, "score", applogic.gig.group(drawing.counted(e.result.score, age, t.m.on)), w, t.ui.hero, if e.new_best { c.yellow } else { c.bright }, .Left)
@@ -292,7 +293,6 @@ priv fn Games.end(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
         all.push(kit.Choice { label: "Play again", look: kit.Btn { primary: true, off: g.s.opening }, msg: GamesMsg.Do(.Go) })
         all.push(kit.Choice { label: "Next game", look: kit.Btn { off: g.s.opening }, msg: GamesMsg.Do(.Next) })
         kit.buttons(mut v, t, "what", all, w)
-    })
-    if e.new_best { rockets(mut v, t, age, hue(e.game, c)) }
+    }, false, true)
     }
 }

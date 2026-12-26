@@ -133,7 +133,7 @@ pub fn Takes.short_actions(s: Takes, x: filming.takes.Short) -> Vec<kit.Choice<T
 /// What's true about where it is, under the page.
 pub fn Takes.short_foot(s: Takes, x: filming.takes.Short) -> str {
     if part(x.view, "youtube") is .Some(y) { return "Uploaded, ${y.text_at("privacy")}: ${y.text_at("url")}. Make it public in the YouTube app when you're happy with it." }
-    if s.desk.message != "" { return s.desk.message.clone() }
+    if s.desk.message != "" { return said(s.desk.message) }
     if x.uploading != "" { return opened(x.uploading) }
     if s.desk.youtube is .Some(y) && !y.signed_in && !y.client_secret { return "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you say so." }
     "Nothing leaves this laptop until you press Upload and say yes. It always goes up private."
@@ -237,11 +237,11 @@ fn Takes.details(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.V
             kit.item(mut v, t, "check", i, false) { mut v =>
                 kit.mark(mut v, t, "mark", level_tone(level), u.body_large)
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
-                    kit.say(mut v, t, "what", "${k.text_at("label")}${if k.text_at("detail") == "" { "" } else { ": ${k.text_at("detail")}" }}", .Body, c.bright, level != "ok")
+                    kit.say(mut v, t, "what", "${k.text_at("label")}${if k.text_at("detail") == "" { "" } else { ": ${said(k.text_at("detail"))}" }}", .Body, c.bright, level != "ok")
                     if level != "ok" {
                         match fix(dir, k) {
                             .Some(f) => kit.buttons(mut v, t, "fix", [kit.Choice { label: f.0.clone(), look: kit.Btn { off: busy }, msg: TakesMsg.Do(f.1.clone()) }], w - 2.0 * u.gap_m - u.body_large - u.gap_m - 4.0),
-                            .None => kit.say(mut v, t, "how", k.text_at("fix"), .Body, c.light),
+                            .None => kit.say(mut v, t, "how", said(k.text_at("fix")), .Body, c.light),
                         }
                     }
                 }

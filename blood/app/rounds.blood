@@ -1,0 +1,53 @@
+/// A whole round of a mini-game on a recording, for golden/app/ear.py: the real ear and the real room, on the recording's own clock.
+///
+///     rounds hunt|shapes GUITAR.raw      the score after each block that changed it, and the round as it's kept
+namespace app.rounds
+
+const BLOCK: u64 = 1024
+
+priv fn hears(mut r: app.GamesRoom, h: app.Heard, here: app.Here, mut kept: str) {
+    for a in r.hear(h, here) { if a is .Write { key: "scores", text, .. } { kept = text.clone() } }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let raw = std.sys.Fs.read(args[1])?
+    let b = raw.view_of()
+    let hunt = args[0] == "hunt"
+    let here = app.Here { rig: true, quantum: 128 }
+    let r = app.GamesRoom {}
+    let kept = ""
+    hears(mut r, .Shown(true), here, mut kept)
+    hears(mut r, .Text { key: "scores", text: "{\"options\": {\"game\": \"${args[0]}\"}}", error: "" }, here, mut kept)
+    provide { dsp.M } {
+        let e = ear.Ear.new(if hunt { .Sure } else { .New })
+        here.wall_ns = 3000
+        let _ = r.on(.Do(.Go), here)
+        hears(mut r, .Line { key: r.ear(), text: ear.line(0, 0.0, []) }, here, mut kept)
+        for _ in 0..3u64 { hears(mut r, .Fired { key: "count" }, here, mut kept) }
+        let was: Vec<i64> = []
+        let out = "{\"steps\": ["
+        for k in 1..=b.len() / 4 / BLOCK {
+            let x: Vec<f32> = []
+            for i in (k - 1) * BLOCK..k * BLOCK { x.push(f32.from_bits(b[4 * i].to_u32() | b[4 * i + 1].to_u32() << 8 | b[4 * i + 2].to_u32() << 16 | b[4 * i + 3].to_u32() << 24)) }
+            here.now = (k * BLOCK).to_f64() / 48000.0
+            here.wall_ns = ((k * 7919 + 3) * 1000).to_i64()
+            hears(mut r, .Line { key: r.ear(), text: ear.line((k * BLOCK).to_i64(), here.now, e.feed(x)) }, here, mut kept)
+            hears(mut r, .Fired { key: "due" }, here, mut kept)
+            if r.page is .Some(g) {
+                let c: Option<applogic.arcade.Round> = match g.s.play { .Hunt(h) => .Some(h.round), .Shapes(s) => .Some(s.round), _ => .None }
+                if c is .Some(n) {
+                    let now: Vec<i64> = [n.score, n.hits, n.misses, n.wrong, n.combo]
+                    if now != was {
+                        out.push("${if was.is_empty() { "" } else { ", " }}[$k, ${now[0]}, ${now[1]}, ${now[2]}, ${now[3]}, ${now[4]}]")
+                        was = now
+                    }
+                }
+            }
+        }
+        let row = learning.json.dict()
+        if (try learning.json.parse(kept)) is .Ok(v) && v.get("rounds") is .Some(all) && all is .List(rows) && rows.len() == 1 { row = rows[0].clone() }
+        std.sys.Stdio.write_out("$out], \"result\": ${row.indented()}}\n")?
+    }
+    0
+}

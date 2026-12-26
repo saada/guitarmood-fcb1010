@@ -633,7 +633,7 @@ function renderTakes() {
       (t.short && !t.youtube ? '<button data-up="' + t.id + '" style="--hue:var(--red)">UPLOAD · PRIVATE</button>' : "") +
       '<button data-play="' + t.id + '" style="--hue:var(--cyan)"' + (t.media ? "" : " disabled") + ">" + (playing === t.id ? "■ STOP" : "▶ PLAY") + "</button>" +
       (t.keeper ? "" : '<button data-act="take_keep" data-arg="' + t.id + '" style="--hue:var(--green)">KEEP</button>') +
-      '<button class="del' + (armed === t.id ? " armed" : "") + '" data-del="' + t.id + '">' + (armed === t.id ? "SURE? DELETE" : "DELETE") + "</button>" +
+      '<button class="del' + (armed === t.id ? " armed" : "") + '" data-del="' + t.id + '">' + (armed === t.id ? "SURE? TO TRASH" : "DELETE") + "</button>" +
       "</div>" + '<div class="player"></div></div>';
   }).join("");
   const box = $("#takes");

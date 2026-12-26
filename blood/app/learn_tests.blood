@@ -96,3 +96,74 @@ test "the shell shows Practice where it plays, and the end of the day over every
     let _ = on(mut s, .Nav { msg: .Open { name: "done" } })
     assert s.place() == "day" && s.nav.facts.recap == "stopping"
 }
+
+// ---- made-up practice (learn_made.blood)
+
+/// `s` seconds of it. Nothing may be read, written, started or sent.
+priv fn pretend(mut r: LearnRoom, mut h: Here, s: f64) -> Vec<str> {
+    let said: Vec<str> = []
+    for _ in 0..(s * 40.0).to_u64() {
+        h.now += 0.025
+        h.wall_ns += 25_000_000
+        for a in r.hear(.Fired { key: "made" }, h) { match a {
+            .Say(x) => said.push(x.clone()),
+            .After { key: "made", .. } | .Go(_) => {},
+            _ => said.push("something outside"),
+        } }
+    }
+    said
+}
+
+test "made-up practice: two Sections, a pass is scored, the weak bars loop, wait mode stands and goes on, and the plan runs" {
+    let h = learning_here(false)
+    let r = LearnRoom {}
+    r.made_up()
+    assert r.hear(.Shown(true), h).is_empty()
+    assert r.page is .Some(p) && p.sections.len() == 2 && p.coach.passes.len() == 5 && p.coach.top.len() > 0
+    let said: Vec<str> = []
+    for a in r.ask(.Play, h) { if a is .Say(x) { said.push(x.clone()) } else { assert a is .After { key: "made", .. } } }
+    assert said == [MADE_NOTICE.clone()]
+    assert r.on && r.rolls() && r.live is .Some(x) && x.road.view.gems.len() > 40
+    // 13 s of the song at 75 %, and a pass is over
+    let words = pretend(mut r, mut h, 19.0)
+    assert words.len() == 1 && words[0].starts_with("Pass")
+    assert r.page is .Some(p) && p.coach.passes.len() == 6 && (p.coach.passes[5].score ?? 0.0) > 70.0 && (p.coach.passes[5].score ?? 0.0) < 100.0
+    assert r.live is .Some(x) && x.result.is_some()
+    // the notice comes once
+    let _ = r.ask(.Stop, h)
+    assert !r.on
+    for a in r.ask(.Drill, h) { assert !(a is .Say(x) && x == MADE_NOTICE) }
+    assert r.on && r.over is .Some(o) && o.bars.is_some()
+    // it stands at the note the player leaves out, then goes on when they play it
+    let _ = r.ask(.Wait { on: true }, h)
+    let stood = 0u64
+    let went = 0u64
+    let was = false
+    for _ in 0..600u64 {
+        assert !pretend(mut r, mut h, 0.025).contains("something outside")
+        let now = r.judge is .Some(j) && j.stands().is_some()
+        if now && !was { stood += 1 }
+        if was && !now { went += 1 }
+        was = now
+    }
+    assert stood > 1 && went > 0
+    let _ = r.ask(.Wait { on: false }, h)
+    let _ = r.ask(.Next, h)
+    assert r.over is .Some(o) && o.key == "made-up-chorus"
+    // the plan, to its end
+    let _ = r.ask(.Plan { what: "start" }, h)
+    assert r.planning && r.plan is .Some(p) && p.st.state == "running"
+    let steps = if r.plan is .Some(p) { p.st.plan.steps.len() } else { 0 }
+    for _ in 0..steps { let _ = r.ask(.Plan { what: "next" }, h) }
+    assert !r.planning && r.plan is .Some(p) && p.st.state == "done" && p.st.recap.is_some()
+    // and the end of the day
+    let _ = r.ask(.Done, h)
+    assert r.recap() == "recap" && r.day_got.recap is .Some(x) && x.passes == 1 && r.live_kept != ""
+}
+
+test "made-up practice is only for looking around: with the rig it's the real one" {
+    let h = learning_here(true)
+    let r = LearnRoom {}
+    r.made_up()
+    assert r.ask(.Play, h).any({ a => a is .Keep { .. } })
+}

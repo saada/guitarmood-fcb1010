@@ -431,7 +431,7 @@ test "the pedal's strip fits its room and its switches press, and the chain ends
     let none: Vec<str> = []
     let out: Vec<str> = []
     let sizes: [(f64, f64); 5] = [(420.0, 760.0), (600.0, 760.0), (900.0, 560.0), (1200.0, 660.0), (2560.0, 1400.0)]
-    for z in sizes { for skin in [drawing.Skin.Plain, .Forge] { for strip in [drawing.Strip.Row, .Both] {
+    for z in sizes { for skin in [drawing.Skin.Plain, .Forge] { for strip in [drawing.Strip.Line, .Row, .Both] {
         let t = drawing.Theme.new(skin, z.0, z.1)
         let h = strip.high(t.ui)
         let b = made_board(if strip == .Row { "job" } else { "" })

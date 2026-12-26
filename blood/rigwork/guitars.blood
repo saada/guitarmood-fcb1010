@@ -42,20 +42,86 @@ priv fn row(f: pedal.Folders, g: pyjson.Json, home: str) -> pyjson.Json needs { 
     out
 }
 
+priv fn folders(p: Place) -> pedal.Folders needs { std.sys.Env } { pedal.Folders { shipped: "${p.repo}/rigs/guitars", saved: "${p.config()}/guitars", history: history_of(p) } }
+
+/// Now, as History names an entry.
+priv fn moment() -> pedal.Moment needs { std.sys.Clock } fails { No } {
+    let n = now()?
+    let hex = "0123456789abcdef"
+    let token = ""
+    for k in 0..4u64 { token.push(hex[(n.ns.to_u64() >> (k * 4 + 7)) & 15..((n.ns.to_u64() >> (k * 4 + 7)) & 15) + 1]) }
+    pedal.Moment { local: stamp(n.local), ns: n.ns.to_u64(), token }
+}
+
+// ---- what a listening found (app/guitar_work.blood), kept. Each answers as `guitars` does
+
+/// The reference guitar's fingerprint every sound was levelled on, and its take of the owner's own riffs when there is one.
+pub fn references(p: Place) -> (rigapp.match_.Fingerprint, Option<rigapp.match_.Fingerprint>) needs { std.sys.Fs, std.sys.Env } fails { No } {
+    let f = folders(p)
+    let shipped = print_file("${f.shipped}/jp70.fingerprint.json")?
+    let take = "${f.saved}/jp70.take.json"
+    (shipped, if std.sys.Fs.exists(take) ?? false { .Some(print_file(take)?) } else { .None })
+}
+
+priv fn print_file(path: str) -> rigapp.match_.Fingerprint needs { std.sys.Fs } fails { No } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail No { why: "$path can't be read" } }
+    rigapp.match_.read_print(pyjson.Json.read(text) catch { _ => fail No { why: "$path can't be read" } })
+}
+
+/// calibrate.py `apply`: the match goes into the guitar, or into a new one with this name, and that one is in the hand now.
+pub fn keep_match(p: Place, id: str, result: pyjson.Json, mode: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { No } {
+    let f = folders(p)
+    let taken = [g.at("id").as_text() for g in pedal.load_guitars(f)]
+    let g = rigapp.calibrate.with_match(which(f, id)?, result, mode, name, taken)
+    saved(p, f, g, true)?
+}
+
+/// calibrate.py `apply_gate`.
+pub fn keep_gate(p: Place, id: str, result: pyjson.Json) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { No } {
+    let f = folders(p)
+    let g = rigapp.calibrate.with_gate(which(f, id)?, result) catch { rigapp.calibrate.Unusable { why } => fail No { why: why.clone() }, _ => ? }
+    saved(p, f, g, false)?
+}
+
+/// The JP70's take, for the tone of the others.
+pub fn keep_reference(p: Place, take: rigapp.match_.Fingerprint) -> str needs { std.sys.Fs, std.sys.Env } fails { No } {
+    let f = folders(p)
+    try {
+        std.sys.Fs.make_dir_all(f.saved)?
+        std.sys.Fs.write_atomic("${f.saved}/jp70.take.json", std.bytes.of_str("${rigapp.match_.print_json(take).to_text(0)}\n"))?
+        listed(p, f)?
+    } catch {
+        std.sys.IoError { path, kind } => fail No { why: "$path: $kind" }
+        pedal.Refused { what } => fail No { why: what.clone() }
+    }
+}
+
+priv fn which(f: pedal.Folders, id: str) -> pyjson.Json needs { std.sys.Fs } fails { No } {
+    let .Some(g) = pedal.get_guitar(f, id) else { fail No { why: "no guitar '$id'" } }
+    g
+}
+
+priv fn saved(p: Place, f: pedal.Folders, g: pyjson.Json, take_up: bool) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { No } {
+    let at = moment()?
+    try {
+        pedal.save_guitar(f, at, g)?
+        if take_up { pedal.set_active(f, g.at("id").as_text())? }
+        listed(p, f)?
+    } catch {
+        std.sys.IoError { path, kind } => fail No { why: "$path: $kind" }
+        pedal.Refused { what } => fail No { why: what.clone() }
+        pedal.BadBands { found } => fail No { why: "its match has $found bands, not 6" }
+    }
+}
+
 priv fn guitars(p: Place, verb: str, args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { No } {
-    let f = pedal.Folders { shipped: "${p.repo}/rigs/guitars", saved: "${p.config()}/guitars", history: history_of(p) }
+    let f = folders(p)
     if verb != "guitars" && args.is_empty() || verb == "voice" && args.len() < 2 { fail No { why: "which one?" } }
     try {
         match verb {
             "guitar" => pedal.set_active(f, args[0])?,
             "voice" => pedal.set_voice(f, args[0], args[1])?,
-            "forget" => {
-                let n = now()?
-                let hex = "0123456789abcdef"
-                let token = ""
-                for k in 0..4u64 { token.push(hex[(n.ns.to_u64() >> (k * 4 + 7)) & 15..((n.ns.to_u64() >> (k * 4 + 7)) & 15) + 1]) }
-                pedal.delete_guitar(f, pedal.Moment { local: stamp(n.local), ns: n.ns.to_u64(), token }, args[0])?
-            }
+            "forget" => pedal.delete_guitar(f, moment()?, args[0])?,
             _ => {}
         }
         listed(p, f)?

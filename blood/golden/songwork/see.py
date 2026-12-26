@@ -95,7 +95,7 @@ def type_in(desk, text):
 
 def songs(desk, m):
     """A song added and played, a note corrected and put back, a tab imported."""
-    desk.click(103, 669)
+    desk.click(103, 498)
     time.sleep(0.4)
     desk.click(400, 127)
     type_in(desk, str(HOME / "in.flac"))
@@ -137,7 +137,7 @@ def songs(desk, m):
     window.ok("and Ctrl+Z takes it back", until(lambda: not fixes.exists(), 3))
     desk.key("Escape")
     time.sleep(0.5)
-    desk.click(110, 669)
+    desk.click(110, 498)
     time.sleep(0.4)
     desk.click(400, 127)
     type_in(desk, str(HOME / "tab.gp5"))
@@ -154,10 +154,10 @@ def songs(desk, m):
 
 def jobs(desk, m):
     """A Backing cancelled, failed and made; Ask Claude; Save and practice; a bar looped and checked."""
-    # a page tall enough to have all of Studio on it. The pointer's own space stays 700 high, so its y is half
-    desk.tell("output", "HEADLESS-1", "resolution", "1200x1400")
+    # a page tall enough to have all of Studio on it. The pointer's own space stays 700 high, so its y is scaled
+    desk.tell("output", "HEADLESS-1", "resolution", "1200x1700")
     time.sleep(0.6)
-    click = lambda x, y: desk.click(x, y // 2)
+    click = lambda x, y: desk.click(x, round(y * 700 / 1700))
     queue = SHORTS / f"backing-queue/{SONG}.json"
     state = lambda: json.loads(queue.read_text())["state"] if queue.exists() else "gone"
     (HOME / "live").touch()
@@ -210,7 +210,7 @@ def jobs(desk, m):
     stems = RECORDS / "stems" / SONG
     (stems / "notes.json").write_text(json.dumps({"version": 1, "song": SONG, "notes": [[round(0.5 + 0.25 * i, 4), 0.2, 40 + i * 7 % 24, 0.6] for i in range(100)]}))
     desk.key("Escape")
-    desk.click(82, 9)
+    click(82, 18)
     m.until("at learn |")
     desk.key("n")
     window.ok("N opens Notes", m.until("at learn/notes |"))

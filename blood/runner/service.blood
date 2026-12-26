@@ -19,7 +19,7 @@ struct Alarm { id: str, ours: bool, at: u64 }
 struct Got { first: bool = false, code: i64 = 0, out: str = "", err: str = "" }
 
 /// The thing being done now, and how far it is.
-struct Job { what: shell.rig.Do, at: u64 = 0, tries: u64 = 0, pid: Option<u64> = .None, note: str = "" }
+struct Job { what: shell.rig.Do, at: u64 = 0, tries: u64 = 0, misses: u64 = 0, pid: Option<u64> = .None, note: str = "" }
 
 struct Service {
     tools: Tools
@@ -55,7 +55,7 @@ fn number_in(json: str, key: str) -> Option<u64> {
 }
 
 /// The client with this name on ALSA's list, as "128:0".
-fn client_port(list: str, name: str) -> str {
+pub fn client_port(list: str, name: str) -> str {
     for l in list.split("\n") {
         if !l.starts_with("Client ") || !l.contains("\"$name\"") { continue }
         let colon = std.text.find(l, ":") ?? 7
@@ -289,6 +289,7 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
             let _ = news.send(.Adopted(state.clone()))
             let port = s.find_port()
             let tuning = state.contains("\"Tuner Mute\": true") || state.contains("\"Tuner Mute\":true")
+            s.standing.tuning = tuning
             s.over(.Some(.Adopted { port, tuning, error: "" }), news)
         }
         .BuildPresets => {
@@ -296,9 +297,12 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
             let why = if g.first && !s.tools.presets.is_empty() { "${s.tools.presets[0]} didn't start" } else { failure(g) }
             s.over(.Some(.Built { error: why }), news)
         }
-        .StartRig { host } => s.starting(j, host, g, news),
-        .FirstSong { .. } => s.sending(j, s.tools.first_song.clone(), news),
-        .SetGuitar => s.sending(j, s.tools.guitar.clone(), news),
+        .StartRig { host } => {
+            if g.first { s.standing.tuning = false }
+            s.starting(j, host, g, news)
+        }
+        .FirstSong { .. } => s.sending(j, s.tools.first_song_by.clone(), s.tools.first_song.clone(), news),
+        .SetGuitar => s.sending(j, s.tools.guitar_by.clone(), s.tools.guitar.clone(), news),
         .SeeRouter => s.over(.Some(.RouterSeen { there: s.router_there() }), news),
         .TunerOff => {
             if g.first { if s.run(s.tools.tuner_off.clone(), 5000, news) { return } }
@@ -323,16 +327,22 @@ priv fn Service.find_port(mut s: Service) -> str needs { std.sys.Fs } {
     p
 }
 
-/// One message after another, in order.
-priv fn Service.sending(mut s: Service, j: Job, messages: Vec<Vec<str>>, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+/// One message after another, in order, or the one program that sends them.
+priv fn Service.sending(mut s: Service, j: Job, by: Vec<str>, messages: Vec<Vec<str>>, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
     let at = j.at
-    if at >= messages.len() || s.port.is_empty() || s.rig.no_rig {
+    if at >= (if by.is_empty() { messages.len() } else { 1 }) || s.port.is_empty() || s.rig.no_rig {
         s.over(.None, news)
         return
     }
     let next = j.clone()
     next.at = at + 1
     s.job = .Some(next)
+    if !by.is_empty() {
+        let argv = by.clone()
+        argv.push(s.port.clone())
+        if !s.run(argv, 15000, news) { s.over(.None, news) }
+        return
+    }
     let argv: Vec<str> = ["aseqsend", "-p", s.port.clone()]
     for b in messages[at] { argv.push(b.clone()) }
     if !s.run(argv, 3000, news) { s.over(.None, news) }
@@ -389,9 +399,10 @@ priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.
             return
         } }
         j.tries += 1
+        j.misses = if j.pid.is_none() { j.misses + 1 } else { 0 }
         // it's on its way: whoever closes can stop it by its process
         if s.hurry && j.pid.is_some() { j.note = "closed while it started" }
-        if j.tries >= 120 || (j.tries > 5 && j.pid.is_none()) { j.note = "$host did not come up: journalctl --user -u ${unit_of(s, host)}" }
+        if j.tries >= 120 || (j.tries > 5 && j.misses > (if s.tools.revives { 5 } else { 0 })) { j.note = "$host did not come up: journalctl --user -u ${unit_of(s, host)}" }
         if j.note.is_empty() {
             j.at = PAUSES
             s.job = .Some(j)

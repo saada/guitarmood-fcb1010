@@ -271,6 +271,9 @@ priv fn Notes.curves(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMs
         kit.place(mut v, "curves$j", kit.at(l.at.x[j], 0.0, px, z.high), false) { mut v =>
             v.canvas("in", ui.Size { w: px.to_f32(), h: z.high.to_f32() }) { mut g, _t =>
                 let pen = ui.canvas.StrokeStyle { width: std.f64.max(1.5, z.beam * 0.6).to_f32(), ink }
+                for q in s.strokes(t, l, j) {
+                    if q.slur { g.quad_bezier(pt(q.x0, q.y0), pt((q.x0 + q.x1) / 2.0, (q.y0 + q.y1) / 2.0 - q.lift), pt(q.x1, q.y1), ui.canvas.StrokeStyle { width: 1.5, ink: soft }) } else { g.line(pt(q.x0, q.y0), pt(q.x1, q.y1), pen) }
+                }
                 for i in 0..b.beats.len() {
                     let beat = b.beats[i]
                     let x = sh.at(beat.x)
@@ -287,17 +290,6 @@ priv fn Notes.curves(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMs
                         if k < 0 || k >= z.strings.to_i64() { continue }
                         let y = z.string(k)
                         let half = kit.ink_width(n.lbl, z.fret) / 2.0 + 2.0
-                        let to = if n.nx is .Some(q) { sh.at(q) } else { std.f64.min(px, x + unit) }
-                        let up = n.techs.contains("/") || n.techs.contains("s/") || n.techs.contains("/o")
-                        let down = n.techs.contains("\\") || n.techs.contains("s\\") || n.techs.contains("\\o")
-                        if n.techs.contains("h") || n.techs.contains("p") {
-                            let over = y - z.gap * 0.62
-                            g.quad_bezier(pt(x, y - z.gap * 0.5), pt((x + to) / 2.0, over - z.gap * 0.35), pt(to, y - z.gap * 0.5), ui.canvas.StrokeStyle { width: 1.5, ink: soft })
-                        }
-                        if (up || down) && to - half > x + half {
-                            let d = if up { z.gap * 0.28 } else { -z.gap * 0.28 }
-                            g.line(pt(x + half, y + d), pt(to - half, y - d), pen)
-                        }
                         if n.bend > 0.0 {
                             let top = z.row_y(0) + z.lane
                             let a = x + s.bend_at(z, beat, n)

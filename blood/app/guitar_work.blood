@@ -1,0 +1,200 @@
+/// `guitarmood guitar`: the work behind GUITARS that needs the guitar's sound or the rig (calibrate.py, engine.set_guitar).
+///
+///     guitar listen HOME REPO ID QUANTUM    until enough was played: then what it measured
+///     guitar noise HOME REPO ID QUANTUM     three seconds with the strings muted
+///     guitar send HOME REPO CLIENT          the match and gate of the guitar in the hand, to the rig
+///
+/// The first two print JSON lines: `phase` is listening, analysing, done or error, then kept, gated, referenced or refused. After "done"
+/// they wait for one of these on stdin, for they hold the take: `keep MODE NAME`, `gate`, `reference`. A `done` before it ends the
+/// listening now. GUITARMOOD_CAPTURE_SOURCE is another command to listen to, as in Python. Ending the program throws the take away.
+namespace app
+
+/// A tenth of a second of float32.
+const BLOCK_BYTES: u64 = 19200
+const HUSH_SAMPLES: u64 = 144000
+
+/// Why the page can't have what it asked for, in words.
+struct Deaf { why: str }
+
+priv fn say_line(j: pyjson.Json) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${j.to_text(0)}\n")? }
+
+priv fn phase_of(name: str) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    j.put("phase", pyjson.Json.of_text(name))
+    j
+}
+
+/// What the window says on stdin.
+struct Hand { poll: std.sys.Poller, held: std.bytes.Bytes }
+
+priv fn Hand.new() -> Hand needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    Hand { poll: move poll, held: std.bytes.Bytes.new() }
+}
+
+/// The next line. `wait`: once it's there; none when stdin has closed. Without it, none when there's no line yet.
+priv fn Hand.line(mut h: Hand, wait: bool) -> Option<str> needs { std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        let b = h.held.view_of()
+        for i in 0..b.len() {
+            if b[i] != 10 { continue }
+            let text = std.text.from_utf8_lossy(b[0..i])
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(b[i + 1..])
+            h.held = rest
+            return .Some(text)
+        }
+        if !wait {
+            let ready: Vec<std.sys.PollEvent> = []
+            if std.sys.Poll.wait(mut h.poll, mut ready, .Some(0))? == 0 { return .None }
+        }
+        if std.sys.Stdio.read_in_max(mut h.held, 4096)? == 0 { return .None }
+    }
+}
+
+/// One listening: the recorder's sound a tenth of a second at a time, and what the screen hears of it.
+struct Take { hushed: bool, x: Vec<f64> = [], l: rigapp.calibrate.Listening = rigapp.calibrate.Listening {}, f: rigapp.spectrum.Fourier, began: u64 }
+
+/// Takes a block. True when that's enough.
+priv fn Take.hear(mut t: Take, block: Vec<f64>) -> bool needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    for v in block { t.x.push(v) }
+    let n = t.x.len()
+    if t.hushed {
+        let (elapsed, db) = rigapp.match_.noise_progress(n, block)
+        let j = phase_of("listening")
+        j.put("elapsed", pyjson.Json.of_float(elapsed))
+        j.put("target", pyjson.Json.of_float(3.0))
+        j.put("level_db", pyjson.Json.of_float(db))
+        say_line(j)?
+        return n >= HUSH_SAMPLES
+    }
+    let level = rigapp.calibrate.loudness(block)
+    let note: Option<str> = .None
+    if t.l.wants_note(level) && n >= 8192 {
+        let hz = rigapp.spectrum.pitch(t.f, t.x.slice(n - 8192, n), 48000.0)
+        note = .Some(if hz > 0.0 { rigapp.match_.note_name(rigapp.match_.midi(hz)) } else { "" })
+    }
+    let heard = t.l.hear(level, block.len(), (std.sys.Clock.now() - t.began).to_f64() / 1.0e9, note)
+    if heard.report is .Some(r) { say_line(r)? }
+    heard.enough
+}
+
+priv fn listened(verb: str, from: Vec<str>, mut hand: Hand) -> Vec<f64> needs { std.sys.Host } fails { std.sys.IoError, Deaf } {
+    if from.is_empty() { fail Deaf { why: "The guitar's input isn't plugged in" } }
+    let cmd = std.sys.command(from[0])
+    cmd.args = from.slice(1, from.len())
+    let t = Take { hushed: verb == "noise", f: rigapp.spectrum.Fourier.new(16384), began: std.sys.Clock.now() }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => fail Deaf { why: "The recorder didn't start" } }
+    child.close_stdin()
+    let held = std.bytes.Bytes.new()
+    try {
+        let open = true
+        let enough = false
+        while open && !enough {
+            while open && held.len() < BLOCK_BYTES { open = child.read_stdout_some(mut held)? > 0 }
+            let b = held.view_of()
+            let whole = std.num.min(held.len(), BLOCK_BYTES) / 4
+            if whole == 0 { break }
+            let block: Vec<f64> = []
+            for k in 0..whole { block.push(f32.from_bits(b[4 * k].to_u32() | b[4 * k + 1].to_u32() << 8 | b[4 * k + 2].to_u32() << 16 | b[4 * k + 3].to_u32() << 24).to_f64()) }
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(b[4 * whole..])
+            held = rest
+            enough = t.hear(block)?
+            if hand.line(false)? == .Some("done") { enough = true }
+        }
+        if t.l.last() is .Some(r) { say_line(r)? }
+    } catch { std.sys.IoError { path, kind } => {
+        child.abort()
+        fail std.sys.IoError { path, kind }
+    } }
+    child.abort()
+    if t.x.is_empty() { fail Deaf { why: "No sound came in from the guitar's input" } }
+    if t.hushed { t.x.slice(0, std.num.min(t.x.len(), HUSH_SAMPLES)) } else { t.x.clone() }
+}
+
+priv fn measured(verb: str, p: rigwork.Place, id: str, quantum: str) needs { std.sys.Host } fails { std.sys.IoError, Deaf, rigwork.No, pedal.BadBands } {
+    let hand = Hand.new()?
+    let x = listened(verb, ear.recorder(quantum, "GUITARMOOD_CAPTURE_SOURCE"), mut hand)?
+    let take: Option<rigapp.match_.Fingerprint> = .None
+    let result = pyjson.Json.of_null()
+    if verb == "noise" { result = rigapp.match_.noise_json(rigapp.match_.noise_gate(x), id, rigwork.now()?.local) } else {
+        say_line(phase_of("analysing"))?
+        let own = rigapp.match_.fingerprint(x)
+        let (shipped, same) = rigwork.references(p)?
+        let c = rigapp.match_.calibrate(own, shipped, if id == "jp70" { .None } else { same })?
+        result = rigapp.match_.calibrated_json(c, own, id, rigwork.now()?.local)
+        take = .Some(own)
+    }
+    let done = phase_of("done")
+    done.put("result", result)
+    say_line(done)?
+    loop {
+        let .Some(line) = hand.line(true)? else { return }
+        try {
+            let phase = ""
+            let view = ""
+            if line.starts_with("keep ") {
+                let rest = line[5..].clone()
+                let mode = rest.split(" ")[0].clone()
+                view = rigwork.keep_match(p, id, result, mode, rest[mode.len()..].trim())?
+                phase = "kept"
+            } else if line == "gate" {
+                view = rigwork.keep_gate(p, id, result)?
+                phase = "gated"
+            } else if line == "reference" && take is .Some(t) {
+                view = rigwork.keep_reference(p, t)?
+                phase = "referenced"
+            } else { continue }
+            let j = phase_of(phase)
+            j.put("view", pyjson.Json.read(view) ?? pyjson.Json.of_null())
+            say_line(j)?
+        } catch {
+            rigwork.No { why } => {
+                let j = phase_of("refused")
+                j.put("why", pyjson.Json.of_text(why))
+                say_line(j)?
+            }
+            _ => ?
+        }
+    }
+}
+
+/// The Guitar Gate and Guitar Match stages move to the guitar in the hand. "" when they did.
+priv fn send_match(p: rigwork.Place, client: str) -> str needs { std.sys.Host } {
+    let places = presets.cli.Places { rigs: "${p.repo}/rigs", home: p.home.clone() }
+    let g = active_guitar(places, "${p.config()}/guitars") catch { _ => return "its file can't be read" }
+    let ccs = pedal.input_ccs(g) catch { _ => return "its file can't be read" }
+    let port = rig_port(client)
+    if port == "" { return "the rig isn't there" }
+    let args: Vec<str> = ["aseqsend", "-p", port]
+    for c in ccs { for b in [0xB0i64, c.cc.to_i64(), c.value.to_i64()] { args.push(hex_byte(b)) } }
+    if sent(args).is_some() { "" } else { "the message didn't go out" }
+}
+
+fn guitar_work(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if !(args.len() == 4 && args[0] == "send" || args.len() == 5 && (args[0] == "listen" || args[0] == "noise")) {
+        std.sys.Stdio.eprintln("guitarmood guitar listen|noise HOME REPO ID QUANTUM | send HOME REPO CLIENT")
+        return 2
+    }
+    let p = rigwork.Place { home: args[1].clone(), repo: args[2].clone() }
+    if args[0] == "send" {
+        let j = pyjson.Json.of_object()
+        j.put("error", pyjson.Json.of_text(send_match(p, args[3])))
+        say_line(j) ?? ()
+        return 0
+    }
+    let why = ""
+    measured(args[0], p, args[3], args[4]) catch {
+        Deaf { why: w } => { why = w.clone() }
+        rigwork.No { why: w } => { why = w.clone() }
+        pedal.BadBands { .. } => { why = "The JP70's file can't be read" }
+        std.sys.IoError { path, kind } => { why = "$path: $kind" }
+    }
+    if why == "" { return 0 }
+    let j = phase_of("error")
+    j.put("detail", pyjson.Json.of_text(why))
+    say_line(j) ?? ()
+    1
+}

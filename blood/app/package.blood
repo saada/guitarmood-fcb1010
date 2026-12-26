@@ -26,6 +26,8 @@ Package {
         Dep { name: "applogic" }
         Dep { name: "learning" }
         Dep { name: "playing" }
+        Dep { name: "ear", allow_ffi: true }
+        Dep { name: "dsp", allow_ffi: true }
         Dep { name: "practice" }
         Dep { name: "listen" }
         Dep { name: "listen.cli" }

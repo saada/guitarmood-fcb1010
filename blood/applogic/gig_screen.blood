@@ -106,8 +106,8 @@ pub enum Effect {
     Play
     PausePlayer
     SetSpeed(f64)
-    /// The song's preset and pitch shift.
-    Sound { sound: str, pitch_st: Option<i64> }
+    /// The song's preset. Its pitch is only said: the rig's is the owner's (experiments D124, D138).
+    Sound { sound: str }
     /// The judge and GIG's highway take this run, and LEARN's highway lets go of the judge.
     Attach { level: i64 }
     Detach
@@ -150,6 +150,8 @@ pub struct State {
     /// The slowest speed of this run: what its record counts as.
     slowest: i64 = 100
     status: str = ""
+    /// The whole rig's pitch shift, or none when nothing says it. Only read.
+    rig_pitch: Option<i64> = .None
     view: Option<Loaded> = .None
     /// The notes asked for on GIG's highway, which keeps the last song that started.
     asked: i64 = 0
@@ -426,13 +428,24 @@ priv fn start(mut s: State) -> Vec<Effect> {
     [.StopLearn, .Load { song: s.song.clone(), speed: s.rate(), level: s.level }]
 }
 
+/// What to say when a song or a Section whose record is `st` semitones from the guitar's tuning starts while the rig is at `rig`, or "".
+pub fn record_note(st: i64, rig: i64) -> str {
+    if st == rig { return "" }
+    if st == 0 { return "The record needs no pitch shift: turn it off with the pitch buttons" }
+    "The record is ${st.abs()} semitone${if st.abs() == 1 { "" } else { "s" }} ${if st > 0 { "up" } else { "down" }}: set it with the pitch buttons"
+}
+
 /// The player holds at 0: the judge and the highway take the run, and the count-in starts.
 priv fn begin(mut s: State) -> Vec<Effect> {
     if !(s.phase is .Loading) { return [.ClosePlayer] }
     let .Some(v) = s.view else { return [] }
     let out: Vec<Effect> = []
     if !v.backing { s.status = "No Backing yet: the record plays with its own guitar (STUDIO makes one)" }
-    if v.sound != "" || v.pitch_st.is_some() { out.push(.Sound { sound: v.sound.clone(), pitch_st: v.pitch_st }) }
+    if v.sound != "" { out.push(.Sound { sound: v.sound.clone() }) }
+    if v.pitch_st is .Some(st) && s.rig_pitch is .Some(rig) {
+        let note = record_note(st, rig)
+        if note != "" { s.status = if s.status == "" { note } else { "${s.status}. $note" } }
+    }
     s.beat = applogic.gig.beat_period(v.beats, v.first_note)
     s.run += 1
     s.asked = v.required

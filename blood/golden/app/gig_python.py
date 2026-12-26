@@ -48,6 +48,8 @@ began, paused = time.monotonic(), 0
 while gig._phase != "done" and time.monotonic() - began < 45:
     app.processEvents()
     time.sleep(0.002)
+    if gig._speed == 100 and gig._phase == "playing" and (gig._player.position() or 0) > 3.2:
+        gig.nudgeSpeed(-1)
     if not paused and gig._phase == "playing" and (gig._player.position() or 0) > 6.5:
         paused = 1
         gig.pause()

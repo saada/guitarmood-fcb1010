@@ -321,11 +321,20 @@ test "words in a small place are whole words: what comes after a dot goes first"
     assert short("", 6, 1) == [""]
 }
 
-test "the pedal's strip: both rows where there's room, one while playing, none on the board" {
+test "the pedal's strip: from 900 high both rows or one while playing, from 600 a line, and none below or on the board" {
     assert strip_for("play", true, false, false, 1200.0, 700.0) == .No
-    assert strip_for("learn", true, true, true, 1200.0, 700.0) == .Row && strip_for("gig", true, false, false, 900.0, 500.0) == .Row
-    assert strip_for("tone", true, false, false, 1200.0, 700.0) == .Both && strip_for("tone", true, false, false, 900.0, 560.0) == .No
-    assert strip_for("film", true, false, false, 900.0, 600.0) == .Both && strip_for("film", true, false, false, 900.0, 500.0) == .No
+    assert strip_for("learn", true, true, true, 1200.0, 900.0) == .Row && strip_for("gig", true, false, false, 900.0, 1000.0) == .Row
+    assert strip_for("learn", true, true, true, 1200.0, 899.0) == .Line && strip_for("gig", true, false, false, 900.0, 600.0) == .Line
+    assert strip_for("tone", true, false, false, 1200.0, 900.0) == .Both && strip_for("tone", true, false, false, 1200.0, 700.0) == .Line
+    assert strip_for("film", true, false, false, 900.0, 900.0) == .Both && strip_for("tone", true, false, false, 900.0, 900.0) == .No
+    for mode in ["learn", "gig", "film", "tone"] { assert strip_for(mode, true, true, true, 1200.0, 599.0) == .No }
+    for w in [600.0f64, 999.0, 1000.0, 1200.0, 2560.0] {
+        let u = Tokens.new(w, 700.0)
+        let all = line_cells(u)
+        assert all.len() == if w >= 1000.0 { 10 } else { 5 }
+        assert all[0].x > 0.0 && (all[all.len() - 1].x + all[0].w - (w - u.gap_s)).abs() < 0.01 && all[0].h >= u.touch && all[0].w >= 80.0
+        assert Strip.Line.high(u) == all[0].h + 2.0 * all[0].y && Strip.Line.high(u) < 70.0
+    }
     let sizes: [(f64, f64); 4] = [(600.0, 760.0), (900.0, 500.0), (1200.0, 660.0), (2560.0, 1400.0)]
     for z in sizes { for s in [Strip.Row, Strip.Both] {
         let u = Tokens.new(z.0, z.1)

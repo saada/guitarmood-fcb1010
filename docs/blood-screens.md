@@ -34,6 +34,9 @@ OUT/highway screens/highway/demo.json shot OUT.png 12.3 forge        # or today;
 python3 screens/highway/judge.py OUT/highway                          # both looks, 25 s, fails at a p99 of 8 ms
 python3 screens/highway/bench.py OUT/highway screens/highway/demo.json 600 10.5 forge
 python3 screens/highway/cost.py OUT/highway screens/highway/demo.json 20.5 forge draws.so    # draw calls and CPU a frame
+blood build screens.play.main --release -o OUT/play
+OUT/play time forge 1200 700 600                                      # Gig, a dense song at full heat; fails at a p99 of 8 ms
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json OUT/play time forge 1200 700 600      # the Intel chip
 blood build screens.pages.main --release -o OUT/pages
 OUT/pages history forge 600 800 OUT.png                               # fails when ui's layout checks find something
 ```
@@ -93,6 +96,14 @@ the kept Takes with a Short that isn't up; its `Ask.Short` goes to Takes as `Tak
 **The pitch shift is one setting for the whole rig, and only the owner moves it.** A song's or a Section's saved `pitch_st` is shown as a note
 (`drawing.record_words`) beside a button that opens Pitch shift. Send no pitch when a song, a Section or a preset starts.
 
+**How it moves.** Every key and button for it is the shell's `Retune` or `RetuneTo`. When the presses settle, `Screen.did(.SetTuning)` calls
+`PitchRoom.set` (`app/pitch.blood`), and nothing else may: `golden/app/pitch.py` reads the sources for that, and compares the files with
+retune.py's byte for byte. The rig hears it first; then `rigwork tuning ST` writes tone.csv's `*` row and the built presets, all of it or none.
+
+**The pedal's strip** (`drawing.strip_for`): under 600 high no page has it, under 900 it is one line of numbers and names, and from 900 it is
+the pedal's rows. Play draws its own. A page's own content, `kit.content`, gets at least half the window, and `app/screen_tests.blood` checks every
+live screen for it at 1200x700, 1000x700 and 700x500.
+
 While a pass plays, `-` and `=` are slower and faster, `l` loops the weak bars or goes back to the whole Section, `p` stops.
 
 `Ask` (`pages/ask.blood`) is everything a page can want:
@@ -134,6 +145,7 @@ over any page while `BannerRoom.page` has a finding.
 - **`here`** has the paths, the time, the board (`here.desk`) and `here.rig`. While `here.rig` is false nothing may reach the rig, a camera or the network.
 - **Made-up content** (`guitarmood window made-up=1`) goes in `Rooms.made_up`; the real one comes with `Shown(true)`.
 - **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
+- **Guitars listens with `guitarmood guitar listen`** (`app/guitar_work.blood`), a program of its own that holds the take until the owner keeps it. `golden/app/guitar.py` compares it with today's on made-up takes.
 - **The rig's screens ask `rigwork`** (`blood/rigwork`, "guitarmood rigwork HOME REPO VERB"): one small job on files, one line of JSON back. Guitars, Find,
   Learn's home, the band's levels, the dropouts and the pedal's setup are live. Not yet: listening to a guitar, sending a new match to the running rig, today's
   plan, and the pedal's upload, which is a dry run that says how much it would send.

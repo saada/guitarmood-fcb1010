@@ -79,23 +79,6 @@ fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Jso
 
 fn number(j: pyjson.Json) -> Option<f64> { if j.is_null() { .None } else { .Some(j.as_f64()) } }
 
-fn print_of(j: pyjson.Json) -> rigapp.match_.Fingerprint {
-    let notes: Vec<rigapp.match_.Note> = []
-    for m in j.at("notes").members() {
-        let v = m.value.clone()
-        notes.push(rigapp.match_.Note {
-            name: m.key.clone(), midi: v.at("midi").as_f64().to_i64(), frames: v.at("frames").as_f64().to_u64(), attacks: v.at("attacks").as_f64().to_u64()
-            attack_db: number(v.at("attack_db")), h: [number(x) for x in v.at("h").items()], n: [x.as_f64().to_u64() for x in v.at("n").items()]
-        })
-    }
-    rigapp.match_.Fingerprint {
-        seconds: j.at("seconds").as_f64(), live_seconds: j.at("live_seconds").as_f64(), pitched_frames: j.at("pitched_frames").as_f64().to_u64()
-        register_frames: [x.as_f64().to_u64() for x in j.at("register_frames").items()], notes, ltas: [x.as_f64() for x in j.at("ltas").items()]
-        attacks: j.at("attacks").as_f64().to_u64(), attack_db: number(j.at("attack_db")), attack_spread_db: number(j.at("attack_spread_db"))
-        loud_db: j.at("loud_db").as_f64(), peak_dbfs: j.at("peak_dbfs").as_f64()
-    }
-}
-
 /// Equal, or one step of `step` apart.
 fn near(mut t: Tally, a: Option<f64>, b: Option<f64>, step: f64) -> bool {
     if a is .Some(x) && b is .Some(y) {
@@ -131,7 +114,7 @@ fn takes(c: Cases, mut t: Tally) -> Vec<rigapp.match_.Fingerprint> needs { std.s
         for v in x { sum += (v * 32768.0).to_i64() }
         check(mut t, sum == c.takes[i].sum, "take $i: other samples")?
         let got = rigapp.match_.fingerprint(x)
-        let want = print_of(json_of(c.takes[i].fingerprint)?)
+        let want = rigapp.match_.read_print(json_of(c.takes[i].fingerprint)?)
         check(mut t, got.seconds == want.seconds && got.live_seconds == want.live_seconds && got.pitched_frames == want.pitched_frames && got.register_frames == want.register_frames
             && got.attacks == want.attacks, "take $i: ${got.live_seconds} s, ${got.pitched_frames} pitched, ${got.attacks} attacks, not ${want.live_seconds}, ${want.pitched_frames}, ${want.attacks}")?
         let a: Vec<Option<f64>> = [.Some(v) for v in got.ltas]
@@ -164,7 +147,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let c = std.json.decode<Cases>(std.sys.Fs.read_text(std.os.args()[0])?)?
     let t = Tally {}
     let prints = takes(c, mut t)?
-    let shipped = print_of(json_of(c.reference)?)
+    let shipped = rigapp.match_.read_print(json_of(c.reference)?)
     let all = prints.clone()
     all.push(shipped.clone())
     for i in 0..c.compared.len() {

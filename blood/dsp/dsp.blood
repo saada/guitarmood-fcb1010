@@ -71,6 +71,19 @@ pub fn detect(mut d: Detector, start: i64, x: [f32], mut out: [Onset]) -> u64 {
     provide { M } { detect_feed(mut d, start, x, mut out) + 1 }
 }
 
+// ---- the same detector for a Blood program, which can't call an exported function
+
+pub fn hear_from(mut d: Detector, sr: f64, speed: f64) needs { M } { detect_init(mut d, sr, speed) }
+
+/// As `detect`, but -> how many onsets were written.
+pub fn hear_more(mut d: Detector, start: i64, x: [f32], mut out: [Onset]) -> u64 needs { M } { detect_feed(mut d, start, x, mut out) }
+
+/// The pitch (midi) of 8192 samples at most, read as the detector reads an onset's, or 0 for none. For a longer look at the same note.
+pub fn pitch_of(mut d: Detector, x: [f64]) -> f64 needs { M } {
+    let tau = yin(d.plan, mut d.yin, x, d.sr, JUDGE_THRESHOLD, true)
+    if tau != 0.0 { 69.0 + 12.0 * M.log2(d.sr / tau / 440.0) } else { 0.0 }
+}
+
 /// For the tests of rigd's way out: the next call traps.
 @export("dsp_shift_trip")
 pub fn shift_trip(mut s: Shift) -> u32 {

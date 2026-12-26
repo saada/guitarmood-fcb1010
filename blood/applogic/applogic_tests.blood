@@ -45,3 +45,10 @@ test "the record's rig is the playing preset's, clean or heavy, and none until t
     r.synced = false
     assert r.record(mut j, roots) is .None
 }
+
+test "a record in another tuning is only said, as retune.record_note says it" {
+    assert applogic.gig_screen.record_note(-1, -1) == ""
+    assert applogic.gig_screen.record_note(0, -1) == "The record needs no pitch shift: turn it off with the pitch buttons"
+    assert applogic.gig_screen.record_note(-1, 0) == "The record is 1 semitone down: set it with the pitch buttons"
+    assert applogic.gig_screen.record_note(2, -1) == "The record is 2 semitones up: set it with the pitch buttons"
+}

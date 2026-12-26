@@ -4,11 +4,12 @@ import os
 import sys
 from pathlib import Path
 
-SECOND = 48000 / 1024
+FRAMES = int(os.environ["FRAMES"])
+SECOND = 48000 / FRAMES
 
 
 def events(cycles):
-    every = lambda s, start: range(int(start * SECOND), cycles - 200, int(s * SECOND))  # noqa: E731
+    every = lambda s, start: range(int(start * SECOND), cycles - int(4 * SECOND), int(s * SECOND))  # noqa: E731
     out = [(k, f"C{i % 3:X}{(i * 5 + i // 7) % 7:02X}") for i, k in enumerate(every(3, 2))]
     # Wah, Octaver, Chorus, Vibe and Harmony, the heavy amp's other input (81) and the tuner's mute (29): on, and off 4 s later.
     # The absolute ones: 105 wah, 106 octaver, 107 vibe, 116 harmony (qtractor_rig.EFFECT_STATE), 31 chorus.
@@ -24,7 +25,7 @@ def events(cycles):
     mmc = lambda s, what: (int(s * SECOND), f"F07F7F06{what}F7")  # noqa: E731
     out += [mmc(12, "06"), mmc(12.1, "02"), mmc(32, "01"), mmc(200, "06"), mmc(200.1, "02"), mmc(225, "01")]
     out += [(int(100 * SECOND), "F07D013EF7"), (int(150 * SECOND), "F07D0140F7")]  # two half steps down, and back
-    return sorted(e for e in out if e[0] < cycles - 100)
+    return sorted(e for e in out if e[0] < cycles - int(2 * SECOND))
 
 
 def judge(d, sent):
@@ -36,11 +37,11 @@ def judge(d, sent):
     takes = sorted(d.glob("*.wav"))
     code = (d / "code").read_text().strip() if (d / "code").exists() else "none"
     print(f"{m['cycles']} cycles, {len(sent)} messages, {sum(e[1][0] == 'C' for e in sent)} preset changes, {len(takes)} take files, exit {code}")
-    print(f"late {m['late']}; worst ms " + ", ".join(f"{k[5:]} {v:.2f}" for k, v in sorted(m["worst"].items())) + f"; whole cycle {m['whole']:.2f} of 21.33; CPU {m['cpu']:.1f}% of a core")
+    print(f"late {m['late']}; worst ms " + ", ".join(f"{k[5:]} {v:.2f}" for k, v in sorted(m["worst"].items())) + f"; whole cycle {m['whole']:.2f} of {1000 / SECOND:.2f}; CPU {m['cpu']:.1f}% of a core")
     print("held by rigd itself, the least of each minute:", ", ".join(str(min(x)) for x in minutes if x), f"; heap calls in cycles {m['ours']} ours, {m['theirs']} the plugins'")
     grow = min(minutes[-1]) - min(minutes[1]) if len(minutes) > 2 and all(minutes) else None
-    limit = {k: int(os.environ[k]) for k in ("LATE", "HEAP", "GROW", "CYCLES")}
-    checks = [("cycles measured", m["cycles"] >= 0.98 * limit["CYCLES"]), ("no late cycle", m["late"] <= limit["LATE"]), ("ended when asked", code == "0")]
+    limit = {k: int(os.environ[k]) for k in ("LATE", "WORST", "WHOLE", "HEAP", "GROW", "CYCLES")}
+    checks = [("cycles measured", m["cycles"] >= 0.98 * limit["CYCLES"]), ("no late cycle", m["late"] <= limit["LATE"]), (f"no callback over {limit['WORST']} ms", max(m["worst"].values(), default=99) <= limit["WORST"]), (f"no whole cycle over {limit['WHOLE']} ms", m["whole"] <= limit["WHOLE"]), ("ended when asked", code == "0")]
     if held:
         checks += [("no heap call of ours in a cycle", m["ours"] is not None and m["ours"] <= limit["HEAP"]), (f"our heap didn't grow ({grow} bytes)", grow is not None and grow <= limit["GROW"])]
     for what, ok in checks:

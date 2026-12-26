@@ -74,6 +74,57 @@ pub fn plain(caps: str) -> str {
     s
 }
 
+/// The logic's own sentences name screens and buttons in capitals, as today's app does: here they're said.
+pub fn said(words: str) -> str {
+    let s = words.clone()
+    for w in [("STUDIO moves the first note or the end", "move the first note or the end in the Studio"), ("FILM IT · ", ""), ("FILM IT stopped: ", "Filming stopped: "), ("FILM IT stops it", "filming stops it"), ("Open FILM IT", "Open Film it"), ("FILM IT", "Filming"),
+              ("TODAY'S PLAN", "Today's plan"), ("STUDIO", "the Studio"), ("SHORTS", "Shorts"), ("TAKES", "Takes"), ("NOTES (VERIFIED)", "Notes (Verified)"), ("NOTES", "Notes"), ("RENDER", "Render"), ("PLAY AGAIN", "Play again"), ("START", "Start"), ("CHECK", "Check")] { s = s.replace(w.0, w.1) }
+    opened(s)
+}
+
+/// The strings from low to high: "low B", "low E", "A", "D", "G", "B", "high E".
+fn string_words(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..names.len() {
+        let before = false
+        let after = false
+        for j in 0..names.len() {
+            if names[j] == names[i] && j < i { before = true }
+            if names[j] == names[i] && j > i { after = true }
+        }
+        out.push(if after || i == 0 { "low ${names[i]}" } else if before && i + 1 == names.len() { "high ${names[i]}" } else { names[i].clone() })
+    }
+    out
+}
+
+/// What the strings said so far, in words. A cent or two off is in tune.
+pub fn tuning_words(k: filming.preflight.Check) -> str {
+    let names: Vec<str> = []
+    let all: Vec<filming.py.Val> = []
+    for p in k.extra { if p.key == "strings" { if p.val is .List(xs) { for x in xs {
+        all.push(x.clone())
+        names.push(x.text_at("name"))
+    } } } }
+    let words = string_words(names)
+    let good: Vec<str> = []
+    let off: Vec<str> = []
+    let left: Vec<str> = []
+    for i in 0..all.len() {
+        if all[i].num_at("cents") is .Some(c) {
+            let n = filming.py.whole(c.abs())
+            if c.abs() > 5.0 { off.push("${words[i]} is $n ${if n == 1 { "cent" } else { "cents" }} ${if c < 0.0 { "flat" } else { "sharp" }}") } else { good.push(words[i].clone()) }
+        } else { left.push(words[i].clone()) }
+    }
+    if good.is_empty() && off.is_empty() { return k.detail.clone() }
+    if left.is_empty() && off.is_empty() { return "all ${all.len()} strings are in tune" }
+    let out: Vec<str> = []
+    if !off.is_empty() { out.push(std.text.join(off, ", ")) }
+    if !good.is_empty() { out.push("in tune: ${std.text.join(good, ", ")}") }
+    if !left.is_empty() { out.push("not heard yet: ${std.text.join(left, ", ")}") }
+    for i in 1..out.len() { out[i] = opened(out[i]) }
+    std.text.join(out, ". ")
+}
+
 fn list_of(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
 fn names_in(v: filming.py.Val, key: str) -> Vec<str> {
     let out: Vec<str> = []

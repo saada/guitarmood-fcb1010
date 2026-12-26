@@ -51,6 +51,8 @@ pub enum Command {
     Sound { sound: Sound, pitch: Option<i64>, name: str }
     /// Where EXP B and its stage were when the router before this one ended.
     Volume { raw: u64, value: u64 }
+    /// The rig is in its tuner already, or not: SW10 goes on from there.
+    Tuner(bool)
     Stop
 }
 
@@ -64,6 +66,7 @@ pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow }
     if w.len() < 2 { fail bad }
     match w[0] {
         "exp_a" if w[1] == "whammy" || w[1] == "wah" => .ExpA(w[1] == "whammy"),
+        "tuner" if w[1] == "on" || w[1] == "off" => .Tuner(w[1] == "on"),
         "preset_bank" => .PresetBank(std.num.parse_u64(w[1])?),
         "played" => {
             let events: Vec<Event> = []
@@ -126,6 +129,10 @@ pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
         }
         .Volume { raw, value } => {
             t.volume.resume(raw, value, now)
+            Reply {}
+        }
+        .Tuner(on) => {
+            t.tuning = on
             Reply {}
         }
         .Stop => Reply {},

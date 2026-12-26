@@ -25,10 +25,10 @@ practice_coach.py|learning/practice_state.blood learning/capture.blood learning/
 practice.py|learning/practice.blood learning/click.blood learning/panel.blood learning/player.blood learning/mpv.blood|golden/learning/check_play.py||
 progress.py|learning/progress.blood learning/pass_log.blood|golden/learning/make_progress.py||
 qc.py|filming/qc.blood filming/measure.blood filming/media.blood|golden/filming/make.py||reading the picture; running ffmpeg
-qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood|golden/app/end_to_end.py||doing `up` and `down` (their steps are worked out), the audio links
+qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood app/rig_commands.blood app/helper.blood|golden/app/end_to_end.py golden/app/rig_commands.py golden/app/effects.py||`record` and `stop`, the audio links
 quiet.py|quiet/quiet.blood quiet/cli/main.blood|golden/presets/bench.py||
 render.py|filming/render.blood filming/tab.blood filming/measure.blood filming/media.blood|golden/filming/make.py||running ffmpeg
-rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood|pedal/golden/make.py||sending SysEx
+rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood app/pedal_midi.blood|pedal/golden/make.py golden/app/pedal_midi.py||
 rig_ears.py|learning/ears.blood|golden/learning/make_screens.py||the socket
 rig_host.py|pedal/host.blood|pedal/golden/make.py||
 rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||

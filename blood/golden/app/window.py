@@ -1,7 +1,7 @@
 """The real window, driven by keys and clicks on a display of its own: sway without a screen, a scratch HOME, made-up songs, and
 runner/side/stand_ins.py as rigd and TONE3000. Needs sway, wtype and grim, and installs nothing.
 
-    uv run --project ../guitarmood python golden/app/window.py APP GUARD SCRATCH     (from blood/; under a minute)
+    uv run --project ../guitarmood python golden/app/window.py APP GUARD SCRATCH     [own]     (from blood/; under a minute; own: only the rig without Python)
 
 It can't reach the desktop it's started from: sway gets a clean environment, its own config and its own XDG_RUNTIME_DIR, no input
 devices and no screen, and every key and click goes to that display's socket by its whole path. What systemd's user session has in
@@ -9,6 +9,7 @@ its environment is compared before and after, by names and a hash. At the end ev
 Pictures and what the window said stay in SCRATCH.
 """
 
+import csv
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ try:
 except ImportError:
     sys.exit("this Python has no alsa_midi. Run it from blood/ with `uv run --project ../guitarmood python golden/app/window.py ...`")
 import life  # noqa: E402
+import pitch as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -108,7 +110,7 @@ class Desk:
 class Mood:
     """One GuitarMood on it, with the rig's programs of a life.Case."""
 
-    def __init__(self, desk, name, *more, case=None, made_up=True):
+    def __init__(self, desk, name, *more, case=None, made_up=True, repo=BLOOD.parent):
         self.desk, self.log = desk, SCRATCH / f"{name}.log"
         g = BLOOD / "golden"
         args = [f"board={g}/applogic/view.json", f"presets={g}/applogic/presets.json", f"song={BLOOD}/screens/highway/demo.json",
@@ -116,7 +118,7 @@ class Mood:
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
             env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
-            args += ["rig=1", f"repo={BLOOD.parent}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
+            args += ["rig=1", f"repo={repo}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
                      f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
         args += more  # the last word counts
         self.began = time.monotonic()
@@ -229,7 +231,7 @@ def asked(desk, m):
     desk.click(BAR["Film"], 18)
     m.until("at film |")
     time.sleep(0.4)
-    desk.click(143, 496)
+    desk.click(143, 633)
     ok("Start filming says it isn't connected", m.until("says Filming", 2), m.at())
     quiet(m)
     desk.key("i")
@@ -240,20 +242,58 @@ def asked(desk, m):
     quiet(m)
 
 
-# reached by a name: no key or button leads there from the bar
+# every place `try-it` can open. Not all of them have a key or a button on the bar
 PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |"),
-          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |")]
+          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |"),
+          ("board", "at play |"), ("learn", "at learn |"), ("film", "at film |"), ("tone", "at tone |"), ("gig", "at gig |"), ("gear", "at gear |"), ("studio", "/studio |"),
+          ("notes", "/notes |"), ("pipeline", "/pipeline |"), ("options", "/options |"), ("progress", "/progress |"), ("setup", "/setup |"), ("drops", "/drops |"),
+          ("guitars", "at guitars |"), ("pitch", "at pitch |"), ("phone", "at phone |"), ("plan", "at plan |"), ("metronome", "/metronome |"), ("history", "at history |"), ("doctor", "at doctor |"), ("done", "at day |")]
 
 
 def places(desk):
     for name, where in PLACES:
-        m = Mood(desk, name, "look=plain", f"open={name}")
+        m = Mood(desk, name, "look=plain", *([f"open={name}"] if name != "board" else []))
         ok(f"open={name}", m.until(where), m.at())
-        time.sleep(0.8)
+        time.sleep(0.5)
+        ok(f"{name} has a page and no alarm", "| empty  |" in m.at() and "| alarm  |" in m.at(), m.at())
         desk.picture(name)
         quiet(m)
         m.p.terminate()
         ok(f"{name} ends", m.ends(5) != "killed")
+
+
+def practice(desk):
+    """Practice in a look around: its made-up player plays, is scored, and waits. The plan runs."""
+    m = Mood(desk, "gig-pitch", "look=plain", "open=gig")
+    m.until("at gig |")
+    time.sleep(0.5)
+    desk.click(870, 205)  # the song whose record is a semitone down
+    time.sleep(0.4)
+    desk.picture("gig-pitch")
+    m.p.terminate()
+    m.ends(5)
+    m = Mood(desk, "practice", "look=forge", "open=learn-stage")
+    m.until("at learn stage |")
+    time.sleep(0.5)
+    desk.key("p")
+    ok("Practice plays", m.until("practice plays 5 passes") and m.until("says A made-up song and player"), m.at())
+    time.sleep(3)
+    roads = [desk.pixels("300,150 600x450") for _ in range(2) if not time.sleep(0.3)]
+    ok("its road moves", roads[0] != roads[1])
+    desk.picture("practice-plays")
+    desk.key("l")  # the weak bars
+    ok("a pass is scored", m.until("practice plays 6 passes", 14), m.at())
+    ok("with its card", m.until("card true", 3), m.at())
+    time.sleep(0.4)
+    desk.picture("practice-result")
+    m.until("card false", 5)  # it makes way for the next pass
+    desk.click(558, 58)  # "Wait for me"
+    ok("“Wait for me” stands at a note", m.until("practice stands", 12), m.at())
+    desk.picture("practice-waits")
+    ok("and goes on when it's played", m.until("practice plays", 3), m.at())
+    quiet(m)
+    m.p.terminate()
+    ok("it ends", m.ends(5) != "killed")
 
 
 def real(desk):
@@ -274,6 +314,67 @@ def real(desk):
         ok(f"{name} ends", m.ends(5) != "killed")
     ok("each has its own page", len(set(shots)) == len(shots))
     ok("looking writes nothing", [str(f.relative_to(home)) for f in home.rglob("*") if f.is_file() and "/.cache/" not in str(f) and "guitars" in str(f)] == [] and log.exists())
+
+
+def own(desk):
+    """The rig's life with what GuitarMood really runs, on a made-up laptop: a copy of the repo's rigs/ and a home of its own, where
+    every Python on the PATH is a trap. Only systemd, the host and aseqsend are stand-ins."""
+    import base64
+    import shutil
+    c = life.Case("own")
+    try:
+        repo, h = c.dir / "repo", c.dir
+        shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
+        for d in ("rig-host/target/release", "blood"):
+            (repo / d).mkdir(parents=True)
+        (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
+        for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
+            (h / d).mkdir(parents=True)
+        real_home = Path(os.environ.get("HOME_REAL") or Path.home())
+        for f in (real_home / ".cache/tone3000-rig").iterdir():
+            if f.is_file():
+                (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
+        if (real_home / "Music/fcb-rig/packs").exists():
+            (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
+        (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
+        sys.path.insert(0, str(BLOOD.parent))
+        import tone3000
+        saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
+        (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
+        for name in ("python", "python3", "uv", "cargo", "pw-dump"):
+            f = c.dir / "bin" / name
+            f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
+            f.chmod(0o755)
+        m = Mood(desk, "own", f"repo={repo}", "python=python3", "stand-ins=", "layout=", case=c)
+        ok("the rig is live", m.until("rig live", 20), m.at())
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        ok("a press reaches the rig", c.plays())
+        trap = (c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""
+        ok("the traps work", "pw-dump" in trap, trap)
+        ok("no Python ran", "python" not in trap and "uv" not in trap, trap)
+        ok("every preset is installed", len(list((h / ".config/TONE3000/Presets").glob("*.t3kpreset"))) == len(tone3000.load_rigs()))
+        ok("the session and the config are there", all((h / "Music/fcb-rig" / f).stat().st_size > 1000 for f in ("rig.qtr", "rigd/config.json", "rigd/heavy.t3kb")))
+        log = c.log()
+        want = ("systemd-run --user --quiet --collect --unit=rigd -p Restart=on-abnormal -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3 "
+                f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/rig-host/target/release/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
+        ok("the unit is what `up` starts", want in log, log)
+        time.sleep(1)
+        sent = re.findall(r"aseqsend (B0 .*)", c.log())
+        song = [x for x in sent if x.split()[1] in ("55", "56", "57", "58")]
+        ok("the first song and the guitar are sent", len(song) == 4 and len(sent) == 12, sent)
+        desk.picture("own-live")
+        (repo / "rigs/tone.csv").touch()
+        time.sleep(3)
+        ok("an edit reads the layout again", m.until("pedal true", 3) and c.plays(), m.at())
+        ok("and no Python ran for it", "python" not in ((c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""))
+        desk.tell("[app_id=guitarmood] kill")
+        ok("the close button ends it", m.ends(12) == 0)
+        time.sleep(0.5)
+        ok("nothing is left after close", not left(c), left(c))
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
 
 
 def left(case):
@@ -332,6 +433,111 @@ def rig(desk, result):
         c.close()
 
 
+def star(repo):
+    rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
+    return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
+
+
+def pitch(desk):
+    """The owner's pitch shift, live: the stand-in rig's MIDI port hears it, then a scratch tone.csv and made-up presets have it. A
+    preset change leaves it, and the next start comes up there."""
+    c = life.Case("pitch")
+    try:
+        repo = files.copy(c.dir)
+        files.python(c.dir, "make", HOME=str(c.dir))
+        whole = {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()}
+
+        def heard():
+            return [x.split()[-1] for x in c.log().splitlines() if " pitch " in x]
+
+        def at_rig():
+            return json.loads((c.dir / "state.json").read_text())["pitch"]
+        m = Mood(desk, "pitch", "open=pitch", case=c, made_up=False, repo=repo)
+        ok("the pitch shift opens", m.until("at pitch |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        c.plays()
+        desk.picture("pitch-none")
+        for _ in range(2):
+            desk.key("bracketleft")
+        ok("two presses are one retune", m.until("says Down 2 semitones", 6) and heard() == ["-2"], f"{m.at()} {heard()}")
+        ok("and the sheet has it", star(repo) == "-2", star(repo))
+        desk.picture("pitch-down")
+        c.client.event_output(ProgramChangeEvent(channel=0, value=9), port=c.port)
+        c.client.drain_output()
+        ok("a preset change reaches the rig", c.wait("the preset", lambda: "preset 9" in c.log(), 5))
+        desk.key("Escape")
+        m.until("at play |")
+        for k in ("Up", "l", "g"):
+            desk.key(k)
+        time.sleep(0.5)
+        ok("the pitch stays", at_rig() == -2 and heard() == ["-2"] and star(repo) == "-2")
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(12) != "killed")
+        c.wait("the rig is down", lambda: not left(c), 5)
+        m = Mood(desk, "pitch-again", "open=pitch", case=c, made_up=False, repo=repo)
+        ok("the next start is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        ok("at the same pitch", at_rig() == -2)
+        time.sleep(0.4)
+        desk.picture("pitch-again")
+        desk.key("bracketright")
+        ok("and a press counts from there", m.until("says Down 1 semitone", 6) and star(repo) == "-1", m.at())
+        (c.dir / "faults/deaf").touch()
+        desk.key("bracketright")
+        ok("a rig that doesn't take it: the page says so", m.until("the rig didn't take it", 8), m.at())
+        desk.picture("pitch-deaf")
+        m.p.terminate()
+        ok("SIGTERM ends that too", m.ends(12) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        ok("the repo's own rigs/ are untouched", whole == {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()})
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def guitar(desk):
+    """A guitar calibrated live: its sound is a made-up take from a stand-in recorder, and the match reaches the stand-in rig."""
+    import numpy as np
+    sys.path[:0] = [str(BLOOD.parent), str(BLOOD / "golden/rigapp")]
+    import make_match as made
+    c = life.Case("guitar")
+    try:
+        repo = files.copy(c.dir)
+        take = made.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6)
+        (c.dir / "take.f32").write_bytes(made.play(take).astype("<f4").tobytes())
+        hush = {"seconds": 4.0, "hiss": 0.001, "seed": 9, "plucks": []}
+        (c.dir / "hush.f32").write_bytes(made.play(hush).astype("<f4").tobytes())
+        # the first listening hears the take, the second the muted strings
+        (c.dir / "recorder").write_text(f"#!/bin/sh\nif [ -e {c.dir}/heard ]; then cat {c.dir}/hush.f32; else touch {c.dir}/heard; cat {c.dir}/take.f32; fi\n")
+        (c.dir / "recorder").chmod(0o755)
+        c.env["GUITARMOOD_CAPTURE_SOURCE"] = str(c.dir / "recorder")
+        home = Path(c.env["HOME"]) / ".config/guitarmood/guitars"
+        m = Mood(desk, "guitar", "look=plain", "open=guitars", case=c, made_up=False, repo=repo)
+        ok("Guitars opens on the rig", m.until("at guitars |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        time.sleep(0.8)
+        desk.picture("guitar-before")
+        desk.click(128, 669)  # Match this guitar
+        time.sleep(1.5)
+        desk.picture("guitar-measured")
+        before = c.log()
+        desk.click(100, 671)  # Use level
+        time.sleep(1.2)
+        desk.picture("guitar-kept")
+        kept = json.loads((home / "jp70.json").read_text()) if (home / "jp70.json").exists() else {}
+        ok("the match is kept", kept.get("calibration", {}).get("quality") == "good", kept)
+        ok("and the rig has it", c.log()[len(before):].count(" midi ") >= 7 or "aseqsend" in c.log()[len(before):], c.log()[-300:])
+        desk.click(702, 345)  # Measure noise
+        time.sleep(1.0)
+        desk.picture("guitar-noise")
+        ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(12) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def try_it(desk):
     """The owner's command to look around, with this app: it opens, and takes its home folder with it when it's closed."""
     tmp = SCRATCH / "try"
@@ -382,7 +588,9 @@ def main():
     result = {}
     with Desk() as desk:
         ok("the display has no screen", [o["name"] for o in json.loads(desk.tell("-t", "get_outputs"))] == ["HEADLESS-1"])
-        for look in ("plain", "forge"):
+        if MODE[:1] == ["own"]:
+            own(desk)
+        for look in () if MODE else ("plain", "forge"):
             m = Mood(desk, look, f"look={look}")
             result[f"{look} opens after, s"] = round(m.until("at play |") or -1, 2)
             time.sleep(0.8)
@@ -399,10 +607,15 @@ def main():
                 desk.picture("board-forge")
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
-        places(desk)
-        real(desk)
-        try_it(desk)
-        rig(desk, result)
+        if not MODE:
+            places(desk)
+            practice(desk)
+            real(desk)
+            try_it(desk)
+            rig(desk, result)
+            pitch(desk)
+            guitar(desk)
+            own(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")

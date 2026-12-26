@@ -225,6 +225,13 @@ pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, t
     }
 }
 
+/// How much of the bottom a toast takes, for a page that ends above it.
+pub fn toast_high(t: drawing.Theme, words: str) -> f64 {
+    let u = t.ui
+    let wide = std.f64.max(1.0, u.w - 4.0 * u.gap_l - u.title)
+    std.f64.ceil(ink_width(words, u.body) / wide) * u.body * 1.5 + 2.0 * u.gap_m + 2.0 * u.gap_l
+}
+
 /// A line over the row of buttons at the foot of a page, beside the page in the same stack, that says what just happened, with its mark; the
 /// screen under it still works.
 pub fn toast<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, tone: drawing.Tone) {
@@ -288,9 +295,10 @@ pub fn progress<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, part: f64,
 /// A screen: its name and `Close` always on top, `foot` always at the bottom, and the middle scrolls. Escape closes it.
 /// `shut`: it can't close now, so it has no `Close`.
 @inline
-pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> (), shut: bool = false) {
+pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> (), shut: bool = false, clear: bool = false) {
     let u = t.ui
-    let back = v.style(ui.Style { bg: .Some(color(t.c.background)), pad: pad(margin(t), u.gap_l) })
+    // `clear`: something behind the page shows, on a background of its own
+    let back = v.style(ui.Style { bg: if clear { Option.None } else { .Some(color(t.c.background)) }, pad: pad(margin(t), u.gap_l) })
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
         if !shut { v.key(.Escape, ui.Mods {}, close.clone()) }
         // a name too long for the row wraps, and what's beside it goes under it, so Close always has its place

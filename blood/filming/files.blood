@@ -187,7 +187,7 @@ pub fn set_section_sound(at: Studio, id: str, sound_given: bool, sound: Option<f
     let now: filming.py.Val = .Obj(s.clone())
     let preset = match now.at("sound") { .Some(v) => v.text_at("name"), .None => "" }
     let what = if preset.is_empty() { "no preset" } else { preset }
-    let shift = match now.int_at("pitch_st") { .Some(p) => ", pitch ${if p >= 0 { "+" } else { "" }}$p", .None => "" }
+    let shift = match now.int_at("pitch_st") { .Some(p) => ", record at ${if p >= 0 { "+" } else { "" }}$p st", .None => "" }
     let name = if now.at("name") is .None { id.clone() } else { now.text_at("name") }
     save(path, s)?
     Saved { id: id.clone(), val: with_id(s, id), history: "Section “$name” plays on $what$shift" }

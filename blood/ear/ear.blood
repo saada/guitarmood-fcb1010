@@ -1,0 +1,211 @@
+/// The mini-games' ear (minigames_bridge.Ear, experiments D111): rigd's own onset detector on a recording of the guitar. A note whose
+/// first 70 ms have no clear pitch gets a second look over 20 to 150 ms, and Shape Shifter's a third: the pitch whose partials are new
+/// at the onset, since in an arpeggio the note before still rings.
+namespace ear
+
+const RATE: f64 = 48000.0
+/// Samples between two words from the detector, as `live_judge.py serve`.
+const BEAT: i64 = 1024
+const LATE_FROM: i64 = 960
+const LATE_TO: i64 = 7200
+/// A second look needs this much of the note.
+const LATE_LEAST: i64 = 1680
+/// The next onset's own attack stays out.
+const BEFORE_NEXT: i64 = 240
+const RING_KEPT: u64 = 48000
+/// A third look only at an onset this loud, and within this much of the round's loudest.
+const NEW_FLOOR_DB: f64 = -45.0
+const NEW_BELOW_DB: f64 = 20.0
+const NEW_N: u64 = 4096
+/// A note on the pitch still ringing is a new pick only when it's this much louder.
+const RING_DB: f64 = 2.0
+const RECENT: u64 = 16
+
+/// Sure: YIN's word, then the second look. New: the third look too. Off: every onset, at once.
+@derive(Copy, Eq)
+pub enum Looks { Sure, New, Off }
+
+@derive(Copy, Eq)
+pub enum Read { None, Onset, Late, New }
+
+pub fn Read.name(r: Read) -> str { match r { .None => "none", .Onset => "onset", .Late => "late", .New => "new" } }
+
+/// A note heard: the sample it starts at, its pitch (midi) if anything could be read, and its level.
+@derive(Copy)
+pub struct Note { i: i64, midi: Option<f64>, db: f64, read: Read }
+
+pub struct Ear {
+    looks: Looks
+    found: dsp.Detector
+    /// The last second or so of the guitar, from sample `base`.
+    ring: Vec<f32> = [], base: i64 = 0
+    since: i64 = 0
+    pending: Vec<Note> = []
+    recent: Vec<i64> = []
+    loud: Option<f64> = .None
+    last: Option<Note> = .None
+    /// Onsets dropped as the note before, still ringing.
+    rings: u64 = 0
+    fft: tabs.Fft
+    /// Each pitch's first six partials, as bins.
+    bins: Vec<u64>
+}
+
+pub fn Ear.new(looks: Looks) -> Ear needs { dsp.M } {
+    let d = nothing()
+    dsp.hear_from(mut d, RATE, 1.0)
+    let bins: Vec<u64> = []
+    for midi in 33..90u64 {
+        let f0 = 440.0 * std.f64.pow(2.0, (midi.to_f64() - 69.0) / 12.0)
+        for h in 1..7u64 { bins.push(std.f64.round_ties_even(f0 * h.to_f64() / (RATE / NEW_N.to_f64())).to_u64()) }
+    }
+    Ear { looks, found: move d, fft: tabs.Fft.new(NEW_N), bins }
+}
+
+/// The next samples of the guitar, 8192 at most. -> the notes that can be told now.
+pub fn Ear.feed(mut e: Ear, x: [f32]) -> Vec<Note> needs { dsp.M } {
+    let told: Vec<Note> = []
+    let start = e.base + e.ring.len().to_i64()
+    if !(e.looks is .Off) {
+        for v in x { e.ring.push(v) }
+        if e.ring.len() > 2 * RING_KEPT {
+            let cut = e.ring.len() - RING_KEPT
+            e.ring = e.ring.slice(cut, e.ring.len())
+            e.base += cut.to_i64()
+        }
+    } else { e.base += x.len().to_i64() }
+    let got: Vec<dsp.Onset> = Vec.filled(256, dsp.Onset { i: 0, read: 0, midi: 0.0, db: 0.0, env: 0.0 })
+    let n = dsp.hear_more(mut e.found, start, x, mut got)
+    for k in 0..n {
+        let o = got[k]
+        e.recent.push(o.i)
+        if e.recent.len() > RECENT { let _ = try e.recent.remove(0) }
+        e.loud = .Some(std.f64.max(e.loud ?? -200.0, o.db))
+        let note = Note { i: o.i, midi: if o.read == 1 { .Some(o.midi) } else { .None }, db: o.db, read: if o.read == 1 { .Onset } else { .None } }
+        if note.midi.is_none() && !(e.looks is .Off) { e.pending.push(note) } else { e.tell(note, mut told) }
+    }
+    e.since += x.len().to_i64()
+    if n > 0 || e.since >= BEAT {
+        e.since = 0
+        e.look_again(start + x.len().to_i64(), mut told)
+    }
+    told
+}
+
+priv fn Ear.tell(mut e: Ear, n: Note, mut told: Vec<Note>) {
+    let was = e.last
+    e.last = .Some(n)
+    if !(e.looks is .Off) && still_rings(was, n) { e.rings += 1 } else { told.push(n) }
+}
+
+/// The note before still rings: the same pitch class, no louder than it was. A decaying string makes weak onsets of its own.
+pub fn still_rings(was: Option<Note>, n: Note) -> bool {
+    let .Some(p) = was else { return false }
+    let .Some(a) = p.midi else { return false }
+    let .Some(b) = n.midi else { return false }
+    (std.f64.round_ties_even(a).to_i64() - std.f64.round_ties_even(b).to_i64()) % 12 == 0 && n.db <= p.db + RING_DB
+}
+
+/// The notes nobody could read, once enough of each has been heard.
+priv fn Ear.look_again(mut e: Ear, heard_to: i64, mut told: Vec<Note>) needs { dsp.M } {
+    let wait: Vec<Note> = []
+    for n in std.mem.take(mut e.pending) {
+        if heard_to < n.i + LATE_TO {
+            wait.push(n)
+            continue
+        }
+        let next: Option<i64> = .None
+        for k in e.recent { if k > n.i && k < (next ?? std.i64.MAX) { next = .Some(k) } }
+        let out = n
+        if e.second_look(n.i, next) is .Some(m) {
+            out.midi = .Some(hundredths(m))
+            out.read = .Late
+        } else if e.looks is .New && n.db >= std.f64.max(NEW_FLOOR_DB, (e.loud ?? -200.0) - NEW_BELOW_DB) {
+            if e.new_pitch(n.i, next) is .Some(m) {
+                out.midi = .Some(m)
+                out.read = .New
+            }
+        }
+        e.tell(out, mut told)
+    }
+    e.pending = move wait
+}
+
+/// Python's round(x, 2).
+priv fn hundredths(x: f64) -> f64 { std.f64.round_ties_even(x * 100.0) / 100.0 }
+
+/// The samples from `a` to `b` that are still kept.
+priv fn Ear.slice(e: Ear, a: i64, b: i64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let from = std.num.max(0, a - e.base)
+    let to = std.num.min(e.ring.len().to_i64(), b - e.base)
+    for k in from..std.num.max(from, to) { out.push(e.ring[k.to_u64()].to_f64()) }
+    out
+}
+
+/// YIN again, over more of the note.
+priv fn Ear.second_look(mut e: Ear, i: i64, next: Option<i64>) -> Option<f64> needs { dsp.M } {
+    let end = std.num.min(i + LATE_TO, (next ?? std.i64.MAX) - BEFORE_NEXT)
+    if end - i < LATE_LEAST { return .None }
+    let x = e.slice(i + LATE_FROM, end)
+    if x.len().to_i64() < LATE_LEAST - LATE_FROM { return .None }
+    let m = dsp.pitch_of(mut e.found, x)
+    if m > 0.0 { .Some(m) } else { .None }
+}
+
+/// The pitch, A1 to F6, whose six partials hold the most of what the onset brought. Its octave may slip: a chord's notes are asked for
+/// in any octave.
+priv fn Ear.new_pitch(e: Ear, i: i64, next: Option<i64>) -> Option<f64> {
+    let after = e.slice(i + 480, std.num.min(i + 3840, (next ?? std.i64.MAX) - BEFORE_NEXT))
+    if after.len() < 256 { return .None }
+    let d = e.spectrum(after)
+    let before = e.slice(i - 3120, i - BEFORE_NEXT)
+    if before.len() >= 256 {
+        let was = e.spectrum(before)
+        for k in 0..d.len() { d[k] = std.f64.max(0.0, d[k] - was[k]) }
+    }
+    let top = d.len() - 2
+    let best = 0.0
+    let found: Option<f64> = .None
+    for p in 0..57u64 {
+        let sum = 0.0
+        for h in 0..6u64 {
+            let b = e.bins[6 * p + h]
+            if b >= top { continue }
+            sum += std.f64.max(std.f64.max(d[b - 1], d[b]), d[b + 1]) / std.f64.pow((h + 1).to_f64(), 0.6)
+        }
+        if sum > best {
+            best = sum
+            found = .Some((33 + p).to_f64())
+        }
+    }
+    found
+}
+
+/// How strong each bin is, under a Hann window, a full-scale sine being 1.
+priv fn Ear.spectrum(e: Ear, x: Vec<f64>) -> Vec<f64> {
+    let re = Vec.filled<f64>(NEW_N, 0.0)
+    let im = Vec.filled<f64>(NEW_N, 0.0)
+    let n = x.len()
+    for k in 0..n { re[k] = x[k] * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / (n - 1).to_f64())) }
+    e.fft.run(mut re, mut im)
+    let out: Vec<f64> = []
+    for k in 0..=NEW_N / 2 { out.push((re[k] * re[k] + im[k] * im[k]).sqrt() / (n.to_f64() / 2.0)) }
+    out
+}
+
+// ---- the detector's memory, empty
+
+priv fn no_work() -> dsp.Work { dsp.Work { re: [0.0; 4097], im: [0.0; 4097] } }
+
+priv fn nothing() -> dsp.Detector {
+    dsp.Detector {
+        sr: 0.0, trip: 0, pre_avg: 0, post_avg: 0, after: 0, norm_n: 0, loud_n: 0, wait: 0, pre_max: 0
+        plan: dsp.Plan { cos: [0.0; 8192], sin: [0.0; 8192], back: [0; 4096] }, yin: dsp.Yin { a: no_work(), b: no_work(), sq: [0.0; 8193], dn: [0.0; 4096] }
+        first: [0; 128], width: [0; 128], start: [0; 128], weights: [0.0; 2304], win: [0.0; 2048], frame: [0.0; 2048]
+        work: no_work(), power: [0.0; 1025], batch: [0.0; 4352], batch_rms: [0.0; 34], prev: [0.0; 128], has_prev: 0
+        diff: [0.0; 128], tape: [0.0; 262144], base: 0, processed: 0, k: 0, origin: 0, flux: [0.0; 8192], level: [0.0; 1024]
+        kept: 0, loud: [dsp.Loud { k: 0, db: 0.0 }; 16384], loud_a: 0, loud_z: 0, scale: 0.0, scale_at: 0, top: 0.0
+        last_peak: 0, next_pick: 0, waiting: [dsp.Onset { i: 0, read: 0, midi: 0.0, db: 0.0, env: 0.0 }; 256], waits: 0, sorted: [0.0; 8192], vals: [0.0; 256], ywin: [0.0; 8192]
+    }
+}

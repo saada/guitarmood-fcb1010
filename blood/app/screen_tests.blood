@@ -75,7 +75,7 @@ test "the strip takes its height from the page, the highway follows, and sheets 
     s.board = .Some(screens.pages.made_board(""))
     s.highway = .Some(screens.highway.State.new(drawing.View.read(std.json.Value.Null), [], 1.0, 1.0))
     let _ = on(mut s, .Mode { mode: "tone" })
-    assert s.strip() == .Both && s.room_h() < whole - 100.0
+    assert s.strip() == .Line && s.room_h() < whole - 30.0 && s.room_h() > whole - 70.0
     assert road_h(s) == s.room_h()
     let _ = on(mut s, .Nav { msg: .Key { key: "G" } })
     assert s.strip() == .No && s.room_h() == whole && road_h(s) == whole
@@ -100,4 +100,46 @@ test "the bar never runs out of the window, with the longest words in it" {
     for f in out { std.sys.Stdio.eprintln(f) }
     assert out == none
     }
+}
+
+test "a page's own content has at least half the window, whatever is above and below it" {
+    provide { std.sys.Host } {
+    let out: Vec<str> = []
+    let places: [str; 25] = ["learn", "stage", "film", "tone", "gig", "studio", "notes", "pipeline", "cameras", "takes", "games", "vibe", "options", "progress", "setup", "drops",
+        "fcb", "guitars", "search", "pitch", "phone", "section", "keys", "band", "doctor"]
+    for z in [(1200.0f64, 700.0f64), (1000.0, 700.0), (700.0, 500.0)] { for name in places { for skin in [drawing.Skin.Plain, .Forge] {
+        let s = Screen.new(skin, z.0, z.1, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+        s.made_up()
+        s.board = .Some(screens.pages.made_board(""))
+        s.highway = .Some(screens.highway.State.new(drawing.View.read(std.json.Value.Null), [], 1.0, 1.0))
+        let _ = match name {
+            "learn" | "film" | "tone" | "gig" => on(mut s, .Mode { mode: name.clone() }),
+            "stage" => on(mut s, .Nav { msg: .PracticeNow }),
+            _ => s.open_at(name),
+        }
+        let scene = ui.Scene.open<Msg>(8192, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw(s, mut v) }
+        let has = kit.content(scene, z.1) ?? s.room_h()
+        if has < z.1 / 2.0 { out.push("${s.place()} at ${z.0} x ${z.1}: ${has.to_i64()} of ${z.1.to_i64()}") }
+        for f in kit.faults(scene, z.0, z.1, if name == "stage" { Option.Some(kit.at(0.0, s.bar(), z.0, s.room_h())) } else { Option.None }) {
+            // the bar under a corrected note is drawn below its number, in the same line
+            if !f.contains("‾") { out.push("${s.place()} at ${z.0} x ${z.1}: $f") }
+        }
+    } } }
+    for f in out { std.sys.Stdio.eprintln(f) }
+    assert std.text.join(out, "\n") == ""
+    }
+}
+
+test "the bar alarms for a rig whose guitar isn't patched in, and says plain Doctor when no rig was asked for" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.doctor = .Some(screens.pages.made_doctor())
+    s.here.rig = true
+    assert s.alarm() == "The guitar isn't patched into the rig"
+    s.here.rig = false
+    assert s.alarm() == ""
+    // and what a look around shows has nothing red in it
+    s.made_up()
+    assert s.doctor is .Some(d) && d.verdict.top.level == "ok"
 }

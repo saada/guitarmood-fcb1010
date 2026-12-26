@@ -72,11 +72,11 @@ pub fn Filming.sign(s: Filming) -> Sign {
             "done" => if part(x, "keeper") is .Some(k) {
                 Sign { small: idle, big: if k.int_at("n") is .Some(i) { "Take $i wins" } else { "Kept" }, next: render_line(x), tone: .Good }
             } else { Sign { small: idle, big: "Nothing kept", next: "No Take ran to its end. They're all still in Takes.", tone: .Warn } },
-            "failed" => Sign { small: idle, big: "Stopped", next: if x.text_at("message") == "" { "Film again when you're ready." } else { x.text_at("message") }, tone: .Bad },
+            "failed" => Sign { small: idle, big: "Stopped", next: if x.text_at("message") == "" { "Film again when you're ready." } else { said(x.text_at("message")) }, tone: .Bad },
             _ => Sign { small: idle, big: "Nothing kept", next: "No Take ran to its end. They're all still in Takes.", tone: .Warn },
         }
     }
-    if d.section == "" { return Sign { small: idle, big: "Nothing to film", next: d.message.clone(), tone: .Calm } }
+    if d.section == "" { return Sign { small: idle, big: "Nothing to film", next: said(d.message), tone: .Calm } }
     if d.checks.is_empty() { return Sign { small: idle, big: "Checking", next: "Checking the cameras, the rig, the disk and the tuning.", tone: .Info } }
     let fails = d.checks.filter({ c => c.level == "fail" }).len()
     let warns = d.checks.filter({ c => c.level == "warn" }).len()
@@ -121,7 +121,7 @@ pub fn Filming.draw(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>) {
         if d.view == "session" { s.takes_so_far(t, mut v, w) } else { s.before(t, mut v, w) }
     }, { mut v =>
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
-            if d.message != "" && d.section != "" { kit.say(mut v, t, "message", d.message, .Body, c.bright, true) }
+            if d.message != "" && d.section != "" { kit.say(mut v, t, "message", said(d.message), .Body, c.bright, true) }
             if d.handoff_in is .Some(left) { kit.say(mut v, t, "handoff", "Takes opens in $left s. The other Takes go to the trash once its Short has passed its check. You can put them back.", .Body, c.light) }
             kit.buttons(mut v, t, "actions", s.actions(), w)
         }
@@ -181,8 +181,8 @@ fn Filming.before(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>, w: f
                 kit.mark(mut v, t, "mark", level_tone(k.level), u.title)
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     let deaf = k.id == "tuning" && s.deaf != "" && k.level == "warn"
-                    kit.say(mut v, t, "what", "${k.label}: ${if deaf { "not checked. ${s.deaf}" } else { k.detail.clone() }}", .Large, c.bright, true)
-                    kit.say(mut v, t, "fix", if deaf { "Start the rig, then strum each open string once" } else { k.fix.clone() }, .Large, c.light)
+                    kit.say(mut v, t, "what", "${k.label}: ${if deaf { "not checked. ${s.deaf}" } else if k.id == "tuning" { tuning_words(k) } else { said(k.detail) }}", .Large, c.bright, true)
+                    kit.say(mut v, t, "fix", if deaf { "Start the rig, then strum each open string once" } else { said(k.fix) }, .Large, c.light)
                 }
             }
         }

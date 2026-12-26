@@ -187,3 +187,17 @@ priv fn in_scroll<Msg>(w: ui.Scene<Msg>, node: u64) -> bool {
     }
     false
 }
+
+/// How much of a drawn page is its own content: what shows of the part of `page` that scrolls, without its title and its buttons. None for a
+/// screen that has no `page`.
+pub fn content<Msg>(w: ui.Scene<Msg>, high: f64) -> Option<f64> {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        if d.parent[i] == ui.NO_NODE { continue }
+        let up = d.parent[i].to_u64()
+        if d.parent[up] == ui.NO_NODE || d.id[i] != d.id[up].child("body") || d.id[up] != d.id[d.parent[up].to_u64()].child("page") { continue }
+        let r = w.slab.shown.presented[i]
+        return .Some(std.f64.min(high, (r.y + r.h).to_f64()) - std.f64.max(0.0, r.y.to_f64()))
+    }
+    .None
+}
