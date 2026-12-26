@@ -203,12 +203,72 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
     }
 }
 
+priv fn midi(events: Vec<presets.Midi>) -> str {
+    let out: Vec<str> = []
+    for e in events { out.push(match e { .Cc { ch, a, b } => "cc/$ch/$a/$b", .Pc { ch, a } => "pc/$ch/$a" }) }
+    std.text.join(out, " ")
+}
+
+priv fn lines_of(g: presets.Json, v: u64) -> str {
+    let out: Vec<str> = []
+    for x in g.kids(v) { out.push(g.cells[x].s.clone()) }
+    std.text.join(out, "\n")
+}
+
+priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let table = presets.fx_params()
+    let want = members(g, root, "params")
+    check(mut t, "${table.len()} parameters", "${want.len()} parameters", "table")?
+    for i in 0..std.num.min(table.len(), want.len()) {
+        let p = table[i]
+        let kind = match p.kind { .Lin => "lin", .Log => "log", .Switch => "switch", .Choice => "choice", .Ir => "ir" }
+        let w = g.kids(want[i])
+        let got = "${p.name} ${p.cc} $kind ${presets.repr(p.min)} ${presets.repr(p.max)} ${presets.repr(p.default)} ${std.text.join(p.names, ",")}"
+        check(mut t, got, "${g.cells[w[0]].s} ${g.cells[w[1]].i} ${g.cells[w[2]].s} ${g.n(w[3]).repr()} ${g.n(w[4]).repr()} ${g.n(w[5]).repr()} ${g.cells[w[6]].s}", "parameter")?
+    }
+    let n: u64 = 0
+    for c in members(g, root, "fx") {
+        n += 1
+        let j = g.clone()
+        let fx = j.get(c, "fx") ?? 0
+        let both = presets.scenes(mut j, fx)
+        same(mut t, j.dumps(both.rhythm, presets.Style {}), g, g.get(c, "rhythm") ?? 0, "fx $n rhythm")?
+        same(mut t, j.dumps(both.lead, presets.Style {}), g, g.get(c, "lead") ?? 0, "fx $n lead")?
+        let words = members(g, c, "words")
+        check(mut t, presets.describe(j, both.rhythm), g.cells[words[0]].s, "fx $n in words")?
+        check(mut t, presets.describe(j, both.lead), g.cells[words[1]].s, "fx $n lead in words")?
+        let lamps = presets.switch_state(mut j, fx)
+        let wl = members(g, c, "lamps")
+        for i in 0..2u64 {
+            let l = g.kids(wl[i])
+            check(mut t, "${lamps[i].delay} ${lamps[i].modulation}", "${g.truth(l[0])} ${g.truth(l[1])}", "fx $n lamps")?
+        }
+        check(mut t, std.text.join(presets.validate_fx(mut j, fx), "\n"), lines_of(g, g.get(c, "errors") ?? 0), "fx $n mistakes")?
+        for s in members(g, c, "set") {
+            let p = g.kids(s)
+            let state = presets.Lamps { lead: g.truth(p[1]), delay: g.truth(p[2]), modulation: g.truth(p[3]) }
+            check(mut t, midi(presets.set_messages(mut j, fx, g.cells[p[0]].s, state)), g.cells[p[4]].s, "fx $n set ${g.cells[p[0]].s}")?
+        }
+        for s in members(g, c, "turning") {
+            let p = g.kids(s)
+            let state = presets.Lamps { lead: g.truth(p[2]), delay: g.truth(p[3]), modulation: g.truth(p[4]) }
+            check(mut t, midi(presets.preview_messages(mut j, fx, g.cells[p[0]].s, g.n(p[1]), state)), g.cells[p[5]].s, "fx $n turning ${g.cells[p[0]].s}")?
+        }
+    }
+    for w in members(g, root, "wrong") {
+        let j = g.clone()
+        let p = g.kids(w)
+        check(mut t, std.text.join(presets.validate_fx(mut j, p[0]), "\n"), lines_of(g, p[1]), "mistakes in ${g.dumps(p[0], presets.Style {})}")?
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let total = Tally {}
     for path in std.os.args() {
         let j = presets.Json.new()
         let root = j.parse(std.sys.Fs.read_text(path)?)?
         let t = Tally {}
+        if j.has(root, "fx") { effects(j, root, mut t)? }
         if j.has(root, "sheets") { sheets(j, root, mut t)? }
         if j.has(root, "trees") { t3kb(j, root, mut t)? }
         std.sys.Stdio.write_out("$path: ${t.checked} checks, ${t.wrong} wrong\n")?

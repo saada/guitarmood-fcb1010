@@ -19,6 +19,7 @@ os.environ["T3K_BUILD_CACHE"] = "0"
 os.environ["RIG_DOWNSHIFT"] = "tone3000"
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
+import fx  # noqa: E402
 import knobs  # noqa: E402
 import tone3000 as t3k  # noqa: E402
 
@@ -227,8 +228,76 @@ def sheet():
     write("sheet", {"format": 1, "tone_csv": base, "file_sets": sets, "sheets": cases})
 
 
-PARTS = {"t3kb": t3kb, "sheet": sheet}
+# ---------------------------------------------------------------- fx
+def midi(events):
+    return " ".join("/".join(map(str, e)) for e in events)
+
+
+def fx_cases():
+    rnd = random.Random(3)
+    params = fx.params()
+
+    def value(name, wrong=0.0):
+        p = params[name]
+        if rnd.random() < wrong:
+            return rnd.choice(["no", 9999, None, [1, "it's"], True, {"file": ""}])
+        if p["kind"] == "choice":
+            return rnd.choice(p["names"])
+        if p["kind"] == "switch":
+            return rnd.random() < .5
+        if p["kind"] == "ir":
+            return {"tone_id": 1, "model_id": 2}
+        return rnd.choice([round(rnd.uniform(p["min"], p["max"]), 3), int(p["max"]), p["default"]])
+
+    def time():
+        one = lambda: rnd.choice([*fx.BEATS, 375, 420, 560.5, 2000, 2700])  # noqa: E731
+        return one() if rnd.random() < .5 else [one(), one()]
+
+    def blocks(wrong):
+        out = {}
+        for b in rnd.sample(fx.BLOCKS, rnd.randrange(1, 5)):
+            names = [n for n in params if n.startswith(b + ".") and ".div_" not in n]
+            out[b] = {n.split(".")[1]: value(n, wrong) for n in rnd.sample(names, rnd.randrange(4))}
+            if b == "delay" and rnd.random() < .7:
+                out[b]["time"] = time()
+        if rnd.random() < .5:
+            out["bpm"] = rnd.choice([96, 120.5, 60])
+        return out
+
+    out = []
+    objs = [r["fx"] for r in t3k.load_rigs() if r.get("fx")]
+    for k in range(160):
+        o = blocks(0)
+        if rnd.random() < .7:
+            o["lead"] = blocks(0)
+        objs.append(o)
+    for o in objs:
+        a, b = fx.scenes(o)
+        row = {"fx": o, "rhythm": crc(json.dumps(a)), "lead": crc(json.dumps(b)), "words": [fx.describe(a), fx.describe(b)],
+               "lamps": [[s["delay"], s["mod"]] for s in fx.switch_state(o)], "errors": fx.validate(o), "set": [], "turning": []}
+        fields = [f"{x}.{y}" for x, v in o.items() if x in fx.BLOCKS for y in v] + [f"lead.{x}.{y}" for x, v in o.get("lead", {}).items() if x in fx.BLOCKS for y in v]
+        for f in rnd.sample(fields, min(3, len(fields))):
+            if f.endswith("reverb.ir"):
+                continue
+            state = {w: rnd.random() < .5 for w in ("lead", "delay", "mod")}
+            row["set"].append([f, *state.values(), midi(fx.set_messages(o, f, state))])
+            kind = params.get(f.removeprefix("lead."), {"kind": "time"})["kind"]
+            if kind in ("lin", "log", "time"):
+                v = rnd.choice([400, 612.5]) if kind == "time" else round(rnd.uniform(*[params[f.removeprefix("lead.")][m] for m in ("min", "max")]), 3)
+                row["turning"].append([f, v, *state.values(), midi(fx.preview_messages(o, f, v, state))])
+        out.append(row)
+    wrong = []
+    for k in range(80):
+        o = blocks(.4) | rnd.choice([{}, {"lead": blocks(.4)}, {"echo": {}}, {"level": 3}, {"bpm": 10}, {"delay": {"time": [10, "1/5"], "nope": 1}}, {"note": "text"}])
+        wrong.append([o, fx.validate(o)])
+    table = [[n, p["cc"], p["kind"], p["min"], p["max"], p["default"], ",".join(p["names"])] for n, p in params.items()]
+    write("fx", {"format": 1, "params": table, "fx": out, "wrong": wrong})
+
+
+PARTS = {"t3kb": t3kb, "sheet": sheet, "fx": fx_cases}
 
 if __name__ == "__main__":
+    REAL = t3k.RIGS, t3k.TONE_CSV
     for part in sys.argv[1:] or PARTS:
+        t3k.RIGS, t3k.TONE_CSV = REAL
         PARTS[part]()
