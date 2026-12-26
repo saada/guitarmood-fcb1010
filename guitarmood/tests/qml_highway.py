@@ -276,6 +276,9 @@ def main(argv):
         QTimer.singleShot(200, go)
 
         def grab():
+            if view.findChild(QObject, "resultsCard").property("counting"):  # a loaded machine draws the count-up late: read where it lands
+                QTimer.singleShot(100, grab)
+                return
             win.grabWindow().save(out)
             err, row = view.findChild(QObject, "metronomeError"), view.findChild(QObject, "highwayTools")
             print(json.dumps({"errors": errors, "card": bool(view.property("cardOpen")), "px": text_px(view, win),

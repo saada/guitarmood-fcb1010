@@ -58,6 +58,7 @@ Rectangle {
 
     // a click anywhere on the card but its buttons keeps it (the owner may be reading it), and ends the count
     MouseArea { property var audit: "exempt"; anchors.fill: parent; acceptedButtons: Qt.LeftButton; onPressed: acc.skip() }
+    readonly property bool counting: acc.counting
     FxCount { id: acc; value: card.r.accuracy !== undefined ? card.r.accuracy : 0 }
 
     component NextButton: UiButton {
