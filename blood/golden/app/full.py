@@ -1,11 +1,12 @@
 """Every place of the window with a life in it: made-up songs with tabs, Takes, scores, a week of practice and of History, a preset playing and
 sound coming in. `window.py APP GUARD SCRATCH only full [PLACE...]` or `only full_forge` takes a picture of each, 1200 wide and 600 wide; without
-PLACE it also puts them on one sheet, SCRATCH/full-LOOK.png. Nothing here is anyone's: no code, address or name of a real thing is on a picture."""
+PLACE it also puts them on one sheet, SCRATCH/full-LOOK.png. With a size and a scale (2376x1296@1.6) among the places, those are the pictures instead. Nothing here is anyone's: no code, address or name of a real thing is on a picture."""
 
 import datetime
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -152,7 +153,8 @@ def history(store, file):
 
 
 def full(desk):
-    names = [x for x in window.MODE[2:]]
+    sizes = [tuple(float(n) for n in re.split("[x@]", x)) for x in window.MODE[2:] if "@" in x]
+    names = [x for x in window.MODE[2:] if "@" not in x]
     look = "forge" if window.MODE[1] == "full_forge" else "plain"
     c = life.Case("full")
     window.plug(c)
@@ -164,8 +166,9 @@ def full(desk):
         (c.dir / "playing").touch()
         for name in names or window.LIVE:
             place = name or "play"
-            for wide, high in ((1200, 700), (600, 700)):
-                desk.tell("output", "HEADLESS-1", "resolution", f"{wide}x{high}")
+            for wide, high, scale in sizes or ((1200, 700, 1), (600, 700, 1)):
+                wide, high = int(wide), int(high)
+                desk.tell("output", "HEADLESS-1", "resolution", f"{round(wide * scale)}x{round(high * scale)}", "scale", str(scale))
                 m = Mood(desk, f"full-{place}-{wide}", f"open={place}", f"look={look}", f"history={c.dir}/history", f"repo={repo}", f"presets={repo}/presets.json", case=c, made_up=False)
                 ok(f"{place} opens at {wide} wide beside a live rig", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
                 c.client.event_output(window.ProgramChangeEvent(channel=15, value=0), port=c.port)  # the first sound of the board
@@ -177,7 +180,7 @@ def full(desk):
         for w in c.wrong:
             ok(w, False)
     finally:
-        desk.tell("output", "HEADLESS-1", "resolution", "1200x700")
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x700", "scale", "1")
         c.close()
     if not names:
         together(look)

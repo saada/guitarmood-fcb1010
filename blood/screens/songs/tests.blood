@@ -52,7 +52,8 @@ priv fn studio_say(s: Studio, w: f64, h: f64, i: ui.Input) -> str {
 }
 priv struct SaidStudio { s: Studio, words: str }
 
-priv fn body() -> ui.Id { ui.key("root").child("page").child("body") }
+priv fn page() -> ui.Id { ui.key("root").child("page") }
+priv fn body() -> ui.Id { page().child("body") }
 priv fn nth_of(parent: ui.Id, name: str, i: u64) -> ui.Id { parent.child(name).index(i) }
 priv fn nth(row: ui.Id, i: u64) -> ui.Id { nth_of(row, "spot", i).child("press") }
 priv fn press(s: Notes, id: ui.Id) -> str { notes_say(s, 1200.0, 700.0, .Activate { id }) }
@@ -72,11 +73,11 @@ priv fn last(s: Notes) -> str {
 test "every button over the tab says its own thing" {
     let guess = made_notes(false)
     let want: Vec<str> = ["listen 2", "check 2", "loop all", "part all", "part top", "fewer", "more", "details"]
-    for i in 0..want.len() { assert press(guess, nth(body().child("tools"), i)) == want[i] }
+    for i in 0..want.len() { assert press(guess, nth(page().child("tools"), i)) == want[i] }
     let real = made_notes(true)
     let want: Vec<str> = ["listen 2", "check 2", "loop all", "mode recorded", "mode mine", "the rig's pitch", "fewer", "more", "details"]
-    for i in 0..want.len() { assert press(real, nth(body().child("tools"), i)) == want[i] }
-    let foot = ui.key("root").child("page").child("foot")
+    for i in 0..want.len() { assert press(real, nth(page().child("tools"), i)) == want[i] }
+    let foot = page().child("last").child("does").child("foot")
     assert press(guess, nth(foot, 0)) == "file" && press(real, nth(foot, 0)) == "file" && press(real, nth(foot, 1)) == "guess"
     assert press(real, ui.key("root").child("page").child("top").child("close")) == "back"
 }
@@ -84,7 +85,7 @@ test "every button over the tab says its own thing" {
 test "Details holds the nudges, and Tuning the tunings" {
     let real = made_notes(true)
     real.update(.Details)
-    let row = body().child("source").child("all")
+    let row = page().child("source").child("all")
     assert press(real, nth(row, 0)) == "nudge -10" && press(real, nth(row, 1)) == "nudge 10"
     let guess = made_notes(false)
     guess.update(.Details)
@@ -215,8 +216,8 @@ test "no control leaves its place, at either size, in both looks" {
             let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
             assert ui.lint_layout(w, ui.LayoutLintConfig.strict()).is_empty()
             let seen: u64 = 0
-            let foot = ui.key("root").child("page").child("foot")
-            for i in 0..16 { for row in [body().child("tools"), body().child("source").child("all"), foot] { if w.rect_of(nth(row, i)) is .Some(r) {
+            let foot = if kit.narrow(t) { page().child("last").child("foot") } else { page().child("last").child("does").child("foot") }
+            for i in 0..16 { for row in [page().child("tools"), page().child("source").child("all"), foot] { if w.rect_of(nth(row, i)) is .Some(r) {
                 assert r.x >= 0.0 && r.x.to_f64() + r.w.to_f64() <= size.0 - kit.margin(t) + 0.5
                 seen += 1
             } } }
@@ -404,4 +405,24 @@ test "a tab that fits badly says so once" {
         if words == "Only 22 % of these notes were heard on the record. Is it the right track?" { warned += 1 }
     }
     assert said == 1 && warned == 1
+}
+
+test "the tab shows whole lines of bars only, and two of them at 1200" {
+    for skin in [drawing.Skin.Plain, .Forge] { for z in [(1200.0f64, 618.0f64), (600.0, 660.0)] {
+        let s = made_notes(true)
+        let t = drawing.Theme.new(skin, z.0, z.1, true)
+        let w = ui.Scene.open<NotesMsg>(8192, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+        s.room = kit.fold(w).high
+        assert s.has_fold(t) && s.room > 200.0
+        let high = [l.size.high for l in s.fit(t, kit.inner(t))]
+        assert drawing.whole_lines(high, s.room, t.ui.gap_m) >= 2
+        let y: f64 = 0.0
+        let rest = drawing.folds(high, s.room, t.ui.gap_m)
+        for i in 0..high.len() {
+            assert y >= s.room - 0.01 || y + high[i] - t.ui.gap_m <= s.room + 0.01
+            y += high[i] + rest[i]
+        }
+    } }
 }

@@ -1,0 +1,5 @@
+/// Pedals, amps and cabs drawn as the real things, with knobs that turn: the board on Play and the Gear page share it.
+Package {
+    name: "screens.gear"
+    deps: [Dep { name: "applogic" }, Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "ui", allow_ffi: true }]
+}

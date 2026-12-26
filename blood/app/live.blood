@@ -67,8 +67,6 @@ pub enum Act {
     Practice { section: str, bars: Option<(i64, i64)> }
     /// One of Practice's own presses, as the shell sends them: "plan" and "start".
     Shorts { action: str, arg: str }
-    /// Something else plays now.
-    StopPractice
     /// A Short in Takes: its preview, or the question before an upload over it.
     Short { dir: str, ask: bool }
     /// The rig rests, or plays again.
@@ -101,7 +99,7 @@ pub enum Heard {
     Fired { key: str }
     /// History put a preset's tone.csv cells back: a "knob" entry's knobs, or a "tone" entry. Only Gear and Tone hear it.
     Undone { kind: str, stem: str, knobs: Vec<str> }
-    Pictured { key: str, image: ui.ImageId }
+    Pictured { key: str, image: kit.Pic }
     /// SW10 turned the tuner on or off, whatever is on the screen: three times ends the day. Only Filming hears it.
     TunerSwitch
     /// A line of the router's news. Every screen hears these, shown or not.

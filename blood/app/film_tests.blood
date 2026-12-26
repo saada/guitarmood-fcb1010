@@ -261,7 +261,7 @@ test "the pedal's other three in FILM: SW2 takes Practice's own Take again, SW3 
     assert wants(r.hear(.Ended { key: "one1", code: 0, err: "" }, h)).contains("keep one2 one lanterns-solo")
     assert wants(r.hear(.Ended { key: "one2", code: 1, err: "" }, h)) == ""
     let plays = r.hear(.Router("event 8,3|shorts press hear-last"), h)
-    assert plays.len() == 2 && plays[0] is .Shorts { action: "stop", .. } && plays[1] is .Keep { argv, .. } && argv.contains("hear-last") && argv.contains("--ao=jack") && argv.contains("PIPEWIRE_QUANTUM=128/48000")
+    assert plays.len() == 1 && plays[0] is .Keep { argv, .. } && argv.contains("hear-last") && argv.contains("--ao=jack") && argv.contains("PIPEWIRE_QUANTUM=128/48000")
     assert r.hear(.Router("event 8,3|shorts press hear-last"), h)[0] is .End { key: "last take" }
     let was = if r.page is .Some(p) { p.desk.section.clone() } else { "" }
     let next = r.hear(.Router("event 8,5|shorts press film-next"), h)

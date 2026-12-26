@@ -1,0 +1,329 @@
+/// A guitar drawn from its profile's `look`, for one without a picture (GuitarArt.qml): the body's outline in its finish, wood, frets,
+/// strings, pickups and metal. It's painted once into pixels, as a photograph is one, so both are shown the same way.
+///
+/// Measures are of a guitar standing up, 1000 high with its middle at x = 0: y grows from the head to the body, and the thick strings are on
+/// the left. The picture is that one lying down, body left.
+namespace drawing
+
+/// A place on an outline. A corner has no curve through it.
+priv struct Knot { x: f64, y: f64, corner: bool = false }
+
+/// What a shape is filled with.
+priv enum Paint {
+    Flat(Rgba)
+    /// The finish: light in the middle, dark at the edge, and a sheen where the light falls. `flame`: the wood's own stripes.
+    Finish { mid: Rgba, half: Rgba, edge: Rgba, flame: f64 }
+    /// From one color to another, left to right.
+    Across { left: f64, right: f64, a: Rgba, b: Rgba }
+    Down { top: f64, low: f64, a: Rgba, b: Rgba }
+}
+
+priv const ROWS: u64 = 4  // lines looked at in each pixel's height; across, the cover is exact
+
+/// Colors already times how solid they are.
+priv struct Board_ { w: u64, h: u64, px: Vec<f64>, k: f64 }
+
+priv fn Board_.to(b: Board_, x: f64, y: f64) -> (f64, f64) { (b.w.to_f64() - y * b.k, b.h.to_f64() / 2.0 + x * b.k) }
+
+priv fn noise(x: f64) -> f64 {
+    let s = std.f64.sin(x * 12.9898) * 43758.5453
+    s - s.floor()
+}
+
+/// The color at a place of the standing guitar.
+priv fn Paint.at(p: Paint, x: f64, y: f64) -> Rgba {
+    match p {
+        .Flat(c) => c,
+        .Finish { mid, half, edge, flame } => {
+            let dx = x / 178.0
+            let dy = (y - 780.0) / 250.0
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            let c = if d < 0.5 { blend(mid, half, d * 2.0) } else { blend(half, edge, clamp((d - 0.5) * 2.0, 0.0, 1.0)) }
+            // stripes across the grain, wavy and never two alike
+            let n = (y * 0.11).floor()
+            let part = y * 0.11 - n
+            let wave = noise(n) * (1.0 - part) + noise(n + 1.0) * part
+            let grain = 1.0 + flame * (wave - 0.5) * (1.0 - 0.4 * std.f64.sin(x * 0.045 + n).abs())
+            let lit = max(0.0, 1.0 - std.f64.sqrt((x + 70.0) * (x + 70.0) + (y - 700.0) * (y - 700.0) * 0.4) / 170.0) * 0.16
+            Rgba { r: clamp(c.r * grain + lit, 0.0, 1.0), g: clamp(c.g * grain + lit, 0.0, 1.0), b: clamp(c.b * grain + lit, 0.0, 1.0) }
+        },
+        .Across { left, right, a, b } => blend(a, b, clamp((x - left) / (right - left), 0.0, 1.0)),
+        .Down { top, low, a, b } => blend(a, b, clamp((y - top) / (low - top), 0.0, 1.0)),
+    }
+}
+
+/// Fills a shape given by its points.
+priv fn Board_.fill(mut b: Board_, at: Vec<(f64, f64)>, paint: Paint) {
+    let p: Vec<(f64, f64)> = []
+    let top = 1.0e9f64
+    let low = -1.0e9f64
+    for q in at {
+        let z = b.to(q.0, q.1)
+        top = min(top, z.1)
+        low = max(low, z.1)
+        p.push(z)
+    }
+    let from = max(0.0, top.floor()).to_u64()
+    let to = min(b.h.to_f64(), low.ceil()).to_u64()
+    let wide = b.w.to_f64()
+    for row in from..to {
+        let cover: Vec<f64> = Vec.filled(b.w, 0.0)
+        let first = b.w
+        let last: u64 = 0
+        for s in 0..ROWS {
+            let y = row.to_f64() + (s.to_f64() + 0.5) / ROWS.to_f64()
+            let cuts: Vec<f64> = []
+            for i in 0..p.len() {
+                let a = p[i]
+                let c = p[(i + 1) % p.len()]
+                if (a.1 <= y) != (c.1 <= y) { cuts.push(a.0 + (y - a.1) / (c.1 - a.1) * (c.0 - a.0)) }
+            }
+            cuts.sort_by { m, n => if m < n { .Less } else if m > n { .Greater } else { .Equal } }
+            for i in 0..cuts.len() / 2 {
+                let l = clamp(cuts[2 * i], 0.0, wide)
+                let r = clamp(cuts[2 * i + 1], 0.0, wide)
+                if r <= l { continue }
+                let x = l.floor().to_u64()
+                first = std.num.min(first, x)
+                while x < b.w && x.to_f64() < r {
+                    cover[x] += (min(r, x.to_f64() + 1.0) - max(l, x.to_f64())) / ROWS.to_f64()
+                    x += 1
+                }
+                last = std.num.max(last, x)
+            }
+        }
+        for x in first..std.num.max(first, last) {
+            if cover[x] <= 0.0 { continue }
+            let c = paint.at((row.to_f64() + 0.5 - b.h.to_f64() / 2.0) / b.k, (wide - x.to_f64() - 0.5) / b.k)
+            let a = min(1.0, cover[x]) * c.a
+            let i = (row * b.w + x) * 4
+            b.px[i] = c.r * a + b.px[i] * (1.0 - a)
+            b.px[i + 1] = c.g * a + b.px[i + 1] * (1.0 - a)
+            b.px[i + 2] = c.b * a + b.px[i + 2] * (1.0 - a)
+            b.px[i + 3] = a + b.px[i + 3] * (1.0 - a)
+        }
+    }
+}
+
+priv fn Board_.box(mut b: Board_, x: f64, y: f64, w: f64, h: f64, r: f64, paint: Paint) { b.fill(rounded(x, y, w, h, r), paint) }
+priv fn Board_.disc(mut b: Board_, x: f64, y: f64, r: f64, paint: Paint) { b.fill(rounded(x - r, y - r, 2.0 * r, 2.0 * r, r), paint) }
+/// A line from one place to another.
+priv fn Board_.line(mut b: Board_, x: f64, y: f64, to_x: f64, to_y: f64, thick: f64, paint: Paint) {
+    let long = max(1.0e-9, std.f64.sqrt((to_x - x) * (to_x - x) + (to_y - y) * (to_y - y)))
+    let nx = -(to_y - y) / long * thick / 2.0
+    let ny = (to_x - x) / long * thick / 2.0
+    b.fill([(x + nx, y + ny), (to_x + nx, to_y + ny), (to_x - nx, to_y - ny), (x - nx, y - ny)], paint)
+}
+
+priv fn rounded(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64)> {
+    let k = min(r, min(w, h) / 2.0)
+    let out: Vec<(f64, f64)> = []
+    for c in [(x + w - k, y + h - k, 0.0f64), (x + k, y + h - k, 1.0), (x + k, y + k, 2.0), (x + w - k, y + k, 3.0)] {
+        for i in 0..9u64 {
+            let a = (c.2 + i.to_f64() / 8.0) * std.f64.PI / 2.0
+            out.push((c.0 + k * std.f64.cos(a), c.1 + k * std.f64.sin(a)))
+        }
+    }
+    out
+}
+
+/// A smooth closed line through every knot.
+priv fn curve(all: [Knot]) -> Vec<(f64, f64)> {
+    let n = all.len()
+    let out: Vec<(f64, f64)> = []
+    for i in 0..n {
+        let a = all[i]
+        let b = all[(i + 1) % n]
+        let before = all[(i + n - 1) % n]
+        let after = all[(i + 2) % n]
+        let ta = if a.corner { ((b.x - a.x) * 0.5, (b.y - a.y) * 0.5) } else { ((b.x - before.x) / 2.0, (b.y - before.y) / 2.0) }
+        let tb = if b.corner { ((b.x - a.x) * 0.5, (b.y - a.y) * 0.5) } else { ((after.x - a.x) / 2.0, (after.y - a.y) / 2.0) }
+        for s in 0..10u64 {
+            let t = s.to_f64() / 10.0
+            let t2 = t * t
+            let t3 = t2 * t
+            let (h0, h1, h2, h3) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, 3.0 * t2 - 2.0 * t3, t3 - t2)
+            out.push((h0 * a.x + h1 * ta.0 + h2 * b.x + h3 * tb.0, h0 * a.y + h1 * ta.1 + h2 * b.y + h3 * tb.1))
+        }
+    }
+    out
+}
+
+/// The outline `by` further in (or out, below 0).
+priv fn inset(at: Vec<(f64, f64)>, by: f64) -> Vec<(f64, f64)> {
+    let n = at.len()
+    let area = 0.0f64
+    for i in 0..n { area += at[i].0 * at[(i + 1) % n].1 - at[(i + 1) % n].0 * at[i].1 }
+    let side = if area > 0.0 { by } else { -by }
+    let out: Vec<(f64, f64)> = []
+    for i in 0..n {
+        let a = at[(i + n - 1) % n]
+        let b = at[(i + 1) % n]
+        let long = max(1.0e-9, std.f64.sqrt((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)))
+        out.push((at[i].0 - (b.1 - a.1) / long * side, at[i].1 + (b.0 - a.0) / long * side))
+    }
+    out
+}
+
+priv const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0 }
+priv const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0 }
+
+/// The JP70's kind: two horns, the upper one longer, and a head with four pegs on one side and three on the other.
+priv fn double_cut() -> Vec<Knot> {
+    let at: [(f64, f64); 47] = [(-49.0, 606.0), (-67.0, 602.0), (-82.0, 591.0), (-90.0, 572.0), (-94.0, 550.0), (-97.0, 532.0), (-103.0, 519.0), (-113.0, 516.0), (-124.0, 524.0), (-134.0, 544.0), (-139.0, 572.0), (-136.0, 606.0),
+        (-125.0, 642.0), (-115.0, 678.0), (-113.0, 708.0), (-119.0, 740.0), (-134.0, 774.0), (-151.0, 808.0), (-160.0, 848.0), (-157.0, 886.0), (-144.0, 916.0), (-122.0, 943.0), (-88.0, 968.0), (-40.0, 987.0), (-1.0, 998.0), (50.0, 988.0),
+        (98.0, 974.0), (133.0, 951.0), (154.0, 920.0), (161.0, 884.0), (157.0, 846.0), (142.0, 806.0), (124.0, 770.0), (117.0, 738.0), (121.0, 708.0), (130.0, 684.0), (136.0, 658.0), (132.0, 636.0), (122.0, 624.0), (110.0, 622.0),
+        (100.0, 634.0), (93.0, 652.0), (82.0, 667.0), (64.0, 676.0), (46.0, 676.0), (36.0, 668.0), (32.0, 650.0)]
+    let out: Vec<Knot> = [Knot { x: -33.0, y: 590.0, corner: true }]
+    for p in at { out.push(Knot { x: p.0, y: p.1 }) }
+    out.push(Knot { x: 32.0, y: 600.0, corner: true })
+    out
+}
+/// The Boden's kind: a long upper horn, a sharp lower one, a waist, and a body cut away under the bridge.
+priv fn headless() -> Vec<Knot> {
+    let at: [(f64, f64, bool); 46] = [(-59.0, 585.0, false), (-82.0, 586.0, false), (-108.0, 577.0, false), (-127.0, 562.0, false), (-141.0, 544.0, false), (-152.0, 524.0, false), (-160.0, 505.0, false), (-166.0, 493.0, false), (-174.0, 491.0, false), (-181.0, 504.0, false),
+        (-182.0, 530.0, false), (-177.0, 556.0, false), (-166.0, 586.0, false), (-150.0, 618.0, false), (-136.0, 652.0, false), (-129.0, 686.0, false), (-130.0, 720.0, false), (-141.0, 752.0, false), (-158.0, 786.0, false), (-174.0, 820.0, false), (-185.0, 852.0, false),
+        (-189.0, 878.0, false), (-184.0, 904.0, false), (-168.0, 932.0, false), (-146.0, 960.0, false), (-122.0, 984.0, false), (-99.0, 1000.0, true), (-78.0, 988.0, false), (-68.0, 960.0, false), (-60.0, 934.0, false), (-42.0, 916.0, false), (0.0, 908.0, false),
+        (48.0, 904.0, false), (96.0, 897.0, false), (132.0, 878.0, false), (164.0, 865.0, false), (187.0, 855.0, true), (178.0, 832.0, false), (154.0, 804.0, false), (132.0, 774.0, false), (120.0, 744.0, false), (119.0, 714.0, false), (128.0, 686.0, false), (144.0, 658.0, false), (154.0, 634.0, false), (147.0, 623.0, false)]
+    let out: Vec<Knot> = [Knot { x: -51.0, y: 576.0, corner: true }]
+    for p in at { out.push(Knot { x: p.0, y: p.1, corner: p.2 }) }
+    for p in [(128.0f64, 626.0f64), (108.0, 640.0), (84.0, 650.0), (58.0, 650.0), (38.0, 640.0), (28.0, 622.0)] { out.push(Knot { x: p.0, y: p.1 }) }
+    out.push(Knot { x: 26.0, y: 590.0, corner: true })
+    out
+}
+
+/// The fretboard: its middle, where it starts and ends, where the strings end, and half its width at both ends.
+priv struct Neck { mid: f64, nut: f64, end: f64, saddle: f64, thin: f64, wide: f64 }
+priv fn Neck.edge(n: Neck, y: f64) -> f64 { n.thin + (n.wide - n.thin) * (y - n.nut) / (n.end - n.nut) }
+/// Where fret `i` is: each is nearer to the next one up the neck.
+priv fn Neck.fret(n: Neck, i: f64) -> f64 { n.nut + (n.saddle - n.nut) * (1.0 - std.f64.pow(2.0, -i / 12.0)) }
+priv fn Neck.board(n: Neck, grow: f64) -> Vec<(f64, f64)> { [(n.mid - n.edge(n.nut) - grow, n.nut - 4.0), (n.mid + n.edge(n.nut) + grow, n.nut - 4.0), (n.mid + n.edge(n.end) + grow, n.end), (n.mid - n.edge(n.end) - grow, n.end)] }
+
+/// The picture, `w` by `h`: RGBA, see-through round the guitar. `colors` are the finish from its middle to its edge.
+pub fn guitar_picture(headless_: bool, colors: [Rgba; 3], metal: Rgba, w: u64, h: u64) -> Pixels {
+    let b = Board_ { w, h, px: Vec.filled(w * h * 4, 0.0), k: w.to_f64() / 1000.0 }
+    let body = curve(if headless_ { headless() } else { double_cut() })
+    let bright = colors[0].luminance() > 0.12
+    let wood = if headless_ { rgb(0x8a5a3c) } else { rgb(0x4a2f22) }
+    let dark = blend(wood, BLACK, 0.45)
+    // where the fretboard starts and ends, how wide it is there, and where the strings end
+    let (nut, end, saddle): (f64, f64, f64) = if headless_ { (62.0, 668.0, 850.0) } else { (180.0, 690.0, 850.0) }
+    let (thin, wide): (f64, f64) = if headless_ { (30.0, 38.0) } else { (27.0, 32.0) }
+    // the strings' middle isn't the body's: the upper horn reaches further out than the lower one
+    let mid = if headless_ { -14.0 } else { -1.0 }
+    let neck = Neck { mid, nut, end, saddle, thin, wide }
+
+    // ---- the body: its rim, which catches the light, then the finish inside it
+    b.fill(body, .Flat(blend(colors[2], BLACK, 0.35)))
+    b.fill(inset(body, 1.6), .Flat(blend(if bright { colors[1] } else { colors[0] }, WHITE, if bright { 0.35 } else { 0.22 })))
+    b.fill(inset(body, 4.2), .Finish { mid: colors[0], half: colors[1], edge: colors[2], flame: if bright { 0.22 } else { 0.03 } })
+
+    // ---- the head
+    if headless_ {
+        b.fill(curve([Knot { x: mid - 31.0, y: 66.0, corner: true }, Knot { x: mid - 34.0, y: 40.0 }, Knot { x: mid - 33.0, y: 14.0 }, Knot { x: mid - 25.0, y: 1.0 }, Knot { x: mid - 8.0, y: 4.0 }, Knot { x: mid + 14.0, y: 13.0 }, Knot { x: mid + 28.0, y: 17.0 }, Knot { x: mid + 32.0, y: 38.0 }, Knot { x: mid + 31.0, y: 66.0, corner: true }]), .Down { top: 0.0, low: 66.0, a: blend(wood, WHITE, 0.12), b: wood })
+        b.box(mid - 31.0, 22.0, 62.0, 26.0, 3.0, .Flat(rgb(0x17171a)))
+        for i in 0..7u64 {
+            let x = mid - 25.0 + i.to_f64() * 8.4
+            b.disc(x, if i % 2 == 0 { 30.0 } else { 40.0 }, 3.6, .Flat(blend(metal, WHITE, 0.25)))
+            b.disc(x, if i % 2 == 0 { 30.0 } else { 40.0 }, 1.6, .Flat(rgb(0x17171a)))
+        }
+    } else {
+        for p in [(-55.0f64, 74.0f64), (-58.0, 97.0), (-60.0, 121.0), (-58.0, 146.0)] {
+            b.box(p.0 + 6.0, p.1 - 3.0, 24.0, 6.0, 2.0, .Flat(blend(metal, BLACK, 0.2)))
+            b.box(p.0 - 6.0, p.1 - 8.0, 14.0, 16.0, 6.0, .Down { top: p.1 - 8.0, low: p.1 + 8.0, a: blend(metal, WHITE, 0.35), b: metal })
+        }
+        for p in [(48.0f64, 34.0f64), (51.0, 64.0), (54.0, 94.0)] {
+            b.box(p.0 - 24.0, p.1 - 3.0, 24.0, 6.0, 2.0, .Flat(blend(metal, BLACK, 0.2)))
+            b.box(p.0 - 8.0, p.1 - 8.0, 14.0, 16.0, 6.0, .Down { top: p.1 - 8.0, low: p.1 + 8.0, a: blend(metal, WHITE, 0.35), b: metal })
+        }
+        let head = curve([Knot { x: -28.0, y: 186.0, corner: true }, Knot { x: -30.0, y: 164.0 }, Knot { x: -35.0, y: 136.0 }, Knot { x: -34.0, y: 106.0 }, Knot { x: -30.0, y: 78.0 }, Knot { x: -24.0, y: 52.0 }, Knot { x: -16.0, y: 26.0 }, Knot { x: -3.0, y: 8.0 }, Knot { x: 14.0, y: 1.0 },
+            Knot { x: 30.0, y: 7.0 }, Knot { x: 38.0, y: 24.0 }, Knot { x: 37.0, y: 48.0 }, Knot { x: 33.0, y: 74.0 }, Knot { x: 34.0, y: 104.0 }, Knot { x: 33.0, y: 134.0 }, Knot { x: 28.0, y: 162.0 }, Knot { x: 27.0, y: 186.0, corner: true }])
+        b.fill(head, .Flat(blend(colors[0], WHITE, 0.16)))
+        b.fill(inset(head, 2.0), .Down { top: 0.0, low: 186.0, a: colors[1], b: blend(colors[1], colors[2], 0.6) })
+        for p in [(-20.0f64, 76.0f64), (-24.0, 98.0), (-26.0, 121.0), (-23.0, 146.0), (25.0, 34.0), (24.0, 64.0), (24.0, 94.0)] {
+            b.disc(p.0, p.1, 5.2, .Flat(blend(metal, WHITE, 0.30)))
+            b.disc(p.0, p.1, 2.4, .Flat(blend(metal, BLACK, 0.4)))
+        }
+    }
+
+    // ---- the neck: its side in the light, the fretboard, the frets nearer to each other up the neck
+    b.fill(neck.board(1.6), .Flat(blend(wood, WHITE, 0.30)))
+    b.fill(neck.board(0.0), .Across { left: mid - wide, right: mid + wide, a: wood, b: dark })
+    for i in 0..26u64 { b.line(mid - thin + 2.0 + i.to_f64() * 2.2, nut, mid - wide + 2.0 + i.to_f64() * 2.7, end, 0.7, .Flat(dark.alpha(0.20 + 0.45 * noise(i.to_f64())))) }
+    b.line(mid - neck.edge(nut), nut - 1.0, mid + neck.edge(nut), nut - 1.0, 4.5, .Flat(rgb(0x26262a)))
+    for i in 1..25u64 {
+        let y = neck.fret(i.to_f64())
+        if y > end { break }
+        b.line(mid - neck.edge(y), y + 0.9, mid + neck.edge(y), y + 0.9, 1.4, .Flat(BLACK.alpha(0.5)))
+        b.line(mid - neck.edge(y), y, mid + neck.edge(y), y, 1.7, .Flat(rgb(0xc9c6c0)))
+    }
+    for n in [3u64, 5, 7, 9, 12, 15, 17, 19, 21, 24] {
+        let y = (neck.fret(n.to_f64()) + neck.fret(n.to_f64() - 1.0)) / 2.0
+        if n % 12 == 0 { for x in [-0.5f64, 0.5] { b.disc(mid + x * neck.edge(y), y, 2.6, .Flat(rgb(0xd9d6cf))) } } else { b.disc(mid, y, 2.8, .Flat(rgb(0xd9d6cf))) }
+    }
+
+    // ---- two humbuckers, the bridge, the knobs and the switch
+    let half = if headless_ { 55.0 } else { 49.0 }
+    let pickups: [f64; 2] = if headless_ { [691.0, 806.0] } else { [722.0, 807.0] }
+    for y in pickups {
+        b.box(mid - half - 1.5, y - 16.5, 2.0 * half + 3.0, 33.0, 5.0, .Flat(BLACK.alpha(0.45)))
+        b.box(mid - half, y - 15.0, 2.0 * half, 30.0, 4.0, .Down { top: y - 15.0, low: y + 15.0, a: rgb(0x3a3a3f), b: rgb(0x18181b) })
+        b.box(mid - half + 5.0, y - 11.5, 2.0 * half - 10.0, 23.0, 3.0, .Flat(rgb(0x1d1d20)))
+        if !headless_ { for row in [-6.0f64, 6.0] { for i in 0..7u64 { b.disc(mid + (i.to_f64() - 3.0) * 11.6, y + row, 2.3, .Flat(rgb(0x6d6d73))) } } }
+    }
+    let spread = if headless_ { 12.6 } else { 11.6 }
+    if headless_ {
+        for i in 0..7u64 {
+            let x = mid + (i.to_f64() - 3.0) * spread
+            b.box(x - 5.4, 836.0, 10.8, 96.0, 2.5, .Across { left: x - 5.4, right: x + 5.4, a: rgb(0x55555b), b: rgb(0x1a1a1d) })
+            b.box(x - 3.6, 846.0, 7.2, 18.0, 3.0, .Flat(blend(metal, WHITE, 0.15)))
+            b.box(x - 4.4, 900.0, 8.8, 36.0, 3.0, .Down { top: 900.0, low: 936.0, a: rgb(0x3c3c41), b: rgb(0x101012) })
+        }
+    } else {
+        b.box(mid - 51.0, 832.0, 102.0, 48.0, 4.0, .Down { top: 832.0, low: 880.0, a: blend(metal, WHITE, 0.22), b: blend(metal, BLACK, 0.35) })
+        for i in 0..7u64 { b.box(mid + (i.to_f64() - 3.0) * spread - 4.6, 842.0, 9.2, 22.0, 1.5, .Down { top: 842.0, low: 864.0, a: blend(metal, WHITE, 0.45), b: blend(metal, WHITE, 0.08) }) }
+        // the bar
+        b.line(mid + 47.0, 856.0, mid + 64.0, 800.0, 6.0, .Flat(blend(metal, WHITE, 0.28)))
+        b.line(mid + 64.0, 800.0, mid + 63.0, 712.0, 6.0, .Flat(blend(metal, WHITE, 0.28)))
+        b.disc(mid + 64.0, 800.0, 3.0, .Flat(blend(metal, WHITE, 0.28)))
+        b.disc(mid + 63.0, 712.0, 4.5, .Flat(blend(metal, WHITE, 0.4)))
+    }
+    let knobs: Vec<(f64, f64)> = if headless_ { [(81.0, 847.0), (142.0, 847.0)] } else { [(80.0, 768.0), (94.0, 806.0), (125.0, 861.0)] }
+    for q in knobs {
+        b.disc(q.0 + 1.5, q.1 + 2.5, 12.5, .Flat(BLACK.alpha(0.4)))
+        b.disc(q.0, q.1, 11.5, .Flat(rgb(0x141416)))
+        b.disc(q.0, q.1, 9.6, .Down { top: q.1 - 10.0, low: q.1 + 10.0, a: rgb(0x5a5a60), b: rgb(0x202024) })
+        b.line(q.0, q.1 - 9.0, q.0, q.1 - 3.0, 1.8, .Flat(rgb(0xd9d6cf)))
+    }
+    if headless_ { b.line(108.0, 794.0, 100.0, 772.0, 4.0, .Flat(rgb(0x1b1b1e))) }
+
+    // ---- the strings, thick to thin, each with its shadow
+    let from = if headless_ { 34.0 } else { nut }
+    let to = if headless_ { 856.0 } else { 852.0 }
+    for i in 0..7u64 {
+        let k = i.to_f64() - 3.0
+        let x = mid + k * (thin - 4.0) / 3.0
+        let z = mid + k * spread
+        let thick = 2.0 - 0.17 * i.to_f64()
+        b.line(x + 1.3, from, z + 1.3, to, thick, .Flat(BLACK.alpha(0.35)))
+        b.line(x, from, z, to, thick, .Flat(if i < 4 { rgb(0xb9b2a6) } else { rgb(0xd8d8dc) }))
+    }
+    let out: Vec<u8> = []
+    for i in 0..w * h {
+        let a = b.px[i * 4 + 3]
+        for c in 0..3u64 { out.push(if a > 0.0 { (clamp(b.px[i * 4 + c] / a, 0.0, 1.0) * 255.0 + 0.5).to_u8() } else { 0 }) }
+        out.push((clamp(a, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+    }
+    Pixels { w, h, px: out }
+}
+
+/// "#rrggbb", or `or_`.
+pub fn hex(s: str, or_: u32) -> Rgba {
+    let n = or_
+    let b = std.bytes.of_str(s)
+    if b.len() == 7 {
+        n = 0
+        for i in 1..7u64 { n = n * 16 + (if b[i] >= 'a' { b[i] - 'a' + 10 } else if b[i] >= 'A' { b[i] - 'A' + 10 } else { b[i] - '0' }).to_u32() }
+    }
+    rgb(n)
+}

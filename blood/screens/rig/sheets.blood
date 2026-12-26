@@ -70,13 +70,15 @@ pub fn draw_setlist(all: Vec<applogic.rig.BankCard>, now: u64, covers: Vec<Cover
         kit.grid(mut v, "banks", all.len(), drawing.columns(w, 420.0, u.gap_s, 2), u.gap_s) { mut v, i =>
             let b = all[i]
             kit.card(mut v, t, "bank", 0, b.number == now, "Bank ${b.number}, ${b.name}", .Hug, .Bank { number: b.number }) { mut v =>
-                let art = ui.ImageId.none()
+                let art = kit.Pic {}
                 for x in covers { if x.name == b.cover { art = x.image } }
                 let size = u.dp(48.0)
+                // every name starts at the same place
+                let any = covers.len() > 0
                 kit.word(mut v, t, "n", "${b.number}", .Title, if b.number == now { t.c.accent } else { t.c.light }, true)
+                if any { v.stack("cover", ui.Box { w: kit.pt(size), h: kit.pt(size) }) { mut v => if art.is_none() { kit.icon_at(mut v, "note", .Note, size * 0.22, size * 0.22, size * 0.56, t.c.quiet) } else { kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) } } }
                 kit.say(mut v, t, "name", if b.name != "" { b.name } else { b.title }, .Large, t.c.bright, true)
                 if b.number == now { kit.word(mut v, t, "on", "On", .Label, t.c.accent, true) }
-                v.stack("cover", ui.Box { w: kit.pt(if art.is_none() { 1.0 } else { size }), h: kit.pt(size) }) { mut v => if !art.is_none() { kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) } }
             }
         }
     }, { mut _v => })

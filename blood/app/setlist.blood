@@ -4,7 +4,7 @@ namespace app
 pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, stream: SleeveStream = SleeveStream {}, pub covers: Vec<screens.pages.Cover> = [], fetched: bool = false }
 
 /// What a preset's picture is called on the board (applogic's `cover`).
-priv fn sleeve_name(preset: str) -> str { "cover:$preset" }
+fn sleeve_name(preset: str) -> str { "cover:$preset" }
 
 /// The albums' covers, from the files already here (install.blood), when the window opens. Then the missing ones are fetched, and if any came
 /// the files are read once more. One that doesn't come changes nothing.
@@ -14,7 +14,8 @@ fn SetlistRoom.start(mut r: SetlistRoom, here: Here) -> Vec<Act> {
     [.Keep { key: "covers", argv: [here.me.clone(), "covers", "pictures", here.repo.clone(), "$SLEEVE"], how: runner.How { raw: true, quiet: true } }]
 }
 
-const SLEEVE: u64 = 256
+/// Beside a song's name on the owner's screen a cover is 390 pixels wide.
+const SLEEVE: u64 = 448
 
 /// The answer of `guitarmood covers pictures` or `songs`, as it comes: what came and isn't used yet, what's still to come, and whose
 /// each picture was.
@@ -35,22 +36,23 @@ fn SleeveStream.bytes(mut r: SleeveStream, more: Vec<u8>) -> Vec<Act> {
     }
     let out: Vec<Act> = []
     let left = r.due.clone() ?? return []
-    let whole = left.size * left.size * 4
+    let high = if left.high > 0 { left.high } else { left.size }
+    let whole = left.size * high * 4
     let at: u64 = 0
     let k: u64 = 0
     while whole > 0 && k < left.all.len() && at + whole <= r.held.len() {
-        out.push(.Picture { key: left.all[k].key.clone(), wide: left.size, high: left.size, rgba: r.held.view_of()[at..at + whole].to_vec() })
+        out.push(.Picture { key: left.all[k].key.clone(), wide: left.size, high, rgba: r.held.view_of()[at..at + whole].to_vec() })
         r.names.push((left.all[k].key.clone(), left.all[k].presets.clone()))
         at += whole
         k += 1
     }
     r.held = r.held.view_of()[at..r.held.len()].to_vec()
-    r.due = .Some(Sleeves { size: left.size, all: left.all.slice(k, left.all.len()) })
+    r.due = .Some(Sleeves { size: left.size, high: left.high, all: left.all.slice(k, left.all.len()) })
     out
 }
 
 /// The window has one: it goes to every preset after that record.
-priv fn SetlistRoom.pictured(mut r: SetlistRoom, key: str, image: ui.ImageId) {
+priv fn SetlistRoom.pictured(mut r: SetlistRoom, key: str, image: kit.Pic) {
     for x in r.stream.names.clone() { if x.0 == key {
         for p in x.1 {
             r.covers.retain { c => c.name != sleeve_name(p) }

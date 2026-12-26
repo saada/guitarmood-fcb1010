@@ -37,6 +37,8 @@ pub struct Gig {
     /// The song's highway, there once it's loaded.
     road: Option<screens.highway.State> = .None
     facts: Vec<Facts> = []
+    /// The songs' pictures, by the song's id. One without has a drawn poster.
+    covers: Vec<(str, kit.Pic)> = []
     bests: Vec<applogic.games_screen.Best> = []
     rig_pitch: i64 = 0
     /// The song is over and its score is on its way to the file: the end waits for it.
@@ -132,6 +134,11 @@ priv fn Gig.say(mut g: Gig, words: str) {
     g.shout_at = g.now
 }
 
+priv fn Gig.cover(g: Gig, song: str) -> kit.Pic {
+    for x in g.covers { if x.0 == song { return x.1 } }
+    kit.Pic {}
+}
+
 priv fn Gig.fact(g: Gig) -> Option<Facts> {
     for f in g.facts { if f.id == g.s.song { return .Some(f.clone()) } }
     .None
@@ -196,15 +203,21 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     let c = t.c
     let s = g.s
     let .Some(card) = s.card() else { return }
-    kit.big(mut v, t, "title", card.title, w, t.ui.stage, c.bright, .Left)
     let long = if g.fact() is .Some(f) && f.seconds > 0.0 { clock(f.seconds) } else { "" }
-    kit.say(mut v, t, "artist", if long == "" { card.artist } else if card.artist == "" { long } else { "${card.artist}, $long" }, .Large, c.light)
-    if s.record() is .Some(r) {
-        v.row("best", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32(), align: .Center }) { mut v =>
-            kit.stars(mut v, t, "stars", r.stars, t.ui.title)
-            kit.say(mut v, t, "score", "Best ${applogic.gig.group(r.score)}", .Title, c.yellow, true)
+    let side = drawing.round(drawing.clamp(w * 0.30, 96.0, t.ui.dp(230.0)))
+    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_l.to_f32(), align: .Center }) { mut v =>
+        v.stack("cover", ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v => kit.poster(mut v, t, "art", kit.at(0.0, 0.0, side, side), "${card.id}${card.title}", g.cover(card.id)) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
+            kit.big(mut v, t, "title", card.title, w - side - t.ui.gap_l, t.ui.stage, c.bright, .Left)
+            kit.say(mut v, t, "artist", if long == "" { card.artist } else if card.artist == "" { long } else { "${card.artist}, $long" }, .Large, c.light)
+            if s.record() is .Some(r) {
+                v.row("best", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32(), align: .Center }) { mut v =>
+                    kit.stars(mut v, t, "stars", r.stars, t.ui.title)
+                    kit.say(mut v, t, "score", "Best ${applogic.gig.group(r.score)}", .Title, c.yellow, true)
+                }
+            } else { kit.say(mut v, t, "best", "No score yet at this level and speed", .Body, c.quiet) }
         }
-    } else { kit.say(mut v, t, "best", "No score yet at this level and speed", .Body, c.quiet) }
+    }
 
     let names: [str; 5] = ["Anchors", "Outline", "On the beat", "Eighths", "Every note"]
     let level = std.num.clamp(s.level, 1, 5)
@@ -255,6 +268,8 @@ priv fn Gig.others(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         let key = applogic.gig.record_key(x.id, s.level, s.speed, if x.tab == "file" { "file" } else { "auto" })
         let has = if s.records.records.lookup(key) is .Some(r) { r.stars } else { 0 }
         kit.card(mut v, t, "song", i, x.id == s.song, x.title, kit.pt(card_h(t)), .Do(.Select(x.id.clone()))) { mut v =>
+            let side = card_h(t) - 2.0 * t.ui.gap_s
+            v.stack("cover", ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v => kit.poster(mut v, t, "art", kit.at(0.0, 0.0, side, side), "${x.id}${x.title}", g.cover(x.id)) }
             v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 kit.say(mut v, t, "title", x.title, .Large, c.bright, true)
                 kit.say(mut v, t, "artist", x.artist, .Label, c.light)

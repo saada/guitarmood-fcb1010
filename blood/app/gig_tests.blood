@@ -79,7 +79,8 @@ test "without the rig nothing plays, listens or reaches the router, and a run is
     o.add(r.hear(.Fired { key: "poll" }, h))
     o.add(r.hear(.Fired { key: "settle" }, h))
     assert r.page is .Some(g) && g.s.phase is .Done
-    for a in o.all { assert !(a is .Keep { .. } | .Wire { .. } | .Tell { .. } | .Router(_)) }
+    // the one worker it keeps reads the covers
+    for a in o.all { assert !(a is .Wire { .. } | .Tell { .. } | .Router(_)) && (if a is .Keep { key, .. } { key == "covers" } else { true }) }
     let kept = learning.json.parse(o.wrote[o.wrote.len() - 1][8..]) ?? learning.json.Value.Null
     assert kept.int_at("mine") == .Some(4) && kept.get("runs") is .Some(x) && x is .List(all) && all.len() == 1
 }

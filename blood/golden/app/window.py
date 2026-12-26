@@ -44,11 +44,11 @@ import pitch as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
-PHONE_ON, PHONE_OFF = (91, 176), (90, 669)
-VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
-KEY_FIELD, CONNECT = (290, 398), (108, 436)
+PHONE_ON, PHONE_OFF = (91, 196), (90, 669)
+VIBE_FIELD, VIBE_INSTALL = (200, 212), (130, 632)
+KEY_FIELD, CONNECT = (290, 418), (108, 456)
 REPAIR = (100, 632)
-SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
+SECTION_LATER, SECTION_SAVE = (883, 457), (245, 669)
 checks, wrong = 0, []
 
 
@@ -177,8 +177,8 @@ class Mood:
 
 
 # what is clicked or typed, where that must lead, and the picture's name
-BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1103, "Doctor": 860, "Setup": 1167}
-PITCH = {1200: 930, 600: 462}  # the Pitch button, with a shift or without
+BAR = {"Play": 60, "Learn": 180, "Film": 300, "Tone": 413, "Gig": 522, "Doctor": 617, "History": 1129, "Setup": 1174}
+PITCH = {1200: 891, 600: 358}  # the Pitch button, with a shift or without
 TOUR = [
     (("click", "History"), "at history |", "history"),
     (("key", "Escape"), "at play |", ""),
@@ -260,7 +260,7 @@ def asked(desk, m):
     desk.key("i")
     m.until("pipeline |")
     time.sleep(0.4)
-    desk.click(133, 487)
+    desk.click(133, 507)
     ok("Upload says it isn't connected", m.until("says That song's next step", 2), m.at())
     quiet(m)
 
@@ -290,7 +290,7 @@ def practice(desk):
     m = Mood(desk, "gig-pitch", "look=plain", "open=gig")
     m.until("at gig |")
     time.sleep(0.5)
-    desk.click(870, 205)  # the song whose record is a semitone down
+    desk.click(870, 225)  # the song whose record is a semitone down
     time.sleep(0.4)
     desk.picture("gig-pitch")
     m.p.terminate()
@@ -310,7 +310,7 @@ def practice(desk):
     time.sleep(0.4)
     desk.picture("practice-result")
     m.until("card false", 5)  # it makes way for the next pass
-    desk.click(558, 58)  # "Wait for me"
+    desk.click(558, 78)  # "Wait for me"
     ok("“Wait for me” stands at a note", m.until("practice stands", 12), m.at())
     desk.picture("practice-waits")
     ok("and goes on when it's played", m.until("practice plays", 3), m.at())
@@ -876,7 +876,7 @@ exit 0
 """
 
 
-TAKE_BACK = (1035, 128)  # the first row's button in HISTORY
+TAKE_BACK = (1035, 148)  # the first row's button in HISTORY
 
 
 def vibe(desk):
@@ -1116,7 +1116,7 @@ def phone_upload(desk):
         c.close()
 
 
-UPLOAD, YES_UPLOAD = (135, 632), (463, 537)
+UPLOAD, YES_UPLOAD = (135, 632), (463, 547)
 
 
 class Tone3000(http.server.BaseHTTPRequestHandler):
@@ -1561,10 +1561,10 @@ def pedal_guide(desk):
 
 
 # the pedal's port, Next, Send the layout…, Send it to …; then It's saved, Done; then Finish
-PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 500), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
+PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 497), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
 
 
-WATCH_IT = (667, 468)
+WATCH_IT = (667, 488)
 
 
 def paying(desk):
@@ -1753,7 +1753,7 @@ def guitar(desk):
         ok("Guitars opens on the rig", m.until("at guitars |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
         time.sleep(0.8)
         desk.picture("guitar-before")
-        desk.click(700, 266)  # Match this guitar
+        desk.click(700, 284)  # Match this guitar
         time.sleep(1.5)
         desk.picture("guitar-measured")
         before = c.log()
@@ -1763,7 +1763,7 @@ def guitar(desk):
         kept = json.loads((home / "jp70.json").read_text()) if (home / "jp70.json").exists() else {}
         ok("the match is kept", kept.get("calibration", {}).get("quality") == "good", kept)
         ok("and the rig has it", c.log()[len(before):].count(" midi ") >= 7 or "aseqsend" in c.log()[len(before):], c.log()[-300:])
-        desk.click(702, 385)  # Measure noise
+        desk.click(702, 405)  # Measure noise
         time.sleep(1.0)
         desk.picture("guitar-noise")
         ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))

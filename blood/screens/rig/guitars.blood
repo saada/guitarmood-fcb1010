@@ -2,7 +2,10 @@
 /// logic is `rigapp.guitar_screen`; `view` is what app.py's `_guitars` puts together: active, items, toneReference, bands.
 namespace screens.rig
 
-pub struct Guitars { view: pyjson.Json, s: rigapp.guitar_screen.State = rigapp.guitar_screen.State {}, name: str = "" }
+pub struct Guitars { view: pyjson.Json, s: rigapp.guitar_screen.State = rigapp.guitar_screen.State {}, name: str = ""
+    /// The guitars' pictures, by id.
+    pics: Vec<(str, kit.Pic)> = []
+}
 pub enum GuitarsMsg { Do(rigapp.guitar_screen.Msg), Name(str), Close }
 
 pub const PLAY: str = "Pick each open string 4 times, lowest to highest, in whatever tuning you are in, then play your usual riffs: palm mutes, open chords, a few single notes up the neck. Normal picking."
@@ -87,8 +90,8 @@ priv fn Guitars.hands(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>, 
     let u = t.ui
     let c = t.c
     let g = s.mine()
-    let high = drawing.clamp(u.h * 0.24, 110.0, 240.0)
-    v.stack("hero", ui.Box { w: .Fill, h: kit.pt(high) }) { mut v => guitar_art(t, mut v, g.at("look"), w, high) }
+    let high = drawing.clamp(std.f64.min(u.h * 0.28, w * 0.42), 110.0, 460.0)
+    guitar_card(mut v, t, "hero", w, high, pic_of(s.pics, s.active()))
     kit.big(mut v, t, "name", short_name(g), w, u.stage, c.bright)
     let voices = g.at("voices").items()
     if voices.len() > 1 {
@@ -106,7 +109,7 @@ priv fn Guitars.hands(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>, 
         if items[i].at("id").as_text() == s.active() { continue }
         if s.locked() { kit.say(mut v, t, "g$i", short_name(items[i]), .Body, c.quiet); continue }
         kit.card(mut v, t, "guitar", i, false, short_name(items[i]), .Hug, .Do(.Select(items[i].at("id").as_text()))) { mut v =>
-            v.stack("art", ui.Box { w: kit.pt(u.dp(96.0)), h: kit.pt(u.dp(40.0)) }) { mut v => guitar_art(t, mut v, items[i].at("look"), u.dp(96.0), u.dp(40.0)) }
+            guitar_card(mut v, t, "art", u.dp(130.0), u.dp(56.0), pic_of(s.pics, items[i].at("id").as_text()))
             kit.say(mut v, t, "name", short_name(items[i]), .Large, c.bright, true)
             if !items[i].at("calibrated").is_set() { kit.word(mut v, t, "match", "Not matched", .Label, c.yellow) }
         }
@@ -200,43 +203,17 @@ fn bands(t: drawing.Theme, mut v: ui.View<GuitarsMsg>, key: str, eq: Vec<f64>, n
     }
 }
 
-priv fn hex(s: str, or_: u32) -> drawing.Rgba {
-    let n = or_
-    let b = std.bytes.of_str(s)
-    if b.len() == 7 {
-        n = 0
-        for i in 1..7u64 { n = n * 16 + (if b[i] >= 'a' { b[i] - 'a' + 10 } else if b[i] >= 'A' { b[i] - 'A' + 10 } else { b[i] - '0' }).to_u32() }
-    }
-    drawing.rgb(n)
+/// One guitar's picture, by its id.
+pub fn pic_of(all: Vec<(str, kit.Pic)>, id: str) -> kit.Pic {
+    for x in all { if x.0 == id { return x.1 } }
+    kit.Pic {}
 }
-priv fn spot(k: f64, mid: f64, x: f64, y: f64, a: f64, b: f64) -> drawing.Rect { kit.at(x * k, mid + y * k, a * k, b * k) }
-/// A guitar on its side in its own finish, body left: a double cut with a headstock, or a headless one. In the open group.
-fn guitar_art<Msg>(t: drawing.Theme, mut v: ui.View<Msg>, look: pyjson.Json, w: f64, h: f64) {
-    let colors = look.at("colors").items()
-    let finish = if colors.len() == 3 { hex(colors[1].as_text(), 0x4a4a55) } else { drawing.rgb(0x4a4a55) }
-    let light = if colors.len() == 3 { hex(colors[0].as_text(), 0x7a7a86) } else { drawing.rgb(0x7a7a86) }
-    let metal = hex(look.at("hardware").as_text(), 0xbdbdbd)
-    let k = std.f64.min(w / 200.0, h / 84.0)
-    let mid = h / 2.0
-    let headless = look.at("shape").is_text("headless")
-    // the same shapes twice: a little bigger in the edge's color, then in the finish, so the outline has no seams
-    let body: [(f64, f64, f64, f64, f64); 5] = [(2.0, -40.0, 52.0, 80.0, 28.0), (30.0, -31.0, 40.0, 62.0, 14.0), (48.0, -38.0, 44.0, 20.0, 10.0), (48.0, 19.0, 36.0, 18.0, 9.0), (24.0, -36.0, 40.0, 72.0, 18.0)]
-    let edge = 1.5 / k
-    for b in body { kit.fill(mut v, spot(k, mid, b.0 - edge, b.1 - edge, b.2 + 2.0 * edge, b.3 + 2.0 * edge), t.c.quiet, (b.4 + edge) * k) }
-    for b in body { kit.fill(mut v, spot(k, mid, b.0, b.1, b.2, b.3), finish, b.4 * k) }
-    // the burst: lighter toward the middle
-    for i in 0..5u64 {
-        let d = i.to_f64() * 3.0
-        kit.fill(mut v, spot(k, mid, 10.0 + d, -28.0 + d, 52.0 - 2.0 * d, 56.0 - 2.0 * d), drawing.blend(finish, light, 0.16 * (i + 1).to_f64()), std.f64.max(4.0, 20.0 - d) * k)
+
+/// A guitar on a card of its own, lit from the middle, so a black one shows too.
+pub fn guitar_card<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, pic: kit.Pic) {
+    v.stack(key, ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
+        kit.framed(mut v, kit.at(0.0, 0.0, w, h), guitar_back(t), t.ui.radius_m, 1.0, t.c.selection)
+        kit.guitar(mut v, t, "guitar", kit.at(h * 0.08, h * 0.08, w - h * 0.16, h * 0.84), pic)
     }
-    kit.fill(mut v, spot(k, mid, 62.0, -6.0, if headless { 128.0 } else { 112.0 }, 12.0), drawing.rgb(0x5b4636), 1.0)
-    for i in 0..9u64 { kit.fill(mut v, spot(k, mid, 92.0 + i.to_f64() * 9.0, -6.0, 1.2, 12.0), metal) }
-    if headless { kit.fill(mut v, spot(k, mid, 188.0, -7.0, 6.0, 14.0), metal, 1.0) } else {
-        kit.framed(mut v, spot(k, mid, 172.0, -9.0, 26.0, 17.0), finish, 4.0 * k, 1.0, t.c.quiet)
-        for i in 0..4u64 { kit.fill(mut v, spot(k, mid, 176.0 + i.to_f64() * 5.5, -13.0, 3.0, 4.0), metal, 1.0) }
-        for i in 0..3u64 { kit.fill(mut v, spot(k, mid, 178.0 + i.to_f64() * 5.5, 8.0, 3.0, 4.0), metal, 1.0) }
-    }
-    kit.fill(mut v, spot(k, mid, 36.0, -12.0, 9.0, 24.0), drawing.rgb(0x111114), 1.0)
-    kit.fill(mut v, spot(k, mid, 60.0, -12.0, 9.0, 24.0), drawing.rgb(0x111114), 1.0)
-    kit.fill(mut v, spot(k, mid, 18.0, -10.0, 9.0, 20.0), metal, 1.0)
 }
+pub fn guitar_back(t: drawing.Theme) -> drawing.Rgba { t.c.foreground.alpha(0.16).on(t.c.background) }

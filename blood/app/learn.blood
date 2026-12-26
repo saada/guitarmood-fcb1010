@@ -15,6 +15,8 @@ pub struct LearnRoom {
     /// The owner closed the highway: the speed and the score in big numbers.
     numbers: bool = false
     pub on: bool = false, pub planning: bool = false
+    /// Asked to play, and it hasn't said that it does. And told to stop because something else plays: until it has, it doesn't count.
+    wants: bool = false, hushed: bool = false
     look: Option<practice.Look> = .None
     day_got: practice.Day = practice.Day {}
     /// The last words Practice said.
@@ -68,6 +70,10 @@ priv fn plays_now(line: str) -> bool { line == "play" || line == "go" || line.st
 priv fn LearnRoom.send(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
     if r.pretends(here) { return r.made_line(line, here) }
     if !here.rig && plays_now(line) { return [.Say("Practice plays through the rig: start it first")] }
+    if plays_now(line) && !(r.on && !r.hushed && line == "play") {
+        r.wants = !r.on || r.hushed
+        r.hushed = false
+    }
     if r.up { return [.Tell { key: r.serve_key(), text: "$line\n" }] }
     r.asked.push(line.clone())
     r.start(here)
@@ -107,6 +113,20 @@ pub fn LearnRoom.practice(mut r: LearnRoom, section: str, bars: Option<(i64, i64
     out
 }
 
+/// It plays, or its metronome clicks alone.
+fn LearnRoom.sounds(r: LearnRoom) -> bool { (r.on || r.wants) && !r.hushed || r.click_alone() }
+
+priv fn LearnRoom.click_alone(r: LearnRoom) -> bool { if r.click is .Some(s) { s.alone.on } else { false } }
+
+/// Something else plays now.
+fn LearnRoom.hush(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    let out = if r.on || r.wants { r.send("stop", here) } else { [] }
+    if r.on || r.wants { r.hushed = true }
+    r.wants = false
+    for a in r.clicked(.SomethingElsePlays, here.now, here) { out.push(a.clone()) }
+    out
+}
+
 pub fn LearnRoom.stop(mut r: LearnRoom, here: Here) -> Vec<Act> { if r.on { r.send("stop", here) } else { [] } }
 
 /// The shell's own words for Practice (`shell.nav.Do.Shorts`).
@@ -142,6 +162,8 @@ fn LearnRoom.tells(mut r: LearnRoom, t: practice.Told, here: Here) -> Vec<Act> {
         r.said = without_file(words)
         r.rewrite()
         out.push(.Say(screens.learn.say(r.said)))
+        // it couldn't start, and says why
+        if t.on.is_none() && !r.on { r.wants = false }
     }
     if t.planning is .Some(x) { r.planning = x }
     if t.sound is .Some(line) && here.rig { out.push(.Router("sound ${preset_only(line)}")) }
@@ -149,6 +171,8 @@ fn LearnRoom.tells(mut r: LearnRoom, t: practice.Told, here: Here) -> Vec<Act> {
     if t.film.is_some() { out.push(.Go(.Go { mode: "film", page: "" })) }
     if t.on is .Some(x) {
         r.on = x
+        r.wants = false
+        if !x { r.hushed = false }
         if x { for a in r.listen(here) { out.push(a.clone()) } } else { for a in r.quiet(here) { out.push(a.clone()) } }
         if r.page is .Some(_) { r.each({ mut p => { p.playing = x } }) }
     }
@@ -684,6 +708,8 @@ pub fn LearnRoom.hear(mut r: LearnRoom, h: Heard, here: Here) -> Vec<Act> {
             r.asked = []
             let was = r.on
             r.on = false
+            r.wants = false
+            r.hushed = false
             r.planning = false
             let out = r.quiet(here)
             r.each({ mut p => { p.playing = false } })
