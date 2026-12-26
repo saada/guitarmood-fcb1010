@@ -1,19 +1,22 @@
 """Golden data for the presets part of the Blood port (docs/blood-port.md): what tone3000.py, fx.py and knobs.py
 answer today. FORMAT.md describes the files without Python.
 
-    PYTHONPATH=. python blood/golden/presets/make.py [t3kb|sheet|fx|knobs|build ...]
+    PYTHONPATH=. python blood/golden/presets/make.py [t3kb|sheet|fx|build ...]
 
 Trees, captures and sheets with mistakes are made up here; the presets are rigs/*.json and rigs/tone.csv as committed.
 Nothing here reads ~/.config/TONE3000, the catalog or its cache.
 """
 import json
+import math
 import os
 import random
 import shutil
 import struct
 import sys
+import uuid
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ["T3K_BUILD_CACHE"] = "0"
 os.environ["RIG_DOWNSHIFT"] = "tone3000"
@@ -294,7 +297,78 @@ def fx_cases():
     write("fx", {"format": 1, "params": table, "fx": out, "wrong": wrong})
 
 
-PARTS = {"t3kb": t3kb, "sheet": sheet, "fx": fx_cases}
+# ---------------------------------------------------------------- build
+def wav(rnd, rate, chans, bits, n, fmt=1):
+    body = b""
+    for i in range(n * chans):
+        v = rnd.uniform(-1, 1) * math.exp(-4 * i / (n * chans))
+        body += struct.pack("<f", v) if fmt == 3 else int(v * (2 ** (bits - 1) - 1)).to_bytes(bits // 8, "little", signed=True)
+    head = struct.pack("<HHIIHH", fmt, chans, rate, rate * chans * bits // 8, chans * bits // 8, bits)
+    junk = b"JUNK" + struct.pack("<I", 3) + b"abc\0"
+    return b"RIFF" + struct.pack("<I", 0) + b"WAVE" + junk + b"fmt " + struct.pack("<I", 16) + head + b"data" + struct.pack("<I", len(body)) + body
+
+
+def build():
+    rnd = random.Random(4)
+    t3k.DAW_TAILS = False  # the move of long tails out of the preset isn't ported; no preset in rigs/ has one
+    data = {(1, 2): b"made-up capture", (3, 4): wav(rnd, 48000, 1, 24, 600), (3, 5): wav(rnd, 44100, 2, 16, 900), (5, 6): wav(rnd, 48000, 1, 16, 6000),
+            (5, 7): wav(rnd, 96000, 1, 32, 3000, 3), (5, 8): wav(rnd, 48000, 1, 24, 601), (5, 9): wav(rnd, 48000, 1, 32, 500)}
+    tones = {}
+    for (tone, model) in data:
+        rec = tones.setdefault(tone, {"id": tone, "title": f"Made tone {tone} – “é”", "gear": "amp", "images": [], "license": None, "is_public": True, "gain": 0.5, "models": []})
+        rec["models"].append({"id": model, "name": f"m{model}", "storage_name": f"{model}.bin", "size": 1e-05})
+    t3k.tone_record = lambda i: tones[i]
+    t3k.model_file = lambda m: next(v for (_, k), v in data.items() if k == m["id"])
+    count = [0]
+
+    class Uuid:
+        def __init__(self):
+            self.hex = f"id{count[0]}"
+            count[0] += 1
+
+    t3k.uuid = SimpleNamespace(uuid4=Uuid, uuid5=uuid.uuid5, NAMESPACE_URL=uuid.NAMESPACE_URL)
+    rigs = [json.loads(f["text"]) | {"_file": f["name"]} for f in made_rigs()]
+    nam = {"role": "amp", "type": "nam", "tone_id": 1, "model_id": 2}
+    ins = {"role": "boost", "type": "insert"}
+    rev = {"tone_id": 5, "model_id": 6, "level_db": -9.0}
+    pool = [nam, nam | {"slim": 0, "out_db": 3.5, "in_db": -30}, nam | {"eq": [1, -2.5, 0, 0, 0, 3], "eq_pre": True}, nam | {"tight_db": -3, "eq": [-23, 0, 0, 0, 0, 0]},
+            *[{"role": "cab", "type": "ir", "tone_id": t, "model_id": m} | x for t, m in list(data)[1:] for x in ({}, {"trim_seconds": 0.008}, {"mix": 0.5, "out_db": -1})],
+            {"role": "ambience", "type": "ir", "tone_id": 5, "model_id": 6, "trim_seconds": 9.0},
+            *[{"role": "echo", "type": "echo", "delay_ms": ms, "feedback": fb, "cutoff_hz": hz, "enabled": ms > 90} | x for ms, fb, hz in ((60, 0.5, 3500.0), (95, 0.33, 2800), (5, 0.0, 6100.5))
+              for x in ({}, {"reverb": rev}, {"wet_db": -7.5, "out_db": 2}, {"label": "Größe", "mix": 0.4}, {"reverb": rev | {"model_id": 7, "trim_seconds": 0.02}})],
+            {"role": "echo", "type": "echo", "reverb": rev, "mix": 0.35}, ins, ins]
+    for k, b in enumerate(pool):
+        rigs.append({"name": f"One {k}", "pc": k, "_file": f"one-{k}.json", "left": [b], "tone_params": {"pitchEnabled": 1.0, "pitchSemitones": k % 5 - 2.0}})
+    for k in range(20):
+        r = {"name": f"Mixed {k}", "pc": k, "_file": f"mixed-{k}.json", "left": [rnd.choice(pool) for _ in range(rnd.randrange(1, 7))]}
+        if rnd.random() < .5:
+            r |= {"split_after": rnd.randrange(1, len(r["left"]) + 1), "right": [rnd.choice(pool) for _ in range(rnd.randrange(1, 4))]}
+        rigs.append(r)
+    out = []
+
+    def case(made, **more):
+        count[0] = 0
+        blob = t3k.dump_preset(t3k.build_preset(made)).hex()
+        out.append({"name": made["name"], **more, "preset": f"{len(blob)} {crc(blob)}"} | ({"bytes": blob} if len(blob) < 12000 else {}))
+
+    for r in rigs:
+        case(r, rig=json.dumps(r))
+    # the reverb inside an echo block, lowered or raised by the sheet: the echo's own level is worked out from the rendered IR
+    t3k._echo_scale.cache_clear()
+    for k, (ms, db, mix) in enumerate([(60, -3, 0.3), (95, 2, 0.2), (120, -6.5, 0.4), (75, 4, 0.99)]):
+        r = {"name": f"Verb {k}", "pc": k, "_file": f"verb-{k}.json",
+             "left": [{"role": "echo", "type": "echo", "delay_ms": ms, "feedback": 0.4, "mix": mix, "reverb": rev | ({"trim_seconds": 0.05} if k % 2 else {})}]}
+        raw, csv = json.dumps(r), f"preset,tags,verb_db\nverb-{k},,{db}\n"
+        s = t3k.empty_sheet() | {"rows": {f"verb-{k}": {"verb_db": db}}, "line": {f"verb-{k}": 2}}
+        try:
+            t3k.apply_tone(r, s)
+            case(r, rig=raw, verb_csv=csv, resolved=json.dumps(r))
+        except t3k.ToneError as e:
+            case(r, rig=raw, verb_csv=csv, resolved=str(e))
+    write("build", {"format": 1, "captures": [{"tone": t, "model": m, "record": json.dumps(tones[t]), "data": d.hex()} for (t, m), d in data.items()], "builds": out})
+
+
+PARTS = {"t3kb": t3kb, "sheet": sheet, "fx": fx_cases, "build": build}
 
 if __name__ == "__main__":
     REAL = t3k.RIGS, t3k.TONE_CSV

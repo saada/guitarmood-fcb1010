@@ -71,7 +71,7 @@ pub fn clamp_knob(knob: str, v: f64) -> N {
 }
 
 /// The preset with one cell of its row at `cell` (none is empty).
-pub fn resolve(mut j: Json, file: RigFile, sheet: Sheet, col: u64, cell: Option<N>, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> u64 fails { ToneError, std.json.Bad } {
+pub fn resolve(mut j: Json, file: RigFile, sheet: Sheet, col: u64, cell: Option<N>, echo_scale: (Json, u64, f64) -> Option<f64>) -> u64 fails { ToneError, std.json.Bad } {
     let s = sheet.clone()
     let stem = stem_of(file.name)
     if s.row(stem).is_none() { s.rows.push(PresetRow { stem: stem.clone(), cells: no_cells(), tags: [] }) }
@@ -85,7 +85,7 @@ pub fn resolve(mut j: Json, file: RigFile, sheet: Sheet, col: u64, cell: Option<
 
 /// The cell that makes the preset's knob read `v`, or none when it has no such knob. A mix that `verb_db` rescales is
 /// solved for.
-pub fn cell_for(mut j: Json, file: RigFile, knob: str, v: f64, sheet: Sheet, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> Option<N> fails { ToneError, std.json.Bad } {
+pub fn cell_for(mut j: Json, file: RigFile, knob: str, v: f64, sheet: Sheet, echo_scale: (Json, u64, f64) -> Option<f64>) -> Option<N> fails { ToneError, std.json.Bad } {
     let .Some(col) = knob_column(knob) else { return .None }
     let want = clamp_knob(knob, v).round(4)
     let first = resolve(mut j, file, sheet, col, .Some(want), echo_scale)?
@@ -103,7 +103,7 @@ pub fn cell_for(mut j: Json, file: RigFile, knob: str, v: f64, sheet: Sheet, ech
 }
 
 /// What the knob reads as shipped: its cell as committed, every other cell as it is now.
-pub fn knob_default(mut j: Json, file: RigFile, knob: str, sheet: Sheet, shipped: str, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> Option<f64> fails { ToneError, std.json.Bad, std.Malformed } {
+pub fn knob_default(mut j: Json, file: RigFile, knob: str, sheet: Sheet, shipped: str, echo_scale: (Json, u64, f64) -> Option<f64>) -> Option<f64> fails { ToneError, std.json.Bad, std.Malformed } {
     let .Some(col) = knob_column(knob) else { return .None }
     let rig = resolve(mut j, file, sheet, col, parse_number(cell_text(shipped, stem_of(file.name), columns()[col].name))?, echo_scale)?
     knob_value(mut j, rig, knob)

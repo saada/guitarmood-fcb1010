@@ -138,7 +138,7 @@ pub fn parse_number(text: str) -> Option<N> fails { std.Malformed } {
     let f = std.num.parse_f64(plain)?
     if !f.is_finite() { fail std.Malformed { at: i } }
     if dot || power || t.contains("_") { return .Some(.F(f)) }
-    .Some(try { N.I(std.num.parse_i64(plain)?) } catch { _ => N.F(f) })
+    .Some(try { N.I(std.num.parse_i64(plain)?) } catch { std.Malformed { .. } | std.Overflow { .. } => N.F(f) })
 }
 
 priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }

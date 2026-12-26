@@ -392,15 +392,16 @@ priv fn set_block_value(mut j: Json, b: u64, c: Column, v: N) -> str {
 }
 
 /// Moves one always-on reverb by `db`; the text says why it can't.
-priv fn apply_verb(mut j: Json, b: u64, db: N, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> str {
+priv fn apply_verb(mut j: Json, b: u64, db: N, echo_scale: (Json, u64, f64) -> Option<f64>) -> str {
     let m = j.number(b, "mix", .F(1.0)).f()
     if j.text(b, "type") == "echo" && j.truthy(b, "delay_ms") {
         let rev = j.shallow(j.get(b, "reverb") ?? 0)
         let old = j.number(rev, "level_db", .F(-6.0)).f()
         let new = round_to(old + db.f(), 3)
         // the echo keeps its level through TONE3000's unit-energy normalisation of echo and reverb together
-        let .Some(scale) = echo_scale(j, b, old, new) else { return "its reverb's capture isn't here" }
-        let mix = m * scale
+        let .Some(before) = echo_scale(j, b, old) else { return "its reverb's capture isn't here" }
+        let .Some(after) = echo_scale(j, b, new) else { return "its reverb's capture isn't here" }
+        let mix = m * before / after
         if mix > 1.0 {
             return "the echo would need mix ${std.text.fmt_f64_fixed_ties_even(mix, 2)} to keep its repeats; lower verb_db or level_db"
         }
@@ -440,7 +441,7 @@ pub fn stem_of(file: str) -> str {
 }
 
 /// Lays the sheet over one preset, in place.
-pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f64, f64) -> Option<f64>) fails { ToneError } {
+pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f64) -> Option<f64>) fails { ToneError } {
     let stem = stem_of(j.text(rig, "_file"))
     let layers = layers_of(sheet, stem)
     let line = match sheet.line_of(stem) { .Some(n) => "$n", .None => "?" }
@@ -559,7 +560,7 @@ priv fn fx_reverb(mut j: Json, rig: u64, db: N) -> bool {
 pub struct RigFile { name: str, text: str }
 
 /// Every preset with the sheet laid over it, by PC, then a generated harmony preset for each scene bank.
-pub fn load_rigs(mut j: Json, files: Vec<RigFile>, sheet: Sheet, echo_scale: (Json, u64, f64, f64) -> Option<f64>) -> Vec<u64> fails { ToneError, std.json.Bad } {
+pub fn load_rigs(mut j: Json, files: Vec<RigFile>, sheet: Sheet, echo_scale: (Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { ToneError, std.json.Bad } {
     if !sheet.errors.is_empty() { fail ToneError { errors: sheet.errors.clone() } }
     let sorted: Vec<u64> = []
     for i in 0..files.len() { sorted.push(i) }

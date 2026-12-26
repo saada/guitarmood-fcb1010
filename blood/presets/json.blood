@@ -3,6 +3,7 @@
 /// where it lies, from any path that reaches it.
 namespace presets
 
+@derive(Copy)
 pub enum Kind { Null, Bool, Int, Num, Str, List, Obj }
 
 /// One value. Only the fields of its kind count.

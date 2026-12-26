@@ -146,6 +146,7 @@ priv fn lay(mut j: Json, scene: u64, obj: u64, inherit: bool) {
     }
 }
 
+@derive(Copy)
 pub struct Scenes { rhythm: u64, lead: u64 }
 
 /// Every parameter's value in both scenes, as rigd resolves them. `delay.time` is a [left, right] pair.

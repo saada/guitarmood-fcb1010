@@ -123,7 +123,7 @@ priv fn node_of(j: presets.Json, v: u64) -> presets.Node {
     n
 }
 
-priv fn no_echo(_j: presets.Json, _b: u64, _old: f64, _new: f64) -> Option<f64> { .None }
+priv fn no_echo(_j: presets.Json, _b: u64, _level: f64) -> Option<f64> { .None }
 
 priv fn members(g: presets.Json, c: u64, key: str) -> Vec<u64> {
     let .Some(v) = g.get(c, key) else { return [] }
@@ -262,12 +262,39 @@ priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio 
     }
 }
 
+priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let catalog: Vec<presets.Capture> = []
+    for c in members(g, root, "captures") {
+        catalog.push(presets.Capture { tone: g.number(c, "tone", .I(0)).f().to_i64(), model: g.number(c, "model", .I(0)).f().to_i64(),
+            record: g.text(c, "record"), data: unhex(g.text(c, "data")) })
+    }
+    for c in members(g, root, "builds") {
+        let what = g.text(c, "name")
+        let j = presets.Json.new()
+        let rig = j.parse(g.text(c, "rig"))?
+        let verb = g.text(c, "verb_csv")
+        if !verb.is_empty() {
+            let sheet = presets.tone_sheet(verb, [presets.stem_of(j.text(rig, "_file"))], "tone.csv")
+            let why = try {
+                presets.apply_tone(mut j, rig, sheet, { x, b, level => presets.echo_scale(x, b, level, catalog) })?
+                ""
+            } catch { presets.ToneError { errors } => std.text.join(errors, "\n") }
+            check(mut t, if why.is_empty() { j.dumps(rig, presets.Style {}) } else { why }, g.text(c, "resolved"), "$what resolved")?
+        }
+        let got = try { hex_of(presets.dump_preset(presets.build_preset(mut j, rig, catalog, false, { n => "id$n" })?)) }
+            catch { presets.NoBuild { why } => "refused: $why" }
+        check(mut t, "${got.len()} ${std.hash.crc32(std.bytes.of_str(got))}", g.text(c, "preset"), "$what bytes")?
+        if g.has(c, "bytes") { check(mut t, got, g.text(c, "bytes"), "$what bytes in full")? }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let total = Tally {}
     for path in std.os.args() {
         let j = presets.Json.new()
         let root = j.parse(std.sys.Fs.read_text(path)?)?
         let t = Tally {}
+        if j.has(root, "builds") { builds(j, root, mut t)? }
         if j.has(root, "fx") { effects(j, root, mut t)? }
         if j.has(root, "sheets") { sheets(j, root, mut t)? }
         if j.has(root, "trees") { t3kb(j, root, mut t)? }
