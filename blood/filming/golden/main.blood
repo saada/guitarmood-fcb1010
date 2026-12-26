@@ -587,6 +587,33 @@ priv fn of_files(v: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } fails
     .List([.List(out), .Obj(tree)])
 }
 
+@derive(std.Json)
+struct Put { path: str, text: str, mtime: i64 }
+
+@derive(std.Json)
+struct Link { link: str, target: str }
+
+@derive(std.Json)
+struct Board { files: Vec<Put>, links: Vec<Link>, tags: Vec<filming.board.Tags>, passes: Vec<filming.pipeline.Pass>, plan: filming.pipeline.Plan, alive: bool }
+
+/// The board of a made-up studio in the scratch folder, and what it tells today's plan.
+priv fn of_board(b: Board) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+    for f in b.files {
+        std.sys.Fs.make_dir_all(std.path.parent(f.path) ?? ROOT)?
+        std.sys.Fs.write(f.path, std.bytes.of_str(f.text))?
+        let at: std.sys.FileTime = .At(std.time.Timestamp { ns: f.mtime * 1_000_000_000 })
+        std.sys.Fs.set_times(f.path, at, at)?
+    }
+    for l in b.links { std.sys.Fs.symlink(l.target, l.link)? }
+    let at = filming.board.Paths { records: "$ROOT/records", shorts: "$ROOT/shorts" }
+    let kept: Vec<str> = []
+    for t in filming.board.takes(at) { if t.take.kept { kept.push(t.record.clone()) } }
+    let out: filming.py.Val = .List([filming.board.snapshot(at, b.tags, b.passes, b.plan, b.alive), filming.board.hints(filming.board.library(at), b.passes, kept)])
+    if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+    out
+}
+
 struct Count { checked: u64 = 0, wrong: u64 = 0 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -601,7 +628,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let want = c.field("want")?.as_str()?
         let got = if f == "files.studio" {
             filming.py.dumps(of_files(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
-        } else if f == "session.run" { filming.py.dumps(of_film(c.field("in")?.decode<Film>()?)) } else { answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" } }
+        } else if f == "board.snapshot" { filming.py.dumps(of_board(c.field("in")?.decode<Board>()?)?) } else if f == "session.run" { filming.py.dumps(of_film(c.field("in")?.decode<Film>()?)) } else { answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" } }
         all.checked += 1
         by.insert(f.clone(), (by.lookup(f) ?? 0) + 1)
         if got != want {

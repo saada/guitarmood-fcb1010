@@ -263,7 +263,15 @@ pub fn next_action(c: Card, plan: Plan) -> filming.py.Val {
     .Obj(action("film", "FILM IT", "Every Section is clean 3 times at 100 %: film it.", true, [("song", c.id.clone()), ("section", g.rows[0].id.clone())]))
 }
 
-priv struct Stage { key: str, title: str, done: bool, note: str }
+/// The stages, each with its key and its title.
+pub fn stage_names() -> Vec<(str, str)> {
+    [
+        ("imported", "IMPORTED"), ("backing", "BACKING READY"), ("sections", "SECTIONS MARKED"), ("practicing", "PRACTICING"), ("ready", "READY TO FILM"),
+        ("filmed", "FILMED"), ("rendered", "RENDERED"), ("checked", "CHECKED"), ("uploaded", "UPLOADED"), ("public", "PUBLIC"),
+    ]
+}
+
+pub struct Stage { key: str, title: str, done: bool, note: str }
 
 /// Each stage reached or not, with a word about it.
 pub fn stages(c: Card) -> Vec<Stage> {

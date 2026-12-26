@@ -578,6 +578,75 @@ def make_files():
     studio.RECORDS, practice.SECTION, studio.meta, studio.suggest_sound, studio.worker_alive, studio.ensure_worker, history.record, studio.time = keep
 
 
+def make_board():
+    import shutil as sh
+    shorts, recs = f"{ROOT}/shorts", f"{ROOT}/records"
+    old = pipeline.progress.passes
+    for k in range(9):
+        sh.rmtree(ROOT, ignore_errors=True)
+        files, links, tick = [], [], [1700000000]
+
+        def put(path, text="", same=False):
+            tick[0] += 0 if same else R.choice([1, 5])
+            files.append({"path": path, "text": text if isinstance(text, str) else json.dumps(text), "mtime": tick[0]})
+        songs = R.sample(["night-song.flac", "riff-a.MP3", "x9.wav", ".hidden.flac", "notes.txt", "été.ogg", "dots.v2.flac"], R.choice([0, 4, 7, 7]))
+        for f in songs:
+            put(f"{recs}/{f}")
+            stem = f.rsplit(".", 1)[0]
+            for b in ("no-guitar", "no-guitar-no-vocals"):
+                if R.random() < 0.7:
+                    put(f"{recs}/backing/{stem}.{b}.flac")
+            if R.random() < 0.4:
+                put(f"{shorts}/backing-queue/{stem}.json", R.choice(["{broken", "[1]", {"state": R.choice(["waiting", "running", "paused", "failed", "done"]), "progress": R.choice([None, 0.255, 1]), "error": "é" * 150 + "z" * 90, "note": None}]))
+        if songs:
+            links.append({"link": f"{ROOT}/alias.flac", "target": f"{recs}/{songs[0]}"})
+        ids, ps = [], []
+        for i in range(R.choice([0, 5, 8]) if songs else 0):
+            f = R.choice(songs)
+            rec = f"{ROOT}/alias.flac" if f == songs[0] and i % 2 else f"{recs}/{f}"
+            stem = f.rsplit(".", 1)[0].replace("-", " ")
+            ids.append(f"s{i}")
+            put(f"{shorts}/sections/s{i}.json", R.choice([{"name": f"{stem.title()} part {i}", "record": rec, "order": R.randint(1, 4)}] * 6 + [{"name": f"{stem}s", "record": rec}, {"record": rec}, "nope", {"name": "é", "record": "/gone/../x.flac"}]))
+            for _ in range(R.choice([0, 2, 3, 5])):
+                ps.append({"section": f"s{i}", "loop": None, "current": True, "clean": R.random() < 0.8, "speed": R.choice([0.7, 1.0, 1.0]), "score": 80.5})
+            for t in range(R.choice([0, 0, 1, 2])):
+                d = f"{shorts}/takes/s{i}/2026-0{t + 1}"
+                put(f"{d}/take.json", R.choice([{"section": {"id": f"s{i}", "name": f"Sec {i}", "record": rec}, "recorded": f"2026-0{R.randint(1, 3)}-01", "keeper": R.random() < 0.6}] * 5 + [{"section": {"record": rec}}, "bad", {}]))
+                qc_ = {"ok": R.random() < 0.6, "problems": R.choice([[], ["Peaks clip"], [{"text": "", "message": "It froze"}, "b"], "one", None])}
+                if R.random() < 0.2:
+                    put(f"{d}/qc.json", qc_)
+                if R.random() < 0.7:
+                    put(f"{d}/short.mp4")
+                    if R.random() < 0.7 and files[-2]["path"] != f"{d}/qc.json":
+                        put(f"{d}/qc.json", R.choice([qc_, qc_, {"no": 1}, "x"]), R.random() < 0.3)
+                if R.random() < 0.3:
+                    put(f"{d}/youtube.json", R.choice([{"url": "https://x/1", "privacy": "public"}, {"url": "https://x/2"}, {}, "bad", [1]]))
+                if R.random() < 0.3:
+                    put(f"{shorts}/backing-queue/render--s{i}--2026-0{t + 1}.json", {"state": R.choice(["waiting", "running", "failed"]), "progress": 0.5, "note": "after you"})
+                if R.random() < 0.3 and not any(x["link"] == f"{shorts}/takes/s{i}/keeper" for x in links):
+                    links.append({"link": f"{shorts}/takes/s{i}/keeper", "target": f"2026-0{t + 1}"})
+        for f in files:
+            p = Path(f["path"])
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f["text"])
+            os.utime(p, (f["mtime"], f["mtime"]))
+        for x in links:
+            Path(x["link"]).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(x["target"], x["link"])
+        pipeline.progress.passes = lambda p, ps=ps: ps
+        tags = {f.rsplit(".", 1)[0]: {"title": R.choice(["", "", "Zed", "alpha"]), "artist": R.choice(["", "Nobody"])} for f in songs}
+        plan, alive = R.choice([{}, {"main": "s0", "state": "ready"}]), R.random() < 0.5
+        paths = pipeline.Paths(Path(recs), Path(shorts) / "section.json")
+        pipeline._cache.clear(), pipeline._lib_cache.clear(), pipeline._take_cache.clear()
+        snap = pipeline.snapshot(paths, lambda f: tags[f.stem], plan, alive)
+        lib = pipeline.library(paths)
+        kept = [t["record"] for t in pipeline.takes(paths) if t["kept"]]
+        case("board.snapshot", {"files": files, "links": links, "tags": [{"id": i, **t} for i, t in tags.items()], "passes": [{("part" if a == "loop" else a): v for a, v in p.items()} for p in ps], "plan": plan, "alive": alive},
+             [snap, pipeline.hints(lib, ps, kept)])
+    pipeline.progress.passes = old
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
 def make_session():
     import practice as pm
     import threading
