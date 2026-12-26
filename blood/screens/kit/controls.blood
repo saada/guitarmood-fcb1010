@@ -205,21 +205,18 @@ pub fn buttons<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, 
     }
 }
 
-/// A question over the screen (declare it beside the page, in the same stack), which goes dark and dead behind it. Escape, and a click beside it, send `close`.
+/// A question over the screen (declare it beside the page, in the same stack), which goes dark and dead behind it. Escape sends `close`; the
+/// dark part does nothing, since in `ui` whatever takes a click is a Tab stop too. Give the safe answer the key `"no"` or `"cancel"`: `Held` starts there.
 @inline
 pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, title: str, width: f64, move close: Msg, body: (mut ui.View<Msg>) -> ()) {
     let u = t.ui
     let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.c.darker.alpha(0.82))) })
     let card = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.c.lighter)), border_w: 1.5, border: .Some(color(t.c.quiet)), radius: u.radius_l.to_f32(), pad: pad(u.gap_xl, u.gap_l) })
     v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
-        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
-        v.rect("beside", ui.Box { w: .Fill, h: .Fill, style: clear })
-        v.on_click(close.clone())
-        v.decorative()
         v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.col("card", ui.Box { w: pt(std.f64.min(width, u.w - 2.0 * u.gap_l)), h: .Hug, gap: u.gap_m.to_f32(), style: card }) { mut v =>
                 v.describe_dialog()
-                v.key(.Escape, ui.Mods {}, close.clone())
+                v.key(.Escape, ui.Mods {}, move close)
                 say(mut v, t, "title", title, .Title, t.c.bright, true)
                 body(mut v)
             }

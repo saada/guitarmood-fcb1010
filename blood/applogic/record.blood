@@ -1,0 +1,34 @@
+/// The rig on the record, which the pedalboard stands in for: `state.py`'s `record`, and the chips Main.qml makes of it.
+namespace applogic.rig
+
+@derive(Eq)
+pub struct RecordGear { name: str, sure: str }
+@derive(Eq)
+pub struct Record { guitar: str = "", chain: Vec<RecordGear> = [], right: Vec<RecordGear> = [] }
+
+/// The playing preset's record, or none when the preset has none or the rig can't tell what plays.
+pub fn Rig.record(r: Rig, mut rigs: pyjson.Json, roots: Vec<u64>) -> Option<Record> {
+    if !r.synced { return .None }
+    let pc = r.playing_pc()?
+    for x in roots { if rigs.number(x, "pc", .I(-1)).f() == pc.to_f64() {
+        let j = rigs.get(x, "record")?
+        let out = Record { guitar: rigs.text(j, "guitar"), chain: gear_of(rigs, j) }
+        if rigs.get(j, "right") is .Some(o) { out.right = gear_of(rigs, o) }
+        return .Some(out)
+    } }
+    .None
+}
+priv fn gear_of(j: pyjson.Json, lane: u64) -> Vec<RecordGear> {
+    let out: Vec<RecordGear> = []
+    if j.get(lane, "chain") is .Some(c) { for k in j.kids(c) { out.push(RecordGear { name: j.text(k, "name"), sure: j.text(k, "sure") }) } }
+    out
+}
+
+/// What the board says, in the signal's order. A guess ends in "?".
+pub fn Record.words(r: Record) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.guitar != "" { out.push(r.guitar.clone()) }
+    for g in r.chain { out.push(if g.sure == "documented" { g.name.clone() } else { "${g.name} ?" }) }
+    if !r.right.is_empty() { out.push("2nd guitar: ${std.text.join([g.name.clone() for g in r.right], ", ")}") }
+    out
+}

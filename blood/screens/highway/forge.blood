@@ -132,8 +132,13 @@ priv fn hot(s: State, g: Stage, mut v: ui.View<Msg>, first: u64, end: u64) {
             round_light(mut v, "struck", i, f.hit_x, f.y(y, 1.0), f.lane_h * (2.6 - 0.6 * go), f.lane_h * (1.4 - 0.4 * go), s.lights.hot, go)
         }
     }
+}
+
+/// Embers off the anvil. A layer of their own: `hot` opens a child for each light, and what a group paints after a child never shows.
+priv fn embers(s: State, g: Stage, mut v: ui.View<Msg>) {
+    let f = g.f
     if !s.still && g.glow {
-        for i in 0..24u64 {
+        for i in 0..drawing.EMBERS {
             let e = drawing.ember(i, s.now, g.heat)
             if e.alpha > 0.06 { kit.fill(mut v, kit.at(f.hit_x + e.x, f.top + f.high * (1.0 - e.y), 3.5, 3.5), g.warm.alpha(e.alpha), 1.7) }
         }
@@ -275,6 +280,7 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         kit.place(mut v, "floor", whole_, true) { mut v => floor(s, g, mut v) }
         v.canvas("lines", all) { mut c, _t => lines(s, g, mut c) }
         kit.place(mut v, "hot", whole_, true) { mut v => hot(s, g, mut v, first, end) }
+        kit.place(mut v, "embers", whole_, true) { mut v => embers(s, g, mut v) }
         kit.place(mut v, "anvil", whole_, true) { mut v => anvil(s, g, mut v) }
         if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }  // they fly out from behind the plate
         kit.place(mut v, "struck", whole_, true) { mut v => for i in first..end { struck(s, g, mut v, i) } }
