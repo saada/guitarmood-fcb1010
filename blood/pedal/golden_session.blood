@@ -47,7 +47,7 @@ priv fn pairs(ccs: Vec<pedal.CcValue>) -> Vec<Vec<u8>> {
 }
 
 /// The first line where two texts part, for a mismatch.
-priv fn first_difference(got: str, want: str) -> str {
+pub fn first_difference(got: str, want: str) -> str {
     let a = got.lines()
     let b = want.lines()
     for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return "line ${i + 1}: ${a[i]} not ${b[i]}" } }
