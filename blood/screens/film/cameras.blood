@@ -26,16 +26,25 @@ pub fn draw_cameras(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<f
         }
         let (n, wide) = split(w, u.dp(480.0), u.gap_m, 2)
         kit.grid(mut v, "cameras", all.len(), n, u.gap_m) { mut v, i => camera(all[i], i.to_i64(), t, mut v, wide, picture_of(pictures, all[i].text_at("name"))) }
-    }, { mut v =>
-        v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
-            kit.say(mut v, t, "message", s.message, .Body, c.bright, true)
-            let out: Vec<kit.Choice<filming.cameras.Msg>> = []
-            if s.dirty { out.push(kit.Choice { label: "Save", look: kit.Btn { primary: true }, msg: .Save }) }
-            out.push(kit.Choice { label: "Add a phone", look: kit.Btn { primary: all.is_empty() }, msg: .AddPhone })
-            for d in list_of(shown, "devices") { out.push(kit.Choice { label: "Add ${filming.py.first_chars(d.text_at("label"), 28)}", look: kit.Btn {}, msg: .AddUsb { device: d.text_at("device") } }) }
-            kit.buttons(mut v, t, "actions", out, w)
-        }
-    })
+        if !s.dirty { camera_acts(s, t, mut v) }
+    }, { mut v => if s.dirty { camera_acts(s, t, mut v) } })
+}
+
+/// Under the cameras, and always in sight while there's something to save.
+fn camera_acts(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>) {
+    let c = t.c
+    let u = t.ui
+    let w = kit.inner(t)
+    let shown = s.shown()
+    let all = list_of(shown, "angles")
+    v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+        kit.say(mut v, t, "message", s.message, .Body, c.bright, true)
+        let out: Vec<kit.Choice<filming.cameras.Msg>> = []
+        if s.dirty { out.push(kit.Choice { label: "Save", look: kit.Btn { primary: true }, msg: .Save }) }
+        out.push(kit.Choice { label: "Add a phone", look: kit.Btn { primary: all.is_empty() }, msg: .AddPhone })
+        for d in list_of(shown, "devices") { out.push(kit.Choice { label: "Add ${filming.py.first_chars(d.text_at("label"), 28)}", look: kit.Btn {}, msg: .AddUsb { device: d.text_at("device") } }) }
+        kit.buttons(mut v, t, "actions", out, w)
+    }
 }
 
 fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, wide: f64, image: ui.ImageId) {

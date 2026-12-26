@@ -72,7 +72,7 @@ test "the song list: arrows and clicks pick a song, Enter and Play start it, Esc
     let sides = body().child("sides")
     assert gig(made_gig(), [.Activate { id: sides.child("others").child("song").index(3).child("press") }]).s.s.song == "delta"
     assert gig(made_gig(), [.Key { key: .Enter }]).s.s.phase is .Loading
-    assert gig(made_gig(), [.Activate { id: ui.key("page").child("go").child("start") }]).s.s.phase is .Loading
+    assert gig(made_gig(), [.Activate { id: sides.child("chosen").child("go").child("start") }]).s.s.phase is .Loading
     let away = gig(made_gig(), [.Key { key: .Escape }])
     assert away.did.len() == 1 && away.did[0] is .Leave
     let game = gig(made_gig(), [.Activate { id: sides.child("others").child("game").index(1).child("press") }])

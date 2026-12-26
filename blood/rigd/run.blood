@@ -91,6 +91,9 @@ priv fn block_for(c: std.ffi.MutPtr<audio.Client>) -> u64 needs { audio.Jack, st
     std.num.clamp(asked, 32, MOST_FRAMES)
 }
 
+/// RIGD_TAKE_MOST, in seconds, is for a test that can't wait 15 minutes.
+priv fn longest_take() -> u64 needs { std.sys.Env } { (try std.num.parse_u64(std.sys.Env.var("RIGD_TAKE_MOST") ?? "")).ok().map({ move s => s * 1_000_000_000 }) ?? audio.MOST_NS }
+
 /// The note that rig-host/blood-host.sh leaves before it starts this program (RIGD_NOTE). It's gone after a run that was asked to
 /// stop and could. If it's still there at the next start, this build died, and the Rust rigd plays (the libraries' rule, D131).
 priv fn asked_to_stop() needs { std.sys.Env, std.sys.Fs } {
@@ -99,7 +102,7 @@ priv fn asked_to_stop() needs { std.sys.Env, std.sys.Fs } {
 }
 
 priv fn run(path: str, verbose: bool, silent: bool)
-    needs { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host }
+    needs { audio.Rings, audio.Disk, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host }
     fails { Stopped, host.Unusable, host.plugin.NoPlugin, std.sys.IoError } {
     let cfg = host.Config.load(path)?
     let dir = folder(path)
@@ -131,9 +134,10 @@ priv fn run(path: str, verbose: bool, silent: bool)
     for i in 0..text.len() { std.ffi.MutPtr.from_raw<u8>(copy + i).write(text[i]) }
     let commands: std.sync.Channel<u8> = std.sync.Channel.new(64)
     let takes: std.sync.Channel<Vec<str>> = std.sync.Channel.new(16)
+    let most = longest_take()
     let ended = scope {
         let hearing = fork { receive(q, messages, commands, stop) }
-        let taking = fork { audio.writer(record, 48000, wires, commands, board, takes) }
+        let taking = fork { audio.writer(record, 48000, wires, commands, board, takes, most) }
         let listening = fork { if ears is .Some(fd) { listen(fd, tap, stop) } }
         let ended = try rig(cfg, Room { config: copy, config_len: text.len(), messages, wires, tap, verbose, silent }, commands, takes, mut status, signals, stop)
         stop.notify_all()

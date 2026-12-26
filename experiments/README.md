@@ -8440,6 +8440,12 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result: late cycles** (d146/late.csv), at a load of 2.1 to 2.8: 0 of 3,746 cycles with a Take and 0 of 3,746 without, no client over 5.2 ms, and 3.73 ms against 3.79 for the slowest hundredth.
   **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
   owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
+- **A very busy laptop.** With the word that keeps a Take going (D149), at a load of 6.6 from other programs' builds: 359 of 1,873 cycles late in one of two runs with a Take, and that Take 2.4 s short of its 25 s.
+  At a load of 2.8 the other had 0 late and was whole. Again on a quiet laptop, with the engine as merged in #162: 0 late of 3,746 with a Take, 0 without, both Takes whole. So it was the load.
+  But a Take can come out short, and then the app has to say so: rigd now counts what the sound server leaves out, by the server's own clock, and the recorder compares the files with its own.
+  With rigd frozen for 1.0 s in a Section of 6 s, the Take says "Lost 1.0 s of sound" (0.992 s measured), when it's kept too, and with both programs dead when the app opens again. It has failed among the Takes, in the
+  Short's check and on the phone, and FILM never picks it. `take.sh ... lost`: 16 checks (103 with all the others), 0 wrong. Without either count: 11 wrong of the first 14. With the recorder's clock alone, all it has beside the Rust rigd: still said, but up to 0.3 s too low,
+  not at all under 0.25 s, and not when both programs died. Qtractor as the host counts nothing.
 - **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
 
 ## D147 — The doctor's two taps make no cycle late, alone or beside a Take
@@ -8471,6 +8477,17 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   The mini-games' ear and the guitar's calibration start theirs the same way, and Practice its recorder and its beat finder. All had the same fault. The 5 s stayed as they were.
 - **Checks.** `blood/golden/app/recorders.py`: the tap, the ear and the calibration, by TERM and by KILL: 6 of 6 wrong before, 0 after. `golden/app/learn.py` closes Practice while it plays, its recorder silent.
 - **Not measured.** The owner's own sound server; `practice.py` and the Python GuitarMood, which weren't looked at.
+
+## D149 — A Take whose programs all died ends by itself, and the app says so when it opens
+
+- **Question.** When GuitarMood and its recorder both die, rigd recorded until the app opened again (D146), for hours and until the disk was full. Can the recording side end it, without cutting what others record?
+- **Said before it ran.** `guitarmood take` tells rigd every 5 s to go on (`F0 7D 02 F7`, which the Rust rigd and Qtractor pass over). A take that has heard it ends 30 s after the last one, after
+  15 minutes (`practice.py` has no limit), or with under 2 GB free. One that never has goes on as before.
+- **Method.** `blood/golden/app/take.sh` as in D146, both programs killed with -9 each time, on a disk of 2.7 GB. The 15 minutes are 2 s there (`RIGD_TAKE_MOST`); the 30 s and the 2 GB are the real ones.
+- **Result.** 87 checks, 0 wrong. Nobody there: it ended after 30.6 s and was still recording at 20 s. At the longest Take and on a full disk it ended too. Each Take was whole, with the guitar's own samples to
+  its end, and the app said once what happened. A Section of 33 s with the recorder there ran to its end, and a recording started by plain MMC was still going after 33 s.
+- **Late cycles.** The numbers after this change are in D146.
+- **Not measured.** 15 real minutes, a real interface. The Rust rigd and Qtractor as the host still record until the app opens.
 
 ## D150 — A camera that hangs would stay on after GuitarMood closed: ffmpeg can't hear one SIGINT while it's stuck in a read
 

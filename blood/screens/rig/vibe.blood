@@ -119,7 +119,7 @@ priv fn Vibe.ask(s: Vibe, t: drawing.Theme, mut v: ui.View<VibeMsg>, w: f64) {
     let all: Vec<kit.Choice<VibeMsg>> = [kit.Choice { label: "Build it", look: kit.Btn { primary: true, off: why != "" }, msg: VibeMsg.Build }]
     if s.kind == "tune" { all.push(kit.Choice { label: "Use a word instead", look: kit.Btn {}, msg: VibeMsg.Word }) }
     kit.buttons(mut v, t, "go", all, w)
-    if why != "" { kit.say(mut v, t, "why", why, .Body, c.light) }
+    if why != "" && (s.prompt.trim() != "" || why != "Say what you want to hear") { kit.say(mut v, t, "why", why, .Body, c.light) }
     if s.s.error != "" { kit.row(mut v, "error", t.ui.gap_s) { mut v =>
         kit.mark(mut v, t, "mark", .Bad, t.ui.title)
         kit.say(mut v, t, "words", cap(s.s.error), .Body, c.bright)

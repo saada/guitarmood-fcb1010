@@ -271,3 +271,10 @@ test "a song started again right after its player died isn't stopped by the one 
     o.add(r.on(.Do(.Restart), h))
     assert o.all.any({ a => a is .Forget { key: "cut off" } })
 }
+
+test "the games in Gig's list say the best round of each, as minigames.json has it" {
+    let (r, o, h) = started(false)
+    assert o.all.any({ a => a is .Read { key: "games", path } && path == "/h/c/minigames.json" })
+    let _ = r.hear(.Text { key: "games", text: "{\"best\": {\"pocket\": {\"score\": 640}}}", error: "" }, h)
+    assert r.page is .Some(g) && g.bests.len() == 1 && g.bests[0].key == "pocket" && g.bests[0].score == 640
+}

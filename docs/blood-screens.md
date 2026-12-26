@@ -190,6 +190,10 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   screen, never to a log. Record and
   Discard are Film's program with one Take (`guitarmood-film … one SECTION`). Its sound, and that of FILM IT's Takes, is `guitarmood take`
   (`app/take.blood`): it plays the Section once, has the host record, and links the three WAVs into the Take. With the rig off both say so.
+  A Take that lost sound, because the laptop was too busy, has `lost_s` in its take.json: red among the Takes, failed in its check and on the phone, never FILM's best (D146).
+  A Take that nobody looks after ends by itself: Blood's rigd stops it 30 s after the last word from `guitarmood take`, after 15 minutes (practice.py has
+  no limit), or with under 2 GB free. The Take up to there is kept, and the window says so when it opens next. `rig record` and practice.py say no such word,
+  so rigd records on for them as before. The Rust rigd and Qtractor don't know the word: there a Take still ends when the app opens.
   `golden/app/take.sh` records with it and with practice.py and compares. What may be tried against the page: `remote/side/attack.py`.
 - **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connect is
   `guitarmood vibe connect` (`app/connect.blood`): the key goes in on stdin, and the sign-in goes to its own file and nowhere else. It has only
@@ -200,6 +204,8 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
 
 `golden/app/window.py APP GUARD SCRATCH only NAME...` runs single cases, and `only sheet` or `only sheet_forge` takes a picture of every live
 screen.
+`only full` and `only full_forge` (full.py, about 4 minutes each) do the same with a life in it, all made up: songs, Takes, scores, a week of practice, a preset playing and sound coming in,
+each place 1200 and 600 wide. Their sheets are `screens/pictures/full-plain.png` and `full-forge.png`.
 
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:

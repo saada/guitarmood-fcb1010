@@ -36,7 +36,7 @@ pub fn Pitch.draw(s: Pitch, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
         if s.st != 0 { all.push(kit.Choice { label: "Back to no shift", look: kit.Btn { primary: true, off: s.busy }, msg: SheetMsg.NoShift }) }
         kit.buttons(mut v, t, "steps", all, w)
         kit.say(mut v, t, "why", "Your guitar stays in standard tuning and the rig plays it lower or higher. Down 1 semitone plays along with an E flat record.", .Large, t.c.light)
-        kit.say(mut v, t, "how", if s.error != "" { s.error } else if s.instant { "The rig retunes as you press, with no restart." } else { "The rig restarts once, when the presses settle." }, .Body, if s.error != "" { t.c.yellow } else { t.c.light })
+        kit.say(mut v, t, "how", if s.error != "" { s.error } else if s.instant { "" } else { "The rig restarts once, when the presses settle." }, .Body, if s.error != "" { t.c.yellow } else { t.c.light })
     }, { mut _v => })
 }
 
@@ -119,13 +119,18 @@ pub fn Dropouts.draw(s: Dropouts, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
                     }
                 }
                 let ago = std.f64.max(0.0, s.now - x.last)
-                kit.word(mut v, t, "ago", if ago < 90.0 { "just now" } else if ago < 5400.0 { "${(ago / 60.0).to_i64()} min ago" } else { "${(ago / 3600.0).to_i64()} h ago" }, .Label, c.light)
+                kit.word(mut v, t, "ago", if ago < 90.0 { "just now" } else if ago < 5400.0 { "${(ago / 60.0).to_i64()} min ago" } else if ago < 172800.0 { "${(ago / 3600.0).to_i64()} h ago" } else { "${(ago / 86400.0).to_i64()} d ago" }, .Label, c.light)
             }
         }
     }, { mut v => if !s.log.is_empty() { kit.buttons(mut v, t, "acts", [kit.Choice { label: "Clear the log", look: kit.Btn {}, msg: SheetMsg.ClearLog }], w) } })
 }
 
 // ---- the phone page
+
+/// Under what it turns on, and always in sight while it's on.
+fn Phone.act(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>, w: f64) {
+    kit.buttons(mut v, t, "acts", [kit.Choice { label: if s.on { "Turn off" } else { "Turn on" }, look: kit.Btn { primary: !s.on }, msg: SheetMsg.Phone { on: !s.on } }], w)
+}
 
 /// `qr` has a row of "0" and "1" a line. Its address has a token in it: never log or save it.
 pub struct Phone { on: bool = false, clients: u64 = 0, url: str = "", qr: Vec<str> = [], error: str = "", laptop_only: bool = false }
@@ -159,7 +164,8 @@ pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
             kit.say(mut v, t, "who", "The code works once, within 10 minutes. That ${if s.laptop_only { "browser" } else { "phone" }} can then run practice for 12 hours, or until it has been away for 30 minutes. Turning this off ends it.", .Body, c.light)
         }
         if s.error != "" { kit.say(mut v, t, "error", s.error, .Large, c.red) }
-    }, { mut v => kit.buttons(mut v, t, "acts", [kit.Choice { label: if s.on { "Turn off" } else { "Turn on" }, look: kit.Btn { primary: !s.on }, msg: SheetMsg.Phone { on: !s.on } }], w) })
+        if !s.on { s.act(t, mut v, w) }
+    }, { mut v => if s.on { s.act(t, mut v, w) } })
 }
 
 // ---- the keys
@@ -178,10 +184,11 @@ pub fn draw_keys(t: drawing.Theme, mut v: ui.View<SheetMsg>) {
                 kit.say(mut v, t, "does", KEYS[i].1, .Large, t.c.light)
             }
         }
-    }, { mut v => kit.buttons(mut v, t, "acts", [
+        kit.buttons(mut v, t, "acts", [
         kit.Choice { label: "Pitch shift", look: kit.Btn {}, msg: SheetMsg.Open { panel: "pitch" } }, kit.Choice { label: "History", look: kit.Btn {}, msg: SheetMsg.Open { panel: "history" } },
         kit.Choice { label: "Doctor", look: kit.Btn {}, msg: SheetMsg.Open { panel: "doctor" } }, kit.Choice { label: "Set up the rig", look: kit.Btn {}, msg: SheetMsg.Open { panel: "setup" } },
-    ], kit.inner(t)) })
+    ], kit.inner(t))
+    }, { mut v => })
 }
 
 // ---- the band

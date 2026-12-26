@@ -1,6 +1,6 @@
 #!/bin/bash
 # A Take's sound recorded by Practice's Python and by `guitarmood take`, side by side on made-up audio, and everything that can go wrong with
-# one: take.sh SCRATCH GUITARMOOD RIGD [late|taps CONFIG_FOLDER]. SCRATCH is a new folder; GUITARMOOD has its -film beside it (blood/build-app).
+# one: take.sh SCRATCH GUITARMOOD RIGD [lost|late|taps CONFIG_FOLDER]. SCRATCH is a new folder; GUITARMOOD has its -film beside it (blood/build-app).
 # It all runs in a box without network, devices, the owner's home or their sound server: PipeWire is one of its own (audio/private.sh) and rigd's
 # client on the ALSA sequencer has a name of its own. `late` counts the cycles that come late with three amps at 512, with and without a Take,
 # and `taps` with the doctor's two taps on the sound, and with those and a Take;
@@ -22,6 +22,6 @@ if [ "$what" = late ] || [ "$what" = taps ]; then
 fi
 exec timeout "${LIMIT:-400}" nice -n 19 bwrap --ro-bind /usr /usr --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
     --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin --proc /proc --dev /dev --dev-bind /dev/snd/seq /dev/snd/seq --tmpfs /tmp \
-    --bind "$s/t" /t --ro-bind "$s/bin" /t/bin --size 900000000 --tmpfs /t/home --ro-bind "$repo" /repo \
+    --bind "$s/t" /t --ro-bind "$s/bin" /t/bin --size 2700000000 --tmpfs /t/home --ro-bind "$repo" /repo \
     --unshare-all --die-with-parent --clearenv --setenv HOME /t/home --setenv PATH /usr/bin --setenv PYTHONDONTWRITEBYTECODE 1 --setenv IN_BOX 1 "${more[@]}" \
     bash -c 'dir=$(mktemp -d /tmp/take.XXXXXX); . /repo/blood/audio/private.sh; export HOME=/t/home PIPEWIRE_QUANTUM=512/48000 PIPEWIRE_LATENCY=512/48000; exec python3 /repo/blood/golden/app/take.py '"$what"

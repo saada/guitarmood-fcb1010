@@ -59,6 +59,13 @@ def running(name):
     return subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
 
 
+def mmc(*commands):
+    port = next(x.split()[1].rstrip(":") for x in subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout.splitlines() if x.startswith("client") and CLIENT in x)
+    for c in commands:
+        subprocess.run(["aseqsend", "-p", f"{port}:0", "F0", "7F", "7F", "06", c, "F7"], check=True)
+        time.sleep(0.1)
+
+
 def nothing_left(what):
     until(lambda: not running("mpv") and not state().get("recording") and not running("guitarmood"), 6)
     ok(f"{what}: no player and no recorder is left", not running("mpv") and not state().get("recording") and not running("guitarmood"),
@@ -67,7 +74,7 @@ def nothing_left(what):
 
 class Rig:
     def __init__(self, config):
-        self.p = None
+        self.p, self.env = None, {}
         self.config = config
 
     def start(self):
@@ -76,7 +83,7 @@ class Rig:
         (d / "config.json").write_text(json.dumps(self.config))
         (d / "state.json").unlink(missing_ok=True)
         self.log = open("/t/rigd.log", "a")
-        self.p = subprocess.Popen([str(BIN / "rigd"), "run", str(d / "config.json")], stdout=self.log, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen([str(BIN / "rigd"), "run", str(d / "config.json")], stdout=self.log, stderr=subprocess.STDOUT, env={**os.environ, **self.env})
         if not until(lambda: CLIENT in subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout and state(), 20):
             sys.exit("rigd didn't start:\n" + Path("/t/rigd.log").read_text()[-2000:])
         for side in ("l", "r") if not self.config["instances"] else ():  # no amp here: the guitar goes straight into the bus
@@ -202,13 +209,96 @@ def follows(part, all_):
     return True, f"({skips} blocks skipped by the busy server)" if skips else ""
 
 
-def files():
-    guitar = world()
+def told():
+    """What the app says when it opens."""
+    return json.loads(subprocess.run([str(BIN / "guitarmood-film"), f"home:{HOME}", "left"], capture_output=True, text=True, env=ENV).stdout)["left"]
+
+
+def goes_missing(rig):
+    print("== sound goes missing in the middle, as on a laptop that's too busy")
+    f = SHORTS / "sections/lanterns.json"
+    short = f.read_text()
+    f.write_text(json.dumps(json.loads(short) | {"end": CUE + 6}))
+
+    def rows():
+        return json.loads(subprocess.run([str(BIN / "guitarmood-film"), f"home:{HOME}", "list"], capture_output=True, text=True, env=ENV).stdout)["takes"]
+
+    def freeze(s):
+        """The rig gets no processor for so long: the sound server goes on without it."""
+        rig.p.send_signal(signal.SIGSTOP)
+        time.sleep(s)
+        rig.p.send_signal(signal.SIGCONT)
+
+    def marked(what, d, least, most):
+        n = json.loads((d / "take.json").read_text()).get("lost_s", 0)
+        ok(f"{what}: take.json has the seconds that are missing", least <= n <= most, f"{n} s")
+        row = next(x for x in rows() if x["dir"] == str(d))
+        ok(f"{what}: among the Takes and on the phone it has failed", row.get("lost_s") == n and row["qc"]["state"] == "fail" and "of sound" in row["qc"]["line"], str(row["qc"]))
+        return n
+    one = One()
+    one.rolls()
+    time.sleep(1)
+    freeze(1.0)
+    until(lambda: one.state() == "pending", 15)
+    d = takes()[-1]
+    ok("it runs to the Section's end, and it's said", one.state() == "pending" and one.why().startswith("Lost ") and "of sound" in one.why(), str(one.lines[-1:]))
+    whole("it", d, 4.0)
+    n = marked("a second lost", d, 0.8, 1.4)
+    one.say("stop")
+    one.p.wait(5)
+    ok("kept because the owner wants it, and said again", one.state() == "kept" and "of sound" in one.why(), str(one.lines[-1:]))
+    marked("kept", d, n, n)
+    one = One()
+    one.rolls()
+    time.sleep(1)
+    freeze(0.6)
+    time.sleep(0.5)
+    one.say("stop")
+    until(lambda: one.p.poll() is not None, 12)
+    ok("a press ends one: it's said too", one.state() == "kept" and "of sound" in one.why(), str(one.lines[-1:]))
+    marked("a press ends one", takes()[-1], 0.4, 1.0)
+    one = One()
+    one.rolls()
+    time.sleep(0.5)
+    freeze(0.6)
+    time.sleep(0.5)
+    one.p.send_signal(signal.SIGSTOP)
+    os.kill(int(running("guitarmood")[0]), 9)
+    one.p.kill()
+    text = told()
+    ok("both die in one: the app says that too when it opens", "of sound" in text, text)
+    marked("both die in one", takes()[-1], 0.4, 1.0)
+    keeper = SHORTS / "takes/paper-lanterns-solo/keeper"
+    before = os.readlink(keeper)
+    film = subprocess.Popen([str(BIN / "guitarmood-film"), f"home:{HOME}", "session", "lanterns"], stdout=subprocess.PIPE, text=True, env=ENV)
+    said = []
+    threading.Thread(target=lambda: said.extend(film.stdout), daemon=True).start()
+    until(lambda: state().get("recording"), 8)
+    time.sleep(1)
+    freeze(0.6)
+    until(lambda: any('"between"' in x for x in said), 15)
+    ok("FILM goes on to the next Take, and says why this one doesn't count", any("of sound" in x and "never the keeper" in x for x in said) and any('"between"' in x for x in said), "".join(said[-2:])[:400])
+    (SHORTS / "film/.word").write_text("stop")
+    until(lambda: film.poll() is not None, 20)
+    ok("and keeps nothing of it", os.readlink(keeper) == before and not json.loads((takes()[-1] / "take.json").read_text())["keeper"], "".join(said[-1:])[:300])
+    f.write_text(short)
+    nothing_left("sound missing")
+
+
+def files(only=""):
+    """All of it, or with `only` just the Takes that lose sound."""
+    guitar = world(40)
     hands = player(48000 * 400 // 512)
     base = {"plugin": "", "guitar_port": "guitar:out", "out_ports": ["listener:in_l", "listener:in_r"], "seq_client": CLIENT, "record_dir": str(SESSION),
             "ccs": {"control_channel": 0, "select": 81, "tuner_mute": 29, "harmony": 25, "harmony_state": 116, "volume_msb": 7, "volume_lsb": 39}, "front": [], "instances": [], "bus": []}
     rig = Rig(base)
     rig.start()
+    if only:
+        goes_missing(rig)
+        rig.stop()
+        hands.stdin.close()
+        hands.kill()
+        return
 
     print("== the same Section by Python and by Blood")
 
@@ -220,6 +310,8 @@ def files():
         a = by_python()
         if clean(a):
             break
+        until(lambda: not state().get("recording"), 5)  # or Python counts these three among the next Take's, which grew meanwhile
+        time.sleep(1)
     for _ in range(5):
         one = One()
         until(lambda: one.state() in ("pending", "error"), 20)
@@ -338,6 +430,75 @@ def files():
     nothing_left("the app opens again")
     whole("and the Take that was left behind", d, 1.0)
 
+    print("== both die, and the app doesn't open again")
+
+    def both_die():
+        """-> the Take they leave"""
+        one = One()
+        one.rolls()
+        time.sleep(0.5)
+        one.p.send_signal(signal.SIGSTOP)  # so neither sees the other go
+        os.kill(int(running("guitarmood")[0]), 9)
+        one.p.kill()
+        return takes()[-1]
+
+    def by_itself(what, d, why, least, most, says):
+        ok(f"{what}: rigd says why it ended", Path("/t/rigd.log").read_text().rstrip().split("\n")[-2:] == [f"rigd: the take ends: {why}", "rigd: take saved"], Path("/t/rigd.log").read_text()[-300:])
+        ok(f"{what}: disarmed, so the next play doesn't record", state()["armed"] is False)
+        text = told()
+        whole(what, d, least)
+        long = wav(next(d.glob("*DI*")))[1]
+        ok(f"{what}: it's as long as that took", least <= len(long) / RATE <= most, f"{len(long) / RATE:.1f} s")
+        ok(f"{what}: with the guitar in it to the end", *follows(long[:, 0], guitar))
+        ok(f"{what}: the app says it, once", text.startswith("GuitarMood stopped while Take ") and says in text and told() == "", text)
+    t = time.monotonic()
+    d = both_die()
+    time.sleep(20)
+    ok("after 20 s it still records: a busy moment ends nothing", state().get("recording") is True)
+    until(lambda: not state().get("recording"), 20)
+    ok("after 30 s it has ended", 29 < time.monotonic() - t < 36, f"{time.monotonic() - t:.1f} s")
+    by_itself("nobody there", d, "nobody has said to go on for 30 s", 29, 34, "seconds are in Takes")
+
+    print("== a Section of 33 s, with the recorder there: nothing cuts it")
+    f = SHORTS / "sections/lanterns.json"
+    short = f.read_text()
+    f.write_text(json.dumps(json.loads(short) | {"end": CUE + 33}))
+    one = One()
+    until(lambda: one.state() == "pending", 45)
+    ok("it runs to its end", one.state() == "pending" and one.why() == "", str(one.lines[-1:]))
+    one.say("stop")
+    one.p.wait(5)
+    whole("and it", takes()[-1], 33.0)
+    f.write_text(short)
+
+    print("== recorded by others, who say nothing: as before")
+    mmc("06", "02")
+    time.sleep(33)
+    ok("after 33 s it still records", state().get("recording") is True)
+    mmc("01", "07")
+    until(lambda: not state().get("recording"), 5)
+    ok("until it's told to stop", state().get("recording") is False)
+
+    goes_missing(rig)
+
+    print("== the longest Take")
+    rig.stop()
+    rig.env = {"RIGD_TAKE_MOST": "2"}
+    rig.start()
+    d = both_die()
+    until(lambda: not state().get("recording"), 10)
+    by_itself("as long as a Take gets", d, "it's as long as a take gets", 1.9, 2.5, "seconds are in Takes")
+    one = One()
+    one.rolls()
+    until(lambda: one.state() == "pending", 10)
+    ok("with the app there, it hears that the rig ended it", one.state() == "pending" and "The rig stopped recording" in one.why(), str(one.lines[-1:]))
+    one.say("stop")
+    one.p.wait(5)
+    whole("and it", takes()[-1], 1.9)
+    rig.stop()
+    rig.env = {}
+    rig.start()
+
     print("== the rig dies in the middle")
     one = One()
     one.rolls()
@@ -361,12 +522,17 @@ def files():
     rig.start()
     free = lambda: shutil.disk_usage(SESSION).free  # noqa: E731
     fill = lambda name, left: subprocess.run(["fallocate", "-l", str(free() - left), str(HOME / name)], check=True)  # noqa: E731
+    d = both_die()
+    fill("big", 1_900_000_000)
+    until(lambda: not state().get("recording"), 5)
+    by_itself("both die on a disk that fills", d, "the disk is almost full", 0.5, 6, "The disk is almost full: make room")
+    (HOME / "big").unlink()
     one = One()
     one.rolls()
-    fill("big", 150_000_000)
+    fill("big", 1_900_000_000)
     until(lambda: one.state() == "pending", 15)
     ok("almost full in the middle: it ends while there's room", one.state() == "pending" and "disk is almost full" in one.why(), str(one.lines[-1:]))
-    whole("and is a Take", takes()[-1], 1.0)
+    whole("and is a Take", takes()[-1], 0.5)
     one.say("stop")
     one.p.wait(5)
     n = len(takes())
@@ -377,11 +543,13 @@ def files():
     one = One()
     one.rolls()
     time.sleep(1.2)
-    fill("big", 200_000)
+    fill("big", 40_000_000)  # it takes a moment, in which the Take grows
+    fill("rest", 200_000)
     until(lambda: one.state() in ("pending", "error"), 15)
     d = takes()[-1]
     ok("full at once: it says so", "disk" in one.why(), str(one.lines[-1:]))
     (HOME / "big").unlink()
+    (HOME / "rest").unlink()
     one.say("stop")
     until(lambda: one.p.poll() is not None, 12)
     ok("with room again it's kept", one.state() == "kept", str(one.lines[-1:]))
@@ -526,6 +694,6 @@ def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0,
 
 
 if __name__ == "__main__":
-    {"files": files, "late": lambda: late(), "taps": taps}[sys.argv[1]]()
+    {"files": files, "lost": lambda: files("lost"), "late": lambda: late(), "taps": taps}[sys.argv[1]]()
     print(f"{checks} checks, {wrong} wrong")
     sys.exit(wrong > 0)

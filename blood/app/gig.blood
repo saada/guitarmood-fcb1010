@@ -565,7 +565,16 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         .Shown(true) => {
             let out: Vec<Act> = if r.page.is_some() { r.say_to(.Shown(true), here) } else { [.Read { key: "records", path: records_path(here) }] }
             if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
+            if r.read { out.push(.Read { key: "games", path: "${here.config}/minigames.json" }) }
             out
+        }
+        .Text { key: "games", text, .. } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(g) {
+                g.bests = bests_in(as_value(text))
+                r.page = .Some(move g)
+            }
+            []
         }
         .Shown(false) => r.leave(here),
         .Tick(_) => {
@@ -589,7 +598,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
                 speed = p.int_at("speed") ?? 100
             }
             r.page = .Some(screens.play.Gig { rig_pitch: r.rig_pitch, s: applogic.gig_screen.State.new(records_of(r.kept), level, speed) })
-            let out: Vec<Act> = [.Read { key: "marker", path: marker_path(here) }]
+            let out: Vec<Act> = [.Read { key: "marker", path: marker_path(here) }, .Read { key: "games", path: "${here.config}/minigames.json" }]
             for a in r.say_to(.Shown(true), here) { out.push(a.clone()) }
             out
         }

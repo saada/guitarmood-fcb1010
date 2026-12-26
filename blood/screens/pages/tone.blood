@@ -54,6 +54,8 @@ pub fn draw_tone(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View
             vocabulary(s, t, mut v, w)
         }
     }, { mut v =>
+        // without a sound there's nothing to undo or reset
+        if s.name() == "" && s.error == "" { return }
         v.row("status", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
             if s.error != "" { kit.mark(mut v, t, "mark", .Bad, u.title) }
             kit.say(mut v, t, "words", tone_status(s), .Large, if s.error != "" { c.red } else { c.light })
