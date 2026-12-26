@@ -9,7 +9,7 @@ effects are ported too, all of them, behind a switch that is off by default (ste
 -120 dBFS, less CPU, and an edit plays after about 0.6 s instead of 8. Not yet played on the live rig.
 
 Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
-ourselves is in experiments D125, D126 and D128 to D130.
+ourselves is in experiments D125, D126 and D128 to D131.
 
 **Waiting for the owner:** a trial on the live rig (see "rigd's effects").
 
@@ -269,6 +269,9 @@ cd blood && ~/.local/opt/blood-0.0.23/blood build rigfx --release --emit cdylib 
 systemctl --user set-environment RIGD_FX_LIB=$HOME/.local/lib/librigfx.so
 ```
 Start GuitarMood as always. `journalctl --user -u rigd` says "effects: all from Blood", or why not.
+
+If an effect hangs, rigd ends itself after 1 s and comes back with its Rust effects, about 6 s in all (D131). It then stays with
+Rust until the library is built anew or `~/Music/fcb-rig/rigd/fx-lib-in-use` is deleted.
 
 Off: close GuitarMood, `systemctl --user unset-environment RIGD_FX_LIB`, start it again. A reboot turns it off too.
 
