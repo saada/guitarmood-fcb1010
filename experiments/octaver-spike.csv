@@ -7,7 +7,12 @@ plugin object filled with 0xFF,heavy instance,2,2,1121900.4
 plugin object filled with 0x00,whole rig to the limiter's output,1,0,0.693
 plugin object filled with 0x7E,whole rig to the limiter's output,3,3,93.67
 plugin object filled with 0xFF,whole rig to the limiter's output,2,2,93.79
-guard and 0x7E,heavy instance,1,0,0.693
-guard and 0xFF,heavy instance,1,0,0.693
-guard and 0x7E,whole rig to the limiter's output,1,0,0.693
-guard and 0xFF,whole rig to the limiter's output,1,0,0.693
+guard alone and 0x7E,heavy instance,1,0,0.693
+guard alone and 0xFF,heavy instance,1,0,0.693
+guard alone and 0x7E,whole rig to the limiter's output,1,0,0.693
+guard alone and 0xFF,whole rig to the limiter's output,1,0,0.693
+run-in and guard and 0x00,"whole rig, at the switch-on",1,0,0.305
+run-in and guard and 0x44,"whole rig, at the switch-on",1,0,0.305
+run-in and guard and 0x45,"whole rig, at the switch-on",1,0,0.305
+run-in and guard and 0x7E,"whole rig, at the switch-on",1,0,0.305
+run-in and guard and 0xFF,"whole rig, at the switch-on",1,0,0.305
