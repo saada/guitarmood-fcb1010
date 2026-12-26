@@ -5,6 +5,7 @@ way, and 24 beats of Pocket on its own click. On window.py's private display, wi
 """
 
 import json
+import subprocess
 import sys
 import time
 
@@ -103,7 +104,9 @@ def main():
             ok("the best is the round's", kept["best"]["hunt"]["score"] == max(1, kept["rounds"][0]["score"]), kept["best"])
             ok("Pocket hears rigd's ears, once", ears.said.count("judge 1.0") == 1 and sum(x in ("quit", "gone") for x in ears.said) == 1, ears.said)
             took = (c.dir / "recorded").read_text().split()
-            ok("the others a recorder each, which is stopped", took == ["on", "off", "on", "off"], took)
+            # it's killed (D148), so it can't write its own "off": look whether one still runs, while the window is open
+            runs = subprocess.run(["pgrep", "-af", f"{window.HERE}/recorder.py {c.dir}/recorded"], capture_output=True, text=True).stdout.split("\n")[:-1]
+            ok("the others a recorder each, which is stopped", [x for x in took if x == "on"] == ["on", "on"] and not runs, (took, runs))
             ok("and notes are read in it", kept["rounds"][0]["hits"] + kept["rounds"][0]["wrong"] > 5, kept["rounds"][0])
             result["memory, MB"] = m.memory()
             ok("no player is left", not [x for x in window.left(c) if "mpv" in x], window.left(c))

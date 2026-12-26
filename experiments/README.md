@@ -8444,7 +8444,7 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   At a load of 2.8 the other had 0 late and was whole. Again on a quiet laptop, with the engine as merged in #162: 0 late of 3,746 with a Take, 0 without, both Takes whole. So it was the load.
   But a Take can come out short, and then the app has to say so: rigd now counts what the sound server leaves out, by the server's own clock, and the recorder compares the files with its own.
   With rigd frozen for 1.0 s in a Section of 6 s, the Take says "Lost 1.0 s of sound" (0.992 s measured), when it's kept too, and with both programs dead when the app opens again. It has failed among the Takes, in the
-  Short's check and on the phone, and FILM never picks it. `take.sh ... lost`: 16 checks, 0 wrong. Without either count: 11 wrong of the first 14. With the recorder's clock alone, all it has beside the Rust rigd: still said, but up to 0.3 s too low,
+  Short's check and on the phone, and FILM never picks it. `take.sh ... lost`: 16 checks (103 with all the others), 0 wrong. Without either count: 11 wrong of the first 14. With the recorder's clock alone, all it has beside the Rust rigd: still said, but up to 0.3 s too low,
   not at all under 0.25 s, and not when both programs died. Qtractor as the host counts nothing.
 - **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
 
