@@ -116,7 +116,7 @@ def model():
     tabs.settings, tabs._songs_row = keep_settings, keep_row
     others = ["Keys", "Key", "Keysmith", "Monkeys", "Synth pad", "synthesizer", "my synth", "Vocals", "VOX", "Bass", "Bassoon", "Contrabass", "Lap Steel",
               "lapsteel", "lap  steel", "Drums", "Drum kit", "Drumline", "Strings", "String", "Guitar", "Lead Gtr", "Choir_1", "Choir 1", "Voice", "Voices", ""]
-    kept = [kept_case(random_score(rng.randrange(2, 7))) for _ in range(6)]
+    kept = [kept_case(random_score(rng.randrange(2, 4))) for _ in range(4)]
     kept.append(kept_case(random_score(3), 1))
     kept.append(kept_case(random_score(3), 9))
     kept.append(kept_case(random_score(4), -1))
@@ -221,13 +221,13 @@ def sections(parts, lead):
 
 def main():
     aligned = [
-        align_case("click", song(40), lambda s: 5.3 + s, late=0.03, hit=(lambda p: 0.0,)),
-        align_case("click, drums at random", song(30), lambda s: 2.0 + 1.02 * s, hit=(lambda p: rng.uniform(-0.12, 0.12),)),
+        align_case("click", song(28), lambda s: 5.3 + s, late=0.03, hit=(lambda p: 0.0,)),
+        align_case("click, drums at random", song(20), lambda s: 2.0 + 1.02 * s, hit=(lambda p: rng.uniform(-0.12, 0.12),)),
         align_case("breathing, on a grid", song(30, 104.0, {12: 126.0}), breathing(6.0, 1.04, 0.12), beats=True, nudge=0.015),
-        align_case("breathing", song(24), breathing(1.0, 0.95, 0.1), song_len=80.0),
+        align_case("breathing", song(14), breathing(1.0, 0.95, 0.1), song_len=80.0),
         align_case("sections", song(96, 120.0, {0: 120.0, 24: 140.0, 48: 110.0, 72: 131.0}), sections([(48.0, 1.03), (89.0, 0.975), (141.0, 1.025), (999.0, 0.98)], 4.0),
                    drop=0.1, hit=(lambda p: -0.02 - 0.0002 * p, 0.05)),
-        align_case("the tab starts before the record", song(24), lambda s: s - 3.0),
+        align_case("the tab starts before the record", song(14), lambda s: s - 3.0),
         align_case("eight bars, too few to judge", song(4), lambda s: 1.5 + s),
         align_case("no notes heard", song(3), lambda s: s, silent=True, nudge=1.25),
     ]

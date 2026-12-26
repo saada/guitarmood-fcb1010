@@ -28,7 +28,7 @@ pub struct Alignment {
     error_ms: Option<f64> = .None
     found: Option<f64> = .None
     method: str
-    drums_ms: Option<f64> = .None
+    @std.Json(omit_empty) drums_ms: Option<f64> = .None
 }
 
 /// numpy's `arange`: the step is what's left of it after one addition.

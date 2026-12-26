@@ -1,6 +1,7 @@
 /// Runs the golden cases (blood/golden/tabs/make.py) through the port and prints every mismatch.
 ///
-///     cd blood && blood run --release tabs.golden.main -- golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json
+///     cd blood && blood run --release tabs.golden.main -- golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json \
+///         golden/tabs/view.json
 namespace tabs.golden
 
 @derive(std.Json)
@@ -203,6 +204,70 @@ priv fn run_files(cases: Vec<FileCase>, dir: str, mut t: Tally) needs { std.sys.
     }
 }
 
+@derive(std.Json)
+struct SectionCase {
+    score: tabs.Score
+    align: tabs.Alignment
+    from: f64
+    to: f64
+    mine: bool
+    guitar: Vec<i64>
+    want: tabs.SectionScore
+    coach: Vec<f64>
+    laid: Vec<tabs.DrawnBar>
+    ascii_first: u64
+    ascii_count: u64
+    ascii: str
+}
+
+@derive(std.Json)
+struct AutoCase { notes: Vec<tabs.AutoNote>, bars: Vec<f64>, to: f64, beats: Vec<f64>, want: Vec<tabs.DrawnBar>, laid: Vec<tabs.DrawnBar> }
+
+@derive(std.Json)
+struct FingerCase { notes: Vec<Vec<f64>>, tuning: Vec<i64>, prefer: Vec<u64>, want: Vec<Option<tabs.Fingered>> }
+
+@derive(std.Json)
+struct RowCase { id: str, want: Option<tabs.SongRow> }
+
+@derive(std.Json)
+struct Rows { csv: str, cases: Vec<RowCase> }
+
+@derive(std.Json)
+struct ViewGolden { sections: Vec<SectionCase>, autos: Vec<AutoCase>, fingers: Vec<FingerCase>, rows: Rows }
+
+priv fn run_laid(bars: Vec<tabs.DrawnBar>, coach: Vec<f64>, want: Vec<tabs.DrawnBar>, what: str, mut t: Tally)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let got = bars.clone()
+    tabs.layout(mut got)
+    tabs.cb_map(mut got, coach)
+    check(mut t, got.len() == want.len(), "$what: bars laid out")?
+    for i in 0..std.num.min(got.len(), want.len()) { same(mut t, got[i], want[i], "$what: bar $i laid out")? }
+}
+
+priv fn run_view(g: ViewGolden, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, tabs.Error } {
+    for i in 0..g.sections.len() {
+        let c = g.sections[i]
+        let tab = tabs.keep(c.score, tabs.pick_track(c.score, .None, "")?, "")
+        let got = tabs.section_score(c.from, c.to, tab, c.align, c.mine, c.guitar)
+        same(mut t, got, c.want, "section $i")?
+        run_laid(got.bars, c.coach, c.laid, "section $i", mut t)?
+        same(mut t, tabs.ascii_tab(tab, .Some(c.align.clone()), c.ascii_first, c.ascii_count), c.ascii, "section $i as text")?
+    }
+    for i in 0..g.autos.len() {
+        let c = g.autos[i]
+        let got = tabs.auto_score(c.notes, c.bars, c.to, c.beats)
+        same(mut t, got, c.want, "auto $i")?
+        run_laid(got, c.bars, c.laid, "auto $i", mut t)?
+    }
+    for i in 0..g.fingers.len() {
+        let c = g.fingers[i]
+        let rows: Vec<tabs.Heard> = []
+        for h in c.notes { rows.push(tabs.Heard { t: h[0], d: h[1], midi: h[2].to_i64(), amp: h[3] }) }
+        same(mut t, tabs.fingering(rows, c.tuning, c.prefer), c.want, "fingering $i")?
+    }
+    for c in g.rows.cases { same(mut t, tabs.songs_row(g.rows.csv, c.id)?, c.want, "songs.csv '${c.id}'")? }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, tabs.Error } {
     let args = std.os.args()
@@ -211,6 +276,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
     run_align(std.json.decode<AlignGolden>(std.sys.Fs.read_text(args[1])?)?, mut t)?
     let files = std.json.decode<Vec<FileCase>>(std.sys.Fs.read_text(args[2])?)?
     run_files(files, std.path.parent(args[2]) ?? ".", mut t)?
+    if args.len() > 3 { run_view(std.json.decode<ViewGolden>(std.sys.Fs.read_text(args[3])?)?, mut t)? }
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; bar times at most ${t.worst_time} s apart, bar errors ${t.worst_ms} ms\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

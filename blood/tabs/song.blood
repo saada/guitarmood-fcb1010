@@ -1,0 +1,303 @@
+/// A song's own tab, kept beside its stems: tab.json, tab.settings.json and the file itself as tab-source.<ext>. The
+/// Python app reads and writes the same files.
+namespace tabs
+
+@derive(std.Json)
+struct StoredBar { ts: Vec<i64>, open: bool, close: i64, alt: Vec<i64>, marker: str, beats: Vec<Beat>, tempos: Vec<Vec<f64>> }
+
+@derive(std.Json)
+struct StoredTab {
+    version: u64
+    source: str
+    file: str
+    title: str
+    artist: str
+    tempo: f64
+    tracks: Vec<TrackSummary>
+    track: u64
+    track_name: str
+    filled: Vec<str> = []
+    tuning: Vec<i64>
+    capo: i64
+    bars: Vec<StoredBar>
+    @std.Json(omit_empty) source_path: Option<str> = .None
+    @std.Json(omit_empty) align: Option<Alignment> = .None
+}
+
+/// A song's tab, the file it came from (its name beside the stems) and where it lies on the record.
+pub struct SongTab { tab: Tab, source_path: str, align: Option<Alignment> }
+
+/// The owner's choices for a song: which way to play it, their nudge (s), its tuning when no tab says, and the track.
+@derive(std.Json)
+pub struct Settings {
+    mode: Option<str> = .None
+    nudge: Option<f64> = .None
+    tuning: Option<str> = .None
+    track_name: Option<str> = .None
+}
+
+@derive(std.Json)
+struct Version { version: Option<u64> = .None }
+
+@derive(std.Json)
+struct HeardFile { notes: Vec<Vec<f64>> = [] }
+
+@derive(std.Json)
+struct GridFile { beats: Vec<Vec<std.json.Value>> = [] }
+
+@derive(std.Json)
+struct LagFile { lag_s: f64, stamp: Vec<i64>, against: str }
+
+pub fn records() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("SHORTS_RECORDS") ?? "~/Projects/shorts/records"
+    expand(dir)
+}
+
+/// A path with its leading ~ read as the home folder.
+pub fn expand(path: str) -> str needs { std.sys.Env } {
+    if path == "~" || path.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${path[1..path.len()]}" } else { path.clone() }
+}
+
+pub fn stems_dir(song: str) -> str needs { std.sys.Env } { "${records()}/stems/$song" }
+
+/// A file's text, or none when it can't be read.
+priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() }
+
+/// The song's imported tab, or none. GUITARMOOD_NO_TAB hides every tab.
+pub fn load(song: str) -> Option<SongTab> needs { std.sys.Env, std.sys.Fs } {
+    if !(std.sys.Env.var("GUITARMOOD_NO_TAB") ?? "").is_empty() { return .None }
+    let .Some(text) = text_at("${stems_dir(song)}/tab.json") else { return .None }
+    let .Some(v) = (try std.json.decode<Version>(text)).ok() else { return .None }
+    if v.version != .Some(VERSION) { return .None }
+    let .Some(s) = (try std.json.decode<StoredTab>(text)).ok() else { return .None }
+    let bars: Vec<Bar> = []
+    for b in s.bars {
+        let tempos: Vec<Tempo> = []
+        for x in b.tempos { if x.len() == 2 { tempos.push(Tempo { q: x[0], bpm: x[1] }) } }
+        bars.push(Bar { ts: b.ts.clone(), open: b.open, close: b.close, alt: b.alt.clone(), marker: b.marker.clone(), beats: b.beats.clone(), tempos })
+    }
+    let tab = Tab { version: s.version, source: s.source.clone(), file: s.file.clone(), title: s.title.clone(), artist: s.artist.clone(),
+        tempo: s.tempo, tracks: s.tracks.clone(), track: s.track, track_name: s.track_name.clone(), filled: s.filled.clone(),
+        tuning: s.tuning.clone(), capo: s.capo, bars }
+    .Some(SongTab { tab, source_path: s.source_path.clone() ?? "", align: s.align.clone() })
+}
+
+pub fn save(song: str, x: SongTab) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let bars: Vec<StoredBar> = []
+    for b in x.tab.bars {
+        let tempos: Vec<Vec<f64>> = []
+        for t in b.tempos { tempos.push([t.q, t.bpm]) }
+        bars.push(StoredBar { ts: b.ts.clone(), open: b.open, close: b.close, alt: b.alt.clone(), marker: b.marker.clone(), beats: b.beats.clone(), tempos })
+    }
+    let t = x.tab
+    let s = StoredTab { version: t.version, source: t.source.clone(), file: t.file.clone(), title: t.title.clone(), artist: t.artist.clone(),
+        tempo: t.tempo, tracks: t.tracks.clone(), track: t.track, track_name: t.track_name.clone(), filled: t.filled.clone(),
+        tuning: t.tuning.clone(), capo: t.capo, bars, source_path: if x.source_path.is_empty() { .None } else { .Some(x.source_path.clone()) },
+        align: x.align.clone() }
+    write_file(song, "tab.json", std.json.encode(s))?
+}
+
+/// Writes one of the song's files whole or not at all.
+priv fn write_file(song: str, name: str, text: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = stems_dir(song)
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_atomic("$dir/$name", std.bytes.of_str(text))?
+}
+
+pub fn settings(song: str) -> Settings needs { std.sys.Env, std.sys.Fs } {
+    if text_at("${stems_dir(song)}/tab.settings.json") is .Some(text) {
+        if (try std.json.decode<Settings>(text)).ok() is .Some(s) { return s.clone() }
+    }
+    Settings {}
+}
+
+pub fn save_settings(song: str, s: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let whole = s.clone()
+    whole.nudge = .Some(s.nudge ?? 0.0)
+    write_file(song, "tab.settings.json", std.json.encode(whole))?
+}
+
+/// The stem's transcription, if it was made.
+pub fn heard_notes(song: str) -> Vec<Heard> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Heard> = []
+    let .Some(text) = text_at("${stems_dir(song)}/notes.json") else { return out }
+    let .Some(f) = (try std.json.decode<HeardFile>(text)).ok() else { return out }
+    for n in f.notes { if n.len() >= 4 { out.push(Heard { t: n[0], d: n[1], midi: n[2].to_i64(), amp: n[3] }) } }
+    out
+}
+
+/// The song's own audio file.
+priv fn record_path(song: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let dir = records()
+    let names: Vec<str> = []
+    for e in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        if !e.name.starts_with("$song.") { continue }
+        for ext in [".mp3", ".flac", ".wav", ".m4a", ".ogg", ".opus", ".aac", ".aiff"] { if lower(e.name).ends_with(ext) { names.push(e.name.clone()) } }
+    }
+    names.sort()
+    if names.is_empty() { fail .NotATab("no song '$song' in $dir") }
+    "$dir/${names[0]}"
+}
+
+/// The record's beats, if STUDIO has worked them out for this version of the song and its drums.
+pub fn record_beats(song: str) -> Vec<f64> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<f64> = []
+    let .Some(path) = (try record_path(song)).ok() else { return out }
+    let .Some(st) = (try std.sys.Fs.stat(path)).ok() else { return out }
+    let drums: i64 = if (try std.sys.Fs.stat("${stems_dir(song)}/drums.flac")).ok() is .Some(d) { d.modified.ns } else { 0 }
+    let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if cache.is_empty() { cache = expand("~/.cache") }
+    let .Some(text) = text_at("$cache/guitarmood/analysis/$song-${st.len}-${st.modified.ns}-$drums-grid1.json") else { return out }
+    let .Some(g) = (try std.json.decode<GridFile>(text)).ok() else { return out }
+    for b in g.beats { if !b.is_empty() { out.push((try float(std.json.encode(b[0]))).ok() ?? 0.0) } }
+    out
+}
+
+/// ffmpeg's mono decode of `path` at `sr`.
+priv fn decode(path: str, sr: u64, from: Option<f64>) -> Vec<f32> needs { std.sys.Process } fails { std.sys.IoError } {
+    let args: Vec<str> = ["ffmpeg", "-nostdin", "-threads", "1", "-v", "error"]
+    if from is .Some(s) { for a in ["-ss", "$s", "-t", "30"] { args.push(a.clone()) } }
+    for a in ["-i", path.clone(), "-ac", "1", "-ar", "$sr", "-f", "f32le", "-"] { args.push(a.clone()) }
+    let got = std.sys.run_bytes(std.sys.argv_command(args), 1_073_741_824)?
+    let out: Vec<f32> = []
+    if !(got.status is .Code(0)) { return out }
+    for i in 0..got.stdout.len() / 4 {
+        let bits: u32 = 0
+        for j in 0..4 { bits = bits * 256 + got.stdout[4 * i + 3 - j].to_u32() }
+        out.push(std.f32.from_bits(bits))
+    }
+    out
+}
+
+/// How late (s) `b` runs against `a`, within 0.3 s: the peak of their phase correlation.
+priv fn lag_between(a: Vec<f32>, b: Vec<f32>, sr: u64) -> f64 {
+    let size: u64 = 1
+    while size < a.len() + b.len() { size *= 2 }
+    let plan = Fft.new(size)
+    let ar = Vec.filled<f64>(size, 0.0)
+    let ai = Vec.filled<f64>(size, 0.0)
+    let br = Vec.filled<f64>(size, 0.0)
+    let bi = Vec.filled<f64>(size, 0.0)
+    for i in 0..a.len() { ar[i] = a[i].to_f64() }
+    for i in 0..b.len() { br[i] = b[i].to_f64() }
+    plan.run(mut ar, mut ai)
+    plan.run(mut br, mut bi)
+    for f in 0..size {
+        let re = br[f] * ar[f] + bi[f] * ai[f]
+        let im = bi[f] * ar[f] - br[f] * ai[f]
+        let m = (re * re + im * im).sqrt() + 1e-12
+        ar[f] = re / m
+        ai[f] = im / m
+    }
+    plan.run(mut ai, mut ar)
+    let reach = (0.3 * sr.to_f64()).to_u64()
+    let best: u64 = 0
+    let most = -1.0
+    for i in 0..=2 * reach {
+        let v = ar[(size - reach + i) % size].abs()
+        if v > most {
+            most = v
+            best = i
+        }
+    }
+    round_to((best.to_f64() - reach.to_f64()) / sr.to_f64(), 5)
+}
+
+/// How late (s) the song's stems run against the song, measured once and kept in timeline.json.
+priv fn stem_lag(song: str) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let record = record_path(song)?
+    let drums = "${stems_dir(song)}/drums.flac"
+    let st = std.sys.Fs.stat(record)?
+    let stamp: Vec<i64> = [st.len.to_i64(), st.modified.ns, std.sys.Fs.stat(drums)?.modified.ns]
+    if text_at("${stems_dir(song)}/timeline.json") is .Some(text) {
+        if (try std.json.decode<LagFile>(text)).ok() is .Some(c) && c.stamp == stamp { return c.lag_s }
+    }
+    let probe = std.sys.argv_command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", record.clone()])
+    let long = float_or(trimmed(std.text.from_utf8(std.sys.run_bytes(probe, 4096)?.stdout) ?? ""), 0.0)?
+    let from = std.f64.max(0.0, long / 2.0 - 15.0)
+    let lag = lag_between(decode(record, 44_100, .Some(from))?, decode(drums, 44_100, .Some(from))?, 44_100)
+    let _ = try write_file(song, "timeline.json", std.json.encode(LagFile { lag_s: lag, stamp, against: "drums.flac" }))
+    lag
+}
+
+/// The tab on this song's record: its notes, its drums, and the owner's nudge last.
+priv fn lay(song: str, tab: Tab) -> Alignment needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let al = align(tab, heard_notes(song), record_beats(song), .None, 0.0)
+    let drums = "${stems_dir(song)}/drums.flac"
+    if (al.method == "notes+clock" || al.method == "notes+sections") && std.sys.Fs.exists(drums)? {
+        let x = decode(drums, 16_000, .None)?
+        if !x.is_empty() { al = onto_drums(al, x, 16_000, stem_lag(song)?) }
+    }
+    let by_ear = settings(song).nudge ?? 0.0
+    if by_ear != 0.0 { shift_alignment(al, by_ear) } else { al }
+}
+
+priv fn extension(path: str) -> str {
+    for ext in [".gp3", ".gp4", ".gp5", ".gpx", ".gp", ".musicxml", ".xml", ".mxl"] { if lower(path).ends_with(ext) { return ext.clone() } }
+    ""
+}
+
+pub fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+/// Reads a tab file, keeps its track and the file beside the stems, and lays it on the record.
+pub fn import_file(song: str, given: str, track: Option<i64>) -> SongTab
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let path = expand(given)
+    let name = file_name(path)
+    let ext = extension(path)
+    if ext.is_empty() { fail .NotATab("$name: not a tab file GuitarMood reads (.gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl)") }
+    let data = std.sys.Fs.read(path)?
+    let score = read(name, data)?
+    let st = settings(song)
+    let k = pick_track(score, track, if track.is_some() { "" } else { st.track_name ?? "" })?
+    let tab = keep(score, k, name)
+    let dir = stems_dir(song)
+    std.sys.Fs.make_dir_all(dir)?
+    let source = "tab-source$ext"
+    drop_sources(dir, source)?
+    std.sys.Fs.write_atomic("$dir/$source", data)?
+    let al = lay(song, tab)?
+    let out = SongTab { tab, source_path: source, align: .Some(al) }
+    save(song, out)?
+    st.track_name = .Some(out.tab.track_name.clone())
+    save_settings(song, st)?
+    out
+}
+
+/// Removes the song's kept tab files, all but `keep`.
+priv fn drop_sources(dir: str, keep: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? { if e.name.starts_with("tab-source.") && e.name != keep { std.sys.Fs.remove("$dir/${e.name}")? } }
+}
+
+pub fn realign(song: str) -> SongTab needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let .Some(x) = load(song) else { fail .NotATab("$song has no tab imported") }
+    let out = x.clone()
+    out.align = .Some(lay(song, out.tab)?)
+    save(song, out)?
+    out
+}
+
+/// Moves the tab `ds` seconds later on the record, and keeps that for the next alignment.
+pub fn nudge(song: str, ds: f64) -> Settings needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let st = settings(song)
+    st.nudge = .Some(round_to((st.nudge ?? 0.0) + ds, 4))
+    save_settings(song, st)?
+    if load(song) is .Some(x) && x.align is .Some(al) {
+        let out = x.clone()
+        out.align = .Some(shift_alignment(al, ds))
+        save(song, out)?
+    }
+    st
+}
+
+/// Forgets the song's tab: back to the AUTO guess.
+pub fn remove(song: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = stems_dir(song)
+    if !std.sys.Fs.exists(dir)? { return }
+    if std.sys.Fs.exists("$dir/tab.json")? { std.sys.Fs.remove("$dir/tab.json")? }
+    drop_sources(dir, "")?
+}

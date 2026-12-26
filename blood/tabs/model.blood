@@ -26,8 +26,8 @@ pub struct Beat {
     grace: bool
     techs: Vec<str>
     notes: Vec<Note>
-    tempo: Option<f64> = .None
-    voice: Option<i64> = .None
+    @std.Json(omit_empty) tempo: Option<f64> = .None
+    @std.Json(omit_empty) voice: Option<i64> = .None
 }
 
 @derive(std.Json)

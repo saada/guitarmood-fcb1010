@@ -1,1 +1,1 @@
-Package { name: "tabs", caps: [] }
+Package { name: "tabs" }
