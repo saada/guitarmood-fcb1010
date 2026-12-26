@@ -150,15 +150,15 @@ pub struct Here {
 // ---- the lists. A new screen is a line in each
 
 @derive(Eq, Copy)
-pub enum Room { Tuner, Gig, Games, Gear, Tone, Studio, Notes, Filming, Takes, Songs, Cameras, Vibe, Guitars, Pedal, Find, Home, Section, Pitch, Setlist, Dropouts, Phone, Keys, Band, Banner, Practice, Plan, Day, Metronome }
+pub enum Room { Tuner, Gig, Games, Gear, Tone, Studio, Notes, Filming, Takes, Songs, Cameras, Vibe, Guitars, Pedal, Find, Home, Section, Pitch, Setlist, Dropouts, Phone, Keys, Band, Banner, Practice, Plan, Day, Metronome, Progress }
 
-const ROOMS: [(Room, str); 28] = [(.Tuner, "tuner"), (.Gig, "gig"), (.Games, "games"), (.Gear, "gear"), (.Tone, "tone"), (.Studio, "studio"), (.Notes, "notes"), (.Filming, "filming"), (.Takes, "takes"), (.Songs, "songs"), (.Cameras, "cameras"), (.Vibe, "vibe"), (.Guitars, "guitars"), (.Pedal, "pedal"), (.Find, "find"), (.Home, "home"), (.Section, "section"), (.Pitch, "pitch"), (.Setlist, "setlist"), (.Dropouts, "dropouts"), (.Phone, "phone"), (.Keys, "keys"), (.Band, "band"), (.Banner, "banner"), (.Practice, "practice"), (.Plan, "plan"), (.Day, "day"), (.Metronome, "metronome")]
+const ROOMS: [(Room, str); 29] = [(.Tuner, "tuner"), (.Gig, "gig"), (.Games, "games"), (.Gear, "gear"), (.Tone, "tone"), (.Studio, "studio"), (.Notes, "notes"), (.Filming, "filming"), (.Takes, "takes"), (.Songs, "songs"), (.Cameras, "cameras"), (.Vibe, "vibe"), (.Guitars, "guitars"), (.Pedal, "pedal"), (.Find, "find"), (.Home, "home"), (.Section, "section"), (.Pitch, "pitch"), (.Setlist, "setlist"), (.Dropouts, "dropouts"), (.Phone, "phone"), (.Keys, "keys"), (.Band, "band"), (.Banner, "banner"), (.Practice, "practice"), (.Plan, "plan"), (.Day, "day"), (.Metronome, "metronome"), (.Progress, "progress")]
 
 /// The screen for a place of the shell's.
 fn room_at(place: str) -> Option<Room> {
     .Some(match place {
         "gig" => .Gig, "games" => .Games, "tone" => .Tone, "studio" => .Studio, "notes" => .Notes, "film" => .Filming, "takes" => .Takes, "pipeline" => .Songs, "cameras" => .Cameras,
-        "vibe" => .Vibe, "fcb" => .Pedal, "drops" => .Dropouts, "metronome" => .Metronome, "options" => .Practice,
+        "vibe" => .Vibe, "fcb" => .Pedal, "drops" => .Dropouts, "metronome" => .Metronome, "options" => .Practice, "progress" => .Progress,
         // these have no place in the shell: they open over whatever is up
         "gear" => .Gear, "section" => .Section, "keys" => .Keys, "band" => .Band,
         _ => return .None,
@@ -190,6 +190,7 @@ pub struct Rooms {
     pub keys: KeysRoom = KeysRoom {}
     pub band: BandRoom = BandRoom {}
     pub banner: BannerRoom = BannerRoom {}
+    pub progress: ProgressRoom = ProgressRoom {}
     /// Practice, the plan, the metronome and the end of the day.
     pub learn: LearnRoom = LearnRoom {}
 }
@@ -224,6 +225,7 @@ pub enum RoomMsg {
     Plan { m: screens.learn.PlanMsg }
     Day { m: screens.learn.Ask }
     Metronome { m: screens.pages.Ask }
+    Progress { m: screens.pages.ProgressMsg }
 }
 
 fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
@@ -257,9 +259,19 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Keys => r.keys.hear(h, here),
         .Band => r.band.hear(h, here),
         .Banner => r.banner.hear(h, here),
+        .Progress => r.progress.hear(h, here),
         // Gig has the pedal's Learn bank while its song is on, but a press always cancels the end of the day
         .Practice => if h is .Router(line) && r.gig.has_pedal() { r.learn.stays_on(line, here) } else { r.learn.hear(h, here) },
-        .Plan | .Day | .Metronome => if h is .Shown(_) { r.learn.hear(h, here) } else { [] },
+        .Plan | .Day => if h is .Shown(_) { r.learn.hear(h, here) } else { [] },
+        .Metronome => match h {
+            .Shown(yes) => {
+                let out = r.learn.hear(h, here)
+                if yes { for a in r.learn.sound_ahead(here) { out.push(a.clone()) } }
+                out
+            }
+            .Tick(_) => r.learn.look_at_click(here),
+            _ => []
+        },
     }
 }
 
@@ -294,6 +306,7 @@ fn Rooms.on(mut r: Rooms, move m: RoomMsg, here: Here) -> (Room, Vec<Act>) {
         .Plan { m } => (Room.Practice, r.learn.on_plan(move m, here)),
         .Day { m } => (Room.Practice, r.learn.ask(m, here)),
         .Metronome { m } => (Room.Practice, r.learn.on_metronome(m, here)),
+        .Progress { m } => (Room.Progress, r.progress.on(move m, here)),
     }
 }
 
@@ -326,6 +339,7 @@ fn Rooms.missing(r: Rooms, room: Room) -> str {
         .Practice => r.learn.missing(),
         .Plan => if r.learn.plan.is_some() { "" } else { "Reading today's plan" },
         .Day => "",
+        .Progress => r.progress.missing(),
         .Metronome => if r.learn.click_known() { "" } else { "Reading the metronome's choices" },
     }
 }
@@ -359,6 +373,7 @@ fn Rooms.draw(r: Rooms, room: Room, t: drawing.Theme, mut v: ui.View<RoomMsg>) {
         .Practice => if r.learn.rolls() { v.scope("live", |move m: screens.learn.LiveMsg| -> RoomMsg { .Highway { m: move m } }) { mut v => if r.learn.live is .Some(x) { x.draw(t, mut v) } } } else { v.scope("practice", |move m: screens.learn.PracticeMsg| -> RoomMsg { .Practice { m: move m } }) { mut v => r.learn.draw(t, mut v) } },
         .Plan => v.scope("plan", |move m: screens.learn.PlanMsg| -> RoomMsg { .Plan { m: move m } }) { mut v => if r.learn.plan is .Some(x) { x.draw(t, mut v) } },
         .Day => v.scope("day", |move m: screens.learn.Ask| -> RoomMsg { .Day { m: move m } }) { mut v => r.learn.draw_day(t, mut v) },
+        .Progress => v.scope("progress", |move m: screens.pages.ProgressMsg| -> RoomMsg { .Progress { m: move m } }) { mut v => r.progress.draw(t, mut v) },
         .Metronome => v.scope("metronome", |move m: screens.pages.Ask| -> RoomMsg { .Metronome { m: move m } }) { mut v => r.learn.draw_metronome(t, mut v) },
     }
 }
@@ -370,6 +385,7 @@ fn Rooms.moving(r: Rooms, room: Room) -> bool {
         .Gig => r.gig.moving(),
         .Games => r.games.moving(),
         .Practice => r.learn.rolls(),
+        .Metronome => r.learn.beats(),
         _ => false,
     }
 }
@@ -391,6 +407,7 @@ fn Rooms.made_up(mut r: Rooms) {
     r.pedal.page = .Some(screens.rig.made_pedal("test"))
     r.find.page = .Some(screens.rig.made_find(""))
     r.home.page = .Some(screens.rig.made_home(""))
+    r.progress.page = (try screens.pages.made_progress()).ok()
     r.section.page = .Some(screens.rig.made_section(""))
     r.pitch.page = .Some(screens.rig.Pitch {})
     r.learn.made_up()

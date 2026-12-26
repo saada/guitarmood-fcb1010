@@ -59,7 +59,7 @@ state, hands `draw` the theme, and does what comes back:
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
 | Progress | `Progress { data: learning.progress_screen.State, current }` | `p.draw(t, mut v)` | `ProgressMsg`; `p.on(msg)` gives the `Ask`s |
 | Tuner | `Tuner`, fed by `heard(Reading.from(json))` and `tick(dt)` | `s.draw(t, mut v)` | `Ask` |
-| Metronome | `Metronome { m: learning.metronome.State, bpm }` | `s.draw(t, mut v)` | `Ask`; `metronome_msg(ask)` gives the state's message |
+| Metronome | `Metronome { m: learning.metronome.State, bpm, more, now }` | `s.draw(t, mut v)` | `Ask`; `metronome_msg(ask)` gives the state's message |
 | Tone | the ported Tone state | `draw_tone(s, t, mut v)` | `Ask`; `tone_msg(ask)` gives the state's message |
 | Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
 
@@ -118,7 +118,7 @@ While a pass plays, `-` and `=` are slower and faster, `l` loops the weak bars o
 
 | `Turn { knob, v, done }` | `applogic.turns`: heard while it turns, kept when `done`; keep `turned` until the snapshot has it |
 | `TunerOff`, `Shift { by }`, `SetA4 { hz }` | leave the tuner; the rig's pitch shift; the tuner's A4 |
-| `Click`, `ClickSound { name }`, `ClickLevel { n }` | through `metronome_msg` |
+| `Click`, `ClickSound { name }`, `ClickLevel { n }`, `ClickTurn { turn }` | through `metronome_msg`. `ClickMore` is the app's: it opens and closes the rest. Without a record it has beats of its own, struck by `rigd metronome` as built beside the app (OUT-click); while it sounds, send `.Look` a frame |
 | `Say { word }`, `Before`, `Now`, `Shipped`, `ToneUndo` | through `tone_msg` |
 
 Set `since` to the seconds since the last press while it's under half a second, so the switch answers.
@@ -161,7 +161,7 @@ does a word, Before, a knob and their undos with the mouse (25 s).
 Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
 never moves the rig's pitch shift. `.StopPractice` stops it. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
 starts and talks to in lines: a press in, what it says and where it is out, as JSON. The metronome is `.Open { name: "metronome" }`, and it follows Practice's
-player. Practice has no wait mode in the live window yet.
+player. "Wait for me" sends it `pause` and `resume`.
 
 **Another speed in the middle of a song.** mpv takes it while it plays, without a gap and without another pitch: send
 `learning.player.line(.Speed(0.85))` into its `--input-ipc-server` socket (a `Wire` that stays, then `Tell`), or call `learning.mpv.Mpv.set_speed(0.85)`

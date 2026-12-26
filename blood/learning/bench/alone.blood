@@ -1,0 +1,138 @@
+/// The metronome without a record, for ten minutes, without a sound card: `host.Clicker` with a click one sample long, held against beats
+/// counted here in another way.
+///
+/// Said before it ran. For every tempo, bar and split:
+///   - every strike is within one sample of its ideal place, from the first to the last, so there's no drift;
+///   - every gap between two strikes is within one sample of the ideal gap;
+///   - as many strikes as there should be: none lost, none twice; beat 1 and only beat 1 has the accent, and what's between is quieter;
+///   - with a new tempo, bar or split every 1.7 s, no beat is lost or struck twice, and each is within one sample of where the tempi put it;
+///   - the trainer goes up right on a bar's first beat, and stops at 300.
+///
+/// `alone rounded` rounds each gap to whole samples and must drift; `alone restarted` begins again at a new tempo and must strike beats twice.
+namespace learning.bench
+
+const TEN: u64 = 600 * 48000
+
+struct Tick { at: u64, level: f64 }
+
+/// What a new setting does, from block `block` on.
+struct Setting { block: u64, tempo: host.Tempo }
+
+fn played(sets: Vec<Setting>, block: u64, broken: str) -> Vec<Tick> {
+    let c = host.Clicker.new()
+    let _ = c.set_sounds(host.Sounds { plain: [1.0], accent: [2.0] })
+    let out = Vec.filled<f32>(block, 0.0)
+    let ticks: Vec<Tick> = []
+    let (n, k, i) = (0u64, 0u64, 0u64)
+    while n < TEN {
+        while i < sets.len() && sets[i].block <= k {
+            if broken == "restarted" { c.beat.stop() }
+            c.beat.play(sets[i].tempo)
+            i += 1
+        }
+        c.process(0.0, 48000.0, mut out)
+        if broken == "rounded" { c.beat.next = std.f64.round(c.beat.next) }
+        for j in 0..block { if out[j] > 0.0 { ticks.push(Tick { at: n + j, level: out[j].to_f64() }) } }
+        n += block
+        k += 1
+    }
+    ticks
+}
+
+fn tempo(bpm: f64, bar: u64, parts: u64) -> host.Tempo { host.Tempo { bpm, bar, parts, raise: 0.0, every: 4, gain: 1.0 } }
+
+/// The level a strike should have.
+fn level(in_bar: u64, part: u64) -> f64 { if part != 0 { 0.4 } else if in_bar == 0 { 2.0 } else { 1.0 } }
+
+/// -> how many are wrong, and the farthest in samples: from its place, and between two.
+fn steady(bpm: u64, bar: u64, parts: u64, block: u64, broken: str) -> (u64, f64, f64, u64) {
+    let got = played([Setting { block: 0, tempo: tempo(bpm.to_f64(), bar, parts) }], block, broken)
+    // 2,880,000 samples a minute, in whole numbers: strike k is due at k * 2880000 / (bpm * parts)
+    let per = bpm * parts
+    let want = (TEN * per + 2880000 - 1) / 2880000
+    let (wrong, far, gap) = (0u64, 0.0f64, 0.0f64)
+    for k in 0..std.num.min(got.len(), want) {
+        far = std.f64.max(far, (got[k].at.to_f64() - (k * 2880000).to_f64() / per.to_f64()).abs())
+        if k > 0 { gap = std.f64.max(gap, ((got[k].at - got[k - 1].at).to_f64() - 2880000.0 / per.to_f64()).abs()) }
+        if (got[k].level - level(k / parts % bar, k % parts)).abs() > 1e-6 { wrong += 1 }
+    }
+    // the last one may round to just past the end
+    let n = got.len()
+    (wrong + (if n > want { n - want } else if want - n > 1 { want - n } else { 0 }), far, gap, n)
+}
+
+/// A setting every 1.7 s or so. The beats are where the sum of the tempi passes a whole number.
+fn changing(broken: str) -> (u64, u64, u64, f64) {
+    let block: u64 = 128
+    let r: u64 = 11
+    let sets: Vec<Setting> = []
+    let k: u64 = 0
+    while k * block < TEN {
+        r = (r * 1103515245 + 12345) % 2147483648
+        sets.push(Setting { block: k, tempo: tempo((30 + r / 1024 % 271).to_f64(), 1 + r / 65536 % 12, 1 + r / 4096 % 4) })
+        k += 500 + r / 512 % 270
+    }
+    let due: Vec<f64> = []
+    let sum = 0.0
+    for i in 0..sets.len() {
+        let from = (sets[i].block * block).to_f64()
+        let to = if i + 1 < sets.len() { (sets[i + 1].block * block).to_f64() } else { TEN.to_f64() }
+        let rate = sets[i].tempo.bpm / 2880000.0
+        let next = if i == 0 { 0.0 } else { std.f64.floor(sum) + 1.0 }
+        while from + (next - sum) / rate < to {
+            due.push(from + (next - sum) / rate)
+            next += 1.0
+        }
+        sum += (to - from) * rate
+    }
+    let beats: Vec<f64> = []
+    for t in played(sets, block, broken) { if t.level > 0.9 { beats.push(t.at.to_f64()) } }
+    let (lost, i, far) = (0u64, 0u64, 0.0f64)
+    let used: u64 = 0
+    for d in due {
+        while i < beats.len() && beats[i] < d - 1.0 { i += 1 }
+        if i < beats.len() && beats[i] <= d + 1.0 {
+            far = std.f64.max(far, (beats[i] - d).abs())
+            used += 1
+            i += 1
+        } else if d < TEN.to_f64() - 1.0 { lost += 1 }
+    }
+    (due.len(), lost, beats.len() - used, far)
+}
+
+/// From 280, 5 up every 2 bars of 3: the gaps, beat by beat.
+fn trained() -> u64 {
+    let t = host.Tempo { raise: 5.0, every: 2, ..tempo(280.0, 3, 1) }
+    let got = played([Setting { block: 0, tempo: t }], 128, "")
+    let (wrong, at) = (0u64, 0.0f64)
+    for k in 0..got.len() {
+        if (got[k].at.to_f64() - at).abs() > 1.0 || (got[k].level - level(k % 3, 0)).abs() > 1e-6 { wrong += 1 }
+        at += 2880000.0 / std.f64.min(300.0, 280.0 + 5.0 * (k / 6).to_f64())
+    }
+    wrong + (if got.len() < 2900 { 1 } else { 0 })
+}
+
+fn alone(broken: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bad: u64 = 0
+    let cases: Vec<(u64, u64, u64, u64)> = []
+    for bpm in [30u64, 47, 97, 120, 133, 199, 300] { for parts in 1..5u64 { cases.push((bpm, 1 + (bpm + parts) % 12, parts, if parts % 2 == 0 { 128 } else { 512 })) } }
+    let (all, far, gap) = (0u64, 0.0f64, 0.0f64)
+    for (bpm, bar, parts, block) in cases {
+        let (wrong, f, g, n) = steady(bpm, bar, parts, block, broken)
+        all += n
+        far = std.f64.max(far, f)
+        gap = std.f64.max(gap, g)
+        if wrong > 0 || f > 1.0 || g > 1.0 {
+            bad += 1
+            std.sys.Stdio.write_out("BAD $bpm a minute, $bar to a bar, in $parts: $n strikes, $wrong wrong, ${learning.num.fixed(f, 2)} samples from its place, a gap ${learning.num.fixed(g, 2)} off\n")?
+        }
+    }
+    std.sys.Stdio.write_out("${cases.len()} settings for ten minutes: $all strikes, at most ${learning.num.fixed(far, 2)} samples from their place, a gap at most ${learning.num.fixed(gap, 2)} off\n")?
+    let (n, lost, extra, off) = changing(broken)
+    if lost + extra > 0 { bad += 1 }
+    std.sys.Stdio.write_out("${if lost + extra > 0 { "BAD" } else { "ok " }} a new setting every 1.7 s: $n beats, $lost lost, $extra twice, at most ${learning.num.fixed(off, 2)} samples off\n")?
+    let t = trained()
+    if t > 0 { bad += 1 }
+    std.sys.Stdio.write_out("${if t > 0 { "BAD" } else { "ok " }} the trainer from 280 to 300: $t wrong\n")?
+    std.sys.Stdio.write_out("${cases.len() + 2} cases, $bad wrong\n")?
+}

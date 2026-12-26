@@ -273,6 +273,5 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
 /// Made-up content for the screens that can't read the owner's files yet. Nothing in it is anyone's.
 fn Screen.made_up(mut s: Screen) {
     s.doctor = .Some(screens.pages.made_quiet_doctor())
-    s.progress = (try screens.pages.made_progress()).ok()
     s.rooms.made_up()
 }

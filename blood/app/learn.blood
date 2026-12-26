@@ -29,7 +29,7 @@ pub struct LearnRoom {
     rig_pitch: i64 = 0
     ears: str = "", hears: u64 = 0, live_kept: str = ""
     judge: Option<learning.live_screen.State> = .None
-    click: Option<learning.metronome.State> = .None, clicks: u64 = 0
+    click: Option<learning.metronome.State> = .None, clicks: u64 = 0, click_page: bool = false, click_more: bool = false, click_now: f64 = 0.0
     /// Each sound's line for the clicker, once its files are written.
     sounds: Map<str, str> = Map.new()
     cues: bool = true
@@ -39,8 +39,8 @@ pub struct LearnRoom {
     player: Option<Made> = .None
 }
 
-/// The clicker, as qtractor_rig.py names it.
-priv fn clicker(here: Here) -> Vec<str> { ["env", "PIPEWIRE_QUANTUM=${here.quantum}/48000", "${here.repo}/rig-host/target/release/rigd", "metronome", "$OUTPUT:playback_FL", "$OUTPUT:playback_FR"] }
+/// The clicker, as qtractor_rig.py names it. It's the Blood rigd, beside this program: the Rust one has no beats of its own.
+priv fn clicker(here: Here) -> Vec<str> { ["env", "PIPEWIRE_QUANTUM=${here.quantum}/48000", "${here.me}-click", "metronome", "$OUTPUT:playback_FL", "$OUTPUT:playback_FR"] }
 
 priv fn LearnRoom.serve_key(r: LearnRoom) -> str { "practice${r.serves}" }
 priv fn LearnRoom.ear(r: LearnRoom) -> str { "ears${r.hears}" }
@@ -318,7 +318,7 @@ priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f
 }
 
 /// The highway says whether the record waits, and for what.
-priv fn LearnRoom.waited(mut r: LearnRoom, waits: bool, stands: bool) {
+priv fn LearnRoom.waited(mut r: LearnRoom, waits: bool, stands: Option<f64>) {
     let held = std.mem.replace(mut r.live, .None)
     if move held is .Some(x) {
         x.waits(waits, stands)
@@ -364,7 +364,22 @@ priv fn LearnRoom.metronome(r: LearnRoom) -> Option<screens.pages.Metronome> {
     let bpm = 0.0
     if r.look is .Some(l) { bpm = l.bpm * (l.coach.speed ?? 1.0) }
     if r.over is .Some(o) && o.grid is .Some(g) && r.at is .Some(p) { bpm = listen.bpm_at(g.beats, p.pos ?? o.first, p.speed) }
-    .Some(screens.pages.Metronome { m, bpm })
+    .Some(screens.pages.Metronome { m, bpm, more: r.click_more, now: r.click_now })
+}
+
+/// Its page is up and something on it moves.
+pub fn LearnRoom.beats(r: LearnRoom) -> bool { if r.click is .Some(s) { s.alone_sounds() || s.alone.typed != "" } else { false } }
+
+/// Its page, `here.now`.
+pub fn LearnRoom.look_at_click(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    r.click_now = here.now
+    r.clicked(.Look, here.now, here)
+}
+
+/// The sound is written before it's asked for, so a press is heard at once.
+pub fn LearnRoom.sound_ahead(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    r.click_page = true
+    if r.click is .Some(s) && r.sounds.lookup(s.sound).is_none() && !r.pretends(here) { [make_sound(s.sound, here)] } else { [] }
 }
 
 // ---------------------------------------------------------------- the end of the day
@@ -546,6 +561,8 @@ pub fn LearnRoom.on_plan(mut r: LearnRoom, move m: screens.learn.PlanMsg, here: 
 
 pub fn LearnRoom.on_metronome(mut r: LearnRoom, a: screens.pages.Ask, here: Here) -> Vec<Act> {
     if a is .Close { return [.Go(.Back)] }
+    if a is .ClickMore { r.click_more = !r.click_more }
+    if a is .Click && !here.rig && !r.pretends(here) { return [.Say("The metronome plays through the rig: start it first")] }
     if screens.pages.metronome_msg(a) is .Some(m) { r.clicked(m, here.now, here) } else { [] }
 }
 
@@ -583,11 +600,13 @@ pub fn LearnRoom.hear(mut r: LearnRoom, h: Heard, here: Here) -> Vec<Act> {
         .Line { key: "jobs", text } => r.day_came(text, false, here),
         .Line { key: "day", text } => r.day_came(text, true, here),
         .Line { key, text } if key == r.ear() => if learning.ears.heard(text) is .Some(x) { r.judged(.Ears(x), here) } else { [] },
-        .Line { key, text } if key == r.click_key() => if text.trim() == "ready" { r.clicked(.Ready, here.now, here) } else { [] },
+        .Line { key, text } if key == r.click_key() => r.clicked(if text.trim() == "ready" { .Ready } else { .Said(text.clone()) }, here.now, here),
         .Line { key, text } if key.starts_with("sound ") => {
+            // told once: another time would cut off what rings
+            if r.sounds.lookup(key[6..]) == .Some(text.clone()) { return [] }
             r.sounds.insert(key[6..].clone(), text.clone())
             // the one that waits for it
-            if r.click is .Some(s) && s.playing && s.sound == key[6..] { [.Tell { key: r.click_key(), text: "$text\n" }] } else { [] }
+            if r.click is .Some(s) && (s.playing || s.alone_sounds()) && s.sound == key[6..] { [.Tell { key: r.click_key(), text: "$text\n" }] } else { [] }
         }
         .Line { key, text } if key == r.watch_key() && pressed_line(text) => r.day_on(.Woke { bank: learning.panel.LEARN_BANK, sw: 0 }, here),
         .Text { key: "kept", text, .. } => {
@@ -598,7 +617,7 @@ pub fn LearnRoom.hear(mut r: LearnRoom, h: Heard, here: Here) -> Vec<Act> {
                 r.click = .Some(learning.metronome.State.new(v))
             } else { out = r.clicked(.Kept(v), here.now, here) }
             // written ahead, so the first beat isn't late
-            if r.click is .Some(s) && s.mode != .Off && r.sounds.lookup(s.sound).is_none() { out.push(make_sound(s.sound, here)) }
+            if r.click is .Some(s) && (s.mode != .Off || r.click_page) && r.sounds.lookup(s.sound).is_none() { out.push(make_sound(s.sound, here)) }
             out
         }
         .Text { key: "live", text, .. } => {
@@ -638,7 +657,7 @@ pub fn LearnRoom.hear(mut r: LearnRoom, h: Heard, here: Here) -> Vec<Act> {
             out
         }
         .Ended { key, err, .. } if key == r.ear() => r.judged(.Deaf(last_line(err)), here),
-        .Ended { key, err, .. } if key == r.click_key() => if r.click is .Some(s) && s.playing { r.clicked(.Broke(last_line(err)), here.now, here) } else { [] },
+        .Ended { key, err, .. } if key == r.click_key() => if r.click is .Some(s) && (s.playing || s.alone.on) { r.clicked(.Broke(last_line(err)), here.now, here) } else { [] },
         .Router(line) if line.starts_with("event ") => r.pressed(line, here),
         _ => [],
     }
@@ -686,6 +705,9 @@ pub fn LearnRoom.rolls(r: LearnRoom) -> bool { r.on && r.live.is_some() && !r.nu
 /// Where the free part of the highway's tools' row begins, while it's up.
 pub fn LearnRoom.spare(r: LearnRoom, t: drawing.Theme) -> Option<f64> { if r.rolls() && r.live is .Some(x) { .Some(x.tools_end(t)) } else { .None } }
 
+/// A pass's result is up.
+pub fn LearnRoom.has_card(r: LearnRoom) -> bool { if r.rolls() && r.live is .Some(x) { x.result.is_some() } else { false } }
+
 pub fn LearnRoom.draw_day(r: LearnRoom, t: drawing.Theme, mut v: ui.View<screens.learn.Ask>) {
     let .Some(s) = r.day.clone() else { return }
     let names: Vec<screens.learn.Section> = []
@@ -699,7 +721,7 @@ pub fn LearnRoom.missing(r: LearnRoom) -> str { if r.page.is_some() { "" } else 
 
 /// For the checks: what plays, and how many passes are in the book.
 pub fn LearnRoom.state(r: LearnRoom) -> str {
-    let does = if !r.on { "off" } else if r.judge is .Some(j) && j.stands() { "stands" } else { "plays" }
+    let does = if !r.on { "off" } else if r.judge is .Some(j) && j.stands().is_some() { "stands" } else { "plays" }
     let n = if r.page is .Some(p) { p.coach.passes.len() } else { 0 }
     "$does ${n} passes, plan ${if r.plan is .Some(p) { p.st.state } else { "none" }}, card ${if r.live is .Some(x) { x.result.is_some() } else { false }}"
 }

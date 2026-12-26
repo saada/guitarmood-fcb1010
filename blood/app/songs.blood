@@ -6,6 +6,25 @@ pub struct SongsRoom {
     /// It shows the owner's songs, not made-up ones.
     live: bool = false
     shown: bool = false
+    /// The songs' own covers, and the songs they were read for.
+    stream: SleeveStream = SleeveStream {}
+    turn: u64 = 0
+    ids: Vec<str> = []
+}
+
+priv fn SongsRoom.key(r: SongsRoom) -> str { "covers${r.turn}" }
+
+/// Other songs than the last time: their covers, out of the songs' files.
+priv fn SongsRoom.covers(mut r: SongsRoom, board: filming.py.Val, here: Here) -> Vec<Act> {
+    let ids = vals(board, "songs").map { x => x.text_at("id") }
+    ids.sort()
+    if ids.is_empty() || ids == r.ids { return [] }
+    let out: Vec<Act> = if r.turn > 0 { [.End { key: r.key() }] } else { [] }
+    r.ids = move ids
+    r.turn += 1
+    r.stream = SleeveStream {}
+    out.push(.Keep { key: r.key(), argv: [here.me.clone(), "covers", "songs", here.repo.clone(), "$SLEEVE"], how: runner.How { raw: true, quiet: true } })
+    out
 }
 
 priv fn SongsRoom.turned(mut r: SongsRoom, m: screens.film.SongsMsg, here: Here) -> Vec<Act> {
@@ -44,7 +63,7 @@ fn step_to(next: filming.py.Val, here: Here) -> Vec<Act> {
             out
         }
         "practise" | "plan" => [.Go(.Go { mode: "learn", page: "" })],
-        "url" => [.Url(next.text_at("url"))],
+        "url" => browse(next.text_at("url")),
         _ => [.Go(.Go { mode: "learn", page: "studio" })],
     }
 }
@@ -65,12 +84,27 @@ pub fn SongsRoom.hear(mut r: SongsRoom, h: Heard, here: Here) -> Vec<Act> {
             let _ = r.turned(.Do(.SetOpen { open: false }), here)
             return [.Forget { key: "poll" }]
         }
+        .Bytes { key, bytes } if key == r.key() => return r.stream.bytes(bytes),
+        .Pictured { key, image } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                x.covers.retain { c => c.name != key }
+                x.covers.push(screens.film.Picture { name: key.clone(), image })
+                r.page = .Some(move x)
+            }
+            return []
+        }
         .Fired { key: "poll" } => return if r.shown { [.After { key: "poll", ms: 3000 }, hands(here, "songs", [])] } else { [] },
         _ => {}
     }
     let a = told(h) ?? return []
     match a.verb {
-        "songs" => r.turned(.Do(.Read { board: a.v.at("board") ?? .Null, art: [], error: a.error.clone() }), here),
+        "songs" => {
+            let board = a.v.at("board") ?? .Null
+            let out = r.turned(.Do(.Read { board: board.clone(), art: [], error: a.error.clone() }), here)
+            for x in r.covers(board, here) { out.push(x.clone()) }
+            out
+        }
         "queue" => if a.error == "" { [hands(here, "renders", [])] } else { [.Say("Render: ${a.error}")] },
         _ => [],
     }

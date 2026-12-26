@@ -1,4 +1,5 @@
 /// The window's part between Practice's program and the metronome's, without the window: `app/learn.blood`'s `moved` and `clicked`.
+/// A third word, `python`, follows by the Python's rule.
 namespace learning.bench
 
 fn follow() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
@@ -6,6 +7,7 @@ fn follow() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     kept.set("click", .Str("on"))
     kept.set("click_sound", .Str("click"))
     let s = learning.metronome.State.new(kept)
+    s.as_python = std.os.args().contains("python")
     let over: Option<practice.Loop> = .None
     let held = std.bytes.Bytes.new()
     loop {

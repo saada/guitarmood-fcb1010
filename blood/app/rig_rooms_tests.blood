@@ -441,3 +441,94 @@ test "TONE3000's no, and a program that dies, are said on the page, and it can b
     for old in ["connect1", "connect2"] { assert r.hear(line(old, "{\"word\": \"ok\"}"), h).is_empty() }
     assert r.page is .Some(x) && x.s.sign_in is .Code { .. }
 }
+
+test "the doctor's watcher: a preset that doesn't load, a full disk, and the tuner's fix" {
+    let h = here(true)
+    h.engine = "live"
+    h.state = "/s.json"
+    h.router_up = true
+    h.now = 100.0
+    h.desk = .Some(provide { std.sys.Host } { read_desk(Options { board: "golden/applogic/view.json", presets: "golden/applogic/presets.json" })? })
+    let r = BannerRoom {}
+    let _ = r.start(h)
+    second(mut r, mut h, [], true)
+    assert asks(r.hear(.Fired { key: "tick" }, h)).contains("keep watch1: doctor watch /h/.config/TONE3000/TONE3000.log /h")
+    let slow = "{\"interface\": {\"present\": true, \"name\": \"Example USB\", \"known\": false}, \"links\": {\"guitar_in\": true, \"out\": true}, \"capture\": null, \"journal\": null}"
+    let _ = r.hear(line("slow", slow), h)
+    // without a log nothing is said of the preset
+    let _ = r.hear(line("watch1", "{\"log\": false, \"free_gb\": 40.0}"), h)
+    let pc = if h.desk is .Some(d) { presets.pc_of(d.rigs, d.roots[0]) } else { 0 }
+    let _ = r.hear(.Router("event 0,1|pc 0 $pc"), h)
+    for _ in 0..4u64 { second(mut r, mut h, [], true) }
+    assert r.doctor is .Some(a) && a.verdict.top.level != "warn"
+    let _ = r.hear(line("watch1", "{\"log\": true, \"free_gb\": 40.0}"), h)
+    let _ = r.hear(.Router("event 0,1|pc 0 $pc"), h)
+    for _ in 0..4u64 { second(mut r, mut h, [], true) }
+    assert r.doctor is .Some(b) && b.verdict.top.cause == "preset" && b.verdict.top.action == "reload_preset"
+    // its button presses the switch of what plays
+    let desk = std.mem.replace(mut h.desk, .None)
+    let bank: u64 = 0
+    if move desk is .Some(d) {
+        d.rig.scene = ""
+        d.rig.song_sw = .Some(3)
+        bank = d.rig.bank
+        h.desk = .Some(move d)
+    }
+    assert asks(r.on(.Fix { action: "reload_preset" }, h)) == "press $bank 3; after preset sent 1"
+    let _ = r.hear(.Fired { key: "preset sent" }, h)
+    let _ = r.hear(line("watch1", "{\"log\": true, \"loaded\": [\"Made Up\"], \"free_gb\": 2.0}"), h)
+    second(mut r, mut h, [], true)
+    assert r.doctor is .Some(c) && c.verdict.top.cause == "disk"
+    let held = std.mem.replace(mut h.desk, .None)
+    if move held is .Some(d) {
+        d.rig.tuning = true
+        h.desk = .Some(move d)
+    }
+    second(mut r, mut h, [], true)
+    assert r.doctor is .Some(e) && e.verdict.top.cause == "tuner"
+    assert asks(r.on(.Fix { action: "tuner_off" }, h)) == "after tuner off 1; press 99 10"
+}
+
+test "what's busy: a name with brackets in it, and a share of one core" {
+    let a = task_of("7", "7 (web (tab) 1) S 1 1 1 0 -1 0 0 0 0 0 100 20 0 0 20 0 1")
+    assert a is .Some(x) && x.name == "web (tab) 1" && x.ticks == 120
+    let now: Vec<Task> = [Task { pid: "7", name: "web", ticks: 270 }, Task { pid: "8", name: "idle", ticks: 5 }, Task { pid: "9", name: "new", ticks: 900 }]
+    let top = busiest([Task { pid: "7", name: "web", ticks: 120 }, Task { pid: "8", name: "idle", ticks: 5 }], now, 3.0)
+    assert top.len() == 1 && top[0].name == "web" && top[0].pct == 50
+}
+
+test "only a video on YouTube is opened in the browser" {
+    assert asks(browse("https://www.youtube.com/shorts/made-up")) == "run browser: -f xdg-open https://www.youtube.com/shorts/made-up; say Opening it in your browser"
+    for bad in ["", "http://youtube.com/x", "https://youtube.com.example.org/x", "file:///etc/hosts", "https://example.org/youtube.com/"] { assert asks(browse(bad)) == "say That isn't a YouTube address" }
+}
+
+test "Progress: the owner's passes, and older ones scored again only while nobody plays" {
+    let h = here(true)
+    let r = ProgressRoom {}
+    assert asks(r.beside(false, h)) == "after score 30000" && r.beside(false, h).is_empty()
+    assert asks(r.hear(.Shown(true), h)) == "run read: practice /r progress"
+    let one = "{\"summary\": {\"sections\": [], \"days\": [], \"streak\": 1, \"longest\": 2, \"today\": true, \"totals\": {\"passes\": 3, \"minutes\": 2.0, \"days\": 1, \"week_minutes\": 2.0, \"old\": 1, \"rescored\": 0}}, \"guards\": [], \"waiting\": 1, \"current\": \"\"}"
+    let _ = r.hear(line("read", one), h)
+    assert r.missing() == "" && asks(r.hear(.Ended { key: "read", code: 0, err: "" }, h)) == "forget again; after again 2000"
+    // the rig isn't up, then somebody plays
+    assert asks(r.hear(.Fired { key: "score" }, h)) == "after score 120000"
+    h.engine = "live"
+    h.router_up = true
+    let _ = r.beside(true, h)
+    assert asks(r.hear(.Fired { key: "score" }, h)) == "after score 120000"
+    let _ = r.beside(false, h)
+    assert asks(r.hear(.Fired { key: "score" }, h)) == "after score 120000; keep rescore1: practice /r rescore"
+    let _ = r.hear(line("rescore1", "{\"todo\": 1}"), h)
+    assert r.page is .Some(p) && p.data.rescoring == "Scoring 1 older pass again under today's rule…"
+    assert asks(r.beside(true, h)) == "end rescore1"
+    let _ = r.hear(.Ended { key: "rescore1", code: -1, err: "" }, h)
+    assert r.page is .Some(q) && q.data.rescoring == ""
+}
+
+test "an undone install starts the rig again on the checkout as it is now, and only a rig of ours" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/none", "", shell.nav.Facts { pedal: "play" })
+    let e: Answer = .History { id: 0, panel: history.Panel {}, effects: [("restart", "")], error: "" }
+    assert !on(mut s, .Came { answer: e.clone() }).any({ w => w is .Runner { ask: .Rig(_) } })
+    s.here.rig = true
+    assert on(mut s, .Came { answer: e.clone() }).any({ w => w is .Runner { ask: .Rig(.Restart { press: "", pull: true }) } })
+}

@@ -141,7 +141,7 @@ test "made-up practice: two Sections, a pass is scored, the weak bars loop, wait
     let was = false
     for _ in 0..600u64 {
         assert !pretend(mut r, mut h, 0.025).contains("something outside")
-        let now = r.judge is .Some(j) && j.stands()
+        let now = r.judge is .Some(j) && j.stands().is_some()
         if now && !was { stood += 1 }
         if was && !now { went += 1 }
         was = now
