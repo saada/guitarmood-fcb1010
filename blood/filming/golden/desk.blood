@@ -1,0 +1,366 @@
+namespace filming.golden
+
+priv fn logged(mut log: Vec<filming.py.Val>, xs: Vec<filming.py.Val>) { log.push(.List(xs.clone())) }
+
+priv fn at_of(v: filming.py.Val, key: str) -> filming.py.Val { match v.at(key) { .Some(x) => x.clone(), .None => .Null } }
+
+priv fn arg_of(o: filming.py.Val, i: u64) -> filming.py.Val {
+    let xs = list_of(o, "args")
+    if i < xs.len() { xs[i].clone() } else { .Null }
+}
+
+priv fn arg_int(o: filming.py.Val, i: u64) -> i64 { if arg_of(o, i) is .Int(n) { n } else { 0 } }
+
+priv fn arg_num(o: filming.py.Val, i: u64) -> f64 { match arg_of(o, i) { .Num(x) => x, .Int(n) => n.to_f64(), _ => 0.0 } }
+
+priv fn of_screens(f: str, v: filming.py.Val) -> filming.py.Val {
+    match f { "desk.presses" => of_desk(v), "cameras.presses" => of_cameras(v), "songboard.presses" => of_songboard(v), _ => of_film_screen(v) }
+}
+
+// ---------------------------------------------------------------- STUDIO
+
+/// The same song the old code's stand-in gives for an id that isn't in the list.
+priv fn song_or_gone(o: filming.py.Val, id: str) -> filming.py.Val {
+    for s in list_of(o, "songs") { if s.text_at("id") == id { return s.clone() } }
+    let none: filming.py.Val = .Obj([filming.py.pair("guitar", .Null), filming.py.pair("guitar+vocals", .Null)])
+    .Obj([
+        filming.py.pair("id", filming.py.text(id)), filming.py.pair("title", filming.py.text("gone")), filming.py.pair("artist", filming.py.text("Nobody")), filming.py.pair("duration", .Num(10.0)),
+        filming.py.pair("record", filming.py.text("/r/$id.flac")), filming.py.pair("backings", none), filming.py.pair("job", .Null),
+    ])
+}
+
+priv fn suggested_for(id: str) -> filming.py.Val {
+    let known: (i64, i64, i64, str) = if id == "a" { (1, 2, 5, "Glass") } else { (0, 1, 3, "Ünder") }
+    if id == "b" { return .Null }
+    .Obj([filming.py.pair("bank", .Int(known.0)), filming.py.pair("switch", .Int(known.1)), filming.py.pair("pc", .Int(known.2)), filming.py.pair("name", filming.py.text(known.3))])
+}
+
+priv fn ask_of(o: filming.py.Val, song: str) -> filming.py.Val { if song.is_empty() { .Obj([]) } else { filming.desk.ask_val(at_of(o, "ask"), ["one", "é"]) } }
+
+priv fn send_desk(mut s: filming.desk.State, m: filming.desk.Msg, o: filming.py.Val, mut log: Vec<filming.py.Val>) {
+    for d in filming.desk.on(mut s, m) {
+        let next: Vec<filming.desk.Msg> = []
+        match d {
+            .List { song } => next.push(.Listed { songs: if o.truth_at("list_error") { .List([]) } else { at_of(o, "songs") }, sections: at_of(o, "sections"), ask: ask_of(o, song), error: o.text_at("list_error") }),
+            .PickFirst => next.push(.PickFirst),
+            .Select { song } => next.push(.Select { song: song.clone() }),
+            .ReadSong { song } => next.push(.Picked { song: song_or_gone(o, song), sections: at_of(o, "sections"), suggested: suggested_for(song), ask: ask_of(o, song), error: o.text_at("pick_error") }),
+            .LoadWave { song, .. } => {
+                let fail = o.int_at("wave_fail") ?? 0
+                let wave: filming.py.Val = .Obj([filming.py.pair("rate", .Int(20)), filming.py.pair("duration", .Num(5.0)), filming.py.pair("peaks", .List([.Num(0.5)])), filming.py.pair("guitar", .List([]))])
+                next.push(.Waved { song: song.clone(), wave, alone: fail == 1, failed: fail == 2 })
+                let known = false
+                for g in s.gains { if g.song == song { known = true } }
+                if !known && o.num_at("gain") is .Some(db) { next.push(.Gained { song: song.clone(), db }) }
+            },
+            .LoadGrid { song } => next.push(.Gridded { song: song.clone(), grid: at_of(o, "grid"), error: o.text_at("grid_error") }),
+            .AddSong { path } => {
+                logged(mut log, [filming.py.text("add"), filming.py.text(path)])
+                let id = o.text_at("added")
+                let job: filming.py.Val = if o.truth_at("code") { .Obj([filming.py.pair("state", filming.py.text("waiting"))]) } else { .Null }
+                next.push(.Added { song: .Obj([filming.py.pair("id", filming.py.text(id)), filming.py.pair("title", filming.py.text("New é")), filming.py.pair("job", job)]), error: o.text_at("add_error") })
+            },
+            .AddTab { song, path } => {
+                logged(mut log, [filming.py.text("tab"), filming.py.text(song), filming.py.text(path)])
+                next.push(.TabRead { ok: !o.truth_at("code"), out: o.text_at("out"), err: o.text_at("err") })
+            },
+            .QueueBacking { song } => {
+                logged(mut log, [filming.py.text("queue"), filming.py.text(song)])
+                next.push(.Queued { error: o.text_at("queue_error") })
+            },
+            .CancelBacking { song } => logged(mut log, [filming.py.text("cancel"), filming.py.text(song)]),
+            .StopPractice => logged(mut log, [filming.py.text("stop_practice")]),
+            .StopPlaying => {},
+            .Play { record, song, remove, from, to, gain } => {
+                logged(mut log, [filming.py.text("play"), filming.py.text(if remove.is_empty() { record.clone() } else { "/b/$song/$remove" }), .Num(from), .Num(to), .Num(gain)])
+                next.push(.Playing { from, to, error: o.text_at("play_error") })
+            },
+            .Ask { song, part } => {
+                logged(mut log, [filming.py.text("ask"), filming.py.text(song), filming.py.text(part)])
+                next.push(.Asked { part: part.clone(), error: o.text_at("ask_error") })
+            },
+            .CancelAsk { ask } => logged(mut log, [filming.py.text("cancel_ask"), filming.py.text(ask)]),
+            .ReadAsk { song } => next.push(.AskRead { ask: ask_of(o, song) }),
+            .SaveSection { song, edit } => {
+                logged(mut log, [filming.py.text("save"), filming.py.text(song), at_of(edit, "name")])
+                next.push(.Saved { section: at_of(o, "saved"), error: o.text_at("save_error") })
+            },
+            .SetSound { section, sound } => {
+                logged(mut log, [filming.py.text("sound"), filming.py.text(section), .Obj([filming.py.pair("sound", sound.clone())])])
+                next.push(.SoundSet { section: section.clone(), now: at_of(o, "set"), error: o.text_at("sound_error") })
+            },
+            .SetPitch { section, semitones } => {
+                let st: filming.py.Val = match semitones { .Some(n) => .Int(n), .None => .Null }
+                logged(mut log, [filming.py.text("sound"), filming.py.text(section), .Obj([filming.py.pair("pitch_st", st)])])
+                next.push(.SoundSet { section: section.clone(), now: at_of(o, "set"), error: o.text_at("sound_error") })
+            },
+            .DeleteSection { section } => logged(mut log, [filming.py.text("delete"), filming.py.text(section)]),
+            .TellPractice => logged(mut log, [filming.py.text("tell")]),
+            .Say { text } => next.push(.Say { text: text.clone() }),
+        }
+        for n in next { send_desk(mut s, n, o, mut log) }
+    }
+}
+
+priv fn desk_press(o: filming.py.Val) -> filming.desk.Msg {
+    let who = arg_text(o, 0)
+    match o.text_at("op") {
+        "open" => .Open,
+        "close" => .Close,
+        "_refresh" => .Poll,
+        "selectSong" => .Select { song: who },
+        "addSong" => .Drop { url: who, home: "/home/me" },
+        "queueBacking" => .Queue { song: who },
+        "cancelBacking" => .Cancel { song: who },
+        "playRange" => .Play { from: arg_num(o, 0), to: arg_num(o, 1) },
+        "playFrom" => .Play { from: arg_num(o, 0), to: 0.0 },
+        "toggle" => .Toggle,
+        "stop" => .Stop,
+        "setSource" => .Source { name: who },
+        "askClaude" => .Ask { part: who },
+        "cancelAsk" => .CancelAsk,
+        "saveSection" => .Save { edit: arg_of(o, 0) },
+        "setSectionSound" => .SetSound { section: who, sound: match arg_text(o, 1) { "playing" => .Playing { now: at_of(o, "playing") }, "suggested" => .Suggested, _ => .Whatever } },
+        "setSectionPitch" => .SetPitch { section: who, semitones: .Some(arg_int(o, 1)) },
+        "clearSectionPitch" => .SetPitch { section: who, semitones: .None },
+        _ => .Delete { section: who },
+    }
+}
+
+priv fn of_desk(v: filming.py.Val) -> filming.py.Val {
+    let s = filming.desk.State {}
+    let out: Vec<filming.py.Val> = []
+    for o in list_of(v, "ops") {
+        let log: Vec<filming.py.Val> = []
+        send_desk(mut s, desk_press(o), o, mut log)
+        let marks: Vec<filming.py.Val> = []
+        for m in list_of(o, "marks") {
+            let t = if m is .Num(x) { x } else { 0.0 }
+            marks.push(.List([.Num(s.snap(t)), filming.py.text(s.place(t))]))
+        }
+        out.push(.List([.List(log), .List([.List(s.songs.clone()), s.song.clone(), s.wave.clone(), s.play.clone(), s.ask.clone(), s.grid.clone(), filming.py.text(s.message), .Bool(s.polling), .List(marks)])]))
+    }
+    .List(out)
+}
+
+// ---------------------------------------------------------------- CAMERAS
+
+priv fn of_cameras(v: filming.py.Val) -> filming.py.Val {
+    let s = filming.cameras.State {}
+    let out: Vec<filming.py.Val> = []
+    for o in list_of(v, "ops") {
+        let log: Vec<filming.py.Val> = []
+        let first: filming.cameras.Msg = match o.text_at("op") {
+            "open" => .Open { specs: list_of(o, "disk") },
+            "close" => .Close,
+            "addPhone" => .AddPhone,
+            "addUsb" => .AddUsb { device: arg_text(o, 0) },
+            "setField" => .SetField { i: arg_int(o, 0), key: arg_text(o, 1), value: arg_of(o, 2) },
+            "turn" => .Turn { i: arg_int(o, 0) },
+            "remove" => .Remove { i: arg_int(o, 0) },
+            "save" => .Save,
+            _ => .Shot { name: arg_text(o, 0), ok: arg_yes(o, 1), why: arg_text(o, 2), thumb: "" },
+        }
+        let queue: Vec<filming.cameras.Msg> = [first]
+        let i: u64 = 0
+        while i < queue.len() {
+            for d in filming.cameras.on(mut s, queue[i]) {
+                match d {
+                    .FindCameras => {
+                        let lan: Vec<str> = []
+                        for x in list_of(o, "lan") { if x is .Str(t) { lan.push(t.clone()) } }
+                        queue.push(.Found { devices: list_of(o, "found"), lan })
+                    },
+                    .StartPictures => {},
+                    .StopPictures => {},
+                    .WriteAngles { specs } => {
+                        let saved: Vec<filming.py.Val> = []
+                        for x in specs {
+                            let ps = filming.py.fields(x)
+                            filming.py.put(mut ps, "name", filming.py.text(filming.py.lower(x.text_at("name"))))
+                            saved.push(.Obj(ps))
+                        }
+                        queue.push(.Saved { specs: saved, error: o.text_at("save_error") })
+                    },
+                    .ReloadPractice => logged(mut log, [filming.py.text("reload")]),
+                }
+            }
+            i += 1
+        }
+        out.push(.List([.List(log), s.shown()]))
+    }
+    .List(out)
+}
+
+// ---------------------------------------------------------------- PIPELINE
+
+priv fn of_songboard(v: filming.py.Val) -> filming.py.Val {
+    let s = filming.songboard.State {}
+    let every: u64 = 20
+    let out: Vec<filming.py.Val> = []
+    for o in list_of(v, "ops") {
+        let log: Vec<filming.py.Val> = []
+        let first: filming.songboard.Msg = match o.text_at("op") {
+            "refresh" => .Refresh,
+            "setOpen" => .SetOpen { open: arg_yes(o, 0) },
+            "filmIt" => .Film { song: arg_text(o, 0) },
+            _ => .OpenShort { dir: arg_text(o, 0) },
+        }
+        let queue: Vec<filming.songboard.Msg> = [first]
+        let i: u64 = 0
+        while i < queue.len() {
+            for d in filming.songboard.on(mut s, queue[i]) {
+                match d {
+                    .ReadBoard => {
+                        let art: Vec<filming.songboard.Art> = []
+                        for p in filming.py.fields(at_of(o, "art")) {
+                            if p.val is .List(xs) { art.push(filming.songboard.Art { record: p.key.clone(), cover: if xs[0] is .Bool(true) { "file:///c/${p.key}" } else { "" }, tagged: xs[1] is .Bool(true) }) }
+                        }
+                        let counts: filming.py.Val = .Obj([filming.py.pair("songs", .Int(1))])
+                        let board: filming.py.Val = .Obj([filming.py.pair("songs", at_of(o, "board")), filming.py.pair("lanes", .List([])), filming.py.pair("next", .Null), filming.py.pair("counts", counts)])
+                        queue.push(.Read { board, art, error: o.text_at("board_error") })
+                    },
+                    .Look { records } => {
+                        for r in records { logged(mut log, [filming.py.text("look"), filming.py.text(r)]) }
+                        queue.push(.Looked)
+                    },
+                    .EverySeconds { s: n } => every = n,
+                    .FilmIt { song } => logged(mut log, [filming.py.text("film"), filming.py.text(song)]),
+                    .OpenShort { dir } => logged(mut log, [filming.py.text("short"), filming.py.text(dir)]),
+                }
+            }
+            i += 1
+        }
+        let tried = s.tried.clone()
+        tried.sort()
+        out.push(.List([.List(log), .List([s.data.clone(), filming.songboard.brief(s.data, 2), filming.py.text(s.message), .Int(every.to_i64()), filming.py.texts(tried)])]))
+    }
+    .List(out)
+}
+
+// ---------------------------------------------------------------- FILM IT
+
+@derive(std.Json)
+struct Around {
+    clock: f64
+    wall: f64
+    rig: bool
+    take_state: str
+    take_n: i64
+    plan_running: bool
+    drops: Vec<filming.preflight.Drop>
+    load: Option<i64> = .None
+    remote: bool
+    phones: u64
+    tuning: Vec<str>
+}
+
+@derive(std.Json)
+struct Read {
+    section: bool
+    section_error: str
+    specs_error: str
+    ok: bool
+    luma: f64
+    free: Option<f64> = .None
+    di: Option<filming.preflight.Input> = .None
+    ms: i64
+}
+
+priv fn library_of(o: filming.py.Val) -> Vec<filming.filmdesk.Section> {
+    let out: Vec<filming.filmdesk.Section> = []
+    for x in list_of(o, "library") {
+        let long = (x.num_at("end") ?? 0.0) - (x.num_at("first_note") ?? 0.0)
+        out.push(filming.filmdesk.Section { id: x.text_at("id"), name: x.text_at("name"), record: x.text_at("record"), seconds: filming.py.round_to(long, 1), keeper: x.truth_at("keeper") })
+    }
+    out
+}
+
+priv fn readings(o: filming.py.Val, id: str) -> filming.filmdesk.Readings fails { std.json.Bad } {
+    let v = at_of(o, "read")
+    let text = filming.py.dumps(v)
+    let r = std.json.Cursor.new(std.bytes.of_str(text)).decode<Read>()?
+    let specs = list_of(v, "specs")
+    let shots: Vec<filming.filmdesk.Shot> = []
+    if !specs.is_empty() { shots.push(filming.filmdesk.Shot { name: specs[0].text_at("name"), picture: filming.preflight.Picture { ok: r.ok, why: if r.ok { "" } else { "busy" }, luma: .Some(r.luma) } }) }
+    let known: (str, f64, f64) = match id { "s1" => ("Night solo", 40.0, 44.0), "s2" => ("Night é", 88.0, 90.0), _ => ("Odd", 30.0, 30.0) }
+    filming.filmdesk.Readings {
+        id: id.clone(), section: if r.section { .Some(known) } else { .None }, error: r.section_error, specs, specs_error: r.specs_error, shots, free: r.free, di: r.di, ms: r.ms,
+    }
+}
+
+priv fn of_film_screen(v: filming.py.Val) -> filming.py.Val {
+    let s = filming.filmdesk.State {}
+    let pending: Vec<str> = []
+    let out: Vec<filming.py.Val> = []
+    for o in list_of(v, "ops") {
+        let text = filming.py.dumps(o)
+        let a = std.json.Cursor.new(std.bytes.of_str(text)).decode<Around>() catch { std.json.Bad { .. } => return filming.py.text("its input couldn't be read") }
+        let w = filming.filmdesk.World {
+            clock: a.clock, wall: a.wall, rig: a.rig, take_state: a.take_state, take_n: a.take_n, plan_running: a.plan_running, session: at_of(o, "session"), tuning: a.tuning, drops: a.drops, load: a.load, remote: a.remote, phones: a.phones,
+        }
+        let log: Vec<filming.py.Val> = []
+        let said: filming.py.Val = .Null
+        let who = arg_text(o, 0)
+        let queue: Vec<filming.filmdesk.Msg> = []
+        let op = o.text_at("op")
+        match op {
+            "filmIt" => queue.push(.FilmSong { song: who.clone(), record: o.text_at("song_record"), library: library_of(o) }),
+            "filmSection" => queue.push(.FilmSection { section: who.clone(), current: o.text_at("current"), library: library_of(o) }),
+            "choose" => queue.push(.Choose { section: who.clone(), library: library_of(o) }),
+            "close" => queue.push(.Close),
+            "check" => queue.push(.Check),
+            "_tick_check" => queue.push(.Recheck),
+            "start" => queue.push(.Start),
+            "stop" => queue.push(.Stop),
+            "next" => queue.push(.Next),
+            "_tick" => queue.push(.Tick),
+            "handoff" => queue.push(.HandOff),
+            "tuner_reading" => {
+                let r = arg_of(o, 0)
+                queue.push(.Heard { reading: filming.preflight.Reading { live: r.truth_at("live"), pitched: r.truth_at("pitched"), string: r.int_at("string"), cents: r.num_at("stringCents") }, level: r.num_at("level_db"), error: r.truth_at("error") })
+            },
+            "act" => match filming.filmdesk.act(s, who, w, library_of(o), o.text_at("current")) {
+                .Ok(m) => queue.push(m),
+                .Err(e) => said = .Obj([filming.py.pair("ok", .Bool(false)), filming.py.pair("error", filming.py.text(e))]),
+            },
+            _ => if !pending.is_empty() {
+                let id = pending[0].clone()
+                pending = pending.slice(1, pending.len()).clone()
+                let r = readings(o, id) catch { std.json.Bad { .. } => return filming.py.text("its readings couldn't be read") }
+                queue.push(.Checked { readings: r })
+            },
+        }
+        let i: u64 = 0
+        while i < queue.len() {
+            for d in filming.filmdesk.on(mut s, queue[i], w) {
+                match d {
+                    .Preflight { section } => pending.push(section.clone()),
+                    .StartTuner => {
+                        logged(mut log, [filming.py.text("tuner on")])
+                        if o.truth_at("tuner_error") { queue.push(.TunerFailed { error: o.text_at("tuner_error") }) }
+                    },
+                    .StopTuner => logged(mut log, [filming.py.text("tuner off")]),
+                    .Tell { film } => logged(mut log, [filming.py.text("tell"), filming.py.text(film)]),
+                    .ReadLast => queue.push(.LastRead { status: at_of(o, "last") }),
+                    .SaveFraming { dir } => logged(mut log, [filming.py.text("framing"), filming.py.text(dir)]),
+                    .KeeperReady { dir, section } => logged(mut log, [filming.py.text("ready"), filming.py.text(dir), filming.py.text(section)]),
+                }
+            }
+            i += 1
+        }
+        if op == "act" && said is .Null {
+            let trouble = if who == "start" { s.message.clone() } else { "" }
+            said = .Obj([filming.py.pair("ok", .Bool(trouble.is_empty())), filming.py.pair("error", filming.py.text(trouble))])
+        }
+        let shown: filming.py.Val = .Obj([
+            filming.py.pair("open", .Bool(s.open)), filming.py.pair("song", filming.py.text(s.song)), filming.py.pair("section", filming.py.text(s.section)), filming.py.pair("name", filming.py.text(s.name)), filming.py.pair("checking", .Bool(s.checking)),
+            filming.py.pair("message", filming.py.text(s.message)), filming.py.pair("handoff_in", match s.handoff_in { .Some(n) => filming.py.Val.Int(n), .None => filming.py.Val.Null }),
+            filming.py.pair("checked_ms", match s.checked_ms { .Some(n) => filming.py.Val.Int(n), .None => filming.py.Val.Null }), filming.py.pair("view", filming.py.text(s.view)), filming.py.pair("verdict", s.verdict()), filming.py.pair("session", s.session.clone()),
+        ])
+        out.push(.List([.List(log), .List([
+            shown, .List(s.checks.map { c => c.to_val() }), s.brief(), .Bool(s.rechecking), .Int(if s.quick { 500 } else { 2000 }), filming.py.text(s.armed), .Bool(s.listening), said,
+        ])]))
+    }
+    .List(out)
+}
