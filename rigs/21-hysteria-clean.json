@@ -11,13 +11,7 @@
     "https://songbpm.com/@def-leppard/hysteria",
     "https://www.tone3000.com/tones/30352"
   ],
-  "chorus": {
-    "rate_hz": 0.8,
-    "depth_ms": 3.0,
-    "mix": 0.4,
-    "note": "Estimate: the Rock-Box had a chorus button but its settings are undocumented (and the CE-2 claim is weak), so a light, slightly quicker shimmer than the JC-120, 40 % wet."
-  },
-  "notes": "Amp = Slammin MXR/Rockman X100, Clean 1 at half input (cab-simulated, so the cab slot is empty), standing in for the Rock-Box. Voicing single-coil (Savage's Telecaster) as pre-model EQ since experiments D29; it replaced the post-capture tone.csv curve. The echo is ON: 421 ms (dotted eighth at 107 BPM), low mix, with a 480L Large Plate in the same block (SW9 DELAY switches both). The chorus is the DAW chorus on SW7 (0.8 Hz / 3 ms / 40 %, an estimate). Spread wobble 0.15 for width and Align wobble 0.25 for the stacked parts. SW8 BOOST = TS9 clean push (not on the record). Research: the 80s-tones.md shortlist, section F (captures and model ids checked with `tone3000.py models`). Levels: tone.csv out_db -11.3 dB puts it at -16.1 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed.",
+  "notes": "Amp = Slammin MXR/Rockman X100, Clean 1 at half input (cab-simulated, so the cab slot is empty), standing in for the Rock-Box. Voicing single-coil (Savage's Telecaster) as pre-model EQ since experiments D29; it replaced the post-capture tone.csv curve. The echo is ON: 421 ms (dotted eighth at 107 BPM), low mix, with a 480L Large Plate in the same block (SW9 DELAY switches both). The chorus is the DAW chorus on SW7 (0.8 Hz / 3 ms / 40 %, an estimate). Spread wobble 0.15 for width and Align wobble 0.25 for the stacked parts. SW8 BOOST = TS9 clean push (not on the record). Research: the 80s-tones.md shortlist, section F (captures and model ids checked with `tone3000.py models`). Levels: tone.csv out_db -11.3 dB puts it at -16.1 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "single-coil",
   "left": [
     {
@@ -39,35 +33,38 @@
       "model_id": 413451,
       "enabled": true,
       "label": "MXR X100 Rockman, Clean 1 half (Rock-Box stand-in)"
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 421,
-      "feedback": 0.25,
-      "cutoff_hz": 6000.0,
-      "mix": 0.18,
-      "enabled": true,
-      "label": "Dotted-eighth delay 421 ms (107 BPM) + 480L plate",
-      "reverb": {
-        "tone_id": 88464,
-        "model_id": 745821,
-        "trim_seconds": 2.0,
-        "level_db": -8.0
-      }
     }
   ],
-  "params": {
-    "spreadEnabled": 1.0,
-    "spreadWobbleEnabled": 1.0,
-    "spreadWobble": 0.15,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.25
+  "fx": {
+    "mod": {
+      "mode": "ce2",
+      "rate_hz": 0.8,
+      "mix": 0.4,
+      "width": 1.0
+    },
+    "delay": {
+      "time": 421,
+      "feedback": 0.25,
+      "db": -11.9,
+      "low_cut_hz": 150,
+      "high_cut_hz": 7000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745821,
+        "seconds": 2.0
+      },
+      "db": -12.2
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "The Rockman's stereo chorus with its echo (documented for the unit): one modulator instead of three."
   },
   "record": {
     "guitar": "Telecaster (Rick Savage)",
