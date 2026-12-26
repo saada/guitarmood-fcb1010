@@ -44,8 +44,9 @@ On 127.0.0.1, with made-up data. From `blood/`, with `PYTHONPATH=..:../guitarmoo
 ```
 blood test remote
 blood build remote.app.main -o remote/app/phone-server
-python remote/side/compare.py       the same bytes to the old server and this one
+python remote/side/compare.py       the same bytes to the old server and this one (a minute or more: this one takes 60 requests a second)
 python remote/side/limits.py        silence, crowds and GuitarMood's end (35 s)
+python remote/side/attack.py        everything a stranger, another site or a phone gone wild may try (40 s)
 python remote/side/pairing.py       one-use codes, also in a headless Chromium when there is one (15 s)
 cd ../guitarmood && PYTHONPATH=..:src:../blood/remote/side python -m pytest -p blood_server tests/test_remote.py
 ```
@@ -57,6 +58,12 @@ The last one puts this server under GuitarMood's own tests of the phone page.
 - A refused POST's body is thrown away. The old server reads it as the next request.
 - A header line without a name is a 400. The old server drops the lines from there on.
 - 64 connections at most, and 30 s to finish a request. The old server starts a thread for each and waits forever.
+- It answers only to its own address and its own page (`Host`, `Origin`). Another site open on the phone could otherwise press with the
+  phone's cookie. The old server needs its token in every address, so there another site gets nowhere without it.
+- 60 connections and requests a second after a burst of 120, 10 actions a second after 20, and 4 Takes looked up at a time. The rest waits
+  or is told to. The program runs at the lowest priority.
+- A phone has 4 open pages at most, and one that takes nothing for a minute is let go.
+- The page's own script is the only one that may run, by its hash, and no other site can show the page in a frame.
 
 ## Weak spots in both
 
@@ -65,4 +72,5 @@ None lets anyone in without the token or a cookie.
 - The page is plain HTTP. Whoever can listen in on the network can read the token, which works until OFF, or copy a cookie, which ends.
 - `GUITARMOOD_REMOTE_TOKEN` takes any token, also a short one. It's meant for benches.
 - When ffmpeg fails, the phone gets its message, which can name files on the laptop.
-- The page's policy allows inline scripts, so the page's own escaping is all that stops a song's name from running as code.
+- In the old server only: the page's policy allows inline scripts, so the page's own escaping is all that stops a song's name from running
+  as code. The page escapes every name (attack.py, in a real browser).

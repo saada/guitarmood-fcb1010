@@ -16,6 +16,10 @@ pub enum FilmingMsg {
     OpenStudio
     /// The rig may close, and the renders run.
     DoneForToday
+    /// Practice's Record: one Take of this Section, or, while there is one, the end of it, kept.
+    Record { section: str }
+    /// That Take goes to the trash.
+    Discard
 }
 
 /// What the app does.
@@ -31,6 +35,8 @@ pub fn Filming.on(mut s: Filming, m: FilmingMsg, w: filming.filmdesk.World) -> V
     match m {
         .Do(x) => filming.filmdesk.on(mut s.desk, x, w).map { d => FilmingDo.Desk(d.clone()) },
         .OpenStudio => [.OpenStudio],
+        // the app's own
+        .Record { .. } | .Discard => [],
         .OpenTakes => [.OpenTakes { section: s.desk.section.clone() }],
         .OpenCameras => [.OpenCameras],
         .DoneForToday => [.DoneForToday],

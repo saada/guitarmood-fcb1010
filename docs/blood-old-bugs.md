@@ -193,6 +193,10 @@ The slow return after a dropout is the one that's left in Python.
 
 - **The phone page shows a folder of the laptop** (`remote.py`, the state's `text`). Without a Section, Practice says "no Section yet
   (/home/…/section.json)", and the phone gets it whole. **The Blood window leaves the file out**, on the phone and on its own screen.
+- **The phone page takes all that's sent to it** (`remote.py`; `blood/remote/side/attack.py` has the attacks). 300 half-sent requests are 300
+  threads that never end, and one phone got 26,000 actions through in 2 seconds, each a job for the window. Its link opens for any phone until
+  OFF, so whoever sees it once is in. It answers under any name, which alone lets nobody in without the token. **The Blood server** has
+  limits for each, a code for one use, and answers only to its own address and page.
 
 ## `rig-host`, the Rust rigd
 

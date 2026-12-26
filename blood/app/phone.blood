@@ -38,6 +38,7 @@ pub struct PhoneRoom {
     /// What was last read: Practice's words, and how many Takes were changed.
     said: str = ""
     changes: u64 = 0
+    ones: u64 = 0
     tone_until: f64 = 0.0
 }
 
@@ -86,12 +87,14 @@ priv struct PhoneBank { n: u64, title: str, name: str, sw: Vec<PhoneSwitch> }
 priv struct PhonePlay { bank: u64, title: str, name: str, playing: str, facts: Vec<str>, switches: Vec<applogic.rig.Cell>, banks: Vec<PhoneBank> }
 @derive(std.Json)
 priv struct PhoneMix { ok: bool = false, on: bool = false, why: str = "", custom: bool = false, parts: Vec<learning.panel.Fader> = [] }
-/// `take` stays empty: in Blood a Take is recorded in Film. The film, tone, Takes, songs and colors come after these.
+@derive(std.Json)
+priv struct PhoneTaken { n: i64, state: str, name: str }
+/// The film, tone, Takes, songs and colors come after these.
 @derive(std.Json)
 priv struct PhoneState {
     live: bool, engine: str, on: bool, sections: Vec<PhoneSection>, current: str, name: str, hear: str, text: str
     coach: Option<PhoneCoach>, plan: Option<PhonePlan>, mix: PhoneMix, play: Option<PhonePlay>
-    take: Option<str> = .None
+    take: Option<PhoneTaken> = .None
 }
 
 priv fn pass_of(p: learning.coach.Done) -> PhonePass {
@@ -138,7 +141,9 @@ priv fn play_of(here: Here) -> Option<PhonePlay> {
 priv fn txt(s: str) -> filming.py.Val { filming.py.text(s) }
 
 /// The words for the sound that plays, as Tone has them.
-priv fn tone_of(s: applogic.tone_screen.State) -> filming.py.Val {
+priv fn tone_of(s: applogic.tone_screen.State, turned: Vec<TonedBefore>, now: f64) -> filming.py.Val {
+    let changes: Vec<filming.py.Val> = []
+    for x in turned { if changes.len() < 6 { changes.push(.Obj([filming.py.pair("title", txt(x.title)), filming.py.pair("ago", txt(window.ago(x.t, now))), filming.py.pair("undone", .Bool(x.undone))])) } }
     let words: Vec<filming.py.Val> = []
     for w in s.words { words.push(.Obj([filming.py.pair("word", txt(w.word)), filming.py.pair("does", txt(w.does)), filming.py.pair("ok", .Bool(w.ok)), filming.py.pair("reason", txt(w.reason))])) }
     let last = s.last.clone() ?? applogic.tone_screen.Heard { word: "" }
@@ -147,7 +152,7 @@ priv fn tone_of(s: applogic.tone_screen.State) -> filming.py.Val {
         filming.py.pair("error", txt(s.error)), filming.py.pair("shipped", if s.shipped is .Some(x) { .Bool(x) } else { .Null }), filming.py.pair("canUndo", .Bool(s.can_undo())),
         filming.py.pair("ab", .Obj([filming.py.pair("ok", .Bool(s.has_a())), filming.py.pair("on", txt(s.side.name()))])), filming.py.pair("words", .List(words)),
         filming.py.pair("last", .Obj([filming.py.pair("word", txt(last.word)), filming.py.pair("say", txt(last.say)), filming.py.pair("heardS", if last.ms is .Some(ms) { .Num(filming.py.round_to(ms / 1000.0, 1)) } else { .Null }), filming.py.pair("diff", filming.py.texts(last.diff))])),
-        filming.py.pair("changes", .List([])),
+        filming.py.pair("changes", .List(changes)),
     ])
 }
 
@@ -171,14 +176,14 @@ priv fn colors_of(c: drawing.Palette) -> str {
 
 /// The whole state, without its number.
 fn phone_state(r: Rooms, takes: str, songs: str, here: Here) -> str {
-    let body = practice_state(r.learn, here)
+    let body = practice_state(r.learn, r.filming.one, here)
     let film = if r.filming.page is .Some(p) { filming.py.dumps(p.desk.brief()) } else { "null" }
-    let tone = if r.tone.page is .Some(s) { filming.py.dumps(tone_of(s)) } else { "null" }
+    let tone = if r.tone.page is .Some(s) { filming.py.dumps(tone_of(s, r.tone.changes, here.wall_ns.to_f64() / 1.0e9)) } else { "null" }
     let colors = if here.theme is .Some(t) { colors_of(t.c) } else { "{}" }
     "${body[0..body.len() - 1]},\"film\":$film,\"tone\":$tone,\"takes\":$takes,\"songs\":$songs,\"colors\":$colors}"
 }
 
-priv fn practice_state(learn: LearnRoom, here: Here) -> str {
+priv fn practice_state(learn: LearnRoom, one: OneTake, here: Here) -> str {
     let s = PhoneState { live: here.rig && here.engine == "live", engine: here.engine.clone(), on: learn.on, sections: [], current: "", name: "", hear: "song", text: learn.said.clone(), coach: .None, plan: .None, mix: PhoneMix {}, play: play_of(here) }
     if learn.look is .Some(l) {
         for x in l.sections { s.sections.push(PhoneSection { id: x.id.clone(), name: x.name.clone(), seconds: 0.0, backing: true }) }
@@ -189,6 +194,7 @@ priv fn practice_state(learn: LearnRoom, here: Here) -> str {
         if l.plan is .Some(p) { s.plan = .Some(plan_of(p)) }
         if l.mixer is .Some(m) { s.mix = PhoneMix { ok: m.ok, on: m.on, why: m.why.clone(), custom: m.custom, parts: m.parts.clone() } }
     }
+    if one.state != "" { s.take = .Some(PhoneTaken { n: one.n, state: one.state.clone(), name: one.name.clone() }) }
     std.json.encode(s)
 }
 
@@ -229,8 +235,16 @@ fn phone_act(action: str, arg: str, r: Rooms, dirs: Vec<PhoneTake>, here: Here) 
     match action {
         "practice" => one(if r.learn.on { "stop" } else { "play" }, ""),
         "slower" | "faster" | "next" | "drill" => one(action, ""),
-        // LEARN has no record button here: Film records, with or without a camera
-        "record" | "discard" => no("Takes are recorded in Film: open Film on the phone"),
+        // Film's program records it, so a phone and a session can't both. The song that plays stops first, as today
+        "record" => {
+            let current = if r.learn.look is .Some(l) { l.current.clone() } else { "" }
+            let why = r.filming.no_take(current)
+            if why != "" { return no(why) }
+            let out: Vec<Act> = if r.learn.on && r.filming.one.state == "" { [.Shorts { action: "stop", arg: "" }] } else { [] }
+            out.push(.As(.Filming { m: .Record { section: current } }))
+            done(move out)
+        }
+        "discard" => if r.filming.one.state == "recording" || r.filming.one.state == "pending" { done([.As(.Filming { m: .Discard })]) } else { no("No Take to discard") },
         "select" => {
             if r.learn.look is .Some(l) { for x in l.sections { if x.id == arg { return one("select", arg) } } }
             no("no such Section")
@@ -356,14 +370,15 @@ priv fn PhoneRoom.start(mut r: PhoneRoom, host: str, here: Here) -> Vec<Act> {
     r.turn += 1
     r.port = ""
     r.version = 0
-    [.Keep { key: r.key(), argv: [here.me.clone(), "phone", host.clone(), "0", "${here.repo}/guitarmood/src/guitarmood/remote.html"], how: runner.How {} }]
+    [.Keep { key: r.key(), argv: [here.me.clone(), "phone", host.clone(), "0", "${here.repo}/guitarmood/src/guitarmood/remote.html"], how: runner.How { quiet: true } }]
 }
 
 /// What the phones see that no screen reads for them: Takes after a change, and the songs now and then.
 priv fn PhoneRoom.reads(mut r: PhoneRoom, all: Rooms, here: Here) -> Vec<Act> {
     let out: Vec<Act> = []
-    if r.changes != all.takes.changes || r.said != all.learn.said {
+    if r.changes != all.takes.changes || r.ones != all.filming.ones || r.said != all.learn.said {
         r.changes = all.takes.changes
+        r.ones = all.filming.ones
         r.said = all.learn.said.clone()
         out.push(hands(here, "phone", []))
     }
