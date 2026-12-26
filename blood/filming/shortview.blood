@@ -1,0 +1,167 @@
+/// What the TAKES screen shows of a Take, and the SHORT preview of one: read from its folder.
+namespace filming.shortview
+
+const RULE: i64 = 2
+
+/// A file as the screen loads it: its time is in it, so a new picture replaces the old one. "" when there's none.
+priv fn url(path: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() { return "" }
+    match filming.board.modified(path) { .Some(t) => "file://$path?${t / 1000000000}", .None => "" }
+}
+
+priv fn or_val(v: filming.py.Val, key: str, move other: filming.py.Val) -> filming.py.Val { if v.truth_at(key) { v.at(key) ?? .Null } else { other } }
+
+priv fn get(v: filming.py.Val, key: str, move other: filming.py.Val) -> filming.py.Val { match v.at(key) { .Some(x) => x.clone(), .None => other } }
+
+priv fn list_at(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+priv fn part_of(v: filming.py.Val, key: str) -> filming.py.Val { if v.at(key) is .Some(.Obj(ps)) { .Obj(ps.clone()) } else { .Obj([]) } }
+
+/// The saved check, marked stale when the Short was rendered again after it or the rules changed.
+pub fn load_qc(dir: str) -> Option<filming.py.Val> needs { std.sys.Fs } {
+    let q = filming.files.read_json("$dir/qc.json")?
+    if !(q is .Obj(_)) { return .None }
+    let rendered = (filming.files.read_json("$dir/short.json") ?? .Null).text_at("rendered")
+    let before = q.text_at("rendered")
+    let ps = filming.py.fields(q)
+    filming.py.put(mut ps, "stale", .Bool(q.int_at("rule") != .Some(RULE) || (!rendered.is_empty() && !before.is_empty() && before != rendered)))
+    .Some(.Obj(ps))
+}
+
+priv fn summary(q: filming.py.Val) -> str {
+    let problems: Vec<str> = []
+    for p in list_at(q, "problems") { if p is .Str(s) { problems.push(s.clone()) } }
+    filming.qc.summary(q.truth_at("ok"), list_at(q, "warnings").len(), problems)
+}
+
+/// A verdict for a row, and for the phone.
+pub fn qc_brief(q: Option<filming.py.Val>) -> filming.py.Val {
+    let told: (str, str) = match q {
+        .None => ("none", "not checked"),
+        .Some(v) => if v.truth_at("stale") { ("stale", "checked before the last render: CHECK again") } else { (if !v.truth_at("ok") { "fail" } else if v.truth_at("warnings") { "warn" } else { "ok" }, summary(v)) },
+    }
+    .Obj([filming.py.pair("state", filming.py.text(told.0)), filming.py.pair("line", filming.py.text(told.1))])
+}
+
+priv fn job_view(j: filming.py.Val) -> Vec<filming.py.Pair> {
+    [filming.py.pair("state", get(j, "state", filming.py.text(""))), filming.py.pair("progress", or_val(j, "progress", .Int(0))), filming.py.pair("note", or_val(j, "note", filming.py.text("")))]
+}
+
+/// One Take as a row. `t` is the Take as `render.takes` finds it.
+pub fn describe(t: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } {
+    let dir = t.text_at("dir")
+    let yt = filming.files.read_json("$dir/youtube.json") ?? .Null
+    let angles: Vec<str> = []
+    for p in filming.py.fields(part_of(t, "angles")) { if part_of(t, "angles").truth_at(p.key) { angles.push(p.key.clone()) } }
+    for d in list_at(t, "dropped") { if d is .Str(s) && !angles.any({ a => a == s }) { angles.push(s.clone()) } }
+    angles.sort()
+    let warnings = list_at(part_of(t, "report"), "warnings")
+    if warnings.len() > 3 { warnings = warnings.slice(0, 3).clone() }
+    let up: filming.py.Val = .Null
+    if is_full(yt) {
+        up = .Obj([filming.py.pair("url", get(yt, "url", filming.py.text(""))), filming.py.pair("privacy", get(yt, "privacy", filming.py.text("private"))), filming.py.pair("comment", .Bool(yt.truth_at("comment_id"))), filming.py.pair("thumbnail", .Bool(yt.truth_at("thumbnail")))])
+    }
+    .Obj([
+        filming.py.pair("dir", filming.py.text(dir)), filming.py.pair("name", get(t, "name", filming.py.text(""))), filming.py.pair("section", get(t, "section", filming.py.text(""))), filming.py.pair("take", or_val(t, "take", .Int(0))),
+        filming.py.pair("recorded", or_val(t, "recorded", filming.py.text(std.path.file_name(dir) ?? dir))), filming.py.pair("seconds", or_val(t, "seconds", .Int(0))), filming.py.pair("keeper", .Bool(t.truth_at("is_current_keeper"))), filming.py.pair("kept", .Bool(t.truth_at("keeper"))),
+        filming.py.pair("angles", filming.py.texts(angles)), filming.py.pair("dropped", .List(list_at(t, "dropped"))), filming.py.pair("short", or_val(t, "short", filming.py.text(""))), filming.py.pair("thumb", filming.py.text(url(t.text_at("thumb")))),
+        filming.py.pair("preview", .Bool(filming.board.modified("$dir/preview.wav") is .Some(_))), filming.py.pair("job", if t.truth_at("job") { .Obj(job_view(part_of(t, "job"))) } else { .Null }), filming.py.pair("warnings", .List(warnings)),
+        filming.py.pair("qc", if t.truth_at("short") { qc_brief(load_qc(dir)) } else { .Null }), filming.py.pair("youtube", up),
+    ])
+}
+
+priv fn is_full(v: filming.py.Val) -> bool { !filming.py.fields(v).is_empty() }
+
+/// `str(v)` of a check's value.
+priv fn said(v: filming.py.Val) -> str {
+    match v { .Null => "", .Bool(b) => if b { "True" } else { "False" }, .Str(s) => s.clone(), .Num(x) => filming.py.repr(x), _ => filming.py.dumps(v) }
+}
+
+/// `json.dumps(v)` as it is by default: a space after each comma and colon, and ASCII alone.
+priv fn spaced(v: filming.py.Val) -> str {
+    match v {
+        .List(xs) => "[${std.text.join(xs.map({ x => spaced(x) }), ", ")}]",
+        .Obj(ps) => "{${std.text.join(ps.map({ p => "${filming.py.pretty(filming.py.text(p.key))}: ${spaced(p.val)}" }), ", ")}}",
+        _ => filming.py.pretty(v),
+    }
+}
+
+priv fn check_view(c: filming.py.Val) -> filming.py.Val {
+    let out: Vec<filming.py.Pair> = []
+    for k in ["id", "label", "level", "detail", "fix", "fix_kind", "angle", "at"] { out.push(filming.py.pair(k, get(c, k, .Null))) }
+    out.push(filming.py.pair("value", filming.py.text(said(get(c, "value", .Null)))))
+    out.push(filming.py.pair("button", or_val(c, "button", filming.py.text(""))))
+    out.push(filming.py.pair("set", filming.py.text(if c.truth_at("set") { spaced(get(c, "set", .Null)) } else { "" })))
+    .Obj(out)
+}
+
+/// The SHORT preview of one Take: the Short, its shots, its check, and what it uploads as. `job` is its render's and
+/// `tags` the Record's. A take.json that can't be read is `Broken`, by name.
+pub fn short_view(dir: str, job: Option<filming.py.Val>, tags: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } fails { filming.files.Broken } {
+    let info = filming.files.read_object("$dir/take.json")?
+    let s = part_of(info, "section")
+    let has = filming.board.modified("$dir/short.mp4") is .Some(_)
+    let q: Option<filming.py.Val> = if has { load_qc(dir) } else { .None }
+    let yt = filming.files.read_json("$dir/youtube.json") ?? .Null
+    let edits = filming.files.read_json("$dir/upload.json") ?? .Null
+    let named = s.at("name") is .Some(_)
+    let filled = if named { filming.youtube.fill(s, tags, edits) } else { (filming.youtube.Meta {}, "$dir/take.json: no Section in it") }
+    let angles: Vec<filming.py.Val> = []
+    for p in filming.py.fields(part_of(info, "angles")) { if part_of(info, "angles").truth_at(p.key) { angles.push(filming.py.text(p.key)) } }
+    let shots: Vec<filming.py.Val> = []
+    let checks: Vec<filming.py.Val> = []
+    if q is .Some(v) {
+        for x in list_at(v, "shots") {
+            let frame = if x.truth_at("frame") { url("$dir/${x.text_at("frame")}") } else { "" }
+            shots.push(.Obj([filming.py.pair("start", get(x, "start", .Null)), filming.py.pair("end", get(x, "end", .Null)), filming.py.pair("angle", get(x, "angle", .Null)), filming.py.pair("frame", filming.py.text(frame))]))
+        }
+        for c in list_at(v, "checks") { checks.push(check_view(c)) }
+    }
+    let report: filming.py.Val = if has { filming.files.read_json("$dir/short.json") ?? .Null } else { .Null }
+    let cut = part_of(report, "cut")
+    let hook = part_of(cut, "hook")
+    let asked = part_of(info, "short")
+    let kind = asked.text_at("cut")
+    let tab = match asked.at("tab") { .Some(.Bool(false)) => false, .Some(.Int(0)) => false, .Some(.Str(t)) => t != "off", _ => true }
+    let options: filming.py.Val = .Obj([
+        filming.py.pair("cut", filming.py.text(if kind == "plain" { "plain" } else { "hook" })), filming.py.pair("tab", .Bool(tab)), filming.py.pair("cuts", .Bool(asked.truth_at("cuts"))), filming.py.pair("hook_rank", .Int(asked.int_at("hook_rank") ?? 0)),
+    ])
+    let made: filming.py.Val = .Obj([
+        filming.py.pair("kind", get(cut, "kind", filming.py.text(if is_full(report) { "plain" } else { "" }))),
+        filming.py.pair("hook", filming.py.text(if is_full(hook) { "${filming.py.fx(hook.num_at("start") ?? 0.0, 1)}-${filming.py.fx(hook.num_at("end") ?? 0.0, 1)} s" } else { "" })),
+        filming.py.pair("tab", .Bool(report.truth_at("tab"))), filming.py.pair("encoder", get(part_of(report, "encoder"), "kind", filming.py.text(""))),
+    ])
+    let tests: filming.py.Val = .Null
+    let tc = filming.files.read_json("$dir/cuts/cuts.json") ?? .Null
+    if is_full(tc) {
+        let out: Vec<filming.py.Val> = []
+        for c in list_at(tc, "cuts") {
+            if filming.board.modified(c.text_at("file")) is .None { continue }
+            out.push(.Obj([filming.py.pair("name", get(c, "name", .Null)), filming.py.pair("file", get(c, "file", .Null)), filming.py.pair("thumb", filming.py.text(url(c.text_at("thumb")))), filming.py.pair("seconds", or_val(c, "duration", .Int(0)))]))
+        }
+        tests = .Obj([filming.py.pair("cuts", .List(out)), filming.py.pair("titles", .List(list_at(tc, "titles")))])
+    }
+    let work: filming.py.Val = .Null
+    if job is .Some(j) {
+        let ps = job_view(j)
+        ps.push(filming.py.pair("error", filming.py.text(filming.py.last_chars(j.text_at("error"), 300))))
+        work = .Obj(ps)
+    }
+    let verdict: filming.py.Val = .Null
+    if q is .Some(v) {
+        let passed: i64 = 0
+        for c in checks { if c.text_at("level") == "ok" { passed += 1 } }
+        verdict = .Obj([
+            filming.py.pair("ok", .Bool(v.truth_at("ok"))), filming.py.pair("stale", .Bool(v.truth_at("stale"))), filming.py.pair("checked", get(v, "checked", filming.py.text(""))), filming.py.pair("problems", .List(list_at(v, "problems"))), filming.py.pair("warnings", .List(list_at(v, "warnings"))),
+            filming.py.pair("summary", filming.py.text(summary(v))), filming.py.pair("checks", .List(checks)), filming.py.pair("passed", .Int(passed)),
+        ])
+    }
+    let up: filming.py.Val = if is_full(yt) { .Obj([filming.py.pair("url", get(yt, "url", filming.py.text(""))), filming.py.pair("privacy", get(yt, "privacy", filming.py.text("private")))]) } else { .Null }
+    .Obj([
+        filming.py.pair("dir", filming.py.text(dir)), filming.py.pair("name", or_val(s, "name", filming.py.text(std.path.file_name(std.path.parent(dir) ?? "") ?? ""))), filming.py.pair("take", or_val(info, "take", .Int(0))), filming.py.pair("options", options), filming.py.pair("cut", made), filming.py.pair("test_cuts", tests),
+        filming.py.pair("short", filming.py.text(if has { "$dir/short.mp4" } else { "" })), filming.py.pair("thumb", filming.py.text(url("$dir/thumb.jpg"))), filming.py.pair("job", work), filming.py.pair("angles", .List(angles)), filming.py.pair("skip", .List(list_at(info, "skip"))),
+        filming.py.pair("qc", verdict), filming.py.pair("shots", .List(shots)),
+        filming.py.pair("meta", .Obj([filming.py.pair("title", filming.py.text(filled.0.title)), filming.py.pair("description", filming.py.text(filled.0.description)), filming.py.pair("tags", filming.py.text(std.text.join(filled.0.tags, ", ")))])),
+        filming.py.pair("meta_error", filming.py.text(filled.1)), filming.py.pair("edited", .Bool(filming.board.modified("$dir/upload.json") is .Some(_))), filming.py.pair("youtube", up),
+    ])
+}

@@ -101,3 +101,20 @@ priv fn of_youtube(f: str, v: filming.py.Val, port: u16) -> filming.py.Val needs
         _ => of_publish(v, port)?,
     }
 }
+
+/// A Take's row and its SHORT preview, from the same made-up folder.
+priv fn of_short(f: str, v: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$ROOT/yt/n1/20261226-1"
+    std.sys.Fs.remove_tree("$ROOT/yt") ?? ()
+    std.sys.Fs.make_dir_all("$dir/cuts")?
+    let at: std.sys.FileTime = .At(std.time.Timestamp { ns: 1700000000 * 1_000_000_000 })
+    for p in filming.py.fields(at_of(v, "files")) {
+        if p.val is .Str(t) {
+            std.sys.Fs.write("$dir/${p.key}", std.bytes.of_str(t))?
+            std.sys.Fs.set_times("$dir/${p.key}", at, at)?
+        }
+    }
+    if f == "short.row" { return filming.shortview.describe(at_of(v, "take")) }
+    let job: Option<filming.py.Val> = if at_of(v, "job") is .Null { .None } else { .Some(at_of(v, "job")) }
+    filming.shortview.short_view(dir, job, at_of(v, "tags")) catch { filming.files.Broken { why } => filming.py.text(why) }
+}

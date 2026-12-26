@@ -638,7 +638,9 @@ priv fn run_lines(lines: Vec<str>, port: u16) -> u8 needs { std.sys.Env, std.sys
         let c = std.json.Cursor.new(std.bytes.of_str(line))
         let f = c.field("f")?.as_str()?
         let want = c.field("want")?.as_str()?
-        let got = if f.starts_with("yt.") {
+        let got = if f == "short.view" || f == "short.row" {
+            filming.py.dumps(of_short(f, filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
+        } else if f.starts_with("yt.") {
             filming.py.dumps(of_youtube(f, filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null, port)?)
         } else if f == "files.studio" {
             filming.py.dumps(of_files(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)

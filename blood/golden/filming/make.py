@@ -1350,6 +1350,48 @@ def make_youtube():
         shutil.rmtree(Path(ROOT) / "yt", ignore_errors=True)
 
 
+def make_short_view():
+    """A Take's row and its SHORT preview, from made-up folders."""
+    from guitarmood import takes_bridge as tb
+    import youtube
+    real = youtube.record_tags, studio.job
+    root = Path(ROOT) / "yt"
+    d = root / "n1" / "20261226-1"
+    pick = lambda *xs: R.choice(xs)  # noqa: E731
+    try:
+        for _ in range(60):
+            shutil.rmtree(root, ignore_errors=True)
+            (d / "cuts").mkdir(parents=True)
+            check_ = lambda: {"id": "sync:x", "label": "é", "level": pick("ok", "warn", "fail"), "detail": "d", "value": pick(None, 1, 2.5, "x", True), "at": pick(None, 1.5), **pick({}, {"button": "FIX", "set": {"cut": "plain", "é": [1, None, 2.5]}}, {"set": {}, "fix": "f", "fix_kind": "k", "angle": "neck"})}  # noqa: E731
+            section = pick({"name": "Night Song solo", "id": "n1", "record": "/r/a"}, {"name": "Night Song solo", "artist": "Me", "song": "Night Song"}, {"id": "n1"}, None)
+            files = {"take.json": {"take": pick(3, 0, None), "section": section, "angles": pick({"neck": "a.mkv", "wide": None}, {}, None), "skip": pick([], ["neck"], None), "short": pick(None, {}, {"cut": "plain", "tab": "off"}, {"cut": "?", "tab": False, "hook_rank": 2, "cuts": True}, {"tab": 0}, {"tab": None, "hook_rank": None})},
+                     "qc.json": pick(None, {"rule": pick(1, 2, 2, 2), "ok": R.random() < 0.6, "rendered": pick("a", "b", ""), "checked": "now", "problems": pick([], ["p é"], ["p", "q"]), "warnings": pick([], ["w"]), "checks": [check_() for _ in range(3)], "shots": [{"start": 0.0, "end": 1.5, "angle": "neck", "frame": "thumb.jpg"}, {"start": 1.5, "end": 2, "angle": "wide", "frame": pick(None, "gone.jpg")}]}),
+                     "short.json": pick(None, {}, {"rendered": "a", "warnings": list("abcd"), "tab": {"x": 1}, "encoder": {"kind": "cpu"}, "cut": {"kind": "hook", "hook": {"start": 8.25, "end": 9.75}}}, {"rendered": "b", "cut": {"kind": "plain", "hook": None}}),
+                     "youtube.json": pick(None, {}, {"url": "u", "privacy": "public", "comment_id": "c", "thumbnail": "set"}, {"video_id": "x"}), "upload.json": pick(None, {"title": "Mine"}, {"title": "<", "tags": "a, b"}),
+                     "cuts/cuts.json": pick(None, {"cuts": [{"name": "hook", "file": str(d / "short.mp4"), "thumb": str(d / "thumb.jpg"), "duration": 30.5}, {"name": "gone", "file": "/nowhere/x.mp4"}], "titles": ["a", "b"]}, {"cuts": None})}
+            texts = {k: json.dumps(v, ensure_ascii=False) for k, v in files.items() if v is not None}
+            for k in pick([], [], ["short.mp4"], ["short.mp4", "thumb.jpg"], ["short.mp4", "thumb.jpg", "preview.wav"]):
+                texts[k] = "x"
+            for k in ("qc.json", "short.json", "youtube.json", "upload.json"):
+                if R.random() < 0.06:
+                    texts[k] = "{oops"
+            for k, v in texts.items():
+                (d / k).write_text(v)
+                os.utime(d / k, (1700000000, 1700000000))
+            tags = pick({"title": "Night Song", "artist": "Nobody"}, {})
+            job = pick(None, {"state": "running", "progress": 0.5, "note": None, "error": "é" * 400}, {"state": "failed", "error": None}, {"id": "x"})
+            youtube.record_tags = lambda _p: tags  # noqa: B023
+            studio.job = lambda _i: job  # noqa: B023
+            case("short.view", {"files": texts, "tags": tags, "job": job}, tb.short_view(d))
+            has = lambda n: str(d / n) if n in texts else None  # noqa: E731,B023
+            t = {"section": "n1", "name": "Night", "dir": str(d), "take": pick(None, 4), "recorded": pick("", "2026"), "keeper": pick(True, False), "is_current_keeper": pick(True, False), "angles": pick({}, {"wide": "/w", "neck": None}, {"b": "/b", "é": "/e", "a": "/a"}), "dropped": pick([], ["neck"]), "short": has("short.mp4"), "thumb": has("thumb.jpg"),
+                 "report": files["short.json"], "job": job, "seconds": pick(None, 31.25)}
+            case("short.row", {"files": texts, "take": t}, tb.describe(t))
+    finally:
+        youtube.record_tags, studio.job = real
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def make_desk():
     """The TAKES screen: random presses on today's bridge, its files and programs answered from a script."""
     import shutil as sh
@@ -1462,7 +1504,7 @@ def build():
     make_angles()
     subprocess.run = old
     make_render()
-    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube"):
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube", "make_short_view"):
         if name in globals():
             if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube"):
                 SPLIT.append(len(CASES))
