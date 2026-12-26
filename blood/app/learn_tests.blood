@@ -45,9 +45,9 @@ test "without the rig nothing plays, and what's only kept still goes through" {
     let h = learning_here(false)
     let r = LearnRoom {}
     for a in r.ask(.Play, h) { assert a is .Say(_) }
-    for a in r.practice("riff", .None, h) { assert a is .Say(_) }
+    let _ = r.practice("riff", .None, h)
     let _ = r.ask(.Trainer { on: true }, h)
-    assert told_all(running(mut r, h)) == ["practice1 trainer on"]
+    assert told_all(running(mut r, h)) == ["practice1 select riff", "practice1 trainer on"]
 }
 
 test "the pedal's Learn bank is Practice's, and any press keeps playing when the day was about to end" {
@@ -81,6 +81,29 @@ test "the day ends: the rig rests, the queue runs, the recap shows, and playing 
     assert r.ask(.PlayAgain, h).any({ a => a is .Rig(.PlayAgain) }) && r.recap() == "starting"
     let _ = r.engine_is("live", "", h)
     assert r.recap() == "idle"
+}
+
+test "a Section picked while the rig is off is Practice's, the page says why nothing plays, and its button starts the rig" {
+    for (engine, can, does) in [("off", true, "again"), ("error", true, "restart"), ("starting", false, "")] {
+        let h = learning_here(true)
+        h.engine = engine.clone()
+        let r = LearnRoom {}
+        r.made_up()
+        r.made = false
+        let _ = r.hear(.Shown(true), h)
+        assert r.practice("riff", .None, h)[0] is .Keep { .. }
+        assert told_all(r.hear(.Started { key: "practice1" }, h)) == ["practice1 select riff"]
+        assert r.page is .Some(p) && p.no_rig != "" && p.can_start == can
+        assert r.ask(.Play, h)[0] is .Say(_)
+        if can {
+            let a = r.ask(.StartRig, h)
+            assert a.len() == 1 && (does == "again" && a[0] is .Rig(.PlayAgain) || does == "restart" && a[0] is .Rig(.Restart { pull: false, .. }))
+        }
+        h.engine = "live"
+        let _ = r.engine_is("live", "", h)
+        assert r.page is .Some(p) && p.no_rig == ""
+        assert told_all(r.ask(.Play, h)) == ["practice1 go"]
+    }
 }
 
 test "the shell shows Practice where it plays, and the end of the day over everything" {

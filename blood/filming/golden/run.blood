@@ -2,16 +2,49 @@
 /// Python's, frame for frame and sample for sample (an MD5 of what ffmpeg decodes).
 namespace filming.golden
 
-/// The rig for these runs: one that may be playing. A rigd started with --silent is some other test's.
+/// The rig for these runs: one the owner may be playing. A rigd started with --silent is some other test's, and so is one whose
+/// HOME isn't this user's own: the made-up rigs of the other checks. This one waited for those, silent, till check-all's time ran out.
 layer Loud: filming.child.Rig needs { std.sys.Fs } {
     fn live() -> bool {
-        let r: Option<Vec<str>> = try { filming.child.running("qtractor|rigd|bfrig")? }
-        let .Some(lines) = r else { return true }
-        lines.any({ l => !l.contains(" --silent") && (l.contains(" run ") || l.contains("qtractor") || l.contains("bfrig")) })
+        let r: Option<bool> = try { owners_rig()? }
+        r ?? true
     }
 }
 
-layer Going: filming.child.Watch { fn on(_done: f64, _note: str) -> bool { true } }
+priv fn owners_rig() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("/proc")? {
+        if e.name.is_empty() || e.name.byte(0) < '0' || e.name.byte(0) > '9' { continue }
+        let comm = (std.sys.Fs.read_text("/proc/${e.name}/comm") ?? "").trim().clone()
+        if comm != "qtractor" && comm != "rigd" && comm != "bfrig" { continue }
+        let line = (std.sys.Fs.read_text("/proc/${e.name}/cmdline") ?? "").replace("\0", " ")
+        if line.contains(" --silent") || comm == "rigd" && !line.contains(" run ") { continue }
+        if !made_up(std.sys.Fs.read_text("/proc/${e.name}/environ") ?? "", std.sys.Fs.read_text("/etc/passwd")?) { return true }
+    }
+    false
+}
+
+/// Whether a program with this environment runs in a home that no user of this computer has. One that can't be read is the owner's.
+priv fn made_up(environ: str, users: str) -> bool {
+    for x in environ.split("\0") {
+        if x.starts_with("HOME=") { return !users.lines().any({ u => u.split(":").len() > 5 && u.split(":")[5] == x[5..] }) }
+    }
+    false
+}
+
+test "only a rig in a user's own home is one to wait for" {
+    let users = "root:x:0:0::/root:/usr/bin/bash\nme:x:1000:1000::/home/me:/bin/bash\n"
+    assert !made_up("A=1\0HOME=/home/me\0B=2", users) && made_up("A=1\0HOME=/t/home\0", users)
+    assert made_up("HOME=/home/me/scratch/home", users) && !made_up("", users)
+}
+
+/// Beside the owner's rig it stops and says so: a silent wait looks like a fault here.
+layer Going: filming.child.Watch needs { std.sys.Stdio } {
+    fn on(_done: f64, note: str) -> bool {
+        let live = note.starts_with("paused")
+        if live { std.sys.Stdio.eprintln("the owner's rig is playing: run this again when it has stopped") }
+        !live
+    }
+}
 
 priv fn words_in(v: filming.py.Val) -> Vec<str> {
     let out: Vec<str> = []

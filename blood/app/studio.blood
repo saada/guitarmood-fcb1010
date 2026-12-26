@@ -196,7 +196,7 @@ fn StudioRoom.edit(mut r: StudioRoom, m: screens.rig.SectionMsg, here: Here, mut
 priv fn plays(here: Here) -> filming.py.Val {
     let .Some(d) = here.desk else { return .Null }
     let pc = d.rig.playing_pc() ?? return .Null
-    for s in pedal.SONGS { if s.pc.to_u64() == pc {
+    for s in d.songs { if s.pc.to_u64() == pc {
         return .Obj([filming.py.pair("bank", .Int(s.bank.to_i64())), filming.py.pair("switch", .Int(s.switch.to_i64())), filming.py.pair("pc", .Int(pc.to_i64())), word("name", s.name)])
     } }
     .Null

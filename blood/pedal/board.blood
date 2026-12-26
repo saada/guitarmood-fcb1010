@@ -70,6 +70,10 @@ priv struct Partner { heavy: u8, harmony: u8 }
 /// The songs with what `rigs/` says about them.
 pub struct Board {
     songs: Vec<Song>
+    rows: Vec<Vec<Toggle>>
+    other: Vec<Toggle>
+    scene_row: Vec<Toggle>
+    own: Vec<SongToggle>
     scenes: Vec<SceneBank>
     /// The songs that play on the clean TONE3000.
     clean: Vec<u8>
@@ -88,8 +92,8 @@ priv fn scene_preset(rigs: Vec<RigInfo>, bank: u64, scene: str) -> Option<RigInf
 }
 
 /// `scene_banks` are the banks that play scenes; one without all four presets is left out.
-pub fn Board.new(move songs: Vec<Song>, rigs: Vec<RigInfo>, scene_banks: Vec<u64>) -> Board fails { Wrong } {
-    let b = Board { songs: move songs, scenes: [], clean: [], partners: [], vibes: [] }
+pub fn Board.new(t: Tables, rigs: Vec<RigInfo>, scene_banks: Vec<u64>) -> Board fails { Wrong } {
+    let b = Board { songs: t.songs.clone(), rows: t.rows.clone(), other: t.other.clone(), scene_row: t.scenes.clone(), own: t.own.clone(), scenes: [], clean: [], partners: [], vibes: [] }
     let order = scene_banks.clone()
     order.sort()
     for bank in order {
@@ -126,15 +130,9 @@ pub fn Board.banks_in_use(b: Board) -> Vec<u64> {
 }
 
 /// A bank's top row.
-pub fn Board.toggles(b: Board, bank: u64) -> [Toggle; 5] {
-    if b.is_scene_bank(bank) { return SCENE_TOGGLES }
-    match bank {
-        0 => DT_TOGGLES,
-        1 => MAIDEN_TOGGLES,
-        2 | 3 | 6 => EIGHTIES_TOGGLES,
-        7 => LEGENDS_TOGGLES,
-        _ => TOGGLES,
-    }
+pub fn Board.toggles(b: Board, bank: u64) -> Vec<Toggle> {
+    if b.is_scene_bank(bank) { return b.scene_row.clone() }
+    if bank < b.rows.len() && !b.rows[bank].is_empty() { b.rows[bank].clone() } else { b.other.clone() }
 }
 
 /// A bank's top row while song `pc` plays.
@@ -142,7 +140,7 @@ pub fn Board.song_toggles(b: Board, bank: u64, pc: u8) -> Vec<Toggle> {
     let row: Vec<Toggle> = []
     for t in b.toggles(bank) {
         let own = t.clone()
-        for s in SONG_TOGGLES { if s.pc == pc && s.switch == t.switch { own = Toggle { switch: t.switch, cc: s.cc, name: s.name.clone() } } }
+        for s in b.own { if s.pc == pc && s.switch == t.switch { own = Toggle { switch: t.switch, cc: s.cc, name: s.name.clone() } } }
         row.push(own)
     }
     row
@@ -333,9 +331,9 @@ pub fn layout_json(rows: Vec<SwitchMessages>) -> str {
 }
 
 /// The songs' own switches as `rig.py layout` writes them.
-pub fn song_toggles_json() -> str {
+pub fn Board.song_toggles_json(b: Board) -> str {
     let parts: Vec<str> = []
-    for s in SONG_TOGGLES { parts.push("[${s.pc}, ${s.switch}, [${press_message(s.cc).to_json()}]]") }
+    for s in b.own { parts.push("[${s.pc}, ${s.switch}, [${press_message(s.cc).to_json()}]]") }
     "[${std.text.join(parts, ", ")}]"
 }
 
@@ -490,7 +488,7 @@ pub fn Board.show(b: Board) -> str {
             let does = if fx_job(t.cc) is .Some(job) { "fx ${job.name()}" } else { "CC ${t.cc} (127)" }
             out.push("  SW${padded("${t.switch}", 2)} -> ${padded(does, 12)}  ${t.name}\n")
             for s in b.songs {
-                for own in SONG_TOGGLES {
+                for own in b.own {
                     if s.bank == bank && own.pc == s.pc && own.switch == t.switch { out.push("          ${s.name}: ${own.name}\n") }
                 }
             }

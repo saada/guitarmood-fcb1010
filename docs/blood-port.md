@@ -378,7 +378,6 @@ Whammy and the pedal's addresses are the router's now, and `presets` owns TONE30
 - Python's rounding and number formats: `applogic/num`, `learning/num`, `pedal/numbers`, `filming/py`, `presets/text`, `router`'s `round2`.
 - History's store: `window/history` (the app's) and `pedal/store` (the command line's).
 - FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
-- The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
 - `pedal.cli layout REPO FACTS` is the stand-in; `guitarmood rig layout` makes the same from rigs/.
 
 ### Waiting: TONE3000 inside rigsim

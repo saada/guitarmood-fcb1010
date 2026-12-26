@@ -21,7 +21,7 @@ pub enum Msg {
 }
 
 /// The board and what the pedal did to it, kept by `applogic.rig` as the router's lines come in.
-pub struct Desk { board: applogic.rig.Board, rig: applogic.rig.Rig, rigs: pyjson.Json, roots: Vec<u64>, guitar: pedal.Guitar, peek: Option<u64> = .None, shipped: Vec<applogic.turns.Shipped> = [] }
+pub struct Desk { board: applogic.rig.Board, rig: applogic.rig.Rig, rigs: pyjson.Json, roots: Vec<u64>, guitar: pedal.Guitar, songs: Vec<pedal.Song> = [], peek: Option<u64> = .None, shipped: Vec<applogic.turns.Shipped> = [] }
 
 /// An answer that a live screen waits for.
 struct Owed { id: u64, room: Room, key: str, timer: bool }

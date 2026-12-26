@@ -34,6 +34,8 @@ pub struct LearnRoom {
     sounds: Map<str, str> = Map.new()
     cues: bool = true
     engine: str = "", watches: u64 = 0
+    /// The page's word for a rig that doesn't play, and whether a press can start it.
+    no_rig: str = "", can_start: bool = false
     /// The page is made up, and so is who plays (learn_made.blood).
     made: bool = false
     player: Option<Made> = .None
@@ -64,10 +66,22 @@ priv fn LearnRoom.start(mut r: LearnRoom, here: Here) -> Vec<Act> {
 /// What plays something needs the rig. The rest is only kept.
 priv fn plays_now(line: str) -> bool { line == "play" || line == "go" || line.starts_with("practice ") || line.starts_with("plan ") && line != "plan stop" }
 
+/// Why nothing can play, "" while the rig is up, and whether "Start the rig" is an answer.
+priv fn rig_off(here: Here) -> (str, bool) {
+    if !here.rig { return ("This window was opened without the rig, so nothing plays.", false) }
+    match here.engine.clone() {
+        "off" => ("The rig is off, so nothing plays yet.", true),
+        "error" => ("The rig didn't start, so nothing plays yet.", true),
+        "starting" => ("The rig is starting. You can play in a few seconds.", false),
+        "stopping" => ("The rig is stopping.", false),
+        _ => ("", false),
+    }
+}
+
 /// One line for the program, now or once it runs.
 priv fn LearnRoom.send(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
     if r.pretends(here) { return r.made_line(line, here) }
-    if !here.rig && plays_now(line) { return [.Say("Practice plays through the rig: start it first")] }
+    if plays_now(line) && rig_off(here).0 != "" { return [.Say("Practice plays through the rig: start it first")] }
     if r.up { return [.Tell { key: r.serve_key(), text: "$line\n" }] }
     r.asked.push(line.clone())
     r.start(here)
@@ -88,6 +102,7 @@ priv fn LearnRoom.fresh(mut r: LearnRoom, here: Here) -> Vec<Act> {
 }
 
 priv fn LearnRoom.shown(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    r.rig_said(here)
     let out = r.fresh(here)
     if r.pretends(here) { return out }
     out.push(.Read { key: "live", path: shorts(here, "live-state.json") })
@@ -102,6 +117,8 @@ priv fn LearnRoom.shown(mut r: LearnRoom, here: Here) -> Vec<Act> {
 /// The one call for other screens: that Section, from the bar `bars.0` to `bars.1` (from 0) or the whole of it, now.
 pub fn LearnRoom.practice(mut r: LearnRoom, section: str, bars: Option<(i64, i64)>, here: Here) -> Vec<Act> {
     r.numbers = false
+    // with the rig off the Section is picked all the same: its page says what's missing
+    if !r.pretends(here) && rig_off(here).0 != "" { return r.send("select $section", here) }
     let out = r.send("practice $section${if bars is .Some(b) { " ${b.0}-${b.1}" } else { "" }}", here)
     if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
     out
@@ -176,6 +193,8 @@ fn LearnRoom.rewrite(mut r: LearnRoom) {
     let .Some(l) = r.look.clone() else { return }
     let next = screens.learn.Practice.new(l.coach.clone(), l.plan.clone(), r.wall, r.said)
     next.playing = r.on
+    next.no_rig = r.no_rig.clone()
+    next.can_start = r.can_start
     for x in l.sections { next.sections.push(screens.learn.Section { id: x.id.clone(), name: x.name.clone() }) }
     next.mixer = l.mixer.clone()
     if r.page is .Some(p) {
@@ -462,10 +481,21 @@ pub fn LearnRoom.day_on(mut r: LearnRoom, m: learning.session_screen.Msg, here: 
     out
 }
 
+priv fn LearnRoom.rig_said(mut r: LearnRoom, here: Here) {
+    let said = if r.pretends(here) { ("", false) } else { rig_off(here) }
+    r.no_rig = said.0.clone()
+    r.can_start = said.1
+    r.each({ mut p => {
+        p.no_rig = said.0.clone()
+        p.can_start = said.1
+    } })
+}
+
 /// The rig's word for itself moved.
 pub fn LearnRoom.engine_is(mut r: LearnRoom, engine: str, detail: str, here: Here) -> Vec<Act> {
     if r.engine == engine { return [] }
     r.engine = engine.clone()
+    r.rig_said(here)
     if r.recap() == "stopping" && (engine == "off" || engine == "error") { return r.day_on(.Stopped, here) }
     r.day_on(.Engine { engine: engine.clone(), detail: detail.clone() }, here)
 }
@@ -522,6 +552,7 @@ pub fn LearnRoom.ask(mut r: LearnRoom, a: screens.learn.Ask, here: Here) -> Vec<
         .Wait { on } => r.judged(.Wait(on), here),
         .Short { dir, ask } => [.Short { dir: dir.clone(), ask }],
         .Stop => r.send("stop", here),
+        .StartRig => [.Rig(if here.engine == "error" { .Restart { press: "", pull: false } } else { .PlayAgain })],
         .Speed { pct } => {
             r.speed_shown(pct)
             r.send("speed ${learning.json.float_text(pct.to_f64() / 100.0)}", here)

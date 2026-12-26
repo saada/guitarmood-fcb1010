@@ -40,7 +40,7 @@ Who: *owner* means that only a try on the real thing is left. The other names ar
 
 | Command | In Blood | Missing |
 |---|---|---|
-| `tone3000.py` check, build, docs, csv, map, tune, configure, search, models, cached, auth, connect | All twelve: `guitarmood tone3000` (golden/presets/cli.py, golden/presets/real.py) | After `tune` it runs `rigsim.py` with `uv`; without `uv` it says that the render didn't run (golden/app/installed.py) |
+| `tone3000.py` check, build, docs, csv, map, tune, configure, search, models, cached, auth, connect | All twelve: `guitarmood tone3000` (golden/presets/cli.py, golden/presets/real.py) | |
 | `knobs.py` | `guitarmood knobs` (golden/presets/cli.py) | |
 | `rig.py show`, `layout`, checks | `guitarmood rig show`, `verify`, `layout` (pedal/golden/make.py) | |
 | `rig.py syx`, `ports`, `send`, `monitor`, `pull` | `guitarmood rig` and the same words (golden/app/pedal_midi.py). `send` needs `--port`, else it's a dry run; there's no `--legacy` | A real pedal |
@@ -53,6 +53,21 @@ Who: *owner* means that only a try on the real thing is left. The other names ar
 | `notes.py show`, `cues.py`, `practice.py`, `filming.py`, `render.py`, `qc.py` from a terminal | The same work through the app's programs | Their old words |
 | `guitarmood covers`, `install`, `uninstall` | The same words (golden/app/installed.py) | `covers missing` only says which aren't here |
 | `bootstrap.sh` | `bootstrap-blood.sh`, beside it: no Python, nothing downloaded, nothing switched (golden/app/bootstrap_blood.py, with stand-ins) | A real fresh laptop. cargo still builds the Rust rigd |
+
+## After a preset or layout change
+
+Nothing has to be run for the Blood app: it reads the presets, `tone.csv` and the board (`rigs/board.csv`) from the folder. The router plays an
+edit within about a second, and keeps the last good layout while a row is wrong; the window shows a new board the next time it opens.
+The other way was to build the board into the app and rebuild it after each change. That takes a minute or more, and the pedal plays the old
+board until somebody remembers. New sounds still need `tone3000.py build`, as today.
+
+Until the switch the board is in two places, because today's app reads `rig.py`: after an edit there, `python3 blood/pedal/golden/board_csv.py`
+writes `rigs/board.csv`, and `blood/check-all` fails while they differ. At the switch `rigs/board.csv` is the only one.
+
+## The way back
+
+Before the switch it's `host rigd`, `router python` and `install --python`, and the Python is still here. After it, the tag has the Python and the
+Rust rigd, which its `up` builds with `cargo`: it needs `~/.cargo/bin` on the PATH or in its usual place (`command -v cargo` says so).
 
 ## Can go
 
@@ -67,7 +82,7 @@ it gets a tag, `old-python`; to run one of them: `git worktree add ../old-python
 ## The owner decides
 
 Until they say otherwise: Qtractor stays as the fallback until they have played on the Blood host for a while; the note detector (Basic
-Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `biasfx2.py` goes at the switch.
+Pitch) stays an outside Python like Demucs; `biasfx2.py` goes at the switch.
 
 1. The window's colors: the desktop theme's, as today, or the app's own two looks.
 2. When `host blood` and `router blood` get their first evening.
@@ -81,4 +96,4 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
    that comes back by itself, and a Short whose sound and picture agree. Made-up cameras are within 14 ms (golden/filming/live/sync.py), but
    only a real phone shows whether its own app times its sound right: film one clap on each camera.
 2. **The switch** (the coordinator): the tag `old-python`, `bootstrap-blood.sh` in `bootstrap.sh`'s place, then the files under "Can go" and
-   the rest of the Python and QML. Outside Python that stays: Demucs, Basic Pitch, `rigsim.py`.
+   the rest of the Python and QML. Outside Python that stays: Demucs, Basic Pitch.

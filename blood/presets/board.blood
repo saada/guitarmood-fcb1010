@@ -1,0 +1,54 @@
+/// rigs/board.csv: what stands on every switch of the board. The app, the router and the presets' builder read it when they start, and the
+/// router again whenever it's saved, so an edit needs no build.
+///
+///     bank,switch,kind,number,name
+///     2,,title,,80s                      the bank's name
+///     2,1,preset,3,Van Halen I           SW1 to SW5: a preset by its PC
+///     2,7,effect,31,Chorus               SW6 to SW10: an effect by its CC. A bank has all five, or `other`'s
+///     scenes,8,effect,24,Evil delay      the same for a bank that plays one song's scenes
+///     preset 3,7,effect,92,Phase 90      a song whose record needs another effect on a switch than its bank has
+namespace presets
+
+pub struct BoardRow { pub bank: str, pub switch: u64, pub kind: str, pub number: u8, pub name: str }
+
+/// Why the board can't be read, with the line.
+pub struct NoBoard { pub why: str }
+
+const BOARD_HEAD: str = "bank,switch,kind,number,name"
+
+pub fn board_rows(text: str) -> Vec<BoardRow> fails { NoBoard } {
+    let all = csv_records(split_lines(text, false))
+    if all.is_empty() || std.text.join(all[0], ",") != BOARD_HEAD { fail NoBoard { why: "rigs/board.csv: its first line isn't $BOARD_HEAD" } }
+    let out: Vec<BoardRow> = []
+    let seen: Set<str> = Set.new()
+    for i in 1..all.len() {
+        let c = all[i]
+        if c.is_empty() || c.len() == 1 && c[0].trim().is_empty() { continue }
+        let at = "rigs/board.csv line ${i + 1}"
+        if c.len() != 5 { fail NoBoard { why: "$at: ${c.len()} cells, not 5 (a name with a comma needs quotes)" } }
+        let r = BoardRow { bank: c[0].trim().clone(), switch: 0, kind: c[2].trim().clone(), number: 0, name: c[4].clone() }
+        let song = r.bank.starts_with("preset ")
+        if song { let _ = small(r.bank[7..r.bank.len()], 127, at, "a preset's PC")? }
+        else if r.bank != "other" && r.bank != "scenes" { let _ = small(r.bank, 9, at, "a bank")? }
+        if r.kind == "title" {
+            if song || r.bank == "other" || r.bank == "scenes" { fail NoBoard { why: "$at: only a bank has a title" } }
+        } else {
+            r.switch = small(c[1].trim(), 10, at, "a switch")?.to_u64()
+            r.number = small(c[3].trim(), 127, at, if r.kind == "preset" { "a PC" } else { "a CC" })?
+            if r.kind == "preset" {
+                if song || r.bank == "other" || r.bank == "scenes" || r.switch < 1 || r.switch > 5 { fail NoBoard { why: "$at: a preset stands on SW1 to SW5 of a bank" } }
+            } else if r.kind == "effect" {
+                if r.switch < 6 { fail NoBoard { why: "$at: an effect stands on SW6 to SW10" } }
+            } else { fail NoBoard { why: "$at: '${r.kind}' isn't title, preset or effect" } }
+        }
+        if !seen.insert("${r.bank}/${r.switch}") { fail NoBoard { why: "$at: ${r.bank} SW${r.switch} is there twice" } }
+        out.push(move r)
+    }
+    out
+}
+
+priv fn small(s: str, most: u64, at: str, what: str) -> u8 fails { NoBoard } {
+    let n = std.num.parse_u64(s) catch { _ => fail NoBoard { why: "$at: '$s' isn't $what" } }
+    if n > most { fail NoBoard { why: "$at: $s isn't $what (at most $most)" } }
+    n.to_u8()
+}

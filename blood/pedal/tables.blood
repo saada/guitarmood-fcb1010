@@ -1,4 +1,4 @@
-/// The board as data: the songs, each bank's top row and Practice's two banks. A port of `rig.py`'s tables, whose
+/// The board as data: the songs and each bank's top row, from rigs/board.csv, and Practice's two banks. A port of `rig.py`'s tables, whose
 /// comments say why each song and pedal is where it is.
 namespace pedal
 
@@ -13,102 +13,43 @@ pub struct SongToggle { pub pc: u8, pub switch: u64, pub cc: u8, pub name: str }
 /// One of Practice's switches, and the action it sends.
 pub struct PracticeSwitch { pub label: str, pub detail: str, pub action: str }
 
-pub const SONGS: [Song; 38] = [
-    Song { bank: 0, switch: 1, pc: 34, name: "Images and Words" },
-    Song { bank: 0, switch: 2, pc: 33, name: "I&W Clean" },
-    Song { bank: 0, switch: 3, pc: 36, name: "Train of Thought" },
-    Song { bank: 0, switch: 4, pc: 35, name: "ToT Clean" },
-    Song { bank: 0, switch: 5, pc: 37, name: "Octavarium" },
-    Song { bank: 1, switch: 1, pc: 0, name: "Maiden Heavy" },
-    Song { bank: 1, switch: 2, pc: 1, name: "Maiden Clean" },
-    Song { bank: 1, switch: 3, pc: 2, name: "Maiden Acoustic" },
-    Song { bank: 2, switch: 1, pc: 3, name: "Van Halen I" },
-    Song { bank: 2, switch: 2, pc: 4, name: "Van Halen 1984" },
-    Song { bank: 2, switch: 3, pc: 5, name: "Def Leppard Pyromania" },
-    Song { bank: 2, switch: 4, pc: 6, name: "Def Leppard Hysteria" },
-    Song { bank: 2, switch: 5, pc: 7, name: "U2 Streets" },
-    Song { bank: 3, switch: 1, pc: 18, name: "Is This Love" },
-    Song { bank: 3, switch: 2, pc: 19, name: "Rule the World" },
-    Song { bank: 3, switch: 3, pc: 20, name: "Every Breath You Take" },
-    Song { bank: 3, switch: 4, pc: 21, name: "Hysteria Clean" },
-    Song { bank: 3, switch: 5, pc: 22, name: "This Charming Man" },
-    Song { bank: 4, switch: 1, pc: 8, name: "Comfortably Numb" },
-    Song { bank: 4, switch: 2, pc: 9, name: "Radiohead" },
-    Song { bank: 4, switch: 3, pc: 10, name: "Nirvana" },
-    Song { bank: 4, switch: 4, pc: 11, name: "Djent" },
-    Song { bank: 4, switch: 5, pc: 12, name: "Purple Rain" },
-    Song { bank: 5, switch: 1, pc: 13, name: "Satan Full Rig" },
-    Song { bank: 5, switch: 2, pc: 14, name: "Satan 50 Modern" },
-    Song { bank: 5, switch: 3, pc: 15, name: "Satan 50 Low Tuned" },
-    Song { bank: 5, switch: 4, pc: 16, name: "Satan 50 Lead" },
-    Song { bank: 5, switch: 5, pc: 17, name: "Stormblade" },
-    Song { bank: 6, switch: 1, pc: 23, name: "Who's Crying Now" },
-    Song { bank: 6, switch: 2, pc: 24, name: "Sweet Child O' Mine" },
-    Song { bank: 6, switch: 3, pc: 25, name: "Crazy Train" },
-    Song { bank: 6, switch: 4, pc: 26, name: "Master of Puppets" },
-    Song { bank: 6, switch: 5, pc: 27, name: "Eruption" },
-    Song { bank: 7, switch: 1, pc: 28, name: "Pride and Joy" },
-    Song { bank: 7, switch: 2, pc: 29, name: "Voodoo Child" },
-    Song { bank: 7, switch: 3, pc: 30, name: "Bohemian Rhapsody" },
-    Song { bank: 7, switch: 4, pc: 31, name: "Whole Lotta Love" },
-    Song { bank: 7, switch: 5, pc: 32, name: "Back in Black" },
-]
+/// What rigs/board.csv says (presets/board.blood has its form).
+pub struct Tables {
+    pub songs: Vec<Song>
+    /// Each bank's name, or nothing.
+    pub titles: Vec<str>
+    /// Each bank's top row, or none when it has the others'.
+    rows: Vec<Vec<Toggle>>
+    other: Vec<Toggle>
+    scenes: Vec<Toggle>
+    own: Vec<SongToggle>
+}
 
-const TOGGLES: [Toggle; 5] = [
-    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
-    Toggle { switch: 7, cc: 21, name: "Octaver" },
-    Toggle { switch: 8, cc: 26, name: "Lead (the song's lead scene: its boost, +3 dB, mids, delay)" },
-    Toggle { switch: 9, cc: 23, name: "Drive" },
-    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
-]
+priv fn top_row(rows: Vec<presets.BoardRow>, bank: str) -> Vec<Toggle> fails { Wrong } {
+    let out: Vec<Toggle> = []
+    for sw in 6..11u64 { for r in rows { if r.kind == "effect" && r.bank == bank && r.switch == sw { out.push(Toggle { switch: sw, cc: r.number, name: r.name.clone() }) } } }
+    if out.len() != 0 && out.len() != 5 { fail Wrong { what: "rigs/board.csv: $bank has ${out.len()} of its effects on SW6 to SW10, not all five" } }
+    out
+}
 
-const MAIDEN_TOGGLES: [Toggle; 5] = [
-    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
-    Toggle { switch: 7, cc: 25, name: "Harmony (twin lead)" },
-    Toggle { switch: 8, cc: 26, name: "Lead (Gers' GE-7 mid boost, +3 dB, mids)" },
-    Toggle { switch: 9, cc: 24, name: "Delay (The Evil That Men Do, 375 ms)" },
-    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
-]
-
-const SCENE_TOGGLES: [Toggle; 5] = [
-    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
-    Toggle { switch: 7, cc: 25, name: "Harmony (twin lead)" },
-    Toggle { switch: 8, cc: 24, name: "Evil delay (The Evil That Men Do, 375 ms)" },
-    Toggle { switch: 9, cc: 30, name: "Madness delay (Can I Play with Madness, 415 ms)" },
-    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
-]
-
-const EIGHTIES_TOGGLES: [Toggle; 5] = [
-    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
-    Toggle { switch: 7, cc: 31, name: "Chorus (the song's own)" },
-    Toggle { switch: 8, cc: 26, name: "Lead (the song's boost, +3 dB, mids, its solo delay)" },
-    Toggle { switch: 9, cc: 24, name: "Delay (the song's echo)" },
-    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
-]
-
-const LEGENDS_TOGGLES: [Toggle; 5] = [
-    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
-    Toggle { switch: 7, cc: 92, name: "Vibe (Uni-Vibe-style phaser, the song's rate/depth/mix)" },
-    Toggle { switch: 8, cc: 26, name: "Lead (the song's boost, +3 dB, mids)" },
-    Toggle { switch: 9, cc: 24, name: "Delay (the song's echo)" },
-    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
-]
-
-const DT_TOGGLES: [Toggle; 5] = [
-    Toggle { switch: 6, cc: 20, name: "Wah on/off" },
-    Toggle { switch: 7, cc: 31, name: "Chorus (the song's own)" },
-    Toggle { switch: 8, cc: 26, name: "Lead (the album's lead pedal, +3 dB, mids, its solo delay)" },
-    Toggle { switch: 9, cc: 24, name: "Delay (the solo delay)" },
-    Toggle { switch: 10, cc: 28, name: "Tuner (mutes the rig)" },
-]
-
-const SONG_TOGGLES: [SongToggle; 5] = [
-    SongToggle { pc: 3, switch: 7, cc: 92, name: "Phase 90 (Ain't Talkin' 'bout Love)" },
-    SongToggle { pc: 4, switch: 7, cc: 92, name: "Phase 90 (Drop Dead Legs)" },
-    SongToggle { pc: 27, switch: 7, cc: 92, name: "Phase 90" },
-    SongToggle { pc: 10, switch: 7, cc: 31, name: "Small Clone (the clean verses)" },
-    SongToggle { pc: 12, switch: 7, cc: 31, name: "Chorus" },
-]
+pub fn Tables.new(rows: Vec<presets.BoardRow>) -> Tables fails { Wrong } {
+    let t = Tables { songs: [], titles: [], rows: [], other: top_row(rows, "other")?, scenes: top_row(rows, "scenes")?, own: [] }
+    if t.other.is_empty() || t.scenes.is_empty() { fail Wrong { what: "rigs/board.csv: `other` and `scenes` each need their effects on SW6 to SW10" } }
+    for n in 0..10u64 {
+        t.rows.push(top_row(rows, "$n")?)
+        let title = ""
+        for r in rows {
+            if r.bank != "$n" { continue }
+            if r.kind == "title" { title = r.name.clone() }
+            if r.kind == "preset" { t.songs.push(Song { bank: n, switch: r.switch, pc: r.number, name: r.name.clone() }) }
+        }
+        t.titles.push(if title.is_empty() { "Songs $n" } else { title })
+    }
+    for r in rows {
+        if r.bank.starts_with("preset ") { t.own.push(SongToggle { pc: (std.num.parse_u64(r.bank[7..r.bank.len()]) ?? 0).to_u8(), switch: r.switch, cc: r.number, name: r.name.clone() }) }
+    }
+    t
+}
 
 const FILM_ROW: [PracticeSwitch; 5] = [
     PracticeSwitch { label: "START / STOP", detail: "3 Takes of the Section, the best kept (first press arms, second rolls)", action: "film-go" },
