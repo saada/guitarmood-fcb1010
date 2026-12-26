@@ -2,7 +2,7 @@
 /// What takes time stands in one line and is done one after another, so nothing passes a rig that's being started or stopped.
 namespace runner
 
-const HELPER: str = "qtractor-rig-helper"
+const HELPER: str = "rig-helper"
 const ROUTER: str = "router"
 const GUARD: str = "guard"
 const PEDAL: str = "pedal"
@@ -74,7 +74,6 @@ priv fn processes(text: str) -> Vec<shell.rig.Proc> {
     out
 }
 
-priv fn unit_of(s: Service, host: str) -> str { if host == "qtractor" { "qtractor-rig" } else { s.tools.unit.clone() } }
 
 // ------------------------------------------------------------------ programs and timers
 
@@ -216,7 +215,7 @@ priv fn Service.carry(mut s: Service, d: shell.rig.Do, news: std.sync.Channel<Ne
         .CloseParts => { let _ = news.send(.CloseParts) }
         .Exit { code } => { s.bye = .Some(Bye { code }) }
         .Arm { host } => {
-            let unit = unit_of(s, host)
+            let unit = s.tools.unit.clone()
             let _ = s.end(GUARD, true)
             if !s.keep(GUARD, true, [s.tools.guard.clone(), "systemctl", "--user", "stop", unit], false, 0, news) {
                 let _ = news.send(.Warning("the start's guard isn't there (${s.tools.guard}): a crash now would leave the rig on"))
@@ -274,11 +273,10 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
     let j = job.clone()
     match j.what {
         .Look => {
-            if g.first { if s.run(["pgrep", "-a", "-x", "rigd|qtractor"], 5000, news) { return } }
+            if g.first { if s.run(["pgrep", "-a", "-x", s.rig.host.clone()], 5000, news) { return } }
             let procs = processes(g.out)
-            let other = if s.rig.host == "rigd" { "qtractor" } else { "rigd" }
             let found = shell.rig.rig_among(procs, s.rig.host)
-            s.over(.Some(.Looked { rig: found, other: if shell.rig.rig_among(procs, other).is_some() { other } else { "" } }), news)
+            s.over(.Some(.Looked { rig: found }), news)
         }
         .StopHelper => {
             if g.first { if s.run(["systemctl", "--user", "stop", HELPER], 10000, news) { return } }
@@ -359,7 +357,7 @@ const CLEARS: u64 = 4
 priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
     let j = was.clone()
     if j.at == BUILDS {
-        if !g.first && g.code != 0 { j.note = "the session wasn't built: ${failure(g)}" }
+        if !g.first && g.code != 0 { j.note = "the rig's config wasn't built: ${failure(g)}" }
         if s.hurry { j.note = "closed while it started" }
         if !j.note.is_empty() {
             s.over(.Some(.RigUp { pid: .None, port: "", error: j.note.clone() }), news)
@@ -375,7 +373,7 @@ priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.
         }
         j.at = LAUNCHED
         j.tries = 0
-        let argv: Vec<str> = ["systemd-run", "--user", "--quiet", "--collect", "--unit=${unit_of(s, host)}"]
+        let argv: Vec<str> = ["systemd-run", "--user", "--quiet", "--collect", "--unit=${s.tools.unit}"]
         for a in s.tools.unit_options { argv.push(a.clone()) }
         for a in s.tools.host { argv.push(a.clone()) }
         s.job = .Some(j)
@@ -395,7 +393,7 @@ priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.
         j.pid = shell.rig.rig_among(processes(g.out), host)
         let port = s.find_port()
         let state = read(s.tools.state)
-        if j.pid is .Some(p) { if !port.is_empty() && (host == "qtractor" || number_in(state, "pid") == .Some(p)) {
+        if j.pid is .Some(p) { if !port.is_empty() && number_in(state, "pid") == .Some(p) {
             s.over(.Some(.RigUp { pid: .Some(p), port, error: "" }), news)
             return
         } }
@@ -403,7 +401,7 @@ priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.
         j.misses = if j.pid.is_none() { j.misses + 1 } else { 0 }
         // it's on its way: whoever closes can stop it by its process
         if s.hurry && j.pid.is_some() { j.note = "closed while it started" }
-        if j.tries >= 120 || (j.tries > 5 && j.misses > (if s.tools.revives { 5 } else { 0 })) { j.note = "$host did not come up: journalctl --user -u ${unit_of(s, host)}" }
+        if j.tries >= 120 || (j.tries > 5 && j.misses > (if s.tools.revives { 5 } else { 0 })) { j.note = "$host did not come up: journalctl --user -u ${s.tools.unit}" }
         if j.note.is_empty() {
             j.at = PAUSES
             s.job = .Some(j)
@@ -421,11 +419,9 @@ priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.
     }
     j.at = CLEARS
     s.job = .Some(j)
-    if !s.run(["systemctl", "--user", "stop", unit_of(s, host)], 15000, news) { s.go_on(Got {}, news) }
+    if !s.run(["systemctl", "--user", "stop", s.tools.unit.clone()], 15000, news) { s.go_on(Got {}, news) }
 }
 
-const SAVES: u64 = 10
-const SAVED: u64 = 11
 const UNIT_STOPS: u64 = 12
 const CHECKS: u64 = 13
 const WAITS_CHECK: u64 = 14
@@ -435,40 +431,15 @@ priv fn Service.alive(s: Service, host: str, pid: u64, list: str) -> bool {
     false
 }
 
-/// Qtractor saves first. Then the unit, which can't stop another's rig: this one's own process was in it, or took it over.
-/// Then the process itself, if it isn't the unit's. Ten seconds in all.
+/// The unit first, which can't stop another's rig: this one's own process was in it, or took it over. Then the process itself, if it
+/// isn't the unit's. Ten seconds in all.
 priv fn Service.stopping(mut s: Service, was: Job, host: str, pid: u64, g: Got, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
     let j = was.clone()
-    if g.first && host == "qtractor" && !s.tools.saved.is_empty() {
-        let _ = send_signal(pid.to_i32(), 10)
-        j.at = SAVES
-        s.job = .Some(j.clone())
-        if s.run(["stat", "-c", "%y", s.tools.saved.clone()], 5000, news) { return }
-    }
-    if j.at == SAVES || j.at == SAVED {
-        // the first look is the time before; a save is over when it's another and stays the same for a look
-        let stamp = g.out.trim().clone()
-        let done = j.at == SAVED && !g.out.is_empty() && j.note == "!$stamp"
-        let changed = j.tries > 0 && !stamp.is_empty() && j.note != stamp && !j.note.starts_with("!")
-        if j.at == SAVES && !done && j.tries < 60 {
-            if j.tries == 0 { j.note = stamp.clone() } else if changed { j.note = "!$stamp" }
-            j.tries += 1
-            j.at = SAVED
-            s.job = .Some(j)
-            s.after(WAITS, true, 500)
-            return
-        }
-        if j.at == SAVED && g.out.is_empty() {
-            j.at = SAVES
-            s.job = .Some(j.clone())
-            if s.run(["sh", "-c", "sleep 0; stat -c %y \"$1\"", "-", s.tools.saved.clone()], 5000, news) { return }
-        }
-    }
     if j.at < UNIT_STOPS {
         j.at = UNIT_STOPS
         j.tries = 0
         s.job = .Some(j.clone())
-        if s.run(["systemctl", "--user", "stop", unit_of(s, host)], 15000, news) { return }
+        if s.run(["systemctl", "--user", "stop", s.tools.unit.clone()], 15000, news) { return }
     }
     if j.at == CHECKS {
         if !s.alive(host, pid, g.out) {
@@ -478,7 +449,7 @@ priv fn Service.stopping(mut s: Service, was: Job, host: str, pid: u64, g: Got, 
         if j.tries == 0 { let _ = send_signal(pid.to_i32(), 15) }
         j.tries += 1
         if j.tries > 40 {
-            s.over(.Some(.RigStopped { error: "$host still running: journalctl --user -u ${unit_of(s, host)}" }), news)
+            s.over(.Some(.RigStopped { error: "$host still running: journalctl --user -u ${s.tools.unit}" }), news)
             return
         }
         j.at = WAITS_CHECK

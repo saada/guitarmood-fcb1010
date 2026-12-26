@@ -16,7 +16,7 @@ const USAGE: str = """
                          as soon as this file has its new process (default: 1.5 s after its port is there)
     --own NAME           this ALSA client's name (default: FCB Router)
     --pedal NAME         the pedal's ALSA client (default: USB Midi)
-    --rig NAME           the host's ALSA client (default: rigd; Qtractor for the fallback host)
+    --rig NAME           the host's ALSA client (default: rigd)
     --rig-port NAME      its port (default: FCB)
     """
 

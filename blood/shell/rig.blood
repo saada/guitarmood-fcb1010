@@ -71,8 +71,8 @@ pub struct Rig {
 @derive(std.Eq, std.Show)
 pub enum Msg {
     Start
-    /// `rig` is `rig_among` the running programs. `other` is the host that isn't chosen, if it runs.
-    Looked { rig: Option<u64>, other: str }
+    /// `rig_among` the running programs.
+    Looked { rig: Option<u64> }
     /// `router`: one is still there now that the rig's own helper has ended.
     HelperStopped { router: bool }
     Adopted { port: str, tuning: bool, error: str }
@@ -100,11 +100,11 @@ pub enum Msg {
 pub enum Do {
     /// -> Looked
     Look
-    /// The rig's own router (`qtractor-rig-helper`). -> HelperStopped
+    /// The rig's own router (`rig-helper`). -> HelperStopped
     StopHelper
     /// Which effects are on, and the MIDI port. -> Adopted
     Adopt
-    /// `tone3000.py build`. -> Built
+    /// `guitarmood tone3000 build`. -> Built
     BuildPresets
     /// Starts the guard (shell.guard): if this program dies before `Disarm`, the rig that is being started goes too.
     Arm { host: str }
@@ -144,11 +144,10 @@ pub enum Do {
 }
 
 const RETRY_MS: u64 = 2000
+pub const OTHERS_ROUTER: str = "another router is running"
 
 /// Adds what follows to `out`.
 priv fn push_all(mut out: Vec<Do>, more: Vec<Do>) { for d in more { out.push(d.clone()) } }
-
-priv fn Rig.name(r: Rig) -> str { if r.host == "qtractor" { "Qtractor" } else { r.host.clone() } }
 
 priv fn Rig.ending(r: Rig) -> bool { r.goal != .Play }
 
@@ -208,7 +207,7 @@ priv fn Rig.head_for(mut r: Rig, goal: Goal) -> Vec<Do> {
     r.phase = .Stopping
     let out: Vec<Do> = []
     if !had {
-        out.push(.Tell { engine: "stopping", detail: if r.host == "qtractor" { "Saving the session and closing Qtractor…" } else { "Stopping rigd…" } })
+        out.push(.Tell { engine: "stopping", detail: "Stopping ${r.host}…" })
     }
     push_all(mut out, r.down())
     out
@@ -239,7 +238,7 @@ priv fn Rig.start_host(mut r: Rig) -> Vec<Do> {
     r.phase = .Starting
     r.busy = true
     [
-        .Tell { engine: "starting", detail: "Building the session and starting ${r.name()}…" }
+        .Tell { engine: "starting", detail: "Building the rig's config and starting ${r.host}…" }
         .Arm { host: r.host.clone() }, .StartRig { host: r.host.clone() }
     ]
 }
@@ -281,7 +280,7 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
             if r.phase != .New { return [] }
             if r.no_rig { r.demo() } else { r.look() }
         }
-        .Looked { rig, other } => {
+        .Looked { rig } => {
             r.busy = false
             if r.ending() { return r.down() }
             if rig is .Some(pid) {
@@ -289,9 +288,6 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
                 r.owner = .Guest { pid }
                 r.busy = true
                 return [.Tell { engine: "starting", detail: "Joining the running rig…" }, .StopHelper]
-            }
-            if !other.is_empty() {
-                return r.failed("$other is running too (the rig's host is ${r.host} now): close it first, or `guitarmood rig host $other` to keep it")
             }
             if r.no_build { return r.start_host() }
             r.phase = .Building
@@ -336,7 +332,7 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
                 r.failed(error)
             } else {
                 if !port.is_empty() { out.push(.FirstSong { port: port.clone() }) }
-                r.live("${r.name()} up")
+                r.live("${r.host} up")
             }
             push_all(mut out, next)
             out
@@ -344,7 +340,7 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
         .RouterSeen { there } => {
             if r.ending() || r.phase != .Live || r.router != .Waiting { return [] }
             if there {
-                return [.RouterState { up: r.owner is .Guest { .. }, why: "another router is running" }, .RetryRouter { ms: RETRY_MS }]
+                return [.RouterState { up: r.owner is .Guest { .. }, why: OTHERS_ROUTER.clone() }, .RetryRouter { ms: RETRY_MS }]
             }
             r.router = .Asking
             [.StartRouter]

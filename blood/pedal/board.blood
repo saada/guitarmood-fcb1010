@@ -238,7 +238,7 @@ pub fn messages(f: Fcb, bank: u64, switch: u64) -> Vec<Msg> {
     out
 }
 
-/// What the DAW needs after one instance's Program Change, from `qtractor_rig.py`.
+/// What the DAW needs after one instance's Program Change.
 @derive(std.Json)
 pub struct AfterPc {
     pub ch: u8

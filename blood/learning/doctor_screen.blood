@@ -24,8 +24,9 @@ pub struct Slow {
     /// None when this read left it out.
     capture: Option<applogic.doctor.Capture> = .None
     journal: Option<str> = .None
-    /// As `applogic.doctor.Facts` has it.
-    fallback: Vec<str> = []
+    /// As `applogic.doctor.Facts` has them.
+    gave_up: bool = false
+    coming_back: bool = false
     /// The interface and the hubs above it, by port: what a line of the kernel's is about.
     usb: Vec<applogic.drops.Device> = []
     hubs: Vec<applogic.drops.Device> = []
@@ -109,7 +110,8 @@ pub fn State.facts(s: State) -> applogic.doctor.Facts {
         f.links = if x.links is .Some(l) { l.clone() } else { applogic.doctor.Links {} }
         f.capture = x.capture.clone()
         f.journal = x.journal.clone()
-        f.fallback = x.fallback.clone()
+        f.gave_up = x.gave_up
+        f.coming_back = x.coming_back
     }
     f.asked = s.open
     f

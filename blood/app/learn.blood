@@ -43,7 +43,7 @@ pub struct LearnRoom {
     player: Option<Made> = .None
 }
 
-/// The clicker, as qtractor_rig.py names it. It's the Blood rigd, beside this program: the Rust one has no beats of its own.
+/// The clicker, as `up` builds it: rigd.
 priv fn clicker(here: Here) -> Vec<str> { ["env", "PIPEWIRE_QUANTUM=${here.quantum}/48000", "${here.me}-click", "metronome", "$OUTPUT:playback_FL", "$OUTPUT:playback_FR"] }
 
 priv fn LearnRoom.serve_key(r: LearnRoom) -> str { "practice${r.serves}" }

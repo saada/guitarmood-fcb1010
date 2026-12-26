@@ -105,8 +105,6 @@ pub struct Tools {
     pub unit: str = "rigd"
     pub unit_options: Vec<str> = []
     pub state: str
-    /// Qtractor's session, which it saves on SIGUSR1 before it's closed.
-    pub saved: str = ""
     pub router: Vec<str>
     pub guard: str
     pub listen: Vec<str> = []

@@ -20,8 +20,8 @@ pub bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Clock, Rig, Watch }
 
 pub struct Cancelled {}
 
-/// Any Qtractor or rigd by name, as the Python asks.
-pub layer ByName: Rig needs { std.sys.Fs } { fn live() -> bool { named("qtractor|rigd") } }
+/// Any rigd by name.
+pub layer ByName: Rig needs { std.sys.Fs } { fn live() -> bool { named("rigd") } }
 
 /// Whether a program with one of these whole names ("a|b") runs. When /proc can't say, one does.
 pub fn named(programs: str) -> bool needs { std.sys.Fs } {

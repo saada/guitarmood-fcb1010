@@ -1,4 +1,4 @@
-/// Runs rig.json (golden/make_rig.py) through the port and prints every mismatch. The second argument is an empty folder.
+/// Runs rig.json through the port and prints every mismatch. The second argument is an empty folder.
 ///
 ///     cd blood && blood run pedal.golden_rig.main -- pedal/golden/rig.json /tmp/empty
 namespace pedal.golden_rig
@@ -19,7 +19,6 @@ struct StateCase {
     tuned: Vec<pedal.Param>
     globals: Vec<pedal.Param>
     state: str
-    packed: str
     blocks: u64
 }
 
@@ -30,22 +29,7 @@ struct StaleCase { stale: Vec<str>, says: Option<str> }
 struct ConfigCase { input: pedal.RigdInput, rigs: std.json.Value, config: str }
 
 @derive(std.Json)
-struct MadePlugin { kind: str, label: str, uri: str }
-
-@derive(std.Json)
-struct MadeTrack { name: str, plugins: Vec<MadePlugin> }
-
-@derive(std.Json)
-struct ChainCase { tracks: Vec<MadeTrack>, front: Vec<str>, split: Vec<Vec<Vec<str>>> }
-
-@derive(std.Json)
-struct UpCase { facts: pedal.UpFacts, steps: Vec<str> }
-
-@derive(std.Json)
-struct DownCase { facts: pedal.DownFacts, steps: Vec<str> }
-
-@derive(std.Json)
-struct EarsCase { rigd: bool, env: str, state: std.json.Value, ears: Option<str> }
+struct EarsCase { env: str, state: std.json.Value, ears: Option<str> }
 
 @derive(std.Json)
 struct Golden {
@@ -55,9 +39,6 @@ struct Golden {
     states: Vec<StateCase>
     stale: Vec<StaleCase>
     configs: Vec<ConfigCase>
-    chains: Vec<ChainCase>
-    ups: Vec<UpCase>
-    downs: Vec<DownCase>
 }
 
 priv fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Json.read(std.json.encode(v))? }
@@ -97,13 +78,7 @@ priv fn run_tails(c: TailCase, k: u64, root: str, mut t: pedal.golden.Tally) nee
     }
 }
 
-/// The bytes that Qt's compressed text unpacks to, past its length.
-priv fn unpacked(text: str) -> Vec<u8> fails { std.Malformed, std.compress.deflate.Error } {
-    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?
-    std.compress.deflate.inflate_zlib(bytes[4..bytes.len()], std.compress.deflate.Options.default())?
-}
-
-priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally, mut same_stream: u64) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.compress.deflate.Error, pedal.BadState, presets.BadPreset } {
+priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, pedal.BadState, presets.BadPreset } {
     let raw = std.enc.base64_decode_vec(std.bytes.of_str(c.saved), .Standard)?
     let saved = presets.load_t3kb(raw)?
     pedal.golden.check(mut t, presets.dump_t3kb(saved) == raw, "state $k: read and written")?
@@ -115,42 +90,9 @@ priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally, mut same_stre
     }
     let got = presets.dump_t3kb(pedal.tone3000_state(saved, c.heavy, preset, c.tuned, c.globals)?)
     pedal.golden.check(mut t, base64(got) == c.state, "state $k")?
-    let packed = pedal.qcompress(got)
-    let head = std.enc.base64_decode_vec(std.bytes.of_str(packed), .Standard)?
-    let want = std.enc.base64_decode_vec(std.bytes.of_str(c.packed), .Standard)?
-    pedal.golden.check(mut t, unpacked(packed)? == got && unpacked(c.packed)? == got && head[0..4].eq(want[0..4]), "state $k: unpacked")?
-    if packed == c.packed { same_stream += 1 }
 }
 
-priv fn labels(slots: Vec<pyjson.Json>) -> Vec<str> { [s.at("label").as_text() for s in slots] }
-
-priv fn run_chain(c: ChainCase, i: u64, mut t: pedal.golden.Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let root = pedal.xml("session")
-    for made in c.tracks {
-        let plugins = pedal.xml("plugins")
-        for p in made.plugins {
-            let x = pedal.with(pedal.xml("plugin"), "type", p.kind)
-            x.kids = [pedal.leaf("filename", p.uri), pedal.leaf("label", p.label), pedal.leaf("activated", "1")]
-            plugins.kids.push(move x)
-        }
-        let track = pedal.with(pedal.xml("track"), "name", made.name)
-        track.kids.push(move plugins)
-        root.kids.push(move track)
-    }
-    for k in 0..c.tracks.len() {
-        let got = pedal.chain_of(root, c.tracks[k].name)
-        if k == 0 { pedal.golden.check(mut t, labels(got.front) == c.front, "chain $i: front")? }
-        pedal.golden.check(mut t, labels(got.pre) == c.split[k][0] && labels(got.post) == c.split[k][1], "chain $i: ${c.tracks[k].name}")?
-    }
-}
-
-/// The first step where two plans part.
-priv fn first_step(got: Vec<str>, want: Vec<str>) -> str {
-    for i in 0..std.num.min(got.len(), want.len()) { if got[i] != want[i] { return "'${got[i]}' not '${want[i]}'" } }
-    "${got.len()} steps, not ${want.len()}"
-}
-
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands, pedal.BadState, presets.BadPreset, std.compress.deflate.Error } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands, pedal.BadState, presets.BadPreset } {
     let args = std.os.args()
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(args[0])?)?
     if !std.sys.Fs.list(args[1])?.is_empty() {
@@ -161,8 +103,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let t = pedal.golden.Tally {}
     for i in 0..golden.ears.len() {
         let c = golden.ears[i]
-        let host: pedal.Host = if c.rigd { .Rigd } else { .Qtractor }
-        pedal.golden.check(mut t, host.ears(c.env, json_of(c.state)?) == c.ears, "ears $i")?
+        pedal.golden.check(mut t, pedal.ears_socket(c.env, json_of(c.state)?) == c.ears, "ears $i")?
     }
     for k in 0..golden.tails.len() { run_tails(golden.tails[k], k, root, mut t)? }
     for i in 0..golden.songs.len() {
@@ -170,8 +111,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         for s in pedal.song_settings(json_of(golden.songs[i].rigs)?.items()) { got.push(["${s.pc}", s.echo_ms.clone(), s.scale.clone()]) }
         pedal.golden.check(mut t, got == golden.songs[i].settings, "songs $i")?
     }
-    let same_stream = 0u64
-    for k in 0..golden.states.len() { run_state(golden.states[k], k, mut t, mut same_stream)? }
+    for k in 0..golden.states.len() { run_state(golden.states[k], k, mut t)? }
     for i in 0..golden.stale.len() { pedal.golden.check(mut t, pedal.stale_message(golden.stale[i].stale) == golden.stale[i].says, "stale $i")? }
     for i in 0..golden.configs.len() {
         let input = golden.configs[i].input.clone()
@@ -180,15 +120,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let want = golden.configs[i].config.clone()
         pedal.golden.check(mut t, got == want, "config $i: ${pedal.golden_session.first_difference(got, want)}")?
     }
-    for i in 0..golden.chains.len() { run_chain(golden.chains[i], i, mut t)? }
-    for i in 0..golden.ups.len() {
-        let got = pedal.up_plan(golden.ups[i].facts)
-        pedal.golden.check(mut t, got == golden.ups[i].steps, "up $i: ${first_step(got, golden.ups[i].steps)}")?
-    }
-    for i in 0..golden.downs.len() {
-        let got = pedal.down_plan(golden.downs[i].facts)
-        pedal.golden.check(mut t, got == golden.downs[i].steps, "down $i: ${first_step(got, golden.downs[i].steps)}")?
-    }
-    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; $same_stream of ${golden.states.len()} states compress to Python's own bytes\n")?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

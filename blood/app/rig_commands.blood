@@ -1,27 +1,22 @@
-/// `rig build|up|down|host|status`: the rig's own commands (qtractor_rig.py). They write the live session and speak to
+/// `rig build|up|down|status`: the rig's own commands. They write rigd's live config and speak to
 /// systemd, so they're for the owner's hand and GuitarMood's; golden/app/rig_commands.py runs them among stand-ins.
 namespace app
 
-const HELPER_UNIT: str = "qtractor-rig-helper"
+const HELPER_UNIT: str = "rig-helper"
 const SPLIT_PORT: str = "capture_MONO"
-/// What `up` waits for a build at most (cargo's own time is the owner's).
+/// What `up` waits for a build at most (the compiler's first build takes longest).
 const BUILD_NS: u64 = 300_000_000_000
 const LONG_NS: u64 = 3_600_000_000_000
 const SHORT_NS: u64 = 30_000_000_000
 
-/// This laptop's rig: the folders, and the host that's chosen.
+/// This laptop's rig.
 struct Place {
     p: presets.cli.Places
     repo: str
-    /// "rigd" or "qtractor".
-    word: str
-    host: pedal.Host
     quantum: str
 }
 
 fn Place.dir(r: Place) -> str { "${r.p.home}/Music/fcb-rig" }
-priv fn Place.session(r: Place) -> str { "${r.dir()}/rig.qtr" }
-priv fn Place.conf(r: Place) -> str { "${r.p.home}/.config/rncbc.org/Qtractor.conf" }
 /// rigd as `up` builds it.
 fn Place.program(r: Place) -> str { "${r.repo}/blood/out/rigd" }
 priv fn Place.guitars(r: Place) -> str needs { std.sys.Env } {
@@ -29,23 +24,8 @@ priv fn Place.guitars(r: Place) -> str needs { std.sys.Env } {
     if said.is_empty() { "${r.p.home}/.config/guitarmood/guitars" } else { said }
 }
 priv fn own_program() -> str needs { std.sys.Fs } { std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood" }
-priv fn Place.unit(r: Place) -> str { if r.host == .Rigd { "rigd" } else { "qtractor-rig" } }
-
-/// A setting: its variable, else its file, else "". The second part says which.
-priv fn setting(name: str, file: str) -> (str, str) needs { std.sys.Env, std.sys.Fs } {
-    let said = presets.cli.env(name)
-    if !said.is_empty() { return (said, name.clone()) }
-    if is_file(file) { ((std.sys.Fs.read_text(file) ?? "").trim().clone(), file.clone()) } else { ("", "default") }
-}
 
 priv fn is_file(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)).ok() is .Some(s) { s.kind is .File } else { false } }
-
-priv fn known(word: str, all: [str], or: str) -> str {
-    for w in all { if w == word { return word.clone() } }
-    or.clone()
-}
-
-const HOSTS: [str; 2] = ["rigd", "qtractor"]
 
 fn place() -> Place needs { std.sys.Env, std.sys.Fs } fails { Broken } {
     let p = presets.cli.find_places() catch {
@@ -56,10 +36,8 @@ fn place() -> Place needs { std.sys.Env, std.sys.Fs } fails { Broken } {
 }
 
 priv fn place_of(p: presets.cli.Places) -> Place needs { std.sys.Env, std.sys.Fs } {
-    // "blood" was rigd's name in this file while the old one was still there
-    let word = known(setting("RIG_HOST", "${p.home}/Music/fcb-rig/host").0, HOSTS, "rigd")
     let quantum = presets.cli.env("RIG_QUANTUM")
-    Place { repo: std.path.parent(p.rigs) ?? ".", p: p.clone(), word: word.clone(), host: if word == "qtractor" { .Qtractor } else { .Rigd }, quantum: if quantum.is_empty() { "512" } else { quantum } }
+    Place { repo: std.path.parent(p.rigs) ?? ".", p: p.clone(), quantum: if quantum.is_empty() { "512" } else { quantum } }
 }
 
 priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
@@ -87,10 +65,10 @@ priv fn process(name: str) -> Option<u64> needs { std.sys.Process, std.sys.Env }
     (try std.num.parse_u64(first)).ok()
 }
 
-fn Place.pid(r: Place) -> Option<u64> needs { std.sys.Process, std.sys.Env } { process(r.host.process()) }
+fn Place.pid(r: Place) -> Option<u64> needs { std.sys.Process, std.sys.Env } { process(pedal.host_name()) }
 
-/// The host's port on the ALSA sequencer, as aseqsend takes it.
-priv fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } { port_named(r.host.name()) }
+/// rigd's port on the ALSA sequencer, as aseqsend takes it.
+priv fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } { port_named(pedal.host_name()) }
 
 fn port_named(client: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     for l in ran(["aconnect", "-l"]).1.split("\n") {
@@ -129,13 +107,13 @@ priv fn guitar_ways() -> Vec<pedal.GraphPort> needs { std.sys.Process, std.sys.E
     [pedal.GraphPort { client: raw[0..raw.len() - port.len() - 1].clone(), port }, split]
 }
 
-/// The session from rigs/ and the presets that are installed. With `config`, rigd's states and its config too.
-priv fn Place.build(r: Place, config: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Broken } {
-    if r.pid().is_some() { fail Broken { what: "${r.host.name()} is running — `guitarmood rig down` first (it rewrites its config)." } }
-    plainly(.Live { place: r.clone(), config })?
+/// rigd's states and its config, from rigs/ and the presets that are installed.
+priv fn Place.build(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Broken } {
+    if r.pid().is_some() { fail Broken { what: "rigd is running — `guitarmood rig down` first (it rewrites its config)." } }
+    plainly(.Live { place: r.clone() })?
 }
 
-fn Place.write_live(r: Place, config: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+fn Place.write_live(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, presets.BadPreset, presets.cli.Quit, pedal.BadBands, pedal.BadState, pedal.TooManyTails, Broken } {
     let x = parts(r.p, r.dir(), false)?
     pedal.write_tails(x.tails, "${r.dir()}/tails")?
@@ -155,22 +133,13 @@ fn Place.write_live(r: Place, config: bool) needs { std.sys.Env, std.sys.Fs, std
     }
     if pedal.stale_message(stale) is .Some(why) { fail Broken { what: why.clone() } }
     let ways = guitar_ways()
-    let settings = "${presets.cli.live_folder(r.p)}/TONE3000.settings"
-    // a TONE3000 that was never closed has no state yet: the session is written without one, and rigd can't start
-    let raws: Vec<Vec<u8>> = []
-    if config || std.sys.Fs.read_text(settings)?.contains(SAVED_AT) { raws = states(mut x, saved_state(settings)?, { i => installed[i].clone() })? }
-    let input = session_of(x, r.p, r.dir(), r.guitars(), ways[0], raws)?
-    std.sys.Fs.write_atomic(r.session(), std.bytes.of_str(pedal.session_xml(input)?))?
+    let raws = states(mut x, saved_state("${presets.cli.live_folder(r.p)}/TONE3000.settings")?, { i => installed[i].clone() })?
+    let input = session_of(x, r.p, r.dir(), r.guitars())?
     say(pedal.say_guitar(ways[0], GUITAR_CLIENT, presets.cli.env("RIG_GUITAR") == "split"))
-    let conf = if std.sys.Fs.exists(r.conf())? { std.sys.Fs.read_text(r.conf())? } else { "" }
-    std.sys.Fs.make_dir_all(std.path.parent(r.conf()) ?? ".")?
-    std.sys.Fs.write_atomic(r.conf(), std.bytes.of_str(pedal.patched_conf(conf)))?
-    say("wrote ${r.session()} and patched ${r.conf()}")
-    if config {
-        std.sys.Fs.make_dir_all("${r.dir()}/rigd")?
-        for i in 0..3u64 { std.sys.Fs.write_atomic("${r.dir()}/rigd/${SCENES[i]}.t3kb", raws[i])? }
-        std.sys.Fs.write_atomic("${r.dir()}/rigd/config.json", std.bytes.of_str(config_of(x, r.p, input, "${r.dir()}/rigd", ways)?))?
-    }
+    std.sys.Fs.make_dir_all("${r.dir()}/rigd")?
+    for i in 0..3u64 { std.sys.Fs.write_atomic("${r.dir()}/rigd/${SCENES[i]}.t3kb", raws[i])? }
+    std.sys.Fs.write_atomic("${r.dir()}/rigd/config.json", std.bytes.of_str(config_of(x, r.p, input, "${r.dir()}/rigd", ways)?))?
+    say("wrote ${r.dir()}/rigd/config.json")
 }
 
 priv fn Place.compiler(r: Place) -> str needs { std.sys.Env } {
@@ -194,7 +163,6 @@ priv fn Place.make_program(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
 
 /// The host's program, before a start.
 priv fn Place.build_host(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Broken } {
-    if r.host != .Rigd { return }
     r.make_program() catch { Broken { what } => {
         if !is_file(r.program()) { fail Broken { what: "rigd doesn't build: $what" } }
         say("note: rigd didn't rebuild, starting the last build (${last_of(what)})")
@@ -207,12 +175,11 @@ priv fn Place.build_host(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 /// when asked is killed while `down` waits.
 priv fn Place.runs(r: Place) -> (Vec<str>, Vec<str>) {
     let cycle = "--setenv=PIPEWIRE_QUANTUM=${r.quantum}/48000"
-    if r.host == .Qtractor { return ([cycle], ["qtractor", r.session()]) }
     (["-p", "Restart=on-failure", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3", "-p", "TimeoutStopSec=8", cycle], [r.program(), "run", "${r.dir()}/rigd/config.json"])
 }
 
 /// rigd's unit runs, or waits to start it again.
-priv fn unit_alive() -> bool needs { std.sys.Process, std.sys.Env } {
+fn unit_alive() -> bool needs { std.sys.Process, std.sys.Env } {
     let said = ran(["systemctl", "--user", "show", "rigd", "--property=ActiveState", "--value"]).1.trim().clone()
     said == "active" || said == "activating"
 }
@@ -231,15 +198,10 @@ struct UpWays { helper: bool = true }
 
 /// Builds and starts it, and waits until it's there.
 priv fn Place.up(r: Place, w: UpWays) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Broken } {
-    let other = if r.host == .Rigd { "qtractor" } else { "rigd" }
-    if process(other).is_some() {
-        fail Broken { what: "$other is running too (the rig's host is ${r.word} now): close it first, or `guitarmood rig host $other` to keep it" }
-    }
-    r.build(r.host == .Rigd)?
+    r.build()?
     r.build_host()?
-    if r.host == .Qtractor && process("TONE3000").is_some() { say("note: the TONE3000 standalone is running too — quit it or you'll hear both") }
     let (options, runs) = r.runs()
-    let argv: Vec<str> = ["systemd-run", "--user", "--quiet", "--collect", "--unit=${r.unit()}"]
+    let argv: Vec<str> = ["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd"]
     for x in options { argv.push(x.clone()) }
     for x in runs { argv.push(x.clone()) }
     let (code, _, err) = ran(argv)
@@ -247,15 +209,15 @@ priv fn Place.up(r: Place, w: UpWays) needs { std.sys.Env, std.sys.Fs, std.sys.P
     let n: u64 = 0
     loop {
         let pid = r.pid()
-        let ready = pid.is_some() && (r.host == .Qtractor || state_pid(r) == pid) && r.port().is_some()
-        let seen: pedal.Seen = if ready { .Ready } else if pid.is_some() || (r.host == .Rigd && n > 4 && unit_alive()) { .Starting } else { .Gone }
-        match r.host.look(n, seen) {
+        let ready = pid.is_some() && state_pid(r) == pid && r.port().is_some()
+        let seen: pedal.Seen = if ready { .Ready } else if pid.is_some() || (n > 4 && unit_alive()) { .Starting } else { .Gone }
+        match pedal.look(n, seen) {
             .Up => {
                 if w.helper { r.start_helper() }
-                say("${r.host.name()} up (pid ${pid ?? 0}, quantum ${r.quantum})${if w.helper { " + FCB router and per-song helper" } else { "" }}")
+                say("rigd up (pid ${pid ?? 0}, quantum ${r.quantum})${if w.helper { " + FCB router and per-song helper" } else { "" }}")
                 return
             }
-            .Failed => fail Broken { what: "${r.host.name()} did not come up — journalctl --user -u ${r.unit()}" },
+            .Failed => fail Broken { what: "rigd did not come up — journalctl --user -u rigd" },
             .Wait => {}
         }
         doze(500)
@@ -266,8 +228,7 @@ priv fn Place.up(r: Place, w: UpWays) needs { std.sys.Env, std.sys.Fs, std.sys.P
 /// The pedal's side while GuitarMood isn't running: this program's own.
 priv fn Place.start_helper(r: Place) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     // systemd gives the unit none of this shell's variables
-    let _ = ran(["systemd-run", "--user", "--quiet", "--collect", "--unit=$HELPER_UNIT", "-p", "Restart=always", "-p", "RestartSec=2", "--setenv=RIG_HOST=${r.word}",
-        "--setenv=RIG_REPO=${r.repo}", "--setenv=RIG_QUANTUM=${r.quantum}", own_program(), "rig", "helper"])
+    let _ = ran(["systemd-run", "--user", "--quiet", "--collect", "--unit=$HELPER_UNIT", "-p", "Restart=always", "-p", "RestartSec=2", "--setenv=RIG_REPO=${r.repo}", "--setenv=RIG_QUANTUM=${r.quantum}", own_program(), "rig", "helper"])
 }
 
 priv fn Place.gone(r: Place) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
@@ -278,76 +239,37 @@ priv fn Place.gone(r: Place) -> bool needs { std.sys.Process, std.sys.Env, std.s
     false
 }
 
-/// Asks a process of ours to end (or Qtractor to save).
+/// Asks a process of ours to end.
 priv fn signal(pid: u64, number: i32) needs { std.sys.Process } { std.sys.Process.kill(pid, number) ?? () }
 
 priv fn Place.down(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let _ = ran(["systemctl", "--user", "stop", HELPER_UNIT.clone()])
     let .Some(pid) = r.pid() else {
-        if r.host == .Rigd && unit_alive() {
+        if unit_alive() {
             // between two starts: the next one mustn't come
             let _ = ran(["systemctl", "--user", "stop", "rigd"])
             say("rigd stopped before its next start")
-        } else { say("${r.host.name()} is not running") }
+        } else { say("rigd is not running") }
         return
     }
-    if r.host == .Rigd {
-        let _ = ran(["systemctl", "--user", "stop", "rigd"])
-        if r.pid().is_some() { signal(pid, 15) }
-        if !r.gone() { fail Broken { what: "rigd still running — journalctl --user -u rigd" } }
-        say("rigd stopped")
-        return
-    }
-    // it saves first, so it never asks
-    let before = when_changed(r.session())
-    signal(pid, 10)
-    for _ in 0..60u64 {
-        doze(500)
-        if when_changed(r.session()) != before && (std.sys.Fs.read_text(r.session()) ?? "").trim().ends_with("</session>") { break }
-    }
-    signal(pid, 15)
-    if !r.gone() { fail Broken { what: "Qtractor still running (a dialog may be open)" } }
-    say("Qtractor saved and closed")
+    let _ = ran(["systemctl", "--user", "stop", "rigd"])
+    if r.pid().is_some() { signal(pid, 15) }
+    if !r.gone() { fail Broken { what: "rigd still running — journalctl --user -u rigd" } }
+    say("rigd stopped")
 }
 
-priv fn when_changed(path: str) -> i64 needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)).ok() is .Some(s) { s.modified.ns } else { 0 } }
-
-// ------------------------------------------------------------------ host, status
+// ------------------------------------------------------------------ status
 
 priv fn router_there() -> bool needs { std.sys.Process, std.sys.Env } { ran(["aconnect", "-l"]).1.contains("'FCB Router'") }
 
-priv fn one_word(path: str, word: str) needs { std.sys.Fs } fails { Broken } {
-    try {
-        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
-        std.sys.Fs.write_atomic(path, std.bytes.of_str("$word\n"))?
-    } catch { std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" } }
-}
-
-/// Shows or sets what hosts the rig. The rig must be down to switch.
-priv fn Place.choose_host(r: Place, name: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Broken } {
-    let file = "${r.dir()}/host"
-    let .Some(word) = name else {
-        say("${r.word} (${setting("RIG_HOST", file).1})")
-        return
-    }
-    if known(word, HOSTS, "").is_empty() { fail Broken { what: "host: one of rigd, qtractor" } }
-    if process("rigd").is_some() || process("qtractor").is_some() { fail Broken { what: "the rig is running — `guitarmood rig down` (or close GuitarMood) first" } }
-    if word == "rigd" { r.make_program() catch { Broken { what } => fail Broken { what: "rigd doesn't build, nothing was changed: $what" } } }
-    one_word(file, word)?
-    say("the rig's host is $word: `up` and GuitarMood start it from now on")
-}
-
 /// What runs now. It only looks.
 priv fn Place.status(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    say("host:   ${r.word} (${setting("RIG_HOST", "${r.dir()}/host").1})")
-    let other = process(if r.host == .Rigd { "qtractor" } else { "rigd" })
     let rig = "not running"
     if r.pid() is .Some(pid) {
-        let ready = (r.host == .Qtractor || state_pid(r) == .Some(pid)) && r.port().is_some()
+        let ready = state_pid(r) == .Some(pid) && r.port().is_some()
         rig = "${if ready { "up" } else { "starting, or not answering" }} (pid $pid)"
-    } else if r.host == .Rigd && unit_alive() { rig = "between two starts" }
+    } else if unit_alive() { rig = "between two starts" }
     say("rig:    $rig")
-    if other is .Some(pid) { say("        ${if r.host == .Rigd { "qtractor" } else { "rigd" }} is running too (pid $pid): close one") }
     say("router: ${if router_there() { "running" } else { "not running" }}")
 }
 
@@ -360,16 +282,13 @@ fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { 
     let r = place_of(presets.cli.Places { rigs: "$whole/rigs", home: home.clone() })
     let (options, runs) = r.runs()
     runner.Tools {
-        presets: with_repo(whole, me, ["tone3000", "build"]), session: [with_repo(whole, me, ["rig", "build", "--host"])]
-        host: runs, unit: r.unit(), unit_options: options, state: "${r.dir()}/rigd/state.json", saved: r.session()
-        router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone(), "--state", if r.host == .Rigd { "${r.dir()}/rigd/state.json" } else { "" }]
-        guard: guard.clone(), client: r.host.name(), revives: r.host == .Rigd
+        presets: with_repo(whole, me, ["tone3000", "build"]), session: [with_repo(whole, me, ["rig", "build"])]
+        host: runs, unit_options: options, state: "${r.dir()}/rigd/state.json"
+        router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone(), "--state", "${r.dir()}/rigd/state.json"]
+        guard: guard.clone(), client: pedal.host_name(), revives: true
         pull: ["$whole/blood/update", me.clone()]
     }
 }
-
-/// The host the rig's file names, by its process.
-fn rig_host(repo: str, home: str) -> str needs { std.sys.Env, std.sys.Fs } { place_of(presets.cli.Places { rigs: "$repo/rigs", home: home.clone() }).host.process() }
 
 priv fn with_repo(repo: str, me: str, words: Vec<str>) -> Vec<str> {
     let out: Vec<str> = ["env", "RIG_REPO=$repo", me.clone()]
@@ -400,9 +319,9 @@ fn Place.greet(r: Place, what: str, port: str) needs { std.sys.Env, std.sys.Fs, 
     }
 }
 
-/// MIDI Machine Control into the host's port: Qtractor's control bus, or rigd's.
+/// MIDI Machine Control into rigd's port.
 priv fn Place.mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
-    send_mmc(r.port() ?? fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" }, commands)?
+    send_mmc(r.port() ?? fail Broken { what: "rigd is not running — `guitarmood rig up`" }, commands)?
 }
 
 fn send_mmc(port: str, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
@@ -448,11 +367,10 @@ priv fn Place.stop(r: Place) needs { std.sys.Process, std.sys.Env, std.sys.Clock
 }
 
 const RIG_USAGE: str = """
-    guitarmood rig build [--host]          the session from rigs/; --host writes and builds what the host runs too
+    guitarmood rig build       rigd's config from rigs/, and rigd itself
     guitarmood rig up [--no-helper]
     guitarmood rig helper [the router's options]     what `up` starts: the pedal's side without GuitarMood
     guitarmood rig down
-    guitarmood rig host [rigd|qtractor]
     guitarmood rig status
     guitarmood rig map        the chain and the footswitches in words
     guitarmood rig record|stop     a take of the rig's sound and the dry guitar, in ~/Music/fcb-rig
@@ -461,17 +379,16 @@ const RIG_USAGE: str = """
     """
 
 /// Whether `word` is one of these commands.
-pub fn is_rig_command(word: str) -> bool { "build up down host status map record stop board send-song send-guitar".split(" ").contains(word) }
+pub fn is_rig_command(word: str) -> bool { "build up down status map record stop board send-song send-guitar".split(" ").contains(word) }
 
 pub fn rig_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let ways = UpWays {}
-    let config = false
     let name: Option<str> = .None
     let i: u64 = 1
     while i < args.len() {
         let a = args[i].clone()
         i += 1
-        if a == "--host" && args[0] == "build" { config = true } else if a == "--no-helper" && args[0] == "up" { ways.helper = false } else if !a.starts_with("-") && name.is_none() && args[0] != "up" && args[0] != "down" && args[0] != "build" && args[0] != "status" { name = .Some(a) } else {
+        if a == "--no-helper" && args[0] == "up" { ways.helper = false } else if !a.starts_with("-") && name.is_none() && args[0] != "up" && args[0] != "down" && args[0] != "build" && args[0] != "status" { name = .Some(a) } else {
             std.sys.Stdio.eprintln(RIG_USAGE)
             return 2
         }
@@ -480,12 +397,11 @@ pub fn rig_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         let r = place()?
         match args[0] {
             "build" => {
-                r.build(config && r.host == .Rigd)?
-                if config { r.build_host()? }
+                r.build()?
+                r.build_host()?
             }
             "up" => r.up(ways)?,
             "down" => r.down()?,
-            "host" => r.choose_host(name)?,
             "status" => r.status(),
             "map" => r.map()?,
             "record" => r.record()?,

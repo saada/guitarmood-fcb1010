@@ -63,8 +63,11 @@ pub struct Facts {
     top: Vec<Busy> = []
     preset: Part = Part {}
     disk: Disk = Disk {}
-    /// Today's part plays where the owner chose the Blood one: "host died", "host missing", "router stopped", "router missing".
-    fallback: Vec<str> = []
+    /// How often the pedal's router ended in the last minute.
+    router_ends: i64 = 0
+    /// While rigd is down: systemd starts it again now, or has stopped trying.
+    coming_back: bool = false
+    gave_up: bool = false
     journal: Option<str> = .None
     /// The player opened the doctor, so a silent guitar input is worth naming.
     asked: bool = false
@@ -135,15 +138,18 @@ priv fn rig(f: Facts) -> Option<Finding> {
     if f.engine == "error" {
         let detail = f.engine_detail.trim().clone()
         while detail.ends_with(".") { detail = detail[..detail.len() - 1].clone() }
-        let why = if clue != "" { clue } else { detail.clone() }
+        // the journal is about rigd itself: what went wrong before it began is only in the detail
+        let why = if clue != "" && (detail == "" || detail.contains("journalctl")) { clue } else { detail.clone() }
         let x = found("rig_error", "stop", "The rig didn't start",
-            "${if why == "" { "" } else { "$why. " }}Try it again: GuitarMood restarts and brings the rig back up.", "restart")
+            "${if why == "" { "" } else { "$why. " }}Try it again: GuitarMood restarts and brings the rig back up. $STILL", "restart")
         x.why = detail.clone()
         return .Some(x)
     }
     if f.engine != "live" || f.rig_running != .Some(false) { return .None }
-    .Some(found("rig_down", "stop", "The rig stopped",
-        "${if clue == "" { "" } else { "$clue. " }}Restart it: GuitarMood comes back on the sound you were playing.", "restart"))
+    let said = if clue == "" { "" } else { "$clue. " }
+    if f.coming_back { return .Some(found("rig_back", "stop", "The rig stopped: it's starting again", "${said}It comes back by itself in a few seconds.", "")) }
+    .Some(found("rig_down", "stop", if f.gave_up { "The rig can't stay up: it stopped three times" } else { "The rig stopped" },
+        "${said}Restart it: GuitarMood comes back on the sound you were playing. $STILL", "restart"))
 }
 
 priv fn interface(f: Facts) -> Option<Finding> {
@@ -208,31 +214,23 @@ priv fn silence(f: Facts) -> Option<Finding> {
         "Not the tuner, not the volume pedal, and every port is linked: a plugin or the rig stuck. Restart the rig.", "restart"))
 }
 
-/// The Blood host was chosen and the Rust one plays (rig-host/blood-host.sh). It sounds, so it's no stop.
-priv fn host_fallback(f: Facts) -> Option<Finding> {
-    let head = if f.fallback.contains("host died") { "The Blood host died: today's plays" } else if f.fallback.contains("host missing") { "The Blood host isn't built: today's plays" } else { return .None }
-    .Some(found("host_fallback", "warn", head,
-        "Play on: it's the rig you know. To try the Blood one again, close GuitarMood and run, in its folder: uv run qtractor_rig.py host blood. To stay with today's: host rigd.", ""))
-}
+/// Over whatever page is up: what stops the sound, or the pedal for good.
+pub fn shows_banner(x: Finding) -> bool { x.level == "stop" }
 
-/// The Blood router was chosen and the Python one plays. Only today's app has two: the Blood one starts its own again.
-priv fn router_fallback(f: Facts) -> Option<Finding> {
-    if f.fallback.contains("router stopped") {
-        return .Some(found("router_fallback", "warn", "The Blood router stopped three times: today's plays",
-            "The pedal works as before. To try the Blood one again, close GuitarMood and open it. To stay with today's, run in its folder: uv run qtractor_rig.py router python.", ""))
-    }
-    if !f.fallback.contains("router missing") { return .None }
-    .Some(found("router_fallback", "warn", "The Blood router isn't built: today's plays",
-        "The pedal works as before. To build the Blood one, close GuitarMood and run, in its folder: uv run qtractor_rig.py router blood.", ""))
-}
+/// A router that ends this often in a minute won't come up by itself. The window tries again every two seconds all the same.
+pub const ROUTER_TRIES: i64 = 3
 
-/// Over whatever page is up: what stops the sound, and a part that isn't the one the owner chose.
-pub fn shows_banner(x: Finding) -> bool { x.level == "stop" || x.cause.ends_with("_fallback") }
+/// A restart is tried first. The other way out is a new build, as `blood/update` makes it.
+const STILL: str = "If it says this again, close GuitarMood, run blood/update in its folder and open it again."
 
 priv fn pedal_link(f: Facts) -> Option<Finding> {
     if f.engine != "live" && f.engine != "demo" { return .None }
     if f.router == .Some(false) {
         let d = f.router_detail.trim()
+        if f.router_ends >= ROUTER_TRIES {
+            return .Some(found("router_down", "stop", "The pedal is dead: its router can't start",
+                "It ended ${f.router_ends} times in the last minute${if d == "" { "" } else { " ($d)" }}. The guitar still sounds, but no switch does anything. Restart the rig. $STILL", "restart"))
+        }
         return .Some(found("router", "warn", "The pedal isn't reaching the rig",
             "The FCB router stopped${if d == "" { "" } else { " ($d)" }}. Reconnect it: the pedal works again in two seconds.", "reconnect_pedal"))
     }
@@ -312,7 +310,7 @@ priv fn input_silent(f: Facts) -> Option<Finding> {
 
 /// Everything wrong: what stops the sound first, then in the README's order.
 pub fn findings(f: Facts) -> Vec<Finding> {
-    let all: [Option<Finding>; 18] = [rig(f), interface(f), links(f), capture(f), tuner(f), volume(f), silence(f), host_fallback(f), router_fallback(f), pedal_link(f), graph(f), crackles(f),
+    let all: [Option<Finding>; 16] = [rig(f), interface(f), links(f), capture(f), tuner(f), volume(f), silence(f), pedal_link(f), graph(f), crackles(f),
         load(f), preset(f), disk(f), usb(f), heat(f), input_silent(f)]
     let out: Vec<Finding> = []
     for level in ["stop", "warn"] { for x in all { if x is .Some(y) && y.level == level { out.push(y.clone()) } } }
@@ -435,6 +433,13 @@ pub fn journal_clue(lines: Vec<str>) -> str {
         if said != "" { return said }
     }
     ""
+}
+
+/// Whether systemd has stopped trying to start it, and nothing started since.
+pub fn gave_up(lines: Vec<str>) -> bool {
+    let over = false
+    for l in lines { if l.contains("repeated too quickly") { over = true } else if l.contains("Started ") { over = false } }
+    over
 }
 
 priv fn clue_in(line: str) -> str {

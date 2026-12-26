@@ -1,4 +1,4 @@
-/// `guitarmood install` and `uninstall` (install.py): the launcher's entry and icon, and Hyprland's rules for Qtractor's window. The
+/// `guitarmood install` and `uninstall` the launcher's entry and icon. The
 /// texts are shell/install.blood's. And `guitarmood covers` (covers.py): the records' covers.
 namespace app
 
@@ -18,30 +18,33 @@ priv fn install_into(r: Place, me: str) needs { std.sys.Env, std.sys.Fs, std.sys
     let launch = r.launch(me, shell.install.look_in(std.sys.Fs.read_text(home_file(shell.install.ENTRY)) ?? ""))
     for x in [me.clone(), r.repo.clone()] { if x.contains(" ") || x.contains("\"") { fail Broken { what: "the launcher can't start a path with a space or a quote in it: $x" } } }
     if !std.sys.Fs.exists("$me-guard")? { fail Broken { what: "$me-guard isn't there: build both with blood/build-app" } }
-    let (entry, icon, hypr) = (home_file(shell.install.ENTRY), home_file(shell.install.ICON), home_file(shell.install.HYPR))
+    let (entry, icon) = (home_file(shell.install.ENTRY), home_file(shell.install.ICON))
     let picture = std.sys.Fs.read_text("${r.repo}/blood/app/files/guitarmood.svg")?
     for f in [entry.clone(), icon.clone()] { std.sys.Fs.make_dir_all(std.path.parent(f) ?? ".")? }
     std.sys.write_text(entry, shell.install.entry(launch))?
     std.sys.write_text(icon, picture)?
     say("launcher: $entry")
-    if std.sys.Fs.exists(hypr)? {
-        std.sys.write_text(hypr, shell.install.with_rules(std.sys.Fs.read_text(hypr)?))?
-        say("hyprland: rules in $hypr (Qtractor -> special:rig, SUPER+CTRL+G)")
-    }
+    clear_rules()?
     refresh()
     say("Open it from the Omarchy launcher (SUPER+SPACE): GuitarMood. Close it (SUPER+W) to stop the rig.")
 }
 
+/// The first GuitarMood's rules for Qtractor's window, which nothing opens any more.
+priv fn clear_rules() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let hypr = home_file(shell.install.HYPR)
+    if !std.sys.Fs.exists(hypr)? { return }
+    let text = std.sys.Fs.read_text(hypr)?
+    let without = shell.install.without_rules(text)
+    if without == text { return }
+    std.sys.write_text(hypr, without)?
+    say("hyprland: the old rules are out of $hypr")
+}
+
 priv fn uninstall_from() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     for f in [home_file(shell.install.ENTRY), home_file(shell.install.ICON)] { if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? } }
-    let hypr = home_file(shell.install.HYPR)
-    if std.sys.Fs.exists(hypr)? {
-        let text = std.sys.Fs.read_text(hypr)?
-        let without = shell.install.without_rules(text)
-        if without != text { std.sys.write_text(hypr, without)? }
-    }
+    clear_rules()?
     refresh()
-    say("GuitarMood removed from the launcher and Hyprland config.")
+    say("GuitarMood removed from the launcher.")
 }
 
 priv fn no_more(args: Vec<str>, name: str) -> bool needs { std.sys.Stdio } {

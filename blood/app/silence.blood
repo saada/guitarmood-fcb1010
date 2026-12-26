@@ -44,7 +44,6 @@ fn tap_links(name: str, all: str, inputs: str, guitar_in: str, out: (str, str)) 
 /// `doctor tap in|out`: until it's ended, the levels it hears as [{t, db}], with t in seconds of the clock that never goes back.
 priv fn tap(which: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     if (std.sys.Env.var("GUITARMOOD_SILENCE") ?? "") == "0" { return 0 }
-    let host: pedal.Host = .Rigd
     let name = "$TAP-$which"
     let channels: u64 = if which == "in" { 1 } else { 2 }
     let argv: Vec<str> = ["pw-record", "-P", "{ node.name = $name node.autoconnect = false }", "--latency", TAP_LATENCY.clone(), "--rate", "$TAP_RATE", "--channels", "$channels", "--format", "f32", "--raw", "-"]
@@ -76,7 +75,7 @@ priv fn tap(which: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Cloc
         }
         // its ports come a moment after it starts
         if open && (linked_at.is_none() || now - (linked_at ?? 0) >= RELINK_NS) {
-            for l in tap_links(name, said("pw-link", ["-l"]), said("pw-link", ["-i"]), host.guitar_in(), host.rig_out()) { let _ = said("pw-link", [l.0.clone(), l.1.clone()]) }
+            for l in tap_links(name, said("pw-link", ["-l"]), said("pw-link", ["-i"]), pedal.guitar_in(), pedal.rig_out()) { let _ = said("pw-link", [l.0.clone(), l.1.clone()]) }
             linked_at = .Some(now)
         }
     }

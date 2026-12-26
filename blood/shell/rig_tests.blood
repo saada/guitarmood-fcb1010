@@ -2,14 +2,13 @@ namespace shell.rig
 
 /// What else runs on the laptop when GuitarMood starts.
 @derive(std.Eq, Copy)
-enum Before { Nothing, LeftOn, SecondLaunch, OtherHost, SomebodysTest }
+enum Before { Nothing, LeftOn, SecondLaunch, SomebodysTest }
 
 /// What goes wrong, at the n-th thing asked for.
 @derive(std.Eq, Copy)
 enum Fault { None, Fails, StartsHalf, Dies }
 
 const TEST_PID: u64 = 70
-const OTHER_PID: u64 = 80
 const THEIR_PID: u64 = 90
 
 /// A made-up laptop: processes are numbers, and each `Do` changes them as the real one would.
@@ -45,7 +44,6 @@ priv fn World.new(before: Before, fault: Fault, fault_at: u64) -> World {
             w.rigs.push(THEIR_PID)
             w.their_router = true
         }
-        .OtherHost => w.rigs.push(OTHER_PID),
         .SomebodysTest => w.rigs.push(TEST_PID),
     }
     w
@@ -63,10 +61,10 @@ priv fn World.does(mut w: World, d: Do) {
         .Look => {
             let procs: Vec<Proc> = []
             for p in w.rigs {
-                let args = if p == TEST_PID { "/x/rigd run c.json --silent" } else if p == OTHER_PID { "qtractor rig.qtr" } else { "/x/rigd run c.json" }
+                let args = if p == TEST_PID { "/x/rigd run c.json --silent" } else { "/x/rigd run c.json" }
                 procs.push(Proc { pid: p, args })
             }
-            w.answers.push(.Looked { rig: rig_among(procs, "rigd"), other: if w.before == .OtherHost { "qtractor" } else { "" } })
+            w.answers.push(.Looked { rig: rig_among(procs, "rigd") })
         }
         .StopHelper => {
             w.helper = false
@@ -78,7 +76,7 @@ priv fn World.does(mut w: World, d: Do) {
         .Disarm => { w.armed = false }
         .StartRig { .. } => {
             if !w.armed { w.complain("a rig starts without its guard") }
-            for p in w.rigs { if p == THEIR_PID || p == OTHER_PID { w.complain("a second rig starts") } }
+            for p in w.rigs { if p == THEIR_PID { w.complain("a second rig starts") } }
             if fails {
                 w.answers.push(.RigUp { pid: .None, port: "", error: "no unit" })
             } else {
@@ -125,7 +123,7 @@ priv fn World.does(mut w: World, d: Do) {
 }
 
 priv fn World.stops(mut w: World, pid: u64, works: bool) {
-    if pid == TEST_PID || pid == OTHER_PID { w.complain("somebody else's program is stopped") }
+    if pid == TEST_PID { w.complain("somebody else's program is stopped") }
     if w.before == .SecondLaunch && pid == THEIR_PID { w.complain("the other GuitarMood's rig is stopped") }
     if works { w.rigs.retain { p => p != pid } }
 }
@@ -192,8 +190,8 @@ priv fn check(w: World, what: str) -> str {
         if w.before == .LeftOn && w.rigs.contains(THEIR_PID) && w.was_live { wrong = "the rig that was joined stays on" }
     }
     if wrong.is_empty() && w.dead && !w.was_live && w.left_of_ours() > 0 { wrong = "a crash in the start leaves a rig" }
-    if wrong.is_empty() && (w.before == .SecondLaunch || w.before == .OtherHost || w.before == .SomebodysTest) {
-        let theirs = if w.before == .SecondLaunch { THEIR_PID } else if w.before == .OtherHost { OTHER_PID } else { TEST_PID }
+    if wrong.is_empty() && (w.before == .SecondLaunch || w.before == .SomebodysTest) {
+        let theirs = if w.before == .SecondLaunch { THEIR_PID } else { TEST_PID }
         if !w.rigs.contains(theirs) { wrong = "somebody's rig is gone" }
     }
     if wrong.is_empty() { "" } else { "$what: $wrong" }
@@ -203,8 +201,8 @@ test "every fault and every press, at every step: nothing of ours stays, nothing
     let runs: u64 = 0
     let bad = ""
     let presses = [Msg.Close, .Rest, .Restart { press: "3,2", pull: true }]
-    for b in 0..5 {
-        let before = [Before.Nothing, .LeftOn, .SecondLaunch, .OtherHost, .SomebodysTest][b]
+    for b in 0..4 {
+        let before = [Before.Nothing, .LeftOn, .SecondLaunch, .SomebodysTest][b]
         for f in 0..4 {
             let fault = [Fault.None, .Fails, .StartsHalf, .Dies][f]
             for fault_at in 1..26u64 {
@@ -222,13 +220,13 @@ test "every fault and every press, at every step: nothing of ours stays, nothing
         }
     }
     assert bad == ""
-    assert runs == 45600
+    assert runs == 36480
 }
 
 test "with the guard kept on, a crash at any step takes our rig along, and nobody else's" {
     let bad = ""
-    for b in 0..5 {
-        let before = [Before.Nothing, .LeftOn, .SecondLaunch, .OtherHost, .SomebodysTest][b]
+    for b in 0..4 {
+        let before = [Before.Nothing, .LeftOn, .SecondLaunch, .SomebodysTest][b]
         for fault_at in 1..26u64 {
             for at in 0..20u64 {
                 let w = live_through(before, .Dies, fault_at, .Close, at, false, true)
@@ -258,15 +256,13 @@ priv fn quiet(before: Before) -> (Rig, World) {
     (move r, move w)
 }
 
-test "a fresh start owns its rig, a rig left on is joined, a second launch is a guest, another host refuses" {
+test "a fresh start owns its rig, a rig left on is joined, a second launch is a guest" {
     let (a, wa) = quiet(.Nothing)
     assert a.phase == .Live && a.owner == .Started { pid: 101 } && wa.our_router
     let (b, wb) = quiet(.LeftOn)
     assert b.phase == .Live && b.owner == .Joined { pid: THEIR_PID } && wb.our_router && !wb.helper
     let (c, wc) = quiet(.SecondLaunch)
     assert c.phase == .Live && c.owner == .Guest { pid: THEIR_PID } && !wc.our_router
-    let (d, wd) = quiet(.OtherHost)
-    assert d.phase == .Failed && wd.rigs == [OTHER_PID] && !wd.our_router
     let (e, we) = quiet(.SomebodysTest)
     assert e.phase == .Live && e.owner == .Started { pid: 101 } && we.rigs == [TEST_PID, 101]
 }
@@ -280,7 +276,7 @@ test "a rest keeps the window, and playing again starts from a fresh board" {
     let _ = on(mut r, .RigStopped { error: "" })
     assert r.phase == .Off
     assert on(mut r, .PlayAgain) == [Do.Look]
-    let _ = on(mut r, .Looked { rig: .None, other: "" })
+    let _ = on(mut r, .Looked { rig: .None })
     let _ = on(mut r, .Built { error: "" })
     let out = on(mut r, .RigUp { pid: .Some(7), port: "1:0", error: "" })
     assert out.contains(Do.Fresh)
@@ -306,5 +302,4 @@ test "a rig that won't stop is killed, and only then does the window go" {
 test "which process is the rig" {
     assert rig_among([Proc { pid: 1, args: "/a/rigd run c.json --silent" }, Proc { pid: 2, args: "/b/rigd run c.json" }], "rigd") == .Some(2)
     for args in ["/a/rigd fx render c a b", "/a/rigd scan", "/a/rigd-old run c", "vim rigd", ""] { assert rig_among([Proc { pid: 1, args: args.clone() }], "rigd") == .None }
-    assert rig_among([Proc { pid: 5, args: "qtractor /x/rig.qtr" }], "qtractor") == .Some(5)
 }

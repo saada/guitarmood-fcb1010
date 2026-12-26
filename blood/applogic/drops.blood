@@ -182,7 +182,7 @@ pub struct Context {
 
 pub fn is_ours(name: str) -> bool {
     match name {
-        "qtractor" => true, "pipewire" => true, "pipewire-pulse" => true, "wireplumber" => true,
+        "pipewire" => true, "pipewire-pulse" => true, "wireplumber" => true,
         "TONE3000" => true, "guitarmood" => true, "python3" => true, "pw-top" => true,
         _ => false,
     }
@@ -200,7 +200,7 @@ pub fn likely_cause(kind: str, detail: str, ctx: Context, rig_quantum: i64) -> V
     }
     for j in ctx.joined { clues.push("${j.name} joined the audio graph ${applogic.num.one_decimal(j.ago, false)} s before") }
     if ctx.preset is .Some(p) && p.ago <= 2.0 { clues.push("a preset was loading (${p.name}, ${applogic.num.one_decimal(p.ago, false)} s before)") }
-    if ctx.load is .Some(load) && load >= 70 { clues.push("Qtractor was near its deadline ($load % of each cycle)") }
+    if ctx.load is .Some(load) && load >= 70 { clues.push("rigd was near its deadline ($load % of each cycle)") }
     if ctx.throttled ?? false {
         let at = match ctx.temp { .Some(t) => " (${applogic.num.whole(t)} °C)", .None => "" }
         clues.push("the CPU throttled for heat$at")

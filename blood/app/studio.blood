@@ -96,7 +96,7 @@ fn Preview.stop(mut p: Preview) -> Vec<Act> {
     [.End { key: p.key() }]
 }
 
-/// The rig's block size (qtractor_rig.py's QUANTUM).
+/// The rig's block size.
 const PREVIEW_BLOCK: u64 = 512
 
 // ---- Studio

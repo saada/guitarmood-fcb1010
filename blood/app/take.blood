@@ -6,8 +6,8 @@
 /// While it records, `film/.recording` says so and is locked. Whoever finds it unlocked finishes that Take (`guitarmood take settle SHORTS`):
 /// the host stops, and what it got goes into its Take.
 ///
-/// It tells rigd every few seconds that it's still there. When nobody finishes the Take, because both programs died, Blood's rigd ends it by
-/// itself (audio/recorder.blood). The old rigd and Qtractor don't know that word: there it goes on until the app opens again.
+/// It tells rigd every few seconds that it's still there. When nobody finishes the Take, because both programs died, rigd ends it by
+/// itself (audio/recorder.blood).
 namespace app
 
 /// How it ended, for Film's program: whole, or cut short with a reason on stderr. 1 is a Take that never started.
@@ -156,7 +156,7 @@ priv fn long_in(dir: str, names: Vec<str>) -> f64 needs { std.sys.Fs } {
 
 /// What rigd lost of the take with these files, once it has written that it's over.
 priv fn Place.frames_lost(r: Place, names: Vec<str>) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
-    if r.host == .Qtractor || r.pid() is .None { return 0 }
+    if r.pid() is .None { return 0 }
     for _ in 0..20u64 {
         let v = filming.py.parse(std.sys.Fs.read_text("${r.dir()}/rigd/state.json") ?? "") ?? .Null
         if !v.truth_at("recording") {
@@ -222,9 +222,8 @@ priv fn hold_note(shorts: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails {
     .Some(move fd)
 }
 
-/// Whether the host says it records. Qtractor doesn't say.
+/// Whether rigd says it records.
 priv fn Place.records(r: Place) -> Option<bool> needs { std.sys.Fs } {
-    if r.host == .Qtractor { return .None }
     let .Some(v) = filming.py.parse(std.sys.Fs.read_text("${r.dir()}/rigd/state.json") ?? "") else { return .None }
     .Some(v.truth_at("recording"))
 }
@@ -258,12 +257,12 @@ priv fn span_of(s: f64) -> str {
 /// The host's MIDI port. GUITARMOOD_TAKE_CLIENT names a test's own host: the sequencer is the whole laptop's.
 priv fn Place.take_port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     let own = presets.cli.env("GUITARMOOD_TAKE_CLIENT")
-    port_named(if own == "" { r.host.name() } else { own })
+    port_named(if own == "" { pedal.host_name() } else { own })
 }
 
 /// Tells rigd that this program is still there. One that gets lost doesn't matter: the next one comes in time.
 priv fn Place.go_on(r: Place) needs { std.sys.Process, std.sys.Env } {
-    if r.host != .Qtractor && r.take_port() is .Some(port) { let _ = ran(["aseqsend", "-p", port, "F0", "7D", "02", "F7"]) }
+    if r.take_port() is .Some(port) { let _ = ran(["aseqsend", "-p", port, "F0", "7D", "02", "F7"]) }
 }
 
 priv fn Place.take_mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
@@ -273,7 +272,7 @@ priv fn Place.take_mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, st
 
 /// The song's two channels into the host's Record Print, once the player has its ports.
 priv fn Place.wire_song(r: Place) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let (left, right) = r.host.record_print_in()
+    let (left, right) = pedal.record_print_in()
     let until = std.sys.Clock.now() + 3_000_000_000
     loop {
         let good = true

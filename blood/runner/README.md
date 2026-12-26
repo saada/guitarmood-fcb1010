@@ -35,4 +35,4 @@ blood build runner.side.main -o side && blood build shell.guard.main -o guard &&
 python runner/side/life.py ./side ./guard ./fcb-router [NAME...]
 ```
 
-Not run yet: the real systemd unit, the real rigd, and Qtractor's save before it closes.
+Not run yet: the real systemd unit and the real rigd.

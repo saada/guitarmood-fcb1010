@@ -96,12 +96,12 @@ priv fn Translator.follow(mut t: Translator, events: Vec<Event>, now: f64) -> Ve
     t.whammy.set_dive(dive, now)
 }
 
-/// SW10's CC, and the one that mutes the rig: absolute, 127 or 0 (qtractor_rig.py, CC_TUNER and CC_TUNER_MUTE).
+/// SW10's CC, and the one that mutes the rig: absolute, 127 or 0.
 const TUNER_CC: u64 = 28
 const TUNER_MUTE_CC: u64 = 29
 
 /// What the rig needs after a burst, beyond the burst: a heavy preset's echo time and harmony, also when it's the preset that plays
-/// already, and SW10's mute. This is the one place that sends them, with GuitarMood or without (qtractor_rig.py's `helper`,
+/// already, and SW10's mute. This is the one place that sends them, with GuitarMood or without (`guitarmood rig helper`,
 /// GuitarMood's engine). It's no part of `Burst`: the screen has never been told of them.
 pub fn Translator.after(mut t: Translator, events: Vec<Event>) -> Vec<Event> {
     let out: Vec<Event> = []

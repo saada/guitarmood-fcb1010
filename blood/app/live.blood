@@ -133,6 +133,9 @@ pub struct Here {
     pub detail: str = ""
     pub router_up: bool = false
     pub router_why: str = ""
+    /// When the router came up, and its last few ends, for the doctor.
+    pub router_at: f64 = 0.0
+    pub router_ends: Vec<f64> = []
     /// Seconds that never go back, and the time of day in ns since 1970.
     pub now: f64 = 0.0
     pub wall_ns: i64 = 0
