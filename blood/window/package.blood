@@ -1,0 +1,1 @@
+Package { name: "window", caps: [.Fs], ffi: Ffi { symbols: ["gm_describe", "gm_call", "localtime_r", "chmod"] } }

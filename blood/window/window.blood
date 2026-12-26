@@ -1,0 +1,74 @@
+/// GuitarMood's QML bridges as one shared library, for the Qt host in guitarmood-host/. Text in, text out: the host asks
+/// `gm_describe` once for each bridge's properties, signals and slots, then calls `gm_call` for every slot. A bridge keeps no
+/// state here: what must survive a call (`busy`, `message`) travels in the request, and the host sends it back.
+///
+/// Request: {"bridge", "slot", "args", "state", "store", "now" (seconds), "ns" (the same instant, whole nanoseconds), "hex" (4 random digits)}
+/// Reply:   {"props": {..}, "signals": [[name, args..]..], "effects": [[name, args..]..]}, or {"error": ".."}
+namespace window
+
+@repr(C) @derive(Copy)
+struct Tm {
+    sec: i32 = 0
+    min: i32 = 0
+    hour: i32 = 0
+    mday: i32 = 0
+    mon: i32 = 0
+    year: i32 = 0
+    wday: i32 = 0
+    yday: i32 = 0
+    isdst: i32 = 0
+    pad: i32 = 0
+    gmtoff: i64 = 0
+    zone: u64 = 0
+}
+
+extern service Libc {
+    fn localtime_r(@ptr t: [i64], mut out: Tm) -> u64 = "localtime_r"
+    fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
+}
+
+/// Local clock parts of a Unix time.
+fn local(t: i64) -> Tm needs { Libc } {
+    let tm = Tm {}
+    let _ = Libc.localtime_r([t], mut tm)
+    tm
+}
+
+/// `s` as C wants a path: ending in a zero byte.
+fn c_path(s: str) -> Vec<u8> {
+    let b = std.bytes.of_str(s)
+    b.push(0)
+    b
+}
+
+fn pad(mut out: str, n: i64, width: u64) {
+    let s = "$n"
+    for _ in s.len()..std.num.max(width, s.len()) { out.push("0") }
+    out.push(s)
+}
+
+/// `text` into `out`. -> its length, or minus the length when `out` is too small (nothing is written then).
+priv fn put(text: str, mut out: [u8]) -> i64 {
+    let b = std.bytes.of_str(text)
+    if b.len() > out.len() { return -b.len().to_i64() }
+    for i in 0..b.len() { out[i] = b[i] }
+    b.len().to_i64()
+}
+
+/// Every bridge this library has. -> bytes written, negative if `out` is too small, 0 after a trap.
+@export("gm_describe")
+pub fn gm_describe(mut out: [u8]) -> i64 {
+    put("[${history.DESCRIBE}]", mut out)
+}
+
+/// One slot call. -> bytes written, negative if `out` is too small, 0 after a trap.
+@export("gm_call")
+pub fn gm_call(request: [u8], mut out: [u8]) -> i64 {
+    let reply = provide { std.sys.SystemFs, Libc } {
+        try { history.call(std.json.Value.parse_bytes(request)?)? } catch {
+            std.json.Bad { .. } => "{\"error\":\"bad JSON\"}",
+            history.Broken { what } => "{\"error\":${std.json.encode(what)}}",
+        }
+    }
+    put(reply, mut out)
+}
