@@ -19,6 +19,23 @@ test "the lead pedal goes on before the lead scene" {
     assert got == [Event.Cc { ch: 0, cc: 22, value: 127 }, Event.Cc { ch: 11, cc: 110, value: 127 }]
 }
 
+test "a new router goes on from the volume the last one left" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    t.apply(parse_command("volume 0 0")?, 1.0)
+    assert !t.gliding() && t.tick(1.1).is_empty()
+    t.apply(parse_command("volume 127 200")?, 2.0)
+    let last: u64 = 200
+    for i in 1..100u64 {
+        for e in t.tick(2.0 + 0.004 * i.to_f64()) {
+            if e is .Cc14 { value, .. } {
+                assert value > last
+                last = value
+            }
+        }
+    }
+    assert last == 16383 && !t.gliding()
+}
+
 test "two decimals round from the exact value" {
     assert round2(-0.125) == -0.12
     assert round2(1.005) == 1.0

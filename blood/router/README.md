@@ -1,6 +1,22 @@
 # The FCB router in Blood
 
-`fcb_router.py` as one program: the pedal's addresses in, the layout's messages out. Nothing in the live app uses it yet.
+`fcb_router.py` as one program: the pedal's addresses in, the layout's messages out. It's off by default.
+
+## On and off
+
+On, with GuitarMood closed:
+
+```
+cd blood && blood build router.app.main -o router/app/fcb-router && cd ..
+FCB_ROUTER=blood uv run --project guitarmood guitarmood
+```
+
+Off: close GuitarMood and start it without `FCB_ROUTER`. Only the exact word `blood` turns it on. Build again after a change to
+`blood/router`.
+
+`blood_router.py` runs it for GuitarMood (and for the helper unit, if its environment has the switch). It starts the program again when it
+ends by itself, with the preset, effects, volume and mini-games as they were. After three such ends in 60 s, or when it isn't
+built, the Python router takes over until GuitarMood restarts, and the board says so. A program that hangs without ending isn't noticed.
 
 | Package | What it is |
 |---|---|
@@ -25,6 +41,7 @@ straight to the rig, as the Python router does.
 | `played pc 0 5;cc 0 81 127` | what a press on screen sent the rig (`pc CH PROGRAM`, `cc CH CC VALUE`, channels from 0) |
 | `games 1=JOB 3=JOB` or `games off` | the mini-games came on screen, or went. A job has no spaces |
 | `sound PC BANK SW PITCH NAME` | a Section's sound. `-` for what isn't given; the name may have spaces |
+| `volume RAW VALUE` | where EXP B (0-127) and its stage (0-16383) stand, from the router before this one: no jump at the next move |
 | `stop` | stop |
 
 ### News
@@ -57,14 +74,16 @@ blood run router.golden.main -- golden/router/{layout.json,alt.json,funcs.txt,tr
 blood run router.alsa.bench.main -- golden/router/layout.json golden/router/trace.txt
 blood build router.app.main -o /tmp/router && blood build router.side.main -o /tmp/side
 python router/side/protocol.py /tmp/router /tmp
-python router/side/compare.py /tmp/router /tmp/side /tmp      # the old router, then the new one, about 35 s each
+python router/side/compare.py /tmp/router /tmp/side /tmp      # the old router, then the new one, about 40 s each
+python router/side/shim.py      # crashes, the fallback, unplugging, one router at a time; needs router/app/fcb-router
 ```
 
 They use ports of their own, never the pedal's or the rig's. `compare.py` and `golden/router/make.py` need GuitarMood's Python environment.
 
 ## Not the same as `fcb_router.py`
 
-- `table` works on today's layout. The Python one stops with an IndexError at the first `fx` marker.
+Its bugs that this router doesn't have are in docs/blood-old-bugs.md.
+
 - There is no `bench` command: `router/side` measures both routers.
 - When ALSA's input buffer overflows, this router goes on. The Python one stops with an error.
 - `--rig` doesn't read the host choice (`rig_host.py`): GuitarMood passes the name.

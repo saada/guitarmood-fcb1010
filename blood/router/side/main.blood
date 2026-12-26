@@ -17,13 +17,14 @@ priv fn text(got: router.alsa.Incoming) -> str needs { router.alsa.Alsa } {
         .Link => "",
         .Other(raw) => {
             if router.alsa.payload(raw) is .Some(data) { return "sysex ${data.len()} ${hex(data)}" }
+            if raw[0] == 14 { return "c14 ${raw[16]} ${raw[20]} ${raw[24].to_u64() + raw[25].to_u64() * 256}" }
             let kept: Vec<u8> = raw.slice(16, 28)
             "raw ${raw[0]} ${hex(kept)}"
         }
     }
 }
 
-struct Heard { words: Vec<str> = [], first: u64 = 0, last: u64 = 0 }
+struct Heard { words: Vec<str> = [], times: Vec<u64> = [], first: u64 = 0, last: u64 = 0 }
 
 /// What reaches the rig until `end`, with its first and last times.
 priv fn hear(rig: router.alsa.Seq, end: u64) -> Heard needs { router.alsa.Alsa, std.sys.Clock } fails { router.alsa.AlsaError } {
@@ -37,10 +38,21 @@ priv fn hear(rig: router.alsa.Seq, end: u64) -> Heard needs { router.alsa.Alsa, 
             if w.is_empty() { continue }
             if h.words.is_empty() { h.first = at }
             h.last = at
+            h.times.push(at)
             h.words.push(w)
         }
     }
     h
+}
+
+/// Every step of a glide: `MICROSECONDS:VALUE,`.
+priv fn steps(h: Heard, t0: u64) -> str {
+    let out = ""
+    for i in 0..h.words.len() {
+        let w = h.words[i].split(" ")
+        out.push("${(h.times[i] - t0) / 1000}:${w[w.len() - 1]},")
+    }
+    out
 }
 
 priv fn session(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails {
@@ -103,7 +115,23 @@ priv fn session(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock
         let h = hear(rig, t0 + 250_000_000)?
         let end = if h.words.is_empty() { "" } else { h.words[h.words.len() - 1] }
         out.push("glide ${h.words.len()} 0 $end\n")
+        out.push("path ${h.words.len()} 0 ${steps(h, t0)}\n")
     }
+    // Rocked: a new value every 10 ms, as the pedal sends them, heel to toe and back.
+    let t0 = std.sys.Clock.now()
+    let path = ""
+    let count: u64 = 0
+    for k in 0..200u64 {
+        let phase = k % 100
+        let raw = if phase < 50 { phase * 127 / 49 } else { (99 - phase) * 127 / 49 }
+        pedal.send(tx, [.Cc { ch: 0, cc: router.VOLUME_CC, value: raw }])?
+        let h = hear(rig, t0 + (k + 1) * GAP_NS)?
+        path.push(steps(h, t0))
+        count += h.words.len()
+    }
+    let h = hear(rig, std.sys.Clock.now() + 250_000_000)?
+    path.push(steps(h, t0))
+    out.push("path ${count + h.words.len()} 0 $path\n")
     std.sys.write_text(args[3], out)?
 }
 

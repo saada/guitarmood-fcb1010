@@ -114,6 +114,17 @@ pub fn Volume.pedal(mut v: Volume, raw: u64, now: f64) -> Vec<Event> {
     v.tick(now)
 }
 
+/// Goes on from a stage that stands at `value` with the pedal at `raw`: a glide that was cut off runs to its end.
+pub fn Volume.resume(mut v: Volume, raw: u64, value: u64, now: f64) {
+    let to = taper_db(raw.to_f64() / 127.0) ?? SILENCE_DB
+    let there = value == (if to <= SILENCE_DB { 0 } else { volume14_for_db(to) })
+    let from = if there { to } else { volume14_db(value) ?? SILENCE_DB }
+    v = Volume { raw, value }
+    v.glide.cur = from
+    v.glide.goal = from
+    if !there { v.glide.ramp = .Some(Ramp { t0: now, t1: now + GLIDE_MAX, from, to }) }
+}
+
 pub fn Volume.tick(mut v: Volume, now: f64) -> Vec<Event> {
     if !v.glide.advance(now) { return [] }
     let value = if v.glide.cur <= SILENCE_DB + 0.01 { 0 } else { volume14_for_db(v.glide.cur) }

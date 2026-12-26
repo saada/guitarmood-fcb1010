@@ -882,8 +882,8 @@ def start_router(work):
             work.put(None)
         threading.Thread(target=feed, daemon=True).start()
         return None
-    router = fcb_router.Router(on_events=lambda addr, events: work.put(events),
-                               on_status=lambda s: print(f"router: {s}", flush=True))
+    router = fcb_router.router_class()(on_events=lambda addr, events: work.put(events),
+                                         on_status=lambda s: print(f"router: {s}", flush=True))
 
     def run():
         try:

@@ -11,6 +11,7 @@ pub extern service Alsa {
     fn event_input(seq: u64, mut ev: u64) -> i32 = "snd_seq_event_input";
     fn event_output(seq: u64, @ptr ev: [u8]) -> i32 = "snd_seq_event_output";
     fn drain_output(seq: u64) -> i32 = "snd_seq_drain_output";
+    fn drop_output(seq: u64) -> i32 = "snd_seq_drop_output_buffer";
     fn poll_descriptors(seq: u64, @ptr mut fds: [u8], space: u32, events: i16) -> i32 = "snd_seq_poll_descriptors";
     fn poll(@ptr mut fds: [u8], n: u64, timeout_ms: i32) -> i32 = "poll";
     /// Reads libasound's own memory.
@@ -48,6 +49,7 @@ const NONBLOCK: i32 = 1
 const POLLIN: i16 = 1
 const EAGAIN: i32 = -11
 const ENOSPC: i32 = -28
+const ENOENT: i32 = -2
 /// Capability bits: readable or writable, and open to subscriptions.
 const CAN_READ: u32 = 1 + 32
 const CAN_WRITE: u32 = 2 + 64
@@ -278,8 +280,15 @@ pub fn Seq.send_raw(s: Seq, from: Port, move raw: Vec<u8>) needs { Alsa } fails 
     let _ = ok("event_output", Alsa.event_output(s.raw, raw))?
 }
 
+/// Sends the queue. A listener that left at that moment only loses what was queued: a rig that
+/// restarts mustn't end the router, and the lost burst mustn't reach the new rig late.
 pub fn Seq.flush(s: Seq) needs { Alsa } fails { AlsaError } {
-    let _ = ok("drain_output", Alsa.drain_output(s.raw))?
+    let code = Alsa.drain_output(s.raw)
+    if code == ENOENT {
+        Alsa.drop_output(s.raw)
+        return
+    }
+    let _ = ok("drain_output", code)?
 }
 
 /// Sends a burst in one write.

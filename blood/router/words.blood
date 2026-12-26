@@ -49,6 +49,8 @@ pub enum Command {
     Played(Vec<Event>)
     Games(Vec<Game>)
     Sound { sound: Sound, pitch: Option<i64>, name: str }
+    /// Where EXP B and its stage were when the router before this one ended.
+    Volume { raw: u64, value: u64 }
     Stop
 }
 
@@ -68,6 +70,7 @@ pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow }
             for m in std.text.join(w.slice(1, w.len()), " ").split(";") { events.push(parse_message(m)?) }
             .Played(events)
         }
+        "volume" if w.len() == 3 => .Volume { raw: std.num.parse_u64(w[1])?, value: std.num.parse_u64(w[2])? },
         "games" => {
             let games: Vec<Game> = []
             if w[1] != "off" {
@@ -120,6 +123,10 @@ pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
             }
             if pitch is .Some(st) { r.news.push("pitch $st $name") }
             r
+        }
+        .Volume { raw, value } => {
+            t.volume.resume(raw, value, now)
+            Reply {}
         }
         .Stop => Reply {},
     }

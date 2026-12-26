@@ -103,9 +103,19 @@ priv fn whole_lines(mut pending: std.bytes.Bytes) -> Vec<str> {
     out
 }
 
+/// Reads what stdin has and does its whole lines. False at its end, or when a line says stop.
+priv fn listen(mut c: router.alsa.Client, mut pending: std.bytes.Bytes) -> bool
+    needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+    if std.sys.Stdio.read_in(mut pending)? == 0 { return false }
+    for line in whole_lines(mut pending) { if !obey(mut c, line)? { return false } }
+    true
+}
+
 priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
     needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
     let pending = std.bytes.Bytes.new()
+    // What a router before this one left (GuitarMood's lines) comes before the first press.
+    if hooks && router.alsa.stdin_ready() && !listen(mut c, mut pending)? { return }
     let links = c.connect()?
     say_links(links)
     let check_at = router.alsa.seconds() + 1.0
@@ -124,10 +134,7 @@ priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News
                 .Warning(why) => say("status warning layout reload failed, keeping the last one: $why"),
             }
         }
-        if hooks && router.alsa.stdin_ready() {
-            if std.sys.Stdio.read_in(mut pending)? == 0 { return }
-            for line in whole_lines(mut pending) { if !obey(mut c, line)? { return } }
-        }
+        if hooks && router.alsa.stdin_ready() && !listen(mut c, mut pending)? { return }
         if router.alsa.seconds() >= check_at {
             let now = c.connect()?
             if now != links { say_links(now) }

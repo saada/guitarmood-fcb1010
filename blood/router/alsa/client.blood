@@ -103,9 +103,11 @@ pub fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() /
 
 /// Hands the pedal straight back to the rig, as it was without a router, and leaves.
 pub fn Client.close(move c: Client) needs { Alsa } {
-    let Client { seq, names, .. } = c
+    let Client { seq, names, output, .. } = c
     if (try seq.ports()).ok() is .Some(ports) {
         if find(ports, names.pedal, .None) is .Some(pedal) && find(ports, names.rig, .Some(names.rig_port.clone())) is .Some(rig) {
+            // Its own link goes first: with both, a message now would reach the rig twice.
+            seq.link(output, rig, false) ?? ()
             let heard = seq.listeners(pedal) ?? []
             if !heard.contains(rig) { seq.link(pedal, rig, true) ?? () }
         }
