@@ -68,7 +68,7 @@ class Bank:
     title: str
     subtitle: str
     switches: dict = field(default_factory=dict)  # sw -> Switch
-    song: dict = field(default_factory=dict)  # scene banks: the heavy rig's `song` block
+    song: dict = field(default_factory=dict)  # the `song` block its harmony plays in (a scene bank's heavy rig, a song bank's first)
     presets: dict = field(default_factory=dict)  # scene kind -> PC
 
     @property
@@ -228,6 +228,7 @@ class Board:
             else:
                 b.switches[sw] = Switch(sw, "empty", "", "—")
         song = next((self.rigs[pc]["song"] for _, pc, _ in songs if "song" in self.rigs.get(pc, {})), None)
+        b.song = song or {}
         b.switches.update(self._toggle_switches(bank, song))  # a song with a `song` block: SW7 HARMONY's key
         return b
 
