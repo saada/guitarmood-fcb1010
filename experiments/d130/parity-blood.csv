@@ -1,0 +1,31 @@
+command,case,samples,samples_that_differ,largest_difference_dbfs,peak_dbfs
+fx render,level,1920000,0,-inf,2.5
+fx render,"level, knobs moving",1920000,0,-inf,2.6
+fx render,double,1920000,0,-inf,-0.0
+fx render,"double, knobs moving",1920000,0,-inf,-0.4
+fx render,mod ce2,1920000,0,-inf,-1.4
+fx render,"mod ce2, knobs moving",1920000,0,-inf,-1.4
+fx render,mod ce1,1920000,0,-inf,-1.7
+fx render,"mod ce1, knobs moving",1920000,0,-inf,-1.7
+fx render,mod jc120,1920000,0,-inf,0.0
+fx render,"mod jc120, knobs moving",1920000,0,-inf,-0.4
+fx render,mod tri,1920000,0,-inf,-0.5
+fx render,"mod tri, knobs moving",1920000,0,-inf,-0.6
+fx render,mod dimension,1920000,0,-inf,-1.5
+fx render,"mod dimension, knobs moving",1920000,0,-inf,-1.8
+fx render,mod flanger,1920000,0,-inf,-1.4
+fx render,"mod flanger, knobs moving",1920000,0,-inf,-1.8
+fx render,mod phaser,1920000,0,-inf,-1.0
+fx render,"mod phaser, knobs moving",1920000,0,-inf,-0.8
+fx render,delay digital,1920000,0,-inf,0.1
+fx render,"delay digital, knobs moving",1920000,0,-inf,-0.4
+fx render,delay tape,1920000,0,-inf,0.0
+fx render,"delay tape, knobs moving",1920000,0,-inf,-0.4
+fx render,delay bbd,1920000,0,-inf,-0.1
+fx render,"delay bbd, knobs moving",1920000,0,-inf,-0.3
+fx render,reverb,1920000,955732,-144.5,-0.1
+fx render,"reverb, knobs moving",1920000,925309,-144.5,-0.4
+fx render,all,1920000,1140351,-138.5,1.1
+fx render,"all, knobs moving",1920000,1026293,-144.5,0.7
+fx render,a new preset every second,1920000,1146942,-144.5,2.4
+fx render,CONTROL: low cut 0.1 % off (must differ),1920000,1919845,-65.0,1.1

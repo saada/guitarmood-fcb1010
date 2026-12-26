@@ -95,8 +95,6 @@ pub struct Fx {
 
     level: Lin,
     low_cut: Filter,
-    /// Room for one block, left and right side by side.
-    frames: Vec<[f32; 2]>,
     mid: Mid,
     double: modulation::Double,
     modulation: modulation::Mod,
@@ -196,13 +194,13 @@ impl Fx {
         ensure!(fx.channel < 16 && !cfg.instances.iter().any(|i| i.channel == fx.channel || i.tail_channel == fx.channel)
                 && fx.channel != cfg.ccs.control_channel, "fx.channel {} is taken", fx.channel);
         let mirror = Mirror { preset: AtomicU32::new(NO_PRESET), lead: AtomicBool::new(false), values: std::array::from_fn(|_| AtomicU32::new(0)), fell_back: AtomicBool::new(false) };
-        let blood = std::env::var_os("RIGD_FX_LIB").filter(|p| !p.is_empty()).and_then(|p| Self::library(std::path::Path::new(&p), max_frames));
+        let blood = std::env::var_os("RIGD_FX_LIB").filter(|p| !p.is_empty()).and_then(|p| Self::library(std::path::Path::new(&p), &irs, max_frames));
         Ok(Fx {
             channel: fx.channel, ccs: cfg.ccs.clone(), amps: [ch(Role::Heavy).unwrap_or(0), ch(Role::Clean).unwrap_or(1)],
             bank, by_pc, cc: cc_table(), irs: irs.len(),
             pcs: [fx.start; 2], selector: false, tuner: false, lead: false, reload: true, fine: None, s: defaults(), dirty: true,
             mirror: Arc::new(mirror), blood,
-            level: Lin::new(1.0), low_cut: Filter::new(Cut::Low, true), frames: vec![[0.0; 2]; max_frames], mid: Mid::default(),
+            level: Lin::new(1.0), low_cut: Filter::new(Cut::Low, true), mid: Mid::default(),
             double: modulation::Double::new(), modulation: modulation::Mod::new(), delay: delay::Delay::new(),
             reverb: reverb::Reverb::new(&irs, PARTITION, max_frames)?, from_delay: 0.0, ret: Lin::new(1.0), env: 0.0,
             wet: [vec![0.0; max_frames], vec![0.0; max_frames]], dly: [vec![0.0; max_frames], vec![0.0; max_frames]],
@@ -210,10 +208,10 @@ impl Fx {
     }
 
     /// Any trouble with it costs the library, never the effects.
-    fn library(path: &std::path::Path, max_frames: usize) -> Option<library::Library> {
-        match library::Library::load(path, max_frames) {
+    fn library(path: &std::path::Path, irs: &[Vec<Vec<f32>>], max_frames: usize) -> Option<library::Library> {
+        match library::Library::load(path, irs, max_frames) {
             Ok(l) => {
-                eprintln!("rigd: effects: level, double, modulation and delay from Blood, the reverb in Rust ({})", path.display());
+                eprintln!("rigd: effects: all from Blood ({})", path.display());
                 Some(l)
             }
             Err(e) => {
@@ -340,18 +338,17 @@ impl Fx {
     }
 
     fn level(&mut self, l: &mut [f32], r: &mut [f32]) {
-        if !self.low_cut.idle() {
-            let x = &mut self.frames[..l.len()];
-            x.iter_mut().zip(l.iter().zip(r.iter())).for_each(|(x, (l, r))| *x = [*l, *r]);
-            self.low_cut.block(x);
-            x.iter().zip(l.iter_mut().zip(r.iter_mut())).for_each(|(x, (l, r))| (*l, *r) = (x[0], x[1]));
-        }
         for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
             let mid = self.mid.tick(&self.s, l.len());
-            if mid || !self.level.is(1.0) {
+            self.low_cut.tick();
+            let cut = !self.low_cut.idle();
+            if mid || cut || !self.level.is(1.0) {
                 for (l, r) in l.iter_mut().zip(r.iter_mut()) {
                     let g = self.level.next();
                     let mut x = [*l, *r];
+                    if cut {
+                        x = self.low_cut.run(x);
+                    }
                     if mid {
                         x = self.mid.run(x);
                     }
@@ -369,25 +366,36 @@ impl Fx {
             // The tuner: silence, and nothing left to come back when it closes.
             self.delay.kill();
             if let Some(b) = &mut self.blood {
-                b.kill();
+                b.kill(false);
             }
             self.reverb.kill_one();
             return;
         }
         if !self.tuner && self.ret.v == 0.0 {
             while self.reverb.kill_one() {}
-        }
-        let [dl, dr] = &mut self.dly;
-        let blood = self.blood.as_mut().is_some_and(|b| b.delay(&self.s, l, r, key, &mut dl[..n], &mut dr[..n]));
-        if !blood {
-            self.repeats(l, r, key);
             if let Some(b) = &mut self.blood {
-                let [dl, dr] = &mut self.dly;
-                b.let_down(&mut dl[..n], &mut dr[..n]);
+                b.kill(true);
             }
         }
-        let [dl, dr] = &mut self.dly;
-        let (dl, dr) = (&mut dl[..n], &mut dr[..n]);
+        let [wl, wr] = &mut self.wet;
+        if !self.blood.as_mut().is_some_and(|b| b.tails(&self.s, l, r, key, &mut wl[..n], &mut wr[..n])) {
+            self.rust_tails(l, r, key);
+        }
+        let [wl, wr] = &mut self.wet;
+        let open = self.ret.is(1.0);
+        for i in 0..n {
+            let g = if open { 1.0 } else { self.ret.next() };
+            l[i] += g * wl[i];
+            r[i] += g * wr[i];
+        }
+    }
+
+    /// The delay and the reverb, without the guitar, into `wet`.
+    fn rust_tails(&mut self, l: &[f32], r: &[f32], key: &[f32]) {
+        let n = l.len();
+        self.repeats(l, r, key);
+        let [dl, dr] = &self.dly;
+        let (dl, dr) = (&dl[..n], &dr[..n]);
         let [wl, wr] = &mut self.wet;
         let (wl, wr) = (&mut wl[..n], &mut wr[..n]);
         wl.copy_from_slice(dl);
@@ -395,11 +403,8 @@ impl Fx {
         let from = (self.from_delay, if self.s[REV_ON] > 0.5 { self.s[REV_DLY] } else { self.from_delay });
         self.from_delay = from.1;
         self.reverb.run(l, r, dl, dr, from, wl, wr);
-        let open = self.ret.is(1.0);
-        for i in 0..n {
-            let g = if open { 1.0 } else { self.ret.next() };
-            l[i] += g * wl[i];
-            r[i] += g * wr[i];
+        if let Some(b) = &mut self.blood {
+            b.let_down(wl, wr);
         }
     }
 
