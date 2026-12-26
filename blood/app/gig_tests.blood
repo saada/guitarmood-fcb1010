@@ -137,7 +137,7 @@ test "a song that was on when the app closed is named once, when Gig opens again
     p.add(again.hear(.Text { key: "records", text: "{}", error: "" }, h))
     p.all = []
     p.add(again.hear(.Text { key: "marker", text: "A", error: "" }, h))
-    assert says(again) == "GuitarMood closed in the middle of A, so that run has no score. Your other scores are safe."
+    assert says(again) == "GuitarMood closed in the middle of A, so that run has no score. Your other scores are safe. Pick it and press Play the song to start again."
     assert p.all[p.all.len() - 1] is .Remove { key: "marker", .. }
     // and a run that ends takes it away
     o.all = []
@@ -201,7 +201,7 @@ test "a player that was killed in the middle leaves no score, and an app that cl
     // the app is still here
     o.add(r.hear(.Fired { key: "cut off" }, h))
     assert r.page is .Some(g) && g.s.phase is .List && o.wrote.is_empty()
-    assert says(r) == "The record's player stopped in the middle, so this run has no score."
+    assert says(r) == "The record's player stopped in the middle, so this run has no score. Press Play the song to start again."
 }
 
 test "a record that stops while notes are still to come says so, and one that ends after them says nothing" {
@@ -214,4 +214,41 @@ test "a record that stops while notes are still to come says so, and one that en
         assert r.page is .Some(g) && g.s.phase is .Done
         assert says(r) == if left { "The record stopped early, so the rest of the notes count as missed." } else { "" }
     }
+}
+
+test "a player killed after the last note that was asked for keeps the score" {
+    let (r, o, h) = started(true)
+    o.add(r.on(.Do(.Start), h))
+    // a note this level doesn't ask for comes after the last one that it does
+    let p = std.json.decode<playing.Packet>(pitched_song()) catch { _ => { assert false; return } }
+    p.notes.push(playing.Note { id: "m", t: 1.6, d: 0.2, midi: 69, di: .Some(69), string: 1, fret: 5 })
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    o.add(r.hear(.Fired { key: "connect" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" }, h))
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, h)) }
+    h.now += 0.8
+    o.wrote = []
+    o.add(r.hear(.Ended { key: "player${r.plays}", code: -1, err: "" }, h))
+    assert r.page is .Some(g) && g.s.phase is .Done
+    assert o.wrote.any({ x => x.starts_with("records ") && x.contains("\"score\"") })
+}
+
+test "the end is shown only once its score is in the file, and a score that can't be written says so" {
+    for error in ["", "/h/c: NoSpace"] {
+        let (r, o, h) = playing_song()
+        o.add(r.on(.Do(.SongEnded), h))
+        assert r.page is .Some(g) && g.s.phase is .Done && !g.shows_end()
+        o.add(r.hear(.Saved { key: "records", error: error.clone() }, h))
+        o.add(r.hear(.Saved { key: "marker", error: "" }, h))
+        assert r.page is .Some(g) && g.shows_end()
+        assert says(r) == if error == "" { "" } else { "This score couldn't be saved. It's kept until you close GuitarMood, and saved with your next one." }
+    }
+}
+
+test "a song started again right after its player died isn't stopped by the one before" {
+    let (r, o, h) = playing_song()
+    o.add(r.hear(.Ended { key: "player${r.plays}", code: -1, err: "" }, h))
+    o.all = []
+    o.add(r.on(.Do(.Restart), h))
+    assert o.all.any({ a => a is .Forget { key: "cut off" } })
 }
