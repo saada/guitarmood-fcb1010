@@ -24,7 +24,7 @@
     "https://www.songsterr.com/a/wsa/iron-maiden-can-i-play-with-madness-tab-s10052",
     "https://en.wikipedia.org/wiki/Can_I_Play_with_Madness"
   ],
-  "notes": "Stereo pair = Murray hard left / Smith hard right. Why these two: Murray is the constant of every Maiden record and his 2003 rack (JMP-1 -> 9200 -> 1960BV V30) is fully documented; Smith's return is what defines this era (The Wicker Man riff is his), and his Marshall head + TS9 is the other documented 'reunion' rig. Gers shares the Marshall/TS9 platform, so the stereo pair still sounds like the three-guitar wall; his TS9 and GE-7 live in the shared pedal slots. Left = Marshall JMP-1 factory preset 04 'British Steel' (warm & heavy OD, a real JMP-1 preset, not a sim); right = Marshall JCM2000 DSL Ultra Gain, Lead 2 at gain 6 (Tim R). Both are dry DI captures with no delay baked in and are moderate-gain valve preamps, so the DAW's SOLO (+4.5 dB) / CRUNCH (-4.5 dB) input moves behave like guitar volume. Equipboard's JCM2000 claim for Smith is undated ('since the return'); the 2006 diagram shows 6100LM heads, which is the next era, so the DSL stays. BNW-era studio amps for Smith are not documented (a forum post suggests JMP-1/ADA MP-1), so this side is a best guess. Cabs: Murray = real 1960BV V30 SM57 (the diagram's cab), Smith = 1987 1960A G12T-75 SM57 edge (his 1960A T-75 cabs); Shirley's second mic, a Beyer M201, isn't available on these IR packs. Boost (SW8) = Boss GE-7 mid boost (Gers' pedal, +3 dB) for leads; drive (SW9) = Ibanez TS9 at drive 3 (Smith/Gers), off by default because Smith's was tech-switched, not always on. SW9 echo = 380 ms repeats (same as the DAW SOLO delay so they never flam) plus a Lexicon 480L Large Hall tail, for the Ghost of the Navigator / Blood Brothers melodic lines; Murray's G-Force/JFX-1 delays are digital, so repeats stay fairly bright. Always-on ambience = 480L Large Wood Room at 10% standing in for Shirley's room mics (he added no reverb on DoD). No modulation/wah/whammy possible; Align wobble gives a slight double-tracked movement. out_db are estimates (both captures unmeasured) for the maintainer to trim. BANK 0 REWORK: the old single era echo (slot 5) is now two signature echoes. Slot 5 / R3 (SW8, CC 24) = The Evil That Men Do: TC 2290-style bright digital repeats at a quarter note of the song (~160 BPM = 375 ms, research carried over from rigs/archive/27-maiden-88-heavy.json: Songsterr / songbpm), feedback 0.3, mix 25%, with a short 480L Fat Plate tail. Slot 6 / R4 (SW9, CC 30) = Can I Play with Madness: 415 ms, feedback 0.35, mix 25%, darker (4.5 kHz), 480L Large Plate tail. UNCONFIRMED: no tempo for Can I Play with Madness is documented in a source we trust (the only listing found, musiciwant.com, is an AI estimate of 102 BPM); 415 ms is a quarter note at ~145 BPM, an ear estimate to verify against the record. Both echoes live in the heavy instance only, so they work in RHYTHM, LEAD and CRUNCH; a RHYTHM press (it reloads the preset) turns them back off. The DAW's LEAD scene adds no echo of its own, so the two never flam. Ambience moved to slot 7 / R5. D41: Maiden is a song bank now, like Dream Theater: SW1 loads this preset (rhythm), SW8 LEAD = the GE-7 mid boost (slot 1) + a level lift (slot 5 / R3: an echo block with only its dry impulse, out_db measured for ~+2.5 dB), SW9 DELAY = The Evil That Men Do delay (slot 6 / R4). The Can I Play with Madness delay (415 ms, feedback 0.35, 25 % wet, 4.5 kHz, 480L Large Plate at -8 dB) didn't fit the five pedals and is retired; CRUNCH (the SOLO/CRUNCH scene input moves) is the guitar's volume knob now.",
+  "notes": "Stereo pair = Murray hard left / Smith hard right. Why these two: Murray is the constant of every Maiden record and his 2003 rack (JMP-1 -> 9200 -> 1960BV V30) is fully documented; Smith's return is what defines this era (The Wicker Man riff is his), and his Marshall head + TS9 is the other documented 'reunion' rig. Gers shares the Marshall/TS9 platform, so the stereo pair still sounds like the three-guitar wall; his TS9 and GE-7 live in the shared pedal slots. Left = Marshall JMP-1 factory preset 04 'British Steel' (warm & heavy OD, a real JMP-1 preset, not a sim); right = Marshall JCM2000 DSL Ultra Gain, Lead 2 at gain 6 (Tim R). Both are dry DI captures with no delay baked in and are moderate-gain valve preamps, so the DAW's SOLO (+4.5 dB) / CRUNCH (-4.5 dB) input moves behave like guitar volume. Equipboard's JCM2000 claim for Smith is undated ('since the return'); the 2006 diagram shows 6100LM heads, which is the next era, so the DSL stays. BNW-era studio amps for Smith are not documented (a forum post suggests JMP-1/ADA MP-1), so this side is a best guess. Cabs: Murray = real 1960BV V30 SM57 (the diagram's cab), Smith = 1987 1960A G12T-75 SM57 edge (his 1960A T-75 cabs); Shirley's second mic, a Beyer M201, isn't available on these IR packs. Boost (SW8) = Boss GE-7 mid boost (Gers' pedal, +3 dB) for leads; drive (SW9) = Ibanez TS9 at drive 3 (Smith/Gers), off by default because Smith's was tech-switched, not always on. SW9 echo = 380 ms repeats (same as the DAW SOLO delay so they never flam) plus a Lexicon 480L Large Hall tail, for the Ghost of the Navigator / Blood Brothers melodic lines; Murray's G-Force/JFX-1 delays are digital, so repeats stay fairly bright. Always-on ambience = 480L Large Wood Room at 10% standing in for Shirley's room mics (he added no reverb on DoD). No modulation/wah/whammy possible; Align wobble gives a slight double-tracked movement. out_db are estimates (both captures unmeasured) for the maintainer to trim. BANK 0 REWORK: the old single era echo (slot 5) is now two signature echoes. Slot 5 / R3 (SW8, CC 24) = The Evil That Men Do: TC 2290-style bright digital repeats at a quarter note of the song (~160 BPM = 375 ms, research carried over from rigs/archive/27-maiden-88-heavy.json: Songsterr / songbpm), feedback 0.3, mix 25%, with a short 480L Fat Plate tail. Slot 6 / R4 (SW9, CC 30) = Can I Play with Madness: 415 ms, feedback 0.35, mix 25%, darker (4.5 kHz), 480L Large Plate tail. UNCONFIRMED: no tempo for Can I Play with Madness is documented in a source we trust (the only listing found, musiciwant.com, is an AI estimate of 102 BPM); 415 ms is a quarter note at ~145 BPM, an ear estimate to verify against the record. Both echoes live in the heavy instance only, so they work in RHYTHM, LEAD and CRUNCH; a RHYTHM press (it reloads the preset) turns them back off. The DAW's LEAD scene adds no echo of its own, so the two never flam. Ambience moved to slot 7 / R5. D41: Maiden is a song bank now, like Dream Theater: SW1 loads this preset (rhythm), SW8 LEAD = the GE-7 mid boost (slot 1) + a level lift (slot 5 / R3: an echo block with only its dry impulse, out_db measured for ~+2.5 dB), SW9 DELAY = The Evil That Men Do delay (slot 6 / R4). The Can I Play with Madness delay (415 ms, feedback 0.35, 25 % wet, 4.5 kHz, 480L Large Plate at -8 dB) didn't fit the five pedals and is retired; CRUNCH (the SOLO/CRUNCH scene input moves) is the guitar's volume knob now. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -61,44 +61,6 @@
       "enabled": true,
       "label": "Marshall 1960BV 4x12 Vintage 30, SM57 (Murray's 1960BV V30s)",
       "out_db": 1.5
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 5,
-      "feedback": 0.0,
-      "cutoff_hz": 8000.0,
-      "mix": 1.0,
-      "wet_db": -90.0,
-      "out_db": 21.9,
-      "enabled": false,
-      "label": "Lead lift (LEAD)"
-    },
-    {
-      "role": "echo2",
-      "type": "echo",
-      "delay_ms": 375,
-      "feedback": 0.3,
-      "cutoff_hz": 5000.0,
-      "mix": 0.25,
-      "enabled": false,
-      "label": "The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY)",
-      "reverb": {
-        "tone_id": 88464,
-        "model_id": 745819,
-        "trim_seconds": 2.0,
-        "level_db": -8.0
-      }
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745824,
-      "enabled": true,
-      "mix": 0.1,
-      "trim_seconds": 2.0,
-      "label": "Lexicon 480L Large Wood Room (Shirley's room mics)"
     }
   ],
   "split_after": 2,
@@ -119,55 +81,8 @@
       "enabled": true,
       "label": "1987 Marshall 1960A G12T-75, SM57 edge of cone (Smith's 1960A T-75s)",
       "out_db": -0.7
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 5,
-      "feedback": 0.0,
-      "cutoff_hz": 8000.0,
-      "mix": 1.0,
-      "wet_db": -90.0,
-      "out_db": 21.9,
-      "enabled": false,
-      "label": "Lead lift (LEAD)"
-    },
-    {
-      "role": "echo2",
-      "type": "echo",
-      "delay_ms": 375,
-      "feedback": 0.3,
-      "cutoff_hz": 5000.0,
-      "mix": 0.25,
-      "enabled": false,
-      "label": "The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY)",
-      "reverb": {
-        "tone_id": 88464,
-        "model_id": 745819,
-        "trim_seconds": 2.0,
-        "level_db": -8.0
-      }
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745824,
-      "enabled": true,
-      "mix": 0.1,
-      "trim_seconds": 2.0,
-      "label": "Lexicon 480L Large Wood Room (Shirley's room mics)"
     }
   ],
-  "params": {
-    "chainPanLeft": 0.0,
-    "chainPanRight": 1.0,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.2,
-    "spreadEnabled": 0.0
-  },
   "levels": {
     "target_lufs": -11.5,
     "method": "DI loop through the DAW rig (bus Rig, after compressor + limiter), scene CCs as the FCB sends them",
@@ -206,6 +121,38 @@
       "https://www.songsterr.com/a/wsa/iron-maiden-blood-brothers-tab-s304",
       "https://www.songsterr.com/a/wsa/iron-maiden-the-evil-that-men-do-tab-s10085"
     ]
+  },
+  "params": {
+    "chainPanLeft": 0.0,
+    "chainPanRight": 1.0,
+    "chainPanLinked": 1.0,
+    "chainInvertRight": 1.0
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "time": 375,
+      "feedback": 0.3,
+      "db": -9.6,
+      "low_cut_hz": 150,
+      "high_cut_hz": 8000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745824,
+        "seconds": 2.0
+      },
+      "db": -13.5
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "Two guitarists' rigs left and right at the same instant; the room in stereo; SW9 the Evil That Men Do delay."
   },
   "record": {
     "guitar": "Fender Strat, Hot Rails (Murray)",
