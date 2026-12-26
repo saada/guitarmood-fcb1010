@@ -1,0 +1,70 @@
+# The FCB router in Blood
+
+`fcb_router.py` as one program: the pedal's addresses in, the layout's messages out. Nothing in the live app uses it yet.
+
+| Package | What it is |
+|---|---|
+| `router` | the translator, glides, effects switches, layout and line protocol: pure, the caller passes the time |
+| `router/alsa` | the ALSA sequencer client, through libasound |
+| `router/app` | the program: `run`, `table`, `volume` (options: any bad one prints them) |
+| `router/golden`, `router/alsa/bench`, `router/side` | the checks |
+
+## GuitarMood's lines
+
+GuitarMood stays Python, so it starts the router with `--hooks` and talks to it in lines of UTF-8 text: commands on the router's
+stdin, news on its stdout. The end of stdin stops the router, so it never outlives GuitarMood. A stop or SIGTERM links the pedal
+straight to the rig, as the Python router does.
+
+### Commands (`Router.inject`)
+
+| Line | Meaning |
+|---|---|
+| `arm` | SW6 pressed on screen in whammy mode |
+| `exp_a whammy` or `exp_a wah` | the guitar changed |
+| `preset_bank 3` | a preset picked on screen, in that bank |
+| `played pc 0 5;cc 0 81 127` | what a press on screen sent the rig (`pc CH PROGRAM`, `cc CH CC VALUE`, channels from 0) |
+| `games 1=JOB 3=JOB` or `games off` | the mini-games came on screen, or went. A job has no spaces |
+| `sound PC BANK SW PITCH NAME` | a Section's sound. `-` for what isn't given; the name may have spaces |
+| `stop` | stop |
+
+### News
+
+| Line | Meaning |
+|---|---|
+| `status ready N` | running, with N switches mapped |
+| `status links PEDAL RIG` | 1 or 0 each, at the start and at every change |
+| `status layout N` | the layout was reloaded |
+| `status warning TEXT` | a broken layout edit (the last good one stays), or a line that isn't a command |
+| `status stopped` | the last line |
+| `event BANK,SW\|EVENT;EVENT` | a burst, already sent. `-` instead of `BANK,SW` when no switch was pressed |
+| `missing NAME` | a Section's sound isn't on the board now |
+| `pitch ST NAME` | set this pitch shift now: it comes after the sound's own burst |
+
+Events are `pc CH PROGRAM`, `cc CH CC VALUE`, `pb CH 0-16383`, `c14 CH CC 0-16383`, and three that never reach the rig:
+`whammy MODE ARMED SEMITONES DIVE RAW`, `volume RAW DB` (`-` = silent), and the hooks:
+
+- `shorts press ACTION`: LEARN's or FILM's bottom row. GuitarMood asks GIG first (`Router.gig`), then `practice.Practice.press`, and shows
+  the words that come back. The Python router did that before `on_events`; here it's GuitarMood's, so a slow or failing hook can't hold a note.
+- `games press JOB`: a mini-game's switch.
+
+The router never waits for a reader: a line that stdout can't take at once is dropped, while the MIDI still goes out.
+
+## Checks
+
+```
+cd blood
+blood run router.golden.main -- golden/router/{layout.json,alt.json,funcs.txt,trace.txt,want.txt}
+blood run router.alsa.bench.main -- golden/router/layout.json golden/router/trace.txt
+blood build router.app.main -o /tmp/router && blood build router.side.main -o /tmp/side
+python router/side/protocol.py /tmp/router /tmp
+python router/side/compare.py /tmp/router /tmp/side /tmp      # the old router, then the new one, about 35 s each
+```
+
+They use ports of their own, never the pedal's or the rig's. `compare.py` and `golden/router/make.py` need GuitarMood's Python environment.
+
+## Not the same as `fcb_router.py`
+
+- `table` works on today's layout. The Python one stops with an IndexError at the first `fx` marker.
+- There is no `bench` command: `router/side` measures both routers.
+- When ALSA's input buffer overflows, this router goes on. The Python one stops with an error.
+- `--rig` doesn't read the host choice (`rig_host.py`): GuitarMood passes the name.

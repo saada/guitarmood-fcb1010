@@ -1,0 +1,126 @@
+namespace router
+
+/// The words of GuitarMood's line protocol (README.md), and of the golden data.
+pub fn Event.text(e: Event) -> str {
+    match e {
+        .Pc { ch, program } => "pc $ch $program",
+        .Cc { ch, cc, value } => "cc $ch $cc $value",
+        .PitchBend { ch, value } => "pb $ch $value",
+        .Cc14 { ch, cc, value } => "c14 $ch $cc $value",
+        .Fx(.Lead) => "fx lead",
+        .Fx(.Delay) => "fx delay",
+        .Fx(.Mod) => "fx mod",
+        .Whammy { mode, armed, st, dive, raw } => "whammy ${bit(mode)} ${bit(armed)} $st $dive $raw",
+        .Volume { raw, db } => if db is .Some(x) { "volume $raw $x" } else { "volume $raw -" },
+        .Practice(job) => "shorts press $job",
+        .Game(job) => "games press $job",
+    }
+}
+
+priv fn bit(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// `BANK,SW|EVENT;EVENT`, with `-` for no address.
+pub fn Burst.text(b: Burst) -> str {
+    let words: Vec<str> = []
+    for e in b.events { words.push(e.text()) }
+    let at = if b.at is .Some(a) { "${a.bank},${a.sw}" } else { "-" }
+    "$at|${std.text.join(words, ";")}"
+}
+
+/// A MIDI message's words back as the message.
+pub fn parse_message(s: str) -> Event fails { std.Malformed, std.Overflow } {
+    let w = s.trim().split(" ")
+    let n: Vec<u64> = []
+    for x in w[1..] { n.push(std.num.parse_u64(x)?) }
+    match w[0] {
+        "pc" if n.len() == 2 => .Pc { ch: n[0], program: n[1] },
+        "cc" if n.len() == 3 => .Cc { ch: n[0], cc: n[1], value: n[2] },
+        _ => fail std.Malformed { at: 0 },
+    }
+}
+
+pub struct Game { sw: u64, job: str }
+
+/// What the screen asks of the router (`fcb_router.Router.inject`).
+pub enum Command {
+    Arm
+    ExpA(bool)
+    PresetBank(u64)
+    Played(Vec<Event>)
+    Games(Vec<Game>)
+    Sound { sound: Sound, pitch: Option<i64>, name: str }
+    Stop
+}
+
+priv fn maybe(s: str) -> Option<u64> fails { std.Malformed, std.Overflow } { if s == "-" { .None } else { .Some(std.num.parse_u64(s)?) } }
+
+pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow } {
+    let w = line.trim().split(" ")
+    let bad = std.Malformed { at: 0 }
+    if w[0] == "arm" { return .Arm }
+    if w[0] == "stop" { return .Stop }
+    if w.len() < 2 { fail bad }
+    match w[0] {
+        "exp_a" if w[1] == "whammy" || w[1] == "wah" => .ExpA(w[1] == "whammy"),
+        "preset_bank" => .PresetBank(std.num.parse_u64(w[1])?),
+        "played" => {
+            let events: Vec<Event> = []
+            for m in std.text.join(w.slice(1, w.len()), " ").split(";") { events.push(parse_message(m)?) }
+            .Played(events)
+        }
+        "games" => {
+            let games: Vec<Game> = []
+            if w[1] != "off" {
+                for g in w[1..] {
+                    let pair = g.split("=")
+                    if pair.len() != 2 { fail bad }
+                    games.push(Game { sw: std.num.parse_u64(pair[0])?, job: pair[1].clone() })
+                }
+            }
+            .Games(games)
+        }
+        "sound" if w.len() >= 5 => {
+            let at: Option<Address> = .None
+            if maybe(w[2])? is .Some(bank) { at = .Some(Address { bank, sw: std.num.parse_u64(w[3])? }) }
+            let pitch: Option<i64> = .None
+            if w[4] != "-" { pitch = .Some(std.num.parse_i64(w[4])?) }
+            .Sound { sound: Sound { pc: maybe(w[1])?, at }, pitch, name: std.text.join(w.slice(5, w.len()), " ") }
+        }
+        _ => fail bad,
+    }
+}
+
+/// What a command makes the router send, and the lines that say so.
+pub struct Reply { burst: Burst = Burst {}, news: Vec<str> = [] }
+
+priv fn quiet(move events: Vec<Event>) -> Reply { Reply { burst: Burst { events } } }
+
+pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
+    match c {
+        .Arm => quiet(t.arm(now)),
+        .ExpA(whammy) => quiet(t.set_exp_a(whammy)),
+        .PresetBank(bank) => {
+            t.preset_bank = .Some(bank)
+            Reply {}
+        }
+        .Played(events) => quiet(t.played(events, now)),
+        .Games(games) => {
+            t.games = Map.new()
+            for g in games { t.games.insert(g.sw, g.job.clone()) }
+            Reply {}
+        }
+        .Sound { sound, pitch, name } => {
+            let r = Reply {}
+            if sound.pc.is_some() || sound.at.is_some() {
+                match t.sound(sound, now) {
+                    .Missing => { r.news.push("missing $name") }
+                    .Playing => {}
+                    .Pressed(b) => { r.burst = Burst { at: b.at, events: b.events.clone() } }
+                }
+            }
+            if pitch is .Some(st) { r.news.push("pitch $st $name") }
+            r
+        }
+        .Stop => Reply {},
+    }
+}

@@ -8,7 +8,7 @@ pub struct Links { pedal: bool = false, rig: bool = false }
 
 /// Pedal -> translator -> rig (`fcb_router.Router`). It makes and keeps its own links, so a pedal plugged in again or
 /// a rig started again is found at the next `connect`.
-pub linear struct Client { seq: Seq, input: Port, output: Port, names: Names, translator: router.Translator, links: Links }
+pub linear struct Client { seq: Seq, input: Port, output: Port, names: Names, translator: router.Translator, links: Links, rest_at: Option<f64> }
 
 pub struct AlreadyRunning { name: str }
 
@@ -21,7 +21,7 @@ pub fn Client.open(move names: Names, move layout: router.Layout) -> Client need
     let own = Seq.open(names.own)?
     let made = try open_ports(own)
     match made {
-        .Ok((input, output)) => Client { seq: own, input, output, names, translator: router.Translator.new(layout), links: Links {} },
+        .Ok((input, output)) => Client { seq: own, input, output, names, translator: router.Translator.new(layout), links: Links {}, rest_at: .None },
         .Err(e) => {
             own.close()
             fail e
@@ -38,8 +38,11 @@ priv fn find(ports: Vec<Named>, client: str, port: Option<str>) -> Option<Port> 
     .None
 }
 
+/// A rig that just appeared needs this long, in seconds, before its Whammy stage can be put at rest.
+const SETTLE: f64 = 1.5
+
 /// Joins whatever is there and isn't joined, and takes out a direct pedal-to-rig link, which would double everything.
-pub fn Client.connect(mut c: Client) -> Links needs { Alsa } fails { AlsaError } {
+pub fn Client.connect(mut c: Client) -> Links needs { Alsa, std.sys.Clock } fails { AlsaError } {
     let ports = c.seq.ports()?
     let rig = find(ports, c.names.rig, .Some(c.names.rig_port.clone()))
     let links = Links {}
@@ -53,15 +56,16 @@ pub fn Client.connect(mut c: Client) -> Links needs { Alsa } fails { AlsaError }
         if !c.seq.listeners(c.output)?.contains(r) { c.seq.link(c.output, r, true)? }
         links.rig = true
     }
+    if links.rig && !c.links.rig { c.rest_at = .Some(seconds() + SETTLE) }
     c.links = links
     links
 }
 
 /// Handles one message, waiting up to 250 ms, or 4 ms while something glides, then moves the glides on.
 /// -> each burst, already sent, for whoever shows it.
-pub fn Client.step(mut c: Client) -> Vec<router.Burst> needs { Alsa, std.sys.Clock } fails { AlsaError } {
+pub fn Client.step(mut c: Client, stdin: bool = false) -> Vec<router.Burst> needs { Alsa, std.sys.Clock } fails { AlsaError } {
     let out: Vec<router.Burst> = []
-    match c.seq.receive(if c.translator.gliding() { 4 } else { 250 })? {
+    match c.seq.receive(if c.translator.gliding() { 4 } else { 250 }, stdin)? {
         .Some(.Message(m)) => {
             let b = c.translator.translate(m, seconds())
             c.seq.send(c.output, b.events)?
@@ -73,12 +77,26 @@ pub fn Client.step(mut c: Client) -> Vec<router.Burst> needs { Alsa, std.sys.Clo
         }
         _ => {}
     }
-    let glide = c.translator.tick(seconds())
+    let now = seconds()
+    if c.rest_at is .Some(at) && now >= at {
+        c.rest_at = .None
+        let rest = c.translator.rest()
+        c.seq.send(c.output, rest)?
+        out.push(router.Burst { events: rest })
+    }
+    let glide = c.translator.tick(now)
     if !glide.is_empty() {
         c.seq.send(c.output, glide)?
         out.push(router.Burst { events: glide })
     }
     out
+}
+
+/// Does what the screen asked. -> what was sent and what to say about it.
+pub fn Client.apply(mut c: Client, command: router.Command) -> router.Reply needs { Alsa, std.sys.Clock } fails { AlsaError } {
+    let r = c.translator.apply(command, seconds())
+    c.seq.send(c.output, r.burst.events)?
+    r
 }
 
 pub fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1000000000.0 }

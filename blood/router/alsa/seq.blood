@@ -190,14 +190,16 @@ pub fn Seq.link(s: Seq, from: Port, to: Port, on: bool) needs { Alsa } fails { A
 /// What came in: a message, an event to pass on as it is, or news of the port's own links.
 pub enum Incoming { Message(router.Event), Other(Vec<u8>), Link }
 
-/// Waits up to `timeout_ms` for an event.
-pub fn Seq.receive(s: Seq, timeout_ms: i32) -> Option<Incoming> needs { Alsa } fails { AlsaError } {
+/// Waits up to `timeout_ms` for an event. With `stdin`, a line there ends the wait too.
+pub fn Seq.receive(s: Seq, timeout_ms: i32, stdin: bool = false) -> Option<Incoming> needs { Alsa } fails { AlsaError } {
     let ev: u64 = 0
     let got = Alsa.event_input(s.raw, mut ev)
     if got == EAGAIN {
-        let fds = [0u8; 8]
+        // The second one is stdin, asked for only when it's wanted.
+        let fds = [0u8; 16]
+        fds[12] = POLLIN.to_u8()
         ok("poll_descriptors", Alsa.poll_descriptors(s.raw, mut fds, 1, POLLIN))?
-        if Alsa.poll(mut fds, 1, timeout_ms) <= 0 { return .None }
+        if Alsa.poll(mut fds, if stdin { 2 } else { 1 }, timeout_ms) <= 0 { return .None }
         got = Alsa.event_input(s.raw, mut ev)
         if got == EAGAIN { return .None }
     }
@@ -287,3 +289,49 @@ pub fn Seq.send(s: Seq, from: Port, burst: Vec<router.Event>) needs { Alsa } fai
     }
     s.flush()?
 }
+
+/// The bytes of a long event (SysEx) while they're still in libasound's buffer, or none for a short one:
+/// a length at 16 and a pointer at 20.
+pub fn payload(raw: Vec<u8>) -> Option<Vec<u8>> needs { Alsa } {
+    if raw[1] & LENGTH_MASK != LENGTH_VARIABLE { return .None }
+    let n = word(raw, 16).to_u64()
+    let data: Vec<u8> = Vec.filled(n, 0)
+    if n > 0 { Alsa.copy(mut data, word(raw, 20).to_u64() | word(raw, 24).to_u64() << 32, n) }
+    .Some(data)
+}
+
+const LENGTH_MASK: u8 = 12
+const LENGTH_VARIABLE: u8 = 4
+const SYSEX: u8 = 130
+
+/// Sends a SysEx message at once.
+pub fn Seq.send_sysex(s: Seq, from: Port, move data: Vec<u8>) needs { Alsa } fails { AlsaError } {
+    let raw: Vec<u8> = Vec.filled(EVENT_SIZE, 0)
+    raw[0] = SYSEX
+    raw[1] = LENGTH_VARIABLE
+    // memcpy answers where it wrote: the only way to learn the buffer's address.
+    let address = Alsa.copy(mut data, 0, 0)
+    put_word(mut raw, 16, data.len().to_u32())
+    put_word(mut raw, 20, address.to_u32())
+    put_word(mut raw, 24, (address >> 32).to_u32())
+    s.send_raw(from, move raw)?
+    s.flush()?
+    keep(data)
+}
+
+priv fn keep(_data: Vec<u8>) {}
+
+const POLLOUT: u8 = 4
+
+priv fn poll_now(fd: u8, events: u8) -> bool needs { Alsa } {
+    let fds = [0u8; 8]
+    fds[0] = fd
+    fds[4] = events
+    Alsa.poll(mut fds, 1, 0) > 0
+}
+
+/// Is there something to read on stdin, or its end?
+pub fn stdin_ready() -> bool needs { Alsa } { poll_now(0, POLLIN.to_u8()) }
+
+/// Does stdout take a line of up to 4 KB without waiting?
+pub fn stdout_ready() -> bool needs { Alsa } { poll_now(1, POLLOUT) }
