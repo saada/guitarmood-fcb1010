@@ -15,6 +15,8 @@
 //! allocates, locks or calls the system.
 
 pub mod bench;
+#[cfg(feature = "blood")]
+mod blood;
 mod convolver;
 mod delay;
 mod dsp;

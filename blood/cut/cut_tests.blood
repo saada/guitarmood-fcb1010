@@ -1,0 +1,77 @@
+namespace cut
+
+priv fn fresh(high: bool, two: bool) -> Cut {
+    Cut {
+        high: if high { 1 } else { 0 }
+        two: if two { 1 } else { 0 }
+        f: 1000.0f32
+        to: 1000.0f32
+        g: 0.0f32
+        amt: Lin { v: 0.0f32, to: 0.0f32, step: 0.0f32, left: 0 }
+        z: [0.0f32; 4]
+    }
+}
+
+/// The filter's level at 1 kHz, in dB, on a 1 kHz sine (dsp.rs, a_cut_is_3_db_at_its_frequency).
+priv fn level(high: bool, two: bool) -> f64 {
+    let c = fresh(high, two)
+    begin(mut c, 1000.0f32, if two { 1 } else { 0 })
+    let e = 0.0
+    for i in 0..48000u64 {
+        let x = std.f64.sin(i.to_f64() * 1000.0 * 6.283185307179586 / 48000.0).to_f32()
+        let y = sample(mut c, x, x)
+        if i >= 24000 { e += (y.l * y.l).to_f64() }
+    }
+    10.0 * std.f64.log10(e / 12000.0)
+}
+
+test "a cut is 3 dB down at its frequency, and 6 with two poles" {
+    assert (level(false, false) + 3.01).abs() < 0.1
+    assert (level(true, false) + 3.01).abs() < 0.1
+    assert (level(true, true) + 6.02).abs() < 0.1
+}
+
+test "off is the signal itself" {
+    let c = fresh(false, true)
+    set(mut c, 20.0f32)
+    let y = run(mut c, 0.123f32, -0.4f32)
+    assert y.l == 0.123f32 && y.r == -0.4f32
+}
+
+test "it fades in over 960 samples, and glides to exactly the frequency asked for" {
+    let c = fresh(true, false)
+    set(mut c, 4000.0f32)
+    for _ in 0..959 { run(mut c, 0.5f32, 0.5f32) }
+    assert c.amt.left == 1 && c.amt.v < 1.0f32
+    run(mut c, 0.5f32, 0.5f32)
+    assert c.amt.left == 0 && c.amt.v == 1.0f32
+    set(mut c, 1000.0f32)
+    tick(mut c)
+    assert c.f < 4000.0f32 && c.f > 1000.0f32
+    for _ in 0..200 { tick(mut c) }
+    assert c.f == 1000.0f32
+}
+
+test "a decay ends in exact zeros" {
+    let c = fresh(true, true)
+    start(mut c, 1000.0f32, 1)
+    run(mut c, 1.0f32, -1.0f32)
+    for i in 0..4800u64 {
+        if i % 32 == 0 { tick(mut c) }
+        run(mut c, 0.0f32, 0.0f32)
+    }
+    for i in 0..4u64 { assert c.z[i] == 0.0f32 }
+}
+
+test "a block is the same as its samples one by one" {
+    let a = fresh(false, true)
+    let b = fresh(false, true)
+    set(mut a, 200.0f32)
+    set(mut b, 200.0f32)
+    let l = [0.5f32, -0.25, 0.75, 0.1]
+    let r = [-0.5f32, 0.3, 0.0, 0.9]
+    let one: Vec<Pair> = []
+    for i in 0..4u64 { one.push(run(mut a, l[i], r[i])) }
+    block(mut b, mut l, mut r)
+    for i in 0..4u64 { assert one[i].l == l[i] && one[i].r == r[i] }
+}

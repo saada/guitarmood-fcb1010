@@ -107,10 +107,17 @@ pub enum Cut {
     High,
 }
 
+/// The cut the effects use: this file's, or the same one in Blood with `--features blood` (fx/blood.rs, D126).
+#[cfg(not(feature = "blood"))]
+pub type Filter = RustFilter;
+#[cfg(feature = "blood")]
+pub type Filter = super::blood::Filter;
+
 /// A stereo low or high cut, 6 or 12 dB/oct (TPT, so its frequency can move), that fades in and
 /// out: off is the signal itself, bit for bit.
 #[derive(Debug, Clone)]
-pub struct Filter {
+#[cfg_attr(all(feature = "blood", not(test)), allow(dead_code))]
+pub struct RustFilter {
     cut: Cut,
     two: bool,
     f: f32,
@@ -120,9 +127,10 @@ pub struct Filter {
     z: [[f32; 2]; 2],
 }
 
-impl Filter {
+#[cfg_attr(feature = "blood", allow(dead_code))]
+impl RustFilter {
     pub fn new(cut: Cut, two: bool) -> Self {
-        Filter { cut, two, f: 1000.0, to: 1000.0, g: 0.0, amt: Lin::new(0.0), z: [[0.0; 2]; 2] }
+        RustFilter { cut, two, f: 1000.0, to: 1000.0, g: 0.0, amt: Lin::new(0.0), z: [[0.0; 2]; 2] }
     }
 
     fn off(&self, hz: f32) -> bool {

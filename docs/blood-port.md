@@ -4,13 +4,14 @@ The owner wants the rig in [Blood](https://github.com/anomalyco/blood), with no 
 because fast compiles matter to them. This file has the facts, the gaps, and the order of work.
 
 **Status, 25 December 2026:** Blood 0.0.23 runs on this laptop. The first module, `live_levels`, is ported and gives
-every golden answer. Nothing in the live app uses it: the Python is still in place and wired up. **The realtime trial
-failed the limits set for it, and so did Rust**, so step 3 waits for a decision (see "Realtime trial").
+every golden answer. Nothing in the live app uses it: the Python is still in place and wired up. rigd's cut
+filter is ported too, behind a switch that is off by default (step 3, D126): the same bits, but 19 % more CPU in the
+effects and no faster rebuild.
 
 Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
-ourselves is in experiments D125.
+ourselves is in experiments D125 and D126.
 
-**Waiting for the owner:** whether step 3 may start (see "Realtime trial").
+**Waiting for the owner:** how step 3 goes on (see "rigd's cut filter").
 
 ## The compiler
 
@@ -190,8 +191,8 @@ That file is the only new Python this plan adds, and it goes in step 9.
 |---|---|---|
 | **0. Compiler** | The pinned toolchain, `workspace.blood`, and an empty package with a test | **Done** (D125) |
 | **1. `live_levels`** | The first module, and the bridge from Python to Blood | **The port is done:** 6,060 checks, 0 wrong. The bridge isn't started |
-| **2. Realtime trial** | A small Blood audio client on `libjack`. Nothing ships | Same samples as rigd's cut filter. Zero allocations after warm-up, no dropouts in 10 minutes, and the callback's worst time beside Rust's. **If it fails, steps 3 and 6 wait** and the rest goes on. **Offline half run: failed its limits**, see below |
-| **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, linked into today's rigd as a static library | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU |
+| **2. Realtime trial** | A small Blood audio client on `libjack`. Nothing ships | Same samples as rigd's cut filter. Zero allocations after warm-up, no dropouts in 10 minutes, and the callback's worst time beside Rust's. **If it fails, steps 3 and 6 wait** and the rest goes on. **Offline half:** failed its first limits (D125); against Rust, passes at 64 and 128 frames, 1024 not judged (D126) |
+| **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, linked into today's rigd as a static library | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU. **Started:** the cut filter is bit-exact but costs more CPU (D126) |
 | **4. Rig files** | `knobs`, `guitars`, `history`, `whammy`, then `fx`, `rig` and `tone3000` together, then `qtractor_rig` and `export` | Every generated file (presets, `RIGS.md`, `rig.qtr`, rigd's config, the pedal's SysEx), byte for byte, built in a scratch folder |
 | **5. Pedal router** | `fcb_router`, as its own program | The 20,807 recorded lines in `experiments/lang_bench/data/router.trace`: same messages, and no slower. First check that the trace still matches today's layout |
 | **6. The rest of rigd** | `midi`, `recorder`, `metronome`, `ears`, then `lv2`, `clap`, `rig` and `main`. **Rust is gone** | Both hosts render the same guitar file through every preset; then a long soak. The last Rust build stays selectable in `rig_host` until the owner has played a week without trouble |
@@ -227,9 +228,38 @@ ran both in one thread for 9 minutes, picking one at random each block. At 64 fr
 10 % and 7 of 67,577 Rust calls did. The long calls seem to come from the laptop, not from Blood, but this second run
 was planned after seeing the first, so it doesn't turn the fail into a pass.
 
-**To decide:** accept "no worse than Rust in the same run" as the limit and start step 3, or first find what
-interrupts the thread. Suggestion: the first, because step 3 keeps today's Rust host and changes one filter at a time.
-Still to run: a real `libjack` client, the 10-minute test, and TONE3000 beside it.
+**A second test, with its own limits** (D126, `experiments/d126/realtime/limits.txt`): at the priority PipeWire gives
+audio threads, Blood may be slow or late no more often than Rust in the same thread. That fail stays a fail; this asks
+another question.
+
+| Block | Calls over 10 % of the period, Blood and Rust | 99.9th percentile | |
+|---|---|---|---|
+| 64 frames, 10 min | 6 of 225,381 and 4 of 224,619 | 74.2 and 69.8 µs | pass |
+| 128 frames, 10 min | 0 of 112,896 and 0 of 112,104 | 120.5 and 115.2 µs | pass |
+| 1024 frames | stopped at the owner's request | | not judged |
+
+Most slow calls were kernel or interrupt work on an efficiency core idling at 0.4 GHz. The late blocks were late wake-ups
+around short calls. Both hit Rust too. Still to run: a real `libjack` client with TONE3000 beside it.
+
+## rigd's cut filter
+
+[`blood/cut/`](../blood/cut/cut.blood) is `Filter` from `rig-host/src/fx/dsp.rs`, used by the level, double, modulation, delay and
+reverb. To build rigd with it:
+
+```sh
+cd rig-host
+BLOOD=~/.local/opt/blood-0.0.23/blood cargo build --release --features blood
+```
+
+Without `--features blood` rigd is all Rust and needs no Blood compiler. The two builds give the same bits in every render we
+tried, TONE3000 included. The Blood one uses 1.19 times the CPU with all effects on. The likely reason is that rigd calls it
+once per sample.
+
+**Rebuilds, one line changed:** the filter alone takes 0.17 s in Blood and 0.09 s in Rust. Inside rigd both take about 15 s, because
+cargo recompiles all of rigd when a library linked into it changes.
+
+**To decide:** keep moving single functions, or move whole effects into one Blood library that rigd loads at start. Suggestion:
+the second. It crosses once per block, and a change rebuilds only that library.
 
 ## The first module: `live_levels`
 
@@ -272,7 +302,7 @@ One rough edge: a program that can't open its file says only `blood failure: std
 
 ## Not confirmed
 
-- How fast real audio code like rigd's builds.
+- How fast a whole effect, rather than one filter, builds.
 - A Blood callback inside JACK or PipeWire, beside TONE3000.
 - Variadic C calls, beyond the parser accepting them.
 - That `ui` can draw the note highway smoothly on this laptop's Intel GPU.

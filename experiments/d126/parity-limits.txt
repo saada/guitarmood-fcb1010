@@ -1,0 +1,6 @@
+Written before the first render. The cut filter in Blood (rigd --features blood) against the default Rust build,
+same config, same synthetic input, same MIDI, both release builds.
+Tolerance: none. Every sample of every render must have the same 32 bits, and the files the same length.
+`rigd fx render` (the effects section alone) decides it. `rigd render` goes through TONE3000 as well: the Rust build renders
+it twice first, and if those two already differ, that render can't decide anything and is reported as such.
+A control must fail: the same render with one filter frequency 0.1 % off has to be reported as different.
