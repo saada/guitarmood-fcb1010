@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // (fcb_setup.py; README "FCB1010 side"). After it, every layout change is software: it's never needed again.
 //
 // On the responsive primitives (D93, qml/README-UI.md): a UiModal whose header (title, the five
-// steps as chips, Close) and footer (the way on: NEXT / SEND / … and BACK) always stay on screen;
+// steps as chips, Close) and footer (the way on: Next / Send… and Previous step) always stay on screen;
 // the drawing of the pedal and the step's words scroll between them on a short window. The drawing
 // keeps a readable minimum height and its labels never go under Ui.minFont.
 UiModal {
@@ -16,8 +16,7 @@ UiModal {
     readonly property var titles: ({port: "Connect", receive: "Receive mode", save: "Save", calibrate: "Calibrate", test: "Test", done: "Done"})
     readonly property int at: steps.indexOf(step === "done" ? "test" : step)
 
-    title: "SET UP YOUR FCB1010"
-    subtitle: Ui.short ? "" : "Once, and never again: after it every layout change happens in GuitarMood"
+    title: "Set up your FCB1010"
     accent: Ui.c.yellow
     maxWidth: 1000
     fitContent: true  // the card hugs the step; a short window scrolls it
@@ -33,7 +32,8 @@ UiModal {
                 readonly property bool now: index === panel.at && panel.step !== "done"
                 readonly property bool past: index < panel.at || panel.step === "done"
                 // a narrow window: the current step named, the others by number
-                text: (index + 1) + (now || !Ui.narrow ? " " + panel.titles[modelData] : "") + (past ? " ✓" : "")
+                text: (index + 1) + (now || !Ui.narrow ? " " + panel.titles[modelData] : "")
+                icon: past ? "check" : ""
                 size: "s"
                 tone: now ? "warn" : past ? "good" : "neutral"
                 checked: now
@@ -46,18 +46,18 @@ UiModal {
         UiButton {  // the way on (the first action is the rightmost)
             tone: "warn"; primary: true; action: true
             enabled: !panel.st.busy && (panel.step !== "port" || !!panel.st.port) && (panel.step !== "test" || !!panel.st.passed)
-            text: panel.step === "port" ? "NEXT" : panel.step === "receive" ? (panel.st.busy ? "SENDING…" : "SEND")
-                : panel.step === "save" ? "SAVED" : panel.step === "calibrate" ? "DONE" : panel.step === "test" ? "FINISH" : "CLOSE"
+            text: panel.step === "port" ? "Next" : panel.step === "receive" ? (panel.st.busy ? "Sending…" : "Send the layout")
+                : panel.step === "save" ? "It's saved" : panel.step === "calibrate" ? "Done" : panel.step === "test" ? "Finish" : "Close"
             onClicked: panel.step === "port" ? fcbSetup.goto("receive") : panel.step === "receive" ? fcbSetup.send()
                      : panel.step === "save" ? fcbSetup.goto("calibrate") : panel.step === "calibrate" ? fcbSetup.goto("test")
                      : panel.step === "test" ? fcbSetup.goto("done") : panel.close()
         },
-        UiButton { visible: panel.step === "test" && !panel.st.passed; text: "SKIP THE TEST"; action: true; onClicked: fcbSetup.goto("done") },
-        UiButton { visible: panel.step === "save"; text: "THE LIGHT NEVER FLASHED"; action: true; onClicked: fcbSetup.noFlash() },
-        UiButton { visible: ["receive", "save", "calibrate", "test"].indexOf(panel.step) >= 0; text: "BACK"; action: true
+        UiButton { visible: panel.step === "test" && !panel.st.passed; text: "Skip the test"; action: true; onClicked: fcbSetup.goto("done") },
+        UiButton { visible: panel.step === "save"; text: "The light never flashed"; action: true; onClicked: fcbSetup.noFlash() },
+        UiButton { visible: ["receive", "save", "calibrate", "test"].indexOf(panel.step) >= 0; text: "Previous step"; action: true
                    onClicked: fcbSetup.goto(panel.step === "receive" ? "port" : panel.step === "save" ? "receive"
                                             : panel.step === "calibrate" ? "save" : "calibrate") },
-        UiButton { visible: panel.step === "port"; text: Ui.narrow ? "ALREADY SET UP: TEST IT" : "MY PEDAL IS ALREADY SET UP: TEST IT"
+        UiButton { visible: panel.step === "port"; text: Ui.narrow ? "Test it" : "It's already set up, test it"
                    action: true; onClicked: fcbSetup.goto("test") }
     ]
 
@@ -114,9 +114,19 @@ UiModal {
                     SequentialAnimation on opacity {
                         // only a marked switch pulses, and only while shown: `parent` here was the drawing,
                         // so all 12 pulsed, hidden too, a 60 Hz tick on an idle board (D98)
-                        running: key.visible && key.mark !== "" && !key.on; loops: Animation.Infinite; alwaysRunToEnd: true
+                        running: Fx.ambient && key.visible && key.mark !== "" && !key.on; loops: Animation.Infinite; alwaysRunToEnd: true
                         NumberAnimation { to: 0.55; duration: 600 } NumberAnimation { to: 1; duration: 600 }
+                        onStopped: parent.opacity = 1
                     }
+                }
+                // heard: the switch answers the foot with a ring (the test's reward)
+                onOnChanged: if (on && Fx.on) heard.restart()
+                Rectangle { id: halo; anchors.fill: parent; radius: width / 2; color: "transparent"; opacity: 0
+                            border { width: Math.max(2, Ui.dp(3)); color: Ui.c.green } }
+                ParallelAnimation {
+                    id: heard
+                    NumberAnimation { target: halo; property: "scale"; from: 1; to: 1.6; duration: Fx.swap; easing.type: Fx.out }
+                    NumberAnimation { target: halo; property: "opacity"; from: 1; to: 0; duration: Fx.swap; easing.type: Fx.out }
                 }
                 Text { anchors.centerIn: parent; text: modelData.k.toUpperCase(); color: parent.on ? Ui.c.background : Ui.c.bright_foreground
                        font { family: Ui.font; pixelSize: fcb.fpx(modelData.k.length > 2 ? 0.3 : 0.42); bold: true } }
@@ -185,7 +195,7 @@ UiModal {
             UiButton { required property var modelData; text: modelData.split(":")[0]; checked: panel.st.port === modelData
                        tone: "warn"; size: "s"; onClicked: fcbSetup.setPort(modelData) }
         }
-        UiButton { text: "LOOK AGAIN"; icon: "↻"; size: "s"; onClicked: fcbSetup.scanPorts() }
+        UiButton { text: "Look again"; icon: "restart"; size: "s"; onClicked: fcbSetup.scanPorts() }
     }
 
     Para {
@@ -194,7 +204,7 @@ UiModal {
             + "<b>2.</b> Hold <b>DOWN</b> while you switch it on, and keep holding about 2.5 s.<br>"
             + "<b>3.</b> Tap <b>UP</b> with short taps (holding does nothing) until the green <b>CONFIGURATION</b> light next to the "
             + "display comes on. The first taps land on the MIDI FUNCTION page: keep going.<br>"
-            + "<b>4.</b> Tap <b>switch 7</b> (SYSEX RCV). Its light stays on: the pedal is waiting. Then press SEND."
+            + "<b>4.</b> Tap <b>switch 7</b> (SYSEX RCV). Its light stays on: the pedal is waiting. Then press Send the layout."
     }
     Para {
         visible: panel.step === "save"

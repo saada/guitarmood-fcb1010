@@ -1,36 +1,77 @@
 import QtQuick
 import QtQuick.Layouts
 
-// SW10: the board becomes a tuner. The note, a needle over ±50 cents, a strobe that stands still
-// when the string is in tune, and every string of the plugged-in guitar with the one you're
-// playing lit (tuner.py reads the dry input to a tenth of a cent). The rig is muted meanwhile.
+// SW10: the board becomes a tuner, read from 2 m with both hands on the guitar. The note, which way to turn the peg
+// ("Tune up", "Tune down", "Hold it", "In tune"), a needle over ±50 cents carrying its number, a strobe that stands
+// still when the string is right, and every string of the plugged-in guitar, ticked off as it's held in tune
+// (tuner.py reads the dry input to a tenth of a cent). The rig is muted meanwhile.
 //
-// On the responsive primitives (D93, qml/README-UI.md): a full-window view in Ui's tokens. The
-// note takes whatever height is left, so a short tile keeps the needle, strobe and strings and
-// only the letter shrinks; a narrow one drops the header's hint and the "string N" readout (the
-// lit string card says it).
+// The needle, the number, the words and the colours are the newest reading, in the frame it arrives: nothing between the
+// string and the eye is eased (D112 cut that path to 77 ms). Motion is only for what a reading decided: a string ticked off
+// gets sparks and its check, the last one all of them (D119).
+//
+// On the responsive primitives (D93, qml/README-UI.md): a full-window view in Ui's tokens. The note takes whatever
+// height is left, so a short tile keeps the needle and the strings and only the letter shrinks.
 Rectangle {
     id: view
+    objectName: "tunerView"
     required property var t       // rig.tunerState
     property int pitchSt: 0      // the rig's shift, in semitones (Main.qml's, with the presses still settling)
     property string pitchWords: "off"
     signal pitchStep(int step)
-    // Not a panel with a Close: SW10, T or ▶ PLAY take it back to playing (the board's own key,
+    // Not a panel with a Close: SW10, T or Play take it back to playing (the board's own key,
     // shown on the button), so the audit's "no Close on screen" doesn't apply here.
     property var audit: ["no-close"]
 
     readonly property bool pitched: !!t && !!t.pitched
+    readonly property bool held: pitched && !!t.held
     readonly property real cents: pitched ? t.cents : 0
     readonly property real absC: Math.abs(cents)
-    readonly property color hue: !pitched ? Ui.c.muted
-                                : absC <= 2 ? Ui.c.green
-                                : absC <= 10 ? Ui.c.yellow
-                                : Ui.c.red
+    readonly property bool close: pitched && absC <= 2      // tuner.IN_TUNE_CENTS
+    readonly property color hue: !pitched ? Ui.c.muted : close ? Ui.c.green : absC <= 10 ? Ui.c.yellow : Ui.c.red
+    readonly property real needle: Math.max(-50, Math.min(50, cents))   // the reading itself: never eased
+    readonly property real a4: t && t.a4 ? t.a4 : 440
     color: Ui.c.background
 
-    // the tuner reading feeds a smoothed needle position
-    property real needle: pitched ? Math.max(-50, Math.min(50, cents)) : 0
-    Behavior on needle { SmoothedAnimation { velocity: 220; easing.type: Easing.OutQuad } }
+    // ---------------------------------------------------------------- the strings, and the moment one is done
+    readonly property var strings: t && t.strings ? t.strings : []
+    readonly property int stringCount: strings.length
+    readonly property int tunedCount: strings.filter(s => s.tuned).length
+    readonly property bool allDone: stringCount > 0 && tunedCount === stringCount
+    readonly property int nextUp: {  // the one to play next: the first not done after the last played, low to high
+        const n = stringCount
+        if (tunedCount === 0 || allDone) return -1
+        for (let k = 0; k < n; k++) {
+            const i = (lastNear + 1 + k) % n
+            if (!strings[i].tuned) return i
+        }
+        return -1
+    }
+    property int lastNear: -1
+    onStringsChanged: { const i = strings.findIndex(s => s.near); if (i >= 0 && i !== lastNear) lastNear = i }
+    property int tunedSeen: 0
+    signal ticked(int count)
+    onTunedCountChanged: {
+        if (tunedCount > tunedSeen && visible) celebrate()
+        tunedSeen = tunedCount
+    }
+    function celebrate() {
+        ticked(tunedCount)
+        const p = letter.mapToItem(view, letter.width / 2, letter.height / 2)
+        sparks.burst(p.x, p.y, Ui.c.green, allDone ? 40 : 18)
+        if (!allDone) return
+        for (let i = 0; i < cards.count; i++) {
+            const card = cards.itemAt(i), q = card.mapToItem(view, card.width / 2, 0)
+            sparks.burst(q.x, q.y, Ui.c.green, 8)
+        }
+    }
+    readonly property string says: held ? (allDone ? "All in tune" : "In tune")
+                                 : close ? "Hold it"
+                                 : pitched ? (cents < 0 ? "Tune up" : "Tune down")
+                                 : allDone ? "All in tune"
+                                 : nextUp >= 0 ? "Now string " + (stringCount - nextUp) + ", " + strings[nextUp].name : "Play a string"
+
+    FxBackdrop { anchors.fill: parent; hue: view.held || view.allDone ? Ui.c.green : Ui.c.accent; energy: view.held || view.allDone ? 1 : 0.2 }
 
     // the strobe: stripes drift right when sharp, left when flat, and stand still in tune
     property real phase: 0
@@ -48,216 +89,158 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: Ui.gapM
-            Rectangle {
-                implicitWidth: Ui.dp(12); implicitHeight: implicitWidth; radius: width / 2
-                color: Ui.c.red
-                SequentialAnimation on opacity {
-                    loops: Animation.Infinite; running: view.visible
-                    NumberAnimation { to: 0.25; duration: 900; easing.type: Easing.InOutSine }
-                    NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
-                }
-            }
-            UiText {
-                role: "title"
-                text: "TUNER"
-                font.letterSpacing: 3 * Ui.scale
-            }
+            UiText { role: "title"; text: "Tuner" }
             UiText {
                 Layout.fillWidth: true
                 role: "body"
-                color: Ui.c.dark_foreground
-                text: Ui.narrow ? "rig muted" : "rig muted" + (view.t && view.t.guitar ? " · " + view.t.guitar : "") + " · SW10 or T to play"
+                tone: view.t && view.t.error ? "orange" : ""
+                text: view.t && view.t.error ? view.t.error : "The rig is muted"
             }
             UiButton {  // back to playing (the same as SW10)
-                text: "▶ PLAY"
+                text: "Play"
                 hint: Ui.narrow ? "" : "T"
                 tone: "good"
                 primary: true
                 onClicked: rig.toggleTuner()
             }
-            // A4 reference: − 440 Hz +
-            UiButton { text: "−"; size: "s"; Accessible.name: "A4 down"; onClicked: rig.setA4((view.t && view.t.a4 ? view.t.a4 : 440) - 1) }
-            UiText {
-                role: "body"
-                text: (Ui.narrow ? "" : "A4 = ") + (view.t && view.t.a4 ? view.t.a4.toFixed(0) : "440") + " Hz"
-            }
-            UiButton { text: "+"; size: "s"; Accessible.name: "A4 up"; onClicked: rig.setA4((view.t && view.t.a4 ? view.t.a4 : 440) + 1) }
         }
 
-        // ---------------------------------------------------------------- the note
+        // ---------------------------------------------------------------- the note, and which way to turn
         Item {
             id: noteBox
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: Ui.dp(70)
-            readonly property real big: Math.max(Ui.dp(40), Math.min((height - readouts.height) * 0.7, Ui.dp(Ui.portrait ? 320 : 230)))
+            Layout.minimumHeight: Ui.dp(96)
+            readonly property int wordPx: Math.round(Math.max(Ui.title, Math.min(Ui.stage, height * 0.24)))
+            readonly property real big: Math.max(Ui.dp(40), Math.min((height - words.height) * 0.76, Ui.dp(Ui.portrait ? 360 : 300)))
 
-            Rectangle {  // in tune and held: a soft ring behind the note
-                anchors.centerIn: noteRow
-                width: noteBox.big * 1.18; height: width; radius: width / 2
-                color: Qt.alpha(Ui.c.green, 0.08)
+            Rectangle {  // held in tune: it closes round the note
+                id: halo
+                anchors { horizontalCenter: noteRow.horizontalCenter; verticalCenter: noteRow.verticalCenter }
+                width: Math.min(noteBox.big * 1.26, noteBox.height - words.height); height: width; radius: width / 2
+                color: Qt.alpha(Ui.c.green, 0.1)
                 border.width: Math.max(2, Ui.dp(4))
                 border.color: Ui.c.green
-                opacity: view.pitched && view.t.held ? 0.7 : 0
-                scale: view.pitched && view.t.held ? 1 : 0.8
-                Behavior on opacity { NumberAnimation { duration: 220 } }
-                Behavior on scale { NumberAnimation { duration: 340; easing.type: Easing.OutBack } }
+                opacity: view.held ? 1 : 0
+                scale: view.held ? 1 : 1.25
+                Behavior on opacity { enabled: Fx.on; NumberAnimation { duration: Fx.quick } }
+                Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.pop } }
             }
             Row {
                 id: noteRow
-                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: -readouts.height / 2 }
-                spacing: Ui.gapS
+                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: -words.height / 2 }
                 Text {
                     id: letter
+                    objectName: "tunerNote"
                     // read from the floor, meters away: on a big screen the note is meant to be huge
                     property var audit: ["font-large"]
-                    text: view.pitched ? view.t.note.charAt(0) : "–"
+                    text: view.pitched ? view.t.note.charAt(0) : view.nextUp >= 0 ? view.strings[view.nextUp].name.charAt(0) : "–"
                     color: view.pitched ? (view.t.live ? view.hue : Qt.darker(view.hue, 1.6)) : Ui.c.muted
                     font { family: Ui.font; pixelSize: noteBox.big; bold: true }
-                    Behavior on color { ColorAnimation { duration: 140 } }
                 }
-                Column {
+                Text {
                     anchors.verticalCenter: letter.verticalCenter
-                    Text {
-                        text: view.pitched && view.t.note.length > 1 ? "♯" : " "
-                        color: letter.color
-                        font { family: Ui.font; pixelSize: Math.max(Ui.minFont, noteBox.big * 0.36); bold: true }
-                    }
-                    Text {
-                        text: view.pitched ? view.t.octave : ""
-                        color: Ui.c.dark_foreground
-                        font { family: Ui.font; pixelSize: Math.max(Ui.minFont, noteBox.big * 0.24); bold: true }
-                    }
+                    anchors.verticalCenterOffset: -noteBox.big * 0.2
+                    visible: view.pitched && view.t.note.length > 1
+                    text: "♯"
+                    color: letter.color
+                    font { family: Ui.font; pixelSize: Math.max(Ui.minFont, noteBox.big * 0.36); bold: true }
                 }
             }
             Row {
-                id: readouts
-                anchors { horizontalCenter: parent.horizontalCenter; top: noteRow.bottom; topMargin: Math.max(Ui.gapXs, noteBox.big * 0.06) }
-                spacing: Ui.gapXl
-                Text {
-                    anchors.baseline: hzText.baseline
-                    text: view.pitched ? (view.cents >= 0 ? "+" : "−") + Math.abs(view.cents).toFixed(1) + " ¢" : "play a string"
-                    color: view.pitched ? view.hue : Ui.c.dark_foreground
-                    font { family: Ui.font; pixelSize: Ui.short ? Ui.px(28) : Ui.px(38); bold: view.pitched }
-                }
-                Text {
-                    id: hzText
+                id: words
+                anchors { horizontalCenter: parent.horizontalCenter; top: noteRow.bottom }
+                height: noteBox.wordPx * 1.4
+                spacing: Ui.gapM
+                UiIcon {
+                    anchors.verticalCenter: parent.verticalCenter
                     visible: view.pitched
-                    text: view.pitched ? view.t.hz.toFixed(2) + " Hz" : ""
-                    color: Ui.c.dark_foreground
-                    font { family: Ui.font; pixelSize: Ui.title }
+                    name: view.close ? "check" : view.cents < 0 ? "arrow-up" : "arrow-down"
+                    size: noteBox.wordPx; color: view.hue
                 }
                 Text {
-                    anchors.baseline: hzText.baseline
-                    visible: !Ui.narrow && view.pitched && view.t.string >= 0
-                    text: view.pitched && view.t.string >= 0 ? "string " + (view.t.strings.length - view.t.string) : ""
-                    color: Ui.c.dark_foreground
-                    font { family: Ui.font; pixelSize: Ui.title }
-                }
-                Text {
-                    anchors.baseline: hzText.baseline
-                    visible: view.pitched && view.t.held
-                    text: "✓ IN TUNE"
-                    color: Ui.c.green
-                    font { family: Ui.font; pixelSize: Ui.title; bold: true; letterSpacing: Ui.tracking }
+                    objectName: "tunerWords"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: view.says
+                    color: view.pitched ? view.hue : view.allDone ? Ui.c.green : Ui.c.foreground
+                    font { family: Ui.font; pixelSize: noteBox.wordPx; bold: true }
                 }
             }
         }
 
-        // ---------------------------------------------------------------- needle scale
+        // ---------------------------------------------------------------- the needle and the strobe under it
         Item {
             id: meter
+            objectName: "tunerMeter"
             Layout.fillWidth: true
-            Layout.preferredHeight: tickH + Ui.gapXs + Ui.caption * 1.4
-            readonly property real tickH: Ui.short ? Ui.dp(34) : Ui.dp(44)
+            Layout.preferredHeight: numberH + tickH + strobe.height + Ui.gapXs
+            readonly property real numberH: Ui.short ? Ui.title * 1.4 : Ui.headline * 1.4
+            readonly property real tickH: Ui.short ? Ui.dp(34) : Ui.dp(64)
             readonly property real mid: width / 2
-            readonly property real side: Ui.dp(24)           // room at each end for the ±50 labels
+            readonly property real side: Ui.dp(10)
             readonly property real px: (width - 2 * side) / 100  // per cent
-            Rectangle {  // the green zone, ±2 cents
-                x: meter.mid - 2 * meter.px; width: 4 * meter.px; height: meter.tickH * 0.9
-                radius: Ui.radiusS / 2
-                color: Qt.alpha(Ui.c.green, view.pitched && view.absC <= 2 ? 0.45 : 0.18)
-            }
-            Repeater {
-                model: 21  // a tick every 5 cents
-                Item {
-                    readonly property int cv: -50 + index * 5
-                    x: meter.mid + cv * meter.px
-                    Rectangle {
-                        x: -width / 2
-                        width: Math.max(1, (cv % 10 === 0 ? 2 : 1) * Ui.scale)
-                        height: meter.tickH * (cv === 0 ? 1 : cv % 10 === 0 ? 0.64 : 0.36)
-                        y: (meter.tickH - height) / 2
-                        color: cv === 0 ? Ui.c.bright_foreground : Ui.c.muted
-                    }
-                    Text {
-                        // every 10 cents; on a narrow window every 20 (and 0), so the labels never touch
-                        visible: cv % 10 === 0 && (!Ui.narrow || cv % 20 === 0 || cv === 0 || Math.abs(cv) === 50)
-                        anchors.horizontalCenter: parent.left
-                        y: meter.tickH + Ui.gapXs
-                        text: cv === 0 ? "0" : (cv > 0 ? "+" + cv : "−" + (-cv))
-                        color: Ui.c.dark_foreground
-                        font { family: Ui.font; pixelSize: Ui.caption }
-                    }
-                }
-            }
-            UiText { anchors { left: parent.left; top: parent.top } role: "caption"; text: "♭ flat"; visible: !Ui.narrow }
-            UiText { anchors { right: parent.right; top: parent.top } role: "caption"; text: "sharp ♯"; visible: !Ui.narrow }
-            Rectangle {  // the needle
-                x: meter.mid + view.needle * meter.px - width / 2
-                y: -Ui.dp(6)
-                width: Math.max(4, Ui.dp(6)); height: meter.tickH + Ui.dp(12); radius: width / 2
+            readonly property real at: mid + view.needle * px
+
+            UiText { anchors.left: parent.left; height: meter.numberH; verticalAlignment: Text.AlignVCenter; role: "body"; text: "Flat"
+                     visible: meter.at > width + number.width }
+            UiText { anchors.right: parent.right; height: meter.numberH; verticalAlignment: Text.AlignVCenter; role: "body"; text: "Sharp"
+                     visible: meter.at < meter.width - width - number.width }
+            Text {  // the cents, riding on the needle
+                id: number
+                objectName: "tunerCents"
+                visible: view.pitched
+                x: Math.max(0, Math.min(meter.width - width, meter.at - width / 2))
+                height: meter.numberH; verticalAlignment: Text.AlignVCenter
+                text: (view.cents >= 0 ? "+" : "−") + view.absC.toFixed(1)
                 color: view.hue
-                opacity: view.pitched ? (view.t.live ? 1 : 0.45) : 0.25
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: parent.width * 3.2; height: parent.height * 1.1; radius: width / 2
-                    color: Qt.rgba(view.hue.r, view.hue.g, view.hue.b, 0.18)
-                    z: -1
-                }
+                font { family: Ui.font; pixelSize: Ui.short ? Ui.title : Ui.headline; bold: true }
             }
-        }
-
-        // ---------------------------------------------------------------- strobe
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Ui.short ? Ui.dp(22) : Ui.dp(34)
-            radius: Ui.radiusS
-            color: Ui.c.darker_background
-            clip: true
-            border.width: Ui.line
-            border.color: view.pitched && view.absC <= 2 ? Ui.c.green : Ui.c.selection
-            readonly property real stripe: Ui.dp(36)
-            Repeater {
-                model: Math.ceil(parent.width / parent.stripe) + 2
+            Item {
+                y: meter.numberH
+                width: parent.width; height: meter.tickH
+                Rectangle {  // the target, ±2 cents
+                    x: meter.mid - 2 * meter.px; width: 4 * meter.px; height: parent.height
+                    color: Qt.alpha(Ui.c.green, view.close ? 0.55 : 0.25)
+                }
+                Rectangle {  // how far off: from the target to the needle
+                    visible: view.pitched
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Math.min(meter.mid, meter.at); width: Math.abs(meter.at - meter.mid); height: parent.height * 0.5
+                    color: Qt.alpha(view.hue, 0.3)
+                }
+                Repeater {
+                    model: 11  // a tick every 10 cents
+                    Rectangle {
+                        readonly property bool centre: index === 5
+                        width: Math.max(1, (centre ? 3 : 2) * Ui.scale); height: parent.height * (centre ? 1 : 0.5)
+                        x: meter.mid + (index - 5) * 10 * meter.px - width / 2; y: (parent.height - height) / 2
+                        color: centre ? Ui.c.bright_foreground : Ui.c.muted
+                    }
+                }
                 Rectangle {
-                    x: (index - 1 + view.phase) * parent.stripe
-                    width: parent.stripe / 2; height: parent.height
+                    objectName: "tunerNeedle"
+                    x: meter.at - width / 2
+                    width: Math.max(6, Ui.dp(10)); height: parent.height; radius: width / 2
                     color: view.hue
-                    opacity: view.pitched ? (view.absC <= 2 ? 0.75 : 0.45) : 0.08
+                    opacity: view.pitched ? (view.t.live ? 1 : 0.45) : 0.25
                 }
             }
-        }
-
-        // ---------------------------------------------------------------- the rig's pitch shift (D115): the strings stay
-        // in the guitar's own tuning (the tuner hears them before the shift), the rig plays them lower or higher
-        RowLayout {
-            objectName: "tunerPitch"
-            Layout.fillWidth: true
-            spacing: Ui.gapS
-            UiText { visible: !Ui.narrow; role: "label"; elide: Text.ElideNone; text: "PITCH SHIFT" }
-            UiButton { objectName: "tunerPitchDown"; text: "−"; size: Ui.short ? "s" : "m"; Accessible.name: "Pitch shift down a semitone"
-                       onClicked: view.pitchStep(-1) }
-            UiChip { text: view.pitchWords.toUpperCase(); tone: view.pitchSt ? "warn" : "neutral"; filled: view.pitchSt !== 0 }
-            UiButton { objectName: "tunerPitchUp"; text: "+"; size: Ui.short ? "s" : "m"; Accessible.name: "Pitch shift up a semitone"
-                       onClicked: view.pitchStep(1) }
-            UiText {
-                Layout.fillWidth: true
-                visible: Ui.width >= 900
-                role: "body"
-                text: view.pitchSt ? "tune your strings as usual: the rig does the shift" : "for a record tuned lower or higher"
+            Item {
+                id: strobe
+                anchors.bottom: parent.bottom
+                width: parent.width; height: Ui.short ? Ui.dp(14) : Ui.dp(22)
+                clip: true
+                readonly property real stripe: Ui.dp(36)
+                Row {  // one row that slides, not a stripe each
+                    x: (view.phase - 1) * strobe.stripe
+                    opacity: view.pitched ? (view.close ? 0.8 : 0.45) : 0.12
+                    spacing: strobe.stripe / 2
+                    Repeater {
+                        model: Math.ceil(strobe.width / strobe.stripe) + 2
+                        Rectangle { width: strobe.stripe / 2; height: strobe.height; color: view.hue }
+                    }
+                }
             }
-            Item { Layout.fillWidth: true; visible: Ui.width < 900 }
         }
 
         // ---------------------------------------------------------------- the strings
@@ -265,78 +248,65 @@ Rectangle {
             Layout.fillWidth: true
             spacing: Ui.narrow ? Ui.gapXs : Ui.gapS
             Repeater {
-                model: view.t && view.t.strings ? view.t.strings : []
+                id: cards
+                model: view.stringCount  // a count: 30 readings a second change the cards, never remake them
                 Rectangle {
                     id: card
-                    required property var modelData
                     required property int index
-                    readonly property bool near: !!modelData.near
-                    readonly property color sh: near ? view.hue : modelData.tuned ? Ui.c.green : Ui.c.selection
+                    objectName: "tunerString-" + index
+                    readonly property var s: view.strings[index] || ({ name: "", tuned: false, near: false })
+                    readonly property bool near: !!s.near
+                    readonly property bool tuned: !!s.tuned
+                    readonly property bool next: !view.pitched && index === view.nextUp
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 1  // seven equal cards
-                    Layout.preferredHeight: Ui.short ? Ui.dp(58) : Ui.dp(86)
+                    Layout.preferredWidth: 1  // equal cards
+                    Layout.preferredHeight: Ui.short ? Ui.dp(52) : Ui.dp(86)
                     radius: Ui.radiusM
-                    color: near ? Qt.rgba(view.hue.r, view.hue.g, view.hue.b, 0.16) : Ui.c.lighter_background
-                    border.width: near ? Math.max(2, Ui.dp(3)) : Ui.line
-                    border.color: sh
-                    UiText {
-                        anchors { left: parent.left; top: parent.top; margins: Ui.gapXs + Ui.line }
-                        role: "caption"; font.bold: true
-                        text: view.t.strings.length - card.index
+                    color: near ? Qt.tint(Ui.c.darker_background, Qt.alpha(view.hue, 0.3))
+                         : tuned ? Qt.tint(Ui.c.darker_background, Qt.alpha(Ui.c.green, 0.16)) : Ui.c.lighter_background
+                    border.width: near || next ? Math.max(2, Ui.dp(3)) : 0
+                    border.color: near ? view.hue : Ui.c.accent
+                    FxEnter { order: card.index }
+                    Text {
+                        anchors.centerIn: parent
+                        text: card.s.name
+                        color: card.near ? Ui.c.bright_foreground : card.tuned ? Ui.c.green : Ui.c.foreground
+                        font { family: Ui.font; pixelSize: Ui.short ? Ui.title : Ui.display; bold: true }
                     }
-                    UiText {
-                        anchors { right: parent.right; top: parent.top; margins: Ui.gapXs + Ui.line }
-                        visible: !!card.modelData.tuned
-                        role: "caption"; tone: "good"; font.bold: true
-                        text: "✓"
-                    }
-                    Column {
-                        anchors { centerIn: parent; verticalCenterOffset: Ui.short ? Ui.dp(4) : 0 }
-                        width: parent.width - 2 * Ui.gapXs
-                        Text {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: card.modelData.name
-                            color: card.near ? Ui.c.bright_foreground : Ui.c.foreground
-                            font { family: Ui.font; pixelSize: Ui.short ? Ui.title : Ui.headline; bold: true }
-                        }
-                        Text {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            text: card.near && card.modelData.cents !== null ? (card.modelData.cents >= 0 ? "+" : "−") + Math.abs(card.modelData.cents).toFixed(1) + "¢"
-                                  : card.modelData.hz.toFixed(1) + (Ui.narrow ? "" : " Hz")
-                            color: card.near ? view.hue : Ui.c.dark_foreground
-                            font { family: Ui.font; pixelSize: Ui.caption; bold: card.near }
-                        }
+                    UiIcon {
+                        anchors { right: parent.right; top: parent.top; margins: Ui.gapXs }
+                        name: "check"; size: Ui.short ? Ui.body : Ui.title; color: Ui.c.green
+                        scale: card.tuned ? 1 : 0
+                        visible: scale > 0
+                        Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.pop } }
                     }
                 }
             }
         }
 
-        // signal: how hard the string is reaching the tuner
-        RowLayout {
+        // ---------------------------------------------------------------- what the tuning is measured against. The rig's pitch
+        // shift (D115): the strings stay in the guitar's own tuning (the tuner hears them before the shift)
+        Flow {
+            objectName: "tunerPitch"
             Layout.fillWidth: true
-            spacing: Ui.gapM
-            UiText { role: "label"; text: "INPUT" }
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: Math.max(4, Ui.dp(6))
-                radius: height / 2
-                color: Ui.c.selection
-                Rectangle {
-                    height: parent.height; radius: parent.radius
-                    width: parent.width * Math.max(0, Math.min(1, ((view.t && view.t.level_db !== undefined ? view.t.level_db : -90) + 70) / 70))
-                    color: Ui.c.accent
-                    Behavior on width { NumberAnimation { duration: 60 } }
-                }
+            spacing: Ui.gapXl
+            component Stepper: Row {
+                id: st
+                property string name: ""
+                property string value: ""
+                property string down: ""
+                property string up: ""
+                property string said: name
+                signal step(int by)
+                spacing: Ui.gapS
+                UiText { visible: !Ui.narrow; height: less.height; verticalAlignment: Text.AlignVCenter; role: "body"; text: st.name }
+                UiButton { id: less; objectName: st.down; text: "−"; size: Ui.short ? "s" : "m"; Accessible.name: st.said + " down"; onClicked: st.step(-1) }
+                UiText { height: less.height; verticalAlignment: Text.AlignVCenter; role: "body"; color: Ui.c.bright_foreground; font.bold: true; text: st.value }
+                UiButton { objectName: st.up; text: "+"; size: Ui.short ? "s" : "m"; Accessible.name: st.said + " up"; onClicked: st.step(1) }
             }
-            UiText {
-                visible: text !== ""
-                Layout.maximumWidth: parent.width * 0.5
-                role: "body"; tone: "orange"
-                text: view.t && view.t.error ? "⚠ " + view.t.error : ""
-            }
+            Stepper { name: "Rig pitch shift"; said: "Pitch shift"; value: view.pitchWords; down: "tunerPitchDown"; up: "tunerPitchUp"; onStep: by => view.pitchStep(by) }
+            Stepper { name: "A4"; value: view.a4.toFixed(0) + " Hz"; onStep: by => rig.setA4(view.a4 + by) }
         }
     }
+    FxBurst { id: sparks; anchors.fill: parent }
 }

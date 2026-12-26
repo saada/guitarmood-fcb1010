@@ -455,7 +455,7 @@ class Remote(QObject):
             st = self.takes.state or {}
             if st.get("upload_confirm") == m["dir"]:
                 self.takes.cancelUpload()
-                return {"ok": False, "error": "It didn't pass QC: confirm to upload it anyway"}
+                return {"ok": False, "error": "The check found problems: confirm to upload it anyway"}
             if m["dir"] not in (st.get("busy") or {}):
                 return {"ok": False, "error": st.get("message") or "Couldn't upload it"}
         elif action == "film":  # FILM IT (D76): the pre-flight and the session, through the window's panel

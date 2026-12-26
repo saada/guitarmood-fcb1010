@@ -3,8 +3,8 @@ import QtQuick.Layouts
 
 // SETUP (onboarding.py, audit #13): one ordered checklist, TO PLAY → TO LEARN → TO FILM → MORE, each
 // step ticked from what is on the machine, and each step one screen: what it's for, its live status,
-// how to do it, its one button, and SKIP / BACK / NEXT. With room, the checklist sits beside the step;
-// on a small window the step fills it and ALL STEPS shows the list. Self-contained: it reads the
+// how to do it, its one button, and Skip / Previous / Next. With room, the checklist sits beside the step;
+// on a small window the step fills it and All steps shows the list. Self-contained: it reads the
 // `getStarted` context property (and `doctor` for the sound check), so it mounts as a page or a sheet
 // (GetStartedPanel.qml). README-UI.md has its API.
 //
@@ -35,7 +35,7 @@ Item {
         if (a === "doctor" && typeof doctor !== "undefined" && doctor) doctor.setOpen(true)
         open(a)
     }
-    function statusWord(r) { return r.done ? "✓ done" : r.skipped ? "skipped" : r.required ? "to do" : "optional" }
+    function statusWord(r) { return r.done ? "Done" : r.skipped ? "Skipped" : r.required ? "To do" : "Optional" }
 
     // ------------------------------------------------ one row of the checklist
     component StepRow: Rectangle {
@@ -46,32 +46,35 @@ Item {
         readonly property bool here: idx === setup.shown
         implicitHeight: Math.max(Ui.touch, srRow.implicitHeight + 2 * Ui.gapXs)
         radius: Ui.radiusM
-        color: here ? Qt.alpha(Ui.c.accent, 0.16) : srHit.containsMouse ? Ui.c.lighter_background : "transparent"
-        border.width: here ? Math.max(2, 2 * Ui.line) : 0
+        color: here ? Qt.alpha(Ui.c.accent, 0.2) : srHit.containsMouse ? Ui.c.lighter_background : "transparent"
+        border.width: activeFocus ? 2 * Ui.line : 0
         border.color: Ui.c.accent
+        Behavior on color { enabled: Fx.on; ColorAnimation { duration: Fx.tap } }
+        activeFocusOnTab: true
+        Keys.onReturnPressed: setup.go(idx)
+        Keys.onSpacePressed: setup.go(idx)
+        Accessible.role: Accessible.Button
+        Accessible.name: (r.title || "") + ", " + setup.statusWord(r)
         MouseArea { id: srHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: setup.go(sr.idx) }
         RowLayout {
             id: srRow
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapS; rightMargin: Ui.gapS }
             spacing: Ui.gapS
-            Rectangle {
-                implicitWidth: Math.max(22, Ui.dp(24)); implicitHeight: implicitWidth; radius: width / 2
-                color: sr.r.done ? Qt.alpha(Ui.c.green, 0.25) : "transparent"
-                border.width: Math.max(1, Ui.dp(1.5))
-                border.color: sr.r.done ? Ui.c.green : sr.r.next ? Ui.c.accent : Ui.c.selection
-                UiText { anchors.centerIn: parent; role: "caption"; font.bold: true
-                         text: sr.r.done ? "✓" : sr.r.skipped ? "–" : String(sr.idx + 1)
-                         color: sr.r.done ? Ui.c.green : Ui.c.bright_foreground }
+            Item {
+                implicitWidth: Math.max(22, Ui.dp(24)); implicitHeight: implicitWidth
+                UiIcon { anchors.centerIn: parent; visible: !!sr.r.done; name: "check"; size: Ui.title; color: Ui.c.green }
+                UiText { anchors.centerIn: parent; visible: !sr.r.done; role: "body"; font.bold: true
+                         text: sr.r.skipped ? "–" : String(sr.idx + 1); color: sr.r.next ? Ui.c.accent : Ui.c.foreground }
             }
             UiText {
                 Layout.fillWidth: true
                 role: "body"
-                font.bold: sr.here || !!sr.r.next
+                font.bold: !!sr.r.next
                 text: sr.r.title || ""
                 color: sr.r.done || sr.r.skipped ? Ui.c.foreground : Ui.c.bright_foreground
                 opacity: sr.r.skipped ? 0.7 : 1
             }
-            UiText { role: "caption"; visible: !sr.r.required || sr.r.skipped; text: sr.r.skipped ? "skipped" : "optional" }
+            UiText { role: "caption"; visible: !!sr.r.skipped; color: Ui.c.foreground; text: "Skipped" }
         }
     }
 
@@ -89,8 +92,9 @@ Item {
                     Layout.fillWidth: true
                     Layout.topMargin: index > 0 ? Ui.gapS : 0
                     visible: index === 0 || setup.rows[index - 1].group !== modelData.group
-                    role: "label"
-                    text: modelData.groupTitle
+                    role: "body"
+                    font.bold: true
+                    text: Ui.calm(modelData.groupTitle)
                 }
                 StepRow { Layout.fillWidth: true; r: modelData; idx: index }
             }
@@ -99,7 +103,7 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        spacing: Ui.gapL
+        spacing: Ui.gapXl * 1.5
 
         StepList {
             visible: setup.twoPane
@@ -107,26 +111,23 @@ Item {
             Layout.maximumWidth: Math.min(Ui.dp(380), setup.width * 0.38)
             Layout.fillHeight: true
         }
-        Rectangle { visible: setup.twoPane; Layout.fillHeight: true; implicitWidth: Ui.line; color: Ui.c.selection }
-
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: Ui.gapS
 
-            RowLayout {  // where we are
+            RowLayout {  // where we are, when the checklist isn't beside it
+                visible: !setup.twoPane
                 Layout.fillWidth: true
                 spacing: Ui.gapS
                 UiText {
                     Layout.fillWidth: true
-                    role: "label"
-                    text: setup.listMode ? "ALL STEPS"
-                          : setup.step ? "STEP " + (setup.shown + 1) + " OF " + setup.rows.length + " · " + setup.step.groupTitle : ""
+                    role: "body"
+                    text: setup.listMode || !setup.step ? "" : "Step " + (setup.shown + 1) + " of " + setup.rows.length
                 }
                 UiButton {
-                    visible: !setup.twoPane
                     size: "s"
-                    text: setup.listMode ? "THIS STEP" : "ALL STEPS"
+                    text: setup.listMode ? "This step" : "All steps"
                     onClicked: setup.listMode = !setup.listMode
                 }
             }
@@ -137,7 +138,10 @@ Item {
                 Layout.fillHeight: true
             }
 
-            UiScroll {  // the step's own screen
+            UiScroll {  // the step's own screen; the next one comes in as it's picked
+                id: page
+                FxEnter { id: turn; enabled: false; from: "right" }
+                Connections { target: setup; function onShownChanged() { if (page.visible) turn.play() } }
                 visible: !!setup.step && (setup.twoPane || !setup.listMode)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -166,17 +170,18 @@ Item {
                     readonly property bool done: !!setup.step && setup.step.done
                     implicitHeight: statusRow.implicitHeight + 2 * Ui.gapS
                     radius: Ui.radiusM
-                    color: done ? Qt.alpha(Ui.c.green, 0.14) : Ui.c.lighter_background
-                    border.width: Ui.line
-                    border.color: done ? Ui.c.green : setup.step && setup.step.next ? Ui.c.accent : Ui.c.selection
+                    color: done ? Qt.alpha(Ui.c.green, 0.16) : Ui.c.lighter_background
                     RowLayout {
                         id: statusRow
                         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
                         spacing: Ui.gapS
+                        UiIcon { visible: parent.parent.done; name: "check"; size: Ui.title; color: Ui.c.green }
                         UiText {
-                            role: "label"
-                            text: setup.step ? setup.statusWord(setup.step).toUpperCase() : ""
-                            color: parent.parent.done ? Ui.c.green : Ui.c.accent
+                            visible: !parent.parent.done
+                            role: "body"
+                            font.bold: true
+                            text: setup.step ? setup.statusWord(setup.step) : ""
+                            color: Ui.c.accent
                         }
                         UiText {
                             Layout.fillWidth: true
@@ -187,7 +192,6 @@ Item {
                         }
                     }
                 }
-                UiText { Layout.fillWidth: true; role: "label"; text: "HOW"; visible: !!setup.step && setup.step.how !== "" }
                 TextEdit {  // selectable: a command to copy
                     Layout.fillWidth: true
                     visible: text !== ""
@@ -209,7 +213,8 @@ Item {
                 UiButton {
                     objectName: "setupAction"
                     visible: !!setup.step && setup.step.action !== ""
-                    text: setup.step ? setup.step.label : ""
+                    text: setup.step ? Ui.calm(setup.step.label) : ""
+                    size: "l"
                     primary: !!setup.step && !setup.step.done
                     tone: "accent"
                     width: Math.min(implicitWidth, parent.width)
@@ -217,13 +222,15 @@ Item {
                 }
                 UiButton {
                     visible: !!setup.step && setup.step.action === ""
-                    text: "CHECK AGAIN"
+                    text: "Check again"
+                    size: "l"
                     width: Math.min(implicitWidth, parent.width)
                     onClicked: if (setup.gs) setup.gs.refresh()
                 }
                 UiButton {
                     visible: !!setup.step && !setup.step.done
-                    text: setup.step && setup.step.skipped ? "DON'T SKIP" : "SKIP"
+                    text: setup.step && setup.step.skipped ? "Don't skip" : "Skip"
+                    size: "l"
                     width: Math.min(implicitWidth, parent.width)
                     onClicked: {
                         const s = setup.step
@@ -232,13 +239,15 @@ Item {
                     }
                 }
                 UiButton {
-                    text: "BACK"
+                    icon: Ui.narrow ? "arrow-left" : ""; text: Ui.narrow ? "" : "Previous"; Accessible.name: "Previous step"
+                    size: "l"
                     enabled: setup.shown > 0
                     width: Math.min(implicitWidth, parent.width)
                     onClicked: setup.go(setup.shown - 1)
                 }
                 UiButton {
-                    text: "NEXT"
+                    icon: Ui.narrow ? "arrow-right" : ""; text: Ui.narrow ? "" : "Next"; Accessible.name: "Next step"
+                    size: "l"
                     enabled: setup.shown < setup.rows.length - 1
                     width: Math.min(implicitWidth, parent.width)
                     onClicked: setup.go(setup.shown + 1)

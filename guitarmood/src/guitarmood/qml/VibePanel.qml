@@ -24,22 +24,21 @@ UiModal {
     readonly property bool cols: !Ui.narrow && !(Ui.portrait && !Ui.short)
     readonly property var t3k: v && v.t3k ? v.t3k : ({})
 
-    title: "✦ VIBE"
-    subtitle: "Describe it. Claude Opus researches the record, picks captures, levels and scores the tone, puts it on the board and opens a PR. Then Install."
+    title: "Ask Claude for a sound"
     accent: Ui.c.magenta
     maxWidth: 1320
     maxHeight: cols ? 780 : 0  // stacked (portrait), the page takes the window's height
     scrollBody: !cols
     dismissOnScrim: true
     actions: [
-        UiButton { visible: !!panel.sel && panel.sel.state === "done"; text: "Install & play it"; primary: true; tone: "good"; action: true
+        UiButton { visible: !!panel.sel && panel.sel.state === "done"; text: "Install and play it"; primary: true; tone: "good"; action: true
                    enabled: !(panel.v && panel.v.busy); onClicked: rig.vibeInstall(panel.sel.id) },
         Repeater {  // a tune's A/B: before and after, the same take of your DI, at the same level
             model: panel.sel && panel.sel.ab ? panel.sel.ab.slice().reverse() : []  // the footer runs right to left: A stays left of B
             UiButton {
                 required property var modelData
                 readonly property bool on: !!(panel.v && panel.v.ab && panel.v.ab.job === panel.sel.id && panel.v.ab.playing === modelData)
-                text: (on ? "■ " : "▶ ") + (modelData === "before" ? "A · before" : "B · after")
+                text: (on ? "Stop " : "Hear ") + modelData
                 checked: on; tone: modelData === "before" ? "info" : "magic"
                 onClicked: on ? rig.vibeABStop() : rig.vibeAB(panel.sel.id, modelData)
             }
@@ -52,6 +51,10 @@ UiModal {
 
     function stateTone(st) {
         return ({ running: "warn", done: "good", installed: "accent", failed: "bad", cancelled: "muted", discarded: "muted" })[st] || "muted"
+    }
+    function stateWord(st) {
+        return ({ running: "Building for ", done: "Ready after ", installed: "Installed, built in ", failed: "Failed after ",
+                  cancelled: "Stopped after ", discarded: "Discarded after " })[st] || ""
     }
     function restOf(scroll, skip) {  // the height of everything in a column but `skip`, with its gaps
         let h = 0, n = 0
@@ -129,9 +132,10 @@ UiModal {
             UiButton {
                 id: go
                 Layout.maximumWidth: parent.width
-                text: panel.v && panel.v.busy ? panel.v.busy : "✦ Vibe it"
+                text: panel.v && panel.v.busy ? panel.v.busy : "Build it"
                 hint: panel.v && panel.v.busy ? "" : "Ctrl+Enter"
-                primary: true; tone: "magic"
+                primary: !(panel.sel && panel.sel.state === "done")  // one at a time: a finished build's Install takes over
+                tone: "magic"
                 enabled: prompt.text.trim().length > 3 && !(panel.v && panel.v.busy) && !panel.jobs.some(j => j.state === "running")
                 onClicked: { rig.vibeStart(prompt.text, panel.kind, panel.where); prompt.text = ""; panel.where = "" }
             }
@@ -139,28 +143,26 @@ UiModal {
                 visible: panel.kind === "tune" || panel.kind === "pedal"
                 Layout.fillWidth: true
                 role: "caption"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                text: !(panel.v && panel.v.current) ? "Pick a preset first: " + (panel.kind === "pedal" ? "a pedal goes" : "Tune works") + " on the one you're playing."
-                      : panel.kind === "pedal" ? "Adds a pedal to " + panel.v.current + ": say which, or what it's for. Claude finds a TONE3000 capture, puts it in its slot, keeps the level, renders it before and after with your DI, and opens a PR."
-                      : "Tunes " + panel.v.current + ": say what to change. Claude renders it before and after with your DI, keeps the level, and opens a PR."
+                text: !(panel.v && panel.v.current) ? "Pick a sound on the pedal first."
+                      : (panel.kind === "pedal" ? "Adds a pedal to " : "Changes ") + panel.v.current + ", with a before and an after to compare."
             }
             UiButton {  // the fast way (D102): a vocab word, heard on the rig in a fraction of a second
                 visible: panel.kind === "tune" && typeof tone !== "undefined"
                 Layout.maximumWidth: parent.width
-                text: "Faster: say it in words (TONE, seconds)"
-                icon: "♪"; tone: "magic"
+                text: "Use a word instead, it takes a second"
                 onClicked: { panel.close(); tone.show() }
             }
             UiText {  // a new song for the empty switch picked on the board
                 visible: (panel.kind === "song" || panel.kind === "album") && panel.where !== ""
                 Layout.fillWidth: true
                 role: "caption"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                text: "Goes on bank " + panel.where.split(",")[0] + ", SW" + panel.where.split(",")[1] + ", the empty switch you picked."
+                text: "Goes on bank " + panel.where.split(",")[0] + ", switch " + panel.where.split(",")[1] + "."
             }
             UiText {
                 Layout.fillWidth: true
                 visible: !!(panel.v && panel.v.error)
                 role: "body"; tone: "orange"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                text: "⚠ " + (panel.v ? panel.v.error : "")
+                text: panel.v ? panel.v.error || "" : ""
             }
 
             // TONE3000: new captures download only when signed in (beside: at the column's foot)
@@ -168,22 +170,17 @@ UiModal {
                 id: t3kBox
                 Layout.fillWidth: true
                 Layout.topMargin: panel.cols ? Math.max(Ui.gapS, askScroll.height - panel.restOf(askScroll, t3kBox) - height - 4) : Ui.gapS
-                implicitHeight: t3kCol.implicitHeight + 2 * Ui.gapM
-                radius: Ui.radiusM
+                implicitHeight: t3kCol.implicitHeight
                 color: "transparent"
-                border.width: Ui.line
-                border.color: panel.t3k.phase === "connected" ? Ui.c.green : Ui.c.selection
                 ColumnLayout {
                     id: t3kCol
-                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
+                    anchors { left: parent.left; right: parent.right; top: parent.top }
                     spacing: Ui.gapS
                     UiText {
                         Layout.fillWidth: true
                         role: "body"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                        tone: panel.t3k.phase === "connected" ? "good" : ""
-                        font.bold: panel.t3k.phase === "connected"
-                        text: panel.t3k.phase === "connected" ? "● TONE3000 connected: new captures download"
-                              : "TONE3000 not connected: vibes use the 300+ captures already downloaded. To unlock the whole catalog, paste a publishable key (tone3000.com/settings → API Keys) and Connect."
+                        text: panel.t3k.phase === "connected" ? "TONE3000 is connected, so new captures download."
+                              : "Builds use the captures already downloaded. For the whole TONE3000 catalog, paste a publishable key from tone3000.com/settings."
                     }
                     RowLayout {
                         Layout.fillWidth: true
@@ -223,7 +220,7 @@ UiModal {
                         Layout.fillWidth: true
                         visible: panel.t3k.phase === "error"
                         role: "body"; tone: "orange"; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                        text: "⚠ " + (panel.t3k.detail || "")
+                        text: panel.t3k.detail || ""
                     }
                 }
             }
@@ -241,9 +238,9 @@ UiModal {
             gutter: panel.cols ? Math.max(Ui.dp(14), 12) : 0
             spacing: Ui.gapS
 
-            UiText { role: "label"; text: "BUILDS"; Layout.fillWidth: true }
             Flow {
                 Layout.fillWidth: true
+                visible: panel.jobs.length > 1
                 spacing: Ui.gapXs
                 Repeater {
                     model: panel.jobs.slice(0, 6)
@@ -254,7 +251,7 @@ UiModal {
                         checked: !!panel.sel && panel.sel.id === modelData.id
                         tone: panel.stateTone(modelData.state)
                         bold: checked
-                        text: "● " + (modelData.prompt.length > 34 ? modelData.prompt.slice(0, 33) + "…" : modelData.prompt)
+                        text: (modelData.prompt.length > 34 ? modelData.prompt.slice(0, 33) + "…" : modelData.prompt)
                         onClicked: rig.vibeSelect(modelData.id)
                     }
                 }
@@ -263,7 +260,7 @@ UiModal {
                 visible: !panel.sel
                 Layout.fillWidth: true
                 role: "body"; color: Ui.c.dark_foreground; wrapMode: Text.WordWrap; elide: Text.ElideNone
-                text: "Nothing yet. A song takes Opus about 10–25 minutes: research, capture screening and rigsim renders run at low priority beside the rig."
+                text: "Your builds show up here. A song takes 10 to 25 minutes, and you can keep playing."
             }
             UiText {  // the selected build
                 visible: !!panel.sel
@@ -276,9 +273,9 @@ UiModal {
             UiText {
                 visible: !!panel.sel
                 Layout.fillWidth: true
-                role: "label"
+                role: "body"
                 tone: panel.sel ? panel.stateTone(panel.sel.state) : ""
-                text: panel.sel ? panel.sel.state.toUpperCase() + " · " + panel.mins(panel.sel.elapsed) + (panel.sel.cost ? " · $" + panel.sel.cost.toFixed(2) : "") : ""
+                text: panel.sel ? panel.stateWord(panel.sel.state) + panel.mins(panel.sel.elapsed) + (panel.sel.cost ? " for $" + panel.sel.cost.toFixed(2) : "") : ""
             }
             Rectangle {  // the live log: what Opus says and runs (beside: it takes the column's free height)
                 id: logBox
@@ -320,7 +317,7 @@ UiModal {
                 visible: !!(panel.sel && panel.sel.state === "failed" && panel.sel.error)
                 Layout.fillWidth: true
                 role: "caption"; tone: "orange"; wrapMode: Text.WordWrap; maximumLineCount: 4
-                text: panel.sel ? "⚠ " + panel.sel.error : ""
+                text: panel.sel ? panel.sel.error || "" : ""
             }
         }
     }

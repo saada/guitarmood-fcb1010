@@ -137,6 +137,6 @@ def test_the_screen_strings_say_it_plainly():
     qml = Path(st_mod.__file__).parent / "qml"
     main = (qml / "Main.qml").read_text()
     assert '"DISPLAY ONLY"' not in main and "TuningPicker" not in main and '" st"' not in main
-    assert 'word: "LEARN"' in (qml / "ModeBar.qml").read_text() and 'title: "PITCH SHIFT"' in main  # LEARN: a mode (D105)
+    assert 'word: "Learn"' in (qml / "ModeBar.qml").read_text() and 'title: "Pitch shift"' in main  # LEARN: a mode (D105)
     assert not (qml / "TuningPicker.qml").exists()
-    assert 'title: "LEARN"' in (qml / "ShortsPanel.qml").read_text()
+    assert 'title: "Practice options"' in (qml / "ShortsPanel.qml").read_text()

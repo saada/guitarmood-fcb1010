@@ -141,6 +141,36 @@ def test_a_word_a_preset_cant_take_is_disabled_with_the_reason(repo):
     assert not w["drier"]["ok"] and "reverb" in w["drier"]["reason"]
 
 
+# ------------------------------------------------------------------ TONE's faders (D119)
+def test_the_faders_are_the_settings_the_words_move(repo):
+    core = tb.ToneCore()
+    shape = {s["col"]: s for s in core.shape(STEM)}
+    assert set(shape) <= set(tb.fader_columns())
+    for w in core.words(STEM):
+        assert set(w["to"]) <= set(shape), w["word"]  # a word never points at a fader that isn't there
+        assert bool(w["to"]) == w["ok"], w["word"]  # and one that can be said always moves one
+    assert all(0 <= s["at"] <= 1 and s["at"] == s["shipped"] == s["a"] for s in shape.values())  # untouched: as shipped
+
+
+def test_a_said_word_leaves_the_faders_where_it_pointed(repo):
+    core = tb.ToneCore()
+    before = {s["col"]: s["at"] for s in core.shape(STEM)}
+    plan = core.plan(STEM, "fatter")
+    to = next(w["to"] for w in core.words(STEM) if w["word"] == "fatter")
+    core.write(plan)
+    after = {s["col"]: s for s in core.shape(STEM)}
+    assert to and {c: after[c]["at"] for c in to} == to
+    assert {c for c in after if after[c]["at"] != before[c]} == set(to)
+    assert all(after[c]["shipped"] == before[c] for c in after)
+
+
+def test_a_fader_runs_by_ear():
+    assert tb.fader("eq_250", 0.0) == 0.5
+    assert tb.fader("eq_250", 99) == 1 and tb.fader("eq_250", None) is None
+    lo, hi = t3k.TONE_COLUMNS["hicut_hz"][2:4]
+    assert tb.fader("hicut_hz", (lo * hi) ** 0.5) == 0.5  # an octave is the same travel anywhere
+
+
 # ------------------------------------------------------------------ heard, kept, undone
 def test_a_word_is_kept_in_history_heard_by_a_reload_and_undone(qapp, tmp_path, repo, monkeypatch):
     live_files(STEM)

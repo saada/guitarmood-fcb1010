@@ -1,13 +1,14 @@
 import QtQuick
 import QtQuick.Layouts
+import "words.js" as Words
 
 // SHORTS → TODAY'S PLAN (plan.py, experiments D74): about 20 minutes built from the owner's own data,
 // each step setting the Section, loop, speed and trainer itself. The steps and how far along they
 // are, the step playing and its time left, and at the end what got better. On the pedal (bank 9):
 // SW5 is NEXT STEP, SW1 pauses (and after a restart resumes), SW4/SW5 keep or discard a Take.
 //
-// A UiModal (D94): the steps scroll, START / NEXT STEP / STOP stay in the footer, the time left sits
-// under the title. A big window (l, xl) shows the steps two to a row, read left to right.
+// A UiModal (D94): the steps scroll, start / next step / stop stay in the footer, the time left sits under the title.
+// The steps are one line down the card, as on LEARN's home (LearnQuest); a step says why it's there when it plays or is clicked.
 UiModal {
     id: card
     objectName: "planCard"
@@ -20,66 +21,46 @@ UiModal {
     readonly property var rc: st.recap || null
     property real nowS: Date.now() / 1000
 
-    // the step's time left: counted down here while Practice plays, as SHORTS last heard it otherwise
-    function leftText(s) {
-        if (!s || (s.state !== "running" && s.state !== "paused")) return ""
-        var left = s.counting && s.ends_at ? s.ends_at - nowS : s.left_s
-        if (left === null || left === undefined) return ""
-        if (left <= 0) return "time's up"
-        left = Math.round(left)
-        return Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " left"
+    readonly property string leftText: {  // counted down here while Practice plays, as SHORTS last heard it otherwise
+        if (!going) return ""
+        const left = st.counting && st.ends_at ? st.ends_at - nowS : st.left_s
+        return left === null || left === undefined ? "" : left <= 0 ? "Time's up" : Words.clock(left) + " left"
     }
+    property int open: -1   // the step whose reason is shown: the one playing, or the one clicked
+    onVisibleChanged: open = -1
     Timer { interval: 1000; repeat: true; running: card.visible && !!card.st.counting; onTriggered: card.nowS = Date.now() / 1000 }
 
-    title: "TODAY'S PLAN"
-    subtitle: Ui.short ? "" : "About 20 minutes, hands-free, built from your own passes"
+    title: "Today's plan"
+    subtitle: Ui.short ? "" : state_ === "done" ? "Done for today" : state_ === "stopped" ? "Stopped" : going ? leftText
+              : Words.minutes(p.minutes) + " on " + (p.main_name || "your Section") + ", hands-free"
     accent: Ui.c.cyan
-    maxWidth: Ui.level >= 3 ? 1200 : 820
+    maxWidth: 820
     fitContent: true
     dismissOnScrim: true
     footerInline: true
-    footerText: "Pedal, bank 9: SW5 = next step · SW1 pauses (and resumes after a restart) · a Take waits for SW4 keep or SW5 discard."
-
-    tools: UiChip {  // the step's time left
-        visible: text !== ""
-        text: card.leftText(card.st)
-        tone: card.st.up ? "warn" : "info"
-        filled: true
-    }
+    footerText: state_ === "paused" ? "Resume sets this step up again where you left it." : going ? "On the pedal, SW5 is the next step and SW1 pauses." : ""
 
     actions: [
-        UiButton { visible: card.state_ === "running"; text: "NEXT STEP"; hint: "SW5"; primary: true; tone: "cyan"; action: true
+        UiButton { visible: card.state_ === "running"; text: "Next step"; icon: "arrow-right"; hint: "SW5"; primary: true; tone: "cyan"; action: true
                    onClicked: rig.shortsAction("plan", "next") },
-        UiButton { visible: card.state_ === "paused"; text: "▶ RESUME"; hint: "SW1"; primary: true; tone: "cyan"; action: true
+        UiButton { visible: card.state_ === "paused"; text: "Resume"; icon: "play"; hint: "SW1"; primary: true; tone: "cyan"; action: true
                    onClicked: rig.shortsAction("plan", "resume") },
-        UiButton { visible: !card.going && card.steps.length > 0; primary: card.state_ === "ready"; tone: "cyan"; action: true
-                   text: card.state_ === "ready" ? "▶ START TODAY'S PLAN" : "▶ A NEW PLAN"; onClicked: rig.shortsAction("plan", "start") },
-        UiButton { visible: card.going; text: "■ STOP"; tone: "bad"; action: true; onClicked: rig.shortsAction("plan", "stop") },
         // D104: the plan's over: stop the rig, finish the queue, see the day (session_bridge.py)
-        UiButton { visible: (card.state_ === "done" || card.state_ === "stopped") && !!session; text: "DONE FOR TODAY"; hint: "SW10 ×3"
-                   tone: "green"; action: true; onClicked: session.done("button") }
+        UiButton { visible: (card.state_ === "done" || card.state_ === "stopped") && !!session; text: "Done for today"; hint: "SW10 ×3"
+                   primary: true; tone: "green"; action: true; onClicked: session.done("button") },
+        UiButton { visible: !card.going && card.steps.length > 0; primary: card.state_ === "ready"; tone: "cyan"; action: true
+                   icon: "play"; text: card.state_ === "ready" ? "Start" : "New plan"; onClicked: rig.shortsAction("plan", "start") },
+        UiButton { visible: card.going; text: "Stop"; icon: "stop"; action: true; onClicked: rig.shortsAction("plan", "stop") }
     ]
 
-    UiText {  // what the plan is for, or why it can't run yet
-        Layout.fillWidth: true
-        visible: text !== ""
-        wrapMode: Text.WordWrap
-        text: card.state_ === "ready" ? "About " + Math.round(card.p.minutes || 0) + " minutes on " + (card.p.main_name || "your Section")
-                                        + ", hands-free: each step sets the Section, loop, speed and trainer, and moves on when its time is up and the pass ends."
-              : card.state_ === "paused" ? "GuitarMood restarted mid-plan: RESUME (or SW1) sets this step up again, with its time so far."
-              : card.state_ === "done" ? "Done for today. What moved:"
-              : card.state_ === "stopped" ? "Stopped. What moved so far:"
-              : card.state_ === "running" ? "Playing step " + (card.st.step + 1) + " of " + card.steps.length + "." : ""
-    }
     Repeater {  // the guards (plan.py, D104): back after days off, a jump in practice minutes
         model: card.p.guards || []
         UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap
-                 tone: modelData.tone; font.bold: modelData.tone === "warn"; text: (modelData.tone === "warn" ? "⚠ " : "") + modelData.text }
+                 tone: modelData.tone; font.bold: modelData.tone === "warn"; text: modelData.text }
     }
     UiText {
         Layout.fillWidth: true
         visible: !!card.p.note
-        role: "caption"
         wrapMode: Text.WordWrap
         text: card.p.note || ""
     }
@@ -102,58 +83,61 @@ UiModal {
         }
     }
 
-    UiGrid {  // the steps: one column, two on a big window
+    ColumnLayout {  // the steps, top to bottom, the way from one to the next drawn between them; a click says why a step is there
         Layout.fillWidth: true
-        minCell: 460; maxColumns: Ui.level >= 3 ? 2 : 1
-        equalHeights: false  // a step's height follows its wrapped words (uniform heights measured them unwrapped)
-        rowSpacing: Ui.gapS
+        spacing: 0
         Repeater {
             model: card.steps
-            Rectangle {
+            Item {
                 id: stepRow
                 required property var modelData
                 required property int index
                 readonly property string s: card.states[index] || "todo"
                 readonly property bool now: s === "now"
+                readonly property bool more: card.open === index || (now && card.open < 0)
+                readonly property real stop: Ui.dp(30)
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                implicitHeight: stepBody.implicitHeight + 2 * Ui.gapS
-                radius: Ui.radiusM
-                color: now ? Qt.alpha(Ui.c.cyan, 0.16) : "transparent"
-                border.width: Ui.line
-                border.color: now ? Ui.c.cyan : Ui.c.selection
+                implicitHeight: Math.max(stop, stepBody.implicitHeight) + Ui.gapL
                 opacity: s === "skipped" ? 0.55 : 1
-                RowLayout {
-                    id: stepBody
-                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapS; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
-                    spacing: Ui.gapM
-                    UiText {  // done, skipped, stopped, now, or its number
-                        Layout.alignment: Qt.AlignTop
-                        Layout.preferredWidth: Ui.dp(22)
-                        role: "bodyLarge"; font.bold: true; elide: Text.ElideNone
-                        text: stepRow.s === "done" ? "✓" : stepRow.s === "skipped" ? "–" : stepRow.s === "stopped" ? "■"
-                              : stepRow.now ? "▶" : (stepRow.index + 1)
-                        color: stepRow.s === "done" ? Ui.c.green : stepRow.now ? Ui.c.cyan : Ui.c.muted
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: Ui.gapXs / 2
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Ui.gapS
-                            UiText { Layout.fillWidth: true; role: "label"
-                                     text: stepRow.modelData.title + (stepRow.modelData.optional ? "  (optional)" : "")
-                                     color: stepRow.now ? Ui.c.bright_foreground : Ui.c.foreground }
-                            UiText {
-                                role: "caption"; elide: Text.ElideNone
-                                text: stepRow.modelData.take ? "a Take" : stepRow.modelData.passes === 1 ? "one pass" : stepRow.modelData.minutes + " min"
-                            }
-                        }
-                        UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: stepRow.modelData.what }
-                        UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "caption"
-                                 visible: stepRow.now || card.state_ === "ready"; text: stepRow.modelData.why }
-                    }
+                Accessible.role: Accessible.Button
+                Accessible.name: Words.say(modelData.title) + ": why it's in the plan"
+                Rectangle {
+                    visible: stepRow.index < card.steps.length - 1
+                    x: (stepRow.stop - width) / 2; y: stepRow.stop + Ui.gapXs
+                    width: Math.max(2, Ui.dp(3)); height: parent.height - stepRow.stop - 2 * Ui.gapXs; radius: width / 2
+                    color: stepRow.s === "done" ? Ui.c.green : Ui.c.selection
                 }
+                Rectangle {  // done, now, skipped, or its number
+                    width: stepRow.stop; height: width; radius: width / 2
+                    color: stepRow.now ? Ui.c.cyan : stepRow.s === "done" ? Qt.alpha(Ui.c.green, 0.22) : Ui.c.selection
+                    UiIcon { anchors.centerIn: parent; visible: stepRow.s === "done"; name: "check"; size: parent.width * 0.58; color: Ui.c.green }
+                    UiText { anchors.centerIn: parent; visible: stepRow.s !== "done"; font.bold: true; elide: Text.ElideNone
+                             text: stepRow.index + 1; color: stepRow.now ? Ui.c.darker_background : Ui.c.bright_foreground }
+                }
+                ColumnLayout {
+                    id: stepBody
+                    anchors { left: parent.left; right: parent.right; leftMargin: stepRow.stop + Ui.gapM }
+                    spacing: 0
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: stepRow.stop
+                        spacing: Ui.gapM
+                        UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true
+                                 text: Words.say(stepRow.modelData.title) + (stepRow.modelData.optional ? " (optional)" : "")
+                                 color: stepRow.now ? Ui.c.bright_foreground : Ui.c.foreground }
+                        UiText { elide: Text.ElideNone
+                                 text: stepRow.modelData.take ? "one Take" : stepRow.modelData.passes === 1 ? "one pass" : stepRow.modelData.minutes + " min" }
+                    }
+                    Flow {  // the Section, its bars, how fast
+                        Layout.fillWidth: true
+                        spacing: Ui.gapL
+                        Repeater { model: Words.parts(stepRow.modelData.what)
+                                   UiText { required property string modelData; width: Math.min(implicitWidth, parent ? parent.width : implicitWidth); text: modelData } }
+                    }
+                    UiText { Layout.fillWidth: true; Layout.topMargin: Ui.gapXs; wrapMode: Text.WordWrap; visible: stepRow.more; text: stepRow.modelData.why
+                             color: Ui.c.light_foreground }
+                }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: card.open = card.open === stepRow.index ? -1 : stepRow.index }
             }
         }
     }

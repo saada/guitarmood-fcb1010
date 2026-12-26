@@ -25,13 +25,13 @@ from pathlib import Path
 
 # ---------------------------------------------------------------- the games
 GAMES = [
-    {"id": "hunt", "name": "NOTE HUNT", "seconds": 60,
+    {"id": "hunt", "name": "Note Hunt", "seconds": 60,
      "rule": "A note name appears: play it anywhere on the neck before its timer runs out.",
      "short": "find the note anywhere on the neck"},
-    {"id": "pocket", "name": "POCKET", "seconds": 75,
+    {"id": "pocket", "name": "Pocket", "seconds": 75,
      "rule": "Pick or strum on every click. The click speeds up; stay in the pocket.",
      "short": "on the beat as the click speeds up"},
-    {"id": "shapes", "name": "SHAPE SHIFTER", "seconds": 75,
+    {"id": "shapes", "name": "Shape Shifter", "seconds": 75,
      "rule": "Play the chord's notes one at a time, low to high, in any octave.",
      "short": "a chord's notes, one at a time, in order"},
 ]
@@ -270,7 +270,7 @@ class Hunt(Round):
             self.streak += 1
             pts, mult = self._hit(100 + int(round(100 * left / t["limit"])))
             self.reactions.append(pluck - t["since"])
-            e = self._verdict("hit", now, ev, text="FOUND " + NAMES[t["pc"]], played=name, points=pts, mult=mult,
+            e = self._verdict("hit", now, ev, text="Found " + NAMES[t["pc"]], played=name, points=pts, mult=mult,
                               reaction_ms=round(1000 * (pluck - t["since"])))
             self._new_target(now)
             return [e]
@@ -288,7 +288,7 @@ class Hunt(Round):
             self.misses += 1
             self.streak = 0
             self._break()
-            out.append(self._verdict("miss", now, text="TIME · IT WAS " + NAMES[t["pc"]]))
+            out.append(self._verdict("miss", now, text="Time: it was " + NAMES[t["pc"]]))
             self._new_target(now)
         return out + super().tick(now)
 
@@ -304,7 +304,7 @@ class Hunt(Round):
             return {"target": None}
         s = t["string"]
         return {"target": {"text": NAMES[t["pc"]], "alt": other_name(t["pc"]),
-                           "sub": f"ON STRING {s['n']} · {s['name']}" if s else "ANYWHERE ON THE NECK",
+                           "sub": f"On string {s['n']} ({s['name']})" if s else "Anywhere on the neck",
                            "limit": round(t["limit"], 2), "left": round(max(0.0, t["since"] + t["limit"] - now), 2)},
                 "streak": self.streak}
 
@@ -359,7 +359,7 @@ class Pocket(Round):
                 return []  # quieter than the stroke just before: that string ringing on (D111)
             self.extra += 1
             self._break()
-            return [self._verdict("off", now, ev, text=f"OFF · {_ms(dt)}", dt_ms=round(1000 * dt, 1))]
+            return [self._verdict("off", now, ev, text=f"Off, {_ms(dt)}", dt_ms=round(1000 * dt, 1))]
         if self.done[k] is not None:
             return []  # a second onset on a beat already taken (a strum's tail, a double pick)
         if b["count"]:
@@ -369,7 +369,7 @@ class Pocket(Round):
         self.done[k] = kind
         self.offs.append(dt)
         pts, mult = self._hit(300 if kind == "tight" else 100)
-        return [self._verdict(kind, now, ev, text=f"{'TIGHT' if kind == 'tight' else 'OK'} {_ms(dt)}",
+        return [self._verdict(kind, now, ev, text=f"{'Tight' if kind == 'tight' else 'OK'} {_ms(dt)}",
                               dt_ms=round(1000 * dt, 1), points=pts, mult=mult, beat=b["n"])]
 
     def _nearest(self, t):
@@ -396,7 +396,7 @@ class Pocket(Round):
                     self.done[k] = "miss"
                     self.misses += 1
                     self._break()
-                    out.append(self._verdict("miss", now, text="MISSED A BEAT", beat=self.beats[k]["n"]))
+                    out.append(self._verdict("miss", now, text="Missed a beat", beat=self.beats[k]["n"]))
             self.next_open += 1
         if self.next_open >= len(self.beats) and not self.over:
             out += self.finish(now)
@@ -565,7 +565,7 @@ class Shapes(Round):
             return []  # the third look's guess may take the chord on, never cost the combo (a scrape reads as one, D111)
         self.wrong += 1
         self._break()  # the chord's progress stays: a scrape read as a note costs the combo, not the chord (D111)
-        return [self._verdict("wrong", now, ev, text=f"PLAYED {name} · WANTED {s['notes'][want_index(s, want)]}",
+        return [self._verdict("wrong", now, ev, text=f"Played {name}, wanted {s['notes'][want_index(s, want)]}",
                               played=name)]
 
     def _view(self, now):
@@ -607,7 +607,7 @@ def best_key(game, options=None):
 
 def _ms(dt):
     ms = int(round(1000 * dt))
-    return "ON THE BEAT" if ms == 0 else f"{abs(ms)} ms {'LATE' if ms > 0 else 'EARLY'}"
+    return "on the beat" if ms == 0 else f"{abs(ms)} ms {'late' if ms > 0 else 'early'}"
 
 
 def _sd(xs):

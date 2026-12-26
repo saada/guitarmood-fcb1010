@@ -7,16 +7,19 @@ doesn't reload would have been kept: timers fire in deadline order however late 
 them, so what the test checks doesn't hang on the machine being idle (D98)."""
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QPointF, Property, QTimer, QUrl, Signal, Slot, Qt
-from PySide6.QtGui import QGuiApplication, QWheelEvent
-from PySide6.QtQuick import QQuickView
-from PySide6.QtTest import QTest
+os.environ["QT_QPA_PLATFORM"] = "offscreen"  # forced: a desktop session exports its own
 
-from guitarmood import gear, theme
+from PySide6.QtCore import QObject, QPoint, QPointF, Property, QTimer, QUrl, Signal, Slot, Qt  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QWheelEvent  # noqa: E402
+from PySide6.QtQuick import QQuickView  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+from guitarmood import gear, theme  # noqa: E402
 
 T0 = time.monotonic()
 

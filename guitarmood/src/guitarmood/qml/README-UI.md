@@ -28,6 +28,7 @@ Everything here is in this folder, so every QML file sees it with no import: `Ui
 | `Ui.gapXs` `gapS` `gapM` `gapL` `gapXl`, `Ui.margin` | spacing 4 8 12 18 24 at scale 1; a page's edge by size |
 | `Ui.radiusS` `radiusM` `radiusL`, `Ui.line` | corner radii and a border's width |
 | `Ui.minTouch`, `Ui.touch`, `Ui.touchLarge` | 28 (the audit's floor), a button's height, a big button |
+| `Ui.onHue(color)`, `Ui.calm(text)` | the text colour that reads on a solid fill of `color`; an older ALL-CAPS label as a sentence ("OPEN THE DOCTOR" → "Open the doctor") |
 | `Ui.c`, `Ui.font`, `Ui.tone(name)` | the Omarchy palette and font (theme.py; follows a theme switch live); a tone name (`good` `warn` `bad` `info` `magic` `accent` or any palette key, or a fixed `"#rrggbb"`) to a colour |
 | `Ui.u` | the old `u`, unchanged: an unmigrated panel still gets it from Main.qml |
 
@@ -37,8 +38,8 @@ Every file starts with a comment that shows how to use it. In short:
 
 **UiText**: a Text in the type scale. It elides by default, so give it a width.
 ```qml
-UiText { role: "title"; text: "HISTORY" }
-UiText { role: "caption"; tone: "warn"; text: "⚠ 2 drops"; Layout.fillWidth: true }
+UiText { role: "title"; text: "History" }
+UiText { role: "caption"; tone: "warn"; text: "2 drops"; Layout.fillWidth: true }
 UiText { role: "body"; wrapMode: Text.WordWrap; Layout.fillWidth: true; text: help }
 ```
 
@@ -53,19 +54,21 @@ UiStageText { anchors { left: …; right: …; top: …; bottom: … } fitHeight
 ```
 
 **UiButton**: the button. Its height comes from the size (`s` = 28, `m` = `Ui.touch`, `l`), it has an
-optional `icon` glyph and a dim key `hint`, and it can be `primary` (filled) or `checked` (lit). A
-squeezed label elides instead of escaping. `action: true` marks a modal's action, and the audit
-checks that every action is on screen.
+optional `icon` (a `UiIcon` name) and a dim key `hint`, and it can be `primary` (filled: the one main button of a
+view) or `checked` (lit); any other is quiet, with no border. It answers at once (D119): it lights under the pointer, sinks while
+held and springs back; Tab reaches it (a ring), Enter and Space press it. A squeezed label elides instead of
+escaping. `action: true` marks a modal's action, and the audit checks that every action is on screen. Older callers'
+glyphs ("▶", "◂", "✕") are drawn as the icon they mean.
 ```qml
 UiButton { text: "Undo"; hint: "Ctrl+Z"; primary: true; tone: "accent"; action: true; onClicked: … }
-UiButton { icon: "⌕"; hint: "/"; Accessible.name: "Search" }
+UiButton { icon: "search"; hint: "/"; Accessible.name: "Find" }
 ```
 
 **UiChip**: a pill for a fact, a tag or a status. It isn't clickable unless `clickable: true`. Then its hit
-area is at least 28 px tall, but the pill itself stays slim.
+area is at least 28 px tall, but the pill itself stays slim, and the keyboard reaches it. It has no border unless it's lit (`checked`); `icon` puts a UiIcon before the text.
 ```qml
 UiChip { text: "Eb · pitch shifted"; tone: "warn"; filled: true }
-UiChip { text: "● AUDIO 12%"; tone: "good"; clickable: true; onClicked: win.dropsOpen = true }
+UiChip { icon: "warn"; text: "Audio 82 %"; tone: "warn"; clickable: true; onClicked: win.dropsOpen = true }
 ```
 
 **UiModal**: a sheet over the board. The header (title, subtitle, Close · Esc) and the action footer
@@ -84,11 +87,13 @@ its content's height and the card stops there, or at the window, where the list 
 the width, so a short footer is one row; it stacks above them otherwise. A sheet that opens over
 another (SHORTS → TODAY'S PLAN) is a sibling UiModal under a plain Item root, since a UiModal's
 children go into its body (ShortsPanel.qml, TakesPanel.qml).
+Since D119 a sheet rises as the board dims (at once with `Fx.off`) and takes the keyboard's focus, `accent` is the light at its top,
+and a page is transparent: the shell's stage light shows behind it.
 ```qml
 UiModal {
     anchors.fill: parent
     visible: win.historyOpen
-    title: "HISTORY"; subtitle: "Every change, undoable"
+    title: "History"
     onClose: win.historyOpen = false
     actions: [ UiButton { text: "Undo"; action: true; onClicked: … } ]
     UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "…" }   // the body is a ColumnLayout
@@ -117,6 +122,42 @@ It shows as many whole hints as fit.
 
 The components that already existed still work: `ScrollMark` (the thin bar) and `Scroller` (the old
 scroll area; prefer `UiScroll`).
+
+## The game feel: Fx (D119; the look's rules are docs/arcade.md)
+
+`Fx` is a singleton beside `Ui`: how long things take, how they ease, and whether they move at all. Take every duration, easing
+and permission from it. `Main.qml` binds its two inputs:
+
+| | |
+|---|---|
+| `Fx.off` | no motion: the owner's reduced motion (the highway's setting), a snapshot, the layout audit (`still`, app.py). Everything is in its final place at once. `GUITARMOOD_FX=1` keeps the motion in an audit or snapshot run, to measure it |
+| `Fx.playing` | the owner's hands are busy: a loop, today's plan, a gig, a mini-game's round, a Take. Only what a note, a combo, a beat or a press causes may move |
+| `Fx.on`, `Fx.ambient` | not off; not off and not playing (idle life) |
+| `Fx.tap` `quick` `swap` `show` `stagger` | 90, 180, 320, 900 and 35 ms: a press answers, a state changes, a screen comes in, a reward, one list item after another (the first 8) |
+| `Fx.out`, `Fx.pop` | the easings: arriving, and springing back |
+
+```qml
+Behavior on x { enabled: Fx.on; NumberAnimation { duration: Fx.quick; easing.type: Fx.out } }
+```
+
+| piece | what |
+|---|---|
+| `FxPanel` | the one frame for cards, tiles and HUD boxes: no border at rest, `hot` lights it, `selected` glows in its `hue`, `pressed` sinks |
+| `FxEnter` | how its parent comes in: slides and fades (`from`: below, above, left, right, pop), `order` steps after the first, each time the parent shows. Its place in the layout is final from the first frame, and it takes clicks from then too. `enabled: false` and `play()` to run it by hand. Not on an item with a `Behavior on opacity` |
+| `FxCount` | a number that counts: `value` is the truth, `shown` what's drawn; `play(0)` counts up from there, `skip()` ends it (any press), `duration` |
+| `FxBurst` | sparks: `burst(x, y, hue, n)`. One pool, one clock that stops with the last spark; `most` alive at once |
+| `FxShake` | `go(strength)`: a knock on its `target` |
+| `FxBackdrop` | the light behind a screen: `hue`, `energy`. Main.qml has one behind every page, in the mode's hue (on PLAY the sound's), and takes it down while a song plays: a page needs none of its own |
+| `UiIcon` | a drawn icon by `name` (`icons.js`: 24 px grid, one stroke weight), `size`, `color`. `known` is false for a name it hasn't got. Never an emoji or a font glyph |
+
+To add an icon, add its path to `icons.js`: `s` is stroked, `f` is filled.
+
+Nothing in the kit runs at rest: `tests/test_fx.py` lists the running animations and counts the frames of a resting window,
+of the kit alone and of the whole app in three modes. A new loop needs `Fx.ambient` and a reason.
+
+Offscreen Qt draws in software by default, without the shadows' glow. `QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl` renders
+offscreen the way the owner's screen does. (The software renderer also lets a `UiIcon` show past a scrolled list's clip; the real one
+clips it.)
 
 ## Migrating a panel (the recipe; HistoryPanel.qml is the worked example)
 
@@ -161,15 +202,20 @@ the pedal's modes (PLAY, LEARN's stage, FILM's pre-flight on a window over 560 p
 quarters) on a page for the hands. LEARN's stage is `LearnStage` (`rig.shorts.stage`, state.py `learn_view()`).
 While the note highway is up (`win.highwayWide`) it is `compact` at `footCompactH` (about half): one row, SW1-5
 (what the feet press in LEARN) and EXP B, each switch's number and light in a narrow column at the cell's left so
-its job takes the cell's height; the top row (SW6-10's effects) is a line of names in the head, a lit one marked ●.
+its job takes the cell's height; the top row (SW6-10's effects) is a line of names in the head, a lit one with its LED.
+A press, from the pedal or the screen (`pulse`), makes its cell sink and spring back with a ring of light (D119), also
+while a song plays: the foot caused it. A job's transport glyph (state.py's "■ STOP") is drawn as an icon.
 
 ## The shell: four modes, pages and sheets (Main.qml, D105; GIG makes five, D110)
 
-The window is one structure: `ModeBar` (PLAY · LEARN · FILM · TONE, the status light, FIND, the guitar,
-SETUP), an optional banner line, the page slot, the foot strip. `win.mode` is the mode on screen and
+The window is one structure: `ModeBar` (the modes as the game's menu with a lit plate that slides to the one picked,
+the status light, Find, the guitar, Setup), an optional banner line, the page slot, the foot strip. `win.mode` is the mode on screen and
 `win.page` the page over it (`win.trail` is the stack; `win.back()` and Esc pop it). The pedal drives the
 mode: `rig.state.mode` (state.py, from the router's LEARN and FILM banks, `rig.state.modeBanks`) changing
-brings its mode up at its root. A click on a tab changes the screen only, never the sound.
+brings its mode up at its root. A click on a tab changes the screen only, never the sound. The page slot slides in from the side
+the new place is on (`pageSlot.arrive()`), except into a song: that cuts straight in. The bar says only what's unusual: the
+status light has words when the rig isn't live or the doctor has a cause, a tab has a pedal while the feet are there and the
+screen isn't, a dot while something goes on in it, and the gear has a dot until Setup is done.
 
 - Each mode's root: PLAY the board; LEARN `LearnHome` (today's plan, next up, practice, Sections, songs,
   progress) or `LearnStage` while practicing or with the pedal in LEARN's bank; FILM the FILM IT pre-flight
@@ -245,7 +291,8 @@ DoctorView { anchors.fill: parent; onOpenPanel: name => win[name + "Open"] = tru
 ```
 **DoctorSheet.qml**: the view in a UiModal (`signal openPanel`, `close()`). **DoctorBanner.qml**: the stage
 banner, `signal openDoctor()`; anchor it across the top. **DoctorLight.qml**: the status light for the
-stage bar (`● OK` / `▲ LOOK` / `■ STOP` plus the headline; `showHeadline`, `openOnClick`, `signal clicked()`).
+mode bar (a tick, a warning triangle or a stop square, plus the headline when there's a cause; `showHeadline`, `openOnClick`,
+`framed`, `signal clicked()`).
 **HelpLayer.qml** is what Main.qml mounts today, in one line: the banner and the sheet over every page
 (z 60, above the start/stop overlay, so a failed start shows RESTART THE RIG). A shell that mounts
 DoctorView as a page can keep HelpLayer for the banner, or mount DoctorBanner itself.
@@ -522,3 +569,19 @@ live_judge's frames. A port of the judge that keeps those seams (D112: rigd) dro
 or `end:G` (G: `hunt`, `hunt-string`, `pocket`, `shapes`), built by the real rules on scripted notes. A pinned
 state ignores the pedal and never writes a score. The audit fixtures are `games`, `games-card-*`,
 `games-hunt` (ON A STRING), `games-pocket`, `games-shapes` and `games-end-*`.
+
+## The arcade pass (D119)
+
+`docs/arcade.md` has the rules for look and motion. Added or changed since the sections above:
+
+| file | what |
+|---|---|
+| `GigArt` `GigButton` `GigSongRow` `GigStars` | GIG's cover (or a poster drawn from the title), its buttons, a song's row, the stars. Keys: left / right choose, Enter plays |
+| `MiniGameArt`, `MiniGameCard` | a game's picture; the whole tile is the button (`quiet`: a row beside GIG's songs; `startWords` is gone) |
+| `LearnQuest`, `words.js` | today's plan as a line of stops; a step's name in plain words |
+| `HighwayView` tools row | speed, bars shown, metronome; the metronome's sound and level are under More |
+| `Pedalboard` | draws the model's list in its order, unknown blocks too; a lit cable runs through what is on |
+| `ToneView` | `shape` (the faders), `vocab`, and each word's `to`: where it would push them |
+| `TunerView` | one note, one instruction; the needle is the reading itself, never eased |
+
+FILM's two pages have no title while their tabs are on screen: the lit tab says it.

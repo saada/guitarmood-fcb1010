@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Layouts
 
-// TAKES: every Take of the Shorts (newest first). Hear its mastered sound, keep the one the Short
-// is made from, render it (while the rig is closed), watch the Short, publish it to YouTube (private:
-// the owner makes it public in the app). render.py (D58) and youtube.py do the work.
+// TAKES: every Take of the Shorts, newest first, as a replay gallery (D119): the picture plays it, one button
+// is its next step (keep it, render its Short, check and upload it, open it on YouTube), and "More" turns the
+// card over to the rare ones (its sound alone, keep, render again, delete). render.py (D58) and youtube.py do
+// the work; a Short always uploads private.
 //
-// A UiModal (D94). Under the title: who's signed in to YouTube, and which Section's Takes, as one
-// line of chips (ALL, the one shown, then as many as fit) with the rest a click away (the picker).
-// The Takes are a UiList whose rows fit any window's list (a short tile gets a smaller thumbnail),
-// so each row's buttons are a scroll away, never out of reach. SHORT (ShortPreview) opens over it.
+// A UiModal (D94). Under the title: which Section's Takes, as one line of chips (All, the one shown, then as
+// many as fit) with the rest a click away (the picker). The cards are a GridView that counts them (model: n)
+// and each reads its Take by index: takes.state is new every 2 s, and a card that isn't changing stays put.
+// SHORT (ShortPreview) opens over it.
 Item {
     id: panel
     readonly property var st: takes ? takes.state : ({})  // null while the app shuts down
@@ -17,123 +18,121 @@ Item {
     readonly property var busy: st.busy || ({})
     readonly property bool typing: preview.typing
     readonly property bool previewOpen: preview.shown
-    readonly property var sections: rig.shorts && rig.shorts.sections ? rig.shorts.sections : []
+    readonly property var sections: rig && rig.shorts && rig.shorts.sections ? rig.shorts.sections : []
     property bool picking: false  // every Section's chip, in place of the Takes
+    property string turned: ""    // the Take whose card shows its rare actions
     property alias page: modal.page  // FILM's TAKES page (Main.qml, D105), not a sheet
     signal close()
-    onVisibleChanged: if (!visible) picking = false
+    onVisibleChanged: if (!visible) { picking = false; turned = "" }
 
-    function secs(x) { return x >= 60 ? Math.floor(x / 60) + ":" + String(Math.round(x % 60)).padStart(2, "0") : Math.round(x) + " s" }
     function when(r) {  // "2026-12-09 21:04:11" or "20261209-210411" -> "Dec 9, 21:04"
         var m = String(r).match(/(\d{4})-?(\d{2})-?(\d{2})[ T-]?(\d{2}):?(\d{2})/)
         if (!m) return r
         var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         return months[parseInt(m[2]) - 1] + " " + parseInt(m[3]) + ", " + m[4] + ":" + m[5]
     }
-    // the filter's line: ALL, the Section shown (always, elided if it must), then the others while they fit
+    // the filter's line: All, the Section shown (always, elided if it must), then the others while they fit
     readonly property var current: {
         for (var i = 0; i < sections.length; i++) if (sections[i].id === st.section) return sections[i]
         return null
     }
     readonly property var others: sections.filter(function (x) { return !current || x.id !== current.id })
-    readonly property var filters: [{ id: "", name: "ALL" }].concat(sections)  // the picker: all of them, in order
-    function show(id) { picking = false; takes.show(id) }
+    readonly property var filters: [{ id: "", name: "All" }].concat(sections)  // the picker: all of them, in order
+    function show(id) { picking = false; turned = ""; takes.show(id) }
+    function turn(dir) { takes.cancelConfirm(); turned = turned === dir ? "" : dir }
+
+    // the one card whose button is filled: the keeper's, or the newest Take's while nothing is kept
+    readonly property string leading: {
+        for (var i = 0; i < list.length; i++) if (list[i].keeper) return list[i].dir
+        return list.length ? list[0].dir : ""
+    }
+    function nextStep(t, rendering) {  // a Take's one main action: its next step toward YouTube
+        if (t.youtube && t.youtube.url) return { word: "Open on YouTube", go: function () { Qt.openUrlExternally(t.youtube.url) } }
+        if (t.short || rendering) return { word: rendering ? "See the render" : "Check and upload", go: function () { takes.openShort(t.dir) } }
+        if (t.keeper) return { word: "Render its Short", go: function () { takes.renderShort(t.dir) } }
+        return { word: "Keep", go: function () { takes.keep(t.dir) } }
+    }
 
     component Filter: UiChip {  // a Section to show the Takes of
         required property var modelData
-        text: modelData.id ? modelData.name.toUpperCase() : "ALL"
-        tone: "magic"
+        text: modelData.id ? modelData.name : "All"
+        tone: checked ? "magic" : "neutral"
         clickable: true
         checked: (panel.st.section || "") === modelData.id
         onClicked: panel.show(modelData.id)
     }
-    // A row's own buttons (KEEP, DELETE) act on that Take, not on the sheet: like any row's content they
-    // are reached by scrolling the list to it (every row fits the list), so the audit's
-    // "an action must show without scrolling" doesn't apply to them. The sheet's own action (Close) stays on screen.
-    component RowButton: UiButton {
-        size: "s"
+    // A card's own buttons (keep, delete) act on that Take, not on the sheet: like any row's content they
+    // are reached by scrolling to it (every card fits the list), so the audit's "an action must show without
+    // scrolling" doesn't apply to them. The sheet's own action (Close) stays on screen.
+    component CardButton: UiButton {
+        Layout.maximumWidth: implicitWidth
         audit: ["action-hidden"]
     }
 
     UiModal {
         id: modal
         anchors.fill: parent
-        title: "TAKES"
-        subtitle: Ui.short ? "" : "Every Take, newest first: hear it, keep one, render its Short and upload it"
+        title: Ui.short || !page ? "Takes" : ""  // else the lit tab above says it
+        closable: Ui.short || !page   // the tabs are the way back too, and Esc
         accent: Ui.c.magenta
         maxWidth: 1300
         scrollBody: false
         dismissOnScrim: true
         onClose: panel.close()
         onCardClicked: takes.cancelConfirm()
-        footerText: panel.st.message || "HEAR plays the Short's mastered sound; KEEP picks the Take the Short is made from. Shorts upload private: pin the comment and go public in the YouTube app."
+        footerText: panel.st.message || ""
         footerTone: panel.st.confirm ? "bad" : ""
+        footerRole: "body"
+        actions: UiButton { visible: !!panel.yt && !panel.yt.signed_in && !!panel.yt.client_secret
+                            text: panel.busy.youtube ? "Signing in…" : "Sign in to YouTube"
+                            enabled: !panel.busy.youtube; onClicked: takes.signIn() }
 
-        tools: [
-            RowLayout {  // YouTube: who's signed in, or how to be
-                id: ytRow
-                width: Math.min(implicitWidth, parent ? parent.width : implicitWidth)
-                spacing: Ui.gapS
-                UiChip {
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(140))
-                    text: !panel.yt ? "YouTube: checking…"
-                        : panel.yt.signed_in ? "YouTube: " + panel.yt.channel
-                        : panel.yt.client_secret ? "YouTube: not signed in"
-                        : "YouTube: one-time setup (uv run youtube.py setup-help)"
-                    tone: panel.yt && panel.yt.signed_in ? "good" : "neutral"
-                    filled: !!panel.yt && !!panel.yt.signed_in
-                }
-                UiButton { visible: !!panel.yt && !panel.yt.signed_in && !!panel.yt.client_secret; size: "s"
-                           text: panel.busy.youtube ? "SIGNING IN…" : "SIGN IN"; tone: "bad"; primary: true
-                           enabled: !panel.busy.youtube; onClicked: takes.signIn() }
-            },
-            RowLayout {  // which Section's Takes: one line, the rest in the picker
-                visible: panel.sections.length > 0
-                width: parent ? (Ui.narrow ? parent.width : Math.max(Ui.dp(240), parent.width - ytRow.width - Ui.gapS)) : 0
-                spacing: Ui.gapS
-                Filter { modelData: ({ id: "", name: "ALL" }) }
-                Filter {
-                    visible: !!panel.current
-                    modelData: panel.current || ({ id: "", name: "" })
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(160))
-                }
-                UiFitRow {
-                    id: fit
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 0
-                    Layout.preferredHeight: Ui.minTouch
-                    spacing: Ui.gapXs
-                    Repeater { model: panel.picking ? [] : panel.others; Filter {} }
-                }
-                UiButton {
-                    size: "s"
-                    tone: "magic"
-                    checked: panel.picking
-                    text: panel.picking ? "▴ LESS" : fit.hidden > 0 ? "+" + fit.hidden + " ▾" : "ALL SECTIONS ▾"
-                    visible: panel.picking || fit.hidden > 0
-                    onClicked: panel.picking = !panel.picking
-                }
+        tools: RowLayout {  // which Section's Takes: one line, the rest in the picker
+            visible: panel.sections.length > 0
+            width: parent ? parent.width : 0
+            spacing: Ui.gapS
+            Filter { modelData: ({ id: "", name: "All" }) }
+            Filter {
+                visible: !!panel.current
+                modelData: panel.current || ({ id: "", name: "" })
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
+                Layout.minimumWidth: Math.min(implicitWidth, Ui.dp(160))
             }
-        ]
+            UiFitRow {
+                id: fit
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.preferredHeight: Ui.minTouch
+                spacing: Ui.gapXs
+                Repeater { model: panel.picking ? [] : panel.others; Filter {} }
+            }
+            UiButton {
+                size: "s"
+                checked: panel.picking
+                text: panel.picking ? "Show fewer" : fit.hidden + " more"
+                visible: panel.picking || fit.hidden > 0
+                onClicked: panel.picking = !panel.picking
+            }
+        }
 
-        UiText {
-            Layout.fillWidth: true
+        ColumnLayout {  // no Takes: what to do next
             visible: panel.list.length === 0 && !panel.picking
-            role: "bodyLarge"
-            wrapMode: Text.WordWrap
-            color: Ui.c.dark_foreground
-            text: "No Takes yet. In bank 9, SW4 records one: the song plays once from the cue, the rig and every camera record, then SW4 keeps it or SW5 discards it."
+            Layout.fillWidth: true
+            Layout.topMargin: Ui.short ? 0 : Ui.gapXl
+            spacing: Ui.gapM
+            UiIcon { Layout.alignment: Qt.AlignHCenter; name: "camera"; size: Ui.display; color: Ui.c.magenta }
+            UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "title"; text: "No Takes yet" }
+            UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; role: "bodyLarge"
+                     text: "Film this Section and its 3 Takes land here, the best one kept." }
+            UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; primary: true; tone: "bad"; text: "Film it"
+                       onClicked: filming.filmSection(panel.st.section || "") }
         }
 
         UiScroll {  // the picker: every Section, to show its Takes
             visible: panel.picking
             Layout.fillWidth: true
             Layout.fillHeight: true
-            UiText { Layout.fillWidth: true; role: "label"; text: "SHOW THE TAKES OF" }
             Flow {
                 Layout.fillWidth: true
                 spacing: Ui.gapS
@@ -144,131 +143,153 @@ Item {
             }
         }
 
-        UiList {
-            id: lv
-            visible: !panel.picking
+        Item {
+            visible: !panel.picking && panel.list.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: Ui.gapS
-            model: panel.list
-            delegate: Rectangle {
-                id: row
-                required property var modelData
-                readonly property var t: modelData
-                readonly property string doing: panel.busy[t.dir] || ""
-                readonly property bool playing: panel.st.playing === t.dir
-                readonly property var job: t.job
-                readonly property bool rendering: !!job && (job.state === "waiting" || job.state === "running" || job.state === "paused")
-                readonly property real thumbH: Ui.short ? Ui.dp(100) : Ui.level >= 3 ? Ui.dp(150) : Ui.dp(128)
-                readonly property bool wide: width >= Ui.dp(980)  // a wide row: the facts left, the buttons right
-                width: ListView.view.width
-                height: Math.max(thumbH, info.implicitHeight) + 2 * Ui.gapS
-                radius: Ui.radiusM
-                color: Ui.c.darker_background
-                border.width: t.keeper ? 2 * Ui.line : Ui.line
-                border.color: t.keeper ? Ui.c.yellow : Ui.c.selection
-
-                Rectangle {
-                    id: thumbBox
-                    anchors { left: parent.left; top: parent.top; margins: Ui.gapS }
-                    width: Math.round(row.thumbH * 9 / 16); height: row.thumbH
-                    radius: Ui.radiusS
-                    color: "black"
-                    Image { anchors.fill: parent; source: row.t.thumb; fillMode: Image.PreserveAspectCrop; cache: false; visible: status === Image.Ready }
-                    UiText { anchors.centerIn: parent; visible: !row.t.thumb; role: "caption"; elide: Text.ElideNone; text: "9:16"; color: Ui.c.muted }
-                }
-
-                GridLayout {
-                    id: info
-                    anchors { left: thumbBox.right; right: parent.right; top: parent.top; margins: Ui.gapS; leftMargin: Ui.gapM }
-                    columns: row.wide ? 2 : 1
-                    columnSpacing: Ui.gapL
-                    rowSpacing: Ui.gapS
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        spacing: Ui.gapXs
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Ui.gapS
-                            UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true
-                                     text: (row.t.keeper ? "★ " : "") + "Take " + row.t.take + " · " + row.t.name
-                                     color: row.t.keeper ? Ui.c.yellow : Ui.c.bright_foreground }
-                            UiChip { visible: !!row.t.youtube; size: "s"; tone: "bad"; filled: true
-                                     text: row.t.youtube ? "on YouTube (" + row.t.youtube.privacy + ")" : "" }
+            GridView {
+                id: gallery
+                objectName: "takesGallery"
+                anchors { fill: parent; rightMargin: Math.max(Ui.dp(14), 12) }
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                readonly property int columns: Math.max(1, Math.min(4, Math.floor(width / Ui.dp(380))))
+                readonly property real thumbH: Math.max(Ui.dp(136), Math.min(Ui.dp(300), height - 2 * Ui.gapS - Ui.gapM))
+                cacheBuffer: 6000  // every card stays: one coming back by scrolling doesn't enter again
+                cellWidth: Math.floor(width / columns)
+                cellHeight: thumbH + 2 * Ui.gapS + Ui.gapM
+                model: panel.list.length
+                delegate: Item {
+                    id: slot
+                    required property int index
+                    width: GridView.view.cellWidth; height: GridView.view.cellHeight
+                    FxPanel {
+                        id: card
+                        objectName: "takeCard"
+                        readonly property var t: panel.list[slot.index] || ({ dir: "", name: "", take: 0, recorded: "", keeper: false, angles: [], dropped: [], short: "", thumb: "", job: null, warnings: [], qc: null, youtube: null })
+                        readonly property string doing: panel.busy[t.dir] || ""
+                        readonly property bool playing: !!t.dir && panel.st.playing === t.dir
+                        readonly property var job: t.job
+                        readonly property bool rendering: !!job && (job.state === "waiting" || job.state === "running" || job.state === "paused")
+                        readonly property bool turned: panel.turned === t.dir || panel.st.confirm === t.dir
+                        readonly property var step: panel.nextStep(t, rendering)
+                        readonly property var note: {  // the one thing to know about it: {text, tone, icon}
+                            if (doing) return { text: doing, tone: "", icon: "clock" }
+                            if (rendering) return { text: job.state === "paused" ? "The render waits while the rig plays" : job.state === "waiting" ? "Renders when you're done for today"
+                                                                     : "Rendering " + Math.round(job.progress * 100) + " %", tone: "", icon: "clock" }
+                            if (job && job.state === "failed") return { text: "Render failed: " + job.note, tone: "bad", icon: "warn" }
+                            if (t.qc && (t.qc.state === "fail" || t.qc.state === "warn")) return { text: t.qc.line, tone: t.qc.state === "fail" ? "bad" : "warn", icon: "warn" }
+                            if (t.dropped.length) return { text: "Lost the " + t.dropped.join(" and ") + " camera", tone: "warn", icon: "camera" }
+                            if (!t.angles.length) return { text: "Sound only: no camera", tone: "", icon: "mic" }
+                            if (t.youtube) return { text: "On YouTube (" + t.youtube.privacy + ")", tone: "good", icon: "check" }
+                            return null
                         }
-                        UiText { Layout.fillWidth: true; role: "caption"; text: panel.when(row.t.recorded) + " · " + panel.secs(row.t.seconds) }
-                        Flow {  // the Angles it has, the ones that dropped
-                            Layout.fillWidth: true
-                            spacing: Ui.gapXs
-                            Repeater {
-                                model: row.t.angles
-                                UiChip {
-                                    required property var modelData
-                                    readonly property bool lost: row.t.dropped.indexOf(modelData) >= 0
-                                    size: "s"; filled: true; outlined: false
-                                    tone: lost ? "bad" : "info"
-                                    text: modelData + (lost ? " · dropped" : "")
-                                }
+                        anchors { fill: parent; rightMargin: slot.index % gallery.columns === gallery.columns - 1 ? 0 : Ui.gapM; bottomMargin: Ui.gapM }
+                        border.width: selected ? 2 * Ui.line : 0
+                        hue: Ui.c.yellow
+                        selected: t.keeper
+                        onSelectedChanged: if (selected && panel.visible && Fx.on) {
+                            pop.restart()
+                            const p = star.mapToItem(sparks, star.width / 2, star.height / 2)
+                            sparks.burst(p.x, p.y, Ui.c.yellow, 18)
+                        }
+                        FxEnter { order: slot.index }
+
+                        Rectangle {  // the picture: press it to watch the Short (or hear the Take)
+                            id: thumb
+                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Ui.gapS }
+                            width: Math.round(height * 9 / 16)
+                            radius: Ui.radiusS
+                            color: card.t.thumb ? "black" : Ui.c.selection
+                            Image { anchors.fill: parent; source: card.t.thumb; fillMode: Image.PreserveAspectCrop; cache: false; retainWhileLoading: true
+                                    asynchronous: true; sourceSize.height: 600; visible: !!card.t.thumb && status !== Image.Error }
+                            Rectangle {
+                                anchors.centerIn: parent
+                                // (whole or not at all: the software renderer draws an icon past the list's clip)
+                                readonly property real mid: slot.y + card.height / 2 - gallery.contentY
+                                visible: mid > height / 2 && mid < gallery.height - height / 2
+                                width: Math.max(Ui.touchLarge, Ui.dp(52)); height: width; radius: width / 2
+                                color: card.playing ? Ui.c.cyan : Qt.rgba(0, 0, 0, 0.6)
+                                scale: playArea.pressed ? 0.92 : playArea.containsMouse ? 1.08 : 1
+                                Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.tap; easing.type: Fx.out } }
+                                UiIcon { anchors.centerIn: parent; size: parent.width * 0.5; name: card.playing ? "stop" : "play"
+                                         color: card.playing ? Ui.c.darker_background : "white" }
                             }
-                            UiText { visible: row.t.angles.length === 0; role: "caption"; elide: Text.ElideNone; text: "audio only (no camera)"; color: Ui.c.muted }
+                            MouseArea {
+                                id: playArea
+                                anchors.fill: parent
+                                enabled: !card.doing || card.playing
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: (card.playing ? "Stop Take " : card.t.short ? "Watch Take " : "Hear Take ") + card.t.take
+                                onClicked: card.playing ? takes.stop() : card.t.short ? takes.watch(card.t.dir) : takes.hear(card.t.dir)
+                            }
                         }
-                        UiText {  // the Short's QC verdict (qc.py, D77)
-                            Layout.fillWidth: true
-                            visible: !!row.t.qc && !row.rendering
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                            font.bold: true
-                            text: !row.t.qc ? "" : (row.t.qc.state === "fail" ? "✕ QC: " : row.t.qc.state === "warn" ? "! QC: " : row.t.qc.state === "ok" ? "✓ QC: " : "QC: ") + row.t.qc.line
-                            color: !row.t.qc ? Ui.c.muted : row.t.qc.state === "fail" ? Ui.c.red : row.t.qc.state === "warn" ? Ui.c.yellow
-                                 : row.t.qc.state === "ok" ? Ui.c.green : Ui.c.dark_foreground
+                        ColumnLayout {
+                            anchors { left: thumb.right; right: parent.right; top: parent.top; bottom: parent.bottom; margins: Ui.gapS; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
+                            spacing: Ui.gapXs
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Ui.gapS
+                                UiText { Layout.fillWidth: true; role: "title"; text: "Take " + card.t.take; color: card.t.keeper ? Ui.c.yellow : Ui.c.bright_foreground }
+                                UiIcon { id: star; visible: card.t.keeper; name: "star"; size: Ui.title; color: Ui.c.yellow
+                                         Accessible.name: "The keeper"
+                                         NumberAnimation { id: pop; target: star; property: "scale"; from: 0; to: 1; duration: Fx.swap; easing.type: Fx.pop } }
+                            }
+                            UiText { Layout.fillWidth: true; visible: !panel.current && !card.turned; text: card.t.name }
+                            UiText { Layout.fillWidth: true; visible: !card.turned; text: panel.when(card.t.recorded) }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: !!card.note && !card.turned
+                                spacing: Ui.gapS
+                                UiIcon { Layout.alignment: Qt.AlignTop; name: card.note ? card.note.icon : ""; size: Ui.bodyLarge
+                                         color: card.note && card.note.tone ? Ui.tone(card.note.tone) : Ui.c.foreground }
+                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; maximumLineCount: gallery.thumbH < Ui.dp(180) ? 1 : 3
+                                         text: card.note ? card.note.text : ""; tone: card.note ? card.note.tone : "" }
+                            }
+                            Rectangle {
+                                visible: card.rendering && card.job.state === "running" && !card.turned
+                                Layout.fillWidth: true; implicitHeight: Math.max(4, Ui.dp(5)); radius: height / 2; color: Ui.c.selection
+                                Rectangle { width: parent.width * (card.job ? card.job.progress : 0); height: parent.height; radius: parent.radius; color: Ui.c.magenta }
+                            }
+                            Flow {  // turned over: the rare actions
+                                objectName: "takeMore"
+                                visible: card.turned
+                                Layout.fillWidth: true
+                                spacing: Ui.gapS
+                                CardButton { visible: !!card.t.short; text: "Hear its sound"; enabled: !card.doing; onClicked: takes.hear(card.t.dir) }
+                                CardButton { visible: !card.t.keeper && card.step.word !== "Keep"; text: "Keep"; onClicked: takes.keep(card.t.dir) }
+                                CardButton { visible: !card.rendering && card.step.word !== "Render its Short"; text: card.t.short ? "Render again" : "Render its Short"
+                                             onClicked: takes.renderShort(card.t.dir) }
+                                CardButton { text: panel.st.confirm === card.t.dir ? "Delete for good" : "Delete"; tone: "bad"
+                                             primary: panel.st.confirm === card.t.dir; onClicked: takes.remove(card.t.dir) }
+                            }
+                            Item { Layout.fillHeight: true }
+                            GridLayout {  // its next step, then the rest: under each other on a slim card
+                                Layout.fillWidth: true
+                                columns: parent.width < Ui.dp(260) && gallery.thumbH >= Ui.dp(200) ? 1 : 3
+                                columnSpacing: Ui.gapS; rowSpacing: Ui.gapS
+                                CardButton { objectName: "takeStep"; visible: !card.turned; Layout.fillWidth: true; text: card.step.word; tone: "magic"
+                                             primary: card.t.dir === panel.leading && !panel.st.confirm; enabled: !card.doing; onClicked: card.step.go() }
+                                CardButton { objectName: "takeTurn"; text: card.turned ? "Back" : "More"; onClicked: panel.turn(card.t.dir) }
+                                Item { visible: parent.columns > 1; Layout.fillWidth: true; Layout.preferredWidth: 0 }
+                            }
                         }
-                        UiText {  // what's happening to it
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            role: "caption"
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                            text: row.doing ? row.doing
-                                : row.rendering ? (row.job.state === "paused" ? "Render paused while the rig plays" : row.job.state === "waiting" ? "Render queued: it runs when you're done for today"
-                                                   : "Rendering " + Math.round(row.job.progress * 100) + " %" + (row.job.note ? " · " + row.job.note : ""))
-                                : row.job && row.job.state === "failed" ? "Render failed: " + row.job.note
-                                : row.t.warnings.length ? row.t.warnings.join(" · ") : ""
-                            color: row.job && row.job.state === "failed" ? Ui.c.red : Ui.c.dark_foreground
-                        }
-                        Rectangle {
-                            visible: row.rendering && row.job.state === "running"
-                            Layout.fillWidth: true; implicitHeight: Math.max(3, Ui.dp(4)); radius: height / 2; color: Ui.c.selection
-                            Rectangle { width: parent.width * (row.job ? row.job.progress : 0); height: parent.height; radius: parent.radius; color: Ui.c.magenta }
-                        }
-                    }
-                    Flow {
-                        Layout.fillWidth: !row.wide
-                        Layout.preferredWidth: row.wide ? info.width * 0.42 : -1
-                        Layout.alignment: Qt.AlignTop
-                        spacing: Ui.gapS
-                        RowButton { text: row.playing && !row.t.short ? "■ STOP" : "▶ HEAR"; checked: row.playing; tone: "cyan"; enabled: !row.doing
-                                    onClicked: row.playing ? takes.stop() : takes.hear(row.t.dir) }
-                        RowButton { visible: !!row.t.short; text: row.playing ? "■ STOP" : "▶ WATCH"; tone: "cyan"; primary: true
-                                    onClicked: row.playing ? takes.stop() : takes.watch(row.t.dir) }
-                        RowButton { text: row.t.keeper ? "★ KEEPER" : "KEEP"; tone: "warn"; checked: row.t.keeper; enabled: !row.t.keeper
-                                    onClicked: takes.keep(row.t.dir) }
-                        RowButton { text: row.rendering ? "RENDERING…" : row.t.short ? "RENDER AGAIN" : "RENDER"; tone: "magic"
-                                    primary: !row.t.short && !row.rendering; enabled: !row.rendering; onClicked: takes.renderShort(row.t.dir) }
-                        RowButton { visible: (!!row.t.short || row.rendering) && !row.t.youtube
-                                    text: row.doing.indexOf("upload") === 0 || row.doing === "uploading…" ? "UPLOADING…" : "SHORT ▸ CHECK & UPLOAD"
-                                    tone: "bad"; primary: true; onClicked: takes.openShort(row.t.dir) }
-                        RowButton { visible: !!row.t.youtube && !!row.t.youtube.url; text: "OPEN ON YOUTUBE"; tone: "bad"
-                                    onClicked: Qt.openUrlExternally(row.t.youtube.url) }
-                        RowButton { text: panel.st.confirm === row.t.dir ? "DELETE FOR GOOD" : "DELETE"; tone: "bad"
-                                    primary: panel.st.confirm === row.t.dir; onClicked: takes.remove(row.t.dir) }
                     }
                 }
             }
+            ScrollMark {
+                flick: gallery
+                u: Ui.scale
+                color: Ui.c.foreground
+                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            }
         }
+        FxBurst { id: sparks; parent: modal; anchors.fill: parent; z: 5 }
     }
 
-    // SHORT: one Take's Short, its QC and UPLOAD (takes.openShort; D77)
+    // SHORT: one Take's Short, its QC and upload (takes.openShort; D77)
     ShortPreview {
         id: preview
         anchors.fill: parent

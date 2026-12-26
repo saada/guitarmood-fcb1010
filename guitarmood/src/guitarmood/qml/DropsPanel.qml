@@ -4,85 +4,70 @@ import QtQuick.Layouts
 // Drops and cuts: every click, crackle and silence the rig had, when, and the likely cause
 // (health.py, drops.py). Passive: journals, sysfs, /proc and pw-top. Nothing is added to the audio graph.
 //
-// On the responsive primitives (D95, qml/README-UI.md): a UiModal whose tools are the rig's state right
-// now, and a UiList of incidents. A row keeps its kind and time in a left column with room, and moves
-// them onto one line over the text on a narrow window.
+// On the responsive primitives (D95, qml/README-UI.md): a UiModal with the doctor's verdict (what to do now)
+// over a UiList of incidents. A row is what happened, when, and its likely cause; press it for the rest.
 UiModal {
     id: panel
     readonly property var h: health ? health.state : ({})
     readonly property var events: health ? health.events : []
+    readonly property var doc: typeof doctor !== "undefined" ? doctor : null
+    property string opened: ""  // the incident shown whole
+    readonly property var troubles: [["audio", "Audio"], ["usb", "USB"], ["preset", "Preset"], ["disk", "Disk"]]  // right now
+        .filter(function (p) { const x = panel.h[p[0]]; return !!x && (x.level === "warn" || x.level === "bad") })
+        .map(function (p) { return p[1] + ": " + (panel.h[p[0]].detail || "needs a look") })
 
-    title: "DROPS & CUTS"
-    subtitle: "Every click, crackle and silence the rig had, when, and the likely cause"
+    title: "Dropouts"
     maxWidth: 1100
     scrollBody: false
     accent: Ui.c.orange
     actions: [
-        UiButton { text: "Clear log"; action: true; visible: panel.events.length > 0; onClicked: health.clearEvents() }
-    ]
-    tools: [
-        Repeater {  // right now
-            model: [{ k: "audio", t: "Audio" }, { k: "usb", t: "USB" }, { k: "preset", t: "Preset" }, { k: "disk", t: "Disk" }]
-            UiChip {
-                required property var modelData
-                readonly property var part: panel.h[modelData.k] || {}
-                text: "● " + modelData.t + (part.detail ? ": " + part.detail : part.level === "off" ? ": rig off" : "")
-                hue: panel.levelHue(part.level)
-                bold: false
-                // a long detail elides; a short window keeps all four on one line
-                width: Math.min(implicitWidth, !parent ? implicitWidth : Ui.short ? (parent.width - 3 * Ui.gapS) / 4 : parent.width)
-            }
-        }
+        UiButton { text: "Clear the log"; action: true; visible: panel.events.length > 0; onClicked: health.clearEvents() }
     ]
 
     function hue(kind) {
         return kind === "cut" ? "red" : kind === "silence" ? "magenta" : kind === "drop" ? "orange" : kind === "usb" ? "yellow" : "cyan"
     }
-    function levelHue(level) {
-        return level === "bad" ? Ui.c.red : level === "warn" ? Ui.c.orange : level === "ok" ? Ui.c.green : Ui.c.dark_foreground
+    function icon(kind) {
+        return kind === "cut" ? "close" : kind === "silence" ? "mic" : kind === "drop" ? "bolt" : kind === "usb" ? "warn" : "sliders"
     }
 
     Rectangle {  // the doctor's verdict first: this log explains the past, the doctor names what to do now
-        readonly property var d: typeof doctor !== "undefined" ? doctor : null
-        readonly property color hue: !d ? Ui.c.green : d.level === "stop" ? Ui.c.red : d.level === "warn" ? Ui.c.orange : Ui.c.green
-        visible: !!d
+        id: verdict
+        readonly property string level: panel.doc ? panel.doc.level : "ok"
+        readonly property color hue: level === "stop" ? Ui.c.red : level === "warn" ? Ui.c.orange : Ui.c.green
+        visible: !!panel.doc
         Layout.fillWidth: true
-        implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapS
+        implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapM
         radius: Ui.radiusM
-        color: Qt.alpha(hue, 0.12)
-        border.width: Ui.line; border.color: hue
+        color: Qt.alpha(hue, 0.14)
         RowLayout {
             id: verdictRow
-            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
-            spacing: Ui.gapS
-            UiText {
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapM }
+            spacing: Ui.gapM
+            UiIcon { name: verdict.level === "ok" ? "check" : "warn"; size: Ui.headline; color: verdict.hue }
+            ColumnLayout {
                 Layout.fillWidth: true
-                role: "bodyLarge"; font.bold: true
-                text: parent.parent.d ? (parent.parent.d.level === "stop" ? "■ " : parent.parent.d.level === "warn" ? "▲ " : "● ") + parent.parent.d.headline : ""
-                color: parent.parent.hue
+                spacing: 0
+                UiText { Layout.fillWidth: true; role: Ui.short ? "bodyLarge" : "title"; font.bold: true; wrapMode: Text.WordWrap; maximumLineCount: 2
+                         text: panel.doc ? panel.doc.headline : ""; color: verdict.hue }
+                Repeater { model: Ui.short ? 0 : panel.troubles.length
+                           UiText { required property int index; Layout.fillWidth: true; color: Ui.c.light_foreground; text: panel.troubles[index] || "" } }
             }
-            UiButton { size: "s"; text: "OPEN THE DOCTOR"; tone: "accent"; onClicked: { parent.parent.d.setOpen(true); panel.close() } }
+            UiButton { text: "Open the doctor"; primary: verdict.level !== "ok"; tone: verdict.level === "ok" ? "neutral" : verdict.level === "stop" ? "bad" : "orange"
+                       onClicked: { panel.doc.setOpen(true); panel.close() } }
         }
     }
-    UiText {
-        Layout.fillWidth: true
-        visible: !Ui.short
-        role: "caption"
-        wrapMode: Text.WordWrap
-        maximumLineCount: Ui.narrow ? 4 : 2
-        text: "A drop is a click or crackle: the rig missed its deadline (an xrun). A cut is silence: the audio interface "
-              + "left USB or PipeWire lost it. Each one is logged with what was going on, from the system's own logs."
-    }
-    UiText {
+    ColumnLayout {  // an empty log is good news
         visible: panel.events.length === 0
         Layout.fillWidth: true
-        Layout.topMargin: Ui.gapXl
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        role: "bodyLarge"
-        color: Ui.c.dark_foreground
-        text: "Nothing logged: no drops or cuts since the log began."
+        Layout.topMargin: Ui.short ? 0 : Ui.gapXl
+        spacing: Ui.gapM
+        UiIcon { Layout.alignment: Qt.AlignHCenter; name: "check"; size: Ui.display; color: Ui.c.green }
+        UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "title"; text: "No drops or cuts" }
+        UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; role: "bodyLarge"
+                 text: "A click, a crackle or a silence shows up here with its likely cause." }
     }
+    Item { visible: panel.events.length === 0; Layout.fillHeight: true }
     UiList {
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -91,77 +76,45 @@ UiModal {
         delegate: Rectangle {
             id: row
             required property var modelData
-            readonly property string tone: panel.hue(modelData.kind)
+            readonly property color hue: Ui.tone(panel.hue(modelData.kind))
+            readonly property bool open: panel.opened !== "" && panel.opened === key
+            readonly property string key: modelData.id || modelData.when + modelData.title
+            readonly property bool more: modelData.clues.length > 1 || (modelData.parts || []).length > 0 || !!modelData.context
             width: ListView.view.width
             height: body.implicitHeight + 2 * Ui.gapM
             radius: Ui.radiusM
-            color: Ui.c.lighter_background
-            border.width: Ui.line
-            border.color: Qt.alpha(Ui.tone(tone), 0.5)
-
+            color: rowArea.containsMouse && more ? Ui.c.lighter_background : Ui.c.darker_background
+            MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; enabled: row.more; cursorShape: Qt.PointingHandCursor
+                        onClicked: panel.opened = row.open ? "" : row.key }
             RowLayout {
                 id: body
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapM }
                 spacing: Ui.gapM
-                ColumnLayout {  // when, and what kind: a column of its own with room
-                    visible: !Ui.narrow
-                    Layout.alignment: Qt.AlignTop
-                    Layout.preferredWidth: Ui.dp(130)
-                    Layout.maximumWidth: Ui.dp(130)
-                    spacing: Ui.gapXs
-                    UiChip { Layout.maximumWidth: parent.width; text: row.modelData.kind.toUpperCase(); tone: row.tone; filled: true; size: "s" }
-                    UiText { Layout.fillWidth: true; role: "body"; text: row.modelData.when }
-                    UiText { Layout.fillWidth: true; role: "caption"; text: row.modelData.ago + " ago" }
-                }
+                UiIcon { Layout.alignment: Qt.AlignTop; name: panel.icon(row.modelData.kind); size: Ui.title; color: row.hue }
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
                     spacing: Ui.gapXs
-                    RowLayout {  // a narrow window: kind and time on one line over the text
-                        visible: Ui.narrow
-                        Layout.fillWidth: true
-                        spacing: Ui.gapS
-                        UiChip { text: row.modelData.kind.toUpperCase(); tone: row.tone; filled: true; size: "s" }
-                        UiText { Layout.fillWidth: true; role: "caption"; text: row.modelData.when + "  ·  " + row.modelData.ago + " ago" }
-                    }
                     UiText {
                         Layout.fillWidth: true
                         role: "bodyLarge"
                         font.bold: true
                         color: Ui.c.bright_foreground
                         wrapMode: Text.WordWrap
-                        text: row.modelData.title + (row.modelData.count > 1 && row.modelData.kind !== "cut" ? "  ×" + row.modelData.count : "")
-                              + (row.modelData.length ? "  ·  " + row.modelData.length : "")
+                        text: row.modelData.title + (row.modelData.count > 1 && row.modelData.kind !== "cut" ? ", " + row.modelData.count + " times" : "")
+                              + (row.modelData.length ? " (" + row.modelData.length + ")" : "")
                     }
-                    Repeater {  // the likely cause first, then the other clues
-                        model: row.modelData.clues
-                        UiText {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            text: (index === 0 ? "Likely: " : "Also: ") + modelData
-                            color: index === 0 ? Ui.c.foreground : Ui.c.dark_foreground
-                        }
-                    }
-                    Repeater {  // the rest of an incident: a hub takes its devices with it
-                        model: row.modelData.parts
-                        UiText {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            role: "caption"
-                            wrapMode: Text.WordWrap
-                            text: "· " + modelData
-                        }
-                    }
-                    UiText {
-                        visible: !!row.modelData.context
-                        Layout.fillWidth: true
-                        role: "caption"
-                        wrapMode: Text.WordWrap
-                        text: row.modelData.context || ""
+                    UiText { Layout.fillWidth: true; visible: row.modelData.clues.length > 0; wrapMode: Text.WordWrap
+                             text: { const c = row.modelData.clues[0] || ""; return c.indexOf("no clear cause") === 0 ? "N" + c.slice(1) : c ? "Likely " + c : "" } }
+                    UiText { Layout.fillWidth: true; visible: Ui.narrow; text: row.modelData.when }
+                    Repeater {  // opened: the other clues, the devices a hub took with it, what was running
+                        model: !row.open ? [] : row.modelData.clues.slice(1).map(function (c) { return "Or " + c }).concat(row.modelData.parts || [])
+                                                   .concat(row.modelData.context ? [row.modelData.context] : [])
+                        UiText { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: modelData }
                     }
                 }
+                UiText { visible: !Ui.narrow; Layout.alignment: Qt.AlignTop; elide: Text.ElideNone; text: row.modelData.when }
+                UiIcon { Layout.alignment: Qt.AlignTop; opacity: row.more ? 1 : 0; name: row.open ? "arrow-up" : "arrow-down"; size: Ui.bodyLarge }
             }
         }
     }

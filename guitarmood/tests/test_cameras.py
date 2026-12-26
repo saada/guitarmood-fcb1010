@@ -159,3 +159,10 @@ def test_the_panel_adds_phones_and_usb_cameras_and_saves(tmp_path, monkeypatch, 
     cams.setField(1, "port", 9001)
     assert not cams.save() and cams.state["message"].startswith("Not saved")
     cams.close()
+
+
+def test_no_picture_is_said_in_plain_words():
+    from guitarmood.cameras_bridge import plain_why
+    assert plain_why("not plugged in") == "not plugged in"
+    assert plain_why("error opening input files: invalid data found when processing input") == "no picture: reconnect it, then wait a few seconds"
+    assert "port" in plain_why("srt://0.0.0.0:9001: address already in use")

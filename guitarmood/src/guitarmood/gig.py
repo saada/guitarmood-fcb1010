@@ -365,10 +365,24 @@ def _clean_artist(a):
     return a[:-8] if a.endswith(" - Topic") else a
 
 
+def _cover(record, row):
+    """The song's picture (a file URI, or ""): the one in its own file when it's been read out already (PIPELINE does),
+    else its preset's album when that's by the same artist. Nothing is fetched or extracted here."""
+    from . import covers
+    try:
+        if hit := covers.song_cover(record):
+            return hit.as_uri()
+        preset = (row or {}).get("preset") or ""
+        same = str((covers.albums().get(preset) or {}).get("artist", "")).lower() == str((row or {}).get("artist") or "-").lower()
+        return covers.uri_for(preset) if same else ""
+    except Exception:  # noqa: BLE001 - a drawn poster instead
+        return ""
+
+
 def songs(records=None, speed=100):
     """The songs GIG can play: every song in STUDIO with stems (a tab, its AUTO guess, or the guitar stem
     to make one from), named from rigs/songs.csv when it's there (else the file's tags), by title.
-    -> [{id, title, artist, inCsv, tuning, pitchSt, tab ("file" | "auto" | "none"), tabWords, seconds, backing, preset,
+    -> [{id, title, artist, inCsv, tuning, pitchSt, tab ("file" | "auto" | "none"), tabWords, seconds, backing, preset, cover,
          sections, best: {level: {score, stars}} at `speed` and the song's tab source}]."""
     notes, practice, studio, tabs = _repo()
     rec_dir = studio.RECORDS
@@ -405,7 +419,7 @@ def songs(records=None, speed=100):
                 "pitchSt": plan.get("shift") if plan and not plan.get("retune") else None,
                 "tabWords": {"file": "REAL TAB", "auto": "AUTO · GUESSED", "none": "NO TAB YET"}[source],
                 "seconds": round(float(m.get("duration") or 0)), "backing": backing,
-                "preset": (row or {}).get("preset", "")}
+                "preset": (row or {}).get("preset", ""), "cover": _cover(f, row)}
         if records is not None:
             card["best"] = {str(lv): {"score": r["score"], "scoreText": group(r["score"]), "stars": r["stars"]}
                             for lv, r in records.for_song(sid, speed, source).items()}

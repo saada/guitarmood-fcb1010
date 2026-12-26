@@ -24,8 +24,8 @@ Item {
     function hue(lv) {
         return lv === "stop" || lv === "bad" ? Ui.c.red : lv === "warn" ? Ui.c.orange : lv === "ok" ? Ui.c.green : Ui.c.dark_foreground
     }
-    function glyph(lv) { return lv === "ok" ? "✓" : lv === "warn" ? "!" : lv === "bad" || lv === "stop" ? "✕" : "–" }
-    function word(lv) { return lv === "stop" ? "STOPS THE SOUND" : lv === "warn" ? "WORTH A LOOK" : "ALL GOOD" }
+    function mark(lv) { return lv === "ok" ? "check" : lv === "warn" ? "warn" : lv === "bad" || lv === "stop" ? "close" : "minus" }
+    component Heading: UiText { Layout.fillWidth: true; Layout.topMargin: Ui.gapM; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground }
 
     implicitHeight: scroll.implicitHeight
 
@@ -39,36 +39,29 @@ Item {
             Layout.fillWidth: true
             implicitHeight: verdict.implicitHeight + 2 * Ui.gapL
             radius: Ui.radiusL
-            color: Qt.alpha(view.hue(view.level), 0.12)
-            border.width: Math.max(2, 2 * Ui.line)
-            border.color: view.hue(view.level)
+            color: Qt.alpha(view.hue(view.level), 0.16)
             ColumnLayout {
                 id: verdict
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Ui.gapL }
                 spacing: Ui.gapS
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: Ui.gapS
-                    UiText { role: "label"; text: "● " + view.word(view.level); color: view.hue(view.level) }
-                    UiText {
+                    spacing: Ui.gapM
+                    UiIcon { Layout.alignment: Qt.AlignTop; Layout.topMargin: headline.font.pixelSize * 0.18
+                             name: view.mark(view.level); size: headline.font.pixelSize; color: view.hue(view.level) }
+                    Text {  // the headline: stage type, wrapping rather than shrinking out of sight
+                        id: headline
+                        objectName: "doctorHeadline"
                         Layout.fillWidth: true
-                        role: "caption"
-                        horizontalAlignment: Text.AlignRight
-                        visible: !!view.d && view.d.since > 0
-                        text: view.d && view.d.since > 0 ? "for " + (view.d.since < 90 ? view.d.since + " s" : Math.round(view.d.since / 60) + " min") : ""
+                        text: view.d ? view.d.headline : "The doctor isn't running"
+                        font.family: Ui.font
+                        font.bold: true
+                        font.pixelSize: Math.round(Math.max(Ui.title, Math.min(Ui.stage, verdict.width / 17)))
+                        color: Ui.c.bright_foreground
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
                     }
-                }
-                Text {  // the headline: stage type, wrapping rather than shrinking out of sight
-                    objectName: "doctorHeadline"
-                    Layout.fillWidth: true
-                    text: view.d ? view.d.headline : "The doctor isn't running"
-                    font.family: Ui.font
-                    font.bold: true
-                    font.pixelSize: Math.round(Math.max(Ui.title, Math.min(Ui.stage, verdict.width / 15)))
-                    color: view.level === "ok" ? Ui.c.bright_foreground : view.hue(view.level)
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
                 }
                 UiText {
                     Layout.fillWidth: true
@@ -86,7 +79,7 @@ Item {
                     UiButton {
                         objectName: "doctorFix"
                         visible: !!view.d && view.d.action !== ""
-                        text: view.d ? (view.d.busy === view.d.action && view.d.busy ? "WORKING…" : view.d.actionLabel) : ""
+                        text: view.d ? (view.d.busy === view.d.action && view.d.busy ? "Working…" : Ui.calm(view.d.actionLabel)) : ""
                         size: "l"
                         primary: true
                         tone: view.level === "stop" ? "bad" : "accent"
@@ -95,7 +88,7 @@ Item {
                         onClicked: view.d.runFix(view.d.action)
                     }
                     UiButton {
-                        text: "CHECK AGAIN"
+                        text: "Check again"; icon: "restart"
                         size: "l"
                         width: Math.min(implicitWidth, parent.width)
                         onClicked: if (view.d) view.d.recheck()
@@ -108,13 +101,23 @@ Item {
                     tone: "info"
                     wrapMode: Text.WordWrap
                     maximumLineCount: 3
-                    text: view.d ? "→ " + view.d.said : ""
+                    text: view.d ? view.d.said : ""
                 }
             }
         }
 
         // ------------------------------------------------ the signal, guitar to headphones
-        UiText { Layout.fillWidth: true; Layout.topMargin: Ui.gapS; role: "label"; text: "THE SIGNAL, GUITAR TO HEADPHONES" }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { text: "The signal, guitar to headphones" }
+            UiText {  // the measured round trip, once the rig reports one (D97)
+                readonly property var ms: view.h && view.h.state ? view.h.state.latency_ms : null
+                Layout.topMargin: Ui.gapM
+                visible: typeof ms === "number" && isFinite(ms)
+                role: "body"
+                text: visible ? (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + " ms" : ""
+            }
+        }
         UiGrid {
             Layout.fillWidth: true
             minCell: 120
@@ -130,19 +133,18 @@ Item {
                     implicitHeight: cell.implicitHeight + 2 * Ui.gapS
                     radius: Ui.radiusM
                     color: modelData.level === "bad" ? Qt.alpha(Ui.c.red, 0.18) : Ui.c.lighter_background
-                    border.width: modelData.level === "bad" ? Math.max(2, 2 * Ui.line) : Ui.line
-                    border.color: modelData.level === "bad" ? Ui.c.red : Ui.c.selection
+                    FxEnter { order: index; from: "left" }  // the signal, stage after stage
                     ColumnLayout {
                         id: cell
                         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
                         spacing: 0
-                        UiText { Layout.fillWidth: true; role: "label"; text: (index > 0 ? "→ " : "") + modelData.stage }
-                        UiText {
+                        UiText { Layout.fillWidth: true; role: "body"; text: Ui.calm(modelData.stage) }
+                        RowLayout {
                             Layout.fillWidth: true
-                            role: "bodyLarge"
-                            font.bold: true
-                            text: view.glyph(modelData.level) + " " + modelData.words
-                            color: modelData.level === "off" ? Ui.c.dark_foreground : view.hue(modelData.level)
+                            spacing: Ui.gapXs
+                            UiIcon { name: view.mark(modelData.level); size: Ui.bodyLarge; color: view.hue(modelData.level) }
+                            UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; text: modelData.words
+                                     color: modelData.level === "off" ? Ui.c.foreground : Ui.c.bright_foreground }
                         }
                     }
                 }
@@ -150,13 +152,7 @@ Item {
         }
 
         // ------------------------------------------------ anything else worth a look
-        UiText {
-            Layout.fillWidth: true
-            Layout.topMargin: Ui.gapS
-            visible: view.findings.length > 1
-            role: "label"
-            text: "ALSO"
-        }
+        Heading { visible: view.findings.length > 1; text: "Also" }
         Repeater {
             model: view.findings.slice(1, 4)
             Rectangle {
@@ -166,8 +162,6 @@ Item {
                 implicitHeight: alsoRow.implicitHeight + 2 * Ui.gapS
                 radius: Ui.radiusM
                 color: Ui.c.lighter_background
-                border.width: Ui.line
-                border.color: Qt.alpha(view.hue(modelData.level), 0.6)
                 UiRow {
                     id: alsoRow
                     anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS }
@@ -176,12 +170,12 @@ Item {
                         Layout.fillWidth: true
                         spacing: 0
                         UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; wrapMode: Text.WordWrap; maximumLineCount: 2
-                                 text: view.glyph(also.modelData.level) + " " + also.modelData.headline; color: view.hue(also.modelData.level) }
-                        UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap; maximumLineCount: 3; text: also.modelData.fix }
+                                 text: also.modelData.headline; color: view.hue(also.modelData.level) }
+                        UiText { Layout.fillWidth: true; role: "body"; wrapMode: Text.WordWrap; maximumLineCount: 3; text: also.modelData.fix }
                     }
                     UiButton {
                         visible: also.modelData.action !== ""
-                        text: also.modelData.actionLabel
+                        text: Ui.calm(also.modelData.actionLabel)
                         size: "s"
                         enabled: !!view.d && view.d.busy === ""
                         Layout.maximumWidth: alsoRow.width
@@ -192,7 +186,7 @@ Item {
         }
 
         // ------------------------------------------------ what was checked
-        UiText { Layout.fillWidth: true; Layout.topMargin: Ui.gapS; role: "label"; text: "WHAT I CHECKED" }
+        Heading { text: "What I checked" }
         UiGrid {
             Layout.fillWidth: true
             minCell: 420
@@ -205,22 +199,16 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: Ui.gapS
-                    UiText {
-                        Layout.preferredWidth: Ui.dp(22)
-                        role: "bodyLarge"; font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: view.glyph(modelData.level)
-                        color: view.hue(modelData.level)
-                    }
+                    UiIcon { name: view.mark(modelData.level); size: Ui.bodyLarge; color: view.hue(modelData.level) }
                     UiText { Layout.preferredWidth: Ui.dp(Ui.narrow ? 130 : 190); Layout.maximumWidth: Layout.preferredWidth
-                             role: "body"; font.bold: true; text: modelData.name }
+                             role: "body"; color: Ui.c.bright_foreground; text: modelData.name }
                     UiText {
                         Layout.fillWidth: true
                         role: "body"
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
                         text: modelData.words
-                        color: modelData.level === "off" ? Ui.c.dark_foreground : Ui.c.foreground
+                        color: Ui.c.foreground
                     }
                 }
             }
@@ -229,17 +217,15 @@ Item {
         // ------------------------------------------------ the last drops and cuts
         RowLayout {
             Layout.fillWidth: true
-            Layout.topMargin: Ui.gapS
             visible: view.showDrops
             spacing: Ui.gapS
-            UiText { Layout.fillWidth: true; role: "label"; text: "LAST DROPS & CUTS" }
-            UiButton { size: "s"; text: "THE FULL LOG"; onClicked: view.openPanel("drops") }
+            Heading { text: "Last drops and cuts" }
+            UiButton { Layout.topMargin: Ui.gapM; size: "s"; text: "Open the log"; onClicked: view.openPanel("drops") }
         }
         UiText {
             Layout.fillWidth: true
             visible: view.showDrops && view.events.length === 0
             role: "body"
-            color: Ui.c.dark_foreground
             text: "Nothing logged."
         }
         Repeater {
@@ -248,9 +234,9 @@ Item {
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: Ui.gapS
-                UiChip { text: modelData.kind.toUpperCase(); size: "s"; filled: true
+                UiChip { text: Ui.calm(modelData.kind.toUpperCase()); size: "s"; filled: true
                          tone: modelData.kind === "cut" ? "red" : modelData.kind === "silence" ? "magenta" : modelData.kind === "drop" ? "orange" : "yellow" }
-                UiText { Layout.fillWidth: true; role: "body"; text: modelData.title + (modelData.clues.length ? " · " + modelData.clues[0] : "") }
+                UiText { Layout.fillWidth: true; role: "body"; text: modelData.title + (modelData.clues.length ? ", " + modelData.clues[0] : "") }
                 UiText { role: "caption"; text: modelData.ago + " ago" }
             }
         }

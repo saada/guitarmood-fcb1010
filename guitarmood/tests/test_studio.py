@@ -464,3 +464,27 @@ def test_a_grid_that_lands_after_the_song_changed_is_dropped(home, qapp, monkeyp
     gates["b"].set()
     spin(qapp, lambda: st.grid["state"] == "ready")
     assert st.grid["beats"] == [[2.0, True]]
+
+
+@pytest.mark.parametrize("guitar_only", [True, False])
+def test_a_waveform_that_cannot_be_read_is_said_in_a_sentence(home, qapp, monkeypatch, guitar_only):
+    """D119: the panel used to show ffmpeg's command line, and to keep on "reading the waveform"."""
+    import os
+    from guitarmood import studio_bridge
+    tone(studio.RECORDS / "song.flac", 2.0, title="Song")
+
+    def peaks(record, guitar=None, **kw):
+        if guitar == os.devnull and guitar_only:
+            return {"duration": 2.0, "rate": 20, "peaks": [9, 9], "guitar": []}
+        raise RuntimeError("Command '['ffmpeg', '-i', 'guitar.flac']' returned non-zero exit status 1")
+    monkeypatch.setattr(studio_bridge.studio, "peaks", peaks)
+    monkeypatch.setattr(studio_bridge.practice, "measure", lambda *a: (-14.0, -1.0))
+    st = studio_bridge.Studio()
+    st.open()
+    spin(qapp, lambda: st.wave.get("peaks") or st.wave.get("error"))
+    st.close()
+    if guitar_only:
+        assert st.wave["peaks"] == [9, 9] and st.message == studio_bridge.NO_GUITAR_WAVE
+    else:
+        assert st.wave["error"] == studio_bridge.NO_WAVE
+    assert "ffmpeg" not in st.message + st.wave.get("error", "")

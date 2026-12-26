@@ -120,7 +120,7 @@ def check_section(s=None, error=""):
 
 def check_rig(live, take=None, plan_running=False):
     if not live:
-        return check("rig", "Rig", FAIL, "The rig isn't running", "GuitarMood starts it: wait for LIVE, or reopen GuitarMood")
+        return check("rig", "Rig", FAIL, "The rig isn't running", "GuitarMood starts it: wait a moment, or reopen GuitarMood")
     if take and take.get("state") in ("recording", "stopping"):
         return check("rig", "Rig", FAIL, f"Take {take.get('n')} is recording", "Let it end, or SW4 stops it")
     if take and take.get("state") == "pending":
@@ -178,10 +178,10 @@ def check_disk(free_bytes, seconds, specs, takes=TAKES):
 
 def camera_fix(spec, why=""):
     if spec.get("kind") == "srt":
-        return f"On the {spec.get('name', 'phone')} phone: open Moblin and start streaming (port {spec.get('port')}), then CHECK AGAIN"
+        return f"On the {spec.get('name', 'phone')} phone: open Moblin and start streaming (port {spec.get('port')}), then check again"
     if "busy" in why:
-        return "Close what's using it (the CAMERAS panel, OBS), then CHECK AGAIN"
-    return "Plug it in (and its USB hub), then CHECK AGAIN; CAMERAS sets it up"
+        return "Close what's using it (the Cameras page, OBS), then check again"
+    return "Plug it in (and its USB hub), then check again; set it up in Cameras"
 
 
 def check_camera(spec, shot, ref=None):
@@ -211,7 +211,7 @@ def check_camera(spec, shot, ref=None):
 
 def check_no_cameras():
     return check("cameras", "Cameras", FAIL, "No cameras set up: a Short needs a picture",
-                 "SHORTS → CAMERAS: add the phones and the BRIO")
+                 "In Cameras, add the phones and the BRIO")
 
 
 def framing_change(a, b):

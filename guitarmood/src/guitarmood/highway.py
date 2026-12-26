@@ -114,6 +114,40 @@ def chords(notes):
     return [by[k] for k in sorted(by)]
 
 
+SHAPES = {(0, 7): "5", (0, 4, 7): "", (0, 3, 7): "m", (0, 4, 7, 10): "7", (0, 3, 7, 10): "m7", (0, 4, 7, 11): "maj7",
+          (0, 2, 7): "sus2", (0, 5, 7): "sus4", (0, 3, 6): "dim", (0, 4, 8): "aug"}
+
+
+def chord_name(midis):
+    """An attack's chord by its pitches, the lowest as its root ("A5", "Em"); "" when it isn't one of SHAPES, so
+    a name is never a guess (an inversion or a two-note third stays unnamed)."""
+    if not midis or any(m is None for m in midis):
+        return ""
+    root = min(midis) % 12
+    kind = SHAPES.get(tuple(sorted({(m - min(midis)) % 12 for m in midis})))
+    return "" if kind is None else NAMES[root] + kind
+
+
+def named(chs, notes, midi, bars=(), quiet_s=4.0):
+    """`chords()` with what the view announces: name, fresh (another chord than the one before it, or the first
+    after quiet_s), onBar (it starts a bar, where the bar's number is) and clear (seconds to the next fresh one). midi: the open strings, string 1 first."""
+    by, out, last, last_t = {}, [], None, -1e9
+    for g in notes:
+        if g["ch"] >= 0 and 0 < g["s"] <= len(midi) and midi[g["s"] - 1] is not None:
+            by.setdefault(g["ch"], []).append(midi[g["s"] - 1] + g["f"])
+    for c, k in zip(chs, sorted({g["ch"] for g in notes if g["ch"] >= 0})):
+        name = chord_name(by.get(k) or [])
+        out.append({**c, "name": name, "fresh": bool(name) and (name != last or c["t"] - last_t > quiet_s),
+                    "onBar": any(-0.05 < c["t"] - b < 0.12 for b in bars)})
+        last, last_t = name, c["t"]
+    nxt = 1e9
+    for c in reversed(out):  # clear: how long until the next name shown, so two never meet
+        c["clear"] = round(nxt - c["t"], 3)
+        if c["fresh"]:
+            nxt = c["t"]
+    return out
+
+
 def hand_spans(notes, wide=WIDE, min_s=0.0):
     """Where the fretting hand sits: runs of fretted notes that fit a box `wide` frets across (an open
     string fits any box). -> [{t0, t1, lo, hi}] in time order; t1 is the next box's start (or the

@@ -101,7 +101,7 @@ def test_a_camera_must_answer_and_dim_or_moved_only_warns():
     fine = filming.check_camera(brio, {"ok": True, "thumb": "/t.jpg", "luma": 130.0, "gray": half}, ref=half)
     assert fine["level"] == "ok" and "framed as the last keeper" in fine["detail"] and fine["thumb"] == "/t.jpg"
     none = filming.check_no_cameras()
-    assert none["level"] == "fail" and "CAMERAS" in none["fix"]
+    assert none["level"] == "fail" and "Cameras" in none["fix"]
 
 
 def test_framing_change_ignores_the_light_but_not_a_move():

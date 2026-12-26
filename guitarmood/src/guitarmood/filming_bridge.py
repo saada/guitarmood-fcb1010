@@ -281,7 +281,7 @@ class FilmIt(QObject):
         specs = r.get("specs") or []
         if r.get("specs_error"):
             checks.append(filming.check("cameras", "Cameras", filming.FAIL, f"angles.json: {r['specs_error']}",
-                                        "SHORTS → CAMERAS: save the cameras again"))
+                                        "Film, Cameras: save the cameras again"))
         elif not specs:
             checks.append(filming.check_no_cameras())
         for spec in specs:

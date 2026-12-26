@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// SHORT: one Take's Short before it leaves the laptop (experiments D77). The Short (WATCH plays it
+// SHORT: one Take's Short before it leaves the laptop (experiments D77). The Short (its picture plays it
 // in a window, like TAKES), its shots, qc.py's verdict with a plain fix for each problem, the
 // title, description and tags it goes up with (editable), and UPLOAD, always private. A Short that
 // failed QC, or wasn't checked for its last render, asks "upload anyway?" first. Nothing goes public
@@ -11,9 +11,9 @@ import QtQuick.Layouts
 // question above it. The 9:16 Short on the left is as tall as the body allows (a third of the card's
 // width at most); the verdict and the checks, shots and words scroll beside it.
 //
-// THE CUT (D101): HOOK FIRST (opens on the Take's best 1-2 s, loops) or STRAIGHT, the tab on or off,
-// and THREE CUTS for title tests; each renders again. A check whose fix is a render setting gets
-// its one-tap button (TRY ANOTHER HOOK, RENDER HOOK-FIRST, RENDER WITHOUT THE TAB).
+// The cut (D101): Hook first (opens on the Take's best 1-2 s, loops) or Straight, the tab on or off,
+// and Three cuts for title tests; each renders again. A check whose fix is a render setting gets
+// its one-tap button (Try another hook, Render hook-first, Render without the tab).
 UiModal {
     id: sp
     objectName: "shortPreview"
@@ -39,22 +39,22 @@ UiModal {
     readonly property string verdictText: {
         if (rendering) return job.state === "paused" ? "Render paused while the rig plays"
                             : job.state === "waiting" ? "Render queued: it runs when you're done for today"
-                            : "Rendering " + Math.round(job.progress * 100) + " %" + (job.note ? " · " + job.note : "")
-        if (job && job.state === "failed" && !s.short) return "Render failed: " + (job.error || job.note || "see TAKES")
-        if (!s.short) return "No Short yet: RENDER makes it"
+                            : "Rendering " + Math.round(job.progress * 100) + " %"
+        if (job && job.state === "failed" && !s.short) return "Render failed: " + (job.error || job.note || "see Takes")
+        if (!s.short) return "No Short yet"
         if (s.checking) return "Checking the Short…"
         if (!q) return "Not checked yet"
         if (q.stale) return "Checked before the last render: check it again"
         if (!q.ok) return q.problems.length + " problem" + (q.problems.length === 1 ? "" : "s") + ": fix " + (q.problems.length === 1 ? "it" : "them") + ", or upload anyway"
-        if (q.warnings.length) return "Ready to upload · " + q.warnings.length + " thing" + (q.warnings.length === 1 ? "" : "s") + " to look at"
+        if (q.warnings.length) return "Ready to upload, with " + q.warnings.length + " thing" + (q.warnings.length === 1 ? "" : "s") + " to look at"
         return "Ready to upload: all " + q.passed + " checks passed"
     }
-    readonly property color verdictHue: rendering || s.checking || !s.short ? Ui.c.cyan : !q || q.stale ? Ui.c.dark_foreground
+    readonly property color verdictHue: rendering || s.checking || !s.short ? Ui.c.cyan : !q || q.stale ? Ui.c.foreground
                                         : !q.ok ? Ui.c.red : q.warnings.length ? Ui.c.yellow : Ui.c.green
     readonly property var shownChecks: !q ? [] : q.checks.filter(x => showAll || x.level !== "ok")
 
-    title: "SHORT"
-    subtitle: "Take " + (s.take || "") + " · " + (s.name || "")
+    title: "Your Short"
+    subtitle: "Take " + (s.take || "") + " of " + (s.name || "")
     accent: Ui.c.red
     maxWidth: 1300
     scrollBody: false
@@ -65,29 +65,34 @@ UiModal {
     footerText: s.youtube ? "Uploaded, private: " + s.youtube.url + ". Make it public in the YouTube app when you're happy with it."
               : st.message ? st.message
               : s.uploading ? s.uploading
-              : needsSetup ? "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you press UPLOAD."
-              : "Nothing leaves this laptop until you press UPLOAD. It always goes up private."
+              : needsSetup ? "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you press Upload."
+              : "Nothing leaves this laptop until you press Upload. It always goes up private."
     footerTone: s.youtube ? "good" : confirming ? "bad" : ""
-    footerRole: confirming ? "body" : "caption"
+    footerRole: "body"
     footerInline: !confirming  // "upload anyway?" gets the whole width
     actions: [
         // D104: a render waits for the rig to close: stop it here, GuitarMood stays to finish it (session_bridge.py)
         UiButton { visible: sp.rendering && sp.job.state !== "running" && !!session && session.state.phase === "idle"; action: true
-                   text: "DONE FOR TODAY"; hint: "SW10 ×3"; tone: "green"; primary: true; onClicked: session.done("button") },
-        UiButton { visible: !sp.s.youtube && !sp.confirming && (!sp.yt || sp.yt.signed_in); action: true
-                   text: sp.s.uploading ? "UPLOADING…" : "UPLOAD · PRIVATE"; tone: "bad"; primary: true
+                   text: "Done for today"; hint: "SW10 ×3"; tone: "green"; primary: true; onClicked: session.done("button") },
+        UiButton { visible: !sp.s.youtube && !sp.confirming && !sp.rendering && (!sp.yt || sp.yt.signed_in); action: true
+                   text: sp.s.uploading ? "Uploading…" : "Upload (private)"; tone: "bad"; primary: true
                    enabled: !!sp.s.short && !sp.s.uploading && !sp.rendering && !!sp.yt && sp.yt.signed_in && !sp.s.meta_error
                    onClicked: takes.upload(sp.s.dir, false) },
         UiButton { visible: !sp.s.youtube && !sp.confirming && !!sp.yt && !sp.yt.signed_in && !!sp.yt.client_secret; action: true
-                   text: sp.st.busy && sp.st.busy.youtube ? "SIGNING IN…" : "SIGN IN TO YOUTUBE"; tone: "bad"; primary: true
+                   text: sp.st.busy && sp.st.busy.youtube ? "Signing in…" : "Sign in to YouTube"; tone: "bad"; primary: true
                    onClicked: takes.signIn() },
-        UiButton { visible: sp.confirming; action: true; text: "UPLOAD ANYWAY · PRIVATE"; tone: "bad"; primary: true
+        UiButton { visible: sp.confirming; action: true; text: "Upload anyway (private)"; tone: "bad"; primary: true
                    onClicked: takes.upload(sp.s.dir, true) },
-        UiButton { visible: sp.confirming; action: true; text: "CANCEL"; onClicked: takes.cancelUpload() },
-        UiButton { visible: !!sp.s.youtube; action: true; text: "OPEN ON YOUTUBE"; tone: "bad"; primary: true
+        UiButton { visible: sp.confirming; action: true; text: "Cancel"; onClicked: takes.cancelUpload() },
+        UiButton { visible: !!sp.s.youtube; action: true; text: "Open on YouTube"; tone: "bad"; primary: true
                    onClicked: Qt.openUrlExternally(sp.s.youtube.url) }
     ]
 
+    function plain(caps) {  // qc.py's button words are capitals: here a sentence
+        const s = String(caps).toLowerCase()
+        return s.charAt(0).toUpperCase() + s.slice(1)
+    }
+    component Head: UiText { role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground; Layout.topMargin: Ui.gapM }
     component Field: Rectangle {
         id: field
         property alias input: inp
@@ -96,9 +101,7 @@ UiModal {
         Layout.fillWidth: true
         implicitHeight: Math.max(Ui.touch, inp.implicitHeight + 2 * Ui.gapS)
         radius: Ui.radiusS
-        color: Ui.c.darker_background
-        border.width: Ui.line
-        border.color: inp.activeFocus ? Ui.c.red : Ui.c.selection
+        color: inp.activeFocus ? Ui.c.selection : Ui.c.darker_background
         TextInput {
             id: inp
             anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
@@ -115,7 +118,7 @@ UiModal {
         Layout.fillWidth: true
         Layout.fillHeight: true
         spacing: Ui.gapL
-        readonly property real thumbH: Math.max(Ui.dp(140), Math.min(Ui.dp(620), sp.scroller.height - watch.implicitHeight - Ui.gapS,
+        readonly property real thumbH: Math.max(Ui.dp(140), Math.min(Ui.dp(620), sp.scroller.height,
                                                                       sp.card.width * 0.34 * 16 / 9))
 
         // ------------------------------------------------ the Short
@@ -131,24 +134,19 @@ UiModal {
                 color: "black"
                 clip: true
                 Image { anchors.fill: parent; source: sp.s.thumb || ""; fillMode: Image.PreserveAspectCrop; cache: false; visible: status === Image.Ready }
-                UiText { anchors.centerIn: parent; visible: !sp.s.thumb; elide: Text.ElideNone; text: sp.rendering ? "rendering…" : "9:16"; color: Ui.c.muted }
-                Rectangle {  // ▶ plays the Short in a window, its sound in the headphones
+                UiIcon { anchors.centerIn: parent; visible: !sp.s.thumb; name: "camera"; size: Ui.display; color: Ui.c.foreground }
+                Rectangle {  // plays the Short in a window, its sound in the headphones
                     visible: !!sp.s.short
                     anchors.centerIn: parent
                     width: Math.max(Ui.touchLarge, Ui.dp(64)); height: width; radius: width / 2
-                    color: Qt.alpha("black", playArea.containsMouse ? 0.7 : 0.5)
-                    border.width: 2 * Ui.line; border.color: "white"
-                    Text { anchors.centerIn: parent; text: sp.st.playing === sp.s.dir ? "■" : "▶"; color: "white"
-                           font { pixelSize: Ui.title * 1.3 } }
-                    MouseArea { id: playArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    readonly property bool on: sp.st.playing === sp.s.dir
+                    color: on ? Ui.c.cyan : Qt.rgba(0, 0, 0, 0.6)
+                    scale: playArea.pressed ? 0.92 : playArea.containsMouse ? 1.08 : 1
+                    Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.tap; easing.type: Fx.out } }
+                    UiIcon { anchors.centerIn: parent; size: parent.width * 0.5; name: parent.on ? "stop" : "play"; color: parent.on ? Ui.c.darker_background : "white" }
+                    MouseArea { id: playArea; objectName: "shortPlay"; Accessible.role: Accessible.Button; Accessible.name: parent.on ? "Stop" : "Watch the Short"; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: sp.st.playing === sp.s.dir ? takes.stop() : takes.watch(sp.s.dir) }
                 }
-            }
-            UiButton {
-                id: watch
-                Layout.fillWidth: true
-                text: sp.st.playing === sp.s.dir ? "■ STOP" : "▶ WATCH"; tone: "cyan"; primary: true
-                enabled: !!sp.s.short; onClicked: sp.st.playing === sp.s.dir ? takes.stop() : takes.watch(sp.s.dir)
             }
         }
 
@@ -160,21 +158,22 @@ UiModal {
 
             Rectangle {  // the verdict
                 Layout.fillWidth: true
-                implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapS
+                implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapM
                 radius: Ui.radiusM
                 color: Qt.alpha(sp.verdictHue, 0.14)
-                border.width: Ui.line; border.color: sp.verdictHue
                 RowLayout {
                     id: verdictRow
                     anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapS }
                     spacing: Ui.gapS
-                    UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; wrapMode: Text.WordWrap; maximumLineCount: 3
+                    UiIcon { size: Ui.headline; color: sp.verdictHue
+                             name: sp.rendering || sp.s.checking || !sp.s.short ? "clock" : !sp.q || sp.q.stale || !sp.q.ok || sp.q.warnings.length ? "warn" : "check" }
+                    UiText { Layout.fillWidth: true; role: "title"; wrapMode: Text.WordWrap; maximumLineCount: 3
                              text: sp.verdictText; color: Ui.c.bright_foreground }
                     UiButton { visible: !!sp.s.short && !sp.rendering; size: "s"
-                               text: sp.s.checking ? "CHECKING…" : sp.q && !sp.q.stale ? "CHECK AGAIN" : "CHECK"
-                               tone: "cyan"; primary: !sp.q || sp.q.stale; enabled: !sp.s.checking; onClicked: takes.recheck(sp.s.dir) }
+                               text: sp.s.checking ? "Checking…" : sp.q && !sp.q.stale ? "Check again" : "Check"
+                               tone: "cyan"; enabled: !sp.s.checking; onClicked: takes.recheck(sp.s.dir) }
                     UiButton { visible: !sp.rendering && (!sp.s.short || (sp.job && sp.job.state === "failed")); size: "s"
-                               text: "RENDER"; tone: "magic"; primary: true; onClicked: takes.renderShort(sp.s.dir) }
+                               text: "Render it"; tone: "magic"; primary: true; onClicked: takes.renderShort(sp.s.dir) }
                 }
                 Rectangle {
                     visible: sp.rendering && sp.job.state === "running"
@@ -193,47 +192,40 @@ UiModal {
 
                 // the checks: problems and warnings, each with its fix; the passed ones on request
                 Repeater {
-                    model: sp.shownChecks
+                    model: sp.shownChecks.length
                     Rectangle {
-                        required property var modelData
-                        readonly property var k: modelData
+                        required property int index
+                        readonly property var k: sp.shownChecks[index] || ({ level: "ok", label: "", detail: "", fix: "" })
                         Layout.fillWidth: true
                         implicitHeight: checkCol.implicitHeight + 2 * Ui.gapS
                         radius: Ui.radiusS
                         color: Ui.c.darker_background
-                        border.width: Ui.line
-                        border.color: k.level === "ok" ? Ui.c.selection : Qt.alpha(sp.hueOf(k.level), 0.7)
-                        Rectangle { x: 0; width: Math.max(3, Ui.dp(4)); height: parent.height; radius: width / 2; color: sp.hueOf(k.level) }
                         ColumnLayout {
                             id: checkCol
-                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM + Ui.gapXs; rightMargin: Ui.gapS }
+                            readonly property real indent: Ui.bodyLarge * 1.2 + Ui.gapS  // under the words, past the icon
+                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapS }
                             spacing: Ui.gapXs
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: Ui.gapS
-                                UiText { Layout.alignment: Qt.AlignTop; elide: Text.ElideNone; font.bold: true; tone: sp.toneOf(k.level)
-                                         text: k.level === "fail" ? "✕" : k.level === "warn" ? "!" : "✓" }
+                                UiIcon { Layout.alignment: Qt.AlignTop; size: Ui.bodyLarge * 1.2; color: sp.hueOf(k.level)
+                                         name: k.level === "fail" ? "close" : k.level === "warn" ? "warn" : "check" }
                                 UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Ui.c.bright_foreground; font.bold: k.level !== "ok"
                                          text: k.label + (k.detail ? ": " + k.detail : "") }
                             }
-                            UiRow {
-                                visible: k.level !== "ok" && !!k.fix
-                                Layout.fillWidth: true
-                                stackBelow: Ui.dp(560)
-                                columnSpacing: Ui.gapS
-                                rowSpacing: Ui.gapXs
-                                UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap; text: "→ " + k.fix }
-                                UiButton { visible: k.fix_kind === "render"; size: "s"; text: "RENDER AGAIN"; tone: "magic"; enabled: !sp.rendering
-                                           Layout.maximumWidth: checkCol.width
-                                           onClicked: takes.renderShort(sp.s.dir) }
-                                UiButton { visible: k.fix_kind === "render_with" && !!k.set; size: "s"
-                                           text: k.button || "RENDER AGAIN"; tone: "magic"; enabled: !sp.rendering
-                                           Layout.maximumWidth: checkCol.width
-                                           onClicked: takes.renderWith(sp.s.dir, k.set) }
-                                UiButton { visible: k.fix_kind === "render_without" && !!k.angle; size: "s"
-                                           text: "RENDER WITHOUT " + String(k.angle).toUpperCase(); tone: "magic"; enabled: !sp.rendering
-                                           Layout.maximumWidth: checkCol.width
-                                           onClicked: takes.renderWithout(sp.s.dir, k.angle, true) }
+                            // its fix: one press where a render setting does it, else what to do
+                            UiText { visible: k.level !== "ok" && !!k.fix && !fixButton.visible; Layout.fillWidth: true; Layout.leftMargin: checkCol.indent
+                                     wrapMode: Text.WordWrap; text: k.fix || "" }
+                            UiButton {
+                                id: fixButton
+                                visible: k.level !== "ok" && (k.fix_kind === "render" || k.fix_kind === "render_with" && !!k.set || k.fix_kind === "render_without" && !!k.angle)
+                                Layout.leftMargin: checkCol.indent
+                                Layout.maximumWidth: checkCol.width - checkCol.indent
+                                size: "s"; tone: "magic"; enabled: !sp.rendering
+                                text: k.fix_kind === "render_without" ? "Render without " + k.angle
+                                      : k.fix_kind === "render_with" && k.button ? sp.plain(k.button) : "Render again"
+                                onClicked: k.fix_kind === "render_without" ? takes.renderWithout(sp.s.dir, k.angle, true)
+                                           : k.fix_kind === "render_with" ? takes.renderWith(sp.s.dir, k.set) : takes.renderShort(sp.s.dir)
                             }
                         }
                     }
@@ -241,8 +233,8 @@ UiModal {
                 UiButton {  // the rest passed: say so, show them on request
                     visible: !!sp.q && sp.q.passed > 0
                     Layout.maximumWidth: parent.width
-                    size: "s"; tone: "good"
-                    text: sp.showAll ? "▴ hide the checks that passed" : "✓ " + (sp.q ? sp.q.passed : 0) + " checks passed (show them)"
+                    size: "s"
+                    text: sp.showAll ? "Hide the checks that passed" : "Show the " + (sp.q ? sp.q.passed : 0) + " checks that passed"
                     onClicked: sp.showAll = !sp.showAll
                 }
                 Flow {  // Angles left out by an earlier "render without": put them back
@@ -251,35 +243,33 @@ UiModal {
                     spacing: Ui.gapS
                     Repeater {
                         model: sp.s.skip || []
-                        UiButton { required property var modelData; size: "s"; text: "PUT " + String(modelData).toUpperCase() + " BACK"; tone: "magic"
+                        UiButton { required property var modelData; size: "s"; text: "Put " + modelData + " back"; tone: "magic"
                                    enabled: !sp.rendering; onClicked: takes.renderWithout(sp.s.dir, modelData, false) }
                     }
                 }
 
                 // the cut: hook first or straight, the tab, the three test cuts (D101)
-                UiText { role: "label"; text: "THE CUT"; Layout.topMargin: Ui.gapXs }
+                Head { text: "The cut" }
                 Flow {
                     objectName: "shortCutOptions"
                     Layout.fillWidth: true
                     spacing: Ui.gapS
-                    UiButton { size: "s"; text: "HOOK FIRST"; tone: "magic"; primary: sp.opt.cut === "hook"
+                    UiButton { size: "s"; text: "Hook first"; tone: "magic"; checked: sp.opt.cut === "hook"
                                enabled: !sp.rendering; onClicked: if (sp.opt.cut !== "hook") sp.rerender({cut: "hook", hook_rank: 0}) }
-                    UiButton { size: "s"; text: "STRAIGHT"; tone: "magic"; primary: sp.opt.cut === "plain"
+                    UiButton { size: "s"; text: "Straight"; tone: "magic"; checked: sp.opt.cut === "plain"
                                enabled: !sp.rendering; onClicked: if (sp.opt.cut !== "plain") sp.rerender({cut: "plain"}) }
-                    UiButton { size: "s"; text: sp.opt.tab ? "TAB · ON" : "TAB · OFF"; tone: "cyan"; primary: !!sp.opt.tab
+                    UiButton { size: "s"; text: "Tab on screen"; tone: "cyan"; checked: !!sp.opt.tab
                                enabled: !sp.rendering; onClicked: sp.rerender({tab: sp.opt.tab ? "off" : "auto"}) }
-                    UiButton { size: "s"; text: sp.opt.cuts ? "THREE CUTS · ON" : "THREE CUTS"; tone: "cyan"; primary: !!sp.opt.cuts
+                    UiButton { size: "s"; text: "Three cuts"; tone: "cyan"; checked: !!sp.opt.cuts
                                enabled: !sp.rendering; onClicked: sp.rerender({cuts: !sp.opt.cuts}) }
                 }
                 UiText {
                     visible: !!sp.cutInfo.kind
-                    Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
-                    text: (sp.cutInfo.kind === "hook" ? "Opens on the hook (" + sp.cutInfo.hook + " of the Section), then plays it and loops"
-                                                      : "Straight: the Section from its first note to its end")
-                          + (sp.cutInfo.tab ? " · tab on screen" : "")
-                          + (sp.cutInfo.encoder === "vaapi" ? " · encoded on the GPU" : sp.cutInfo.encoder ? " · encoded on the CPU" : "")
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                    text: (sp.cutInfo.kind === "hook" ? "This one opens on the hook (" + sp.cutInfo.hook + " of the Section), then plays it and loops."
+                                                      : "This one plays the Section from its first note to its end.")
                 }
-                UiText { visible: !!sp.s.test_cuts && sp.s.test_cuts.cuts.length > 0; role: "label"; text: "TEST CUTS"; Layout.topMargin: Ui.gapXs }
+                Head { visible: !!sp.s.test_cuts && sp.s.test_cuts.cuts.length > 0; text: "Test cuts" }
                 Flow {
                     visible: !!sp.s.test_cuts && sp.s.test_cuts.cuts.length > 0
                     Layout.fillWidth: true
@@ -292,22 +282,22 @@ UiModal {
                             Rectangle {
                                 width: Ui.dp(64); height: Math.round(width * 16 / 9); radius: Ui.radiusS * 0.6; color: "black"; clip: true
                                 Image { anchors.fill: parent; source: modelData.thumb; fillMode: Image.PreserveAspectCrop; cache: false }
-                                Text { anchors.centerIn: parent; text: sp.st.playing === modelData.file ? "■" : "▶"; color: "white"; font.pixelSize: Ui.body }
+                                UiIcon { anchors.centerIn: parent; name: sp.st.playing === modelData.file ? "stop" : "play"; color: "white"; size: Ui.title }
                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                             onClicked: sp.st.playing === modelData.file ? takes.stop() : takes.watchFile(modelData.file) }
                             }
-                            UiText { width: Ui.dp(64); role: "caption"; text: modelData.name; color: Ui.c.cyan; font.bold: true }
+                            UiText { width: Ui.dp(64); role: "caption"; text: modelData.name; color: Ui.c.foreground }
                         }
                     }
                 }
                 Repeater {
                     model: sp.s.test_cuts ? sp.s.test_cuts.titles : []
                     UiText { required property var modelData; required property int index
-                             Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap; text: "Title " + (index + 1) + ": " + modelData }
+                             Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Title " + (index + 1) + ": " + modelData }
                 }
 
                 // the shots, as the edit cut them
-                UiText { visible: (sp.s.shots || []).length > 0; role: "label"; text: "SHOTS"; Layout.topMargin: Ui.gapXs }
+                Head { visible: (sp.s.shots || []).length > 0; text: "Shots" }
                 Flow {
                     visible: (sp.s.shots || []).length > 0
                     Layout.fillWidth: true
@@ -321,23 +311,21 @@ UiModal {
                                 width: Ui.dp(50); height: Math.round(width * 16 / 9); radius: Ui.radiusS * 0.6; color: "black"; clip: true
                                 Image { anchors.fill: parent; source: modelData.frame; fillMode: Image.PreserveAspectCrop; cache: false }
                             }
-                            UiText { width: Ui.dp(50); role: "caption"; text: sp.clock(modelData.start) }
-                            UiText { width: Ui.dp(50); role: "caption"; text: modelData.angle; color: Ui.c.cyan; font.bold: true }
+                            UiText { width: Ui.dp(50); role: "caption"; color: Ui.c.foreground; text: sp.clock(modelData.start) }
+                            UiText { width: Ui.dp(50); role: "caption"; text: modelData.angle; color: Ui.c.foreground }
                         }
                     }
                 }
 
                 // what it goes up with
-                UiText { role: "label"; text: "TITLE"; Layout.topMargin: Ui.gapS }
+                Head { text: "Title" }
                 Field { id: titleBox; key: "title"; value: sp.s.meta ? sp.s.meta.title : "" }
-                UiText { role: "label"; text: "DESCRIPTION" }
+                Head { text: "Description" }
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: Math.max(Ui.dp(64), descEdit.contentHeight + 2 * Ui.gapS)
                     radius: Ui.radiusS
-                    color: Ui.c.darker_background
-                    border.width: Ui.line
-                    border.color: descEdit.activeFocus ? Ui.c.red : Ui.c.selection
+                    color: descEdit.activeFocus ? Ui.c.selection : Ui.c.darker_background
                     TextEdit {
                         id: descEdit
                         anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapM; topMargin: Ui.gapS; bottomMargin: Ui.gapS }
@@ -347,15 +335,15 @@ UiModal {
                         onActiveFocusChanged: if (!activeFocus) takes.setMeta("description", text)
                     }
                 }
-                UiText { role: "label"; text: "TAGS (COMMAS BETWEEN)" }
+                Head { text: "Tags, with commas between" }
                 Field { id: tagsBox; key: "tags"; value: sp.s.meta ? sp.s.meta.tags : "" }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Ui.gapS
-                    UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
-                             text: sp.s.meta_error ? sp.s.meta_error + (sp.s.meta && !sp.s.meta.title ? " (or type a title above)" : "") : sp.s.edited ? "Your words (the song's tags filled them first)." : "Filled from the song's tags; edit anything."
+                    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                             text: sp.s.meta_error ? sp.s.meta_error + (sp.s.meta && !sp.s.meta.title ? " (or type a title above)" : "") : sp.s.edited ? "" : "Filled from the song's tags. Edit anything."
                              tone: sp.s.meta_error ? "bad" : "" }
-                    UiButton { visible: !!sp.s.edited; size: "s"; text: "UNDO EDITS"; onClicked: takes.resetMeta() }
+                    UiButton { visible: !!sp.s.edited; size: "s"; text: "Undo edits"; onClicked: takes.resetMeta() }
                 }
             }
         }

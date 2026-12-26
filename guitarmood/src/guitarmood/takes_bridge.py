@@ -311,7 +311,7 @@ class Takes(QObject):
     def remove(self, take_dir):
         """Twice: the first press asks."""
         if self._state["confirm"] != take_dir:
-            self._set(confirm=take_dir, message="DELETE again to delete this Take for good (its Short too)")
+            self._set(confirm=take_dir, message="Press Delete again to delete this Take for good (its Short too)")
             return
         if self._state["playing"] == take_dir:
             self.stop()
@@ -419,7 +419,7 @@ class Takes(QObject):
         if needs_confirm(view) and not anyway:
             q = view["qc"]
             why = ("it wasn't checked" if q is None else "it was checked before the last render" if q["stale"]
-                   else f"QC found {len(q['problems'])} problem{'s' if len(q['problems']) != 1 else ''}: " + "; ".join(q["problems"]))
+                   else f"The check found {len(q['problems'])} problem{'s' if len(q['problems']) != 1 else ''}: " + "; ".join(q["problems"]))
             self._set(upload_confirm=take_dir, message=f"Upload anyway? {why}. It goes up private either way.")
             return
         self._set(upload_confirm="")

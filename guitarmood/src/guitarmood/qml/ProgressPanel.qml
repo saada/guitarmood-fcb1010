@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "words.js" as Words
 
 // PROGRESS: is practice paying off? From Practice's pass log (progress.py, D72). Overall: the day
 // streak, minutes a day for four weeks, each Section's personal bests. Per Section: its bests, and
@@ -32,8 +33,7 @@ UiModal {
     readonly property bool stackBests: panel.card.width < Ui.dp(860)   // a best's facts under its name
     readonly property real chartH: Math.max(Ui.dp(130), Math.min(Ui.dp(220), Ui.height * 0.2))
 
-    title: "PROGRESS"
-    subtitle: "Is practice paying off? Every scored pass, by day"
+    title: "Progress"
     maxWidth: 1180
     dismissOnScrim: true
     onVisibleChanged: if (progressView) progressView.setOpen(visible)
@@ -60,45 +60,37 @@ UiModal {
         return s
     }
 
-    component Tile: Rectangle {
+    component Tile: ColumnLayout {  // a number and what it is
         id: tile
         property string label
         property string value
         property string sub
         property color hue: Ui.c.bright_foreground
         Layout.fillWidth: true
-        Layout.fillHeight: true
-        implicitHeight: tileCol.implicitHeight + 2 * Ui.gapM
-        radius: Ui.radiusM
-        color: Ui.c.lighter_background
-        ColumnLayout {
-            id: tileCol
-            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
-            spacing: Ui.gapXs / 2
-            UiText { Layout.fillWidth: true; role: "label"; font.pixelSize: Ui.caption; text: tile.label }
-            UiText { Layout.fillWidth: true; role: "title"; font.pixelSize: Ui.px(24); color: tile.hue; text: tile.value }
-            UiText { Layout.fillWidth: true; visible: !!tile.sub; role: "caption"; text: tile.sub }
-        }
+        Layout.alignment: Qt.AlignTop
+        spacing: 0
+        UiText { Layout.fillWidth: true; role: "headline"; color: tile.hue; text: tile.value }
+        UiText { Layout.fillWidth: true; color: Ui.c.foreground; text: tile.label }
+        UiText { Layout.fillWidth: true; visible: !!tile.sub; text: tile.sub; color: Ui.c.dark_foreground }
     }
 
     component Heading: UiText {
         Layout.fillWidth: true
-        Layout.topMargin: Ui.gapS
-        role: "label"
-        color: Ui.c.muted
+        Layout.topMargin: Ui.gapL
+        role: "title"
     }
 
     UiText {
         Layout.fillWidth: true
-        role: "caption"
+        visible: !panel.totals.passes
+        role: "bodyLarge"
         wrapMode: Text.WordWrap
-        text: panel.totals.passes ? panel.ruleNote()
-              : "Nothing practiced yet. Each pass Practice scores shows up here: SHORTS, pick a Section, ▶ PRACTICE (SW1)."
+        text: "Practice a Section and each scored pass shows up here: how fast you play it clean, and how your timing changes."
     }
     Repeater {  // a jump in practice minutes (plan.py guard_lines, D104): said gently, never a block
         model: panel.d.guards || []
         UiText { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap
-                 tone: modelData.tone; font.bold: true; text: "⚠ " + modelData.text }
+                 tone: modelData.tone; font.bold: true; text: modelData.text }
     }
     UiText {
         visible: !!panel.d.rescoring
@@ -111,27 +103,25 @@ UiModal {
 
     // ------------------------------------------------ overall
     UiGrid {
+        visible: !!panel.totals.passes
         Layout.fillWidth: true
-        minCell: 190
+        minCell: 170
         maxColumns: 3
-        Tile { label: "DAY STREAK"; value: panel.plural(panel.d.streak || 0, "day")
-               hue: (panel.d.streak || 0) > 0 ? Ui.c.green : Ui.c.bright_foreground
-               sub: "longest " + (panel.d.longest || 0) + (panel.d.today ? " · played today" : (panel.d.streak ? " · not yet today" : "")) }
-        Tile { label: "LAST 7 DAYS"; value: panel.mins(panel.totals.week_minutes); sub: "of scored passes" }
-        Tile { label: "ALL TIME"; value: panel.passes(panel.totals.passes || 0)
-               sub: panel.mins(panel.totals.minutes) + " over " + panel.plural(panel.totals.days || 0, "day") }
+        Tile { value: panel.mins(panel.totals.week_minutes); label: "in the last 7 days" }
+        Tile { value: panel.passes(panel.totals.passes || 0); label: "in " + panel.mins(panel.totals.minutes) + " over " + panel.plural(panel.totals.days || 0, "day") }
+        Tile { visible: (panel.d.streak || 0) > 1; value: panel.plural(panel.d.streak || 0, "day"); label: "in a row, " + (panel.d.longest || 0) + " at most" }
     }
     ProgressChart {
         Layout.fillWidth: true
         plotHeight: panel.chartH
-        title: "Minutes played a day, last 4 weeks"
+        title: "Minutes a day, last 4 weeks"
         unit: "min"; yMax: 0; columns: true
         empty: "No passes in the last four weeks."
         points: (panel.d.days || []).map(x => ({ label: x.label, v: x.minutes,
                  tip: x.weekday + " " + x.label + ": " + panel.mins(x.minutes) + ", " + panel.passes(x.passes) }))
     }
 
-    Heading { text: "PERSONAL BESTS"; visible: panel.sections.length > 0 }
+    Heading { text: "Your bests"; visible: panel.sections.length > 0 }
     Repeater {
         model: panel.sections
         GridLayout {  // a row of three with room; the name over its two facts on a narrower card
@@ -143,17 +133,17 @@ UiModal {
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 5; Layout.columnSpan: panel.stackBests ? 2 : 1
                      text: panel.plainName(modelData.name); font.bold: true }
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 3
-                     text: modelData.best_clean ? "clean at " + modelData.best_clean.pct + "  ·  " + modelData.best_clean.when : "no clean pass yet"
+                     text: modelData.best_clean ? "clean at " + modelData.best_clean.pct + ", " + modelData.best_clean.when : "no clean pass yet"
                      color: modelData.best_clean ? Ui.c.green : Ui.c.dark_foreground }
             UiText { Layout.fillWidth: true; Layout.preferredWidth: 4
-                     text: modelData.best_score ? "best score " + Math.round(modelData.best_score.score) + " at " + modelData.best_score.pct + "  ·  " + modelData.best_score.when
-                                                : "no score under today's rule"
+                     text: modelData.best_score ? "best score " + Math.round(modelData.best_score.score) + " at " + modelData.best_score.pct + ", " + modelData.best_score.when
+                                                : ""
                      color: modelData.best_score ? Ui.c.foreground : Ui.c.dark_foreground }
         }
     }
 
     // ------------------------------------------------ one Section
-    Heading { text: "BY SECTION"; visible: panel.sections.length > 0 }
+    Heading { text: "One Section"; visible: panel.sections.length > 0 }
     Flow {
         Layout.fillWidth: true
         visible: panel.sections.length > 1
@@ -173,22 +163,21 @@ UiModal {
         visible: !!panel.sec
         minCell: 190
         maxColumns: 4
-        Tile { label: "BEST CLEAN SPEED"; value: panel.sec && panel.sec.best_clean ? panel.sec.best_clean.pct : "—"
-               hue: panel.sec && panel.sec.best_clean ? Ui.c.green : Ui.c.bright_foreground
-               sub: panel.sec && panel.sec.best_clean ? "first on " + panel.sec.best_clean.when : "no clean pass yet" }
-        Tile { label: "BEST SCORE"; value: panel.sec && panel.sec.best_score ? String(Math.round(panel.sec.best_score.score)) : "—"
-               sub: panel.sec && panel.sec.best_score ? "at " + panel.sec.best_score.pct + " · " + panel.sec.best_score.when : "none under today's rule" }
-        Tile { label: "PASSES"; value: panel.sec ? String(panel.sec.passes) : ""
-               sub: panel.sec ? panel.mins(panel.sec.minutes) + " · last " + panel.sec.last : "" }
+        Tile { label: "best clean speed"; value: panel.sec && panel.sec.best_clean ? panel.sec.best_clean.pct : "None yet"
+               hue: panel.sec && panel.sec.best_clean ? Ui.c.green : Ui.c.foreground }
+        Tile { visible: !!panel.sec && !!panel.sec.best_score; label: panel.sec && panel.sec.best_score ? "best score, at " + panel.sec.best_score.pct : ""
+               value: panel.sec && panel.sec.best_score ? String(Math.round(panel.sec.best_score.score)) : "" }
+        Tile { value: panel.sec ? panel.passes(panel.sec.passes) : ""; label: panel.sec ? "in " + panel.mins(panel.sec.minutes) : ""
+               sub: panel.sec ? "last " + panel.sec.last : "" }
         Tile {  // the camera gap (D104): practice against takes, at the takes' speed
             readonly property var g: panel.sec && panel.sec.gap && panel.sec.gap.length ? panel.sec.gap[panel.sec.gap.length - 1] : null
-            label: "CAMERA GAP"
-            value: g ? (g.gap > 0 ? "−" + Math.round(g.gap) + " pts" : g.gap < 0 ? "+" + Math.round(-g.gap) + " pts" : "0") : "—"
+            visible: !!g
+            value: g ? (g.gap > 0 ? "−" + Math.round(g.gap) + " pts" : g.gap < 0 ? "+" + Math.round(-g.gap) + " pts" : "0") : ""
             hue: !g ? Ui.c.bright_foreground : g.gap >= 5 ? Ui.c.yellow : Ui.c.green
-            sub: g ? "take " + Math.round(g.take) + " vs practice " + Math.round(g.practice) + " at " + Math.round(g.speed * 100) + " % · " + g.label
-                   : "no take yet: TODAY'S PLAN's MOCK TAKE or FILM makes one"
+            label: "on camera"
+            sub: g ? Math.round(g.take) + " filmed, " + Math.round(g.practice) + " in practice" : ""
         }
-        Tile { visible: !!panel.sec && !!panel.sec.change; label: "SCORE SINCE THE FIRST DAY"
+        Tile { visible: !!panel.sec && !!panel.sec.change; label: "score since the first day"
                value: panel.sec && panel.sec.change ? panel.sec.change.split(" ")[0] : ""
                sub: panel.sec && panel.sec.change ? panel.sec.change.split(" ").slice(1).join(" ") : "" }
     }
@@ -204,21 +193,21 @@ UiModal {
         ProgressChart {
             Layout.fillWidth: true
             plotHeight: panel.chartH
-            title: "Score a day (0–100)"; empty: parent.none
+            title: "Score, 0 to 100"; empty: parent.none
             points: parent.tr.map(p => ({ label: p.label, sub: Math.round(p.speed * 100) + " %", v: p.score,
                      tip: p.label + " at " + Math.round(p.speed * 100) + " %: " + p.score + " (median of " + panel.passes(p.n) + ")" }))
         }
         ProgressChart {
             Layout.fillWidth: true
             plotHeight: panel.chartH
-            title: "Timing: notes within 25 ms (%)"; unit: "%"; empty: parent.none
+            title: "Notes on time, within 25 ms"; unit: "%"; empty: parent.none
             points: parent.tr.map(p => ({ label: p.label, sub: Math.round(p.speed * 100) + " %", v: p.timing,
                      tip: p.label + " at " + Math.round(p.speed * 100) + " %: " + Math.round(p.timing) + " % within 25 ms" }))
         }
         ProgressChart {
             Layout.fillWidth: true
             plotHeight: panel.chartH
-            title: "Pitch: hits on the right note (%)"; unit: "%"; empty: parent.none
+            title: "Hits on the right note"; unit: "%"; empty: parent.none
             points: parent.tr.map(p => ({ label: p.label, sub: Math.round(p.speed * 100) + " %", v: p.pitch,
                      tip: p.label + " at " + Math.round(p.speed * 100) + " %: " + Math.round(p.pitch) + " % on the right note" }))
         }
@@ -229,19 +218,21 @@ UiModal {
         plotHeight: panel.chartH
         hue: Ui.c.yellow
         yMax: 0
-        title: "Camera gap: points lost when it's a take (practice − take; 0 = none)"
+        title: "Points lost on camera"
         empty: "Takes so far have no practice passes at their speed to compare with (within 14 days)."
         points: (panel.sec ? panel.sec.gap || [] : []).map(p => ({ label: p.label, sub: Math.round(p.speed * 100) + " %", v: Math.max(0, p.gap),
                  tip: p.label + " at " + Math.round(p.speed * 100) + " %: take " + Math.round(p.take) + " (" + p.kinds.join(", ") + ") vs practice "
                       + Math.round(p.practice) + " (median of " + panel.passes(p.n_practice) + ")" }))
     }
+    // how it's counted, for whoever asks
+    property bool explain: false
+    UiButton { visible: !!panel.totals.passes; Layout.topMargin: Ui.gapM; text: "How this is counted"; checked: panel.explain; onClicked: panel.explain = !panel.explain }
     UiText {
         Layout.fillWidth: true
-        visible: !!panel.sec
-        role: "caption"
+        visible: panel.explain
         wrapMode: Text.WordWrap
-        text: "One point a day: the median of that day's passes at the speed most of them were played at (under each day). "
-              + "Bar loops count in passes and minutes, not in these charts."
+        text: panel.ruleNote() + " A chart has one point a day: the median of that day's passes at the speed most of them were played at (under each day). "
+              + "Bar loops count in passes and minutes, not in the charts."
               + (panel.sec && panel.sec.old ? " " + panel.passes(panel.sec.old) + " here from an older score rule " + (panel.sec.old === 1 ? "is" : "are") + " left out." : "")
     }
 }

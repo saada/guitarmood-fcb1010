@@ -320,8 +320,8 @@ STEPS = [
      "Go UP to bank 9 (LEARN) and press SW1: play along, and the score shows after each pass.",
      "shorts", "LEARN", True, scored_pass),
     ("cameras", "film", "Add a camera", "A Take films the Section too: the fretboard, your picking hand, the room.",
-     "CAMERAS: add a phone (it streams over Wi-Fi) or a USB camera, and see its picture.",
-     "cameras", "CAMERAS", False, cameras),
+     "In Cameras, add a phone (it streams over Wi-Fi) or a USB camera, and see its picture.",
+     "cameras", "Cameras", False, cameras),
     ("take", "film", "Record a Take and keep it", "A Take is the Section at full speed, with the cameras.",
      "FILM (bank 8): SW1 starts three Takes, and the best is kept.", "shorts", "LEARN", True, take),
     ("youtube", "film", "Sign in to YouTube", "So a finished Short uploads from GuitarMood (always private first).",
@@ -338,7 +338,7 @@ GOOD_TO_KNOW = [
      "action": "pipeline"},
     {"key": "H","title": "HISTORY", "why": "Every change GuitarMood makes can be undone (Ctrl+Z).", "action": "history"},
     {"key": "V", "title": "VIBE", "why": "Describe a tone in words, or tune the one you're playing.", "action": "vibe"},
-    {"key": "", "title": "CAMERAS", "why": "Add camera angles, and every Take films the Section too.", "action": "cameras"},
+    {"key": "", "title": "Cameras", "why": "Add camera angles, and every Take films the Section too.", "action": "cameras"},
 ]
 
 

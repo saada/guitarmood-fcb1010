@@ -1,9 +1,18 @@
 import QtQuick
+import QtQuick.Effects
 
 // The signal path drawn as real gear, left to right, cabled together: the guitar, stompboxes
 // with their recorded knob settings, a wah, the amp head, the cab, and the time-based effects.
-// Lit = in the sound now (LED on); bypassed = dimmed, LED dark; "?" = unknown until the next
+// Lit = in the sound now (LED on); bypassed = in the dark, LED off; "?" = unknown until the next
 // press. Colours are the real pedals' and amps' (gear.py), so a TS9 is green.
+//
+// The signal path (D119): a lit cable runs from the guitar through every piece that's on, and drops to the
+// board's bottom edge to pass under what's off. While the tuner mutes the rig it goes dark after the tuner.
+//
+// Motion (D119, all of it from Fx, none of it idle): a stomp (the FCB's or a click) presses the pedal down,
+// lights its LED and sends one flash of light down the cable from there; another sound deals its gear onto the board left to
+// right; knobs turn to where the new sound has them. A gear's item is kept from one state to the next (the Repeater
+// counts, the item reads its own entry), so a press or a knob redraws what changed, not the board.
 //
 // Size (experiments D92): everything is drawn in `s`, the board's own unit. The board asks its
 // container for `implicitHeight` (Main's u, never under the readable minimum sMin); a container
@@ -40,6 +49,55 @@ Item {
     function fpx(n) { return Math.max(Ui.minFont, n * s) }  // a font size drawn in s, never under the floor
 
     FontMetrics { id: labelFm; font { family: board.fontFamily; pixelSize: 100; bold: true } }
+
+    // ---------------------------------------------------------------- the sound on the board, and when it changes
+    // `sound`: which preset plays, as far as the rig's state says. A knob turned for one sound is never kept on another.
+    readonly property string sound: {
+        const st = typeof rig !== "undefined" && rig && rig.state ? rig.state : ({})
+        return (st.bank === undefined ? "" : st.bank) + "|" + (st.playing || "")
+    }
+    readonly property string pieces: (chain || []).map(e => (e.role || "") + (e.side || "") + ((e.gear || {}).model || "")).join("|")
+    readonly property int tunerAt: (chain || []).findIndex(e => e.role === "tuner")
+    property string dealtSound: ""
+    property string dealtPieces: ""
+    property int pressesSeen: 0
+    signal dealt(bool gear)       // another sound: its gear comes in (gear: other pieces, not only other settings)
+    signal stomped(int sw, int at)
+    function settle() {  // once per change, after pulse, lastSw and chain have all landed
+        const other = sound !== dealtSound || pieces !== dealtPieces
+        if (other) {
+            const gear = pieces !== dealtPieces
+            dealtSound = sound; dealtPieces = pieces
+            scrollTo(0)
+            dealt(gear)
+        }
+        if (pulse === pressesSeen) return
+        pressesSeen = pulse
+        const at = (chain || []).findIndex(e => e.sw > 0 && e.sw === lastSw)
+        if (at < 0) return
+        stomped(lastSw, at)
+        if (!other) reveal(at)
+    }
+    onSoundChanged: Qt.callLater(settle)
+    onPiecesChanged: Qt.callLater(settle)
+    onPulseChanged: Qt.callLater(settle)
+    Component.onCompleted: { dealtSound = sound; dealtPieces = pieces; pressesSeen = pulse }
+    function scrollTo(x) {
+        glide.stop()
+        const to = Math.max(0, Math.min(scroller.contentWidth - scroller.width, x))
+        if (Math.abs(to - scroller.contentX) < 1) return
+        if (Fx.off) { scroller.contentX = to; return }
+        glide.to = to
+        glide.start()
+    }
+    function reveal(i) {  // a pedal stomped out of sight comes into view, unless a hand is on the board
+        const it = gearRow.itemAt(i)
+        if (!it || scroller.dragging || (hot && hot.busy)) return
+        const x0 = row.x + it.x, x1 = x0 + it.width, pad = 40 * s
+        if (x0 < scroller.contentX) scrollTo(x0 - pad)
+        else if (x1 > scroller.contentX + scroller.width) scrollTo(x1 + pad - scroller.width)
+    }
+    NumberAnimation { id: glide; target: scroller; property: "contentX"; duration: Fx.swap; easing.type: Fx.out }
 
     property Item hot: null    // the knob under the mouse or being turned: its readout, Backspace resets it
 
@@ -109,22 +167,35 @@ Item {
         readonly property bool turns: !!spec.live
         readonly property var live: spec.live || ({})
         property real turned: NaN   // the value while it's being turned (NaN = the preset's)
+        property string turnedOn: ""  // the sound it was turned on: a turn never lands on the next one
         readonly property real cur: isNaN(turned) ? (live.v || 0) : turned
         readonly property real shown: turns ? Math.max(0, Math.min(10, (cur - live.lo) * live.dial)) : value
+        property real drawn: shown    // the pointer: at the hand while it's dragged, else it turns there
+        Behavior on drawn { enabled: Fx.on && !drag.pressed && !back.running; NumberAnimation { duration: Fx.quick; easing.type: Fx.out } }
+        readonly property string says: turns ? board.readout(live, cur) : spec.text || ""
         readonly property bool hasDef: turns && live.def !== undefined && live.def !== null
         readonly property bool off: hasDef && Math.abs(cur - live.def) > live.step / 100
-        readonly property bool hovered: drag.containsMouse
+        readonly property bool hovered: drag.containsMouse || look.hovered
         readonly property bool busy: drag.pressed || send.running || back.running || applying
         readonly property bool applying: turns && !!rig.status.knob && rig.status.knob.phase === "applying"
                                          && (rig.status.knob.knobs || [rig.status.knob.knob]).indexOf(live.knob) >= 0
         width: pitch; height: zone + label.height + board.s
         onSpecChanged: if (!send.running && !drag.pressed && !back.running) turned = NaN  // the rig's answer
+        onNameChanged: letGo()
+        Connections { target: board; function onSoundChanged() { knob.letGo() } }
+        function letGo() {  // another sound, or another knob in this place: an unfinished turn is dropped, not kept there
+            if (isNaN(turned)) return
+            send.stop(); throttle.stop(); back.stop()
+            drag.held = true
+            previewed = NaN; turned = NaN
+        }
         function clamp(v) {
             const q = live.step / 10  // a tenth of a notch: the finest a turn lands on
             return Math.max(live.lo, Math.min(live.hi, Math.round(v / q) * q))
         }
         function nudge(notches) {
             back.stop()
+            turnedOn = board.sound
             turned = clamp(cur + notches * live.step)
             send.restart()
         }
@@ -146,18 +217,25 @@ Item {
                 back.restart()
             }
         }
-        NumberAnimation { id: back; target: knob; property: "turned"; duration: 260; easing.type: Easing.OutCubic
+        NumberAnimation { id: back; target: knob; property: "turned"; duration: Fx.on ? Fx.swap : 0; easing.type: Fx.out
                           onFinished: knob.turned = NaN }
         // While it turns, the rig hears it (D97): rig.previewKnob at most every 30 ms (the High Cut's
         // CC, rigd's tail mix; a block inside TONE3000 has no preview). The value is kept once the turn
         // ends: a drag at its release, a wheel once it settles (shorter for a MIX that reloads, which
         // is heard only then; a knob with a live preview can wait, since it's heard already).
         property real previewed: NaN
+        property real heardAt: 0  // when the rig last heard it, ms
         function preview() {
             if (isNaN(turned) || turned === previewed) return
+            // by the clock, not by the timer alone: a Timer runs on the animations' time while something moves, and fired
+            // up to 6 ms early (D119)
+            const wait = Math.min(30, 30 - (Date.now() - heardAt))
+            throttle.interval = wait > 0 ? wait : 30
+            throttle.restart()
+            if (wait > 0) return
+            heardAt = Date.now()
             previewed = turned
             rig.previewKnob(live.knob, turned)
-            throttle.restart()
         }
         onTurnedChanged: if (turns && !isNaN(turned) && !back.running && !throttle.running) preview()
         Timer { id: throttle; interval: 30; onTriggered: knob.preview() }  // the last value of a burst goes too
@@ -170,6 +248,7 @@ Item {
             send.stop()
             throttle.stop()
             previewed = NaN
+            if (turnedOn !== board.sound) { turned = NaN; return }
             rig.setKnob(live.knob, cur)
         }
         MouseArea {
@@ -183,7 +262,7 @@ Item {
             property real v0: 0
             property bool held: false
             onContainsMouseChanged: if (containsMouse) board.hot = knob; else if (board.hot === knob && !pressed) board.hot = null
-            onPressed: mouse => { y0 = mouse.y; v0 = knob.cur; held = false; send.stop(); back.stop(); board.hot = knob }
+            onPressed: mouse => { y0 = mouse.y; v0 = knob.cur; held = false; send.stop(); back.stop(); knob.turnedOn = board.sound; board.hot = knob }
             onPositionChanged: mouse => {
                 if (!pressed || held) return
                 const k = (mouse.modifiers & Qt.ShiftModifier) ? 0.05 : 0.2  // notches per pixel
@@ -203,6 +282,11 @@ Item {
                 wheel.accepted = true
             }
         }
+        HoverHandler {  // a recorded setting: its value under the mouse (a click still stomps the pedal)
+            id: look
+            enabled: !knob.turns && !!knob.spec.text
+            onHoveredChanged: if (hovered) board.hot = knob; else if (board.hot === knob) board.hot = null
+        }
         Rectangle {
             id: dial
             x: (knob.width - width) / 2; y: (knob.zone - height) / 2
@@ -220,7 +304,7 @@ Item {
                 antialiasing: true
                 color: knob.cap.hslLightness < 0.5 ? "#eeeeee" : "#111111"
                 x: dial.width / 2 - width / 2; y: dial.height * 0.08
-                transform: Rotation { origin.x: pointer.width / 2; origin.y: dial.height * 0.42; angle: -135 + knob.shown * 27 }
+                transform: Rotation { origin.x: pointer.width / 2; origin.y: dial.height * 0.42; angle: -135 + knob.drawn * 27 }
             }
         }
         Rectangle {  // a knob that turns: a ring, brighter under the mouse or while it applies
@@ -232,7 +316,7 @@ Item {
             antialiasing: true
             border.width: Math.max(1, board.s)
             border.color: knob.ink
-            opacity: knob.applying ? 0.9 : drag.containsMouse || drag.pressed ? 0.7 : knob.off ? 0.55 : 0.3
+            opacity: knob.applying || drag.pressed ? 1 : drag.containsMouse ? 0.8 : knob.off ? 0.6 : 0.4
         }
         Rectangle {  // off its default: a dot on the ring at half past one, ink on the pedal's own colour
             objectName: knob.turns ? "knob-off-" + knob.live.knob : ""
@@ -251,7 +335,6 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             text: knob.name
             color: knob.ink
-            opacity: 0.85
             elide: Text.ElideRight  // a guard: the column is already as wide as its pedal's longest label
             font { family: board.fontFamily; pixelSize: knob.labelPx; bold: true }
         }
@@ -265,13 +348,16 @@ Item {
         color: lit ? hue : Qt.darker(hue, 3.2)
         border.width: Math.max(1, 0.8 * board.s)
         border.color: Qt.darker(hue, 2)
-        Rectangle {
+        onLitChanged: if (lit && Fx.on) bloom.restart()
+        Rectangle {  // its light on the pedal; it blooms as it comes on
+            id: halo
             anchors.centerIn: parent
             visible: parent.lit
             width: parent.width * 2.2; height: width; radius: width / 2
-            color: Qt.rgba(parent.hue.r, parent.hue.g, parent.hue.b, 0.3)
+            color: Qt.alpha(parent.hue, 0.3)
             z: -1
         }
+        NumberAnimation { id: bloom; target: halo; property: "scale"; from: 2; to: 1; duration: Fx.swap; easing.type: Fx.out }
         Text {
             anchors.centerIn: parent
             visible: parent.unknown
@@ -281,14 +367,292 @@ Item {
         }
     }
 
-    component Cable: Item {  // a patch cable between two pieces of gear
-        width: 12 * board.s; height: board.h
+    component Wire: Rectangle {  // a length of cable: its core lit while the signal runs in it, brighter as a flash passes
+        property bool live: true
+        property real surge: 0
+        height: 3.5 * board.s; radius: Math.min(width, height) / 2
+        color: live ? Qt.tint(board.c.accent, Qt.alpha(board.c.bright_foreground, surge)) : board.c.muted
+    }
+
+    // ---------------------------------------------------------------- the gear, one component a kind (`box`: its slot)
+    component Shade: Rectangle {  // bypassed: the piece in the dark, its words still over it
+        property Item box
+        color: "#14151b"
+        opacity: 0.74 * (1 - box.glow)
+        visible: opacity > 0
+    }
+
+    component Jack: Rectangle {  // the guitar, lying on the board with its cable into the first pedal
+        property Item box
+        width: 158 * board.s; height: board.h
+        radius: 12 * board.s
+        color: board.c.lighter_background
+        border.width: 0
+        GuitarArt {
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 * board.s }
+            height: jackWords.y - 6 * board.s
+            horizontal: true
+            look: box.g.look || ({})
+            image: box.g.image || ""
+        }
+        Column {
+            id: jackWords
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 8 * board.s; bottomMargin: 6 * board.s }
+            Text {
+                width: parent.width
+                text: box.g.model || ""
+                color: board.c.bright_foreground
+                elide: Text.ElideRight
+                font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true }
+            }
+        }
+    }
+
+    component Stomp: Rectangle {  // a stompbox: wider with more knobs (a column each), every part on the same line in every pedal
+        id: stomp
+        property Item box
+        width: Math.max(88 * board.s, box.n * box.pitch + 12 * board.s); height: board.h
+        radius: 10 * board.s
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.lighter(stomp.box.g.body || "#555", 1.18) }
+            GradientStop { position: 1; color: Qt.darker(stomp.box.g.body || "#555", 1.25) }
+        }
+        border.width: Math.max(1, (box.on ? 2 : 1) * board.s)
+        border.color: box.on ? Qt.lighter(box.light, 1.25) : Qt.darker(box.g.body || "#555", 1.6)
+        // top to bottom: the knobs (or a tuner's meter), the LED, the name and brand, the
+        // footswitch; each part under the one above when the text floor makes it taller
+        readonly property real topBlock: box.g.meter ? 40 * board.s : 9 * board.s + stompKnobs.height
+        Shade { box: stomp.box; anchors { fill: parent; margins: stomp.border.width } radius: parent.radius - stomp.border.width }
+        Row {  // knobs along the top, under the switch tag
+            id: stompKnobs
+            anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 9 * board.s }
+            Repeater {
+                model: stomp.box.n
+                Knob {
+                    spec: (stomp.box.g.knobs || [])[index] || ({})
+                    cap: "#151515"; ink: stomp.box.ink; bg: stomp.box.g.body || "#555"
+                    d: stomp.box.knobD; pitch: stomp.box.pitch; labelPx: stomp.box.labelPx; pedal: stomp.box.at
+                }
+            }
+        }
+        Led {
+            id: stompLed
+            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top
+                      topMargin: Math.max(47 * board.s, stomp.topBlock + 3 * board.s) }
+            lit: stomp.box.on; unknown: stomp.box.unknown
+        }
+        Rectangle {  // a tuner's LED meter (flat · in tune · sharp)
+            visible: !!stomp.box.g.meter
+            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 10 * board.s }
+            width: parent.width - 16 * board.s; height: 30 * board.s
+            radius: 4 * board.s
+            color: "#0c0c0e"
+            border.width: Math.max(1, board.s); border.color: "#444"
+            Row {
+                anchors.centerIn: parent
+                spacing: 2.5 * board.s
+                Repeater {
+                    model: stomp.box.g.meter ? 9 : 0
+                    Rectangle {
+                        width: 4.5 * board.s; height: (index === 4 ? 16 : 11) * board.s
+                        anchors.verticalCenter: parent.verticalCenter
+                        radius: 1.5 * board.s
+                        color: index === 4 ? "#36d66b" : "#e0453a"
+                        opacity: stomp.box.on ? (index === 4 ? 1 : 0.55) : 0.18
+                    }
+                }
+            }
+        }
+        Column {
+            id: stompName
+            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top
+                      topMargin: Math.max(58.5 * board.s, stompLed.y + stompLed.height + 2.5 * board.s) }
+            width: parent.width - 10 * board.s
+            Text {
+                id: stompModel
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: stomp.box.g.model || ""
+                color: stomp.box.ink
+                elide: Text.ElideRight
+                font { family: board.fontFamily; pixelSize: board.fpx(12); bold: true }
+            }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                // the brand line gives way on a short slot rather than run into the footswitch
+                visible: text.length > 0 && stompName.y + stompModel.height + implicitHeight <= footswitch.y - board.s
+                readonly property string words: stomp.box.g.brand || stomp.box.g.sub || ""
+                text: words === stomp.box.g.model ? "" : words  // "Delay" once is enough
+                color: stomp.box.ink
+                elide: Text.ElideRight
+                font { family: board.fontFamily; pixelSize: board.fpx(8.5) }
+            }
+        }
+        Rectangle {  // the footswitch: a collar on the pedal, the button sinks into it
+            anchors.centerIn: footswitch
+            width: footswitch.width + 5 * board.s; height: width; radius: width / 2
+            color: "#3a3b40"
+            border.width: Math.max(1, board.s); border.color: "#1d1e22"
+        }
         Rectangle {
+            id: footswitch
+            objectName: "footswitch"
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 8 * board.s }
+            width: 24 * board.s; height: width; radius: width / 2
+            scale: 1 - 0.16 * stomp.box.down
+            gradient: Gradient {
+                GradientStop { position: 0; color: stomp.box.glow > 0.5 ? "#f2f2f2" : "#a9abb2" }
+                GradientStop { position: 1; color: stomp.box.glow > 0.5 ? "#8a8a8a" : "#5c5e66" }
+            }
+            border.width: Math.max(1, board.s)
+            border.color: "#55565c"
+        }
+    }
+
+    component Treadle: Rectangle {  // a wah or a whammy: the treadle, a line of light where EXP A is
+        id: tread
+        property Item box
+        readonly property var exp: typeof rig !== "undefined" && rig && rig.pedals && rig.pedals.expA ? rig.pedals.expA : ({})
+        // as wide as its name and LED need (a WHAMMY at the text floor)
+        width: Math.max(64 * board.s, wahName.implicitWidth + 30 * board.s); height: board.h
+        radius: 10 * board.s
+        color: box.g.body || "#1b1b1b"
+        border.width: Math.max(1, (box.on ? 2 : 1) * board.s)
+        border.color: box.on ? board.c.magenta : "#3a3a3a"
+        Rectangle {  // the rubber treadle
+            id: rubber
+            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 10 * board.s }
+            width: parent.width - 18 * board.s; height: parent.height - 44 * board.s
+            radius: 6 * board.s
+            color: "#2c2c2c"
+            border.width: Math.max(1, board.s); border.color: "#444"
+            Repeater {
+                model: 6
+                Rectangle { x: 6 * board.s; width: parent.width - 12 * board.s; height: 2 * board.s; y: 8 * board.s + index * (parent.height - 16 * board.s) / 6; color: "#3c3c3c" }
+            }
+            Rectangle {  // the foot: at the pedal's own position, never eased
+                visible: tread.box.on && typeof tread.exp.value === "number"
+                x: 4 * board.s; width: parent.width - 8 * board.s; height: 4 * board.s; radius: height / 2
+                y: 4 * board.s + (1 - Math.max(0, Math.min(1, tread.exp.value || 0))) * (parent.height - 12 * board.s)
+                color: board.c.magenta
+            }
+        }
+        Shade { box: tread.box; anchors { fill: parent; margins: tread.border.width } radius: parent.radius - tread.border.width }
+        Led { anchors { right: parent.right; bottom: parent.bottom; margins: 9 * board.s } lit: tread.box.on; unknown: tread.box.unknown; hue: "#ff3b30" }
+        Column {  // its name, and for the whammy the pitch it's at now
+            anchors { left: parent.left; bottom: parent.bottom; margins: 7 * board.s }
+            Text {
+                visible: tread.box.g.model === "Whammy"
+                text: tread.exp.readout || ""  // live pitch
+                color: "#f5f5f5"
+                font { family: board.fontFamily; pixelSize: board.fpx(10); bold: true }
+            }
+            Text {
+                id: wahName
+                text: (tread.box.g.model || "Wah").toUpperCase()
+                color: tread.box.ink
+                font { family: board.fontFamily; pixelSize: board.fpx(tread.box.g.model === "Whammy" ? 9 : 11); bold: true; letterSpacing: 1.2 * board.s }
+            }
+        }
+    }
+
+    component Amp: Item {  // an amp head: its panel holds a column per knob and the LED, wider with more knobs
+        id: amp
+        property Item box
+        width: Math.max(186 * board.s, box.n * box.pitch + 52 * board.s); height: board.h
+        Rectangle {
+            id: head
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width; height: 5 * board.s; radius: height / 2
-            color: "#1a1a1a"
-            border.width: Math.max(1, board.s * 0.6)
-            border.color: "#3a3a3a"
+            width: parent.width; height: 100 * board.s
+            radius: 8 * board.s
+            color: amp.box.g.body || "#1a1a1a"
+            border.width: Math.max(1, (amp.box.on ? 2 : 1) * board.s)
+            border.color: amp.box.on ? board.c.orange : "#333"
+            Rectangle {  // the control panel
+                id: panel
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 7 * board.s }
+                height: 46 * board.s
+                radius: 4 * board.s
+                color: amp.box.g.panel || "#3a3a3a"
+            }
+            Shade { box: amp.box; anchors { fill: parent; margins: head.border.width } radius: parent.radius - head.border.width }
+            Row {
+                anchors { left: panel.left; verticalCenter: panel.verticalCenter; leftMargin: 6 * board.s }
+                Repeater {
+                    model: amp.box.n
+                    Knob {
+                        spec: (amp.box.g.knobs || [])[index] || ({})
+                        cap: "#121212"; ink: amp.box.ink; bg: amp.box.g.panel || "#3a3a3a"
+                        d: amp.box.knobD; pitch: amp.box.pitch; labelPx: amp.box.labelPx; pedal: amp.box.at
+                    }
+                }
+            }
+            Led { anchors { right: panel.right; verticalCenter: panel.verticalCenter; rightMargin: 10 * board.s } lit: amp.box.on; unknown: amp.box.unknown; hue: "#ff2a1a" }
+            Text {  // the logo
+                id: logo
+                anchors { left: parent.left; top: parent.top; leftMargin: 10 * board.s; topMargin: 7 * board.s }
+                width: Math.min(implicitWidth, parent.width * 0.45)
+                elide: Text.ElideRight
+                text: amp.box.g.brand || "AMP"
+                color: amp.box.g.logo || "#e0e0e0"
+                font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true; italic: amp.box.g.brand === "Marshall" || amp.box.g.brand === "Fender" }
+            }
+            Column {
+                anchors { right: parent.right; top: parent.top; rightMargin: 10 * board.s; topMargin: 6 * board.s
+                          left: logo.right; leftMargin: 10 * board.s }
+                Text {
+                    width: parent.width; horizontalAlignment: Text.AlignRight
+                    text: amp.box.g.model || ""
+                    color: "#e8e8e8"; elide: Text.ElideRight
+                    font { family: board.fontFamily; pixelSize: board.fpx(12); bold: true }
+                }
+                Text {
+                    width: parent.width; horizontalAlignment: Text.AlignRight
+                    text: (amp.box.m.side ? "right, " : "") + (amp.box.g.sub || "")
+                    color: "#a8a8a8"; elide: Text.ElideRight
+                    font { family: board.fontFamily; pixelSize: board.fpx(9) }
+                }
+            }
+        }
+    }
+
+    component Cab: Rectangle {  // a cab: grille and speakers
+        id: cab
+        property Item box
+        width: 98 * board.s; height: board.h
+        radius: 8 * board.s
+        color: "#161616"
+        border.width: Math.max(1, (box.on ? 2 : 1) * board.s)
+        border.color: box.on ? board.c.accent : "#333"
+        Rectangle {
+            id: grille
+            anchors { fill: parent; margins: 7 * board.s; bottomMargin: 26 * board.s }
+            radius: 4 * board.s
+            color: cab.box.g.body || "#2a2a2a"
+            Grid {
+                anchors.centerIn: parent
+                columns: 2; spacing: 6 * board.s
+                Repeater {
+                    model: cab.box.g.speakers || 4
+                    Rectangle {  // a speaker: its cone kicks as the flash gets here
+                        width: Math.min(grille.width, grille.height * (cab.box.g.speakers === 2 ? 2 : 1)) / 2 - 8 * board.s
+                        height: width; radius: width / 2
+                        color: Qt.rgba(0, 0, 0, 0.22)
+                        border.width: Math.max(1, board.s); border.color: Qt.rgba(0, 0, 0, 0.35)
+                        Rectangle { anchors.centerIn: parent; width: parent.width * 0.3; height: width; radius: width / 2; color: Qt.rgba(0, 0, 0, 0.3)
+                                    scale: 1 + 0.5 * cab.box.surge }
+                    }
+                }
+            }
+        }
+        Shade { box: cab.box; anchors { fill: parent; margins: cab.border.width } radius: parent.radius - cab.border.width }
+        Text {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 6 * board.s }
+            horizontalAlignment: Text.AlignHCenter
+            text: (cab.box.m.side ? "R " : "") + (cab.box.g.model || "") + (cab.box.g.sub ? ", " + cab.box.g.sub : "")
+            color: "#cfcfcf"; elide: Text.ElideRight
+            font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true }
         }
     }
 
@@ -333,374 +697,187 @@ Item {
         x: 2 * board.s
         y: (board.height - board.span * board.s) / 2 + 10 * board.s  // room above for the switch tags
         Repeater {
-            model: board.chain || []
+            id: gearRow
+            model: (board.chain || []).length  // a count, so a press or a knob keeps every item (their state can move)
             Item {
-              id: slotBox
-              width: slot.implicitWidth; height: board.h
-              readonly property real cableW: index > 0 ? 12 * board.s : 0
-              readonly property bool stomps: modelData.sw > 0 && (!board.tuning || modelData.role === "tuner")
-              // The gear IS the footswitch: click it to stomp (the same messages as the FCB), and a
-              // press from either flashes it. Its switch number sits on top, like tape on a board.
-              // Right-click or a long press: its menu (reset the knobs).
-              MouseArea {
-                  id: stompHit
-                  x: slotBox.cableW; width: parent.width - slotBox.cableW; height: parent.height
-                  acceptedButtons: Qt.LeftButton | Qt.RightButton
-                  hoverEnabled: true
-                  cursorShape: slotBox.stomps ? Qt.PointingHandCursor : Qt.ArrowCursor
-                  property bool held: false
-                  onPressed: held = false
-                  onPressAndHold: mouse => {
-                      held = true
-                      const p = mapToItem(board, mouse.x, mouse.y)
-                      board.openMenu(index, p.x, p.y)
-                  }
-                  onClicked: mouse => {
-                      if (held) return
-                      if (mouse.button === Qt.RightButton) {
-                          const p = mapToItem(board, mouse.x, mouse.y)
-                          board.openMenu(index, p.x, p.y)
-                      } else if (slotBox.stomps) rig.pressSwitch(modelData.sw)
-                  }
-                  z: 5
-              }
-              Rectangle {  // hover sheen + press flash, over the gear
-                  x: slotBox.cableW; width: parent.width - slotBox.cableW; height: parent.height
-                  radius: 10 * board.s
-                  color: "white"
-                  opacity: stompHit.containsMouse && slotBox.stomps ? 0.07 : 0
-                  z: 5.5  // over the gear (slot is z 5)
-                  NumberAnimation on opacity { id: flashAnim; running: false; from: 0.5; to: 0; duration: 450; easing.type: Easing.OutCubic }
-                  Connections {
-                      target: board
-                      function onPulseChanged() { if (modelData.sw > 0 && modelData.sw === board.lastSw) flashAnim.restart() }
-                  }
-              }
-              Rectangle {  // the switch number, centred on the gear's top edge
-                  visible: modelData.sw > 0
-                  z: 6
-                  x: slotBox.cableW + (parent.width - slotBox.cableW - width) / 2
-                  y: -height / 2
-                  width: swText.implicitWidth + 9 * board.s; height: swText.implicitHeight + 3 * board.s
-                  radius: height / 2
-                  color: slot.on ? board.c.accent : board.c.background
-                  border.width: Math.max(1, board.s)
-                  border.color: slot.on ? board.c.accent : board.c.muted
-                  Text {
-                      id: swText
-                      anchors.centerIn: parent
-                      text: "SW" + modelData.sw
-                      color: slot.on ? board.c.background : board.c.foreground
-                      font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true; letterSpacing: 0.4 * board.s }
-                  }
-              }
-            Row {
                 id: slot
-                z: 5  // over stompHit, so a MIX knob takes the mouse; the rest has no handler and passes clicks down
-                readonly property var g: modelData.gear || ({})
-                readonly property bool on: modelData.on === true
-                readonly property bool unknown: modelData.on === null || modelData.on === undefined
-                readonly property real dim: on || unknown ? 1 : 0.45
+                objectName: "gear-" + index
+                readonly property int at: index
+                readonly property var m: (board.chain || [])[index] || ({})
+                readonly property var g: m.gear || ({})
+                readonly property bool on: m.on === true
+                readonly property bool unknown: m.on === null || m.on === undefined
+                readonly property bool through: on || unknown           // the signal goes through it, not under it
+                readonly property var before: index > 0 ? (board.chain || [])[index - 1] || ({}) : null
+                readonly property bool beforeThrough: !before || before.on !== false
+                // the tuner mutes the rig: nothing past it
+                readonly property bool reached: !board.tuning || board.tunerAt < 0 || index <= board.tunerAt
                 readonly property int n: (g.knobs || []).length
                 readonly property real col: (n <= 2 ? 30 : n <= 4 ? 25 : 22) * board.s   // a knob's column in s
                 readonly property real em: board.labelEm(g.knobs)
                 readonly property real pitch: board.knobPitch(em, col)                     // ... as drawn
                 readonly property real labelPx: board.labelPx(em, col)
                 readonly property real knobD: (n <= 4 ? 19 : 16) * board.s    // its cap
-                readonly property int at: index
-                Cable { visible: index > 0 }
+                // how lit it is: 1 in the sound, 0 bypassed. Its body goes dark and its ink light, so its words still read
+                property real glow: on ? 1 : unknown ? 0.8 : 0
+                Behavior on glow { enabled: Fx.on; NumberAnimation { duration: Fx.quick; easing.type: Fx.out } }
+                readonly property color ink: glow > 0.5 ? (g.ink || "#eeeeee") : "#c4c8d4"
+                readonly property color light: {  // the light it throws: its own colour, or the theme's for a black box
+                    if (g.type === "amp") return board.c.orange
+                    const b = Qt.color(g.body || "#555")
+                    return b.hslSaturation > 0.25 && b.hslLightness > 0.2 ? Qt.lighter(b, 1.3) : board.c.accent
+                }
+                readonly property real cableW: index > 0 ? 12 * board.s : 0
+                readonly property bool stomps: m.sw > 0 && (!board.tuning || m.role === "tuner")
+                width: cableW + gear.width; height: board.h
 
-                // the guitar, lying on the board with its cable into the first pedal
-                Rectangle {
-                    visible: slot.g.type === "jack"
-                    width: visible ? 236 * board.s : 0; height: board.h
-                    radius: 12 * board.s
-                    color: board.c.lighter_background
-                    border.width: Math.max(1, 1.5 * board.s)
-                    border.color: board.c.yellow
-                    GuitarArt {
-                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 * board.s; topMargin: 2 * board.s }
-                        height: parent.height * 0.62
-                        horizontal: true
-                        look: slot.g.look || ({})
-                        image: slot.g.image || ""
-                    }
-                    Text {
-                        anchors { left: parent.left; bottom: parent.bottom; margins: 9 * board.s }
-                        width: parent.width * 0.62
-                        text: slot.g.model || ""
-                        color: board.c.bright_foreground
-                        elide: Text.ElideRight
-                        font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true }
-                    }
-                    Text {
-                        anchors { right: parent.right; bottom: parent.bottom; margins: 9 * board.s }
-                        horizontalAlignment: Text.AlignRight
-                        width: parent.width * 0.36
-                        text: slot.g.sub || ""
-                        color: board.c.yellow
-                        elide: Text.ElideRight
-                        font { family: board.fontFamily; pixelSize: board.fpx(11); bold: true }
+                // ------------------------------------------------ what moves it
+                property real surge: 0    // the flash of light passing (0..1)
+                property real kick: 0     // the footswitch going down, from the pedal
+                readonly property bool held: stompHit.pressed && stomps && (stompHit.pressedButtons & Qt.LeftButton)
+                property real push: held ? 1 : 0    // ... from the mouse
+                Behavior on push { enabled: Fx.on; NumberAnimation { duration: Fx.tap; easing.type: Fx.out } }
+                readonly property real down: Math.max(kick, push)
+                function flash(order) {
+                    if (Fx.off) return
+                    wait.duration = Math.max(0, Math.min(8, order)) * Fx.stagger
+                    surgeAnim.restart()
+                }
+                SequentialAnimation {
+                    id: surgeAnim
+                    PauseAnimation { id: wait }
+                    NumberAnimation { target: slot; property: "surge"; to: 1; duration: Fx.tap; easing.type: Fx.out }
+                    NumberAnimation { target: slot; property: "surge"; to: 0; duration: Fx.quick }
+                }
+                SequentialAnimation {
+                    id: kickAnim
+                    NumberAnimation { target: slot; property: "kick"; from: 0; to: 1; duration: Fx.tap; easing.type: Fx.out }
+                    NumberAnimation { target: slot; property: "kick"; to: 0; duration: Fx.quick; easing.type: Fx.out }
+                }
+                FxEnter { id: enter; order: slot.at; from: "above" }
+                Connections {
+                    target: board
+                    function onDealt(gear) { if (gear) enter.play(); slot.flash(slot.at) }
+                    function onStomped(sw, at) {
+                        if (slot.m.sw === sw && Fx.on) kickAnim.restart()
+                        if (slot.at >= at) slot.flash(slot.at - at)
                     }
                 }
 
-                // a stompbox: wider with more knobs (a column each), every part on the same line in every pedal
-                Rectangle {
-                    id: stomp
-                    visible: slot.g.type === "stomp"
-                    width: visible ? Math.max(88 * board.s, slot.n * slot.pitch + 12 * board.s) : 0; height: board.h
-                    radius: 10 * board.s
-                    opacity: slot.dim
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.lighter(slot.g.body || "#555", 1.18) }
-                        GradientStop { position: 1; color: Qt.darker(slot.g.body || "#555", 1.25) }
-                    }
-                    border.width: Math.max(1, (slot.on ? 2 : 1) * board.s)
-                    border.color: slot.on ? board.c.bright_foreground : Qt.darker(slot.g.body || "#555", 1.6)
-                    Behavior on opacity { NumberAnimation { duration: 160 } }
-                    // top to bottom: the knobs (or a tuner's meter), the LED, the name and brand, the
-                    // footswitch; each part under the one above when the text floor makes it taller
-                    readonly property real topBlock: slot.g.meter ? 40 * board.s : 9 * board.s + stompKnobs.height
-                    Row {  // knobs along the top, under the switch tag
-                        id: stompKnobs
-                        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 9 * board.s }
-                        Repeater {
-                            model: slot.g.knobs || []
-                            Knob {
-                                spec: modelData
-                                cap: "#151515"; ink: slot.g.ink || "#eee"; bg: slot.g.body || "#555"
-                                d: slot.knobD; pitch: slot.pitch; labelPx: slot.labelPx; pedal: slot.at
-                            }
-                        }
-                    }
-                    Led {
-                        id: stompLed
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top
-                                  topMargin: Math.max(47 * board.s, stomp.topBlock + 3 * board.s) }
-                        lit: slot.on; unknown: slot.unknown
-                    }
-                    Rectangle {  // a tuner's LED meter (flat · in tune · sharp)
-                        visible: !!slot.g.meter
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 10 * board.s }
-                        width: parent.width - 16 * board.s; height: 30 * board.s
-                        radius: 4 * board.s
-                        color: "#0c0c0e"
-                        border.width: Math.max(1, board.s); border.color: "#444"
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 2.5 * board.s
-                            Repeater {
-                                model: 9
-                                Rectangle {
-                                    width: 4.5 * board.s; height: (index === 4 ? 16 : 11) * board.s
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    radius: 1.5 * board.s
-                                    color: index === 4 ? "#36d66b" : "#e0453a"
-                                    opacity: slot.on ? (index === 4 ? 1 : 0.55) : 0.18
-                                }
-                            }
-                        }
-                    }
-                    Column {
-                        id: stompName
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top
-                                  topMargin: Math.max(58.5 * board.s, stompLed.y + stompLed.height + 2.5 * board.s) }
-                        width: parent.width - 10 * board.s
-                        Text {
-                            id: stompModel
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: slot.g.model || ""
-                            color: slot.g.ink || "#eee"
-                            elide: Text.ElideRight
-                            font { family: board.fontFamily; pixelSize: board.fpx(12); bold: true }
-                        }
-                        Text {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            // the brand line gives way on a short slot rather than run into the footswitch
-                            visible: text.length > 0 && stompName.y + stompModel.height + implicitHeight <= footswitch.y - board.s
-                            text: slot.g.brand || slot.g.sub || ""
-                            color: slot.g.ink || "#eee"
-                            opacity: 0.75
-                            elide: Text.ElideRight
-                            font { family: board.fontFamily; pixelSize: board.fpx(8.5); letterSpacing: 0.8 * board.s }
-                        }
-                    }
-                    Rectangle {  // the footswitch
-                        id: footswitch
-                        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 8 * board.s }
-                        width: 24 * board.s; height: width; radius: width / 2
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: "#e8e8e8" }
-                            GradientStop { position: 1; color: "#8a8a8a" }
-                        }
-                        border.width: Math.max(1, board.s)
-                        border.color: "#555"
-                    }
-                }
-
-                // a wah: the treadle, tilted to EXP A's position
-                Rectangle {
-                    visible: slot.g.type === "wah"
-                    // as wide as its name and LED need (a WHAMMY at the text floor)
-                    width: visible ? Math.max(64 * board.s, wahName.implicitWidth + 30 * board.s) : 0; height: board.h
-                    radius: 10 * board.s
-                    opacity: slot.dim
-                    color: slot.g.body || "#1b1b1b"
-                    border.width: Math.max(1, (slot.on ? 2 : 1) * board.s)
-                    border.color: slot.on ? board.c.magenta : "#3a3a3a"
-                    Rectangle {  // the rubber treadle
-                        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 10 * board.s }
-                        width: parent.width - 18 * board.s; height: parent.height - 44 * board.s
-                        radius: 6 * board.s
-                        color: "#2c2c2c"
-                        border.width: Math.max(1, board.s); border.color: "#444"
-                        Repeater {
-                            model: 6
-                            Rectangle { x: 6 * board.s; width: parent.width - 12 * board.s; height: 2 * board.s; y: 8 * board.s + index * (parent.height - 16 * board.s) / 6; color: "#3c3c3c" }
-                        }
-                    }
-                    Led { anchors { right: parent.right; bottom: parent.bottom; margins: 9 * board.s } lit: slot.on; hue: "#ff3b30" }
-                    Column {  // its name, and for the whammy the pitch it's at now
-                        anchors { left: parent.left; bottom: parent.bottom; margins: 7 * board.s }
-                        Text {
-                            visible: slot.g.model === "Whammy"
-                            text: rig.pedals && rig.pedals.expA && rig.pedals.expA.readout ? rig.pedals.expA.readout : ""  // live pitch
-                            color: "#f5f5f5"
-                            font { family: board.fontFamily; pixelSize: board.fpx(10); bold: true }
-                        }
-                        Text {
-                            id: wahName
-                            text: (slot.g.model || "Wah").toUpperCase()
-                            color: slot.g.ink || "#d8d8d8"
-                            font { family: board.fontFamily; pixelSize: board.fpx(slot.g.model === "Whammy" ? 9 : 11); bold: true; letterSpacing: 1.2 * board.s }
-                        }
-                    }
-                }
-
-                // an amp head: its panel holds a column per knob and the LED, wider with more knobs
+                // ------------------------------------------------ the signal's way here: over from the last piece, down where
+                // it goes under one, up again where it goes into one
                 Item {
-                    visible: slot.g.type === "amp"
-                    width: visible ? Math.max(186 * board.s, slot.n * slot.pitch + 52 * board.s) : 0; height: board.h
-                    opacity: slot.dim
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width; height: 100 * board.s
-                        radius: 8 * board.s
-                        color: slot.g.body || "#1a1a1a"
-                        border.width: Math.max(1, (slot.on ? 2 : 1) * board.s)
-                        border.color: slot.on ? board.c.accent : "#333"
-                        Rectangle {  // the control panel
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 7 * board.s }
-                            height: 46 * board.s
-                            radius: 4 * board.s
-                            color: slot.g.panel || "#3a3a3a"
-                            Row {
-                                anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 6 * board.s }
-                                Repeater {
-                                    model: slot.g.knobs || []
-                                    Knob {
-                                        spec: modelData
-                                        cap: "#121212"; ink: slot.g.ink || "#eee"; bg: slot.g.panel || "#3a3a3a"
-                                        d: slot.knobD; pitch: slot.pitch; labelPx: slot.labelPx; pedal: slot.at
-                                    }
-                                }
-                            }
-                            Led { anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 10 * board.s } lit: slot.on; hue: "#ff2a1a" }
-                        }
-                        Text {  // the logo
-                            id: logo
-                            anchors { left: parent.left; top: parent.top; leftMargin: 10 * board.s; topMargin: 7 * board.s }
-                            width: Math.min(implicitWidth, parent.width * 0.45)
-                            elide: Text.ElideRight
-                            text: slot.g.brand || "AMP"
-                            color: slot.g.logo || "#e0e0e0"
-                            font { family: board.fontFamily; pixelSize: board.fpx(13); bold: true; italic: slot.g.brand === "Marshall" || slot.g.brand === "Fender" }
-                        }
-                        Column {
-                            anchors { right: parent.right; top: parent.top; rightMargin: 10 * board.s; topMargin: 6 * board.s
-                                      left: logo.right; leftMargin: 10 * board.s }
-                            Text {
-                                width: parent.width; horizontalAlignment: Text.AlignRight
-                                text: slot.g.model || ""
-                                color: "#e8e8e8"; elide: Text.ElideRight
-                                font { family: board.fontFamily; pixelSize: board.fpx(12); bold: true }
-                            }
-                            Text {
-                                width: parent.width; horizontalAlignment: Text.AlignRight
-                                text: (modelData.side ? "right · " : "") + (slot.g.sub || "")
-                                color: "#a8a8a8"; elide: Text.ElideRight
-                                font { family: board.fontFamily; pixelSize: board.fpx(9) }
-                            }
-                        }
-                    }
+                    id: path
+                    readonly property real through: (board.h - 3.5 * board.s) / 2
+                    readonly property real under: board.h + 0.5 * board.s
+                    readonly property real from: slot.beforeThrough ? through : under
+                    readonly property real to: slot.through ? through : under
+                    readonly property real mid: slot.cableW / 2 + 1.75 * board.s
+                    Wire { visible: slot.at > 0; y: path.from; width: path.mid; live: slot.reached; surge: slot.surge }
+                    Wire { visible: slot.at > 0; y: path.to; x: path.mid - 3.5 * board.s; width: slot.cableW - x + (slot.through ? board.s : 0); live: slot.reached; surge: slot.surge }
+                    Wire { visible: slot.at > 0 && path.from !== path.to; x: path.mid - width; y: Math.min(path.from, path.to)
+                           width: 3.5 * board.s; height: Math.abs(path.to - path.from) + width; live: slot.reached; surge: slot.surge }
+                    Wire { visible: !slot.through; x: slot.cableW - 3.5 * board.s; y: path.under; width: slot.width - x; live: slot.reached; surge: slot.surge }
                 }
 
-                // a cab: grille and speakers
-                Rectangle {
-                    visible: slot.g.type === "cab"
-                    width: visible ? 98 * board.s : 0; height: board.h
-                    radius: 8 * board.s
-                    opacity: slot.dim
-                    color: "#161616"
-                    border.width: Math.max(1, (slot.on ? 2 : 1) * board.s)
-                    border.color: slot.on ? board.c.accent : "#333"
-                    Rectangle {
-                        id: grille
-                        anchors { fill: parent; margins: 7 * board.s; bottomMargin: 26 * board.s }
-                        radius: 4 * board.s
-                        color: slot.g.body || "#2a2a2a"
-                        Grid {
-                            anchors.centerIn: parent
-                            columns: 2; spacing: 6 * board.s
-                            Repeater {
-                                model: slot.g.speakers || 4
-                                Rectangle {
-                                    width: Math.min(grille.width, grille.height * (slot.g.speakers === 2 ? 2 : 1)) / 2 - 8 * board.s
-                                    height: width; radius: width / 2
-                                    color: Qt.rgba(0, 0, 0, 0.22)
-                                    border.width: Math.max(1, board.s); border.color: Qt.rgba(0, 0, 0, 0.35)
-                                    Rectangle { anchors.centerIn: parent; width: parent.width * 0.3; height: width; radius: width / 2; color: Qt.rgba(0, 0, 0, 0.3) }
-                                }
-                            }
-                        }
+                // The gear IS the footswitch: click it to stomp (the same messages as the FCB), and a
+                // press from either pushes it down. Its switch number sits on top, like tape on a board.
+                // Right-click or a long press: its menu (reset the knobs).
+                MouseArea {
+                    id: stompHit
+                    x: slot.cableW; width: parent.width - slot.cableW; height: parent.height
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    hoverEnabled: true
+                    cursorShape: slot.stomps ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    property bool held: false
+                    onPressed: held = false
+                    onPressAndHold: mouse => {
+                        held = true
+                        const p = mapToItem(board, mouse.x, mouse.y)
+                        board.openMenu(slot.at, p.x, p.y)
                     }
-                    Text {
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 6 * board.s }
-                        horizontalAlignment: Text.AlignHCenter
-                        text: (modelData.side ? "R · " : "") + (slot.g.model || "") + (slot.g.sub ? " · " + slot.g.sub : "")
-                        color: "#cfcfcf"; elide: Text.ElideRight
-                        font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true }
+                    onClicked: mouse => {
+                        if (held) return
+                        if (mouse.button === Qt.RightButton) {
+                            const p = mapToItem(board, mouse.x, mouse.y)
+                            board.openMenu(slot.at, p.x, p.y)
+                        } else if (slot.stomps) rig.pressSwitch(slot.m.sw)
                     }
                 }
-            }
+                Item {  // the piece itself: over the mouse area, so a knob takes the mouse and the rest passes clicks down
+                    id: gear
+                    x: slot.cableW; width: gearLoader.width; height: board.h
+                    scale: 1 - 0.025 * slot.down
+                    transform: Translate {
+                        y: (3 * slot.down - (stompHit.containsMouse && slot.stomps ? 2 : 0) * (1 - slot.down)) * board.s
+                        Behavior on y { enabled: Fx.on && !kickAnim.running; NumberAnimation { duration: Fx.tap; easing.type: Fx.out } }
+                    }
+                    RectangularShadow {  // the light it throws on the board while it's in the sound
+                        readonly property real inset: slot.g.type === "amp" ? 12 * board.s : 0  // a head is lower than a pedal
+                        anchors { fill: gearLoader; topMargin: inset; bottomMargin: inset }
+                        visible: opacity > 0
+                        radius: 10 * board.s; blur: 14 * board.s
+                        color: slot.light
+                        opacity: slot.reached ? slot.glow * (0.4 + 0.5 * slot.surge) : 0
+                    }
+                    Loader {
+                        id: gearLoader
+                        height: board.h
+                        sourceComponent: ({ jack: jackGear, wah: wahGear, amp: ampGear, cab: cabGear })[slot.g.type] || stompGear
+                    }
+                    Component { id: jackGear; Jack { box: slot } }
+                    Component { id: stompGear; Stomp { box: slot } }
+                    Component { id: wahGear; Treadle { box: slot } }
+                    Component { id: ampGear; Amp { box: slot } }
+                    Component { id: cabGear; Cab { box: slot } }
+                    Rectangle {  // the switch number, centred on the gear's top edge
+                        visible: slot.m.sw > 0
+                        x: (parent.width - width) / 2
+                        y: -height / 2
+                        width: swText.implicitWidth + 9 * board.s; height: swText.implicitHeight + 3 * board.s
+                        radius: height / 2
+                        color: slot.on ? board.c.accent : board.c.background
+                        border.width: Math.max(1, board.s)
+                        border.color: slot.on ? board.c.accent : board.c.muted
+                        Text {
+                            id: swText
+                            anchors.centerIn: parent
+                            text: "SW" + slot.m.sw
+                            color: slot.on ? board.c.background : board.c.foreground
+                            font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true; letterSpacing: 0.4 * board.s }
+                        }
+                    }
+                }
             }
         }
         Item {  // the board's open end: + PEDAL asks VIBE for a TONE3000 capture in the playing preset's slot
             id: addPedal
             objectName: "add-pedal"
             visible: (board.chain || []).length > 0 && !board.tuning
-            width: visible ? 84 * board.s : 0; height: board.h
-            Cable {}
+            width: visible ? 12 * board.s + Math.max(66 * board.s, addWords.implicitWidth + 10 * board.s) : 0; height: board.h
+            Wire { y: (board.h - height) / 2; width: 12 * board.s; live: false }
             Rectangle {
                 x: 12 * board.s
                 anchors.verticalCenter: parent.verticalCenter
-                width: 66 * board.s; height: 100 * board.s
+                width: parent.width - x; height: 100 * board.s
                 radius: 8 * board.s
                 color: addHit.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
                 border.width: Math.max(1, 1.5 * board.s)
                 border.color: addHit.containsMouse ? board.c.magenta : board.c.muted
-                opacity: addHit.containsMouse ? 1 : 0.7
+                scale: addHit.pressed ? 0.95 : 1
+                Behavior on scale { enabled: Fx.on; NumberAnimation { duration: Fx.tap; easing.type: Fx.out } }
                 Column {
+                    id: addWords
                     anchors.centerIn: parent
                     spacing: 2 * board.s
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "+"; color: addHit.containsMouse ? board.c.magenta : board.c.foreground
-                           font { family: board.fontFamily; pixelSize: 30 * board.s; bold: true } }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "PEDAL"; color: board.c.foreground
-                           font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true; letterSpacing: 1 * board.s } }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "✦ vibe"; color: board.c.magenta
-                           font { family: board.fontFamily; pixelSize: board.fpx(8) } }
+                    Item {  // a plus, drawn
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 22 * board.s; height: 30 * board.s
+                        Rectangle { anchors.centerIn: parent; width: parent.width; height: 3.5 * board.s; radius: height / 2; color: addHit.containsMouse ? board.c.magenta : board.c.foreground }
+                        Rectangle { anchors.centerIn: parent; width: 3.5 * board.s; height: parent.width; radius: width / 2; color: addHit.containsMouse ? board.c.magenta : board.c.foreground }
+                    }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Add pedal"; color: board.c.foreground
+                           font { family: board.fontFamily; pixelSize: board.fpx(9); bold: true } }
                 }
                 MouseArea {
                     id: addHit
@@ -713,30 +890,19 @@ Item {
         }
     }
     }
-    Rectangle {  // more chain to the right
-        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-        width: 48 * board.s
-        visible: scroller.contentX + scroller.width < scroller.contentWidth - 2
+    component Edge: Rectangle {  // the chain goes on past this edge: it fades there, with an arrow
+        property bool onward: true
+        width: 30 * board.s; height: board.height
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: "transparent" }
-            GradientStop { position: 1; color: board.c.background }
+            GradientStop { position: 0; color: Qt.alpha(board.c.dark_background, onward ? 0 : 0.9) }
+            GradientStop { position: 1; color: Qt.alpha(board.c.dark_background, onward ? 0.9 : 0) }
         }
-        Text { anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 4 * board.s }
-               // a hint drawn over the faded pedal under it, on purpose: that pedal is a scroll away
-               property var audit: ["overlap"]
-               text: "›"; color: board.c.foreground; font { family: board.fontFamily; pixelSize: 26 * board.s; bold: true } }
+        UiIcon { x: onward ? parent.width - width - 2 * board.s : 2 * board.s; anchors.verticalCenter: parent.verticalCenter
+                 name: onward ? "arrow-right" : "arrow-left"; size: 18 * board.s; color: board.c.bright_foreground }
     }
-    Rectangle {  // more chain to the left
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        width: 48 * board.s
-        visible: scroller.contentX > 2
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: board.c.background }
-            GradientStop { position: 1; color: "transparent" }
-        }
-    }
+    Edge { anchors.right: parent.right; visible: scroller.contentX + scroller.width < scroller.contentWidth - 2 }
+    Edge { onward: false; visible: scroller.contentX > 2 }
 
     // ---------------------------------------------------------------- a knob's readout, on screen
     // While a live knob is under the mouse or turning: its value (and where it was shipped, if it's
@@ -745,7 +911,7 @@ Item {
         id: bubble
         objectName: "knob-readout"
         readonly property Item k: board.hot
-        visible: !!k && k.turns && (k.hovered || k.busy) && !menu.visible
+        visible: !!k && k.says !== "" && (k.hovered || k.busy) && !menu.visible
         readonly property point at: {
             scroller.contentX; row.y; board.width  // re-place on scroll and resize
             return k ? k.mapToItem(board, k.width / 2, k.zone) : Qt.point(0, 0)
@@ -760,11 +926,11 @@ Item {
         Text {
             id: bubbleText
             anchors.centerIn: parent
-            text: !bubble.k || !bubble.k.turns ? ""
-                  : board.readout(bubble.k.live, bubble.k.cur)
-                    + (bubble.k.off && !bubble.k.busy ? "  ·  shipped " + board.readout(bubble.k.live, bubble.k.live.def) + "  ·  double-click" : "")
+            text: !bubble.k ? "" : bubble.k.says
+                    + (bubble.k.off && !bubble.k.busy ? " (shipped " + board.readout(bubble.k.live, bubble.k.live.def) + ", double-click to reset)" : "")
             color: board.c.bright_foreground
-            font { family: board.fontFamily; pixelSize: board.fpx(9.5); bold: true }
+            // in the hand, the value is the thing to read
+            font { family: board.fontFamily; pixelSize: board.fpx(bubble.k && bubble.k.busy ? 16 : 10); bold: true }
         }
     }
     Shortcut {  // the knob under the mouse back as shipped (0 is SW10's key in Main.qml, so not that)

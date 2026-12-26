@@ -4,7 +4,7 @@ import QtQuick.Window
 
 // GuitarMood's window (experiments D105): one bar, four modes, one strip.
 //
-//   ┌ ModeBar: ● status (→ the doctor) │ PLAY · LEARN · FILM · TONE │ ⌕ Find · guitar · ⚙ SETUP ┐
+//   ┌ ModeBar: the status light (→ the doctor), Play Learn Film Tone Gig, Find, the guitar, Setup ┐
 //   │ the banner slot: the one thing wrong right now (the pedal not reaching the rig, a warning)   │
 //   │ the mode's page:                                                                            │
 //   │   PLAY   the board (the sound, its pedalboard and record, the setlist)                       │
@@ -207,7 +207,7 @@ Window {
         function onFilmFallback(song, section) {
             if (section) rig.shortsAction("select", section)
             win.go("learn", "options")
-            toast.text = "FILM IT: SW4 records a Take at full speed, SW4 again keeps it"; toast.opacity = 1; toastTimer.restart()
+            win.say("SW1 starts filming a Take, SW1 again stops it")
         }
         function onPreviewFallback(take, folder) { win.go("film", "takes"); takes.show(folder) }
     }
@@ -255,7 +255,7 @@ Window {
     }
     function pitchLine() {
         if (!pitch) return ""
-        if (pitch.phase === "error") return "⚠ pitch shift: " + pitch.detail
+        if (pitch.phase === "error") return "Pitch shift: " + pitch.detail
         if (pitch.phase === "applying" || pitch.phase === "saved") return pitch.detail
         return ""
     }
@@ -264,6 +264,11 @@ Window {
     // The responsive tokens (Ui.qml, D93) follow the window: breakpoints, scale, type, spacing.
     Binding { target: Ui; property: "width"; value: win.width }
     Binding { target: Ui; property: "height"; value: win.height }
+    // The game feel's switchboard (Fx.qml, D119). off: the owner's reduced motion (the highway's setting), a snapshot, the
+    // layout audit. playing: a loop, today's plan, a gig, a mini-game's round or a Take has the owner's hands, and the audio.
+    readonly property bool handsBusy: practicing || highwayPinned || gigBusy || gamesRound || filmingNow
+    Binding { target: Fx; property: "off"; value: (typeof still !== "undefined" && still) || (typeof highway !== "undefined" && !!highway && highway.reducedMotion) }
+    Binding { target: Fx; property: "playing"; value: win.handsBusy }
     // Palette values arrive as strings; typed colors expose .r/.g/.b for tints.
     readonly property color yellow: c.yellow
     readonly property color engineColor: engineHue()
@@ -280,7 +285,7 @@ Window {
         return ({ live: c.green, demo: c.cyan, starting: c.yellow, stopping: c.yellow, error: c.red })[engine] || c.muted
     }
     function engineText() {
-        return ({ live: "RIG LIVE", demo: "VIEW ONLY · RIG OFF", starting: "STARTING", stopping: "STOPPING", error: "ERROR" })[engine] || engine.toUpperCase()
+        return ({ live: "The rig is live", demo: "View only", starting: "Starting the rig", stopping: "Stopping the rig", error: "The rig didn't start" })[engine] || engine
     }
     // the status light (D105): the rig, the pedal's link and the health dots in one colour; the doctor has the words
     readonly property string statusLevel: {
@@ -291,12 +296,8 @@ Window {
         if (status.warning || status.routerWarning || h.warning || levels.indexOf("warn") >= 0) return "warn"
         return engine === "live" ? "good" : "off"
     }
-    readonly property string statusWord: {
-        const ms = latencyMs()
-        const base = ({ live: "LIVE", demo: "VIEW ONLY", starting: "STARTING", stopping: "STOPPING", error: "ERROR" })[engine] || engine.toUpperCase()
-        const why = status.router === false ? " · PEDAL DOWN" : status.fcb === false ? " · NO PEDAL" : ""
-        return base + why + (ms !== null && engine === "live" ? " · " + (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + " ms" : "")
-    }
+    readonly property string statusWord: status.router === false ? "Pedal link down" : status.fcb === false && engine === "live" ? "No pedal"
+        : ({ live: "Live", demo: "View only", starting: "Starting", stopping: "Stopping", error: "Error" })[engine] || engine
 
     // Closing the window (SUPER+W, the launcher toggle, logout) turns the rig off cleanly.
     onClosing: function (close) {
@@ -355,61 +356,55 @@ Window {
     // (not while the doctor's sheet is up: HelpLayer's own Esc closes it, and two enabled Escapes would cancel out)
     Shortcut { sequence: "Escape"; enabled: !win.typing && !win.doctorUp && !win.recapUp && !(win.page === "studio" && !win.anySheet); onActivated: win.back() }
     // every key, for SETUP's list (most useful first)
-    readonly property var keyList: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "look at a bank" }, { k: views.gig ? "Ctrl+1–5" : "Ctrl+1–4", t: views.gig ? "PLAY · LEARN · FILM · TONE · GIG" : "PLAY · LEARN · FILM · TONE" },
+    readonly property var keyList: [{ k: "1–0", t: "switches" }, { k: "↑↓", t: "look at a bank" }, { k: views.gig ? "Ctrl+1–5" : "Ctrl+1–4", t: "modes" },
                                     { k: "Esc", t: "back" }, { k: "/", t: "find" }, { k: "T", t: "tuner" }, { k: "S", t: "practice options" },
                                     { k: "N", t: "tab" }, { k: "G", t: "guitars" }, { k: "[ ]", t: "pitch shift" }, { k: "V", t: "tone" },
                                     { k: "L", t: "setlist" }, { k: "P", t: "progress" }, { k: "I", t: "songs" }, { k: "⇧S", t: "studio" },
                                     { k: "D", t: "doctor" }, { k: "H", t: "history" }, { k: "Ctrl+Z", t: "undo" }, { k: "F", t: "pedal setup" },
                                     { k: "?", t: "get started" }, { k: "Ctrl+,", t: "setup" }, { k: "close", t: "stops the rig" }]
 
-    // the pitch shift's way in (D99): beside the sound it changes, not in the header by the tuner
-    component PitchChip: UiChip {
-        clickable: true
-        text: win.shifted ? "PITCH SHIFT · " + win.pitchWords(win.pitch.st).toUpperCase() : "PITCH SHIFT · OFF"
-        tone: win.shifted ? "warn" : "neutral"
-        filled: win.shifted
-        outlined: !win.shifted
-        bold: win.shifted
-        Accessible.name: "Pitch shift"
-        onClicked: win.pitchOpen = true
-    }
-    // the measured round trip, guitar in to headphones out, once the rig reports one (D99 keeps its slot)
-    function latencyMs() {
-        const h = health && health.state ? health.state : {}
-        const l = h.latency || {}
-        for (const v of [status.latencyMs, status.roundTripMs, h.latency_ms, l.ms, h.roundtrip_ms])
-            if (typeof v === "number" && isFinite(v)) return v
-        return null
-    }
-
-    // a bank in the setlist: its record, name and tagline; one click loads it
-    component SetlistRow: Rectangle {
+    // a bank in the setlist: its record, number and name (and, in the sheet, what's on it); one click loads it
+    component SetlistRow: FxPanel {
         id: srow
         property var bank: ({})
-        property bool dense: false
+        property bool more: false   // with its tagline
         signal picked()
-        implicitHeight: Math.max(Ui.touch, dense ? Ui.dp(48) : Ui.dp(64))
-        radius: Ui.radiusM
-        color: bank.current ? Ui.c.selection : rowHit.containsMouse ? Ui.c.lighter_background : "transparent"
-        border.width: bank.current ? 2 * Ui.line : 0
-        border.color: Ui.c.accent
+        function pick() { rig.loadBank(bank.number); picked() }
+        implicitHeight: Math.max(Ui.touch, more ? Ui.dp(64) : Ui.dp(48))
+        selected: !!bank.current
+        hot: rowHit.containsMouse || activeFocus
+        pressed: rowHit.pressed
+        color: selected ? Qt.tint(Ui.c.darker_background, Qt.alpha(hue, 0.22)) : hot ? Ui.c.lighter_background : "transparent"
+        activeFocusOnTab: true
+        Keys.onReturnPressed: pick()
+        Keys.onSpacePressed: pick()
+        Accessible.role: Accessible.Button
+        Accessible.name: "Bank " + bank.number + ", " + (bank.name || bank.title || "")
         MouseArea {
             id: rowHit
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: { rig.loadBank(srow.bank.number); srow.picked() }
+            onClicked: srow.pick()
         }
         RowLayout {
-            anchors { fill: parent; margins: Ui.gapS }
+            anchors { fill: parent; margins: Ui.gapXs; leftMargin: Ui.gapS; rightMargin: Ui.gapS }
             spacing: Ui.gapM
+            UiText {
+                Layout.preferredWidth: Ui.dp(22)
+                horizontalAlignment: Text.AlignRight
+                role: "bodyLarge"
+                font.bold: true
+                text: srow.bank.number !== undefined ? srow.bank.number : ""
+                color: srow.bank.current ? srow.hue : Ui.c.foreground
+            }
             Image {  // the bank's record (its slot stays when there's none: the names line up)
-                Layout.preferredWidth: Math.min(parent.height, Ui.dp(46)); Layout.preferredHeight: Layout.preferredWidth
+                Layout.preferredWidth: Math.min(srow.height - 2 * Ui.gapXs, Ui.dp(46)); Layout.preferredHeight: Layout.preferredWidth
                 source: srow.bank.cover || ""
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true; smooth: true; mipmap: true
                 sourceSize.width: 128
-                opacity: !srow.bank.cover ? 0 : srow.bank.current ? 1 : 0.75
+                opacity: srow.bank.cover ? 1 : 0
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -423,15 +418,25 @@ Window {
                 }
                 UiText {
                     Layout.fillWidth: true
-                    visible: srow.height >= Ui.dp(44)
+                    visible: srow.more && text !== ""
                     role: "caption"
-                    text: srow.bank.number + " · " + (srow.bank.tagline || srow.bank.subtitle || "")
+                    color: Ui.c.foreground
+                    text: String(srow.bank.tagline || srow.bank.subtitle || "").split(" · ").join(", ")
                 }
             }
         }
     }
 
     // ------------------------------------------------------------------ the shell: the bar, the page, the strip
+    FxBackdrop {  // the stage's light: the mode's hue, on PLAY the sound's. It goes down while a song plays
+        id: stageLight
+        anchors.fill: parent
+        hue: win.mode === "play" && win.page === "" ? win.hueFor(win.active) : modeBar.hue
+        energy: win.mode === "play" && win.page === "" && win.active ? 0.6 : 0.2
+        opacity: win.handsBusy ? 0 : 1
+        visible: opacity > 0
+        Behavior on opacity { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.out } }
+    }
     Item {
         id: shell
         anchors.fill: parent
@@ -439,7 +444,7 @@ Window {
         readonly property bool tiny: Ui.level === 0 || (Ui.short && width < 1100)
         // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the window, one height
         // everywhere it shows; on a short window only in the pedal's modes, where the page needs the room more
-        // (FILM's pre-flight is a whole panel: a short window gives it the room, and its footer names SW4)
+        // (FILM's pre-flight is a whole panel: a short window gives it the room, and its footer names SW1)
         readonly property bool footFull: win.page === "" && (win.mode === "play" || win.learnStage || (win.mode === "film" && !Ui.short) || win.mode === "gig")
         readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
         readonly property real footMin: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), height * 0.22))
@@ -459,7 +464,6 @@ Window {
                 Layout.preferredHeight: implicitHeight
                 mode: win.mode
                 pedalMode: win.st.mode || "play"
-                banks: ({ play: win.st.bank, learn: (win.st.modeBanks || {}).learn, film: (win.st.modeBanks || {}).film, gig: (win.st.modeBanks || {}).gig })
                 gigTab: views.gig
                 statusLevel: win.statusLevel
                 statusText: win.statusWord
@@ -481,26 +485,32 @@ Window {
             // ---- the banner slot: the one thing wrong right now, in words, with where to look
             Rectangle {
                 id: banner
-                readonly property string text: win.status.router === false ? "THE PEDAL ISN'T REACHING THE RIG · " + (win.status.routerDetail || "check the FCB's USB cable") + " · the status light has more"
-                    : win.status.warning ? "⚠ " + win.status.warning
-                    : win.status.routerWarning ? "⚠ " + win.status.routerWarning
+                readonly property string text: win.status.router === false ? "The pedal isn't reaching the rig: " + (win.status.routerDetail || "check the FCB's USB cable")
+                    : win.status.warning ? win.status.warning
+                    : win.status.routerWarning ? win.status.routerWarning
                     : win.pitchLine()  // (health's warnings are the doctor's: the status light's headline, D103)
                 readonly property bool bad: win.status.router === false || (!!win.pitch && win.pitch.phase === "error")
+                readonly property color hue: bad ? win.c.red : win.c.orange
                 visible: text !== ""
                 Layout.fillWidth: true
-                implicitHeight: Math.max(Ui.minTouch, bannerText.implicitHeight + 2 * Ui.gapXs)  // a click target too
-                radius: Ui.radiusS
-                color: Qt.alpha(bad ? win.c.red : win.c.orange, 0.14)
-                border.width: Ui.line; border.color: bad ? win.c.red : win.c.orange
-                UiText {
-                    id: bannerText
-                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
-                    role: shell.tiny ? "body" : "bodyLarge"
-                    font.bold: banner.bad
-                    text: banner.text
-                    color: banner.bad ? win.c.red : win.c.orange
+                implicitHeight: Math.max(Ui.touch, bannerText.implicitHeight + 2 * Ui.gapXs)  // a click target too
+                radius: Ui.radiusM
+                color: Qt.alpha(hue, bannerHit.containsMouse ? 0.26 : 0.18)
+                FxEnter { from: "above" }
+                RowLayout {
+                    anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
+                    spacing: Ui.gapS
+                    UiIcon { name: "warn"; size: Ui.title; color: banner.hue }
+                    UiText {
+                        id: bannerText
+                        Layout.fillWidth: true
+                        role: shell.tiny ? "body" : "bodyLarge"
+                        font.bold: true
+                        text: banner.text
+                        color: Ui.c.bright_foreground
+                    }
                 }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.showDoctor(true) }
+                MouseArea { id: bannerHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.showDoctor(true) }
             }
 
             Item {  // ---- the page slot: the mode's page, or a page over it
@@ -509,6 +519,20 @@ Window {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: Ui.dp(120)
+                // Going somewhere looks like it (D119): the next mode comes in from its side of the menu, a page from
+                // the right, Back from the left. Its controls answer from the first frame; a song that starts cuts straight in.
+                property int modeAt: 0
+                property int depth: 0
+                function arrive() {
+                    const m = win.modeKeys.indexOf(win.mode), t = win.trail.length
+                    const back = m !== modeAt ? m < modeAt : t < depth
+                    modeAt = m; depth = t
+                    comeIn.from = back ? "left" : "right"
+                    if (!win.handsBusy) comeIn.play()
+                }
+                readonly property string place: win.mode + "/" + win.page + (win.learnStage ? "/stage" : "")
+                onPlaceChanged: Qt.callLater(arrive)
+                FxEnter { id: comeIn; enabled: false }
 
                 // ------------------------------------------------ PLAY: the board (D93), under the mode bar
                 // One layout for every window, decided by Ui's breakpoints and the board's own room:
@@ -534,7 +558,7 @@ Window {
                     readonly property real pedalboardH: Math.round(Math.max(Ui.dp(120), Math.min(Ui.dp(210), board.sh * (Ui.short ? 0.24 : board.sh < 720 ? 0.2 : 0.25))))
                     // the playing sound's size (D99): stage type, as big as the hero card can hold
                     // (an eighth of the window's height, a tenth under 720 px, so a short window's foot strip keeps its words)
-                    readonly property int soundPx: tiny ? Ui.stage : Math.round(Math.min(Ui.hero * 0.75, Math.max(Ui.stage, board.sh * (board.sh >= 720 ? 0.127 : 0.105))))
+                    readonly property int soundPx: tiny ? Math.round(Math.max(Ui.stage, Math.min(Ui.hero, board.sh * 0.17))) : Math.round(Math.min(Ui.hero * 0.9, Math.max(Ui.stage, board.sh * (board.sh >= 720 ? 0.145 : 0.115))))
 
                     RowLayout {
                         anchors.fill: parent
@@ -545,209 +569,114 @@ Window {
                             Layout.fillHeight: true
                             spacing: board.tiny ? Ui.gapS : Ui.gapM
 
-                            // ---------------------------------------- the bank: its number and name (the rig's buttons are in the mode bar now)
+                            // ---------------------------------------- the bank, when the setlist beside doesn't already show it
                             RowLayout {
                                 id: header
                                 Layout.fillWidth: true
-                                visible: !Ui.short || board.sh >= 480
-                                spacing: Ui.gapL
-                                Rectangle {  // bank badge
-                                    id: badge
-                                    readonly property real side: board.tiny ? Ui.dp(40) : Ui.short ? Ui.dp(50) : Ui.dp(64)
-                                    Layout.preferredWidth: side
-                                    Layout.preferredHeight: side
-                                    Layout.alignment: Qt.AlignVCenter
-                                    radius: Ui.radiusL
-                                    gradient: Gradient {
-                                        GradientStop { position: 0; color: win.c.lighter_background }
-                                        GradientStop { position: 1; color: win.c.dark_background }
-                                    }
-                                    border.width: 2 * Ui.line
-                                    border.color: win.st.synced ? win.c.accent : win.c.muted
-                                    ColumnLayout {
-                                        anchors.centerIn: parent
-                                        spacing: 0
-                                        UiText {
-                                            visible: !board.tiny
-                                            Layout.alignment: Qt.AlignHCenter
-                                            role: "label"; text: "BANK"
-                                            font.pixelSize: Ui.minFont
-                                        }
-                                        UiText {
-                                            Layout.alignment: Qt.AlignHCenter
-                                            text: win.st.synced ? win.st.bank : "?"
-                                            color: win.c.accent
-                                            font { pixelSize: Math.round(badge.side * (board.tiny ? 0.56 : 0.44)); bold: true }
-                                            lineHeight: 0.9
-                                        }
-                                    }
+                                visible: !board.setlistBeside && !board.setlistBelow
+                                spacing: Ui.gapM
+                                UiText {
+                                    role: "headline"
+                                    font.pixelSize: board.tiny ? Ui.title : Ui.headline
+                                    text: win.st.synced ? win.st.bank : "?"
+                                    color: win.c.accent
                                 }
-                                ColumnLayout {
+                                UiText {
                                     Layout.fillWidth: true
-                                    Layout.alignment: Qt.AlignVCenter
-                                    spacing: 0
-                                    UiText {
-                                        Layout.fillWidth: true
-                                        role: "headline"
-                                        font.pixelSize: board.tiny ? Ui.title : Ui.short ? Math.round(Ui.headline * 0.85) : Ui.headline
-                                        text: win.st.name || win.st.title || ""
-                                    }
-                                    UiText {
-                                        Layout.fillWidth: true
-                                        visible: !board.tiny || board.sh >= 360
-                                        role: board.tiny ? "caption" : "body"
-                                        text: win.st.tagline || win.st.subtitle || ""
-                                    }
+                                    role: "headline"
+                                    font.pixelSize: board.tiny ? Ui.title : Ui.headline
+                                    text: win.st.name || win.st.title || ""
                                 }
                                 UiButton {  // the setlist, when it isn't on the board (L)
-                                    visible: !board.setlistBeside && !board.setlistBelow
-                                    icon: "☰"; text: board.tiny ? "" : "SETLIST"; hint: board.tiny ? "" : "L"
+                                    icon: "menu"; text: board.tiny ? "" : "Setlist"; hint: board.tiny ? "" : "L"
                                     Accessible.name: "Setlist"
                                     onClicked: win.setlistOpen = true
                                 }
                             }
+                            Item { Layout.fillHeight: true; Layout.fillWidth: true; visible: !board.setlistBelow }
 
-                            // ---------------------------------------------------- now playing: the sound, its record, its signal path
-                            Rectangle {
-                                id: heroCard
+                            // ---------------------------------------------------- now playing: the sound on the stage, in its own light
+                            ColumnLayout {
+                                id: hero
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: hero.implicitHeight + 2 * hero.pad
-                                Layout.minimumHeight: Layout.preferredHeight  // the foot strip gives way first on a tight window
-                                radius: Ui.radiusL
-                                readonly property color hh: win.hueFor(win.active)
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0; color: Qt.rgba(heroCard.hh.r, heroCard.hh.g, heroCard.hh.b, win.active ? 0.14 : 0.04) }
-                                    GradientStop { position: 0.55; color: win.c.lighter_background }
-                                    GradientStop { position: 1; color: win.c.dark_background }
-                                }
-                                border.width: Ui.line
-                                border.color: win.c.selection
-                                Rectangle {  // accent bar in the sound's colour
-                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Ui.gapM }
-                                    width: Math.max(3, Ui.dp(5)); radius: width / 2
-                                    color: parent.hh
-                                    opacity: win.active ? 1 : 0.3
-                                    Behavior on color { ColorAnimation { duration: 200 } }
-                                }
-                                ColumnLayout {
-                                    id: hero
-                                    readonly property real pad: board.tiny ? Ui.gapS : Ui.gapM
-                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: pad; leftMargin: Ui.gapXl + Ui.gapS }
-                                    spacing: board.tiny ? Ui.gapXs : Ui.gapS
-
-                                    RowLayout {  // NOW PLAYING, the preset's facts, and the last press
+                                Layout.fillHeight: false
+                                Layout.minimumHeight: implicitHeight  // the foot strip gives way first on a tight window
+                                spacing: board.tiny ? Ui.gapXs : Ui.gapL
+                                RowLayout {  // the record's cover and the sound
+                                    id: nowRow
+                                    Layout.fillWidth: true
+                                    spacing: Ui.gapL
+                                    // a new sound lands: the pedal's press, answered in the biggest type on the screen
+                                    readonly property string sound: win.active ? win.active.sw + win.active.label : ""
+                                    onSoundChanged: if (board.visible && sound !== "") land.play()
+                                    FxEnter { id: land; enabled: false; from: "pop" }
+                                    Rectangle {  // the record's cover
+                                        visible: !board.tiny && !!win.st.cover
+                                        Layout.preferredWidth: Ui.short ? Ui.dp(64) : Math.round(board.soundPx * 1.35); Layout.preferredHeight: Layout.preferredWidth
+                                        color: win.c.darker_background; radius: Ui.radiusS
+                                        Image {
+                                            anchors.fill: parent
+                                            source: win.st.cover || ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true; smooth: true; mipmap: true
+                                            sourceSize.width: 256
+                                        }
+                                    }
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        visible: !board.tiny && !Ui.short
-                                        spacing: Ui.gapM
-                                        UiFitRow {
-                                            Layout.fillWidth: true
-                                            implicitHeight: Ui.label * 1.8
-                                            UiText {
-                                                role: "label"
-                                                text: win.st.synced ? "NOW PLAYING" : "PRESS A SCENE OR SONG"
-                                                font.letterSpacing: 2.5 * Ui.scale
-                                            }
-                                            PitchChip {}
-                                            Repeater {
-                                                model: win.st.facts || []
-                                                UiChip {
-                                                    required property var modelData
-                                                    text: modelData
-                                                    outlined: false
-                                                }
-                                            }
+                                        spacing: 0
+                                        UiStageText {  // the playing sound, in stage type (D99): the biggest thing on the board
+                                            Layout.fillWidth: true; Layout.preferredWidth: 1
+                                            max: board.soundPx
+                                            min: board.tiny ? Ui.title : Ui.headline
+                                            text: win.st.tuning ? "Tuner" : win.active ? win.active.label : "Press a switch"
+                                            color: win.st.tuning ? win.c.yellow : win.active ? win.c.bright_foreground : win.c.foreground
                                         }
                                         UiText {
-                                            role: "caption"
-                                            text: "last · " + win.st.last
-                                            elide: Text.ElideLeft
-                                            horizontalAlignment: Text.AlignRight
-                                            Layout.fillWidth: true  // gives way first in a narrow window
-                                            Layout.maximumWidth: Math.min(implicitWidth, Ui.dp(420))
-                                        }
-                                    }
-                                    RowLayout {  // the record's cover and the sound
-                                        Layout.fillWidth: true
-                                        spacing: Ui.gapL
-                                        Rectangle {  // the record's cover (its slot stays when there's none: nothing jumps)
-                                            visible: !board.tiny
-                                            opacity: win.st.cover ? 1 : 0
-                                            Layout.preferredWidth: Ui.short ? Ui.dp(56) : Ui.dp(84); Layout.preferredHeight: Layout.preferredWidth
-                                            color: "#000"; radius: Ui.radiusS * 0.8
-                                            border.width: Ui.line; border.color: Qt.rgba(0, 0, 0, 0.6)
-                                            Image {
-                                                anchors { fill: parent; margins: 1 }
-                                                source: win.st.cover || ""
-                                                fillMode: Image.PreserveAspectCrop
-                                                asynchronous: true; smooth: true; mipmap: true
-                                                sourceSize.width: 256
-                                            }
-                                        }
-                                        ColumnLayout {
                                             Layout.fillWidth: true
-                                            spacing: 0
-                                            UiStageText {  // the playing sound, in stage type (D99): the biggest thing on the board
-                                                Layout.fillWidth: true; Layout.preferredWidth: 1
-                                                max: board.soundPx
-                                                min: board.tiny ? Ui.title : Ui.headline
-                                                text: win.st.tuning ? "TUNER" : win.active ? win.active.label : (win.st.synced ? "—" : "?")
-                                                color: win.st.tuning ? win.c.yellow : win.active ? win.c.bright_foreground : win.c.muted
-                                            }
-                                            UiText {
-                                                Layout.fillWidth: true
-                                                visible: text.length > 0
-                                                role: board.tiny ? "body" : "bodyLarge"
-                                                text: win.st.reference || ""
+                                            visible: text.length > 0
+                                            role: board.tiny ? "body" : "bodyLarge"
+                                            text: {  // "Eruption: Van Halen" under Eruption says Van Halen
+                                                const r = win.st.reference || "", l = win.active ? win.active.label + ": " : ""
+                                                return l && r.indexOf(l) === 0 ? r.slice(l.length) : r
                                             }
                                         }
                                     }
-                                    Flow {  // tiny: no pedalboard (the foot strip below shows every switch); the pitch shift's way in
-                                        Layout.fillWidth: true
-                                        visible: board.tiny
-                                        spacing: Ui.gapS
-                                        PitchChip {}
+                                }
+                                Item {  // the pedalboard's slot: it fills this (see the size contract above)
+                                    id: pedalSlot
+                                    objectName: "pedalboardSlot"
+                                    visible: !board.tiny
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: board.pedalboardH
+                                    Pedalboard {
+                                        anchors.fill: parent
+                                        chain: win.st.chain  // its unit comes from the slot's height (D92), palette and font from Ui (D96)
+                                        pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
+                                        onVibe: kind => win.openVibe(kind, "")
+                                        onSaid: t => win.say(t)  // a knob reset (D92)
                                     }
-                                    Item {  // the pedalboard's slot: it fills this (see the size contract above)
-                                        id: pedalSlot
-                                        objectName: "pedalboardSlot"
-                                        visible: !board.tiny
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: board.pedalboardH
-                                        Layout.topMargin: Ui.gapXs
-                                        Pedalboard {
-                                            anchors.fill: parent
-                                            chain: win.st.chain  // its unit comes from the slot's height (D92), palette and font from Ui (D96)
-                                            pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
-                                            onVibe: kind => win.openVibe(kind, "")
-                                            onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }  // a knob reset (D92)
-                                        }
-                                    }
-                                    // the record's own rig, which the pedalboard above stands in for: one line, as
-                                    // many of its pieces as fit (whole ones), so the card is one height in every bank
+                                }
+                                RowLayout {  // the record's own rig, which the pedalboard above stands in for: one line, as much as fits
+                                    Layout.fillWidth: true
+                                    visible: board.showRecord && !!win.st.record
+                                    spacing: Ui.gapM
+                                    UiText { role: "body"; text: "On the record" }
                                     UiFitRow {
                                         Layout.fillWidth: true
-                                        visible: board.showRecord && !!win.st.record
-                                        implicitHeight: Ui.caption * 2
-                                        spacing: Ui.gapXs
-                                        UiText { role: "label"; text: "THE RECORD"; font.pixelSize: Ui.caption; rightPadding: Ui.gapXs }
+                                        implicitHeight: Ui.body * 2
                                         Repeater {
                                             model: {
                                                 const r = win.st.record
                                                 if (!r) return []
-                                                const out = r.guitar ? [{ name: r.guitar + " ›", sure: "guitar" }] : []
-                                                return out.concat(r.chain || []).concat(r.right ? [{ name: "2nd guitar: " + r.right.chain.map(x => x.name).join(" › "), sure: "guitar" }] : [])
+                                                const out = r.guitar ? [{ name: r.guitar, sure: "guitar" }] : []
+                                                return out.concat(r.chain || []).concat(r.right ? [{ name: "2nd guitar: " + r.right.chain.map(x => x.name).join(", "), sure: "guitar" }] : [])
                                             }
-                                            UiChip {
-                                                // documented = solid; reported = outlined "?"; inferred = dim "~"
+                                            UiChip {  // documented as it is; a guess says so
                                                 required property var modelData
-                                                readonly property string sure: modelData.sure || "inferred"
-                                                size: "s"
-                                                text: modelData.name + (modelData.detail ? " · " + modelData.detail : "")
-                                                      + (sure === "documented" || sure === "guitar" ? "" : sure === "reported" ? " ?" : " ~")
-                                                outlined: sure !== "documented" && sure !== "guitar"
-                                                bold: sure === "guitar"
-                                                opacity: sure === "inferred" ? 0.7 : 1
+                                                readonly property bool known: modelData.sure === "documented" || modelData.sure === "guitar"
+                                                text: modelData.name + (known ? "" : " ?")
+                                                bold: false
                                             }
                                         }
                                     }
@@ -759,14 +688,13 @@ Window {
                                 visible: board.setlistBelow
                                 Layout.fillWidth: true
                                 spacing: Ui.gapS
-                                UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
                                 UiGrid {
                                     Layout.fillWidth: true
                                     minCell: 280; maxColumns: 2
                                     columnSpacing: Ui.gapM; rowSpacing: Ui.gapXs
                                     Repeater {
                                         model: win.st.banks
-                                        SetlistRow { required property var modelData; bank: modelData; dense: true; Layout.fillWidth: true }
+                                        SetlistRow { required property var modelData; bank: modelData; Layout.fillWidth: true }
                                     }
                                 }
                             }
@@ -777,17 +705,16 @@ Window {
                                 visible: !!fcbSetup && !fcbSetup.state.done
                                 implicitHeight: setupRow.implicitHeight + 2 * Ui.gapXs
                                 radius: Ui.radiusM
-                                color: Qt.alpha(win.c.yellow, 0.12)
-                                border.width: Ui.line; border.color: win.c.yellow
+                                color: Qt.alpha(win.c.yellow, 0.16)
                                 RowLayout {
                                     id: setupRow
                                     anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapXs }
                                     spacing: Ui.gapS
                                     UiText { Layout.fillWidth: true
-                                             text: "<b>New FCB1010?</b> Put GuitarMood's layout on it, once: a five-minute guide."
+                                             text: "<b>New FCB1010?</b> Put GuitarMood's layout on it once, in five minutes."
                                              textFormat: Text.StyledText; color: win.c.bright_foreground }
-                                    UiButton { size: "s"; text: "ALREADY DONE"; onClicked: fcbSetup.markDone() }
-                                    UiButton { size: "s"; text: "SET UP THE PEDAL"; tone: "warn"; primary: true; onClicked: win.push("fcb") }
+                                    UiButton { size: "s"; text: "Already done"; onClicked: fcbSetup.markDone() }
+                                    UiButton { size: "s"; text: "Set up the pedal"; tone: "warn"; primary: true; onClicked: win.push("fcb") }
                                 }
                             }
                         }
@@ -799,7 +726,6 @@ Window {
                             Layout.maximumWidth: board.setlistW
                             Layout.fillHeight: true
                             spacing: Ui.gapS
-                            UiText { role: "label"; text: "SETLIST"; font.letterSpacing: 3 * Ui.scale }
                             UiList {
                                 id: setlist
                                 Layout.fillWidth: true
@@ -826,7 +752,6 @@ Window {
                     id: learnHome
                     anchors.fill: parent
                     visible: win.mode === "learn" && win.page === "" && !win.learnStage
-                    learnBank: (win.st.modeBanks || {}).learn
                     onGo: a => win.pipelineGo(a)
                     onOpenPage: p => win.push(p)
                     onStage: win.learnPick = "stage"
@@ -846,10 +771,10 @@ Window {
                             Layout.fillWidth: true  // (the highway has both in its own controls: its lanes get the room)
                             visible: (!Ui.short || Ui.width >= 1100) && !win.highwayWide
                             spacing: Ui.gapS
-                            UiButton { objectName: "learnHomeButton"; size: "s"; icon: "◂"; text: "LEARN HOME"; hint: Ui.level >= 2 ? "Esc" : ""
+                            UiButton { objectName: "learnHomeButton"; size: "s"; icon: "back"; text: "Learn"; hint: Ui.level >= 2 ? "Esc" : ""; Accessible.name: "Back to Learn's home"
                                        onClicked: win.learnPick = "home" }
                             Item { Layout.fillWidth: true }
-                            UiButton { size: "s"; text: win.notesPane ? "HIDE TAB" : "TAB"; hint: "N"; tone: "info"; checked: win.notesPane
+                            UiButton { size: "s"; text: win.notesPane ? "Hide the tab" : "Tab"; hint: "N"; tone: "info"; checked: win.notesPane
                                        onClicked: win.notesPane ? (win.notesBeside = false) : win.notesRoom ? (win.notesBeside = true) : win.push("notes") }
                         }
                         // THE HIGHWAY SLOT (wave 4): HighwayView.qml, when the file is there (app.py views()), takes
@@ -958,7 +883,7 @@ Window {
                         visible: !Ui.short
                         spacing: Ui.gapS
                         Repeater {
-                            model: [{ p: "", t: "1 · FILM IT", tone: "red" }, { p: "takes", t: "2 · TAKES & THE SHORT", tone: "magic" }]
+                            model: [{ p: "", t: "Film it", tone: "red" }, { p: "takes", t: "Takes", tone: "red" }]
                             UiButton {
                                 required property var modelData
                                 size: "s"; text: modelData.t; tone: modelData.tone
@@ -967,7 +892,7 @@ Window {
                             }
                         }
                         Item { Layout.fillWidth: true }
-                        UiButton { size: "s"; text: "CAMERAS"; onClicked: win.push("cameras") }
+                        UiButton { size: "s"; icon: "camera"; text: "Cameras"; onClicked: win.push("cameras") }
                     }
                     Item {
                         Layout.fillWidth: true
@@ -985,8 +910,8 @@ Window {
                             visible: win.mode === "film" && win.page === "" && !(!!filming && !!filming.state.open)
                             spacing: Ui.gapM
                             UiText { Layout.fillWidth: true; role: "title"; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
-                                     text: "Film the Section you're practicing: the pre-flight checks the rig, the tuning and the cameras, then 3 Takes keep the best." }
-                            UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; primary: true; tone: "red"; text: "● FILM IT"
+                                     text: "Film the Section you're practicing: 3 Takes, and the best one stays." }
+                            UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; primary: true; tone: "red"; icon: "record"; text: "Film it"
                                        onClicked: filming.filmSection("") }
                         }
                         TakesPanel {
@@ -1054,7 +979,7 @@ Window {
                                 chain: win.st.chain
                                 pulse: win.st.presses; lastSw: win.st.lastSw; tuning: win.st.tuning
                                 onVibe: kind => vibePanel.openAs(kind, "")
-                                onSaid: t => { toast.text = t; toast.opacity = 1; toastTimer.restart() }
+                                onSaid: t => win.say(t)
                             }
                         }
                     }
@@ -1131,9 +1056,8 @@ Window {
         objectName: "setlistSheet"
         anchors.fill: parent
         visible: win.setlistOpen
-        title: "SETLIST"
-        subtitle: "Every bank: pick one to look at it (nothing plays until a switch)"
-        maxWidth: 900
+        title: "Setlist"
+                maxWidth: 900
         fitContent: true
         onClose: win.setlistOpen = false
         UiGrid {
@@ -1142,7 +1066,7 @@ Window {
             rowSpacing: Ui.gapXs
             Repeater {
                 model: win.st.banks
-                SetlistRow { required property var modelData; bank: modelData; Layout.fillWidth: true; onPicked: win.setlistOpen = false }
+                SetlistRow { required property var modelData; bank: modelData; more: true; Layout.fillWidth: true; onPicked: win.setlistOpen = false }
             }
         }
     }
@@ -1153,9 +1077,8 @@ Window {
         objectName: "pitchSheet"
         anchors.fill: parent
         visible: win.pitchOpen
-        title: "PITCH SHIFT"
-        subtitle: "The whole rig up or down, for a record tuned off standard"
-        maxWidth: 760
+        title: "Pitch shift"
+                maxWidth: 760
         fitContent: true
         dismissOnScrim: true
         onClose: win.pitchOpen = false
@@ -1165,32 +1088,31 @@ Window {
         footerText: win.pitchLine() || (win.pitch && win.pitch.instant ? "The rig retunes as you press, with no restart."
                                                                          : "The rig restarts once, when the presses settle.")
         footerTone: win.pitch && win.pitch.phase === "error" ? "warn" : ""
-        actions: [ UiButton { text: "Done"; action: true; onClicked: win.pitchOpen = false } ]
         UiText {
             Layout.fillWidth: true
             role: "bodyLarge"
             wrapMode: Text.WordWrap
-            text: "Your guitar stays in standard tuning and the rig plays it lower or higher. Down 1 semitone "
-                  + "plays along with an E flat record. It's on the tuner too (SW10 or T). Keys: [ down, ] up."
+            text: "Your guitar stays in standard tuning and the rig plays it lower or higher. "
+                  + "Down 1 semitone plays along with an E flat record."
         }
         RowLayout {
             Layout.fillWidth: true
             spacing: Ui.gapL
-            UiButton { text: "−"; size: "l"; Layout.preferredWidth: Ui.dp(96); enabled: pitchSheet.can(-1); Accessible.name: "Down a semitone"; onClicked: win.retune(-1) }
+            UiButton { icon: "minus"; hint: "["; size: "l"; Layout.preferredWidth: Ui.dp(96); enabled: pitchSheet.can(-1); Accessible.name: "Down a semitone"; onClicked: win.retune(-1) }
             UiStageText {
                 Layout.fillWidth: true; Layout.preferredWidth: 1
                 horizontalAlignment: Text.AlignHCenter
                 max: Ui.stage; min: Ui.title
-                text: pitchSheet.shown ? win.pitchWords(pitchSheet.shown) : "no shift"
+                text: pitchSheet.shown ? win.pitchWords(pitchSheet.shown).replace(/^./, x => x.toUpperCase()) : "No shift"
                 color: pitchSheet.shown ? Ui.c.yellow : Ui.c.bright_foreground
                 opacity: pitchSheet.busy || win.pendingSt !== null ? 0.6 : 1
             }
-            UiButton { text: "+"; size: "l"; Layout.preferredWidth: Ui.dp(96); enabled: pitchSheet.can(1); Accessible.name: "Up a semitone"; onClicked: win.retune(1) }
+            UiButton { icon: "plus"; hint: "]"; size: "l"; Layout.preferredWidth: Ui.dp(96); enabled: pitchSheet.can(1); Accessible.name: "Up a semitone"; onClicked: win.retune(1) }
         }
         UiButton {
             Layout.alignment: Qt.AlignHCenter
             visible: pitchSheet.shown !== 0
-            text: "BACK TO NO SHIFT"
+            text: "Back to no shift"
             enabled: !pitchSheet.busy
             onClicked: win.retuneTo(0)
         }
@@ -1222,40 +1144,52 @@ Window {
     }
 
     // ------------------------------------------------------------------ what Practice says, while its panel is closed
+    function say(t) { toast.text = t; toast.up = true; toastTimer.restart() }
     Rectangle {
         id: toast
         property string text: ""
+        property bool up: false
         readonly property bool bad: /dropped|didn't start|isn't reaching|failed|couldn't/i.test(text)
         readonly property bool best: /New best/.test(text)  // a personal best (progress.best_news, D72)
+        readonly property color hue: bad ? win.c.red : best ? win.c.green : win.c.cyan
+        readonly property string mark: bad ? "warn" : best ? "trophy" : ""
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Ui.dp(40) }
-        width: Math.min(parent.width - 2 * Ui.margin, toastText.implicitWidth + 2 * Ui.gapXl)
+        width: toastRow.width + 2 * Ui.gapXl
         height: toastText.height + 2 * Ui.gapM
         radius: Ui.radiusM
         visible: opacity > 0
-        opacity: 0
+        opacity: up ? 1 : 0
         z: 50
-        color: bad ? Qt.alpha(win.c.red, 0.92) : Qt.alpha(win.c.background, 0.95)
-        border.width: 2 * Ui.line; border.color: bad ? win.c.bright_red : best ? win.c.green : win.c.cyan
-        Behavior on opacity { NumberAnimation { duration: 180 } }
-        Text { id: toastText; anchors.centerIn: parent; width: parent.width - 2 * Ui.gapXl; text: toast.text
-               horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight
-               color: toast.bad ? win.c.darker_background : win.c.bright_foreground
-               font { family: Ui.font; pixelSize: Ui.bodyLarge; bold: true } }
-        Timer { id: toastTimer; interval: toast.bad ? 7000 : 4000; onTriggered: toast.opacity = 0 }
+        color: Qt.tint(win.c.lighter_background, Qt.alpha(hue, bad || best ? 0.3 : 0.12))
+        transform: Translate { y: toast.up ? 0 : Ui.dp(18)
+                               Behavior on y { enabled: Fx.on; NumberAnimation { duration: Fx.swap; easing.type: Fx.out } } }
+        Behavior on opacity { enabled: Fx.on; NumberAnimation { duration: Fx.quick } }
+        onUpChanged: if (up && best && !Fx.playing) bestSparks.burst(bestSparks.width / 2, bestSparks.height, hue, 40)  // a best has its moment
+        FxBurst { id: bestSparks; anchors { left: parent.left; right: parent.right; bottom: parent.top } height: Ui.dp(10) }
+        Row {
+            id: toastRow
+            anchors.centerIn: parent
+            spacing: Ui.gapS
+            UiIcon { anchors.verticalCenter: parent.verticalCenter; visible: toast.mark !== ""; name: toast.mark; size: Ui.title; color: toast.hue }
+            Text { id: toastText; text: toast.text
+                   width: Math.min(implicitWidth, win.width - 2 * Ui.margin - 2 * Ui.gapXl - (toast.mark ? Ui.title + Ui.gapS : 0))
+                   horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight
+                   color: win.c.bright_foreground
+                   font { family: Ui.font; pixelSize: Ui.bodyLarge; bold: true } }
+        }
+        Timer { id: toastTimer; interval: toast.bad ? 7000 : 4000; onTriggered: toast.up = false }
         Connections {
             target: rig
             function onShortsChanged() {
                 var t = rig.shorts && rig.shorts.text ? rig.shorts.text : ""
                 // the LEARN panel and the practice stage (D99) show it themselves
-                if (t && t !== toast.text && win.page !== "options" && !win.learnStage) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
+                if (t && t !== toast.text && win.page !== "options" && !win.learnStage) win.say(t)
                 else if (!t) toast.text = ""
             }
         }
         Connections {  // Ctrl+Z with the HISTORY panel closed: say what came back
             target: undoHistory
-            function onSaid(t) {
-                if (!win.historyOpen) { toast.text = t; toast.opacity = 1; toastTimer.restart() }
-            }
+            function onSaid(t) { if (!win.historyOpen) win.say(t) }
         }
     }
 
@@ -1317,7 +1251,7 @@ Window {
                 NumberAnimation {
                     target: spin; property: "angle"; from: 0; to: 2 * Math.PI; duration: 1100
                     loops: Animation.Infinite
-                    running: win.engine === "starting" || win.engine === "stopping"
+                    running: Fx.on && (win.engine === "starting" || win.engine === "stopping")
                 }
             }
             UiText {
@@ -1325,8 +1259,8 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 role: "headline"
                 text: win.engineText()
-                color: win.engineHue()
-                font.letterSpacing: 3 * Ui.scale
+                font.pixelSize: Math.round(Ui.stage * 0.8)
+                fontSizeMode: Text.HorizontalFit; minimumPixelSize: Ui.title
             }
             UiText {
                 Layout.fillWidth: true

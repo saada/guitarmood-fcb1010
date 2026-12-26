@@ -148,10 +148,18 @@ def test_the_highway_has_learns_whole_stage_on_a_big_window(audit_fixture, tmp_p
     strip = named["footStrip"]["rect"]
     assert strip[3] <= 0.15 * dump["window"][1]  # a quarter of the window when not practicing (D99)
     texts = [it for it in dump["items"] if it.get("kind") == "text" and it.get("text")]
-    assert not [t for t in texts if t["text"] in ("Wah", "Chorus", "SW6")]  # the top row's switches aren't cells
-    assert any("TOP ROW: Wah" in t["text"] for t in texts)  # but its names are a line
-    jobs = [t["px"] for t in texts if t["text"] in ("▶ TODAY", "DRILL", "NEXT")]
+    assert not [t for t in texts if t["text"] == "SW6"]  # the top row's switches aren't cells
+    wah = [t for t in texts if t["text"] == "Wah"]
+    assert len(wah) == 1 and wah[0]["rect"][3] < 40  # but its names are a line, in running text
+
+    jobs = [t["px"] for t in texts if t["text"] in ("Today", "Drill", "Next")]
     W, H = dump["window"]
     gems = [t["px"] for t in texts if t.get("name") == "gemFret"
             and t["rect"][0] >= -1 and t["rect"][0] + t["rect"][2] <= W + 1 and t["rect"][1] + t["rect"][3] <= H + 1]
     assert len(jobs) == 3 and min(jobs) >= 0.9 * max(gems)  # SW1-5 still read at least as big as the notes, about
+
+
+def test_a_screen_that_does_not_load_is_a_hard_finding():
+    from guitarmood.audit import run as r
+    said = "file:///x/ToneView.qml:12:5: UiFoo is not a type\nfile:///x/A.qml:3: TypeError: Cannot read property 'x' of null\nqt.qpa: hello"
+    assert r.qml_errors(said) == ["file:///x/ToneView.qml:12:5: UiFoo is not a type"]

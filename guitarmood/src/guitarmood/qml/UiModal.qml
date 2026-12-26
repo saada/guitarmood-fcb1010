@@ -51,7 +51,7 @@ Rectangle {
     property string footerTone: ""
     property string footerRole: "caption"
     property bool footerInline: false     // the status line beside the actions when they leave it room
-    property color accent: Ui.c.accent    // the title's colour stripe
+    property color accent: Ui.c.accent    // the light at the top of a sheet
     property bool dismissOnScrim: false   // a click outside the card closes it
     property bool alignTop: false         // the card near the top, not centred
     property bool page: false             // a mode's page (D105): fills its slot, no scrim, Close reads Back
@@ -66,7 +66,16 @@ Rectangle {
     signal close()
     signal cardClicked()
 
-    color: page ? Ui.c.background : Qt.alpha(Ui.c.darker_background, 0.94)
+    // how it opens (D119): a sheet's card rises as the board dims; a page comes in with the shell (Main.qml)
+    property real veil: 1
+    color: page ? "transparent" : Qt.alpha(Ui.c.darker_background, 0.94 * veil)
+    NumberAnimation { id: dim; target: modal; property: "veil"; from: 0; to: 1; duration: Fx.quick; easing.type: Fx.out }
+    Connections { target: Fx; function onOffChanged() { if (Fx.off) dim.complete() } }
+    onVisibleChanged: {
+        if (!visible || page) return
+        if (Fx.on) dim.restart()
+        card.forceActiveFocus()  // Tab starts in the sheet, not on the board under it
+    }
     MouseArea {  // the board under it stays put; outside the card, a click can close it
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
@@ -85,9 +94,18 @@ Rectangle {
         height: modal.full ? modal.height
               : modal.fitContent ? Math.min(capH, col.implicitHeight + 2 * pad.y) : capH
         radius: modal.full ? 0 : Ui.radiusL
-        color: Ui.c.background
-        border.width: modal.full ? 0 : Ui.line
-        border.color: Ui.c.selection
+        color: modal.page ? "transparent" : Ui.c.background
+        FxEnter { enabled: !modal.page }
+        Rectangle {  // light from above, in the sheet's hue
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            visible: !modal.page
+            height: Math.min(parent.height, Ui.dp(130))
+            radius: parent.radius
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.alpha(modal.accent, 0.13) }
+                GradientStop { position: 1; color: Qt.alpha(modal.accent, 0) }
+            }
+        }
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: modal.cardClicked() }  // a click on the card stays in it
         QtObject { id: pad  // a page sits inside the window's margin already
                    readonly property real x: modal.page ? 0 : modal.full ? Ui.margin : Ui.gapXl
@@ -99,17 +117,16 @@ Rectangle {
             spacing: Ui.gapM
 
             RowLayout {  // header: title (and subtitle), Close
+                visible: modal.closable || modal.title !== "" || modal.subtitle !== ""
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 spacing: Ui.gapM
-                Rectangle { Layout.preferredWidth: Math.max(3, Ui.dp(4)); Layout.preferredHeight: heading.implicitHeight
-                            radius: width / 2; color: modal.accent }
                 ColumnLayout {
                     id: heading
                     Layout.fillWidth: true
                     spacing: 0
-                    UiText { Layout.fillWidth: true; role: "title"; text: modal.title; font.letterSpacing: 2 * Ui.scale }
-                    UiText { Layout.fillWidth: true; role: "caption"; text: modal.subtitle; visible: text !== ""
+                    UiText { Layout.fillWidth: true; role: "title"; font.pixelSize: Ui.short ? Ui.title : Math.round(Ui.title * 1.25); text: modal.title; visible: text !== "" }
+                    UiText { Layout.fillWidth: true; role: "body"; text: modal.subtitle; visible: text !== ""
                              wrapMode: Text.WordWrap; maximumLineCount: Ui.short ? 1 : 2 }
                 }
                 UiButton {
@@ -117,7 +134,7 @@ Rectangle {
                     Layout.alignment: Qt.AlignTop
                     readonly property string word: modal.page ? "Back" : modal.closeText
                     text: Ui.narrow ? "" : word
-                    icon: modal.page ? "◂" : Ui.narrow ? "✕" : ""
+                    icon: modal.page ? "back" : Ui.narrow ? "close" : ""
                     hint: "Esc"
                     action: true
                     Accessible.name: word
@@ -130,8 +147,6 @@ Rectangle {
                 visible: children.length > 0 && childrenRect.height > 0  // a Repeater with nothing to show takes no row
                 spacing: Ui.gapS
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
-
             UiScroll {
                 id: scroll
                 Layout.fillWidth: true

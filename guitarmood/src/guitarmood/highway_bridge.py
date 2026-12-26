@@ -351,7 +351,7 @@ class Highway(QObject):
         view = {"id": r.get("id", ""), "name": r.get("name", ""), "status": r.get("status", ""),
                       "from": span[0], "to": span[1], "first_note": r.get("first_note", span[0]),
                       "loop": r.get("loop"), "loop_bars": r.get("loop_bars"), "speed": r.get("speed", 1.0),
-                      "notes": gems, "chords": hw.chords(gems), "hands": hw.hand_spans(gems, min_s=0.35),
+                      "notes": gems, "chords": hw.named(hw.chords(gems), gems, tun["midi"], r.get("bars") or []), "hands": hw.hand_spans(gems, min_s=0.35),
                       "barStarts": [float(x) for x in r.get("bars") or []],
                       "barLines": marks["bars"], "beats": marks["beats"],
                       "strings": tun["n"], "names": tun["names"], "openMidi": tun["midi"], "tuning": tun["label"],

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "words.js" as Words
 
 // LEARN (was SHORTS; D99 names it for what it is): the Section library (practice.py). Click a Section to practice it next, pick the song or
 // its Backing (the guitar removed). On the pedal, bank 9: SW1 practice, SW2/SW3 speed, SW4 Take,
@@ -35,16 +36,11 @@ Item {
         left = Math.round(left)
         return Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0")
     }
-    readonly property string planLine: {
-        var st = planSt.state, steps = plan.steps
-        if (st === "running" || st === "paused") {
-            var cur = steps[planSt.step] || {}
-            return "PLAN " + (planSt.step + 1) + "/" + steps.length + " · " + (st === "paused" ? "PAUSED" : cur.title)
-        }
-        if (st === "done" || st === "stopped")
-            return "PLAN " + (st === "done" ? "DONE" : "STOPPED") + " · " + Math.round(planSt.played || 0) + " MIN"
-        return "TODAY'S PLAN · ~" + Math.round(plan.minutes || 0) + " MIN"
-    }
+    readonly property string planLine: planGoing ? "Step " + (planSt.step + 1) + " of " + plan.steps.length + ": "
+                                                      + (planSt.state === "paused" ? "paused" : Words.say((plan.steps[planSt.step] || {}).title)) : ""
+    property bool moreOpen: false   // the ways to the other panels, on a wide card
+    property bool fine: false       // the settings used once in a while: the guide, the band's levels, the metronome's sound
+    readonly property var met: typeof metronome !== "undefined" ? metronome : null
     signal close()
     signal openStudio()
     signal openCameras()
@@ -71,14 +67,14 @@ Item {
     }
     // the way to the other panels: a toolbar under the title when there's room, the MORE tab when there isn't
     readonly property var nav: [
-        { text: "STUDIO", hint: "⇧S", tone: "warn", go: "studio" },
-        { text: "NOTES", hint: "N", tone: "info", go: "notes" },
-        { text: "TAKES", hint: "", tone: "magic", go: "takes" },
-        { text: "● FILM IT", hint: "", tone: "bad", go: "film", off: sections.length === 0 },
-        { text: "PROGRESS", hint: "P", tone: "good", go: "progress" },
-        { text: "PIPELINE", hint: "I", tone: "bad", go: "pipeline" },
-        { text: "CAMERAS", hint: "", tone: "warn", go: "cameras" },
-        { text: remote && remote.state.on ? "PHONE · ON" : "PHONE", hint: "", tone: "good", go: "phone", on: !!(remote && remote.state.on) }
+        { text: "Studio", hint: "⇧S", go: "studio" },
+        { text: "Tab", hint: "N", go: "notes" },
+        { text: "Progress", hint: "P", go: "progress" },
+        { text: "Songs", hint: "I", go: "pipeline" },
+        { text: "Takes", hint: "", go: "takes" },
+        { text: "Film it", hint: "", go: "film", off: sections.length === 0 },
+        { text: "Cameras", hint: "", go: "cameras" },
+        { text: remote && remote.state.on ? "Phone remote is on" : "Phone remote", hint: "", go: "phone", on: !!(remote && remote.state.on) }
     ]
     function go(where) {
         if (where === "studio") openStudio()
@@ -93,30 +89,29 @@ Item {
 
     component NavButton: UiButton {
         required property var modelData
-        text: modelData.text; hint: modelData.hint; tone: modelData.tone
+        text: modelData.text; hint: modelData.hint; tone: checked ? "good" : "neutral"
         checked: !!modelData.on
         enabled: !modelData.off
         onClicked: panel.go(modelData.go)
     }
-    component Group: Row {  // a CAPS label and its buttons, one setting of Practice
+    component Group: Row {  // a name and its buttons, one setting of Practice
         property alias label: groupLabel.text
         default property alias buttons: groupRow.data
         spacing: Ui.gapS
-        UiText { id: groupLabel; role: "label"; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideNone }
+        UiText { id: groupLabel; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideNone }
         Row { id: groupRow; spacing: Ui.gapXs }
     }
 
     UiModal {
         id: modal
         anchors.fill: parent
-        title: "LEARN"
-        subtitle: Ui.short ? "" : "Pick a Section, practice it, then film it. Bank 9 on the pedal brings it up on the board."
+        title: "Practice options"
         accent: Ui.c.cyan
         maxWidth: 1500
         scrollBody: false
         dismissOnScrim: true
         onClose: panel.close()
-        footerText: panel.s && panel.s.text ? panel.s.text : "Bank 9 on the pedal: SW2/SW3 change the speed."
+        footerText: panel.s && panel.s.text ? panel.s.text : ""
 
         footerInline: true
 
@@ -125,6 +120,7 @@ Item {
         tools: Item {
             id: toolbar
             width: parent ? parent.width : 0
+            visible: panel.mode === "tabs" || panel.moreOpen || planChip.show  // nothing in it: no empty row under the title
             readonly property real chipW: planChip.show ? Math.min(planChip.implicitWidth, width) : 0
             readonly property real rightW: {
                 let w = 0, n = 0
@@ -139,51 +135,21 @@ Item {
                                    : planChip.height + Ui.gapS + rightBox.height
             height: implicitHeight
 
-            // TODAY'S PLAN (D74): a chip under the title, its card holds the rest
-            Rectangle {
+            // TODAY'S PLAN (D74), while it's going: the step and its time; its card holds the rest
+            UiButton {
                 id: planChip
                 objectName: "planChip"
-                readonly property bool show: panel.sections.length > 0 && panel.plan.steps.length > 0
+                readonly property bool show: panel.planGoing
                 visible: show
                 y: toolbar.beside ? (toolbar.height - height) / 2 : 0
                 width: toolbar.chipW
-                implicitWidth: chipRow.implicitWidth + Ui.gapM + Ui.gapXs
-                implicitHeight: Math.max(Ui.minTouch + 2 * Ui.gapXs, chipRow.implicitHeight + Ui.gapXs * 2)
-                height: implicitHeight
-                radius: Ui.radiusS
-                color: panel.planGoing ? Qt.alpha(Ui.c.cyan, 0.16) : planArea.containsMouse ? Ui.c.lighter_background : "transparent"
-                border.width: Ui.line
-                border.color: panel.planGoing ? Ui.c.cyan : Ui.c.selection
-                MouseArea { id: planArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: panel.planOpen = true }
-                RowLayout {
-                    id: chipRow
-                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapXs }
-                    spacing: Ui.gapS
-                    UiText {
-                        Layout.fillWidth: true
-                        role: "label"
-                        text: panel.planLine
-                        color: panel.planGoing ? Ui.c.bright_foreground : Ui.c.cyan
-                    }
-                    UiText { visible: text !== ""; role: "label"; elide: Text.ElideNone; text: panel.planLeft
-                             color: panel.planSt.up ? Ui.c.yellow : Ui.c.bright_foreground }
-                    UiButton {  // its one action: START, NEXT STEP, RESUME, or the summary
-                        size: "s"; primary: true; tone: "cyan"
-                        text: panel.planSt.state === "running" ? "NEXT STEP" : panel.planSt.state === "paused" ? "▶ RESUME"
-                            : panel.planSt.state === "ready" ? "▶ START" : "SUMMARY"
-                        onClicked: {
-                            var st = panel.planSt.state
-                            if (st === "running") rig.shortsAction("plan", "next")
-                            else if (st === "paused") rig.shortsAction("plan", "resume")
-                            else if (st === "ready") rig.shortsAction("plan", "start")
-                            else panel.planOpen = true
-                        }
-                    }
-                }
+                checked: true; tone: panel.planSt.up ? "warn" : "cyan"
+                text: panel.planLine; hint: panel.planLeft
+                onClicked: panel.planOpen = true
             }
             Item {
                 id: rightBox
-                visible: panel.sections.length > 0 || panel.mode !== "tabs"
+                visible: panel.mode === "tabs" ? panel.sections.length > 0 : panel.moreOpen
                 width: Math.min(toolbar.rightW + 1, toolbar.width)
                 height: rightFlow.implicitHeight
                 x: toolbar.beside ? toolbar.width - width : 0
@@ -193,7 +159,7 @@ Item {
                     width: parent.width
                     spacing: panel.mode === "tabs" ? Ui.gapXs : Ui.gapS
                     Repeater {  // the tabs layout: one page at a time
-                        model: panel.mode === "tabs" ? [["sections", "SECTIONS"], ["practice", "PRACTICE"], ["more", "MORE"]] : []
+                        model: panel.mode === "tabs" ? [["sections", "Sections"], ["practice", "Practice"], ["more", "More"]] : []
                         UiButton {
                             required property var modelData
                             size: "s"; tone: "cyan"
@@ -203,7 +169,7 @@ Item {
                         }
                     }
                     Repeater {
-                        model: panel.mode !== "tabs" ? panel.nav : []
+                        model: panel.mode !== "tabs" && panel.moreOpen ? panel.nav : []
                         NavButton { size: "s" }
                     }
                 }
@@ -211,10 +177,12 @@ Item {
         }
 
         actions: [
-            UiButton { text: "▶ PRACTICE"; hint: "SW1"; primary: true; tone: "cyan"; action: true
+            UiButton { text: "Practice"; icon: "play"; hint: "SW1"; primary: true; tone: "cyan"; action: true
                        onClicked: rig.shortsAction("practice", "") },
-            UiButton { text: panel.planSt.state === "running" ? "NEXT STEP" : "NEXT"; hint: "SW5"; action: true
-                       onClicked: rig.shortsAction("next", "") }
+            UiButton { text: panel.planSt.state === "running" ? "Next step" : "Next Section"; hint: "SW5"; action: true
+                       onClicked: rig.shortsAction("next", "") },
+            UiButton { visible: panel.mode !== "tabs"; text: "More"; checked: panel.moreOpen; action: true; Accessible.name: "The other panels"
+                       onClicked: panel.moreOpen = !panel.moreOpen }
         ]
 
         UiText {
@@ -223,7 +191,7 @@ Item {
             role: "bodyLarge"
             wrapMode: Text.WordWrap
             color: Ui.c.dark_foreground
-            text: "No Sections saved yet: open the STUDIO to add a song and mark one."
+            text: "Mark a Section of a song in the Studio, and practice it here."
         }
 
         GridLayout {
@@ -254,6 +222,8 @@ Item {
                 Component.onCompleted: Qt.callLater(showCurrent)
                 delegate: Rectangle {
                     id: secRow
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Section " + modelData.name
                     required property var modelData
                     required property int index
                     readonly property bool current: modelData.id === panel.s.current
@@ -261,13 +231,10 @@ Item {
                     height: Math.max(Ui.touch, secBody.implicitHeight + 2 * Ui.gapS)
                     radius: Ui.radiusS
                     color: current ? Qt.alpha(Ui.c.cyan, 0.18) : rowArea.containsMouse ? Ui.c.lighter_background : "transparent"
-                    border.width: Ui.line
-                    border.color: current ? Ui.c.cyan : Ui.c.selection
                     RowLayout {
                         id: secBody
                         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
                         spacing: Ui.gapM
-                        UiText { Layout.preferredWidth: Ui.dp(24); text: secRow.index + 1; color: Ui.c.muted; font.bold: true }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0
@@ -281,12 +248,11 @@ Item {
                             UiText {  // a narrow list: the facts under the name
                                 visible: sectionList.twoLine
                                 Layout.fillWidth: true
-                                role: "caption"
-                                text: panel.secs(secRow.modelData.seconds) + (secRow.modelData.backing ? "" : " · no Backing yet")
+                                text: panel.secs(secRow.modelData.seconds) + (secRow.modelData.backing ? "" : ", no Backing yet")
                             }
                         }
-                        UiText { visible: !sectionList.twoLine && !secRow.modelData.backing; role: "caption"; elide: Text.ElideNone
-                                 text: "no Backing yet"; color: Ui.c.muted }
+                        UiText { visible: !sectionList.twoLine && !secRow.modelData.backing; elide: Text.ElideNone
+                                 text: "no Backing yet"; color: Ui.c.dark_foreground }
                         UiText { visible: !sectionList.twoLine; elide: Text.ElideNone; text: panel.secs(secRow.modelData.seconds)
                                  color: Ui.c.dark_foreground }
                     }
@@ -314,8 +280,6 @@ Item {
                     implicitHeight: coachCol.implicitHeight + 2 * Ui.gapM
                     radius: Ui.radiusM
                     color: Ui.c.darker_background
-                    border.width: Ui.line
-                    border.color: Ui.c.selection
                     readonly property var co: panel.s && panel.s.coach ? panel.s.coach : ({})
                     readonly property var bars: co.bars || []
                     readonly property var passes: co.passes || []
@@ -354,7 +318,7 @@ Item {
                                        + (k === 0 && b.abs_ms !== null ? ", ±" + Math.round(b.abs_ms) + " ms"
                                           + (b.wrong !== null ? ", pitch off " + Math.round(100 * b.wrong) + " % (rough)" : "") : ""))
                         }
-                        return "Weakest: " + parts.join(" · ")
+                        return "Weakest: " + parts.join(", then ")
                     }
                     readonly property string drillText: {
                         var d = weak.drill
@@ -386,17 +350,16 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 0
-                                UiText { role: "label"; text: "PRACTICE"; color: Ui.c.cyan }
-                                UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground
+                                UiText { Layout.fillWidth: true; role: "title"; wrapMode: Text.WordWrap; maximumLineCount: 2; color: Ui.c.bright_foreground
                                          text: panel.currentName || "No Section picked" }
                             }
                             ColumnLayout {
                                 visible: !!coachBox.co.speed
                                 spacing: 0
-                                UiText { Layout.alignment: Qt.AlignRight; role: "label"; text: "SPEED" }
                                 UiText { Layout.alignment: Qt.AlignRight; role: "title"; elide: Text.ElideNone  // stage type (D99)
                                          font.pixelSize: Math.round(Ui.stage * 0.8); lineHeight: 0.9
                                          text: coachBox.co.speed ? Math.round(coachBox.co.speed * 100) + " %" : "" }
+                                UiText { Layout.alignment: Qt.AlignRight; elide: Text.ElideNone; text: "speed" }
                             }
                         }
 
@@ -404,68 +367,97 @@ Item {
                             Layout.fillWidth: true
                             spacing: Ui.gapL
                             Group {
-                                label: "PLAYS"
+                                label: "Play along to"
                                 Repeater {
-                                    model: [["song", "SONG"], ["backing", "BACKING"]]
+                                    model: [["song", "Song"], ["backing", "Backing"]]
                                     UiButton { required property var modelData; size: "s"; tone: "cyan"; text: modelData[1]
                                                checked: panel.hear === modelData[0]; onClicked: rig.shortsAction("hear", modelData[0]) }
                                 }
                             }
                             Group {
-                                label: "CLICK"
+                                label: "Metronome"
                                 Repeater {
-                                    model: [["off", "OFF"], ["count-in", "COUNT-IN"], ["on", "ON"]]
+                                    model: [["off", "Off"], ["count-in", "Count-in"], ["on", "On"]]
                                     UiButton { required property var modelData; size: "s"; tone: "cyan"; text: modelData[1]
                                                checked: coachBox.co.click === modelData[0]; onClicked: rig.shortsAction("click", modelData[0]) }
                                 }
                             }
                             Group {
-                                label: "TRAINER"
-                                UiButton { size: "s"; tone: "good"; text: coachBox.co.trainer ? "ON" : "OFF"; checked: !!coachBox.co.trainer
+                                label: "Speed up when clean"
+                                UiButton { size: "s"; tone: "good"; text: coachBox.co.trainer ? "On" : "Off"; checked: !!coachBox.co.trainer
                                            onClicked: rig.shortsAction("trainer", coachBox.co.trainer ? "off" : "on") }
                             }
+                            UiButton { size: "s"; icon: "sliders"; text: "Sound"; checked: panel.fine; tone: "cyan"; Accessible.name: "The guide, the band and the metronome's sound"
+                                       onClicked: panel.fine = !panel.fine }
+                        }
+                        Flow {  // the ones used once in a while
+                            Layout.fillWidth: true
+                            visible: panel.fine
+                            spacing: Ui.gapL
                             Group {  // the record's guitar under the Backing, at a level (D79)
-                                label: "GUIDE"
-                                opacity: coachBox.co.guide_ok ? 1 : 0.5
+                                visible: !!coachBox.co.guide_ok
+                                label: "The record's guitar"
                                 Repeater {
-                                    model: [[0, "OFF"], [25, "25 %"], [50, "50 %"], [100, "FULL"]]
-                                    UiButton { required property var modelData; size: "s"; tone: "warn"; text: modelData[1]
+                                    model: [[0, "Off"], [25, "25 %"], [50, "50 %"], [100, "Full"]]
+                                    UiButton { required property var modelData; size: "s"; tone: "cyan"; text: modelData[1]
                                                checked: (coachBox.co.guide || 0) === modelData[0]
                                                onClicked: rig.shortsAction("guide", String(modelData[0])) }
                                 }
                             }
                             Group {  // one pass the record's guitar, the next yours (D79)
-                                label: "HEAR, THEN PLAY"
-                                opacity: coachBox.co.guide_ok ? 1 : 0.5
-                                UiButton { size: "s"; tone: "warn"; text: coachBox.co.hear_first ? "ON" : "OFF"; checked: !!coachBox.co.hear_first
+                                visible: !!coachBox.co.guide_ok
+                                label: "Hear it, then play it"
+                                UiButton { size: "s"; tone: "cyan"; text: coachBox.co.hear_first ? "On" : "Off"; checked: !!coachBox.co.hear_first
                                            onClicked: rig.shortsAction("hearfirst", coachBox.co.hear_first ? "off" : "on") }
                             }
+                            Group {  // the metronome's own sound and volume, here for every window size (D119)
+                                visible: !!panel.met
+                                label: "Metronome sound"
+                                UiButton {
+                                    objectName: "optionsMetronomeSound"
+                                    readonly property var all: panel.met ? panel.met.sounds : []
+                                    readonly property int at: all.findIndex(x => x.key === panel.met.sound)
+                                    size: "s"; text: at >= 0 ? all[at].word : ""
+                                    Accessible.name: "Metronome sound: " + text + ". Press for the next one"
+                                    onClicked: panel.met.setSound(all[(at + 1) % all.length].key)
+                                }
+                            }
+                            Group {
+                                visible: !!panel.met
+                                label: "Metronome volume"
+                                UiButton { size: "s"; icon: "minus"; enabled: !!panel.met && panel.met.level > 1; Accessible.name: "Metronome quieter"; onClicked: panel.met.setLevel(panel.met.level - 1) }
+                                UiText { anchors.verticalCenter: parent.verticalCenter; font.bold: true; color: Ui.c.bright_foreground; elide: Text.ElideNone; text: panel.met ? panel.met.level : "" }
+                                UiButton { size: "s"; icon: "plus"; enabled: !!panel.met && panel.met.level < panel.met.levels; Accessible.name: "Metronome louder"; onClicked: panel.met.setLevel(panel.met.level + 1) }
+                            }
+                        }
+                        UiText {  // the metronome can't click: why
+                            Layout.fillWidth: true
+                            visible: !!panel.met && panel.met.on && !!panel.met.error
+                            wrapMode: Text.WordWrap; tone: "warn"
+                            text: panel.met ? panel.met.error : ""
                         }
                         UiText {
-                            visible: !coachBox.co.guide_ok
+                            visible: panel.fine && !coachBox.co.guide_ok
                             Layout.fillWidth: true
-                            role: "caption"
                             wrapMode: Text.WordWrap
-                            text: "Guide and hear-then-play work with the Backing."
+                            text: "Pick the Backing to hear the record's guitar under it."
                         }
-                        StemMixer { Layout.fillWidth: true; mix: coachBox.co.mix || ({}) }  // the record's parts, per Section (D102)
-
-                        Rectangle { Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
+                        Loader { Layout.fillWidth: true; active: panel.fine; visible: active && !!item && item.visible
+                                 sourceComponent: StemMixer { mix: coachBox.co.mix || ({}) } }  // the record's parts, per Section (D102)
 
                         // the bars: tap two to loop them; coloured by the last pass
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Ui.gapS
-                            UiText { role: "label"; text: "BARS"; elide: Text.ElideNone }
+                            UiText { role: "bodyLarge"; font.bold: true; text: "Bars"; elide: Text.ElideNone }
                             UiText {
                                 Layout.fillWidth: true
-                                role: "caption"
                                 text: coachBox.bars.length === 0 ? (coachBox.co.grid ? "No bars found in this Section." : "The bars appear once the beat is found.")
                                     : coachBox.pick >= 0 ? "Now the last bar of the loop" : "Tap two bars to loop them"
                             }
-                            UiButton { visible: coachBox.bars.length === 0 && !coachBox.co.grid; size: "s"; text: "FIND BARS"
+                            UiButton { visible: coachBox.bars.length === 0 && !coachBox.co.grid; size: "s"; text: "Find the bars"
                                        onClicked: rig.shortsAction("grid", "") }
-                            UiButton { visible: !!coachBox.co.loop || coachBox.pick >= 0; size: "s"; text: "ALL"
+                            UiButton { visible: !!coachBox.co.loop || coachBox.pick >= 0; size: "s"; text: "Whole Section"
                                        onClicked: { coachBox.pick = -1; rig.shortsAction("loop", "") } }
                         }
                         Flow {
@@ -548,7 +540,6 @@ Item {
                         }
 
                         // progress: each pass's score, newest right; green = clean
-                        Rectangle { visible: coachBox.passes.length > 0; Layout.fillWidth: true; implicitHeight: Ui.line; color: Ui.c.selection }
                         UiRow {
                             Layout.fillWidth: true
                             visible: coachBox.passes.length > 0
@@ -576,7 +567,7 @@ Item {
                                     gaps.sort(function (a, b) { return b[0] - a[0] })
                                     return gaps.length ? "Next: " + gaps.map(function (g) { return g[1] }).join(", then ") : ""
                                 }
-                                function line(label, value, ok) { return label + "  " + value + (ok ? "  ✓" : "") }
+                                property bool explain: false
                                 RowLayout {
                                     spacing: Ui.gapM
                                     UiText { role: "headline"; elide: Text.ElideNone; text: verdict.p ? Math.round(verdict.p.score) : ""
@@ -584,31 +575,36 @@ Item {
                                              color: verdict.p && verdict.p.clean ? Ui.c.green : Ui.c.bright_foreground }
                                     ColumnLayout {
                                         spacing: 0
-                                        UiText { role: "label"; elide: Text.ElideNone; text: verdict.p ? (verdict.p.clean ? "CLEAN" : "SCORE") : ""
+                                        UiText { font.bold: true; elide: Text.ElideNone; text: verdict.p ? (verdict.p.clean ? "Clean" : "Last score") : ""
                                                  color: verdict.p && verdict.p.clean ? Ui.c.green : Ui.c.dark_foreground }
-                                        UiText { role: "caption"; elide: Text.ElideNone
+                                        UiText { elide: Text.ElideNone
                                                  text: verdict.p ? "at " + Math.round(verdict.p.speed * 100) + " % speed" : "" }
                                     }
                                 }
-                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                         text: verdict.p ? verdict.line("NOTES ", verdict.p.hit + " of " + verdict.p.expected + " hit (" + verdict.hitPct + " %)", verdict.hitPct >= 100 * verdict.rule.hit_share) : "" }
-                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""
-                                         text: verdict.p && verdict.p.timing ? verdict.line("TIMING", verdict.onBeat + " % within 25 ms of the beat", verdict.onBeat >= 100 * verdict.rule.within_25ms) : "" }
-                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                         visible: !!verdict.p && verdict.p.extra !== undefined && verdict.p.extra !== null
-                                         text: !verdict.p ? "" : verdict.extrasJudged
-                                               ? verdict.line("EXTRAS", verdict.p.extra + " notes the record doesn't have", verdict.p.extra <= verdict.extraMax)
-                                               : "EXTRAS  ~" + verdict.p.extra + " beyond the record's · rough: pick and mute noise counts too, not scored"
-                                         color: verdict.extrasJudged ? Ui.c.foreground : Ui.c.dark_foreground }
-                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                         visible: !!verdict.p && verdict.p.pitch_ok !== undefined && verdict.p.pitch_ok !== null
-                                         text: verdict.p && verdict.p.pitch_ok !== null && verdict.p.pitch_ok !== undefined ? "PITCH   " + Math.round(100 * verdict.p.pitch_ok) + " % of hits on the right note" : "" }
                                 UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: !!verdict.p && !!verdict.p.best
                                          text: verdict.p && verdict.p.best ? verdict.p.best : ""; color: Ui.c.green; font.bold: true }
                                 UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: verdict.next !== ""
                                          text: verdict.next; color: Ui.c.cyan }
-                                UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "caption"
-                                         text: "Score: notes hit (a wrong note counts a quarter), scaled by timing. Clean = NOTES and TIMING ✓." }
+                                UiButton { size: "s"; text: "How it's scored"; checked: verdict.explain; onClicked: verdict.explain = !verdict.explain }
+                                ColumnLayout {
+                                    visible: verdict.explain
+                                    Layout.fillWidth: true
+                                    spacing: Ui.gapXs
+                                    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                             text: verdict.p ? verdict.p.hit + " of " + verdict.p.expected + " notes hit (" + verdict.hitPct + " %)" : "" }
+                                    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: text !== ""
+                                             text: verdict.p && verdict.p.timing ? verdict.onBeat + " % within 25 ms of the beat" : "" }
+                                    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                             visible: !!verdict.p && verdict.p.extra !== undefined && verdict.p.extra !== null
+                                             text: !verdict.p ? "" : verdict.extrasJudged ? verdict.p.extra + " notes the record doesn't have"
+                                                   : "About " + verdict.p.extra + " extra sounds (pick and mute noise too, not scored)" }
+                                    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                             visible: !!verdict.p && verdict.p.pitch_ok !== undefined && verdict.p.pitch_ok !== null
+                                             text: verdict.p && verdict.p.pitch_ok !== null && verdict.p.pitch_ok !== undefined ? Math.round(100 * verdict.p.pitch_ok) + " % of hits on the right note" : "" }
+                                    UiText { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Ui.c.dark_foreground
+                                             text: "Notes hit (a wrong note counts a quarter), scaled by timing. Clean takes " + Math.round(100 * verdict.rule.hit_share) + " % hit and "
+                                                   + Math.round(100 * verdict.rule.within_25ms) + " % on the beat." }
+                                }
                             }
                             ColumnLayout {
                                 Layout.alignment: Qt.AlignTop
@@ -652,12 +648,10 @@ Item {
                                 UiText {  // the weak spots (D71) and what DRILL does
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    textFormat: Text.StyledText
-                                    text: (coachBox.weakReady ? "<b>NOTES MISSED, LAST " + coachBox.weak.passes + " PASSES</b> · " : "")
-                                          + coachBox.weakText + (coachBox.drillText ? " <font color='" + Ui.c.dark_foreground + "'>" + coachBox.drillText + "</font>" : "")
+                                    text: coachBox.weakText + (coachBox.drillText ? ". " + coachBox.drillText : "")
                                     color: coachBox.weakReady ? Ui.c.foreground : Ui.c.dark_foreground
                                 }
-                                UiButton { text: "DRILL WEAK SPOTS"; primary: coachBox.weakReady; enabled: !!coachBox.weak.drill; tone: panel.weakHues[3]
+                                UiButton { text: "Drill weak spots"; enabled: !!coachBox.weak.drill
                                            Layout.maximumWidth: parent.width
                                            onClicked: { coachBox.pick = -1; rig.shortsAction("drill", "") } }
                             }
@@ -671,8 +665,6 @@ Item {
                 visible: panel.mode === "tabs" && panel.tab === "more"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                UiText { Layout.fillWidth: true; role: "caption"; wrapMode: Text.WordWrap
-                         text: "The rest of practice and filming. A bigger window shows these under the title." }
                 UiGrid {
                     Layout.fillWidth: true
                     minCell: 180; maxColumns: 4
