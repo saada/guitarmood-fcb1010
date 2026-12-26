@@ -6,6 +6,7 @@ export HOME="$2/home"
 r() { echo "== $*" | cut -c1-110; timeout 120 nice -n 19 "$F" "home:$HOME" "$@" >out.txt 2>err.txt; echo "exit $?"; tail -1 out.txt | cut -c1-"${W:-300}"; head -c 300 err.txt; }
 S="$HOME/Music/fcb-rig/shorts"; T="$S/takes/paper-lanterns-solo"
 rm -rf "$S/takes" "$S/film" "$S/backing-queue" "$HOME/.local/share/Trash" "$HOME/would-have-sent.json"
+r preflight lanterns-solo
 W=1500 r session lanterns-solo
 grep -o '"message":"[^"]*"' out.txt
 ls "$T"; readlink "$T/keeper"
