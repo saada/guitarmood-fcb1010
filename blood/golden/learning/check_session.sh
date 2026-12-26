@@ -1,7 +1,7 @@
 #!/bin/bash
 # check_session.py on an audio server of its own, with no devices (blood/audio/private.sh). Everything goes to a new folder
 # in SCRATCH. PYTHON has GuitarMood's libraries and COACH_PYTHON coach.py's.
-#   bash check_session.sh BENCH LISTEN PYTHON COACH_PYTHON SCRATCH [spread]
+#   bash check_session.sh BENCH LISTEN PYTHON COACH_PYTHON SCRATCH [spread|controls]
 set -eu
 export BENCH=$(realpath "$1") LISTEN=$(realpath "$2") COACH_PYTHON=$4
 python=$3 here=$(dirname "$(realpath "$0")") dir=$(mktemp -d "$5/s.XXXX")
@@ -13,8 +13,7 @@ cat >"$dir/guitar.sh" <<'SH'
 # The made-up guitar: the song's right channel off the graph, as raw float32 mono 48 kHz.
 ffmpeg -loglevel error -f jack -channels 1 -i Guitar -ac 1 -ar 48000 -flush_packets 1 -f f32le - & ears=$!
 trap 'kill $ears; exit' TERM
-for _ in $(seq 100); do pw-link Practice:out_1 Guitar:input_1 >/dev/null 2>&1 && break; sleep 0.1; done
-wait $ears
+while kill -0 $ears 2>/dev/null; do pw-link Practice:out_1 Guitar:input_1 >/dev/null 2>&1; sleep 0.05; done  # each new player anew
 SH
 chmod +x "$dir/guitar.sh"
 export SESSION_DIR=$dir SHORTS_CAPTURE=$dir/guitar.sh SHORTS_RECORDS=$dir/records SHORTS_SECTION=$dir/section.json

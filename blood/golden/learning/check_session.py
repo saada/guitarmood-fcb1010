@@ -23,7 +23,15 @@ state must be the same, but for what the scorer itself differs in (check_listen.
   - A dropped or doubled block moves every later note: a note over 3 ms from its usual place after the first one, in any pass,
     is a fault of that side, whatever the statistic says.
 
-    python check_session.py song|old|new|again|compare|spread   (see check_session.sh)
+`controls` presses them while it plays, on a player who misses nothing: the trainer on, bars 1 and 2 looped, three clean
+passes, the step up, a pass there, the whole Section again with the click on, one pass, stopped halfway. Then the chain, from
+the last bar until it's done. Said before it ran:
+  exactly      the words of every press and pass but the scores; the saved state but the latency's hints; each logged pass's speed,
+               loop, notes expected and hit, and clean; the sounds the graph gave to each recording, clicks too, within 60 ms of
+               their places (5 blocks: D136 found that much lost on both sides)
+  not compared a note's lateness, the extra sounds, scores past 5 points: two performances (D136)
+
+    python check_session.py song|old|new|again|compare|spread|controls   (see check_session.sh)
 """
 import json
 import os
@@ -67,7 +75,7 @@ def song():
     notes = [(FIRST + .5 * k, m) for k, m in enumerate(KEYS)]
     played = [(t + (.06 if k == 6 else 0), m + (3 if k == 3 else 0)) for k, (t, m) in enumerate(notes) if k != 4]
     records = DIR / "records"
-    for name, x in ((records / "made-up-song.wav", np.stack([plucked(notes, 9), plucked(played, 9)], 1)), (records / "stems/made-up-song/guitar.wav", plucked(notes, 9)[:, None])):
+    for name, x in ((records / "clean.wav", np.stack([plucked(notes, 9)] * 2, 1)), (records / "made-up-song.wav", np.stack([plucked(notes, 9), plucked(played, 9)], 1)), (records / "stems/made-up-song/guitar.wav", plucked(notes, 9)[:, None])):
         name.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(name), "wb") as w:
             w.setparams((x.shape[1], 2, SR, 0, "NONE", ""))
@@ -77,11 +85,11 @@ def song():
     stem.unlink()
 
 
-def fresh(side):
+def fresh(side, record="made-up-song", **state):
     """A folder with the Section, open and in the library, and its beat."""
     import practice_coach as pc
     home = DIR / side
-    s = {"name": "The riff", "record": str(DIR / "records/made-up-song.wav"), "cue": CUE, "end": END, "first_note": FIRST}
+    s = {"name": "The riff", "record": str(DIR / f"records/{record}.wav"), "cue": CUE, "end": END, "first_note": FIRST}
     (home / "sections").mkdir(parents=True)
     (home / "section.json").write_text(json.dumps(s, indent=1) + "\n")
     (home / "sections/riff.json").write_text(json.dumps({**s, "id": "riff"}, indent=1) + "\n")
@@ -89,6 +97,10 @@ def fresh(side):
     grid = pc._grid_file(s, home / "grids")
     grid.parent.mkdir()
     grid.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": FIRST, "steady": True}))
+    if state:
+        import practice
+        key = practice.section_key(s)
+        (home / "practice-state.json").write_text(json.dumps({k: {key: v} for k, v in state.items()}, indent=1))
     return home
 
 
@@ -184,6 +196,69 @@ def sides(a, b, lag, late, points, what):
         print("    lateness", m["ms"], n["ms"])
         print("    attacks in the recordings, ms:", placed(a, p), placed(b, q))
     return x, y
+
+
+PRESSED = [{"scored": 0, "past": CUE, "presses": ["trainer on", "loop 0-1"]}, {"scored": 4, "past": CUE, "presses": ["loop", "click on"]}, {"scored": 5, "past": HALF}]
+CHAINED = [{"scored": 3, "past": HALF}]
+
+
+def pressed_old(name, steps, **state):
+    """-> the words said."""
+    import practice
+    import practice_coach as pc
+    home, said = fresh(name, "clean", **state), []
+    worker = pc.ScoreWorker(cmd=[os.environ["COACH_PYTHON"], str(Path(practice.__file__).with_name("coach_worker.py"))])
+    p = practice.Practice(section=home / "section.json", notify=said.append, ao=AO, scorer=worker.score, angles=[], cues=lambda *n: None)
+    p.press("practice")
+    until = time.monotonic() + 100
+    for step in steps:
+        while time.monotonic() < until:
+            at = p.player.position() if p.player is not None and p.passes is not None else None
+            if len(lines(home)) >= step["scored"] and p._scoring.acquire(blocking=False):
+                p._scoring.release()
+                if at is not None and at >= step["past"]:
+                    break
+            time.sleep(.05)
+        else:
+            print(f"{name}: gave up waiting")
+        for w in step.get("presses", []):
+            said.append(p.press(*(w.split(" ") + [""])[:2]))
+    p.press("practice")
+    time.sleep(1)
+    p.close()
+    worker.close()
+    return said
+
+
+def pressed_new(name, steps, **state):
+    home = fresh(name, "clean", **state)
+    run = subprocess.run([os.environ["BENCH"], "practice", case(home, "it", steps=steps)], check=False, stderr=subprocess.PIPE, text=True)
+    return run.stderr.splitlines()
+
+
+def controls():
+    import re
+    plain = lambda words: [re.sub(r"^Pass · [0-9.]+", "Pass", re.sub(r" · New best at.*", "", w)) for w in words]
+    for what, steps, state in (("controls", PRESSED, {"speeds": .9}), ("chain", CHAINED, {"speeds": 1.0, "chain": {"from": 2, "bars": 3}, "loops": [2, 2]})):
+        a, b = pressed_old(f"{what}-old", steps, **state), pressed_new(f"{what}-new", steps, **state)
+        ok(plain(a) == plain(b), f"{what}: the words {a} NOT {b}")
+        print(f"{what}: {b}")
+        x, y = lines(DIR / f"{what}-old"), lines(DIR / f"{what}-new")
+        ok(len(x) == len(y) == steps[-1]["scored"], f"{what}: {len(x)} and {len(y)} passes")
+        for k, (p, q) in enumerate(zip(x, y)):
+            for key in ("speed", "loop", "expected", "hit", "missed", "clean", "rule"):
+                ok(p[key] == q[key], f"{what}, pass {k + 1}: {key} {p[key]} NOT {q[key]}")
+            ok(near(p["score"], q["score"], 5) and near(p["seconds"], q["seconds"], .15), f"{what}, pass {k + 1}: score {p['score']} {q['score']}, seconds {p['seconds']} {q['seconds']}")
+            m, n = placed(DIR / f"{what}-old", p), placed(DIR / f"{what}-new", q)
+            ok(len(m) == len(n) and all(near(i, j, 60) for i, j in zip(m, n)), f"{what}, pass {k + 1}: sounds at {m} NOT {n}")
+            print(f"{what}, pass {k + 1}: speed {p['speed']} {q['speed']}, loop {p['loop']} {q['loop']}, {p['hit']} {q['hit']} of {p['expected']}, clean {p['clean']} {q['clean']}, score {p['score']} {q['score']}, {len(m)} {len(n)} sounds")
+        s, t = (json.loads((DIR / f"{what}-{h}/practice-state.json").read_text()) for h in ("old", "new"))
+        for h in (s, t):
+            ok(len(h.pop("latency_hints", [])) <= 7 and (h.pop("latency_ms", 0) is not None), f"{what}: the hints")
+        ok(s == t, f"{what}: the state {s} NOT {t}")
+        print(f"{what}: the state {t}")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
 
 
 def first_note(home, p):

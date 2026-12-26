@@ -8233,6 +8233,7 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the audio thread:** as libjack's process thread, one Blood function played 66 silent blocks while a task made its state, then 170 blocks with it. `jack_deactivate` hung until the function left its loop first.
 - **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
 - **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.
+
 ## D136 — A slowed practice pass: Blood is inside Python's own spread
 
 *Code:* `blood/golden/learning/check_session.py` (`spread`; its rule was committed before the run). *Data:* `blood-slowed-pass.csv`.
