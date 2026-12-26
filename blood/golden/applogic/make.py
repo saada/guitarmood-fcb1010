@@ -9,12 +9,13 @@ import json
 import random
 import re
 import sys
+import tempfile
 import types
 from pathlib import Path
 
 from datetime import date
 
-from guitarmood import board, drops, gig, highway, retune, session, state
+from guitarmood import board, drops, gear, gig, highway, minigames, onboarding, retune, session, state
 
 HERE = Path(__file__).resolve().parent
 V = ("hit", "early", "late", "wrong", "miss")
@@ -193,7 +194,7 @@ def tunings():
 def state_cases(r):
     lines = [" 28:0   Program change          0, program 12", " 28:0   Control change          0, controller 80, value 127", "",
              " 28:0   Control change         11, controller 7, value 0", "Program change 0", "Program change0, program 3", " 28:0   Note on   0, note 60, velocity 1",
-             "Program change x, Control change 1, controller 2, value 3", "Program change\t2, program 9 tail", "Control change 3, controller 4, value"]
+             "Program change 0, program 1, Program change 5, program 6", "Program change x, Control change 1, controller 2, value 3", "Program change\t2, program 9 tail", "Control change 3, controller 4, value"]
     texts = ("MXR Micro Amp, low gain (clean solo lift)", "Plexi (jumped)", "", "A — B", "One - two", "A very long pedal name that never ends anywhere",
              "Exactly twenty-six letters", "Wörter mit Ümläuten überall drin", "abcdefghijklmnopqrstuvwx yz and more")
     jobs = (*state.JOB_WORDS, "something_else")
@@ -230,7 +231,230 @@ def state_cases(r):
     return {"lines": [{"line": x, "want": (lambda e: None if e is None else list(e[1:]))(state.parse(x))} for x in lines],
             "short": [{"text": t, "want": board.short(t, 26)} for t in texts], "volume": [{"db": d, "want": state.volume_readout(d)} for d in dbs],
             "words": words, "views": views, "pedal": [{"bank": b, "want": list((state.pedal_jobs(b) or {}).values())} for b in range(11)],
-            "retune": [{"st": n, "sysex": retune.sysex(n), "name": retune.name(n)} for n in range(-12, 13)]}
+            "retune": [{"st": n, "sysex": retune.sysex(n), "name": retune.name(n)} for n in range(-12, 13)],
+            "lights": lights(), "sheets": sheets()}
+
+
+def lights():
+    """Each LEARN and FILM switch's light, read off RigState.foot, which holds the rule."""
+    out = []
+    for bank in (8, 9):
+        for playing in (False, True):
+            for recording in (False, True):
+                for film in ("", "armed", *state.FILMING):
+                    for drill in ("", "whole", "drill", "chain"):
+                        p = {"playing": playing, "recording": recording, "film": film, "drill": drill}
+                        rig = types.SimpleNamespace(mode=state.LEARN if bank == 9 else state.FILM, pedal_bank=bank, games_jobs=None, games_words={},
+                                                    practice_ctx=p, job_sw=None, bank=0)
+                        cells = state.RigState.foot(rig, [{"sw": n} for n in range(1, 6)])["cells"]
+                        out.append({"bank": bank, "practice": p, "want": [c["on"] for c in cells]})
+    return out
+
+
+def sheets():
+    """retune.write_star on scratch files: the made-up sheets' bytes before and after."""
+    head = "preset,level_db,pitch_st,note\n"
+    made = (head + "*,0,,all\nA Song,1,2,\n", head + "# a comment, with commas\n\n*\nX,1,,\"a, b\"\n", head + 'A,"q ""x""",,\n *  ,-1.5,3,"say ""hi"", twice"\n*,9,9,9\n',
+            head.replace("\n", "\r\n") + "*,0,-4,x\r\nB,,,\r\n", "preset, pitch_st \n*,1", head + "*,1,2,3,4,5\nlast,no,newline,é", head + "A,1,,\n", "preset,level_db\n*,1\n",
+            head + '*,1,2,"left open\nB,1,,\n', head + '*,a"b,2,"x"y\n')
+    out = []
+    for text in made:
+        for st in (-12, 0, 5):
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "tone.csv"
+                f.write_bytes(text.encode())
+                try:
+                    retune.write_star(st, f)
+                    want = f.read_bytes().decode()
+                except ValueError:
+                    want = None
+            out.append({"sheet": text, "st": st, "want": want})
+    return out
+
+
+class Picks:
+    """random.Random's place: every choice comes from the one number the step gives."""
+    r = 0
+
+    def choice(self, xs):
+        k = self.r % len(xs)
+        self.r //= len(xs)
+        return xs[k]
+
+
+def arcade_cases(r):
+    out = {"hunt": [], "pocket": [], "shapes": [], "syncs": [],
+           "names": [{"pc": p, "want": minigames.other_name(p)} for p in range(12)],
+           "chords": [{"name": n, "notes": minigames.chord(n)["notes"], "classes": minigames.chord(n)["classes"]}
+                      for n in sorted({x for lv in minigames.SHAPE_LEVELS for x in lv} | {"F#", "Dbm7", "G#7", "B7", "Ebm", "Cb"})]}
+    strings = [{"n": 3 - k, "name": n, "midi": m} for k, (n, m) in enumerate((("E", 40), ("G", 55), ("B", 59)))]
+    base = lambda v: {k: x for k, x in v.items() if k in ("left", "seconds", "score", "combo", "mult", "hits", "misses", "wrong")}  # noqa: E731
+    totals = lambda v: {k: x for k, x in v.items() if k in ("score", "hits", "misses", "wrong", "best_combo", "accuracy", "seconds")}  # noqa: E731
+    heard = lambda e: {**{k: v for k, v in e.items() if k != "read"}, "guess": e.get("read") == "new"}  # noqa: E731
+    for k in range(4):
+        g = minigames.Hunt(r.choice((20, 45)), Picks(), {"string": k % 2}, )
+        g.strings = strings if k % 2 else []
+        now, steps = 100.0, []
+        g.rng.r = first = r.randrange(10**6)
+        g.begin(now)
+        for _ in range(45):
+            now = round(now + r.choice((.2, .7, 1.1, 2.9)), 3)
+            n = r.randrange(10**6)
+            g.rng.r = n
+            ev = None
+            if r.random() < .75:
+                pc = g.target["pc"]
+                ev = {"midi": r.choice((pc + 12 * r.randint(3, 6) + r.choice((-.4, .3)),) * 5 + (r.uniform(35, 80), None))}
+                if r.random() < .7:
+                    ev["pluck_at"] = now - r.choice((.05, .08, 1.5))
+            got = g.onset(ev, now) if ev else g.tick(now)
+            v = g.view(now)
+            t = v["target"]
+            steps.append({"now": now, "random": n, "ev": ev, "want": got, "deadline": g.next_deadline(), "row": base(v), "view": {**t, "streak": v["streak"]}})
+        res = g.result()
+        out["hunt"].append({"seconds": g.seconds, "strings": g.strings, "first": first, "steps": steps, "result": totals(res), "reaction_ms": res["reaction_ms"]})
+    for k in range(4):
+        g = minigames.Pocket(r.choice((9, 14)), None, None, sync=r.choice((0.0, .012, -.02)))
+        g.begin(100.0)
+        pos, steps = 0.0, []
+        while pos < g.beats[-1]["t"] + 1.2:
+            pos = round(pos + r.uniform(.05, .45), 3)
+            clock = {"mono": 100 + pos, "pos": None if r.random() < .05 else pos}
+            g.clock = lambda c=clock: (c["mono"], c["pos"])
+            ev = None
+            if r.random() < .7:
+                near = min(g.beats, key=lambda b: abs(b["t"] - pos))["t"]
+                ev = {"t": near + g.sync + r.choice((r.gauss(0, .02), r.gauss(0, .05), r.uniform(-.3, .3))), "pluck_at": 100 + pos - .1}
+                if r.random() < .8:
+                    ev["db"] = r.choice((-50.0, -20.0, -21.0, -30.0))
+                if r.random() < .8:
+                    ev["env"] = r.choice((.1, .5))
+            now = 100 + pos
+            got = g.onset(ev, now) if ev else g.tick(now)
+            v = g.view(now)
+            t = v["target"]
+            steps.append({"now": now, "clock": clock, "ev": ev, "want": got, "deadline": g.next_deadline(), "row": base(v),
+                          "view": {**t, "tight": v["tight"], "sync_ms": v["sync_ms"]}})
+        res = g.result()
+        out["pocket"].append({"seconds": g.seconds, "sync": g.sync, "beats": g.beats, "steps": steps, "result": totals(res), "sample": g.sync_sample(),
+                              "steady": {k: res[k] for k in ("beats", "tight", "extra", "median_ms", "spread_ms", "top_bpm")}})
+    for k in range(4):
+        g = minigames.Shapes(r.choice((60, 90)), Picks())
+        now, steps = 100.0, []
+        g.rng.r = first = r.randrange(10**6)
+        g.begin(now)
+        for _ in range(60):
+            now = round(now + r.choice((.2, .7, 1.1, 2.9)), 3)
+            n = r.randrange(10**6)
+            g.rng.r = n
+            ev = None
+            if r.random() < .95:
+                pc = g.shape["classes"][g.got]
+                ev = {"midi": r.choice((pc + 48.2,) * 9 + (g.shape["classes"][0] + 36, r.uniform(35, 80), None))}
+                if r.random() < .7:
+                    ev["pluck_at"] = now - r.choice((.05, .08, 1.5))
+                if r.random() < .3:
+                    ev["read"] = "new"
+            got = g.onset(ev, now) if ev else g.tick(now)
+            v = g.view(now)
+            t = v["target"]
+            steps.append({"now": now, "random": n, "ev": ev and heard(ev), "want": got, "row": base(v),
+                          "view": {"text": t["text"], "notes": [x["n"] for x in t["notes"]], "got": g.got, "sub": t["sub"], "completed": v["completed"], "level": v["level"]}})
+        out["shapes"].append({"seconds": g.seconds, "first": first, "steps": steps, "result": totals(g.result())})
+    s = minigames.Store(Path("/nonexistent/games.json"))
+    s.save = lambda: None
+    for _ in range(12):
+        v = r.uniform(-.12, .12)
+        s.add_sync(v)
+        out["syncs"].append({"value": v, "kept": list(s.data["sync"]), "want": s.sync()})
+    return out
+
+
+def gear_cases(r):
+    makes = ("Ibanez TS9", "Boss SD-1", "boss ds-1", "SD-10", "ProCo RAT", "Scratch", "Tube Screamer", "TubeScreamer 808", "MXR Distortion+", "Marshall JCM800", "1987 Marshall 1960A",
+             "'65 Fender Twin", "Mesa Mark IIC+", "Vox AC30", "Fortin 33", "Peavey 5150", "Hiwatt DR103", "Roland JC-120 2x12", "Made Up", "Germanium treble booster", "Rockman X100", "TC Spark", "")
+    ways = ("drive 3 / tone 5 / level 5", "V4 T6 M7 B5", "D0 T6 L10", "3 o'clock", "@ 11 o'clock", "at noon", "40%", "75 %", "dimed", "gain i 6.5", "Volume=7.25", "vol: 12", "bass 5.5k mids 4",
+            "Red channel High", "T5. B2", "v-3 t13", "drive 3 drive 9", "presence 2 contour 3 sustain 4 fuzz 5 bias 6 comp 7", "12T6-10", "100% wet", "master10", "mv 0.05", "O4.0", "123 o'clock", "")
+    ends = ("", " (full rig)", " (a, b) and more", " — clean", " - bright", "; other", " (G12T-75)", ", V30 1x12")
+    labels = sorted({f"{r.choice(makes)}{r.choice((', ', ' ', ' ('))}{r.choice(ways)}{r.choice(ends)}" for _ in range(260)} | set(ways) | set(makes))
+    face = lambda f: {("full_rig" if k == "fullRig" else k): v for k, v in f.items() if k not in ("type",)}  # noqa: E731
+    out = []
+    for text in labels:
+        tone = {"bass": r.choice((5.0, 6.5)), "mid": 5.0, "treble": r.choice((5.0, 0.0, 3.25))}
+        eq, pre, role = r.choice(([], [0, 0], [1.5, -2.0])), r.random() < .3, r.choice(("boost", "drive"))
+        rig = {"tone_params": {"toneBass": tone["bass"], "toneMid": tone["mid"], "toneTreble": tone["treble"]}}
+        out.append({"label": text, "role": role, "tone": tone, "eq": eq, "eq_pre": pre, "pedal": face(gear.describe({"role": role, "label": text})),
+                    "amp": face(gear.describe({"role": "amp", "label": text}, rig)),
+                    "cab": face(gear.describe({"role": "cab", "label": text, "_block": {"eq": eq, "eq_pre": pre}}))})
+    nums = [0.0, -0.0, 5.0, 0.05, 7.25, 1 / 3, 99999.95, 123456.0, -18.9, 0.000123456789, 1e5, 9.9999996, 0.1 + 0.2, 12.5, 999999.4] + [r.uniform(-1, 1) * 10 ** r.randint(-2, 5) for _ in range(60)]
+    return {"labels": out, "numbers": [{"x": x, "want": f"{x:g}"} for x in nums], "clock": [{"hour": h, "want": gear.clock(h)} for h in range(0, 13)]}
+
+
+def setup_cases(r):
+    """onboarding.steps on made-up homes: every file it looks at is written in a scratch folder."""
+    out = []
+    ob = onboarding
+    for k in range(60):
+        lots = r.random()
+        n = lambda *xs: r.choice(xs) if r.random() < lots else 0  # noqa: E731, B023
+        f = {"rt_limit": r.choice((None, 0, 95, 5000)), "interfaces": r.choice(([], ["Box"], ["Zed", "Box", "Box"])), "songs": n(1, 2, 5), "sections": n(1, 3), "passes": n(1, 4), "cameras": n(1, 2),
+             "kept": 0, "takes": n(1, 3), "youtube_signed_in": bool(n(1)), "youtube_secret": bool(n(1)), "phones": n(1, 2), "phone_played": bool(n(1)), "tone3000": bool(n(1)), "rendering": n(1, 2)}
+        f["backings"], f["scored"] = min(f["songs"], n(1, 2)), min(f["passes"], n(1, 3))
+        f["best"] = float(r.choice((87, 92.5))) if f["scored"] else 0.0
+        f["kept"] = 1 if f["takes"] and n(1) else 0
+        f["pedal"] = r.choice((None, "guide", "owner", "pressed", "")) if n(1) else None
+        f["sound"] = {"in_db": "-18.5", "at": r.choice(("", "2026-01-31 18:00"))} if n(1) else None
+        gid = r.choice(("", "made-up", "gone", ob.guitars.REFERENCE))
+        cal = r.random() < .6
+        voice = r.choice(("", "Voice 1"))
+        skipped = [s[0] for s in ob.STEPS if r.random() < .15]
+        seen = r.random() < .2
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            p = ob.Paths(fcb=d / "fcb.json", guitars=d / "guitars", records=d / "songs", section=d / "practice" / "section.json", remote_cache=d / "phone", youtube=d / "yt", t3k=d / "t3k.json", shipped=d / "shipped")
+            for x in (p.guitars, p.shipped, p.records / "backing", d / "practice/sections", d / "practice/backing-queue", d / "practice/takes", p.remote_cache, p.youtube):
+                x.mkdir(parents=True)
+            put = lambda q, v: q.write_text(json.dumps(v))  # noqa: E731
+            if f["pedal"] is not None:
+                put(p.fcb, {"how": f["pedal"]})
+            for i in range(f["songs"]):
+                (p.records / f"s{i}.flac").touch()
+            for i in range(f["backings"]):
+                (p.records / "backing" / f"s{i}.guitar.flac").touch()
+            for i in range(f["rendering"]):
+                put(d / f"practice/backing-queue/{i}.json", {"state": "running"})
+            for i in range(f["sections"]):
+                put(d / f"practice/sections/{i}.json", {})
+            (d / "practice/practice-log.jsonl").write_text("".join(json.dumps({"score": f["best"]} if i < f["scored"] else {}) + "\n" for i in range(f["passes"])))
+            put(p.angles, [{}] * f["cameras"])
+            for i in range(f["takes"]):
+                (d / f"practice/takes/sec/t{i}").mkdir(parents=True)
+                put(d / f"practice/takes/sec/t{i}/take.json", {})
+            if f["kept"]:
+                (d / "practice/takes/sec/keeper").symlink_to("t0")
+            if f["youtube_signed_in"]:
+                put(p.youtube / "token.json", {})
+            if f["youtube_secret"]:
+                put(p.youtube / "client_secret.json", {})
+            if f["phone_played"]:
+                (p.remote_cache / "a.m4a").touch()
+            if f["tone3000"]:
+                put(p.t3k, {"access_token": "made-up"})
+            if gid:
+                (p.guitars / "active").write_text(gid)
+            if gid and gid != "gone":
+                put(p.guitars / f"{gid}.json", {"id": gid, "name": "A Guitar", **({"calibration": {"at": "x"}} if cal else {}), **({"voice": voice} if voice else {})})
+            put(d / "onboarding.json", {"skipped": skipped, "seen": seen, **({"heard": {"in_db": -18.5, "at": f["sound"]["at"]}} if f["sound"] else {})})
+            ob.rt_limit = lambda f=f: ob.resource.RLIM_INFINITY if f["rt_limit"] is None else f["rt_limit"]
+            ob.interfaces = lambda f=f: dict(enumerate(f["interfaces"]))
+            g = ob.guitars.resolve(json.loads((p.guitars / f"{gid}.json").read_text())) if gid not in ("", "gone") else {}
+            f["guitar"] = {"id": gid, "name": g.get("name", gid), "profile": bool(g), "reference": gid == ob.guitars.REFERENCE, "calibrated": bool(g.get("calibration")), "voice": g.get("voice") or ""}
+            rows = ob.steps(p, f["phones"])
+            text = {s[0]: s[3:5] for s in ob.STEPS}
+            assert all((x["why"], x["how"]) == text[x["id"]] for x in rows)
+            out.append({"found": f, "skipped": skipped, "seen": seen, "summary": ob.summary(rows), "first_run": ob.first_run(rows, p),
+                        "steps": [snake(x) if k == 0 else {q: x[q] for q in ("id", "done", "skipped", "detail", "action", "label", "next")} for x in rows]})
+    return {"whole": out[0]["steps"], "homes": [{**c, "steps": [{q: x[q] for q in ("id", "done", "skipped", "detail", "action", "label", "next")} for x in c["steps"]]} for c in out]}
 
 
 def session_cases(r):
@@ -309,7 +533,8 @@ def build():
     runs = run_cases(r)
     return {"gig.json": {"runs": runs, "records": records(r, runs), "views": song_views(r), "words": gig_words()},
             "highway.json": {"tabs": tabs(r), "passes": passes(r), "tunings": tunings()},
-            "state.json": state_cases(r), "session.json": session_cases(r), "drops.json": drop_cases(r)}
+            "state.json": state_cases(r), "session.json": session_cases(r), "drops.json": drop_cases(r), "arcade.json": arcade_cases(r),
+            "gear.json": gear_cases(r), "setup.json": setup_cases(r)}
 
 
 if __name__ == "__main__":

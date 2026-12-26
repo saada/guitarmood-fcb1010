@@ -203,6 +203,12 @@ struct PedalCase { bank: u64, want: Vec<str> }
 struct RetuneCase { st: i64, sysex: Vec<str>, name: str }
 
 @derive(std.Json)
+struct LightCase { bank: u64, practice: applogic.state.Practice, want: Vec<bool> }
+
+@derive(std.Json)
+struct SheetCase { sheet: str, st: i64, want: Option<str> = .None }
+
+@derive(std.Json)
 struct StateCases {
     lines: Vec<LineCase>
     short: Vec<TextCase>
@@ -211,6 +217,8 @@ struct StateCases {
     views: Vec<LearnCase>
     pedal: Vec<PedalCase>
     retune: Vec<RetuneCase>
+    lights: Vec<LightCase>
+    sheets: Vec<SheetCase>
 }
 
 priv fn check_state(mut r: Report, cases: StateCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -233,6 +241,16 @@ priv fn check_state(mut r: Report, cases: StateCases) needs { std.sys.Stdio } fa
         let got: Vec<str> = []
         for sw in 0..8u64 { if applogic.state.pedal_job(c.bank, sw) is .Some(j) { got.push(j) } }
         check(mut r, got == c.want, "pedal bank ${c.bank}")?
+    }
+    for c in cases.lights {
+        let got: Vec<bool> = []
+        for sw in 1..6u64 { got.push(applogic.state.job_on(applogic.state.pedal_job(c.bank, sw) ?? "", c.practice)) }
+        check(mut r, got == c.want, "lights of bank ${c.bank}")?
+    }
+    for k in 0..cases.sheets.len() {
+        let c = cases.sheets[k]
+        let got = (try applogic.retune.star_text(c.sheet, applogic.retune.Semitones(c.st))).ok()
+        check(mut r, got == c.want, "sheet $k: ${got ?? "none"}")?
     }
     for c in cases.retune {
         check(mut r, applogic.retune.sysex(applogic.retune.Semitones(c.st)) == c.sysex, "sysex ${c.st}")?
@@ -310,6 +328,213 @@ priv fn check_drops(mut r: Report, cases: DropCases) needs { std.sys.Stdio } fai
     }
 }
 
+// ---------------------------------------------------------------- arcade
+
+@derive(std.Json)
+struct HuntStep {
+    now: f64
+    random: u64
+    ev: Option<applogic.arcade.Heard> = .None
+    want: Vec<applogic.arcade.Verdict>
+    deadline: Option<f64> = .None
+    row: applogic.arcade.Row
+    view: applogic.arcade.HuntView
+}
+
+@derive(std.Json)
+struct HuntCase {
+    seconds: f64
+    strings: Vec<applogic.arcade.OpenString>
+    first: u64
+    steps: Vec<HuntStep>
+    result: applogic.arcade.Result
+    reaction_ms: Option<i64> = .None
+}
+
+@derive(std.Json)
+struct PocketStep {
+    now: f64
+    clock: applogic.arcade.Clock
+    ev: Option<applogic.arcade.Heard> = .None
+    want: Vec<applogic.arcade.Verdict>
+    deadline: Option<f64> = .None
+    row: applogic.arcade.Row
+    view: applogic.arcade.PocketView
+}
+
+@derive(std.Json)
+struct PocketCase {
+    seconds: f64
+    sync: f64
+    beats: Vec<applogic.arcade.Beat>
+    steps: Vec<PocketStep>
+    result: applogic.arcade.Result
+    sample: Option<f64> = .None
+    steady: applogic.arcade.Steadiness
+}
+
+@derive(std.Json)
+struct ShapesStep {
+    now: f64
+    random: u64
+    ev: Option<applogic.arcade.Heard> = .None
+    want: Vec<applogic.arcade.Verdict>
+    row: applogic.arcade.Row
+    view: applogic.arcade.ShapesView
+}
+
+@derive(std.Json)
+struct ShapesCase { seconds: f64, first: u64, steps: Vec<ShapesStep>, result: applogic.arcade.Result }
+
+@derive(std.Json)
+struct SyncCase { value: f64, kept: Vec<f64>, want: f64 }
+
+@derive(std.Json)
+struct NameCase { pc: i64, want: str }
+
+@derive(std.Json)
+struct ChordCase { name: str, notes: Vec<str>, classes: Vec<i64> }
+
+@derive(std.Json)
+struct ArcadeCases {
+    hunt: Vec<HuntCase>
+    pocket: Vec<PocketCase>
+    shapes: Vec<ShapesCase>
+    syncs: Vec<SyncCase>
+    names: Vec<NameCase>
+    chords: Vec<ChordCase>
+}
+
+priv fn check_hunt(mut r: Report, c: HuntCase) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let g = applogic.arcade.Hunt.new(c.seconds, c.strings.clone())
+    g.begin(100.0, c.first)
+    for i in 0..c.steps.len() {
+        let s = c.steps[i]
+        let got = match s.ev { .Some(ev) => g.onset(ev, s.now, s.random), .None => g.tick(s.now, s.random) }
+        check(mut r, got == s.want, "hunt step $i: ${std.json.encode(got)}")?
+        check(mut r, g.next_deadline() == s.deadline, "hunt step $i: deadline")?
+        check(mut r, g.row(s.now) == s.row, "hunt step $i: ${std.json.encode(g.row(s.now))}")?
+        check(mut r, g.view(s.now) == .Some(s.view.clone()), "hunt step $i: view")?
+    }
+    check(mut r, g.result() == c.result && g.reaction_ms() == c.reaction_ms, "hunt result")?
+}
+
+priv fn check_pocket(mut r: Report, c: PocketCase) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let g = applogic.arcade.Pocket.new(c.seconds, c.sync)
+    check(mut r, g.beats == c.beats, "beat plan")?
+    g.begin(100.0)
+    for i in 0..c.steps.len() {
+        let s = c.steps[i]
+        let got = match s.ev { .Some(ev) => g.onset(ev, s.now), .None => g.tick(s.clock, s.now) }
+        check(mut r, got == s.want, "pocket step $i: ${std.json.encode(got)}")?
+        check(mut r, g.next_deadline(s.clock) == s.deadline, "pocket step $i: deadline")?
+        check(mut r, g.row(s.clock) == s.row, "pocket step $i: ${std.json.encode(g.row(s.clock))}")?
+        check(mut r, g.view(s.clock) == s.view, "pocket step $i: view")?
+    }
+    check(mut r, g.result() == c.result && g.sync_sample() == c.sample, "pocket result")?
+    check(mut r, g.steadiness() == c.steady, "pocket: ${std.json.encode(g.steadiness())}")?
+}
+
+priv fn check_shapes(mut r: Report, c: ShapesCase) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let g = applogic.arcade.Shapes.new(c.seconds)
+    g.begin(100.0, c.first)
+    for i in 0..c.steps.len() {
+        let s = c.steps[i]
+        let got = match s.ev { .Some(ev) => g.onset(ev, s.now, s.random), .None => g.tick(s.now) }
+        check(mut r, got == s.want, "shapes step $i: ${std.json.encode(got)}")?
+        check(mut r, g.row(s.now) == s.row, "shapes step $i: row")?
+        check(mut r, g.view() == .Some(s.view.clone()), "shapes step $i: view")?
+    }
+    check(mut r, g.result() == c.result, "shapes result")?
+}
+
+priv fn check_arcade(mut r: Report, cases: ArcadeCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in cases.hunt { check_hunt(mut r, c)? }
+    for c in cases.pocket { check_pocket(mut r, c)? }
+    for c in cases.shapes { check_shapes(mut r, c)? }
+    let kept: Vec<f64> = []
+    for c in cases.syncs {
+        applogic.arcade.add_sync(mut kept, c.value)
+        check(mut r, kept == c.kept && applogic.arcade.sync_of(kept) == c.want, "sync ${c.value}")?
+    }
+    for c in cases.names { check(mut r, applogic.arcade.other_name(c.pc) == c.want, "name ${c.pc}")? }
+    for c in cases.chords {
+        let got = applogic.arcade.chord(c.name)
+        check(mut r, got.notes == c.notes && got.classes == c.classes, "chord ${c.name}")?
+    }
+}
+
+// ---------------------------------------------------------------- gear and onboarding
+
+@derive(std.Json)
+struct LabelCase {
+    label: str
+    role: str
+    tone: applogic.gear.Tone
+    eq: Vec<f64>
+    eq_pre: bool
+    pedal: applogic.gear.Face
+    amp: applogic.gear.Face
+    cab: applogic.gear.Face
+}
+
+@derive(std.Json)
+struct GeneralCase { x: f64, want: str }
+
+@derive(std.Json)
+struct ClockCase { hour: i64, want: f64 }
+
+@derive(std.Json)
+struct GearCases { labels: Vec<LabelCase>, numbers: Vec<GeneralCase>, clock: Vec<ClockCase> }
+
+priv fn check_gear(mut r: Report, cases: GearCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in cases.labels {
+        let pedal = applogic.gear.pedal(c.label, c.role)
+        check(mut r, pedal == c.pedal, "pedal ${c.label}: ${std.json.encode(pedal)}")?
+        let amp = applogic.gear.amp(c.label, c.tone)
+        check(mut r, amp == c.amp, "amp ${c.label}: ${std.json.encode(amp)}")?
+        let cab = applogic.gear.cab(c.label, c.eq, c.eq_pre)
+        check(mut r, cab == c.cab, "cab ${c.label}: ${std.json.encode(cab)}")?
+    }
+    for c in cases.numbers { check(mut r, applogic.num.general(c.x) == c.want, "${c.want} came out ${applogic.num.general(c.x)}")? }
+    for c in cases.clock { check(mut r, applogic.gear.clock(c.hour) == c.want, "clock ${c.hour}")? }
+}
+
+@derive(Eq, std.Json)
+struct ShortStep { id: str, done: bool, skipped: bool, detail: str, action: str, label: str, next: bool }
+
+@derive(std.Json)
+struct HomeCase {
+    found: applogic.onboarding.Found
+    skipped: Vec<str>
+    seen: bool
+    summary: applogic.onboarding.Summary
+    first_run: bool
+    steps: Vec<ShortStep>
+}
+
+@derive(std.Json)
+struct SetupCases { whole: Vec<applogic.onboarding.Step>, homes: Vec<HomeCase> }
+
+priv fn check_setup(mut r: Report, cases: SetupCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let first = cases.homes[0]
+    check(mut r, applogic.onboarding.steps(first.found, first.skipped) == cases.whole, "the steps' words")?
+    for k in 0..cases.homes.len() {
+        let c = cases.homes[k]
+        let rows = applogic.onboarding.steps(c.found, c.skipped)
+        for i in 0..rows.len() {
+            let s = rows[i]
+            let got = ShortStep {
+                id: s.id.clone(), done: s.done, skipped: s.skipped, detail: s.detail.clone(), action: s.action.clone(),
+                label: s.label.clone(), next: s.next,
+            }
+            check(mut r, got == c.steps[i], "home $k: ${std.json.encode(got)}")?
+        }
+        check(mut r, applogic.onboarding.summary(rows) == c.summary, "home $k: summary")?
+        check(mut r, applogic.onboarding.first_run(rows, c.seen) == c.first_run, "home $k: first run")?
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let dir = std.os.args()[0]
     let r = Report {}
@@ -318,6 +543,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     check_state(mut r, std.json.decode<StateCases>(std.sys.Fs.read_text("$dir/state.json")?)?)?
     check_session(mut r, std.json.decode<SessionCases>(std.sys.Fs.read_text("$dir/session.json")?)?)?
     check_drops(mut r, std.json.decode<DropCases>(std.sys.Fs.read_text("$dir/drops.json")?)?)?
+    check_arcade(mut r, std.json.decode<ArcadeCases>(std.sys.Fs.read_text("$dir/arcade.json")?)?)?
+    check_gear(mut r, std.json.decode<GearCases>(std.sys.Fs.read_text("$dir/gear.json")?)?)?
+    check_setup(mut r, std.json.decode<SetupCases>(std.sys.Fs.read_text("$dir/setup.json")?)?)?
     std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
     if r.wrong == 0 { 0 } else { 1 }
 }
