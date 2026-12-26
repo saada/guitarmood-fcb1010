@@ -34,7 +34,7 @@ rig_host.py|pedal/host.blood|pedal/golden/make.py||
 rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||
 rigsim.py||||all of it
 rigsim_validate.py||||all of it
-studio.py|filming/studio.blood filming/files.blood filming/songs.blood listen/jobs.blood listen/separate.blood listen/studio/main.blood|golden/listen/check_studio.py||the waveform; Demucs stays an outside program
+studio.py|filming/studio.blood filming/files.blood filming/songs.blood listen/jobs.blood listen/separate.blood listen/studio/main.blood listen/waveform.blood|golden/listen/check_studio.py||Demucs stays an outside program
 studio_analysis.py|listen/song.blood listen/beat.blood listen/cqt.blood listen/cli/main.blood|golden/listen/check_listen.py||
 tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
 tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||configure
