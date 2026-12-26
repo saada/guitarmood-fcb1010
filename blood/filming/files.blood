@@ -93,7 +93,7 @@ priv fn save(path: str, ps: Vec<filming.py.Pair>) needs { std.sys.Fs } fails { s
     std.sys.Fs.write_atomic(path, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
 }
 
-priv fn one_space(name: str) -> str {
+pub fn one_space(name: str) -> str {
     let words: Vec<str> = []
     for w in name.replace("\t", " ").replace("\n", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
     std.text.join(words, " ")

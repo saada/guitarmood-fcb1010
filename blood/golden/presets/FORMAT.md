@@ -21,3 +21,6 @@ byte for byte. Its output holds the owner's captures, so it stays in the scratch
 
 `cli.py SCRATCH PROGRAM CACHE PACKS` runs the command line (`presets.cli`) and the old programs side by side in two scratch repos:
 their words, exit codes and files, builds at three TUNINGs with rigd playing a downshift, writes cut off halfway, and times.
+
+`web.py SCRATCH PROGRAM` does the same for the catalog, the downloads and the sign-in, against a server on this machine with
+made-up tokens, and looks for those tokens in every process's command line and environment while curl runs.

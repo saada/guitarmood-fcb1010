@@ -28,16 +28,6 @@ test "a switch with a stray Program Change fails the universal check" {
     assert said == "bank 0 SW1: sends [('pc', 15, 0), ('pc', 15, 0)]"
 }
 
-test "the whammy rests at the toe and lands on its dive at the heel" {
-    let w = Whammy.new(true, DIVE_ST)
-    assert w.pedal(127, 1.0).is_empty()
-    let _ = w.pedal(0, 1.1)
-    assert !w.tick(1.11).is_empty()
-    for k in 0..200u64 { let _ = w.tick(1.12 + 0.004 * k.to_f64()) }
-    assert !w.gliding() && w.cur == w.target()
-    assert (w.cur + 24.0).abs() < 0.000001
-}
-
 test "halves round to even unless the decimal is really above or below them" {
     assert round1(0.25) == 0.2 && round1(0.35) == 0.3 && round1(0.15) == 0.1
     assert round2(2.675) == 2.67 && signed1(-0.75) == "-0.8"

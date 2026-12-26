@@ -103,17 +103,17 @@ priv fn unpacked(text: str) -> Vec<u8> fails { std.Malformed, std.compress.defla
     std.compress.deflate.inflate_zlib(bytes[4..bytes.len()], std.compress.deflate.Options.default())?
 }
 
-priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally, mut same_stream: u64) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.compress.deflate.Error, pedal.BadState } {
+priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally, mut same_stream: u64) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.compress.deflate.Error, pedal.BadState, presets.BadPreset } {
     let raw = std.enc.base64_decode_vec(std.bytes.of_str(c.saved), .Standard)?
-    let saved = pedal.read_state(raw)?
-    pedal.golden.check(mut t, pedal.write_state(saved) == raw, "state $k: read and written")?
+    let saved = presets.load_t3kb(raw)?
+    pedal.golden.check(mut t, presets.dump_t3kb(saved) == raw, "state $k: read and written")?
     let preset: Option<pedal.StartPreset> = .None
     if c.preset is .Some(p) {
-        let tree = pedal.read_state(std.enc.base64_decode_vec(std.bytes.of_str(p), .Standard)?)?
+        let tree = presets.load_t3kb(std.enc.base64_decode_vec(std.bytes.of_str(p), .Standard)?)?
         pedal.golden.check(mut t, pedal.ir_blocks(tree)? == c.blocks, "state $k: IR blocks")?
         preset = .Some(pedal.StartPreset { id: c.id.clone(), name: c.name.clone(), tree: move tree })
     }
-    let got = pedal.write_state(pedal.tone3000_state(saved, c.heavy, preset, c.tuned, c.globals)?)
+    let got = presets.dump_t3kb(pedal.tone3000_state(saved, c.heavy, preset, c.tuned, c.globals)?)
     pedal.golden.check(mut t, base64(got) == c.state, "state $k")?
     let packed = pedal.qcompress(got)
     let head = std.enc.base64_decode_vec(std.bytes.of_str(packed), .Standard)?
@@ -150,7 +150,7 @@ priv fn first_step(got: Vec<str>, want: Vec<str>) -> str {
     "${got.len()} steps, not ${want.len()}"
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands, pedal.BadState, std.compress.deflate.Error } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands, pedal.BadState, presets.BadPreset, std.compress.deflate.Error } {
     let args = std.os.args()
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(args[0])?)?
     if !std.sys.Fs.list(args[1])?.is_empty() {
