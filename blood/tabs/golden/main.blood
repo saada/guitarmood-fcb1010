@@ -1,0 +1,196 @@
+/// Runs the golden cases (blood/golden/tabs/make.py) through the port and prints every mismatch.
+///
+///     cd blood && blood run --release tabs.golden.main -- golden/tabs/model.json golden/tabs/align.json
+namespace tabs.golden
+
+@derive(std.Json)
+struct Rounding { x: f64, digits: u64, want: f64 }
+
+@derive(std.Json)
+struct NamedCase { name: str, want: Option<Vec<i64>> }
+
+@derive(std.Json)
+struct Spelled { tuning: Vec<i64>, name: str, labels: Vec<str> }
+
+@derive(std.Json)
+struct Planned { record: Vec<i64>, mine: Vec<i64>, plan: Option<tabs.Plan>, nearest: Vec<u64> }
+
+@derive(std.Json)
+struct SongCase { tab: Option<Vec<i64>>, by_owner: str, row: Option<tabs.SongRow>, want: tabs.SongTuning }
+
+@derive(std.Json)
+struct Other { name: str, want: bool }
+
+@derive(std.Json)
+struct Seconds { p: u64, q: f64, want: f64 }
+
+@derive(std.Json)
+struct Kept {
+    score: tabs.Score
+    ask: Option<i64>
+    prefer: str
+    track: Option<u64>
+    tab: Option<tabs.Tab>
+    order: Vec<u64>
+    timeline: Vec<tabs.Played>
+    attacks: Vec<tabs.Attack>
+    seconds: Vec<Seconds>
+}
+
+@derive(std.Json)
+struct ModelGolden {
+    round: Vec<Rounding>
+    named: Vec<NamedCase>
+    spelled: Vec<Spelled>
+    planned: Vec<Planned>
+    songs: Vec<SongCase>
+    others: Vec<Other>
+    kept: Vec<Kept>
+}
+
+@derive(std.Json)
+struct Hit { at: u64, amp: f64 }
+
+@derive(std.Json)
+struct Drums { sr: u64, length: u64, hits: Vec<Hit>, lag: f64, bars: Vec<f64>, want_lag: Option<f64>, want: tabs.Alignment }
+
+@derive(std.Json)
+struct Aligned {
+    name: str
+    score: tabs.Score
+    heard: Vec<Vec<f64>>
+    beats: Vec<f64>
+    song_len: Option<f64>
+    nudge: f64
+    want: tabs.Alignment
+    drums: Option<Drums>
+}
+
+@derive(std.Json)
+struct AlignGolden { cases: Vec<Aligned> }
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0, worst_time: f64 = 0.0, worst_ms: f64 = 0.0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if !same {
+        t.wrong += 1
+        if t.wrong <= 40 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+    }
+}
+
+/// Both as JSON, so a float has to be the same float.
+priv fn same<T: std.Json>(mut t: Tally, got: T, want: T, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let a = std.json.encode(got)
+    let b = std.json.encode(want)
+    let at: u64 = 0
+    while at < a.len() && at < b.len() && a.byte(at) == b.byte(at) { at += 1 }
+    check(mut t, a == b, "$what: ${around(a, at)} | ${around(b, at)}")?
+}
+
+priv fn around(s: str, at: u64) -> str {
+    let from = s.floor_char_boundary(if at > 40 { at - 40 } else { 0 })
+    let to = s.floor_char_boundary(std.num.min(s.len(), at + 40))
+    s[from..to]
+}
+
+priv fn run_kept(k: Kept, i: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let track = (try tabs.pick_track(k.score, k.ask, k.prefer)).ok()
+    check(mut t, track == k.track, "kept $i: track")?
+    let .Some(at) = track else { return }
+    let tab = tabs.keep(k.score, at, "x.gp")
+    if k.tab is .Some(want) { same(mut t, tab, want, "kept $i: tab")? }
+    check(mut t, tabs.play_order(tab.bars, 4000) == k.order, "kept $i: play order")?
+    let tl = tabs.timeline(tab)
+    same(mut t, tl, k.timeline, "kept $i: timeline")?
+    same(mut t, tabs.attacks(tab, tl), k.attacks, "kept $i: attacks")?
+    for s in k.seconds { check(mut t, tabs.tab_seconds(tl[s.p], s.q) == s.want, "kept $i: tab_seconds ${s.p} ${s.q}")? }
+}
+
+priv fn run_model(g: ModelGolden, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for r in g.round { check(mut t, tabs.round_to(r.x, r.digits) == r.want, "round ${r.x} ${r.digits}")? }
+    for n in g.named { same(mut t, tabs.named(n.name), n.want, "named '${n.name}'")? }
+    for s in g.spelled {
+        check(mut t, tabs.tuning_name(s.tuning) == s.name, "tuning_name ${s.name}")?
+        check(mut t, tabs.labels(s.tuning) == s.labels, "labels ${s.name}")?
+    }
+    for i in 0..g.planned.len() {
+        let p = g.planned[i]
+        same(mut t, tabs.as_recorded(p.record, p.mine), p.plan, "as_recorded $i")?
+        for j in 0..p.record.len() {
+            check(mut t, tabs.nearest_string(p.record[j], p.mine) == p.nearest[j], "nearest_string $i.$j")?
+        }
+    }
+    for i in 0..g.songs.len() {
+        let s = g.songs[i]
+        same(mut t, tabs.song_tuning(s.tab, s.by_owner, s.row), s.want, "song_tuning $i")?
+    }
+    for o in g.others { check(mut t, tabs.is_other(o.name) == o.want, "is_other '${o.name}'")? }
+    for i in 0..g.kept.len() { run_kept(g.kept[i], i, mut t)? }
+}
+
+// The tolerance, set before the first comparison: our FFT, convolutions and sums may differ from numpy's in the last
+// digits. Those only choose between places on fixed grids, so bar times still have to agree within 1 ms, a bar's
+// error within 1 ms, and everything counted (notes, method, shares) exactly.
+const WITHIN_S: f64 = 0.001
+const WITHIN_MS: f64 = 1.0
+
+priv fn close(a: Option<f64>, b: Option<f64>, within: f64) -> bool {
+    if a is .Some(x) && b is .Some(y) { return (x - y).abs() <= within }
+    a.is_none() && b.is_none()
+}
+
+priv fn compare(got: tabs.Alignment, want: tabs.Alignment, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    check(mut t, got.method == want.method, "$name: method ${got.method}, not ${want.method}")?
+    check(mut t, (got.offset - want.offset).abs() <= WITHIN_S, "$name: offset ${got.offset}, not ${want.offset}")?
+    check(mut t, (got.scale - want.scale).abs() <= 0.0001, "$name: scale ${got.scale}, not ${want.scale}")?
+    check(mut t, close(got.error_ms, want.error_ms, WITHIN_MS), "$name: error_ms")?
+    check(mut t, close(got.drums_ms, want.drums_ms, WITHIN_MS), "$name: drums_ms")?
+    check(mut t, got.found == want.found, "$name: found")?
+    check(mut t, got.bars.len() == want.bars.len(), "$name: bars")?
+    for i in 0..std.num.min(got.bars.len(), want.bars.len()) {
+        let a = got.bars[i]
+        let b = want.bars[i]
+        t.worst_time = std.f64.max(t.worst_time, std.f64.max((a.t0 - b.t0).abs(), (a.t1 - b.t1).abs()))
+        if a.err_ms is .Some(x) && b.err_ms is .Some(y) { t.worst_ms = std.f64.max(t.worst_ms, (x - y).abs()) }
+        check(mut t, (a.t0 - b.t0).abs() <= WITHIN_S && (a.t1 - b.t1).abs() <= WITHIN_S,
+            "$name: bar $i at ${a.t0}-${a.t1}, not ${b.t0}-${b.t1}")?
+        check(mut t, a.n == b.n && a.found == b.found && close(a.err_ms, b.err_ms, WITHIN_MS), "$name: bar $i's notes")?
+    }
+}
+
+/// The made-up drum stem make.py also builds: each hit a square wave dying away over 400 samples.
+priv fn stem(d: Drums) -> Vec<f32> {
+    let x = Vec.filled<f32>(d.length, 0.0)
+    for h in d.hits { for j in 0..400 {
+        if h.at + j >= d.length { break }
+        let v = h.amp * (1.0 - j.to_f64() / 400.0) * (if j / 8 % 2 == 0 { 1.0 } else { -1.0 })
+        x[h.at + j] = v.to_f32()
+    } }
+    x
+}
+
+priv fn run_align(g: AlignGolden, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, tabs.Error } {
+    for c in g.cases {
+        let tab = tabs.keep(c.score, tabs.pick_track(c.score, .None, "")?, "")
+        let heard: Vec<tabs.Heard> = []
+        for h in c.heard { heard.push(tabs.Heard { t: h[0], d: h[1], midi: h[2].to_i64(), amp: h[3] }) }
+        let al = tabs.align(tab, heard, c.beats, c.song_len, c.nudge)
+        compare(al, c.want, c.name, mut t)?
+        if c.drums is .Some(d) {
+            let x = stem(d)
+            check(mut t, tabs.drum_lag(x, d.sr, d.bars, 0.08) == d.want_lag, "${c.name}: drum_lag")?
+            compare(tabs.onto_drums(c.want, x, d.sr, d.lag), d.want, "${c.name} on its drums", mut t)?
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, tabs.Error } {
+    let args = std.os.args()
+    let t = Tally {}
+    run_model(std.json.decode<ModelGolden>(std.sys.Fs.read_text(args[0])?)?, mut t)?
+    run_align(std.json.decode<AlignGolden>(std.sys.Fs.read_text(args[1])?)?, mut t)?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; bar times at most ${t.worst_time} s apart, bar errors ${t.worst_ms} ms\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}
