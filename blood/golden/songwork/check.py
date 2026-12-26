@@ -4,6 +4,8 @@ compares every file they leave.
     cd blood && blood build songwork --release -o SONGS_BINARY
     PYTHONPATH=<repo>:<repo>/guitarmood/src python check.py SONGS_BINARY NEW_FOLDER
 
+(Python needs pyguitarpro: `uv run --with pyguitarpro --project ../guitarmood python ...`. Without it the import fails and 107 checks with it.)
+
 Demucs, basic-pitch, Claude and `pgrep` are stand-ins, and no sound is played. Times, ids made from times and process ids are left out.
 """
 
