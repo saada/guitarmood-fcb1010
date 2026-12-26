@@ -6,3 +6,7 @@ device-backup.syx
 rigs/.tune-history
 blood/remote/app/phone-server
 blood/out/
+# what the old programs' builds left in a checkout
+blood/router/app/fcb-router
+/guitarmood/
+/rig-host/
