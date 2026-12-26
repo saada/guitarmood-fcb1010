@@ -123,6 +123,10 @@ CASES = {
     "up-blood-never-built": (["up"], {"files": {"host": "blood\n"}, "compiler": "fails"}),
     "up-blood-late": (["up"], HOSTED | {"start": "late", "unit": "activating"}),
     "up-blood-never": (["up"], HOSTED | {"start": "never", "unit": "failed"}),
+    "up-python-router": (["up"], {"files": {"router": "python\n"}}),
+    # the one case that isn't Python's: its helper runs the Blood router, and here the program's own does it all
+    "up-blood-router": (["up"], HOSTED | {"files": {"host": "blood\n", "router": "blood\n"}, "own_helper": True}),
+    "up-blood-router-env": (["up"], {"env": {"FCB_ROUTER": "blood"}, "own_helper": True}),
     "up-qtractor": (["up"], {"files": {"host": "qtractor\n"}, "standalone": True}),
     "down": (["down"], {"running": "rigd"}),
     "down-nothing": (["down"], {}),
@@ -294,6 +298,12 @@ for name in sys.argv[3:] or CASES:
     t, mid = time.time() - t, time.time()
     b = seen(new, case)
     wrong = []
+    if case.get("own_helper"):  # what Python's `up` asks of systemd, but for the program
+        for call in a[2]:
+            words = call[1]
+            if "--unit=qtractor-rig-helper" in words:
+                at = next(i for i, w in enumerate(words) if w.startswith("--setenv=RIG_HOST")) + 1
+                words[at:] = [f"--setenv=RIG_REPO={repo}", "--setenv=RIG_QUANTUM=512", str(app), "rig", "helper"]
     if case.get("systemd"):  # Python's is a traceback: the words are Blood's own
         a, b = (a[0], "", *a[2:]), (b[0], "", *b[2:])
     for what, x, y in zip(("code", "words", "calls"), a, b):

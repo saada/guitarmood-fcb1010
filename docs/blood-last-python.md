@@ -13,7 +13,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 |---|---|---|---|---|
 | `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py) | Writing the entry, the icon and Hyprland's rules: `guitarmood install` and `uninstall` | here |
 | `app.py`, QML, bridges | The window | `app/`, `screens/`, one room a screen | What each room still says isn't connected | the screens' branches |
-| `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap) | A song's echo and harmony at each preset change: only the first song's are sent, at the start | here |
+| `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap); a song's echo and harmony at each preset change, and SW10's mute, from the router itself (golden/app/effects.py) | A press on the screen isn't connected yet | here |
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
 | systemd unit `rigd` | The audio host, Rust, started by `systemd-run` | `rigd/`, chosen with `host blood` (rigd/check/live.sh) | The owner's trial by ear | blood-rigd |
 | `fcb_router.py`, inside the app | The pedal's addresses to the rig's messages | `router/` (golden/router/make.py); the window's reads `guitarmood rig layout` | The owner's trial | here |
@@ -41,8 +41,9 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `knobs.py` | `guitarmood knobs` (golden/presets/cli.py) | |
 | `rig.py show`, `layout`, checks | `guitarmood rig show`, `verify`, `layout` (pedal/golden/make.py) | |
 | `rig.py syx`, `ports`, `send`, `monitor`, `pull` | `guitarmood rig` and the same words (golden/app/pedal_midi.py). `send` needs `--port`, else it's a dry run; there's no `--legacy` | A real pedal |
-| `qtractor_rig.py` up, down, host, router, build | `guitarmood rig` and the same words, and `status` (golden/app/rig_commands.py) | A real systemd. `up` still starts Python's `helper` unless `--no-helper` |
-| `qtractor_rig.py` record, stop, map, helper | `map` as text, `pedal/session.blood` | All four as commands |
+| `qtractor_rig.py` up, down, host, router, build | `guitarmood rig` and the same words, and `status` (golden/app/rig_commands.py) | A real systemd. `up` starts Python's `helper` while the router is Python's |
+| `qtractor_rig.py helper` | `guitarmood rig helper` (golden/app/effects.py) | The tuner's windows and Practice in it, never tried; FILM's switches need the window |
+| `qtractor_rig.py` record, stop, map | `map` as text, `pedal/session.blood` | All three as commands |
 | `fcb_router.py` table, volume, bench | `guitarmood router table`, `volume` | `bench` |
 | `coach.py`, `studio_analysis.py`, `studio.py`, `guitar_match.py`, `rigsim.py` | Programs of their own: `listen.cli`, `listen.studio`, `presets.bench`, `presets.sim` | They aren't in `guitarmood`, so there's no one command to type |
 | `notes.py show`, `cues.py`, `practice.py`, `filming.py`, `render.py`, `qc.py` from a terminal | The same work through the app's programs | Their old words |
@@ -69,7 +70,7 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 
 ## Order of work here
 
-1. Done: the live build, `up`, `down`, `host`, `router`, `status`; the app's own start without Python. Left: `record`, `stop`, `map`, `helper`.
+1. Done: the live build, `up`, `down`, `host`, `router`, `status`; the app's own start without Python. `helper` too. Left: `record`, `stop`, `map`.
 2. Done against stand-in ports: `syx`, `ports`, `send`, `monitor`, `pull`.
 3. YouTube's sign-in, against a stand-in.
 4. `install` and `uninstall`; album covers, against a stand-in.

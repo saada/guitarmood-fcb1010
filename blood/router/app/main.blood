@@ -9,7 +9,8 @@ const USAGE: str = """
     --hooks              take commands on stdin and tell what happens on stdout (GuitarMood); the end of stdin stops it
     --repo DIR           the checkout whose rig.py makes the layout (default: here)
     --python PROGRAM     what runs rig.py (default: python3)
-    --program PROGRAM    GuitarMood itself, whose `rig layout` makes the layout instead
+    --program PROGRAM    GuitarMood itself, whose `rig layout --songs` makes the layout instead: then the router also
+                         sends each song's echo time and harmony after its preset, and SW10's mute
     --layout FILE        read the layout from a file instead
     --own NAME           this ALSA client's name (default: FCB Router)
     --pedal NAME         the pedal's ALSA client (default: USB Midi)

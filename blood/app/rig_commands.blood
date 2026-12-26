@@ -19,7 +19,7 @@ struct Place {
     quantum: str
 }
 
-priv fn Place.dir(r: Place) -> str { "${r.p.home}/Music/fcb-rig" }
+fn Place.dir(r: Place) -> str { "${r.p.home}/Music/fcb-rig" }
 priv fn Place.session(r: Place) -> str { "${r.dir()}/rig.qtr" }
 priv fn Place.conf(r: Place) -> str { "${r.p.home}/.config/rncbc.org/Qtractor.conf" }
 priv fn Place.rust(r: Place) -> str { "${r.repo}/rig-host/target/release/rigd" }
@@ -28,6 +28,9 @@ priv fn Place.guitars(r: Place) -> str needs { std.sys.Env } {
     let said = presets.cli.env("GUITARMOOD_GUITARS")
     if said.is_empty() { "${r.p.home}/.config/guitarmood/guitars" } else { said }
 }
+/// "python" or "blood".
+priv fn Place.router(r: Place) -> str needs { std.sys.Env, std.sys.Fs } { known(setting("FCB_ROUTER", "${r.dir()}/router").0, ROUTERS, "python") }
+priv fn own_program() -> str needs { std.sys.Fs } { std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood" }
 priv fn Place.unit(r: Place) -> str { if r.host == .Rigd { "rigd" } else { "qtractor-rig" } }
 
 /// A setting: its variable, else its file, else "". The second part says which.
@@ -47,7 +50,7 @@ priv fn known(word: str, all: [str], or: str) -> str {
 const HOSTS: [str; 3] = ["rigd", "qtractor", "blood"]
 const ROUTERS: [str; 2] = ["python", "blood"]
 
-priv fn place() -> Place needs { std.sys.Env, std.sys.Fs } fails { Broken } {
+fn place() -> Place needs { std.sys.Env, std.sys.Fs } fails { Broken } {
     let p = presets.cli.find_places() catch {
         std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" },
         presets.cli.Quit { text, .. } => fail Broken { what: text.clone() },
@@ -89,9 +92,11 @@ priv fn process(name: str) -> Option<u64> needs { std.sys.Process, std.sys.Env }
 priv fn Place.pid(r: Place) -> Option<u64> needs { std.sys.Process, std.sys.Env } { process(r.host.process()) }
 
 /// The host's port on the ALSA sequencer, as aseqsend takes it.
-priv fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+priv fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } { port_named(r.host.name()) }
+
+fn port_named(client: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     for l in ran(["aconnect", "-l"]).1.split("\n") {
-        if !l.starts_with("client ") || !l.contains(": '${r.host.name()}'") { continue }
+        if !l.starts_with("client ") || !l.contains(": '$client'") { continue }
         let number = l[7..std.text.find(l, ":") ?? l.len()].trim().clone()
         return .Some("$number:0")
     }
@@ -285,11 +290,16 @@ priv fn Place.up(r: Place, w: UpWays) needs { std.sys.Env, std.sys.Fs, std.sys.P
     }
 }
 
-/// The pedal's side while GuitarMood isn't running. It's still qtractor_rig.py's.
-priv fn Place.start_helper(r: Place, python: Vec<str>) needs { std.sys.Process, std.sys.Env } {
+/// The pedal's side while GuitarMood isn't running: this program's own when the router is the Blood one, else qtractor_rig.py's.
+priv fn Place.start_helper(r: Place, python: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let argv: Vec<str> = ["systemd-run", "--user", "--quiet", "--collect", "--unit=$HELPER_UNIT", "-p", "Restart=always", "-p", "RestartSec=2", "--setenv=RIG_HOST=${r.word}"]
-    for x in python { argv.push(x.clone()) }
-    for x in ["${r.repo}/qtractor_rig.py", "helper"] { argv.push(x.clone()) }
+    if r.router() == "blood" {
+        // systemd gives the unit none of this shell's variables
+        for x in ["--setenv=RIG_REPO=${r.repo}", "--setenv=RIG_QUANTUM=${r.quantum}", own_program(), "rig", "helper"] { argv.push(x.clone()) }
+    } else {
+        for x in python { argv.push(x.clone()) }
+        for x in ["${r.repo}/qtractor_rig.py", "helper"] { argv.push(x.clone()) }
+    }
     let _ = ran(argv)
 }
 
@@ -391,7 +401,7 @@ priv fn Place.choose_router(r: Place, name: Option<str>) needs { std.sys.Env, st
 
 /// What runs now. It only looks.
 priv fn Place.status(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let (word, from) = setting("FCB_ROUTER", "${r.dir()}/router")
+    let (_, from) = setting("FCB_ROUTER", "${r.dir()}/router")
     say("host:   ${r.word} (${setting("RIG_HOST", "${r.dir()}/host").1})")
     let other = process(if r.host == .Rigd { "qtractor" } else { "rigd" })
     let rig = "not running"
@@ -401,7 +411,7 @@ priv fn Place.status(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     } else if r.host == .Rigd && unit_alive() { rig = "between two starts" }
     say("rig:    $rig")
     if other is .Some(pid) { say("        ${if r.host == .Rigd { "qtractor" } else { "rigd" }} is running too (pid $pid): close one") }
-    say("router: ${known(word, ROUTERS, "python")} ($from), ${if router_there() { "running" } else { "not running" }}")
+    say("router: ${r.router()} ($from), ${if router_there() { "running" } else { "not running" }}")
 }
 
 // ------------------------------------------------------------------ for the window
@@ -439,7 +449,7 @@ fn Place.greet(r: Place, what: str, port: str) needs { std.sys.Env, std.sys.Fs, 
         for x in presets.cli.resolved(mut j, r.p, presets.cli.rig_files(r.p)?, presets.cli.read_lines(r.p.csv())?)? { whole.push(j.value(x)) }
         let first: Option<pedal.SongSetting> = .None
         for s in pedal.song_settings(whole) { if first is .Some(f) { if s.pc < f.pc { first = .Some(s.clone()) } } else { first = .Some(s.clone()) } }
-        if first is .Some(s) { ask = .Some(.Song { echo_ms: std.num.parse_f64(s.echo_ms)?, scale: s.scale.clone() }) }
+        if first is .Some(s) { ask = .Some(song_ask(s)?) }
     }
     let .Some(a) = ask else { return }
     for e in rigapp.engine.act(a, rigapp.engine.Rig { display_only: false, has_port: true, runs: true })? {
@@ -455,6 +465,7 @@ fn Place.greet(r: Place, what: str, port: str) needs { std.sys.Env, std.sys.Fs, 
 const RIG_USAGE: str = """
     guitarmood rig build [--host]          the session from rigs/; --host writes and builds what the host runs too
     guitarmood rig up [--no-helper] [--python PROGRAM]
+    guitarmood rig helper [the router's options]     what `up` starts when the router is the Blood one
     guitarmood rig down
     guitarmood rig host [rigd|qtractor|blood]
     guitarmood rig router [python|blood]
