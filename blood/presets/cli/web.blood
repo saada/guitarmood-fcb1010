@@ -392,24 +392,9 @@ pub fn auth(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.P
 
 /// A time of day here, as 2026-01-31 09:05.
 priv fn local_minute(seconds: i64) -> str needs { std.sys.Clock } fails { std.sys.IoError } {
-    let t = seconds + std.sys.Clock.zone_offset(std.time.Timestamp { ns: seconds * 1000000000 })?
-    let days = (t - floor_rest(t, 86400)) / 86400
-    let rest = floor_rest(t, 86400)
-    // the civil calendar in years that start in March
-    let z = days + 719468
-    let era = (z - floor_rest(z, 146097)) / 146097
-    let doe = floor_rest(z, 146097)
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-    let mp = (5 * doy + 2) / 153
-    let month = if mp < 10 { mp + 3 } else { mp - 9 }
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 }
-    "$year-${two(month)}-${two(doy - (153 * mp + 2) / 5 + 1)} ${two(rest / 3600)}:${two(rest % 3600 / 60)}"
+    let whole = presets.civil(seconds + std.sys.Clock.zone_offset(std.time.Timestamp { ns: seconds * 1000000000 })?)
+    "${whole[0..10]} ${whole[11..16]}"
 }
-
-priv fn floor_rest(a: i64, n: i64) -> i64 { ((a % n) + n) % n }
-
-priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// The first `n` characters.
 priv fn cut(s: str, n: u64) -> str {

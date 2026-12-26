@@ -1,4 +1,4 @@
 Workspace {
-    members: ["rigfx", "live_levels", "live_levels/golden", "presets", "presets/golden", "presets/cli"]
+    members: ["rigfx", "live_levels", "live_levels/golden", "presets", "presets/golden", "presets/cli", "presets/bench"]
     toolchain: "0.0.23"
 }
