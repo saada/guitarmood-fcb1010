@@ -27,6 +27,7 @@ os.environ["GUITARMOOD_NO_RIG"] = "1"
 os.environ.setdefault("QSG_RENDER_LOOP", "basic")
 TMP = Path(tempfile.mkdtemp(prefix="gm-gig-"))
 os.environ["GUITARMOOD_MINIGAMES"] = str(TMP / "games.json")
+(TMP / "games.json").write_text(json.dumps({"best": {"hunt": {"score": 4180, "at": 1}, "pocket": {"score": 23650, "at": 1}, "shapes": {"score": 2870, "at": 1}}}))
 
 from PySide6.QtCore import QObject, QPoint, Property, QUrl, Qt, Signal  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
@@ -256,7 +257,16 @@ def gig_events(still):
 
 def games_events(still):
     w = World("games", still=still)
-    out = {"cards": sum(it is not None for it in (w.find("cardName"),))}
+    w.win.resize(620, 330)  # a small tile: every name whole beside its best
+    w.wait(100)
+
+    def names(it):
+        for c in it.childItems():
+            if c.objectName() == "cardName" and c.isVisible():
+                yield [c.property("text"), c.property("truncated")]
+            yield from names(c)
+    out = {"small_names": sorted(names(w.win.contentItem()))}
+    w.win.resize(1280, 800)
     w.games.demo("round:hunt")
     w.wait(30)
     view = w.find("miniGames")

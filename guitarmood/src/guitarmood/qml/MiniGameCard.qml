@@ -38,20 +38,25 @@ FxPanel {
         visible: card.compact
         anchors { fill: parent; margins: Ui.gapS; rightMargin: Ui.gapM }
         spacing: Ui.gapM
-        MiniGameArt { Layout.fillHeight: true; Layout.preferredWidth: height * 1.35; game: card.game.id || "" }
-        UiStageText {
-            objectName: "cardName"
-            Layout.fillWidth: true; Layout.preferredWidth: 3
-            max: Math.round(Ui.stage * 0.42); min: Ui.bodyLarge
-            text: card.game.name || ""
-            color: card.lit || card.hot ? card.hue : Ui.c.bright_foreground
-        }
-        UiText {
-            objectName: "cardBest"
-            role: "bodyLarge"; font.bold: true; elide: Text.ElideNone
-            visible: !!card.game.best
-            text: card.game.best ? "Best " + card.game.best : ""
-            color: Ui.c.yellow
+        MiniGameArt { Layout.fillHeight: true; Layout.preferredWidth: Math.min(height * 1.35, card.width * 0.36); game: card.game.id || "" }
+        GridLayout {  // the name with the best beside it, or under it when the row is tall
+            Layout.fillWidth: true
+            columns: card.height >= Ui.dp(80) ? 1 : 2
+            columnSpacing: Ui.gapM; rowSpacing: Ui.gapXs
+            UiStageText {
+                objectName: "cardName"
+                Layout.fillWidth: true; Layout.preferredWidth: 3
+                max: Math.round(Ui.stage * 0.42); min: Ui.bodyLarge
+                text: card.game.name || ""
+                color: card.lit || card.hot ? card.hue : Ui.c.bright_foreground
+            }
+            UiText {
+                objectName: "cardBest"
+                role: "bodyLarge"; font.bold: true; elide: Text.ElideNone
+                visible: !!card.game.best
+                text: card.game.best ? "Best " + card.game.best : ""
+                color: Ui.c.yellow
+            }
         }
     }
 

@@ -120,6 +120,20 @@ Item {
                         drop: true
                         size: end.tight ? Ui.headline : Math.min(Ui.stage * 1.15, (parent.width - 4 * Ui.gapS) / 5.6)
                     }
+                    Flow {  // how it went, in numbers: only the slips there were
+                        objectName: "gigNumbers"
+                        Layout.fillWidth: true
+                        Layout.topMargin: Ui.gapS
+                        spacing: end.tight ? Ui.gapL : 2 * Ui.gapXl
+                        Repeater {
+                            model: end.marks
+                            Column {
+                                required property var modelData
+                                UiText { role: "headline"; elide: Text.ElideNone; text: String(parent.modelData.v) }
+                                UiText { role: "body"; elide: Text.ElideNone; text: parent.modelData.k }
+                            }
+                        }
+                    }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -193,20 +207,6 @@ Item {
                                 onClicked: gig.setLevel((end.r.level || 1) + 1)
                             }
                         }
-                    }
-                }
-            }
-
-            Flow {  // how it went, in numbers: only the slips there were
-                objectName: "gigNumbers"
-                Layout.fillWidth: true
-                spacing: end.tight ? Ui.gapL : 2 * Ui.gapXl
-                Repeater {
-                    model: end.marks
-                    Column {
-                        required property var modelData
-                        UiText { role: "headline"; elide: Text.ElideNone; text: String(parent.modelData.v) }
-                        UiText { role: "body"; elide: Text.ElideNone; text: parent.modelData.k }
                     }
                 }
             }

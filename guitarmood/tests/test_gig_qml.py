@@ -90,6 +90,7 @@ def test_the_page_survives_having_no_width_yet():
 @pytest.mark.parametrize("args", [(), ("--still",)])
 def test_a_mini_games_end_tells_the_new_best_and_a_press_skips_to_it(args):
     got = play("games", *args)
+    assert got["small_names"] == [["NOTE HUNT", False], ["POCKET", False], ["SHAPE SHIFTER", False]]
     assert got["new"] and got["target"]
     assert got["end0"] is bool(args)
     assert got["pressed"] == [True, True, 0 if args else 1]
