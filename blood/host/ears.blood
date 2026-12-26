@@ -1,0 +1,85 @@
+/// What rigd's ears (rig-host/src/ears.rs) say and understand: a listener's lines in, JSON lines out. The socket, the ring
+/// from the audio thread, the onset detector and the tuner aren't here.
+namespace host
+
+/// Samples between heartbeats (~21 ms).
+const BEAT: u64 = 1024
+
+/// One listener: a judge at the song's `speed`, or a tuner.
+pub struct Listener { judge: bool, speed: f64 = 0.0, dead: bool = false, waiting: Vec<u8> = [], since: u64 = 0 }
+
+/// The detector's own floor.
+priv fn floor_speed(s: f64) -> f64 { if s > 0.25 { s } else { 0.25 } }
+
+/// From a listener's first line, or none if it asks for nothing rigd has.
+pub fn Listener.new(first: str) -> Option<Listener> {
+    let w = words(first)
+    if w.is_empty() { return .None }
+    if w[0] == "judge" {
+        let speed = if w.len() > 1 { parse_f64(w[1]) ?? 1.0 } else { 1.0 }
+        return .Some(Listener { judge: true, speed: floor_speed(speed) })
+    }
+    if w[0] == "tuner" { .Some(Listener { judge: false }) } else { .None }
+}
+
+/// Bytes from the listener: `speed X` and `quit`, a line each. Anything else is let by.
+pub fn Listener.hear(mut l: Listener, bytes: [u8]) {
+    for b in bytes {
+        if b != '\n' {
+            l.waiting.push(b)
+            continue
+        }
+        let w = words(std.text.from_utf8_lossy(l.waiting))
+        l.waiting.clear()
+        if w.is_empty() { continue }
+        if w[0] == "quit" { l.dead = true }
+        if w[0] == "speed" && w.len() > 1 && l.judge {
+            if (try parse_f64(w[1])) is .Ok(s) { l.speed = floor_speed(s) }
+        }
+    }
+}
+
+/// The listener closed its end.
+pub fn Listener.hung_up(mut l: Listener) { l.dead = true }
+
+/// A cycle's samples: the stream index just past its last one, and the monotonic time (ns) the cycle reached rigd.
+@derive(Copy)
+pub struct Stamp { end: u64, t_ns: u64 }
+
+priv fn Stamp.text(s: Stamp) -> str { "[${s.end},${float_text(s.t_ns.to_f64() * 1e-9)}]" }
+
+pub struct Onset { i: i64, midi: Option<f64>, db: f64, env: f64 }
+
+priv fn Onset.text(o: Onset) -> str {
+    let midi = if o.midi is .Some(m) { json_float(m) } else { "null" }
+    "{\"db\":${json_float(o.db)},\"env\":${json_float(o.env)},\"i\":${o.i},\"midi\":$midi}"
+}
+
+/// serde_json has no NaN or infinity.
+priv fn json_float(x: f64) -> str { if std.f64.is_finite(x) { float_text(x) } else { "null" } }
+
+/// `x` to four decimals.
+pub fn round4(x: f64) -> f64 { std.f64.round_ties_even(x * 10000.0) / 10000.0 }
+
+/// Does a judge get a line after `n` more samples? At every onset, and at least every BEAT samples.
+pub fn Listener.due(mut l: Listener, n: u64, onsets: u64) -> bool {
+    l.since += n
+    if onsets == 0 && l.since < BEAT { return false }
+    l.since = 0
+    true
+}
+
+/// A judge's line: `processed` samples, this thread's CPU s, the monotonic s, and the samples the ring dropped.
+pub fn judge_line(processed: i64, cpu: f64, now: f64, at: Stamp, dropped: u64, onsets: Vec<Onset>) -> str {
+    let o = ""
+    if !onsets.is_empty() {
+        let parts: Vec<str> = []
+        for x in onsets { parts.push(x.text()) }
+        o = "\"o\":[${std.text.join(parts, ",")}],"
+    }
+    "{\"c\":${at.text()},\"cpu\":${json_float(round4(cpu))},\"drop\":$dropped,$o\"p\":$processed,\"t\":${json_float(round4(now))}}\n"
+}
+
+pub fn tuner_line(hz: f64, db: f64, at: Stamp) -> str {
+    "{\"c\":${at.text()},\"db\":${json_float(db)},\"hz\":${json_float(hz)}}\n"
+}
