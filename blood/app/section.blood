@@ -1,22 +1,37 @@
-/// A Section's editor: where the pass starts, its first note and its end.
+/// A Section's editor: where the pass starts, its first note and its end. It is Studio's room with another page (`StudioRoom.edit`):
+/// `guitarmood songs` reads and saves, and the same player plays. It opens on the Section Practice has.
 namespace app
 
-pub struct SectionRoom { pub page: Option<screens.rig.Section> = .None }
-
-pub fn SectionRoom.hear(mut _r: SectionRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct SectionRoom {
+    /// A made-up page. The real one is the room's.
+    pub page: Option<screens.rig.Section> = .None
+    room: StudioRoom = StudioRoom { desk: SongDesk { name: "section" } }
 }
 
-pub fn SectionRoom.on(mut r: SectionRoom, move m: screens.rig.SectionMsg, _here: Here) -> Vec<Act> {
+pub fn SectionRoom.hear(mut r: SectionRoom, h: Heard, current: str, here: Here) -> Vec<Act> {
+    if r.page.is_some() { return [] }
+    if h is .Shown(true) {
+        r.room.live = true
+        r.room.first = current.clone()
+        if r.room.section.is_none() { r.room.section = .Some(screens.rig.Section { s: filming.desk.State {} }) }
+    }
+    r.room.hear(h, here)
+}
+
+pub fn SectionRoom.on(mut r: SectionRoom, move m: screens.rig.SectionMsg, here: Here) -> Vec<Act> {
     let out: Vec<Act> = []
+    if r.page.is_none() {
+        r.room.edit(m, here, mut out)
+        return out
+    }
     let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(x) {
         for d in x.on(m) {
             out.push(match d {
                 .Close => .Leave,
                 .Pitch => .Go(.Open { name: "pitch" }),
-                .Practice => .Go(.Open { name: "learn-stage" }),
-                .Do(_) => .NotYet("That part of the Section editor"),
+                .Practice => .NotYet("Practicing a made-up Section"),
+                .Do(_) => .NotYet("Changing a made-up Section"),
             })
         }
         r.page = .Some(move x)
@@ -24,6 +39,8 @@ pub fn SectionRoom.on(mut r: SectionRoom, move m: screens.rig.SectionMsg, _here:
     out
 }
 
-pub fn SectionRoom.draw(r: SectionRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SectionMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+pub fn SectionRoom.draw(r: SectionRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SectionMsg>) {
+    if r.page is .Some(x) { x.draw(t, mut v) } else if r.room.section is .Some(x) { x.draw(t, mut v) }
+}
 
-pub fn SectionRoom.missing(r: SectionRoom) -> str { if r.page.is_some() { "" } else { "The Section editor isn't connected to your songs in Blood yet" } }
+pub fn SectionRoom.missing(r: SectionRoom) -> str { if r.page.is_some() || r.room.section.is_some() { "" } else { "The Section editor hasn't opened yet" } }

@@ -136,7 +136,11 @@ fn Place.studio(mut p: Place, name: str, x: filming.py.Val) -> Vec<filming.py.Pa
             let all = p.songs()
             let mine: filming.py.Val = .List([])
             for s in all { if song != "" && s.text_at("id") == song { mine = p.sections(s.text_at("record")) } }
-            [field("songs", .List(all)), field("sections", mine), field("ask", p.asked(song))]
+            let out: Vec<filming.py.Pair> = [field("songs", .List(all.clone())), field("sections", mine), field("ask", p.asked(song))]
+            // whose Section `first` is, for the editor that opens on it
+            let first = x.text_at("first")
+            if first != "" { for s in all { if p.sections(s.text_at("record")) is .List(xs) { for y in xs { if y.text_at("id") == first { out.push(field("of", filming.py.text(s.text_at("id")))) } } } } }
+            out
         }
         "read" => {
             let record = filming.files.record_path(p.at, song)?

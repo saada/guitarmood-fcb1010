@@ -232,7 +232,7 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Pedal => r.pedal.hear(h, here),
         .Find => r.find.hear(h, here),
         .Home => r.home.hear(h, here),
-        .Section => r.section.hear(h, here),
+        .Section => r.section.hear(h, if r.learn.look is .Some(l) { l.current.clone() } else { "" }, here),
         .Pitch => r.pitch.hear(h, here),
         .Setlist => r.setlist.hear(h, here),
         .Dropouts => r.dropouts.hear(h, here),
