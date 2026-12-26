@@ -15,9 +15,11 @@ pub enum Msg {
 
 pub struct Screen {
     /// The look. This is the one place that says it: every color, and which highway is drawn, follow from it.
-    pub theme: drawing.Theme = .Plain
+    pub skin: drawing.Skin = .Plain
     pub w: f64
     pub h: f64
+    /// The look's lights as pictures, once there is a renderer to hold them.
+    pub lights: kit.Lights = kit.Lights {}
     /// Reduced motion.
     pub still: bool = false
     pub nav: shell.nav.Nav
@@ -33,11 +35,11 @@ pub struct Screen {
     next: u64 = 1
 }
 
-pub fn Screen.new(theme: drawing.Theme, w: f64, h: f64, history: str, song: str, facts: shell.nav.Facts) -> Screen {
-    Screen { theme, w, h, nav: shell.nav.Nav.new(facts), history: History { folder: history.clone() }, song: song.clone() }
+pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, history: str, song: str, facts: shell.nav.Facts) -> Screen {
+    Screen { skin, w, h, nav: shell.nav.Nav.new(facts), history: History { folder: history.clone() }, song: song.clone() }
 }
 
-fn Screen.look(s: Screen) -> kit.Look { kit.Look { ui: drawing.Tokens.new(s.w, s.h), c: s.theme.palette() } }
+fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still) }
 
 priv fn Screen.id(mut s: Screen) -> u64 {
     let id = s.next
@@ -101,6 +103,8 @@ priv fn Screen.came(mut s: Screen, a: Answer) {
                 try {
                     let h = read_song(text, s.w, s.h)?
                     h.still = s.still
+                    h.skin = s.skin
+                    h.lights = s.lights
                     s.highway = .Some(h)
                 } catch { std.json.Bad { .. } => { s.song_error = "${s.song} isn't a song's view" } }
             }
@@ -143,23 +147,24 @@ pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
 }
 
 pub fn draw(s: Screen, mut v: ui.View<Msg>) {
-    let look = s.look()
-    let u = look.ui
-    let back = v.style(ui.Style { bg: .Some(kit.color(look.c.background)) })
+    let t = s.theme()
+    let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-        if s.nav.highway_wide() && s.highway is .Some(h) {
+        if s.nav.shows(.History) {
+            draw_history(s.history, t, mut v)
+        } else if s.nav.highway_wide() && s.highway is .Some(h) {
             v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
-                match s.theme {
+                match s.skin {
                     .Forge => screens.highway.draw_forge(h, mut v, true),
                     .Plain => screens.highway.draw_today(h, mut v),
                 }
             }
         } else {
             let place = if s.nav.page() == "" { s.nav.mode.clone() } else { s.nav.page() }
-            let words = if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "“$place” isn't drawn in Blood yet" }
-            kit.text(mut v, words, kit.at(0.0, 0.0, u.w, u.h), kit.Ink { px: u.body_large, color: look.c.light, align: .Center })
+            v.col("nothing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                kit.word(mut v, t, "words", if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "“$place” isn't drawn in Blood yet" }, .Large, t.c.foreground)
+            }
         }
-        if s.nav.shows(.History) { draw_history(s.history, look, mut v) }
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
 }

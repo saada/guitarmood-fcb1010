@@ -13,7 +13,7 @@ priv fn frame(mut w: ui.Scene<Msg>, mut sh: ui.Window, s: Screen) needs { ui.Win
 
 fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
     if args.is_empty() || args[0].contains("=") { return usage() }
-    let theme: drawing.Theme = .Plain
+    let skin: drawing.Skin = .Plain
     let w: f64 = 1200.0
     let h: f64 = 700.0
     let at: f64 = 0.0
@@ -23,7 +23,7 @@ fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock
         let cut = a.split_once("=") ?? return usage()
         let value = cut.after.clone()
         match cut.before {
-            "look" => { theme = drawing.Theme.named(value) ?? return usage() }
+            "look" => { skin = match value { "plain" => .Plain, "forge" => .Forge, _ => return usage() } }
             "width" => { w = std.num.parse_f64(value) ?? return usage() }
             "height" => { h = std.num.parse_f64(value) ?? return usage() }
             "at" => { at = std.num.parse_f64(value) ?? return usage() }
@@ -35,7 +35,7 @@ fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock
         }
     }
     let facts = shell.nav.Facts { pedal: "learn", practicing: song != "" }
-    let screen = Screen.new(theme, w, h, history, song, facts)
+    let screen = Screen.new(skin, w, h, history, song, facts)
     screen.still = still
     let s = Shot { out: args[0].clone(), keys: [], at, screen }
     for k in keys.split(" ") { if !k.is_empty() { s.keys.push(k.clone()) } }
@@ -46,6 +46,7 @@ fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock
     }
     defer sh.close()
     if !kit.fonts(mut sh) { std.sys.Stdio.eprintln("JetBrainsMono Nerd Font isn't installed") }
+    s.screen.lights = kit.Lights.new(mut sh, s.screen.theme().c)
     let scene = ui.Scene.new<Msg>(w.to_f32(), h.to_f32())
     // each key waits for the work the one before it asked for
     let code = run(mut s) { mut s, move a =>

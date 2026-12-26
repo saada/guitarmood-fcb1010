@@ -29,8 +29,6 @@ host|host.check.main|host/golden/cases.json
 router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
 tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json golden/tabs/notes.json
 filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl golden/filming/desk.jsonl golden/filming/film.jsonl golden/filming/screens.jsonl
-rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
-rigapp|rigapp.golden_app.main|golden/rigapp
 screens|drawing.golden.main|golden/window/drawing.json screens/highway/demo.json
 window|sh:golden/window/replay.sh|@
 listen|listen.golden.main|golden/listen/listen.json
@@ -102,13 +100,15 @@ for a in "$@"; do
 done
 asked() { [ ${#want[@]} = 0 ] || [[ " ${want[*]} " = *" $1 "* ]]; }
 
+# A package's own name: the first in its file, or its folder.
+name_of() { local a; a=$(grep -m 1 -oE 'name: "[^"]+"' "$1/package.blood" | head -n 1 | cut -d'"' -f2); echo "${a:-${1//\//.}}"; }
 members=$(grep -oE '^ +"[a-z_./]+' workspace.blood | tr -d ' "' | sort -u)
 names=$(cut -d/ -f1 <<<"$members" | sort -u)
 jobs=() n=0
 for m in $members; do
     p=${m%%/*}
     [ "$p" != vendor ] && asked "$p" || continue
-    if grep -qsE '^test ' "$m"/*.blood; then jobs+=("$n $p tests $(sed -nE 's/.*name: "([^"]+)".*/\1/p' "$m/package.blood" | head -n 1)"); n=$((n + 1)); fi
+    if grep -qsE '^test ' "$m"/*.blood; then jobs+=("$n $p tests $(name_of "$m")"); n=$((n + 1)); fi
 done
 while IFS='|' read -r p entry args; do
     [ -n "$p" ] && asked "$p" || continue

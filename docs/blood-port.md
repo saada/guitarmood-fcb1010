@@ -189,11 +189,11 @@ the retired `biasfx2.py` aren't listed.
 <!-- port-table -->
 | State | Files | Lines |
 |---|---|---|
-| not started | 21 | 6446 |
-| partly ported | 2 | 1987 |
-| partly proven | 38 | 25360 |
+| not started | 11 | 2899 |
+| partly ported | 1 | 590 |
+| partly proven | 42 | 26173 |
 | partly wired in | 2 | 1328 |
-| proven | 36 | 14030 |
+| proven | 43 | 18166 |
 | wired in | 6 | 1772 |
 | QML, not started | 72 | 15745 |
 
@@ -202,26 +202,26 @@ the retired `biasfx2.py` aren't listed.
 | `angles.py` | 330 | partly proven | filming/angles.blood | starting the recorders |
 | `bootstrap.sh` | 109 | not started |  | stays a script |
 | `cues.py` | 209 | partly proven | filming/cues.blood | running its ffmpeg commands |
-| `coach.py` | 530 | not started |  | all of it |
-| `coach_worker.py` | 58 | not started |  | all of it |
+| `coach.py` | 530 | proven | listen/coach.blood, listen/cqt.blood |  |
+| `coach_worker.py` | 58 | proven | listen/cli/main.blood |  |
 | `fcb_router.py` | 827 | partly wired in | router/translator.blood, router/volume.blood, router/alsa/client.blood, router/app/main.blood | taking its layout from `guitarmood rig layout` and not rig.py |
 | `blood_router.py` | 315 | not started |  | goes when GuitarMood is Blood |
 | `filming.py` | 938 | partly proven | filming/session.blood, filming/preflight.blood | running ffmpeg, the cameras and the player |
 | `fx.py` | 349 | proven | presets/fx.blood, router/fx.blood |  |
-| `guitar_match.py` | 615 | not started |  | all of it |
+| `guitar_match.py` | 615 | partly proven | rigapp/match.blood, rigapp/spectrum.blood | reading WAV files and its command line |
 | `guitars.py` | 318 | proven | pedal/guitar.blood, pedal/store.blood |  |
 | `history.py` | 190 | proven | pedal/undo.blood, pedal/store.blood, window/history.blood |  |
 | `knobs.py` | 366 | proven | presets/knobs.blood, presets/cli/knobs.blood |  |
 | `lib/fcb1010.py` | 487 | partly proven | pedal/sysex.blood, pedal/config_text.blood | sending and receiving a dump |
 | `live_judge.py` | 821 | partly proven | learning/live_judge.blood, learning/worker.blood | the Python onset detector, not needed: rigd's ears hear |
 | `live_levels.py` | 159 | proven | live_levels/live_levels.blood |  |
-| `metronome.py` | 123 | not started |  | all of it (rigd's half is ported) |
+| `metronome.py` | 123 | proven | listen/metronome.blood |  |
 | `notes.py` | 650 | partly proven | tabs/hand.blood, tabs/notes.blood | the note detector |
 | `pass_marks.py` | 175 | proven | learning/pass_marks.blood |  |
 | `pipeline.py` | 627 | partly proven | filming/pipeline.blood, filming/board.blood | running its jobs |
 | `plan.py` | 574 | proven | learning/plan.blood, learning/plan_file.blood |  |
 | `practice_coach.py` | 391 | partly proven | learning/practice_state.blood, learning/capture.blood, learning/grid.blood | recording a pass, and the models it runs |
-| `practice.py` | 2320 | partly proven | learning/practice.blood, learning/click.blood, learning/panel.blood | the player |
+| `practice.py` | 2320 | proven | learning/practice.blood, learning/click.blood, learning/panel.blood, learning/player.blood, learning/mpv.blood |  |
 | `progress.py` | 462 | proven | learning/progress.blood, learning/pass_log.blood |  |
 | `qc.py` | 1175 | partly proven | filming/qc.blood, filming/measure.blood, filming/media.blood | reading the picture; running ffmpeg |
 | `qtractor_rig.py` | 1267 | partly proven | pedal/session.blood, pedal/state.blood, pedal/tails.blood, pedal/chains.blood, pedal/updown.blood, app/session.blood | doing `up` and `down` (their steps are worked out), the audio links |
@@ -234,21 +234,21 @@ the retired `biasfx2.py` aren't listed.
 | `rigsim.py` | 723 | not started |  | all of it |
 | `rigsim_validate.py` | 146 | not started |  | all of it |
 | `studio.py` | 752 | partly proven | filming/studio.blood, filming/files.blood, filming/songs.blood | running its jobs, stem separation |
-| `studio_analysis.py` | 382 | not started |  | the models it runs |
-| `tabs.py` | 1887 | proven | tabs/model.blood, tabs/align.blood, tabs/gp5.blood, tabs/gpif.blood, tabs/musicxml.blood, tabs/song.blood, tabs/cli/main.blood |  |
+| `studio_analysis.py` | 382 | proven | listen/song.blood, listen/beat.blood, listen/spectral.blood |  |
+| `tabs.py` | 1891 | proven | tabs/model.blood, tabs/align.blood, tabs/gp5.blood, tabs/gpif.blood, tabs/musicxml.blood, tabs/song.blood, tabs/cli/main.blood |  |
 | `tone3000.py` | 2424 | partly proven | presets/build.blood, presets/sheet.blood, presets/t3kb.blood, presets/tails.blood, presets/tune.blood, presets/cli/main.blood | configure |
 | `weak_spots.py` | 300 | proven | learning/weak_spots.blood |  |
 | `whammy.py` | 189 | wired in | router/whammy.blood, pedal/whammy.blood |  |
-| `youtube.py` | 591 | not started |  | all of it |
-| `guitarmood/src/guitarmood/app.py` | 1397 | partly ported | app/main.blood, app/work.blood | the window; the loop runs only its own test |
-| `guitarmood/src/guitarmood/board.py` | 306 | proven | applogic/state.blood, applogic/snapshot.blood |  |
-| `guitarmood/src/guitarmood/calibrate.py` | 206 | proven | rigapp/calibrate.blood |  |
+| `youtube.py` | 591 | partly proven | filming/youtube.blood | the requests themselves, and the sign-in |
+| `guitarmood/src/guitarmood/app.py` | 1397 | partly proven | app/main.blood, app/work.blood, app/screen.blood, app/shot.blood, shell/nav.blood, shell/rig.blood | opening the window; most screens; the rig's side of the shell |
+| `guitarmood/src/guitarmood/board.py` | 307 | proven | applogic/state.blood, applogic/snapshot.blood, rigapp/board.blood, rigapp/peek.blood |  |
+| `guitarmood/src/guitarmood/calibrate.py` | 206 | partly proven | rigapp/calibrate.blood, rigapp/match.blood | the recorder |
 | `guitarmood/src/guitarmood/cameras_bridge.py` | 193 | partly proven | filming/cameras.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/covers.py` | 203 | partly proven | rigapp/covers.blood | the downloads |
 | `guitarmood/src/guitarmood/doctor.py` | 475 | partly proven | applogic/doctor.blood | reading the system |
-| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | not started |  | all of it |
+| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | partly proven | learning/doctor_screen.blood | its drawing, reading the facts and running the fixes |
 | `guitarmood/src/guitarmood/drops.py` | 407 | partly proven | applogic/drops.blood | following the journal |
-| `guitarmood/src/guitarmood/engine.py` | 606 | partly proven | rigapp/engine.blood | the rig's processes and threads |
+| `guitarmood/src/guitarmood/engine.py` | 606 | partly proven | rigapp/engine.blood, rigapp/work.blood | doing what the steps ask, and the router's and the log's loops |
 | `guitarmood/src/guitarmood/fcb_setup.py` | 242 | partly proven | rigapp/setup.blood | the MIDI port |
 | `guitarmood/src/guitarmood/filming_bridge.py` | 516 | partly proven | filming/filmdesk.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/gear.py` | 293 | proven | applogic/gear.blood |  |
@@ -257,10 +257,10 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/health.py` | 552 | proven | rigapp/health.blood |  |
 | `guitarmood/src/guitarmood/highway.py` | 300 | proven | applogic/highway.blood |  |
 | `guitarmood/src/guitarmood/highway_bridge.py` | 467 | proven | window/highway.blood |  |
-| `guitarmood/src/guitarmood/history_bridge.py` | 141 | proven | window/history.blood |  |
+| `guitarmood/src/guitarmood/history_bridge.py` | 141 | partly proven | window/history.blood, app/history.blood | undoing a tone.csv edit and an installed tone |
 | `guitarmood/src/guitarmood/install.py` | 80 | not started |  | all of it |
 | `guitarmood/src/guitarmood/live_bridge.py` | 823 | partly proven | learning/live_screen.blood | its drawing, and doing what it asks |
-| `guitarmood/src/guitarmood/metronome_bridge.py` | 379 | not started |  | its drawing and state |
+| `guitarmood/src/guitarmood/metronome_bridge.py` | 379 | partly proven | learning/metronome.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/minigames.py` | 677 | proven | applogic/arcade.blood |  |
 | `guitarmood/src/guitarmood/minigames_bridge.py` | 824 | partly proven | applogic/games_screen.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/notes_bridge.py` | 640 | not started |  | its drawing and state |
@@ -271,7 +271,7 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/remote.py` | 700 | partly proven | remote/request.blood, remote/app/main.blood | the endpoints and the phone's copies of Takes, which use GuitarMood's objects |
 | `guitarmood/src/guitarmood/retune.py` | 155 | proven | applogic/retune.blood |  |
 | `guitarmood/src/guitarmood/session.py` | 178 | proven | applogic/session.blood |  |
-| `guitarmood/src/guitarmood/session_bridge.py` | 250 | not started |  | its drawing and state |
+| `guitarmood/src/guitarmood/session_bridge.py` | 250 | partly proven | learning/session_screen.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/silence.py` | 242 | partly proven | rigapp/silence.blood | the two recorders |
 | `guitarmood/src/guitarmood/state.py` | 689 | proven | applogic/state.blood, applogic/rig.blood, applogic/snapshot.blood, applogic/chain.blood, applogic/pedals.blood |  |
 | `guitarmood/src/guitarmood/studio_bridge.py` | 509 | partly proven | filming/desk.blood | its drawing, and doing what it asks |
@@ -285,16 +285,16 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/src/blood.rs` | 356 | not started |  | goes with the last of the Rust |
 | `rig-host/src/clap.rs` | 645 | proven | host/plugin/clap.blood, host/plugin/callbacks.blood |  |
 | `rig-host/src/detect.rs` | 559 | proven | dsp/detect.blood |  |
-| `rig-host/src/ears.rs` | 427 | partly proven | host/ears.blood | the socket and the ring |
+| `rig-host/src/ears.rs` | 427 | proven | host/ears.blood, rigd/ears.blood |  |
 | `rig-host/src/lv2.rs` | 478 | proven | host/plugin/lv2.blood |  |
-| `rig-host/src/main.rs` | 1112 | partly proven | audio/main.blood, audio/bus.blood, audio/jack.blood, host/plugin/section.blood | one program that plays the rig: these parts aren't joined |
-| `rig-host/src/metronome.rs` | 236 | partly proven | host/metronome.blood | its audio client |
-| `rig-host/src/midi.rs` | 207 | partly proven | host/midi.blood | its ALSA client |
+| `rig-host/src/main.rs` | 1112 | partly proven | rigd/main.blood, rigd/run.blood, rigd/player.blood, rigd/state.blood, audio/jack.blood, host/plugin/section.blood | `rigd shift` and the benches |
+| `rig-host/src/metronome.rs` | 236 | proven | host/metronome.blood, rigd/metronome.blood |  |
+| `rig-host/src/midi.rs` | 207 | proven | host/midi.blood, rigd/sequencer.blood |  |
 | `rig-host/src/pitch.rs` | 307 | proven | dsp/pitch.blood |  |
 | `rig-host/src/recorder.rs` | 187 | proven | host/recorder.blood, audio/recorder.blood |  |
 | `rig-host/src/rig.rs` | 448 | proven | host/config.blood, host/controls.blood, host/tail.blood |  |
 | `rig-host/src/shift.rs` | 529 | proven | dsp/shift.blood |  |
-| `rig-host/src/watch.rs` | 195 | not started |  | all of it |
+| `rig-host/src/watch.rs` | 195 | proven | rigd/watch.blood |  |
 | `rig-host/src/fx.rs` | 501 | partly wired in | rigfx/rigfx.blood, rigfx/level.blood, rigfx/double.blood, rigfx/cut.blood | choosing each scene's settings |
 | `rig-host/src/fx/bench.rs` | 250 | not started |  | a test tool |
 | `rig-host/src/fx/convolver.rs` | 323 | wired in | rigfx/reverb.blood, rigfx/fft.blood |  |
@@ -306,12 +306,25 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/src/fx/reverb.rs` | 265 | wired in | rigfx/reverb.blood |  |
 <!-- end port-table -->
 
+### The window
+`blood/app/screen.blood` is the window's state: `shell.nav` says which screen is up, `on` returns `Work`, and the loop (`work.blood`) does it on
+other threads and sends the answer back as a message. `Screen.skin` (plain or forge) is the only place that picks the look; every size and
+color comes from `drawing.Theme`. Drawn so far: the highway and History. No window opens yet; this makes a picture from the same state and loop:
+```
+guitarmood shot OUT.png look=forge song=VIEW.json at=10.5 history=FOLDER keys="H Ctrl+Z"
+```
+History undoes edits of files. It says so when it can't: tone.csv's cells and installed tones (a pull request) aren't on this loop yet.
+
+`blood/check-all` compares the effects, the shifter, the tuner and the onsets with Rust's on four seconds of sound, and the libjack client on
+a private server. `blood/check-all --full rigfx` runs the long comparisons (every effect, preset and tuning): minutes, and never beside the rig.
+
 ### Copies still to merge
 
 Whammy and the pedal's addresses are the router's now, and `presets` owns TONE3000's file format. Left, because their parts are being changed:
 
 - JSON as Python writes it: `presets/json`, `learning/json`, `pedal/pyjson`, `filming/py`. One owner for all four.
 - Python's rounding and number formats: `applogic/num`, `learning/num`, `pedal/numbers`, `filming/py`, `presets/text`, `router`'s `round2`.
+- History's store: `pedal/store` (the app's) and `window/history` (the Qt bridge's own copy).
 - FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
 - The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
 - `pedal.cli layout REPO FACTS` is the stand-in; `guitarmood rig layout` makes the same from rigs/.
