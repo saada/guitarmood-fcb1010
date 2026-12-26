@@ -248,12 +248,43 @@ priv fn tags_of(record: str) -> filming.py.Val needs { std.sys.Process } {
     f.at("tags") ?? .Null
 }
 
-pub fn view(at: filming.files.Studio, dir: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { filming.files.Broken } {
+pub fn view(at: filming.files.Studio, dir: str, worker: bool) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { filming.files.Broken } {
     let info = filming.files.read_object("$dir/take.json")?
-    filming.shortview.short_view(dir, filming.files.job(at, job_id(dir), true), tags_of((info.at("section") ?? .Null).text_at("record")))?
+    filming.shortview.short_view(dir, filming.files.job(at, job_id(dir), worker), tags_of((info.at("section") ?? .Null).text_at("record")))?
 }
 
 // ---------------------------------------------------------------- the renders
+
+priv fn lock(at: Place) -> str { "${at.shorts}/backing-queue/.worker.lock" }
+
+/// Whether a render worker runs, this one or the Python's: they take the same lock.
+priv fn working(at: Place) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if !(std.sys.Fs.exists(lock(at)) ?? false) { return false }
+    let r = std.sys.Process.run_status(std.sys.argv_command(["flock", "-n", "-E", "9", lock(at), "true"])) catch { std.sys.IoError { .. } => return false }
+    r.status == (.Code { code: 9 })
+}
+
+/// Becomes the one worker, or leaves it to the one there is.
+priv fn work(at: Place, place: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/backing-queue")?
+    let me = std.sys.Fs.resolve("/proc/self/exe")?
+    wait(["flock", "-n", "-E", "0", "-F", lock(at), me, "film", place.clone(), "renders-now"])?
+}
+
+/// Runs a program to its end. It ends with this one.
+priv fn wait(argv: Vec<str>) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let c = filming.child.beside(argv)?
+    while (c.try_wait() ?? .None) is .None { std.sys.Clock.sleep(std.time.millis(100)) }
+    let _ = filming.child.end(move c)
+}
+
+/// How a Take's render is.
+priv fn job_brief(at: Place, dir: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
+    let j = filming.files.job(at.studio(), job_id(dir), working(at)) ?? .Null
+    let short = std.sys.Fs.exists("$dir/short.mp4") ?? false
+    let state = if j.text_at("state") != "" { j.text_at("state") } else if short { "done" } else { "" }
+    .Obj([p("state", t(state)), p("progress", .Num(j.num_at("progress") ?? 0.0)), p("note", t(j.text_at("note"))), p("error", t(j.text_at("error"))), p("short", .Bool(short))])
+}
 
 /// Renders and checks what's queued, oldest first, one at a time and never beside the rig.
 priv fn renders(at: Place) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
@@ -683,9 +714,9 @@ priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sy
     let x = if a.is_empty() { "" } else { a[0].clone() }
     let st = at.studio()
     match verb {
-        "list" => .Obj([p("takes", .List(all(st, x, true).map { v => filming.shortview.describe(v) }))]),
-        "sections" => .Obj([p("sections", .List(library(at)))]),
-        "view" => .Obj([p("view", view(st, x)?)]),
+        "list" => .Obj([p("takes", .List(all(st, x, working(at)).map { v => filming.shortview.describe(v) }))]),
+        "sections" => .Obj([p("sections", .List(library(at))), p("rig", .Bool(!at.rig.is_empty())), p("word", t(at.word()))]),
+        "view" => .Obj([p("view", view(st, x, working(at))?)]),
         "keep" => {
             keep(x)?
             .Obj([])
@@ -725,6 +756,7 @@ priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sy
             for name in a.slice(1, a.len()) { if (try std.sys.Fs.read("${at.cache}/film/$name.jpg")) is .Ok(b) { std.sys.Fs.write("$x/framing/$name.jpg", b)? } }
             .Obj([])
         },
+        "job" => .Obj([p("job", job_brief(at, x))]),
         "last" => .Obj([p("status", last(at))]),
         "angles" => .Obj([p("specs", .List(cameras_of(at)))]),
         "save-angles" => .Obj([p("specs", .List(filming.angles.save("${at.shorts}/angles.json", if filming.py.parse(x) is .Some(.List(xs)) { xs.clone() } else { [] })?))]),
@@ -756,20 +788,28 @@ priv fn last(at: Place) -> filming.py.Val needs { std.sys.Fs } {
         p("message", t(if keeper is .Null { "No whole Take: nothing kept" } else { "Kept take ${keeper.int_at("n") ?? 0}" })), p("started", r.at("started") ?? .Null), p("live", .Bool(false))])
 }
 
+/// "home:FOLDER" is that home's own folders, unless its film-place.json says otherwise.
+priv fn place(from: str) -> Place needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !from.starts_with("home:") { return std.json.decode<Place>(std.sys.Fs.read_text(from)?)? }
+    let home = from[5..from.len()].clone()
+    let own = "$home/.config/guitarmood/film-place.json"
+    if std.sys.Fs.exists(own)? { std.json.decode<Place>(std.sys.Fs.read_text(own)?)? } else { Place.home(home) }
+}
+
 pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     if args.len() < 2 {
         std.sys.Stdio.eprintln("guitarmood film PLACE.json VERB ...")
         return 2
     }
     let why = try {
-        // "home:FOLDER" is a home's own folders
-        let at = if args[0].starts_with("home:") { Place.home(args[0][5..args[0].len()].clone()) } else { std.json.decode<Place>(std.sys.Fs.read_text(args[0])?)? }
+        let at = place(args[0])?
         let rest = args.slice(2, args.len()).clone()
         match args[1] {
             "session" => session(at, if rest.is_empty() { "" } else { rest[0].clone() })?,
-            "renders" => renders(at)?,
+            "renders" => work(at, args[0])?,
+            "renders-now" => renders(at)?,
             "preflight" => preflight(at, if rest.is_empty() { "" } else { rest[0].clone() }),
-            "play" => { if at.player.is_empty() { fail No { why: "no player here" } }; let argv = at.player.clone(); argv.push(rest[0].clone()); let r = std.sys.Process.run_status(std.sys.argv_command(argv))?; tell([p("code", t("${r.status}"))]) },
+            "play" => { if at.player.is_empty() { fail No { why: "no player here" } }; let argv = at.player.clone(); argv.push(rest[0].clone()); wait(argv)? },
             _ => tell(filming.py.fields(made(at, args[1], rest)?)),
         }
         ""
