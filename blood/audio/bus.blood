@@ -31,9 +31,9 @@ pub struct Bus {
     mix: [f32; 40960]
 }
 
-priv fn port_at(address: u64) -> std.ffi.MutPtr<Port> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Port>(address) }
+pub fn port_at(address: u64) -> std.ffi.MutPtr<Port> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Port>(address) }
 
-priv fn ring_at(address: u64) -> std.ffi.MutPtr<Ring> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Ring>(address) }
+pub fn ring_at(address: u64) -> std.ffi.MutPtr<Ring> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Ring>(address) }
 
 /// The recorder's tap: a cycle, frame by frame, or nothing of it when it doesn't fit whole.
 priv fn tap(mut b: Bus, n: u64) needs { Rings, std.Unsafe } {

@@ -288,6 +288,20 @@ cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
   library plays (D132).
 - `blood/dsp/parity/` holds the comparisons, and `hang.sh` tries a library that never returns. They refuse while the rig runs.
 
+## rigd as one Blood program
+
+[`blood/rigd/`](../blood/rigd/main.blood) will replace the Rust rigd, with the same commands. So far it has `rigd ears stdin SOCKET` and
+`rigd metronome OUT_L OUT_R` (D133). Nothing uses it yet: `run` and the other commands print the usage and end with 2.
+
+An audio thread can't be handed Blood values, because only flat records cross to C. There are two ways round it:
+
+- **A flat record** in `calloc` memory, with ports, rings and buffers as addresses: `rigd/metronome.blood`.
+- **libjack's process thread** as one Blood function that owns its vectors: `rigd/check/main.blood`. It plays silence while a task of
+  its own makes them, so loading a plugin doesn't hold up the server. It has to leave its loop before `jack_deactivate`, which
+  otherwise never returned. The section in `blood/host/plugin` could run live this way, but that hasn't been tried.
+
+`rigd/check/` compares both commands with the Rust rigd's.
+
 ## The first module: `live_levels`
 
 `live_levels.py` decides which notes of a tab each difficulty level asks for. It suits the first step: 159 lines, only
