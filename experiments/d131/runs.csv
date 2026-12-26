@@ -1,0 +1,7 @@
+case,how,result
+clean stop,systemctl stop of the test unit,ended normally; the library's note was removed
+preset storm,180 program changes in 12 s on three channels with the owner's presets,no alarm
+idle graph,the private PipeWire stopped for 4 s (SIGSTOP) then continued,no alarm
+sleep and wake,rigd stopped 12 times for 1.5 s (SIGSTOP) then continued,no alarm
+endless effect,a library whose fx_front never returns from its 941st call,log line and abort about 1.0 s after the hang; systemd restart 1.2 s later; all in Rust; all three TONE3000s up 4.9 s after the abort
+restart limit,the restarted rigd killed by signal twice more,came back once; then stayed down

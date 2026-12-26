@@ -50,6 +50,7 @@ mod pitch;
 mod recorder;
 mod rig;
 mod shift;
+mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -482,12 +483,14 @@ struct FrontHandler {
     bus: Arc<midi::Broadcast>,
     midi: midi::Reader,
     block: usize,
+    beat: watch::Beat,
     /// The guitar, for GuitarMood's judge and tuner (D112): written only while someone listens.
     ears: Option<ears::Tap>,
 }
 
 impl jack::ProcessHandler for FrontHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
+        let _inside = self.beat.enter();
         no_denormals();
         if let Some(t) = &mut self.ears {
             t.write(self.input.as_slice(ps));
@@ -517,10 +520,12 @@ struct InstanceHandler {
     stopped: Arc<AtomicBool>,
     /// A longer cycle is processed in blocks of this size (no plugin allows more than its maximum).
     block: usize,
+    beat: watch::Beat,
 }
 
 impl jack::ProcessHandler for InstanceHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
+        let _inside = self.beat.enter();
         no_denormals();
         if self.quit.load(Ordering::Acquire) {
             if !self.stopped.load(Ordering::Acquire) {
@@ -558,10 +563,12 @@ struct BusHandler {
     midi: midi::Reader,
     tap: recorder::Tap,
     block: usize,
+    beat: watch::Beat,
 }
 
 impl jack::ProcessHandler for BusHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
+        let _inside = self.beat.enter();
         no_denormals();
         let (stage, fx) = (&mut self.stage, &mut self.fx);
         self.midi.each(false, |m| {
@@ -678,6 +685,7 @@ impl Status {
 }
 
 fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
+    let trial = watch::Trial::begin(cfg_path);
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())?;
@@ -709,6 +717,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let host = lv2::Host::new(block)?;
 
     let bus_client = client("rigd-bus")?;
+    let beats: Vec<(String, watch::Beat)> = ["rigd-front".into(), "rigd-bus".into()].into_iter()
+        .chain(cfg.instances.iter().map(|i| format!("rigd-{}", i.name))).map(|n| (n, watch::Beat::default())).collect();
+    watch::spawn(beats.clone())?;
     if verbose {
         println!("rigd: rigd-bus");
     }
@@ -733,6 +744,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         midi: bus_midi.reader(),
         tap,
         block,
+        beat: beats[1].1.clone(),
     };
     let bus = bus_client.activate_async((), handler)?;
     if !silent {
@@ -753,6 +765,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         bus: bus_midi.clone(),
         midi: bus_midi.reader(),
         block,
+        beat: beats[0].1.clone(),
         ears: ears_tap,
     };
     let front = front_client.activate_async((), handler)?;
@@ -795,6 +808,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             quit: quit.clone(),
             stopped: stopped.clone(),
             block,
+            beat: beats[2 + k].1.clone(),
         };
         let active = c.activate_async(blood::Warm, handler)?;
         let c = active.as_client();
@@ -831,6 +845,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             status.write();
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(t) = trial {
+        t.end();
     }
     if rec.writing.load(Ordering::Acquire) {
         let _ = mmc_tx.send(recorder::STOP); // close the take's files before the audio stops
