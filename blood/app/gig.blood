@@ -199,7 +199,10 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
         .FinishPass => {
             // the judge answers at once, so the score is kept in the same moment: closing the app now can't lose it
             let out = r.judge(.FinishPass, here)
-            for a in r.say_to(.Settled { stamp: stamp_of(here.wall_ns / 1000000000 + r.zone()) }, here) { out.push(a.clone()) }
+            let marker: Vec<Act> = []
+            // the score first, then the note that the song was on: whatever comes between, one of them is there
+            for a in r.say_to(.Settled { stamp: stamp_of(here.wall_ns / 1000000000 + r.zone()) }, here) { if a is .Remove { key: "marker", .. } { marker.push(a.clone()) } else { out.push(a.clone()) } }
+            for a in marker { out.push(a.clone()) }
             out
         }
         .Cue(name) => if here.rig && r.cues { [one_sound("${here.repo}/sounds/cues/$name.flac")] } else { [] },

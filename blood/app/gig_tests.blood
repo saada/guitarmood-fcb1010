@@ -98,8 +98,16 @@ test "a finished song's score goes to the file in the moment the song ends" {
     o.wrote = []
     let last = r.on(.Do(.SongEnded), h)
     let writes: u64 = 0
-    for a in last { if a is .Write { key, text, .. } && key == "records" { if text.contains("\"score\"") { writes += 1 } } }
-    assert writes == 1
+    let marks: u64 = 0
+    for a in last {
+        if a is .Write { key, text, .. } && key == "records" { if text.contains("\"score\"") { writes += 1 } }
+        // the note that the song was on goes only after its score is safe
+        if a is .Remove { key: "marker", .. } {
+            assert writes == 1
+            marks += 1
+        }
+    }
+    assert writes == 1 && marks == 1
 }
 
 test "the rig stopping in a song pauses it and says so, and it goes on once the rig is back" {

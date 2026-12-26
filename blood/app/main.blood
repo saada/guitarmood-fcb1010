@@ -14,6 +14,7 @@ const USAGE: str = """
     guitarmood songs ...                   what the window's Studio and Notes ask for, done to files
     guitarmood wire SOCKET                 a local socket as a program: stdin goes in, what it says comes out
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
+    guitarmood ear sure|new QUANTUM        what the guitar plays, read again where one look isn't enough, for the mini-games
     guitarmood shot OUT.png ...            a picture of the window, without opening one
     """
 
@@ -45,6 +46,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "window" => provide { std.tasks.PoolTasks, ui.WindowHost, window.Libc, runner.System, std.sys.ProcSys } { window_command(rest) },
         "wire" => wire(rest),
         "play" => playing.command(rest),
+        "ear" => provide { dsp.M } { ear.command(rest) },
         "songs" => songwork.command(rest, [std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood", "songs"]),
         "help" | "--help" | "-h" => {
             std.sys.Stdio.write_out(USAGE) ?? ()

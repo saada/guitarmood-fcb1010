@@ -22,6 +22,7 @@ def main():
     result = {}
     with Desk() as desk:
         c = life.Case("gig")
+        c.env["RIG_QUANTUM"] = "128"
         ears = None
         try:
             gig_world.make(c.dir, APP, REPO)
@@ -41,10 +42,21 @@ def main():
             desk.picture("gig-list")
             began = time.monotonic()
             desk.key("Return")
+            player = None
             time.sleep(1.2)
             desk.picture("gig-count")
+            slowed = False
             while time.monotonic() - began < 9:
-                time.sleep(0.1)
+                time.sleep(0.02)
+                try:
+                    player = player or gig_world.Mpv(find())
+                    if not slowed and (player.get("time-pos") or 0) > 3.2:
+                        slowed = True
+                        desk.key("comma")
+                except (OSError, StopIteration, ValueError):
+                    player = None
+            ok("comma plays the song slower", player and abs((player.get("speed") or 0) - 0.95) < 1e-6, player and player.get("speed"))
+            ok("and keeps the record's pitch", player and "scaletempo2" in json.dumps(player.get("af")), player and player.get("af"))
             desk.picture("gig-playing")
             desk.key("space")
             time.sleep(0.5)
@@ -64,7 +76,7 @@ def main():
             result["records"] = kept
             ok("one record, one run", len(kept["records"]) == 1 and len(kept["runs"]) == 1, kept)
             ok("what else was in the file stays", kept.get("other") == 1 and kept.get("prefs") == {"level": 5, "speed": 100}, kept)
-            ok("the judge listened, then left", ears.said[:1] == ["judge 1.0"] and ears.said[-1] in ("quit", "gone"), ears.said)
+            ok("the judge listened, then left", ears.said[:1] == ["judge 1.0"] and "speed 0.95" in ears.said and ears.said[-1] in ("quit", "gone"), ears.said)
             result["sounds"] = (c.dir / "bin/sounds").read_text().splitlines() if (c.dir / "bin/sounds").exists() else []
             result["memory, MB"] = m.memory()
             ok("no player is left", not [x for x in window.left(c) if "mpv" in x], window.left(c))
