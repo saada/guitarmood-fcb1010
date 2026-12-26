@@ -55,3 +55,9 @@ test "every live screen has a name of its own, and only one shows at a time" {
     let _ = on(mut s, .Mode { mode: "play" })
     assert s.room is .None
 }
+
+test "the integrated chip is asked only when there is another one to leave out" {
+    assert without_nvidia(["nvidia_icd.json", "intel_icd.json", "intel_hasvk_icd.json"]) == "/usr/share/vulkan/icd.d/intel_hasvk_icd.json:/usr/share/vulkan/icd.d/intel_icd.json"
+    assert without_nvidia(["intel_icd.json"]) == ""
+    assert without_nvidia(["nvidia_icd.json", "lvp_icd.json"]) == ""
+}

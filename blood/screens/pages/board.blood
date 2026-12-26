@@ -54,6 +54,13 @@ fn stage_words(t: drawing.Theme, mut v: ui.View<Ask>, words: str, r: drawing.Rec
     let y = r.y + (r.h - line * f.lines.len().to_f64()) / 2.0
     for i in 0..f.lines.len() { kit.text(mut v, f.lines[i], kit.at(r.x, y + line * i.to_f64(), r.w, line), kit.Ink { px: f.px, color: ink, bold: true, align: align }) }
 }
+/// How many letters of `px` go in a width.
+priv fn chars_in(w: f64, px: f64) -> u64 { std.num.max(1, (w / (px * kit.ADVANCE)).floor().to_u64()) }
+/// "+0.0 dB" is "0 dB", and "-3.0 dB" is "-3 dB".
+fn plain_db(readout: str) -> str {
+    let x = readout.replace(".0 dB", " dB")
+    if x == "+0 dB" || x == "-0 dB" || x == "−0 dB" { "0 dB" } else { x }
+}
 fn small(t: drawing.Theme, mut v: ui.View<Ask>, words: str, r: drawing.Rect, px: f64, ink: drawing.Rgba, align: ui.TextAlign, bold: bool) {
     kit.text(mut v, drawing.cut(words, std.num.max(1, (r.w / (px * kit.ADVANCE)).floor().to_u64())), r, kit.Ink { px: px, color: ink, bold: bold, align: align })
 }
@@ -121,7 +128,8 @@ priv fn on_record(x: applogic.rig.Record, t: drawing.Theme, mut v: ui.View<Ask>,
 }
 
 /// Which gear shows, and how wide each is. Too many for the room: what's off goes first.
-priv struct Path { shown: Vec<u64>, w: f64, gap: f64 }
+/// What's off is only a name, so it's narrower.
+priv struct Path { shown: Vec<u64>, at: Vec<f64>, w: Vec<f64>, end: f64, gap: f64 }
 priv fn Path.new(s: applogic.rig.Snapshot, t: drawing.Theme, r: drawing.Rect) -> Path {
     let gap = t.ui.gap_s
     let n = s.chain.len()
@@ -131,11 +139,30 @@ priv fn Path.new(s: applogic.rig.Snapshot, t: drawing.Theme, r: drawing.Rect) ->
     let shown: Vec<u64> = []
     for i in 0..std.num.min(all.len(), most) { shown.push(all[i]) }
     let k = std.num.max(1, shown.len()).to_f64()
-    Path { shown: shown, w: std.f64.min(t.ui.dp(150.0), (r.w - gap * (k - 1.0)) / k), gap: gap }
+    let room = r.w - gap * (k - 1.0)
+    let quiet = 0u64
+    let name = 0.0f64
+    for i in shown { if s.chain[i].on == .Some(false) {
+        quiet += 1
+        name = std.f64.max(name, kit.ink_width(s.chain[i].name, t.ui.label))
+    } }
+    let slim = std.f64.min(room / k, name + 2.0 * t.ui.gap_xs)
+    let wide = std.f64.min(t.ui.dp(150.0), (room - slim * quiet.to_f64()) / std.num.max(1, shown.len() - quiet).to_f64())
+    if wide == t.ui.dp(150.0) { slim = std.f64.min(wide, (room - wide * (shown.len() - quiet).to_f64()) / std.num.max(1, quiet).to_f64()) }
+    let at: Vec<f64> = []
+    let w: Vec<f64> = []
+    let x = 0.0f64
+    for i in shown {
+        let mine = if s.chain[i].on == .Some(false) { slim } else { wide }
+        at.push(x)
+        w.push(mine)
+        x += mine + gap
+    }
+    Path { shown: shown, at: at, w: w, end: x - gap, gap: gap }
 }
 priv fn wire(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
     let p = Path.new(s, t, r)
-    if !p.shown.is_empty() { kit.fill(mut v, kit.at(r.x, r.y + r.h / 2.0 - 1.5, (p.w + p.gap) * p.shown.len().to_f64() - p.gap, 3.0), t.c.accent.alpha(0.6).on(t.c.background)) }
+    if !p.shown.is_empty() { kit.fill(mut v, kit.at(r.x, r.y + r.h / 2.0 - 1.5, p.end, 3.0), t.c.accent.alpha(0.6).on(t.c.background)) }
 }
 
 /// Guitar to effects: what's on is lit and wired, with its knobs; what's off is an empty outline with "off". A press on its name opens the gear's page.
@@ -143,7 +170,7 @@ priv fn path(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
     let p = Path.new(b.snap, t, r)
     for i in 0..p.shown.len() {
         let k = p.shown[i]
-        kit.place(mut v, "gear$k", kit.at(r.x + i.to_f64() * (p.w + p.gap), r.y, p.w, r.h), false) { mut v => b.gear(t, mut v, b.snap.chain[k], p.w, r.h) }
+        kit.place(mut v, "gear$k", kit.at(r.x + p.at[i], r.y, p.w[i], r.h), false) { mut v => b.gear(t, mut v, b.snap.chain[k], p.w[i], r.h) }
     }
 }
 priv struct Shown { k: applogic.gear.Knob, words: str }
@@ -164,11 +191,12 @@ priv fn Board.gear(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, g: applogic.
         if std.f64.max(widest + 2.0, drawing.MIN_TOUCH) * (knobs.len() + 1).to_f64() <= in_w { knobs.push(Shown { k: k.clone(), words: words }) }
     } } }
     let n = knobs.len()
-    let top = if n > 0 { u.gap_xs } else { h / 2.0 - line * 1.2 }
+    let words = if on { if g.detail != "" { g.detail.clone() } else { g.label.clone() } } else if g.on is .None { "?" } else { "off" }
+    let said = drawing.short(words, chars_in(in_w, u.caption), if n > 0 { 1 } else { 3 })
+    let top = if n > 0 { u.gap_xs } else { (h - line * (1.1 + said.len().to_f64())) / 2.0 }
     kit.framed(mut v, kit.at(0.0, 0.0, w, h), if on { c.lighter } else { c.background }, u.radius_m, if on { 2.0 } else { 1.0 }, if on { c.accent.alpha(0.7).on(c.background) } else { c.selection })
     small(t, mut v, g.name, kit.at(u.gap_xs, top, in_w, line * 1.1), u.label, if on { c.bright } else { c.quiet }, .Center, true)
-    let words = if on { if g.detail != "" { g.detail.clone() } else { g.label.clone() } } else if g.on is .None { "?" } else { "off" }
-    small(t, mut v, words, kit.at(u.gap_xs, top + line * 1.1, in_w, line), u.caption, if on { c.light } else { c.quiet }, .Center, false)
+    for i in 0..said.len() { kit.text(mut v, said[i], kit.at(u.gap_xs, top + line * (1.1 + i.to_f64()), in_w, line), kit.Ink { px: u.caption, color: if on { c.light } else { c.quiet }, align: .Center }) }
     let each = in_w / std.num.max(1, n).to_f64()
     let size = std.f64.max(drawing.MIN_TOUCH, std.f64.min(each, room - u.gap_xs))
     for i in 0..n { kit.text(mut v, knobs[i].words, kit.at(u.gap_xs + each * i.to_f64(), h - line - u.gap_xs, each, line), kit.Ink { px: u.caption, color: c.bright, align: .Center }) }
@@ -204,11 +232,12 @@ priv fn cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: drawin
         kit.text(mut v, "SW$sw", kit.at(u.gap_s, u.gap_xs, inside, line), kit.Ink { px: u.label, color: if x.on { mine } else { c.quiet }, bold: true })
         if !none { kit.framed(mut v, kit.at(r.w - u.gap_s - led, u.gap_xs + (line - led) / 2.0, led, led), if x.on { mine } else { face }, led / 2.0, 2.0, if x.on { mine } else { c.quiet }) }
         let more = x.detail != "" && r.h - 2.0 * line - 2.0 * u.gap_xs >= u.title * 2.0 * kit.LINE
-        let h = r.h - line - 2.0 * u.gap_xs - (if more { line } else { 0.0 })
+        let said: Vec<str> = if more { drawing.short(x.detail, chars_in(inside, u.label), 2) } else { [] }
+        let h = r.h - line * (1 + said.len()).to_f64() - 2.0 * u.gap_xs
         let ink = if none { c.quiet } else if x.on { c.bright } else if dim { c.quiet } else { c.light }
         let glyph = if shape == "" { 0.0 } else { std.f64.min(u.title, h * 0.5) + u.gap_s }
         stage_words(t, mut v, if none { "—" } else if x.known { word } else { "$word ?" }, kit.at(u.gap_s + glyph, u.gap_xs + line, inside - glyph, h), u.stage * 1.1, ink, .Left)
-        if more { small(t, mut v, x.detail, kit.at(u.gap_s, r.h - line - u.gap_xs, inside, line), u.label, if x.on { c.bright } else { c.foreground }, .Left, false) }
+        for i in 0..said.len() { kit.text(mut v, said[i], kit.at(u.gap_s, r.h - line * (said.len() - i).to_f64() - u.gap_xs, inside, line), kit.Ink { px: u.label, color: if x.on { c.bright } else { c.foreground } }) }
         if shape != "" {
             let k = glyph - u.gap_s
             let y = u.gap_xs + line + (h - k) / 2.0
@@ -248,7 +277,7 @@ priv fn treadle(name: str, p: applogic.rig.Treadle, t: drawing.Theme, mut v: ui.
         let w = r.w - 2.0 * u.gap_s
         kit.text(mut v, name, kit.at(u.gap_s, u.gap_xs, w, line), kit.Ink { px: u.label, color: if p.live { mine } else { c.quiet }, bold: true })
         let bar = std.f64.max(5.0, u.dp(7.0))
-        let said = if p.readout != "" { p.readout.clone() } else if p.value is .Some(x) { "${drawing.round(x * 100.0).to_i64()} %" } else { "—" }
+        let said = if p.readout != "" { plain_db(p.readout) } else if p.value is .Some(x) { "${drawing.round(x * 100.0).to_i64()} %" } else { "—" }
         stage_words(t, mut v, said, kit.at(u.gap_s, u.gap_xs + line, w, r.h - 2.0 * line - bar - u.gap_s - 2.0 * u.gap_xs), u.stage, if p.live { c.bright } else { c.quiet }, .Left)
         small(t, mut v, if p.live { p.label } else { "${p.label}, off" }, kit.at(u.gap_s, r.h - bar - u.gap_s - line, w, line), u.label, c.light, .Left, false)
         kit.fill(mut v, kit.at(u.gap_s, r.h - bar - u.gap_xs, w, bar), c.selection, bar / 2.0)

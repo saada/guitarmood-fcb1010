@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BLOOD = HERE.parents[1]
 APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
+MODE = sys.argv[4:]
 sys.argv = [sys.argv[0], str(APP), str(GUARD), str(APP)]  # as life.py reads them: SIDE GUARD ROUTER
 sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
 import life  # noqa: E402
@@ -90,6 +91,9 @@ class Desk:
 
     def picture(self, name):
         subprocess.run(["grim", str(SCRATCH / f"{name}.png")], env=self.env, check=True)
+
+    def pixels(self, where):
+        return subprocess.run(["grim", "-t", "ppm", "-g", where, "-"], env=self.env, capture_output=True, check=True).stdout[15:]
 
     def __exit__(self, *_):
         self.mouse.stdin.close()
@@ -303,6 +307,22 @@ def rig(desk, result):
         c.close()
 
 
+def opens():
+    """How long until the first picture of the board, five times: `window.py APP GUARD SCRATCH opens [gpu=any]`."""
+    with Desk() as desk:
+        took = []
+        for i in range(5):
+            m = Mood(desk, f"open{i}", "look=plain", *MODE[1:])
+            # the sound's big name on the display itself: a window is there a while before its first picture
+            while time.monotonic() < m.began + 8 and len(set(desk.pixels("20,120 400x100"))) < 8:
+                pass
+            took.append(round(time.monotonic() - m.began, 2))
+            desk.picture(f"open{i}")
+            m.p.terminate()
+            m.ends(5)
+    print(f"the board is on the display after {sorted(took)[2]} s (five times: {took})")
+
+
 def main():
     if SCRATCH.exists() and any(SCRATCH.iterdir()):
         sys.exit(f"{SCRATCH} isn't empty")
@@ -336,4 +356,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(opens() if MODE[:1] == ["opens"] else main())
