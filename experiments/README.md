@@ -8153,3 +8153,20 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Where we weren't following Blood's docs:** an export per sample, speed judged against a Rust build with other flags, no `blood lint` on the filter, literal suffixes and bare names the style guide advises against, and no SIMD.
 - **Changed outside the switch:** the default Rust build calls its filter per block too. Same bits; its own CPU wasn't timed.
 - **Not tried:** `--pgo`, `blood profile`, a form with other rounding. `--opt 3`, `--lto full` and `BLOOD_CPU=native` changed nothing. Nothing ran on the live rig.
+
+## D129 — rigd's effects in one Blood library, loaded at start: an edit plays after 0.6 s instead of 8
+
+*Data:* `d129/`: `edit.csv`, `cpu.csv`, `parity-blood.csv`, `parity-rust.csv`. *Code:* `blood/rigfx/`, `rig-host/src/fx/library.rs`, `d129/edit.py`, `d126/parity.py`. It replaces D126's static library, `blood/cut` and the `blood` feature, which are in the history at `6d1bd2d`.
+
+- **Question:** D126 left cargo rebuilding all of rigd for each Blood change. Does a library that rigd opens at start fix that, with the same bits, no more CPU and a safe way out of a trap?
+- **Hypothesis:** yes, if rigd makes one call per block for a whole chain, since each entry costs about 40 cycles (D128).
+- **Method:** `RIGD_FX_LIB=/path/librigfx.so` turns it on, and without it rigd is all Rust. Two calls per block: `fx_front` (level, double, modulation) and `fx_delay`. They are two because the compressor and EXP B sit between them. Synthetic input, all offline.
+- **Result, edit to sound:** one line of the delay changed, built, rigd started and half a second rendered, four rounds each way in turn: Rust median 8.17 s (8.01-8.31), Blood 0.60 s (0.58-0.61). A round counts only if the sound changed. Starting the live rig with its TONE3000s comes on top, the same both ways, and isn't in these numbers.
+- **Done:** level and mids, double, all seven modulations, delay. **Still Rust:** the reverb. Its convolver runs on the RustFFT crates, so the same bits would need their exact order of AVX operations. A Blood FFT can be right to about -120 dBFS instead, which is a different promise.
+- **Parity:** main's rigd against the library, and against this branch's default build: 0 samples differ in 29 renders each. The control (low cut 0.1 % off) differs. So does a library with one wrong constant, in the double, in the `ce2` chorus and in the tape's wow, each only in the renders that use it. That also shows the library was really the one playing.
+- **CPU, share of a cycle against main's Rust** (three runs in shuffled order, one pinned fast core, steps of 0.0001): all in series 0.89 (0.0064 for 0.0072), a new preset every second 0.87, delay 0.58-0.73, double 0.83-0.88, chorus 0.78-0.92, level and flanger the same. The phaser is one step dearer (0.0009 for 0.0008).
+- **The default Rust build,** which D128 had changed without timing: same bits as main, all in series 0.97, tape delay 0.82. **The level block is dearer, 0.0006 for 0.0004.**
+- **A trap half way through a block,** forced in `fx_front` and in `fx_delay`: that block and all later ones play in Rust, from the dry input. rigd never calls the library again and logs one line. At the seam the largest step between samples was 0.19, where Rust alone has 0.18 to 0.19 and up to 0.39 elsewhere. The repeats that were sounding are let down over one block, and Rust's delay starts empty. The block took 43-49 us (24-28 before it) of 10,667, with no allocation by rigd.
+- **A library that is missing, has no `fx_abi`, or has another version:** rigd says so in its log and plays all in Rust.
+- **Not covered:** a loop that never ends isn't a trap, so nothing catches it. The allocation count sees rigd's allocator, not Blood's or the C library's. Nothing ran on the live rig, and no realtime test was run with the library.
+- **Careful:** the double and the modulation went in as one commit.

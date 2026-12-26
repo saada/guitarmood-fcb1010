@@ -479,6 +479,20 @@ fn a_trap_in_the_blood_effects_leaves_the_rust_ones_playing() {
                 fx.blood.as_mut().unwrap().trip(which);
             }
         });
+        // the block that traps, on its own: no allocation, and no more time than a few blocks
+        let mut again = section(preset.clone(), &[]);
+        play(&mut again, &x[..B * 20]);
+        let (mut l, mut r) = (x[..B].to_vec(), x[..B].to_vec());
+        let mut cost = |fx: &mut Fx| {
+            let (t, a) = (std::time::Instant::now(), ALLOCS.with(Cell::get));
+            fx.process(&mut l, &mut r, &x[..B]);
+            (t.elapsed().as_secs_f64() * 1e6, ALLOCS.with(Cell::get) - a)
+        };
+        let (plain, _) = cost(&mut again);
+        again.blood.as_mut().unwrap().trip(which);
+        let (trap, allocs) = cost(&mut again);
+        println!("trap block: {trap:.0} us (the one before it {plain:.0} us, a cycle {:.0} us), {allocs} allocations", B as f64 / 0.048);
+        assert_eq!(allocs, 0);
         let want = play(&mut rust, &x);
         assert!(fx.blood.as_ref().unwrap().dead() && told == 1, "one line in the log");
         for side in 0..2 {

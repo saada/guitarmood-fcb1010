@@ -49,8 +49,8 @@ target/release/rigd run ~/Music/fcb-rig/rigd/config.json [--silent] [-v]
 target/release/rigd render ~/Music/fcb-rig/rigd/config.json heavy di.wav out.wav [B0:76:00 ...]  # MIDI first
 cargo test
 ```
-`--features blood` (off by default) takes the cut filter from `../blood/cut` and needs the Blood compiler in `$BLOOD`
-(docs/blood-port.md, experiments D126).
+`RIGD_FX_LIB=/path/librigfx.so` (off by default) plays the effects, all but the reverb, from the Blood library in
+`../blood/rigfx` (docs/blood-port.md, experiments D129).
 
 Run it with `PIPEWIRE_QUANTUM=512/48000` like the rig, and only when Qtractor is down, because both
 take the guitar input. The rig's quantum is a per-host setting (`qtractor_rig.QUANTUMS`; rigd 512 until
