@@ -1,0 +1,252 @@
+/// Spectra: transforms of any length, mel bands, levels, and how strongly a new sound starts (librosa's onset strength).
+namespace listen
+
+/// Complex numbers in two lists.
+pub struct Waves { re: Vec<f64>, im: Vec<f64> }
+
+pub fn power_of_two(n: u64) -> u64 {
+    let size: u64 = 1
+    while size < n { size *= 2 }
+    size
+}
+
+/// The transform of a real signal of any length (Bluestein's way), every bin.
+pub fn spectrum(x: Vec<f64>) -> Waves { any_length(Waves { re: x.clone(), im: Vec.filled<f64>(x.len(), 0.0) }) }
+
+priv fn any_length(x: Waves) -> Waves {
+    let n = x.re.len()
+    let size = power_of_two(2 * n)
+    let plan = tabs.Fft.new(size)
+    // e^(-i pi k^2 / n), with k^2 kept small so the angle stays exact
+    let c = Vec.with_capacity<f64>(n)
+    let s = Vec.with_capacity<f64>(n)
+    for k in 0..n {
+        let a = -std.f64.PI * (k * k % (2 * n)).to_f64() / n.to_f64()
+        c.push(a.cos())
+        s.push(a.sin())
+    }
+    let ar = Vec.filled<f64>(size, 0.0)
+    let ai = Vec.filled<f64>(size, 0.0)
+    let br = Vec.filled<f64>(size, 0.0)
+    let bi = Vec.filled<f64>(size, 0.0)
+    for k in 0..n {
+        ar[k] = x.re[k] * c[k] - x.im[k] * s[k]
+        ai[k] = x.re[k] * s[k] + x.im[k] * c[k]
+        br[k] = c[k]
+        bi[k] = -s[k]
+        if k > 0 {
+            br[size - k] = c[k]
+            bi[size - k] = -s[k]
+        }
+    }
+    plan.run(mut ar, mut ai)
+    plan.run(mut br, mut bi)
+    for k in 0..size {
+        let r = ar[k] * br[k] - ai[k] * bi[k]
+        ai[k] = ar[k] * bi[k] + ai[k] * br[k]
+        ar[k] = r
+    }
+    plan.run(mut ai, mut ar)
+    let out = Waves { re: [], im: [] }
+    let scale = 1.0 / size.to_f64()
+    for k in 0..n {
+        out.re.push((ar[k] * c[k] - ai[k] * s[k]) * scale)
+        out.im.push((ar[k] * s[k] + ai[k] * c[k]) * scale)
+    }
+    out
+}
+
+/// The real signal whose spectrum is `x`.
+pub fn from_spectrum(x: Waves) -> Vec<f64> {
+    let n = x.re.len().to_f64()
+    let back = any_length(Waves { re: x.im.clone(), im: x.re.clone() })
+    let out: Vec<f64> = []
+    for v in back.im { out.push(v / n) }
+    out
+}
+
+/// A Hann window as the transforms want it: one period.
+pub fn hann(n: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(n)
+    for i in 0..n { out.push(0.5 - 0.5 * (std.f64.TAU * i.to_f64() / n.to_f64()).cos()) }
+    out
+}
+
+/// Transforms of two real frames at a time.
+pub struct Frames { plan: tabs.Fft, re: Vec<f64>, im: Vec<f64> }
+
+pub fn Frames.new(size: u64) -> Frames { Frames { plan: tabs.Fft.new(size), re: Vec.filled<f64>(size, 0.0), im: Vec.filled<f64>(size, 0.0) } }
+
+/// Loads the frames that start at `a` and `b` in `y`, with silence outside it, and transforms them.
+pub fn Frames.load(mut f: Frames, y: [f64], window: [f64], a: i64, b: i64) {
+    let n = y.len().to_i64()
+    for i in 0..window.len() {
+        let p = a + i.to_i64()
+        let q = b + i.to_i64()
+        f.re[i] = if p >= 0 && p < n { y[p.to_u64()] * window[i] } else { 0.0 }
+        f.im[i] = if q >= 0 && q < n { y[q.to_u64()] * window[i] } else { 0.0 }
+    }
+    f.plan.run(mut f.re, mut f.im)
+}
+
+/// Bin `k` of the first frame and of the second.
+@derive(Copy)
+pub struct Bins { ar: f64, ai: f64, br: f64, bi: f64 }
+
+pub fn Frames.bin(f: Frames, k: u64) -> Bins {
+    let n = f.re.len()
+    let m = (n - k) % n
+    Bins { ar: 0.5 * (f.re[k] + f.re[m]), ai: 0.5 * (f.im[k] - f.im[m]), br: 0.5 * (f.im[k] + f.im[m]), bi: 0.5 * (f.re[m] - f.re[k]) }
+}
+
+/// A table of frames, each `width` numbers.
+pub struct Table { width: u64, data: Vec<f64> }
+
+pub fn Table.rows(t: Table) -> u64 { t.data.len() / t.width }
+
+priv fn mel_of(hz: f64) -> f64 { if hz < 1000.0 { hz * 3.0 / 200.0 } else { 15.0 + (hz / 1000.0).ln() / (6.4f64.ln() / 27.0) } }
+priv fn hz_of(mel: f64) -> f64 { if mel < 15.0 { mel * 200.0 / 3.0 } else { 1000.0 * ((mel - 15.0) * (6.4f64.ln() / 27.0)).exp() } }
+
+/// A mel band: its first bin and the weights from there.
+priv struct Band { first: u64, weights: Vec<f64> }
+
+priv fn mel_bands(sr: f64, n_fft: u64, most: f64) -> Vec<Band> {
+    let edges: Vec<f64> = []
+    let top = mel_of(most)
+    for i in 0..130 { edges.push(hz_of(top * i.to_f64() / 129.0)) }
+    let out: Vec<Band> = []
+    for m in 0..128 {
+        let band = Band { first: 0, weights: [] }
+        for k in 0..=n_fft / 2 {
+            let f = k.to_f64() * sr / n_fft.to_f64()
+            let w = std.f64.min((f - edges[m]) / (edges[m + 1] - edges[m]), (edges[m + 2] - f) / (edges[m + 2] - edges[m + 1]))
+            if w <= 0.0 { continue }
+            if band.weights.is_empty() { band.first = k }
+            band.weights.push(w * 2.0 / (edges[m + 2] - edges[m]))
+        }
+        out.push(band)
+    }
+    out
+}
+
+/// Every `hop` samples, the power in 128 mel bands up to `most` Hz, in dB down to 80 under the loudest.
+pub fn mel_db(y: Vec<f64>, sr: f64, n_fft: u64, hop: u64, most: f64) -> Table {
+    let bands = mel_bands(sr, n_fft, most)
+    let window = hann(n_fft)
+    let frames = Frames.new(n_fft)
+    let count = 1 + y.len() / hop
+    let out = Table { width: 128, data: Vec.filled<f64>(128 * count, 0.0) }
+    let half = (n_fft / 2).to_i64()
+    let loudest = -1000.0
+    let i: u64 = 0
+    let pa = Vec.filled<f64>(n_fft / 2 + 1, 0.0)
+    let pb = Vec.filled<f64>(n_fft / 2 + 1, 0.0)
+    while i < count {
+        frames.load(y, window, (i * hop).to_i64() - half, ((i + 1) * hop).to_i64() - half)
+        for k in 0..=n_fft / 2 {
+            let b = frames.bin(k)
+            pa[k] = b.ar * b.ar + b.ai * b.ai
+            pb[k] = b.br * b.br + b.bi * b.bi
+        }
+        for m in 0..128 {
+            let a = 0.0
+            let b = 0.0
+            let first = bands[m].first
+            for j in 0..bands[m].weights.len() {
+                a += bands[m].weights[j] * pa[first + j]
+                b += bands[m].weights[j] * pb[first + j]
+            }
+            let da = 10.0 * std.f64.max(1e-10, a).log10()
+            out.data[128 * i + m] = da
+            loudest = std.f64.max(loudest, da)
+            if i + 1 < count {
+                let db = 10.0 * std.f64.max(1e-10, b).log10()
+                out.data[128 * (i + 1) + m] = db
+                loudest = std.f64.max(loudest, db)
+            }
+        }
+        i += 2
+    }
+    for v in mut out.data { v = std.f64.max(v, loudest - 80.0) }
+    out
+}
+
+/// How much louder the mel bands get from one frame to the next, on average: high where a note starts.
+pub fn onset_strength(y: Vec<f64>, sr: f64, n_fft: u64, hop: u64, most: f64) -> Vec<f64> {
+    let mel = mel_db(y, sr, n_fft, hop, most)
+    let count = mel.rows()
+    let late = 1 + n_fft / (2 * hop)
+    let out = Vec.filled<f64>(count, 0.0)
+    for i in 1..count {
+        let at = i - 1 + late
+        if at >= count { break }
+        let sum = 0.0
+        for m in 0..128 { sum += std.f64.max(0.0, mel.data[128 * i + m] - mel.data[128 * (i - 1) + m]) }
+        out[at] = sum / 128.0
+    }
+    out
+}
+
+/// The level (rms) around every `hop` samples.
+pub fn levels(y: Vec<f64>, size: u64, hop: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..=y.len() / hop {
+        let to = std.num.min(y.len(), i * hop + size / 2)
+        let from = if i * hop > size / 2 { i * hop - size / 2 } else { 0 }
+        let sum = 0.0
+        for j in from..to { sum += y[j] * y[j] }
+        out.push((sum / size.to_f64()).sqrt())
+    }
+    out
+}
+
+pub fn db_of(level: f64) -> f64 { 20.0 * std.f64.max(1e-5, level).log10() }
+
+priv fn largest(xs: [f64]) -> f64 {
+    let m = xs[0]
+    for x in xs { m = std.f64.max(m, x) }
+    m
+}
+
+pub fn mean(xs: [f64]) -> f64 {
+    let sum = 0.0
+    for x in xs { sum += x }
+    if xs.is_empty() { 0.0 } else { sum / xs.len().to_f64() }
+}
+
+pub fn spread(xs: [f64]) -> f64 {
+    let m = mean(xs)
+    let sum = 0.0
+    for x in xs { sum += (x - m) * (x - m) }
+    if xs.is_empty() { 0.0 } else { (sum / xs.len().to_f64()).sqrt() }
+}
+
+/// How far each side of a frame counts when picking peaks, in frames, and how far apart they stay.
+@derive(Copy)
+pub struct Picking { pre_max: u64, post_max: u64, pre_avg: u64, post_avg: u64, delta: f64, wait: u64 }
+
+/// The frames that are the largest near them and `delta` over the mean near them.
+pub fn peaks(x: Vec<f64>, how: Picking) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n: u64 = 0
+    while n < x.len() {
+        let top = largest(x[(if n > how.pre_max { n - how.pre_max } else { 0 })..std.num.min(x.len(), n + how.post_max)])
+        let near = mean(x[(if n > how.pre_avg { n - how.pre_avg } else { 0 })..std.num.min(x.len(), n + how.post_avg)])
+        if x[n] == top && x[n] >= near + how.delta {
+            out.push(n)
+            n += how.wait
+        }
+        n += 1
+    }
+    out
+}
+
+/// numpy's `percentile`.
+pub fn percentile(xs: Vec<f64>, p: f64) -> f64 {
+    let s = xs.clone()
+    s.sort_by { a, b => tabs.by_value(a, b) }
+    let at = p / 100.0 * (s.len() - 1).to_f64()
+    let i = at.to_u64()
+    if i + 1 >= s.len() { return s[s.len() - 1] }
+    s[i] + (s[i + 1] - s[i]) * (at - i.to_f64())
+}

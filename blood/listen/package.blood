@@ -1,0 +1,4 @@
+Package {
+    name: "listen"
+    deps: [Dep { name: "tabs" }]
+}
