@@ -803,6 +803,10 @@ class Bridge(QObject):
     def _show_knob(self, r, knob, value):
         """The board shows a knob's new value at once; the rig's answer (knobRig) replaces it."""
         field = t3k.TONE_COLUMNS[turns.kb.column(knob)][7]
+        if turns.is_fx(knob):  # rigd's effects section: the preset's `fx`
+            if at := t3k.fx_block(r, field):
+                turns.fx.set_time(at[0], round(value, 1)) if field == "delay.time" else at[0].__setitem__(at[1], round(value, 4))
+            return
         if not turns.kb.targets(r, knob):  # a DAW knob: what it shows until the rig answers
             r.setdefault("daw", {})[field] = value
         for _, _, b in turns.kb.targets(r, knob):
@@ -819,7 +823,7 @@ class Bridge(QObject):
         value = turns.kb.clamp(knob, value)
         self._show_knob(r, knob, value)
         self._dirty = True
-        self.engine.set_knob(stem, knob, value, pc, channel, flipped, r.get("name", ""))
+        self.engine.set_knob(stem, knob, value, pc, channel, flipped, r.get("name", ""), fx=self.rig.fx_state())
 
     @Slot(str, float)
     def previewKnob(self, knob, value):
@@ -829,7 +833,7 @@ class Bridge(QObject):
         r, stem, pc, channel, flipped = self._playing()
         if self.closing or not stem or pc is None:
             return
-        if events := turns.preview_messages(r, knob, value, channel):
+        if events := turns.preview_messages(r, knob, value, channel, state=self.rig.fx_state() if qr.rig_host.RIGD else None):
             self.engine.preview_knob(knob, events)
 
     @Slot("QVariantList")
@@ -844,7 +848,7 @@ class Bridge(QObject):
             if k in knobs:
                 self._show_knob(r, k, d)
         self._dirty = True
-        self.engine.reset_knobs(stem, knobs, pc, channel, flipped, r.get("name", ""))
+        self.engine.reset_knobs(stem, knobs, pc, channel, flipped, r.get("name", ""), fx=self.rig.fx_state())
 
     def knobs_undone(self, m):
         """HISTORY put a knob entry's tone.csv cells back: play them. The playing preset reloads (or
@@ -853,7 +857,7 @@ class Bridge(QObject):
         if self.closing or not m.get("stem") or not m.get("knobs"):
             return
         here = m["stem"] == stem
-        self.engine.apply_knobs(m["stem"], m["knobs"], pc if here else None, channel, flipped if here else [])
+        self.engine.apply_knobs(m["stem"], m["knobs"], pc if here else None, channel, flipped if here else [], fx=self.rig.fx_state())
 
     def where(self):
         """(bank, switch) of the scene or song playing now, or None if the board doesn't know."""
@@ -866,7 +870,7 @@ class Bridge(QObject):
         return (rig.bank, rig.song_sw) if rig.song_sw else None
 
     def press(self, bank, sw):
-        events = self.board.messages(bank, sw)
+        events = self.rig.resolve(self.board.messages(bank, sw, self.rig.heavy_pc))
         if not events or self.closing:
             return
         self._peek = None  # a press plays: the look is over
@@ -1096,7 +1100,7 @@ def make_tone(bridge, hist):
 
     def playing():
         r, stem, pc, channel, flipped = bridge._playing()
-        return {"stem": stem, "name": r.get("name", ""), "pc": pc, "channel": channel, "toggles": flipped} if stem else None
+        return {"stem": stem, "name": r.get("name", ""), "pc": pc, "channel": channel, "toggles": flipped, "fx": bridge.rig.fx_state()} if stem else None
 
     def live():
         if bridge.engine.no_rig:

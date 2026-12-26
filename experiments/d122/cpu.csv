@@ -1,0 +1,18 @@
+engine,median us,p99 us,% of a 512 cycle at the median
+today: TONE3000 splice 30 ms,14.3,29.2,0.13
+TONE3000 splice 20 ms,14.3,23.3,0.13
+gx_detune realtime,25.9,28.8,0.24
+x42 fat1,19.2,21.3,0.18
+Rubber Band Live,237.3,257.3,2.22
+Rubber Band R3,332.9,361.4,3.12
+Rubber Band R2 short,117.4,181.5,1.1
+Signalsmith 120 ms,1.4,144.2,0.01
+Signalsmith 60 ms,64.1,111.9,0.6
+Signalsmith 30 ms,36.2,73.2,0.34
+SoundTouch 40/15/8,11.3,53.6,0.11
+SoundTouch 20/10/5,24.7,35.2,0.23
+Faust transpose 21 ms,4.7,5.9,0.04
+ERB filter bank,3335.3,3958.8,31.27
+"ERB filter bank, 2x wide",3278.9,3496.7,30.74
+rigd shift.rs,45.1,165.3,0.42
+"rigd shift.rs, 256-frame cycle",14.8,86.9,0.14

@@ -25,12 +25,23 @@ pub enum Role {
     Harmony,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Downshift {
+    #[default]
+    Tone3000,
+    Rigd,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Ccs {
     pub control_channel: u8,
     pub select: u8,
     pub tuner_mute: u8,
     pub harmony: u8,
+    /// Sets the harmony on (64 and up) or off: a song change's own state (D121). Older configs have none.
+    #[serde(default)]
+    pub harmony_state: Option<u8>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -76,9 +87,15 @@ pub struct Config {
     #[serde(default)]
     pub front: Vec<SlotCfg>,
     pub instances: Vec<InstanceCfg>,
+    /// Who plays a retune below 0: TONE3000's shifter, or rigd's own (shift.rs, D122).
+    #[serde(default)]
+    pub downshift: Downshift,
     /// The Rig bus: compressor, volume, limiter.
     #[serde(default)]
     pub bus: Vec<SlotCfg>,
+    /// The effects section after the amps (fx.rs). Absent: there is none.
+    #[serde(default)]
+    pub fx: Option<serde_json::Value>,
 }
 
 fn seq_client() -> String {
@@ -153,6 +170,8 @@ impl Controls {
                     self.tuner = v >= 64;
                 } else if cc == ccs.harmony && v > 0 {
                     self.harmony = !self.harmony; // SW7: Harmony In unlatched, any non-zero value flips it
+                } else if Some(cc) == ccs.harmony_state {
+                    self.harmony = v >= 64;
                 }
             }
             if ch == tail_channel && cc < TAIL_MIX_CC {
@@ -311,7 +330,7 @@ mod tests {
     use super::*;
 
     fn ccs() -> Ccs {
-        Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25 }
+        Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25, harmony_state: Some(116) }
     }
 
     fn config(guitar: &str) -> Config {
@@ -326,6 +345,8 @@ mod tests {
         assert_eq!(c.guitar_candidates(), vec!["raw:capture_AUX1", "split:capture_MONO"]);
         let old = config(r#""guitar_port": "split:capture_MONO","#); // a config from before D97
         assert_eq!(old.guitar_candidates(), vec!["split:capture_MONO"]);
+        assert_eq!(old.downshift, Downshift::Tone3000); // and before D122: nothing changes unasked
+        assert_eq!(config(r#""guitar_port": "a", "downshift": "rigd","#).downshift, Downshift::Rigd);
     }
 
     #[test]
@@ -350,6 +371,18 @@ mod tests {
         c.handle(&[0xB0, 25, 127], &ccs(), 2, 10);
         assert!(!c.input_open(Role::Harmony));
         c.handle(&[0xB0, 25, 30], &ccs(), 2, 10); // unlatched: any non-zero value flips it
+        assert!(c.input_open(Role::Harmony));
+    }
+
+    #[test]
+    fn a_song_change_sets_the_harmony_whatever_it_was() {
+        let mut c = Controls::default();
+        c.handle(&[0xB0, 116, 0], &ccs(), 2, 10); // off already: stays off, never flips
+        assert!(!c.input_open(Role::Harmony));
+        c.handle(&[0xB0, 25, 127], &ccs(), 2, 10);
+        c.handle(&[0xB0, 116, 0], &ccs(), 2, 10);
+        assert!(!c.input_open(Role::Harmony));
+        c.handle(&[0xB0, 116, 127], &ccs(), 2, 10);
         assert!(c.input_open(Role::Harmony));
     }
 

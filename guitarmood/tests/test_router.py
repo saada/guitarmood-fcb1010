@@ -13,6 +13,8 @@ from guitarmood.board import Board, fcb, qr
 from guitarmood.state import RigState
 
 router = qr.fcb_router
+LEAD_ON = [("cc", 11, 110, 127)]
+OFF = [("cc", 0, cc, 0) for cc in qr.EFFECT_STATE.values()]
 LAYOUT = {(b, s): [tuple(e) for e in m] for b, s, m in fcb.layout()}
 
 
@@ -40,7 +42,6 @@ def test_every_address_sends_exactly_the_layout():
     then the clean instance's chorus after a clean-channel PC."""
     f = fcb.build()
     t = router.Translator(LAYOUT)
-    chorus = qr.chorus_settings()
     tails = qr.load_tail_map()
     mapped = 0
     for bank in range(10):
@@ -48,9 +49,14 @@ def test_every_address_sends_exactly_the_layout():
             continue
         for sw in range(1, 11):
             want = fcb.messages(f, bank, sw)
+            if sw > 5 and want and want[0][2] in fcb.FX_JOBS:  # an effects-section job (D121)
+                want = fcb.press_messages(want[0][2])
+                assert LAYOUT[bank, sw] == want and t.translate(router.address(bank, sw))[1][-1][1] == 11
+                mapped += 1
+                continue
             pc = next((e[2] for e in want if e[0] == "pc" and e[1] == 0), None)
             if pc is not None:
-                want = want + fcb.extras(pc, chorus)
+                want = want + fcb.extras(pc)
             want = want + [cc for e in want if e[0] == "pc" for cc in qr.tail_ccs(e[1], e[2], tails)]  # D25
             want = want + [("cc", 0, cc, v) for e in want if e[0] == "pc" for cc, v in qr.hicut_ccs(e[1], e[2])]  # D91
             clean = next((e[2] for e in want if e[0] == "pc" and e[1] == fcb.CLEAN_CHANNEL), None)
@@ -65,14 +71,24 @@ def hicut(pc):
     return [("cc", 0, cc, v) for cc, v in qr.hicut_ccs(0, pc)]
 
 
-def test_song_switch_carries_its_chorus():
-    t = router.Translator(LAYOUT)
-    _, events = t.translate(router.address(3, 1))  # 80s Clean SW1
-    pc = events[0][2]
-    assert events[0] == ("pc", 0, pc)
-    chorus = [("cc", 0, cc, v) for cc, v in qr.chorus_ccs(pc)]
-    after = len(qr.tail_ccs(0, pc)) + len(qr.hicut_ccs(0, pc))  # then the DAW tails (D25) and the High Cut (D91)
-    assert events[-3 - after:len(events) - after] == chorus
+def test_a_songs_own_switches_and_the_lead_pedal():
+    """D121: SW7 is the song's own effect, SW8 the lead scene with the song's pedal, and every state is
+    absolute: a preset change starts them over, a second stomp undoes the first."""
+    table = router.load_layout()
+    t = router.Translator(table)
+    press = lambda b, s: t.translate(router.address(b, s))[1]  # noqa: E731
+    press(6, 5)  # Eruption
+    assert press(6, 7) == [("cc", 0, qr.CC_VIBE, 127)]
+    press(6, 1)  # Who's Crying Now: the bank's row again
+    assert press(6, 7)[0][1:3] == (11, 20)
+    press(0, 3)  # Train of Thought: a TS808 for the lead
+    assert press(0, 8) == [("cc", 0, 22, 127), ("cc", 11, 110, 127)]
+    assert t.fx.on == {"lead": True, "delay": True, "mod": False}
+    assert press(0, 9) == [("cc", 11, 40, 0)]  # the lead's delay is on: SW9 turns it off
+    assert press(0, 8) == [("cc", 0, 22, 127), ("cc", 11, 110, 0)] and not t.fx.on["delay"]
+    press(0, 8)
+    press(0, 3)
+    assert t.fx.on == {"lead": False, "delay": False, "mod": False}
 
 
 def test_bank_6_80s_leads_translates():
@@ -85,12 +101,12 @@ def test_bank_6_80s_leads_translates():
         assert addr == ("pc", 15, 60 + sw - 1)  # what the pedal sends: ch16 PC 60-64
         (bank_sw, events) = t.translate(addr)
         assert bank_sw == (6, sw)
-        assert events == [("pc", 0, pc), *reset, *[("cc", 0, cc, v) for cc, v in qr.chorus_ccs(pc)],
+        assert events == [("pc", 0, pc), *reset, *fcb.extras(pc),
                           *qr.tail_ccs(0, pc), *hicut(pc)]  # then the DAW tail switches (D25), the High Cut (D91)
     assert [router.address(6, sw)[2:] for sw in range(6, 11)] == [(cc, 6) for cc in range(102, 107)]  # ch16 CC 102-106 = 6
     toggles = {sw: t.translate(router.address(6, sw))[1] for sw in range(6, 11)}
-    assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 0, qr.CC_CHORUS, 127)], 8: [("cc", 0, 22, 127)],
-                       9: [("cc", 0, 24, 127)], 10: [("cc", 0, 28, 127)]}
+    assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 11, 20, 127)], 8: LEAD_ON,
+                       9: [("cc", 11, 40, 127)], 10: [("cc", 0, 28, 127)]}
     # FILM (bank 8, D100) goes to Practice; an unused switch elsewhere sends nothing
     assert t.translate(router.address(8, 1)) == ((8, 1), [("shorts", "press", "film-go")])
     assert t.translate(router.address(1, 5)) == ((1, 5), [])
@@ -98,7 +114,7 @@ def test_bank_6_80s_leads_translates():
 
 def test_bank_7_legends_translates_with_its_vibe():
     """Bank 7 (LEGENDS) is software only too: the pedal's ch16 PC 70-74 become the five songs
-    (PC 28-32), each followed by the scene reset, its chorus CCs, its own vibe CCs (93-95), then
+    (PC 28-32), each followed by the scene reset, its own vibe CCs (93-95), the DAW effects' off, then
     its DAW tail switches; SW7 is the vibe (CC 92), not the chorus."""
     t = router.Translator(LAYOUT)
     reset = [("cc", 0, 80, 63), ("cc", 0, 81, 0)]
@@ -110,18 +126,17 @@ def test_bank_7_legends_translates_with_its_vibe():
         assert bank_sw == (7, sw)
         vibe = qr.vibe_ccs(pc)
         assert pc in vibes and [cc for cc, _ in vibe] == [qr.CC_VIBE_RATE, qr.CC_VIBE_DEPTH, qr.CC_VIBE_MIX]
-        assert events == [("pc", 0, pc), *reset, *[("cc", 0, cc, v) for cc, v in qr.chorus_ccs(pc)],
-                          *[("cc", 0, cc, v) for cc, v in vibe], *qr.tail_ccs(0, pc), *hicut(pc)]
+        assert events == [("pc", 0, pc), *reset, *[("cc", 0, cc, v) for cc, v in vibe], *OFF, *qr.tail_ccs(0, pc), *hicut(pc)]
     assert [router.address(7, sw)[2:] for sw in range(6, 11)] == [(cc, 7) for cc in range(102, 107)]
     toggles = {sw: t.translate(router.address(7, sw))[1] for sw in range(6, 11)}
-    assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 0, qr.CC_VIBE, 127)], 8: [("cc", 0, 22, 127)],
-                       9: [("cc", 0, 24, 127)], 10: [("cc", 0, 28, 127)]}
+    assert toggles == {6: [("cc", 0, 20, 127)], 7: [("cc", 0, qr.CC_VIBE, 127)], 8: LEAD_ON,
+                       9: [("cc", 11, 40, 127)], 10: [("cc", 0, 28, 127)]}
     # The vibe CCs land on the ports: Voodoo Child's rate in Hz back from its CC (linear, 0.01-20 Hz).
     rate_cc = dict(qr.vibe_ccs(29))[qr.CC_VIBE_RATE]
     lo, hi = qr.VIBE_RANGE["rate_hz"]
     assert abs(lo + rate_cc / 127 * (hi - lo) - vibes[29]["rate_hz"]) <= (hi - lo) / 254
     # Presets without a `vibe` block send no vibe CCs, so the other banks' bursts are unchanged.
-    assert qr.vibe_ccs(23) == [] and all(r_pc in range(28, 33) for r_pc in vibes)
+    assert qr.vibe_ccs(23) == [] and set(vibes) == {3, 4, 27, *range(28, 33)}  # Van Halen's Phase 90 too (D121)
 
 
 def test_non_addresses_pass_through_and_stray_ch16_drops():
@@ -168,9 +183,11 @@ def test_router_on_test_ports_with_aseqsend():
                       name="FCB Router (test)", table=LAYOUT, watch=False, restore_direct=False)
     threading.Thread(target=r.run, daemon=True).start()
     assert r.ready.wait(5)
+    twin = router.Translator(LAYOUT)  # what a second translator makes of the same presses
     port = f"{r.client.client_id}:{r.inp.port_id}"
     try:
         for (bank, sw), want in sorted(LAYOUT.items()):
+            want = twin.translate(router.address(bank, sw))[1]
             a = router.address(bank, sw)
             msg = ["CF", f"{a[2]:02X}"] if a[0] == "pc" else ["BF", f"{a[2]:02X}", f"{a[3]:02X}"]
             subprocess.run(["aseqsend", "-p", port, *msg], check=True)
@@ -290,16 +307,11 @@ def test_board_shows_volume_db():
     assert st.snapshot()["expB"]["value"] > 0.95
 
 
-def test_maiden_clean_and_acoustic_set_the_clean_chorus():
-    """D31: the clean preset turns the clean instance's chorus on with its own settings, and the
-    acoustic turns it off, with no footswitch involved (Maiden SW2 / SW3 since D41)."""
+def test_no_song_leaves_the_clean_chorus_on():
+    """The clean chorus moved to rigd's effects section (D121): the DAW's stays off (it would double it)."""
     t = router.Translator(LAYOUT)
-    _, clean = t.translate(router.address(1, 2))
-    _, acoustic = t.translate(router.address(1, 3))
-    assert ("cc", 0, qr.CC_CLEAN_CHORUS, 127) in clean
-    assert ("cc", 0, qr.CC_CLEAN_CHORUS_RATE, qr.clean_chorus_ccs(1)[0][1]) in clean
-    assert ("cc", 0, qr.CC_CLEAN_CHORUS, 0) in acoustic
-    assert not any(e[0] == "cc" and e[2] == qr.CC_CLEAN_CHORUS_RATE for e in acoustic)
+    for sw in (2, 3):
+        assert ("cc", 0, qr.CC_CLEAN_CHORUS, 0) in t.translate(router.address(1, sw))[1]
 
 
 def test_clean_songs_play_on_the_clean_instance():

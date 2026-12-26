@@ -13,27 +13,29 @@ from pathlib import Path
 REPO = Path(os.environ.get("GUITARMOOD_RIG", Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(REPO))
 
+import fx  # noqa: E402
 import qtractor_rig as qr  # noqa: E402
 import rig as fcb  # noqa: E402
 import tone3000 as t3k  # noqa: E402
 
 # Toggle ids by CC. "daw" toggles are Qtractor plugins and survive a preset load; "t3k"
-# toggles are TONE3000 block switches, reset to the preset's own state by every PC on ch 1.
+# toggles are TONE3000 block switches, reset to the preset's own state by every PC on ch 1; "fx"
+# toggles are rigd's effects section (fx.Pedal, D121), absolute, reset by every PC too.
 TOGGLES = {
     qr.CC_WAH: ("wah", "daw"),
     qr.CC_OCTAVER: ("octaver", "daw"),
     qr.CC_HARMONY: ("harmony", "daw"),
-    qr.CC_CHORUS: ("chorus", "daw"),
     qr.CC_VIBE: ("vibe", "daw"),
     22: ("boost", "t3k"),
     23: ("drive", "t3k"),
-    24: ("delay", "t3k"),
-    30: ("delay2", "t3k"),
-    26: ("lead", "t3k"),
+    fcb.LEAD_CC: ("lead", "fx"),
+    fcb.DELAY_CC: ("delay", "fx"),
+    fcb.MOD_CC: ("mod", "fx"),
     qr.CC_TUNER: ("tuner", "helper"),
 }
 # Which TONE3000 chain block each t3k toggle switches (left chain, 0-based).
-TOGGLE_BLOCK = {"boost": 0, "drive": 1, "delay": 4, "delay2": 5, "lead": 4}
+TOGGLE_BLOCK = {"boost": 0, "drive": 1}
+MOD_NAMES = {"ce1": "Chorus", "ce2": "Chorus", "tri": "Chorus", "jc120": "Chorus", "flanger": "Flanger"}
 SCENE_LABELS = {"rhythm": "Rhythm", "solo": "Lead", "clean": "Clean", "acoustic": "Acoustic", "crunch": "Crunch"}
 
 
@@ -141,7 +143,8 @@ class Board:
     def __init__(self):
         self.rigs = {r["pc"]: r for r in t3k.load_rigs()}
         self.settings = qr.song_settings()  # heavy PC -> (solo echo ms, harmony scale)
-        self.chorus, self.vibe = qr.chorus_settings(), qr.vibe_settings()  # per-song DAW settings (the pedalboard's knobs)
+        self.vibe = qr.vibe_settings()  # per-song DAW settings (the pedalboard's knobs)
+        self.fx = fx.pedal_presets(self.rigs.values())  # what fx.Pedal follows
         self.banks = {}
         self.song_pc = {}  # song PC -> (bank, sw)
         self.heavy_pc = {}  # scene bank heavy PC -> bank
@@ -158,20 +161,43 @@ class Board:
     def _toggle_switches(self, bank, song=None):
         out = {}
         for sw, cc, name in fcb.toggles(bank):
-            tid, _ = TOGGLES[cc]
-            label = {"wah": "Wah", "octaver": "Octaver", "harmony": "Harmony", "chorus": "Chorus", "vibe": "Vibe", "boost": "Boost",
-                     "drive": "Drive", "delay": "Delay", "delay2": "Delay 2", "lead": "Lead", "tuner": "Tuner"}[tid]
-            if tid in ("delay", "delay2") and bank in fcb.SCENE_BANKS:  # "Evil That Men Do delay (375 ms)"
-                label = short(name, 40).replace(" delay", "") + " Delay"
-            detail = {"wah": "EXP A sweeps it", "octaver": "an octave down", "chorus": "stereo · the song's rate", "vibe": "Uni-Vibe · the song's rate", "lead": "boost + echo",
-                      "tuner": "mutes the rig"}.get(tid, "")
-            if tid == "delay2" and bank not in fcb.SCENE_BANKS:  # Dream Theater's solo delay (D41): its only delay pedal
-                label = "Delay"
-            if tid == "lead" and "lift" in name:  # Dream Theater's LEAD: the album's lead pedal + a level lift (D41)
-                detail = "lead pedal + lift"
-            if tid == "harmony" and song:
-                detail = f"a 3rd above · {key_name(song)}"
-            out[sw] = Switch(sw, "toggle", tid, label, detail)
+            out[sw] = self._toggle(sw, cc, song)
+        return out
+
+    def _toggle(self, sw, cc, song=None, name=None):
+        tid, _ = TOGGLES[cc]
+        label = name or {"wah": "Wah", "octaver": "Octaver", "harmony": "Harmony", "mod": "Chorus", "vibe": "Vibe", "boost": "Boost",
+                         "drive": "Drive", "delay": "Delay", "lead": "Lead", "tuner": "Tuner"}[tid]
+        detail = {"wah": "EXP A sweeps it", "octaver": "an octave down", "mod": "the song's own", "vibe": "Uni-Vibe · the song's rate",
+                  "lead": "the solo: louder, mids", "tuner": "mutes the rig"}.get(tid, "")
+        if tid == "harmony" and song:
+            detail = f"a 3rd above · {key_name(song)}"
+        return Switch(sw, "toggle", tid, label, detail)
+
+    def switches(self, bank, pc=None):
+        """The bank's switches as they are while song `pc` plays: its own effects on SW6-10 (rig.SONG_TOGGLES),
+        and what its `fx` calls them and says about them."""
+        b = self.banks[bank]
+        if self.song_pc.get(pc, (None,))[0] != bank:
+            return b.switches
+        rig, out = self.rigs[pc], dict(b.switches)
+        for sw, cc, name in fcb.song_toggles(bank, pc):
+            own = (pc, sw) in fcb.SONG_TOGGLES
+            s = out[sw] = self._toggle(sw, cc, rig.get("song") or b.song, short(name) if own else None)
+            section = rig.get("fx")
+            if section and s.key in ("delay", "mod", "lead"):
+                rhythm, lead = fx.scenes(section)
+                if s.key == "mod":
+                    if "mod" in section:
+                        s.label = short(name) if own else MOD_NAMES.get(rhythm["mod.mode"], "Chorus")
+                        s.detail = f"{rhythm['mod.rate_hz']:g} Hz"
+                    else:
+                        s.detail = "not on this record"
+                elif s.key == "delay":
+                    s.detail = f"{fx.times_ms(rhythm)[0]:g} ms" if "delay" in section else "not on this record"
+                else:
+                    s.detail = f"{lead['level.db']:+g} dB" + (" · its pedal" if self.fx[pc]["boost"] else "") + \
+                        (" · delay" if lead["delay.on"] else "")
         return out
 
     def _scene_bank(self, bank):
@@ -247,10 +273,12 @@ class Board:
                                                           rec.get("album", ""))).lower()})
         return out
 
-    def messages(self, bank, sw):
-        """What a stomp on that switch reaches the rig as, from the same layout the router maps
-        (rig.layout): the pedal's own messages, then each preset's DAW chorus and tail CCs.
-        Empty for an unused switch."""
+    def messages(self, bank, sw, pc=None):
+        """What a stomp on that switch reaches the rig as while song `pc` plays, from the same layout the
+        router maps (rig.layout): the pedal's own messages, then each preset's DAW settings. An
+        effects-section switch is ("fx", job): RigState.resolve makes it the CC. Empty for an unused switch."""
+        if sw > 5 and (pc, sw) in fcb.SONG_TOGGLES and self.song_pc.get(pc, (None,))[0] == bank:
+            return fcb.press_messages(fcb.SONG_TOGGLES[pc, sw][0])
         if self._layout is None:
             self._layout = {(b, s): list(m) for b, s, m in fcb.layout()}
         return list(self._layout.get((bank, sw), []))

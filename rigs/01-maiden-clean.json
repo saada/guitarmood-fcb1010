@@ -14,13 +14,7 @@
     "https://www.tonemirror.so/tones/iron-maiden-revelations",
     "https://www.tonemirror.so/tones/iron-maiden-infinite-dreams"
   ],
-  "notes": "REBUILT (experiments D31) because the 1982 JMP preset wasn't clean under the JP70: THD -11 dB at -12 dBFS input, breakup on every note. Diamond optical compressor first (studio cleans are levelled, and it holds Strat-style picking away from the limiter) -> JP70 pre-voiced as a Strat (`single-coil`) and padded 12 dB, because a Strat pickup puts out less than hot ceramics (the pad size is an estimate; no Strat DI exists here) -> left 1971 Twin Reverb Big Clean on the normal channel, right the same amp on the bright channel -> Twin cabinet IRs with JBL D120s (Clean left, Balanced right). THD at -12 dBFS input: -40 dB at 110 Hz, -33 dB at 330 Hz. The DAW's Clean Chorus (always on for this preset, CC 96-99) at 0.6 Hz, 4 ms, 50 % is the 80s stereo shimmer; those settings are an estimate. One soft 380 ms repeat plus an EMT 140-style plate, at the house reverb level.",
-  "chorus": {
-    "rate_hz": 0.6,
-    "depth_ms": 4.0,
-    "mix": 0.5,
-    "note": "Estimate: no settings are documented. The default slow, half-wet 80s chorus."
-  },
+  "notes": "REBUILT (experiments D31) because the 1982 JMP preset wasn't clean under the JP70: THD -11 dB at -12 dBFS input, breakup on every note. Diamond optical compressor first (studio cleans are levelled, and it holds Strat-style picking away from the limiter) -> JP70 pre-voiced as a Strat (`single-coil`) and padded 12 dB, because a Strat pickup puts out less than hot ceramics (the pad size is an estimate; no Strat DI exists here) -> left 1971 Twin Reverb Big Clean on the normal channel, right the same amp on the bright channel -> Twin cabinet IRs with JBL D120s (Clean left, Balanced right). THD at -12 dBFS input: -40 dB at 110 Hz, -33 dB at 330 Hz. The DAW's Clean Chorus (always on for this preset, CC 96-99) at 0.6 Hz, 4 ms, 50 % is the 80s stereo shimmer; those settings are an estimate. One soft 380 ms repeat plus an EMT 140-style plate, at the house reverb level. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "single-coil",
   "left": [
     {
@@ -51,22 +45,6 @@
       "model_id": 156871,
       "enabled": true,
       "label": "Fender Twin Reverb 2x12, JBL D120, 'Clean' IR"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 380,
-      "feedback": 0.18,
-      "cutoff_hz": 4500.0,
-      "mix": 0.12,
-      "enabled": true,
-      "label": "Soft 380 ms repeat + EMT 140-style plate 1.6 s",
-      "reverb": {
-        "tone_id": 84558,
-        "model_id": 719211,
-        "trim_seconds": 1.6,
-        "level_db": -8.0
-      }
     }
   ],
   "split_after": 2,
@@ -87,36 +65,47 @@
       "model_id": 156870,
       "enabled": true,
       "label": "Fender Twin Reverb 2x12, JBL D120, 'Balanced' IR"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 380,
-      "feedback": 0.18,
-      "cutoff_hz": 4500.0,
-      "mix": 0.12,
-      "enabled": true,
-      "label": "Soft 380 ms repeat + EMT 140-style plate 1.6 s",
-      "reverb": {
-        "tone_id": 84558,
-        "model_id": 719211,
-        "trim_seconds": 1.6,
-        "level_db": -8.0
-      }
     }
   ],
+  "levels": {
+    "target_lufs": -15.0,
+    "method": "offline: experiments/level_loop.py over rigsim --exact (D18 DI bench, rig bus limiter); the DAW chorus isn't simulated"
+  },
   "params": {
     "chainPanLeft": 0.0,
     "chainPanRight": 1.0,
     "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.2,
-    "spreadEnabled": 0.0
+    "chainInvertRight": 1.0
   },
-  "levels": {
-    "target_lufs": -15.0,
-    "method": "offline: experiments/level_loop.py over rigsim --exact (D18 DI bench, rig bus limiter); the DAW chorus isn't simulated"
+  "fx": {
+    "mod": {
+      "mode": "ce2",
+      "rate_hz": 0.6,
+      "width": 1.0
+    },
+    "delay": {
+      "time": 380,
+      "feedback": 0.18,
+      "db": -11.8,
+      "low_cut_hz": 150,
+      "high_cut_hz": 5000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 84558,
+        "model_id": 719211,
+        "seconds": 1.6
+      },
+      "db": -11.3
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "A light chorus (reported) now before the delay and a stereo plate; levels as before."
   },
   "record": {
     "guitar": "Dave Murray's '57 Stratocaster",

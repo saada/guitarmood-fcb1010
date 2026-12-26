@@ -109,6 +109,10 @@ CC_CHORUS_RATE, CC_CHORUS_DEPTH, CC_CHORUS_MIX = 89, 90, 91
 CC_CLEAN_CHORUS, CC_CLEAN_CHORUS_RATE, CC_CLEAN_CHORUS_DEPTH, CC_CLEAN_CHORUS_MIX = 96, 97, 98, 99
 CC_VIBE = 92     # SW7 in the LEGENDS bank (rig.VIBE_CC): the Uni-Vibe-style phaser (VIBE)
 CC_VIBE_RATE, CC_VIBE_DEPTH, CC_VIBE_MIX = 93, 94, 95  # its per-song settings (vibe_ccs), like the chorus's
+# A song change sets these off (rig.extras, D121): value > 63 = on, absolute, so an effect of the last song
+# never plays into the next. Their footswitches still flip them (CC_WAH, ...). rigd only: rig-host/export.py
+# adds the bindings. Qtractor's fallback session has one Activate per plugin, so there they still carry over.
+EFFECT_STATE = {"wah": 105, "octaver": 106, "vibe": 107, "harmony": 116}
 CC_TUNER = 28    # SW10 in every bank: the helper shows the tuner (Fretwise) and mutes the rig
 CC_TUNER_MUTE = 29  # helper -> Qtractor: absolute 127/0 (a toggled Insert lost its input links)
 # Per-song settings the FCB has no room for (two CCs per switch): `helper` watches the
@@ -152,7 +156,7 @@ CHORUS = ("Chorus", "http://lsp-plug.in/plugins/lv2/chorus_stereo", False,
 # CLEAN_CHORUS = the same LSP chorus on the clean instance (experiments D31). A scene switch loads
 # a preset there, and that preset's `chorus` block decides everything: Maiden Clean has it, Maiden
 # Acoustic doesn't. Active at startup, because the startup clean preset is Maiden Clean.
-CLEAN_CHORUS = ("Clean Chorus", CHORUS[1], True, CHORUS[3],
+CLEAN_CHORUS = ("Clean Chorus", CHORUS[1], any(r.get("scene") == "clean" and "chorus" in r for r in t3k.load_rigs()), CHORUS[3],
                 {CC_CLEAN_CHORUS: ("Activate", "latch"), CC_CLEAN_CHORUS_RATE: (13, "hook"),
                  CC_CLEAN_CHORUS_DEPTH: (21, "hook"), CC_CLEAN_CHORUS_MIX: (47, "hook")})
 # VIBE = a Uni-Vibe stand-in: no Uni-Vibe LV2 is installed (no gx_univibe / gx_vibe), so LSP

@@ -11,7 +11,7 @@
     "https://www.tone3000.com/tones/5996",
     "https://olaenglundshop.com/products/randall-satan-50-nam-model"
   ],
-  "notes": "The main sound: a full-rig capture (amp, Fortin 33 and cab IR baked in) that its author @nillmtd describes as Ola Englund's own Randall Satan; it is a community capture, not Ola's release. 'My EQ' is the author's voicing (FLAT 413603 and 'My EQ + volume' 382693 are the alternatives). The Fortin is already in the capture, so SW9's drive (Solar CHUG 'Crushinator') starts off as an extra tightener, and SW8's boost is the Fortin 33 at its mildest setting. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's \"file\" field swaps one in (rigs/README.md, Local files).",
+  "notes": "The main sound: a full-rig capture (amp, Fortin 33 and cab IR baked in) that its author @nillmtd describes as Ola Englund's own Randall Satan; it is a community capture, not Ola's release. 'My EQ' is the author's voicing (FLAT 413603 and 'My EQ + volume' 382693 are the alternatives). The Fortin is already in the capture, so SW9's drive (Solar CHUG 'Crushinator') starts off as an extra tightener, and SW8's boost is the Fortin 33 at its mildest setting. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's \"file\" field swaps one in (rigs/README.md, Local files). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -38,20 +38,6 @@
       "enabled": true,
       "label": "Ola Englund's Randall Satan + Fortin 33 @ 3 o'clock + Res New Old Dude IR, author's 'My EQ' model (full rig, capture by @nillmtd)",
       "out_db": -12.5
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 400,
-      "feedback": 0.35,
-      "cutoff_hz": 4000.0,
-      "mix": 0.25,
-      "enabled": false,
-      "label": "Lead delay, 400 ms"
     }
   ],
   "levels": {
@@ -59,6 +45,27 @@
     "measured_lufs": -14.1,
     "measured_peak_dbfs": -3.3,
     "method": "bench: dry DI loop into Qtractor:Guitar/in_*, PCs into the FCB port, 5.2 s of Qtractor:Rig/out per preset (compressor bypassed, limiter on); experiments D17"
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "time": 400,
+      "feedback": 0.35,
+      "db": -9.7,
+      "low_cut_hz": 200,
+      "high_cut_hz": 6000
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {
+        "duck_db": 4
+      }
+    },
+    "note": "Dry, as before; the delay comes with the lead."
   },
   "record": {
     "guitar": "",

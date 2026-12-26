@@ -13,7 +13,7 @@
     "https://songs.klang.io/en/s/Dream%20Theater/Octavarium/Le9QmR1EYhk",
     "https://musicradar.com/news/guitars/john-petrucci-reveals-his-almighty-live-rig-and-the-key-to-astonishing-solos-638762"
   ],
-  "notes": "One preset for the album, built like Train of Thought (experiments D41, D42). Rhythm at load: double-tracked hard left/right; an Ibanez TS9 at drive 0, level 10 always on (D38's tight push on the owner's low B; no pedal is documented on the record) feeds the Road King Red channel High into a Mesa 4x12 V30 SM57 on the left (-2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz, the D41 album cab) and a Mesa Mark IV High Gain full rig on the right, for 'mostly Road King, but I reintroduced the Mark 4'. Which parts were Mark IV is undocumented, so the left/right split is ours (D42: the Mark IV has the Road King's gain, THD -8.6 against -8.8 dB at 330 Hz, with about 3 dB more mids; Mark V's MK-IV mode distorted the low end and was not used). A small 480L room, tight_db -3 as on Train of Thought. LEAD (SW8, CC 26) = the D41 lead pedal: a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz, Petrucci's 'more gain and more mids') plus a post-amp level lift, so the Mark IV side gives the 'mark-ish' ending solo its edge; the record's lead chain itself is undocumented, and the Road King Vintage lead mode he names for 2006 isn't cached (and scored worst against the ToT solo, D35/D38). DELAY (SW9, CC 30) = 480 ms, a quarter note at about 125 BPM (the title track, an automated tempo estimate), feedback 0.3, dark repeats; no delay time is documented. Captures are from the local cache only (TONE3000 downloads not signed in): no Lone Star, Road King 6L6/Pentode/Bold or true Mark IV lead-channel capture could be tried. No reference of the record was scored, so closeness to the album is not measured. Levelled offline with rigsim --exact to -14 LUFS rhythm.",
+  "notes": "One preset for the album, built like Train of Thought (experiments D41, D42). Rhythm at load: double-tracked hard left/right; an Ibanez TS9 at drive 0, level 10 always on (D38's tight push on the owner's low B; no pedal is documented on the record) feeds the Road King Red channel High into a Mesa 4x12 V30 SM57 on the left (-2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz, the D41 album cab) and a Mesa Mark IV High Gain full rig on the right, for 'mostly Road King, but I reintroduced the Mark 4'. Which parts were Mark IV is undocumented, so the left/right split is ours (D42: the Mark IV has the Road King's gain, THD -8.6 against -8.8 dB at 330 Hz, with about 3 dB more mids; Mark V's MK-IV mode distorted the low end and was not used). A small 480L room, tight_db -3 as on Train of Thought. LEAD (SW8, CC 26) = the D41 lead pedal: a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz, Petrucci's 'more gain and more mids') plus a post-amp level lift, so the Mark IV side gives the 'mark-ish' ending solo its edge; the record's lead chain itself is undocumented, and the Road King Vintage lead mode he names for 2006 isn't cached (and scored worst against the ToT solo, D35/D38). DELAY (SW9, CC 30) = 480 ms, a quarter note at about 125 BPM (the title track, an automated tempo estimate), feedback 0.3, dark repeats; no delay time is documented. Captures are from the local cache only (TONE3000 downloads not signed in): no Lone Star, Road King 6L6/Pentode/Bold or true Mark IV lead-channel capture could be tried. No reference of the record was scored, so closeness to the album is not measured. Levelled offline with rigsim --exact to -14 LUFS rhythm. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": {
     "left": "humbucker",
     "right": "humbucker"
@@ -66,38 +66,6 @@
         4.0,
         0.0
       ]
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 5,
-      "feedback": 0.0,
-      "cutoff_hz": 8000.0,
-      "mix": 1.0,
-      "wet_db": -90.0,
-      "out_db": 21.9,
-      "enabled": false,
-      "label": "Lead lift (LEAD)"
-    },
-    {
-      "role": "echo2",
-      "type": "echo",
-      "delay_ms": 480,
-      "feedback": 0.3,
-      "cutoff_hz": 4500.0,
-      "mix": 0.18,
-      "enabled": false,
-      "label": "Solo delay 480 ms (DELAY)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room",
-      "mix": 0.06,
-      "trim_seconds": 1.0
     }
   ],
   "split_after": 2,
@@ -109,52 +77,42 @@
       "model_id": 380278,
       "enabled": true,
       "label": "Mesa Mark IV, High Gain (full rig)"
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 5,
-      "feedback": 0.0,
-      "cutoff_hz": 8000.0,
-      "mix": 1.0,
-      "wet_db": -90.0,
-      "out_db": 21.9,
-      "enabled": false,
-      "label": "Lead lift (LEAD)"
-    },
-    {
-      "role": "echo2",
-      "type": "echo",
-      "delay_ms": 480,
-      "feedback": 0.3,
-      "cutoff_hz": 4500.0,
-      "mix": 0.18,
-      "enabled": false,
-      "label": "Solo delay 480 ms (DELAY)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room",
-      "mix": 0.06,
-      "trim_seconds": 1.0
     }
   ],
   "params": {
     "chainPanLeft": 0.0,
     "chainPanRight": 1.0,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.25,
-    "spreadEnabled": 0.0
+    "chainPanLinked": 1.0
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "time": 480,
+      "feedback": 0.3,
+      "db": -9.6,
+      "low_cut_hz": 150,
+      "high_cut_hz": 7000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745823,
+        "seconds": 1.0
+      },
+      "db": -12.7
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {
+        "db": -9.6,
+        "duck_db": 4
+      }
+    },
+    "note": "Two amps at the same instant; the lead's delay stays at its old level (the album's effects aren't documented)."
   },
   "record": {
     "guitar": "Music Man JP, D Sonic bridge",

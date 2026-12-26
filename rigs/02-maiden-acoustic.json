@@ -9,7 +9,7 @@
     "https://www.skyminds.net/iron-maiden/two-am.tab",
     "https://www.tonemirror.so/tones/iron-maiden-2-am"
   ],
-  "notes": "REBUILT (experiments D31). The old chain's 'piezo to Rode' NAM capture was the distortion the owner heard: THD -5 dB at guitar level, against -40 dB with it removed. This chain has no capture but the compressor: IRs are linear, so THD at -12 dBFS input is -41 dB at 110 Hz and -32 dB at 330 Hz. Left = Taylor 314 body IR, right = Collings D2H body IR, so the sides differ like two takes (Align wobble 0.15). The cab EQ (tone.csv) takes the magnetic pickup's low-mid hump down and opens the strings: -6 dB 100 Hz shelf, -5 dB 250, -2 dB 650, +2 dB 1.6 kHz, +10 dB 3.5 kHz, +10 dB 8 kHz shelf. Best on the neck pickup, picked lightly: nothing makes an electric fully acoustic. Room: Lexicon 480L Small Wood Room, 1.0 s, at the house reverb level.",
+  "notes": "REBUILT (experiments D31). The old chain's 'piezo to Rode' NAM capture was the distortion the owner heard: THD -5 dB at guitar level, against -40 dB with it removed. This chain has no capture but the compressor: IRs are linear, so THD at -12 dBFS input is -41 dB at 110 Hz and -32 dB at 330 Hz. Left = Taylor 314 body IR, right = Collings D2H body IR, so the sides differ like two takes (Align wobble 0.15). The cab EQ (tone.csv) takes the magnetic pickup's low-mid hump down and opens the strings: -6 dB 100 Hz shelf, -5 dB 250, -2 dB 650, +2 dB 1.6 kHz, +10 dB 3.5 kHz, +10 dB 8 kHz shelf. Best on the neck pickup, picked lightly: nothing makes an electric fully acoustic. Room: Lexicon 480L Small Wood Room, 1.0 s, at the house reverb level. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "left": [
     {
       "role": "boost",
@@ -42,20 +42,6 @@
         10.0,
         10.0
       ]
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 0,
-      "mix": 0.08,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room 1.0 s (reverb only)",
-      "reverb": {
-        "tone_id": 88464,
-        "model_id": 745823,
-        "trim_seconds": 1.0,
-        "level_db": 0.0
-      }
     }
   ],
   "split_after": 2,
@@ -79,34 +65,41 @@
         10.0,
         10.0
       ]
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 0,
-      "mix": 0.08,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room 1.0 s (reverb only)",
-      "reverb": {
-        "tone_id": 88464,
-        "model_id": 745823,
-        "trim_seconds": 1.0,
-        "level_db": 0.0
-      }
     }
   ],
-  "params": {
-    "chainPanLeft": 0.0,
-    "chainPanRight": 1.0,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.15,
-    "spreadEnabled": 0.0
-  },
   "levels": {
     "target_lufs": -15.0,
     "method": "offline: experiments/level_loop.py over rigsim --exact (D18 DI bench, rig bus limiter)"
+  },
+  "params": {
+    "chainPanLeft": 0.0,
+    "chainPanRight": 1.0,
+    "chainPanLinked": 1.0
+  },
+  "fx": {
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745823,
+        "seconds": 1.0
+      },
+      "db": -11.5
+    },
+    "delay": {
+      "on": false,
+      "time": 380,
+      "feedback": 0.2,
+      "db": -14,
+      "low_cut_hz": 150
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "The two body IRs at the same instant, a stereo room. SW9 has a quiet delay (not on the record)."
   },
   "record": {
     "guitar": "steel-string acoustic (model undocumented)",

@@ -1,11 +1,20 @@
 """The pedalboard's live knobs (turns.py over the repo's knobs.py): a delay's or room's MIX (experiments
 D90) through tone.csv, the live preset file and rigd's tails, and the High Cut's FREQ (D91) through its CC."""
 
+from types import SimpleNamespace
+
 import pytest
+
+import old_effects
 
 from guitarmood import gear, turns
 from guitarmood.turns import kb
 from guitarmood.board import qr, t3k
+
+
+@pytest.fixture(autouse=True)
+def _old_presets(monkeypatch, tmp_path_factory):  # their delay and room inside TONE3000 (before D121's `fx`)
+    old_effects.use(monkeypatch, tmp_path_factory)
 
 
 @pytest.fixture
@@ -162,7 +171,7 @@ def test_the_high_cut_turns_by_its_cc_with_no_reload(sheet, tmp_path, monkeypatc
     eng._set_knob({"stem": "00-maiden-heavy", "knob": "hicut.freq", "value": 6000, "pc": r["pc"], "channel": 0,
                    "toggles": [24], "seq": 1}, "rigd:FCB")
     v = f"{qr.hicut_cc(6000):02X}"
-    assert sent == [["B0", f"{qr.CC_HICUT:02X}", v], ["B0", f"{qr.CC_HARMONY_HICUT:02X}", v]]  # the harmony follows
+    assert sent == [["B0", f"{qr.CC_HICUT:02X}", v, "B0", f"{qr.CC_HARMONY_HICUT:02X}", v]]  # the harmony follows
     assert statuses[-1]["knob"]["phase"] == "live"
     assert kb.value(rig("00-maiden-heavy", sheet), "hicut.freq") == 6000
     clean = rig("01-maiden-clean", sheet)
@@ -171,8 +180,8 @@ def test_the_high_cut_turns_by_its_cc_with_no_reload(sheet, tmp_path, monkeypatc
 
 def test_only_live_knobs_turn_on_the_board():
     assert turns.how("delay.mix") == "reload" and turns.how("hicut.freq") == "cc"
-    assert turns.how("delay.time") is None and turns.how("nope") is None
-    with pytest.raises(ValueError):
+    assert turns.how("nope") is None
+    with pytest.raises(ValueError):  # a preset without `fx` has none of its knobs
         turns.set_knob("12-purple-rain", "delay.time", 400)
 
 
@@ -239,12 +248,12 @@ def test_only_the_newest_preview_is_sent_and_before_the_turn_it_ends(sheet, tmp_
     threading.Thread(target=eng._act_loop, daemon=True).start()
     import time
     for _ in range(200):
-        if len(sent) >= 3:
+        if len(sent) >= 2:
             break
         time.sleep(0.01)
     v9, v92 = f"{qr.hicut_cc(9000):02X}", f"{qr.hicut_cc(9200):02X}"
     assert sent[0] == ["B0", f"{qr.CC_HICUT:02X}", v9, "B0", f"{qr.CC_HARMONY_HICUT:02X}", v9]  # one aseqsend, both CCs
-    assert sent[1:3] == [["B0", f"{qr.CC_HICUT:02X}", v92], ["B0", f"{qr.CC_HARMONY_HICUT:02X}", v92]]
+    assert sent[1] == ["B0", f"{qr.CC_HICUT:02X}", v92, "B0", f"{qr.CC_HARMONY_HICUT:02X}", v92]
     assert kb.value(rig("00-maiden-heavy", sheet), "hicut.freq") == 9200  # only the release is kept
 
 
@@ -285,6 +294,7 @@ def test_the_bridge_previews_the_playing_preset_and_shows_nothing_new(sheet):
     class Fake:
         closing = False
         engine = Eng()
+        rig = SimpleNamespace(fx_state=lambda: None)
         _playing = lambda self: (r, "00-maiden-heavy", r["pc"], 0, [])  # noqa: E731
     app_mod.Bridge.previewKnob(Fake(), "hicut.freq", 9000.0)
     app_mod.Bridge.previewKnob(Fake(), "delay.time", 400.0)  # not a live knob: nothing

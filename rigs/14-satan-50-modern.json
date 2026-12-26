@@ -12,7 +12,7 @@
     "https://olaenglundshop.com/products/randall-satan-50-nam-model",
     "https://lancasteraudio.com"
   ],
-  "notes": "The same recipe from separate parts: Paul Jacovino's Randall Satan 50 (his amp, not Ola's) on its 'Modern' setting, the Fortin 33 at 3 o'clock as in the @nillmtd full rig,. SW8 adds the CHUG's lead setting as a boost. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's \"file\" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Warren Huart's Marshall 4x12 with V25s, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the brightest and leanest of the four on this amp, 4.9 dB less below 100 Hz, 2.6 dB less at 100-250 Hz and 2.8 dB more 5-10 kHz than New Old Dude, so the Modern setting cuts instead of sitting in the low mids. Without the file, check fails with its path: delete the cab's \"file\" field to fall back to New Old Dude (tone 5996).",
+  "notes": "The same recipe from separate parts: Paul Jacovino's Randall Satan 50 (his amp, not Ola's) on its 'Modern' setting, the Fortin 33 at 3 o'clock as in the @nillmtd full rig,. SW8 adds the CHUG's lead setting as a boost. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's \"file\" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Warren Huart's Marshall 4x12 with V25s, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the brightest and leanest of the four on this amp, 4.9 dB less below 100 Hz, 2.6 dB less at 100-250 Hz and 2.8 dB more 5-10 kHz than New Old Dude, so the Modern setting cuts instead of sitting in the low mids. Without the file, check fails with its path: delete the cab's \"file\" field to fall back to New Old Dude (tone 5996). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -48,16 +48,6 @@
       "file": "~/Music/fcb-rig/packs/lancaster/Warren Huart Marsh v25 1.wav",
       "enabled": true,
       "label": "Warren Huart's Marshall 4x12, V25s (Lancaster PLAP)"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 400,
-      "feedback": 0.35,
-      "cutoff_hz": 4000.0,
-      "mix": 0.25,
-      "enabled": false,
-      "label": "Lead delay, 400 ms"
     }
   ],
   "levels": {
@@ -65,6 +55,27 @@
     "measured_lufs": -14.2,
     "measured_peak_dbfs": -5.2,
     "method": "bench: dry DI loop into Qtractor:Guitar/in_*, PCs into the FCB port at DI loop boundaries, 10.5 s of Qtractor:Rig/out per preset on one persistent pw-record node (compressor bypassed, limiter on); experiments D18"
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "time": 400,
+      "feedback": 0.35,
+      "db": -9.8,
+      "low_cut_hz": 200,
+      "high_cut_hz": 6000
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {
+        "duck_db": 4
+      }
+    },
+    "note": "Dry, as before; the delay comes with the lead."
   },
   "record": {
     "guitar": "",

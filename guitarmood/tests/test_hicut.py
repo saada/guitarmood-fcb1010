@@ -1,6 +1,7 @@
 """The High Cut every pedalboard ends with (experiments D91): tone.csv hicut_hz, its CCs after each
 Program Change, the session's three LSP stages, and the knob an agent turns (knobs.py)."""
 
+import csv
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -19,13 +20,15 @@ def sheet(tmp_path, monkeypatch):
 
 
 def test_every_preset_has_a_cutoff_by_its_kind():
-    """House 7 kHz (the fizz cut that costs no presence, D91), @clean 10 kHz, @acoustic 16 kHz."""
+    """House 7 kHz (the fizz cut that costs no presence, D91), @clean 10 kHz, @acoustic 16 kHz; a cutoff on the preset's own row is the owner's."""
     rigs = t3k.load_rigs()
+    with open(t3k.TONE_CSV) as f:
+        own = {row["preset"]: float(row["hicut_hz"]) for row in csv.DictReader(f) if row["preset"][:1] != "@" and row["hicut_hz"]}
     sheet = t3k.tone_sheet()
     for r in rigs:
         hz = r["daw"]["hicut_hz"]
         tags = sheet["tags"].get(t3k.rig_stem(r) or "", [])
-        want = 16000 if "acoustic" in tags else 10000 if "clean" in tags else 7000
+        want = own.get(t3k.rig_stem(r)) or (16000 if "acoustic" in tags else 10000 if "clean" in tags else 7000)
         if r.get("_file", "").endswith(".json"):
             assert hz == want, r["name"]
     harmony = [r for r in rigs if not t3k.rig_stem(r)]
@@ -96,9 +99,9 @@ def test_the_board_ends_with_the_high_cut():
 
 def test_an_agent_turns_the_same_knob(sheet, capsys):
     """knobs.py: what Vibe runs, the same column and solve as the pedalboard's knob."""
-    assert kb.main(["Maiden Heavy", "hicut.freq=6500", "room.mix=0.12"]) == 0
+    assert kb.main(["Maiden Heavy", "hicut.freq=6500", "reverb.db=-15"]) == 0
     r = next(r for r in t3k.load_rigs() if r["pc"] == 0)
-    assert kb.value(r, "hicut.freq") == 6500 and kb.value(r, "room.mix") == pytest.approx(0.12, abs=1e-3)
+    assert kb.value(r, "hicut.freq") == 6500 and kb.value(r, "reverb.db") == -15
     assert "7000 -> 6500" in capsys.readouterr().out
     with pytest.raises(SystemExit):
-        kb.main(["Maiden Heavy", "delay.mix=0.2"])  # Maiden Heavy's delay is the DELAY pedal: delay2.mix
+        kb.main(["Maiden Heavy", "delay.mix=0.2"])  # its delay is rigd's: delay.db

@@ -91,13 +91,17 @@ SONGS = [
     (7, 4, 31, "Whole Lotta Love"),
     (7, 5, 32, "Back in Black"),
 ]
+# Three jobs belong to rigd's effects section (fx.py, D121). Their CC here only names the job (and is what
+# the old per-layout sysex sends): layout() hands the router ("fx", job), and the router sends the absolute CC.
+LEAD_CC, DELAY_CC, MOD_CC = 26, 24, 31
+FX_JOBS = {LEAD_CC: "lead", DELAY_CC: "delay", MOD_CC: "mod"}
 BANK_NAMES = {0: "Dream Theater", 1: "Maiden", 2: "80s", 3: "80s Clean", 4: "Variety", 5: "Modern", 6: "80s Leads", 7: "Legends"}
 
 TOGGLES = [
     # (switch, CC number, name) — identical row in every song bank (scene banks: toggles())
     (6, 20, "Wah on/off"),
     (7, 21, "Octaver"),
-    (8, 26, "Lead: boost + echo"),
+    (8, LEAD_CC, "Lead (the song's lead scene: its boost, +3 dB, mids, delay)"),
     (9, 23, "Drive"),
     (10, 28, "Tuner (mutes the rig)"),
 ]
@@ -139,15 +143,14 @@ HARMONY_PARTNERS = {h["pc"]: next(r["pc"] for r in load_rigs() if r.get("scene")
 
 BANKS_IN_USE = sorted({bank for bank, *_ in SONGS} | set(SCENE_BANKS))
 HARMONY_CC = 25  # scene banks: SW7 = twin-guitar harmony (qtractor_rig.py) instead of the octaver
-CHORUS_CC = 31   # 80s banks: SW7 = the DAW's stereo chorus (qtractor_rig.py CHORUS) instead of the octaver
 VIBE_CC = 92     # LEGENDS bank: SW7 = the DAW's Uni-Vibe-style phaser (qtractor_rig.py VIBE)
 
 
 MAIDEN_TOGGLES = [  # bank 1 (D41): LEAD and DELAY pedals like Dream Theater, SW7 the twin-guitar harmony
     (6, 20, "Wah on/off"),
     (7, HARMONY_CC, "Harmony (twin lead)"),
-    (8, 26, "Lead (Gers' GE-7 mid boost + a ~2.5 dB lift: slot 1 + slot 5 / R3)"),
-    (9, 30, "Delay (The Evil That Men Do, 375 ms: slot 6 / R4)"),
+    (8, LEAD_CC, "Lead (Gers' GE-7 mid boost, +3 dB, mids)"),
+    (9, DELAY_CC, "Delay (The Evil That Men Do, 375 ms)"),
     (10, 28, "Tuner (mutes the rig)"),
 ]
 SCENE_TOGGLES = [  # a scene bank: LEAD/CRUNCH handle gain, so SW8/SW9 are the two signature echoes
@@ -161,25 +164,33 @@ SCENE_TOGGLES = [  # a scene bank: LEAD/CRUNCH handle gain, so SW8/SW9 are the t
 
 EIGHTIES_TOGGLES = [  # banks 2, 3 and 6: every 80s preset has a boost (slot 1) and a song delay (slot 5 / R3)
     (6, 20, "Wah on/off"),
-    (7, CHORUS_CC, "Chorus (stereo, the song's rate/depth/mix)"),
-    (8, 22, "Boost"),
-    (9, 24, "Delay (the song's echo)"),
+    (7, MOD_CC, "Chorus (the song's own)"),
+    (8, LEAD_CC, "Lead (the song's boost, +3 dB, mids, its solo delay)"),
+    (9, DELAY_CC, "Delay (the song's echo)"),
     (10, 28, "Tuner (mutes the rig)"),
 ]
 LEGENDS_TOGGLES = [  # bank 7: the 80s row, but SW7 is the Uni-Vibe-style vibe (qtractor_rig.VIBE)
     (6, 20, "Wah on/off"),
     (7, VIBE_CC, "Vibe (Uni-Vibe-style phaser, the song's rate/depth/mix)"),
-    (8, 22, "Boost"),
-    (9, 24, "Delay (the song's echo)"),
+    (8, LEAD_CC, "Lead (the song's boost, +3 dB, mids)"),
+    (9, DELAY_CC, "Delay (the song's echo)"),
     (10, 28, "Tuner (mutes the rig)"),
 ]
 DT_TOGGLES = [  # bank 0, Dream Theater (D41): one preset per album; rhythm at load, the lead and the solo delay are pedals
     (6, 20, "Wah on/off"),
-    (7, CHORUS_CC, "Chorus (stereo, the song's rate/depth/mix)"),
-    (8, 26, "Lead (the album's lead pedal + a ~3 dB lift: slot 1 + slot 5 / R3)"),
-    (9, 30, "Delay (the solo delay: slot 6 / R4)"),
+    (7, MOD_CC, "Chorus (the song's own)"),
+    (8, LEAD_CC, "Lead (the album's lead pedal, +3 dB, mids, its solo delay)"),
+    (9, DELAY_CC, "Delay (the solo delay)"),
     (10, 28, "Tuner (mutes the rig)"),
 ]
+# A song whose record needs another effect on a switch than its bank's row (D121): {(PC, switch): (CC, name)}.
+SONG_TOGGLES = {
+    (3, 7): (VIBE_CC, "Phase 90 (Ain't Talkin' 'bout Love)"),
+    (4, 7): (VIBE_CC, "Phase 90 (Drop Dead Legs)"),
+    (27, 7): (VIBE_CC, "Phase 90"),
+    (10, 7): (MOD_CC, "Small Clone (the clean verses)"),
+    (12, 7): (MOD_CC, "Chorus"),
+}
 BANK_TOGGLES = {0: DT_TOGGLES, 1: MAIDEN_TOGGLES, 2: EIGHTIES_TOGGLES, 3: EIGHTIES_TOGGLES, 6: EIGHTIES_TOGGLES, 7: LEGENDS_TOGGLES}
 
 
@@ -252,6 +263,16 @@ def toggles(bank):
     return SCENE_TOGGLES if bank in SCENE_BANKS else BANK_TOGGLES.get(bank, TOGGLES)
 
 
+def song_toggles(bank, pc):
+    """The bank's SW6-10 row as it is while song `pc` plays: [(switch, CC, name)]."""
+    return [(sw, *SONG_TOGGLES.get((pc, sw), (cc, name))) for sw, cc, name in toggles(bank)]
+
+
+def press_messages(cc):
+    """What the router plays for a toggle: an effects-section job, or the CC itself."""
+    return [("fx", FX_JOBS[cc])] if cc in FX_JOBS else [("cc", CHANNEL, cc, 127)]
+
+
 def preset_index(bank, switch):
     return bank * 10 + switch - 1
 
@@ -304,6 +325,11 @@ def build():
     return fcb
 
 
+def qtractor_state():
+    import qtractor_rig
+    return qtractor_rig.EFFECT_STATE
+
+
 def set_ccs(preset, ccs):
     (preset.cc1_controller, preset.cc1_value), (preset.cc2_controller, preset.cc2_value) = ccs
     preset.cc1_enabled = preset.cc2_enabled = True
@@ -319,13 +345,16 @@ def messages(fcb, bank, switch):
                   for n in (1, 2) if getattr(p, f"cc{n}_enabled")]
 
 
-def extras(pc, chorus, vibe=None):
-    """Per-song messages the FCB never had room for, sent after a channel-1 PC: the DAW chorus's
-    rate, depth and mix (qtractor_rig.chorus_ccs), so each song gets its own chorus, then the
-    vibe's (qtractor_rig.vibe_ccs) for presets with a `vibe` block."""
+def extras(pc, chorus=None, vibe=None):
+    """Per-song messages the FCB never had room for, sent after a channel-1 PC: the vibe's rate, depth
+    and mix (qtractor_rig.vibe_ccs) for presets with a `vibe` block, then every switched effect outside
+    the presets set to off, so nothing of the last song's plays on (qtractor_rig.EFFECT_STATE, D121; the
+    delay, chorus, double and reverb follow the Program Change in rigd by themselves). `chorus` is for a
+    preset that still has a `chorus` block instead of `fx`."""
     import qtractor_rig
+    own = qtractor_rig.chorus_ccs(pc, chorus) if pc in {r["pc"] for r in load_rigs() if "chorus" in r and "fx" not in r} else []
     return [("cc", CHANNEL, cc, value) for cc, value in
-            qtractor_rig.chorus_ccs(pc, chorus) + qtractor_rig.vibe_ccs(pc, vibe)]
+            own + qtractor_rig.vibe_ccs(pc, vibe) + [(cc, 0) for cc in qtractor_rig.EFFECT_STATE.values()]]
 
 
 def layout():
@@ -342,6 +371,9 @@ def layout():
     for b in range(10):
         for s in range(1, 11):
             if m := messages(fcb, b, s):
+                if s > 5:
+                    out.append((b, s, press_messages(m[0][2])))
+                    continue
                 pc = next((e[2] for e in m if e[0] == "pc" and e[1] == CHANNEL), None)
                 # each instance's DAW tails follow its PC (qtractor_rig.tail_ccs, experiments D25)
                 tails = [cc for e in m if e[0] == "pc" for cc in qtractor_rig.tail_ccs(e[1], e[2], tail_map)]
@@ -433,6 +465,12 @@ def verify(fcb, universal=False):
                 f"bank {bank} {name}: CC mismatch"
             assert not any((p.pc1_enabled, p.pc2_enabled, p.pc3_enabled,
                             p.pc4_enabled, p.pc5_enabled)), f"bank {bank} {name}: stray PC"
+    songs = {r["pc"]: r for r in load_rigs()}
+    for bank, switch, pc, name in SONGS:  # D121: a song switches exactly its own effects
+        state = [e for e in extras(pc, {}, None) if e[2] in qtractor_state().values()]
+        assert sorted(e[2] for e in state) == sorted(qtractor_state().values()) and not any(e[3] for e in state), f"{name}: effect state"
+        for sw, cc, what in song_toggles(bank, pc):
+            assert cc != VIBE_CC or "vibe" in songs[pc], f"{name}: SW{sw} {what}, but the preset has no `vibe`"
     import practice
     assert not {practice.SHORTS_BANK, practice.FILM_BANK} & set(BANKS_IN_USE), \
         "banks 8 (FILM) and 9 (LEARN) are Practice's: the router gives their bottom rows to practice.py"
@@ -470,7 +508,10 @@ def show():
                        if clean_kind else "no PC")
                 print(f"  SW{switch:<2} -> {scene.upper():<9} {pcs:<32} CC {SCENE_DRIVE_CC}={drive} CC {SCENE_SELECT_CC}={select}")
         for switch, cc, name in toggles(bank):
-            print(f"  SW{switch:<2} -> CC {cc} (127)  {name}")
+            print(f"  SW{switch:<2} -> {'fx ' + FX_JOBS[cc] if cc in FX_JOBS else f'CC {cc} (127)':<12}  {name}")
+            for b, _, pc, song in SONGS:
+                if b == bank and (pc, switch) in SONG_TOGGLES:
+                    print(f"          {song}: {SONG_TOGGLES[pc, switch][1]}")
         print()
     import practice
     for bank, title, words, actions in ((practice.FILM_BANK, "FILM", practice.FILM_WORDS, practice.FILM_SWITCHES),
@@ -655,10 +696,12 @@ def main():
     if command == "show":
         show()
     elif command == "layout":  # + the whammy's dive per PC and the active guitar's EXP A job (D39)
+        import fx
         import guitars
         import whammy
         print(json.dumps({"layout": layout(), "whammy": whammy.ranges(),
-                          "exp_a": guitars.exp_a(guitars.active())}))
+                          "exp_a": guitars.exp_a(guitars.active()), "fx": fx.pedal_presets(load_rigs()),
+                          "song_toggles": [(pc, sw, press_messages(cc)) for (pc, sw), (cc, _) in SONG_TOGGLES.items()]}))
     elif command == "syx" and "--universal" in args:
         rest = [a for a in args[1:] if a != "--universal"]
         out = Path(rest[0]) if rest else Path.home() / "Music/fcb-rig/fcb1010-universal.syx"

@@ -61,18 +61,19 @@ Every capture links to its TONE3000 page (free download).
 | L2 | drive | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, drive 3 / tone 5 / level 5 (Smith's & Gers' TS9) | off |
 | L3 | amp | [Marshall JMP-1 Factory Presets](https://www.tone3000.com/tones/52855) — Marshall JMP-1 preset 04 'British Steel' (Murray's rack preamp) | on |
 | L4 | cab | [Marshall 1960BV V30 and G12T75](https://www.tone3000.com/tones/51086) — Marshall 1960BV 4x12 Vintage 30, SM57 (Murray's 1960BV V30s) | on |
-| L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY) — generated 375 ms BBD-style IR (mix 16%) | off |
-| L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Shirley's room mics) (mix 10%) | on |
 | R1 | amp | [JCM2000 Amp Pack](https://www.tone3000.com/tones/700) — Marshall JCM2000 DSL Ultra Gain, Lead 2 gain 6 (Smith) | on |
 | R2 | cab | [Marshall JCM800 Lead 1960 A (1987, Celestion T75, multi mics)](https://www.tone3000.com/tones/67526) — 1987 Marshall 1960A G12T-75, SM57 edge of cone (Smith's 1960A T-75s) | on |
-| R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | The Evil That Men Do delay 375 ms (TC 2290-style, quarter @160) + 480L Fat Plate (DELAY) — generated 375 ms BBD-style IR (mix 16%) | off |
-| R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Shirley's room mics) (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* Stereo pair = Murray hard left / Smith hard right. Why these two: Murray is the constant of every Maiden record and his 2003 rack (JMP-1 -> 9200 -> 1960BV V30) is fully documented; Smith's return is what defines this era (The Wicker Man riff is his), and his Marshall head + TS9 is the other documented 'reunion' rig. Gers shares the Marshall/TS9 platform, so the stereo pair still sounds like the three-guitar wall; his TS9 and GE-7 live in the shared pedal slots. Left = Marshall JMP-1 factory preset 04 'British Steel' (warm & heavy OD, a real JMP-1 preset, not a sim); right = Marshall JCM2000 DSL Ultra Gain, Lead 2 at gain 6 (Tim R). Both are dry DI captures with no delay baked in and are moderate-gain valve preamps, so the DAW's SOLO (+4.5 dB) / CRUNCH (-4.5 dB) input moves behave like guitar volume. Equipboard's JCM2000 claim for Smith is undated ('since the return'); the 2006 diagram shows 6100LM heads, which is the next era, so the DSL stays. BNW-era studio amps for Smith are not documented (a forum post suggests JMP-1/ADA MP-1), so this side is a best guess. Cabs: Murray = real 1960BV V30 SM57 (the diagram's cab), Smith = 1987 1960A G12T-75 SM57 edge (his 1960A T-75 cabs); Shirley's second mic, a Beyer M201, isn't available on these IR packs. Boost (SW8) = Boss GE-7 mid boost (Gers' pedal, +3 dB) for leads; drive (SW9) = Ibanez TS9 at drive 3 (Smith/Gers), off by default because Smith's was tech-switched, not always on. SW9 echo = 380 ms repeats (same as the DAW SOLO delay so they never flam) plus a Lexicon 480L Large Hall tail, for the Ghost of the Navigator / Blood Brothers melodic lines; Murray's G-Force/JFX-1 delays are digital, so repeats stay fairly bright. Always-on ambience = 480L Large Wood Room at 10% standing in for Shirley's room mics (he added no reverb on DoD). No modulation/wah/whammy possible; Align wobble gives a slight double-tracked movement. out_db are estimates (both captures unmeasured) for the maintainer to trim. BANK 0 REWORK: the old single era echo (slot 5) is now two signature echoes. Slot 5 / R3 (SW8, CC 24) = The Evil That Men Do: TC 2290-style bright digital repeats at a quarter note of the song (~160 BPM = 375 ms, research carried over from rigs/archive/27-maiden-88-heavy.json: Songsterr / songbpm), feedback 0.3, mix 25%, with a short 480L Fat Plate tail. Slot 6 / R4 (SW9, CC 30) = Can I Play with Madness: 415 ms, feedback 0.35, mix 25%, darker (4.5 kHz), 480L Large Plate tail. UNCONFIRMED: no tempo for Can I Play with Madness is documented in a source we trust (the only listing found, musiciwant.com, is an AI estimate of 102 BPM); 415 ms is a quarter note at ~145 BPM, an ear estimate to verify against the record. Both echoes live in the heavy instance only, so they work in RHYTHM, LEAD and CRUNCH; a RHYTHM press (it reloads the preset) turns them back off. The DAW's LEAD scene adds no echo of its own, so the two never flam. Ambience moved to slot 7 / R5. D41: Maiden is a song bank now, like Dream Theater: SW1 loads this preset (rhythm), SW8 LEAD = the GE-7 mid boost (slot 1) + a level lift (slot 5 / R3: an echo block with only its dry impulse, out_db measured for ~+2.5 dB), SW9 DELAY = The Evil That Men Do delay (slot 6 / R4). The Can I Play with Madness delay (415 ms, feedback 0.35, 25 % wet, 4.5 kHz, 480L Large Plate at -8 dB) didn't fit the five pedals and is retired; CRUNCH (the SOLO/CRUNCH scene input moves) is the guitar's volume knob now.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: reverb -7 dB
+- LEAD (SW8): level +2.9 dB, mids +1.5 dB at 900 Hz; reverb -7 dB
+- Off at load, on a switch: digital delay 375 ms, -9.6 dB, feedback 0.3
+- Why: Two guitarists' rigs left and right at the same instant; the room in stereo; SW9 the Evil That Men Do delay.
+
+*Notes:* Stereo pair = Murray hard left / Smith hard right. Why these two: Murray is the constant of every Maiden record and his 2003 rack (JMP-1 -> 9200 -> 1960BV V30) is fully documented; Smith's return is what defines this era (The Wicker Man riff is his), and his Marshall head + TS9 is the other documented 'reunion' rig. Gers shares the Marshall/TS9 platform, so the stereo pair still sounds like the three-guitar wall; his TS9 and GE-7 live in the shared pedal slots. Left = Marshall JMP-1 factory preset 04 'British Steel' (warm & heavy OD, a real JMP-1 preset, not a sim); right = Marshall JCM2000 DSL Ultra Gain, Lead 2 at gain 6 (Tim R). Both are dry DI captures with no delay baked in and are moderate-gain valve preamps, so the DAW's SOLO (+4.5 dB) / CRUNCH (-4.5 dB) input moves behave like guitar volume. Equipboard's JCM2000 claim for Smith is undated ('since the return'); the 2006 diagram shows 6100LM heads, which is the next era, so the DSL stays. BNW-era studio amps for Smith are not documented (a forum post suggests JMP-1/ADA MP-1), so this side is a best guess. Cabs: Murray = real 1960BV V30 SM57 (the diagram's cab), Smith = 1987 1960A G12T-75 SM57 edge (his 1960A T-75 cabs); Shirley's second mic, a Beyer M201, isn't available on these IR packs. Boost (SW8) = Boss GE-7 mid boost (Gers' pedal, +3 dB) for leads; drive (SW9) = Ibanez TS9 at drive 3 (Smith/Gers), off by default because Smith's was tech-switched, not always on. SW9 echo = 380 ms repeats (same as the DAW SOLO delay so they never flam) plus a Lexicon 480L Large Hall tail, for the Ghost of the Navigator / Blood Brothers melodic lines; Murray's G-Force/JFX-1 delays are digital, so repeats stay fairly bright. Always-on ambience = 480L Large Wood Room at 10% standing in for Shirley's room mics (he added no reverb on DoD). No modulation/wah/whammy possible; Align wobble gives a slight double-tracked movement. out_db are estimates (both captures unmeasured) for the maintainer to trim. BANK 0 REWORK: the old single era echo (slot 5) is now two signature echoes. Slot 5 / R3 (SW8, CC 24) = The Evil That Men Do: TC 2290-style bright digital repeats at a quarter note of the song (~160 BPM = 375 ms, research carried over from rigs/archive/27-maiden-88-heavy.json: Songsterr / songbpm), feedback 0.3, mix 25%, with a short 480L Fat Plate tail. Slot 6 / R4 (SW9, CC 30) = Can I Play with Madness: 415 ms, feedback 0.35, mix 25%, darker (4.5 kHz), 480L Large Plate tail. UNCONFIRMED: no tempo for Can I Play with Madness is documented in a source we trust (the only listing found, musiciwant.com, is an AI estimate of 102 BPM); 415 ms is a quarter note at ~145 BPM, an ear estimate to verify against the record. Both echoes live in the heavy instance only, so they work in RHYTHM, LEAD and CRUNCH; a RHYTHM press (it reloads the preset) turns them back off. The DAW's LEAD scene adds no echo of its own, so the two never flam. Ambience moved to slot 7 / R5. D41: Maiden is a song bank now, like Dream Theater: SW1 loads this preset (rhythm), SW8 LEAD = the GE-7 mid boost (slot 1) + a level lift (slot 5 / R3: an echo block with only its dry impulse, out_db measured for ~+2.5 dB), SW9 DELAY = The Evil That Men Do delay (slot 6 / R4). The Can I Play with Madness delay (415 ms, feedback 0.35, 25 % wet, 4.5 kHz, 480L Large Plate at -8 dB) didn't fit the five pedals and is retired; CRUNCH (the SOLO/CRUNCH scene input moves) is the guitar's volume knob now. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://guitar.com/rig-diagrams/rig-diagram-dave-murray-iron-maiden-2003/> · <https://guitar.com/rig-diagrams/rig-diagram-adrian-smith-iron-maiden-2006/> · <https://www.soundonsound.com/people/kevin-caveman-shirley> · <https://equipboard.com/pros/adrian-smith> · <https://equipboard.com/pros/dave-murray> · <https://equipboard.com/pros/janick-gers> · <https://www.uberproaudio.com/who-plays-what/199-iron-maiden-dave-murrays-guitar-gear-rig-and-equipment> · <https://www.uberproaudio.com/who-plays-what/107-iron-maiden-adrian-smiths-guitar-gear-rig-and-equipment> · <https://forum.seymourduncan.com/threads/iron-maiden-brave-new-world-tone.296075/> · <https://blackstaramps.com/lessons/how-to-dial-in-adrian-smith-iron-maiden-tones/> · <https://en.wikipedia.org/wiki/Brave_New_World_(Iron_Maiden_album)> · <https://en.wikipedia.org/wiki/Dance_of_Death_(album)> · <https://en.wikipedia.org/wiki/The_Wicker_Man_(song)> · <https://www.songsterr.com/a/wsa/iron-maiden-the-evil-that-men-do-tab-s10085> · <https://songbpm.com/@iron-maiden/the-evil-that-men-do---2015-remaster> · <https://www.songsterr.com/a/wsa/iron-maiden-can-i-play-with-madness-tab-s10052> · <https://en.wikipedia.org/wiki/Can_I_Play_with_Madness>
 
@@ -91,16 +92,18 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Diamond Compressor - Original Through Hole Version!](https://www.tone3000.com/tones/88975) — Diamond Compressor, Comp 5 / EQ 6.5 / Vol 5 (studio levelling) | on |
 | L3 | amp | [1971 Fender Twin Reverb](https://www.tone3000.com/tones/6106) — 1971 Fender Twin Reverb, Big Clean, normal channel, V4 T6 M7 B5 | on |
 | L4 | cab | [Fender Twin Reverb](https://www.tone3000.com/tones/33532) — Fender Twin Reverb 2x12, JBL D120, 'Clean' IR | on |
-| L5 | echo | Soft 380 ms repeat + EMT 140-style plate 1.6 s — generated 380 ms BBD-style IR (mix 16%) | on |
 | R1 | amp | [1971 Fender Twin Reverb](https://www.tone3000.com/tones/6106) — 1971 Fender Twin Reverb, Big Clean, bright channel, V4 T6 M7 B5 | on |
 | R2 | cab | [Fender Twin Reverb](https://www.tone3000.com/tones/33532) — Fender Twin Reverb 2x12, JBL D120, 'Balanced' IR | on |
-| R3 | echo | Soft 380 ms repeat + EMT 140-style plate 1.6 s — generated 380 ms BBD-style IR (mix 16%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.6 Hz, 4.0 ms, 50% wet — Estimate: no settings are documented. The default slow, half-wet 80s chorus.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* REBUILT (experiments D31) because the 1982 JMP preset wasn't clean under the JP70: THD -11 dB at -12 dBFS input, breakup on every note. Diamond optical compressor first (studio cleans are levelled, and it holds Strat-style picking away from the limiter) -> JP70 pre-voiced as a Strat (`single-coil`) and padded 12 dB, because a Strat pickup puts out less than hot ceramics (the pad size is an estimate; no Strat DI exists here) -> left 1971 Twin Reverb Big Clean on the normal channel, right the same amp on the bright channel -> Twin cabinet IRs with JBL D120s (Clean left, Balanced right). THD at -12 dBFS input: -40 dB at 110 Hz, -33 dB at 330 Hz. The DAW's Clean Chorus (always on for this preset, CC 96-99) at 0.6 Hz, 4 ms, 50 % is the 80s stereo shimmer; those settings are an estimate. One soft 380 ms repeat plus an EMT 140-style plate, at the house reverb level.
+- Rhythm: ce2 0.6 Hz, depth 0.5, mix 0.5; digital delay 380 ms, -11.8 dB, feedback 0.18; reverb -11.3 dB
+- LEAD (SW8): level +2.6 dB, mids +1.5 dB at 900 Hz; ce2 0.6 Hz, depth 0.5, mix 0.5; digital delay 380 ms, -11.8 dB, feedback 0.18; reverb -11.3 dB
+- Why: A light chorus (reported) now before the delay and a stereo plate; levels as before.
+
+*Notes:* REBUILT (experiments D31) because the 1982 JMP preset wasn't clean under the JP70: THD -11 dB at -12 dBFS input, breakup on every note. Diamond optical compressor first (studio cleans are levelled, and it holds Strat-style picking away from the limiter) -> JP70 pre-voiced as a Strat (`single-coil`) and padded 12 dB, because a Strat pickup puts out less than hot ceramics (the pad size is an estimate; no Strat DI exists here) -> left 1971 Twin Reverb Big Clean on the normal channel, right the same amp on the bright channel -> Twin cabinet IRs with JBL D120s (Clean left, Balanced right). THD at -12 dBFS input: -40 dB at 110 Hz, -33 dB at 330 Hz. The DAW's Clean Chorus (always on for this preset, CC 96-99) at 0.6 Hz, 4 ms, 50 % is the 80s stereo shimmer; those settings are an estimate. One soft 380 ms repeat plus an EMT 140-style plate, at the house reverb level. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.boostguitarpedals.co.uk/blogs/gear-of-the-gods/iron-maidens-gear-on-somewhere-in-time-1986> · <https://www.guitarworld.com/artists/interview-iron-maidens-adrian-smith-and-dave-murray-their-first-guitar-world-feature-1983> · <https://www.muzines.co.uk/articles/iron-maiden/13343> · <https://www.muzines.co.uk/articles/gallien-krueger-250ml/11229> · <https://equipboard.com/albums/iron-maiden-seventh-son-of-a-seventh-son-2015-remaster> · <https://www.tonemirror.so/tones/iron-maiden-revelations> · <https://www.tonemirror.so/tones/iron-maiden-infinite-dreams>
 
@@ -116,19 +119,24 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Diamond Compressor - Original Through Hole Version!](https://www.tone3000.com/tones/88975) — Diamond Compressor, Comp 5 / EQ 6.5 / Vol 5 (levels the picking) | on |
 | L4 | cab | [ACUSTIC IR PACK](https://www.tone3000.com/tones/36381) — Taylor 314 steel-string body IR (left acoustic) | on |
-| L5 | echo | Lexicon 480L Small Wood Room 1.0 s (reverb only) — generated 0 ms BBD-style IR (mix 19%) | on |
 | R2 | cab | [ACUSTIC IR PACK](https://www.tone3000.com/tones/36381) — Collings D2H steel-string body IR (right acoustic) | on |
-| R3 | echo | Lexicon 480L Small Wood Room 1.0 s (reverb only) — generated 0 ms BBD-style IR (mix 19%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* REBUILT (experiments D31). The old chain's 'piezo to Rode' NAM capture was the distortion the owner heard: THD -5 dB at guitar level, against -40 dB with it removed. This chain has no capture but the compressor: IRs are linear, so THD at -12 dBFS input is -41 dB at 110 Hz and -32 dB at 330 Hz. Left = Taylor 314 body IR, right = Collings D2H body IR, so the sides differ like two takes (Align wobble 0.15). The cab EQ (tone.csv) takes the magnetic pickup's low-mid hump down and opens the strings: -6 dB 100 Hz shelf, -5 dB 250, -2 dB 650, +2 dB 1.6 kHz, +10 dB 3.5 kHz, +10 dB 8 kHz shelf. Best on the neck pickup, picked lightly: nothing makes an electric fully acoustic. Room: Lexicon 480L Small Wood Room, 1.0 s, at the house reverb level.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: reverb -11.5 dB
+- LEAD (SW8): level +2.3 dB, mids +1.5 dB at 900 Hz; reverb -11.5 dB
+- Off at load, on a switch: digital delay 380 ms, -14 dB, feedback 0.2
+- Why: The two body IRs at the same instant, a stereo room. SW9 has a quiet delay (not on the record).
+
+*Notes:* REBUILT (experiments D31). The old chain's 'piezo to Rode' NAM capture was the distortion the owner heard: THD -5 dB at guitar level, against -40 dB with it removed. This chain has no capture but the compressor: IRs are linear, so THD at -12 dBFS input is -41 dB at 110 Hz and -32 dB at 330 Hz. Left = Taylor 314 body IR, right = Collings D2H body IR, so the sides differ like two takes (Align wobble 0.15). The cab EQ (tone.csv) takes the magnetic pickup's low-mid hump down and opens the strings: -6 dB 100 Hz shelf, -5 dB 250, -2 dB 650, +2 dB 1.6 kHz, +10 dB 3.5 kHz, +10 dB 8 kHz shelf. Best on the neck pickup, picked lightly: nothing makes an electric fully acoustic. Room: Lexicon 480L Small Wood Room, 1.0 s, at the house reverb level. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.skyminds.net/iron-maiden/two-am.tab> · <https://www.tonemirror.so/tones/iron-maiden-2-am>
 
 ## Van Halen I Brown
 
-**PC 3** · dual-rig stereo — Ain't Talkin' 'bout Love (~139 BPM) / Runnin' with the Devil (~96 BPM): Van Halen (1978, Sunset Sound, prod. Ted Templeman, eng. Donn Landee)
+**PC 3** — Ain't Talkin' 'bout Love (~139 BPM) / Runnin' with the Devil (~96 BPM): Van Halen (1978, Sunset Sound, prod. Ted Templeman, eng. Donn Landee)
 
 *Original rig:* Frankenstrat (one wax-potted PAF bridge humbucker, one volume knob) or Ibanez Destroyer (Runnin') -> stock 1968 Marshall 1959 Super Lead 100 W, everything on 10, mains lowered to ~89-90 V with a Variac, dummy load -> two basket-weave Marshall 4x12s (one G12M-25 Greenback, one JBL D120F), SM57s; Sunset Sound Studio 1 live echo chamber panned opposite the guitar
 
@@ -141,16 +149,17 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 | on |
-| L5 | echo | Solo delay 320 ms — generated 320 ms BBD-style IR (mix 12%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber (Sunset Sound live chamber) (mix 4%) | on |
-| R1 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
-| R2 | cab | [1976 Deluxe Reverb Cabinet with JBL E120-8](https://www.tone3000.com/tones/5719) — JBL E120 12" (for EVH's JBL D120F 4x12) | on |
-| R3 | echo | Solo delay 320 ms — generated 320 ms BBD-style IR (mix 12%) | off |
-| R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber, opposite side (Landee's panning) (mix 13%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Dual rig, same Variac'd plexi on both sides (the Slammin 1959HW at 180 V is 75% of its 240 V mains, i.e. EVH's documented 89-90 of 120 V). Left = G12M-25 Greenback 4x12 SM57, right = JBL E120 standing in for the documented JBL D120F cab. Landee panned the guitar to one side and the live chamber to the other: the 480L Large Chamber sits at 15% left and 40% right. SW8 BOOST = TS9 clean push (not on the record). SW9 DELAY = a generic 320 ms solo slap (the record has no tempo-synced delay). Phase 90 (Ain't Talkin', slow speed) and the electric-sitar double can't be modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down.
+- Rhythm: reverb -12 dB
+- LEAD (SW8): level +2.6 dB, mids +1.5 dB at 900 Hz; reverb -12 dB
+- Off at load, on a switch: tape delay 320 ms, -9.5 dB, feedback 0.25
+- Why: One guitar and the live chamber around it (documented, Landee): one amp now, not two cabs. rigd can't pan the dry guitar away from the chamber.
+
+*Vibe (DAW, SW7):* 0.5 Hz, depth 1.0, 50% wet — The MXR Phase 90, documented on the record (vhnd); rate, depth and mix are estimates.
+
+*Notes:* Dual rig, same Variac'd plexi on both sides (the Slammin 1959HW at 180 V is 75% of its 240 V mains, i.e. EVH's documented 89-90 of 120 V). Left = G12M-25 Greenback 4x12 SM57, right = JBL E120 standing in for the documented JBL D120F cab. Landee panned the guitar to one side and the live chamber to the other: the 480L Large Chamber sits at 15% left and 40% right. SW8 BOOST = TS9 clean push (not on the record). SW9 DELAY = a generic 320 ms solo slap (the record has no tempo-synced delay). Phase 90 (Ain't Talkin', slow speed) and the electric-sitar double can't be modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Van_Halen_(album)> · <https://www.loudersound.com/features/eddie-van-halen-the-long-lost-interview> · <https://www.guitarplayer.com/players/eddie-van-halen-shares-the-guitars-behind-his-quest-for-tone> · <https://guitar.com/features/artist-rigs/the-gear-used-by-eddie-van-halen-on-van-halen-i> · <https://ultimateclassicrock.com/eddie-van-halen-reveals-his-biggest-lie/> · <https://legendarytones.com/edward-van-halen-brown-sound/> · <https://us-store.two-notes.com/blogs/news/george-lynch-artist-series-of-dynir-virtual-cabinets> · <https://www.vhnd.com/2013/12/13/former-van-halen-engineer-donn-landee-discusses-recording-van-halen/> · <https://tapeop.com/interviews/159/donn-landee-1> · <https://www.vhnd.com/2014/09/29/eddie-van-halen-signature-sound-mxrs-phase-90-flanger-pedals/> · <https://www.tone3000.com/tones/6220>
 
@@ -169,38 +178,44 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 190 V, dimed 7, +8 dB boost | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 | on |
-| L5 | echo | Dotted-eighth delay 319 ms (Panama, 141 BPM) — generated 319 ms BBD-style IR (mix 14%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (5150 Studios) (mix 10%) | on |
 
-*Notes:* Same plexi family as Van Halen I, a little hotter and tighter: Variac 190 V, dimed 7, with the capture's 8 dB clean boost in front (the boost is an inference; no source documents the 1984 voltage). Cab = the same Greenback SM57 (no 1984 cab is documented). Drier room (480L Small Wood Room 10%) for the isolation-paneled home studio. Spread on, no wobble, for the Eventide split 'out of both sides'. SW8 BOOST = TS9 push; SW9 DELAY = 319 ms (dotted eighth at Panama's 141 BPM). Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Panama is a half step down (tag eb), Hot for Teacher is in standard. Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: double side 14 ms -6 dB; reverb -12.9 dB
+- LEAD (SW8): level +3.1 dB, mids +1.5 dB at 900 Hz; digital delay 319 ms, -9.4 dB, feedback 0.25; reverb -12.9 dB
+- Off at load, on a switch: digital delay 319 ms, -9.4 dB, feedback 0.25
+- Why: A subtle Eventide out of both sides on every song (documented): a side-only double detuned a few cents replaces the 14.9 ms spread.
+
+*Vibe (DAW, SW7):* 0.5 Hz, depth 1.0, 50% wet — The MXR Phase 90, documented on the record (vhnd); rate, depth and mix are estimates.
+
+*Notes:* Same plexi family as Van Halen I, a little hotter and tighter: Variac 190 V, dimed 7, with the capture's 8 dB clean boost in front (the boost is an inference; no source documents the 1984 voltage). Cab = the same Greenback SM57 (no 1984 cab is documented). Drier room (480L Small Wood Room 10%) for the isolation-paneled home studio. Spread on, no wobble, for the Eventide split 'out of both sides'. SW8 BOOST = TS9 push; SW9 DELAY = 319 ms (dotted eighth at Panama's 141 BPM). Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Panama is a half step down (tag eb), Hot for Teacher is in standard. Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/1984_(Van_Halen_album)> · <https://www.musicradar.com/artists/what-makes-this-album-so-interesting-is-the-fact-that-there-are-guitars-that-are-not-totally-in-tune-but-good-luck-trying-to-get-a-take-as-good-as-that-the-creative-genius-and-insane-methodology-in-van-halens-biggest-selling-album> · <https://www.guitarplayer.com/players/eddie-van-halen-shares-the-guitars-behind-his-quest-for-tone> · <https://www.vhnd.com/?p=18797> · <https://www.guitarworld.com/features/eddie-van-halen-10-tracks> · <https://songbpm.com/@van-halen/panama> · <https://www.tone3000.com/tones/6220>
 
 ## Def Leppard Pyromania
 
-**PC 5** · dual-rig stereo — Photograph (~124 BPM) / Rock of Ages (~106 BPM): Def Leppard, Pyromania (1982 sessions at Park Gate and Battery Studios, prod. Robert John 'Mutt' Lange, eng. Mike Shipley)
+**PC 5** — Photograph (~124 BPM) / Rock of Ages (~106 BPM): Def Leppard, Pyromania (1982 sessions at Park Gate and Battery Studios, prod. Robert John 'Mutt' Lange, eng. Mike Shipley)
 
 *Original rig:* Pete Willis and Steve Clark rhythm beds (Les Paul low end, SG mids, Telecaster top, up to six tracks), Phil Collen solos (Photograph: Ibanez Destroyer into a 50 W Marshall); Shipley: 'we ended up with just a little Marshall combo amp', miked with Neumann U87 / U67s; guitars recorded dry, to a Linn LM-1 click
 
 *The record:* Les Paul / SG (Willis, Clark beds) → Marshall combo ('a little' one (Shipley)) → Neumann U87 / U67 (guitars recorded dry); right: Telecaster (Clark's top-end layer) → Marshall combo ('a little' one (Shipley)) → Neumann U87 / U67 (guitars recorded dry). Collen's Photograph solo went through a 50 W Marshall; Equipboard's 100 W 2203 heads conflict with Shipley.
 
-*Voicing for the JP70 (rigs/README.md):* left humbucker / right single-coil
+*Voicing for the JP70 (rigs/README.md):* humbucker
 
 | Slot | Role | Block | Default |
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [1980 Marshall JMP 2204](https://www.tone3000.com/tones/70525) — 1980 Marshall JMP 2204 50 W, high input ('Classic Hits') | on |
 | L4 | cab | [Marshall G12M Greenback 8-Ohm 4x12 - XR IR PACK](https://www.tone3000.com/tones/98754) — Marshall 4x12 G12M Greenback, U87 | on |
-| L5 | echo | Dotted-eighth delay 363 ms (Photograph, 124 BPM) — generated 363 ms BBD-style IR (mix 13%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 15%) | on |
-| R1 | amp | [1980 Marshall JMP 2204](https://www.tone3000.com/tones/70525) — 1980 Marshall JMP 2204 50 W, high input ('Classic Hits') | on |
-| R2 | cab | [Marshall G12M Greenback 8-Ohm 4x12 - XR IR PACK](https://www.tone3000.com/tones/98754) — Marshall 4x12 G12M Greenback, U87 | on |
-| R3 | echo | Dotted-eighth delay 363 ms (Photograph, 124 BPM) — generated 363 ms BBD-style IR (mix 13%) | off |
-| R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 15%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Dual rig for the Willis / Clark beds: the same 1980 Marshall JMP 2204 50 W (the 2104 combo's circuit; matches Collen's '50 W Marshall' and Shipley's small combo) on both sides, panned L/R, into a G12M Greenback 4x12 miked with a U87 (Shipley's mic). The right side has single-coil pre-EQ for Clark's Telecaster 'top end' layer; Align wobble 0.2 for the stacked takes. Equipboard's 100 W 2203 heads conflict with the stronger Shipley/Collen sources. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 363 ms (dotted eighth at Photograph's 124 BPM; Rock of Ages would be 425 ms). 480L Large Plate at 15% is a polished-mix guess (Lange's desk effects are undocumented). Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured.
+- Rhythm: double side 21 ms -4 dB; reverb -18 dB
+- LEAD (SW8): level +3.6 dB, mids +1.5 dB at 900 Hz; digital delay 363 ms, -9.6 dB, feedback 0.3; reverb -18 dB
+- Off at load, on a switch: digital delay 363 ms, -9.6 dB, feedback 0.3
+- Why: Layered and mostly dry (reported): one amp and a side-only double instead of the same amp twice; the plate at half level.
+
+*Notes:* Dual rig for the Willis / Clark beds: the same 1980 Marshall JMP 2204 50 W (the 2104 combo's circuit; matches Collen's '50 W Marshall' and Shipley's small combo) on both sides, panned L/R, into a G12M Greenback 4x12 miked with a U87 (Shipley's mic). The right side has single-coil pre-EQ for Clark's Telecaster 'top end' layer; Align wobble 0.2 for the stacked takes. Equipboard's 100 W 2203 heads conflict with the stronger Shipley/Collen sources. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 363 ms (dotted eighth at Photograph's 124 BPM; Rock of Ages would be 425 ms). 480L Large Plate at 15% is a polished-mix guess (Lange's desk effects are undocumented). Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Pyromania_(album)> · <https://steveclarkguitar.com/articles-interviews/twin-blades/> · <https://tapeop.com/interviews/118/mike-shipley> · <https://www.premierguitar.com/podcast/shred-with-shifty/phil-collen-on-his-bombastic-photograph-solo> · <https://equipboard.com/albums/def-leppard-pyromania> · <https://songbpm.com/@def-leppard/photograph>
 
@@ -218,16 +233,21 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [MXR X100 Rockman [Hyper Accuracy+]](https://www.tone3000.com/tones/30352) — MXR X100 Rockman, Distortion half | on |
-| L5 | echo | Dotted-eighth delay 529 ms (Pour Some Sugar, 85 BPM) — generated 529 ms BBD-style IR (mix 14%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 15%) | on |
 
-*Notes:* Amp = Slammin MXR/Rockman X100, Distortion mode at half. The Rockman's output is cab-simulated and it was a headphone amp, so the cab slot is empty (recording direct is an inference). Spread with only 0.15 wobble (the chorus was off; the only documented modulation is Green's occasional flanger) plus Align wobble 0.2 for the layering. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 529 ms solo echo (dotted eighth at Pour Some Sugar's 85 BPM; Armageddon It would be 375 ms), off by default: no echo is documented on the parts. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: double side 19 ms -4 dB; reverb -12.2 dB
+- LEAD (SW8): level +2.8 dB, mids +1.5 dB at 900 Hz; digital delay 529 ms / 706 ms, -9 dB, feedback 0.25; reverb -12.2 dB
+- Off at load, on a switch: digital delay 529 ms / 706 ms, -9 dB, feedback 0.25
+- Why: About eight parts on the chorus, the Rockman's chorus off (documented): the double replaces spread and wobble.
+
+*Notes:* Amp = Slammin MXR/Rockman X100, Distortion mode at half. The Rockman's output is cab-simulated and it was a headphone amp, so the cab slot is empty (recording direct is an inference). Spread with only 0.15 wobble (the chorus was off; the only documented modulation is Green's occasional flanger) plus Align wobble 0.2 for the layering. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 529 ms solo echo (dotted eighth at Pour Some Sugar's 85 BPM; Armageddon It would be 375 ms), off by default: no echo is documented on the parts. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://guitar.com/features/artist-rigs/gear-used-by-phil-collen-steve-clark-def-leppard-hysteria> · <https://en.wikipedia.org/wiki/Hysteria_(Def_Leppard_album)> · <https://equipboard.com/albums/def-leppard-hysteria> · <https://en.wikipedia.org/wiki/Armageddon_It> · <https://cs.uwaterloo.ca/~dtompkin/music/track/DEFLEPRD_HYS/DEFLEPRD_HYS-05.html> · <https://www.tone3000.com/tones/30352>
 
 ## U2 Streets
 
-**PC 7** · dual-rig stereo — Where the Streets Have No Name: U2, The Joshua Tree (1987, Windmill Lane, prod. Brian Eno and Daniel Lanois), ~126 BPM, D major
+**PC 7** — Where the Streets Have No Name: U2, The Joshua Tree (1987, Windmill Lane, prod. Brian Eno and Daniel Lanois), ~126 BPM, D major
 
 *Original rig:* Lanois: 'just a guitar he liked through a Korg SDD-3000 digital delay into a Vox. Three components, mono'; the SDD-3000's level switch hits the amp with ~10 dB more. Live (Rattle and Hum): a Strat, 352 ms (3/16) at ~70% to amp 1 panned right and 523 ms (9/32) at ~50% to amp 2 panned left; the studio take shows 350 and 531 ms taps
 
@@ -240,14 +260,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [SDD Preamp](https://www.tone3000.com/tones/70036) — Korg SDD-3000 preamp (+10 dB into the AC30) | off |
 | L3 | amp | [VOX AC30 CH [Hyper Accuracy+]](https://www.tone3000.com/tones/31267) — Vox AC30 Top Boost, vol 5 / cut 4, noon EQ | on |
 | L4 | cab | [ '64 Vox AC30 Blue Alnicos 2x12  - XR IR PACK](https://www.tone3000.com/tones/79866) — '64 Vox AC30 2x12 Blue Alnico, 57 + R121 | on |
-| L5 | echo | Delay 531 ms (9/32, amp 2) — generated 531 ms BBD-style IR (mix 9%) | on |
-| R1 | amp | [VOX AC30 CH [Hyper Accuracy+]](https://www.tone3000.com/tones/31267) — Vox AC30 Top Boost, vol 5 / cut 4, noon EQ | on |
-| R2 | cab | [ '64 Vox AC30 Blue Alnicos 2x12  - XR IR PACK](https://www.tone3000.com/tones/79866) — '64 Vox AC30 2x12 Blue Alnico, 57 + R121 | on |
-| R3 | echo | Dotted-eighth delay 357 ms (126 BPM, amp 1) — generated 357 ms BBD-style IR (mix 12%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* The documented two-amp setup: the same AC30 Top Boost (edge of breakup) and '64 Blue Alnico 2x12 on both sides, panned apart. The delay IS the part, so both echoes are ON by default: right 357 ms (dotted eighth at 126 BPM), feedback 0.25, mix 45%; left 531 ms (9/32), feedback 0.1, mix 35%; bright (7 kHz) digital repeats with a short 480L Large Hall tail. Together they make Darling's measured 350 + 531 ms taps. SW9 DELAY switches both off. SW8 BOOST = a Korg SDD preamp capture standing in for the SDD-3000's +10 dB front end (95 downloads, no description: untested, off by default). Spread wobble 0.1 for the slight modulation. AC30 normal vs Top Boost channel is low confidence. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Voicing single-coil: the Edge's 1973 Strat (DiMarzio FS-1 bridge) per gear rundowns (experiments D29).
+- Rhythm: digital delay 531 ms / 357 ms, -4 dB, feedback 0.2; reverb -16 dB
+- LEAD (SW8): level +2.5 dB, mids +1.5 dB at 900 Hz; digital delay 531 ms / 357 ms, -4 dB, feedback 0.2; reverb -16 dB
+- Why: The two delays are the riff (documented, amnesta): 6 dB up, close to the dry guitar, with the hall 4 dB down under them. The guitar itself is mono, as on the record.
+
+*Notes:* The documented two-amp setup: the same AC30 Top Boost (edge of breakup) and '64 Blue Alnico 2x12 on both sides, panned apart. The delay IS the part, so both echoes are ON by default: right 357 ms (dotted eighth at 126 BPM), feedback 0.25, mix 45%; left 531 ms (9/32), feedback 0.1, mix 35%; bright (7 kHz) digital repeats with a short 480L Large Hall tail. Together they make Darling's measured 350 + 531 ms taps. SW9 DELAY switches both off. SW8 BOOST = a Korg SDD preamp capture standing in for the SDD-3000's +10 dB front end (95 downloads, no description: untested, off by default). Spread wobble 0.1 for the slight modulation. AC30 normal vs Top Boost channel is low confidence. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Voicing single-coil: the Edge's 1973 Strat (DiMarzio FS-1 bridge) per gear rundowns (experiments D29). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.amnesta.net/edge_delay/lanois.html> · <https://www.amnesta.net/edge_delay/musician_magazine_1986.html> · <https://www.amnesta.net/edge_delay/streets.html> · <https://en.wikipedia.org/wiki/Where_the_Streets_Have_No_Name> · <https://www.tone3000.com/tones/31267> · <https://www.tone3000.com/tones/79866>
 
@@ -266,10 +286,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Tube Driver Butler Boost & Drive 400EP](https://www.tone3000.com/tones/6311) — BK Butler Tube Driver, clean boost setting (stand-in for Tube Driver #1 / Colorsound Powerboost) | off |
 | L2 | drive | [Vick Audio 73 Rams Head](https://www.tone3000.com/tones/87333) — Vick Audio '73 Ram's Head Big Muff, vol 7 sustain 7 tone 5 | on |
 | L3 | amp | [HiWatt DR103 + Fane speakers + SM57 (full rig)](https://www.tone3000.com/tones/2711) — 1972 Hiwatt DR103 + its Fane 4x12, linked inputs clean, SM57 (full rig) | on |
-| L5 | echo | MXR DDL / TC 2290 solo delay, 460 ms, 3-4 repeats — generated 460 ms BBD-style IR (mix 14%) | off |
-| L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (Sunset Sound), wet 25% (mix 14%) | on |
 
-*Notes:* Single rig: real 1972 Hiwatt DR103 + its Fane-loaded 4x12 full rig (linked inputs, clean, like Gilmour's) stands in for the DR103 into WEM Starfinder/Fane Crescendo stacks. The Yamaha RA-200 (studio) / Doppola (live) rotary split can't be captured: both Leslie captures in the catalog (37391, 38834) fail to resolve (null model URLs) and NAM can't rotate anyway, so Spread + wobble 0.4 fakes the rotor movement. Muff is the Vick '73 Ram's Head clone at sustain ~7 / tone 5 (Gilmour ran ~6/6, not maxed; the amp does part of the work); Ram's Head chosen over Sovtek because the only Sovtek capture is maxed and not reamped. No Colorsound Powerboost capture exists: the boost slot is the BK Butler Tube Driver clean-boost setting (Tube Driver #1 on the PULSE board). Electric Mistress/CE2 chorus, MXR Dyna Comp and James Guthrie's heavy studio compression are not modeled. Echo (SW8 (LEAD), off by default): 460 ms, ~4 audible repeats, brighter cutoff for a digital MXR DDL / TC 2290; switch it on for the solos. Voicing single-coil (the Black Strat) in front of the Big Muff (voicing_block drive), so the fuzz hears the single coil; on the Hiwatt after the fuzz it brightened the solo by 790 Hz of centroid and 2 dB (experiments D29). With SW9 off the clean Hiwatt hears the plain JP70.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: ce1 0.8 Hz, depth 0.5, mix 0.25; digital delay 460 ms, -15 dB, feedback 0.45; reverb -12 dB
+- LEAD (SW8): level +2.7 dB, mids +1.5 dB at 900 Hz; ce1 0.8 Hz, depth 0.5, mix 0.25; digital delay 460 ms, -10.1 dB, feedback 0.45; reverb -12 dB
+- Why: A subtle long delay added in the mix (documented) is on at load, the lead's at the old level. The rotary beside the Hiwatt (documented) isn't in rigd; a slow light chorus stands in (judgment).
+
+*Notes:* Single rig: real 1972 Hiwatt DR103 + its Fane-loaded 4x12 full rig (linked inputs, clean, like Gilmour's) stands in for the DR103 into WEM Starfinder/Fane Crescendo stacks. The Yamaha RA-200 (studio) / Doppola (live) rotary split can't be captured: both Leslie captures in the catalog (37391, 38834) fail to resolve (null model URLs) and NAM can't rotate anyway, so Spread + wobble 0.4 fakes the rotor movement. Muff is the Vick '73 Ram's Head clone at sustain ~7 / tone 5 (Gilmour ran ~6/6, not maxed; the amp does part of the work); Ram's Head chosen over Sovtek because the only Sovtek capture is maxed and not reamped. No Colorsound Powerboost capture exists: the boost slot is the BK Butler Tube Driver clean-boost setting (Tube Driver #1 on the PULSE board). Electric Mistress/CE2 chorus, MXR Dyna Comp and James Guthrie's heavy studio compression are not modeled. Echo (SW8 (LEAD), off by default): 460 ms, ~4 audible repeats, brighter cutoff for a digital MXR DDL / TC 2290; switch it on for the solos. Voicing single-coil (the Black Strat) in front of the Big Muff (voicing_block drive), so the fuzz hears the single coil; on the Hiwatt after the fuzz it brightened the solo by 790 Hz of centroid and 2 dB (experiments D29). With SW9 off the clean Hiwatt hears the plain JP70. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.gilmourish.com/?page_id=50> · <https://www.gilmourish.com/?page_id=2119> · <https://www.gilmourish.com/?page_id=79> · <https://www.guitarworld.com/features/the-secrets-behind-david-gilmours-tone-on-pink-floyds-comfortably-numb> · <https://reverb.com/news/how-to-nail-gilmours-comfortably-numb-solo> · <https://liveplayrock.com/blogs/news/david-gilmour-pulse-gear-guitars-amps-and-effects-info-liveplayrock>
 
@@ -288,16 +312,18 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [TC Electronic Spark Booster (Clean Boost Mode)](https://www.tone3000.com/tones/5098) — TC Spark Booster clean, gain 2 level 10 (Demeter Tremulator +6 dB stand-in) | off |
 | L2 | drive | [Marshall Shredmaster Original](https://www.tone3000.com/tones/78738) — Marshall ShredMaster (Jonny only) gain 10 bass 7 contour 0 treble 7 | on |
 | L3 | amp | [Fender Eighty-Five 1987](https://www.tone3000.com/tones/75367) — 1987 Fender Eighty-Five full rig, clean T4 M4 B4 (OKC), SM57 (Jonny) | on |
-| L5 | echo | Roland RE-201 Space Echo (Jonny) 360 ms tape — generated 360 ms BBD-style IR (mix 11%) | off |
-| L6 | ambience | [MIT Room and Space Impulse Response pack](https://www.tone3000.com/tones/41442) — MIT hotel ballroom room IR (St Catherine's Court ballroom stand-in) (mix 4%) | on |
 | R1 | amp | [VOX AC30 TB6 1994 SPEAKERS CELESTION 2X12](https://www.tone3000.com/tones/71315) — 1994 Vox AC30 TB6 full rig, clean, Alnico Silver 2x12, R121+U87 (Ed) | on |
-| R3 | echo | Boss DD-5 lead delay (Ed) 550 ms, dotted 8th @ 82 bpm — generated 550 ms BBD-style IR (mix 11%) | off |
-| R4 | ambience | Boss DD-5 always-on ambient wash (Ed) 440 ms — generated 440 ms BBD-style IR (mix 15%) | on |
-| R5 | ambience | [MIT Room and Space Impulse Response pack](https://www.tone3000.com/tones/41442) — MIT hotel ballroom room IR (St Catherine's Court ballroom stand-in) (mix 10%) | on |
 
 Slots L1–L1 feed both rigs; left and right are panned apart.
 
-*Notes:* Dual-rig stereo split after slot 1 so the ShredMaster (SW9, on) hits only Jonny's Eighty-Five on the left; Ed's AC30 on the right stays clean and ambient, as on Airbag/Paranoid Android/Just. SW9 off = Jonny's side goes to the clean Eighty-Five (on OKC his cleans were really an AC30 TB, so it is brighter/stiffer than the record). ShredMaster capture 'Drive' (G10 B7 C0 T7) is close to Jonny's documented G 3 o'clock / contour min / B,T 2 o'clock. Eighty-Five capture uses his OKC settings T4M4B4. Boost = TC Spark clean boost as a stand-in for Jonny's Demeter Tremulator +6 dB (no capture). Ed's AC30 is a 1994 AC30 TB6 reissue (period-correct Korg-era) on Alnico Silvers, clean. SW8 (LEAD) echo: left = Jonny's RE-201 slap/tape (dark), right = Ed's DD-5 lead delay (~dotted 8th at 82 bpm); Ed also has an always-on subtle DD-5 wash in R4. Ambience = MIT measured hotel ballroom IR (stand-in for St Catherine's Court ballroom), wetter on Ed's side. Not possible: Whammy WH-1 octave (My Iron Lung), Mutronics Mutator, MXR phaser, Korg A2, tremolo; Align wobble gives only a light inter-rig shimmer. Voicing: left humbucker (Jonny's Telecaster Plus bridge is a Lace Dually, two Red Sensors in series), right single-coil (Ed's Rickenbacker 360 toasters on OK Computer) (experiments D29).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: reverb -11.9 dB
+- LEAD (SW8): level +1.3 dB, mids +1.5 dB at 900 Hz; tape delay 360 ms / 550 ms, -10.2 dB, feedback 0.45; reverb -11.9 dB
+- Off at load, on a switch: tape delay 360 ms / 550 ms, -10.2 dB, feedback 0.45
+- Why: The two captures lined up to 0.24 ms (D121). Jonny's tape echo left and Ed's DD-5 right (documented). rigd has one delay, so both are tape-voiced and Ed's always-on 440 ms wash is gone.
+
+*Notes:* Dual-rig stereo split after slot 1 so the ShredMaster (SW9, on) hits only Jonny's Eighty-Five on the left; Ed's AC30 on the right stays clean and ambient, as on Airbag/Paranoid Android/Just. SW9 off = Jonny's side goes to the clean Eighty-Five (on OKC his cleans were really an AC30 TB, so it is brighter/stiffer than the record). ShredMaster capture 'Drive' (G10 B7 C0 T7) is close to Jonny's documented G 3 o'clock / contour min / B,T 2 o'clock. Eighty-Five capture uses his OKC settings T4M4B4. Boost = TC Spark clean boost as a stand-in for Jonny's Demeter Tremulator +6 dB (no capture). Ed's AC30 is a 1994 AC30 TB6 reissue (period-correct Korg-era) on Alnico Silvers, clean. SW8 (LEAD) echo: left = Jonny's RE-201 slap/tape (dark), right = Ed's DD-5 lead delay (~dotted 8th at 82 bpm); Ed also has an always-on subtle DD-5 wash in R4. Ambience = MIT measured hotel ballroom IR (stand-in for St Catherine's Court ballroom), wetter on Ed's side. Not possible: Whammy WH-1 octave (My Iron Lung), Mutronics Mutator, MXR phaser, Korg A2, tremolo; Align wobble gives only a light inter-rig shimmer. Voicing: left humbucker (Jonny's Telecaster Plus bridge is a Lace Dually, two Red Sensors in series), right single-coil (Ed's Rickenbacker 360 toasters on OK Computer) (experiments D29). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://thekingofgear.com/jonny/amplifiers> · <https://thekingofgear.com/jonny/effects> · <https://thekingofgear.com/ed/effects> · <https://mixdownmag.com.au/features/rig-rundown-radioheads-ok-computer/> · <https://www.guitarworld.com/news/radiohead-ed-o-brien-boss-delays> · <https://reverb.com/news/the-gear-of-radioheads-ok-computer> · <https://www.tone3000.com/tones/75367>
 
@@ -317,14 +343,19 @@ Slots L1–L1 feed both rigs; left and right are panned apart.
 | L2 | drive | [Boss DS-1 Distortion Pack](https://www.tone3000.com/tones/2508) — Boss DS-1, tone 4 dist 7 (Kurt's Nevermind DS-1) | on |
 | L3 | amp | [Mesa/Boogie Studio Preamp (Clean/Crunch)](https://www.tone3000.com/tones/76581) — Mesa/Boogie Studio Preamp rhythm ch, heavy edge V9 bright off (preamp only) | on |
 | L4 | cab | [Nirvana - Nevermind IRs](https://www.tone3000.com/tones/65695) — Nevermind 4x12 IR (Celestion T75 blend), DIST 1 | on |
-| L5 | echo | Solo echo (not on record) — generated 320 ms BBD-style IR (mix 12%) | off |
 | R1 | amp | [1971 Fender Bassman](https://www.tone3000.com/tones/13776) — 1971 Fender Bassman normal ch, sweet spot V7 T8 B5 | on |
 | R2 | cab | [Nirvana - Nevermind IRs](https://www.tone3000.com/tones/65695) — Nevermind 4x12 IR (T75/V30/Greenback blend), DIST 4 | on |
-| R3 | echo | Solo echo (not on record) — generated 320 ms BBD-style IR (mix 12%) | off |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* Dual-rig stereo for Vig's double-tracked rhythms: DS-1 (always on) feeds both; left = Mesa Studio Preamp (preamp-only capture, the Crown SS power amp assumed clean) + Nevermind-matched T75 4x12 IR, right = '71 Bassman DI at a pedal-platform setting + a second Nevermind IR, hard-panned. Exact Bassman year and Kurt's preamp settings are unknown (guesses). Small Clone can't be modelled: SW7 (spread) is preset with wobble as a stand-in for the watery verse/Come As You Are chorus. No reverb: Vig kept the guitars dry and in your face. Echo is only a solo helper (not on the record). SW8 = RAT stacked for extra saturation. The DS-1 (SW9) is Kurt's quiet-verse/loud-chorus switch: toggling it off drops ~5 dB by design.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +1.5 dB, mids +1.5 dB at 900 Hz; digital delay 320 ms, -9.6 dB, feedback 0.3
+- Off at load, on a switch: digital delay 320 ms, -9.6 dB, feedback 0.3; ce2 0.9 Hz, depth 0.9, mix 0.5
+- Why: The two captures lined up to 0.24 ms (D121). The Small Clone (documented) is on SW7, deep, in place of the octaver; dry otherwise.
+
+*Notes:* Dual-rig stereo for Vig's double-tracked rhythms: DS-1 (always on) feeds both; left = Mesa Studio Preamp (preamp-only capture, the Crown SS power amp assumed clean) + Nevermind-matched T75 4x12 IR, right = '71 Bassman DI at a pedal-platform setting + a second Nevermind IR, hard-panned. Exact Bassman year and Kurt's preamp settings are unknown (guesses). Small Clone can't be modelled: SW7 (spread) is preset with wobble as a stand-in for the watery verse/Come As You Are chorus. No reverb: Vig kept the guitars dry and in your face. Echo is only a solo helper (not on the record). SW8 = RAT stacked for extra saturation. The DS-1 (SW9) is Kurt's quiet-verse/loud-chorus switch: toggling it off drops ~5 dB by design. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://guitar.com/features/artist-rigs/the-humble-gear-used-by-kurt-cobain-on-nirvana-nevermind/> · <https://www.groundguitar.com/tone-breakdown/kurt-cobain-nevermind-guitars-amps-effects/> · <https://www.guitarworld.com/features/the-definitive-kurt-cobain-gear-guide> · <https://en.wikipedia.org/wiki/Nevermind>
 
@@ -343,14 +374,19 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Fortin 33](https://www.tone3000.com/tones/93664) — Fortin 33 (Thordendal sig) boost, 50% | off |
 | L2 | drive | [Maxon OD808 Boost](https://www.tone3000.com/tones/72243) — Maxon OD808, drive min / balance max / tone 1 o'clock | on |
 | L3 | amp | [Full Rig Peavey 5150 + Mesa 4x12](https://www.tone3000.com/tones/32868) — Peavey 5150 lead ch (no boost) + Mesa OS 4x12 V30, SM57 (full rig) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 13%) | off |
 | R1 | amp | [Mesa Boogie - Mark V [18dBu]](https://www.tone3000.com/tones/57410) — Mesa Mark V ch3 MK-IV mode, high gain balanced (DI) | on |
 | R2 | cab | [Mesa OS 4x12 V30 - SM57-SM58-AT2020-Stereo Room](https://www.tone3000.com/tones/32550) — Mesa Oversized 4x12 V30, SM57 top-left | on |
-| R3 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 13%) | off |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* Periphery's records are Axe-FX amp models, so real-amp captures stand in: the 5150 side matches P2 (5150 power amp + Mesa 4x12), and a Mark V in Mark IV mode is the classic contrasting djent voice for the other pair of tracks. Both sides use the same Mesa Oversized V30 / SM57 cab (the L capture was taken with it; the R side gets the same author's IR). The OD808 is a separate zero-drive capture in front of both amps (SW9) rather than baked in, so it can be toggled. The Fortin 33 (Thordendal signature, 50%) sits on SW8 as the Meshuggah-flavoured extra tightener; the real obZen chain (Fortin 33 -> Dual Rectifier Rev D per Toontrack) isn't reproduced amp-wise. Quad-tracking is approximated by two rigs panned hard L/R with Align on but no wobble (keeps it tight). Rhythms are dry, so there's no ambience; the echo is only for leads. Gate comes from the global setting (djent wants it tight).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +2.4 dB, mids +1.5 dB at 900 Hz; digital delay 400 ms / 533 ms, -9.7 dB, feedback 0.35
+- Off at load, on a switch: digital delay 400 ms / 533 ms, -9.7 dB, feedback 0.35
+- Why: Two rigs at the same instant; the lead has a ducked stereo delay.
+
+*Notes:* Periphery's records are Axe-FX amp models, so real-amp captures stand in: the 5150 side matches P2 (5150 power amp + Mesa 4x12), and a Mark V in Mark IV mode is the classic contrasting djent voice for the other pair of tracks. Both sides use the same Mesa Oversized V30 / SM57 cab (the L capture was taken with it; the R side gets the same author's IR). The OD808 is a separate zero-drive capture in front of both amps (SW9) rather than baked in, so it can be toggled. The Fortin 33 (Thordendal signature, 50%) sits on SW8 as the Meshuggah-flavoured extra tightener; the real obZen chain (Fortin 33 -> Dual Rectifier Rev D per Toontrack) isn't reproduced amp-wise. Quad-tracking is approximated by two rigs panned hard L/R with Align on but no wobble (keeps it tight). Rhythms are dry, so there's no ambience; the echo is only for leads. Gate comes from the global setting (djent wants it tight). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.premierguitar.com/artists/guitarists/peripherys-alchemic-ambition> · <https://sevenstring.org/threads/any-ideas-when-it-comes-to-acquiring-the-periphery-i-guitar-tone.337003/> · <https://en.wikipedia.org/wiki/Periphery_II:_This_Time_It%27s_Personal> · <https://www.toontrack.com/product/thordendal-guitars-ezmix-pack/> · <https://equipboard.com/pros/fredrik-thordendal>
 
@@ -370,10 +406,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Boss DS-1 Distortion Pack](https://www.tone3000.com/tones/2508) — Boss DS-1, tone 4 / dist 8 (solo) | off |
 | L3 | amp | ["Silver Zephyr" | 1984 Factory Mesa Boogie Mark IIC+ (DRG, 105PT) | Community Pack](https://www.tone3000.com/tones/87223) — 1984 Mesa Mark IIC+ Silver Zephyr, Dynamic Airy Clean (DI) -- stands in for clean Mark IIB | on |
 | L4 | cab | [1976 Deluxe Reverb Cabinet with JBL E120-8](https://www.tone3000.com/tones/5719) — JBL E120 12" (for Bag End JBL D120F), SM57 cap edge | on |
-| L5 | echo | Boss DM-2 style, 300 ms — generated 300 ms BBD-style IR (mix 12%) | off |
-| L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate, Sunset Sound (mix 15%) | on |
 
-*Notes:* Aug 1983 First Avenue take used Prince's Mark IIB heads run clean (IIC+ conversion came at the 1984 tour rehearsals). No Mark IIB capture exists: a real 1984 IIC+ (Silver Zephyr) clean model stands in -- the Mark II clean/rhythm channel is near-identical across A/B/C+; the only true pre-C+ capture (24644, 1979 Mark IIA) is a crunch-only DI, too dirty for the clean intro. Amp switched from 'Airy Edge' to 'Airy Clean' to match the documented crystal-clean setting; dirt comes from the DS-1 (SW9) for the solo, as Prince did. Cab: Bag End sealed 4x12 with JBL D120F; no raw D120F IR in the catalog (the Twin D120 IRs are pre-EQ'd), so a JBL E120 (same-family cone, open-back 1x12) SM57 cap-edge IR is used -- expect slightly less low-end thump than a sealed 4x12. CE-2 is time-varying, so Spread wobble approximates it. DM-2 echo is generated (no DM-2 IR exists). Plate IR is a DAW emulation of the Sunset Sound EMT 140, not a sample of the real plate. DS-1 settings for the solo are undocumented; T4/D8 gives a warm, sustaining lead into a clean amp. Voicing single-coil (the MadCat's single coils) in front of the amp, for the owner's JP70 humbuckers (experiments D29).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: ce2 0.6 Hz, depth 0.5, mix 0.5; bbd delay 300 ms, -15 dB, feedback 0.45; reverb -9 dB
+- LEAD (SW8): level +2.4 dB, mids +1.5 dB at 900 Hz; ce2 0.6 Hz, depth 0.5, mix 0.5; bbd delay 300 ms, -10.1 dB, feedback 0.45; reverb -9 dB
+- Why: Chorus (documented) and the DM-2 low (reported) are on for the opening, the plate 2.5 dB up (judgment); the lead's delay is at the old level.
+
+*Notes:* Aug 1983 First Avenue take used Prince's Mark IIB heads run clean (IIC+ conversion came at the 1984 tour rehearsals). No Mark IIB capture exists: a real 1984 IIC+ (Silver Zephyr) clean model stands in -- the Mark II clean/rhythm channel is near-identical across A/B/C+; the only true pre-C+ capture (24644, 1979 Mark IIA) is a crunch-only DI, too dirty for the clean intro. Amp switched from 'Airy Edge' to 'Airy Clean' to match the documented crystal-clean setting; dirt comes from the DS-1 (SW9) for the solo, as Prince did. Cab: Bag End sealed 4x12 with JBL D120F; no raw D120F IR in the catalog (the Twin D120 IRs are pre-EQ'd), so a JBL E120 (same-family cone, open-back 1x12) SM57 cap-edge IR is used -- expect slightly less low-end thump than a sealed 4x12. CE-2 is time-varying, so Spread wobble approximates it. DM-2 echo is generated (no DM-2 IR exists). Plate IR is a DAW emulation of the Sunset Sound EMT 140, not a sample of the real plate. DS-1 settings for the solo are undocumented; T4/D8 gives a warm, sustaining lead into a clean amp. Voicing single-coil (the MadCat's single coils) in front of the amp, for the owner's JP70 humbuckers (experiments D29). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://guitar.com/features/artist-rigs/the-guitars-used-by-prince-on-purple-rain/> · <https://www.guitarcloud.org/era/purple-rain/> · <https://mixdownmag.com.au/features/rig-rundown-princes-purple-rain/> · <https://tonesmatch.com/tones/purple-rain-prince-the-revolution-solo-distorted-4287> · <https://www.tonemirror.so/tones/prince-purple-rain> · <https://www.guitarplayer.com/gear/how-princes-purple-rain-mesaboogie-mark-iic-turned-up-in-a-minneapolis-music-store> · <https://www.guitarcloud.org/equipment/mesaboogie-mark-ii/>
 
@@ -392,9 +432,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Fortin 33](https://www.tone3000.com/tones/28672) — Fortin 33, 1 o'clock (capture by @elihis) | off |
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'The Crushinator' (Paul Jacovino capture) | off |
 | L3 | amp | [Ola's Randall Satan Full Rig](https://www.tone3000.com/tones/44730) — Ola Englund's Randall Satan + Fortin 33 @ 3 o'clock + Res New Old Dude IR, author's 'My EQ' model (full rig, capture by @nillmtd) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 12%) | off |
 
-*Notes:* The main sound: a full-rig capture (amp, Fortin 33 and cab IR baked in) that its author @nillmtd describes as Ola Englund's own Randall Satan; it is a community capture, not Ola's release. 'My EQ' is the author's voicing (FLAT 413603 and 'My EQ + volume' 382693 are the alternatives). The Fortin is already in the capture, so SW9's drive (Solar CHUG 'Crushinator') starts off as an extra tightener, and SW8's boost is the Fortin 33 at its mildest setting. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +3 dB, mids +1.5 dB at 900 Hz; digital delay 400 ms, -9.7 dB, feedback 0.35
+- Off at load, on a switch: digital delay 400 ms, -9.7 dB, feedback 0.35
+- Why: Dry, as before; the delay comes with the lead.
+
+*Notes:* The main sound: a full-rig capture (amp, Fortin 33 and cab IR baked in) that its author @nillmtd describes as Ola Englund's own Randall Satan; it is a community capture, not Ola's release. 'My EQ' is the author's voicing (FLAT 413603 and 'My EQ + volume' 382693 are the alternatives). The Fortin is already in the capture, so SW9's drive (Solar CHUG 'Crushinator') starts off as an extra tightener, and SW8's boost is the Fortin 33 at its mildest setting. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.tone3000.com/tones/44730> · <https://www.tone3000.com/tones/1627> · <https://www.tone3000.com/tones/2090> · <https://www.tone3000.com/tones/28672> · <https://www.tone3000.com/tones/5996> · <https://olaenglundshop.com/products/randall-satan-50-nam-model>
 
@@ -414,9 +460,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Fortin 33](https://www.tone3000.com/tones/28672) — Fortin 33, 3 o'clock (capture by @elihis) | on |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Randall Satan 50, 'Modern' setting (Paul Jacovino, DI) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — Warren Huart's Marshall 4x12, V25s (Lancaster PLAP) (replaced by local file `~/Music/fcb-rig/packs/lancaster/Warren Huart Marsh v25 1.wav`) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 13%) | off |
 
-*Notes:* The same recipe from separate parts: Paul Jacovino's Randall Satan 50 (his amp, not Ola's) on its 'Modern' setting, the Fortin 33 at 3 o'clock as in the @nillmtd full rig,. SW8 adds the CHUG's lead setting as a boost. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Warren Huart's Marshall 4x12 with V25s, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the brightest and leanest of the four on this amp, 4.9 dB less below 100 Hz, 2.6 dB less at 100-250 Hz and 2.8 dB more 5-10 kHz than New Old Dude, so the Modern setting cuts instead of sitting in the low mids. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +1.9 dB, mids +1.5 dB at 900 Hz; digital delay 400 ms, -9.8 dB, feedback 0.35
+- Off at load, on a switch: digital delay 400 ms, -9.8 dB, feedback 0.35
+- Why: Dry, as before; the delay comes with the lead.
+
+*Notes:* The same recipe from separate parts: Paul Jacovino's Randall Satan 50 (his amp, not Ola's) on its 'Modern' setting, the Fortin 33 at 3 o'clock as in the @nillmtd full rig,. SW8 adds the CHUG's lead setting as a boost. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Warren Huart's Marshall 4x12 with V25s, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the brightest and leanest of the four on this amp, 4.9 dB less below 100 Hz, 2.6 dB less at 100-250 Hz and 2.8 dB more 5-10 kHz than New Old Dude, so the Modern setting cuts instead of sitting in the low mids. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.tone3000.com/tones/44730> · <https://www.tone3000.com/tones/1627> · <https://www.tone3000.com/tones/2090> · <https://www.tone3000.com/tones/28672> · <https://www.tone3000.com/tones/5996> · <https://olaenglundshop.com/products/randall-satan-50-nam-model> · <https://lancasteraudio.com>
 
@@ -436,9 +488,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'The Crushinator' (Paul Jacovino capture) | on |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Randall Satan 50, 'Low Tuned' setting (Paul Jacovino, DI) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — Cameron Webb's Bogner Uberschall 4x12 (V30), SM57 (Lancaster PLAP) (replaced by local file `~/Music/fcb-rig/packs/lancaster/Cameron Webb Ubershall [57].wav`) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 14%) | off |
 
-*Notes:* For drop tunings and extended-range guitars: Jacovino's 'Low Tuned' Satan 50 setting, tightened by the Solar CHUG (Ola's Solar Guitars pedal; Jacovino's 'Crushinator' rhythm setting) instead of the Fortin. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Cameron Webb's Bogner Uberschall 4x12 (V30s) on an SM57, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): 4.7 dB less below 100 Hz than New Old Dude with the same top end (5-10 kHz within 0.3 dB) and the most articulate low end on this amp (60-150 Hz envelope spread 19.3 dB against 18.9), so drop-tuned chugs stay tight. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +2.6 dB, mids +1.5 dB at 900 Hz; digital delay 400 ms, -9.7 dB, feedback 0.35
+- Off at load, on a switch: digital delay 400 ms, -9.7 dB, feedback 0.35
+- Why: Dry, as before; the delay comes with the lead.
+
+*Notes:* For drop tunings and extended-range guitars: Jacovino's 'Low Tuned' Satan 50 setting, tightened by the Solar CHUG (Ola's Solar Guitars pedal; Jacovino's 'Crushinator' rhythm setting) instead of the Fortin. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Cameron Webb's Bogner Uberschall 4x12 (V30s) on an SM57, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): 4.7 dB less below 100 Hz than New Old Dude with the same top end (5-10 kHz within 0.3 dB) and the most articulate low end on this amp (60-150 Hz envelope spread 19.3 dB against 18.9), so drop-tuned chugs stay tight. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.tone3000.com/tones/44730> · <https://www.tone3000.com/tones/1627> · <https://www.tone3000.com/tones/2090> · <https://www.tone3000.com/tones/28672> · <https://www.tone3000.com/tones/5996> · <https://olaenglundshop.com/products/randall-satan-50-nam-model> · <https://lancasteraudio.com>
 
@@ -458,9 +516,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'Weedaly Waaahh' (Paul Jacovino capture) | on |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Randall Satan 50, 'Lead' setting (Paul Jacovino, DI) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — Ulrich Wild's Albion 4x12, Audix D4 (Lancaster PLAP) (replaced by local file `~/Music/fcb-rig/packs/lancaster/Ulrich Wild Albion [D4].wav`) | on |
-| L5 | echo | Lead delay, 450 ms — generated 450 ms BBD-style IR (mix 12%) | off |
 
-*Notes:* Solo sound: Jacovino's 'Lead' Satan 50 setting with the CHUG on his 'Weedaly Waaahh' lead setting. SW8 adds the mild Fortin and a 450 ms echo. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Ulrich Wild's Albion 4x12 on an Audix D4, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the smoothest top of the four (5-10 kHz 3.2 dB under New Old Dude), 2 dB more 250-800 Hz midrange and the tightest low end (12.8 dB less below 100 Hz, envelope spread 20.9 dB against 19.7): a singing, mid-forward lead. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +3.2 dB, mids +1.5 dB at 900 Hz; digital delay 450 ms, -9.7 dB, feedback 0.35
+- Off at load, on a switch: digital delay 450 ms, -9.7 dB, feedback 0.35
+- Why: Dry at load, as before; the delay comes with the lead.
+
+*Notes:* Solo sound: Jacovino's 'Lead' Satan 50 setting with the CHUG on his 'Weedaly Waaahh' lead setting. SW8 adds the mild Fortin and a 450 ms echo. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's "file" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Ulrich Wild's Albion 4x12 on an Audix D4, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the smoothest top of the four (5-10 kHz 3.2 dB under New Old Dude), 2 dB more 250-800 Hz midrange and the tightest low end (12.8 dB less below 100 Hz, envelope spread 20.9 dB against 19.7): a singing, mid-forward lead. Without the file, check fails with its path: delete the cab's "file" field to fall back to New Old Dude (tone 5996). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.tone3000.com/tones/44730> · <https://www.tone3000.com/tones/1627> · <https://www.tone3000.com/tones/2090> · <https://www.tone3000.com/tones/28672> · <https://www.tone3000.com/tones/5996> · <https://olaenglundshop.com/products/randall-satan-50-nam-model> · <https://lancasteraudio.com>
 
@@ -480,20 +544,25 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Paul Jacovino - Solar Guitars CHUG Pedal](https://www.tone3000.com/tones/2090) — Solar CHUG, 'The Crushinator' (Paul Jacovino capture) | off |
 | L3 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Stormblade A2 (Spectre Media Group / Glenn Fricker) (replaced by local file `~/Music/fcb-rig/packs/spectre/Stormblade A2.nam`) | on |
 | L4 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — SMG UK V30 4x12, SM57 (Spectre Media Group) (replaced by local file `~/Music/fcb-rig/packs/spectre/01 SMG_UK_V30 57_dc.wav`) | on |
-| L5 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 12%) | off |
 | R1 | amp | [Paul Jacovino - Randall Satan 50](https://www.tone3000.com/tones/1627) — Stormblade A2 (Spectre Media Group / Glenn Fricker) (replaced by local file `~/Music/fcb-rig/packs/spectre/Stormblade A2.nam`) | on |
 | R2 | cab | [New Old Dude IR](https://www.tone3000.com/tones/5996) — SMG UK V30 4x12, MD 440 (Spectre Media Group) (replaced by local file `~/Music/fcb-rig/packs/spectre/02 SMG_UK_V30 440_dc.wav`) | on |
-| R3 | echo | Lead delay, 400 ms — generated 400 ms BBD-style IR (mix 12%) | off |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* Spectre Media Group / Glenn Fricker, free Stormblade A2 (spectremedia.kit.com): the A2 model and its two UK V30 cab IRs, as local files in ~/Music/fcb-rig/packs/spectre/ (no license text, so personal use only and never committed; rigs/README.md, Local files). Dual rig: the same Stormblade capture on both sides, the SM57 IR hard left and the MD 440 IR hard right, Align on with no wobble, so the two mics read as two takes. On the DI bench the dual rig kept the single SM57 chain's low-end articulation (60-150 Hz envelope spread 22.0 dB against 22.2) and added body (40-100 Hz −19.6 dB against −23.2) and width, so it stays dual (experiments D18). The left (SM57) side came out 3.4 dB under the right untrimmed, hence the uneven out_db.The split is after slot 2, so SW8 (Fortin 33) and SW9 (Solar CHUG) feed both sides, as on the Satan Wall this replaced (rigs/archive/17-satan-wall.json). Echo off. Without the pack files, check fails with their paths: delete the "file" fields to fall back to the catalog Satan 50 Modern (tone 1627) and the Res New Old Dude IR (tone 5996).
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: dry
+- LEAD (SW8): level +2.6 dB, mids +1.5 dB at 900 Hz; digital delay 400 ms, -9.8 dB, feedback 0.35
+- Off at load, on a switch: digital delay 400 ms, -9.8 dB, feedback 0.35
+- Why: Two mics on one cab at the same instant; the delay comes with the lead.
+
+*Notes:* Spectre Media Group / Glenn Fricker, free Stormblade A2 (spectremedia.kit.com): the A2 model and its two UK V30 cab IRs, as local files in ~/Music/fcb-rig/packs/spectre/ (no license text, so personal use only and never committed; rigs/README.md, Local files). Dual rig: the same Stormblade capture on both sides, the SM57 IR hard left and the MD 440 IR hard right, Align on with no wobble, so the two mics read as two takes. On the DI bench the dual rig kept the single SM57 chain's low-end articulation (60-150 Hz envelope spread 22.0 dB against 22.2) and added body (40-100 Hz −19.6 dB against −23.2) and width, so it stays dual (experiments D18). The left (SM57) side came out 3.4 dB under the right untrimmed, hence the uneven out_db.The split is after slot 2, so SW8 (Fortin 33) and SW9 (Solar CHUG) feed both sides, as on the Satan Wall this replaced (rigs/archive/17-satan-wall.json). Echo off. Without the pack files, check fails with their paths: delete the "file" fields to fall back to the catalog Satan 50 Modern (tone 1627) and the Res New Old Dude IR (tone 5996). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://spectremedia.kit.com/55316a8f96> · <https://www.tone3000.com/tones/1627> · <https://www.tone3000.com/tones/5996> · <https://www.tone3000.com/tones/2090> · <https://www.tone3000.com/tones/28672>
 
 ## Is This Love
 
-**PC 18** · dual-rig stereo — Is This Love: Whitesnake, Whitesnake (1987; Sykes' guitars finished with Mike Stone in London 1986, mixed by Keith Olsen in LA), ~92 BPM, A: the chorused clean arpeggios
+**PC 18** — Is This Love: Whitesnake, Whitesnake (1987; Sykes' guitars finished with Mike Stone in London 1986, mixed by Keith Olsen in LA), ~92 BPM, A: the chorused clean arpeggios
 
 *Original rig:* John Sykes on a 1961 Fender Stratocaster, which he used in the studio for clean tones and which is named for this song. Forum accounts (not first-hand) describe two Mesa/Boogie Mark III (Coliseum) heads, the signal split: one side dry to one stack, the other through a Lexicon PCM41 with a very short delay into the second, for 'a slight bit of chorusing'; Sykes' wide finger vibrato adds the rest. The same thread says he also used a Roland JC-120 for some cleans, and a Rig-Talk post says Olsen recorded him on a JCM800 combo (hearsay)
 
@@ -506,16 +575,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Mesa Boogie Mark III Red Stripe 1987 (My gig tones A2)](https://www.tone3000.com/tones/74009) — Mesa/Boogie Mark III Red Stripe ('87), clean channel, DI out (stack 1) | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 1 in off cap | on |
-| L5 | echo | Dotted-eighth delay 489 ms (92 BPM) + 480L hall — generated 489 ms BBD-style IR (mix 9%) | on |
-| R1 | amp | [Mesa Boogie Mark III Red Stripe 1987 (My gig tones A2)](https://www.tone3000.com/tones/74009) — Mesa/Boogie Mark III Red Stripe ('87), clean channel, DI out (stack 2, after the PCM41) | on |
-| R2 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 1 in off cap | on |
-| R3 | echo | Dotted-eighth delay 489 ms (92 BPM) + 480L hall — generated 489 ms BBD-style IR (mix 9%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.6 Hz, 5.0 ms, 50% wet — Estimate: no settings are documented. Slow and medium-deep, half wet, for the 'chorus-drenched' arpeggios; the PCM41 split-stack is the documented mechanism.
+- Rhythm: ce1 0.6 Hz, depth 0.5, mix 0.5; digital delay 489 ms, -11.9 dB, feedback 0.25; reverb -12.1 dB
+- LEAD (SW8): level +2.1 dB, mids +1.5 dB at 900 Hz; ce1 0.6 Hz, depth 0.5, mix 0.5; digital delay 489 ms, -11.9 dB, feedback 0.25; reverb -12.1 dB
+- Why: The split stacks, one dry and one through a short modulated delay (reported): one amp with a stereo chorus (`ce1`) for that, on at load. `jc120`, dry left and modulated right, cancels 12 dB at 100 Hz in mono (D121).
 
-*Notes:* The split stack as a dual rig: the same Mesa Mark III clean channel (a 1987 Red Stripe through its DI out; the record's Coliseum heads are not in the catalog) and a Mesa 4x12 V30 SM57 IR, hard left and right, with Align wobble 0.35 for the PCM41's short modulated delay on one side. The chorus itself is the DAW chorus on SW7 (0.6 Hz / 5 ms / 50 %, an estimate). Strat pre-EQ (humbucker -> single coil) into the capture; play the neck or neck+middle pickup. The echo is ON: 489 ms (dotted eighth at 92 BPM; 1/4 would be 652 ms), feedback 0.25, low mix, with a 480L Large Hall in the same block (SW9 switches both); all estimates. SW8 BOOST = TS9 clean push (not on the record). Amp conflict: Mesa clean vs JC-120 vs JCM800 is unresolved; this follows the only account of the mechanism. Levels: tone.csv out_db 7.2 dB puts it at -16.0 LUFS, peak -1.9 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed.
+*Notes:* The split stack as a dual rig: the same Mesa Mark III clean channel (a 1987 Red Stripe through its DI out; the record's Coliseum heads are not in the catalog) and a Mesa 4x12 V30 SM57 IR, hard left and right, with Align wobble 0.35 for the PCM41's short modulated delay on one side. The chorus itself is the DAW chorus on SW7 (0.6 Hz / 5 ms / 50 %, an estimate). Strat pre-EQ (humbucker -> single coil) into the capture; play the neck or neck+middle pickup. The echo is ON: 489 ms (dotted eighth at 92 BPM; 1/4 would be 652 ms), feedback 0.25, low mix, with a 480L Large Hall in the same block (SW9 switches both); all estimates. SW8 BOOST = TS9 clean push (not on the record). Amp conflict: Mesa clean vs JC-120 vs JCM800 is unresolved; this follows the only account of the mechanism. Levels: tone.csv out_db 7.2 dB puts it at -16.0 LUFS, peak -1.9 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://mixdownmag.com.au/features/gear-rundown-john-sykes/> · <https://en.wikipedia.org/wiki/Whitesnake_(album)> · <https://en.wikipedia.org/wiki/Is_This_Love_(Whitesnake_song)> · <https://forum.seymourduncan.com/threads/john-sykes-tone-mesa-or-marshall.326201> · <https://www.rig-talk.com/forum/threads/john-sykes-isolated-guitar-only-still-of-the-night-whitesnake.313986/> · <https://songbpm.com/@whitesnake/is-this-love> · <https://www.tone3000.com/tones/74009> · <https://www.tone3000.com/tones/45023>
 
@@ -534,17 +601,20 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Roland Jazz Chorus](https://www.tone3000.com/tones/127) — Roland JC-120, channel 1 high input (DI) | on |
 | L4 | cab | [JC120 Cab Impulses](https://www.tone3000.com/tones/1644) — Roland JC-120 2x12, C414 cap edge close | on |
-| L5 | echo | Quarter-triplet delay 357 ms (112 BPM shuffle) + 480L plate — generated 357 ms BBD-style IR (mix 15%) | on |
 
-*Chorus (DAW, SW7 in the 80s banks):* 1.0 Hz, 3.0 ms, 50% wet — Estimate of a Boss CE-2 at rate ~9-10 o'clock and depth ~noon (the CE-2 mixes 50/50); the CE-2 is on Orzabal's board, not documented on this song.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Amp = Tim R's JC-120 channel 1 high input as a DI (a different JC capture from Every Breath You Take) into Tim R's JC-120 cab IR, following the Cornish board's 'possibly a JC-120'; the amp is the least certain part. Strat pre-EQ (humbucker -> single coil): use the in-between positions. The chorus is the DAW chorus on SW7 (1.0 Hz / 3 ms / 50 %, a CE-2 estimate). The echo is ON: 357 ms (a quarter-note triplet at 112 BPM, which sits with the shuffle; 1/4 = 536 ms), feedback 0.2, low mix, with a 480L Large Plate in the same block; all estimates. Can't match: the CS-2 compression (no compressor block; the DAW compressor stays bypassed), drop-D on one string, the synth-led mix. SW8 BOOST = TS9 clean push (not on the record). Levels: tone.csv out_db 9.8 dB puts it at -16.1 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed.
+- Rhythm: ce1 1 Hz, depth 0.5, mix 0.5; digital delay 357 ms, -12.6 dB, feedback 0.2; reverb -13 dB
+- LEAD (SW8): level +3.2 dB, mids +1.5 dB at 900 Hz; ce1 1 Hz, depth 0.5, mix 0.5; digital delay 357 ms, -12.6 dB, feedback 0.2; reverb -13 dB
+- Why: A Boss chorus (inferred: `ce1`) on at load, no spread. The JC-120's own mode cancels 13 dB at 100 Hz in mono (D121).
+
+*Notes:* Amp = Tim R's JC-120 channel 1 high input as a DI (a different JC capture from Every Breath You Take) into Tim R's JC-120 cab IR, following the Cornish board's 'possibly a JC-120'; the amp is the least certain part. Strat pre-EQ (humbucker -> single coil): use the in-between positions. The chorus is the DAW chorus on SW7 (1.0 Hz / 3 ms / 50 %, a CE-2 estimate). The echo is ON: 357 ms (a quarter-note triplet at 112 BPM, which sits with the shuffle; 1/4 = 536 ms), feedback 0.2, low mix, with a 480L Large Plate in the same block; all estimates. Can't match: the CS-2 compression (no compressor block; the DAW compressor stays bypassed), drop-D on one string, the synth-led mix. SW8 BOOST = TS9 clean push (not on the record). Levels: tone.csv out_db 9.8 dB puts it at -16.1 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.guitarplayer.com/players/behind-everybody-wants-to-rule-the-world> · <https://songexploder.net/wp-content/uploads/2025/05/Song-Exploder-Tears-For-Fears-Transcript.pdf> · <https://www.mixonline.com/recording/classic-tracks-tears-fears-everybody-wants-rule-world-365857> · <https://equipboard.com/pros/roland-orzabal> · <https://songbpm.com/@tears-for-fears/everybody-wants-to-rule-the-world> · <https://www.tone3000.com/tones/127> · <https://www.tone3000.com/tones/1644>
 
 ## Every Breath You Take
 
-**PC 20** · dual-rig stereo — Every Breath You Take: The Police, Synchronicity (1983, AIR Montserrat, prod. Hugh Padgham and the Police), ~117 BPM, C#/Db major
+**PC 20** — Every Breath You Take: The Police, Synchronicity (1983, AIR Montserrat, prod. Hugh Padgham and the Police), ~117 BPM, C#/Db major
 
 *Original rig:* Andy Summers' modded Telecaster (his '61/'63 Tele with a Gibson PAF humbucker in the neck, stock bridge pickup, phase switch and an onboard preamp), which his site lists for this song, into a Roland JC-120 with its stereo chorus. Padgham close-miked each 12-inch speaker with an SM57, one speaker straight and one detuned by the chorus, and panned the two mics hard left and right; sometimes the part was doubled with the sides swapped. A Fender Twin Reverb supplied straighter, sharper parts. The arpeggio was one take; no guitar delay is documented (Padgham's 300 ms delay was on the hi-hat)
 
@@ -556,17 +626,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Roland JC 120B Jazz Chorus](https://www.tone3000.com/tones/10912) — Roland JC-120B, normal channel, Bright On, SM57 (speaker 1) | on |
-| L5 | echo | Dotted-eighth delay 385 ms (117 BPM, not on the record) — generated 385 ms BBD-style IR (mix 13%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (room estimate) (mix 12%) | on |
-| R1 | amp | [Roland JC 120B Jazz Chorus](https://www.tone3000.com/tones/10912) — Roland JC-120B, normal channel, Bright On, SM57 (speaker 2) | on |
-| R3 | echo | Dotted-eighth delay 385 ms (117 BPM, not on the record) — generated 385 ms BBD-style IR (mix 13%) | off |
-| R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (room estimate) (mix 12%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.5 Hz, 3.0 ms, 50% wet — Estimate of the JC-120's fixed chorus (no knob settings are documented): slow and shallow, half wet, the two sides 180 degrees apart like the amp's straight and detuned speakers.
+- Rhythm: jc120 0.5 Hz, depth 0.5, mix 1; reverb -13.8 dB
+- LEAD (SW8): level +2.5 dB, mids +1.5 dB at 900 Hz; jc120 0.5 Hz, depth 0.5, mix 1; reverb -13.8 dB
+- Off at load, on a switch: digital delay 385 ms, -9.4 dB, feedback 0.25
+- Why: One JC-120 speaker straight, one chorused, hard left and right (documented, Mix): exactly this mode, on at load. No guitar delay on the record.
 
-*Notes:* The documented two-mic JC-120 as a dual rig: the same capture (Roland JC-120B normal channel, Bright On, SM57; the session used SM57s) hard left and right. The JC's chorus is the DAW chorus on SW7 (LSP, 0.5 Hz / 3 ms / 50 %, an estimate): ours modulates both sides in antiphase, the amp left one speaker dry. Spread off, so the width comes from the two sides and the chorus. SW8 BOOST = TS9 clean push (not on the record); SW9 DELAY = 385 ms (dotted eighth at 117 BPM), off: no guitar delay on the record. A short 480L plate (an estimate; the room is undocumented). No pre-EQ: the capture's guitar is unknown and Summers' neck humbucker is not a single coil. Levels: tone.csv out_db -1 dB puts it at -15.7 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Voicing humbucker: which of Summers' two pickups is on the record is undocumented. The record sounds in Ab major, a half step under A shapes in standard, but its tuning method is disputed, so it carries no eb tag (experiments D29).
+*Notes:* The documented two-mic JC-120 as a dual rig: the same capture (Roland JC-120B normal channel, Bright On, SM57; the session used SM57s) hard left and right. The JC's chorus is the DAW chorus on SW7 (LSP, 0.5 Hz / 3 ms / 50 %, an estimate): ours modulates both sides in antiphase, the amp left one speaker dry. Spread off, so the width comes from the two sides and the chorus. SW8 BOOST = TS9 clean push (not on the record); SW9 DELAY = 385 ms (dotted eighth at 117 BPM), off: no guitar delay on the record. A short 480L plate (an estimate; the room is undocumented). No pre-EQ: the capture's guitar is unknown and Summers' neck humbucker is not a single coil. Levels: tone.csv out_db -1 dB puts it at -15.7 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Voicing humbucker: which of Summers' two pickups is on the record is undocumented. The record sounds in Ab major, a half step under A shapes in standard, but its tuning method is disputed, so it carries no eb tag (experiments D29). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.mixonline.com/recording/polices-every-breath-you-take-365310> · <https://andysummers.com/news/fender-guitar/> · <https://guitarworld.com/features/andy-summers-modded-fender-telecaster> · <https://www.eonmusic.co.uk/news/andy-summers-says-every-breath-you-take-was-crap-until-i-played-on-it> · <https://songbpm.com/@the-police/every-breath-you-take> · <https://www.tone3000.com/tones/10912>
 
@@ -584,11 +652,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [MXR X100 Rockman [Hyper Accuracy+]](https://www.tone3000.com/tones/30352) — MXR X100 Rockman, Clean 1 half (Rock-Box stand-in) | on |
-| L5 | echo | Dotted-eighth delay 421 ms (107 BPM) + 480L plate — generated 421 ms BBD-style IR (mix 16%) | on |
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.8 Hz, 3.0 ms, 40% wet — Estimate: the Rock-Box had a chorus button but its settings are undocumented (and the CE-2 claim is weak), so a light, slightly quicker shimmer than the JC-120, 40 % wet.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Amp = Slammin MXR/Rockman X100, Clean 1 at half input (cab-simulated, so the cab slot is empty), standing in for the Rock-Box. Voicing single-coil (Savage's Telecaster) as pre-model EQ since experiments D29; it replaced the post-capture tone.csv curve. The echo is ON: 421 ms (dotted eighth at 107 BPM), low mix, with a 480L Large Plate in the same block (SW9 DELAY switches both). The chorus is the DAW chorus on SW7 (0.8 Hz / 3 ms / 40 %, an estimate). Spread wobble 0.15 for width and Align wobble 0.25 for the stacked parts. SW8 BOOST = TS9 clean push (not on the record). Research: the 80s-tones.md shortlist, section F (captures and model ids checked with `tone3000.py models`). Levels: tone.csv out_db -11.3 dB puts it at -16.1 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed.
+- Rhythm: ce2 0.8 Hz, depth 0.5, mix 0.4; digital delay 421 ms, -11.9 dB, feedback 0.25; reverb -12.2 dB
+- LEAD (SW8): level +0.9 dB, mids +1.5 dB at 900 Hz; ce2 0.8 Hz, depth 0.5, mix 0.4; digital delay 421 ms, -11.9 dB, feedback 0.25; reverb -12.2 dB
+- Why: The Rockman's stereo chorus with its echo (documented for the unit): one modulator instead of three.
+
+*Notes:* Amp = Slammin MXR/Rockman X100, Clean 1 at half input (cab-simulated, so the cab slot is empty), standing in for the Rock-Box. Voicing single-coil (Savage's Telecaster) as pre-model EQ since experiments D29; it replaced the post-capture tone.csv curve. The echo is ON: 421 ms (dotted eighth at 107 BPM), low mix, with a 480L Large Plate in the same block (SW9 DELAY switches both). The chorus is the DAW chorus on SW7 (0.8 Hz / 3 ms / 40 %, an estimate). Spread wobble 0.15 for width and Align wobble 0.25 for the stacked parts. SW8 BOOST = TS9 clean push (not on the record). Research: the 80s-tones.md shortlist, section F (captures and model ids checked with `tone3000.py models`). Levels: tone.csv out_db -11.3 dB puts it at -16.1 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.musicradar.com/artists/they-were-far-superior-guitar-players-to-me-i-could-never-play-lead-to-save-my-life-but-one-thing-im-quite-good-at-is-playing-with-a-certain-feel-def-leppard-bassist-rick-savage-reveals-80-percent-of-hysterias-jangle-guitars-were-him-all-along> · <https://en.wikipedia.org/wiki/Hysteria_(Def_Leppard_song)> · <https://steveclarkguitar.com/articles-interviews/the-hysteria-album-sound/> · <https://equipboard.com/albums/def-leppard-hysteria> · <https://songbpm.com/@def-leppard/hysteria> · <https://www.tone3000.com/tones/30352>
 
@@ -607,12 +678,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [1973 Fender Twin Reverb](https://www.tone3000.com/tones/88227) — '73 Fender Twin Reverb, vibrato channel V2 T5 M5 B5 (DI) | on |
 | L4 | cab | [1971 Fender Twin Reverb Oxford 12T6-10](https://www.tone3000.com/tones/6046) — '71 Fender Twin Reverb 2x12 Oxford 12T6, SM57 cap edge | on |
-| L5 | echo | Dotted-eighth delay 433 ms (104 BPM, not on the record) — generated 433 ms BBD-style IR (mix 12%) | off |
-| L6 | ambience | [Fender Twin Stereo Spring Reverb](https://www.tone3000.com/tones/1732) — Fender Twin spring reverb (mix 7%) | on |
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.7 Hz, 2.0 ms, 30% wet — The record is essentially dry; no chorus is documented on this song. SW7 adds a faint CE-1-like shimmer (estimate) for the layered Tele + Rickenbacker feel.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Picked as bank 2's fifth song for contrast: a bright, dry Fender Twin Reverb clean (vibrato channel, the one Marr names) with spring reverb, where the other four are chorus or Rockman cleans. Amp = a '73 Twin Reverb vibrato channel at V2 T5 M5 B5 through a load box (DI) into a '71 Twin 2x12 Oxford 12T6 SM57 IR; the Twin's own stereo spring reverb is always on. Tele pre-EQ (humbucker -> single coil): play the bridge pickup. Align wobble 0.1 for the Tele + Ric layering. No echo on the record: SW9 DELAY = 433 ms (dotted eighth at 104 BPM), off. SW8 BOOST = TS9 clean push (not on the record). Can't match: the Twin's tremolo (knife part only), the Rickenbacker chime, the backwards guitar, the tune-up to F# (a whole step: opt-in tone.csv pitch_st 2, adds 11-31 ms latency). Levels: tone.csv out_db 11 dB puts it at -16.2 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed.
+- Rhythm: double side 21 ms -8 dB; ce1 0.7 Hz, depth 0.3, mix 0.25; reverb -12.1 dB
+- LEAD (SW8): level +3.6 dB, mids +1.5 dB at 900 Hz; ce1 0.7 Hz, depth 0.3, mix 0.25; reverb -12.1 dB
+- Off at load, on a switch: digital delay 433 ms, -9.9 dB, feedback 0.15
+- Why: Many layers (reported) and a CE-1 (inferred): a quiet double, a very light chorus, the Twin's spring in stereo.
+
+*Notes:* Picked as bank 2's fifth song for contrast: a bright, dry Fender Twin Reverb clean (vibrato channel, the one Marr names) with spring reverb, where the other four are chorus or Rockman cleans. Amp = a '73 Twin Reverb vibrato channel at V2 T5 M5 B5 through a load box (DI) into a '71 Twin 2x12 Oxford 12T6 SM57 IR; the Twin's own stereo spring reverb is always on. Tele pre-EQ (humbucker -> single coil): play the bridge pickup. Align wobble 0.1 for the Tele + Ric layering. No echo on the record: SW9 DELAY = 433 ms (dotted eighth at 104 BPM), off. SW8 BOOST = TS9 clean push (not on the record). Can't match: the Twin's tremolo (knife part only), the Rickenbacker chime, the backwards guitar, the tune-up to F# (a whole step: opt-in tone.csv pitch_st 2, adds 11-31 ms latency). Levels: tone.csv out_db 11 dB puts it at -16.2 LUFS, peak -1.0 dBFS on the DI bench, simulated offline with rigsim --exact (experiments D20; cleans sit at -16, 2 dB under the -14 heavies, so pick peaks stay under the limiter). The DAW chorus is not in the simulation; at rest it is bypassed. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/This_Charming_Man> · <https://www.groundguitar.com/johnny-marr/> · <https://mixdownmag.com.au/features/rig-rundown-the-smiths-morrisey-johnny-marr/> · <https://songbpm.com/@the-smiths/this-charming-man> · <https://www.tone3000.com/tones/88227> · <https://www.tone3000.com/tones/6046> · <https://www.tone3000.com/tones/1732>
 
@@ -631,10 +705,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (on: sustain for the held bends, not documented) | on |
 | L3 | amp | [1971 Fender Twin Reverb](https://www.tone3000.com/tones/6106) — 1971 Fender Twin Reverb, cranked, Normal V10 T7 M7 B4 (Perry: 'a Fender Twin'; amp undocumented) | on |
 | L4 | cab | [1971 Fender Twin Reverb Oxford 12T6-10](https://www.tone3000.com/tones/6046) — 1971 Twin Reverb 2x12 Oxford 12T6-10, SM57 cap edge | on |
-| L5 | echo | Tape delay 500 ms (quarter note at 120 BPM, on) — generated 500 ms BBD-style IR (mix 13%) | on |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (Fantasy Studios EMT plate stand-in) (mix 15%) | on |
 
-*Notes:* APPROXIMATION: the Escape amp is undocumented (no interview, Mix piece or rig rundown names it; only the guitar is on the record). Built on the one amp anybody named for this solo, Perry's Fender Twin: a 1971 Silverface Twin Reverb (period-correct) captured cranked, normal channel V10 T7 M7 B4, into the same Twin's own 2x12 Oxford 12T6-10 speakers on an SM57 at the cap edge (the SM57 is on Elson's list). Voicing p90: the Les Paul Pro Deluxe shipped with P-90s, and a bridge humbucker by Escape rests on one forum post (experiments D29). The cranked Twin plus that pickup gives the smooth, compressed sustain Schon credits to the guitar; there is no documented compressor, and a NAM capture can't model a compressor's timing, so none is added. SW8 BOOST is ON at load: a TS9 clean push (D0 L10) into the cranked Twin for the singing sustain of the held bends (not documented; on the offline bench it lowers the crest factor from 15.0 to 13.0 dB, i.e. more compression); stomp it off for a cleaner, rawer Twin. SW9 DELAY is ON at load: 500 ms (a quarter note at the published 120 BPM), feedback 0.3, cutoff 4500 Hz (Fantasy's tape delay, darker repeats), mix 0.2; 375 ms is the dotted-eighth alternative. 480L Large Plate at 25% stands in for Fantasy's EMT plates. Disputed or missing: a wah 'slightly open' (forum hearsay; SW6 + EXP A parks the DAW wah), the 'little Roland amp' reading, whether the bridge P-90 had been swapped for a humbucker by 1981, the double-tracked lead (mono preset). Levelled offline with rigsim --exact to -14 LUFS.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: tape delay 500 ms, -9.6 dB, feedback 0.3; reverb -10.5 dB
+- LEAD (SW8): level +2.2 dB, mids +1.5 dB at 900 Hz; tape delay 500 ms, -9.6 dB, feedback 0.3; reverb -10.5 dB
+- Why: Tape and an EMT (reported): ducked tape repeats, the plate a little louder (judgment). SW8 lifts it over the band.
+
+*Notes:* APPROXIMATION: the Escape amp is undocumented (no interview, Mix piece or rig rundown names it; only the guitar is on the record). Built on the one amp anybody named for this solo, Perry's Fender Twin: a 1971 Silverface Twin Reverb (period-correct) captured cranked, normal channel V10 T7 M7 B4, into the same Twin's own 2x12 Oxford 12T6-10 speakers on an SM57 at the cap edge (the SM57 is on Elson's list). Voicing p90: the Les Paul Pro Deluxe shipped with P-90s, and a bridge humbucker by Escape rests on one forum post (experiments D29). The cranked Twin plus that pickup gives the smooth, compressed sustain Schon credits to the guitar; there is no documented compressor, and a NAM capture can't model a compressor's timing, so none is added. SW8 BOOST is ON at load: a TS9 clean push (D0 L10) into the cranked Twin for the singing sustain of the held bends (not documented; on the offline bench it lowers the crest factor from 15.0 to 13.0 dB, i.e. more compression); stomp it off for a cleaner, rawer Twin. SW9 DELAY is ON at load: 500 ms (a quarter note at the published 120 BPM), feedback 0.3, cutoff 4500 Hz (Fantasy's tape delay, darker repeats), mix 0.2; 375 ms is the dotted-eighth alternative. 480L Large Plate at 25% stands in for Fantasy's EMT plates. Disputed or missing: a wah 'slightly open' (forum hearsay; SW6 + EXP A parks the DAW wah), the 'little Roland amp' reading, whether the bridge P-90 had been swapped for a humbucker by 1981, the double-tracked lead (mono preset). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.guitarplayer.com/players/neal-schon-on-finding-his-voice-as-an-guitar-instrumentalist-learning-groove-with-santana-and-recording-without-an-amplifier> · <https://loudersound.com/news/neal-schons-dont-stop-believin-guitar-goes-up-for-auction> · <https://intelligentcollector.com/the-neal-schon-collection/> · <https://guitar.com/news/gear-news/guitar-used-record-dont-stop-believin-is-going-up-for-auction/> · <https://ultimateclassicrock.com/steve-perry-neal-schon-guitar-solo/> · <https://www.mixonline.com/?p=17343> · <https://en.wikipedia.org/wiki/Who%27s_Crying_Now> · <https://www.rig-talk.com/forum/threads/tone-in-journeys-whos-crying-now-solo.163458/> · <https://www.bonedo.de/artikel/einzelansicht/die-besten-gitarren-soli-journey-dont-stop-believin-workshop.html> · <https://www.musicnotes.com/sheetmusic/journey/whos-crying-now/MN0100435> · <https://www.tone3000.com/tones/6106> · <https://www.tone3000.com/tones/6046>
 
@@ -653,10 +731,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959 BRBS SIR #36 Slash [Standard]](https://www.tone3000.com/tones/6379) — Marshall 1959 Super Lead, S.I.R. #36 mod (Slash's Appetite amp), MV3 Slash | on |
 | L4 | cab | [Marshall 1960BV V30 and G12T75](https://www.tone3000.com/tones/51086) — Marshall 1960BV 4x12 Vintage 30, SM57 | on |
-| L5 | echo | SRV-2000 delay 318 ms (Welcome to the Jungle intro) — generated 318 ms BBD-style IR (mix 15%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Plate (mix 14%) | on |
 
-*Notes:* The exact documented amp: Slammin's capture of a real 1959 Super Lead modded to the SIR #36 'Appetite' spec, MV3 mid-gain Slash setting (418836, the HG version, is the hotter alternative for the solos). Cab: 1960BV Vintage 30 SM57, following Guitar World's V30 estimate (no mics are documented; Greenback 75087/656904 if V30 sounds too modern). Guitar World's knob settings (Presence 8, Bass 5, Middle 8.5, Treble 7, Vol 1 at 10) are by-ear estimates, not session notes. SW8 BOOST = TS9 clean push for the solos (not on the record). SW9 DELAY = the documented WTTJ intro SRV-2000 setting (318 ms, fb 0.3, mix 0.33, digital-bright repeats); no Sweet Child delay is documented. 480L Large Plate at 10% for air. The record is in Eb (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. The Sweet Child solo's wah is SW6 + EXP A (the DAW wah); Izzy's doubled rhythm isn't modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: reverb -13.1 dB
+- LEAD (SW8): level +2.7 dB, mids +1.5 dB at 900 Hz; reverb -13.1 dB
+- Off at load, on a switch: digital delay 318 ms, -9.6 dB, feedback 0.3; ce2 0.7 Hz, depth 0.5, mix 0.35
+- Why: SW7 is the verse's light chorus (reported); the 318 ms delay is Jungle's intro only (documented), so the lead leaves it off.
+
+*Notes:* The exact documented amp: Slammin's capture of a real 1959 Super Lead modded to the SIR #36 'Appetite' spec, MV3 mid-gain Slash setting (418836, the HG version, is the hotter alternative for the solos). Cab: 1960BV Vintage 30 SM57, following Guitar World's V30 estimate (no mics are documented; Greenback 75087/656904 if V30 sounds too modern). Guitar World's knob settings (Presence 8, Bass 5, Middle 8.5, Treble 7, Vol 1 at 10) are by-ear estimates, not session notes. SW8 BOOST = TS9 clean push for the solos (not on the record). SW9 DELAY = the documented WTTJ intro SRV-2000 setting (318 ms, fb 0.3, mix 0.33, digital-bright repeats); no Sweet Child delay is documented. 480L Large Plate at 10% for air. The record is in Eb (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. The Sweet Child solo's wah is SW6 + EXP A (the DAW wah); Izzy's doubled rhythm isn't modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://guitar.com/features/opinion-analysis/slash-guitar-gear-myths/> · <https://www.guitarplayer.com/news/mike-clink-slash-les-paul-cool-again> · <https://tonymckenzie.com/afd100_history.htm> · <https://www.promusic.news/guitars/the-secrets-behind-slashs-guitar-sound-on-gnrs-welcome-to-the-jungle> · <https://www.slashparadise.com/discography/albums-guns-n-roses-1987-appetite-for-destruction.php> · <https://www.rollingstone.com/feature/guns-n-roses-appetite-for-destruction-filthy-sexy-cool-58921/3> · <https://songbpm.com/@guns-n-roses/sweet-child-o-mine> · <https://songbpm.com/@guns-n-roses/welcome-to-the-jungle> · <https://www.tone3000.com/tones/6379>
 
@@ -676,16 +759,21 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [MXR Distortion+](https://www.tone3000.com/tones/57603) — MXR Distortion+ O-10 D-4 + MXR 10-band EQ curve | on |
 | L3 | amp | [Marshall 1959RR Randy Rhoads Signature MKII Super Lead](https://www.tone3000.com/tones/43380) — Marshall 1959RR Randy Rhoads Super Lead, CH1 gain at noon | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 (for the Altec 417-8H cabs) | on |
-| L5 | echo | Solo delay 380 ms (the AMS short delay) — generated 380 ms BBD-style IR (mix 13%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Ridge Farm stone room) (mix 11%) | on |
 
-*Notes:* Amp: Marshall's 1959RR Randy Rhoads reissue, channel 1 gain at noon (GW's Vol I ~6; the Distortion+ supplies the rest). Drive (always on): the MXR Distortion+ capture at exactly GW's Output 10 / Distortion 4, with the 10-band EQ curve mapped onto its six-band eq [2, 5, 7, 4, -1, 1] (100/250/650/1600/3500/8k, scaled ~0.7 to stay safe). GW's knob and EQ settings are by-ear estimates (Tonal Recall), not session notes. Cab: Greenback 1960TV SM57; no Altec 417-8H IR exists in the catalog. SW8 BOOST = TS9 clean push (not on the record: the 80s banks keep a boost on every preset). SW9 DELAY = a 380 ms short solo delay (Owsinski: the solo has only a short AMS delay on the right). 480L Large Wood Room at 15% for the Ridge Farm stone room. Can't match: the AMS detune and the triple-tracked solos (mono preset). Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: double side 20 ms -4 dB; reverb -12.4 dB
+- LEAD (SW8): level +2.2 dB, mids +1.5 dB at 900 Hz; digital delay 120 ms, -10 dB, feedback 0; reverb -12.4 dB
+- Off at load, on a switch: digital delay 120 ms, -10 dB, feedback 0; flanger 0.25 Hz, depth 0.6, mix 0.25
+- Why: Two takes left and right, a short AMS delay on the solo's right, a light flange (reported): the 380 ms delay was wrong. 120 ms is judgment; the source says only 'short'.
+
+*Notes:* Amp: Marshall's 1959RR Randy Rhoads reissue, channel 1 gain at noon (GW's Vol I ~6; the Distortion+ supplies the rest). Drive (always on): the MXR Distortion+ capture at exactly GW's Output 10 / Distortion 4, with the 10-band EQ curve mapped onto its six-band eq [2, 5, 7, 4, -1, 1] (100/250/650/1600/3500/8k, scaled ~0.7 to stay safe). GW's knob and EQ settings are by-ear estimates (Tonal Recall), not session notes. Cab: Greenback 1960TV SM57; no Altec 417-8H IR exists in the catalog. SW8 BOOST = TS9 clean push (not on the record: the 80s banks keep a boost on every preset). SW9 DELAY = a 380 ms short solo delay (Owsinski: the solo has only a short AMS delay on the right). 480L Large Wood Room at 15% for the Ridge Farm stone room. Can't match: the AMS detune and the triple-tracked solos (mono preset). Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://guitar.com/features/artist-rigs/gear-used-by-randy-rhoads-blizzard-of-ozz-ozzy-osbourne> · <https://www.guitarworld.com/features/randy-rhoads-crazy-train-tone-secrets> · <https://www.ultimaterhoads.com/viewtopic.php?t=26551> · <https://bobbyowsinskiblog.com/ozzy-osbourne-crazy-train-isolated-guitar/> · <https://songbpm.com/@ozzy-osbourne/crazy-train> · <https://www.tone3000.com/tones/43380> · <https://www.tone3000.com/tones/57603>
 
 ## Master of Puppets
 
-**PC 26** · dual-rig stereo — Master of Puppets (~212 BPM): Metallica, Master of Puppets (1986, Sweet Silence, Copenhagen; prod. Flemming Rasmussen)
+**PC 26** — Master of Puppets (~212 BPM): Metallica, Master of Puppets (1986, Sweet Silence, Copenhagen; prod. Flemming Rasmussen)
 
 *Original rig:* Jackson King V -> Mesa/Boogie Mark IIC+ 'modified to work as a preamp' -> power amp disputed (a Marshall 2203, or a modified 100 W JCM800) -> speakers undocumented (Rasmussen left 'no notes indicating the successful candidate'); SM57 at the cone centre, B&K 4006, an AKG tube mic at 45 degrees ~4 ft back; no compression, a short Quantec QRS room; 'the rhythm at no point was less than four guitars'.
 
@@ -698,22 +786,21 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Mesa Boogie Mark IIC+ Hetfield Rhythm](https://www.tone3000.com/tones/2769) — Mesa/Boogie Mark IIC+ Hetfield Rhythm V2 | on |
 | L4 | cab | [Metallica Classic IRs v2.4](https://www.tone3000.com/tones/84108) — Puppet_IR (Metallica Classic IRs, voiced from the album) | on |
-| L5 | echo | Solo delay 400 ms (Kirk's solo; the rhythm is dry) — generated 400 ms BBD-style IR (mix 15%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (the short Quantec room) (mix 11%) | on |
-| R1 | amp | [Mesa Boogie Mark IIC+ Hetfield Rhythm](https://www.tone3000.com/tones/2769) — Mesa/Boogie Mark IIC+ Hetfield Rhythm V2 | on |
-| R2 | cab | [Metallica Classic IRs v2.4](https://www.tone3000.com/tones/84108) — Puppet_IR (Metallica Classic IRs, voiced from the album) | on |
-| R3 | echo | Solo delay 400 ms (Kirk's solo; the rhythm is dry) — generated 400 ms BBD-style IR (mix 15%) | off |
-| R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (the short Quantec room) (mix 11%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Dual rig, the same Mark IIC+ Hetfield Rhythm capture and Puppet_IR on both sides, panned hard L/R with Align wobble 0.15 for the four-plus stacked rhythms. Cab: Puppet_IR is voiced from the album mix, which suits a record whose speakers are undocumented (neutral alt: Mesa OS 4x12 V30 1612/81565). Tight gate (release 15 ms, hold 10 ms) for the palm-muted riff. Power amp sources disagree (Marshall 2203 vs modified JCM800); the capture is the preamp voice either way. SW8 BOOST = TS9 clean push for Kirk's solo (no Tube Screamer is confirmed on this album). SW9 DELAY = a 400 ms solo delay; the rhythm is dry. 480L Small Wood Room at 8% for the short Quantec room. Standard E tuning. Can't match: Kirk's wah (SW6 + EXP A, the DAW wah) and the clean middle section. Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.
+- Rhythm: double side 18 ms -4 dB; reverb -12.9 dB
+- LEAD (SW8): level +4 dB, mids +1.5 dB at 900 Hz; digital delay 400 ms, -9.4 dB, feedback 0.25; reverb -12.9 dB
+- Off at load, on a switch: digital delay 400 ms, -9.4 dB, feedback 0.25
+- Why: At least four rhythm parts and a short room (documented): one amp and a side-only double instead of the same amp twice.
+
+*Notes:* Dual rig, the same Mark IIC+ Hetfield Rhythm capture and Puppet_IR on both sides, panned hard L/R with Align wobble 0.15 for the four-plus stacked rhythms. Cab: Puppet_IR is voiced from the album mix, which suits a record whose speakers are undocumented (neutral alt: Mesa OS 4x12 V30 1612/81565). Tight gate (release 15 ms, hold 10 ms) for the palm-muted riff. Power amp sources disagree (Marshall 2203 vs modified JCM800); the capture is the preamp voice either way. SW8 BOOST = TS9 clean push for Kirk's solo (no Tube Screamer is confirmed on this album). SW9 DELAY = a 400 ms solo delay; the rhythm is dry. 480L Small Wood Room at 8% for the short Quantec room. Standard E tuning. Can't match: Kirk's wah (SW6 + EXP A, the DAW wah) and the clean middle section. Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Master_of_Puppets> · <https://www.pressreader.com/australia/total-guitar/20220701/282222309435417> · <https://www.groundguitar.com/james-hetfield-guitars-and-gear/james-hetfields-mesa-boogie-mark-iic/> · <https://mixdownmag.com.au/features/how-to-get-the-metallica-master-of-puppets-tone/> · <https://tapeop.com/interviews/172/flemming-rasmussen-riding-the-sweet-silence> · <https://www.mixonline.com/recording/classic-track-master-of-puppets-metallica> · <https://www.tone3000.com/tones/2769> · <https://www.tone3000.com/tones/84108>
 
 ## Eruption
 
-**PC 27** · dual-rig stereo — Eruption: Van Halen (1978, Sunset Sound, recorded Sep 8 1977 in two or three takes; prod. Ted Templeman, eng. Donn Landee)
+**PC 27** — Eruption: Van Halen (1978, Sunset Sound, recorded Sep 8 1977 in two or three takes; prod. Ted Templeman, eng. Donn Landee)
 
 *Original rig:* Frankenstrat (one wax-potted PAF bridge humbucker, stock Strat vibrato), tuned down a half step -> MXR Phase 90 (speed 9-10 o'clock) -> stock 1968 Marshall 1959 Super Lead 100 W, everything on 10, Variac at ~89-90 V -> two basket-weave Marshall 4x12s (G12M-25 Greenback and JBL D120F), SM57s; two Univox EC-80 echo boxes on the tail and the closing 12th-fret harmonic ('That's not an Echoplex'), repeat rate set by the motor speed; Sunset Sound live echo chamber.
 
@@ -726,16 +813,17 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
 | L4 | cab | [Celestion Greenback - Marshall 1960TV 4x12 SM57](https://www.tone3000.com/tones/45022) — Marshall 1960TV 4x12 G12M-25 Greenback, SM57 | on |
-| L5 | echo | Univox EC-80 tape echo stand-in, 300 ms (on) — generated 300 ms BBD-style IR (mix 12%) | on |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber (Sunset Sound live chamber) (mix 4%) | on |
-| R1 | amp | [Marshall 1959HW Plexi Variac [Hyper Accuracy]](https://www.tone3000.com/tones/6220) — Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10 | on |
-| R2 | cab | [1976 Deluxe Reverb Cabinet with JBL E120-8](https://www.tone3000.com/tones/5719) — JBL E120 12" (for EVH's JBL D120F 4x12) | on |
-| R3 | echo | Univox EC-80 tape echo stand-in, 300 ms (on) — generated 300 ms BBD-style IR (mix 12%) | on |
-| R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Chamber, opposite side (Landee's panning) (mix 13%) | on |
 
-Slots L1–L2 feed both rigs; left and right are panned apart.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Van Halen I's chain (PC 3) with the tape echo on: same Variac'd Slammin 1959HW at 180 V on both sides, left G12M-25 Greenback SM57, right JBL E120 for the JBL D120F cab, 480L Large Chamber at 15% left / 40% right (Landee's guitar-one-side, chamber-opposite panning). SW9 DELAY is ON at load: 300 ms, feedback 0.35, cutoff 3000 Hz (dark tape repeats), mix 0.2. No delay time is documented: 300 ms is an ear estimate for a motor-speed EC-80, and the record has the echo only on the ending, so stomp SW9 off for the body of the piece to be strictly faithful. The research suggested summing the chamber into the echo block too; it is already always on in slot 6 / R4 (the same IR), so it is not doubled. Spread wobble 0.3 is a vague stand-in for the slow Phase 90 (TONE3000 has no phaser). The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. SW8 BOOST = TS9 clean push (not on the record). Can't match: the Phase 90 sweep, true EC-80 flutter, the dive bombs (the player). Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.
+- Rhythm: reverb -11.8 dB
+- LEAD (SW8): level +2.6 dB, mids +1.5 dB at 900 Hz; reverb -11.8 dB
+- Off at load, on a switch: tape delay 300 ms, -9.8 dB, feedback 0.35
+- Why: One amp and the live chamber; the EC-80 is for the ending only (documented), so it loads off and SW9 brings it in.
+
+*Vibe (DAW, SW7):* 0.5 Hz, depth 1.0, 50% wet — The MXR Phase 90, documented on the record (vhnd); rate, depth and mix are estimates.
+
+*Notes:* Van Halen I's chain (PC 3) with the tape echo on: same Variac'd Slammin 1959HW at 180 V on both sides, left G12M-25 Greenback SM57, right JBL E120 for the JBL D120F cab, 480L Large Chamber at 15% left / 40% right (Landee's guitar-one-side, chamber-opposite panning). SW9 DELAY is ON at load: 300 ms, feedback 0.35, cutoff 3000 Hz (dark tape repeats), mix 0.2. No delay time is documented: 300 ms is an ear estimate for a motor-speed EC-80, and the record has the echo only on the ending, so stomp SW9 off for the body of the piece to be strictly faithful. The research suggested summing the chamber into the echo block too; it is already always on in slot 6 / R4 (the same IR), so it is not doubled. Spread wobble 0.3 is a vague stand-in for the slow Phase 90 (TONE3000 has no phaser). The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. SW8 BOOST = TS9 clean push (not on the record). Can't match: the Phase 90 sweep, true EC-80 flutter, the dive bombs (the player). Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Eruption_(instrumental)> · <https://www.guitarworld.com/features/eddie-van-halen-10-tracks> · <https://www.loudersound.com/features/eddie-van-halen-the-long-lost-interview> · <https://www.vhnd.com/2014/09/29/eddie-van-halen-signature-sound-mxrs-phase-90-flanger-pedals/> · <https://legendarytones.com/edward-van-halen-brown-sound/> · <https://www.vhnd.com/2013/12/13/former-van-halen-engineer-donn-landee-discusses-recording-van-halen/> · <https://www.tone3000.com/tones/6220>
 
@@ -751,20 +839,23 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 
 | Slot | Role | Block | Default |
 |---|---|---|---|
-| L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, Drive 0 Tone 6 Level 10 (SRV's Tube Screamer as a boost: on at load, SW8 takes it off) | on |
+| L2 | drive | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, Drive 0 Tone 6 Level 10 (SRV's Tube Screamer as a boost: on at load, SW8 takes it off) | on |
 | L3 | amp | [Vibroverb Teaser [Hyper Accuracy+]](https://www.tone3000.com/tones/52655) — Fender Vibroverb blackface, vibrato channel V5, Slammin's SRV setting (DI) | on |
 | L4 | cab | [Fender Vibroverb - JBL E130 - Mix Ready](https://www.tone3000.com/tones/35106) — Fender Vibroverb 1x15 JBL E130, SM57 (bright) | on |
-| L5 | echo | Quarter-note echo 476 ms at 126 BPM (not on the record) — generated 476 ms BBD-style IR (mix 11%) | off |
-| L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (Lincoln Clapp's mix) (mix 12%) | on |
 | R1 | amp | [Dumble Steel](https://www.tone3000.com/tones/66220) — Dumble Steel String Singer #002 (full rig) | on |
-| R3 | echo | Quarter-note echo 476 ms at 126 BPM (not on the record) — generated 476 ms BBD-style IR (mix 11%) | off |
-| R4 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (Lincoln Clapp's mix) (mix 12%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Vibe (DAW, SW7 in the LEGENDS bank):* 0.8 Hz, depth 1.0, 50% wet — Not on Pride and Joy: SRV's Fender Vibratone (Leslie) on Cold Shot / Couldn't Stand the Weather, slow rotor, low in the mix; a phaser approximates the rotor (no Doppler or horn)
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* The documented blend as a dual rig: left a Vibroverb (Slammin's blackface Vibroverb, vibrato channel at his 'SRV' setting, into a JBL E130 Vibroverb IR: no Altec 15 IR is in the catalog), right a Dumble (the catalog's Steel String Singer #002 stands in for Browne's Dumbleland, which nobody captured), panned 20/80. Which amp carries this song is undocumented. Tube Screamer: TS9 (Craig Hopkins: the TS9 replaced the 808 in 1982 and the 808 never went to the studio; Vintage Guitar says 808: contested), at Hopkins' Drive 0 / Tone 6 / Level 10, on at load; SW8 takes it off. Strat voicing (the humbucker -> single-coil curve) in front of both amps; the right chain's amp is its end block, so tone.csv EQ cells can't reach it (tune it in the JSON). SW9 = a quarter-note echo at 126 BPM, not on the record. SW7 VIBE = the Vibratone (Leslie) of Cold Shot, slow rotor, half mixed: not on this song. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Levelled offline with rigsim --exact to -14 LUFS (experiments D28).
+- Rhythm: reverb -13.6 dB
+- LEAD (SW8): level +2.2 dB, mids +1.5 dB at 900 Hz; reverb -13.6 dB
+- Off at load, on a switch: tape delay 476 ms, -9.3 dB, feedback 0.2
+- Why: Two amps at the same instant, panned a little in (they cancel less in mono, D121), the EMT in stereo, no modulation (reported).
+
+*Vibe (DAW, SW7):* 0.8 Hz, depth 1.0, 50% wet — Not on Pride and Joy: SRV's Fender Vibratone (Leslie) on Cold Shot / Couldn't Stand the Weather, slow rotor, low in the mix; a phaser approximates the rotor (no Doppler or horn)
+
+*Notes:* The documented blend as a dual rig: left a Vibroverb (Slammin's blackface Vibroverb, vibrato channel at his 'SRV' setting, into a JBL E130 Vibroverb IR: no Altec 15 IR is in the catalog), right a Dumble (the catalog's Steel String Singer #002 stands in for Browne's Dumbleland, which nobody captured), panned 20/80. Which amp carries this song is undocumented. Tube Screamer: TS9 (Craig Hopkins: the TS9 replaced the 808 in 1982 and the 808 never went to the studio; Vintage Guitar says 808: contested), at Hopkins' Drive 0 / Tone 6 / Level 10, on at load; SW8 takes it off. Strat voicing (the humbucker -> single-coil curve) in front of both amps; the right chain's amp is its end block, so tone.csv EQ cells can't reach it (tune it in the JSON). SW9 = a quarter-note echo at 126 BPM, not on the record. SW7 VIBE = the Vibratone (Leslie) of Cold Shot, slow rotor, half mixed: not on this song. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Levelled offline with rigsim --exact to -14 LUFS (experiments D28). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Texas_Flood> · <https://www.mixonline.com/recording/classic-tracks/classic-track-stevie-ray-vaughan-pride-and-joy-367582> · <https://blog.line6.com/?p=6428> · <https://www.groundguitar.com/stevie-ray-vaughan-gear/stevie-ray-vaughan-1962-63-fender-stratocaster-number-one/> · <https://craighopkins.com/stevie-ray-vaughan/srv-collection/srv-tube-screamers/> · <https://www.vintageguitar.com/17590/ibanez-tube-screamer/> · <https://www.groundguitar.com/stevie-ray-vaughan-gear/stevie-ray-vaughan-fender-vibratone-leslie-speaker/> · <https://www.musicnotes.com/sheetmusic/stevie-ray-vaughan/pride-and-joy/MN0107793> · <https://www.tone3000.com/tones/52655> · <https://www.tone3000.com/tones/66220> · <https://www.tone3000.com/tones/86314>
 
@@ -783,12 +874,17 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L2 | drive | [Germanium Fuzz Face AC128](https://www.tone3000.com/tones/96791) — Germanium Fuzz Face, AC128 transistors, Vol 6 Fuzz 10 Bias 5 (Strat voicing in front) | on |
 | L3 | amp | [Marshall JTM 45/100 Super 100 Amplifier 1966](https://www.tone3000.com/tones/56237) — Marshall JTM45/100 Super 100 (1966), Vol I 6, edge of breakup (full rig, G12H 4x12) | on |
-| L5 | echo | Eighth-note echo 341 ms at 88 BPM (not on the record) — generated 341 ms BBD-style IR (mix 12%) | off |
-| L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (mix 12%) | on |
 
-*Vibe (DAW, SW7 in the LEGENDS bank):* 1.2 Hz, depth 1.0, 100% wet — Not on the 1968 studio take: Hendrix's live Uni-Vibe (1969-70, Woodstock, Band of Gypsys), slow and fully mixed
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Amp: amalgam's 1966 JTM45/100 Super 100 (the model groundguitar documents) as a full rig, edge of breakup, so the fuzz does the gain. Fuzz (always on): a germanium Fuzz Face with AC128 transistors, Fuzz 10 / Vol 6, with the Strat voicing in front of it (the fuzz hears a single coil). Its fizz is trimmed at the end (eq_3k5 -2, eq_8k -3: 'less fizz'), standing in for Kramer's ribbon/U67 mics. The wah is SW6 + EXP A (the DAW wah). SW8 BOOST = TS9 clean push (not on the record); SW9 = an eighth-note echo at 88 BPM (not on the record); EMT 140 plate for the desk reverb. SW7 VIBE = the Uni-Vibe Hendrix played this song with live from 1969 (Woodstock): not on the 1968 take. Can't match: the stereo panning of the overdubs. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Levelled offline with rigsim --exact to -14 LUFS (experiments D28).
+- Rhythm: reverb -13.7 dB
+- LEAD (SW8): level +1.8 dB, mids +1.5 dB at 900 Hz; reverb -13.7 dB
+- Off at load, on a switch: tape delay 341 ms, -9.4 dB, feedback 0.2
+- Why: As before (no delay or modulation on the studio take, reported); the plate in stereo.
+
+*Vibe (DAW, SW7):* 1.2 Hz, depth 1.0, 100% wet — Not on the 1968 studio take: Hendrix's live Uni-Vibe (1969-70, Woodstock, Band of Gypsys), slow and fully mixed
+
+*Notes:* Amp: amalgam's 1966 JTM45/100 Super 100 (the model groundguitar documents) as a full rig, edge of breakup, so the fuzz does the gain. Fuzz (always on): a germanium Fuzz Face with AC128 transistors, Fuzz 10 / Vol 6, with the Strat voicing in front of it (the fuzz hears a single coil). Its fizz is trimmed at the end (eq_3k5 -2, eq_8k -3: 'less fizz'), standing in for Kramer's ribbon/U67 mics. The wah is SW6 + EXP A (the DAW wah). SW8 BOOST = TS9 clean push (not on the record); SW9 = an eighth-note echo at 88 BPM (not on the record); EMT 140 plate for the desk reverb. SW7 VIBE = the Uni-Vibe Hendrix played this song with live from 1969 (Woodstock): not on the 1968 take. Can't match: the stereo panning of the overdubs. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Levelled offline with rigsim --exact to -14 LUFS (experiments D28). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Voodoo_Child_(Slight_Return)> · <https://www.loudersound.com/music/tracks-singles/jimi-hendrix-voodoo-chile-slight-return> · <https://www.groundguitar.com/jimi-hendrix-gear/> · <https://www.soundonsound.com/techniques/classic-tracks-jimi-hendrix-experience-all-along-watchtower> · <https://www.guitarplayer.com/gear/the-univox-uni-vibe-was-the-final-stompbox-to-land-in-jimi-hendrixs-effects-chain> · <https://www.groundguitar.com/jimi-hendrix-gear/jimi-hendrixs-shin-ei-univox-uni-vibe/> · <https://getsongbpm.com/song/voodoo-child-slight-return/Dqv2xY> · <https://www.tone3000.com/tones/56237> · <https://www.tone3000.com/tones/96791>
 
@@ -804,15 +900,20 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 
 | Slot | Role | Block | Default |
 |---|---|---|---|
-| L1 | boost | [Dallas Rangemaster Treble Booster](https://www.tone3000.com/tones/31234) — Dallas Rangemaster-style treble booster, V10 T10 (on at load, SW8 takes it off) | on |
+| L2 | drive | [Dallas Rangemaster Treble Booster](https://www.tone3000.com/tones/31234) — Dallas Rangemaster-style treble booster, V10 T10 (on at load, SW8 takes it off) | on |
 | L3 | amp | [VOX AC30 CH [Hyper Accuracy+]](https://www.tone3000.com/tones/31267) — Vox AC30, normal channel dimed (V10, cut 0) (DI), out-of-phase Tri-Sonic voicing in front | on |
 | L4 | cab | [ '64 Vox AC30 Blue Alnicos 2x12  - XR IR PACK](https://www.tone3000.com/tones/79866) — '64 Vox AC30 2x12 Celestion Blue Alnico, SM57 + R121 | on |
-| L5 | echo | Eighth-note echo 417 ms at 72 BPM (not on the solo) — generated 417 ms BBD-style IR (mix 12%) | off |
-| L6 | ambience | [VH Reverb](https://www.tone3000.com/tones/84558) — EMT 140 plate (mix 15%) | on |
 
-*Vibe (DAW, SW7 in the LEGENDS bank):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Booster and amp from one capturer (Slammin): his Dallas booster (a germanium Greuter Boost V2; no BC149 silicon capture exists) at V10 T10 in slot 1, on at load, into the AC30 normal channel dimed (V10, cut 0). SW8 takes the booster off: the dimed AC30 alone, darker (-400 Hz centroid). Slammin's integrated 'N_V10_TC0_DALLASTREBLE' captures are the alternative. Cab: '64 AC30 2x12 Blue Alnico. Pre-model EQ [-6, -3, 1, 2, 1, -1] approximates the out-of-phase neck+middle Tri-Sonics from a humbucker (bass cancelled, nasal mids): an estimate, not measured on a Red Special. The number of AC30s and their settings on the studio solo are undocumented (three AC30s wet/dry/wet is the 1975 stage rig). SW9 = an eighth-note echo at 72 BPM (not documented on the solo; his live Echoplexes ran ~750/1500 ms, too long for an in-TONE3000 toggled echo, D25); EMT 140 plate at 15 % for air (the plate is a guess). Levelled offline with rigsim --exact to -14 LUFS (experiments D28).
+- Rhythm: reverb -11.6 dB
+- LEAD (SW8): level +2.2 dB, mids +1.5 dB at 900 Hz; reverb -11.6 dB
+- Off at load, on a switch: digital delay 417 ms, -9.5 dB, feedback 0.25
+- Why: The solo has no echo (reported): the lead leaves it off; the plate in stereo.
+
+*Vibe (DAW, SW7):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
+
+*Notes:* Booster and amp from one capturer (Slammin): his Dallas booster (a germanium Greuter Boost V2; no BC149 silicon capture exists) at V10 T10 in slot 1, on at load, into the AC30 normal channel dimed (V10, cut 0). SW8 takes the booster off: the dimed AC30 alone, darker (-400 Hz centroid). Slammin's integrated 'N_V10_TC0_DALLASTREBLE' captures are the alternative. Cab: '64 AC30 2x12 Blue Alnico. Pre-model EQ [-6, -3, 1, 2, 1, -1] approximates the out-of-phase neck+middle Tri-Sonics from a humbucker (bass cancelled, nasal mids): an estimate, not measured on a Red Special. The number of AC30s and their settings on the studio solo are undocumented (three AC30s wet/dry/wet is the 1975 stage rig). SW9 = an eighth-note echo at 72 BPM (not documented on the solo; his live Echoplexes ran ~750/1500 ms, too long for an in-TONE3000 toggled echo, D25); EMT 140 plate at 15 % for air (the plate is a guess). Levelled offline with rigsim --exact to -14 LUFS (experiments D28). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Bohemian_Rhapsody> · <https://en.wikipedia.org/wiki/A_Night_at_the_Opera_(Queen_album)> · <https://www.guitarplayer.com/players/i-said-i-would-like-to-effectively-sing-a-verse-on-the-guitar-brian-may-reveals-the-studio-secrets-of-his-legendary-bohemian-rhapsody-solo> · <https://fryerguitars.com/history-of-brian-mays-treble-boosters-and-pedalboard-used-with-queen-from-1970-to-around-1986/> · <https://musicteacher.com/brian-may-guitar-rig-1975/> · <https://songbpm.com/@queen/bohemian-rhapsody> · <https://www.tone3000.com/tones/31267> · <https://www.tone3000.com/tones/31234>
 
@@ -830,12 +931,17 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9 clean push, D0 T6 L10 (lead boost, not on the record) | off |
 | L3 | amp | [1969 Marshall JMP Super Lead](https://www.tone3000.com/tones/87031) — 1969 Marshall JMP Super Lead 100 W (full rig; stands in for the Vox Super Beatle Page named) | on |
-| L5 | echo | Eighth-note echo 326 ms at 92 BPM (the middle section's echo, approximated) — generated 326 ms BBD-style IR (mix 11%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Wood Room (Olympic Studio One's live room) (mix 11%) | on |
 
-*Vibe (DAW, SW7 in the LEGENDS bank):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* APPROXIMATION: the amp Page names, a Vox Super Beatle into Rickenbacker Transonic cabs, has no capture in the catalog. A 1969 Marshall JMP Super Lead full rig stands in (Songfacts says a 100 W Plexi; Marshalls reached Page around March 1969, groundguitar). Les Paul humbuckers, so no pre-EQ. For the solo: SW6 WAH, then park EXP A toe-forward (the fixed wah). SW8 BOOST = TS9 clean push (not on the record); SW9 = an eighth-note echo at 92 BPM for the middle section (the record's backwards echo can't be played live); 480L Large Wood Room for Olympic's room. Not compared by ear with a Super Beatle. Levelled offline with rigsim --exact to -14 LUFS (experiments D28).
+- Rhythm: reverb -12.5 dB
+- LEAD (SW8): level +1.9 dB, mids +1.5 dB at 900 Hz; reverb -12.5 dB
+- Off at load, on a switch: tape delay 326 ms, -9.7 dB, feedback 0.3
+- Why: The live room in stereo; the tape echo is the middle section's (documented).
+
+*Vibe (DAW, SW7):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
+
+*Notes:* APPROXIMATION: the amp Page names, a Vox Super Beatle into Rickenbacker Transonic cabs, has no capture in the catalog. A 1969 Marshall JMP Super Lead full rig stands in (Songfacts says a 100 W Plexi; Marshalls reached Page around March 1969, groundguitar). Les Paul humbuckers, so no pre-EQ. For the solo: SW6 WAH, then park EXP A toe-forward (the fixed wah). SW8 BOOST = TS9 clean push (not on the record); SW9 = an eighth-note echo at 92 BPM for the middle section (the record's backwards echo can't be played live); 480L Large Wood Room for Olympic's room. Not compared by ear with a Super Beatle. Levelled offline with rigsim --exact to -14 LUFS (experiments D28). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://en.wikipedia.org/wiki/Whole_Lotta_Love> · <https://www.guitarplayer.com/news/jimmy-page-reveals-his-whole-lotta-love-amp> · <https://www.guitarplayer.com/news/jimmy-page-talks-about-his-number-1-1959-gibson-les-paul> · <https://www.groundguitar.com/jimmy-page-gear/jimmy-pages-1969-marshall-super-bass-amplifier/> · <https://www.bonedo.de/artikel/die-besten-gitarren-soli-led-zeppelin-whole-lotta-love-workshop> · <https://dev-www.songfacts.com/facts/led-zeppelin/whole-lotta-love> · <https://songbpm.com/@led-zeppelin/whole-lotta-love> · <https://www.tone3000.com/tones/87031>
 
@@ -853,18 +959,21 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L1 | boost | [HB Nam A2 Schaffer Replica Pack v2](https://www.tone3000.com/tones/91844) — SoloDallas Schaffer Replica, Gain 9 Boost 12 o'clock, limiter off (Angus's wireless as a boost) | off |
 | L3 | amp | [1967 Marshall Super Bass "REX" - CRUNCH - A2](https://www.tone3000.com/tones/80590) — Malcolm: 1967 Marshall Super Bass, Vol I 7 crunch (full rig, G12H30 4x12) | on |
-| L5 | echo | Eighth-note echo 319 ms at 94 BPM (not on the record) — generated 319 ms BBD-style IR (mix 12%) | off |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (Compass Point's room) (mix 10%) | on |
 | R1 | amp | [Marshall 1959HW Plexi Addendum 2 [Hyper Accuracy]](https://www.tone3000.com/tones/6222) — Angus: Marshall 1959HW Super Lead, Slammin's Angus setting, low (DI) | on |
 | R2 | cab | [Marshall 1960A G12-65 (jcm800)](https://www.tone3000.com/tones/69659) — Marshall 1960A 4x12 Celestion G12-65, SM57 | on |
-| R3 | echo | Eighth-note echo 319 ms at 94 BPM (not on the record) — generated 319 ms BBD-style IR (mix 12%) | off |
-| R4 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (Compass Point's room) (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Vibe (DAW, SW7 in the LEGENDS bank):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Dual rig, hard panned as Platt screened them: left Malcolm on amalgam's 1967 Marshall Super Bass 'REX' (Crunch, Vol I 7, full rig); right Angus on Slammin's 1959HW 'ANGUS_LO' setting into a Marshall 1960A G12-65 SM57 IR (G12-65s per guitar.com). SW8 BOOST = SoloDallas Schaffer Replica (Gain 9, Boost 12 o'clock, limiter off) for the solos, off at load as Platt says; it sits before the split, so it pushes Malcolm too. Voicing: Malcolm's side (left) filtertron for the Jet Firebird's one bridge Filter'Tron, Angus's side (right) humbucker for the SG (experiments D29). Angus's SG year is contested (1971 Standard per guitar.com vs 1970 Custom per groundguitar). SW9 = an eighth-note echo at 94 BPM (Platt's 'very slight delay' is undocumented in time). 480L Small Wood Room at 10 % for Compass Point. Levelled offline with rigsim --exact to -14 LUFS (experiments D28).
+- Rhythm: reverb -12.7 dB
+- LEAD (SW8): level +1.7 dB, mids +1.5 dB at 900 Hz; reverb -12.7 dB
+- Off at load, on a switch: digital delay 319 ms, -9.3 dB, feedback 0.15
+- Why: Two players left and right in a dead room, 'very careful with reverbs, delays' (documented): the image and nothing else.
+
+*Vibe (DAW, SW7):* 1.5 Hz, depth 1.0, 100% wet — Not on the record: the default slow throb
+
+*Notes:* Dual rig, hard panned as Platt screened them: left Malcolm on amalgam's 1967 Marshall Super Bass 'REX' (Crunch, Vol I 7, full rig); right Angus on Slammin's 1959HW 'ANGUS_LO' setting into a Marshall 1960A G12-65 SM57 IR (G12-65s per guitar.com). SW8 BOOST = SoloDallas Schaffer Replica (Gain 9, Boost 12 o'clock, limiter off) for the solos, off at load as Platt says; it sits before the split, so it pushes Malcolm too. Voicing: Malcolm's side (left) filtertron for the Jet Firebird's one bridge Filter'Tron, Angus's side (right) humbucker for the SG (experiments D29). Angus's SG year is contested (1971 Standard per guitar.com vs 1970 Custom per groundguitar). SW9 = an eighth-note echo at 94 BPM (Platt's 'very slight delay' is undocumented in time). 480L Small Wood Room at 10 % for Compass Point. Levelled offline with rigsim --exact to -14 LUFS (experiments D28). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.soundonsound.com/techniques/classic-tracks-acdc-back-black> · <https://guitar.com/features/artist-rigs/the-gear-used-by-angus-young-malcolm-young-on-ac-dc-back-in-black> · <https://www.groundguitar.com/malcolm-young-gear/malcolm-youngs-1963-gretsch-jet-firebird-the-beast/> · <https://reverb.com/news/tony-platt-shares-secret-angus-young-back-in-black-tone> · <https://en.wikipedia.org/wiki/Back_in_Black_(song)> · <https://songbpm.com/@ac-dc/back-in-black> · <https://www.tone3000.com/tones/80590> · <https://www.tone3000.com/tones/6222> · <https://www.tone3000.com/tones/91844>
 
@@ -882,12 +991,14 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L3 | amp | [Roland Jazz Chorus](https://www.tone3000.com/tones/127) — Roland JC-120, channel 1 low input | on |
 | L4 | cab | [JC120 Cab Impulses](https://www.tone3000.com/tones/1644) — Roland JC-120 2x12, C414 cap edge close | on |
-| L5 | echo | TC 2290-style delay 350 ms — generated 350 ms BBD-style IR (mix 13%) | on |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Large Hall (PCM70 stand-in) (mix 8%) | on |
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.8 Hz, 4.0 ms, 50% wet — Estimate: no settings are documented.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Plays on the clean TONE3000 ("instance": "clean", experiments D32) for the DAW's Clean Chorus, on at load with this preset's settings (0.8 Hz, 4 ms, 50 %: estimates of a 2290-style chorus). JC-120 channel 1 low input into its 2x12, with the `single-coil` voicing standing in for the split inner coils (the JP70 has no split; use the neck pickup). TC 2290-style delay always on: 350 ms, feedback 0.2, mix 0.2. PCM70-style hall (480L Large Hall, 2 s) at the house reverb level. SW8 and SW9 don't reach the clean instance, so the delay can't be switched off here. Clean at the JP70's level (experiments D32 THD). Levelled offline with rigsim --exact to -15 LUFS.
+- Rhythm: tri 0.8 Hz, depth 0.5, mix 0.5; digital delay 350 ms / 525 ms, -9.3 dB, feedback 0.2; reverb -12.7 dB
+- LEAD (SW8): level +2.7 dB, mids +1.5 dB at 900 Hz; tri 0.8 Hz, depth 0.5, mix 0.5; digital delay 350 ms / 525 ms, -7.3 dB, feedback 0.2; reverb -12.7 dB
+- Why: Chorus and delay on the cleans are documented (Thomann, the TC 2290); three-voice chorus and the 350/525 ms pair are judgment.
+
+*Notes:* Plays on the clean TONE3000 ("instance": "clean", experiments D32) for the DAW's Clean Chorus, on at load with this preset's settings (0.8 Hz, 4 ms, 50 %: estimates of a 2290-style chorus). JC-120 channel 1 low input into its 2x12, with the `single-coil` voicing standing in for the split inner coils (the JP70 has no split; use the neck pickup). TC 2290-style delay always on: 350 ms, feedback 0.2, mix 0.2. PCM70-style hall (480L Large Hall, 2 s) at the house reverb level. SW8 and SW9 don't reach the clean instance, so the delay can't be switched off here. Clean at the JP70's level (experiments D32 THD). Levelled offline with rigsim --exact to -15 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://musicplayers.com/2007/06/john-petrucci-too-many-guitars/> · <https://www.thomannmusic.com/blog/?p=10096799> · <https://line6.com/tone-templates-diagrams/john-petrucci--images-and-words-tour-rig.html> · <https://equipboard.com/pros/john-petrucci> · <https://forums.ernieball.com/threads/petrucci-amp-timeline.44618/>
 
@@ -904,21 +1015,23 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | Slot | Role | Block | Default |
 |---|---|---|---|
 | L1 | boost | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, D0 T6 L10, mids pushed (LEAD) | off |
-| L3 | amp | [Mesa Boogie Triaxis Lead 2 Yellow & Mesa 5-Band GEQ & Marshall 1982B 4x12 & SM57 R121 Blend](https://www.tone3000.com/tones/75919) — Mesa TriAxis Lead 2 Yellow, 5-band GEQ, Marshall 1982B 4x12, SM57/R121 (full rig) | on |
-| L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | TC 2290-style delay 420 ms (DELAY) — generated 420 ms BBD-style IR (mix 13%) | off |
-| L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 8%) | on |
-| R1 | amp | [Mesa Boogie Mark IIC+ Essentials Pack](https://www.tone3000.com/tones/2561) — Mesa Mark IIC+ Tight Rhythm | on |
+| L3 | amp | [Emil Rohbe - Mesa Quad Preamp / Mesa 2:90](https://www.tone3000.com/tones/1036) — Mesa Quad Preamp + 2:90 power amp, setting 1 | on |
+| L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
+| R1 | amp | [Emil Rohbe - Mesa Quad Preamp / Mesa 2:90](https://www.tone3000.com/tones/1036) — Mesa Quad Preamp + 2:90 power amp, setting 2 | on |
 | R2 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
-| R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | TC 2290-style delay 420 ms (DELAY) — generated 420 ms BBD-style IR (mix 13%) | off |
-| R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 8%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* One preset for the album (experiments D41; it replaces I&W Rhythm and I&W Lead, now in rigs/archive). Rhythm at load, as I&W Rhythm: double-tracked hard left/right, left a Mesa TriAxis Lead 2 Yellow full rig (5-band GEQ, Marshall 1982B 4x12), right a Mark IIC+ 'Tight Rhythm' into a Mesa 4x12 V30 SM57 with a gentle V, align wobble between the sides, a small room. LEAD (SW8, CC 26) = the Ibanez TS9 push (D0 T6 L10) with the same pre-amp mid push as Train of Thought (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz) plus a post-amp level lift of about 3 dB; on the IIC+ side it lands within 0.72 dB of the old I&W Lead preset (IIC+ Creamy Lead + TS9) (D41; there's no record reference for I&W). DELAY (SW9, CC 30) = the TC 2290-style 420 ms delay of the old lead preset. Levelled offline with rigsim --exact to -14 LUFS rhythm.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Sources:* <https://www.thomannmusic.com/blog/?p=10096799> · <https://line6.com/tone-templates-diagrams/john-petrucci--images-and-words-tour-rig.html> · <https://musicplayers.com/2007/06/john-petrucci-too-many-guitars/> · <https://boogieforum.com/threads/dream-theater-petrucci-amp-on-images-words-cd.9604/> · <https://musicradar.com/news/guitars/john-petrucci-reveals-his-almighty-live-rig-and-the-key-to-astonishing-solos-638762>
+- Rhythm: double side 19 ms -6 dB; reverb -12.7 dB
+- LEAD (SW8): level +3.2 dB, mids +1.5 dB at 900 Hz; digital delay 420 ms / 560 ms, -6 dB, feedback 0.35; reverb -12.7 dB
+- Off at load, on a switch: digital delay 420 ms / 560 ms, -9.6 dB, feedback 0.35
+- Why: The Mesa Quad Preamp and 2:90 of the record (documented). Rhythm dry and the lead 'drenched in delay' (documented, Thomann): the lead's repeats are 3 dB up on before, stereo and ducked while playing (amount: judgment). The two captures are one amp at two settings, so a side-only double gives the width.
+
+*Notes:* One preset for the album (experiments D41), its amp rebuilt in D121 around the record's own rig: a Mesa Quad Preamp into a Simul-Class 2:90 (tone 1036), two settings of it left and right, each into the Mesa 4x12 V30 SM57 IR. The captures carry almost no low end (16 dB under the old pair at 80-100 Hz), so the cab's EQ gives it back: +15 dB at 100 Hz, -4 at 650. That brings the balance near the old TriAxis + IIC+ pair (rigs/archive/34-images-and-words-triaxis.json), not to the record: there's no copy of the album on this machine, so how close it is to it is unmeasured. SW8 LEAD = the Ibanez TS9 push (D0 T6 L10) with Petrucci's mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz) plus the lead scene: about 3 dB louder, centered, a ducked stereo TC 2290-style delay. SW9 DELAY = the same delay on the rhythm.
+
+*Sources:* <https://www.thomannmusic.com/blog/?p=10096799> · <https://line6.com/tone-templates-diagrams/john-petrucci--images-and-words-tour-rig.html> · <https://musicplayers.com/2007/06/john-petrucci-too-many-guitars/> · <https://boogieforum.com/threads/dream-theater-petrucci-amp-on-images-words-cd.9604/> · <https://musicradar.com/news/guitars/john-petrucci-reveals-his-almighty-live-rig-and-the-key-to-astonishing-solos-638762> · <https://www.tone3000.com/tones/1036>
 
 ## ToT Clean
 
@@ -934,12 +1047,15 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|---|
 | L3 | amp | [Mesa Boogie Mark IIC+ Essentials Pack](https://www.tone3000.com/tones/2561) — Mesa Mark IIC+ Yummy Clean | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
-| L5 | echo | Delay 380 ms — generated 380 ms BBD-style IR (mix 12%) | on |
-| L6 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Plate (mix 12%) | on |
 
-*Chorus (DAW, SW7 in the 80s banks):* 0.6 Hz, 3.0 ms, 40% wet — Estimate of the chorus pedal 'at the front'.
+*Effects (rigd, `fx`; dB against the dry guitar):*
 
-*Notes:* Plays on the clean TONE3000 ("instance": "clean", experiments D32) for the Clean Chorus, on at load: 0.6 Hz, 3 ms, 40 % (estimates of the chorus pedal Petrucci mentions). Amp: Mesa Mark IIC+ 'Yummy Clean' into a Mesa 4x12 V30 SM57, not the documented Road King, because both Road King clean captures that load broke up under the JP70 (THD -17 to -21 dB at -12 dBFS input, D32), and the Road King II clean capture won't download. Warmer and drier than the I&W clean (inferred): delay 380 ms, feedback 0.2, mix 0.15, always on; 480L Small Plate at the house level. SW8/SW9 don't reach the clean instance. Levelled offline with rigsim --exact to -15 LUFS.
+- Rhythm: tri 0.6 Hz, depth 0.5, mix 0.35; reverb -12.7 dB
+- LEAD (SW8): level +2.8 dB, mids +1.5 dB at 900 Hz; tri 0.6 Hz, depth 0.5, mix 0.35; reverb -12.7 dB
+- Off at load, on a switch: digital delay 380 ms, -9.1 dB, feedback 0.2
+- Why: The record is mostly dry (documented, Boss): the delay loads off and SW9 brings it in; a light chorus and a short stereo plate.
+
+*Notes:* Plays on the clean TONE3000 ("instance": "clean", experiments D32) for the Clean Chorus, on at load: 0.6 Hz, 3 ms, 40 % (estimates of the chorus pedal Petrucci mentions). Amp: Mesa Mark IIC+ 'Yummy Clean' into a Mesa 4x12 V30 SM57, not the documented Road King, because both Road King clean captures that load broke up under the JP70 (THD -17 to -21 dB at -12 dBFS input, D32), and the Road King II clean capture won't download. Warmer and drier than the I&W clean (inferred): delay 380 ms, feedback 0.2, mix 0.15, always on; 480L Small Plate at the house level. SW8/SW9 don't reach the clean instance. Levelled offline with rigsim --exact to -15 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.boss.info/us/community/boss_users_group/820/> · <https://musicplayers.com/2007/06/john-petrucci-too-many-guitars/> · <https://musicplayers.com/2006/03/an-evening-with-dream-theaters-john-petrucci/> · <https://forums.ernieball.com/threads/john-petrucci-drop-c-tuning.4539/>
 
@@ -959,18 +1075,19 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, drive 0, tone 6, level 10 (tight push, always on) | on |
 | L3 | amp | [Chameleon Audio - Mesa Roadking](https://www.tone3000.com/tones/81984) — Mesa Road King, Red channel High | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
-| L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | Solo delay 462 ms (DELAY) — generated 462 ms BBD-style IR (mix 13%) | off |
-| L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 | R1 | amp | [Chameleon Audio - Mesa Roadking](https://www.tone3000.com/tones/81984) — Mesa Road King, Red channel High, hot input | on |
 | R2 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
-| R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | Solo delay 462 ms (DELAY) — generated 462 ms BBD-style IR (mix 13%) | off |
-| R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* One preset for the album (experiments D41; it replaces ToT Rhythm, ToT Lead and As I Am, now in rigs/archive). Rhythm at load: double-tracked hard left/right, an Ibanez TS9 at drive 0, level 10 always on (the tight push, D38) into the Road King Red channel High (left: standard input; right: hot input, 3 dB down), each into a Mesa 4x12 V30 SM57 (tone.csv: -2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz), tight_db -3, a short 480L Small Wood Room. LEAD (SW8, CC 26) = a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz: Petrucci's 'more gain and more mids' rule) plus a post-amp level lift (an echo block at mix 1 with only its dry impulse, out_db) so the solo sits about 3 dB over the rhythm as on the record; it scores 1.43 dB against the isolated As I Am solo, against 2.01 for the old ToT Lead preset (D41). DELAY (SW9, CC 30) = the solo delay, 462 ms (a quarter at 130 BPM), feedback 0.3, dark repeats. D41 also tested the interviews' suggestions against the record: a broad 650 Hz cut, a dry rhythm, no TS9 and two-mic Rectifier IRs all scored worse than this chain. Levelled offline with rigsim --exact to -14 LUFS rhythm.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: double side 19 ms -6 dB; reverb -12.7 dB
+- LEAD (SW8): level +3.7 dB, mids +1.5 dB at 900 Hz; digital delay 462 ms, -12 dB, feedback 0.3; reverb -12.7 dB
+- Off at load, on a switch: digital delay 462 ms, -9.6 dB, feedback 0.3
+- Why: One head, one 4x12, mostly dry (documented, Boss): no offset, a side-only double, and a lead delay 2 dB lower than before.
+
+*Notes:* One preset for the album (experiments D41; it replaces ToT Rhythm, ToT Lead and As I Am, now in rigs/archive). Rhythm at load: double-tracked hard left/right, an Ibanez TS9 at drive 0, level 10 always on (the tight push, D38) into the Road King Red channel High (left: standard input; right: hot input, 3 dB down), each into a Mesa 4x12 V30 SM57 (tone.csv: -2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz), tight_db -3, a short 480L Small Wood Room. LEAD (SW8, CC 26) = a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz: Petrucci's 'more gain and more mids' rule) plus a post-amp level lift (an echo block at mix 1 with only its dry impulse, out_db) so the solo sits about 3 dB over the rhythm as on the record; it scores 1.43 dB against the isolated As I Am solo, against 2.01 for the old ToT Lead preset (D41). DELAY (SW9, CC 30) = the solo delay, 462 ms (a quarter at 130 BPM), feedback 0.3, dark repeats. D41 also tested the interviews' suggestions against the record: a broad 650 Hz cut, a dry rhythm, no TS9 and two-mic Rectifier IRs all scored worse than this chain. Levelled offline with rigsim --exact to -14 LUFS rhythm. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://www.boss.info/us/community/boss_users_group/820/> · <https://musicplayers.com/2007/06/john-petrucci-too-many-guitars/> · <https://equipboard.com/pros/john-petrucci> · <https://boogieforum.com/threads/road-king-settings-inside-including-mark-iic-and-petrucci.5396/> · <https://forum.grailtone.com/viewtopic.php?f=13&t=38277> · <https://forums.ernieball.com/threads/john-petrucci-drop-c-tuning.4539/> · <https://en.wikipedia.org/wiki/Train_of_Thought_(Dream_Theater_album)> · <https://musicplayers.com/2006/03/an-evening-with-dream-theaters-john-petrucci/> · <https://www.premierguitar.com/features/artist-features/john-petrucci-still-living-the-dream> · <https://musicradar.com/news/guitars/john-petrucci-reveals-his-almighty-live-rig-and-the-key-to-astonishing-solos-638762>
 
@@ -990,17 +1107,18 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 | L2 | drive | [Ibanez TS9 Tube Screamer](https://www.tone3000.com/tones/86314) — Ibanez TS9, drive 0, tone 6, level 10 (tight push, always on) | on |
 | L3 | amp | [Chameleon Audio - Mesa Roadking](https://www.tone3000.com/tones/81984) — Mesa Road King, Red channel High | on |
 | L4 | cab | [Celestion Vintage 30 - 2002 Mesa Boogie 4x12 - SM57](https://www.tone3000.com/tones/45023) — Mesa 4x12 Celestion V30, SM57 | on |
-| L5 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| L6 | echo2 | Solo delay 480 ms (DELAY) — generated 480 ms BBD-style IR (mix 13%) | off |
-| L7 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 | R1 | amp | [Mesa Boogie Mark IV](https://www.tone3000.com/tones/28935) — Mesa Mark IV, High Gain (full rig) | on |
-| R3 | echo | Lead lift (LEAD) — generated 5 ms BBD-style IR | off |
-| R4 | echo2 | Solo delay 480 ms (DELAY) — generated 480 ms BBD-style IR (mix 13%) | off |
-| R5 | ambience | [Lexicon 480L Altiverb](https://www.tone3000.com/tones/88464) — Lexicon 480L Small Wood Room (mix 10%) | on |
 
 Slots L1–L2 feed both rigs; left and right are panned apart.
 
-*Notes:* One preset for the album, built like Train of Thought (experiments D41, D42). Rhythm at load: double-tracked hard left/right; an Ibanez TS9 at drive 0, level 10 always on (D38's tight push on the owner's low B; no pedal is documented on the record) feeds the Road King Red channel High into a Mesa 4x12 V30 SM57 on the left (-2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz, the D41 album cab) and a Mesa Mark IV High Gain full rig on the right, for 'mostly Road King, but I reintroduced the Mark 4'. Which parts were Mark IV is undocumented, so the left/right split is ours (D42: the Mark IV has the Road King's gain, THD -8.6 against -8.8 dB at 330 Hz, with about 3 dB more mids; Mark V's MK-IV mode distorted the low end and was not used). A small 480L room, tight_db -3 as on Train of Thought. LEAD (SW8, CC 26) = the D41 lead pedal: a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz, Petrucci's 'more gain and more mids') plus a post-amp level lift, so the Mark IV side gives the 'mark-ish' ending solo its edge; the record's lead chain itself is undocumented, and the Road King Vintage lead mode he names for 2006 isn't cached (and scored worst against the ToT solo, D35/D38). DELAY (SW9, CC 30) = 480 ms, a quarter note at about 125 BPM (the title track, an automated tempo estimate), feedback 0.3, dark repeats; no delay time is documented. Captures are from the local cache only (TONE3000 downloads not signed in): no Lone Star, Road King 6L6/Pentode/Bold or true Mark IV lead-channel capture could be tried. No reference of the record was scored, so closeness to the album is not measured. Levelled offline with rigsim --exact to -14 LUFS rhythm.
+*Effects (rigd, `fx`; dB against the dry guitar):*
+
+- Rhythm: reverb -12.7 dB
+- LEAD (SW8): level +2.6 dB, mids +1.5 dB at 900 Hz; digital delay 480 ms, -9.6 dB, feedback 0.3; reverb -12.7 dB
+- Off at load, on a switch: digital delay 480 ms, -9.6 dB, feedback 0.3
+- Why: Two amps at the same instant; the lead's delay stays at its old level (the album's effects aren't documented).
+
+*Notes:* One preset for the album, built like Train of Thought (experiments D41, D42). Rhythm at load: double-tracked hard left/right; an Ibanez TS9 at drive 0, level 10 always on (D38's tight push on the owner's low B; no pedal is documented on the record) feeds the Road King Red channel High into a Mesa 4x12 V30 SM57 on the left (-2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz, the D41 album cab) and a Mesa Mark IV High Gain full rig on the right, for 'mostly Road King, but I reintroduced the Mark 4'. Which parts were Mark IV is undocumented, so the left/right split is ours (D42: the Mark IV has the Road King's gain, THD -8.6 against -8.8 dB at 330 Hz, with about 3 dB more mids; Mark V's MK-IV mode distorted the low end and was not used). A small 480L room, tight_db -3 as on Train of Thought. LEAD (SW8, CC 26) = the D41 lead pedal: a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz, Petrucci's 'more gain and more mids') plus a post-amp level lift, so the Mark IV side gives the 'mark-ish' ending solo its edge; the record's lead chain itself is undocumented, and the Road King Vintage lead mode he names for 2006 isn't cached (and scored worst against the ToT solo, D35/D38). DELAY (SW9, CC 30) = 480 ms, a quarter note at about 125 BPM (the title track, an automated tempo estimate), feedback 0.3, dark repeats; no delay time is documented. Captures are from the local cache only (TONE3000 downloads not signed in): no Lone Star, Road King 6L6/Pentode/Bold or true Mark IV lead-channel capture could be tried. No reference of the record was scored, so closeness to the album is not measured. Levelled offline with rigsim --exact to -14 LUFS rhythm. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.
 
 *Sources:* <https://musicplayers.com/2007/06/john-petrucci-too-many-guitars/> · <https://en.wikipedia.org/wiki/Octavarium> · <https://musicplayers.com/2006/03/an-evening-with-dream-theaters-john-petrucci/> · <https://boogieforum.com/threads/guess-which-amps-john-petrucci-is-using-in-this-video.14427/page-2> · <https://equipboard.com/pros/john-petrucci> · <https://tonesmatch.com/tones/octavarium-dream-theater-solo-distorted-3682> · <https://songs.klang.io/en/s/Dream%20Theater/Octavarium/Le9QmR1EYhk> · <https://musicradar.com/news/guitars/john-petrucci-reveals-his-almighty-live-rig-and-the-key-to-astonishing-solos-638762>
 
@@ -1023,17 +1141,17 @@ Slots L1–L2 feed both rigs; left and right are panned apart.
 |---|---|---|
 | SW1–5 (song banks 01–06) | PC | presets above |
 | SW6 | 20 | wah (DAW) / noise gate (standalone) |
-| SW7 | 21 | octaver (DAW) / stereo spread (standalone); 80s banks: CC 31 = chorus (DAW); LEGENDS: CC 92 = vibe (DAW) |
-| SW8 | 26 | LEAD: slot 1 boost + slot 5 / R3 echo together |
-| SW9 | 23 | slot 2: drive |
+| SW7 | ch 12 CC 20 | the song's chorus (rigd); Variety and Modern: CC 21 = octaver (DAW); Maiden: CC 25 = harmony; LEGENDS and Van Halen: CC 92 = vibe / Phase 90 (DAW) |
+| SW8 | ch 12 CC 110 | LEAD: the lead scene (rigd), with slot 1's lead pedal (CC 22) where the song has one |
+| SW9 | ch 12 CC 40 | the song's delay (rigd); Variety and Modern: CC 23 = slot 2, drive |
 | SW10 | 28 | TUNER: mutes the rig and opens the tuner (DAW helper) |
 | EXP A | 27 | wah sweep (DAW) / treble (standalone) |
 | EXP B | 7 | volume (DAW stage before the limiter, not a preset param) |
 
 ## Album banks: LEAD and DELAY pedals (Dream Theater, Maiden; experiments D41)
 
-One distorted preset per album (Maiden: per era), rhythm at load. SW8 LEAD (CC 26) = slot 1's lead pedal
-+ slot 5 / R3's lift; SW9 DELAY (CC 30) = slot 6 / R4's solo delay. Maiden's SW7 is HARMONY (CC 25): its heavy
+One distorted preset per album (Maiden: per era), rhythm at load. SW8 LEAD = slot 1's lead pedal and the
+lead scene; SW9 DELAY = the preset's delay. Maiden's SW7 is HARMONY (CC 25): its heavy
 song also loads the generated partner preset on ch 3, a diatonic third above in the song's key (the DAW helper
 sets the scale and the solo echo time after its PC).
 

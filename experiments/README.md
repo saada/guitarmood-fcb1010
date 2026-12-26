@@ -7824,3 +7824,263 @@ LEARN's stage page, and the names cut short at 640x400 (the audit doesn't flag t
 and no dropout count with the animations running beside the live rig.
 
 **Tests.** `pytest`: 1,145 passed, 9 skipped.
+
+## D117 — "Something is not right in our chain": the two sides of a double are one performance 1.4 ms apart
+
+*Data:* `d117/pairs.csv` (left against right, and their mono sum, per variant), `d117/bands.csv` (third octaves of the renders
+and the records). Bench: `d117/chain.py`, `d117/measure.py`.
+
+**Question.** The owner: "I want this to sound literally like Petrucci for the dream theater bank on those albums.
+Something is not right in our chain." Which stage is it?
+
+**Hypothesis.** The amps, cabs and EQ are near enough; something after them spoils the sum.
+
+**Method.** The owner's DI through each Dream Theater preset, offline, one stage changed at a time: TONE3000's align and
+wobble off, `outputBalance` 0.5 instead of 0.56. Lag and correlation of left and right, third octaves of the mono sum.
+
+**Result.**
+
+| preset | lag, corr | mono dip as it was | align and wobble off |
+|---|---|---|---|
+| 34 Images and Words | 1.60 ms, −0.51 | −11.3 dB at 565 Hz | −13.2: the two amps are out of polarity |
+| 36 Train of Thought | 1.42 ms, +0.66 | −17.8 dB at 317 Hz | −0.3 dB |
+| 37 Octavarium | 2.17 ms, −0.37 | −12.3 dB at 448 Hz | −4.1 |
+| 33, 35 (one amp) | 0, 1.0 | 0 | 0 |
+
+- A double is one performance delayed about 1.4 ms, so it combs: whole bands of the guitar cancel wherever the two sides
+  meet, and it isn't two takes either.
+- Train of Thought's lead against the record: 4.06 dB of third-octave error, 1.73 with the align off. Its amp and cab
+  need no EQ for this.
+- `outputBalance` 0.56 makes the right side about 2.9 dB louder than its trim says.
+
+**Conclusion.** The fault is the doubling, not the amps. Per preset: align off, polarity checked, balance 0.5 with the trims
+re-measured (D121). Train of Thought must not be inverted.
+
+**Simulated / not measured.** All offline. Only Train of Thought has a record to compare with here.
+
+## D120 — One effects section in rigd: tails that survive a change, a double that vanishes in mono, 1 % of the cycle
+
+*Data:* `d120/bench.txt` (`rigd fx bench`), `d120/tests.txt` (`cargo test`, the numbers each test prints).
+Code: `rig-host/src/fx.rs`, `rig-host/src/fx/`. Design: `docs/board-redesign.md`.
+
+**Question.** Can delay, modulation, double and reverb run once, in stereo, after the amps, with no latency on the guitar,
+no tail cut by a sound change, and all of it in series under 0.05 of a 512-frame cycle?
+
+**Hypothesis.** Yes for the delay lines and filters. The reverb decides it: the tails' convolver (uniform 512-frame
+partitions) costs the same work each cycle, but a lot of it.
+
+**Method.** All offline.
+- Impulses, sines and noise bursts through the section (`fx/tests.rs`). Clicks: a 220 Hz sine while each parameter jumps
+  across its range and back, measured as the largest second difference against the sine's level (a step of size s makes s).
+- Cost: thread CPU time per cycle, 3 passes of 4,688 cycles, nice 19, with other agents' renders on the machine (load 9).
+  "Own max" takes each cycle at its cheapest pass, which leaves out interrupts and neighbors.
+- `rigd render` of the heavy instance: the shipped binary against this one, without `fx`.
+
+**Result.**
+- Reverb with the tails' convolver, 2 s stereo: 0.047 mean, 0.058 p99 (one pass, 9,375 cycles). That is the whole budget.
+  With the response after 8,192 samples in 4,096-frame partitions, their work spread over eight cycles: 0.0042 / 0.0070.
+
+| of the cycle | mean | p99 | own max | max |
+|---|---|---|---|---|
+| level + double + `tri` + tape delay + 2 s stereo reverb | 0.0080 | 0.0100 | 0.0096 | 0.0781 |
+| the same, a new preset every second (3 delays, 3 rooms ringing) | 0.0189 | 0.0250 | 0.0250 | 0.0652 |
+
+- Repeats land on the sample (350 ms, and a dotted eighth at 120) and fall by the feedback to 1e-5.
+- Side double: mono sum minus dry −152 dB. Wide: −6 dB.
+- A tail across a preset change, or with its block switched off, against one left alone: −198 dB.
+- Sharpest corner of any change: −41 dB (`level.db` over its whole 36 dB range). The sine's own is −62.
+- EXP B before the tails: heel down, the dry is silent and the tail matches one whose playing stopped (−208 dB). The LSP
+  volume plugin steps its gain once per block: a 0.3 s sweep has a corner of −29 dB. With the section rigd draws the line
+  itself: −61 dB, at the plugin's own gain within 1e-5.
+- No allocation in 2,000 cycles of random CCs, Program Changes and tuner presses.
+- Without `fx`, old binary against new: left −130 dB. The right differs by −6.5 dB, but so do two renders by the new
+  binary (−5.0): TONE3000's right side varies from run to run (D83). The section's own tests are bit-exact.
+
+**Conclusion.** The section fits in a fifth of its budget, half with changes every second. The single-pass maxima over
+0.05 aren't its own work, but only a live run can say what they do beside the rig.
+
+**Simulated / not measured.** Nothing ran live, so there is no xrun count, and nobody has listened to it. The modulation
+voicings are estimates, not measured from the pedals they are named after.
+
+**Tests.** `cargo test`: 50 passed.
+
+## D121 — Every preset rebuilt: two sides that add up, effects in rigd, a lead on SW8, and footswitches that hit the right block
+
+*Data:* `d121/image-now.csv` and `image-after.csv` (every preset at load and with SW8), `polarity.csv`, `monofix.csv`,
+`fx-bench.txt`. Scripts beside them: `bench.py` (a preset as the pedal plays it, through `rigd render`), `now.py`,
+`after.py`, `level.py`, `migrate.py`, `whole.py`. Per-song reasons: each preset's `fx.note`, printed in rigs/RIGS.md.
+
+**Question.** The owner: "Rethink the entire pedal board. The chains... rhythm... lead... clean... delays... choruses...
+reverbs... gates... filters." Can every preset keep both sides in mono, carry its song's effects and nobody else's, and
+have a lead that is one?
+
+**Hypothesis.** Yes with the effects in rigd (D120): the amps go to 0 ms, doubles become side-only, SW8 a scene.
+
+**Method.** The owner's DI, 15.7 s, through the real TONE3000 in `rigd render`, with the footswitch's own MIDI. `dip` is the
+deepest third octave of the mono sum against the two sides' power; `mono_loss` the loudness lost in mono. Three rounds of
+leveling with the effects on: −14 LUFS, −15 for cleans and the acoustic, SW8 +3 dB.
+
+**Result.**
+- **The footswitches hit the wrong blocks.** TONE3000 counts the blocks a chain has, not its slots, so an empty slot moves every
+  later one. On Images and Words SW8 toggled the room; on Octavarium's right side the second delay; on Sweet Child and
+  Pride and Joy SW9 did nothing (−120 dB null). Hence "leads" of −1.5 to +1.1 dB in most banks. The builder pads the empty
+  slots now, and SW7–SW9 mostly left TONE3000.
+- **Polarity.** Maiden Heavy (dip −13.5 → −3.6), Maiden Clean (−27.1 → −1.1), Radiohead (−6.3 → −4.6) and Nirvana (low mids
+  −8.7 → −0.7) have two captures out of polarity, so the right is inverted. Radiohead and Nirvana also needed 0.24 ms
+  (→ −1.8, −2.1). Djent, Stormblade, Back in Black and the Dream Theater pairs must not be inverted.
+- **Effects.** Each song's `fx` object replaces its tails, spread and chorus. A song's PC also turns wah, vibe, octaver and
+  harmony off, so nothing leaks from the last one.
+- **Images and Words** is built on the Mesa Quad + 2:90 captures (TONE3000 1036), the record's documented preamp and power
+  amp, into the same Mesa V30 cab. Raw they are 16 dB lighter than the old pair at 80–100 Hz. With EQ they stay 7–10 dB
+  lighter at 50–125 Hz and within about 1.5 dB from 250 Hz to 4 kHz. The old TriAxis pair, polarity fixed, is in
+  `rigs/archive/34-images-and-words-triaxis.json`.
+- **Cost.** The busiest preset, Purple Rain's lead with everything on: 0.0126 of a cycle, 0.0181 at p99, budget 0.05.
+
+| preset | LUFS | right − left | mono dip | mono loss | SW8 lift |
+|---|---|---|---|---|---|
+| 00-maiden-heavy | -13.6 → -14.1 | +0.4 → -0.2 | -8.2 → -3.6 | -1.9 → -1.1 | +2.5 → +3.0 |
+| 01-maiden-clean | -16.3 → -15.1 | -0.1 → +0.1 | -5.3 → -2.3 | -3.2 → -1.5 | -1.2 → +3.0 |
+| 02-maiden-acoustic | -15.4 → -15.0 | +0.2 → +0.3 | -10.3 → -8.2 | -3.4 → -2.5 | -1.3 → +3.0 |
+| 03-van-halen-1 | -14.1 → -14.0 | +1.9 → +0.1 | -4.2 → -0.2 | -0.9 → -0.1 | -0.2 → +3.0 |
+| 04-van-halen-1984 | -14.1 → -14.0 | +4.2 → +0.0 | -6.6 → -1.1 | -2.7 → -1.0 | -0.1 → +3.0 |
+| 05-def-leppard-pyromania | -13.4 → -14.0 | +2.7 → -0.5 | -14.0 → -1.6 | -4.0 → -1.3 | -0.1 → +3.0 |
+| 06-def-leppard-hysteria | -13.4 → -14.0 | +4.3 → -0.3 | -8.9 → -1.6 | -3.1 → -1.5 | +0.2 → +3.0 |
+| 07-u2-streets | -15.1 → -15.0 | +2.9 → +0.2 | -13.2 → -0.8 | -4.5 → -0.6 | -0.1 → +3.0 |
+| 08-comfortably-numb | -14.5 → -14.0 | +4.1 → -0.1 | -7.5 → -0.7 | -3.0 → -0.4 | -0.2 → +3.0 |
+| 09-radiohead | -13.8 → -14.0 | +2.7 → +0.1 | -3.0 → -1.8 | -1.2 → -0.7 | +1.8 → +3.0 |
+| 10-nirvana | -14.0 → -13.9 | +0.7 → +0.0 | -12.5 → -2.1 | -2.5 → -0.6 | -0.1 → +3.0 |
+| 11-djent | -14.0 → -14.0 | +0.6 → -0.0 | -12.4 → -7.8 | -3.2 → -2.5 | -0.5 → +3.0 |
+| 12-purple-rain | -15.8 → -15.0 | +4.2 → -0.1 | -7.3 → -0.3 | -2.6 → -0.1 | -0.9 → +3.0 |
+| 13-satan-full-rig | -13.2 → -13.9 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -0.3 → +3.0 |
+| 14-satan-50-modern | -14.0 → -14.0 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -0.3 → +3.0 |
+| 15-satan-50-low-tuned | -14.0 → -14.0 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -1.0 → +3.0 |
+| 16-satan-50-lead | -13.7 → -14.0 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -1.5 → +3.0 |
+| 17-stormblade | -13.8 → -14.0 | +0.2 → +0.0 | -18.1 → -1.1 | -3.9 → -0.2 | -1.1 → +3.0 |
+| 18-is-this-love | -15.7 → -15.1 | +2.9 → -0.2 | -12.9 → -2.5 | -3.1 → -1.2 | +0.1 → +3.0 |
+| 19-rule-the-world | -15.3 → -15.0 | +3.6 → +0.1 | -8.1 → -2.6 | -2.6 → -1.2 | -0.6 → +2.9 |
+| 20-every-breath | -15.3 → -14.9 | +2.9 → -0.0 | -14.6 → -13.0 | -3.4 → -3.2 | -0.1 → +2.9 |
+| 21-hysteria-clean | -15.5 → -15.0 | +4.3 → +0.1 | -7.9 → -1.5 | -2.8 → -0.9 | +1.1 → +3.0 |
+| 22-this-charming-man | -15.5 → -15.1 | +3.9 → +0.1 | -7.1 → -1.2 | -2.5 → -0.6 | -0.5 → +3.0 |
+| 23-whos-crying-now | -14.5 → -14.0 | +0.0 → +0.1 | +0.0 → -0.4 | +0.0 → -0.2 | -1.4 → +3.1 |
+| 24-sweet-child | -14.0 → -14.0 | +0.0 → +0.1 | +0.0 → -0.1 | +0.0 → -0.1 | -0.3 → +3.0 |
+| 25-crazy-train | -14.3 → -14.1 | +0.0 → -0.4 | +0.0 → -1.7 | +0.0 → -1.4 | +1.0 → +3.0 |
+| 26-master-of-puppets | -14.0 → -14.0 | +2.9 → +0.2 | -14.7 → -1.7 | -2.8 → -1.4 | -0.0 → +3.0 |
+| 27-eruption | -14.0 → -14.0 | +2.0 → +0.1 | -4.3 → -0.2 | -0.9 → -0.1 | -0.2 → +3.0 |
+| 28-pride-and-joy | -14.0 → -14.0 | +1.1 → -0.1 | -1.9 → -3.2 | -0.7 → -0.6 | -0.2 → +3.0 |
+| 29-voodoo-child | -14.4 → -14.0 | +0.0 → -0.0 | +0.0 → -0.1 | +0.0 → -0.1 | +0.7 → +3.0 |
+| 30-bohemian-rhapsody | -13.8 → -14.0 | +0.0 → -0.1 | +0.0 → -0.2 | +0.0 → -0.1 | +0.3 → +3.0 |
+| 31-whole-lotta-love | -13.7 → -14.0 | +0.0 → -0.1 | +0.0 → -0.2 | +0.0 → -0.1 | +0.2 → +3.0 |
+| 32-back-in-black | -13.9 → -14.0 | -0.1 → +0.2 | -8.5 → -5.3 | -3.3 → -2.9 | +0.5 → +3.0 |
+| 33-iw-clean | -16.2 → -15.0 | +0.3 → +0.0 | -9.6 → -3.9 | -1.7 → -0.9 | +4.6 → +3.1 |
+| 34-images-and-words | -13.8 → -14.0 | -0.0 → +0.2 | -12.1 → -4.0 | -2.4 → -1.6 | +1.9 → +3.0 |
+| 35-tot-clean | -16.7 → -15.0 | +0.2 → -0.4 | -5.9 → -1.1 | -1.1 → -0.5 | +6.5 → +3.1 |
+| 36-train-of-thought | -13.9 → -14.1 | -0.3 → +0.4 | -19.8 → -1.2 | -3.2 → -1.0 | +2.6 → +3.0 |
+| 37-octavarium | -13.8 → -14.0 | +0.0 → +0.2 | -12.5 → -4.0 | -2.6 → -1.6 | +1.1 → +3.0 |
+
+Six one-amp presets were exactly mono and now have a little stereo from the room or the double (Crazy Train loses 1.4 dB
+in mono, the others up to 0.24). Pride and Joy's deepest third is 1.3 dB deeper, though it loses less overall. Every Breath
+keeps `jc120`, dry left and chorused right, because the record is documented so; it costs 13 dB at 100 Hz in mono.
+
+**Conclusion.** The chain's faults were the doubled delay, two amps in opposite polarity, and switches on the wrong blocks.
+All three are measured and gone offline. Whether the effects are right for each song is for the owner's ears.
+
+**Simulated / not measured.** Nothing ran live. How close Images and Words is to the album is unmeasured: there is no copy of
+the record here, and its shipped EQ is a step past the variant whose spectrum was measured. The cleans and several leads
+touch the −1 dBFS limiter on this DI. Not modeled: the rotary, Radiohead's two separate delays, the dry guitar panned away
+from its chamber, a second amp for a lead. Qtractor, the fallback, plays the dry amps: no delay, double, modulation, reverb
+or lead scene.
+
+**Tests.** `cargo test`: 55 passed. the whole suite with the layout audit: 1088 passed, 9 skipped.
+
+## D122 — A downshift whose attacks aren't late: rigd's own shifter, off until asked for
+
+*Data:* `d122/bench.csv` (every engine, -4/-1/-2/-5), `d122/render.csv` (through the rig), `d122/arp.csv`, `d122/cpu.csv`.
+*Code:* `rig-host/src/shift.rs`; `d122/bench.py`, `cand.cpp` (the open-source engines), `render.py`, `arp.py`, `cpu.py`.
+
+**Question.** The owner plays C-standard songs with the rig at -4 and asked for "a better plugin that has near zero
+latency". Is there a free, native one? If not, what can be built?
+
+**What physics allows.** A shifted note can *start* at once: its first instant is the same pick noise. What can't be had at
+once is the pitch. A low B repeats every 16.2 ms and a low B power chord every 32 ms, and nothing can tell partials that
+close apart, or repeat a whole period of them, sooner than that. A spectral shifter pays it as delay on everything (its
+window). A time-domain one pays it as splices in the sustain: read slower, fall behind, jump forward by a whole period. So
+"near zero" can be true of the attack; the ringing part of the note runs up to 45 ms behind and is spliced.
+
+**Survey.** Windows and delays are the makers' or the source code's; "bench" is ours below.
+
+| | License | How | Delay |
+|---|---|---|---|
+| TONE3000 v0.0.14 `PitchShift.cpp` (today; also the MOD SpliceShifter LV2 and RicocheT3K) | MIT | splices, H949 style, re-sync on attacks | 2 ms floor, 30 ms window |
+| gx_detune (guitarix 0.47.0; the whammy, D39) | GPL | phase vocoder | bench 12 ms, nothing over 6 kHz |
+| x42 fat1 | GPL | monophonic autotune, ±2 st | bench 23 ms |
+| Rubber Band 4.0.0 Live / R3 / R2 | GPL or paid | phase vocoder | its docs: Live is "50ms or more" |
+| Signalsmith Stretch 1.4.0 | MIT | phase vocoder, any window | its window |
+| SoundTouch 2.4.1 | LGPL 2.1 | WSOLA | bench 35-48 ms |
+| Faust `ef.transpose` | open library | two crossfaded taps, no search | bench 15 ms on average, up to the window |
+| ERB filter bank: Thuillier (Aalto thesis), terrarium-poly-octave v1.0.0 | MIT (code) | phase scaled per band; exact for octaves only | bench 1.5 ms, body 19 ms |
+| MOD Drop, Capo, Super Whammy | GPL | phase vocoder over several blocks | not built (needs Armadillo) |
+| Rakarrack (rkrlv2) | GPL | Bernsee's STFT | not run |
+| ZynAddSubFX | GPL | no pitch-shift effect in its effects source | — |
+| Pedals: DigiTech Drop, for one | closed | probably splices (TONE3000's docs) | 12-17 ms as quoted by guitarpedalx.com, method not given |
+
+Mertens (HAW Hamburg thesis) reaches the same limits: 43-85 ms for a phase vocoder on polyphonic guitar, over 50 ms in the
+low bands of a filter bank, and 7 to over 20 ms measured on a Kemper.
+
+**Hypothesis.** TONE3000's late attacks are its detector's, not the method's: it ignores attacks while a splice fades
+(30-120 ms), so a pick that lands there waits for the next splice. A splice shifter that always lets an attack through will
+have it on time and keep today's sustain.
+
+**Method.** `shift.rs` keeps TONE3000's splice search and changes three things. An attack overrides any fade (1.5 ms). The
+detector (5 kHz energy, or what a linear predictor can't foresee) hears the whole cycle before the cycle's output is made
+and goes back to where the attack began. The delay line may be 45 ms deep, so a low B power chord's 32 ms period fits.
+Bench: 294 synthetic picks (30 plucks, 60 re-picked, 60 soft and loud, 64 palm mutes, 80 of a fast run) and 327 picks of
+the owner's own playing (two DIs, the As I Am solo, the In the Name of God unison); delay = pick noise out minus in; chords
+measured off the shifted partials. "Today" is the MOD build of TONE3000's engine; the real plugin agrees (below).
+
+**Result, at -4.**
+
+| ms: median / p90 / worst | synthetic picks | over 8 ms, missed | played picks | over 8 ms, missed | off E5 | off low B5 | off E9 | CPU per cycle |
+|---|---|---|---|---|---|---|---|---|
+| **rigd shift.rs** | 0.09 / 0.15 / 0.4 | 0, 0 of 294 | 0.09 / 0.59 / 7.0 | 0, 0 of 327 | -43 dB | -40 | -28 | 45 µs |
+| today, 30 ms | 6.5 / 29.8 / 44.1 | 121, 23 | 20.3 / 33.8 / 43.4 | 214, 5 | -42 | -17 | -17 | 14 |
+| its 20 ms window | 11.5 / 20.3 / 26.1 | 179, 17 | 17.0 / 24.6 / 43.2 | 252, 5 | -10 | -7 | -13 | 14 |
+| ERB filter bank | 1.5 / 2.4 / 5.0 | 0, 122 | 3.2 / 5.2 / 10.4 | 1, 0 (43 doubled) | -19 | -15 | -21 | 3335 |
+| gx_detune | 12.2 / 14.4 / 15.3 | 42, 236 | 11.8 / 13.7 / 43.5 | 315, 4 | -4 | -2 | -3 | 26 |
+| Faust | 15.3 / 24.8 / 27.3 | 212, 30 | 15.5 / 24.8 / 46.9 | 256, 10 | -7 | -10 | -11 | 5 |
+| Signalsmith 30 ms | 30 | all | 30 | 295, 2 | -3 | -2 | -2 | 36 |
+| SoundTouch short | 36 | 273, 17 | 35 | 275, 16 | -3 | -2 | -2 | 25 |
+| Rubber Band Live | 51 (body) | | | | -3 | -3 | -10 | 237 |
+| Signalsmith 60 / 120 ms | 60 / 120 (body) | | | | -7 / -9 | -6 / -12 | -5 / -12 | 64 / 1 |
+| Rubber Band R3 | 119 (body) | | | | -45 | -31 | -19 | 333 |
+
+- Low B held at -4: level spread 0.36 dB, pitch 0.9 cents, both the same as today's. Tone against an ideal shift: 0.26-0.46 dB
+  rms by third octave (today 0.22-0.33), and 0.7-1.2 dB louder (today 0.1-0.6).
+- At -1, -2 and -5 every synthetic pick is within 0.4 ms. Of the 327 played, one per shift is past 8 ms: 8.3, 17.1 and
+  9.0 ms, picks too soft for the detector. A pick it doesn't hear is as late as the ringing note is.
+- The metric flags one double at -4, and a wider version of it flagged 8. Each was plotted: the next real pick, 27-49 ms on.
+- With 256-frame cycles the numbers are the same. CPU p99 is 165 µs of the 10,667 µs cycle (a splice search).
+- **Through the rig** (`rigd render`, the real TONE3000 plugin, no amp): added to the 30 plucks 0.06 ms median, 0.7 worst;
+  today 2.65 and 37.9. Re-picked: 0.13 and 0.7; today 15.4 and 31.3, 1 of 60 missed.
+- **Through Train of Thought's amp:** E5 off the grid -49.7 dB (today -48.5, unshifted -59.9), low B5 -48.0 (today -12.6,
+  unshifted -59.6). Tone within 0.64 dB of today's in every third, level within 0.32.
+- **Worse than today:** a let-ring arpeggio at -4 is 1.0 dB (E9) and 3.8 dB (low B) dirtier, because every new pick
+  re-syncs the notes still ringing under it. Landing 3-5 ms after the attack won back 1.2 dB; the attack was kept.
+- **Off** (`downshift` absent or `tone3000`): no code of it runs. Against the binary before this change the left channel
+  nulls to -128 dBFS peak, as the old binary does against itself. (The right one is TONE3000's own random doubler.)
+- `cargo test`: 33 pass, 6 new. 0 st is bit-exact; pitch within 1 cent at -1 to -12; 40 picks once and within 3 ms at three
+  spacings, five cycle lengths and three shifts; no step on a live change, even one that turns back inside its fade.
+
+**Where it sits.** Per instance, right before TONE3000, where TONE3000's own shifter is, and not once in the shared front
+end: the harmony's voices are tuned to the played scale and must hear the unshifted guitar, and the wah keeps its place.
+The instances run side by side, so a cycle pays it once.
+
+**Using it.** The word `rigd` in `~/Music/fcb-rig/downshift`, then one rig start (`export.py` writes it to rigd's config).
+TUNING -4 then works as before, live. A shift up stays TONE3000's.
+
+**Conclusion.** Hypothesis confirmed: nothing free beats today's, and today's lateness was its detector. rigd's shifter puts
+the attack on time and cleans up low power chords, for a slightly dirtier let-ring arpeggio.
+
+**Simulated / not measured.** All offline: nobody has played or heard it, and it hasn't run on the live rig. "On time" is
+relative to the cycle the rig already has. The detector looks ahead inside the cycle, so much shorter cycles than 256 were only
+unit tested (64). Synthetic chords stand in for played ones in the off-partial numbers. CPU was measured alone at nice 19, not
+beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't meant for.

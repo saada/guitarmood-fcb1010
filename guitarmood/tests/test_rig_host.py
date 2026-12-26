@@ -46,7 +46,9 @@ def test_joining_rigd_reads_its_state_file(tmp_path, monkeypatch):
     state.write_text(json.dumps({"pid": 1, "plugins": {"Wah": True, "Octaver": False, "Tuner Mute": True,
                                                         "Harmony In": False, "Guitar Gate": True}}))
     monkeypatch.setattr(qr, "RIGD_STATE", state)
-    assert engine.read_daw_toggles() == {"wah": True, "octaver": False, "tuner": True, "harmony": False}
+    assert engine.read_daw_toggles() == {"wah": True, "octaver": False, "tuner": True, "harmony": False, "fx": []}
+    state.write_text(json.dumps({"pid": 1, "plugins": {}, "fx": {"preset": 36, "lead": True, "params": {"delay.on": True}}}))
+    assert engine.read_daw_toggles()["fx"] == [("pc", 0, 36), ("cc", 11, 110, 127), ("cc", 11, 40, 127), ("cc", 11, 20, 0)]
 
 
 def test_running_looks_for_the_hosts_process(tmp_path):

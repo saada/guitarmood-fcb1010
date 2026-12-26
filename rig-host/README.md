@@ -11,7 +11,7 @@ guitar → rigd-front   gate, guitar match, whammy (once, as the Heavy track's f
        → rigd-heavy   wah, vibe → TONE3000 → 11 tails → octaver, chorus, solo echo
          rigd-clean   TONE3000 → its tail → clean chorus                          } in parallel
          rigd-harmony 3 × fat1 → TONE3000
-       → rigd-bus     compressor, volume (EXP B), x42 dpl limiter → outputs
+       → rigd-bus     (effects section, if configured) compressor, volume (EXP B), x42 dpl limiter → outputs
 ```
 
 It covers the whole audio path, and it stands in for Qtractor everywhere the rig talks to it (D85):
@@ -61,6 +61,69 @@ their PipeWire properties (`qtractor_rig.guitar_ports`). rigd links the first th
 that one, and says which in its journal (`rigd: guitar from …`). `RIG_GUITAR=split` at `up` keeps
 the split.
 
+## The effects section (`fx`)
+Everything with a tail, a tempo or a stereo image, once, after the amps (`src/fx.rs`, docs/board-redesign.md, D120).
+A config without an `fx` object has no section, and rigd sounds exactly as before.
+
+```
+amps → level, low cut, mids → double → modulation → EXP B ─┬──────────── dry ────────────┬→ limiter
+                                                           ├→ delay ─────────────────────┤
+                                                           └→ (+ from_delay) → reverb ───┘
+```
+- The dry guitar gains no latency. A block that's off passes its samples bit for bit.
+- EXP B keeps its law and its CC 7 + 39, but sits before the delay and reverb: heel down silences the guitar, and what
+  rang rings on. Its gain moves in a straight line over each cycle.
+- The section follows the Program Changes of the heavy and clean amps and the Selector. Every change is absolute: it
+  loads that preset's whole scene. A preset without `fx` plays with every block off.
+- A change never cuts a tail. A changed delay keeps its old settings until it fades, and an old room rings out. Up to
+  three delays and three rooms sound at once; after that the quietest delay or the oldest room fades.
+- The tuner mute also mutes and empties the tails.
+
+`export.py` writes `fx` from the `"fx"` object of each `rigs/*.json` that has one. In a preset, `reverb.ir` is
+`{"tone_id", "model_id"}` or `{"file"}`, with an optional `"seconds"` (2.5). In rigd's config it's a name in `fx.irs`:
+```json
+"fx": {
+  "irs": [{"name": "hall", "file": "/path/hall.wav", "seconds": 2.5}],
+  "presets": [{
+    "pc": 34, "bpm": 100,
+    "double": {"mode": "side", "ms": 17, "cents": 4, "db": -3},
+    "delay": {"on": false, "time": ["1/4", "1/8."], "feedback": 0.35, "db": -12, "high_cut_hz": 7000},
+    "reverb": {"ir": "hall", "db": -18, "predelay_ms": 25},
+    "lead": {"level": {"db": 2.5, "mid_db": 3}, "double": {"on": false}, "delay": {"db": -8, "duck_db": 6}}
+  }]
+}
+```
+- A block that's named is on, unless it says `"on": false`. `lead` holds only what the lead changes.
+- `delay.time` is ms, a note value at `bpm` (`"1/8."` dotted, `"1/4t"` triplet), or a `[left, right]` pair.
+- `fx.irs` files have 1, 2 or 4 channels (4 = true stereo: LL LR RL RR), at any rate. Each is levelled at load, so
+  `reverb.db` is the reverb against the dry guitar (100 Hz–2 kHz). `delay.db` is the first repeat against the dry.
+- Also in `fx`: `start` (the preset before any Program Change) and `channel` (0-based, 11 by default).
+- A mistake names its field: `rigd fx check CONFIG`. Live, a bad `fx` costs the effects, not the rig: the journal says why.
+
+| Block | Parameters |
+|---|---|
+| | `bpm` |
+| `level` | `db`, `low_cut_hz`, `mid_db`, `mid_hz`, `mid_q` |
+| `double` | `on`, `mode`, `ms`, `cents`, `db`, `low_cut_hz`, `high_cut_hz`. Mode `side`: the mono sum is the dry guitar. `wide`: a copy per side, not mono-safe |
+| `mod` | `on`, `mode`, `rate_hz`, `depth`, `mix`, `feedback` (flanger, phaser), `width` (the right side's LFO offset). Modes `ce2`, `ce1`, `jc120` (left dry, right chorused), `tri`, `dimension`, `flanger`, `phaser` |
+| `delay` | `on`, `type` (`digital`, `tape`, `bbd`), `pattern` (`stereo`, `pingpong`), `time` (live: `ms_l`, `ms_r`, `div_l`, `div_r`), `feedback`, `db`, `low_cut_hz`, `high_cut_hz`, `duck_db`, `duck_at_db`, `duck_ms`, `mod_ms`, `mod_hz`, `drive`, `balance` |
+| `reverb` | `on`, `ir`, `db`, `predelay_ms`, `low_cut_hz`, `high_cut_hz`, `from_delay` |
+
+A type or mode brings its own defaults for what the preset doesn't say (`params.rs`, `character`): tape is darker, wobbles
+and saturates; a BBD is darker still. A low cut of 20 Hz or a high cut of 20 kHz is off, and −60 dB is silence.
+
+**Live**, on MIDI channel 12 of `rigd:FCB`: every parameter has a CC, listed with its range and curve by
+`rigd fx params` (JSON). 0–127 spans the range. For a finer value, send CC 119 with the low 7 bits first.
+`rigd fx midi delay.db=-9 mod.on=on` prints the bytes, a line per parameter, for `aseqsend`. A choice takes its index.
+- CC 110 is the lead scene: 64 and up on, below off. Absolute, not a toggle.
+- A Program Change loads the preset as stored, so a knob turned before it is gone. CC 118 at 127 stores what plays now
+  into the scene, until rigd restarts. In one burst, send the Program Change first and the knobs after it.
+- `state.json` has `fx`: the preset, whether the lead is on, and every value.
+
+**Offline.** `rigd render` runs the section. `rigd fx render CONFIG AMP.wav OUT.wav [--key DI.wav] [MIDI...]` runs it
+alone on an amp's sound, without the volume pedal and limiter. Both take `C0:22`, `7.5@C0:21` (at 7.5 s) and `delay.db=-9`.
+`rigd fx bench [CONFIG]` prints each block's cost.
+
 ## Layout
 - `src/clap.rs`: a minimal CLAP host. It covers state, the params, latency, audio and note port
   queries, thread checks, log and tail extensions, and MIDI events into `process`.
@@ -73,6 +136,14 @@ the split.
   - The tails: a uniform 512-frame FFT convolution, so each cycle does the same work. On an
     instance's tail channel (ch 9/10/11) CC n switches tail n and CC 64 + n sets its wet/dry mix
     live, value / 127, gliding over one block: GuitarMood's MIX knob on a moved reverb (D90).
+- `src/fx.rs`, `src/fx/`: the effects section. `params.rs` is the one table of names, CCs and ranges, and reads the
+  config; `delay.rs`, `modulation.rs` (with the double), `reverb.rs`, `convolver.rs`; `bench.rs`; `tests.rs`.
+
+- `src/shift.rs`: rigd's own downshift, -1..-12 semitones, right before each TONE3000 (D122). Off unless the
+  config says `"downshift": "rigd"`, which `export.py` writes when `RIG_DOWNSHIFT` or
+  `~/Music/fcb-rig/downshift` holds the word `rigd`. Then a retune below 0 is played here and TONE3000's
+  shifter stays off; a retune up is still TONE3000's. `rigd shift DI.wav OUT.wav SEMITONES` runs it alone.
+  Unit tested.
 - `src/midi.rs`: the sequencer port, and a lock-free broadcast of its messages to every audio client.
   `rigd-front` marks each cycle's messages, so a switch lands in the same cycle on every client. Unit tested.
 - `src/recorder.rs`: MMC takes. The bus hands each cycle's five channels to a lock-free ring, and a writer

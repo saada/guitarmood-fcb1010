@@ -10,24 +10,91 @@
     "https://musicplayers.com/2006/03/an-evening-with-dream-theaters-john-petrucci/",
     "https://forums.ernieball.com/threads/john-petrucci-drop-c-tuning.4539/"
   ],
-  "notes": "Plays on the clean TONE3000 (\"instance\": \"clean\", experiments D32) for the Clean Chorus, on at load: 0.6 Hz, 3 ms, 40 % (estimates of the chorus pedal Petrucci mentions). Amp: Mesa Mark IIC+ 'Yummy Clean' into a Mesa 4x12 V30 SM57, not the documented Road King, because both Road King clean captures that load broke up under the JP70 (THD -17 to -21 dB at -12 dBFS input, D32), and the Road King II clean capture won't download. Warmer and drier than the I&W clean (inferred): delay 380 ms, feedback 0.2, mix 0.15, always on; 480L Small Plate at the house level. SW8/SW9 don't reach the clean instance. Levelled offline with rigsim --exact to -15 LUFS.",
+  "notes": "Plays on the clean TONE3000 (\"instance\": \"clean\", experiments D32) for the Clean Chorus, on at load: 0.6 Hz, 3 ms, 40 % (estimates of the chorus pedal Petrucci mentions). Amp: Mesa Mark IIC+ 'Yummy Clean' into a Mesa 4x12 V30 SM57, not the documented Road King, because both Road King clean captures that load broke up under the JP70 (THD -17 to -21 dB at -12 dBFS input, D32), and the Road King II clean capture won't download. Warmer and drier than the I&W clean (inferred): delay 380 ms, feedback 0.2, mix 0.15, always on; 480L Small Plate at the house level. SW8/SW9 don't reach the clean instance. Levelled offline with rigsim --exact to -15 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
-  "chorus": {"rate_hz": 0.6, "depth_ms": 3.0, "mix": 0.4, "note": "Estimate of the chorus pedal 'at the front'."},
   "left": [
-    {"role": "boost", "type": "insert"},
-    {"role": "drive", "type": "insert"},
-    {"role": "amp", "type": "nam", "tone_id": 2561, "model_id": 419238, "enabled": true, "label": "Mesa Mark IIC+ Yummy Clean"},
-    {"role": "cab", "type": "ir", "tone_id": 45023, "model_id": 239354, "enabled": true, "label": "Mesa 4x12 Celestion V30, SM57"},
-    {"role": "echo", "type": "echo", "delay_ms": 380, "feedback": 0.2, "cutoff_hz": 4500.0, "mix": 0.15, "enabled": true, "label": "Delay 380 ms"},
-    {"role": "ambience", "type": "ir", "tone_id": 88464, "model_id": 745826, "enabled": true, "label": "Lexicon 480L Small Plate", "mix": 0.12, "trim_seconds": 1.5}
+    {
+      "role": "boost",
+      "type": "insert"
+    },
+    {
+      "role": "drive",
+      "type": "insert"
+    },
+    {
+      "role": "amp",
+      "type": "nam",
+      "tone_id": 2561,
+      "model_id": 419238,
+      "enabled": true,
+      "label": "Mesa Mark IIC+ Yummy Clean"
+    },
+    {
+      "role": "cab",
+      "type": "ir",
+      "tone_id": 45023,
+      "model_id": 239354,
+      "enabled": true,
+      "label": "Mesa 4x12 Celestion V30, SM57"
+    }
   ],
+  "fx": {
+    "mod": {
+      "mode": "tri",
+      "rate_hz": 0.6,
+      "mix": 0.35
+    },
+    "delay": {
+      "on": false,
+      "time": 380,
+      "feedback": 0.2,
+      "db": -9.1,
+      "low_cut_hz": 150
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745826,
+        "seconds": 1.5
+      },
+      "db": -12.7
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "The record is mostly dry (documented, Boss): the delay loads off and SW9 brings it in; a light chorus and a short stereo plate."
+  },
   "record": {
     "guitar": "",
     "chain": [
-      {"kind": "pedal", "name": "chorus pedal", "detail": "'a couple of songs'", "sure": "documented"},
-      {"kind": "amp", "name": "Mesa/Boogie Road King", "detail": "clean settings unknown", "sure": "documented"},
-      {"kind": "cab", "name": "Mesa Rectifier 4x12", "detail": "Vintage 30s", "sure": "documented"},
-      {"kind": "studio", "name": "recorded mostly dry", "detail": "", "sure": "documented"}
+      {
+        "kind": "pedal",
+        "name": "chorus pedal",
+        "detail": "'a couple of songs'",
+        "sure": "documented"
+      },
+      {
+        "kind": "amp",
+        "name": "Mesa/Boogie Road King",
+        "detail": "clean settings unknown",
+        "sure": "documented"
+      },
+      {
+        "kind": "cab",
+        "name": "Mesa Rectifier 4x12",
+        "detail": "Vintage 30s",
+        "sure": "documented"
+      },
+      {
+        "kind": "studio",
+        "name": "recorded mostly dry",
+        "detail": "",
+        "sure": "documented"
+      }
     ],
     "note": "Which songs used the chorus, and which guitar, aren't documented."
   }
