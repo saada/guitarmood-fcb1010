@@ -497,6 +497,33 @@ $BLOOD build live_levels.golden.main -o /tmp/golden && /tmp/golden golden/live_l
 It gives all 6,060 golden answers, and all 420,973 answers for 5,000 more made-up riffs. With the same 19 mistakes put into
 the Blood code one at a time, it fails on the same 17.
 
+## Heavy work in one systemd slice (an idea, nothing built or tried)
+
+Today each heavy job looks for the rig itself. `studio.pausable`, `qc.py` and the Blood runner see that it's live and send SIGSTOP to
+their own process group, so a job stops a moment after the rig starts, or never if it forgot to look or a child left the group.
+
+The other way round: every heavy job starts in one slice, and the rig freezes that slice.
+
+- **Start:** renders, checks, Backings, benches, test suites and builds run as `systemd-run --user --slice=rig-heavy.slice ...`.
+  `studio.py`'s worker already starts through `systemd-run`, so there it's one more option. A bench or a build needs a small wrapper.
+- **Stop:** the rigd unit runs `systemctl --user freeze rig-heavy.slice` before it starts (`ExecStartPre`), and `thaw` after it ends
+  (`ExecStopPost`, which also runs after a crash). The kernel then stops every process in the slice, with all its children, and
+  nobody polls. Qtractor's unit gets the same two lines.
+- **What could go:** the pausing in `pausable`, `qc.py` and `child.blood`. The look before starting stays, because it tells the owner why
+  a job waits.
+
+What it doesn't solve:
+- Work started outside the slice, like `cargo` typed in a terminal, runs on. `quiet.py` still has to refuse it.
+- Frozen work keeps its memory, its open files and its place on the graphics chip. Its timeouts run on, so one of 60 s can end a job right
+  after a thaw. Jobs would have to count the time they ran.
+- Cameras, the recorder, rigd, GuitarMood and the pedal's router must never be in the slice.
+- If the thaw is missed, work stands still without a word. The app should say "paused while the rig plays" from the slice's
+  `FreezerState`, and thaw it when no rig is live.
+
+This laptop has what it needs (systemd 262, and `cgroup.freeze` in the user's slice). To try before building it: how long the freeze takes with
+a render running, whether ffmpeg on the graphics chip survives an hour of it, what a job started into a frozen slice does, and
+whether rigd's start waits for the freeze. For comparison, the look every 100 ms stops a job in 43 to 118 ms.
+
 ## Works on this laptop
 
 Tried with small programs outside the repository, all on the first try: hello world, `blood test` (a failing test names the

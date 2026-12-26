@@ -176,6 +176,24 @@ test "publishing asks first, says all that goes and where, and only the question
     assert s.on(.Do(.UploadRead { view: x.view, anyway: false, error: "" })).any { d => d is .Desk(.Publish { dir }) && dir == "/t/13" }
 }
 
+test "the question shows every line of what goes, without scrolling" {
+    let list = ui.key("root").child("publish").child("middle").child("card").child("goes")
+    let sizes: [(f64, f64); 2] = [(1200.0, 700.0), (600.0, 800.0)]
+    for z in sizes { for name in ["asking", "asking-bad"] {
+        let s = made_short(name)
+        let w = ui.Scene.open<TakesMsg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(drawing.Theme.new(.Plain, z.0, z.1), mut v) }
+        let box = w.rect_of(list) ?? ui.Rect.zero()
+        let warned = w.rect_of(ui.key("root").child("publish").child("middle").child("card").child("risk").child("words"))
+        assert warned.is_some() == (name == "asking-bad")
+        for i in 0..s.goes().len() {
+            let r = w.rect_of(list.child("line").index(i)) ?? ui.Rect.zero()
+            assert r.h > 0.0 && r.y >= box.y - 0.5 && r.y + r.h <= box.y + box.h + 0.5
+        }
+    } }
+}
+
 test "a Short with problems says so in the question, and one that went bad meanwhile asks again" {
     let s = made_short("asking-bad")
     assert s.questioned() && risk(now_shown(s)) == "The check found 2 problems: the picking camera is black; the loop clicks"

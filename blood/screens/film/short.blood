@@ -81,7 +81,7 @@ fn Takes.question(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.
                 kit.say(mut v, t, "words", risk(x.view), .Body, c.bright, true)
             }
         }
-        v.scroll("goes", ui.Box { w: .Fill, h: kit.pt(std.f64.min(u.h * 0.52, u.dp(330.0))), gap: u.gap_s.to_f32() }) { mut v =>
+        v.scroll("goes", ui.Box { w: .Fill, h: kit.pt(std.f64.min(u.h * 0.56, u.dp(if kit.narrow(t) { 400.0 } else { 330.0 }))), gap: u.gap_s.to_f32() }) { mut v =>
             let lines = s.goes()
             for i in 0..lines.len() {
                 v.row_at("line", i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
