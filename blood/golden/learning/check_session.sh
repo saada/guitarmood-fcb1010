@@ -1,7 +1,7 @@
 #!/bin/bash
 # check_session.py on an audio server of its own, with no devices (blood/audio/private.sh). Everything goes to a new folder
 # in SCRATCH. PYTHON has GuitarMood's libraries and COACH_PYTHON coach.py's.
-#   bash check_session.sh BENCH LISTEN PYTHON COACH_PYTHON SCRATCH
+#   bash check_session.sh BENCH LISTEN PYTHON COACH_PYTHON SCRATCH [spread]
 set -eu
 export BENCH=$(realpath "$1") LISTEN=$(realpath "$2") COACH_PYTHON=$4
 python=$3 here=$(dirname "$(realpath "$0")") dir=$(mktemp -d "$5/s.XXXX")
@@ -19,4 +19,5 @@ SH
 chmod +x "$dir/guitar.sh"
 export SESSION_DIR=$dir SHORTS_CAPTURE=$dir/guitar.sh SHORTS_RECORDS=$dir/records SHORTS_SECTION=$dir/section.json
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$here/../../..:$here/../../../guitarmood/src
-for step in song old new again compare; do "$python" "$here/check_session.py" $step; done
+steps="old new again compare"; [ "${6:-}" ] && steps=$6
+for step in song $steps; do "$python" "$here/check_session.py" $step; done

@@ -5,7 +5,7 @@
 | Package in `blood/screens/` | Holds | May use `ui` |
 |---|---|---|
 | `drawing` | every number and color: `theme.blood`, places, curves, wrapping, charts | no |
-| `kit` | `kit.blood` draws at a place (the highway); `controls.blood` has the controls and lays pages out | yes |
+| `kit` | `kit.blood` draws at a place (the highway); `controls.blood` has the controls and lays pages out; `more.blood` has knobs, cards and focus; `check.blood` finds what's cut | yes |
 | `highway`, `pages` | what's drawn, and what it asks | through `kit` first |
 
 ## Rules
@@ -17,10 +17,12 @@
    `kit.buttons`, `kit.tabs` and `kit.grid` wrap; pass them the width they really have (`kit.inner(t)`, less the padding of a panel).
 4. **Words:** `kit.say` wraps, `kit.word` is one line as wide as it is, `kit.text` is one line at a place, sized with `drawing.fit_px`.
 5. **`kit.dialog` and `kit.toast` go beside the page in one filling stack,** or they land off screen (`pages/controls.blood`).
+   A dialog's safe answer has the key `"no"` or `"cancel"`, and `kit.Held` starts the keyboard there.
 6. **Focus is the one bright edge.** `accent` means picked. A new control sets `pressed_border` to `t.c.bright`, and works from the keys.
 7. **Never color alone:** a state also has a word or a mark (`kit.mark`: tick, `!`, cross, dash).
 8. **At a place, mind the order in a group:** rectangles, then pictures, then texts. Light gets its own `kit.place` under the numbers, and
    comes from `kit.Lights`' three shared pictures. Places can't be negative.
+   **Paint first, then open children:** what a group paints after one of its children never shows. `kit.faults` finds it.
 9. **Mix see-through colors yourself:** `c.alpha(0.3).on(behind)`. `ui` blends in linear light and Qt in sRGB.
 10. **Call `kit.fonts(mut sh)` once** after opening the window.
 
@@ -48,11 +50,14 @@ state, hands `draw` the theme, and does what comes back:
 
 | Screen (`screens.pages`) | State | Draw | Messages |
 |---|---|---|---|
-| Board | `Board { snap: applogic.rig.Snapshot, since, unset }` | `b.draw(t, mut v)` | `Ask` |
+| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, record, turned }` | `b.draw(t, mut v)` | `Ask` |
 | History | `history.Panel` (`history.on` in `blood/window` fills it) | `draw_history(p, t, mut v)` | `Ask` |
 | Doctor | `Doctor { verdict: applogic.doctor.diagnose(facts), drops, now, latency_ms, busy, said }` | `d.draw(t, mut v)` | `Ask` |
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
 | Progress | `Progress { data: learning.progress_screen.State, current }` | `p.draw(t, mut v)` | `ProgressMsg`; `p.on(msg)` gives the `Ask`s |
+| Tuner | `Tuner`, fed by `heard(Reading.from(json))` and `tick(dt)` | `s.draw(t, mut v)` | `Ask` |
+| Metronome | `Metronome { m: learning.metronome.State, bpm }` | `s.draw(t, mut v)` | `Ask`; `metronome_msg(ask)` gives the state's message |
+| Tone | the ported Tone state | `draw_tone(s, t, mut v)` | `Ask`; `tone_msg(ask)` gives the state's message |
 | Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
 
 `Ask` (`pages/ask.blood`) is everything a page can want:
@@ -65,10 +70,47 @@ state, hands `draw` the theme, and does what comes back:
 | `Fix { action }`, `Recheck` | the doctor's action by name, with `busy` set until it ends; new facts |
 | `Press { sw }`, `Job { key }`, `Bank { number }`, `NewSong { bank, sw }` | what the foot's press does, a practice or gig job, another bank, Vibe for an empty switch |
 
-Set `since` to the seconds since the last press while it's under half a second, so the switch answers. The board has no gear knobs,
-covers or "On the record" line yet. `made_up.blood` shows how each state is built.
+| `Turn { knob, v, done }` | `applogic.turns`: heard while it turns, kept when `done`; keep `turned` until the snapshot has it |
+| `TunerOff`, `Shift { by }`, `SetA4 { hz }` | leave the tuner; the rig's pitch shift; the tuner's A4 |
+| `Click`, `ClickSound { name }`, `ClickLevel { n }` | through `metronome_msg` |
+| `Say { word }`, `Before`, `Now`, `Shipped`, `ToneUndo` | through `tone_msg` |
+
+Set `since` to the seconds since the last press while it's under half a second, so the switch answers.
+`covers` are the loaded pictures by the snapshot's paths, and `record` is `applogic.rig.Rig.record`. `made_up.blood` shows how each state
+is built. Give `HoldBefore` and the time to a `Hold`: it answers with `Before` or `Now`.
+
+## A live screen
+A drawn screen comes alive in one file of its own, `blood/app/NAME.blood`. **`tuner.blood` is the example**: read it first, then the contract
+at the top of `live.blood`. Gig, the mini games, gear, Studio, Notes, Filming, Takes, Songs and Cameras have their files and their lines in the
+lists already, and today only say "isn't connected in Blood yet". So wiring one touches only its own file.
+
+| Its struct has | |
+|---|---|
+| `hear(mut r, h: Heard, here) -> Vec<Act>` | What happened. `Shown(true)`: start reading and listening. `Shown(false)`: stop. Then its answers, a `Tick` while it moves, and every line of the router's news |
+| `on(mut r, move m, here) -> Vec<Act>` | The owner's hand: hand `m` to the ported state, and turn each of its `Do`s into an `Act` |
+| `draw(r, t, mut v)` | The drawing in `screens` |
+| `missing(r) -> str` | Why it can't be drawn yet, in the owner's words, or "" |
+
+- **Nothing here touches a file, a program or a clock.** Ask with an `Act`: `Read`, `Write`, `Run` (ends by itself), `Keep` (stays), `Wire` (a
+  socket that stays), `Tell`, `End`, `After`, `Router`, `Go`, `Say`. The answer is a `Heard` with the `key` you gave. Keys are your own: no other
+  screen sees them. Give each new `Keep` and `Wire` a new key, so the end of the last one isn't taken for this one's.
+- **`here`** has the paths, the time, the board (`here.desk`) and `here.rig`. While `here.rig` is false nothing may reach the rig, a camera or the network.
+- **Made-up content** (`guitarmood window made-up=1`) goes in `Rooms.made_up`; the real one comes with `Shown(true)`.
+- **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
+- **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
+  `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
+
+## What the window's loop owes the kit
+`ui` gives the keyboard only to controls that show, so two things need the `Scene`:
+- **Tab:** call `kit.tab(mut w, back)` before giving `ui` a Tab. When it returns an id, draw a frame and send `.Focus { id }` instead.
+- **Dialogs:** keep one `kit.Held` and call `held.next(w)` after every frame and input; send what it returns as `.Focus { id }`. The keyboard
+  then starts on the safe answer, stays in the dialog, and goes back when it closes.
+
+More pieces: `dial` (a slider stays the default), `stars`, `card` (takes the keyboard), `slider_held` (says when it's let go), `show` (scroll
+to a thing), `picture`, `big`, and `file_box` with `paths` (a pasted file path).
 
 ## Nothing cut
+`kit.faults(scene, …)` runs everything here. On the highway it gets the road's place, where notes may be cut at the sides, and only there.
 `kit.cuts(scene, w, h)` finds words and buttons cut by the window or their group, or closer than 4 px to its edge. `ui.lint_layout` can't:
 it reads layout nodes, and text at a place (`kit.text`) isn't one. The picture programs fail on either, and the tests run both on every
 page in both looks at five sizes, and check that each Tab stop has the bright edge. Add a new screen to `faults` in `pages/tests.blood`.
@@ -84,7 +126,7 @@ page in both looks at five sizes, and check that each Tab stop has the bright ed
 | Slanted lines, strokes | `v.canvas`: smooth edges, which triangles don't have |
 
 ## Gaps on Linux (read in ui's source, not tried)
-No file dialogs (`ui.desktop` returns `Unsupported`), no screen reader support, no input method under Wayland, no horizontal
+No file drop: `ui`'s window refuses every drag, so a file comes in by its path. No file dialogs (`ui.desktop` returns `Unsupported`), no screen reader support, no input method under Wayland, no horizontal
 scrolling, no pinch, no custom shaders and no blur of what's behind. Glows are pictures the kit makes at the start.
 Also missing on Linux: an input method under Wayland, and horizontal scrolling.
 

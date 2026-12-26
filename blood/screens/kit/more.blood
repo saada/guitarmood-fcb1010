@@ -115,7 +115,6 @@ pub fn file_box<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str
     let narrow = w < 460.0
     let st = v.style(ui.Style { bg: .Some(color(t.c.background)), radius: u.radius_m.to_f32(), border_w: 1.5, border: .Some(color(t.c.quiet)), pad: pad(u.gap_m, u.gap_m) })
     v.col(key, ui.Box { w: pt(w), h: .Hug, gap: u.gap_s.to_f32(), style: st }) { mut v =>
-        say(mut v, t, "label", label, .Body, t.c.bright, true)
         if narrow {
             field(mut v, t, "path", label, value) { move s => typed(move s) }
             button(mut v, t, "choose", choose, Btn {}, move pick)
@@ -208,4 +207,32 @@ priv fn scroller<Msg>(w: ui.Scene<Msg>, node: u64) -> Option<u64> {
         up = w.slab.v.decl.parent[up].to_u64()
     }
     .Some(up)
+}
+
+/// Where the keyboard goes when a `dialog` opens and closes. Keep one for the window and call `next` after every frame and every input;
+/// send what it returns as `.Focus { id }`. It opens on the safe answer (key `"no"` or `"cancel"`), else on the first control, and goes back to where it was.
+pub struct Held { before: ui.Id = ui.Id.none(), open: bool = false }
+
+pub fn Held.next<Msg>(mut h: Held, w: ui.Scene<Msg>) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    let card: Option<u64> = .None
+    for m in d.marks { if m.is_dialog { card = .Some(m.node.to_u64()) } }
+    let .Some(top) = card else {
+        if !h.open {
+            h.before = w.eph.focus
+            return .None
+        }
+        h.open = false
+        return if !h.before.is_none() && w.control(h.before).is_some() { .Some(h.before) } else { .None }
+    }
+    if h.open { return .None }
+    let first: Option<ui.Id> = .None
+    for i in top + 1..d.end[top].to_u64() {
+        if d.kind[i] is ui.engine.Kind.Scroll || w.control(d.id[i]).is_none() { continue }
+        let up = d.id[d.parent[i].to_u64()]
+        if d.id[i] == up.child("no") || d.id[i] == up.child("cancel") { first = .Some(d.id[i]); break }
+        if first.is_none() { first = .Some(d.id[i]) }
+    }
+    h.open = first.is_some()
+    first
 }

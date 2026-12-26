@@ -244,8 +244,8 @@ test "capitals turn calm, and names keep theirs" {
 test "the board's parts never touch, at any size" {
     let sizes: [(f64, f64); 6] = [(600.0, 800.0), (700.0, 480.0), (900.0, 560.0), (1200.0, 700.0), (1920.0, 1080.0), (2560.0, 1440.0)]
     for z in sizes {
-        let r = BoardRoom.new(z.0, z.1, 1.32)
-        let all: Vec<Rect> = [r.head, r.name, r.by, r.chain, r.setlist]
+        let r = BoardRoom.new(z.0, z.1, 1.32, true, true)
+        let all: Vec<Rect> = [r.head, r.name, r.by, r.chain, r.setlist, r.cover, r.record]
         for sw in 1..=10u64 { all.push(r.cell(sw)) }
         if r.steps_w > 0.0 { for low in [false, true] { all.push(r.step(low)) } }
         if r.treadles_w > 0.0 { for low in [false, true] { all.push(r.treadle(low)) } }

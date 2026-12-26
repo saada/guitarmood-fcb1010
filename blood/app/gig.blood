@@ -1,0 +1,40 @@
+/// GIG: the whole song through the pedal, scored.
+namespace app
+
+pub struct GigRoom { pub page: Option<screens.play.Gig> = .None }
+
+pub fn GigRoom.hear(mut r: GigRoom, h: Heard, _here: Here) -> Vec<Act> {
+    if h is .Shown(on) {
+        let held = std.mem.replace(mut r.page, .None)
+        if move held is .Some(g) {
+            let _ = g.update(.Do(.Shown(on)))
+            r.page = .Some(move g)
+        }
+    }
+    []
+}
+
+pub fn GigRoom.on(mut r: GigRoom, move m: screens.play.GigMsg, _here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.update(move m)
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                .Leave => return [.Go(.Go { mode: "play", page: "" })],
+                .OpenGame(_) => return [.Go(.Go { mode: "learn", page: "games" })],
+                .OpenPitch => return [.Go(.Open { name: "pitch" })],
+                .Host(.SavePrefs { .. }) | .Host(.StopLearn) | .Host(.ReadSongs { .. }) | .Host(.Cue(_)) => {}
+                .Host(_) => { out = [.NotYet("Playing a song in Gig")] }
+                .AskForTab => { out = [.NotYet("Adding a tab file")] }
+                .SetPitch(_) => { out = [.NotYet("Retuning")] }
+            }
+        }
+    }
+    out
+}
+
+pub fn GigRoom.draw(r: GigRoom, t: drawing.Theme, mut v: ui.View<screens.play.GigMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn GigRoom.missing(r: GigRoom) -> str { if r.page.is_some() { "" } else { "Gig isn't connected to your songs in Blood yet" } }

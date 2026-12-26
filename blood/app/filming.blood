@@ -1,0 +1,29 @@
+/// FILM IT.
+namespace app
+
+pub struct FilmingRoom { pub page: Option<screens.film.Filming> = .None }
+
+pub fn FilmingRoom.hear(mut _r: FilmingRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn FilmingRoom.on(mut r: FilmingRoom, move m: screens.film.FilmingMsg, _here: Here) -> Vec<Act> {
+    if m is .Do(.Close) { return [.Go(.Go { mode: "play", page: "" })] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.on(m, screens.film.made_world())
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                .OpenTakes { .. } => return [.Go(.Go { mode: "film", page: "takes" })],
+                _ => { out = [.NotYet("Filming")] }
+            }
+        }
+    }
+    out
+}
+
+pub fn FilmingRoom.draw(r: FilmingRoom, t: drawing.Theme, mut v: ui.View<screens.film.FilmingMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn FilmingRoom.missing(r: FilmingRoom) -> str { if r.page.is_some() { "" } else { "Filming isn't connected to your cameras in Blood yet" } }

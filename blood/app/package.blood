@@ -20,6 +20,7 @@ Package {
         Dep { name: "screens.film", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "filming", caps: [.Fs] }
         Dep { name: "applogic" }
+        Dep { name: "learning" }
         Dep { name: "rigapp" }
         Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }
         Dep { name: "runner", allow_ffi: true }

@@ -1,0 +1,25 @@
+/// STUDIO: a song and its Sections.
+namespace app
+
+pub struct StudioRoom { pub page: Option<screens.songs.Studio> = .None }
+
+pub fn StudioRoom.hear(mut _r: StudioRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn StudioRoom.on(mut r: StudioRoom, move m: screens.songs.StudioMsg, _here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
+    if move held is .Some(x) {
+        x.update(move m)
+        if x.closed { out.push(.Go(.Back)) } else if !x.asks.is_empty() { out.push(.NotYet("That part of Studio")) }
+        x.closed = false
+        x.asks = []
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn StudioRoom.draw(r: StudioRoom, t: drawing.Theme, mut v: ui.View<screens.songs.StudioMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn StudioRoom.missing(r: StudioRoom) -> str { if r.page.is_some() { "" } else { "Studio isn't connected to your songs in Blood yet" } }

@@ -1,0 +1,29 @@
+/// TAKES: what was filmed.
+namespace app
+
+pub struct TakesRoom { pub page: Option<screens.film.Takes> = .None }
+
+pub fn TakesRoom.hear(mut _r: TakesRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn TakesRoom.on(mut r: TakesRoom, move m: screens.film.TakesMsg, _here: Here) -> Vec<Act> {
+    if m is .Do(.Close) { return [.Go(.Back)] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.on(m)
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                .FilmIt { .. } => return [.Go(.Go { mode: "film", page: "" })],
+                _ => { out = [.NotYet("That part of Takes")] }
+            }
+        }
+    }
+    out
+}
+
+pub fn TakesRoom.draw(r: TakesRoom, t: drawing.Theme, mut v: ui.View<screens.film.TakesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn TakesRoom.missing(r: TakesRoom) -> str { if r.page.is_some() { "" } else { "Takes isn't connected to your recordings in Blood yet" } }
