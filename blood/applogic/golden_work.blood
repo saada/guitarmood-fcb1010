@@ -1,0 +1,519 @@
+/// The golden cases of golden/applogic/work.py: a turn's files, TONE's worker, "Ask Claude"'s jobs, and GIG played to the end.
+namespace applogic.golden
+
+priv fn check_work(mut r: Report, dir: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    check_turns(mut r, std.json.decode<TurnsCases>(std.sys.Fs.read_text("$dir/turns.json")?)?)?
+    check_tone_work(mut r, std.json.decode<ToneWorkCases>(std.sys.Fs.read_text("$dir/tone_work.json")?)?)?
+    check_suggest_jobs(mut r, std.json.decode<SuggestJobs>(std.sys.Fs.read_text("$dir/suggest_jobs.json")?)?)?
+    for c in std.json.decode<CaptureCases>(std.sys.Fs.read_text("$dir/capture.json")?)?.cases {
+        let got = applogic.doctor.capture_state(c.dump, "Mic")
+        check(mut r, got == c.want, "capture ${std.json.encode(got)}, not ${std.json.encode(c.want)}: ${c.dump}")?
+    }
+    check_gig_songs(mut r, std.json.decode<GigSongs>(std.sys.Fs.read_text("$dir/gig_songs.json")?)?)?
+}
+
+@derive(std.Json)
+struct CaptureCase { dump: str, want: applogic.doctor.Capture }
+
+@derive(std.Json)
+struct CaptureCases { cases: Vec<CaptureCase> }
+
+// ---------------------------------------------------------------- turns
+
+@derive(std.Json)
+struct NamedText { name: str, text: str }
+
+@derive(std.Json)
+struct FaceCase { pc: i64, right: bool = false, at: u64 = 0, role: str = "", lead: bool = false, want: applogic.gear.Face }
+
+@derive(std.Json)
+struct TurnMessages { pc: i64, knob: str, v: f64, channel: u64, lead: bool, delay: bool, mod: bool, cc: Vec<Vec<i64>>, preview: Vec<Vec<i64>>, tail: Vec<Vec<i64>>, all: Vec<Vec<i64>> }
+
+@derive(std.Json)
+struct MovedCase { knob: str, at: Vec<Vec<i64>> }
+
+/// `csv` and `after` are "" when the file stays as it was.
+@derive(std.Json)
+struct FileTurn { op: str, stem: str, names: Vec<str>, v: f64, live: str, cells: Vec<applogic.turns.KeptCell>, moved: Vec<MovedCase> = [], error: str = "", csv: str, after: str }
+
+@derive(std.Json)
+struct DefaultCase { stem: str, want: Vec<applogic.turns.Shipped> }
+
+@derive(std.Json)
+struct TurnsCases { rigs: Vec<NamedText>, csv: str, head: str, tails: str, faces: Vec<FaceCase>, messages: Vec<TurnMessages>, turns: Vec<FileTurn>, defaults: Vec<DefaultCase> }
+
+priv fn files_of(rigs: Vec<NamedText>) -> Vec<presets.RigFile> { [presets.RigFile { name: x.name.clone(), text: x.text.clone() } for x in rigs] }
+
+priv fn no_reverb(j: presets.Json, b: u64, level: f64) -> Option<f64> { .None }
+
+priv fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() / 2 { out.push(nibble(s.byte(2 * i)) * 16 + nibble(s.byte(2 * i + 1))) }
+    out
+}
+
+priv fn nibble(c: u8) -> u8 { if c <= '9' { c - '0' } else { c - 'a' + 10 } }
+
+priv fn check_turns(mut r: Report, c: TurnsCases) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let rigs = files_of(c.rigs)
+    let tails = applogic.turns.read_tails(c.tails)
+    check(mut r, applogic.turns.read_tails("").is_empty() && applogic.turns.read_tails("[").is_empty(), "tails before a build")?
+    let j = presets.Json.new()
+    let sheet = presets.tone_sheet(c.csv, [presets.stem_of(x.name) for x in rigs], "tone.csv")
+    let roots: Vec<u64> = presets.load_rigs(mut j, rigs, sheet, { a, b, l => no_reverb(a, b, l) }) catch { presets.ToneError { .. } => [], _ => ? }
+    check(mut r, roots.len() == 5, "turns: ${roots.len()} presets")?
+    for x in c.faces {
+        let root = root_of(j, roots, x.pc)
+        let got = if x.role == "" { applogic.gear.block(j, root, presets.chain_of(j, root, if x.right { "right" } else { "left" })[x.at], "Nameless") } else {
+            let scenes = presets.scenes(mut j, j.get(root, "fx") ?? 0)
+            applogic.gear.fx_pedal(mut j, root, x.role, if x.lead { scenes.lead } else { scenes.rhythm }, x.lead)
+        }
+        check(mut r, got == x.want, "face ${x.pc} ${x.role} ${x.at}: ${std.json.encode(got)}\n want ${std.json.encode(x.want)}")?
+    }
+    for x in c.messages {
+        let root = root_of(j, roots, x.pc)
+        let on = presets.Lamps { lead: x.lead, delay: x.delay, modulation: x.mod }
+        let ch = if x.channel < 3 { x.channel } else { 0 }
+        let at = "${x.pc} ${x.knob} on ${x.channel}"
+        let cc = numbers(applogic.turns.cc_messages(mut j, root, x.knob, ch, on))
+        check(mut r, cc == x.cc, "$at: ${std.json.encode(cc)}, not ${std.json.encode(x.cc)}")?
+        let seen = numbers(applogic.turns.preview_messages(mut j, root, x.knob, x.v, ch, on, tails))
+        check(mut r, seen == x.preview, "$at preview ${x.v}: ${std.json.encode(seen)}, not ${std.json.encode(x.preview)}")?
+        let tail = numbers(applogic.turns.tail_messages(j, root, x.knob, x.channel, tails))
+        check(mut r, tail == x.tail, "$at tail: ${std.json.encode(tail)}, not ${std.json.encode(x.tail)}")?
+        check(mut r, numbers(applogic.turns.fx_messages(mut j, root, on)) == x.all, "$at: every effect")?
+    }
+    for i in 0..c.turns.len() { check_turn(mut r, c, i, rigs)? }
+    for x in c.defaults {
+        let got = applogic.turns.defaults(x.stem, c.csv, c.head, rigs, { a, b, l => no_reverb(a, b, l) })
+        check(mut r, std.json.encode(got) == std.json.encode(x.want), "defaults ${x.stem}: ${std.json.encode(got)}\n want ${std.json.encode(x.want)}")?
+    }
+    let shelf = applogic.turns.Shelf {}
+    let asked: Vec<bool> = [shelf.wants_head(0.0)]
+    shelf.take_head(.None, 0.0)
+    asked.push(shelf.get("a", "1") is .Some(v) && v.is_empty())
+    shelf.take_head(.Some("x"), 1.0)
+    asked.push(!shelf.wants_head(3.0) && shelf.wants_head(3.01) && shelf.get("a", "1").is_none())
+    shelf.keep("a", "1", [applogic.turns.Shipped { knob: "k", v: 1.0 }])
+    shelf.take_head(.Some("x"), 4.0)
+    asked.push(shelf.get("a", "1").is_some() && shelf.get("a", "2").is_none() && shelf.get("b", "1").is_none())
+    shelf.take_head(.Some("y"), 7.0)
+    asked.push(shelf.get("a", "1").is_none())
+    check(mut r, asked == [true, true, true, true, true], "the shelf of defaults")?
+}
+
+priv fn root_of(j: presets.Json, roots: Vec<u64>, pc: i64) -> u64 {
+    for x in roots { if presets.pc_of(j, x) == pc { return x } }
+    0
+}
+
+priv fn check_turn(mut r: Report, c: TurnsCases, i: u64, rigs: Vec<presets.RigFile>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let x = c.turns[i]
+    let f = applogic.turns.Files { csv: c.csv.clone(), rigs: rigs.clone(), live: unhex(x.live) }
+    let at = "turn $i ${x.op} ${x.stem} ${std.json.encode(x.names)} ${x.v}"
+    check(mut r, applogic.turns.cells_before(c.csv, x.stem, x.names) == x.cells, "$at: cells before")?
+    let j = presets.Json.new()
+    let error = ""
+    let csv = ""
+    let after: Vec<u8> = []
+    let moved: Vec<applogic.turns.Moved> = []
+    try {
+        let t = match x.op {
+            "set" => applogic.turns.set_knob(mut j, x.stem, x.names[0], x.v, f, { a, b, l => no_reverb(a, b, l) })?,
+            "reset" => applogic.turns.reset_knobs(mut j, x.stem, x.names, c.head, f, { a, b, l => no_reverb(a, b, l) })?,
+            _ => applogic.turns.apply_knobs(mut j, x.stem, x.names, f, { a, b, l => no_reverb(a, b, l) })?,
+        }
+        if t.csv != c.csv { csv = t.csv.clone() }
+        if t.live is .Some(b) { after = b.clone() }
+        moved = t.moved.clone()
+    } catch { applogic.turns.CantTurn { says } => { error = says.clone() } }
+    check(mut r, error == x.error, "$at: '$error', not '${x.error}'")?
+    check(mut r, csv == x.csv, "$at: csv\n$csv\n want\n${x.csv}")?
+    check(mut r, after == unhex(x.after), "$at: the preset file")?
+    let same = moved.len() == x.moved.len()
+    for k in 0..std.num.min(moved.len(), x.moved.len()) {
+        let blocks: Vec<Vec<i64>> = [[if b.right { 1 } else { 0 }, b.at.to_i64()] for b in moved[k].blocks]
+        same = same && moved[k].knob == x.moved[k].knob && blocks == x.moved[k].at
+    }
+    check(mut r, same, "$at: the tails")?
+}
+
+// ---------------------------------------------------------------- TONE's worker
+
+@derive(std.Json)
+struct Lit { lead: bool, delay: bool, mod: bool }
+
+@derive(Eq, std.Json)
+struct JobWant { word: str, how: str, notes: Vec<str>, say: str, diff: Vec<str>, shape: Vec<applogic.tone_screen.Fader>, error: str }
+
+@derive(std.Json)
+struct WorkCase {
+    kind: str, stem: str, name: str, channel: i64, toggles: Vec<i64>, pc: Option<i64> = .None, fx: Option<Lit> = .None, word: str = "", port: bool, loaded: bool, rigd: bool
+    built: Vec<applogic.tone_work.Built>, did: Vec<str>, csv: str, base: bool, want: JobWant
+}
+
+@derive(std.Json)
+struct CellCase { col: str, text: str }
+
+@derive(std.Json)
+struct ListCase { stem: str, csv: str, base: Option<Vec<CellCase>> = .None, shipped: bool, shape: Vec<applogic.tone_screen.Fader>, words: Vec<applogic.tone_screen.Word> }
+
+@derive(std.Json)
+struct ToneWorkCases { rigs: Vec<NamedText>, csv: str, head: str, vocab: str, tails: str, jobs: Vec<WorkCase>, lists: Vec<ListCase> }
+
+/// The messages as the Python sends them: ["pc", channel, program] or ["cc", channel, number, value].
+priv fn sent(ms: Vec<presets.Midi>) -> str {
+    let parts: Vec<str> = []
+    for m in ms { parts.push(match m { .Cc { ch, a, b } => "[\"cc\",$ch,$a,$b]", .Pc { ch, a } => "[\"pc\",$ch,$a]" }) }
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// Does the worker's steps as the Python run's fakes did, until the job is over.
+priv fn work_through(mut w: applogic.tone_work.Worker, mut f: applogic.tone_work.Files, rig: applogic.tone_work.Rig, x: WorkCase, job: applogic.tone_screen.Job, mut did: Vec<str>, mut kept: Vec<applogic.tone_work.Entry>) -> Option<applogic.tone_screen.Msg> {
+    let todo = w.start(f, rig, job)
+    let end: Option<applogic.tone_screen.Msg> = .None
+    while !todo.is_empty() {
+        let next: Vec<applogic.tone_work.Step> = []
+        for s in std.mem.take(mut todo) {
+            match s {
+                .Keep(e) => {
+                    kept.push(e.clone())
+                    did.push("keep")
+                },
+                .Write(csv) => {
+                    f.csv = csv.clone()
+                    did.push("write")
+                },
+                .MarkA(stem) => { did.push("mark $stem") },
+                .ClearA => { did.push("clear") },
+                .Build { .. } => { next.append_move(w.built(f, rig, x.built)) },
+                .PutLive(names) => { for n in names { did.push("live $n") } },
+                .Show(stem) => { did.push("show $stem") },
+                .Send(ms) => { did.push("send ${sent(ms)}") },
+                .WaitLoaded => {
+                    did.push("wait")
+                    next.append_move(w.loaded(f, x.loaded))
+                },
+                .Finish(m) => { end = .Some(m.clone()) },
+            }
+        }
+        todo = next
+    }
+    end
+}
+
+priv fn check_tone_work(mut r: Report, c: ToneWorkCases) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let f = applogic.tone_work.Files { csv: c.csv.clone(), head: .Some(c.head.clone()), rigs: files_of(c.rigs), vocab: presets.read_vocab(c.vocab, "vocab.csv"), reverbs: [] }
+    let tails = applogic.turns.read_tails(c.tails)
+    let w = applogic.tone_work.Worker {}
+    for i in 0..c.jobs.len() {
+        let x = c.jobs[i]
+        let on = applogic.tone_screen.Playing { stem: x.stem.clone(), name: x.name.clone(), pc: x.pc ?? 0, channel: x.channel }
+        let fx: Option<presets.Lamps> = if x.fx is .Some(l) { .Some(presets.Lamps { lead: l.lead, delay: l.delay, modulation: l.mod }) } else { .None }
+        let rig = applogic.tone_work.Rig { pc: x.pc, toggles: x.toggles.clone(), fx, tails: tails.clone(), port: x.port, rigd: x.rigd }
+        let job: applogic.tone_screen.Job = match x.kind {
+            "word" => .Say { on, word: x.word.clone() },
+            "ab" => .Hear { on, side: if x.word == "a" { .A } else { .B }, playing: true },
+            "reset" => .Reset(on),
+            _ => .Replay(on),
+        }
+        let before = f.csv.clone()
+        let did: Vec<str> = []
+        let kept: Vec<applogic.tone_work.Entry> = []
+        let end = work_through(mut w, mut f, rig, x, job, mut did, mut kept)
+        let got = JobWant { word: "", how: "", notes: [], say: "", diff: [], shape: [], error: "" }
+        if end is .Some(.Done { heard, shape, .. }) {
+            got = JobWant { word: heard.word.clone(), how: heard.how.clone(), notes: heard.notes.clone(), say: heard.say.clone(), diff: heard.diff.clone(), shape: shape.clone(), error: "" }
+        }
+        if end is .Some(.Failed { why, .. }) { got.error = why.clone() }
+        let at = "tone job $i ${x.kind} ${x.stem} ${x.word}"
+        check(mut r, got == x.want, "$at: ${std.json.encode(got)}\n want ${std.json.encode(x.want)}")?
+        let want: Vec<str> = []
+        for d in x.did {
+            if d.starts_with("keep ") {
+                let e = std.json.decode<applogic.tone_work.Entry>(d[5..])?
+                check(mut r, kept.len() == 1 && kept[0] == e, "$at kept ${std.json.encode(kept)}\n want ${d[5..]}")?
+                want.push("keep")
+            } else { want.push(d.clone()) }
+        }
+        check(mut r, did == want, "$at did ${std.json.encode(did)}\n want ${std.json.encode(want)}")?
+        check(mut r, (if x.csv == "" { f.csv == before } else { f.csv == x.csv }), "$at: tone.csv\n${f.csv}\n want\n${x.csv}")?
+        check(mut r, w.base(x.stem).is_some() == x.base, "$at: its A")?
+    }
+    for i in 0..c.lists.len() {
+        let x = c.lists[i]
+        f.csv = x.csv.clone()
+        let base: Option<Vec<presets.CellEdit>> = if x.base is .Some(cells) { .Some([presets.CellEdit { col: q.col.clone(), text: q.text.clone() } for q in cells]) } else { .None }
+        let shape = applogic.tone_work.shape(f, x.stem, base)
+        check(mut r, shape == x.shape, "words $i shape ${std.json.encode(shape)}\n want ${std.json.encode(x.shape)}")?
+        check(mut r, applogic.tone_work.as_shipped(f, x.stem) == .Some(x.shipped), "words $i: as shipped")?
+        check(mut r, f.vocab.words.len() == x.words.len(), "words $i: ${f.vocab.words.len()} words")?
+        for k in 0..std.num.min(f.vocab.words.len(), x.words.len()) {
+            let got = applogic.tone_work.word_row(f, x.stem, k)
+            check(mut r, got == x.words[k], "word $i $k ${std.json.encode(got)}\n want ${std.json.encode(x.words[k])}")?
+        }
+    }
+}
+
+// ---------------------------------------------------------------- "Ask Claude"
+
+@derive(std.Json)
+struct StartCase { song: str, part: str, at: str, there: bool, pid: u64, created: f64, id: str = "", args: Vec<str> = [], job: str = "", error: str = "" }
+
+@derive(std.Json)
+struct FolderCase { folder: applogic.suggest.Folder, now: f64, cancel: Option<applogic.suggest.Cancel> = .None, want: applogic.suggest.Status }
+
+@derive(std.Json)
+struct LatestCase { name: str, want: Option<str> = .None }
+
+@derive(std.Json)
+struct SuggestJobs { songs: Vec<applogic.suggest.Song>, places: applogic.suggest.Places, starts: Vec<StartCase>, folders: Vec<FolderCase>, listed: Vec<applogic.suggest.Listed>, latest: Vec<LatestCase> }
+
+priv fn check_suggest_jobs(mut r: Report, c: SuggestJobs) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for x in c.starts {
+        for s in c.songs {
+            if s.id != x.song { continue }
+            let error = ""
+            try {
+                let got = applogic.suggest.start(s, x.part, x.at, c.places, x.there)?
+                check(mut r, got.id == x.id && got.folder == "${c.places.jobs}/${x.id}", "suggest: ${got.id}, not ${x.id}")?
+                check(mut r, got.args == x.args, "suggest ${x.id}: ${std.json.encode(got.args)}\n want ${std.json.encode(x.args)}")?
+                let job = applogic.suggest.job_json(got, c.places.model, x.created, x.pid)
+                check(mut r, job == x.job, "suggest ${x.id}: $job\n want ${x.job}")?
+            } catch {
+                applogic.suggest.Refused { why } => { error = why.clone() }
+                _ => ?
+            }
+            check(mut r, error == x.error, "suggest '${x.part}': '$error', not '${x.error}'")?
+        }
+    }
+    for x in c.folders {
+        let got = applogic.suggest.status(x.folder, x.now)
+        check(mut r, got == .Some(x.want.clone()), "suggest status ${std.json.encode(got)}\n want ${std.json.encode(x.want)}")?
+        if x.cancel is .Some(want) { check(mut r, applogic.suggest.cancel(x.folder) == .Some(want.clone()), "suggest cancel ${std.json.encode(applogic.suggest.cancel(x.folder))}\n want ${std.json.encode(want)}")? }
+    }
+    for x in c.latest { check(mut r, applogic.suggest.latest(c.listed, x.name) == x.want, "the newest job of ${x.name}")? }
+    check(mut r, applogic.suggest.still_runs(.Some("7 (claude) S 1")) && !applogic.suggest.still_runs(.Some("7 (claude) Z 1")) && !applogic.suggest.still_runs(.None), "a job's process")?
+}
+
+// ---------------------------------------------------------------- GIG, from the count-in to the end screen
+
+@derive(std.Json)
+struct MidiOf { id: str, midi: i64 }
+
+@derive(std.Json)
+struct MidiNotes { notes: Vec<MidiOf> }
+
+@derive(std.Json)
+struct ActAt { at: u64, act: str }
+
+/// What changed on the screen at a tick. A tick that isn't listed changed nothing.
+@derive(std.Json)
+struct SeenAt { i: u64, pos: Option<f64> = .None, now: std.json.Value }
+
+@derive(std.Json)
+struct SongRun { level: i64, speed: i64, again: bool, verdicts: Vec<str>, acts: Vec<ActAt>, ticks: u64, seen: Vec<SeenAt> }
+
+@derive(std.Json)
+struct SongFilesMidi { seconds: f64, notes: Vec<MidiTabNote>, score: Vec<applogic.gig.ScoreBar>, shown: Vec<i64>, first: i64 }
+
+@derive(std.Json)
+struct MidiTabNote { id: str, t: f64, d: f64, string: i64, fret: i64, midi: i64 }
+
+@derive(std.Json)
+struct GigSongs { files: SongFilesMidi, runs: Vec<SongRun> }
+
+/// All that GIG shows of a run.
+@derive(std.Json)
+struct Scene {
+    phase: str, status: str, speed: i64, slowest: i64, count: i64, score: i64, score_text: str, streak: i64, mult: i64, best: i64, next_at: i64, to_next: i64, judged: i64, total: i64
+    step: Option<applogic.gig_screen.Step>, run: u64, stars: Option<i64>, accuracy: Option<i64>, lines: Vec<str>, new_record: bool, first_record: bool, record: Option<i64>, jobs: Vec<str>, did: Vec<str>
+}
+
+struct Waiting { t: f64, verdict: applogic.gig.Verdict }
+
+/// The host: a clock, a player that only keeps time, the timers, and the judge with its made-up verdicts.
+struct Stage {
+    now: f64, speed: f64 = 1.0, open: bool = false, pos: f64 = 0.0, from: Option<f64> = .None, end: f64 = 0.0
+    count: Option<f64> = .None, every: f64 = 0.0, watch: Option<f64> = .None, watch_end: f64 = 0.0, settle: Option<f64> = .None
+    waiting: Vec<Waiting> = [], got: applogic.gig.Counts = applogic.gig.Counts {}, did: Vec<str> = []
+}
+
+priv fn Stage.position(h: Stage) -> f64 { if h.from is .Some(t) { std.f64.min(h.end, h.pos + (h.now - t) * h.speed) } else { h.pos } }
+
+priv fn Stage.halt(mut h: Stage) {
+    h.pos = h.position()
+    h.from = .None
+}
+
+priv fn loaded_song(f: SongFilesMidi, level: i64) -> (applogic.gig_screen.Loaded, Vec<f64>) {
+    let notes: Vec<applogic.gig.TabNote> = [applogic.gig.TabNote { id: n.id.clone(), t: n.t, d: .Some(n.d), string: .Some(n.string), fret: .Some(n.fret) } for n in f.notes]
+    let v = applogic.gig.song_view(applogic.gig.SongFiles { seconds: f.seconds, notes, score: f.score.clone(), shown: f.shown.clone(), first: f.first })
+    let asked: Set<str> = Set.new()
+    for i in live_levels.notes_for([live_levels.Note { t: n.t, midi: n.midi } for n in f.notes], level, live_levels.Grid { beats: v.beats.clone(), downbeats: v.bars.clone() }) { asked.insert(f.notes[i].id.clone()) }
+    let gems = applogic.highway.lane_notes([applogic.highway.Note { id: n.id.clone(), t: n.t, d: n.d ?? 0.0, string: n.string ?? 0, fret: n.fret ?? -1 } for n in v.tab], .Some(asked))
+    let times: Vec<f64> = []
+    for g in gems { times.push(if g.req { g.t } else { -1.0 }) }
+    let required: i64 = 0
+    for t in times { if t >= 0.0 { required += 1 } }
+    (applogic.gig_screen.Loaded {
+        song: "made-up", title: "Made Up", artist: "Nobody", tab: !v.tab.is_empty(), source: "file", backing: true, status: v.status.clone(), beats: v.beats.clone(), bars: v.bars.clone()
+        first_note: v.first_note, end: v.to, to: .Some(v.to), required
+    }, times)
+}
+
+/// One effect done. The messages it is answered with come back.
+priv fn Stage.act(mut h: Stage, e: applogic.gig_screen.Effect, f: SongFilesMidi, level: i64) -> Vec<applogic.gig_screen.Msg> {
+    match e {
+        .ReadSongs { .. } => { return [.Songs([applogic.gig_screen.Song { id: "made-up", title: "Made Up", artist: "Nobody", tab: "file" }])] },
+        .Load { .. } => { return [.Ready(loaded_song(f, level).0)] },
+        .OpenPlayer { speed } => {
+            h.open = true
+            h.speed = speed
+            h.pos = 0.0
+            h.from = .None
+            h.end = loaded_song(f, level).0.end
+            return [.PlayerReady]
+        },
+        .ClosePlayer => { h.open = false },
+        .Play => { if h.from.is_none() { h.from = .Some(h.now) } },
+        .PausePlayer => { h.halt() },
+        .SetSpeed(v) => {
+            let going = h.from.is_some()
+            h.halt()
+            h.speed = v
+            if going { h.from = .Some(h.now) }
+        },
+        .CountSound { .. } => { h.did.push("count") },
+        .StartCount { ms } => {
+            h.every = ms.to_f64() / 1000.0
+            h.count = .Some(h.now + h.every)
+        },
+        .StopCount => { h.count = .None },
+        .Watch { end } => {
+            h.watch = .Some(h.now + 0.25)
+            h.watch_end = end
+        },
+        .StopWatch => { h.watch = .None },
+        .FinishPass => {
+            let out: Vec<applogic.gig_screen.Msg> = []
+            for w in std.mem.take(mut h.waiting) {
+                h.got.add(.Miss)
+                out.push(.Judged { note: applogic.gig.Judged { t: w.t, verdict: .Miss }, now: h.now })
+            }
+            let n = h.got.total()
+            out.push(.PassEnded(applogic.gig.PassStats {
+                hit: .Some(h.got.hit), early: .Some(h.got.early), late: .Some(h.got.late), wrong: .Some(h.got.wrong), miss: .Some(h.got.miss), notes: .Some(n)
+                accuracy_pct: .Some(applogic.num.round_to(100.0 * h.got.right().to_f64() / std.num.max(1, n).to_f64(), 1))
+            }))
+            h.settle = .Some(h.now + applogic.gig_screen.SETTLE_MS.to_f64() / 1000.0)
+            return out
+        },
+        .Cue(name) => { h.did.push("cue $name") },
+        _ => {},
+    }
+    []
+}
+
+priv fn tell(mut s: applogic.gig_screen.State, mut h: Stage, f: SongFilesMidi, m: applogic.gig_screen.Msg) {
+    let todo: Vec<applogic.gig_screen.Msg> = [m.clone()]
+    while !todo.is_empty() {
+        let next: Vec<applogic.gig_screen.Msg> = []
+        for x in std.mem.take(mut todo) { for e in applogic.gig_screen.on(mut s, x.clone()) { next.append_move(h.act(e, f, s.level)) } }
+        todo = next
+    }
+}
+
+priv fn Stage.arm(mut h: Stage, f: SongFilesMidi, run: SongRun) {
+    let times = loaded_song(f, run.level).1
+    h.waiting = []
+    h.got = applogic.gig.Counts {}
+    for i in 0..times.len() { if times[i] >= 0.0 { h.waiting.push(Waiting { t: times[i], verdict: applogic.gig.Verdict.from_name(run.verdicts[i]) ?? .Miss }) } }
+}
+
+priv fn due(at: Option<f64>, now: f64) -> bool { if at is .Some(t) { t <= now + 1e-9 } else { false } }
+
+/// The timers of one tick, then the notes the judge has heard by now.
+priv fn tick(mut s: applogic.gig_screen.State, mut h: Stage, f: SongFilesMidi) {
+    if due(h.watch, h.now) {
+        h.watch = .Some((h.watch ?? 0.0) + 0.25)
+        let pos = h.position()
+        if !h.open || pos >= h.end - 0.001 || pos >= h.watch_end - 0.3 {
+            h.watch = .None
+            tell(mut s, mut h, f, .SongEnded)
+        }
+    }
+    if due(h.settle, h.now) {
+        h.settle = .None
+        tell(mut s, mut h, f, .Settled { stamp: "2026-01-31T18:00:00" })
+    }
+    if due(h.count, h.now) {
+        h.count = .Some((h.count ?? 0.0) + h.every)
+        tell(mut s, mut h, f, .Count)
+    }
+    if !(s.phase is .Playing) { return }
+    let pos = h.position()
+    while !h.waiting.is_empty() && h.waiting[0].t + 0.15 <= pos {
+        let w = h.waiting[0]
+        h.waiting = h.waiting.slice(1, h.waiting.len())
+        h.got.add(w.verdict)
+        tell(mut s, mut h, f, .Judged { note: applogic.gig.Judged { t: w.t, verdict: w.verdict }, now: h.now })
+    }
+}
+
+priv fn scene_of(s: applogic.gig_screen.State, mut h: Stage) -> Scene {
+    let live = s.tally.live()
+    let jobs: Vec<str> = []
+    for sw in 1..=5u64 { jobs.push(applogic.gig.switch_job(s.pedal_phase(), sw)) }
+    let done = s.result.clone()
+    Scene {
+        phase: s.phase.name(), status: s.status.clone(), speed: s.speed, slowest: s.slowest, count: if s.phase is .CountIn { s.count } else { 0 }, score: live.score, score_text: live.score_text.clone()
+        streak: live.streak, mult: live.mult, best: live.best_streak, next_at: live.next_at, to_next: live.to_next, judged: live.judged, total: s.required(), step: s.step, run: s.run
+        stars: if done is .Some(r) { .Some(r.stars) } else { .None }, accuracy: if done is .Some(r) { .Some(r.accuracy) } else { .None }
+        lines: if done is .Some(r) { applogic.gig.end_lines(r) } else { [] }, new_record: if done is .Some(r) { r.new_record } else { false }
+        first_record: if done is .Some(r) { r.first_record } else { false }, record: if s.record() is .Some(r) { .Some(r.score) } else { .None }, jobs, did: std.mem.take(mut h.did)
+    }
+}
+
+priv fn check_gig_songs(mut r: Report, c: GigSongs) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let kept = applogic.gig.Records.new()
+    for k in 0..c.runs.len() {
+        let run = c.runs[k]
+        let s = applogic.gig_screen.State.new(if run.again { kept.clone() } else { applogic.gig.Records.new() }, run.level, run.speed)
+        let h = Stage { now: 100.0 }
+        tell(mut s, mut h, c.files, .Shown(true))
+        tell(mut s, mut h, c.files, .Start)
+        h.arm(c.files, run)
+        let want = presets.Json.new()
+        let screen = want.obj()
+        let next: u64 = 0
+        for i in 0..run.ticks {
+            for a in run.acts {
+                if a.at != i { continue }
+                let m: applogic.gig_screen.Msg = match a.act { "pause" => .Pause, "resume" => .Resume, "slower" => .NudgeSpeed(-1), "faster" => .NudgeSpeed(1), _ => .Restart }
+                tell(mut s, mut h, c.files, m)
+                if a.act == "restart" { h.arm(c.files, run) }
+            }
+            h.now = applogic.num.round_to(100.0 + (i + 1).to_f64() * 0.05, 6)
+            tick(mut s, mut h, c.files)
+            if next < run.seen.len() && run.seen[next].i == i {
+                let now = want.parse(std.json.encode(run.seen[next].now))?
+                let keys = want.keys(now)
+                let kids = want.kids(now)
+                for q in 0..keys.len() { want.set(screen, keys[q], kids[q]) }
+                next += 1
+            }
+            let seen = scene_of(s, mut h)
+            let got = presets.Json.new()
+            let root = got.parse(std.json.encode(seen))?
+            let keys = want.keys(screen)
+            for q in keys {
+                let a = if got.get(root, q) is .Some(x) { got.dumps(x, presets.Style {}) } else { "null" }
+                let b = want.dumps(want.get(screen, q) ?? 0, presets.Style {})
+                check(mut r, a == b, "gig song $k tick $i $q: $a, not $b")?
+            }
+        }
+        check(mut r, next == run.seen.len(), "gig song $k ended after $next changes of ${run.seen.len()}")?
+        if k == 0 { kept = s.records.clone() }
+    }
+}

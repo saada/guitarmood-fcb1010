@@ -672,7 +672,7 @@ priv fn check_view(mut r: Report, cases: ViewCases, text: str) needs { std.sys.S
             if j.number(root, "pc", .I(0)).f() != c.pc.to_f64() { continue }
             let cc = numbers(applogic.turns.cc_messages(mut j, root, c.knob, c.channel, on))
             check(mut r, cc == c.cc, "${c.pc} ${c.knob}: ${std.json.encode(cc)}, not ${std.json.encode(c.cc)}")?
-            let seen = numbers(applogic.turns.preview_messages(mut j, root, c.knob, c.v, c.channel, on))
+            let seen = numbers(applogic.turns.preview_messages(mut j, root, c.knob, c.v, c.channel, on, []))
             check(mut r, seen == c.preview, "${c.pc} ${c.knob} preview: ${std.json.encode(seen)}, not ${std.json.encode(c.preview)}")?
         }
     }
@@ -713,7 +713,7 @@ struct GigFootSeen { phase: str, level: i64, speed: i64, next_speed: i64 }
 struct GigStep {
     op: str, did: Vec<str>, want: GigSeen, n: i64 = 0, key: str = "", fail: bool = false, view: Option<GigSong> = .None
     said: Option<str> = .None, job: str = "", note: Option<GigNote> = .None, now: f64 = 0.0, stats: Option<applogic.gig.PassStats> = .None
-    sections: Vec<applogic.gig_screen.Section> = [], tabs: Option<TabFile> = .None, laid: Option<LaidTab> = .None
+    held: bool = false, sections: Vec<applogic.gig_screen.Section> = [], tabs: Option<TabFile> = .None, laid: Option<LaidTab> = .None
 }
 
 @derive(std.Json)
@@ -779,11 +779,13 @@ priv fn gig_host(e: applogic.gig_screen.Effect, s: GigStep, songs: Vec<applogic.
         },
         .OpenSection(id) => { did.push("select $id") },
         .ReadTab { song, file } => {
+            if s.held { return [] } // the file is still being read
             did.push("tracks $file")
             if s.tabs is .Some(t) { return [.TabRead { song: song.clone(), title: t.title.clone(), tracks: t.tracks.clone(), pick: t.pick }] }
             return [.TabFailed("bad header")]
         },
         .LayTab { song, file, track } => {
+            if s.held { return [] }
             did.push("import $song $file --track $track")
             if s.laid is .Some(t) {
                 return [.TabImported { song: song.clone(), track_name: t.track_name.clone(), track: t.track, tuning: t.tuning.clone(), played: t.played }]
@@ -843,6 +845,7 @@ priv fn check_gig_screen(mut r: Report, cases: GigScreenCases) needs { std.sys.S
             }
             let todo: Vec<applogic.gig_screen.Msg> = []
             if gig_msg(x) is .Some(m) { todo.push(m) }
+            if x.op == "read" { todo = gig_host(.ReadTab { song: s.song.clone(), file: x.key.clone() }, x, cases.songs, mut did) }
             while !todo.is_empty() {
                 let next: Vec<applogic.gig_screen.Msg> = []
                 for m in std.mem.take(mut todo) {
@@ -1126,6 +1129,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     check_suggest(mut r, std.json.decode<SuggestCases>(std.sys.Fs.read_text("$dir/suggest.json")?)?)?
     check_doctor(mut r, std.json.decode<DoctorCases>(std.sys.Fs.read_text("$dir/doctor.json")?)?)?
     check_tone_screen(mut r, std.json.decode<ToneCases>(std.sys.Fs.read_text("$dir/tone_screen.json")?)?)?
+    check_work(mut r, dir)?
     check_view(mut r, std.json.decode<ViewCases>(std.sys.Fs.read_text("$dir/view.json")?)?, std.sys.Fs.read_text("$dir/presets.json")?)?
     std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
     if r.wrong == 0 { 0 } else { 1 }

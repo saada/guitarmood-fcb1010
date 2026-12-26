@@ -167,6 +167,7 @@ pub fn fx_pedal(mut j: presets.Json, rig: u64, role: str, scene: u64, lead: bool
     match role {
         "lead" => {
             let up = presets.knob_value(mut j, rig, "lead.db") ?? 0.0
+            if up == 0.0 { up = 0.0 } // -0 reads +0, though the mids keep their sign
             let mid = 0.0
             if j.get(fx, "lead") is .Some(l) && j.get(l, "level") is .Some(v) { mid = j.number(v, "mid_db", .I(0)).f() }
             f.knobs = [turned(mut j, rig, "Level", 5.0 + up / 2.0, "${signed(up)}dB", "lead.db"), rounded("Mids", 5.0 + mid / 2.0, "${signed(mid)}dB")]

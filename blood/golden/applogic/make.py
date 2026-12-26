@@ -18,6 +18,7 @@ from datetime import date
 from guitarmood import board, drops, gear, gig, highway, minigames, onboarding, retune, session, state
 
 import screens  # noqa: E402 - beside this file
+import work  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 V = ("hit", "early", "late", "wrong", "miss")
@@ -645,17 +646,19 @@ def view_cases(r):
     guitars += [{"id": "made-up", "name": "Sterling Test", "match": {"gain_db": 2.5, "eq_db": [0, 1, 0, 0, -1.5, 0]}, "gate": {"threshold_db": -61.2}, "exp_a": "whammy"}]
     known = ("id", "name", "match", "gate", "exp_a", "voice", "setting")
     runs = []
-    for k in range(6):
+    for k in range(8):
         g = state.RigState(b)
         g.guitar = guitars[k % 3]
         steps = []
-        for i in range(16):
+        for i in range(16 if k < 6 else 5):
             x = r.random()
             songs = list(b.song_pc)
             e = ("pc", 0, r.choice(songs + list(b.heavy_pc))) if i % 2 == 0 else \
                 ("cc", 0, 81, r.choice((0, 127))) if x < .15 else ("pc", 1, r.choice([pc for pc, q in b.rigs.items() if q.get("scene") in ("clean", "acoustic")])) if x < .3 else \
                 ("cc", 11, 110, r.choice((0, 127))) if x < .5 else ("cc", 0, r.choice((20, 21, 22, 23, 25, 28, 92, 80, 27, 7)), r.choice((127, 72, 127))) if x < .85 else \
                 ("addr", r.choice((8, 9, 9, 0, 1)), r.randint(1, 5))
+            if k > 5 and i < 4:  # before the first preset
+                e = (("addr", 9, 1), ("cc", 0, 7, 90), ("cc", 11, 110, 127), ("cc", 0, 25, 127))[i]
             if i == 9 and k % 2:
                 e = ("adopt",)
                 g.adopt({"wah": True, "vibe": False, "tuner": False})
@@ -813,6 +816,11 @@ def build():
     old["suggest.json"] = suggest_cases(random.Random(45))
     old["doctor.json"] = doctor_cases(random.Random(46))
     old["tone_screen.json"] = screens.tone_runs(random.Random(102))
+    old["turns.json"] = work.turn_cases(random.Random(90))
+    old["tone_work.json"] = work.tone_jobs(random.Random(119))
+    old["suggest_jobs.json"] = work.suggest_jobs(random.Random(121))
+    old["capture.json"] = {"cases": work.capture_cases(random.Random(47))}
+    old["gig_songs.json"] = work.gig_songs(random.Random(116))
     return old
 
 
