@@ -47,7 +47,7 @@ test "Save sends the markers, keeps the id it got, and Practice opens only after
     let s = made_section("section")
     s.update(.Name { s: "Riff" })
     s.update(.Save { practice: true })
-    assert did(s) == "save example-song {\"id\": \"a\", \"name\": \"Riff\", \"cue\": 21.0, \"first_note\": 25.0, \"end\": 47.0, \"remove\": \"guitar\", \"bpm\": 120.0}"
+    assert did(s) == "save example-song {\"id\":\"a\",\"name\":\"Riff\",\"cue\":21.0,\"first_note\":25.0,\"end\":47.0,\"remove\":\"guitar\",\"bpm\":120.0}"
     s.asks = []
     s.update(.Do { m: .Saved { section: .Null, error: "the Section needs a name" } })
     assert did(s) == "" && s.s.message == "Not saved: the Section needs a name"
