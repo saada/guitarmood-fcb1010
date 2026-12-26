@@ -33,6 +33,7 @@ struct Heard {
 }
 
 struct Api {
+    abi: unsafe extern "C" fn() -> u32,
     shift_size: Size,
     shift_init: unsafe extern "C" fn(*mut u64) -> u32,
     shift_set: unsafe extern "C" fn(*mut u64, i32) -> u32,
@@ -57,6 +58,7 @@ impl Api {
             let abi: unsafe extern "C" fn() -> u32 = *lib.get(b"dsp_abi\0")?;
             ensure!(abi() == ABI, "{}: version {}, this rigd wants {ABI}", path.display(), abi());
             Ok(Api {
+                abi,
                 shift_size: *lib.get(b"dsp_shift_size\0")?, shift_init: *lib.get(b"dsp_shift_init\0")?,
                 shift_set: *lib.get(b"dsp_shift_set\0")?, shift: *lib.get(b"dsp_shift_process\0")?,
                 tuner_size: *lib.get(b"dsp_tuner_size\0")?, tuner_init: *lib.get(b"dsp_tuner_init\0")?, tuner: *lib.get(b"dsp_tuner_feed\0")?,
@@ -69,9 +71,10 @@ impl Api {
     }
 }
 
+static API: OnceLock<Option<Api>> = OnceLock::new();
+
 /// The library, if there is one. The first call loads it, so that one must not come from an audio thread.
 fn api() -> Option<&'static Api> {
-    static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
         let path = std::env::var_os("RIGD_DSP_LIB").filter(|p| !p.is_empty())?;
         match Api::load(Path::new(&path)) {
@@ -85,6 +88,22 @@ fn api() -> Option<&'static Api> {
             }
         }
     }).as_ref()
+}
+
+/// The first call into the library from a thread allocates that thread's record. Make it here, before the thread plays.
+pub fn warm_up() {
+    if let Some(Some(a)) = API.get() {
+        unsafe { (a.abi)() };
+    }
+}
+
+/// JACK calls this on a client's audio thread before that thread's first block.
+pub struct Warm;
+
+impl jack::NotificationHandler for Warm {
+    fn thread_init(&self, _: &jack::Client) {
+        warm_up();
+    }
 }
 
 /// One of the library's states, started. Only the library looks inside. None: play the Rust one.

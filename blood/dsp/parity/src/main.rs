@@ -149,18 +149,22 @@ fn allocs(lib: &Lib) {
     let detect: extern "C" fn(St, i64, *const f32, usize, *mut Onset, usize) -> u64 = lib.get("dsp_detect_feed");
     let (mut a, mut b, mut c) = (state(size()), state(tuner_size()), state(detect_size()));
     assert!(init(a.as_mut_ptr()) == 1 && tuner_init(b.as_mut_ptr(), SR) == 1 && detect_init(c.as_mut_ptr(), SR, 1.0) == 1);
+    let abi: extern "C" fn() -> u32 = lib.get("dsp_abi");
     let mut names = ["shift", "tuner", "onsets"].into_iter();
     let mut on_new_thread = |f: &mut (dyn FnMut(usize, &[f32]) + Send)| {
         let got = std::thread::scope(|s| s.spawn(|| {
+            let was = count();
+            abi(); // what rigd's blood::warm_up does on each audio thread
+            let warm = count() - was;
             let (mut first, mut rest) = (0, 0);
             for (k, l) in x.chunks(512).enumerate() {
                 let was = count();
                 f(k, l);
                 *(if k == 0 { &mut first } else { &mut rest }) += count() - was;
             }
-            (first, rest)
+            (warm, first, rest)
         }).join().unwrap());
-        println!("{}: {} allocations in a thread's first block, {} in the {} after", names.next().unwrap(), got.0, got.1, x.len() / 512 - 1);
+        println!("{}: {} allocations warming up a thread, {} in its first block, {} in the {} after", names.next().unwrap(), got.0, got.1, got.2, x.len() / 512 - 1);
     };
     let (mut l, mut r) = ([0f32; 512], [0f32; 512]);
     on_new_thread(&mut |k, x| {

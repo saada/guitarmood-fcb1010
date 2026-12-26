@@ -796,7 +796,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             stopped: stopped.clone(),
             block,
         };
-        let active = c.activate_async((), handler)?;
+        let active = c.activate_async(blood::Warm, handler)?;
         let c = active.as_client();
         link(c, "rigd-front:out_l", &format!("{me}:in_l"));
         link(c, "rigd-front:out_r", &format!("{me}:in_r"));
@@ -906,6 +906,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     let theirs = chain.theirs.clone();
     let (l, r, errors) = std::thread::scope(|s| {
         let worker = s.spawn(|| {
+            blood::warm_up();
             no_denormals();
             let (mut l, mut r) = (vec![0.0f32; input.len()], vec![0.0f32; input.len()]);
             let (mut fl, mut fr) = (vec![0.0f32; RENDER_BLOCK], vec![0.0f32; RENDER_BLOCK]);
