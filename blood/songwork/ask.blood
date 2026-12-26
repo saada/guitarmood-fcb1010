@@ -33,7 +33,7 @@ pub fn Place.ask(mut p: Place, song: str, part: str) needs { std.sys.Host } fail
     let t = p.tags_of(record)
     let saved: Vec<applogic.suggest.Saved> = []
     for s in learning.sections.library(p.section) { if s.record == record { saved.push(applogic.suggest.Saved { name: s.name.clone(), first_note: s.first_note ?? s.cue, end: s.end }) } }
-    let model = std.sys.Env.var("GUITARMOOD_SUGGEST_MODEL") ?? std.sys.Env.var("GUITARMOOD_VIBE_MODEL") ?? "claude-opus-5-6"
+    let model = std.sys.Env.var("GUITARMOOD_SUGGEST_MODEL") ?? std.sys.Env.var("GUITARMOOD_VIBE_MODEL") ?? "opus"
     let c = std.sys.argv_command(["date", "+%Y%m%d-%H%M%S"])
     c.stdout = .Capture
     let at = std.sys.Process.run_status(c)?.stdout.trim().clone()
