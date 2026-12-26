@@ -8253,7 +8253,7 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 
 ## D135 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
 
-*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py}`.
+*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py,fallback.sh,endure.sh,endure.py}`.
 
 - **Question:** does the whole live rig work with every audio thread owning its Blood chain, and is it the same rig?
 - **Method:** in a sandbox with an empty home, no sign-in files, no network and no audio device, both programs hosted the real TONE3000 with cached captures. The same guitar file and MIDI, both counted in cycles of 1,024 frames, on a clock that waits for late clients (`FREEWHEEL`), because on the busy laptop both rigds missed cycles in real time.
@@ -8267,5 +8267,8 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   - *What the owner would notice:* the sound had stopped and a take was closed already. A crash notice may show, and state.json and ears.sock stay behind. `systemctl stop` doesn't start it again.
   - *Blood can't do it:* it sets no such callbacks, and never sets one to null.
   - *Proposed fix, not tried:* at the end of `run`, call libjack's `jack_deactivate` directly and `std::mem::forget` the clients, so their callbacks stay valid until the process ends.
-- **Real time: not measured.** At load 24 to 30 both lost most cycles, which says nothing about either. `quiet.sh` is ready: Rust, Blood, Blood, Rust, 18 s each after a warm-up, at the rig's realtime priority. Its limits, written before its first run: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. It refuses with the rig up or a load over 3. Only its refusal and its parts were tried so far, not the whole.
-- **Not proven:** real time, a sound card, the live rig, any of it by ear.
+- **Result, real time** (`quiet.sh`, a quiet laptop, no sound card): Rust, Blood, Blood, Rust, 18 s each, at the rig's realtime priority. Limits written before: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. Got 0 late in all four, 5.31 ms, 1.08 and 0.
+- **Result, where the 8 % is:** mostly which processor got the slowest amp. This laptop has fast and slow cores, and the same Rust rigd's clean amp took 2.7 ms in one run and 4.2 in the next. With both held to the slow cores (`CPUS=4-11`), one pair took 80.3 % of a core in Rust and 80.6 in Blood. A second pair was spoiled by other work on the machine. Two real savings: state.json's text is made only when something changed, and the helpers of the front and the bus wake once a second, not 100 times.
+- **Result, after those changes** (with D134's guard in both): 0 of 655,360 samples differ from a Rust run through the harmony, the Selector, the tuner, an effects knob, the whammy and a take, and all 11 states and the three take files are equal. Another Rust run in the same set differed from both by up to 0.5 from the harmony's first note, so Rust doesn't always repeat itself there.
+- **Result, `host blood` when Blood dies** (`fallback.sh`, both real programs, one config folder): after a clean stop Blood plays again. After a cycle that never ended its watchdog stopped it, and the next start was the Rust rigd. The same after a config it couldn't read. systemd itself was a stand-in in the tests.
+- **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
