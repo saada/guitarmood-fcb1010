@@ -1,0 +1,303 @@
+/// `guitarmood youtube setup-help | auth | status`: the owner's sign-in to YouTube (youtube.py). The browser asks the owner, and brings
+/// a code back to a port of this machine that's open only meanwhile. Requests go through `curl`, which reads each one on its standard
+/// input, so no token, code or secret is on a command line. None is printed either. Publishing stays in Python so far.
+namespace app
+
+const YT_SCOPE: str = "https://www.googleapis.com/auth/youtube.force-ssl"
+const YT_API: str = "https://www.googleapis.com"
+const SIGNED_IN: str = "Signed in: you can close this tab and go back to the terminal."
+
+/// Why it couldn't.
+struct NotSignedIn { why: str }
+
+priv fn yt_folder() -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("GUITARMOOD_YOUTUBE") ?? "~/.config/guitarmood/youtube") }
+
+/// A test's own server in place of Google. It can only be this machine, so nothing can be sent elsewhere.
+priv fn yt_stand_in() -> str needs { std.sys.Env } fails { NotSignedIn } {
+    let at = std.sys.Env.var("GUITARMOOD_YOUTUBE_STAND_IN") ?? ""
+    if at == "" { return at }
+    let port = if at.starts_with("http://127.0.0.1:") { std.text.parse_u64(at[17..]) ?? 0 } else { 0 }
+    if port == 0 || port > 65535 { fail NotSignedIn { why: "GUITARMOOD_YOUTUBE_STAND_IN: only http://127.0.0.1:PORT" } }
+    "http://127.0.0.1:$port"
+}
+
+/// One of Google's addresses: the secret and the tokens go to no other site, whatever a file says.
+priv fn google(url: str) -> str needs { std.sys.Env } fails { NotSignedIn } {
+    let fake = yt_stand_in()?
+    for site in ["https://accounts.google.com", "https://oauth2.googleapis.com", YT_API] {
+        if url.starts_with("$site/") { return if fake == "" { url.clone() } else { "$fake${url[site.len()..]}" } }
+    }
+    fail NotSignedIn { why: "client_secret.json names a site that isn't Google's" }
+}
+
+/// Asks, and answers the status and what was said.
+priv fn yt_ask(url: str, token: str, post: Option<str>) -> (u64, pyjson.Json) needs { std.sys.Env, std.sys.Process } fails { NotSignedIn } {
+    let to = google(url)?
+    let ask = "silent\nshow-error\ngloboff\nproto = \"=${if to.starts_with("http:") { "http" } else { "https" }}\"\nconnect-timeout = 30\nmax-time = 60\n"
+    let out = try {
+        ask.push("url = ${presets.cli.curl_quoted(to)?}\n")
+        if token != "" { ask.push("header = ${presets.cli.curl_quoted("Authorization: Bearer $token")?}\n") }
+        if post is .Some(body) { ask.push("data-raw = ${presets.cli.curl_quoted(body)?}\n") }
+        ask.push("write-out = \"\\n%{http_code}\"\n")
+        let c = std.sys.command("curl")
+        c.args = ["-q", "--config", "-"]
+        let child = std.sys.spawn_stdin(c)?
+        // a curl that ends early closes its input; what it says is in its exit
+        std.sys.PipeChild.write_all(mut child, std.bytes.of_str(ask)) catch { std.sys.IoError { .. } => {} }
+        std.sys.PipeChild.close_stdin(mut child)
+        std.sys.PipeChild.close(move child)?
+    } catch {
+        std.sys.IoError { .. } => fail NotSignedIn { why: "curl can't be started" }
+        presets.cli.Quit { .. } => fail NotSignedIn { why: "a control character in a request to Google" }
+    }
+    if out.status != .Code(0) {
+        let code = match out.status { .Code { code } => "$code", _ => "a signal" }
+        fail NotSignedIn { why: "Google can't be reached (curl $code: ${presets.cli.curl_reason(code)})" }
+    }
+    let i = std.text.rskip_bytes(out.stdout, out.stdout.len(), |b| b != '\n')
+    (std.text.parse_u64(out.stdout[i..]) ?? 0, pyjson.Json.read(out.stdout[..i]) ?? pyjson.Json.of_object())
+}
+
+/// Google's own word for a refusal: a name from its lists, never what was sent.
+priv fn yt_reason(status: u64, said: pyjson.Json) -> str {
+    let e = said.at("error")
+    let word = e.as_text()
+    if word == "" { for d in e.at("errors").items() { if word == "" { word = d.at("reason").as_text() } } }
+    "$status $word".trim().clone()
+}
+
+/// The id, the secret and the two addresses of the owner's own client.
+priv fn yt_client(folder: str) -> pyjson.Json needs { std.sys.Fs } fails { NotSignedIn } {
+    let at = "$folder/client_secret.json"
+    let text = std.sys.Fs.read_text(at) catch { _ => fail NotSignedIn { why: "no client secret at $at: see `guitarmood youtube setup-help`" } }
+    let v = pyjson.Json.read(text) ?? pyjson.Json.of_null()
+    let c = if v.at("installed").is_set() { v.at("installed") } else { v.at("web") }
+    for k in ["client_id", "client_secret", "auth_uri", "token_uri"] {
+        if c.at(k).as_text() == "" { fail NotSignedIn { why: "$at isn't a client secret: it has no $k" } }
+    }
+    c
+}
+
+/// token.json as google-auth writes and reads it, so Python and this program use the same sign-in. For its owner's eyes alone.
+priv fn yt_save(folder: str, said: pyjson.Json, was: pyjson.Json) -> str needs { std.sys.Host } fails { NotSignedIn } {
+    let t = was.clone()
+    let token = said.at("access_token").as_text()
+    if token == "" { fail NotSignedIn { why: "Google's answer has no token" } }
+    t.put("token", pyjson.Json.of_text(token))
+    if said.at("refresh_token").as_text() != "" { t.put("refresh_token", said.at("refresh_token")) }
+    let until = std.sys.Clock.wall().ns / 1_000_000_000 + said.at("expires_in").as_f64().to_i64()
+    t.put("expiry", pyjson.Json.of_text("${presets.civil(until)}Z"))
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        let _ = ran_in(["chmod", "700", folder.clone()], "")
+        // `write` makes a new file for its owner alone
+        let part = "$folder/.token.json.tmp"
+        std.sys.Fs.remove(part) ?? ()
+        std.sys.Fs.write(part, std.bytes.of_str(t.to_text(0)).clone())?
+        std.sys.Fs.rename(part, "$folder/token.json")?
+    } catch { std.sys.IoError { path, .. } => fail NotSignedIn { why: "$path can't be written" } }
+    token
+}
+
+/// 32 bytes nobody can guess, as a web address may hold them.
+priv fn unguessed() -> str needs { std.sys.Random } fails { NotSignedIn } {
+    url64(std.sys.Random.bytes(32) catch { _ => fail NotSignedIn { why: "no random bytes" } })
+}
+
+priv fn url64(b: [u8]) -> str {
+    let out = Vec.filled<u8>(std.enc.base64_encoded_len(b.len(), .Standard), 0)
+    let _ = std.enc.base64_encode_into(b, .Standard, mut out)
+    std.text.from_utf8_lossy(out).replace("+", "-").replace("/", "_").replace("=", "")
+}
+
+/// Whether something can be read from it within `ms`.
+priv fn comes(fd: i32, ms: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut p) ?? ()
+    std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let ready: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut p, mut ready, .Some(ms * 1_000_000))? > 0
+}
+
+/// One of an address's words, `%xx` read.
+priv fn query_word(path: str, key: str) -> str {
+    let i = path.find("?") ?? path.len()
+    let words = path[i..].clone().replace("?", "&")
+    for w in words.split("&") {
+        if !w.starts_with("$key=") { continue }
+        let b = std.bytes.of_str(w[key.len() + 1..].clone().replace("+", " ")).clone()
+        let out: Vec<u8> = []
+        let at: u64 = 0
+        while at < b.len() {
+            let two: Option<Vec<u8>> = if b[at] == '%' && at + 3 <= b.len() { (try std.enc.hex_decode_vec(std.text.from_utf8_lossy(b[at + 1..at + 3]))).ok() } else { .None }
+            if two is .Some(x) {
+                out.push(x[0])
+                at += 3
+            } else {
+                out.push(b[at])
+                at += 1
+            }
+        }
+        return std.text.from_utf8_lossy(out)
+    }
+    ""
+}
+
+/// Waits for the browser to come back with this sign-in's code. A browser also opens connections it says nothing on, and asks for an
+/// icon: those are answered and passed over, and so is a page that doesn't know `state`.
+priv fn browser_back(l: std.os.Fd, state: str, ms: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { NotSignedIn, std.sys.IoError } {
+    let until = std.sys.Clock.now() + ms * 1_000_000
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until || !comes(l.borrow().raw_fd(), (until - now) / 1_000_000 + 1)? { fail NotSignedIn { why: "nobody signed in within ${ms / 1000} s" } }
+        let fd = std.sys.Net.accept(l)?
+        defer std.sys.Net.close(move fd) ?? ()
+        let got = std.bytes.Bytes.new()
+        while got.len() < 16384 && !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") {
+            if !comes(fd.borrow().raw_fd(), 1000)? { break }
+            if (std.sys.Net.recv_upto(fd, mut got, 4096) ?? 0) == 0 { break }
+        }
+        let words = std.text.from_utf8_lossy(got.view_of()).split(" ")
+        if words.len() < 2 { continue }
+        let path = words[1].clone()
+        let mine = words[0] == "GET" && path.starts_with("/?") && query_word(path, "state") == state
+        let code = if mine { query_word(path, "code") } else { "" }
+        let page = if code != "" { SIGNED_IN } else if mine { "Not signed in: go back to the terminal." } else { "Nothing here." }
+        let head = "HTTP/1.1 ${if mine { "200 OK" } else { "404 Not Found" }}\r\nContent-Type: text/plain; charset=utf-8\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: ${page.len()}\r\n\r\n$page"
+        std.sys.Net.send(fd, std.bytes.of_str(head).clone()) catch { std.sys.IoError { .. } => {} }
+        if code != "" { return code }
+        if mine { fail NotSignedIn { why: "Google says ${if query_word(path, "error") == "access_denied" { "access_denied" } else { "no" }}" } }
+    }
+}
+
+/// The browser sign-in. -> the channel's title
+priv fn yt_auth(folder: str) -> Option<str> needs { std.sys.Host } fails { NotSignedIn } {
+    let c = yt_client(folder)?
+    let state = unguessed()?
+    let verifier = unguessed()?
+    let sum = std.crypto.sha256(std.bytes.of_str(verifier))
+    let page = google(c.at("auth_uri").as_text())?
+    let _ = google(c.at("token_uri").as_text())?
+    let back = ""
+    let code = try {
+        let l = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+        defer std.sys.Net.close(move l) ?? ()
+        back = "http://localhost:${std.sys.Net.local_port(l)?}/"
+        let url = "$page?${presets.cli.form([("response_type", "code"), ("client_id", c.at("client_id").as_text()), ("redirect_uri", back.clone()), ("scope", YT_SCOPE), ("state", state.clone()), ("code_challenge", url64(sum)), ("code_challenge_method", "S256"), ("prompt", "consent"), ("access_type", "offline")])}"
+        std.sys.Stdio.write_out("Sign in in the browser: $url\n") ?? ()
+        let _ = ran_in(["sh", "-c", "setsid -f xdg-open \"$$1\" >/dev/null 2>&1 </dev/null", "sh", url], "")
+        browser_back(l, state, (std.text.parse_u64(std.sys.Env.var("GUITARMOOD_YOUTUBE_WAIT_S") ?? "") ?? 300) * 1000)?
+    } catch {
+        std.sys.IoError { .. } => fail NotSignedIn { why: "no port for the browser to come back to" }
+        NotSignedIn { why } => fail NotSignedIn { why }
+    }
+    let (status, said) = yt_ask(c.at("token_uri").as_text(), "", .Some(presets.cli.form([("grant_type", "authorization_code"), ("code", code), ("redirect_uri", back), ("client_id", c.at("client_id").as_text()), ("client_secret", c.at("client_secret").as_text()), ("code_verifier", verifier)])))?
+    if status != 200 { fail NotSignedIn { why: "Google refused the sign-in: ${yt_reason(status, said)}" } }
+    if said.at("scope").as_text() != "" && !said.at("scope").as_text().split(" ").any({ s => s == YT_SCOPE }) { fail NotSignedIn { why: "the box for YouTube wasn't ticked: sign in again and tick it" } }
+    let t = pyjson.Json.of_object()
+    for k in ["token_uri", "client_id", "client_secret"] { t.put(k, c.at(k)) }
+    t.put("scopes", pyjson.Json.of_list([pyjson.Json.of_text(YT_SCOPE)]))
+    t.put("universe_domain", pyjson.Json.of_text("googleapis.com"))
+    t.put("account", pyjson.Json.of_text(""))
+    channel(yt_save(folder, said, t)?)?
+}
+
+priv fn channel(token: str) -> Option<str> needs { std.sys.Env, std.sys.Process } fails { NotSignedIn } {
+    let (status, said) = yt_ask("$YT_API/youtube/v3/channels?part=snippet&mine=true", token, .None)?
+    if status != 200 { fail NotSignedIn { why: yt_reason(status, said) } }
+    for c in said.at("items").items() { return .Some(c.at("snippet").at("title").as_text()) }
+    .None
+}
+
+/// The saved sign-in, asked for a new token when its own is over (within google-auth's 3 min 45 s).
+priv fn yt_token(folder: str) -> str needs { std.sys.Host } fails { NotSignedIn } {
+    let hint = if is_there("$folder/client_secret.json") { "" } else { " (first `guitarmood youtube setup-help`)" }
+    let t = pyjson.Json.read(std.sys.Fs.read_text("$folder/token.json") ?? "") ?? pyjson.Json.of_null()
+    let token = t.at("token").as_text()
+    let ends = t.at("expiry").as_text()
+    let soon = presets.civil(std.sys.Clock.wall().ns / 1_000_000_000 + 225)
+    if token != "" && (ends == "" || ends > soon) { return token }
+    if t.at("refresh_token").as_text() == "" { fail NotSignedIn { why: "not signed in to YouTube: run `guitarmood youtube auth`$hint" } }
+    let (status, said) = yt_ask(t.at("token_uri").as_text(), "", .Some(presets.cli.form([("grant_type", "refresh_token"), ("client_id", t.at("client_id").as_text()), ("client_secret", t.at("client_secret").as_text()), ("refresh_token", t.at("refresh_token").as_text())])))?
+    if status != 200 { fail NotSignedIn { why: "the saved sign-in no longer works (${yt_reason(status, said)}): run `guitarmood youtube auth`" } }
+    yt_save(folder, said, t)?
+}
+
+fn youtube_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let folder = yt_folder()
+    match if args.len() == 1 { args[0] } else { "" } {
+        "setup-help" => std.sys.Stdio.write_out("$YT_SETUP\n") ?? (),
+        "auth" => {
+            let title = yt_auth(folder) catch { NotSignedIn { why } => {
+                std.sys.Stdio.eprintln("youtube: $why")
+                return 1
+            } }
+            std.sys.Stdio.write_out("Signed in to YouTube: ${title ?? "no channel on this account"}\n") ?? ()
+        }
+        "status" => {
+            let title = try { channel(yt_token(folder)?)? } catch { NotSignedIn { why } => {
+                std.sys.Stdio.write_out("Not signed in: $why\n") ?? ()
+                return 1
+            } }
+            std.sys.Stdio.write_out("Signed in: ${title ?? "no channel on this account"}\n") ?? ()
+        }
+        _ => {
+            std.sys.Stdio.eprintln("usage: guitarmood youtube setup-help | auth | status")
+            return 2
+        }
+    }
+    0
+}
+
+const YT_SETUP: str = """
+    One-time setup: let this laptop upload to your guitar channel (about 10 minutes).
+    Checked against Google's docs in December 2026; the console's wording may drift.
+
+    Sign in at https://console.cloud.google.com with the Google account that owns the guitar channel.
+
+    A. The simple way: a Personal mode client (only your own account can use it: no app
+       verification, no "unverified app" screen, and the sign-in doesn't expire after 7 days)
+       1. Open https://console.cloud.google.com/auth/overview/personal
+       2. Project: let it create "personal-mode-app" (or pick/create one in the drop-down).
+       3. Select an Application type: Desktop app. Name it e.g. "GuitarMood".
+       4. Tick the Terms of Service box, then Continue.
+       5. In "OAuth client created", click Download JSON. Google shows the secret only this once.
+       6. Enable the API in the same project: open
+          https://console.cloud.google.com/apis/library/youtube.googleapis.com
+          check the project picker at the top shows that project, and click Enable.
+
+    B. Only if Personal mode isn't offered, or `auth` fails with client_user_mismatch (e.g. the
+       channel belongs to another account): an External app in Testing
+       1. Create or pick a project, and enable YouTube Data API v3 as in A6.
+       2. Open https://console.cloud.google.com/auth/overview and click Get started:
+          App name "GuitarMood", your email as support email, Next; Audience: External, Next;
+          contact email, Next; agree to the policy, Continue, Create.
+       3. Audience page: under Test users click + Add users, add your Gmail address, Save.
+       4. Clients page: + Create client, Application type Desktop app, Create, then Download JSON.
+       Testing apps' sign-ins expire after 7 days (re-run `auth` before each Short). To stop that,
+       click Publish app on the Audience page: it stays unverified (Google shows "Google hasn't
+       verified this app": Advanced, then Go to GuitarMood), which is fine for your own use.
+
+    Then, on this laptop:
+       mkdir -p ~/.config/guitarmood/youtube && chmod 700 ~/.config/guitarmood/youtube
+       mv ~/Downloads/client_secret_*.json ~/.config/guitarmood/youtube/client_secret.json
+       chmod 600 ~/.config/guitarmood/youtube/client_secret.json
+       guitarmood youtube auth      (the browser opens: pick the guitar channel, allow access)
+       guitarmood youtube status    (should name the guitar channel)
+
+    Good to know:
+    - Scope: one, youtube.force-ssl ("See, edit, and permanently delete your YouTube videos..."),
+      because posting a comment needs it; it also covers upload, thumbnail and playlists.
+    - Quota: free. Uploads have their own daily bucket (100 a day by default); everything else
+      shares 10,000 units a day, and a Short spends about 200 (playlist, comment, thumbnail: 50 each).
+      One Short a week is nowhere near either limit.
+    - Private, then public in the app: since 2 November 2026 YouTube no longer locks uploads from
+      unverified API projects to private (it did for projects created after 28 July 2020, and those
+      locked videos could not be made public). Every Short goes up private, and you make it public
+      in the YouTube app. If a Short ever shows "Locked" or "Private (locked)" in Studio, tell Claude.
+    - Custom thumbnails need a verified channel (https://www.youtube.com/verify, a phone number);
+      without it the Short keeps a frame YouTube picks, and the notification says so.
+    - Pinning the comment: the API can't, so it's one tap in the app (the comment's ⋮ menu, Pin).
+    - To sign out: delete ~/.config/guitarmood/youtube/token.json, and remove the app's access at
+      https://myaccount.google.com/connections
+    """

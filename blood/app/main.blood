@@ -27,6 +27,7 @@ const USAGE: str = """
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
     guitarmood practice REPO serve|look|road   LEARN's Practice and today's plan, for the window
     guitarmood vibe jobs|log|start|cancel|discard|merge|revert ...   Vibe's builds, for the window
+    guitarmood youtube setup-help|auth|status   the owner's sign-in to YouTube, in the browser
     guitarmood phone HOST PORT PAGE        the phone page's server (remote/README.md)
     guitarmood listen ...                  the scorer and the beat finder, as programs of their own
     guitarmood tone serve REPO LIVE ...     what Gear and Tone ask for: knobs and words, kept and heard
@@ -89,6 +90,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "play" => playing.command(rest),
         "vibe" => vibe_command(rest),
         "phone" => remote.app.command(rest),
+        "youtube" => youtube_command(rest),
         "practice" => practice.command(rest, std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"),
         "listen" => listen.cli.command(rest),
         "tone" => provide { window.Libc } { tone_work(rest) },
