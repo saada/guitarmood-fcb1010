@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 import fcb_router  # noqa: E402
 import qtractor_rig as qr  # noqa: E402
+import rig_host  # noqa: E402
 import tone3000 as t3k  # noqa: E402
 
 MIDI_MAPS = {"heavy": qr.HEAVY_MIDI_MAP, "clean": qr.TONE3000_MIDI_MAP, "harmony": qr.TONE3000_MIDI_MAP}
@@ -36,14 +37,6 @@ TRACKS = {"heavy": "Heavy", "clean": "Clean", "harmony": "Harmony"}
 FRONT_END = "Tuner Mute"  # the Heavy track's insert where the shared front end stops
 KINDS = {"CONTROLLER": "cc", "CONTROL14": "cc14", "PITCHBEND": "pitchbend"}
 TAIL_URI = "http://gareus.org/oss/lv2/zeroconvolv#CfgStereo"  # rigd convolves the tails itself
-
-
-def downshift():
-    """Who plays a retune below 0 (D122): "rigd", its own shifter with the attacks on time, when RIG_DOWNSHIFT or
-    ~/Music/fcb-rig/downshift says so, else "tone3000", as always."""
-    f = qr.SESSION_DIR / "downshift"
-    word = os.environ.get("RIG_DOWNSHIFT") or (f.read_text().strip() if f.is_file() else "")
-    return "rigd" if word == "rigd" else "tone3000"
 
 
 def binding(c):
@@ -160,7 +153,7 @@ def config(out, guitar=None):
                 "harmony": qr.CC_HARMONY, "harmony_state": qr.EFFECT_STATE["harmony"], "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
         "front": lv2["front"],
         "instances": instances,
-        "downshift": downshift(),
+        "downshift": rig_host.downshift(),
         "bus": lv2["bus"],
     }
 

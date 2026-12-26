@@ -265,11 +265,10 @@ bar's tension curve (experiments D49). There is no per-preset depth.
 default. Presets whose record is a half step down carry the tag `eb`: Van Halen I, Van Halen
 1984 (Panama; Hot for Teacher is in standard), Sweet Child O' Mine, Eruption, Pride and Joy and
 Voodoo Child.
-- One preset at record pitch: put `-1` in its row's `pitch_st` cell.
-- All of them: put `-1` in the `@eb` row.
+- It is one setting for the whole rig, the `*` row's (GuitarMood's TUNING). On rigd no preset change moves
+  it, so a cell in one preset's row does nothing there (experiments D124).
 - The whole rig in another tuning (A# or C standard on the B-tuned guitar): GuitarMood's TUNING
-  buttons write the `*` row's cell and apply it live (README, "GuitarMood"). Rows of their own
-  keep their value.
+  buttons write the `*` row's cell and apply it live (README, "GuitarMood").
 - This Charming Man is tuned up a whole step (Marr: "tuned up to F#, fingered in G"), so its
   opt-in is `2`.
 

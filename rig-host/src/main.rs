@@ -328,11 +328,12 @@ struct Chain {
     pitch: Option<Arc<AtomicI32>>,
 }
 
-/// TONE3000's shifter while rigd plays the downshifts (D124). Every preset file carries the rig's tuning, so
-/// a preset loading could turn TONE3000's shifter on under rigd's and the two would add up. The main thread compares
-/// (`check`), and the audio thread sets it again.
+/// Where TONE3000's shifter belongs (D124). TUNING is the rig's, never a preset's: but a preset loading sets
+/// TONE3000's shifter to what its file says (nothing said: 0). A stale -4 would turn it on under rigd's, and the two
+/// add up. The main thread compares (`check`), and the audio thread sets it again.
 #[derive(Default)]
 struct Theirs {
+    /// A tuning was given: without one the plugin's state has the say.
     owned: AtomicBool,
     want: AtomicI32,
     again: AtomicBool,
@@ -374,7 +375,6 @@ impl Chain {
     fn own_downshift(&mut self, st: i32) {
         self.shift = Some(shift::Shift::new());
         self.midi(0, &[midi::PITCH, (st + 64) as u8]);
-        self.theirs.owned.store(true, Ordering::Release);
     }
 
     fn midi(&mut self, time: u32, bytes: &[u8]) {
@@ -387,6 +387,7 @@ impl Chain {
                 s.set(ours);
             }
             self.theirs.want.store(theirs, Ordering::Release);
+            self.theirs.owned.store(true, Ordering::Release);
             self.proc.pitch(theirs); // GuitarMood's retune: TONE3000's shifter, live, no restart
             if let Some(p) = &self.pitch {
                 p.store(st, Ordering::Relaxed);
@@ -778,6 +779,8 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         }
         if cfg.downshift == rig::Downshift::Rigd {
             chain.own_downshift(plugin.pitch_st().unwrap_or(0));
+        } else if let Some(st) = plugin.pitch_st() {
+            chain.midi(0, &[midi::PITCH, (st + 64) as u8]);
         }
         let own = chain.theirs.clone();
         let handler = InstanceHandler {
@@ -858,6 +861,8 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
     if cfg.downshift == rig::Downshift::Rigd {
         chain.own_downshift(plugin.pitch_st().unwrap_or(0));
+    } else if let Some(st) = plugin.pitch_st() {
+        chain.midi(0, &[midi::PITCH, (st + 64) as u8]);
     }
     let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
     let mut fx = Effects::new(cfg)?;

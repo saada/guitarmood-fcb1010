@@ -216,3 +216,21 @@ def test_an_older_rigd_still_restarts(sheet, monkeypatch):
     monkeypatch.setattr(engine_mod, "running_session", lambda: None)
     eng._retune(-1, "128:0")
     assert steps[:3] == [("set", -1), "down", "up"]
+
+
+def test_a_preset_carries_no_tuning_while_rigd_plays_it(sheet, tmp_path, monkeypatch):
+    """D124: a preset's file set TONE3000's shifter on every Program Change, under rigd's own: -4 became -8."""
+    monkeypatch.setenv("RIG_DOWNSHIFT", "rigd")
+    path = t3k.build_presets(["Maiden Clean"], tmp_path)["Maiden Clean"]
+    before = path.read_bytes()
+    for st, carried in ((-4, 0), (-12, 0), (2, 2), (0, 0)):  # up is TONE3000's: a file without it would turn it off
+        retune.write_star(st, sheet)
+        rigs = t3k.load_rigs(t3k.tone_sheet(sheet))
+        retune.write_presets(tmp_path, rigs)
+        built = t3k.build_presets(["Maiden Clean"], tmp_path / "built")["Maiden Clean"] if t3k.TONE_CSV == sheet else path
+        for f in (path, built):
+            p = {q.get("id"): q.get("value") for q in t3k.load_t3kb(f.read_bytes()).child("Params").children}
+            assert (p["pitchEnabled"], p["pitchSemitones"]) == (float(bool(carried)), float(carried)), (st, f)
+        rig = next(r for r in rigs if r["name"] == "Maiden Clean")
+        assert (t3k.preset_params(rig).get("pitchSemitones") or 0) == st  # the rig still starts at the whole tuning
+    assert path.read_bytes() == before

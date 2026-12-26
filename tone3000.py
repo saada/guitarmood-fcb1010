@@ -1953,7 +1953,20 @@ def daw_tail_plan(rig, left, right):
 
 
 def build_preset(rig):
-    return build_preset_and_tails(rig)[0]
+    """The preset as TONE3000 loads it: its params, with the pitch this rig's host wants a file to carry (D124)."""
+    root = build_preset_and_tails(rig)[0]
+    want = file_pitch(preset_params(rig))
+    for q in root.child("Params").children:
+        if q.get("id") in want:
+            q.set("value", want[q.get("id")])
+    return root
+
+
+def file_pitch(params):
+    """The two pitch params of a preset file, from preset_params(rig): rig_host.preset_shift's share."""
+    import rig_host
+    st = rig_host.preset_shift(round(params.get("pitchSemitones") or 0) if params.get("pitchEnabled") else 0)
+    return {"pitchEnabled": 1.0 if st else 0.0, "pitchSemitones": float(st)}
 
 
 # Built presets, by everything a build reads. Building one renders its echo and reverb IRs in

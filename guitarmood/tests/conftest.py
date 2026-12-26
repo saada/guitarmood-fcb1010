@@ -14,6 +14,7 @@ import pytest
 # The rig's host is the owner's choice (~/Music/fcb-rig/host): tests run against the default, rigd,
 # whatever is chosen on this machine. rig_host reads it once, at import, so before any test imports it.
 os.environ["RIG_HOST"] = "rigd"
+os.environ["RIG_DOWNSHIFT"] = "tone3000"  # never the owner's own choice (D122): a test sets its own
 
 
 TESTS = Path(__file__).resolve().parent
