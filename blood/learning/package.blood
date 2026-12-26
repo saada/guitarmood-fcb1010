@@ -1,1 +1,1 @@
-Package { name: "learning", caps: [] }
+Package { name: "learning", caps: [], deps: [Dep { name: "applogic" }] }

@@ -27,7 +27,7 @@ struct MetronomeStep {
 struct MetronomeCase { kept: str, grids: Vec<str>, lags: Vec<f64>, steps: Vec<MetronomeStep> }
 
 @derive(std.Json)
-struct BridgesGolden { lags: Vec<Vec<f64>>, metronome: Vec<MetronomeCase> }
+struct BridgesGolden { session: Vec<SessionCase>, lags: Vec<Vec<f64>>, metronome: Vec<MetronomeCase> }
 
 fn number(v: std.json.Value) -> f64 fails { std.json.Bad } { std.num.parse_f64(v.encode()) ?? 0.0 }
 
@@ -98,8 +98,111 @@ fn run_metronome(c: MetronomeCase, name: str, mut t: Tally) needs { std.sys.Stdi
     }
 }
 
+@derive(std.Json, Eq)
+struct SessionView {
+    phase: str
+    countdown: u64
+    jobs: Vec<applogic.session.JobRow>
+    active: u64
+    progress: f64
+    recap: str
+    finished_s: Option<f64>
+    message: str
+    by_pedal: bool
+    counting: bool
+    poll_ms: Option<u64>
+}
+
+@derive(std.Json)
+struct SessionStep {
+    op: str
+    at: f64
+    wall: f64
+    jobs: Vec<applogic.session.Job> = []
+    why: str = ""
+    text: str = ""
+    bank: u64 = 0
+    sw: u64 = 0
+    engine: str = ""
+    detail: str = ""
+    effects: Vec<Vec<str>>
+    view: SessionView
+}
+
+@derive(std.Json)
+struct HeadIn { minutes: f64, passes: u64, clean: u64, planned: f64, want: str }
+
+@derive(std.Json)
+struct SessionCase { view_only: bool, steps: Vec<SessionStep>, heads: Vec<HeadIn> }
+
+fn phase_word(p: learning.session_screen.Phase) -> str {
+    match p { .Idle => "idle", .Arming => "arming", .Stopping => "stopping", .Finishing => "finishing", .Recap => "recap", .Starting => "starting" }
+}
+
+fn session_effects(all: Vec<learning.session_screen.Effect>, mut out: Vec<Vec<str>>) {
+    for e in all {
+        match e {
+            .BeforeStop => out.push(["before", ""]),
+            .StopRig => out.push(["stop", ""]),
+            .WakeQueue => out.push(["wake", ""]),
+            .WatchPedal => out.push(["watch", ""]),
+            .Unwatch => out.push(["unwatch", ""]),
+            .ReadJobs => {},
+            .MakeRecap => out.push(["recap", ""]),
+            .StartRig(press) => out.push(["rig", if press is .Some(p) { "${p.0} ${p.1}" } else { "" }]),
+        }
+    }
+}
+
+fn run_session(c: SessionCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let state = learning.session_screen.State.new(c.view_only)
+    let none = applogic.session.Recap { minutes: 0.0, passes: 0, clean: 0, sections: [], gains: [], takes: 0 }
+    for h in c.heads {
+        let r = none.clone()
+        r.minutes = h.minutes
+        r.passes = h.passes
+        r.clean = h.clean
+        check(mut t, learning.session_screen.head(r, h.planned) == h.want, "$name: ${h.want}")?
+    }
+    for i in 0..c.steps.len() {
+        let s: view SessionStep = c.steps[i]
+        let what = "$name step $i (${s.op})"
+        let now = learning.session_screen.Now { at: s.at, wall: s.wall }
+        let queue: learning.session_screen.Msg = if s.why.is_empty() { .Jobs(s.jobs.clone()) } else { .NoJobs(s.why.clone()) }
+        let m: learning.session_screen.Msg = .Quit
+        if s.op == "tap" { m = .TunerTap }
+        if s.op == "count" { m = .Count }
+        if s.op == "pressed" { m = .Pressed }
+        if s.op == "cancel" { m = .Cancel }
+        if s.op == "stop" { m = .Stop }
+        if s.op == "stopped" { m = .Stopped }
+        if s.op == "jobs" { m = queue.clone() }
+        if s.op == "recapped" { m = .Recapped(.Today { head: s.text.clone(), practice: none.clone() }) }
+        if s.op == "again" { m = .PlayAgain }
+        if s.op == "woke" { m = .Woke { bank: s.bank, sw: s.sw } }
+        if s.op == "engine" { m = .Engine { engine: s.engine.clone(), detail: s.detail.clone() } }
+        let got: Vec<Vec<str>> = []
+        let more = learning.session_screen.on(mut state, m, now)
+        session_effects(more, mut got)
+        // the app's part of `WakeQueue`: nothing when the queue can't be read
+        if !s.why.is_empty() { got.retain({ e => e[0] != "wake" }) }
+        for e in more { if e == .ReadJobs { session_effects(learning.session_screen.on(mut state, queue, now), mut got) } }
+        let want: Vec<Vec<str>> = []
+        for e in s.effects { if e[0] != "jobs" { want.push(e.clone()) } }
+        check(mut t, got == want, "$what: does ${std.json.encode(got)} NOT ${std.json.encode(want)}")?
+        let recap = ""
+        if state.recap is .Some(r) && r is .Today { head, .. } { recap = head.clone() }
+        let view = SessionView {
+            phase: phase_word(state.phase), countdown: state.countdown, jobs: state.jobs.clone(), active: state.active, progress: state.progress, recap
+            finished_s: state.finished_s, message: state.message.clone(), by_pedal: state.by_pedal, counting: state.counting(), poll_ms: state.poll_ms()
+        }
+        check(mut t, view == s.view, "$what: shows ${std.json.encode(view)} NOT ${std.json.encode(s.view)}")?
+    }
+}
+
 fn run_bridges_file(text: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
     let golden = std.json.decode<BridgesGolden>(text)?
     for l in golden.lags { check(mut t, learning.metronome.position_lag(l[0]) == l[1], "the player's lag at ${l[0]}")? }
+    for i in 0..golden.session.len() { run_session(golden.session[i], "session $i", mut t)? }
     for i in 0..golden.metronome.len() { run_metronome(golden.metronome[i], "metronome $i", mut t)? }
 }

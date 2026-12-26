@@ -18,6 +18,7 @@ app = QCoreApplication([])
 import metronome  # noqa: E402
 import practice_coach as pc  # noqa: E402
 from guitarmood import metronome_bridge as mb  # noqa: E402
+from guitarmood import session_bridge as sb  # noqa: E402
 
 
 class Clock:
@@ -206,8 +207,124 @@ def metronome_case(seed):
     return {"kept": json.dumps(first), "grids": [json.dumps(o.grid) for o in owners], "lags": [o.click_lag for o in owners], "steps": out}
 
 
+# ---------------------------------------------------------------- done for today
+class NoTimer:
+    """A QTimer that never fires by itself."""
+
+    def __init__(self, *a, interval=0, timeout=None, **k):
+        self.ms, self.live = interval, False
+
+    def start(self):
+        self.live = True
+
+    def stop(self):
+        self.live = False
+
+    def setInterval(self, ms):
+        self.ms = ms
+
+    @staticmethod
+    def singleShot(ms, f):
+        pass
+
+
+class Soon:
+    """A thread that runs at once."""
+
+    def __init__(self, target=None, **k):
+        self.target = target
+
+    def start(self):
+        self.target()
+
+
+JOB = ("waiting", "running", "paused", "done", "failed")
+
+
+def session_case(seed):
+    r = random.Random(500 + seed)
+    clock, steps, queue = Clock(), [], {"jobs": [], "bad": ""}
+    clock.time = lambda: 1.7e9 + clock.t
+    kept = {k: getattr(sb, k) for k in ("time", "QTimer", "studio", "queue_jobs")}, sb.threading.Thread
+
+    def effect(kind, text=""):
+        steps[-1]["effects"].append([kind, text])
+
+    def read():
+        effect("jobs")
+        if queue["bad"]:
+            raise OSError(queue["bad"])
+        return [dict(j, finished=j["at"]) for j in queue["jobs"]]
+
+    def spin():
+        queue["bad"] = "the queue is locked" if r.random() < 0.06 else ""
+        queue["jobs"] = [{"id": f"song{k}", "kind": "backing", "state": r.choice(JOB if r.random() < 0.35 else ("done", "done", "failed")), "at": r.choice((1.7e9, clock.time())), "progress": r.random(),
+                          "note": r.choice(("", "drums")), "error": r.choice(("", "it broke"))} for k in range(r.randrange(4))]
+    sb.time, sb.QTimer, sb.queue_jobs = clock, NoTimer, read
+    sb.studio = types.SimpleNamespace(song=lambda i: {"title": i.upper()}, wake=lambda: effect("wake"), ensure_worker=lambda: None)
+    s = sb.Session(stop_rig=lambda: effect("stop"), start_rig=lambda press: effect("rig", "" if press is None else f"{press[0]} {press[1]}"), before_stop=lambda: effect("before"),
+                   engine_status=lambda: status, no_rig=seed == 1)
+    s._stopped.disconnect()
+    s._watch_pedal = lambda: None if s.no_rig else effect("watch")
+    s._stop_watch = lambda: effect("unwatch")
+    s.refreshRecap = lambda: effect("recap")
+    status = {}
+
+    def step(op, do, **k):
+        steps.append({"op": op, "at": clock.t, "wall": clock.time(), "effects": [], **k})
+        do()
+        v = s.state
+        steps[-1]["view"] = {"phase": v["phase"], "countdown": v["countdown"], "jobs": v["jobs"], "active": v["active"], "progress": v["progress"], "recap": v["recap"] or "", "finished_s": v["finished_s"],
+                             "message": v["message"], "by_pedal": v["how"] == "pedal", "counting": s._arm.live, "poll_ms": s._poll.ms if s._poll.live else None}
+        steps[-1]["effects"].sort(key=lambda e: e[0] == "jobs")  # it reads the queue in place
+
+    def jobs():
+        return {"jobs": [{"id": j["id"], "kind": j["kind"], "name": f"Backing: {j['id'].upper()}", "state": j["state"], "at": j["at"], "progress": j["progress"], "note": j["note"], "error": j["error"]}
+                         for j in queue["jobs"]], "why": queue["bad"]}
+    for _ in range(90):
+        clock.t = round(clock.t + r.choice((0.05, 0.3, 0.5, 1.0, 1.9)), 3)
+        x, phase = r.random(), s.state["phase"]
+        spin()
+        if phase in ("idle", "arming") and x > 0.3:
+            if s._arm.live and x > 0.35:
+                step("count", s._count)
+            else:
+                step("tap", lambda: s.tuner_tapped(clock.t))
+        elif x < 0.6 and phase == "starting":
+            status = {"engine": r.choice(("live", "demo", "error", "starting")), "detail": r.choice(("", "no interface"))}
+            step("engine", s.engine_changed, **status)
+        elif x < 0.12:
+            step("pressed", s.pressed)
+        elif x < 0.17:
+            step("cancel", s.cancel)
+        elif x < 0.3:
+            step("stop", s.stopNow)
+        elif phase == "stopping":
+            step("stopped", s._after_stop, **jobs())
+        elif x < 0.6 and phase in ("finishing", "recap"):
+            step("jobs", s._tick, **jobs())
+        elif x < 0.75:
+            head = f"recap {len(steps)}"
+            step("recapped", lambda: s._show_recap(head), text=head)
+        elif x < 0.8:
+            step("again", s.playAgain)
+        elif x < 0.88:
+            bank, sw = r.choice((0, 3, 7, 8, 9)), r.randrange(1, 11)
+            replay = sw <= 5 and bank not in sb.qr.fcb_router.PRACTICE_BANKS
+            step("woke", lambda: s._wake_press(bank if replay else -1, sw if replay else -1), bank=bank, sw=sw)
+        else:
+            status = {"engine": r.choice(("live", "demo", "error", "starting")), "detail": r.choice(("", "no interface"))}
+            step("engine", s.engine_changed, **status)
+    step("quit", s.shutdown)
+    for k, v in kept[0].items():
+        setattr(sb, k, v)
+    heads = [{"minutes": m, "passes": p, "clean": c, "planned": q, "want": f"{round(max(m, q))} min played · {p} pass{'' if p == 1 else 'es'} · {c} clean" if p else "No scored pass today"}
+             for m, p, c, q in ((0.0, 0, 0, 3.0), (2.5, 1, 1, 0.0), (3.5, 4, 0, 1.0), (7.2, 12, 5, 20.4))]
+    return {"view_only": seed == 1, "steps": steps, "heads": heads}
+
+
 def build():
-    return json.dumps({"lags": [[s / 100, mb.position_lag(s / 100)] for s in range(40, 135, 3)], "metronome": [metronome_case(k) for k in range(6)]}, separators=(",", ":")) + "\n"
+    return json.dumps({"session": [session_case(k) for k in range(5)], "lags": [[s / 100, mb.position_lag(s / 100)] for s in range(40, 135, 3)], "metronome": [metronome_case(k) for k in range(6)]}, separators=(",", ":")) + "\n"
 
 
 if __name__ == "__main__":
@@ -218,5 +335,6 @@ if __name__ == "__main__":
     print(f"{out}: {len(made)} bytes")
     from collections import Counter
     g = json.loads(made)
+    print(Counter(s["op"] + ":" + s["view"]["phase"] for c in g["session"] for s in c["steps"]))
     print(Counter(s["op"] for c in g["metronome"] for s in c["steps"]), Counter(e[0] + e[1][:4] for c in g["metronome"] for s in c["steps"] for e in s.get("effects", ())),
           {s["view"]["error"] for c in g["metronome"] for s in c["steps"] if "view" in s})
