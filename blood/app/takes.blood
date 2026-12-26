@@ -14,6 +14,8 @@ pub struct TakesRoom {
     /// The change to a Take that's being read, and what to say once it's written.
     change: Option<filming.takes.Change> = .None
     then: str = ""
+    /// What an upload said last.
+    said: str = ""
     /// The last thing the sign-in said.
     youtube: str = ""
     /// How many Takes were kept, thrown away or put back: whoever lists them besides this page reads them again.
@@ -82,7 +84,8 @@ priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> 
                 // `auth` itself waits five minutes for the browser
                 [youtube(here, "auth", 400000)]
             },
-            .Publish { dir } => [hands(here, "publish", [dir.clone()], dir)],
+            // only from the owner's own press: UPLOAD, and once more for a Short that didn't pass its check
+            .Publish { dir } => [goes_up(here, dir)],
         },
     }
 }
@@ -137,6 +140,14 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
         .Ended { key: "youtube auth", code, err } => return r.turned(.Do(.SignedIn { ok: code == 0, out: r.youtube.clone(), err: err.clone() }), here),
         .Ended { key, .. } if key == r.key() => {
             return if r.page is .Some(p) && p.desk.playing != "" { r.turned(.Do(.Stop), here) } else { [] }
+        }
+        .Line { key, text } if key.starts_with("publish|") => {
+            r.said = text.clone()
+            return r.turned(.Do(.Uploading { dir: key[8..].clone(), line: text.clone() }), here)
+        }
+        .Ended { key, code, err } if key.starts_with("publish|") => {
+            let last = std.mem.replace(mut r.said, "")
+            return r.turned(.Do(.Uploaded { dir: key[8..].clone(), ok: code == 0, last, err: err.clone() }), here)
         }
         _ => {}
     }
@@ -207,11 +218,6 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             if a.v.truth_at("ok") { out.push(hands(here, "settle", [])) }
             return out
         }
-        "publish" => {
-            let out = r.turned(.Do(.Uploaded { dir, ok: false, last: a.v.text_at("told"), err: error }), here)
-            if a.error == "" { for b in r.turned(.Do(.Say { text: a.v.text_at("told") }), here) { out.push(b.clone()) } }
-            return out
-        }
         "renders" => return if error != "" { [.Say("Render: $error")] } else { r.turned(.Do(.Poll), here) },
         _ => return if error != "" { [.Say(error)] } else { [] },
     }
@@ -235,3 +241,9 @@ pub fn TakesRoom.on(mut r: TakesRoom, move m: screens.film.TakesMsg, here: Here)
 pub fn TakesRoom.draw(r: TakesRoom, t: drawing.Theme, mut v: ui.View<screens.film.TakesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
 pub fn TakesRoom.missing(r: TakesRoom) -> str { if r.page.is_some() { "" } else { "Takes hasn't opened yet" } }
+
+/// `guitarmood youtube publish DIR --send`, whose lines come back with the key "publish|DIR". It has a session of its own, so it goes on
+/// when the window closes.
+priv fn goes_up(here: Here, dir: str) -> Act {
+    .Run { key: "publish|$dir", argv: ["setsid", "-f", "-w", here.me.clone(), "youtube", "publish", dir.clone(), "--send"], folder: "", limit_ms: 0 }
+}

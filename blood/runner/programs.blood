@@ -70,10 +70,13 @@ const LAST_WORDS_NS: u64 = 20_000_000
 const SIGCONT: i32 = 18
 const SIGSTOP: i32 = 19
 
-/// True once, when the program itself runs, or has run. `code`: it has ended.
-fn Program.came_up(mut p: Program, code: Option<i64>) -> bool needs { std.sys.Fs } {
+/// True once, when the program itself runs, or has run. `code`: it has ended. `spoke`: something came on its output, where the
+/// launchers before it never write; one that's done by then, but not yet over, has no name in /proc any more.
+fn Program.came_up(mut p: Program, code: Option<i64>, spoke: bool) -> bool needs { std.sys.Fs } {
     if p.started { return false }
-    if code is .Some(c) {
+    if spoke {
+        p.started = true
+    } else if code is .Some(c) {
         let last = last_line(std.text.from_utf8_lossy(p.err.view_of()))
         p.started = !((c == 126 || c == 127) && last.starts_with("setpriv: "))
     } else {

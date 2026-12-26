@@ -24,6 +24,11 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 HERE = Path(__file__).resolve().parent
 BLOOD = HERE.parents[1]
 APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
@@ -62,7 +67,7 @@ def session():
 
 
 def clean(**more):
-    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
+    env = {"PATH": life.TRAPS + "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
     return env | {f"XDG_{x.upper()}_HOME": str(SCRATCH / f"xdg-{x}") for x in ("config", "data", "state", "cache")} | more
 
 
@@ -968,6 +973,70 @@ def taken_back(desk):
         c.close()
 
 
+def published(desk):
+    """A Short from Takes to a made-up YouTube: only after UPLOAD and a yes, private, and it goes on when the window closes."""
+    import urllib.request
+    c = life.Case("published")
+    plug(c)
+    server = None
+    try:
+        shorts = c.dir / "Music/fcb-rig/shorts"
+        take = shorts / "takes/night-song/20260101-100000"
+        take.mkdir(parents=True)
+        (shorts / "sections").mkdir()
+        riff = {"id": "night-song", "name": "Night Song solo", "artist": "Nobody", "song": "Night Song", "record": "/nowhere.flac", "cue": 1.0, "first_note": 2.0, "end": 8.0}
+        (shorts / "sections/night-song.json").write_text(json.dumps(riff))
+        (take / "take.json").write_text(json.dumps({"take": 1, "section": riff, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160:r=5:d=2", str(take / "short.mp4")], check=True)
+        (take / "thumb.jpg").write_bytes(b"made-up picture")
+        (c.dir / ".cache/guitarmood").mkdir(parents=True)
+        note = c.dir / ".cache/guitarmood/open-next.json"
+        note.write_text(json.dumps({"short": str(take)}))
+        account = c.dir / "account"
+        account.mkdir()
+        (account / "token.json").write_text(json.dumps({"token": "made-up-token", "refresh_token": "r", "token_uri": "https://oauth2.googleapis.com/token", "client_id": "x", "client_secret": "y", "expiry": "2099-01-01T00:00:00Z"}))
+        (c.dir / "t").write_text("made-up-token")
+        server = subprocess.Popen([sys.executable, str(BLOOD / "golden/filming/youtube_fake.py"), str(c.dir / "port"), str(c.dir / "t"), "https://youtube.googleapis.com"])
+        c.wait("the made-up YouTube", lambda: (c.dir / "port").exists(), 5)
+        base = f"http://127.0.0.1:{(c.dir / 'port').read_text()}"
+        ask = lambda path, body=None: json.loads(urllib.request.urlopen(base + path, json.dumps(body).encode() if body is not None else None).read())  # noqa: E731
+        busy = [503, {"error": {"errors": [{"reason": "backendError"}]}}]
+        slow = [[200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}]] * 150
+        ask("/script", {"upload": [busy], "videos.list": [*slow, [200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
+        calls = lambda: [x[0] for x in ask("/log")["log"] if x[0] != "channels.list"]  # noqa: E731
+        c.env |= {"GUITARMOOD_YOUTUBE": str(account), "GUITARMOOD_YOUTUBE_STAND_IN": base}
+        m = Mood(desk, "published", "open=takes", case=c, made_up=False)
+        ok("the Short opens beside a live rig", m.until("rig live", 15) and m.until("/takes |", 3), m.at())
+        time.sleep(3)
+        desk.picture("publish-1")
+        ok("nothing goes up by itself", calls() == [])
+        desk.click(*UPLOAD)
+        time.sleep(0.8)
+        desk.picture("publish-2")
+        ok("UPLOAD asks first", calls() == [])
+        desk.click(*YES_UPLOAD)
+        time.sleep(0.8)
+        desk.picture("publish-3")
+        c.wait("the yes sends it", lambda: "videos.insert" in calls(), 8)
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
+        ok("while YouTube is still busy with it", "thumbnails.set" not in calls(), calls()[-3:])
+        c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
+        ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
+        ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
+        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+        c.close()
+
+
+UPLOAD, YES_UPLOAD = (135, 632), (463, 537)
+
+
 class Tone3000(http.server.BaseHTTPRequestHandler):
     """TONE3000's sign-in, made up, on this laptop: pending twice, then yes. It looks for the secrets in every program's arguments."""
     KEY, DEVICE, TOKEN = "made-up-key-12345", "made-up-device-1", "made-up-access-1"
@@ -1303,6 +1372,106 @@ def covers(desk):
         c.close()
 
 
+def cover_comes(desk):
+    """A cover that isn't here comes from a made-up site while the window is open; the ones that don't come change nothing."""
+    from covers_fake import Sites
+    c = life.Case("cover-comes")
+    sites = None
+    try:
+        albums = json.loads((BLOOD.parent / "rigs/albums/index.json").read_text())
+        name = "Van Halen I Brown"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0xff00ff:s=500x480,noise=alls=9", "-frames:v", "1", str(c.dir / "pink.png")], check=True)
+        sites = Sites({albums[name]["album"]: (c.dir / "pink.png").read_bytes(), "": "no art"})
+        sites.year = lambda album: next(str(r["year"]) for r in albums.values() if isinstance(r, dict) and r["album"] == album)
+        c.env |= {"GUITARMOOD_COVERS_STAND_IN": sites.base}
+        pink = lambda: (lambda px: sum(px[i] > 200 and px[i + 1] < 60 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)))(desk.pixels("0,0 1200x700"))
+        m = Mood(desk, "cover-comes", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        layout = json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"]
+        pcs = {x["pc"]: x.get("cover") for x in json.loads((BLOOD / "golden/applogic/view.json").read_text())["board"]["presets"]}
+        b, s = next((b, s) for b, s, ev in layout if s <= 5 and any(e[:2] == ["pc", 0] and pcs.get(e[2]) == f"cover:{name}" for e in ev))
+        c.client.event_output(ProgramChangeEvent(channel=15, value=b * 10 + s - 1), port=c.port)
+        c.client.drain_output()
+        folder = c.dir / ".config/guitarmood/covers"
+        c.wait("the cover comes", lambda: folder.exists() and len(list(folder.glob("*.png"))) == 1, 20)
+        c.wait("and is on the board", lambda: pink() > 5000, 25)
+        desk.picture("cover-comes")
+        ok("no part of one is left", [p.suffix for p in folder.iterdir() if p.is_file()] == [".png"])
+        ok("each search went out once", len({a[0] for a in sites.asked}) == len(sites.asked), len(sites.asked))
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        if sites:
+            sites.close()
+        c.close()
+
+
+def pedal_guide(desk):
+    """The FCB1010's setup, to a stand-in pedal on a port made here: nothing goes out before the yes, then the whole map to that port alone."""
+    from alsa_midi import PortCaps as Caps
+    from alsa_midi import SysExEvent
+    c = life.Case("pedal-guide")
+    plug(c)
+    try:
+        ear = c.client.create_port("in", Caps.WRITE | Caps.SUBS_WRITE)
+        got = bytearray()
+
+        def came():
+            while c.client.event_input_pending(True):
+                e = c.client.event_input()
+                if isinstance(e, SysExEvent):
+                    got.extend(e.data)
+            return len(got)
+        m = Mood(desk, "pedal-guide", "open=fcb", case=c, made_up=False)
+        ok("the setup opens beside a live rig", m.until("rig live", 15) and m.until("/fcb |", 3), m.at())
+        time.sleep(1.2)
+        desk.picture("pedal-1")
+        for i, at in enumerate(PEDAL_CLICKS):
+            desk.click(*at)
+            time.sleep(0.7)
+            desk.picture(f"pedal-{i + 2}")
+            if i < len(PEDAL_CLICKS) - 1:
+                ok(f"click {i + 1} sends nothing", came() == 0, came())
+        c.wait("the yes sends the map", lambda: came() >= 2352, 6)
+        want = subprocess.run([str(APP), "rig", "syx", str(c.dir / "map.syx")], env=c.env, capture_output=True, text=True)
+        ok("it's the universal address map, once", want.returncode == 0 and bytes(got) == (c.dir / "map.syx").read_bytes(), (len(got), want.stderr))
+        time.sleep(1.5)
+        desk.picture("pedal-sent")
+        for at in PEDAL_TO_TEST:
+            desk.click(*at)
+            time.sleep(0.8)
+        desk.picture("pedal-test")
+        c.wait("the test listens", lambda: any("monitor" in x for x in life.ours(c.dir).values()), 5)
+        for sw in range(5):
+            c.client.event_output(ProgramChangeEvent(channel=15, value=sw), port=c.port)
+            c.client.event_output(ControlChangeEvent(channel=15, param=102 + sw, value=0), port=c.port)
+        c.client.event_output(ProgramChangeEvent(channel=15, value=10), port=c.port)
+        for cc in (7, 27):
+            for v in (0, 127):
+                c.client.event_output(ControlChangeEvent(channel=0, param=cc, value=v), port=c.port)
+        c.client.drain_output()
+        time.sleep(1)
+        desk.picture("pedal-tested")
+        desk.click(*PEDAL_FINISH)
+        done = c.dir / ".config/guitarmood/fcb-setup.json"
+        c.wait("the test passes and it's kept", lambda: done.exists() and json.loads(done.read_text())["how"] == "guide" and "Life pedal" in done.read_text(), 5)
+        c.wait("and it listens no more", lambda: not any("monitor" in x for x in life.ours(c.dir).values()), 5)
+        ok("nothing more was sent", came() == 2352, came())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+# the pedal's port, Next, Send the layout…, Send it to …; then It's saved, Done; then Finish
+PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 500), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
+
+
 WATCH_IT = (667, 468)
 
 
@@ -1552,6 +1721,9 @@ def main():
             pitch(desk)
             clicks(desk)
             covers(desk)
+            cover_comes(desk)
+            pedal_guide(desk)
+            published(desk)
             paying(desk)
             guitar(desk)
             own(desk)

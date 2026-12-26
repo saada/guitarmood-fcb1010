@@ -123,13 +123,13 @@ priv fn Service.look(mut s: Service, news: std.sync.Channel<News>) -> bool needs
     let heard: Vec<(str, bool, str)> = []
     while i < s.programs.len() {
         let (lines, code) = s.programs[i].look(now)
-        let up = s.programs[i].came_up(code)
+        let bytes = s.programs[i].take_bytes()
+        let up = s.programs[i].came_up(code, !lines.is_empty() || !bytes.is_empty())
         let ours = s.programs[i].ours
         if up && !ours {
             any = true
             let _ = news.send(.Started(s.programs[i].id.clone()))
         }
-        let bytes = s.programs[i].take_bytes()
         if !bytes.is_empty() {
             any = true
             let _ = news.send(.Bytes { id: s.programs[i].id.clone(), bytes })

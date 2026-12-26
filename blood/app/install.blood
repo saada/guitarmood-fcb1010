@@ -1,5 +1,5 @@
 /// `guitarmood install` and `uninstall` (install.py): the launcher's entry and icon, and Hyprland's rules for Qtractor's window. The
-/// texts are shell/install.blood's. And `guitarmood covers`: which records' covers are on this disk.
+/// texts are shell/install.blood's. And `guitarmood covers` (covers.py): the records' covers.
 namespace app
 
 const NOT_TEXT: str = "hyprland.lua isn't plain text: nothing changed in it"
@@ -116,7 +116,7 @@ fn albums_of(repo: str) -> Vec<(str, rigapp.covers.Record)> needs { std.sys.Fs }
         let name = m.key.clone()
         if name.starts_with("_") { continue }
         let r = all.at(name)
-        out.push((name.clone(), rigapp.covers.Record { artist: r.at("artist").as_text(), album: r.at("album").as_text(), year: r.at("year").as_text(), single: r.at("type").as_text() == "single" }))
+        out.push((name.clone(), rigapp.covers.Record { artist: r.at("artist").as_text(), album: r.at("album").as_text(), year: if r.at("year").is_null() { "" } else if r.at("year").as_text() != "" { r.at("year").as_text() } else { r.at("year").to_text(0) }, single: r.at("type").as_text() == "single" }))
     }
     out
 }
@@ -207,7 +207,68 @@ priv fn song_sleeves(size: u64) needs { std.sys.Host } fails { std.sys.IoError }
     show_sleeves(files, all, size)?
 }
 
-/// What's here and what isn't. It downloads nothing yet. `pictures REPO SIZE` and `songs REPO SIZE` are the window's.
+const COVER_SITES: [str; 2] = ["https://musicbrainz.org", "https://coverartarchive.org"]
+/// As covers.py: MusicBrainz asks for a name.
+const COVERS_AGENT: str = "User-Agent: GuitarMood/0.1 (a personal guitar-rig display; covers fetched once and kept locally)"
+
+/// A page, or a picture into `into`. A site that's busy is asked again later, five times at most.
+priv fn cover_page(url: str, into: str, quick: bool) -> Web_answer needs { std.sys.Host } fails { Unreached } {
+    let attempt: u64 = 0
+    loop {
+        let r = web(Web { url: url.clone(), headers: [COVERS_AGENT, "Accept: application/json, image/*"], moves: true, limit: 20, into: into.clone() }, [s.clone() for s in COVER_SITES], "GUITARMOOD_COVERS_STAND_IN")?
+        if r.status < 400 { return r }
+        let wait = rigapp.covers.wait_after(r.status, attempt) ?? fail Unreached { why: "HTTP Error ${r.status}" }
+        rest_for(wait, quick)
+        attempt += 1
+    }
+}
+
+priv fn rest_for(seconds: f64, quick: bool) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(if quick { 1 } else { (seconds * 1000.0).to_i64() })) }
+
+/// One record's cover into the folder, whole or not at all. -> what to say, and whether it's there
+priv fn fetch_cover(x: rigapp.covers.Record, folder: str, quick: bool) -> (str, bool) needs { std.sys.Host } {
+    let name = "${x.artist} – ${x.album}"
+    let found = cover_page(rigapp.covers.search_url(x), "", quick) catch { Unreached { why, .. } => return ("  $name: $why", false) }
+    let group = rigapp.covers.release_group(pyjson.Json.read(found.body) ?? pyjson.Json.of_object(), x) ?? return ("  no MusicBrainz match: $name", false)
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { path, .. } => return ("  $name: $path can't be made", false) }
+    let part = "$folder/${rigapp.covers.slug(x)}.part"
+    defer std.sys.Fs.remove(part) ?? ()
+    let got = cover_page(rigapp.covers.cover_url(group), part, quick) catch { Unreached { why, .. } => return ("  no cover art for $name ($why)", false) }
+    let size: u64 = if (try std.sys.Fs.stat(part)).ok() is .Some(st) { st.len } else { 0 }
+    let file = rigapp.covers.file_for(x, got.kind, size) ?? return ("  not an image for $name (${got.kind})", false)
+    std.sys.Fs.rename(part, "$folder/$file") catch { std.sys.IoError { path, .. } => return ("  $name: $path can't be written", false) }
+    ("  $name: $file (${size / 1024} KB)", true)
+}
+
+priv fn covers_left(repo: str) -> Vec<rigapp.covers.Record> needs { std.sys.Env, std.sys.Fs } {
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(covers_folder()) ?? [] { files.push(e.name.clone()) }
+    rigapp.covers.missing([x.1.clone() for x in albums_of(repo)], files)
+}
+
+/// Fetches every cover that's missing (covers.py), one a second. The exit is 0 with none missing any more.
+priv fn fetch_covers(repo: str) -> u8 needs { std.sys.Host } {
+    let left = covers_left(repo)
+    say("${albums_of(repo).len()} presets, ${left.len()} covers to fetch into ${covers_folder()}")
+    if left.is_empty() { return 0 }
+    let _ = address("${COVER_SITES[0]}/", [s.clone() for s in COVER_SITES], "GUITARMOOD_COVERS_STAND_IN") catch { Unreached { why, .. } => {
+        std.sys.Stdio.eprintln("Nothing was fetched: $why")
+        return 1
+    } }
+    let quick = (std.sys.Env.var("GUITARMOOD_COVERS_STAND_IN") ?? "") != ""
+    let got: u64 = 0
+    for x in left {
+        let (told, here) = fetch_cover(x, covers_folder(), quick)
+        say(told)
+        if here { got += 1 }
+        rest_for(1.1, quick)
+    }
+    let still = covers_left(repo).len()
+    say("$got fetched, $still still missing")
+    if still == 0 { 0 } else { 1 }
+}
+
+/// `covers` fetches what's missing, and `covers missing` only says it. `pictures REPO SIZE`, `songs REPO SIZE` and `fetch REPO` are the window's.
 fn covers_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let size = if args.len() == 3 && (args[0] == "pictures" || args[0] == "songs") { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
     if size > 0 && size <= 512 {
@@ -219,17 +280,16 @@ fn covers_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             return 1
         } }
     }
-    if !no_more(args, "covers") { return 2 }
+    if args.len() == 2 && args[0] == "fetch" { return if presets.cli.env("GUITARMOOD_NO_COVERS") != "" { 1 } else { fetch_covers(args[1]) } }
+    let only_say = args.len() == 1 && args[0] == "missing"
+    if !only_say && !no_more(args, "covers") { return 2 }
     let r = place() catch { Broken { what } => {
         std.sys.Stdio.eprintln(what)
         return 1
     } }
-    let folder = covers_folder()
-    let all = albums_of(r.repo)
-    let files: Vec<str> = []
-    for e in std.sys.Fs.list(folder) ?? [] { files.push(e.name.clone()) }
-    let left = rigapp.covers.missing([x.1.clone() for x in all], files)
-    say("${all.len()} presets, ${left.len()} covers missing in $folder")
+    if !only_say { return fetch_covers(r.repo) }
+    let left = covers_left(r.repo)
+    say("${albums_of(r.repo).len()} presets, ${left.len()} covers missing in ${covers_folder()}")
     for x in left { say("  ${x.artist} – ${x.album}") }
     if left.is_empty() { 0 } else { 1 }
 }

@@ -214,3 +214,8 @@ Blood keeps two rules of its own, and 5 of the 64,508 golden checks differ by th
   other make such news. The sound has stopped and a take's files are closed by then. What stays behind is `state.json`, `ears.sock`
   and a crash notice. Not fixed in Rust. A fix, not tried: call `jack_deactivate` directly and `std::mem::forget` the clients.
   **The Blood rigd avoids it:** it never registers those callbacks, so there's nothing to call (`blood/audio/jack.blood`).
+
+## `covers.py`
+
+- **A cover whose download breaks off ends the whole fetch** (seen in golden/app/covers_fetch.py): `http.client.IncompleteRead` isn't an
+  `OSError`, so `fetch_missing` doesn't catch it, and the records after it wait for the next launch. In Blood it's one cover that didn't come.

@@ -1,10 +1,11 @@
-/// `guitarmood youtube setup-help | auth | status`: the owner's sign-in to YouTube (youtube.py). The browser asks the owner, and brings
-/// a code back to a port of this machine that's open only meanwhile. Requests go through `curl`, which reads each one on its standard
-/// input, so no token, code or secret is on a command line. None is printed either. Publishing stays in Python so far.
+/// `guitarmood youtube` (youtube.py): the owner's sign-in, and a Take's Short sent up, always private. For the sign-in the browser asks
+/// the owner, and brings a code back to a port of this machine that's open only meanwhile. Requests go out by outside.blood: no token,
+/// code or secret is on a command line, and none is printed. What is sent, and in which order, is filming/youtube.blood's.
 namespace app
 
 const YT_SCOPE: str = "https://www.googleapis.com/auth/youtube.force-ssl"
-const YT_API: str = "https://www.googleapis.com"
+/// Where Google's own client asks.
+const YT_API: str = "https://youtube.googleapis.com"
 const SIGNED_IN: str = "Signed in: you can close this tab and go back to the terminal."
 
 /// Why it couldn't.
@@ -12,50 +13,22 @@ struct NotSignedIn { why: str }
 
 priv fn yt_folder() -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("GUITARMOOD_YOUTUBE") ?? "~/.config/guitarmood/youtube") }
 
-/// A test's own server in place of Google. It can only be this machine, so nothing can be sent elsewhere.
-priv fn yt_stand_in() -> str needs { std.sys.Env } fails { NotSignedIn } {
-    let at = std.sys.Env.var("GUITARMOOD_YOUTUBE_STAND_IN") ?? ""
-    if at == "" { return at }
-    let port = if at.starts_with("http://127.0.0.1:") { std.text.parse_u64(at[17..]) ?? 0 } else { 0 }
-    if port == 0 || port > 65535 { fail NotSignedIn { why: "GUITARMOOD_YOUTUBE_STAND_IN: only http://127.0.0.1:PORT" } }
-    "http://127.0.0.1:$port"
-}
+/// Google's own addresses: the secret and the tokens go to no other site, whatever a file or an answer says.
+priv fn google() -> Vec<str> { ["https://accounts.google.com", "https://oauth2.googleapis.com", YT_API, "https://www.googleapis.com"] }
+const YT_STAND_IN: str = "GUITARMOOD_YOUTUBE_STAND_IN"
 
-/// One of Google's addresses: the secret and the tokens go to no other site, whatever a file says.
-priv fn google(url: str) -> str needs { std.sys.Env } fails { NotSignedIn } {
-    let fake = yt_stand_in()?
-    for site in ["https://accounts.google.com", "https://oauth2.googleapis.com", YT_API] {
-        if url.starts_with("$site/") { return if fake == "" { url.clone() } else { "$fake${url[site.len()..]}" } }
-    }
-    fail NotSignedIn { why: "client_secret.json names a site that isn't Google's" }
+priv fn yt_page(url: str) -> str needs { std.sys.Env, std.sys.Fs } fails { NotSignedIn } {
+    let known = false
+    for s in google() { known = known || url.starts_with("$s/") }
+    if !known { fail NotSignedIn { why: "client_secret.json names a site that isn't Google's" } }
+    address(url, google(), YT_STAND_IN) catch { Unreached { why, .. } => fail NotSignedIn { why } }
 }
 
 /// Asks, and answers the status and what was said.
-priv fn yt_ask(url: str, token: str, post: Option<str>) -> (u64, pyjson.Json) needs { std.sys.Env, std.sys.Process } fails { NotSignedIn } {
-    let to = google(url)?
-    let ask = "silent\nshow-error\ngloboff\nproto = \"=${if to.starts_with("http:") { "http" } else { "https" }}\"\nconnect-timeout = 30\nmax-time = 60\n"
-    let out = try {
-        ask.push("url = ${presets.cli.curl_quoted(to)?}\n")
-        if token != "" { ask.push("header = ${presets.cli.curl_quoted("Authorization: Bearer $token")?}\n") }
-        if post is .Some(body) { ask.push("data-raw = ${presets.cli.curl_quoted(body)?}\n") }
-        ask.push("write-out = \"\\n%{http_code}\"\n")
-        let c = std.sys.command("curl")
-        c.args = ["-q", "--config", "-"]
-        let child = std.sys.spawn_stdin(c)?
-        // a curl that ends early closes its input; what it says is in its exit
-        std.sys.PipeChild.write_all(mut child, std.bytes.of_str(ask)) catch { std.sys.IoError { .. } => {} }
-        std.sys.PipeChild.close_stdin(mut child)
-        std.sys.PipeChild.close(move child)?
-    } catch {
-        std.sys.IoError { .. } => fail NotSignedIn { why: "curl can't be started" }
-        presets.cli.Quit { .. } => fail NotSignedIn { why: "a control character in a request to Google" }
-    }
-    if out.status != .Code(0) {
-        let code = match out.status { .Code { code } => "$code", _ => "a signal" }
-        fail NotSignedIn { why: "Google can't be reached (curl $code: ${presets.cli.curl_reason(code)})" }
-    }
-    let i = std.text.rskip_bytes(out.stdout, out.stdout.len(), |b| b != '\n')
-    (std.text.parse_u64(out.stdout[i..]) ?? 0, pyjson.Json.read(out.stdout[..i]) ?? pyjson.Json.of_object())
+priv fn yt_ask(url: str, token: str, post: Option<str>) -> (u64, pyjson.Json) needs { std.sys.Host } fails { NotSignedIn } {
+    let _ = yt_page(url)?
+    let r = web(Web { url: url.clone(), headers: if token == "" { [] } else { ["Authorization: Bearer $token"] }, text: post.clone() }, google(), YT_STAND_IN) catch { Unreached { why, .. } => fail NotSignedIn { why: "Google can't be reached ($why)" } }
+    (r.status, pyjson.Json.read(r.body) ?? pyjson.Json.of_object())
 }
 
 /// Google's own word for a refusal: a name from its lists, never what was sent.
@@ -176,8 +149,8 @@ priv fn yt_auth(folder: str) -> Option<str> needs { std.sys.Host } fails { NotSi
     let state = unguessed()?
     let verifier = unguessed()?
     let sum = std.crypto.sha256(std.bytes.of_str(verifier))
-    let page = google(c.at("auth_uri").as_text())?
-    let _ = google(c.at("token_uri").as_text())?
+    let page = yt_page(c.at("auth_uri").as_text())?
+    let _ = yt_page(c.at("token_uri").as_text())?
     let back = ""
     let code = try {
         let l = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
@@ -202,7 +175,7 @@ priv fn yt_auth(folder: str) -> Option<str> needs { std.sys.Host } fails { NotSi
     channel(yt_save(folder, said, t)?)?
 }
 
-priv fn channel(token: str) -> Option<str> needs { std.sys.Env, std.sys.Process } fails { NotSignedIn } {
+priv fn channel(token: str) -> Option<str> needs { std.sys.Host } fails { NotSignedIn } {
     let (status, said) = yt_ask("$YT_API/youtube/v3/channels?part=snippet&mine=true", token, .None)?
     if status != 200 { fail NotSignedIn { why: yt_reason(status, said) } }
     for c in said.at("items").items() { return .Some(c.at("snippet").at("title").as_text()) }
@@ -223,30 +196,120 @@ priv fn yt_token(folder: str) -> str needs { std.sys.Host } fails { NotSignedIn 
     yt_save(folder, said, t)?
 }
 
+/// Its own words for what Python calls `uv run youtube.py`.
+priv fn yt_words(s: str) -> str { s.replace("uv run youtube.py", "guitarmood youtube") }
+
+/// YouTube itself, with the saved sign-in on each request; it's renewed on the way when it runs out.
+layer Channel(folder: str): filming.youtube.Api needs { std.sys.Host } {
+    fn send(r: filming.youtube.Request) -> filming.youtube.Reply fails { filming.youtube.Down } {
+        let token = yt_token(folder) catch { NotSignedIn { why } => fail filming.youtube.Down { why } }
+        // an upload goes on at the address that YouTube gave it
+        let url = if r.path.starts_with("https://") { r.path.clone() } else { "$YT_API${r.path}" }
+        if !r.query.is_empty() { url.push("?${presets.cli.form(r.query)}") }
+        let headers: Vec<str> = ["Authorization: Bearer $token"]
+        for h in r.headers { headers.push("${h.0}: ${h.1}") }
+        let bytes: Option<Vec<u8>> = if r.verb == "GET" { .None } else { .Some(r.body.clone()) }
+        let a = web(Web { url, headers, verb: r.verb.clone(), bytes, head: true, limit: 0 }, google(), YT_STAND_IN) catch { Unreached { .. } => fail filming.youtube.Down { why: "connection lost" } }
+        let got = filming.youtube.read_reply(std.bytes.of_str(a.body).clone()) ?? fail filming.youtube.Down { why: "connection lost" }
+        got.body = got.body.replace(token, "(hidden)")
+        got
+    }
+}
+
+/// The terminal, or the window that reads these lines. A stand-in is asked again at once.
+layer Teller(quick: bool): filming.youtube.Desk needs { std.sys.Host } {
+    fn stage(name: str, part: Option<f64>) { tell_on(if part is .Some(p) { "$name ${std.text.fmt_f64_fixed(100.0 * p, 0)} %" } else { "$name …" }) }
+    fn wait(s: f64) { std.sys.Clock.sleep(std.time.millis(if quick { 1 } else { (s * 1000.0).to_i64() })) }
+    fn clock() -> f64 { std.sys.Clock.now().to_f64() / 1e9 }
+    fn now() -> str { "${presets.civil(std.sys.Clock.wall().ns / 1_000_000_000)}+00:00" }
+    fn notify(title: str, body: str) { let _ = ran_in(["notify-send", "-a", "GuitarMood", title.clone(), yt_words(body)], "") }
+}
+
+/// A line for whoever still reads: an upload goes on when the window has closed.
+priv fn tell_on(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("$line\n")) ?? () }
+
+/// ffprobe's answer about a file.
+priv fn probed(file: str, what: str) -> filming.py.Val needs { std.sys.Process } {
+    let (_, out, _) = ran_in(["ffprobe", "-v", "error", "-show_entries", what.clone(), "-of", "json", file.clone()], "")
+    (filming.py.parse(out) ?? .Null).at("format") ?? .Null
+}
+
+/// Whether anything could go up at all, before a try that goes on for minutes.
+priv fn yt_ready(folder: str) needs { std.sys.Host } fails { NotSignedIn } {
+    let _ = yt_page("$YT_API/")?
+    let _ = yt_token(folder)?
+}
+
+/// `publish DIR`: what would go up. With `--send`, it goes up. `finish DIR` does what a publish couldn't.
+priv fn yt_publish(folder: str, dir: str, send: bool, again: bool, finish: bool) needs { std.sys.Host } fails { NotSignedIn } {
+    let quick = (std.sys.Env.var(YT_STAND_IN) ?? "") != ""
+    let at = std.sys.Fs.resolve(tabs.expand(dir)) catch { _ => fail NotSignedIn { why: "$dir: no take.json (is this a Take folder?)" } }
+    let done = try {
+        provide { Channel(folder.clone()), Teller(quick) } {
+            if finish {
+                let _ = filming.youtube.load_take(at)?
+                if !(std.sys.Fs.exists("$at/youtube.json") ?? false) { fail NotSignedIn { why: "$at: not published yet (no youtube.json)" } }
+                yt_ready(folder)?
+                filming.youtube.finish(at)?
+            } else {
+                let take = filming.youtube.load_take(at)?
+                let record = tabs.expand((take.at("section") ?? .Null).text_at("record"))
+                let tags = probed(record, "format_tags").at("tags") ?? .Null
+                let seconds = (try std.num.parse_f64(probed("$at/short.mp4", "format=duration").text_at("duration"))).ok()
+                // everything that can be wrong here is said before anybody is asked for anything
+                let plan = filming.youtube.publish(at, filming.youtube.Order { send: false, again }, tags, seconds, filming.youtube.CHUNK)?
+                if send {
+                    yt_ready(folder)?
+                    filming.youtube.publish(at, filming.youtube.Order { send: true, again }, tags, seconds, filming.youtube.CHUNK)?
+                } else { plan }
+            }
+        }
+    } catch {
+        filming.youtube.Refused { why } | filming.youtube.Failed { why, .. } => fail NotSignedIn { why }
+        std.sys.IoError { path, kind } => fail NotSignedIn { why: "$path: $kind" }
+        NotSignedIn { why } => fail NotSignedIn { why }
+    }
+    if !send && !finish {
+        tell_on(filming.py.pretty_plain(done))
+        std.sys.Stdio.eprintln("Nothing was sent: this is what `--send` would upload, private.")
+        return
+    }
+    if send { tell_on("Uploaded (private): ${done.text_at("title")}\n${done.text_at("url")}") }
+    tell_on(yt_words(filming.youtube.notification(done).1))
+}
+
 fn youtube_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let folder = yt_folder()
-    match if args.len() == 1 { args[0] } else { "" } {
-        "setup-help" => std.sys.Stdio.write_out("$YT_SETUP\n") ?? (),
-        "auth" => {
-            let title = yt_auth(folder) catch { NotSignedIn { why } => {
-                std.sys.Stdio.eprintln("youtube: $why")
-                return 1
-            } }
-            std.sys.Stdio.write_out("Signed in to YouTube: ${title ?? "no channel on this account"}\n") ?? ()
-        }
-        "status" => {
-            let title = try { channel(yt_token(folder)?)? } catch { NotSignedIn { why } => {
-                std.sys.Stdio.write_out("Not signed in: $why\n") ?? ()
-                return 1
-            } }
-            std.sys.Stdio.write_out("Signed in: ${title ?? "no channel on this account"}\n") ?? ()
-        }
-        _ => {
-            std.sys.Stdio.eprintln("usage: guitarmood youtube setup-help | auth | status")
-            return 2
-        }
+    let verb = if args.is_empty() { "" } else { args[0].clone() }
+    let flags = args.filter { a => a.starts_with("--") }
+    let rest = args.filter { a => !a.starts_with("--") }
+    let known = verb == "publish" && rest.len() == 2 && !flags.any({ f => f != "--send" && f != "--again" && f != "--dry-run" }) && !(flags.contains("--send") && flags.contains("--dry-run"))
+    let good = known || (verb == "finish" && args.len() == 2 && flags.is_empty()) || args.len() == 1 && (verb == "setup-help" || verb == "auth" || verb == "status")
+    if !good {
+        std.sys.Stdio.eprintln("usage: guitarmood youtube setup-help | auth | status\n       guitarmood youtube publish TAKE [--send] [--again]     what would go up; --send uploads it, private\n       guitarmood youtube finish TAKE     what's missing: playlist, comment, thumbnail")
+        return 2
     }
-    0
+    try {
+        match verb {
+            "setup-help" => std.sys.Stdio.write_out("$YT_SETUP\n") ?? (),
+            "auth" => {
+                let title = yt_auth(folder)?
+                tell_on("Signed in to YouTube: ${title ?? "no channel on this account"}")
+            }
+            "status" => {
+                let title = try { channel(yt_token(folder)?)? } catch { NotSignedIn { why } => {
+                    tell_on("Not signed in: $why")
+                    return 1
+                } }
+                tell_on("Signed in: ${title ?? "no channel on this account"}")
+            }
+            _ => yt_publish(folder, rest[1], flags.contains("--send"), flags.contains("--again"), verb == "finish")?,
+        }
+        0
+    } catch { NotSignedIn { why } => {
+        std.sys.Stdio.eprintln("youtube: $why")
+        1
+    } }
 }
 
 const YT_SETUP: str = """

@@ -49,7 +49,7 @@ test "nothing is cut, and every Tab stop has the bright edge: Vibe and Guitars" 
 }
 test "nothing is cut, and every Tab stop has the bright edge: the pedal and Find" {
     let none: Vec<str> = []
-    for k in ["port", "receive", "save", "calibrate", "test", "done"] { assert faults<rigapp.setup.State, PedalMsg>(k, made_pedal(k)) { x, mut v => draw_pedal(x.s, x.t, mut v) } == none }
+    for k in ["port", "receive", "save", "calibrate", "test", "done"] { assert faults<rigapp.setup.State, PedalMsg>(k, made_pedal(k)) { x, mut v => draw_pedal(x.s, k == "receive", x.t, mut v) } == none }
     for k in ["find", "find-text"] { assert faults<Find, FindMsg>(k, made_find(k)) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } == none }
 }
 test "nothing is cut, and every Tab stop has the bright edge: the sheets" {

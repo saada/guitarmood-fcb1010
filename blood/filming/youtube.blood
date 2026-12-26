@@ -475,7 +475,8 @@ priv fn hex(n: u8) -> str {
     "0123456789ABCDEF"[i..i + 1].clone()
 }
 
-priv fn read_reply(told: Vec<u8>) -> Option<Reply> {
+/// An answer as it came: its first line, its headers and its body.
+pub fn read_reply(told: Vec<u8>) -> Option<Reply> {
     let at: u64 = 0
     while at + 4 <= told.len() && !(told[at] == '\r' && told[at + 1] == '\n' && told[at + 2] == '\r' && told[at + 3] == '\n') { at += 1 }
     if at + 4 > told.len() { return .None }

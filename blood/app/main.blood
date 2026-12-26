@@ -18,7 +18,7 @@ const USAGE: str = """
     guitarmood guitar_match fingerprint|compare ...
     guitarmood rigsim [PRESET ...]         how loud and bright presets are; a new sound needs RIGSIM_HOST
     guitarmood install|uninstall           the launcher's entry and icon, and Hyprland's rules
-    guitarmood covers                      which records' covers are here, and which are missing
+    guitarmood covers [missing]            fetches the records' covers that aren't here; missing: only says which
     guitarmood window ...                  the window: today only for trying it out
     guitarmood songs ...                   what the window's Studio and Notes ask for, done to files
     guitarmood wire SOCKET                 a local socket as a program: stdin goes in, what it says comes out
@@ -27,8 +27,9 @@ const USAGE: str = """
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
     guitarmood practice REPO serve|look|road   LEARN's Practice and today's plan, for the window
     guitarmood vibe jobs|log|start|cancel|discard|merge|revert ...   Vibe's builds, for the window
-    guitarmood youtube setup-help|auth|status   the owner's sign-in to YouTube, in the browser
+    guitarmood youtube setup-help|auth|status|publish|finish ...   the sign-in, and a Take's Short: `publish` sends nothing without --send
     guitarmood phone HOST PORT PAGE        the phone page's server (remote/README.md)
+    guitarmood studio_analysis overview|bars|grid|song-grid ID ...   what's where in a song
     guitarmood listen ...                  the scorer and the beat finder, as programs of their own
     guitarmood tone serve REPO LIVE ...     what Gear and Tone ask for: knobs and words, kept and heard
     guitarmood guitar listen|noise|send HOME REPO ...   what Guitars asks for: its match and its hum, measured, and sent to the rig
@@ -93,6 +94,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "youtube" => youtube_command(rest),
         "practice" => practice.command(rest, std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"),
         "listen" => listen.cli.command(rest),
+        "studio_analysis" => listen.cli.analysis(rest),
         "tone" => provide { window.Libc } { tone_work(rest) },
         "guitar" => guitar_work(rest),
         "ear" => provide { dsp.M } { ear.command(rest) },

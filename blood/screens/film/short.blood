@@ -135,7 +135,7 @@ pub fn Takes.short_foot(s: Takes, x: filming.takes.Short) -> str {
     if part(x.view, "youtube") is .Some(y) { return "Uploaded, ${y.text_at("privacy")}: ${y.text_at("url")}. Make it public in the YouTube app when you're happy with it." }
     if s.desk.message != "" { return said(s.desk.message) }
     if x.uploading != "" { return opened(x.uploading) }
-    if s.desk.youtube is .Some(y) && !y.signed_in && !y.client_secret { return "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you say so." }
+    if s.desk.youtube is .Some(y) && !y.signed_in && !y.client_secret { return "YouTube: one-time setup first (guitarmood youtube setup-help). Nothing leaves this laptop until you say so." }
     "Nothing leaves this laptop until you press Upload and say yes. It always goes up private."
 }
 
