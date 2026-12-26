@@ -23,6 +23,8 @@ pub fn FindRoom.hear(mut r: FindRoom, h: Heard, here: Here) -> Vec<Act> {
         r.error = "Your sounds can't be read: $error"
         return if r.page.is_some() { [.Say(r.error.clone())] } else { [] }
     }
+    // a sound's picture is its preset's, by the name the setlist's have
+    all = [rigapp.board.Found { cover: if x.cover == "" { sleeve_name(x.preset) } else { x.cover.clone() }, ..x.clone() } for x in all]
     r.live = true
     r.error = ""
     let held = std.mem.replace(mut r.page, .None)

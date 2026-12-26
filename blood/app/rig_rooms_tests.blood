@@ -163,7 +163,7 @@ test "find reads the board's sounds, keeps what's typed, and presses the one pic
     let _ = r.hear(line("sounds", two), h)
     assert asks(r.on(.GoPicked, h)) == "press 3 4"
     assert asks(r.hear(line("sounds", "no"), h)).starts_with("say ")
-    assert r.page is .Some(x) && x.all.len() == 2
+    assert r.page is .Some(x) && x.all.len() == 2 && x.all[0].cover == "cover:${x.all[0].preset}"
 }
 
 priv fn mixed(level: i64) -> str { "{\"ok\": true, \"on\": true, \"custom\": true, \"parts\": [{\"part\": \"drums\", \"label\": \"Drums\", \"level\": $level}]}" }

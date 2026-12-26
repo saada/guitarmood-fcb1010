@@ -366,8 +366,12 @@ priv fn bank_step(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask
         let line = u.label * kit.LINE
         kit.text(mut v, if up { "Bank up" } else { "Bank down" }, kit.at(u.gap_s, u.gap_xs, r.w - 2.0 * u.gap_s, line), kit.Ink { px: u.label, color: c.quiet, bold: true })
         let h = r.h - 2.0 * line - 2.0 * u.gap_xs
-        stage_words(t, mut v, if to is .Some(n) { "$n" } else { "End" }, kit.at(u.gap_s, u.gap_xs + line, r.w - 2.0 * u.gap_s, h), u.stage, if to is .Some(_) { c.bright } else { c.quiet }, .Left)
+        // an arrow before the number, as on the pedal, where there's room for both
+        let arrow = std.f64.min(h * 0.45, u.stage * 0.6)
+        let from = if to.is_some() && r.w > arrow * 3.4 { arrow + u.gap_s } else { 0.0 }
+        stage_words(t, mut v, if to is .Some(n) { "$n" } else { "End" }, kit.at(u.gap_s + from, u.gap_xs + line, r.w - 2.0 * u.gap_s - from, h), u.stage, if to is .Some(_) { c.bright } else { c.quiet }, .Left)
         small(t, mut v, title, kit.at(u.gap_s, r.h - line - u.gap_xs, r.w - 2.0 * u.gap_s, line), u.label, c.light, .Left, false)
+        if from > 0.0 { kit.icon_at(mut v, "arrow", if up { .Up } else { .Down }, u.gap_s, u.gap_xs + line + (h - arrow) / 2.0, arrow, c.accent) }
         if to is .Some(n) { kit.over(mut v, t, "${if up { "Bank up" } else { "Bank down" }}, $title", r.w, r.h, u.radius_m, .Bank { number: n }) }
     }
 }

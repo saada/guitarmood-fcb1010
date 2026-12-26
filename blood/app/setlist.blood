@@ -4,7 +4,7 @@ namespace app
 pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, stream: SleeveStream = SleeveStream {}, pub covers: Vec<screens.pages.Cover> = [], fetched: bool = false }
 
 /// What a preset's picture is called on the board (applogic's `cover`).
-priv fn sleeve_name(preset: str) -> str { "cover:$preset" }
+fn sleeve_name(preset: str) -> str { "cover:$preset" }
 
 /// The albums' covers, from the files already here (install.blood), when the window opens. Then the missing ones are fetched, and if any came
 /// the files are read once more. One that doesn't come changes nothing.
