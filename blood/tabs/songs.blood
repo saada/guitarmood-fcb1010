@@ -1,0 +1,111 @@
+/// The song's row in rigs/songs.csv, by its id: STUDIO names a song by a slug of its file's name.
+namespace tabs
+
+/// A title for matching: lower case, no "(Remastered)" or " - Live", no punctuation, no leading "the".
+pub fn plain_title(title: str) -> str {
+    let s = lower(title)
+    let kept: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '(' || c == '[' {
+            let end = i + 1
+            while end < s.len() && s.byte(end) != ')' && s.byte(end) != ']' && s.byte(end) != '\n' { end += 1 }
+            if end < s.len() && s.byte(end) != '\n' {
+                while !kept.is_empty() && is_space(kept[kept.len() - 1]) { kept.truncate(kept.len() - 1) }
+                i = end + 1
+                continue
+            }
+        }
+        kept.push(c)
+        i += 1
+    }
+    // up to the first " - "
+    let end = kept.len()
+    for j in 1..kept.len() {
+        if end == kept.len() && kept[j] == '-' && is_space(kept[j - 1]) && j + 1 < kept.len() && is_space(kept[j + 1]) { end = j }
+    }
+    let out: Vec<u8> = []
+    for j in 0..end {
+        let c = kept[j]
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' { out.push(c) }
+        else if !out.is_empty() && out[out.len() - 1] != ' ' { out.push(' ') }
+    }
+    if !out.is_empty() && out[out.len() - 1] == ' ' { out.truncate(out.len() - 1) }
+    let t = std.text.from_utf8(out) ?? ""
+    if t.starts_with("the ") { t[4..t.len()].clone() } else { t }
+}
+
+/// CSV's records: quoted fields may hold commas, line ends and doubled quotes.
+priv fn csv_records(d: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let field = std.bytes.Bytes.new()
+    let quoted = false
+    let closed = false // the last byte closed a quoted part
+    let any = false // something on this line
+    for i in 0..=d.len() {
+        let c = if i < d.len() { d.byte(i) } else { '\n' }
+        if quoted && i < d.len() {
+            if c == '"' {
+                quoted = false
+                closed = true
+            } else { field.push_byte(c) }
+            continue
+        }
+        if c == '"' && (closed || field.is_empty()) {
+            if closed { field.push_byte('"') } // doubled, it stands for itself
+            quoted = true
+            any = true
+        } else if c == ',' {
+            row.push(field.to_str() ?? "")
+            field.clear()
+            any = true
+        } else if c == '\n' || c == '\r' {
+            if any {
+                row.push(field.to_str() ?? "")
+                out.push(move row)
+            }
+            row = []
+            field.clear()
+            any = false
+        } else {
+            field.push_byte(c)
+            any = true
+        }
+        closed = false
+    }
+    out
+}
+
+/// The row with the song's title, else the one with the longest title (12 letters or more) inside the id.
+pub fn songs_row(csv: str, song_id: str) -> Option<SongRow> fails { Error } {
+    let records = csv_records(csv)
+    if records.is_empty() { return .None }
+    let at: Vec<Option<u64>> = []
+    for name in ["song", "tuning", "record_st"] {
+        let hit: Option<u64> = .None
+        for i in 0..records[0].len() { if records[0][i] == name { hit = .Some(i) } }
+        at.push(hit)
+    }
+    let me = plain_title(song_id.replace("-", " ").replace("_", " "))
+    let best: Option<u64> = .None
+    let longest: u64 = 0
+    for r in 1..records.len() {
+        let title = plain_title(cell(records[r], at[0]))
+        if title == me { return .Some(row_of(records[r], at)?) }
+        if title.len() >= 12 && title.len() > longest && " $me ".contains(" $title ") {
+            best = .Some(r)
+            longest = title.len()
+        }
+    }
+    if best is .Some(r) { .Some(row_of(records[r], at)?) } else { .None }
+}
+
+priv fn cell(record: Vec<str>, at: Option<u64>) -> str {
+    if at is .Some(i) && i < record.len() { record[i].clone() } else { "" }
+}
+
+priv fn row_of(record: Vec<str>, at: Vec<Option<u64>>) -> SongRow fails { Error } {
+    SongRow { song: cell(record, at[0]), tuning: cell(record, at[1]), record_st: int_or(cell(record, at[2]), 0)? }
+}

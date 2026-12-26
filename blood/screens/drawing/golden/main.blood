@@ -1,0 +1,113 @@
+/// Compares the drawing functions with today's QML highway (blood/golden/window/drawing.json, make_drawing.py).
+/// Tolerance, set before the first run: 0.0001 for lengths and curves (the file has six decimals, and QML keeps some lengths as
+/// 32-bit floats), 0.002 for color channels (QColor keeps 16 bits, and tints are rounded twice). Everything else must be equal.
+///
+///     cd blood && blood run drawing.golden.main -- golden/window/drawing.json screens/highway/demo.json
+namespace drawing.golden
+
+@derive(std.Json)
+struct Box { at: Vec<f64>, radius: f64, line: f64, fill: Vec<f64>, edge: Option<Vec<f64>> = .None }
+@derive(std.Json)
+struct GemAt { gi: u64, at: Vec<f64>, alpha: f64, dot: bool, next: bool, tail: Option<Box> = .None, tick: Option<Box> = .None, body: Box, tech: Option<Box> = .None, tech_ink: f64, px: f64 }
+@derive(std.Json)
+struct ChordAt { at: Vec<f64>, t: f64, next: bool }
+@derive(std.Json)
+struct HandAt { at: Vec<f64>, coming: bool }
+@derive(std.Json)
+struct Case { size: Vec<f64>, zoom: f64, at: f64, room: Map<str, f64>, gems: Vec<GemAt>, chords: Vec<ChordAt>, hands: Vec<HandAt> }
+@derive(std.Json)
+struct Golden { cases: Vec<Case>, ease: Map<str, Vec<f64>> }
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn near(mut t: Tally, what: str, got: f64, want: f64, off: f64 = 0.0001) needs { std.sys.Stdio } {
+    t.checked += 1
+    if (got - want).abs() <= off { return }
+    t.wrong += 1
+    if t.wrong <= 12 { say("MISMATCH $what: $got, not $want") }
+}
+priv fn box(mut t: Tally, what: str, got: drawing.Rect, want: Vec<f64>) needs { std.sys.Stdio } {
+    near(mut t, "$what x", got.x, want[0])
+    near(mut t, "$what y", got.y, want[1])
+    near(mut t, "$what w", got.w, want[2])
+    near(mut t, "$what h", got.h, want[3])
+}
+priv fn color(mut t: Tally, what: str, got: drawing.Rgba, want: Vec<f64>) needs { std.sys.Stdio } {
+    near(mut t, "$what r", got.r, want[0], 0.002)
+    near(mut t, "$what g", got.g, want[1], 0.002)
+    near(mut t, "$what b", got.b, want[2], 0.002)
+    near(mut t, "$what a", got.a, want[3], 0.002)
+}
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") catch { std.sys.IoError { .. } => {} } }
+priv fn bit(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+priv fn run(c: Case, v: drawing.View, played: Vec<drawing.Played>, mut t: Tally) needs { std.sys.Stdio } {
+    let r = drawing.Room.new(c.size[0], c.size[1], v.song, c.zoom)
+    let p = drawing.Palette.night()
+    let at = "${c.size[0]}x${c.size[1]} at ${c.at}"
+    let marks: Vec<drawing.Mark> = Vec.filled(v.gems.len(), drawing.Mark.Open)
+    for e in played { if e.t <= c.at { marks[e.gem] = e.mark } }
+    let next = drawing.next_time(v.gems, marks, c.at, 1.0)
+    for (name, got) in [("hudH", r.hud_h), ("ribbonH", r.ribbon_h), ("laneH", r.lane_h), ("gemH", r.gem_h), ("namePx", r.name_px), ("namesW", r.names_w), ("hitX", r.hit_x),
+        ("barS", v.song.bar_s), ("barsShown", r.bars), ("pps", r.pps), ("gemW", r.gem_w), ("gemTall", r.gem_tall), ("aheadVis", r.ahead), ("behindVis", r.behind), ("nextT", next)] {
+        near(mut t, "$at $name", got, c.room.lookup(name) ?? -1.0)
+    }
+    for g in c.gems {
+        let gem = v.gems[g.gi]
+        let s = r.gem(gem, marks[g.gi], next, c.at, p.string(gem.s), p)
+        let who = "$at gem ${g.gi}"
+        near(mut t, "$who x", (gem.t - v.song.from) * r.pps, g.at[0])
+        near(mut t, "$who y", r.lane_y(gem.s), g.at[1])
+        near(mut t, "$who alpha", s.alpha, g.alpha)
+        near(mut t, "$who dot", bit(s.dot), bit(g.dot))
+        near(mut t, "$who next", bit(s.next), bit(g.next))
+        box(mut t, "$who body", drawing.Rect { x: -s.w / 2.0, y: -s.h / 2.0, w: s.w, h: s.h }, g.body.at)
+        near(mut t, "$who radius", s.radius, g.body.radius)
+        near(mut t, "$who line", s.line, g.body.line)
+        color(mut t, "$who fill", s.fill, g.body.fill)
+        if g.body.edge is .Some(e) { color(mut t, "$who edge", s.edge, e) }
+        if !s.dot { near(mut t, "$who px", s.px, g.px) }
+        near(mut t, "$who has a tail", bit(s.tail_w > 0.0), bit(g.tail.is_some()))
+        if g.tail is .Some(b) {
+            box(mut t, "$who tail", drawing.Rect { x: 0.0, y: -s.tail_h / 2.0, w: s.tail_w, h: s.tail_h }, b.at)
+            color(mut t, "$who tail", s.tail, b.fill)
+        }
+        near(mut t, "$who has a tick", bit(s.tick_w > 0.0), bit(g.tick.is_some()))
+        if g.tick is .Some(b) { box(mut t, "$who tick", drawing.Rect { x: s.tick_x, y: -s.tick_h / 2.0, w: s.tick_w, h: s.tick_h }, b.at) }
+        near(mut t, "$who has a badge", bit(s.tech_h > 0.0), bit(g.tech.is_some()))
+        if g.tech is .Some(b) { box(mut t, "$who badge", drawing.tech_box(s, g.tech_ink), b.at) }
+    }
+    for k in c.chords {
+        for b in v.brackets {
+            if b.t != k.t { continue }
+            let q = r.bracket(b.lo, b.hi)
+            box(mut t, "$at chord ${k.t}", drawing.Rect { x: (b.t - v.song.from) * r.pps + q.x, ..q }, k.at)
+            near(mut t, "$at chord ${k.t} next", bit(b.req && (b.t - next).abs() < 0.035), bit(k.next))
+        }
+    }
+    for i in 0..c.hands.len() {
+        let h = v.hands[i]
+        let q = r.hand(h.t0, h.t1)
+        box(mut t, "$at hand $i", drawing.Rect { x: (h.t0 - v.song.from) * r.pps + q.x, ..q }, c.hands[i].at)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    let args = std.os.args()
+    let n = args.len()
+    let golden = std.json.decode<Golden>(std.sys.Fs.read_text(args[n - 2])?)?
+    let demo = std.json.Value.parse(std.sys.Fs.read_text(args[n - 1])?)?
+    let v = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
+    let played = v.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
+    let t = Tally {}
+    for c in golden.cases { run(c, v, played, mut t) }
+    for name in ["out_quad", "out_cubic", "out_back"] {
+        let want = golden.ease.lookup(name) ?? []
+        for i in 0..want.len() {
+            let x = i.to_f64() / 20.0
+            near(mut t, "$name $i", if name == "out_quad" { drawing.out_quad(x) } else if name == "out_cubic" { drawing.out_cubic(x) } else { drawing.out_back(x) }, want[i])
+        }
+    }
+    say("${t.checked} checks, ${t.wrong} wrong")
+    if t.wrong == 0 { 0 } else { 1 }
+}

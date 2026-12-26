@@ -1,0 +1,87 @@
+/// SONGS: where each song is on its way to a Short, and what to do next. The logic is `filming.songboard`.
+namespace app
+
+pub struct SongsRoom {
+    pub page: Option<screens.film.Songs> = .None
+    /// It shows the owner's songs, not made-up ones.
+    live: bool = false
+    shown: bool = false
+}
+
+priv fn SongsRoom.turned(mut r: SongsRoom, m: screens.film.SongsMsg, here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
+    if move held is .Some(x) {
+        let does = x.on(m)
+        r.page = .Some(move x)
+        for d in does { for a in r.act(d, here) { out.push(a.clone()) } }
+    }
+    out
+}
+
+priv fn SongsRoom.act(mut r: SongsRoom, d: screens.film.SongsDo, here: Here) -> Vec<Act> {
+    match d {
+        .Go { next } => step_to(next, here),
+        .Board(x) => match x {
+            .ReadBoard => [hands(here, "songs", [])],
+            .Look { .. } => r.turned(.Do(.Looked), here),
+            .EverySeconds { .. } => [],
+            .FilmIt { song } => open_film(here, song),
+            .OpenShort { dir } => open_short(here, dir),
+        },
+    }
+}
+
+/// Each next step's own screen.
+fn step_to(next: filming.py.Val, here: Here) -> Vec<Act> {
+    let take = next.text_at("take")
+    match next.text_at("kind") {
+        "film" => open_film(here, next.text_at("song")),
+        "preview" => open_short(here, take),
+        "render" => {
+            let out: Vec<Act> = [hands(here, "queue", [take.clone()])]
+            for a in open_short(here, take) { out.push(a.clone()) }
+            out
+        }
+        "practise" | "plan" => [.Go(.Go { mode: "learn", page: "" })],
+        "url" => [.NotYet("Opening YouTube")],
+        _ => [.Go(.Go { mode: "learn", page: "studio" })],
+    }
+}
+
+pub fn SongsRoom.hear(mut r: SongsRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    match h {
+        .Shown(true) => {
+            r.live = true
+            r.shown = true
+            if r.page.is_none() { r.page = .Some(screens.film.Songs { board: filming.songboard.State {} }) }
+            let out: Vec<Act> = [.Forget { key: "poll" }, .After { key: "poll", ms: 3000 }]
+            for a in r.turned(.Do(.SetOpen { open: true }), here) { out.push(a.clone()) }
+            return out
+        }
+        .Shown(false) => {
+            r.shown = false
+            let _ = r.turned(.Do(.SetOpen { open: false }), here)
+            return [.Forget { key: "poll" }]
+        }
+        .Fired { key: "poll" } => return if r.shown { [.After { key: "poll", ms: 3000 }, hands(here, "songs", [])] } else { [] },
+        _ => {}
+    }
+    let a = told(h) ?? return []
+    match a.verb {
+        "songs" => r.turned(.Do(.Read { board: a.v.at("board") ?? .Null, art: [], error: a.error.clone() }), here),
+        "queue" => if a.error == "" { [hands(here, "renders", [])] } else { [.Say("Render: ${a.error}")] },
+        _ => [],
+    }
+}
+
+pub fn SongsRoom.on(mut r: SongsRoom, move m: screens.film.SongsMsg, here: Here) -> Vec<Act> {
+    if m is .Do(.SetOpen { open: false }) { return [.Go(.Back)] }
+    if !r.live { return [.NotYet("That song's next step")] }
+    r.turned(m, here)
+}
+
+pub fn SongsRoom.draw(r: SongsRoom, t: drawing.Theme, mut v: ui.View<screens.film.SongsMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn SongsRoom.missing(r: SongsRoom) -> str { if r.page.is_some() { "" } else { "Songs hasn't opened yet" } }

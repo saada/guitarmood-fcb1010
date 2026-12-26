@@ -1,0 +1,118 @@
+/// The words and rows of LEARN's panels: the stem mixer, the pedal's bottom rows and the weak-spot drill. A port of the
+/// text in `practice.py`. The sentences go to the owner, so they're the same to the letter.
+namespace learning.panel
+
+pub const LEARN_BANK: u64 = 9
+pub const FILM_BANK: u64 = 8
+
+const NO_STEMS: str = "The mixer needs the song's Backing and stems (STUDIO makes them)"
+
+@derive(std.Json)
+pub struct Fader { part: str, label: str, level: i64 }
+
+/// The mixer as it's shown. `ok`: the song has all it needs. `on`: it's heard now. `custom`: not as the Backing was made.
+@derive(std.Json)
+pub struct Mixer { ok: bool, on: bool, why: str, custom: bool, parts: Vec<Fader> }
+
+priv fn label(part: str) -> str {
+    if part == "guitar" { "Guitar" } else if part == "drums" { "Drums" } else if part == "bass" { "Bass & keys" } else { "Vocals" }
+}
+
+priv fn known(part: str) -> bool { part == "guitar" || part == "drums" || part == "bass" || part == "vocals" }
+
+/// `stems` names the stems the song has. The bass is the Backing's rest, so it needs none.
+priv fn can_mix(s: learning.sections.Section, stems: Vec<str>) -> bool {
+    s.backing_record.is_some() && stems.contains("guitar") && stems.contains("drums") && stems.contains("vocals")
+}
+
+pub fn mixer(state: learning.json.Value, s: learning.sections.Section, stems: Vec<str>, hearing: str) -> Mixer {
+    let ok = can_mix(s, stems)
+    let backing = hearing == "backing"
+    let l = learning.practice_state.mix_levels(state, s)
+    let bare = state.clone()
+    bare.set("mixes", learning.json.dict())
+    Mixer {
+        ok, on: ok && backing
+        why: if ok && backing { "" } else if ok { "Hear the Backing to mix the parts" } else { NO_STEMS }
+        custom: l != learning.practice_state.mix_levels(bare, s)
+        parts: [
+            Fader { part: "guitar", label: label("guitar"), level: l.guitar }, Fader { part: "drums", label: label("drums"), level: l.drums }
+            Fader { part: "bass", label: label("bass"), level: l.bass }, Fader { part: "vocals", label: label("vocals"), level: l.vocals }
+        ]
+    }
+}
+
+/// What a press on the mixer did: the words, whether the state changed, and whether it's heard now.
+pub struct Pressed { said: str, saved: bool, heard: bool }
+
+/// A press on the mixer: "part=level", or "reset" for the Backing as it was made.
+pub fn mix_press(mut state: learning.json.Value, s: learning.sections.Section, stems: Vec<str>, hearing: str, ask: str) -> Pressed {
+    let said = "Mix: the Backing as it was made"
+    if ask == "reset" {
+        learning.practice_state.forget(mut state, "mixes", s.key())
+    } else {
+        let cut = ask.find("=") ?? ask.len()
+        let part = ask[0..cut].clone()
+        if !known(part) { return refused("Mix: ${quoted(part)}? (guitar, drums, bass, vocals)") }
+        let number: Option<f64> = if cut < ask.len() { (try std.num.parse_f64(ask[cut + 1..ask.len()].trim())).ok() } else { .None }
+        let .Some(x) = number else { return refused("Mix: ${quoted(ask)}? (part=0-100)") }
+        if !can_mix(s, stems) { return refused("Mix: the mixer needs the song's Backing and stems (STUDIO makes them)") }
+        let level = std.f64.clamp(x, 0.0, 100.0).to_i64()
+        learning.practice_state.set_mix(mut state, s, part, level)
+        said = "Mix: ${label(part)} $level %"
+    }
+    if hearing == "backing" { return Pressed { said, saved: true, heard: true } }
+    Pressed { said: "$said (it plays under the Backing: hear the Backing to use it)", saved: true, heard: false }
+}
+
+priv fn refused(said: str) -> Pressed { Pressed { said: said.clone(), saved: false, heard: false } }
+
+priv fn quoted(text: str) -> str { learning.json.Value.Str(text.clone()).to_repr() }
+
+/// What one switch does.
+pub struct Switch { sw: u64, label: str, detail: str }
+
+/// The pedal's bottom rows. `drill` is SW4's place in its cycle: "whole", "drill" or "chain".
+pub struct Pedal { learn: Vec<Switch>, film: Vec<Switch>, drill: str, cues: bool }
+
+priv fn row(words: Vec<(str, str)>) -> Vec<Switch> {
+    let out: Vec<Switch> = []
+    for i in 0..words.len() { out.push(Switch { sw: i + 1, label: words[i].0.clone(), detail: words[i].1.clone() }) }
+    out
+}
+
+/// What the bottom rows mean right now. `key` is the current Section's, or none without one.
+pub fn pedal(state: learning.json.Value, key: Option<str>) -> Pedal {
+    let mode = if key is .Some(k) { learning.practice_state.drill_mode(state, k) } else { "whole" }
+    // SW4 is named for what it does next
+    let four = if mode == "chain" {
+        ("WHOLE", "chaining from the last bar now: next, the whole Section")
+    } else if mode == "drill" {
+        ("CHAIN", "drilling weak spots now: next, the chain from the last bar")
+    } else { ("DRILL", "the weak spots (then the chain, then the whole Section)") }
+    Pedal {
+        learn: row([
+            ("PLAY / STOP", "the loop; with no plan yet today, starts TODAY'S PLAN"), ("−5 %", "slower"), ("+5 %", "faster"), four
+            ("NEXT", "the plan's next step, else the next Section")
+        ])
+        film: row([
+            ("START / STOP", "3 Takes of the Section, the best kept (first press arms, second rolls)"), ("RETAKE", "this Take again")
+            ("HEAR LAST", "the last Take in the headphones"), ("KEEP", "stop now and keep"), ("NEXT SECTION", "the next Section of the library")
+        ])
+        drill: mode
+        cues: if state.get("cues") is .Some(c) { c.truthy() } else { true }
+    }
+}
+
+/// What DRILL WEAK SPOTS says when it starts, or what it still needs. None for `status` means the bars aren't known yet.
+pub fn drill_words(name: str, status: Option<learning.notes_files.Status>) -> str {
+    let .Some(st) = status else { return "Drill: finding the bars in $name first" }
+    let .Some(d) = st.drill else {
+        return "Drill: weak spots need ${learning.weak_spots.MIN_PASSES} scored passes over a bar (${st.passes} so far): play the whole Section a few times"
+    }
+    let bars = if d.first == d.last { "bar ${d.first + 1}" } else { "bars ${d.first + 1}–${d.last + 1}" }
+    let why = "new"
+    if d.played_at is .Some(x) { why = "not clean yet at ${learning.progress.percent(x)}" }
+    if d.clean_at is .Some(x) { why = "clean at ${learning.progress.percent(x)} before" }
+    "Drill: $bars at ${learning.progress.percent(d.speed)} ($why) · trainer on"
+}

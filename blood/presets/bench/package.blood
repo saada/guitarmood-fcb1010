@@ -1,0 +1,5 @@
+Package {
+    name: "presets.bench"
+    entry: "presets.bench.main"
+    deps: [Dep { name: "pyjson" }, Dep { name: "presets" }]
+}

@@ -1,0 +1,15 @@
+/// The work behind Studio and Notes: a program the window keeps beside it. A JSON line in is one thing to do, a JSON line out is what came of it.
+Package {
+    name: "songwork"
+    entry: "songwork.main"
+    deps: [
+        Dep { name: "filming" }
+        Dep { name: "listen" }
+        Dep { name: "tabs" }
+        Dep { name: "learning" }
+        Dep { name: "applogic" }
+        Dep { name: "rigapp" }
+        Dep { name: "pedal" }
+        Dep { name: "pyjson" }
+    ]
+}

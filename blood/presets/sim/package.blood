@@ -1,0 +1,5 @@
+Package {
+    name: "presets.sim"
+    entry: "presets.sim.main"
+    deps: [Dep { name: "pyjson" }, Dep { name: "presets" }, Dep { name: "presets.bench" }, Dep { name: "presets.cli" }, Dep { name: "quiet" }]
+}

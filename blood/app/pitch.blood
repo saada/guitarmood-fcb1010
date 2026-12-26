@@ -1,0 +1,125 @@
+/// The rig's pitch shift: one setting for the whole rig, and the owner's own press is the only thing that moves it. Every button and key
+/// for it goes through the shell's `Retune`, and once the presses settle `Screen.did` calls `PitchRoom.set`, here. No song, Section or
+/// preset does (D124).
+///
+/// The sound first: rigd's live retune (D89). Its state file says when it has it. Then tone.csv and the built presets, by `rigwork tuning`,
+/// so the next start comes up there too.
+namespace app
+
+/// How long rigd has to say it, and how often to look.
+const TAKES_S: f64 = 2.0
+const LOOK_MS: u64 = 20
+
+pub struct PitchRoom {
+    pub page: Option<screens.rig.Pitch> = .None
+    /// What the rig is tuned to now, as far as anybody told.
+    pub st: i64 = 0
+    pub busy: bool = false
+    /// The page is about this rig, not a made-up one.
+    live: bool = false
+    want: i64 = 0
+    since: f64 = 0.0
+    port: str = ""
+    /// Where rigd says it is, or none while it says nothing.
+    at: Option<i64> = .None
+    why: str = ""
+}
+
+priv fn PitchRoom.sheet(here: Here) -> Act { .Read { key: "sheet", path: "${here.repo}/rigs/tone.csv" } }
+
+/// Before anything is on the screen: the keys [ and ] count from here.
+pub fn PitchRoom.start(mut r: PitchRoom, here: Here) -> Vec<Act> {
+    if here.repo == "" || r.page.is_some() { return [] }
+    r.live = true
+    [PitchRoom.sheet(here)]
+}
+
+/// The page as things stand.
+priv fn PitchRoom.show(mut r: PitchRoom, st: i64, error: str) {
+    let said = if error == "" { "" } else { "${error[0..1].upper()}${error[1..]}" }
+    r.page = .Some(screens.rig.Pitch { st, busy: r.busy, error: said })
+}
+
+/// The presses so far, before they settle.
+pub fn PitchRoom.pressed(mut r: PitchRoom, st: i64) { if r.page.is_some() { r.show(st, "") } }
+
+/// The owner's presses have settled on `st`. Nothing but `Screen.did` calls this.
+pub fn PitchRoom.set(mut r: PitchRoom, st: i64, here: Here) -> Vec<Act> {
+    if r.busy || st < -12 || st > 12 { return [] }
+    if !r.live {
+        r.st = st
+        r.show(st, "")
+        return []
+    }
+    if !here.rig { return r.no("the rig isn't running, so the pitch shift wasn't changed") }
+    r.want = st
+    r.busy = true
+    r.why = ""
+    r.at = .None
+    r.show(st, "")
+    [.Read { key: "clients", path: "/proc/asound/seq/clients" }]
+}
+
+/// It didn't happen, and why.
+priv fn PitchRoom.no(mut r: PitchRoom, why: str) -> Vec<Act> {
+    r.busy = false
+    r.show(r.st, why)
+    [.Say("Pitch shift: $why")]
+}
+
+pub fn PitchRoom.hear(mut r: PitchRoom, h: Heard, here: Here) -> Vec<Act> {
+    if !r.live { return [] }
+    match h {
+        .Shown(true) => if r.busy { [] } else { [PitchRoom.sheet(here)] },
+        .Text { key: "sheet", text, error } => {
+            if r.busy { return [] }
+            if error == "" { r.st = applogic.retune.star_of(text) }
+            r.show(r.st, if error == "" { "" } else { "tone.csv can't be read: $error" })
+            []
+        }
+        .Text { key: "clients", text, .. } => {
+            let port = runner.client_port(text, here.client)
+            if port == "" { return r.no("the rig isn't running, so the pitch shift wasn't changed") }
+            r.port = port.clone()
+            let argv: Vec<str> = ["aseqsend", "-p", port]
+            for b in applogic.retune.sysex(applogic.retune.Semitones(r.want)) { argv.push(b.clone()) }
+            [.Run { key: "send", argv, folder: "", limit_ms: 3000 }]
+        }
+        .Ended { key: "send", code, err } => {
+            if code != 0 { return r.no("the rig couldn't be told: ${if err.trim() == "" { "aseqsend stopped" } else { err.trim().clone() }}") }
+            r.since = here.now
+            [.Read { key: "state", path: here.state.clone() }]
+        }
+        .Text { key: "state", text, .. } => {
+            let j = pyjson.Json.read(text) ?? pyjson.Json.of_object()
+            r.at = if j.at("pitch").is_set() { .Some(j.at("pitch").as_f64().to_i64()) } else { .None }
+            if r.at != .Some(r.want) {
+                if here.now - r.since < TAKES_S { return [.After { key: "look", ms: LOOK_MS }] }
+                r.why = if r.at is .Some(x) { "the rig didn't take it (it's at $x): it comes with the next start" } else { "the rig didn't answer: it comes with the next start" }
+            }
+            [rig_work(here, "tuning", ["${r.want}"])]
+        }
+        .Fired { key: "look" } => [.Read { key: "state", path: here.state.clone() }],
+        _ => {
+            let a = work_said(h) ?? return []
+            if a.verb != "tuning" { return [] }
+            if a.error != "" { return r.no(a.error) }
+            r.busy = false
+            r.st = r.want
+            r.show(r.st, r.why)
+            if r.why == "" { [.Say(screens.rig.pitch_words(r.st))] } else { [.Say("Pitch shift: ${r.why}")] }
+        }
+    }
+}
+
+pub fn PitchRoom.on(mut _r: PitchRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    match m {
+        .Shift { by } => [.Go(.Retune { step: by })],
+        .NoShift => [.Go(.RetuneTo { st: 0 })],
+        _ => sheet_acts(m, .Pitch, "Retuning"),
+    }
+}
+
+pub fn PitchRoom.draw(r: PitchRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn PitchRoom.missing(r: PitchRoom) -> str { if r.page.is_some() { "" } else { "Reading the pitch shift" } }

@@ -1,0 +1,66 @@
+/// "Ask Claude" for a Section by its name: the row of StudioView.qml over applogic.suggest. The studio puts it under its waveform.
+namespace screens.play
+
+pub enum AskMsg {
+    Type(str)
+    Ask
+    Cancel
+    Use
+    /// What the job's folder says.
+    Heard(applogic.suggest.Status)
+}
+
+pub enum AskDo {
+    /// Start a job for this part. The answers come back as Heard.
+    Start(str)
+    Cancel(str)
+    /// The proposal's markers onto the waveform.
+    Use(applogic.suggest.Proposal)
+}
+
+pub struct Ask { part: str = "", job: Option<applogic.suggest.Status> = .None }
+
+priv fn Ask.running(a: Ask) -> bool { if a.job is .Some(j) { j.state == "running" } else { false } }
+
+pub fn Ask.update(mut a: Ask, move m: AskMsg) -> Vec<AskDo> {
+    match move m {
+        .Type(s) => { a.part = move s; [] },
+        .Ask => {
+            let part = a.part.trim().clone()
+            if part == "" || a.running() { [] } else { [.Start(move part)] }
+        },
+        .Cancel => if a.job is .Some(j) && j.state == "running" { [.Cancel(j.id.clone())] } else { [] },
+        .Use => if a.job is .Some(j) && j.state == "done" && j.result is .Some(r) { [.Use(r.clone())] } else { [] },
+        .Heard(j) => { a.job = .Some(move j); [] },
+    }
+}
+
+/// What the row says of the last question, and in which tone.
+pub fn Ask.words(a: Ask) -> (str, drawing.Tone) {
+    let .Some(j) = a.job else { return ("", .Calm) }
+    match j.state {
+        "running" => ("Claude is looking for “${j.part}”: ${clock((j.elapsed ?? 0).to_f64())}", .Calm),
+        "done" => {
+            let .Some(r) = j.result else { return ("", .Calm) }
+            ("“${r.name}” (${r.confidence}): ${applogic.suggest.clock(r.first_note)}–${applogic.suggest.clock(r.end)}. ${r.why}", .Good)
+        },
+        "failed" => ("Claude couldn't place “${j.part}”: ${j.error}", .Bad),
+        _ => ("Cancelled.", .Calm),
+    }
+}
+
+/// The row, `w` wide.
+pub fn Ask.draw(a: Ask, t: drawing.Theme, mut v: ui.View<AskMsg>, w: f64) {
+    let c = t.c
+    v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
+        kit.say(mut v, t, "hint", "Name a part and Claude finds it: “the unison, part 1”, “the solo”", .Label, c.light)
+        kit.field(mut v, t, "part", "Part to find", a.part) { move s => .Type(move s) }
+        if !a.running() && a.part.trim() != "" { v.on_key(.Enter, ui.Mods {}, .Ask) }
+        let all: Vec<kit.Choice<AskMsg>> = []
+        if a.running() { all.push(kit.Choice { label: "Cancel", look: kit.Btn {}, msg: AskMsg.Cancel }) } else { all.push(kit.Choice { label: "Ask Claude", look: kit.Btn { primary: true, off: a.part.trim() == "" }, msg: AskMsg.Ask }) }
+        if a.job is .Some(j) && j.state == "done" { all.push(kit.Choice { label: "Use Claude's markers", look: kit.Btn {}, msg: AskMsg.Use }) }
+        kit.buttons(mut v, t, "what", all, w)
+        let (words, tone) = a.words()
+        kit.say(mut v, t, "said", words, .Body, if tone == .Calm { c.light } else { c.tone(tone) })
+    }
+}

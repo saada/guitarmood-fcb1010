@@ -1,0 +1,412 @@
+/// FILM IT: the checks, the session and the hand-over to Takes. The session is a program beside the window; the logic is
+/// `filming.filmdesk`. What the four filming screens share stands at the end.
+namespace app
+
+pub struct FilmingRoom {
+    pub page: Option<screens.film.Filming> = .None
+    /// It shows the owner's Sections, not made-up ones.
+    live: bool = false
+    shown: bool = false
+    /// Whether anything here can play a Section and record it.
+    rig: bool = false
+    /// Where a running session reads its next word.
+    word: str = ""
+    library: Vec<filming.filmdesk.Section> = []
+    /// The session as it last was, and the program that runs it.
+    session: filming.py.Val = .Null
+    turn: u64 = 0
+    running: bool = false
+    note: str = ""
+    ticks: u64 = 0
+    shows: Show = Show {}
+    ear: rigapp.tuner.Tuner = rigapp.tuner.Tuner { tuning: "B E A D G B E" }
+    /// Each listening has a number, as in tuner.blood.
+    listen: u64 = 0
+    listening: bool = false
+    taps: Option<applogic.session.Gesture> = .None
+    /// The tuner was tapped three times: the day ends in five seconds. `over`: it ends once the session has.
+    arming: bool = false
+    over: bool = false
+}
+
+const STRINGS: str = "B E A D G B E"
+
+/// A camera's made-up clip, a few pictures a second: one ffmpeg beside the window gives them all side by side, and each is cut out here.
+/// Real cameras stay off: `filming.hands` names a clip or nothing.
+struct Show { turn: u64 = 0, names: Vec<str> = [], wide: u64 = 0, high: u64 = 0, held: Vec<u8> = [], pictures: Vec<screens.film.Picture> = [] }
+
+fn Show.key(s: Show) -> str { "clips${s.turn}" }
+
+fn Show.stop(mut s: Show) -> Vec<Act> {
+    let had = !s.names.is_empty()
+    s.names = []
+    s.held = []
+    if had { [.End { key: s.key() }] } else { [] }
+}
+
+/// The answer to `preview`: the program to run, if there's a clip.
+fn Show.start(mut s: Show, v: filming.py.Val) -> Vec<Act> {
+    let out = s.stop()
+    let argv = film_words(v, "argv")
+    if argv.is_empty() { return out }
+    s.turn += 1
+    s.names = film_words(v, "names")
+    s.wide = (v.int_at("wide") ?? 0).to_u64()
+    s.high = (v.int_at("high") ?? 0).to_u64()
+    out.push(.Keep { key: s.key(), argv, how: runner.How { raw: true, quiet: true } })
+    out
+}
+
+/// Bytes of the row of pictures: the newest whole row is cut up, and older ones are dropped.
+fn Show.bytes(mut s: Show, more: Vec<u8>) -> Vec<Act> {
+    let n = s.names.len()
+    let row = s.wide * 4
+    let whole = row * s.high * n
+    if whole == 0 { return [] }
+    s.held.append_copy(more)
+    let k = s.held.len() / whole
+    if k == 0 { return [] }
+    let from = (k - 1) * whole
+    let out: Vec<Act> = []
+    for i in 0..n {
+        let rgba: Vec<u8> = Vec.with_capacity(row * s.high)
+        for y in 0..s.high {
+            let at = from + (y * n + i) * row
+            rgba.append_copy(s.held.view_of()[at..at + row].to_vec())
+        }
+        out.push(.Picture { key: s.names[i].clone(), wide: s.wide, high: s.high, rgba })
+    }
+    s.held = s.held.view_of()[k * whole..s.held.len()].to_vec()
+    out
+}
+
+fn Show.pictured(mut s: Show, key: str, image: ui.ImageId) {
+    s.pictures.retain { p => p.name != key }
+    s.pictures.push(screens.film.Picture { name: key.clone(), image })
+}
+
+fn film_words(v: filming.py.Val, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in vals(v, key) { if x is .Str(s) { out.push(s.clone()) } }
+    out
+}
+
+/// What the strings said, for the checks.
+priv fn FilmingRoom.heard(mut r: FilmingRoom, reading: filming.preflight.Reading, level: Option<f64>, error: bool, here: Here) -> Vec<Act> { r.turned(.Do(.Heard { reading, level, error }), here) }
+
+/// Nothing hears the strings: the check says why.
+priv fn FilmingRoom.deaf(mut r: FilmingRoom, why: str, here: Here) -> Vec<Act> {
+    r.listening = false
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        x.deaf = why.clone()
+        r.page = .Some(move x)
+    }
+    if why == "" { [] } else { r.heard(filming.preflight.Reading {}, .None, true, here) }
+}
+
+/// Done for today: the filming stops first, then the rig does, and the Shorts render.
+priv fn FilmingRoom.day_over(mut r: FilmingRoom, here: Here) -> Vec<Act> {
+    if r.running {
+        r.over = true
+        return [.Write { key: "word", path: r.word.clone(), text: "stop" }]
+    }
+    r.over = false
+    [.Rest, hands(here, "renders", [])]
+}
+
+/// The tuner's switch, for the third time within two seconds.
+priv fn FilmingRoom.tapped(mut r: FilmingRoom, now: f64) -> bool {
+    let g = r.taps.clone() ?? applogic.session.Gesture.new()
+    let third = g.tap(now)
+    r.taps = .Some(move g)
+    third
+}
+
+/// The pedal: SW1 starts and stops the filming, SW2 takes this Take again and SW4 keeps it. Any switch keeps the day going.
+priv fn FilmingRoom.pedal(mut r: FilmingRoom, line: str, here: Here) -> Vec<Act> {
+    if !line.starts_with("event ") { return [] }
+    let cut = line[6..].split_once("|") ?? return []
+    if cut.before == "-" { return [] }
+    let out: Vec<Act> = []
+    if r.arming {
+        r.arming = false
+        r.taps = .None
+        out.push(.Forget { key: "day" })
+        out.push(.Say("Still playing"))
+    }
+    for e in cut.after.split(";") {
+        if !e.starts_with("shorts press ") { continue }
+        let word = match e[13..e.len()] {
+            "film-go" | "keep" if r.running => "stop",
+            "retake" if r.running => "redo",
+            "film-go" if r.shown => {
+                let ready = if r.page is .Some(p) { p.desk.view == "session" || (p.desk.verdict().truth_at("can_start") && !p.desk.checks.is_empty()) } else { false }
+                for a in if ready { r.turned(.Do(.Start), here) } else { let no: Vec<Act> = [.Say("Something needs fixing before you can film")]; no } { out.push(a.clone()) }
+                ""
+            }
+            "film-go" => {
+                out.push(.Go(.Go { mode: "film", page: "" }))
+                ""
+            }
+            _ => "",
+        }
+        if word != "" { out.push(.Write { key: "word", path: r.word.clone(), text: word }) }
+    }
+    out
+}
+
+priv fn FilmingRoom.world(r: FilmingRoom, here: Here) -> filming.filmdesk.World {
+    let tuning: Vec<str> = STRINGS.split(" ")
+    filming.filmdesk.World { clock: here.now, wall: here.wall_ns.to_f64() / 1.0e9, rig: r.rig, session: r.session.clone(), tuning }
+}
+
+priv fn FilmingRoom.ears(r: FilmingRoom) -> str { "ears${r.listen}" }
+
+priv fn FilmingRoom.key(r: FilmingRoom) -> str { "session${r.turn}" }
+
+priv fn FilmingRoom.turned(mut r: FilmingRoom, m: screens.film.FilmingMsg, here: Here) -> Vec<Act> {
+    let w = r.world(here)
+    let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
+    if move held is .Some(x) {
+        let does = x.on(m, w)
+        r.page = .Some(move x)
+        for d in does { for a in r.act(d, here) { out.push(a.clone()) } }
+    }
+    out
+}
+
+priv fn FilmingRoom.act(mut r: FilmingRoom, d: screens.film.FilmingDo, here: Here) -> Vec<Act> {
+    match d {
+        .OpenTakes { .. } => [.Go(.Go { mode: "film", page: "takes" })],
+        .OpenCameras => [.Go(.Open { name: "cameras" })],
+        .DoneForToday => r.day_over(here),
+        .Desk(x) => match x {
+            .Preflight { section } => [hands(here, "preflight", [section.clone()], section)],
+            .StartTuner => {
+                if !here.rig { return r.deaf("The rig is off, so nothing hears the strings", here) }
+                r.listening = true
+                r.ear = rigapp.tuner.Tuner { tuning: STRINGS.clone() }
+                let _ = r.deaf("", here)
+                r.listening = true
+                [.Read { key: "state", path: here.state.clone() }]
+            },
+            .StopTuner => {
+                r.listening = false
+                if r.listen == 0 { [] } else { [.End { key: "ears${r.listen}" }] }
+            },
+            .Tell { film } => {
+                if film.starts_with("start:") {
+                    r.turn += 1
+                    r.running = true
+                    r.session = .Null
+                    return [hands_on(here, r.key(), "session", [film[6..film.len()].clone()])]
+                }
+                // the pedal isn't connected here, so arming it for SW1 has no one to tell
+                if film == "stop" || film == "next" { [.Write { key: "word", path: r.word.clone(), text: film.clone() }] } else { [] }
+            },
+            .ReadLast => [hands(here, "last", [])],
+            .SaveFraming { dir } => {
+                let args: Vec<str> = [dir.clone()]
+                if r.page is .Some(p) && p.desk.readings is .Some(z) { for s in z.shots { if s.picture.ok { args.push(s.name.clone()) } } }
+                [hands(here, "framing", args)]
+            },
+            .KeeperReady { dir, .. } => open_short(here, dir),
+        },
+    }
+}
+
+/// The song that was asked for, else the first Section.
+priv fn FilmingRoom.opened(mut r: FilmingRoom, here: Here) -> Vec<Act> {
+    let song = (filming.py.parse(r.note) ?? .Null).text_at("film")
+    r.note = ""
+    r.turned(.Do(if song != "" { .FilmSong { song, record: "", library: r.library.clone() } } else { .FilmSection { section: "", current: "", library: r.library.clone() } }), here)
+}
+
+pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Router(line) { return r.pedal(line, here) }
+    if h is .TunerSwitch {
+        if r.arming || !r.tapped(here.now) { return [] }
+        r.arming = true
+        return [.Say("Done for today in 5 s: the rig stops and the Shorts render. Any switch cancels"), .After { key: "day", ms: 5000 }]
+    }
+    if h is .Fired { key: "day" } && r.arming {
+        r.arming = false
+        return r.day_over(here)
+    }
+    if r.page.is_some() && !r.live { return [] }
+    match h {
+        .Shown(true) => {
+            r.live = true
+            r.shown = true
+            if r.page.is_none() { r.page = .Some(screens.film.Filming { desk: filming.filmdesk.State {} }) }
+            return [.Forget { key: "tick" }, .Read { key: "note", path: note_path(here) }, .After { key: "tick", ms: 500 }]
+        }
+        // one that films goes on without its screen
+        .Shown(false) => {
+            r.shown = false
+            let out = r.turned(.Do(.Close), here)
+            for a in r.shows.stop() { out.push(a.clone()) }
+            if !r.running { out.push(.Forget { key: "tick" }) }
+            return out
+        }
+        .Text { key: "note", text, error } => {
+            r.note = if error == "" && text.contains("film") { text.clone() } else { "" }
+            let out: Vec<Act> = [hands(here, "sections", []), hands(here, "angles", [])]
+            if r.note != "" { out.push(.Remove { key: "note", path: note_path(here) }) }
+            return out
+        }
+        .Fired { key: "tick" } => {
+            if !r.shown && !r.running { return [] }
+            r.ticks += 1
+            let out: Vec<Act> = [.After { key: "tick", ms: 500 }]
+            for a in r.turned(.Do(.Tick), here) { out.push(a.clone()) }
+            // the keeper's render, and the checks again every 15 s
+            if r.ticks % 4 == 0 && !r.running && r.session.at("keeper") is .Some(k) && k.text_at("dir") != "" { out.push(hands(here, "job", [k.text_at("dir")])) }
+            if r.ticks % 30 == 0 { for a in r.turned(.Do(.Recheck), here) { out.push(a.clone()) } }
+            return out
+        }
+        .Bytes { key, bytes } if key == r.shows.key() => return r.shows.bytes(bytes),
+        .Pictured { key, image } => {
+            r.shows.pictured(key, image)
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                x.pictures = r.shows.pictures.clone()
+                r.page = .Some(move x)
+            }
+            return []
+        }
+        .Text { key: "state", text, .. } => {
+            if !r.listening { return [] }
+            let socket = ears_of(text)
+            if socket == "" { return r.deaf("The rig isn't listening yet", here) }
+            r.listen += 1
+            return [.Wire { key: "ears${r.listen}", socket, first: learning.ears.TUNER.clone() }]
+        }
+        .Line { key, text } if key == r.ears() => {
+            let x = learning.ears.reading(text) ?? return []
+            let j = r.ear.reading(x.hz, x.level_db, here.now)
+            let string = j.at("string").as_f64().to_i64()
+            return r.heard(filming.preflight.Reading { live: j.at("live").is_set(), pitched: j.at("pitched").is_set(), string: .Some(string), cents: if string >= 0 { .Some(j.at("stringCents").as_f64()) } else { .None } }, .Some(x.level_db), false, here)
+        }
+        .Ended { key, .. } if key == r.ears() => return if r.listening { r.deaf("The guitar input stopped", here) } else { [] },
+        .Line { key, text } if key == r.key() => {
+            let v = filming.py.parse(text) ?? .Null
+            if v.text_at("error") != "" { return [.Say(v.text_at("error"))] }
+            if v.at("session") is .Some(s) { r.session = s.clone() }
+            return r.turned(.Do(.Tick), here)
+        }
+        .Ended { key, code, .. } if key == r.key() => {
+            r.running = false
+            let now = r.session.text_at("state")
+            if now != "done" && now != "stopped" && now != "failed" {
+                let ps = filming.py.fields(r.session)
+                filming.py.put(mut ps, "state", filming.py.text("failed"))
+                filming.py.put(mut ps, "message", filming.py.text("The filming stopped by itself (code $code). What was filmed is in Takes."))
+                r.session = .Obj(ps)
+            }
+            let out = r.turned(.Do(.Tick), here)
+            if r.over { for a in r.day_over(here) { out.push(a.clone()) } } else if now == "done" { out.push(hands(here, "renders", [])) }
+            return out
+        }
+        _ => {}
+    }
+    let a = told(h) ?? return []
+    match a.verb {
+        "sections" => {
+            if a.error != "" { return [.Say(a.error)] }
+            r.rig = a.v.truth_at("rig")
+            r.word = a.v.text_at("word")
+            r.library = vals(a.v, "sections").map { x => filming.filmdesk.Section { id: x.text_at("id"), name: x.text_at("name"), record: x.text_at("record"), seconds: x.num_at("seconds") ?? 0.0, keeper: x.truth_at("keeper") } }
+            if r.shown { r.opened(here) } else { [] }
+        }
+        "angles" => [hands(here, "preview", [filming.py.dumps(.List(vals(a.v, "specs")))])],
+        "preview" => if r.shown { r.shows.start(a.v) } else { [] },
+        "preflight" => r.turned(.Do(.Checked { readings: read_checks(a) }), here),
+        "last" => r.turned(.Do(.LastRead { status: a.v.at("status") ?? .Null }), here),
+        "job" => {
+            let ps = filming.py.fields(r.session)
+            filming.py.put(mut ps, "job", a.v.at("job") ?? .Null)
+            r.session = .Obj(ps)
+            r.turned(.Do(.Tick), here)
+        }
+        _ => if a.error != "" { [.Say(a.error)] } else { [] },
+    }
+}
+
+priv fn numbers(v: filming.py.Val, key: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in vals(v, key) { match x { .Int(i) => out.push(i.to_f64()), .Num(n) => out.push(n), _ => {} } }
+    out
+}
+
+priv fn read_checks(a: Told) -> filming.filmdesk.Readings {
+    let v = a.v
+    let shots: Vec<filming.filmdesk.Shot> = []
+    for x in vals(v, "shots") {
+        let gray = numbers(x, "gray")
+        let luma: Option<f64> = if gray.is_empty() { .None } else { .Some(filming.py.sum(gray) / gray.len().to_f64()) }
+        shots.push(filming.filmdesk.Shot { name: x.text_at("name"), picture: filming.preflight.Picture { ok: x.truth_at("ok"), why: x.text_at("why"), thumb: x.text_at("thumb"), luma, gray }, before: numbers(x, "before") })
+    }
+    filming.filmdesk.Readings {
+        id: a.about.clone(), error: a.error.clone(), specs: vals(v, "specs"), specs_error: v.text_at("specs_error"), shots, free: v.num_at("free"), ms: v.int_at("ms") ?? 0,
+        section: if v.num_at("seconds") is .Some(s) { .Some((v.text_at("name"), s, v.num_at("whole") ?? s)) } else { .None },
+    }
+}
+
+pub fn FilmingRoom.on(mut r: FilmingRoom, move m: screens.film.FilmingMsg, here: Here) -> Vec<Act> {
+    if m is .Do(.Close) { return [.Go(.Go { mode: "play", page: "" })] }
+    if !r.live && !(m is .OpenTakes) && !(m is .OpenCameras) { return [.NotYet("Filming")] }
+    if m is .Do(.Choose { section, .. }) { return r.turned(.Do(.Choose { section: section.clone(), library: r.library.clone() }), here) }
+    r.turned(m, here)
+}
+
+pub fn FilmingRoom.draw(r: FilmingRoom, t: drawing.Theme, mut v: ui.View<screens.film.FilmingMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn FilmingRoom.missing(r: FilmingRoom) -> str { if r.page.is_some() { "" } else { "Filming hasn't opened yet" } }
+
+// ---- what the four filming screens share: a program beside the window for each thing they want done (`filming.hands`), whose
+// ---- answer is one line of JSON, and the note one screen leaves for the next
+
+/// Its key is `verb|about`, and comes back with the answer.
+fn hands(here: Here, verb: str, args: Vec<str>, about: str = "") -> Act {
+    .Run { key: "$verb|$about", argv: command_of(here, verb, args), folder: "", limit_ms: match verb { "mix" | "check" | "renders" | "publish" => 0, _ => 60000 } }
+}
+
+/// One that stays until it's ended: a session, or something playing.
+fn hands_on(here: Here, key: str, verb: str, args: Vec<str>) -> Act { .Keep { key: key.clone(), argv: command_of(here, verb, args), how: runner.How {} } }
+
+priv fn command_of(here: Here, verb: str, args: Vec<str>) -> Vec<str> {
+    let argv: Vec<str> = ["${here.me}-film", "home:${here.home}", verb.clone()]
+    for a in args { argv.push(a.clone()) }
+    argv
+}
+
+struct Told { verb: str, about: str, v: filming.py.Val, error: str }
+
+/// The answer in what a screen hears, or none.
+fn told(h: Heard) -> Option<Told> {
+    match h {
+        .Line { key, text } => {
+            let cut = key.split_once("|") ?? return .None
+            let v = filming.py.parse(text) ?? filming.py.Val.Obj([filming.py.pair("error", filming.py.text("it can't be understood"))])
+            .Some(Told { verb: cut.before.clone(), about: cut.after.clone(), v: v.clone(), error: v.text_at("error") })
+        }
+        .Ended { key, code, err } => {
+            // 1 is an error it has said already
+            if code == 0 || code == 1 { return .None }
+            let cut = key.split_once("|") ?? return .None
+            .Some(Told { verb: cut.before.clone(), about: cut.after.clone(), v: .Null, error: if err.trim() == "" { "it stopped" } else { filming.py.last_line(err.trim()) } })
+        }
+        _ => .None,
+    }
+}
+
+fn vals(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+/// {"film": a song} or {"short": a Take's folder}. Files are done in order, so whoever comes next reads it after it's written.
+fn note_path(here: Here) -> str { "${here.home}/.cache/guitarmood/open-next.json" }
+fn leave(here: Here, what: str, id: str) -> Act { .Write { key: "note", path: note_path(here), text: "${filming.py.dumps(.Obj([filming.py.pair(what, filming.py.text(id))]))}\n" } }
+fn open_film(here: Here, song: str) -> Vec<Act> { [leave(here, "film", song), .Go(.Go { mode: "film", page: "" })] }
+fn open_short(here: Here, dir: str) -> Vec<Act> { [leave(here, "short", dir), .Go(.Go { mode: "film", page: "takes" })] }

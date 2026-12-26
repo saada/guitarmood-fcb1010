@@ -1,0 +1,246 @@
+/// The long echoes and reverbs that the session plays after each TONE3000 (`build_tails`), and what a song sets.
+///
+/// Tolerance for the WAVs: none. A sample is one 64-bit product rounded once to 32 bits, which IEEE 754 fixes.
+namespace pedal
+
+/// One stage a preset hands to the session: its left and right kernels and its mix.
+@derive(std.Json)
+pub struct Stage { pub mix: f64, pub irs: Vec<Vec<f64>>, pub labels: Vec<str> }
+
+/// What the tails need of a preset. The `presets` package makes its stages.
+@derive(std.Json)
+pub struct TailRig { pub pc: u64, pub scene: Option<str>, pub instance: Option<str>, pub stages: Vec<Stage> }
+
+/// One convolver, shared by every preset with the same kernel at the same place and mix.
+pub struct Convolver { pub key: str, pub file: str, pub mix: f64, pub labels: Vec<str>, pub seconds: f64, pub enabled: bool, pub wav: Vec<u8>, stage: u64 }
+
+/// The convolvers each program uses, by index.
+pub struct Uses { pub pc: u64, pub at: Vec<u64> }
+
+/// An instance's convolvers in series order.
+pub struct InstanceTails { pub channel: u64, pub convolvers: Vec<Convolver>, pub pcs: Vec<Uses> }
+
+/// More tails than the tail channel has CCs for.
+pub struct TooManyTails { pub says: str }
+
+const TAIL_LIMIT: u64 = 64
+
+/// A 32-bit float WAV at 48 kHz. A short channel ends in silence.
+pub fn float_wav(channels: Vec<Vec<f64>>) -> Vec<u8> {
+    let n = 0u64
+    for c in channels { n = std.num.max(n, c.len()) }
+    let count = channels.len().to_u32()
+    let size = n.to_u32() * count * 4
+    let out: Vec<u8> = []
+    for b in b"RIFF" { out.push(b) }
+    out.push_u32_le(36 + size)
+    for b in b"WAVEfmt " { out.push(b) }
+    out.push_u32_le(16)
+    out.push_u16_le(3)
+    out.push_u16_le(count.to_u16())
+    out.push_u32_le(48000)
+    out.push_u32_le(192000 * count)
+    out.push_u16_le(4 * count.to_u16())
+    out.push_u16_le(32)
+    for b in b"data" { out.push(b) }
+    out.push_u32_le(size)
+    for i in 0..n { for c in channels { out.push_u32_le((if i < c.len() { c[i] } else { 0.0 }).to_f32().to_bits()) } }
+    out
+}
+
+/// A stage's kernel at its mix, as the convolver plays it.
+pub fn tail_wav(s: Stage) -> Vec<u8> {
+    let channels: Vec<Vec<f64>> = []
+    for ir in s.irs { channels.push([v * s.mix for v in ir]) }
+    float_wav(channels)
+}
+
+/// Python's `:g` of a number: six digits, without the zeros at the end.
+pub fn short_text(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    let e = x.abs().log10().floor().to_i64()
+    let digits = six_digits(x.abs(), e)
+    // log10 can land one off beside a power of ten, and rounding can carry into the next one
+    if digits < 100000.0 {
+        e -= 1
+        digits = six_digits(x.abs(), e)
+    } else if digits >= 1000000.0 {
+        e += 1
+        digits = six_digits(x.abs(), e)
+    }
+    let all = "${digits.to_u64()}"
+    let end = all.len()
+    while end > 1 && all.byte(end - 1) == '0' { end -= 1 }
+    let kept = all[0..end].clone()
+    let sign = if x < 0.0 { "-" } else { "" }
+    if e < -4 || e >= 6 {
+        let rest = kept[1..kept.len()].clone()
+        let point = if rest.is_empty() { "" } else { "." }
+        let size = if e < 0 { 0 - e } else { e }
+        return "$sign${kept[0..1]}$point$rest${if e < 0 { "e-" } else { "e+" }}${if size < 10 { "0" } else { "" }}$size"
+    }
+    if e < 0 {
+        let zeros = ""
+        for _ in 0..(0 - e - 1) { zeros.push("0") }
+        return "${sign}0.$zeros$kept"
+    }
+    let whole = e.to_u64() + 1
+    while kept.len() < whole { kept.push("0") }
+    if kept.len() == whole { "$sign$kept" } else { "$sign${kept[0..whole]}.${kept[whole..kept.len()]}" }
+}
+
+priv fn six_digits(x: f64, e: i64) -> f64 {
+    let up = 5 - e
+    if up >= 0 { scaled(x, std.f64.pow(10.0, up.to_f64())) } else { (x / std.f64.pow(10.0, (0 - up).to_f64())).round_ties_even() }
+}
+
+/// The channel of a scene's TONE3000.
+pub fn scene_channel(scene: str) -> u64 {
+    match scene {
+        "clean" | "acoustic" => 1,
+        "harmony" => 2,
+        _ => 0,
+    }
+}
+
+/// The TONE3000 channels a preset loads on.
+pub fn instances(scene: Option<str>, instance: Option<str>) -> Vec<u64> {
+    if instance is .Some(i) { if i == "clean" { return [0, 1] } }
+    [scene_channel(scene ?? "")]
+}
+
+/// Every instance's convolvers, each on when the preset the instance starts on uses it.
+pub fn build_tails(rigs: Vec<TailRig>, dir: str) -> Vec<InstanceTails> fails { TooManyTails } {
+    let out: Vec<InstanceTails> = []
+    for r in rigs {
+        for ch in instances(r.scene, r.instance) {
+            for pos in 0..r.stages.len() {
+                let i = out.len()
+                for k in 0..out.len() { if out[k].channel == ch { i = k } }
+                if i == out.len() { out.push(InstanceTails { channel: ch, convolvers: [], pcs: [] }) }
+                add_stage(mut out[i], r, pos, dir)
+            }
+        }
+    }
+    for i in 0..out.len() {
+        in_series(mut out[i])
+        switch_on(mut out[i], first_pc(rigs, out[i].channel))
+        let n = out[i].convolvers.len()
+        if n > TAIL_LIMIT { fail TooManyTails { says: "instance ${out[i].channel} has $n DAW tails; the tail channel has room for $TAIL_LIMIT" } }
+    }
+    out
+}
+
+/// Switches on the convolvers of the program the instance starts on.
+priv fn switch_on(mut t: InstanceTails, start: Option<u64>) {
+    let on: Vec<u64> = []
+    for u in t.pcs { if start == .Some(u.pc) { on = u.at.clone() } }
+    for at in on { t.convolvers[at].enabled = true }
+}
+
+/// The program an instance starts on: the first of its own scene.
+priv fn first_pc(rigs: Vec<TailRig>, channel: u64) -> Option<u64> {
+    let scene = ["heavy", "clean", "harmony"][channel].clone()
+    for r in rigs { if r.scene == .Some(scene.clone()) { return .Some(r.pc) } }
+    .None
+}
+
+priv fn add_stage(mut t: InstanceTails, r: TailRig, pos: u64, dir: str) {
+    let s = r.stages[pos].clone()
+    let wav = tail_wav(s)
+    let key = "$pos-${std.enc.hex_str(std.crypto.sha1(wav))[0..16]}-${short_text(s.mix)}"
+    let at = t.convolvers.len()
+    for i in 0..at { if t.convolvers[i].key == key { at = i } }
+    if at == t.convolvers.len() {
+        let longest = 0u64
+        for ir in s.irs { longest = std.num.max(longest, ir.len()) }
+        t.convolvers.push(Convolver {
+            key: key.clone(), file: "$dir/$key.wav", mix: s.mix, labels: s.labels.clone()
+            seconds: round2(longest.to_f64() / 48000.0), enabled: false, wav: move wav, stage: pos
+        })
+    }
+    for u in mut t.pcs {
+        if u.pc == r.pc {
+            u.at.push(at)
+            return
+        }
+    }
+    t.pcs.push(Uses { pc: r.pc, at: [at] })
+}
+
+/// Puts the convolvers in stage order. Those of one stage keep the order they came in.
+priv fn in_series(mut t: InstanceTails) {
+    let last = 0u64
+    for c in t.convolvers { last = std.num.max(last, c.stage) }
+    let moved = Vec.filled<u64>(t.convolvers.len(), 0)
+    let sorted: Vec<Convolver> = []
+    for stage in 0..=last {
+        for i in 0..t.convolvers.len() {
+            if t.convolvers[i].stage == stage {
+                moved[i] = sorted.len()
+                sorted.push(t.convolvers[i].clone())
+            }
+        }
+    }
+    t.convolvers = move sorted
+    for u in mut t.pcs { for i in 0..u.at.len() { u.at[i] = moved[u.at[i]] } }
+}
+
+/// tails.json, which the app and the router read.
+pub fn tails_json(tails: Vec<InstanceTails>) -> str {
+    let out = pyjson.Json.of_object()
+    for t in tails {
+        let convolvers: Vec<pyjson.Json> = []
+        for c in t.convolvers {
+            let j = pyjson.Json.of_object()
+            j.put("key", pyjson.Json.of_text(c.key))
+            j.put("file", pyjson.Json.of_text(c.file))
+            j.put("mix", pyjson.Json.of_float(c.mix))
+            let labels: Vec<pyjson.Json> = []
+            for l in c.labels { labels.push(pyjson.Json.of_text(l)) }
+            j.put("labels", pyjson.Json.of_list(labels))
+            j.put("seconds", pyjson.Json.of_float(c.seconds))
+            j.put("enabled", pyjson.Json.of_bool(c.enabled))
+            convolvers.push(move j)
+        }
+        let pcs = pyjson.Json.of_object()
+        for u in t.pcs {
+            let at: Vec<pyjson.Json> = []
+            for i in u.at { at.push(pyjson.Json.of_digits("$i")) }
+            pcs.put("${u.pc}", pyjson.Json.of_list(at))
+        }
+        let one_instance = pyjson.Json.of_object()
+        one_instance.put("convolvers", pyjson.Json.of_list(convolvers))
+        one_instance.put("pcs", pcs)
+        out.put("${t.channel}", one_instance)
+    }
+    out.to_text(1)
+}
+
+/// Writes the WAVs that aren't there yet, and tails.json.
+pub fn write_tails(tails: Vec<InstanceTails>, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    for t in tails { for c in t.convolvers { if !std.sys.Fs.exists(c.file)? { std.sys.Fs.write(c.file, c.wav)? } } }
+    std.sys.Fs.write("$dir/tails.json", std.bytes.of_str(tails_json(tails)))?
+}
+
+/// What a heavy preset sets for its song: the solo echo's time in ms, and the harmony's scale.
+@derive(Eq)
+pub struct SongSetting { pub pc: u64, pub echo_ms: str, pub scale: str }
+
+/// Every heavy preset's settings, from the preset files.
+pub fn song_settings(rigs: Vec<pyjson.Json>) -> Vec<SongSetting> {
+    let out: Vec<SongSetting> = []
+    for r in rigs {
+        if !r.at("scene").is_text("heavy") { continue }
+        let song = r.at("song")
+        let ms = song.at("solo_delay_ms")
+        if !ms.is_set() { for b in r.at("left").items() { if !ms.is_set() && b.at("role").is_text("echo") { ms = b.at("delay_ms") } } }
+        out.push(SongSetting {
+            pc: r.at("pc").as_f64().to_u64()
+            echo_ms: if ms.is_set() { ms.to_text(0) } else { "380" }
+            scale: if song.holds("harmony_scale") { song.at("harmony_scale").as_text() } else { "G Major" }
+        })
+    }
+    out
+}

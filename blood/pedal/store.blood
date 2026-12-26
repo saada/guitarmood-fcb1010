@@ -1,0 +1,464 @@
+/// The files behind guitar profiles and undo: the saved folder of `guitars.py` and the store of `history.py`.
+/// The caller says when it is, so a test can too.
+namespace pedal
+
+const KEEP: u64 = 300
+
+/// Now, as the files write it.
+pub struct Moment {
+    /// Local time as 20261225-235900.
+    pub local: str
+    pub ns: u64
+    /// Four hex digits that keep two entries of the same nanosecond apart.
+    pub token: str
+}
+
+pub struct Folders { pub shipped: str, pub saved: str, pub history: str }
+
+/// Something that isn't there, or an undo that can't be done.
+pub struct Refused { pub what: str }
+
+priv fn write_replacing(path: str, tmp: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(tmp, std.bytes.of_str(text))?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+priv fn write_json_file(path: str, j: pyjson.Json, indent: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    write_replacing(path, "$path.tmp", "${j.to_text(indent)}\n")?
+}
+
+priv fn read_json(path: str) -> Option<pyjson.Json> needs { std.sys.Fs } {
+    try { .Some(pyjson.Json.read(std.sys.Fs.read_text(path)?)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+// History
+
+/// The path with its links followed, as far as it exists.
+priv fn real_path(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.resolve(path)? } catch {
+        std.sys.IoError { .. } => {
+            let parent = std.path.parent(path) ?? ""
+            if parent.is_empty() || parent == path { return path.clone() }
+            let leaf = path[(if parent.ends_with("/") { parent.len() } else { parent.len() + 1 })..path.len()].clone()
+            std.path.join(real_path(parent), leaf)
+        },
+    }
+}
+
+/// Copies a file with its permissions and its time.
+priv fn copy_with_time(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let modified = std.sys.Fs.stat(from)?.modified
+    let _ = std.sys.Fs.copy_file(from, to)?
+    std.sys.Fs.set_times(to, .Omit, .At(modified))?
+}
+
+priv fn entry_dirs(f: Folders) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(f.history)? { if e.kind is .Dir { names.push(e.name.clone()) } }
+    names.sort()
+    names
+}
+
+priv fn new_entry(f: Folders, at: Moment, kind: str, title: str) -> pyjson.Json needs { std.sys.Fs } fails { std.sys.IoError } {
+    let nano = "${1000000000 + at.ns % 1000000000}"
+    let id = "${at.local}-${nano[1..10]}-${at.token}"
+    std.sys.Fs.make_dir_all("${f.history}/$id")?
+    let meta = pyjson.Json.of_object()
+    meta.put("id", pyjson.Json.of_text(id))
+    meta.put("t", pyjson.Json.of_float(at.ns.to_f64() / 1000000000.0))
+    meta.put("kind", pyjson.Json.of_text(kind))
+    meta.put("title", pyjson.Json.of_text(title))
+    meta
+}
+
+/// Writes the entry, drops the oldest past `KEEP`, and gives its id.
+priv fn finish_entry(f: Folders, mut meta: pyjson.Json, extra: pyjson.Json) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for m in extra.members() { meta.put(m.key, m.value) }
+    let id = meta.at("id").as_text()
+    write_meta(f, id, meta)?
+    let dirs = entry_dirs(f)?
+    if dirs.len() > KEEP { for i in 0..dirs.len() - KEEP { std.sys.Fs.remove_tree("${f.history}/${dirs[i]}") ?? () } }
+    id
+}
+
+priv fn write_meta(f: Folders, id: str, meta: pyjson.Json) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${f.history}/$id/meta.json"
+    write_replacing(path, "$path.tmp", "${meta.to_text(1)}\n")?
+}
+
+priv fn record_held(f: Folders, at: Moment, kind: str, title: str, paths: Vec<str>, extra: pyjson.Json) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let meta = new_entry(f, at, kind, title)?
+        let files: Vec<pyjson.Json> = []
+        for n in 0..paths.len() {
+            let path = real_path(paths[n])
+            let file = pyjson.Json.of_object()
+            file.put("path", pyjson.Json.of_text(path))
+            if exists(path) && std.sys.Fs.stat(path)?.kind is .File {
+                copy_with_time(path, "${f.history}/${meta.at("id").as_text()}/$n.bak")?
+                file.put("saved", pyjson.Json.of_text("$n.bak"))
+            } else { file.put("saved", pyjson.Json.of_null()) }
+            files.push(move file)
+        }
+        meta.put("files", pyjson.Json.of_list(files))
+        .Some(finish_entry(f, mut meta, extra)?)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn install_held(f: Folders, at: Moment, title: str, pr: u64, sha: str, job: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let meta = new_entry(f, at, "tone", title)?
+        meta.put("files", pyjson.Json.of_list([]))
+        meta.put("pr", pyjson.Json.of_digits("$pr"))
+        meta.put("sha", pyjson.Json.of_text(sha))
+        meta.put("job", pyjson.Json.of_text(job))
+        .Some(finish_entry(f, mut meta, pyjson.Json.of_null())?)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+pub fn get_entry(f: Folders, id: str) -> Option<pyjson.Json> needs { std.sys.Fs } { read_json("${f.history}/$id/meta.json") }
+
+/// The entries, newest first.
+pub fn entries(f: Folders, limit: u64) -> Vec<pyjson.Json> needs { std.sys.Fs } {
+    let dirs = try { entry_dirs(f)? } catch { std.sys.IoError { .. } => [] }
+    let out: Vec<pyjson.Json> = []
+    for k in 0..std.num.min(limit, dirs.len()) { if get_entry(f, dirs[dirs.len() - 1 - k]) is .Some(m) { out.push(m.clone()) } }
+    out
+}
+
+/// An entry as the undo rules read it.
+pub fn edit_of(m: pyjson.Json) -> Edit {
+    let text = m.at("undone_by")
+    let undoes = m.at("undoes")
+    Edit {
+        id: m.at("id").as_text()
+        kind: m.at("kind").as_text()
+        title: m.at("title").as_text()
+        cells: m.at("cells").items().len()
+        undone_by: if text.is_set() { .Some(text.as_text()) } else { .None }
+        is_undo: m.at("is_undo").is_set()
+        undoes: if undoes.is_set() { .Some(undoes.as_text()) } else { .None }
+    }
+}
+
+priv fn mark_held(f: Folders, id: str, key: str, move value: pyjson.Json) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(m) = get_entry(f, id) else { return }
+    m.put(key, value)
+    write_meta(f, id, m)?
+}
+
+/// The entry, when it can still be undone, with the undo's title and whether this is an undo and not a redo.
+priv fn undo_plan(f: Folders, id: str) -> (pyjson.Json, str, bool) needs { std.sys.Fs } fails { Refused } {
+    let .Some(m) = get_entry(f, id) else { fail Refused { what: "no file entry $id" } }
+    if !edit_of(m).is_cell_or_file() { fail Refused { what: "no file entry $id" } }
+    if m.at("undone_by").is_set() { fail Refused { what: "already undone" } }
+    let title = m.at("title").as_text()
+    let is_undo = !m.at("is_undo").is_set()
+    let named = if is_undo { "Undo: $title" } else { title[6..title.len()].clone() }
+    (m.clone(), named, is_undo)
+}
+
+priv fn undo_marks(id: str, is_undo: bool) -> pyjson.Json {
+    let extra = pyjson.Json.of_object()
+    extra.put("undoes", pyjson.Json.of_text(id))
+    extra.put("is_undo", pyjson.Json.of_bool(is_undo))
+    extra
+}
+
+priv fn id_or_null(id: Option<str>) -> pyjson.Json { if id is .Some(s) { pyjson.Json.of_text(s) } else { pyjson.Json.of_null() } }
+
+priv fn undo_files_held(f: Folders, at: Moment, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let plan = undo_plan(f, id)?
+    let m = plan.0.clone()
+    if m.holds("cells") { fail Refused { what: "$id holds cells: undo_cells takes those" } }
+    let paths: Vec<str> = []
+    for x in m.at("files").items() { paths.push(x.at("path").as_text()) }
+    let new = record_held(f, at, m.at("kind").as_text(), plan.1, paths, undo_marks(id, plan.2))
+    for x in m.at("files").items() {
+        let path = x.at("path").as_text()
+        if x.at("saved").is_set() {
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+            copy_with_time("${f.history}/$id/${x.at("saved").as_text()}", "$path.undo-tmp")?
+            std.sys.Fs.rename("$path.undo-tmp", path)?
+        } else if exists(path) { std.sys.Fs.remove(path)? }
+    }
+    mark_held(f, id, "undone_by", id_or_null(new))?
+    new
+}
+
+/// One row of a tone sheet to write back: its cells, by column.
+pub struct RowWrite { pub path: str, pub row: str, pub cells: pyjson.Json }
+
+priv fn undo_cells_held(f: Folders, at: Moment, id: str, now: Vec<pyjson.Json>) -> Vec<RowWrite> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let plan = undo_plan(f, id)?
+    let m = plan.0.clone()
+    let cells = m.at("cells").items()
+    if now.len() != cells.len() { fail Refused { what: "$id has ${cells.len()} cells, not ${now.len()}" } }
+    let current: Vec<pyjson.Json> = []
+    let writes: Vec<RowWrite> = []
+    for i in 0..cells.len() {
+        let c = cells[i].clone()
+        let path = c.at("path").as_text()
+        let row = c.at("row").as_text()
+        let at_row = writes.len()
+        for k in 0..writes.len() { if writes[k].path == path && writes[k].row == row { at_row = k } }
+        if at_row == writes.len() { writes.push(RowWrite { path, row, cells: pyjson.Json.of_object() }) }
+        writes[at_row].cells.put(c.at("col").as_text(), c.at("text"))
+        c.put("text", now[i])
+        current.push(move c)
+    }
+    let extra = pyjson.Json.of_object()
+    extra.put("cells", pyjson.Json.of_list(current))
+    for x in undo_marks(id, plan.2).members() { extra.put(x.key, x.value) }
+    for key in ["stem", "knobs", "pc", "word", "diff"] { if m.holds(key) { extra.put(key, m.at(key)) } }
+    let new = record_held(f, at, m.at("kind").as_text(), plan.1, [], extra)
+    mark_held(f, id, "undone_by", id_or_null(new))?
+    writes
+}
+
+// The board and the command line write history at the same time, so a lock in one program isn't enough: each change holds
+// a lock file beside the history folder from its first read to its last write. The Python takes no such lock, so only one of
+// the two may write while both exist.
+
+priv fn hold<R>(f: Folders, change: () -> R fails E) -> R needs { std.sys.Fs } fails { std.sys.IoError, E } {
+    std.sys.Fs.make_dir_all(f.history)?
+    std.sys.Fs.with_lock("${f.history}.lock", .Exclusive, change)?
+}
+
+/// Keeps each file as it is now, before a change. None when the store can't be written, as no edit fails for that.
+pub fn record(f: Folders, at: Moment, kind: str, title: str, paths: Vec<str>, extra: pyjson.Json) -> Option<str> needs { std.sys.Fs } {
+    try { hold(f, { => record_held(f, at, kind, title, paths, extra) })? } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Notes a VIBE install, which is undone by reverting its PR.
+pub fn record_install(f: Folders, at: Moment, title: str, pr: u64, sha: str, job: str) -> Option<str> needs { std.sys.Fs } {
+    try { hold(f, { => install_held(f, at, title, pr, sha, job) })? } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Sets one member of an entry.
+pub fn mark(f: Folders, id: str, key: str, value: pyjson.Json) needs { std.sys.Fs } fails { std.sys.IoError } {
+    hold(f, { => mark_held(f, id, key, value.clone())? })?
+}
+
+/// Puts an entry's files back, after recording them as they are now. Gives the new entry's id.
+pub fn undo_files(f: Folders, at: Moment, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    hold(f, { => undo_files_held(f, at, id)? })?
+}
+
+/// Records an entry's cells as they are now (`now`, one per cell) and gives the rows the caller must write back.
+pub fn undo_cells(f: Folders, at: Moment, id: str, now: Vec<pyjson.Json>) -> Vec<RowWrite> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    hold(f, { => undo_cells_held(f, at, id, now)? })?
+}
+
+// Guitars
+
+priv fn match_json(m: Match) -> pyjson.Json {
+    let eq: Vec<pyjson.Json> = []
+    for g in m.eq_db { eq.push(pyjson.Json.of_float(g)) }
+    let out = pyjson.Json.of_object()
+    out.put("gain_db", pyjson.Json.of_float(m.gain_db))
+    out.put("eq_db", pyjson.Json.of_list(eq))
+    out
+}
+
+priv fn clean_match_json(j: pyjson.Json) -> pyjson.Json fails { BadBands } {
+    let eq: Vec<f64> = []
+    for g in j.at("eq_db").items() { eq.push(g.as_f64()) }
+    match_json(clean_match(.Some(Match { gain_db: j.at("gain_db").as_f64(), eq_db: move eq }))?)
+}
+
+/// A profile with the selected voice's settings as its own, keeping every key the file has.
+pub fn resolve_file(j: pyjson.Json) -> pyjson.Json fails { BadBands } {
+    let out = j.clone()
+    let voices = j.at("voices").items()
+    if !voices.is_empty() {
+        let v = voices[0].clone()
+        for i in 0..voices.len() {
+            if voices[i].at("id") == j.at("voice") {
+                v = voices[i].clone()
+                break
+            }
+        }
+        out.put("voice", v.at("id"))
+        out.put("match", if v.at("match").is_set() { v.at("match") } else { match_json(flat_match()) })
+        out.put("setting", if v.holds("setting") { v.at("setting") } else if v.holds("name") { v.at("name") } else { pyjson.Json.of_text("") })
+        for key in ["calibration", "gate"] { if v.at(key).is_set() { out.put(key, v.at(key)) } else { out.drop_key(key) } }
+    }
+    out.put("match", clean_match_json(out.at("match"))?)
+    out
+}
+
+/// Every guitar: the shipped ones, replaced or joined by the saved ones, the reference first and then by name.
+pub fn load_guitars(f: Folders) -> Vec<pyjson.Json> needs { std.sys.Fs } {
+    let out: Vec<pyjson.Json> = []
+    for folder in [f.shipped.clone(), f.saved.clone()] {
+        let origin = if folder == f.shipped { "shipped" } else { "saved" }
+        let names: Vec<str> = []
+        for e in std.sys.Fs.list(folder) ?? [] { if e.name.ends_with(".json") { names.push(e.name.clone()) } }
+        names.sort()
+        for name in names {
+            let stem = name[0..name.len() - 5].clone()
+            if stem.contains(".") { continue }
+            let g = read_guitar("$folder/$name", stem, origin)
+            let id = g.at("id")
+            let at = out.len()
+            for i in 0..out.len() { if out[i].at("id") == id { at = i } }
+            if at < out.len() {
+                if origin == "saved" { g.put("shipped", pyjson.Json.of_bool(true)) }
+                out[at] = move g
+            } else { out.push(move g) }
+        }
+    }
+    let rest: Vec<pyjson.Json> = []
+    let first: Vec<pyjson.Json> = []
+    for g in out { if g.at("id").is_text("jp70") { first.push(g.clone()) } else { rest.push(g.clone()) } }
+    rest.sort_by { a, b => a.at("name").as_text().lower().cmp(b.at("name").as_text().lower()) }
+    for g in rest { first.push(g.clone()) }
+    first
+}
+
+/// One profile. A broken file gives a flat guitar with an `error`, so it never hides the others.
+priv fn read_guitar(path: str, stem: str, origin: str) -> pyjson.Json needs { std.sys.Fs } {
+    try {
+        let g = pyjson.Json.read(std.sys.Fs.read_text(path)?)?
+        if !g.at("id").is_set() { g.put("id", pyjson.Json.of_text(stem)) }
+        g.put("origin", pyjson.Json.of_text(origin))
+        resolve_file(g)?
+    } catch {
+        BadBands { found } => broken_guitar(stem, origin, "ValueError: eq_db needs 6 bands, got $found"),
+        std.sys.IoError { .. } => broken_guitar(stem, origin, "the file can't be read"),
+        std.Malformed { .. } => broken_guitar(stem, origin, "the file isn't UTF-8"),
+        std.json.Bad { .. } => broken_guitar(stem, origin, "the file isn't JSON"),
+    }
+}
+
+priv fn broken_guitar(stem: str, origin: str, error: str) -> pyjson.Json {
+    let g = pyjson.Json.of_object()
+    g.put("id", pyjson.Json.of_text(stem))
+    g.put("name", pyjson.Json.of_text(stem))
+    g.put("match", match_json(flat_match()))
+    g.put("origin", pyjson.Json.of_text(origin))
+    g.put("error", pyjson.Json.of_text(error))
+    g
+}
+
+pub fn get_guitar(f: Folders, id: str) -> Option<pyjson.Json> needs { std.sys.Fs } {
+    for g in load_guitars(f) { if g.at("id").is_text(id) { return .Some(g.clone()) } }
+    .None
+}
+
+/// A guitar's file as stored, the saved copy first.
+priv fn stored(f: Folders, id: str) -> Option<pyjson.Json> needs { std.sys.Fs } {
+    if exists("${f.saved}/$id.json") { read_json("${f.saved}/$id.json") } else { read_json("${f.shipped}/$id.json") }
+}
+
+/// The active guitar's id. A pick of a guitar that was merged into another moves to that one and its voice.
+pub fn active_id(f: Folders) -> str needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let path = "${f.saved}/active"
+    let id = if exists(path) { stripped(std.sys.Fs.read_text(path) ?? "") } else { "" }
+    if id.is_empty() { return "jp70" }
+    if get_guitar(f, id).is_some() { return id }
+    for g in load_guitars(f) {
+        if g.at("aliases").holds(id) {
+            let into = g.at("id").as_text()
+            set_voice(f, into, g.at("aliases").at(id).as_text())?
+            set_active(f, into)?
+            return into
+        }
+    }
+    "jp70"
+}
+
+/// Picks the voice a guitar plays, in its saved copy.
+pub fn set_voice(f: Folders, id: str, voice: str) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let raw = stored(f, id) ?? pyjson.Json.of_null()
+    let known = false
+    for v in raw.at("voices").items() { if v.at("id").is_text(voice) { known = true } }
+    if !known { fail Refused { what: "'$id' has no voice '$voice'" } }
+    raw.put("voice", pyjson.Json.of_text(voice))
+    write_json_file("${f.saved}/$id.json", raw, 2)?
+}
+
+pub fn set_active(f: Folders, id: str) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    if get_guitar(f, id).is_none() { fail Refused { what: "no guitar '$id'" } }
+    std.sys.Fs.make_dir_all(f.saved)?
+    write_replacing("${f.saved}/active", "${f.saved}/active.tmp", "$id\n")?
+}
+
+/// Saves a guitar to the saved folder, after keeping the old profile for undo. The selected voice takes the match,
+/// calibration and gate of a guitar that has voices.
+pub fn save_guitar(f: Folders, at: Moment, guitar: pyjson.Json) needs { std.sys.Fs } fails { std.sys.IoError, BadBands } {
+    let g = guitar.clone()
+    for key in ["origin", "shipped", "error"] { g.drop_key(key) }
+    if !g.at("id").is_set() { g.put("id", pyjson.Json.of_text(slug(if g.holds("name") { g.at("name").as_text() } else { "guitar" }))) }
+    let id = g.at("id").as_text()
+    g.put("match", clean_match_json(g.at("match"))?)
+    if g.at("voices").is_set() {
+        let raw = stored(f, id) ?? pyjson.Json.of_null()
+        let voices = if raw.at("voices").is_set() { raw.at("voices").items() } else { g.at("voices").items() }
+        let out: Vec<pyjson.Json> = []
+        for x in voices {
+            let v = x.clone()
+            if v.at("id") == g.at("voice") {
+                v.put("match", g.at("match"))
+                for key in ["calibration", "gate"] { if g.at(key).is_set() { v.put(key, g.at(key)) } }
+            }
+            out.push(move v)
+        }
+        for key in ["match", "setting", "calibration", "gate"] { g.drop_key(key) }
+        g.put("voices", pyjson.Json.of_list(out))
+    }
+    let d = at.local.clone()
+    g.put("saved_at", pyjson.Json.of_text("${d[0..4]}-${d[4..6]}-${d[6..8]}T${d[9..11]}:${d[11..13]}:${d[13..15]}"))
+    let path = "${f.saved}/$id.json"
+    let word = if exists(path) { "Changed" } else { "New" }
+    let name = if g.holds("name") { g.at("name").as_text() } else { id.clone() }
+    let _ = record(f, at, "guitar", "$word guitar “$name”", [path.clone()], for_guitar(id))
+    write_json_file(path, g, 2)?
+}
+
+priv fn for_guitar(id: str) -> pyjson.Json {
+    let extra = pyjson.Json.of_object()
+    extra.put("guitar", pyjson.Json.of_text(id))
+    extra
+}
+
+/// Deletes a saved guitar. A shipped one goes back to its shipped profile.
+pub fn delete_guitar(f: Folders, at: Moment, id: str) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    let path = "${f.saved}/$id.json"
+    if !exists(path) { fail Refused { what: "'$id' has no saved file to delete" } }
+    let kept = read_json(path) ?? pyjson.Json.of_null()
+    let name = if kept.holds("name") { kept.at("name").as_text() } else { id.clone() }
+    let _ = record(f, at, "guitar", "Deleted guitar “$name”", [path.clone(), "${f.saved}/active"], for_guitar(id))
+    std.sys.Fs.remove(path)?
+    if active_id(f)? == id && get_guitar(f, id).is_none() { set_active(f, "jp70")? }
+}
+
+/// The guitar's photo: its own `image`, or a file named after it or one of its old ids.
+pub fn image_for(f: Folders, g: pyjson.Json, home: str) -> Option<str> needs { std.sys.Fs } {
+    if g.at("image").is_set() {
+        let img = g.at("image").as_text()
+        let path = if img.starts_with("~/") { "$home/${img[2..img.len()]}" } else if img.starts_with("/") { img } else { "${f.saved}/$img" }
+        return if is_file(path) { .Some(path) } else { .None }
+    }
+    let ids: Vec<str> = [g.at("id").as_text()]
+    for m in g.at("aliases").members() { ids.push(m.key.clone()) }
+    for id in ids {
+        for ext in [".png", ".jpg", ".jpeg", ".webp"] {
+            let path = "${f.saved}/$id$ext"
+            if is_file(path) { return .Some(path) }
+        }
+    }
+    .None
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .File } catch { std.sys.IoError { .. } => false }
+}

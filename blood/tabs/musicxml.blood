@@ -1,0 +1,249 @@
+/// MusicXML, partwise: tab or standard notation.
+namespace tabs
+
+const NO_STRING: i64 = -1_000_000
+
+priv fn step_class(s: str) -> i64 fails { Error } {
+    match s { "C" => 0, "D" => 2, "E" => 4, "F" => 5, "G" => 7, "A" => 9, "B" => 11, _ => fail .NotATab("'$s' isn't a note's name") }
+}
+
+/// A duration in quarters as the nearest plain or dotted value: (value, dots).
+priv fn value_of(d: f64) -> (i64, i64) {
+    let best: (i64, i64) = (4, 0)
+    let err = 1e9
+    let v: i64 = 1
+    while v <= 128 {
+        for dots in 0i64..2 {
+            let e = (length_of(v, dots, .None) - d).abs()
+            if e < err {
+                best = (v, dots)
+                err = e
+            }
+        }
+        v *= 2
+    }
+    best
+}
+
+/// "P.M." or "PM" in a direction's words.
+priv fn says_palm_mute(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) != 'P' { continue }
+        let j = i + 1
+        if j < s.len() && s.byte(j) == '.' { j += 1 }
+        j = skip_space(s, j)
+        if j < s.len() && s.byte(j) == 'M' { return true }
+    }
+    false
+}
+
+priv fn numbers_in(s: str) -> Vec<i64> fails { Error } {
+    let digits: Vec<u8> = []
+    for i in 0..s.len() { digits.push(if s.byte(i) >= '0' && s.byte(i) <= '9' { s.byte(i) } else { ' ' }) }
+    ints(std.text.from_utf8(digits) ?? "")?
+}
+
+priv fn type_is(t: xml.Tree, at: Option<u64>, want: str) -> bool {
+    if at is .Some(k) { t.attr(k, "type") == .Some(want.clone()) } else { false }
+}
+
+/// A `note` element's note. `midi` is only for one written without a string.
+priv fn mx_note(t: xml.Tree, el: u64) -> Note fails { Error } {
+    let midi: Option<i64> = .None
+    if t.first(el, "pitch") is .Some(p) {
+        let alter = float_or(t.text(p, "alter"), 0.0)?
+        midi = .Some(12 * (int(t.text(p, "octave"))? + 1) + step_class(t.text(p, "step"))? + alter.trunc().to_i64())
+    }
+    let s = NO_STRING
+    let f: i64 = 0
+    let bend = 0.0
+    let techs: Vec<str> = []
+    if t.first(el, "notations/technical") is .Some(tech) {
+        if !t.text(tech, "string").is_empty() {
+            s = int(t.text(tech, "string"))?
+            f = int_or(t.text(tech, "fret"), 0)?
+        }
+        if type_is(t, t.first(tech, "hammer-on"), "start") { techs.push("hp") }
+        if type_is(t, t.first(tech, "pull-off"), "start") { techs.push("hp") }
+        if t.has(tech, "harmonic") { techs.push(if t.has(tech, "harmonic/artificial") { "AH" } else { "NH" }) }
+        if t.has(tech, "bend") {
+            bend = float_or(t.text(tech, "bend/bend-alter"), 2.0)?.abs()
+            if t.has(tech, "bend/release") { techs.push("r") }
+            if t.has(tech, "bend/pre-bend") { techs.push("pb") }
+        }
+    }
+    if t.first(el, "notations") is .Some(n) {
+        for path in ["slide", "glissando"] { for x in t.all(n, path) { if type_is(t, .Some(x), "start") { techs.push("sl") } } }
+        if t.has(n, "ornaments/wavy-line") || t.has(n, "ornaments/vibrato") { techs.push("~") }
+    }
+    let tie = false
+    for x in t.all(el, "tie") { tie = tie || type_is(t, .Some(x), "stop") }
+    if trimmed(t.text(el, "notehead")) == "x" { techs.push("x") }
+    Note { s, f, tie, techs, bend, midi }
+}
+
+/// Puts a note without a string on the tuning: at the lowest fret, up to the twelfth if it can be.
+priv fn finger(mut n: Note, tuning: Vec<i64>, capo: i64) {
+    if n.s == NO_STRING && n.midi is .Some(midi) {
+        let best: i64 = 1000
+        for i in 0..tuning.len() {
+            let fret = midi - capo - tuning[i]
+            if fret >= 0 && fret <= FRETS && fret < best {
+                best = fret
+                n.s = i.to_i64() + 1
+                n.f = fret
+            }
+        }
+    }
+    n.midi = .None
+}
+
+/// The notes, each on a string. One the tuning can't reach is left out.
+priv fn fingered(notes: Vec<Note>, tuning: Vec<i64>, capo: i64) -> Vec<Note> {
+    let kept: Vec<Note> = []
+    for n in notes {
+        let x = n.clone()
+        finger(mut x, tuning, capo)
+        if x.s != NO_STRING { kept.push(move x) }
+    }
+    kept
+}
+
+pub fn read_musicxml(data: [u8]) -> Score fails { Error } {
+    let t = tree_of(data)?
+    if t.nodes[0].tag.ends_with("score-timewise") { fail .NotATab("timewise MusicXML: export it as partwise") }
+    let title = t.text(0, "work/work-title")
+    if title.is_empty() { title = t.text(0, "movement-title") }
+    let artist = ""
+    for c in t.all(0, "identification/creator") {
+        if type_is(t, .Some(c), "composer") || type_is(t, .Some(c), "artist") {
+            artist = t.nodes[c].text.clone()
+            break
+        }
+    }
+    let bars: Vec<MasterBar> = []
+    let tracks: Vec<Track> = []
+    let tempo: Option<f64> = .None
+    let parts = t.all(0, "part")
+    for pi in 0..parts.len() {
+        let div: i64 = 1
+        let ts: Vec<i64> = [4, 4]
+        let tuning: Vec<i64> = []
+        let capo: i64 = 0
+        let track_bars: Vec<Vec<Beat>> = []
+        let measures = t.all(parts[pi], "measure")
+        for mi in 0..measures.len() {
+            let bar = MasterBar { ts: [], open: false, close: 0, alt: [], marker: "" }
+            let tempos: Vec<Tempo> = []
+            let palm: Option<f64> = .None // where the first palm mute starts
+            let cursor = 0.0
+            let last_q = 0.0
+            let out: Vec<Beat> = []
+            for el in t.nodes[measures[mi]].kids {
+                match t.nodes[el].tag {
+                    "attributes" => {
+                        let written = int_or(t.text(el, "divisions"), 0)?
+                        if written != 0 { div = written }
+                        if t.has(el, "time") { ts = [int_or(t.text(el, "time/beats"), 4)?, int_or(t.text(el, "time/beat-type"), 4)?] }
+                        if t.first(el, "staff-details") is .Some(sd) && t.has(sd, "staff-tuning") {
+                            // line 1 is the lowest string
+                            let lines: Vec<(i64, i64)> = []
+                            for st in t.all(sd, "staff-tuning") {
+                                let step = step_class(t.text(st, "tuning-step"))? + float_or(t.text(st, "tuning-alter"), 0.0)?.trunc().to_i64()
+                                let line = int(t.attr(st, "line") ?? "")?
+                                let kept: Vec<(i64, i64)> = []
+                                for x in lines { if x.0 != line { kept.push(x) } }
+                                kept.push((line, 12 * (int(t.text(st, "tuning-octave"))? + 1) + step))
+                                lines = kept
+                            }
+                            lines.sort_by { a, b => b.0.cmp(a.0) }
+                            tuning = []
+                            for x in lines { tuning.push(x.1) }
+                            capo = int_or(t.text(sd, "capo"), 0)?
+                        }
+                    },
+                    "backup" => { cursor -= int_or(t.text(el, "duration"), 0)?.to_f64() / div.to_f64() },
+                    "forward" => { cursor += int_or(t.text(el, "duration"), 0)?.to_f64() / div.to_f64() },
+                    "direction" => {
+                        if t.first(el, "sound") is .Some(snd) && t.attr(snd, "tempo") is .Some(v) && !v.is_empty() {
+                            tempos.push(Tempo { q: cursor, bpm: float(v)? })
+                        }
+                        let said: Vec<str> = []
+                        for w in t.all(el, "direction-type/words") { said.push(t.nodes[w].text.clone()) }
+                        if says_palm_mute(std.text.join(said, " ")) && palm.is_none() { palm = .Some(cursor) }
+                        let mark = t.text(el, "direction-type/rehearsal")
+                        if !mark.is_empty() { bar.marker = trimmed(mark) }
+                    },
+                    "sound" => { if t.attr(el, "tempo") is .Some(v) && !v.is_empty() { tempos.push(Tempo { q: cursor, bpm: float(v)? }) } },
+                    "barline" => {
+                        if t.first(el, "repeat") is .Some(r) {
+                            if t.attr(r, "direction") == .Some("forward") { bar.open = true }
+                            if t.attr(r, "direction") == .Some("backward") { bar.close = std.num.max(2, int_or(t.attr(r, "times") ?? "", 2)?) }
+                        }
+                        if t.first(el, "ending") is .Some(e) && type_is(t, .Some(e), "start") { bar.alt = numbers_in(t.attr(e, "number") ?? "")? }
+                    },
+                    "note" => {
+                        let grace = t.has(el, "grace")
+                        let d = if grace { 0.0 } else { int_or(t.text(el, "duration"), 0)?.to_f64() / div.to_f64() }
+                        let q = cursor
+                        if t.has(el, "chord") { q = last_q } else {
+                            cursor += d
+                            last_q = q
+                        }
+                        let voice = t.text(el, "voice")
+                        if !voice.is_empty() && voice != "1" { continue }
+                        let kind = trimmed(t.text(el, "type"))
+                        let value = if kind == lower(kind) { value_named(kind) } else { 0 }
+                        let dots = t.all(el, "dot").len().to_i64()
+                        let tup: Option<Vec<i64>> = .None
+                        if t.first(el, "time-modification") is .Some(tm) {
+                            tup = .Some([int(t.text(tm, "actual-notes"))?, int(t.text(tm, "normal-notes"))?])
+                        }
+                        if value == 0 {
+                            let near = value_of(d)
+                            value = near.0
+                            dots = near.1
+                        }
+                        let k = out.len()
+                        for i in 0..out.len() { if round_to(out[i].q, 4) == round_to(q, 4) { k = i } }
+                        if k == out.len() {
+                            out.push(Beat { q: round_to(q, 6), dur: round_to(d, 6), value, dots, tup, rest: true, grace, techs: [], notes: [] })
+                        }
+                        if t.has(el, "rest") { continue }
+                        if t.has(el, "notations/technical/tap") && !out[k].techs.contains("T") { out[k].techs.push("T") }
+                        out[k].notes.push(mx_note(t, el)?)
+                        out[k].rest = false
+                    },
+                    _ => {},
+                }
+            }
+            out.sort_by { a, b => by_value(a.q, b.q) }
+            for x in tempos {
+                if tempo.is_none() && mi == 0 && x.q == 0.0 { tempo = .Some(x.bpm) }
+                let hit: Option<u64> = .None
+                for i in 0..out.len() { if hit.is_none() && (out[i].q - x.q).abs() < 1e-3 { hit = .Some(i) } }
+                if hit is .Some(i) { out[i].tempo = .Some(x.bpm) } else { out.push(tempo_beat(x.q, x.bpm, .None)) }
+            }
+            if palm is .Some(q) { for b in mut out { if b.q >= q - 1e-6 { for n in mut b.notes { n.techs.push("pm") } } } }
+            out.sort_by { a, b => by_value(a.q, b.q) }
+            track_bars.push(move out)
+            if pi == 0 {
+                bar.ts = ts.clone()
+                bars.push(move bar)
+            }
+        }
+        if tuning.is_empty() { tuning = standard() }
+        for bar in mut track_bars { for b in mut bar { b.notes = fingered(b.notes, tuning, capo) } }
+        let id = t.attr(parts[pi], "id")
+        let name = "Part ${pi + 1}"
+        for sp in t.all(0, "part-list/score-part") {
+            if t.attr(sp, "id") == id {
+                name = t.text(sp, "part-name")
+                if name.is_empty() { name = id.clone() ?? "" }
+            }
+        }
+        tracks.push(Track { name, tuning, capo, percussion: false, bars: track_bars })
+    }
+    let bpm = tempo ?? 120.0
+    Score { title: trimmed(title), artist, tempo: if bpm == 0.0 { 120.0 } else { bpm }, bars, tracks }
+}

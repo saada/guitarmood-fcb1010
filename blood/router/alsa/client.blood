@@ -8,7 +8,11 @@ pub struct Links { pedal: bool = false, rig: bool = false }
 
 /// Pedal -> translator -> rig (`fcb_router.Router`). It makes and keeps its own links, so a pedal plugged in again or
 /// a rig started again is found at the next `connect`.
-pub linear struct Client { seq: Seq, input: Port, output: Port, names: Names, translator: router.Translator, links: Links, rest_at: Option<f64> }
+pub linear struct Client { seq: Seq, input: Port, output: Port, names: Names, translator: router.Translator, links: Links, rest_at: Option<f64>, back: Option<Back> = .None, met: bool = false }
+
+/// A rig that was here before is here again since `since`: it has heard nothing yet.
+@derive(Copy)
+pub struct Back { since: f64 }
 
 pub struct AlreadyRunning { name: str }
 
@@ -53,12 +57,31 @@ pub fn Client.connect(mut c: Client) -> Links needs { Alsa, std.sys.Clock } fail
         links.pedal = true
     }
     if rig is .Some(r) {
-        if !c.seq.listeners(c.output)?.contains(r) { c.seq.link(c.output, r, true)? }
+        // a new port, also when the old one went between two looks
+        if !c.seq.listeners(c.output)?.contains(r) {
+            c.seq.link(c.output, r, true)?
+            c.rest_at = .Some(seconds() + SETTLE)
+            if c.met { c.back = .Some(Back { since: seconds() }) }
+            c.met = true
+        }
         links.rig = true
     }
-    if links.rig && !c.links.rig { c.rest_at = .Some(seconds() + SETTLE) }
     c.links = links
     links
+}
+
+/// Sends a press's burst and what its song needs after it, in one write.
+priv fn Client.give(mut c: Client, events: Vec<router.Event>) needs { Alsa } fails { AlsaError } {
+    let all = events.clone()
+    for e in c.translator.after(events) { all.push(e.clone()) }
+    c.seq.send(c.output, all)?
+}
+
+/// Tells a rig that's back everything it knew before (`router.Translator.again`), once it's up.
+pub fn Client.again(mut c: Client) needs { Alsa } fails { AlsaError } {
+    c.back = .None
+    let all = c.translator.again()
+    c.seq.send(c.output, all)?
 }
 
 /// Handles one message, waiting up to 250 ms, or 4 ms while something glides, then moves the glides on.
@@ -68,7 +91,7 @@ pub fn Client.step(mut c: Client, stdin: bool = false) -> Vec<router.Burst> need
     match c.seq.receive(if c.translator.gliding() { 4 } else { 250 }, stdin)? {
         .Some(.Message(m)) => {
             let b = c.translator.translate(m, seconds())
-            c.seq.send(c.output, b.events)?
+            c.give(b.events)?
             out.push(b)
         }
         .Some(.Other(raw)) => {
@@ -94,8 +117,11 @@ pub fn Client.step(mut c: Client, stdin: bool = false) -> Vec<router.Burst> need
 
 /// Does what the screen asked. -> what was sent and what to say about it.
 pub fn Client.apply(mut c: Client, command: router.Command) -> router.Reply needs { Alsa, std.sys.Clock } fails { AlsaError } {
+    // `played` is what the rig got from someone else, or before this router: nothing goes after it
+    let presses = command is .Sound { .. } | .Press(_)
+    if command is .Send(events) { c.seq.send(c.output, events)? }
     let r = c.translator.apply(command, seconds())
-    c.seq.send(c.output, r.burst.events)?
+    if presses { c.give(r.burst.events)? } else { c.seq.send(c.output, r.burst.events)? }
     r
 }
 

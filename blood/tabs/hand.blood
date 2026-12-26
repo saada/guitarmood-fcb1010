@@ -1,0 +1,206 @@
+/// Where the hand goes: a string and fret per note, moving as little as it can. A port of `notes.py`'s
+/// `fingering`.
+namespace tabs
+
+const CHORD_GAP: f64 = 0.03
+const CHORD_MAX: u64 = 4
+const WIDE: i64 = 4
+const PREFER: f64 = 8.0 // what playing a note off the string it was asked on costs
+
+/// A string (0 the lowest) and a fret.
+@derive(Copy)
+priv struct Spot { string: u64, fret: i64 }
+
+@derive(std.Json)
+pub struct Fingered { string: u64, fret: i64 }
+
+/// Where the index finger may sit to fret a shape without moving, or none for open strings only.
+@derive(Copy)
+priv struct Reach { lo: i64, hi: i64 }
+
+priv struct Shape { spots: Vec<Spot>, cost: f64 }
+
+priv fn reach_of(shape: Vec<Spot>) -> Option<Reach> {
+    let least: i64 = 1000
+    let most: i64 = 0
+    for p in shape { if p.fret > 0 {
+        least = std.num.min(least, p.fret)
+        most = std.num.max(most, p.fret)
+    } }
+    if most == 0 { return .None }
+    .Some(Reach { lo: std.num.min(std.num.max(1, most - WIDE + 1), least), hi: least })
+}
+
+/// The index finger's new fret from `p`, moving as little as the shape needs.
+priv fn settle(p: Option<i64>, reach: Option<Reach>) -> Option<i64> {
+    let .Some(r) = reach else { return p }
+    if p is .Some(at) { .Some(std.num.min(std.num.max(at, r.lo), r.hi)) } else { .Some(std.num.max(r.lo, r.hi - 1)) }
+}
+
+/// A chord's own cost: its stretch, and a little for playing high up the neck.
+priv fn shape_cost(shape: Vec<Spot>) -> f64 {
+    let least: i64 = 1000
+    let most: i64 = 0
+    let sum: i64 = 0
+    let n: i64 = 0
+    for p in shape { if p.fret > 0 {
+        least = std.num.min(least, p.fret)
+        most = std.num.max(most, p.fret)
+        sum += p.fret
+        n += 1
+    } }
+    if n == 0 { return 0.0 }
+    let span = most - least
+    std.num.max(0, span - WIDE).to_f64() * 3.0 + 0.4 * span.to_f64() + 0.03 * (sum.to_f64() / n.to_f64())
+}
+
+/// The cheapest `keep`, equals in the order they came.
+priv fn cheapest(shapes: Vec<Shape>, keep: u64) -> Vec<Shape> {
+    let order: Vec<u64> = []
+    for i in 0..shapes.len() { order.push(i) }
+    order.sort_by { a, b => if shapes[a].cost != shapes[b].cost { by_value(shapes[a].cost, shapes[b].cost) } else { a.cmp(b) } }
+    let out: Vec<Shape> = []
+    for i in 0..std.num.min(keep, order.len()) { out.push(shapes[order[i]].clone()) }
+    out
+}
+
+/// Ways to fret one attack on strings of their own, cheapest first. A pinned note has the one place. `tuning` is low to high.
+priv fn shapes_for(midis: Vec<i64>, pins: Vec<Option<Spot>>, keep: u64, tuning: Vec<i64>) -> Vec<Shape> {
+    let out: Vec<Shape> = [Shape { spots: [], cost: 0.0 }]
+    for k in 0..midis.len() {
+        let places: Vec<Spot> = []
+        if pins[k] is .Some(p) { places.push(p) } else { for i in 0..tuning.len() {
+            let fret = midis[k] - tuning[i]
+            if fret >= 0 && fret <= FRETS { places.push(Spot { string: i, fret }) }
+        } }
+        let next: Vec<Shape> = []
+        for s in out { for place in places {
+            let free = true
+            for p in s.spots { free = free && p.string != place.string }
+            if !free { continue }
+            let spots = s.spots.clone()
+            spots.push(place)
+            let cost = shape_cost(spots)
+            next.push(Shape { spots, cost })
+        } }
+        if next.is_empty() { return [] }
+        out = cheapest(next, keep * 4)
+    }
+    cheapest(out, keep)
+}
+
+priv struct Grip { notes: Vec<u64>, shapes: Vec<Shape> }
+
+/// A string (1 the highest) and fret per note, or none for one out of range or past CHORD_MAX. `high_first` is the
+/// tuning; `prefer` is the string each note should stay on if it can.
+pub fn fingering(notes: Vec<Heard>, high_first: Vec<i64>, prefer: Vec<u64>) -> Vec<Option<Fingered>> {
+    pinned_fingering(notes, Vec.filled<Option<Fingered>>(notes.len(), .None), high_first, prefer)
+}
+
+/// `fingering` around the notes the owner placed by hand, which stay where `pins` has them.
+pub fn pinned_fingering(notes: Vec<Heard>, pins: Vec<Option<Fingered>>, high_first: Vec<i64>, prefer: Vec<u64>) -> Vec<Option<Fingered>> {
+    let out = Vec.filled<Option<Fingered>>(notes.len(), .None)
+    if notes.is_empty() { return out }
+    let tuning = high_first.clone()
+    tuning.reverse()
+    let n = tuning.len()
+    let grips: Vec<Grip> = []
+    for g in chords(notes) {
+        // the pinned and then the loudest few, low to high; notes of one pitch in the order Python's set gives them
+        let loud: Vec<u64> = g.clone()
+        let rank: Map<u64, u64> = Map.new()
+        for i in 0..g.len() { rank.insert(g[i], i) }
+        loud.sort_by { a, b => if pins[a].is_some() != pins[b].is_some() { if pins[a].is_some() { .Less } else { .Greater } } else if notes[a].amp != notes[b].amp { by_value(notes[b].amp, notes[a].amp) } else { (rank.lookup(a) ?? 0).cmp(rank.lookup(b) ?? 0) } }
+        if loud.len() > CHORD_MAX { loud.truncate(CHORD_MAX) }
+        let ids: Vec<i64> = []
+        for i in loud { ids.push(i.to_i64()) }
+        let set = python_set(ids)
+        let low: Vec<u64> = []
+        for i in 0..set.len() { low.push(i) }
+        low.sort_by { a, b =>
+            let x = notes[set[a].to_u64()].midi
+            let y = notes[set[b].to_u64()].midi
+            if x != y { x.cmp(y) } else { a.cmp(b) }
+        }
+        let kept: Vec<u64> = []
+        for i in low { kept.push(set[i].to_u64()) }
+        let shapes: Vec<Shape> = []
+        loop {
+            if kept.is_empty() {
+                shapes = [Shape { spots: [], cost: 0.0 }]
+                break
+            }
+            let midis: Vec<i64> = []
+            let places: Vec<Option<Spot>> = []
+            for i in kept {
+                midis.push(notes[i].midi)
+                places.push(if pins[i] is .Some(p) { .Some(Spot { string: n - p.string, fret: p.fret }) } else { .None })
+            }
+            shapes = shapes_for(midis, places, if prefer.is_empty() { 24 } else { 48 }, tuning)
+            if !shapes.is_empty() { break }
+            // unplayable together: drop the quietest, a pinned one last
+            let quiet: u64 = 0
+            for i in 1..kept.len() {
+                let a = pins[kept[i]].is_some()
+                let b = pins[kept[quiet]].is_some()
+                if !a && b || a == b && notes[kept[i]].amp < notes[kept[quiet]].amp { quiet = i }
+            }
+            let rest: Vec<u64> = []
+            for i in 0..kept.len() { if i != quiet { rest.push(kept[i]) } }
+            kept = rest
+        }
+        if !prefer.is_empty() { for s in mut shapes {
+            let off = 0.0
+            for i in 0..kept.len() { if prefer[kept[i]] != 0 && n - s.spots[i].string != prefer[kept[i]] { off += PREFER } }
+            s.cost += off
+        } }
+        grips.push(Grip { notes: kept, shapes })
+    }
+
+    // Viterbi over the shapes, where moving the hand costs its frets and a little more
+    let cost: Vec<f64> = []
+    let hands: Vec<Option<i64>> = []
+    let back: Vec<Vec<u64>> = []
+    for s in grips[0].shapes {
+        cost.push(s.cost)
+        hands.push(settle(.None, reach_of(s.spots)))
+    }
+    for k in 1..grips.len() {
+        let next: Vec<f64> = []
+        let from: Vec<u64> = []
+        let at: Vec<Option<i64>> = []
+        for s in grips[k].shapes {
+            let reach = reach_of(s.spots)
+            let best = std.f64.INFINITY
+            let arg: u64 = 0
+            let hand: Option<i64> = .None
+            for j in 0..cost.len() {
+                let p = settle(hands[j], reach)
+                let moved = if p is .Some(a) && hands[j] is .Some(b) { (a - b).abs().to_f64() } else { 0.0 }
+                let v = cost[j] + moved + (if moved > 0.0 { 1.0 } else { 0.0 })
+                if v < best {
+                    best = v
+                    arg = j
+                    hand = p
+                }
+            }
+            next.push(best + s.cost)
+            from.push(arg)
+            at.push(hand)
+        }
+        cost = next
+        hands = at
+        back.push(move from)
+    }
+    let j: u64 = 0
+    for i in 1..cost.len() { if cost[i] < cost[j] { j = i } }
+    for r in 0..grips.len() {
+        let k = grips.len() - 1 - r
+        for i in 0..grips[k].notes.len() {
+            let spot = grips[k].shapes[j].spots[i]
+            out[grips[k].notes[i]] = .Some(Fingered { string: n - spot.string, fret: spot.fret })
+        }
+        if k > 0 { j = back[k - 1][j] }
+    }
+    out
+}

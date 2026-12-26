@@ -1,0 +1,106 @@
+/// A guitar's fingerprint and what a listening found, as `guitar_match.py` writes them: the files in rigs/guitars and the saved folder,
+/// and the results a profile keeps.
+namespace rigapp.match_
+
+priv fn count(n: u64) -> pyjson.Json { pyjson.Json.of_digits("$n") }
+priv fn level(x: Option<f64>) -> pyjson.Json { if x is .Some(v) { pyjson.Json.of_float(v) } else { pyjson.Json.of_null() } }
+priv fn list<T>(items: Vec<T>, each: fn(T) -> pyjson.Json) -> pyjson.Json { pyjson.Json.of_list([each(x) for x in items]) }
+priv fn words(items: Vec<str>) -> pyjson.Json { list(items, { x => pyjson.Json.of_text(x) }) }
+priv fn number(j: pyjson.Json) -> Option<f64> { if j.is_null() { .None } else { .Some(j.as_f64()) } }
+
+pub fn read_print(j: pyjson.Json) -> Fingerprint {
+    let notes: Vec<Note> = []
+    for m in j.at("notes").members() {
+        let v = m.value.clone()
+        notes.push(Note {
+            name: m.key.clone(), midi: v.at("midi").as_f64().to_i64(), frames: v.at("frames").as_f64().to_u64(), attacks: v.at("attacks").as_f64().to_u64()
+            attack_db: number(v.at("attack_db")), h: [number(x) for x in v.at("h").items()], n: [x.as_f64().to_u64() for x in v.at("n").items()]
+        })
+    }
+    Fingerprint {
+        seconds: j.at("seconds").as_f64(), live_seconds: j.at("live_seconds").as_f64(), pitched_frames: j.at("pitched_frames").as_f64().to_u64()
+        register_frames: [x.as_f64().to_u64() for x in j.at("register_frames").items()], notes, ltas: [x.as_f64() for x in j.at("ltas").items()]
+        attacks: j.at("attacks").as_f64().to_u64(), attack_db: number(j.at("attack_db")), attack_spread_db: number(j.at("attack_spread_db"))
+        loud_db: j.at("loud_db").as_f64(), peak_dbfs: j.at("peak_dbfs").as_f64()
+    }
+}
+
+pub fn print_json(f: Fingerprint) -> pyjson.Json {
+    let notes = pyjson.Json.of_object()
+    for n in f.notes {
+        let v = pyjson.Json.of_object()
+        v.put("midi", pyjson.Json.of_digits("${n.midi}"))
+        v.put("frames", count(n.frames))
+        v.put("attacks", count(n.attacks))
+        v.put("attack_db", level(n.attack_db))
+        v.put("h", list(n.h, { x => level(x) }))
+        v.put("n", list(n.n, { x => count(x) }))
+        notes.put(n.name, v)
+    }
+    let j = pyjson.Json.of_object()
+    j.put("version", count(2))
+    j.put("rate", count(48000))
+    j.put("seconds", pyjson.Json.of_float(f.seconds))
+    j.put("live_seconds", pyjson.Json.of_float(f.live_seconds))
+    j.put("pitched_frames", count(f.pitched_frames))
+    j.put("register_frames", list(f.register_frames, { x => count(x) }))
+    j.put("notes", notes)
+    j.put("ltas", list(f.ltas, { x => pyjson.Json.of_float(x) }))
+    j.put("attacks", count(f.attacks))
+    j.put("attack_db", level(f.attack_db))
+    j.put("attack_spread_db", level(f.attack_spread_db))
+    j.put("loud_db", pyjson.Json.of_float(f.loud_db))
+    j.put("peak_dbfs", pyjson.Json.of_float(f.peak_dbfs))
+    j
+}
+
+priv fn match_json(m: pedal.Match) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    j.put("gain_db", pyjson.Json.of_float(m.gain_db))
+    j.put("eq_db", list(m.eq_db, { x => pyjson.Json.of_float(x) }))
+    j
+}
+
+/// What the GUITARS page shows of a calibration and `rigapp.calibrate.with_match` keeps. `at` is the local time, 2026-01-31T09:05:07.
+pub fn calibrated_json(c: Calibrated, new: Fingerprint, guitar: str, at: str) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    j.put("level_db", pyjson.Json.of_float(c.level.level_db))
+    j.put("level_notes", count(c.level.level_notes))
+    j.put("seconds", pyjson.Json.of_float(new.live_seconds))
+    j.put("attacks", count(new.attacks))
+    j.put("pitched_frames", count(new.pitched_frames))
+    j.put("at", pyjson.Json.of_text(at))
+    j.put("warnings", words(c.warnings))
+    j.put("quality", pyjson.Json.of_text(c.quality))
+    let matches = pyjson.Json.of_object()
+    matches.put("level", match_json(c.match_))
+    let tone = pyjson.Json.of_null()
+    if c.tone is .Some(t) {
+        if t.match_ is .Some(m) { matches.put("tone", match_json(m)) }
+        tone = pyjson.Json.of_object()
+        tone.put("measured_db", list(t.compared.measured_db, { x => level(x) }))
+        tone.put("residual_db", level(t.compared.residual_db))
+        tone.put("notes_shared", words(t.compared.notes_shared))
+        tone.put("note_pairs", count(t.compared.note_pairs))
+        tone.put("quality", pyjson.Json.of_text(t.compared.quality))
+    }
+    j.put("matches", matches)
+    j.put("tone", tone)
+    j.put("guitar", pyjson.Json.of_text(guitar))
+    j.put("peak_dbfs", pyjson.Json.of_float(new.peak_dbfs))
+    j
+}
+
+pub fn noise_json(n: Noise, guitar: str, at: str) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    j.put("floor_db", pyjson.Json.of_float(n.floor_db))
+    j.put("threshold_db", pyjson.Json.of_float(n.threshold_db))
+    j.put("quiet_db", pyjson.Json.of_float(n.quiet_db))
+    j.put("max_db", pyjson.Json.of_float(n.max_db))
+    j.put("seconds", pyjson.Json.of_float(n.seconds))
+    j.put("ok", pyjson.Json.of_bool(n.warning.is_empty()))
+    j.put("warning", pyjson.Json.of_text(n.warning))
+    j.put("guitar", pyjson.Json.of_text(guitar))
+    j.put("at", pyjson.Json.of_text(at))
+    j
+}

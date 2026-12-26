@@ -1,0 +1,330 @@
+/// The tab itself, drawn like Guitar Pro's: thin strings with the frets on them, bar numbers over them and the rhythm under them.
+namespace screens.songs
+
+priv const FULL: ui.Box = ui.Box { w: .Fill, h: .Fill }
+
+/// The note under a place on a line of bars, else the string and the time there. Outside the staff, none.
+pub enum Hit { Note { id: str }, Empty { t: f64, string: i64 } }
+pub fn Notes.under(s: Notes, l: Line, x: f64, y: f64) -> Option<Hit> {
+    let .Some(k) = l.size.string_at(y) else { return .None }
+    let string = k + l.first
+    let near = std.f64.max(drawing.MIN_TOUCH / 2.0 + 4.0, l.size.fret * 0.8)
+    let best: Option<Hit> = .None
+    for j in 0..l.at.x.len() {
+        let b = l.bars[j]
+        let sh = l.places[j]
+        for beat in b.beats { for n in beat.notes {
+            let d = (l.at.x[j] + sh.at(beat.x) - x).abs()
+            if n.s == string && d < near {
+                near = d
+                best = .Some(.Note { id: n.id.clone() })
+            }
+        } }
+    }
+    if best.is_some() { return best }
+    for j in 0..l.at.x.len() { if x >= l.at.x[j] && x < l.at.x[j] + l.at.w[j] { return .Some(.Empty { t: l.places[j].t_of(x - l.at.x[j]), string }) } }
+    .None
+}
+
+/// Every line of bars; while it plays, the line being played comes first, so it stays in sight.
+pub fn Notes.tab(s: Notes, t: drawing.Theme, w: f64, mut v: ui.View<NotesMsg>) {
+    let lines = s.lines(t, w)
+    let from: u64 = 0
+    if s.playing().is_some() { for i in 0..lines.len() { if lines[i].bars[0].t0 <= s.s.position + 0.001 { from = i } } }
+    for i in from..lines.len() {
+        let l = lines[i]
+        v.stack_at("line", i, ui.Box { w: kit.pt(w), h: kit.pt(l.size.high) }) { mut v =>
+            s.staff(t, l, mut v)
+            s.curves(t, l, mut v)
+            kit.place(mut v, "hit", kit.at(0.0, l.size.head, w, l.size.high - l.size.head), false) { mut v =>
+                let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(kit.color(t.c.bright)), radius: t.ui.radius_s.to_f32() })
+                v.stack("area", ui.Box { w: .Fill, h: .Fill, style: none }) { mut v =>
+                    v.on_click(s.first_on(l))
+                    v.describe(0u8, "Bars ${l.bars[0].n} to ${l.bars[l.bars.len() - 1].n}: pick a note")
+                    v.on_drag { ev =>
+                        if !(ev.kind is .Start) { return .None }
+                        match s.under(l, (ev.x - ev.rect.x).to_f64(), (ev.y - ev.rect.y).to_f64() + l.size.head) {
+                            .Some(.Note { id }) => .Some(.Pick { id: id.clone() }),
+                            .Some(.Empty { t, string }) => .Some(.Spot { t, string }),
+                            .None => .None,
+                        }
+                    }
+                }
+            }
+            s.heads(t, l, mut v)
+        }
+    }
+}
+/// What Enter picks on a line: its first note.
+priv fn Notes.first_on(s: Notes, l: Line) -> NotesMsg {
+    for j in 0..l.at.x.len() { for b in l.bars[j].beats { for n in b.notes { return .Pick { id: n.id.clone() } } } }
+    .Settle
+}
+
+/// Over each bar: its number, which loops the bar, and a tick once it's checked by ear.
+priv fn Notes.heads(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg>) {
+    let .Some(x) = s.s.view.clone() else { return }
+    for j in 0..l.at.x.len() {
+        let b = l.bars[j]
+        if b.cb < 0 || l.more[j] { continue }
+        let looped = if x.loop_bars is .Some(p) { b.cb >= p.first && b.cb <= p.last } else { false }
+        kit.place(mut v, "head$j", kit.at(l.at.x[j] + 1.0, 0.0, l.at.w[j] - 2.0, l.size.head), false) { mut v =>
+            v.row("in", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32(), align: .Center }) { mut v =>
+                kit.button(mut v, t, "number", "${b.n}", kit.Btn { small: true, on: looped, tone: if looped { .Info } else { .Calm } }, tell(.TapBar(b.cb)))
+                if b.cb.to_u64() < x.verified.len() && x.verified[b.cb.to_u64()] { kit.mark(mut v, t, "checked", .Good, t.ui.label) }
+                if s.weak(b.cb) is .Some(k) && l.at.w[j] > 150.0 { kit.word(mut v, t, "weak", "Weak ${k.rank}", .Label, if k.level > 1 { t.c.red } else { t.c.yellow }, true) }
+            }
+        }
+    }
+}
+
+/// What's laid over a note, by `learning.drawn`.
+pub fn Notes.over(s: Notes, n: tabs.DrawnNote, b: tabs.DrawnBeat) -> learning.drawn.Marked { if s.sheet is .Some(x) { x.mark_of(n, b) } else { learning.drawn.Marked { t: b.t } } }
+/// A mark's color, and its letter for eyes that can't tell the colors apart.
+pub fn letter_of(m: learning.pass_marks.Mark) -> str { match m { .Hit => "", .Early => "E", .Late => "L", .Wrong => "W", .Missed => "M" } }
+pub fn mark_look(m: learning.pass_marks.Mark, c: drawing.Palette) -> (drawing.Rgba, str) {
+    (match m { .Hit => c.green, .Early => c.cyan, .Late => c.yellow, .Wrong => c.magenta, .Missed => c.red }, letter_of(m))
+}
+pub fn Notes.weak(s: Notes, cb: i64) -> Option<learning.drawn.WeakBar> {
+    if s.sheet is .Some(x) { for w in x.weak { if w.bar == cb { return .Some(w) } } }
+    .None
+}
+
+priv fn Notes.plays(s: Notes, b: tabs.DrawnBar) -> bool { s.s.position >= b.t0 - 0.001 && s.s.position < b.t1 }
+
+/// What the last pass says of a beat. It hears one stroke and its strongest pitch, never each string (coach.py), so a chord has one mark.
+pub struct BeatMark { chord: bool, look: Option<learning.pass_marks.Mark>, letter: str, top: i64, foot: i64, wide: f64, small: bool }
+pub fn BeatMark.half(m: BeatMark, z: drawing.TabSize) -> f64 { m.wide * (if m.small { std.f64.max(drawing.MIN_FONT, drawing.round(z.fret * 0.72)) } else { z.fret }) / 2.0 + 2.0 }
+pub fn Notes.mark_on(s: Notes, b: tabs.DrawnBeat) -> BeatMark {
+    let out = BeatMark { chord: b.notes.len() > 1, look: .None, letter: "", top: 0, foot: 0, wide: 0.0, small: b.grace || b.voice != 1 }
+    let missed = false
+    let newest: Option<learning.pass_marks.Mark> = .None
+    for n in b.notes {
+        if out.top == 0 || n.s < out.top { out.top = n.s }
+        out.foot = std.num.max(out.foot, n.s)
+        out.wide = std.f64.max(out.wide, kit.ink_width(s.shown(n), 1.0))
+        let on = s.over(n, b)
+        missed = missed || on.missed
+        if newest.is_none() && !on.marks.is_empty() { newest = on.marks[0] }
+    }
+    out.look = if newest is .Some(_) { newest } else if missed { .Some(.Missed) } else { .None }
+    if out.look is .Some(m) { out.letter = letter_of(m) }
+    out
+}
+
+/// The straight parts, then the numbers and the words.
+priv fn Notes.staff(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg>) {
+    let c = t.c
+    let z = l.size
+    let string = c.quiet.alpha(0.55).on(c.background)
+    let stem = c.light
+    let tall = z.bottom - z.top + z.line
+    let thick = thick(t)
+    let loops: Option<learning.progress.LoopBars> = if s.s.view is .Some(x) { x.loop_bars } else { .None }
+    for j in 0..l.at.x.len() {
+        let b = l.bars[j]
+        let looped = if loops is .Some(p) { b.cb >= p.first && b.cb <= p.last } else { false }
+        let back = if looped { c.accent.alpha(0.12).on(c.background) } else if s.plays(b) { c.green.alpha(0.08).on(c.background) } else { c.background }
+        if looped || s.plays(b) { kit.fill(mut v, kit.at(l.at.x[j], z.head, l.at.w[j], z.stem_top + z.stem - z.head), back) }
+    }
+    for k in 0..z.strings.to_i64() { kit.fill(mut v, kit.at(z.label, z.string(k), l.at.end - z.label, z.line), string) }
+    kit.fill(mut v, kit.at(l.at.end - z.line, z.top, z.line, tall), c.quiet)
+    for j in 0..l.at.x.len() {
+        let b = l.bars[j]
+        let x0 = l.at.x[j]
+        let px = l.at.w[j]
+        let sh = l.places[j]
+        let unit = z.cell
+        if !l.more[j] { kit.fill(mut v, kit.at(x0, z.top, z.line, tall), c.quiet) }
+        if b.open {
+            kit.fill(mut v, kit.at(x0, z.top, thick, tall), stem)
+            kit.fill(mut v, kit.at(x0 + thick * 1.8, z.top, z.line, tall), stem)
+            dots(mut v, z, x0 + thick * 2.6, stem)
+        }
+        if b.close > 0 {
+            kit.fill(mut v, kit.at(x0 + px - thick, z.top, thick, tall), stem)
+            kit.fill(mut v, kit.at(x0 + px - thick * 1.8, z.top, z.line, tall), stem)
+            dots(mut v, z, x0 + px - thick * 3.8, stem)
+        }
+        if !b.alt.is_empty() { kit.fill(mut v, kit.at(x0, z.head, px - t.ui.gap_s, z.line), stem) }
+        for i in 0..b.beats.len() {
+            let beat = b.beats[i]
+            let x = x0 + sh.at(beat.x)
+            let next = if i + 1 < b.beats.len() { x0 + sh.at(b.beats[i + 1].x) } else { x0 + px }
+            if beat.voice == 1 && beat.rest && beat.value <= 2 {
+                // a whole rest hangs from its line, a half rest sits on it
+                let y = z.string(z.strings.to_i64() / 2)
+                kit.fill(mut v, kit.at(x - z.fret * 0.35, if beat.value == 1 { y } else { y - z.fret * 0.3 }, z.fret * 0.7, z.fret * 0.3), stem)
+            }
+            if beat.voice == 1 && !beat.rest && beat.value >= 2 {
+                let top = if beat.value == 2 { z.stem_top + z.stem / 2.0 } else { z.stem_top }
+                let foot = z.stem_top + z.stem
+                kit.fill(mut v, kit.at(x - z.line / 2.0, top, std.f64.max(z.line, drawing.round(z.beam * 0.5)), foot - top), stem)
+                for k in 0..beat.dots { kit.fill(mut v, kit.at(x + t.ui.gap_xs + k.to_f64() * z.beam * 2.0, foot - z.stem * 0.55, z.beam * 1.3, z.beam * 1.3), stem, z.beam * 0.65) }
+                for k in 1..=beat.nb {
+                    let y = foot - z.beam - (k - 1).to_f64() * z.beam * 1.9
+                    let stub = drawing.round(unit * 0.45)
+                    match drawing.beam_at(k, beat.nb, beat.bl, beat.br) {
+                        .Join => kit.fill(mut v, kit.at(x, y, next - x, z.beam), stem),
+                        .Left => kit.fill(mut v, kit.at(x - stub, y, stub, z.beam), stem),
+                        .Right => kit.fill(mut v, kit.at(x, y, stub, z.beam), stem),
+                        .Flag => {},
+                        .None => {},
+                    }
+                }
+            }
+            let m = s.mark_on(beat)
+            if m.chord && m.look is .Some(k) {
+                // a pass hears a chord as one stroke, so one mark stands beside all of it
+                let (hi, lo) = (m.top - l.first, m.foot - l.first)
+                kit.fill(mut v, kit.at(x - m.half(z) - CHORD_BAR + 2.0, z.string(hi) - z.fret * 0.45, 3.0, z.string(lo) - z.string(hi) + z.fret * 0.9), mark_look(k, c).0, 1.5)
+            }
+            for n in beat.notes {
+                let k = n.s - l.first
+                if k < 0 || k >= z.strings.to_i64() { continue }
+                let old = if m.chord && n.s != m.foot { [] } else { s.over(n, beat).marks }
+                let dot = std.f64.max(3.0, drawing.round(z.fret * 0.16))
+                for i in 1..old.len() {
+                    if old[i] is .Some(m) {
+                        let hue = mark_look(m, c).0
+                        kit.fill(mut v, kit.at(x + ((i - 1).to_f64() - (old.len() - 1).to_f64() / 2.0) * dot * 1.6, z.string(k) + z.fret * 0.54, dot, dot), hue.alpha(if i == 1 { 0.9 } else { 0.5 }).on(c.background), dot / 2.0)
+                    }
+                }
+                // the string stops at the number, and the picked one has an edge
+                let wide = kit.ink_width(s.shown(n), s.digit_px(z, beat)) + 4.0
+                let r = kit.at(x - wide / 2.0, z.string(k) - z.fret * 0.52, wide, z.fret * 1.04)
+                let looped = if loops is .Some(p) { b.cb >= p.first && b.cb <= p.last } else { false }
+                let back = if looped { c.accent.alpha(0.12).on(c.background) } else if s.plays(b) { c.green.alpha(0.08).on(c.background) } else { c.background }
+                if n.id == s.picked { kit.framed(mut v, r, c.accent.alpha(0.30).on(c.background), t.ui.radius_s, 2.0, c.bright) } else { kit.fill(mut v, r, back, 0.0) }
+            }
+        }
+        if s.spot is .Some(p) && p.0 >= b.t0 && p.0 < b.t1 {
+            let k = p.1 - l.first
+            kit.framed(mut v, kit.at(x0 + sh.x_of(p.0) - z.fret * 0.5, z.string(k) - z.fret * 0.52, z.fret, z.fret * 1.04), c.accent.alpha(0.30).on(c.background), t.ui.radius_s, 2.0, c.bright)
+        }
+        if s.plays(b) { kit.fill(mut v, kit.at(x0 + sh.x_of(s.s.position), z.head, std.f64.max(2.0, z.line * 2.0), z.stem_top + z.stem - z.head), c.green) }
+    }
+    for w in l.words {
+        // palm mute and let ring: dashes on to where they stop
+        let at = w.x + kit.ink_width(w.text, z.small) + t.ui.gap_xs
+        while at + t.ui.gap_xs < w.end {
+            kit.fill(mut v, kit.at(at, z.row_y(w.row) + z.lane / 2.0, t.ui.gap_xs, z.line), stem)
+            at += 2.0 * t.ui.gap_xs
+        }
+    }
+    // words
+    for k in 0..s.names.len() { kit.text(mut v, s.names[k], kit.at(0.0, z.string(k.to_i64()) - z.gap / 2.0, z.label - t.ui.gap_s, z.gap), kit.Ink { px: std.f64.max(drawing.MIN_FONT, drawing.round(z.fret * 0.62)), color: c.quiet, bold: true, align: .Right }) }
+    let small = kit.Ink { px: z.small, color: c.light, bold: true }
+    for w in l.words { kit.text(mut v, w.text, kit.at(w.x, z.row_y(w.row), w.end - w.x + z.small, z.lane), small) }
+    for j in 0..l.at.x.len() {
+        let b = l.bars[j]
+        let x0 = l.at.x[j]
+        let px = l.at.w[j]
+        let sh = l.places[j]
+        if b.ts_shown && b.ts.len() == 2 {
+            let mid = (z.top + z.bottom) / 2.0
+            let big = sign_px(z)
+            for k in 0..2u64 { kit.text(mut v, "${b.ts[k]}", kit.at(x0 + sign_x(t, z, b), mid + (if k == 0 { -big } else { 0.0 }), sign_wide(z, b), big), kit.Ink { px: big, color: c.bright, bold: true, align: .Center }) }
+        }
+        let words = names_of(b)
+        if words != "" { kit.text(mut v, words, kit.at(x0 + t.ui.gap_xs, z.head, px, z.lane), kit.Ink { px: drawing.fit_px(kit.chars(words), px - 2.0 * t.ui.gap_xs, z.lane, z.small, 8.0, kit.ADVANCE, kit.LINE), color: if b.marker != "" { c.accent } else { c.light }, bold: true }) }
+        for i in 0..b.beats.len() {
+            let beat = b.beats[i]
+            let x = x0 + sh.at(beat.x)
+            let next = if i + 1 < b.beats.len() { x0 + sh.at(b.beats[i + 1].x) } else { x0 + px }
+            let m = s.mark_on(beat)
+            if beat.voice == 1 && beat.tg > 0 { kit.text(mut v, "${beat.tg}", kit.at(x, z.stem_top + z.stem, x0 + sh.at(beat.tgx) - x, z.small * 1.4), kit.Ink { align: .Center, ..small }) }
+            for n in beat.notes {
+                let k = n.s - l.first
+                if k < 0 || k >= z.strings.to_i64() { continue }
+                let label = s.shown(n)
+                let size = s.digit_px(z, beat)
+                let wide = kit.ink_width(label, size)
+                let on = s.over(n, beat)
+                let hue = if !m.chord && m.look is .Some(q) { mark_look(q, c).0 } else { c.bright }
+                kit.text(mut v, label, kit.at(x - wide / 2.0 - 1.0, z.string(k) - z.gap / 2.0, wide + 2.0, z.gap), kit.Ink { px: size, color: hue, bold: true, align: .Center })
+                if m.letter != "" && n.s == m.top { kit.text(mut v, m.letter, kit.at(x + m.half(z) + 1.0, z.string(k) - z.gap * 0.75, z.small, z.gap), kit.Ink { px: drawing.MIN_FONT, color: if m.look is .Some(q) { mark_look(q, c).0 } else { c.bright }, bold: true }) }
+                if on.edited || on.added { kit.text(mut v, "‾", kit.at(x - wide / 2.0, z.string(k) + z.fret * 0.45, wide, z.fret), kit.Ink { px: size, color: c.accent, align: .Center }) }
+            }
+        }
+    }
+}
+/// A fret's number, or what's typed so far on the picked note.
+pub fn Notes.shown(s: Notes, n: tabs.DrawnNote) -> str { if n.id == s.picked && s.typed != "" { "${s.typed}_" } else { n.lbl.clone() } }
+pub fn Notes.digit_px(_s: Notes, z: drawing.TabSize, b: tabs.DrawnBeat) -> f64 { if b.grace || b.voice != 1 { std.f64.max(drawing.MIN_FONT, drawing.round(z.fret * 0.72)) } else { z.fret } }
+
+priv fn dots(mut v: ui.View<NotesMsg>, z: drawing.TabSize, x: f64, c: drawing.Rgba) {
+    let n = std.f64.max(4.0, z.beam * 1.6)
+    let mid = (z.top + z.bottom) / 2.0
+    for k in [-0.5f64, 0.5] { kit.fill(mut v, kit.at(x, mid + k * z.gap * 2.0 - n / 2.0, n, n), c, n / 2.0) }
+}
+
+/// What isn't straight: flags, short rests, hammers and pulls, slides and bends. One picture a bar.
+priv fn Notes.curves(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg>) {
+    let z = l.size
+    let ink = kit.color(t.c.light)
+    let soft = kit.color(t.c.quiet)
+    for j in 0..l.at.x.len() {
+        let b = l.bars[j]
+        let px = l.at.w[j]
+        let sh = l.places[j]
+        kit.place(mut v, "curves$j", kit.at(l.at.x[j], 0.0, px, z.high), false) { mut v =>
+            v.canvas("in", ui.Size { w: px.to_f32(), h: z.high.to_f32() }) { mut g, _t =>
+                let pen = ui.canvas.StrokeStyle { width: std.f64.max(1.5, z.beam * 0.6).to_f32(), ink }
+                for q in s.strokes(t, l, j) {
+                    if q.slur { g.quad_bezier(pt(q.x0, q.y0), pt((q.x0 + q.x1) / 2.0, (q.y0 + q.y1) / 2.0 - q.lift), pt(q.x1, q.y1), ui.canvas.StrokeStyle { width: 1.5, ink: soft }) } else { g.line(pt(q.x0, q.y0), pt(q.x1, q.y1), pen) }
+                }
+                for i in 0..b.beats.len() {
+                    let beat = b.beats[i]
+                    let x = sh.at(beat.x)
+                    let unit = z.cell
+                    if beat.voice == 1 && beat.rest && beat.value >= 4 { rest(mut g, x, (z.top + z.bottom) / 2.0, z.fret, beat.value, pen) }
+                    if beat.voice == 1 && !beat.rest && beat.value >= 2 {
+                        for k in 1..=beat.nb { if drawing.beam_at(k, beat.nb, beat.bl, beat.br) == .Flag {
+                            let y = z.stem_top + z.stem - (k - 1).to_f64() * z.beam * 2.2
+                            g.quad_bezier(pt(x, y), pt(x + z.fret * 0.45, y - z.fret * 0.1), pt(x + z.fret * 0.45, y - z.fret * 0.55), pen)
+                        } }
+                    }
+                    for n in beat.notes {
+                        let k = n.s - l.first
+                        if k < 0 || k >= z.strings.to_i64() { continue }
+                        let y = z.string(k)
+                        let half = kit.ink_width(n.lbl, z.fret) / 2.0 + 2.0
+                        if n.bend > 0.0 {
+                            let top = z.row_y(0) + z.lane
+                            let a = x + s.bend_at(z, beat, n)
+                            g.quad_bezier(pt(x + half, y), pt(a, y), pt(a, top + 3.0), pen)
+                            g.line(pt(a, top), pt(a - 3.5, top + 5.0), pen)
+                            g.line(pt(a, top), pt(a + 3.5, top + 5.0), pen)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+priv fn pt(x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32(), y.to_f32()) }
+
+/// A quarter's rest is a zigzag; shorter ones lean, with a hook for each halving.
+priv fn rest(mut g: ui.canvas.Ctx, x: f64, y: f64, n: f64, value: i64, pen: ui.canvas.StrokeStyle) {
+    if value == 4 {
+        g.line(pt(x - n * 0.12, y - n * 0.6), pt(x + n * 0.18, y - n * 0.22), pen)
+        g.line(pt(x + n * 0.18, y - n * 0.22), pt(x - n * 0.12, y + n * 0.05), pen)
+        g.line(pt(x - n * 0.12, y + n * 0.05), pt(x + n * 0.2, y + n * 0.38), pen)
+        g.quad_bezier(pt(x + n * 0.2, y + n * 0.38), pt(x - n * 0.3, y + n * 0.25), pt(x + n * 0.02, y + n * 0.66), pen)
+        return
+    }
+    let hooks: i64 = 0
+    let v = value
+    while v > 4 {
+        hooks += 1
+        v /= 2
+    }
+    let high = n * (0.5 + 0.18 * hooks.to_f64())
+    g.line(pt(x + n * 0.22, y - high / 2.0), pt(x - n * 0.02, y + high / 2.0 + n * 0.2), pen)
+    for k in 0..hooks {
+        let top = y - high / 2.0 + k.to_f64() * n * 0.28
+        let right = x + n * (0.22 - 0.07 * k.to_f64())
+        g.quad_bezier(pt(right, top), pt(right - n * 0.12, top + n * 0.18), pt(right - n * 0.36, top + n * 0.05), pen)
+    }
+}

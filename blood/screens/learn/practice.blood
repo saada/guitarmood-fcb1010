@@ -1,0 +1,299 @@
+/// Practice (LearnStage.qml and ShortsPanel.qml): while the loop runs, the speed and the last score in stage type and little else;
+/// stopped, what to set up. Its numbers are `learning.coach`'s and `applogic.state.learn_view`'s.
+/// Not here: the metronome's sound.
+namespace screens.learn
+
+pub enum PracticeMsg { Do(Ask), Bar { i: u64 }, Explain }
+
+pub struct Section { id: str, name: str }
+
+pub struct Practice {
+    coach: learning.coach.Coach
+    view: applogic.state.LearnView
+    playing: bool = false
+    sections: Vec<Section> = []
+    /// Today's plan's step and its time left, "" without one.
+    plan: str = ""
+    /// The first bar of a loop being picked.
+    from: Option<u64> = .None
+    explain: bool = false
+    /// `learning.panel.mixer`'s, once the app has looked for the stems.
+    mixer: Option<learning.panel.Mixer> = .None
+    /// "Hear it, then play": whose turn the pass going round is.
+    turn: Option<learning.player.Turn> = .None
+    /// The beat is being looked for.
+    finding: bool = false
+}
+
+/// The stage's numbers from the coaching and the plan. `said` is the last thing Practice said.
+pub fn view_of(c: learning.coach.Coach, plan: Option<learning.today.Status>, said: str) -> applogic.state.LearnView {
+    let s = applogic.state.Shorts { name: c.name.clone(), hear: c.hear.clone(), text: said.clone(), speed: c.speed, bars: c.bars.len(), trainer: c.trainer }
+    if c.loop_bars is .Some(l) { s.loop_bars = .Some([l.first, l.last]) }
+    for b in c.weak { if b.bar >= 0 { s.weak.push(applogic.state.WeakBar { bar: b.bar.to_u64(), miss: b.miss, ready: b.ready }) } }
+    for p in c.passes {
+        let q = applogic.state.Pass { clean: p.clean, speed: p.speed, score: p.score, best: p.best.clone() }
+        if p.loop_bars is .Some(l) { q.loop_bars = .Some([l.first, l.last]) }
+        for b in p.bars { q.bars.push(applogic.state.BarHit { hit: b }) }
+        s.passes.push(move q)
+    }
+    if plan is .Some(p) {
+        s.plan = p.state.clone()
+        s.step = if p.step is .Some(i) { i.to_i64() } else { 0 }
+        for x in p.plan.steps { s.steps.push(applogic.state.PlanStep { title: x.title.clone(), mock: x.mock }) }
+        s.counting = p.counting
+    }
+    applogic.state.learn_view(s)
+}
+
+pub fn Practice.new(move coach: learning.coach.Coach, plan: Option<learning.today.Status>, now: f64, said: str) -> Practice {
+    let view = view_of(coach, plan, said)
+    let line = if plan is .Some(p) { plan_line(view, p, now) } else { "" }
+    Practice { coach: move coach, view: view, plan: line }
+}
+
+/// "Step 2 of 5: Slow and clean, 3:20 left", while a plan is on.
+pub fn plan_line(v: applogic.state.LearnView, p: learning.today.Status, now: f64) -> str {
+    if v.plan != "running" && v.plan != "paused" { return "" }
+    let left = left_words(p, now)
+    "Step ${v.step_no} of ${v.steps}: ${if v.plan == "paused" { "paused" } else { say(v.step.replace("● REC · ", "")) }}${if left == "" { "" } else { ", ${left.lower()}" }}"
+}
+
+/// A bar, tapped twice, makes a loop: the first tap picks its start, the second its end.
+pub fn Practice.on(mut s: Practice, move m: PracticeMsg) -> Vec<Ask> {
+    match move m {
+        .Do(a) => {
+            if a is .Whole || a is .Drill { s.from = .None }
+            return [move a]
+        },
+        .Explain => s.explain = !s.explain,
+        .Bar { i } => {
+            let .Some(a) = s.from else {
+                s.from = .Some(i)
+                return []
+            }
+            s.from = .None
+            return [.Loop { first: std.num.min(a, i).to_i64(), last: std.num.max(a, i).to_i64() }]
+        },
+    }
+    []
+}
+
+priv const HUES: [drawing.Rgba; 4] = [drawing.rgb(0x0072B2), drawing.rgb(0x56B4E9), drawing.rgb(0xE69F00), drawing.rgb(0xD55E00)]
+
+/// The clean rule's parts that were missed, worst first: what to work on next.
+pub fn next_words(p: learning.coach.Done) -> str {
+    if p.clean { return "" }
+    let gaps: Vec<(f64, str)> = []
+    let hit = hit_pct(p)
+    if hit < 93 { gaps.push(((93 - hit).to_f64() / 100.0, "hit more of the notes ($hit, 93 wanted)")) }
+    if p.on_beat is .Some(x) {
+        let on = whole(100.0 * x)
+        if on < 75 { gaps.push(((75 - on).to_f64() / 100.0, "tighten the timing ($on, 75 wanted)")) }
+    }
+    if gaps.len() == 2 && gaps[1].0 > gaps[0].0 { gaps.swap(0, 1) }
+    let words: Vec<str> = []
+    for g in gaps { words.push(g.1.clone()) }
+    if words.is_empty() { "" } else { "Next: ${std.text.join(words, ", then ")}" }
+}
+priv fn hit_pct(p: learning.coach.Done) -> i64 {
+    let n = p.expected ?? 0
+    if n == 0 { 0 } else { whole(100.0 * (p.hit ?? 0).to_f64() / n.to_f64()) }
+}
+
+priv fn bars_named(a: i64, b: i64) -> str { if a == b { "bar ${a + 1}" } else { "bars ${a + 1} to ${b + 1}" } }
+
+pub fn weak_words(c: learning.coach.Coach) -> str {
+    let named: Vec<str> = []
+    for k in c.top { for b in c.weak { if b.bar == k { named.push("bar ${k + 1} ${whole(100.0 * b.miss)} %${if named.is_empty() { " missed" } else { "" }}") } } }
+    let ready = false
+    for b in c.weak { if b.ready { ready = true } }
+    if !ready { return "Weak spots show once a bar has been scored 4 times: ${c.need} more ${if c.need == 1 { "pass" } else { "passes" }}." }
+    let s = if named.is_empty() { "No weak bars: every one is solid." } else { "Weakest: ${std.text.join(named, ", ")}." }
+    if c.drill is .Some(d) { s.push(" The drill loops ${bars_named(d.first, d.last)} at ${whole(d.speed * 100.0)} %.") }
+    s
+}
+
+pub fn Practice.draw(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg>) { if s.playing { s.stage(t, mut v) } else { s.setup(t, mut v) } }
+
+priv fn do_(a: Ask) -> PracticeMsg { .Do(a.clone()) }
+priv fn choice(label: str, a: Ask, primary: bool = false, off: bool = false) -> kit.Choice<PracticeMsg> { kit.Choice { label: label.clone(), look: kit.Btn { primary: primary, off: off }, msg: do_(a) } }
+
+/// While the loop runs. It's read from two metres, so the speed and the score take the room.
+priv fn Practice.stage(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let pct = s.view.speed ?? 50
+    let looping = s.view.loop_bars.is_some()
+    let half = drawing.round((w - u.gap_xl) / 2.0)
+    let high = drawing.clamp(u.h * 0.3, u.headline * 1.4, u.hero * 1.4 * kit.LINE)
+    let speed_px = drawing.fit_px(kit.chars("$pct %"), half - 4.0, high, u.hero * 1.4, u.body, kit.ADVANCE, kit.LINE)
+    kit.page(mut v, t, "Practice", s.view.name, do_(.Close), { mut v =>
+        keys(mut v, pct, looping, true, do_)
+        kit.say(mut v, t, "plan", s.plan, .Title, if s.view.rec { c.red } else { c.accent })
+        if s.turn is .Some(x) { big(mut v, t, "turn", if x == .Hear { "Listen: the record's guitar" } else { "Your turn: play it" }, w, u.stage * kit.LINE, u.stage * 0.7, if x == .Hear { c.light } else { c.accent }) }
+        v.row("numbers", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32(), align: .End }) { mut v =>
+            v.col("speed", ui.Box { w: kit.pt(half), h: .Hug }) { mut v =>
+                big(mut v, t, "value", "$pct %", half, high, u.hero * 1.4, c.bright)
+                kit.say(mut v, t, "what", "speed", .Title, c.foreground)
+            }
+            v.col("score", ui.Box { w: kit.pt(half), h: .Hug }) { mut v =>
+                if s.view.score is .Some(n) {
+                    big(mut v, t, "value", "$n", half, high, speed_px * 0.72, if s.view.clean { c.green } else { c.bright })
+                    let at = if s.view.score_speed is .Some(x) && x != pct { " at $x %" } else { "" }
+                    kit.say(mut v, t, "what", "${if s.view.clean { "clean" } else { "last score" }}$at", .Title, c.foreground)
+                } else {
+                    big(mut v, t, "value", "Play it once", half, high, std.f64.min(u.stage, speed_px * 0.72), c.bright)
+                    kit.say(mut v, t, "what", "for your first score", .Title, c.foreground)
+                }
+            }
+        }
+        run(s.view, t, mut v)
+        if looping { big(mut v, t, "loop", say("Looping ${s.view.where_words}"), w, u.stage * kit.LINE, u.stage * 0.7, c.accent) }
+        if s.coach.bars.len() > 0 { strip(s, t, mut v, w, true) }
+        kit.say(mut v, t, "said", s.view.said, .Large, c.light)
+    }, { mut v =>
+        kit.buttons(mut v, t, "actions", [
+            choice("Slower (−)", .Speed { pct: stepped(pct, -5) }, false, pct <= SLOWEST), choice("Faster (+)", .Speed { pct: stepped(pct, 5) }, false, pct >= FASTEST)
+            if looping { choice("Whole Section (L)", .Whole) } else { choice("Loop the weak bars (L)", .Drill, false, s.coach.drill.is_none()) }, choice("Highway", .Open { panel: "highway" }), choice("Stop (P)", .Stop, true)
+        ], w)
+    })
+}
+
+/// Clean passes in a row, as ticks and a count.
+priv fn run(x: applogic.state.LearnView, t: drawing.Theme, mut v: ui.View<PracticeMsg>) {
+    let u = t.ui
+    let dot = drawing.round(u.title * 1.5)
+    v.row("run", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+        for i in 0..x.clean_need {
+            let done = i < x.clean_run
+            v.stack_at("dot", i, ui.Box { w: kit.pt(dot), h: kit.pt(dot), pad: kit.pad(dot * 0.22, dot * 0.22) }) { mut v =>
+                kit.framed(mut v, kit.at(0.0, 0.0, dot, dot), if done { t.c.green.alpha(0.25).on(t.c.background) } else { t.c.background }, dot / 2.0, 2.0, if done { t.c.green } else { t.c.quiet })
+                if done { kit.mark(mut v, t, "mark", .Good, dot * 0.56) }
+            }
+        }
+        kit.say(mut v, t, "words", "${x.clean_run} of ${x.clean_need} clean passes in a row${if x.trainer { ", then 5 % faster" } else { "" }}", .Title, t.c.foreground)
+    }
+}
+
+/// Each bar with its share of missed notes: a number, and a column that's higher and warmer the more is missed. `still` while playing.
+priv fn strip(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg>, w: f64, still: bool) {
+    let u = t.ui
+    let c = t.c
+    let cols = drawing.columns(w, u.dp(62.0), u.gap_xs, std.num.min(16, s.coach.bars.len()))
+    let tw = ((w - (cols - 1).to_f64() * u.gap_xs) / cols.to_f64()).floor()
+    let th = drawing.round(u.dp(if still { 84.0 } else { 68.0 }))
+    kit.grid(mut v, "bars", s.coach.bars.len(), cols, u.gap_xs) { mut v, i =>
+        let miss = if i < s.view.heat.len() { s.view.heat[i] } else { -1.0 }
+        let inside = if s.view.loop_bars is .Some(l) { l.len() == 2 && l[0] <= i.to_i64() && i.to_i64() <= l[1] } else { false }
+        let picked = if s.from is .Some(a) { a == i } else { false }
+        let words = if miss < 0.0 { "—" } else { "${whole(miss * 100.0)} %" }
+        v.stack("tile", ui.Box { w: kit.pt(tw), h: kit.pt(th) }) { mut v =>
+            kit.framed(mut v, kit.at(0.0, 0.0, tw, th), c.lighter, u.radius_s, 2.0, if picked || inside { c.accent } else { c.lighter })
+            if miss > 0.0 {
+                let level = learning.weak_spots.level(miss)
+                let tall = u.dp(4.0) + level.to_f64() * u.dp(4.0)
+                kit.fill(mut v, kit.at(4.0, th - tall - 4.0, tw - 8.0, tall), HUES[level], 2.0)
+            }
+            kit.text(mut v, "${i + 1}", kit.at(6.0, 3.0, tw - 12.0, u.label * kit.LINE), kit.Ink { px: u.label, color: c.bright, bold: true })
+            kit.text(mut v, words, kit.at(6.0, 3.0 + u.label * 1.2, tw - 12.0, u.caption * kit.LINE), kit.Ink { px: u.caption, color: c.light })
+            if !still { kit.over(mut v, t, "Bar ${i + 1}, ${if miss < 0.0 { "not scored yet" } else { "$words missed" }}", tw, th, u.radius_s, .Bar { i: i }) }
+        }
+    }
+}
+
+/// Stopped: the Section, the speed, what's heard, the bars and the last pass.
+priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let in_ = w - 2.0 * u.gap_l - 4.0
+    let pct = s.view.speed ?? 50
+    let looping = s.view.loop_bars.is_some()
+    let some = s.view.name != ""
+    kit.page(mut v, t, "Practice", if some { s.view.name.clone() } else { "" }, do_(.Close), { mut v =>
+        keys(mut v, pct, looping, false, do_)
+        kit.say(mut v, t, "plan", s.plan, .Large, c.accent, true)
+        if !some { kit.say(mut v, t, "none", "Mark a Section of a song in the Studio, and practice it here.", .Large, c.bright) }
+        if s.sections.len() > 1 {
+            let names: Vec<str> = []
+            let at = s.sections.len()
+            for i in 0..s.sections.len() {
+                names.push(s.sections[i].name.clone())
+                if s.sections[i].name == s.view.name { at = i }
+            }
+            kit.tabs(mut v, t, "sections", names, at, w) { i => do_(.Pick { id: s.sections[i].id.clone() }) }
+        }
+        if !some { return }
+        kit.panel(mut v, t, "speed", "Speed", .None) { mut v =>
+            v.row("line", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32(), align: .Center }) { mut v =>
+                let room = u.headline * 0.6 * 5.0 + 6.0
+                big(mut v, t, "value", "$pct %", room, u.headline * 1.4, u.headline, c.bright)
+                kit.slider(mut v, t, "slide", "Speed", pct.to_f64(), SLOWEST.to_f64(), FASTEST.to_f64(), 5.0, in_ - room - u.gap_l) { x => do_(.Speed { pct: x.to_i64() }) }
+            }
+            kit.toggle(mut v, t, "trainer", "5 % faster after 3 clean", s.coach.trainer, do_(.Trainer { on: !s.coach.trainer }))
+        }
+        kit.panel(mut v, t, "sound", "What you hear", .None) { mut v =>
+            kit.tabs(mut v, t, "hear", ["The song", "The Backing"], if s.view.hear == "backing" { 1 } else { 0 }, in_) { i => do_(.Hear { what: if i == 1 { "backing" } else { "song" } }) }
+            kit.tabs(mut v, t, "click", ["No click", "Count me in", "Click all along"], if s.coach.click == "on" { 2 } else if s.coach.click == "count-in" { 1 } else { 0 }, in_) { i =>
+                do_(.Click { mode: if i == 2 { "on" } else if i == 1 { "count-in" } else { "off" } })
+            }
+            kit.toggle(mut v, t, "first", "Hear it first, then play", s.coach.hear_first, do_(.HearFirst { on: !s.coach.hear_first }))
+            if s.mixer is .Some(m) { mix(m, t, mut v, in_) }
+        }
+        kit.heading(mut v, t, "bars-title", "Bars")
+        if s.coach.bars.is_empty() {
+            kit.say(mut v, t, "bars-none", if s.finding { "Finding the beat. The first time takes a minute." } else if s.coach.grid { "No bars found in this Section." } else { "The bars show once the beat is found." }, .Body, c.light)
+            if !s.coach.grid && !s.finding { kit.buttons(mut v, t, "find", [choice("Find the bars", .FindBars)], w) }
+        } else {
+            strip(s, t, mut v, w, false)
+            kit.say(mut v, t, "picking", if s.from is .Some(a) { "The loop starts at bar ${a + 1}. Now its last bar." } else if looping { "Looping ${s.view.where_words}." } else { "Pick a first and a last bar to loop them. A percentage is the notes missed." }, .Body, c.light)
+            kit.say(mut v, t, "weak", weak_words(s.coach), .Body, c.light)
+            kit.buttons(mut v, t, "loops", [choice("Loop the weak bars", .Drill, false, s.coach.drill.is_none()), choice("Whole Section", .Whole, false, !looping)], w)
+        }
+        if s.coach.passes.len() > 0 { last(s, s.coach.passes[s.coach.passes.len() - 1], t, mut v) }
+        kit.buttons(mut v, t, "others", [choice("Tab", .Open { panel: "notes" }), choice("Metronome", .Open { panel: "metronome" }), choice("Progress", .Open { panel: "progress" }), choice("Studio", .Open { panel: "studio" }), choice("Film it", .Open { panel: "film" })], w)
+    }, { mut v =>
+        let plan = if s.view.plan == "paused" { "Resume today's plan" } else if s.view.plan == "running" { "Next step" } else { "Today's plan" }
+        let what: Ask = if s.view.plan == "paused" { .Plan { what: "resume" } } else if s.view.plan == "running" { .Plan { what: "next" } } else { .Open { panel: "plan" } }
+        kit.buttons(mut v, t, "actions", [choice("Practice (P)", .Play, true, !some), choice(plan, what), choice("Next Section", .Next)], w)
+    })
+}
+
+/// A level for each part of the Backing, or what the mixer still needs.
+priv fn mix(m: learning.panel.Mixer, t: drawing.Theme, mut v: ui.View<PracticeMsg>, w: f64) {
+    if !m.on {
+        kit.say(mut v, t, "mix-why", plain(m.why).replace("(STUDIO makes them)", "(the Studio makes them)"), .Body, t.c.light)
+        return
+    }
+    let cols: u64 = if w >= t.ui.dp(560.0) { 2 } else { 1 }
+    let wide = ((w - (cols - 1).to_f64() * t.ui.gap_l) / cols.to_f64()).floor()
+    kit.grid(mut v, "mix", m.parts.len(), cols, t.ui.gap_l) { mut v, i =>
+        let part = m.parts[i].part.clone()
+        kit.say(mut v, t, "name", "${if part == "guitar" { "The record's guitar" } else { m.parts[i].label.clone() }}, ${m.parts[i].level} %", .Body, t.c.bright)
+        kit.slider(mut v, t, "fader", m.parts[i].label, m.parts[i].level.to_f64(), 0.0, 100.0, 5.0, wide) { x => do_(.Mix { part: part.clone(), level: x.to_i64() }) }
+    }
+    if m.custom { kit.buttons(mut v, t, "mix-reset", [choice("As the Backing was made", .MixReset)], w) }
+}
+
+/// How the last pass went, in words.
+priv fn last(s: Practice, p: learning.coach.Done, t: drawing.Theme, mut v: ui.View<PracticeMsg>) {
+    let c = t.c
+    kit.panel(mut v, t, "last", "The last pass", .None) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32(), align: .Center }) { mut v =>
+            kit.mark(mut v, t, "mark", if p.clean { .Good } else { .Calm }, t.ui.headline)
+            kit.word(mut v, t, "score", "${s.view.score ?? 0}", .Headline, if p.clean { c.green } else { c.bright }, true)
+            kit.say(mut v, t, "how", "${if p.clean { "clean" } else { "not clean yet" }}, at ${s.view.score_speed ?? 0} % speed", .Large, c.light)
+        }
+        kit.say(mut v, t, "best", p.best, .Body, c.green, true)
+        kit.say(mut v, t, "next", next_words(p), .Large, c.accent)
+        v.row("why", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "explain", "How it's scored", kit.Btn { on: s.explain }, .Explain) }
+        if s.explain {
+            kit.say(mut v, t, "hits", "${p.hit ?? 0} of ${p.expected ?? 0} notes hit (${hit_pct(p)} %)", .Body, c.light)
+            if p.on_beat is .Some(x) { kit.say(mut v, t, "beat", "${whole(100.0 * x)} % within 25 ms of the beat", .Body, c.light) }
+            if p.extra is .Some(n) { kit.say(mut v, t, "extra", "About $n extra sounds (pick and mute noise too, not scored)", .Body, c.light) }
+            if p.pitch_ok is .Some(x) { kit.say(mut v, t, "pitch", "${whole(100.0 * x)} % of hits on the right note", .Body, c.light) }
+            kit.say(mut v, t, "rule", "Notes hit (a wrong note counts a quarter), scaled by timing. Clean takes 93 % hit and 75 % on the beat.", .Body, c.quiet)
+        }
+    }
+}

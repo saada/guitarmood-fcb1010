@@ -1,0 +1,45 @@
+/// What a hit, a run and a new record look like, from their age in seconds. All of it is over within two seconds, never more than CHEER
+/// sparks fly at once, and with less motion (`Motion.on` false) numbers stand where they end and nothing flies.
+namespace drawing
+
+pub const CHEER: u64 = 60
+/// How long a score counts up, and between two stars.
+pub const COUNT_UP: f64 = 0.9
+pub const STAR_GAP: f64 = 0.18
+/// After this an effect is over, and the screen can rest.
+pub const CHEERED: f64 = 2.2
+
+/// A score on its way up: fast, then slower into its place.
+pub fn counted(total: i64, age: f64, on: bool) -> i64 { if !on || age >= COUNT_UP { total } else { round(total.to_f64() * out_cubic(part(max(0.0, age), COUNT_UP))).to_i64() } }
+
+/// How many of `got` stars have landed. The first lands with the score.
+pub fn landed(got: i64, age: f64, on: bool) -> i64 {
+    if !on { return got }
+    if age < COUNT_UP { return 0 }
+    std.num.min(got, 1 + ((age - COUNT_UP) / STAR_GAP).floor().to_i64())
+}
+pub fn star_at(i: i64) -> f64 { COUNT_UP + STAR_GAP * i.to_f64() }
+
+/// A light let go at 1: gone after `long`.
+pub fn flash(age: f64, long: f64, on: bool) -> f64 { if !on || age < 0.0 || age >= long { 0.0 } else { 1.0 - out_cubic(age / long) } }
+
+/// A wrong answer: sideways and back, a quarter of a second, `far` at most.
+pub fn shake(age: f64, far: f64, on: bool) -> f64 { if !on || age < 0.0 || age >= 0.26 { 0.0 } else { far * std.f64.sin(age * 52.0) * (1.0 - age / 0.26) } }
+
+/// Spark `i` of burst `n` from its middle, all round, `reach` px in its first second.
+pub fn flyer(n: u64, i: u64, age: f64, reach: f64) -> Spark {
+    let long = 0.45 + 0.55 * chance(n * 64 + i * 3)
+    if age < 0.0 || age >= long { return Spark { x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, alpha: 0.0 } }
+    let angle = 2.0 * std.f64.PI * chance(n * 64 + i * 3 + 1)
+    let speed = reach * (0.45 + 0.75 * chance(n * 64 + i * 3 + 2))
+    let vx = std.f64.cos(angle) * speed
+    let vy = std.f64.sin(angle) * speed - reach * 0.35
+    let fall = reach * 1.8
+    Spark { x: vx * age, y: vy * age + fall * age * age / 2.0, dx: vx * 0.028, dy: (vy + fall * age) * 0.028, alpha: 1.0 - age / long }
+}
+
+/// A new record: three bursts, a third of the sparks each, the last one out two seconds after the end came. -> where (part of the width and height), and its age.
+pub fn rocket(k: u64, age: f64) -> (Point, f64) { (Point { x: [0.24f64, 0.72, 0.48][k], y: [0.34f64, 0.26, 0.42][k] }, age - 0.6 - 0.2 * k.to_f64()) }
+
+/// A click's ring: from small and strong to wide and gone.
+pub fn ring(age: f64, long: f64, on: bool) -> (f64, f64) { if !on || age < 0.0 || age >= long { (0.0, 0.0) } else { (out_quad(age / long), 1.0 - age / long) } }

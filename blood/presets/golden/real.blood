@@ -1,0 +1,71 @@
+/// Builds every preset of rigs/ from the captures already on this machine (blood/golden/presets/real.py drives it).
+namespace presets.golden
+
+priv fn capture(folder: str, tone: i64, model: i64) -> Option<presets.Capture> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let record = std.sys.Fs.read_text("$folder/tone-$tone.json")?
+    let j = pyjson.Json.new()
+    let root = j.parse(record)?
+    for m in members(j, root, "models") {
+        if j.number(m, "id", .I(-1)).f().to_i64() != model { continue }
+        let parts = j.text(m, "model_url").split("/")
+        let name = if j.truthy(m, "storage_name") { j.text(m, "storage_name") } else { parts[parts.len() - 1].clone() }
+        return .Some(presets.Capture { tone, model, record: record.clone(), data: std.sys.Fs.read("$folder/$name")? })
+    }
+    .None
+}
+
+/// `a` is the presets' folder, the captures' folder, the home that `~` means, the layout as JSON, the folder to write.
+pub fn real_presets(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let files: Vec<presets.RigFile> = []
+    let stems: Vec<str> = []
+    for e in std.sys.Fs.list(a[0])? {
+        if !e.name.ends_with(".json") { continue }
+        files.push(presets.RigFile { name: e.name.clone(), text: std.sys.Fs.read_text("${a[0]}/${e.name}")? })
+        stems.push(presets.stem_of(e.name))
+    }
+    let g = pyjson.Json.new()
+    let layout = g.parse(std.sys.Fs.read_text(a[3])?)?
+    let board = board_of(g, layout).0.clone()
+    let sheet = presets.tone_sheet(std.sys.Fs.read_text("${a[0]}/tone.csv")?, stems, "tone.csv")
+    let j = pyjson.Json.new()
+    let rigs: Vec<u64> = []
+    let wrong = ""
+    try { rigs = presets.load_rigs(mut j, files, sheet, no_echo)? } catch {
+        presets.ToneError { errors } => { wrong = std.text.join(errors, "\n") }
+        _ => ?
+    }
+    if !wrong.is_empty() { std.sys.Stdio.write_out("$wrong\n")? }
+    let failed: u64 = 0
+    for rig in rigs {
+        let shop = presets.Shop { captures: [], files: [], board: board.clone() }
+        for side in ["left", "right"] {
+            for b in presets.chain_of(j, rig, side) {
+                if j.truthy(b, "file") {
+                    let path = j.text(b, "file")
+                    let whole = if path.starts_with("~/") { "${a[2]}${path[1..]}" } else { path.clone() }
+                    shop.files.push(presets.LocalFile { path, data: std.sys.Fs.read(whole)? })
+                } else if j.truthy(b, "tone_id") {
+                    let got = capture(a[1], j.number(b, "tone_id", .I(0)).f().to_i64(), j.number(b, "model_id", .I(0)).f().to_i64())?
+                    if got is .Some(c) { shop.captures.push(c.clone()) }
+                }
+            }
+        }
+        let name = j.text(rig, "name")
+        let bytes: Vec<u8> = []
+        let said = ""
+        try {
+            let b = presets.build_preset(mut j, rig, shop, { n => "id$n" })?
+            bytes = presets.dump_preset(b.root)
+            if !b.stages.is_empty() { said = "$name: ${b.stages.len()} tails\n" }
+        } catch {
+            presets.NoBuild { why } => {
+                failed += 1
+                said = "$name: $why\n"
+            }
+        }
+        if !said.is_empty() { std.sys.Stdio.write_out(said)? }
+        if !bytes.is_empty() { std.sys.Fs.write("${a[4]}/${presets.preset_id(name)}.t3kpreset", bytes)? }
+    }
+    std.sys.Stdio.write_out("${rigs.len() - failed} of ${rigs.len()} presets built\n")?
+    if failed == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,231 @@
+/// The golden cases of the two screens' logic (blood/golden/learning/make_screens.py): each message goes in, and what
+/// the app must do and what the panel shows must be the Python's. Everything is exact but what follows from a learned
+/// latency, which the Python finds with an FFT and this by summing (see `files.blood`): the saved latency and the song's
+/// time may be a nanosecond off.
+namespace learning.golden
+
+@derive(std.Json)
+struct SongTab { notes: Vec<NoteIn>, trusted: bool, retune: Vec<Vec<i64>>, shift: i64, beats: Vec<f64>, downbeats: Vec<f64> }
+
+@derive(std.Json)
+struct LoopIn { key: str, bars: Option<Vec<i64>>, a: f64, first: f64, b: f64 }
+
+@derive(std.Json)
+struct PlayingIn { on: u64, pos: Option<f64> = .None, speed: f64, hearing: bool = false, fixed: bool = false }
+
+@derive(std.Json, Eq)
+struct EndOut { stats: StatsOut, partial: bool, level: u64, latency_ms: Option<f64>, wait: bool }
+
+@derive(std.Json, Eq)
+struct EffectOut { kind: str, text: str = "", pass: u64 = 0, event: Option<EventOut> = .None, end: Option<EndOut> = .None }
+
+@derive(std.Json, Eq)
+struct LiveView {
+    listening: bool
+    running: bool
+    level: u64
+    wait: bool
+    auto: bool
+    speed: f64
+    calibrated: bool
+    stats: Option<StatsOut>
+    latency_ms: f64
+    shift: i64
+    trusted: bool
+    r#loop: Vec<f64>
+    tab: u64
+    required: Vec<str>
+}
+
+@derive(std.Json)
+struct LiveStep {
+    op: str
+    at: f64
+    on: bool = false
+    level: i64 = 0
+    key: Option<str> = .None
+    playing: Option<PlayingIn> = .None
+    line: str = ""
+    effects: Vec<EffectOut> = []
+    view: Option<LiveView> = .None
+    song: Option<f64> = .None
+}
+
+@derive(std.Json)
+struct LiveCase { tabs: Map<str, SongTab>, saved: str, quantum: u64, round_trip: Option<f64>, loops: Vec<LoopIn>, steps: Vec<LiveStep> }
+
+@derive(std.Json, Eq)
+struct ProgressView { summary: learning.progress.Summary, rescoring: str, waiting: u64, guards: Vec<learning.plan.GuardLine>, ms: u64 }
+
+@derive(std.Json)
+struct ProgressStep {
+    op: str
+    today: str
+    waiting: u64
+    more: str = ""
+    on: bool = false
+    rig: bool = false
+    practice: Option<Vec<bool>> = .None
+    started: bool = false
+    view: Option<ProgressView> = .None
+}
+
+@derive(std.Json)
+struct ProgressPanelCase { steps: Vec<ProgressStep> }
+
+@derive(std.Json)
+struct ScreensGolden { live: Vec<LiveCase>, progress: Vec<ProgressPanelCase> }
+
+priv fn stats_out(s: learning.live_judge.Stats) -> StatsOut {
+    let c = s.counts
+    StatsOut {
+        hit: c.hit, early: c.early, late: c.late, wrong: c.wrong, miss: c.miss, streak: s.streak, best_streak: s.best_streak, notes: s.notes
+        judged: s.judged, accuracy_pct: s.accuracy_pct, score: s.score, mean_ms: s.mean_ms, extra: s.extra
+    }
+}
+
+priv fn effect_out(e: learning.live_screen.Effect) -> EffectOut {
+    match e {
+        .Listen(line) => EffectOut { kind: "listen", text: line.clone() },
+        .Tell(line) => EffectOut { kind: "tell", text: line.clone() },
+        .Unlisten => EffectOut { kind: "unlisten" },
+        .ReadTab(_) => EffectOut { kind: "read" },
+        .PausePlayer => EffectOut { kind: "pause" },
+        .ResumePlayer => EffectOut { kind: "resume" },
+        .PassSpoiled => EffectOut { kind: "spoiled" },
+        .Save(text) => EffectOut { kind: "save", text: text.clone() },
+        .Say(text) => EffectOut { kind: "say", text: text.clone() },
+        .Judged { pass, note } => EffectOut { kind: "judged", pass, event: .Some(event_out(.NoteJudged(note.clone()))) },
+        .Extra { pass, heard } => EffectOut { kind: "extra", pass, event: .Some(event_out(.Heard(heard))) },
+        .PassEnded(p) => EffectOut {
+            kind: "ended", pass: p.pass
+            end: .Some(EndOut { stats: stats_out(p.stats), partial: p.partial, level: p.level, latency_ms: p.latency_ms, wait: p.wait })
+        },
+    }
+}
+
+/// Equal, but for a saved latency a nanosecond off.
+priv fn same_effect(got: EffectOut, want: EffectOut) -> bool {
+    if got == want { return true }
+    if got.kind != "save" || want.kind != "save" { return false }
+    let a = learning.json.parse(got.text) catch { std.json.Bad { .. } => return false }
+    let b = learning.json.parse(want.text) catch { std.json.Bad { .. } => return false }
+    let near = ((a.number_at("latency_s_per_speed") ?? -9.0) - (b.number_at("latency_s_per_speed") ?? 9.0)).abs() <= LATENCY_TOLERANCE
+    a.set("latency_s_per_speed", .Null)
+    b.set("latency_s_per_speed", .Null)
+    near && a.indented() == b.indented()
+}
+
+priv fn over_of(l: LoopIn) -> learning.live_screen.Loop {
+    learning.live_screen.Loop {
+        key: l.key.clone(), bars: l.bars.clone().map({ move b => learning.progress.LoopBars { first: b[0], last: b[1] } }), from: l.a, first: l.first, to: l.b
+    }
+}
+
+priv fn tab_in(t: SongTab) -> learning.live_screen.Tab {
+    let out = learning.live_screen.Tab { trusted: t.trusted, shift: t.shift, grid: live_levels.Grid { beats: t.beats.clone(), downbeats: t.downbeats.clone() } }
+    for n in tab_of(t.notes) { out.notes.push(learning.live_screen.TabNote { note: n.clone() }) }
+    for r in t.retune { out.retune.push((r[0], r[1])) }
+    out
+}
+
+priv fn message(c: LiveCase, s: LiveStep) -> learning.live_screen.Msg {
+    if s.op == "start" { return .Start }
+    if s.op == "stop" { return .Stop }
+    if s.op == "wait" { return .Wait(s.on) }
+    if s.op == "auto" { return .Auto(s.on) }
+    if s.op == "hold" { return .Hold(s.on) }
+    if s.op == "level" { return .Level { level: s.level, key: s.key.clone() } }
+    if s.op == "finish" { return .FinishPass }
+    if s.op == "ears" { return if learning.ears.heard(s.line) is .Some(h) { .Ears(h.clone()) } else { .Deaf("a broken line") } }
+    let .Some(p) = s.playing else { return .Tick(.None) }
+    .Tick(.Some(learning.live_screen.Playing { over: over_of(c.loops[p.on]), position: p.pos, speed: p.speed, hearing: p.hearing, fixed_level: p.fixed }))
+}
+
+priv fn view_of(s: learning.live_screen.State) -> LiveView {
+    let required: Vec<str> = []
+    for i in s.required { required.push(s.tab[i].note.id.clone()) }
+    required.sort()
+    LiveView {
+        listening: s.listening, running: s.running, level: s.level, wait: s.wait, auto: s.auto, speed: s.speed, calibrated: s.calibrated
+        stats: s.stats.map({ move x => stats_out(x) }), latency_ms: s.latency_ms(), shift: s.shift, trusted: s.trusted
+        r#loop: if s.playing is .Some(l) { [l.first, l.to] } else { [] }, tab: s.tab.len(), required
+    }
+}
+
+priv fn run_live(c: LiveCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let state = learning.live_screen.State.new(learning.json.parse(c.saved)?, c.quantum, c.round_trip)
+    let view: Option<LiveView> = .None
+    for i in 0..c.steps.len() {
+        let s: view LiveStep = c.steps[i]
+        let what = "$name step $i (${s.op})"
+        let done = learning.live_screen.on(mut state, message(c, s), s.at)
+        // the app reads the tab and sends the poll again
+        if done.len() == 1 && done[0] is .ReadTab(over) {
+            let tab = c.tabs.lookup(over.key) ?? SongTab { notes: [], trusted: false, retune: [], shift: 0, beats: [], downbeats: [] }
+            let none = learning.live_screen.on(mut state, .Tab { over: over.clone(), tab: tab_in(tab) }, s.at)
+            check(mut t, none.is_empty(), "$what: a tab asks for nothing")?
+            done = learning.live_screen.on(mut state, message(c, s), s.at)
+        }
+        let got: Vec<EffectOut> = []
+        for e in done { got.push(effect_out(e)) }
+        let same = got.len() == s.effects.len()
+        for k in 0..std.num.min(got.len(), s.effects.len()) { same = same && same_effect(got[k], s.effects[k]) }
+        check(mut t, same, "$what: ${std.json.encode(got)} NOT ${std.json.encode(s.effects)}")?
+        if s.view.is_some() { view = s.view.clone() }
+        if view is .Some(want) {
+            let now = view_of(state)
+            check(mut t, now == want, "$what: shows ${std.json.encode(now)} NOT ${std.json.encode(want)}")?
+        }
+        if s.song is .Some(want) {
+            let now = state.song_time(s.at) ?? -1.0
+            check(mut t, (now - want).abs() <= LATENCY_TOLERANCE, "$what: the song is at $now, not $want")?
+        }
+    }
+}
+
+priv fn run_panel(c: ProgressPanelCase, name: str, folder: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let log = std.path.join(folder, "practice-log.jsonl")
+    let rows = learning.pass_log.Lines.new(log)
+    let state = learning.progress_screen.State.new()
+    let view: Option<ProgressView> = .None
+    for i in 0..c.steps.len() {
+        let s: view ProgressStep = c.steps[i]
+        let what = "$name step $i (${s.op})"
+        if !s.more.is_empty() { learning.files.append(log, s.more)? }
+        let m: learning.progress_screen.Msg = .Tick
+        if s.op == "open" { m = .Open(s.on) }
+        if s.op == "rescored" { m = .Rescored }
+        if s.op == "rescore" {
+            let p: Option<learning.progress_screen.Playing> = .None
+            if s.practice is .Some(b) { p = .Some(learning.progress_screen.Playing { looping: b[0], recording: b[1], scoring: b[2] }) }
+            m = .RescoreDue { busy: learning.progress_screen.busy(if s.rig { .Some(p) } else { .None }), waiting: s.waiting }
+        }
+        let started = false
+        for e in learning.progress_screen.on(mut state, m)? {
+            if e == .Rescore { started = true } else {
+                rows.read()
+                let read = learning.progress_screen.Log {
+                    version: rows.rows.len(), rescored_version: 0, passes: learning.pass_log.passes(rows.rows, []), waiting: s.waiting, today: learning.days.of_iso(s.today)?
+                }
+                let more = learning.progress_screen.on(mut state, .Read(read))?
+                check(mut t, more.is_empty(), "$what: reading asks for nothing")?
+            }
+        }
+        check(mut t, started == s.started, "$what: scoring $started")?
+        if s.view.is_some() { view = s.view.clone() }
+        if view is .Some(want) && state.summary is .Some(summary) {
+            let now = ProgressView {
+                summary: summary.clone(), rescoring: state.rescoring.clone(), waiting: state.waiting, guards: state.guards.clone()
+                ms: learning.progress_screen.interval_ms(state)
+            }
+            check(mut t, now == want, "$what: shows ${std.json.encode(now)} NOT ${std.json.encode(want)}")?
+        } else { check(mut t, i == 0, "$what: nothing to show")? }
+    }
+}
+
+fn run_screens_file(text: str, scratch: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let golden = std.json.decode<ScreensGolden>(text)?
+    for i in 0..golden.live.len() { run_live(golden.live[i], "live $i", mut t)? }
+    for i in 0..golden.progress.len() { run_panel(golden.progress[i], "panel $i", std.path.join(scratch, "panel$i"), mut t)? }
+}

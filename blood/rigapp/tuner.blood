@@ -1,0 +1,170 @@
+/// What SW10's tuner shows (`tuner.py`): the note, the cents, each string, and when to draw. `dsp` estimates the pitch.
+namespace rigapp.tuner
+
+const NOTES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+const IN_TUNE_CENTS: f64 = 2.0
+/// The last reading stays this long after the string stops.
+const HOLD_S: f64 = 1.2
+
+@derive(Copy)
+pub struct Note { pub midi: i64, pub cents: f64 }
+
+/// The nearest note to a frequency, and how far off it is.
+pub fn note_of(hz: f64, a4: f64) -> Note {
+    let m = 69.0 + 12.0 * (hz / a4).log2()
+    let n = m.round_ties_even()
+    Note { midi: n.to_i64(), cents: (m - n) * 100.0 }
+}
+
+@derive(Eq)
+pub struct GuitarString { pub name: str, pub midi: i64, pub hz: f64 }
+
+priv fn pitch_class(name: str) -> i64 {
+    let sharp = match name { "Db" => "C#", "Eb" => "D#", "Gb" => "F#", "Ab" => "G#", "Bb" => "A#", _ => name.clone() }
+    for i in 0..12u64 { if NOTES[i] == sharp { return i.to_i64() } }
+    0
+}
+
+/// The strings of a tuning like "B E A D G B E", low to high. The low one sits where that many strings put it.
+pub fn string_targets(tuning: str, a4: f64) -> Vec<GuitarString> {
+    let names: Vec<str> = [n.clone() for n in tuning.split_whitespace()]
+    let out: Vec<GuitarString> = []
+    let midi = 0i64
+    for i in 0..names.len() {
+        let class = pitch_class(names[i])
+        if i == 0 {
+            let target = 40 - 5 * (names.len().to_i64() - 6)
+            midi = class
+            for octave in 1..10i64 { if (octave * 12 + class - target).abs() < (midi - target).abs() { midi = octave * 12 + class } }
+        } else {
+            let up = (class - midi).rem_floor(12)
+            midi += if up == 0 { 12 } else { up }
+        }
+        out.push(GuitarString { name: names[i].clone(), midi, hz: a4 * std.f64.pow(2.0, (midi - 69).to_f64() / 12.0) })
+    }
+    out
+}
+
+pub struct Tuner {
+    pub tuning: str
+    pub a4: f64 = 440.0
+    history: Vec<f64> = []
+    last: Option<(f64, pyjson.Json)> = .None
+    in_tune_since: Option<f64> = .None
+    tuned: Vec<u64> = []
+}
+
+pub fn Tuner.set_a4(mut t: Tuner, a4: f64) { t.a4 = std.num.clamp(a4, 425.0, 455.0) }
+
+priv fn cents_between(a: f64, b: f64) -> f64 { 1200.0 * (a / b).log2() }
+
+priv fn median(xs: Vec<f64>) -> f64 {
+    let s = xs.clone()
+    s.sort_by(applogic.num.by_value)
+    let n = s.len()
+    if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 }
+}
+
+priv fn tenth(x: f64) -> pyjson.Json { pyjson.Json.of_float(pedal.round1(x)) }
+
+priv fn whole(n: i64) -> pyjson.Json { pyjson.Json.of_digits("$n") }
+
+/// One reading for the display, from a pitch in Hz (0 for none) and a level in dBFS.
+pub fn Tuner.reading(mut t: Tuner, pitch: f64, level: f64, now: f64) -> pyjson.Json {
+    let strings = string_targets(t.tuning, t.a4)
+    let hz = pitch
+    if hz > 0.0 {
+        t.history.push(hz)
+        if t.history.len() > 5 { t.history = t.history[1..6].to_vec() }
+        // a new note doesn't drag the old one along
+        if t.history.len() >= 3 && cents_between(hz, median(t.history)).abs() > 40.0 { t.history = [hz] }
+        hz = median(t.history)
+    } else {
+        t.history = []
+        if t.last is .Some(l) {
+            if now - l.0 < HOLD_S {
+                let held = l.1.clone()
+                held.put("live", pyjson.Json.of_bool(false))
+                held.put("level_db", tenth(level))
+                return held
+            }
+        }
+        t.in_tune_since = .None
+        let r = pyjson.Json.of_object()
+        r.put("live", pyjson.Json.of_bool(false))
+        r.put("pitched", pyjson.Json.of_bool(false))
+        r.put("level_db", tenth(level))
+        r.put("a4", pyjson.Json.of_float(t.a4))
+        r.put("strings", strings_json(strings, t.tuned, .None))
+        return r
+    }
+    let note = note_of(hz, t.a4)
+    let nearest = 0u64
+    for i in 1..strings.len() { if cents_between(hz, strings[i].hz).abs() < cents_between(hz, strings[nearest].hz).abs() { nearest = i } }
+    let off = cents_between(hz, strings[nearest].hz)
+    let near = off.abs() <= 150.0
+    let in_tune = note.cents.abs() <= IN_TUNE_CENTS
+    let held = false
+    if in_tune {
+        // Python's `or` takes a start at 0 seconds for none
+        let since = t.in_tune_since ?? 0.0
+        if since == 0.0 { since = now }
+        t.in_tune_since = .Some(since)
+        held = now - since >= 0.4
+        if held && near && off.abs() <= IN_TUNE_CENTS && !t.tuned.contains(nearest) { t.tuned.push(nearest) }
+    } else { t.in_tune_since = .None }
+    let r = pyjson.Json.of_object()
+    r.put("live", pyjson.Json.of_bool(true))
+    r.put("pitched", pyjson.Json.of_bool(true))
+    r.put("hz", pyjson.Json.of_float(pedal.round2(hz)))
+    r.put("note", pyjson.Json.of_text(NOTES[note.midi.rem_floor(12).to_u64()]))
+    r.put("octave", whole(note.midi.div_floor(12) - 1))
+    r.put("cents", tenth(note.cents))
+    r.put("inTune", pyjson.Json.of_bool(in_tune))
+    r.put("held", pyjson.Json.of_bool(held))
+    r.put("level_db", tenth(level))
+    r.put("a4", pyjson.Json.of_float(t.a4))
+    r.put("string", if near { whole(nearest.to_i64()) } else { whole(-1) })
+    r.put("stringCents", if near { tenth(off) } else { pyjson.Json.of_null() })
+    r.put("strings", strings_json(strings, t.tuned, if near { .Some((nearest, off)) } else { .None }))
+    t.last = .Some((now, r.clone()))
+    r
+}
+
+priv fn strings_json(strings: Vec<GuitarString>, tuned: Vec<u64>, near: Option<(u64, f64)>) -> pyjson.Json {
+    let out: Vec<pyjson.Json> = []
+    for i in 0..strings.len() {
+        let j = pyjson.Json.of_object()
+        j.put("name", pyjson.Json.of_text(strings[i].name))
+        j.put("midi", whole(strings[i].midi))
+        j.put("hz", pyjson.Json.of_float(strings[i].hz))
+        let cents = pyjson.Json.of_null()
+        if near is .Some(n) { if n.0 == i { cents = tenth(n.1) } }
+        let here = !cents.is_null()
+        j.put("cents", cents)
+        j.put("tuned", pyjson.Json.of_bool(tuned.contains(i)))
+        j.put("near", pyjson.Json.of_bool(here))
+        out.push(move j)
+    }
+    pyjson.Json.of_list(out)
+}
+
+/// When to draw: a new note at once, the rest 30 times a second. What waits is drawn if the input ends.
+pub struct Pace { drawn_at: f64 = 0.0, shown: Option<str> = .None, waiting: Option<pyjson.Json> = .None }
+
+/// The reading, when it's to be drawn now.
+pub fn Pace.next(mut p: Pace, r: pyjson.Json, now: f64) -> bool {
+    let what = ""
+    for key in ["pitched", "note", "octave", "held"] { what.push("${r.at(key).to_text(0)} ") }
+    if p.shown != .Some(what.clone()) || now - p.drawn_at >= 1.0 / 30.0 {
+        p.drawn_at = now
+        p.shown = .Some(what)
+        p.waiting = .None
+        return true
+    }
+    p.waiting = .Some(r.clone())
+    false
+}
+
+/// The reading that still waits when the input ends.
+pub fn Pace.last(p: Pace) -> Option<pyjson.Json> { p.waiting.clone() }

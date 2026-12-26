@@ -1,0 +1,86 @@
+/// The rig's pitch shift on the disk: tone.csv's `*` row and the presets that are built, so the next start comes up where the rig is now.
+/// retune.py's `set_tuning`.
+namespace rigwork
+
+const PITCH_PARAMS: [str; 2] = ["pitchEnabled", "pitchSemitones"]
+
+priv fn tuning(p: Place, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { No } {
+    let st = std.num.parse_i64(if args.is_empty() { "" } else { args[0] }) catch { _ => fail No { why: "how many semitones?" } }
+    if st < -12 || st > 12 { fail No { why: "$st semitones is outside -12..12" } }
+    let at = presets.cli.Places { rigs: "${p.repo}/rigs", home: p.home.clone() }
+    try {
+        let before = std.sys.Fs.read_text(at.csv())?
+        std.sys.Fs.write_atomic(at.csv(), std.bytes.of_str(applogic.retune.star_text(before, applogic.retune.Semitones(st))?))?
+        let n = set_presets(at) catch { e => {
+            // all of it or none: the sheet goes back, and the presets with it
+            std.sys.Fs.write_atomic(at.csv(), std.bytes.of_str(before))?
+            let _ = (try set_presets(at)).ok()
+            fail e
+        } }
+        "{\"st\": $st, \"presets\": $n}"
+    } catch {
+        No { why } => fail No { why: why.clone() }
+        applogic.retune.NoCell { missing } => fail No { why: "tone.csv has no $missing" }
+        std.sys.IoError { path, kind } => fail No { why: "$path: $kind" }
+        _ => fail No { why: "tone.csv can't be read" }
+    }
+}
+
+/// Every built preset says what a file has to say at this pitch shift (0 while rigd plays the downshift, D124), and nothing else in it
+/// moves. How many files changed.
+priv fn set_presets(at: presets.cli.Places) -> u64 needs { std.sys.Env, std.sys.Fs } fails { No } {
+    try {
+        let files = presets.cli.rig_files(at)?
+        let sheet = presets.tone_sheet(presets.cli.read_lines(at.csv())?, presets.cli.stems_of(files), "tone.csv")
+        let j = pyjson.Json.new()
+        // an echo's own level has nothing to do with the pitch, so its reverb isn't fetched to work it out
+        let rigs = presets.load_rigs(mut j, files, sheet, { _j, _b, _db => .Some(1.0) })?
+        let downshifts = presets.cli.rigd_downshifts(at)?
+        let changed: u64 = 0
+        for rig in rigs {
+            let path = "${presets.cli.live_folder(at)}/Presets/${presets.preset_id(j.text(rig, "name"))}.t3kpreset"
+            if !std.sys.Fs.exists(path)? { continue }
+            let params = presets.preset_params(mut j, rig)
+            let want = presets.file_pitch(j, params, downshifts)
+            let node = presets.load_t3kb(std.sys.Fs.read(path)?)?
+            if set_pitch(mut node, [want.enabled, want.semitones]) {
+                std.sys.Fs.write_atomic(path, presets.dump_preset(node))?
+                changed += 1
+            }
+        }
+        changed
+    } catch {
+        presets.ToneError { errors } => fail No { why: std.text.join(errors, "; ") }
+        presets.BadPreset { why, .. } => fail No { why: "a preset can't be read: $why" }
+        std.sys.IoError { path, kind } => fail No { why: "$path: $kind" }
+        _ => fail No { why: "a file in rigs/ can't be read" }
+    }
+}
+
+priv fn set_pitch(mut node: presets.Node, want: [f64; 2]) -> bool {
+    let dirty = false
+    for i in 0..node.children.len() {
+        if node.children[i].kind != "Params" { continue }
+        for k in 0..2u64 {
+            let there = false
+            for q in 0..node.children[i].children.len() {
+                if node.children[i].children[q].text("id") != PITCH_PARAMS[k] { continue }
+                there = true
+                let same = match node.children[i].children[q].find("value") { .Some(.Double(x)) => x == want[k], .Some(.Int(x)) => x.to_f64() == want[k], _ => false }
+                if !same {
+                    node.children[i].children[q].set("value", .Double(want[k]))
+                    dirty = true
+                }
+            }
+            if !there {
+                let q = presets.Node.new("Param")
+                q.set("id", .Str(PITCH_PARAMS[k].clone()))
+                q.set("value", .Double(want[k]))
+                node.children[i].children.push(move q)
+                dirty = true
+            }
+        }
+        break
+    }
+    dirty
+}

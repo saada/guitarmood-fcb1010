@@ -16,6 +16,8 @@ pub fn pitchbend(st: f64) -> u64 {
     std.f64.round_ties_even((st - DIVE_ST) / (PORT_TOP - DIVE_ST) * MAX14).clamp(0.0, MAX14).to_u64()
 }
 
+pub fn st_from_pitchbend(value: u64) -> f64 { DIVE_ST + value.to_f64() / MAX14 * (PORT_TOP - DIVE_ST) }
+
 /// EXP A's raw value as semitones: none near the toe, then a tremolo bar's curve down to `dive` (experiments D49, D50).
 pub fn shift_for(raw: u64, dive: f64) -> f64 {
     if raw >= REST_RAW { return 0.0 }
@@ -83,8 +85,17 @@ pub fn Whammy.pedal(mut w: Whammy, raw: u64, now: f64) -> Vec<Event> {
     w.retarget(now, glide)
 }
 
+/// The shift the pedal asks for.
+pub fn Whammy.target(w: Whammy) -> f64 { if w.mode && w.armed { shift_for(w.raw, w.dive) } else { 0.0 } }
+
+/// The shift now, in semitones.
+pub fn Whammy.shift(w: Whammy) -> f64 { w.glide.cur }
+
+/// The pitch is still moving, so keep ticking.
+pub fn Whammy.gliding(w: Whammy) -> bool { w.glide.moving() }
+
 priv fn Whammy.retarget(mut w: Whammy, now: f64, time: f64) -> Vec<Event> {
-    let to = if w.mode && w.armed { shift_for(w.raw, w.dive) } else { 0.0 }
+    let to = w.target()
     if !w.glide.moving() && to == w.glide.cur { return [] }
     w.glide.ramp = .Some(Ramp { t0: now, t1: now + time, from: w.glide.goal, to })
     w.tick(now)

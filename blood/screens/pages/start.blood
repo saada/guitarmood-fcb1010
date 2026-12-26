@@ -1,0 +1,115 @@
+/// SetupView.qml and GetStartedPanel.qml: one ordered checklist from a new laptop to a first scored pass and a kept Take (D70).
+/// The steps are `onboarding.Shown`, read from the owner's files; the page keeps which one is open.
+namespace screens.pages
+
+pub enum StartMsg { Go { i: u64 }, List, Skip, Ask(Ask) }
+
+/// `at` is the step shown, none for the first one open. `list` is the checklist instead of the step, on a small window.
+pub struct Start { data: onboarding.Shown, at: Option<u64> = .None, list: bool = false }
+
+pub fn word_of(s: applogic.onboarding.Step) -> str { if s.done { "Done" } else if s.skipped { "Skipped" } else if s.required { "To do" } else { "Optional" } }
+
+/// The step shown: the one picked, else the next one, else the first still open.
+pub fn Start.shown(s: Start) -> u64 {
+    let rows = s.data.steps
+    if s.at is .Some(i) { return std.num.min(i, std.num.max(1, rows.len()) - 1) }
+    for i in 0..rows.len() { if rows[i].next { return i } }
+    for i in 0..rows.len() { if !rows[i].done && !rows[i].skipped { return i } }
+    0
+}
+
+pub fn Start.on(mut s: Start, move m: StartMsg) -> Vec<Ask> {
+    match move m {
+        .Go { i } => {
+            s.at = .Some(i)
+            s.list = false
+        },
+        .List => s.list = !s.list,
+        .Skip => {
+            let at = s.shown()
+            let x = s.data.steps[at]
+            let ask = Ask.Skip { id: x.id.clone(), on: !x.skipped }
+            s.at = .Some(if x.skipped || at + 1 >= s.data.steps.len() { at } else { at + 1 })
+            return [ask]
+        },
+        .Ask(a) => return [move a],
+    }
+    []
+}
+
+pub fn Start.draw(s: Start, t: drawing.Theme, mut v: ui.View<StartMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let both = !kit.narrow(t)
+    let at = s.shown()
+    let d = s.data
+    kit.page(mut v, t, "Setup", "${d.done} of ${d.total} done", .Ask(.Close), { mut v =>
+        if d.steps.len() == 0 { return }
+        kit.progress(mut v, t, "progress", d.done.to_f64() / std.f64.max(1.0, d.total.to_f64()), w, if d.done == d.total { .Good } else { .Info })
+        if both {
+            let left = std.f64.min(u.dp(400.0), w * 0.38)
+            v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: u.gap_xl.to_f32() }) { mut v =>
+                v.col("left", ui.Box { w: kit.pt(left), h: .Hug, gap: u.gap_xs.to_f32() }) { mut v => checklist(s, at, t, mut v) }
+                v.col("right", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => step(s, at, t, mut v, w - left - u.gap_xl) }
+            }
+            return
+        }
+        v.row("where", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.say(mut v, t, "words", if s.list { "All steps" } else { "Step ${at + 1} of ${d.steps.len()}" }, .Body, t.c.light)
+            kit.button(mut v, t, "list", if s.list { "This step" } else { "All steps" }, kit.Btn { small: true }, .List)
+        }
+        if s.list { checklist(s, at, t, mut v) } else { step(s, at, t, mut v, w) }
+    }, { mut v =>
+        if d.complete && d.dismissed { return }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            kit.button(mut v, t, "reminder", if d.complete { "Hide the reminder for good" } else if d.dismissed { "Show the reminder" } else { "Hide the reminder" }, kit.Btn {}, .Ask(.Dismiss { on: d.complete || !d.dismissed }))
+        }
+    })
+}
+
+priv fn checklist(s: Start, at: u64, t: drawing.Theme, mut v: ui.View<StartMsg>) {
+    let c = t.c
+    let u = t.ui
+    v.col("steps", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for i in 0..s.data.steps.len() {
+            let x = s.data.steps[i]
+            if i == 0 || s.data.steps[i - 1].group_title != x.group_title {
+                v.col_at("group", i, ui.Box { w: .Fill, h: .Hug, pad: kit.pad(0.0, u.gap_xs) }) { mut v => kit.say(mut v, t, "words", drawing.calm(x.group_title), .Label, c.quiet, true) }
+            }
+            let here = i == at
+            let face = if here { c.accent.alpha(0.20).on(c.background) } else { c.background }
+            let st = v.style(ui.Style { bg: .Some(kit.color(face)), hover_bg: .Some(kit.color(c.lighter)), radius: u.radius_m.to_f32(), pad: kit.pad(u.gap_s, u.gap_xs),
+                border_w: 2.0, border: .Some(kit.color(if here { c.accent } else { face })), pressed_border: .Some(kit.color(c.bright)) })
+            v.row_at("step", i, ui.Box { w: .Fill, h: .Hug, min_h: drawing.MIN_TOUCH.to_f32(), gap: u.gap_s.to_f32(), align: .Center, style: st }) { mut v =>
+                v.on_click(.Go { i: i })
+                v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, word_of(x))
+                v.row("mark", ui.Box { w: kit.pt(u.dp(24.0)), h: .Hug, justify: .Center }) { mut v =>
+                    if x.done { kit.mark(mut v, t, "tick", .Good, u.body_large) } else { kit.word(mut v, t, "n", if x.skipped { "–" } else { "${i + 1}" }, .Body, if x.next { c.accent } else { c.light }, true) }
+                }
+                kit.say(mut v, t, "title", x.title, .Body, if x.done || x.skipped { c.foreground } else { c.bright }, x.next)
+                if x.skipped { kit.word(mut v, t, "skipped", "Skipped", .Caption, c.quiet) }
+            }
+        }
+    }
+}
+
+priv fn step(s: Start, at: u64, t: drawing.Theme, mut v: ui.View<StartMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let x = s.data.steps[at]
+    kit.say(mut v, t, "name", x.title, .Headline, c.bright, true)
+    kit.say(mut v, t, "why", x.why, .Large, c.light)
+    kit.panel(mut v, t, "status", "", if x.done { .Some(.Good) } else { .None }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+            if x.done { kit.mark(mut v, t, "tick", .Good, u.title) } else { kit.word(mut v, t, "word", word_of(x), .Body, c.accent, true) }
+            kit.say(mut v, t, "detail", x.detail, .Body, c.light)
+        }
+    }
+    kit.say(mut v, t, "how", x.how, .Body, c.light)
+    let all: Vec<kit.Choice<StartMsg>> = []
+    if x.action != "" { all.push(kit.Choice { label: drawing.calm(x.label), look: kit.Btn { primary: !x.done }, msg: StartMsg.Ask(Ask.Open { panel: x.action.clone() }) }) } else { all.push(kit.Choice { label: "Check again", look: kit.Btn {}, msg: StartMsg.Ask(Ask.Check) }) }
+    if !x.done { all.push(kit.Choice { label: if x.skipped { "Don't skip" } else { "Skip" }, look: kit.Btn {}, msg: StartMsg.Skip }) }
+    all.push(kit.Choice { label: "Previous", look: kit.Btn { off: at == 0 }, msg: StartMsg.Go { i: if at > 0 { at - 1 } else { 0 } } })
+    all.push(kit.Choice { label: "Next", look: kit.Btn { off: at + 1 == s.data.steps.len() }, msg: StartMsg.Go { i: at + 1 } })
+    kit.buttons(mut v, t, "actions", all, w)
+}

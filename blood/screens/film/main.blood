@@ -1,0 +1,65 @@
+/// Draws a filming screen to a file, without a window, and says what its layout gets wrong.
+///
+///     film SCREEN SKIN W H OUT.png [TABS] [SCROLL]
+///
+/// SCREEN is filming-NAME (empty, checking, fix, ready, or a session's state), takes[-NAME], short[-NAME], cameras[-empty] or songs[-empty];
+/// made_up.blood has the names. SKIN is plain or forge. It fails when `ui`'s layout checks or `kit.cuts` find something.
+namespace screens.film
+
+fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
+
+struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64 }
+struct Lit<S> { s: S, t: drawing.Theme }
+
+fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<str>> needs { ui.WindowHost } {
+    let s = Lit { s: move first, t: t }
+    let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "film", .Dark, .Headless { scale: .Scale1x })
+    defer sh.close()
+    let _ = kit.fonts(mut sh)
+    let w = ui.Scene.new<Msg>(o.w.to_f32(), o.h.to_f32())
+    let kind = w.step_host_with(s, mut sh, draw)
+    let _ = sh.present(mut w, kind, true)
+    for _ in 0..o.tabs { w.input_with(mut s, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c }) }
+    if o.scroll > 0.0 { w.input_with(mut s, .Wheel { x: (o.w / 2.0).to_f32(), y: (o.h / 2.0).to_f32(), dy: o.scroll.to_f32() }, draw, { mut _s, move _m, move c => move c }) }
+    for k in 1..40u64 {
+        w.input_with(mut s, .Tick { now_ns: k * 16666667 }, draw, { mut _s, move _m, move c => move c })
+        let kind = w.step_host_with(s, mut sh, draw)
+        let _ = sh.present(mut w, kind, true)
+    }
+    if !sh.screenshot(o.out) { return .None }
+    .Some(kit.faults(w, o.w, o.h))
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let a: u64 = if args.len() > 0 && !args[0].contains("/") { 0 } else { 1 }
+    if args.len() < a + 5 {
+        say("film SCREEN SKIN W H OUT.png [TABS] [SCROLL]")?
+        return 2
+    }
+    let dash = args[a].find("-") ?? args[a].len()
+    let screen = args[a][0..dash].clone()
+    let name = if dash < args[a].len() { args[a][dash + 1..args[a].len()].clone() } else { "" }
+    let skin: drawing.Skin = if args[a + 1] == "forge" { .Forge } else { .Plain }
+    let o = Shot { w: std.num.parse_f64(args[a + 2])?, h: std.num.parse_f64(args[a + 3])?, out: args[a + 4].clone(),
+        tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 } }
+    let t = drawing.Theme.new(skin, o.w, o.h)
+    provide { ui.WindowHost } {
+        let found: Option<Vec<str>> = match screen {
+            "filming" => shoot<Filming, FilmingMsg>(o, t, if name == "empty" || name == "checking" || name == "fix" || name == "ready" { made_filming(name) } else { made_session(name) }) { x, mut v => x.s.draw(x.t, mut v) },
+            "takes" => shoot<Takes, TakesMsg>(o, t, made_takes(name)) { x, mut v => x.s.draw(x.t, mut v) },
+            "short" => shoot<Takes, TakesMsg>(o, t, made_short(name)) { x, mut v => x.s.draw(x.t, mut v) },
+            "cameras" => shoot<filming.cameras.State, filming.cameras.Msg>(o, t, made_cameras(name)) { x, mut v => draw_cameras(x.s, x.t, mut v) },
+            "songs" => shoot<Songs, SongsMsg>(o, t, made_songs(name)) { x, mut v => x.s.draw(x.t, mut v) },
+            _ => .None,
+        }
+        let .Some(all) = found else {
+            say("no picture of ${args[a]}, or couldn't save ${o.out}")?
+            return 1
+        }
+        for f in all { say("  $f")? }
+        say("${args[a]} ${args[a + 1]} ${o.w.to_i64()} x ${o.h.to_i64()}: ${all.len()} found")?
+        return if all.is_empty() { 0 } else { 1 }
+    }
+    0
+}

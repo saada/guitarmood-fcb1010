@@ -1,0 +1,298 @@
+/// What `render.py` and `qc.py` measure in a sound: clips, silences, dropouts, first notes, the loop's seam; the bars
+/// of a Section; and the cut's own splice. A sound is `channels` samples a frame, side by side.
+namespace filming.measure
+
+pub struct Sound { x: Vec<f64>, channels: u64, rate: u64 }
+
+pub fn Sound.frames(s: Sound) -> u64 { s.x.len() / s.channels }
+
+/// A run of frames.
+@derive(Copy)
+pub struct Run { from: u64, n: u64 }
+
+priv fn runs(mask: Vec<bool>, at_least: u64) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let from: u64 = 0
+    for i in 0..=mask.len() {
+        if i < mask.len() && mask[i] { continue }
+        if i > from && i - from >= at_least { out.push(Run { from, n: i - from }) }
+        from = i + 1
+    }
+    out
+}
+
+/// Three or more frames in a row at full scale in any channel.
+pub fn clip_events(s: Sound) -> Vec<Run> {
+    let hot: Vec<bool> = []
+    for i in 0..s.frames() {
+        let any = false
+        for c in 0..s.channels { if s.x[i * s.channels + c].abs() >= 0.998 { any = true } }
+        hot.push(any)
+    }
+    runs(hot, 3)
+}
+
+priv fn rms(xs: Vec<f64>) -> f64 {
+    let sq: Vec<f64> = []
+    for x in xs { sq.push(x * x) }
+    filming.py.mean(sq).sqrt()
+}
+
+priv fn level_db(xs: Vec<f64>) -> f64 { 20.0 * std.f64.log10(rms(xs) + 1e-9) }
+
+priv fn block(s: Sound) -> u64 { std.num.max(1, (s.rate.to_f64() * 0.01).to_u64()) }
+
+/// The louder channel's RMS in every 10 ms.
+priv fn envelope(s: Sound) -> Vec<f64> {
+    let hop = block(s)
+    let out: Vec<f64> = []
+    for b in 0..s.frames() / hop {
+        let top = 0.0
+        for c in 0..s.channels {
+            let one: Vec<f64> = []
+            for i in b * hop..(b + 1) * hop { one.push(s.x[i * s.channels + c]) }
+            top = std.f64.max(top, rms(one))
+        }
+        out.push(top)
+    }
+    out
+}
+
+/// Stretches under -60 dBFS.
+pub fn silent_spans(s: Sound) -> Vec<filming.qc.Stretch> {
+    let quiet: Vec<bool> = []
+    for e in envelope(s) { quiet.push(e < std.f64.pow(10.0, -60.0 / 20.0)) }
+    let out: Vec<filming.qc.Stretch> = []
+    for r in runs(quiet, 1) { out.push(filming.qc.Stretch { t: r.from.to_f64() * 0.01, s: r.n.to_f64() * 0.01 }) }
+    out
+}
+
+/// Exact zeros, 1 to 200 ms, with loud sound on both sides: a cut in a recording.
+pub fn dropouts(s: Sound) -> Vec<filming.qc.Stretch> {
+    let rate = s.rate.to_f64()
+    let zero: Vec<bool> = []
+    for i in 0..s.frames() {
+        let all = true
+        for c in 0..s.channels { if s.x[i * s.channels + c] != 0.0 { all = false } }
+        zero.push(all)
+    }
+    let near = (0.02 * rate).to_u64()
+    let floor = std.f64.pow(10.0, -40.0 / 20.0)
+    let out: Vec<filming.qc.Stretch> = []
+    for r in runs(zero, std.num.max(1, (0.001 * rate).to_u64())) {
+        if r.n.to_f64() > 0.2 * rate || r.from < near || r.from + r.n + near > s.frames() { continue }
+        let end = r.from + r.n
+        if near > 0 && rms(s.x.slice((r.from - near) * s.channels, r.from * s.channels)) > floor && rms(s.x.slice(end * s.channels, (end + near) * s.channels)) > floor {
+            out.push(filming.qc.Stretch { t: r.from.to_f64() / rate, s: r.n.to_f64() / rate })
+        }
+    }
+    out
+}
+
+/// When the sound first comes within `rel` dB (-20 for any sound, -18 for the guitar) of its loud level, or none for silence.
+pub fn first_loud(s: Sound, rel: f64) -> Option<f64> {
+    let env = envelope(s)
+    if env.is_empty() { return .None }
+    let loud = filming.py.percentile(env, 95.0)
+    if loud <= 1e-7 { return .None }
+    for i in 0..env.len() { if env[i] >= loud * std.f64.pow(10.0, rel / 20.0) { return .Some(filming.py.round_to(i.to_f64() * 0.01, 3)) } }
+    .None
+}
+
+/// A count-in's clicks before the guitar: two or more onsets a beat apart, evenly, with near-silence between them. Else none.
+pub fn count_in_clicks(onsets: Vec<f64>, guitar: f64, mono: Sound) -> Vec<f64> {
+    let t = filming.py.sorted(onsets.filter { v => v < guitar - 0.05 })
+    if t.len() < 2 { return [] }
+    let gaps = filming.py.diffs(t)
+    let m = filming.py.mean(gaps)
+    if m < 0.2 || m > 1.5 || (gaps.len() >= 2 && filming.py.std_dev(gaps) / m > 0.15) { return [] }
+    let env = envelope(mono)
+    let k = std.num.max(1, (guitar / 0.01).to_u64())
+    let floor = if !env.is_empty() && k <= env.len() { filming.py.percentile(env.slice(0, k).clone(), 33.0) } else { 0.0 }
+    if floor > (if env.is_empty() { 0.0 } else { filming.py.percentile(env, 95.0) }) * std.f64.pow(10.0, -30.0 / 20.0) { return [] }
+    t.map { v => filming.py.round_to(v, 3) }
+}
+
+/// The DI's level (dB under its loud level) in the Short's last moments, just after it and just before it. `pre` s of `di`
+/// come before the Short.
+pub fn edges(di: Sound, pre: f64, duration: f64, tail: f64) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let r = di.rate.to_f64()
+    let from = std.num.min((pre * r).to_u64(), di.x.len())
+    let to = std.num.min(((pre + duration) * r).to_u64(), di.x.len())
+    let hop = (0.05 * r).to_u64()
+    let env: Vec<f64> = []
+    for b in 0..(to - from) / hop { env.push(rms(di.x.slice(from + b * hop, from + (b + 1) * hop))) }
+    if env.len() < 4 { return (.None, .None, .None) }
+    let loud = filming.py.percentile(env, 95.0) + 1e-12
+    let n = std.num.min((tail * r).to_u64(), to - from)
+    let head: Option<f64> = if pre >= 0.15 { under(di.x.slice(((pre - 0.15) * r).to_u64(), from), loud) } else { .None }
+    (under(di.x.slice(to - n, to), loud), under(di.x.slice(to, std.num.min(((pre + duration + tail) * r).to_u64(), di.x.len())), loud), head)
+}
+
+priv fn under(x: Vec<f64>, loud: f64) -> Option<f64> { if x.is_empty() { .None } else { .Some(20.0 * std.f64.log10(rms(x) / loud + 1e-12)) } }
+
+/// When the guitar first plays: its first onset, or sooner where the DI is already loud.
+pub fn first_sound(s: Sound, onsets: Vec<f64>) -> f64 {
+    let first = if onsets.is_empty() { 0.0 } else { onsets[0] }
+    let env = envelope(s)
+    if env.is_empty() { return first }
+    let loud = std.f64.max(filming.py.percentile(env, 95.0), 1e-7) * std.f64.pow(10.0, -20.0 / 20.0)
+    for i in 0..env.len() { if env[i] >= loud { return std.f64.min(first, i.to_f64() * 0.01) } }
+    first
+}
+
+/// The loop's level jump: the last `window` s against the first.
+pub fn seam_level_db(s: Sound, window: f64) -> f64 {
+    let k = std.num.min((window * s.rate.to_f64()).to_u64(), s.frames()) * s.channels
+    filming.py.round_to(level_db(s.x.slice(s.x.len() - k, s.x.len())) - level_db(s.x.slice(0, k)), 2)
+}
+
+pub struct LoopJump { seam_db: f64, downbeats_db: f64, excess_db: f64, downbeats: u64 }
+
+/// How much the level jumps where the Short starts again, against its jumps at its own downbeats.
+pub fn loop_jump(s: Sound, downbeats: Vec<f64>, window: f64) -> LoopJump {
+    let mono: Vec<f64> = []
+    for i in 0..s.frames() {
+        let frame = 0.0
+        for c in 0..s.channels { frame += s.x[i * s.channels + c] }
+        mono.push(frame / s.channels.to_f64())
+    }
+    let n = mono.len()
+    let k = std.num.max(1, (window * s.rate.to_f64()).to_u64())
+    let w = std.num.min(k, n)
+    let seam = level_db(mono.slice(0, w)) - level_db(mono.slice(n - w, n))
+    let own: Vec<f64> = []
+    for t in downbeats {
+        let i = filming.py.whole(t * s.rate.to_f64())
+        if i >= k.to_i64() && i + k.to_i64() <= n.to_i64() {
+            let at = i.to_u64()
+            own.push(level_db(mono.slice(at, at + k)) - level_db(mono.slice(at - k, at)))
+        }
+    }
+    let usual = if own.is_empty() { 0.0 } else { filming.py.median(own) }
+    LoopJump { seam_db: filming.py.round_to(seam, 2), downbeats_db: filming.py.round_to(usual, 2), excess_db: filming.py.round_to(seam - usual, 2), downbeats: own.len() }
+}
+
+/// The Record's beats and downbeats in song time.
+@derive(std.Json)
+pub struct Analysis { beats: Vec<f64>, downbeats: Vec<f64> }
+
+pub struct Bars { times: Vec<f64>, source: str }
+
+/// Downbeats in Short time: the Record's, their phase set by a first note that sits on a beat; else the tempo's; else none.
+pub fn bar_grid(first_note: f64, song_start: f64, duration: f64, analysis: Option<Analysis>, bpm: f64) -> Bars {
+    let first = first_note - song_start
+    if analysis is .Some(a) {
+        let source = "studio_analysis"
+        let beats: Vec<f64> = []
+        for b in a.beats { beats.push(b - song_start) }
+        let times: Vec<f64> = []
+        for d in a.downbeats { times.push(d - song_start) }
+        if beats.len() > 8 {
+            let i = filming.py.nearest(beats, first)
+            if (beats[i] - first).abs() < 0.15 {
+                source = "studio_analysis, bar 1 on the first note"
+                times = []
+                let k = i % 4
+                while k < beats.len() {
+                    times.push(beats[k])
+                    k += 4
+                }
+            }
+        }
+        let inside = times.filter { t => t > -4.0 && t < duration + 4.0 }
+        if inside.len() > 2 { return Bars { times: inside, source } }
+    }
+    if bpm == 0.0 { return Bars { times: [], source: "none" } }
+    let bar = 240.0 / bpm
+    let times: Vec<f64> = []
+    for k in -2..(duration / bar).to_i64() + 3 { times.push(first + bar * k.to_f64()) }
+    Bars { times, source: "bpm" }
+}
+
+/// `k` frames of the mix from Section time `src`, silence outside it.
+priv fn piece(mix: Sound, src: f64, pad: f64, k: u64) -> Vec<f64> {
+    let from = filming.py.whole((src + pad) * mix.rate.to_f64())
+    let out: Vec<f64> = []
+    for j in 0..k {
+        let i = from + j.to_i64()
+        for c in 0..mix.channels { out.push(if i >= 0 && i < mix.frames().to_i64() { mix.x[i.to_u64() * mix.channels + c] } else { 0.0 }) }
+    }
+    out
+}
+
+/// The cut's sound: each segment in turn, an equal-power crossfade over each join, and over the seam it loops on.
+/// The mix starts `pad` s before the Section.
+pub fn splice(mix: Sound, segments: Vec<filming.render.Segment>, pad: f64, xfade: f64, looping: bool) -> Vec<f64> {
+    let rate = mix.rate.to_f64()
+    let ch = mix.channels
+    let lens: Vec<f64> = []
+    for s in segments { lens.push(s.len) }
+    let n = filming.py.whole(filming.py.sum(lens) * rate).to_u64()
+    let out = Vec.filled<f64>(n * ch, 0.0)
+    for s in segments {
+        let at = filming.py.whole(s.out * rate).to_u64()
+        let y = piece(mix, s.src, pad, std.num.min(filming.py.whole(s.len * rate).to_u64(), n - at))
+        for i in 0..y.len() { out[at * ch + i] = y[i] }
+    }
+    let h = filming.py.whole(xfade * rate / 2.0).to_u64()
+    if h == 0 { return out }
+    for i in 1..segments.len() {
+        let j = filming.py.whole(segments[i].out * rate).to_u64()
+        if j < h || j + h > n { continue }
+        let y = crossfade(mix, segments[i - 1], segments[i], pad, h)
+        for k in 0..y.len() { out[(j - h) * ch + k] = y[k] }
+    }
+    if looping && n > 4 * h {
+        let y = crossfade(mix, segments[segments.len() - 1], segments[0], pad, h)
+        for k in 0..h * ch {
+            out[(n - h) * ch + k] = y[k]
+            out[k] = y[h * ch + k]
+        }
+    }
+    out
+}
+
+/// `h` frames either side of where `a` gives way to `b`, in single precision like the rest of the sound.
+priv fn crossfade(mix: Sound, a: filming.render.Segment, b: filming.render.Segment, pad: f64, h: u64) -> Vec<f64> {
+    let half = h.to_f64() / mix.rate.to_f64()
+    let from = piece(mix, a.src + a.len - half, pad, 2 * h)
+    let to = piece(mix, b.src - half, pad, 2 * h)
+    let out: Vec<f64> = []
+    for i in 0..from.len() {
+        let ramp = ((i / mix.channels).to_f64() + 0.5) / (2 * h).to_f64() * std.f64.PI / 2.0
+        out.push((from[i] * std.f64.cos(ramp) + to[i] * std.f64.sin(ramp)).to_f32().to_f64())
+    }
+    out
+}
+
+pub fn wav_args(path: str, rate: u64, channels: u64) -> Vec<str> {
+    ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", "$rate", "-ac", "$channels", "-i", "-", "-c:a", "pcm_f32le", path.clone()]
+}
+
+pub fn loudness_args(path: str) -> Vec<str> {
+    ["nice", "-n", "19", "ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", path.clone(), "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"]
+}
+
+/// The last number `key` names in ebur128's report, in `unit`; "-inf" and "nan" are silence.
+priv fn reading(report: str, key: str, unit: str) -> Option<f64> {
+    let out: Option<f64> = .None
+    for line in report.lines() {
+        let at = line.find(key) catch { NotFound => continue }
+        let tail = line[at + key.len()..line.len()].trim().clone()
+        if !tail.ends_with(" $unit") { continue }
+        let told = tail[0..tail.len() - unit.len() - 1].clone()
+        out = if told == "-inf" || told == "nan" { .Some(std.f64.NEG_INFINITY) } else { try { std.num.parse_f64(told)? }.ok() }
+    }
+    out
+}
+
+@derive(Copy)
+pub struct Loudness { lufs: f64, peak: f64 }
+
+/// The integrated loudness and true peak ebur128 printed, or none when it measured nothing.
+pub fn read_loudness(report: str) -> Option<Loudness> {
+    let .Some(lufs) = reading(report, "I:", "LUFS") else { return .None }
+    let .Some(peak) = reading(report, "Peak:", "dBFS") else { return .None }
+    .Some(Loudness { lufs, peak })
+}

@@ -1,0 +1,105 @@
+/// `guitarmood ear`: the guitar's own sound from a recorder, and a line for each beat of it in the shape of rigd's ears. The window's
+/// mini-games keep it beside them, for rigd's ears send no sound to look at again.
+namespace ear
+
+const EAR_USAGE: str = """
+    guitarmood ear off|sure|new QUANTUM     what the guitar plays, a line of JSON for each block. Ends with its recorder
+    """
+/// tone3000.AUDIO's input
+const GUITAR: str = "Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line"
+const PIECE: u64 = 4096
+
+/// The guitar's PipeWire node, from what `pactl list sources` says.
+fn node_of(listing: str) -> Option<str> {
+    for block in listing.split("\n\n") {
+        if !block.contains("Description: $GUITAR") { continue }
+        for line in block.lines() { if line.trim().starts_with("Name: ") { return .Some(line.trim()[6..].trim().clone()) } }
+    }
+    .None
+}
+
+/// Raw float32 mono 48 kHz on stdout, or nothing when the input isn't plugged in. `other` names the variable that can hold another command
+/// that writes the same.
+pub fn recorder(quantum: str, other: str) -> Vec<str> needs { std.sys.Env, std.sys.Process } {
+    let own = std.sys.Env.var(other) ?? ""
+    if own != "" {
+        let words: Vec<str> = []
+        for w in own.split(" ") { if w != "" { words.push(w.clone()) } }
+        return words
+    }
+    let ask = std.sys.command("pactl")
+    ask.args = ["list", "sources"]
+    let listing = if (try std.sys.Process.run_status(ask)) is .Ok(x) { x.stdout.clone() } else { "" }
+    let .Some(node) = node_of(listing) else { return [] }
+    ["pw-record", "--target", node, "--rate", "48000", "--channels", "1", "--format", "f32", "--latency", quantum.clone(), "--raw", "-"]
+}
+
+/// One line: where the block ends and when it came, and the notes that can be told now.
+pub fn line(end: i64, at: f64, notes: Vec<Note>) -> str {
+    let s = "{\"c\": [$end, $at], \"p\": $end"
+    if !notes.is_empty() {
+        s.push(", \"o\": [")
+        for k in 0..notes.len() {
+            let n = notes[k]
+            if k > 0 { s.push(", ") }
+            s.push("{\"i\": ${n.i}, \"midi\": ${if n.midi is .Some(m) { "$m" } else { "null" }}, \"db\": ${n.db}, \"read\": \"${n.read.name()}\"}")
+        }
+        s.push("]")
+    }
+    s.push("}\n")
+    s
+}
+
+priv fn listen(looks: Looks, from: Vec<str>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, dsp.M } fails { std.sys.IoError } {
+    let cmd = std.sys.command(from[0])
+    cmd.args = from.slice(1, from.len())
+    let e = Ear.new(looks)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    child.close_stdin()
+    let held = std.bytes.Bytes.new()
+    let end: i64 = 0
+    try {
+        while child.read_stdout_some(mut held)? > 0 {
+            let at = std.sys.Clock.now().to_f64() / 1e9
+            let whole = held.len() / 4
+            let x: Vec<f32> = []
+            let b = held.view_of()
+            for k in 0..whole { x.push(f32.from_bits(b[4 * k].to_u32() | b[4 * k + 1].to_u32() << 8 | b[4 * k + 2].to_u32() << 16 | b[4 * k + 3].to_u32() << 24)) }
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(b[4 * whole..])
+            held = rest
+            end += whole.to_i64()
+            let told: Vec<Note> = []
+            let i: u64 = 0
+            while i < whole {
+                let to = std.num.min(i + PIECE, whole)
+                for n in e.feed(x.view_of()[i..to]) { told.push(n) }
+                i = to
+            }
+            if whole > 0 { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(line(end, at, told)))? }
+        }
+    } catch { std.sys.IoError { path, kind } => {
+        child.abort()
+        fail std.sys.IoError { path, kind }
+    } }
+    child.abort()
+}
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host, dsp.M } {
+    let looks: Option<Looks> = if args.len() == 2 { match args[0].clone() { "off" => .Some(.Off), "sure" => .Some(.Sure), "new" => .Some(.New), _ => .None } } else { .None }
+    let .Some(how) = looks else {
+        std.sys.Stdio.eprintln(EAR_USAGE)
+        return 2
+    }
+    let from = recorder(args[1], "SHORTS_CAPTURE")
+    if from.is_empty() {
+        std.sys.Stdio.eprintln("the guitar's input isn't plugged in")
+        return 1
+    }
+    listen(how, from) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("the recorder didn't start")
+        return 1
+    } }
+    std.sys.Stdio.eprintln("the recorder stopped")
+    1
+}

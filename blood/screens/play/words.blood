@@ -1,0 +1,33 @@
+/// Small things these screens share.
+namespace screens.play
+
+/// "3:05".
+fn clock(seconds: f64) -> str {
+    let s = drawing.round(std.f64.max(0.0, seconds)).to_i64()
+    "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
+}
+
+/// The first letter a capital.
+fn first_up(s: str) -> str {
+    if s.len() == 0 { return "" }
+    let b = s.byte(0)
+    if b < 'a' || b > 'z' { return s.clone() }
+    "${s[0..1].upper()}${s[1..s.len()]}"
+}
+
+/// The end's own background, with a new record's sparks on it: they fly behind the page, never over its words.
+fn behind<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, age: f64, won: bool, own: drawing.Rgba) {
+    let st = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
+    v.stack("behind", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => if won { rockets(mut v, t, age, own) } }
+}
+
+/// A new record: three bursts over the page.
+priv fn rockets<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, age: f64, own: drawing.Rgba) {
+    let all: Vec<kit.Burst> = []
+    let hues: [drawing.Rgba; 3] = [t.c.yellow, own, t.c.bright]
+    for k in 0..3u64 {
+        let (p, a) = drawing.rocket(k, age)
+        if a >= 0.0 { all.push(kit.Burst { n: 900 + k, x: p.x * t.ui.w, y: p.y * t.ui.h, age: a, count: drawing.CHEER / 3, reach: t.ui.h * 0.8, hue: hues[k] }) }
+    }
+    let _ = kit.sparks(mut v, t, "sparks", t.ui.w, t.ui.h, all)
+}

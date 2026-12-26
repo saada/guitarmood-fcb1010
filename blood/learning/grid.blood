@@ -1,0 +1,64 @@
+/// A Section's beat grid as it's kept (grids/<hash>.json). A port of the reading and writing in `practice_coach.py`;
+/// the program that finds the beats is the caller's to run.
+namespace learning.grid
+
+/// Beats and downbeats in seconds, and the first note they were found for.
+@derive(std.Json)
+pub struct Grid {
+    beats: Vec<f64>
+    downbeats: Vec<f64>
+    first_note: Option<f64>
+    /// Even enough for a click. A song's own grid (GIG's) doesn't say.
+    steady: Option<bool> = .None
+    /// GIG's: it counts in by itself, before the record starts.
+    gig: bool = false
+    /// How much later a Backing plays than its song, in seconds.
+    stem_lag: f64 = 0.0
+}
+
+pub fn of_json(v: learning.json.Value) -> Grid {
+    Grid {
+        beats: learning.pass_log.numbers_at(v, "beats"), downbeats: learning.pass_log.numbers_at(v, "downbeats"), first_note: v.number_at("first_note")
+        steady: if v.get("steady") is .Some(x) { .Some(x.truthy()) } else { .None }, gig: v.truthy_at("gig")
+        stem_lag: v.number_at("stem_lag") ?? 0.0
+    }
+}
+
+/// The kept grid, or none when it hasn't been found yet.
+pub fn cached(s: learning.sections.Section, folder: str) -> Option<Grid> needs { std.sys.Fs } {
+    if learning.files.read_json(learning.pass_log.grid_file(s, folder)) is .Some(v) { .Some(of_json(v)) } else { .None }
+}
+
+pub fn folder_of(section_path: str) -> str { learning.files.beside(section_path, "grids") }
+
+pub struct NoGrid { why: str }
+
+/// The program that finds a Section's beats: its arguments, to run as quiet background work.
+pub fn command(s: learning.sections.Section, root: str) -> Vec<str> {
+    [
+        "uv", "run", "--quiet", std.path.join(root, "studio_analysis.py"), "grid", learning.files.stem(s.record)
+        learning.json.float_text(s.cue), learning.json.float_text(s.end)
+    ]
+}
+
+/// Keeps what that program printed: its last line is the grid. A failure's last line says why.
+pub fn keep(s: learning.sections.Section, folder: str, code: i64, out: str, err: str) -> Grid needs { std.sys.Fs } fails { NoGrid, std.sys.IoError } {
+    if code != 0 { fail NoGrid { why: last_line(err) ?? "studio_analysis exited $code" } }
+    let .Some(g) = (try learning.json.parse(last_line(out) ?? "")).ok() else { fail NoGrid { why: "studio_analysis gave no beats" } }
+    g.set("first_note", .Float(s.first_note ?? s.cue))
+    let path = learning.pass_log.grid_file(s, folder)
+    learning.files.replace(path, learning.files.with_suffix(path, ".tmp"), g.dumps())?
+    of_json(g)
+}
+
+priv fn last_line(text: str) -> Option<str> {
+    let lines = text.trim().split("\n")
+    let last = lines[lines.len() - 1].clone()
+    if last.is_empty() { .None } else { .Some(last) }
+}
+
+/// The Section's bars and beats, as the weak spots want them. Without a grid each pass's own bar numbers count.
+pub fn bars_now(s: learning.sections.Section, grid: Option<Grid>) -> learning.weak_spots.Bars {
+    let .Some(g) = grid else { return learning.weak_spots.Bars { end: .Some(s.end) } }
+    learning.weak_spots.Bars { starts: learning.practice.bars(g.downbeats, s.span()), end: .Some(s.end), beats: g.beats.clone() }
+}

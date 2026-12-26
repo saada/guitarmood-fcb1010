@@ -1,0 +1,306 @@
+/// Practice's player: which file it plays, from where to where, with what mixed in, and the lines that drive it. A port
+/// of `practice.py`'s player. mpv decodes, loops, stretches and mixes; `mpv.blood` starts it and talks to it.
+namespace learning.player
+
+/// mpv's time stretch: the speed changes and the pitch doesn't.
+pub const STRETCH: str = "scaletempo2"
+/// 2: the count-in is the played part's tempo, counted back from the first note.
+const CLICK_VERSION: i64 = 2
+
+/// A stem beside the main file, on its clock, and how loud it is from 0 to 1.
+@derive(std.Json, Eq)
+pub struct Stem { path: str, level: f64 }
+
+/// Everything one start of the player plays.
+@derive(std.Json, Eq)
+pub struct Playback {
+    record: str
+    cue: f64
+    end: f64
+    speed: f64 = 1.0
+    gain_db: f64 = 0.0
+    /// Round and round (Practice), or once (a Take).
+    looped: bool = true
+    paused: bool = false
+    /// The click's file. It plays at its own level, not the Record's gain.
+    click: Option<str> = .None
+    /// The record's guitar, under a Backing.
+    guide: Option<Stem> = .None
+    /// The stem mixer's other parts, and the main file's own level.
+    stems: Vec<Stem> = []
+    main: f64 = 1.0
+}
+
+/// Where mpv plays: its arguments, and what to add to its environment.
+pub struct Output { args: Vec<str>, env: Vec<str> }
+
+/// The JACK graph at the rig's block size, into the interface the rig plays through.
+pub fn jack(port: str, quantum: u64) -> Output {
+    Output {
+        args: ["--ao=jack", "--jack-name=Practice", "--jack-port=${escaped(port)}", "--jack-autostart=no"]
+        env: ["PIPEWIRE_QUANTUM=$quantum/48000"]
+    }
+}
+
+/// `text` as a pattern that matches only itself, as Python's `re.escape` writes it.
+priv fn escaped(text: str) -> str {
+    let out = text.replace("\\", "\\\\")
+    for c in ["(", ")", "[", "]", "{", "}", "?", "*", "+", "-", "|", "^", "$", ".", "&", "~", "#", " "] { out = out.replace(c, "\\$c") }
+    out
+}
+
+/// mpv's filter graph for what's mixed in.
+pub fn Playback.graph(p: Playback) -> str {
+    let levels: Vec<f64> = []
+    for s in p.stems { levels.push(s.level) }
+    let guide: Option<f64> = if p.guide is .Some(g) { .Some(g.level) } else { .None }
+    learning.practice.mix_graph(p.click.is_some(), p.gain_db, guide, p.main, levels)
+}
+
+/// mpv's arguments. `socket` is where it will listen.
+pub fn Playback.args(p: Playback, out: Output, socket: str, stretch: str) -> Vec<str> {
+    let a: Vec<str> = ["--no-config", "--no-video", "--no-terminal", "--idle=no", "--input-ipc-server=$socket"]
+    let cue = learning.json.float_text(p.cue)
+    let end = learning.json.float_text(p.end)
+    a.push("--start=$cue")
+    if p.looped {
+        for x in ["--ab-loop-a=$cue", "--ab-loop-b=$end", "--ab-loop-count=inf"] { a.push(x.clone()) }
+    } else { a.push("--end=$end") }
+    a.push("--speed=${learning.json.float_text(p.speed)}")
+    a.push("--af=$stretch,lavfi=[volume=${learning.json.float_text(p.gain_db)}dB]")
+    if p.paused { a.push("--pause") }
+    for x in out.args { a.push(x.clone()) }
+    if p.click is .Some(c) { a.push("--audio-files=$c") }
+    if p.guide is .Some(g) { a.push("--audio-files-append=${g.path}") }
+    for s in p.stems { a.push("--audio-files-append=${s.path}") }
+    if p.click.is_some() || p.guide.is_some() || !p.stems.is_empty() || p.main != 1.0 { a.push("--lavfi-complex=${p.graph()}") }
+    a.push(p.record.clone())
+    a
+}
+
+/// Changes the mix of a running player: true, and send `graph` again. False when it wasn't started with one of these
+/// files, so it has to be started again.
+pub fn Playback.remix(mut p: Playback, guide: Option<f64>, stems: Vec<Stem>, main: f64) -> bool {
+    if (guide.is_some() && p.guide.is_none()) || stems.len() != p.stems.len() { return false }
+    for i in 0..stems.len() { if stems[i].path != p.stems[i].path { return false } }
+    p.set_guide(guide ?? 0.0)
+    p.stems = stems.clone()
+    p.main = main
+    true
+}
+
+/// The guide's level in a running player. False when it has no guide.
+pub fn Playback.set_guide(mut p: Playback, level: f64) -> bool {
+    let .Some(g) = p.guide.clone() else { return false }
+    p.guide = .Some(Stem { path: g.path.clone(), level })
+    true
+}
+
+// ---- what's said over mpv's socket
+
+pub enum Ask { Position, Speed(f64), Pause(bool), Mix(str), Quit }
+
+pub fn line(ask: Ask) -> str {
+    let words: Vec<learning.json.Value> = match ask {
+        .Position => [.Str("get_property"), .Str("time-pos")],
+        .Speed(x) => [.Str("set_property"), .Str("speed"), .Float(x)],
+        .Pause(on) => [.Str("set_property"), .Str("pause"), .Bool(on)],
+        .Mix(graph) => [.Str("set_property"), .Str("lavfi-complex"), .Str(graph.clone())],
+        .Quit => [.Str("quit")],
+    }
+    let v = learning.json.dict()
+    v.set("command", .List(words))
+    "${v.dumps()}\n"
+}
+
+/// A line from mpv: news nobody asked for, the answer, or why it refused.
+pub enum Reply { Event, Answer(learning.json.Value), Refused(str) }
+
+pub fn reply(text: str) -> Reply fails { std.json.Bad } {
+    let v = learning.json.parse(text)?
+    if v.get("event").is_some() { return .Event }
+    let why = v.text_at("error") ?? "None"
+    if why != "success" { return .Refused("mpv: $why") }
+    .Answer(if v.get("data") is .Some(x) { x.to_owned() } else { .Null })
+}
+
+// ---- what Practice starts
+
+/// Whose turn it is in "hear, then play": the record's guitar, or the owner.
+@derive(Copy, Eq)
+pub enum Turn { Hear, Play }
+
+/// The other turn, its guide level, and what to say.
+pub fn other_turn(t: Turn, guide_pct: i64) -> (Turn, f64, str) {
+    if t == .Hear { (.Play, guide_pct.to_f64() / 100.0, "Your turn: play it") } else { (.Hear, 1.0, "Listen: the record's guitar") }
+}
+
+/// A click file to make, unless it's already there.
+@derive(std.Json, Eq)
+pub struct Click { path: str, cue: f64, first: f64, end: f64, count_in_only: bool, rate: u64, shift: f64 }
+
+/// What's on disk and in the app: the song's stems by name, the played file's sample rate, and whether rigd strikes the
+/// metronome beside the record.
+pub struct Found { stems: Vec<Stem> = [], clicks: str, rate: u64 = 48000, metronome: bool = false }
+
+pub struct Start {
+    playback: Playback
+    click: Option<Click> = .None
+    /// The first note played: the loop starts at its run-in.
+    first: f64
+    bars: Option<learning.progress.LoopBars> = .None
+    turn: Option<Turn> = .None
+    /// The beat isn't known yet: find it, then start again.
+    find_beat: bool = false
+    say: Option<str> = .None
+}
+
+/// The file Practice plays, and what to call it. Without a Backing yet it's the song.
+pub fn playing(state: learning.json.Value, s: learning.sections.Section) -> (str, str) {
+    if learning.practice_state.hearing(state) != "backing" { return (s.record.clone(), "song") }
+    if s.backing_record is .Some(b) && !b.is_empty() { return (b.clone(), "Backing") }
+    (s.record.clone(), "song (no Backing yet)")
+}
+
+/// Where a file's level over the Section is kept, under "gains".
+pub fn gain_key(s: learning.sections.Section, record: str) -> str { learning.sections.key_of(record, s.cue, s.end) }
+
+/// The kept level, or none until it's measured.
+pub fn known_gain(state: learning.json.Value, s: learning.sections.Section, record: str) -> Option<f64> {
+    if state.get("gains") is .Some(g) { g.number_at(gain_key(s, record)) } else { .None }
+}
+
+priv fn path_of(stems: Vec<Stem>, part: str) -> Option<str> {
+    for s in stems { if learning.files.stem(s.path) == part { return .Some(s.path.clone()) } }
+    .None
+}
+
+/// The mixer's extra files and the Backing's own level: none, and full, unless the Backing plays.
+pub fn mix_of(state: learning.json.Value, s: learning.sections.Section, record: str, stems: Vec<Stem>) -> (Vec<Stem>, f64) {
+    if record != (s.backing_record.clone() ?? "") { return ([], 1.0) }
+    let m = learning.practice.mix_of(learning.practice_state.mix_levels(state, s), learning.practice_state.has_vocals(s))
+    let out: Vec<Stem> = []
+    if path_of(stems, "drums") is .Some(p) && m.drums.abs() > 1e-6 { out.push(Stem { path: p.clone(), level: m.drums }) }
+    if path_of(stems, "vocals") is .Some(p) && m.vocals.abs() > 1e-6 { out.push(Stem { path: p.clone(), level: m.vocals }) }
+    (out, m.backing)
+}
+
+/// The record's guitar under a Backing, when it's turned up or "hear, then play" is on.
+pub fn guide_of(state: learning.json.Value, s: learning.sections.Section, record: str, stems: Vec<Stem>) -> Option<str> {
+    let wanted = learning.practice_state.mix_levels(state, s).guitar != 0 || state.truthy_at("hear_first")
+    if !wanted || record != (s.backing_record.clone() ?? "") { return .None }
+    path_of(stems, "guitar")
+}
+
+/// What a start plays. `gain_db` is the played file's level over the Section and `grid` the beat, once found.
+pub fn start(state: learning.json.Value, s: learning.sections.Section, speed: f64, gain_db: f64, grid: Option<learning.grid.Grid>, found: Found) -> Start {
+    let record = playing(state, s).0.clone()
+    let p = Playback { record: record.clone(), cue: s.cue, end: s.end, speed, gain_db }
+    let out = Start { playback: p, first: s.first_note ?? s.cue }
+    if state.get("loops") is .Some(loops) && loops.get(s.key()) is .Some(b) { out.bars = b.pair() }
+    let mode = state.text_at("click") ?? "off"
+    if mode != "count-in" && mode != "on" { mode = "off" }
+    out.find_beat = grid.is_none() && (out.bars.is_some() || mode != "off")
+    if grid is .Some(g) {
+        if out.bars is .Some(b) {
+            match (try learning.practice.loop_range(g.downbeats, s.span(), b.first, b.last)) {
+                .Ok(r) => {
+                    out.playback.cue = r.0
+                    out.first = r.1
+                    out.playback.end = r.2
+                },
+                .Err(e) => { out.say = .Some("Loop: ${no_bars(e)}") },
+            }
+        }
+        if mode != "off" && !(g.steady ?? false) {
+            out.say = .Some("No steady beat in this Section, so no click: its run-in counts you in")
+        } else if mode != "off" && !found.metronome {
+            // a Backing starts later than the song it was made from
+            let shift = if record == s.record { 0.0 } else { g.stem_lag }
+            let c = Click {
+                path: "", cue: out.playback.cue, first: out.first, end: out.playback.end, count_in_only: mode == "count-in", rate: found.rate, shift
+            }
+            c.path = std.path.join(found.clicks, click_name(c, record, s.key(), mode, g.beats))
+            out.playback.click = .Some(c.path.clone())
+            out.click = .Some(c.clone())
+        }
+    }
+    let hear_first = state.truthy_at("hear_first")
+    if guide_of(state, s, record, found.stems) is .Some(path) {
+        let level = learning.practice_state.mix_levels(state, s).guitar.to_f64() / 100.0
+        out.playback.guide = .Some(Stem { path: path.clone(), level: if hear_first { 1.0 } else { level } })
+        if hear_first { out.turn = .Some(.Hear) }
+    } else if hear_first {
+        out.say = .Some("Hear, then play needs the Backing and the song's guitar stem (STUDIO makes them)")
+    }
+    let (stems, main) = mix_of(state, s, record, found.stems)
+    out.playback.stems = move stems
+    out.playback.main = main
+    out
+}
+
+/// What went wrong with a loop, as the owner reads it.
+pub fn no_bars(e: learning.practice.NoSuchBars) -> str { "bars ${e.first + 1}-${e.last + 1}? this Section has ${e.bars}" }
+
+/// A click file's name says everything it was made from, so a kept one is never wrong.
+priv fn click_name(c: Click, record: str, key: str, mode: str, beats: Vec<f64>) -> str {
+    let few: Vec<learning.json.Value> = []
+    for i in 0..std.num.min(3, beats.len()) { few.push(.Float(beats[i])) }
+    let v: learning.json.Value = .List([
+        learning.json.int_of(CLICK_VERSION), learning.json.str_of(record), learning.json.str_of(key), learning.json.str_of(mode), .Float(c.cue), .Float(c.first)
+        .Float(c.end), .Float(c.shift), learning.json.int_of(c.rate.to_i64()), .List(few)
+    ])
+    "${learning.pass_log.digest(v.dumps())}.flac"
+}
+
+/// ffmpeg's arguments to write `Click` samples, 16-bit mono from its input, at `to`.
+pub fn encode_args(rate: u64, to: str) -> Vec<str> {
+    ["-loglevel", "error", "-y", "-f", "s16le", "-ar", "$rate", "-ac", "1", "-i", "-", "-c:a", if to.ends_with(".flac") { "flac" } else { "pcm_s16le" }, to.clone()]
+}
+
+/// The kept clicks to delete before a new one is made: all but the 8 newest. Each is (path, when it was written, in nanoseconds).
+pub fn old_clicks(kept: Vec<(str, i64)>) -> Vec<str> {
+    let all = kept.clone()
+    all.sort_by({ a, b => if a.1 < b.1 { Ordering.Less } else if a.1 > b.1 { Ordering.Greater } else { Ordering.Equal } })
+    let out: Vec<str> = []
+    for i in 0..all.len() { if i + 8 < all.len() { out.push(all[i].0.clone()) } }
+    out
+}
+
+// ---- a file's level and rate, as ffmpeg and ffprobe say them
+
+pub fn measure_args(record: str, cue: f64, end: f64) -> Vec<str> {
+    [
+        "-hide_banner", "-nostats", "-ss", learning.json.float_text(cue), "-to", learning.json.float_text(end), "-i", record.clone(), "-af"
+        "ebur128=peak=true:framelog=quiet", "-f", "null", "-"
+    ]
+}
+
+/// The Section's gain from what `measure_args` printed, or none when it's silent or not audio.
+pub fn gain_of(printed: str) -> Option<f64> {
+    let .Some(lufs) = last_number(printed, "I:", "LUFS") else { return .None }
+    let .Some(peak) = last_number(printed, "Peak:", "dBFS") else { return .None }
+    .Some(learning.practice.gain_for(lufs, peak))
+}
+
+/// The number between the last `name` and `unit`. None for -inf.
+priv fn last_number(text: str, name: str, unit: str) -> Option<f64> {
+    let found: Option<f64> = .None
+    for l in text.split("\n") {
+        let words = l.split_whitespace()
+        for i in 0..words.len() {
+            if i + 2 < words.len() && words[i] == name && words[i + 2] == unit { found = (try std.num.parse_f64(words[i + 1])).ok() }
+        }
+    }
+    found.filter({ x => x > -1000.0 })
+}
+
+pub fn rate_args(path: str) -> Vec<str> {
+    ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", path.clone()]
+}
+
+/// The rate ffprobe printed. 48000 for a file that isn't audio.
+pub fn rate_of(printed: str) -> u64 {
+    let n = std.num.parse_u64(printed.trim()) ?? 0
+    if n >= 8000 { n } else { 48000 }
+}

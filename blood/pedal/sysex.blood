@@ -1,0 +1,163 @@
+/// The FCB1010's configuration and its 2352-byte SysEx dump. A port of `lib/fcb1010.py`.
+///
+/// The dump packs a preset as 16 flag bits and 16 parameter bytes. Flags sit seven to a byte, one such byte after every
+/// seven parameters.
+namespace pedal
+
+pub const DUMP_LEN: u64 = 2352
+const HEADER: [u8; 7] = [240, 0, 32, 50, 1, 12, 15]
+const PRESETS: u64 = 100
+const PER_PRESET: u64 = 16
+
+/// A Program Change slot.
+@derive(Copy, Eq)
+pub struct ProgramSlot { pub on: bool = false, pub program: u8 = 0 }
+
+/// A Control Change slot.
+@derive(Copy, Eq)
+pub struct ControlSlot { pub on: bool = false, pub cc: u8 = 0, pub value: u8 = 0 }
+
+/// An expression pedal's CC and range in one preset.
+@derive(Copy, Eq)
+pub struct Expression { pub on: bool = true, pub cc: u8, pub min: u8 = 0, pub max: u8 = 127 }
+
+/// One switch in one bank.
+@derive(Copy)
+pub struct Preset {
+    pub pc: [ProgramSlot; 5]
+    pub cc: [ControlSlot; 2]
+    pub relay: [bool; 2]
+    pub exp_a: Expression
+    pub exp_b: Expression
+    pub note_on: bool = false
+    pub note: u8 = 60
+}
+
+/// The MIDI channel (0 based) of each kind of message.
+@derive(Copy)
+pub struct Channels { pub pc: [u8; 5], pub cc: [u8; 2], pub exp_a: u8 = 0, pub exp_b: u8 = 0, pub note: u8 = 0 }
+
+/// The whole pedal: 100 presets, ten to a bank, and the global settings.
+pub struct Fcb {
+    pub presets: Vec<Preset>
+    pub channels: Channels
+    pub direct_select: bool = false
+    pub running_status: bool = true
+    pub merge: bool = true
+    pub relay: [bool; 2]
+    /// EXP A's lowest and highest reading, then EXP B's.
+    pub calibration: [u8; 4]
+}
+
+/// The pedal as it leaves the factory: each preset sends its own number.
+pub fn Fcb.new() -> Fcb {
+    let presets: Vec<Preset> = []
+    for i in 0..PRESETS {
+        let none = ProgramSlot {}
+        presets.push(Preset {
+            pc: [ProgramSlot { on: true, program: i.to_u8() }, none, none, none, none]
+            cc: [ControlSlot {}, ControlSlot {}]
+            relay: [false, false]
+            exp_a: Expression { cc: 27 }
+            exp_b: Expression { cc: 7 }
+        })
+    }
+    Fcb {
+        presets
+        channels: Channels { pc: [0, 0, 0, 0, 0], cc: [0, 0] }
+        relay: [false, false]
+        calibration: [0, 127, 0, 127]
+    }
+}
+
+/// Where flag `n` of the dump sits. Its bit in that byte is `n % 7`.
+priv fn flag_at(n: u64) -> u64 { 14 + n / 7 * 8 }
+
+/// Where parameter `n` of the dump sits.
+priv fn param_at(n: u64) -> u64 { 7 + n + n / 7 }
+
+/// A preset's flags as the dump stores them: a set bit turns a message off, and a relay on.
+priv fn Preset.flags(p: Preset) -> [bool; 16] {
+    [
+        !p.pc[0].on, !p.pc[1].on, !p.pc[2].on, !p.pc[3].on, !p.pc[4].on, !p.cc[0].on, p.relay[0], !p.cc[1].on,
+        p.relay[1], !p.exp_a.on, false, false, !p.exp_b.on, false, false, !p.note_on,
+    ]
+}
+
+priv fn Preset.params(p: Preset) -> [u8; 16] {
+    [
+        p.pc[0].program, p.pc[1].program, p.pc[2].program, p.pc[3].program, p.pc[4].program,
+        p.cc[0].cc, p.cc[0].value, p.cc[1].cc, p.cc[1].value,
+        p.exp_a.cc, p.exp_a.min, p.exp_a.max, p.exp_b.cc, p.exp_b.min, p.exp_b.max, p.note,
+    ]
+}
+
+/// The dump the pedal takes in receive mode.
+pub fn Fcb.to_sysex(f: Fcb) -> Vec<u8> {
+    let data = Vec.filled<u8>(DUMP_LEN, 0)
+    for i in 0..HEADER.len() { data[i] = HEADER[i] }
+    for i in 0..PRESETS {
+        let flags = f.presets[i].flags()
+        let params = f.presets[i].params()
+        for k in 0..PER_PRESET {
+            let n = i * PER_PRESET + k
+            if flags[k] { data[flag_at(n)] |= 1u8 << (n % 7).to_u8() }
+            data[param_at(n)] = params[k]
+        }
+    }
+    for i in 1839u64..2311 { data[i] = 127 }
+    let c = f.channels
+    let order: [u8; 10] = [c.pc[0], c.pc[1], c.pc[2], c.pc[3], c.pc[4], c.cc[0], c.cc[1], c.exp_a, c.exp_b, c.note]
+    // The channels are in the dump twice, each copy with its own gap for a flag byte.
+    for k in 0..order.len() {
+        data[if k < 7 { 2311 + k } else { 2312 + k }] = order[k]
+        data[if k < 3 { 2331 + k } else { 2332 + k }] = order[k]
+    }
+    if f.relay[1] { data[2329] = 64 }
+    if f.direct_select { data[2330] |= 2 }
+    if f.running_status { data[2330] |= 4 }
+    if f.merge { data[2330] |= 16 }
+    // Bit 1 is always set, so relay 1 can't be told from this byte. The Python writes it the same way.
+    data[2334] = 3
+    for k in 0..4u64 { data[2343 + k] = f.calibration[k] }
+    data[DUMP_LEN - 1] = 247
+    data
+}
+
+/// Reads a dump, or gives none when the bytes aren't one. Like the Python, it leaves every preset's `note` at its
+/// default, whatever the dump says.
+pub fn Fcb.from_sysex(data: [u8]) -> Option<Fcb> {
+    if data.len() != DUMP_LEN || data[DUMP_LEN - 1] != 247 { return .None }
+    for i in 0..HEADER.len() { if data[i] != HEADER[i] { return .None } }
+    let f = Fcb.new()
+    for i in 0..PRESETS {
+        let flags: [bool; 16] = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
+        let v: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for k in 0..PER_PRESET {
+            let n = i * PER_PRESET + k
+            flags[k] = data[flag_at(n)] & (1u8 << (n % 7).to_u8()) != 0
+            v[k] = data[param_at(n)]
+        }
+        let p = f.presets[i]
+        for k in 0..5u64 { p.pc[k] = ProgramSlot { on: !flags[k], program: v[k] } }
+        p.cc = [ControlSlot { on: !flags[5], cc: v[5], value: v[6] }, ControlSlot { on: !flags[7], cc: v[7], value: v[8] }]
+        p.relay = [flags[6], flags[8]]
+        p.exp_a = Expression { on: !flags[9], cc: v[9], min: v[10], max: v[11] }
+        p.exp_b = Expression { on: !flags[12], cc: v[12], min: v[13], max: v[14] }
+        p.note_on = !flags[15]
+        f.presets[i] = p
+    }
+    f.channels = Channels {
+        pc: [data[2311], data[2312], data[2313], data[2314], data[2315]]
+        cc: [data[2316], data[2317]]
+        exp_a: data[2319]
+        exp_b: data[2320]
+        note: data[2321]
+    }
+    f.direct_select = data[2330] & 2 != 0
+    f.running_status = data[2330] & 4 != 0
+    f.merge = data[2330] & 16 != 0
+    f.relay = [data[2334] & 4 != 0, data[2329] & 64 != 0]
+    f.calibration = [data[2343], data[2344], data[2345], data[2346]]
+    .Some(move f)
+}

@@ -1,0 +1,32 @@
+/// `guitarmood wire SOCKET`: what comes on stdin goes into the local socket, and what the socket says comes out. It ends when either does.
+/// A live screen's `Wire` (live.blood) is one of these, kept like any program.
+namespace app
+
+fn wire(args: Vec<str>) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    if args.len() != 1 { return 2 }
+    try {
+        let fd = std.sys.Unix.connect(args[0])?
+        defer { std.sys.Net.close(move fd) ?? () }
+        let p = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut p) ?? ()
+        std.sys.Poll.register(mut p, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        std.sys.Poll.register(mut p, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        loop {
+            let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(2)
+            let _ = std.sys.Poll.wait(mut p, mut ready, .None)?
+            for e in ready {
+                let got = std.bytes.Bytes.new()
+                if e.token.raw == 0 {
+                    if std.sys.Stdio.read_in_max(mut got, 65536)? == 0 { return 0 }
+                    std.sys.Net.send(fd, got.view_of())?
+                } else {
+                    if std.sys.Net.recv_upto(fd, mut got, 65536)? == 0 { return 0 }
+                    std.sys.Stdio.write_out_no_sigpipe(got.view_of())?
+                }
+            }
+        }
+    } catch { std.sys.IoError { path, kind } => {
+        std.sys.Stdio.eprintln("$path: $kind")
+        1
+    } }
+}

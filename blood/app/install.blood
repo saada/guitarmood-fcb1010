@@ -1,0 +1,179 @@
+/// `guitarmood install` and `uninstall` (install.py): the launcher's entry and icon, and Hyprland's rules for Qtractor's window. The
+/// texts are shell/install.blood's. And `guitarmood covers`: which records' covers are on this disk.
+namespace app
+
+const NOT_TEXT: str = "hyprland.lua isn't plain text: nothing changed in it"
+
+priv fn home_file(path: str) -> str needs { std.sys.Env } { "${presets.cli.env("HOME")}/$path" }
+
+priv fn refresh() needs { std.sys.Process, std.sys.Env } {
+    let _ = ran([shell.install.REFRESH, std.path.parent(home_file(shell.install.ENTRY)) ?? "."])
+}
+
+/// What the launcher starts: this program, on this checkout, with the guard built beside it (build-app).
+priv fn Place.launch(r: Place, me: str) -> str { "$me window rig=1 repo=${r.repo} guard=$me-guard" }
+
+priv fn install_into(r: Place, me: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Broken, std.sys.IoError, std.Malformed } {
+    if presets.cli.env("HOME").is_empty() { fail Broken { what: "HOME isn't set" } }
+    for x in [me.clone(), r.repo.clone()] { if x.contains(" ") || x.contains("\"") { fail Broken { what: "the launcher can't start a path with a space or a quote in it: $x" } } }
+    if !std.sys.Fs.exists("$me-guard")? { fail Broken { what: "$me-guard isn't there: build both with blood/build-app" } }
+    let (entry, icon, hypr) = (home_file(shell.install.ENTRY), home_file(shell.install.ICON), home_file(shell.install.HYPR))
+    let picture = std.sys.Fs.read_text("${r.repo}/guitarmood/src/guitarmood/guitarmood.svg")?
+    for f in [entry.clone(), icon.clone()] { std.sys.Fs.make_dir_all(std.path.parent(f) ?? ".")? }
+    std.sys.write_text(entry, shell.install.entry(r.launch(me)))?
+    std.sys.write_text(icon, picture)?
+    say("launcher: $entry")
+    if std.sys.Fs.exists(hypr)? {
+        std.sys.write_text(hypr, shell.install.with_rules(std.sys.Fs.read_text(hypr)?))?
+        say("hyprland: rules in $hypr (Qtractor -> special:rig, SUPER+CTRL+G)")
+    }
+    refresh()
+    say("Open it from the Omarchy launcher (SUPER+SPACE): GuitarMood. Close it (SUPER+W) to stop the rig.")
+}
+
+priv fn uninstall_from() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    for f in [home_file(shell.install.ENTRY), home_file(shell.install.ICON)] { if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? } }
+    let hypr = home_file(shell.install.HYPR)
+    if std.sys.Fs.exists(hypr)? {
+        let text = std.sys.Fs.read_text(hypr)?
+        let without = shell.install.without_rules(text)
+        if without != text { std.sys.write_text(hypr, without)? }
+    }
+    refresh()
+    say("GuitarMood removed from the launcher and Hyprland config.")
+}
+
+priv fn no_more(args: Vec<str>, name: str) -> bool needs { std.sys.Stdio } {
+    if !args.is_empty() { std.sys.Stdio.eprintln("guitarmood $name takes nothing more") }
+    args.is_empty()
+}
+
+fn install_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if !no_more(args, "install") { return 2 }
+    try {
+        install_into(place()?, own_program())?
+        0
+    } catch {
+        Broken { what } => {
+            std.sys.Stdio.eprintln(what)
+            1
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln(NOT_TEXT)
+            1
+        }
+    }
+}
+
+fn uninstall_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if !no_more(args, "uninstall") { return 2 }
+    try {
+        uninstall_from()?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln(NOT_TEXT)
+            1
+        }
+    }
+}
+
+/// The folder of the covers: they're copyrighted, so they stay on this machine.
+fn covers_folder() -> str needs { std.sys.Env } {
+    let said = presets.cli.env("GUITARMOOD_COVERS")
+    if said.is_empty() { home_file(".config/guitarmood/covers") } else { said }
+}
+
+/// The record each preset is after, by the preset's name (rigs/albums/index.json). None without the file, as in Python.
+fn albums_of(repo: str) -> Vec<(str, rigapp.covers.Record)> needs { std.sys.Fs } {
+    let out: Vec<(str, rigapp.covers.Record)> = []
+    let text = std.sys.Fs.read_text("$repo/rigs/albums/index.json") catch { _ => return [] }
+    let all = pyjson.Json.read(text) catch { _ => return [] }
+    for m in all.members() {
+        let name = m.key.clone()
+        if name.starts_with("_") { continue }
+        let r = all.at(name)
+        out.push((name.clone(), rigapp.covers.Record { artist: r.at("artist").as_text(), album: r.at("album").as_text(), year: r.at("year").as_text(), single: r.at("type").as_text() == "single" }))
+    }
+    out
+}
+
+/// The pictures of `covers pictures`, `size` pixels a side: one a record, for all its presets.
+@derive(std.Json)
+struct Sleeve { key: str, presets: Vec<str> }
+@derive(std.Json)
+struct Sleeves { size: u64, all: Vec<Sleeve> }
+
+/// The covers on this disk for the window: a line of JSON (Sleeves), then each picture's RGBA. ffmpeg reads the files, and one it can't
+/// read is left out.
+priv fn sleeves(repo: str, size: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    let folder = covers_folder()
+    let out = Sleeves { size, all: [] }
+    let files: Vec<str> = []
+    for x in albums_of(repo) {
+        let slug = rigapp.covers.slug(x.1)
+        let at: Option<u64> = .None
+        for i in 0..out.all.len() { if out.all[i].key == slug { at = .Some(i) } }
+        if at is .Some(i) {
+            out.all[i].presets.push(x.0.clone())
+            continue
+        }
+        for end in ["jpg", "png"] {
+            let f = "$folder/$slug.$end"
+            if std.sys.Fs.exists(f)? {
+                files.push(f)
+                out.all.push(Sleeve { key: slug.clone(), presets: [x.0.clone()] })
+                break
+            }
+        }
+    }
+    let good = Sleeves { size, all: [] }
+    let whole = size * size * 4
+    let pictures: Vec<u8> = []
+    for i in 0..files.len() {
+        let c = std.sys.command("ffmpeg")  // argv_command's output goes nowhere
+        c.args = ["-v", "error", "-nostdin", "-i", files[i].clone(), "-frames:v", "1", "-vf", "scale=$size:$size:force_original_aspect_ratio=increase,crop=$size:$size", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+        c.timeout_ns = 10_000_000_000
+        let got = std.sys.run_bytes(c, whole + 1) catch { std.sys.IoError { .. } => continue }
+        if got.stdout.len() != whole { continue }
+        pictures.append_copy(got.stdout)
+        good.all.push(out.all[i].clone())
+    }
+    std.sys.Stdio.write_out("${std.json.encode(good)}\n")?
+    std.sys.Stdio.write_out(pictures)?
+}
+
+/// What's here and what isn't. It downloads nothing yet. `pictures REPO SIZE` is the window's.
+fn covers_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let size = if args.len() == 3 && args[0] == "pictures" { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
+    if size > 0 && size <= 512 {
+        try {
+            sleeves(args[1], size)?
+            return 0
+        } catch { std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            return 1
+        } }
+    }
+    if !no_more(args, "covers") { return 2 }
+    let r = place() catch { Broken { what } => {
+        std.sys.Stdio.eprintln(what)
+        return 1
+    } }
+    let folder = covers_folder()
+    let all = albums_of(r.repo)
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] { files.push(e.name.clone()) }
+    let left = rigapp.covers.missing([x.1.clone() for x in all], files)
+    say("${all.len()} presets, ${left.len()} covers missing in $folder")
+    for x in left { say("  ${x.artist} – ${x.album}") }
+    if left.is_empty() { 0 } else { 1 }
+}

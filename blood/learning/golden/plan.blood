@@ -1,0 +1,102 @@
+/// The golden cases of the plan (blood/golden/learning/make_plan.py).
+namespace learning.golden
+
+@derive(std.Json)
+struct SpeedAsked { step: u64, best_clean: Option<f64>, saved: Option<f64>, speed: f64, take: bool }
+
+@derive(std.Json)
+struct RunOut {
+    step: u64
+    acc: Vec<f64>
+    since: Option<f64>
+    saved_at: Option<f64>
+    wraps: u64
+    started: str
+    ended: Option<str>
+    state: str
+    log: Vec<learning.plan.Ended>
+}
+
+@derive(std.Json)
+struct Op {
+    op: str
+    now: f64
+    stamp: str
+    said: Option<bool>
+    due: bool
+    elapsed: f64
+    left: f64
+    run: RunOut
+    states: Vec<str>
+}
+
+@derive(std.Json)
+struct PlanCase {
+    day: str
+    sections: Vec<learning.plan.Section>
+    passes: Vec<learning.progress.Pass>
+    current: Option<str>
+    weak: Option<learning.plan.Weak>
+    hints: learning.plan.Hints
+    plan: learning.plan.Plan
+    speeds: Vec<SpeedAsked>
+    start: f64
+    start_stamp: str
+    ops: Vec<Op>
+    recap_started: str
+    drilled: Option<learning.plan.Drilled>
+    recap: learning.plan.Recap
+}
+
+@derive(std.Json)
+struct PlanGolden { cases: Vec<PlanCase> }
+
+priv fn check_run(mut t: Tally, g: learning.plan.Run, w: RunOut, name: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    check(mut t, g.step == w.step && g.wraps == w.wraps && g.state == w.state, "$name: step and state")?
+    check(mut t, g.acc == w.acc && g.since == w.since && g.saved_at == w.saved_at, "$name: times")?
+    check(mut t, g.started == w.started && g.ended == w.ended && g.log == w.log, "$name: log")?
+}
+
+priv fn run_plan(c: PlanCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let got = learning.plan.build(c.day, c.sections, c.passes, c.current, c.weak, c.hints)?
+    let want = c.plan
+    check(mut t, got.steps.len() == want.steps.len(), "$name: ${got.steps.len()} steps, not ${want.steps.len()}")?
+    for i in 0..std.num.min(got.steps.len(), want.steps.len()) {
+        check(mut t, got.steps[i] == want.steps[i], "$name: step $i ${std.json.encode(got.steps[i])} NOT ${std.json.encode(want.steps[i])}")?
+    }
+    check(mut t, got.guards == want.guards, "$name: guards")?
+    check(mut t, got == want, "$name: the whole plan")?
+    for s in c.speeds {
+        let r = learning.plan.resolve_speed(want.steps[s.step], s.best_clean, s.saved)
+        check(mut t, r.0 == s.speed && r.1 == s.take, "$name: speed of step ${s.step}")?
+    }
+    let run = learning.plan.Run.new(want.clone(), c.start, c.start_stamp, false)
+    for i in 0..c.ops.len() {
+        let o = c.ops[i]
+        let said: Option<bool> = .None
+        if o.op == "play" || o.op == "pause" {
+            said = .Some(run.count(o.op == "play", o.now))
+        } else if o.op == "wrap" {
+            run.wraps += 1
+        } else if o.op == "next" || o.op == "time" {
+            run.advance(o.now, o.op, o.stamp)
+        } else if o.op == "stop" {
+            run.finish(o.now, "stopped", o.stamp)
+        } else if o.op == "resume" {
+            run.saved_at = .Some(o.now - 0.25)
+            run.resume(o.now)
+        }
+        check(mut t, said == o.said && run.due(o.now) == o.due, "$name op $i (${o.op}): answer")?
+        check(mut t, run.elapsed(o.now) == o.elapsed && run.left(o.now) == o.left, "$name op $i (${o.op}): time left")?
+        check(mut t, run.step_states() == o.states, "$name op $i (${o.op}): step states")?
+        check_run(mut t, run, o.run, "$name op $i (${o.op})")?
+    }
+    run.started = c.recap_started.clone()
+    let recap = learning.plan.recap(run, c.passes, c.drilled)?
+    check(mut t, recap == c.recap, "$name: recap ${std.json.encode(recap)} NOT ${std.json.encode(c.recap)}")?
+}
+
+fn run_plan_file(text: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let golden = std.json.decode<PlanGolden>(text)?
+    for i in 0..golden.cases.len() { run_plan(golden.cases[i], "plan $i", mut t)? }
+}

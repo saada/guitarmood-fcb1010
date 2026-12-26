@@ -1,0 +1,89 @@
+/// studio.py's commands.
+namespace listen.studio
+
+const USAGE: str = "  studio songs                      the songs, their Backings and queue state
+  studio add FILE                   copy a song in and queue its Backing
+  studio queue ID                   queue (again) a song's Backing
+  studio worker                     work through the queue (what GuitarMood starts)
+  studio adopt ID DIR               take Demucs stems already made (DIR/<stem>.wav|flac)
+"
+
+struct Song { id: str, title: str, words: str }
+
+/// Where render.py is: GUITARMOOD_REPO, else the folder this was started in.
+priv fn repo() -> str needs { std.sys.Host } fails { std.sys.IoError } { std.sys.Env.var("GUITARMOOD_REPO") ?? std.sys.Fs.read_link("/proc/self/cwd")? }
+
+priv fn songs(at: filming.files.Studio) needs { std.sys.Host } fails { std.sys.IoError, filming.files.Refused } {
+    let all: Vec<Song> = []
+    let busy = listen.worker_alive(at)
+    for name in filming.files.names_in(at.records, filming.files.audio()) {
+        let path = "${at.records}/$name"
+        if !(std.sys.Fs.stat(path)?.kind == .File) { continue }
+        let id = filming.files.stem(name)
+        let t = filming.songs.tags(path) catch { _ => .Obj([filming.py.pair("title", filming.py.text(id)), filming.py.pair("duration", .Num(0.0))]) }
+        let have: Vec<str> = []
+        for r in ["guitar", "guitar+vocals"] { if std.sys.Fs.exists(filming.files.backing_path(at, id, r))? { have.push("no ${r.replace("+", " or ")}") } }
+        let state = if have.is_empty() { "no Backing" } else { "Backing: ${std.text.join(have, ", ")}" }
+        if filming.files.job(at, id, busy) is .Some(j) && j.text_at("state") != "done" {
+            state = "Backing ${j.text_at("state")} ${filming.py.whole(100.0 * (j.num_at("progress") ?? 0.0))} % ${j.text_at("note")}".trim()
+        }
+        let shown = id.clone()
+        while filming.py.chars(shown) < 28 { shown.push(" ") }
+        let title = t.text_at("title")
+        all.push(Song { id, title: filming.py.lower(title), words: "  $shown $title (${filming.studio.fmt(t.num_at("duration") ?? 0.0)}) · $state\n" })
+    }
+    all.sort_by { a, b => if a.title == b.title { a.id.cmp(b.id) } else { a.title.cmp(b.title) } }
+    for s in all { std.sys.Stdio.write_out(s.words)? }
+}
+
+priv fn run(args: Vec<str>, me: Vec<str>) -> u8 needs { std.sys.Host } fails { filming.files.Refused, std.sys.IoError } {
+    let at = listen.studio()
+    let n = args.len()
+    let verb = if n == 0 { "songs" } else { args[0].clone() }
+    if verb == "songs" { songs(at)? } else if verb == "add" && n == 2 {
+        let src = tabs.expand(args[1])
+        let known = false
+        for e in filming.files.audio() { known = known || filming.py.lower(src).ends_with(e) }
+        if !known || !std.sys.Fs.exists(src)? { fail filming.files.Refused { why: "not an audio file: $src" } }
+        let (id, needs_backing) = filming.songs.add_song(at, src, filming.songs.tags(src)?.text_at("title"))?
+        if needs_backing {
+            let _ = listen.queue_backing(at, id)?
+            let _ = listen.ensure_worker(at, me, repo()?)
+        }
+        let queued = if filming.files.job(at, id, listen.worker_alive(at)) is .Some(_) { " · Backing queued" } else { "" }
+        std.sys.Stdio.write_out("Added ${listen.title_of(at, id)} as $id (${filming.files.record_path(at, id)?})$queued\n")?
+    } else if verb == "queue" && n == 2 {
+        let j = listen.queue_backing(at, args[1])?
+        let _ = listen.ensure_worker(at, me, repo()?)
+        std.sys.Stdio.write_out("Queued ${args[1]}: ${j.text_at("state")}\n")?
+    } else if verb == "worker" { std.sys.Stdio.write_out("${listen.worker(at, repo()?)?}\n")? } else if verb == "adopt" && n == 3 {
+        let stems: Map<str, str> = Map.new()
+        for s in listen.stems() { for end in ["flac", "wav"] {
+            let f = "${tabs.expand(args[2])}/$s.$end"
+            if std.sys.Fs.exists(f)? { stems.insert(s.clone(), f) }
+        } }
+        std.sys.Stdio.write_out("${filming.py.pretty(listen.adopt(at, args[1], stems)?)}\n")?
+    } else {
+        std.sys.Stdio.write_out(USAGE)?
+        return 2
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args(), [std.sys.Fs.resolve("/proc/self/exe") ?? "studio"]) }
+
+/// `me`: what to type before a word of these, for the worker it starts.
+pub fn command(args: Vec<str>, me: Vec<str>) -> u8 needs { std.sys.Host } {
+    let worker = me.clone()
+    worker.push("worker")
+    run(args, worker) catch {
+        filming.files.Refused { why } => {
+            std.sys.Stdio.eprintln("studio: $why")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("studio: can't use $path")
+            1
+        },
+    }
+}

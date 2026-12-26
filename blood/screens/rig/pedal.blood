@@ -1,0 +1,103 @@
+/// The FCB1010's setup (FcbSetupPanel.qml): five steps, once. The logic is `rigapp.setup`, and so are the messages. Nothing here sends.
+namespace screens.rig
+
+pub enum PedalMsg { Do(rigapp.setup.Msg), Leave }
+const STEPS: [(str, str); 5] = [("port", "Connect"), ("receive", "Receive mode"), ("save", "Save"), ("calibrate", "Calibrate"), ("test", "Test")]
+
+pub fn step_of(step: str) -> u64 {
+    for i in 0..5u64 { if STEPS[i].0 == step { return i } }
+    if step == "send" { 1 } else { 5 }
+}
+priv fn goto(step: str) -> PedalMsg { .Do(.Goto(step.clone())) }
+
+pub fn draw_pedal(s: rigapp.setup.State, t: drawing.Theme, mut v: ui.View<PedalMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let at = step_of(s.step)
+    kit.page(mut v, t, "Set up your FCB1010", if at < 5 { "Step ${at + 1} of 5" } else { "Done" }, .Leave, { mut v =>
+        kit.big(mut v, t, "step", if at < 5 { STEPS[at].1 } else { "Your FCB1010 is set up" }, w, u.stage, c.bright)
+        let high = drawing.clamp(w * 5.4 / 15.0, 150.0, std.f64.max(190.0, u.h * 0.36))
+        v.stack("pedal", ui.Box { w: .Fill, h: kit.pt(high) }) { mut v => pedal_art(s, t, mut v, w, high) }
+        let all = steps(s.step)
+        for i in 0..all.len() { v.row_at("line", i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+            if all.len() > 2 { kit.word(mut v, t, "n", "${i + 1}", .Large, c.accent, true) }
+            kit.say(mut v, t, "words", all[i], .Large, c.light)
+        } }
+        if s.step == "port" {
+            let ports: Vec<kit.Choice<PedalMsg>> = []
+            for p in s.ports { ports.push(kit.Choice { label: rigapp.setup.stable_name(p), look: kit.Btn { on: p == s.port }, msg: PedalMsg.Do(.SetPort(p.clone())) }) }
+            ports.push(kit.Choice { label: "Look again", look: kit.Btn {}, msg: PedalMsg.Do(.Scan) })
+            kit.buttons(mut v, t, "ports", ports, w)
+        }
+        if s.step == "test" { kit.say(mut v, t, "heard", "${s.pressed.len()} of 11 switches heard. EXP A ${travel(s.exp_a)}, EXP B ${travel(s.exp_b)}.", .Title, if s.passed { c.green } else { c.bright }, true) }
+        let bad = if s.foreign != "" { s.foreign.clone() } else { s.message.clone() }
+        if bad != "" { kit.row(mut v, "wrong", u.gap_s) { mut v =>
+            kit.mark(mut v, t, "mark", .Bad, u.title)
+            kit.say(mut v, t, "words", bad, .Large, c.bright)
+        } }
+    }, { mut v =>
+        let all: Vec<kit.Choice<PedalMsg>> = []
+        let busy = s.busy != ""
+        all.push(match s.step {
+            "port" => kit.Choice { label: "Next", look: kit.Btn { primary: true, off: busy || s.port == "" }, msg: goto("receive") },
+            "receive" | "send" => kit.Choice { label: if busy { "Sending…" } else { "Send the layout" }, look: kit.Btn { primary: true, off: busy }, msg: PedalMsg.Do(.Send) },
+            "save" => kit.Choice { label: "It's saved", look: kit.Btn { primary: true }, msg: goto("calibrate") },
+            "calibrate" => kit.Choice { label: "Done", look: kit.Btn { primary: true }, msg: goto("test") },
+            "test" => kit.Choice { label: "Finish", look: kit.Btn { primary: true, off: !s.passed }, msg: goto("done") },
+            _ => kit.Choice { label: "Close", look: kit.Btn { primary: true }, msg: PedalMsg.Leave },
+        })
+        if s.step == "port" { all.push(kit.Choice { label: "It's set up, test it", look: kit.Btn {}, msg: goto("test") }) }
+        if s.step == "save" { all.push(kit.Choice { label: "The light never flashed", look: kit.Btn {}, msg: PedalMsg.Do(.NoFlash) }) }
+        if s.step == "test" && !s.passed { all.push(kit.Choice { label: "Skip the test", look: kit.Btn {}, msg: goto("done") }) }
+        if at > 0 && at < 5 { all.push(kit.Choice { label: "Previous step", look: kit.Btn {}, msg: goto(STEPS[at - 1].0) }) }
+        kit.buttons(mut v, t, "acts", all, w)
+    })
+}
+priv fn travel(x: Option<rigapp.setup.Travel>) -> str { if x is .Some(r) { if r.low <= 3 && r.high >= 124 { "all the way" } else { "partly" } } else { "not yet" } }
+
+pub fn steps(step: str) -> Vec<str> {
+    match step {
+        "port" => ["This puts GuitarMood's layout on the pedal, once. After it, what a switch does changes in GuitarMood, never on the pedal.", "Connect both MIDI cables: your interface's MIDI OUT to the pedal's MIDI IN, and the pedal's MIDI OUT to the interface's MIDI IN."],
+        "receive" | "send" => ["Switch the FCB1010 off.", "Hold DOWN while you switch it on, and keep holding about 2.5 seconds.", "Tap UP, short taps, until the green CONFIGURATION light by the display comes on.", "Tap switch 7. Its light stays on: the pedal is waiting. Now send the layout."],
+        "save" => ["Switch 7's light should have flashed, then gone out.", "Now hold DOWN for about 2.5 seconds. That saves the layout. Skip it and the pedal forgets it."],
+        "calibrate" => ["Switch the FCB1010 off.", "Hold switches 1 and 5 while you switch it on.", "Rock EXP A fully back, tap UP. Fully forward, tap UP.", "The same for EXP B: back, UP, forward, UP."],
+        "test" => ["Press switches 1 to 10, then UP and switch 1 again. Rock both pedals all the way. Each gets a tick as GuitarMood hears it."],
+        _ => ["You won't need this again. F opens it, should you ever reset the pedal."],
+    }
+}
+/// What to do with a switch in this step, under its number.
+priv fn todo(step: str, key: str) -> str {
+    match step {
+        "receive" | "send" => match key { "down" => "hold", "up" => "then tap", "7" => "last", _ => "" },
+        "save" => match key { "down" => "hold", _ => "" },
+        "calibrate" => match key { "1" | "5" => "hold", "up" => "tap", _ => "" },
+        _ => "",
+    }
+}
+/// The pedal as it lies on the floor. A marked switch has an edge and a word; a heard one is green and says so.
+priv fn pedal_art(s: rigapp.setup.State, t: drawing.Theme, mut v: ui.View<PedalMsg>, w: f64, h: f64) {
+    let c = t.c
+    let k = std.f64.min(w / 15.0, h / 5.0)
+    let x0 = (w - 15.0 * k) / 2.0
+    kit.framed(mut v, kit.at(x0, 0.0, 15.0 * k, 5.0 * k), c.darker, t.ui.radius_l, 2.0, c.selection)
+    let px = std.f64.max(drawing.MIN_FONT, k * 0.42)
+    for r in 0..2u64 { for i in 0..6u64 {
+        let key = if i == 5 { if r == 0 { "up" } else { "down" } } else { "${i + 1 + (if r == 0 { 5 } else { 0 })}" }
+        let what = todo(s.step, key)
+        let heard = s.step == "test" && (if key == "up" { s.pressed.contains("1-1") } else { s.pressed.contains("0-$key") })
+        let box = kit.at(x0 + k * (0.5 + i.to_f64() * 1.8), k * (0.6 + r.to_f64() * 2.1), k * 1.55, k * 1.75)
+        kit.framed(mut v, box, if heard { c.green.alpha(0.3).on(c.background) } else { c.lighter }, t.ui.radius_s, if what != "" || heard { 3.0 } else { 1.0 }, if heard { c.green } else if what != "" { c.accent } else { c.selection })
+        kit.text(mut v, drawing.calm(key.upper()), kit.at(box.x, box.y, box.w, box.h * 0.55), kit.Ink { px: px * 1.2, color: if what != "" || heard { c.bright } else { c.light }, bold: true, align: .Center })
+        let under = if heard { "heard" } else { what }
+        if under != "" { kit.text(mut v, under, kit.at(box.x, box.y + box.h * 0.5, box.w, box.h * 0.45), kit.Ink { px: drawing.fit_px(kit.chars(under), box.w - 4.0, box.h * 0.4, px, 8.0, kit.ADVANCE, kit.LINE), color: c.bright, align: .Center }) }
+    } }
+    for i in 0..2u64 {
+        let r = if i == 0 { s.exp_a } else { s.exp_b }
+        let box = kit.at(x0 + k * (11.5 + i.to_f64() * 1.7), k * 0.6, k * 1.4, k * 3.1)
+        kit.framed(mut v, box, c.lighter, t.ui.radius_s, if s.step == "calibrate" { 3.0 } else { 1.0 }, if s.step == "calibrate" { c.accent } else { c.selection })
+        if s.step == "test" && r is .Some(x) { kit.fill(mut v, kit.at(box.x + 3.0, box.y + 3.0 + (box.h - 6.0) * (1.0 - x.high.to_f64() / 127.0), box.w - 6.0, (box.h - 6.0) * (x.high - x.low).to_f64() / 127.0), c.green.alpha(0.5).on(c.background), 2.0) }
+        let name = if i == 0 { "EXP A" } else { "EXP B" }
+        kit.text(mut v, name, kit.at(box.x - k * 0.15, box.y + box.h, k * 1.7, k * 0.8), kit.Ink { px: drawing.fit_px(5, k * 1.7, k * 0.8, px, 8.0, kit.ADVANCE, kit.LINE), color: c.light, align: .Center })
+    }
+}

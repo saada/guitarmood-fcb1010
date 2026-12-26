@@ -1,0 +1,27 @@
+/// Which graphics chip draws the window. Waking an NVIDIA chip takes about two seconds of every start, so on a laptop with two, the one in the
+/// processor is asked: `gpu=integrated`, unless `gpu=any` or a file `~/.config/guitarmood/gpu` with the word "any" says otherwise.
+/// The Vulkan loader reads its list of drivers from the environment when it is loaded, so this program starts itself again with it.
+namespace app
+
+const DRIVERS: str = "/usr/share/vulkan/icd.d"
+
+/// The driver files without NVIDIA's, joined for VK_DRIVER_FILES; "" when there is nothing to leave out, or nothing else.
+fn without_nvidia(names: Vec<str>) -> str {
+    let keep = [n.clone() for n in names if n.ends_with(".json") && !n.starts_with("nvidia") && !n.starts_with("lvp")]
+    keep.sort()
+    if keep.is_empty() || !names.any({ n => n.starts_with("nvidia") }) { return "" }
+    std.text.join(["$DRIVERS/$n" for n in keep], ":")
+}
+
+/// Starts this program again on the chosen chip. Returns when that isn't needed or can't be done: then any chip draws.
+priv fn choose_gpu(chosen: str, me: str, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.ProcSys } {
+    if std.sys.Env.var("VK_DRIVER_FILES") is .Some(_) { return }
+    let word = chosen.clone()
+    if word == "" { word = std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.config/guitarmood/gpu") ?? "integrated" }
+    if word.trim() == "any" { return }
+    let files = without_nvidia([e.name.clone() for e in std.sys.Fs.list(DRIVERS) ?? []])
+    if files == "" { return }
+    let again: Vec<str> = [me.clone(), "window"]
+    for a in args { again.push(a.clone()) }
+    try { std.sys.exec_replace(me, again, std.sys.Env.snapshot().set("VK_DRIVER_FILES", files)?)? } catch { _ => {} }
+}

@@ -1,0 +1,140 @@
+/// "Done for today" (SessionRecap.qml): the countdown, the rig closing, the queue finishing, and the day. It draws
+/// `learning.session_screen.State`, and the Shorts that are ready to go up. Their button opens Takes' own question; nothing here uploads.
+namespace screens.learn
+
+/// `tomorrow` is the plan that waits, `names` the library's Sections (a pass can be logged by its file's name), `ready` the kept Takes whose Short is rendered and not up yet (session.py's `shorts_ready`).
+pub struct Day { s: learning.session_screen.State, tomorrow: Option<learning.plan.Plan> = .None, names: Vec<Section> = [], ready: Vec<Ready> = [] }
+
+@derive(Eq, Copy)
+pub enum Checked { Fine, Warned(u64), Failed, Stale, Never }
+/// `busy` is what's being done with it now, "" when nothing is.
+pub struct Ready { dir: str, name: str, take: i64, checked: Checked, busy: str = "" }
+
+/// What the check said, and how it's marked.
+pub fn checked_words(q: Checked) -> (str, drawing.Tone) {
+    match q {
+        .Fine => ("Checked, no problems", .Good), .Warned(n) => ("Checked, with ${screens.pages.count(n, "warning", "warnings")}", .Warn),
+        .Failed => ("The check found problems", .Bad), .Stale => ("Checked before its last render", .Warn), .Never => ("Not checked yet", .Warn),
+    }
+}
+
+priv fn shorts(all: Vec<Ready>, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let u = t.ui
+    let c = t.c
+    kit.heading(mut v, t, "ready", "Shorts ready to upload")
+    for i in 0..all.len() {
+        let x = all[i]
+        let (words, tone) = checked_words(x.checked)
+        kit.item(mut v, t, "short", i, false) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                kit.say(mut v, t, "name", "${screens.pages.plain_name(x.name)}, take ${x.take}", .Body, c.bright, true)
+                kit.row(mut v, "line", u.gap_xs) { mut v =>
+                    kit.mark(mut v, t, "mark", if x.busy != "" { .Info } else { tone }, u.label)
+                    kit.say(mut v, t, "says", if x.busy != "" { x.busy.clone() } else { words }, .Label, if x.busy == "" && tone == .Bad { c.red } else { c.light })
+                }
+                kit.buttons(mut v, t, "do", [
+                    kit.Choice { label: "Watch it", look: kit.Btn {}, msg: Ask.Short { dir: x.dir.clone(), ask: false } },
+                    kit.Choice { label: "Upload (private)...", look: kit.Btn { off: x.busy != "" }, msg: Ask.Short { dir: x.dir.clone(), ask: true } },
+                ], kit.inner(t) - 2.0 * u.gap_m)
+            }
+        }
+    }
+}
+
+priv fn title_of(id: str, name: str, names: Vec<Section>) -> str {
+    if name != id && name != "" { return name.clone() }
+    for n in names { if n.id == id { return n.name.clone() } }
+    screens.pages.plain_name(id)
+}
+
+priv fn job_words(j: applogic.session.JobRow) -> (str, drawing.Tone) {
+    match j.state {
+        "done" => ("done", .Good),
+        "failed" => ("failed: ${j.error}", .Bad),
+        "waiting" => ("next", .Calm),
+        _ => ("${whole(100.0 * j.progress)} %${if j.note == "" { "" } else { ", ${j.note}" }}", .Info),
+    }
+}
+
+pub fn Day.draw(s: Day, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let d = s.s
+    let after = d.phase == .Finishing || d.phase == .Recap
+    let title = match d.phase { .Arming => "Done for today?", .Starting => "Starting the rig", _ => "Done for today" }
+    let sub = if d.phase == .Stopping { "Closing the rig" } else if d.phase == .Finishing && d.active > 0 { "Finishing ${screens.pages.count(d.active, "job", "jobs")}" } else { "" }
+    kit.page(mut v, t, title, if kit.narrow(t) { "" } else { sub }, if d.phase == .Arming { .KeepPlaying } else { .Close }, { mut v =>
+        if d.phase == .Arming {
+            kit.say(mut v, t, "what", "The rig stops in", .Title, c.bright)
+            big(mut v, t, "countdown", screens.pages.count(std.num.max(0, d.countdown.to_i64()).to_u64(), "second", "seconds"), w, u.hero * kit.LINE, u.hero, c.yellow)
+            kit.say(mut v, t, "then", "Your Shorts and Backings finish after that.", .Large, c.light)
+            kit.say(mut v, t, "any", "Any switch keeps playing.", .Large, c.light)
+            return
+        }
+        if d.phase == .Stopping { kit.say(mut v, t, "wait", "Saving and closing the rig. Renders and Backings start as soon as it's off.", .Large, c.bright) }
+        if d.phase == .Starting { kit.say(mut v, t, "wait", if d.message == "" { "You can play in a few seconds." } else { d.message }, .Large, c.bright) }
+        if !after { return }
+        if d.problem() is .Some(why) { kit.panel(mut v, t, "problem", "", .Some(.Warn)) { mut v => kit.say(mut v, t, "words", why, .Body, c.bright) } }
+        if d.recap is .Some(r) {
+            match r {
+                .Failed(why) => kit.say(mut v, t, "failed", why, .Body, c.yellow, true),
+                .Today { head, practice } => recap(head, practice, s.names, t, mut v),
+            }
+        }
+        if d.jobs.len() > 0 {
+            kit.heading(mut v, t, "queue", if d.active > 0 || d.problem().is_some() { "Your Shorts and Backings" } else { "Your Shorts and Backings are finished" })
+            if d.active > 0 { kit.progress(mut v, t, "all", d.progress, w, .Info) }
+            for i in 0..d.jobs.len() {
+                let (words, tone) = job_words(d.jobs[i])
+                v.row_at("job", i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+                    kit.mark(mut v, t, "mark", tone, u.body_large)
+                    kit.say(mut v, t, "name", d.jobs[i].name, .Body, c.bright)
+                    kit.say(mut v, t, "state", words, .Body, if tone == .Bad { c.red } else { c.light })
+                }
+            }
+        }
+        if d.phase == .Recap && !s.ready.is_empty() { shorts(s.ready, t, mut v) }
+        if s.tomorrow is .Some(p) && !p.steps.is_empty() {
+            kit.heading(mut v, t, "tomorrow", "Tomorrow, ${screens.pages.minutes(p.minutes)} on ${if p.main_name == "" { "your Section" } else { p.main_name }}")
+            steps<Ask>(p.steps, [], .None, t, mut v, false) { _i => Ask.Close }
+        }
+    }, { mut v =>
+        if d.phase == .Arming { kit.buttons(mut v, t, "actions", [kit.Choice { label: "Stop now", look: kit.Btn { primary: true }, msg: Ask.StopNow }, kit.Choice { label: "Keep playing", look: kit.Btn {}, msg: Ask.KeepPlaying }], w) }
+        if after {
+            kit.say(mut v, t, "back", "Any switch on the pedal brings the rig back.", .Body, c.light)
+            kit.buttons(mut v, t, "actions", [kit.Choice { label: "Play again", look: kit.Btn { primary: true }, msg: Ask.PlayAgain }, kit.Choice { label: "Close GuitarMood", look: kit.Btn {}, msg: Ask.CloseApp }], w)
+        }
+    })
+}
+
+priv fn recap(head: str, r: applogic.session.Recap, names: Vec<Section>, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let u = t.ui
+    let c = t.c
+    if r.passes == 0 {
+        kit.say(mut v, t, "head", head, .Title, c.bright, true)
+        return
+    }
+    kit.grid(mut v, "day", 3, drawing.columns(kit.inner(t), 170.0, u.gap_m, 3), u.gap_m) { mut v, i =>
+        if i == 0 { kit.tile(mut v, t, "minutes", screens.pages.minutes(r.minutes), "played") }
+        if i == 1 { kit.tile(mut v, t, "passes", screens.pages.count(r.passes, "pass", "passes"), "scored") }
+        if i == 2 { kit.tile(mut v, t, "clean", "${r.clean}", "clean") }
+    }
+    for i in 0..r.gains.len() {
+        v.row_at("gain", i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.mark(mut v, t, "mark", .Good, u.title)
+            kit.say(mut v, t, "words", r.gains[i].text.replace(r.gains[i].name, title_of(r.gains[i].id, r.gains[i].name, names)), .Large, c.green, true)
+        }
+    }
+    if r.sections.len() > 0 { kit.heading(mut v, t, "sections", "Sections") }
+    for i in 0..r.sections.len() {
+        let x = r.sections[i]
+        kit.item(mut v, t, "section", i, false) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                kit.say(mut v, t, "name", title_of(x.id, x.name, names), .Body, c.bright, true)
+                kit.say(mut v, t, "passes", "${screens.pages.count(x.passes, "pass", "passes")}${if x.clean > 0 { ", ${x.clean} clean" } else { "" }}", .Label, c.light)
+            }
+            kit.say(mut v, t, "best", if x.best_clean != "" { "clean at ${x.best_clean}" } else { "top score ${whole(x.top)}" }, .Body, if x.best_clean != "" { c.green } else { c.light })
+        }
+    }
+}

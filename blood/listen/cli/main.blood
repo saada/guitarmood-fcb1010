@@ -1,0 +1,217 @@
+/// coach.py's, studio_analysis.py's, metronome.py's and notes.py's sound commands.
+namespace listen.cli
+
+const USAGE: str = "  listen score DI SECTION.json SPEED [--notes] [--stem FILE] [--song-id ID] [--latency-ms N] [--stem-lag-ms N] [--hint-ms N]
+  listen worker                      a pass to score per line (JSON), an answer per line
+  listen overview ID                 tempo, bar grid, and the song's segments with their levels
+  listen bars ID FROM TO             bar by bar between two times (m:ss or seconds)
+  listen grid ID FROM TO             JSON: the beats and bar starts there
+  listen song-grid ID                JSON: the whole song's beats and likely bar lines
+  listen metronome OUT.wav [BPM]     two bars of each of the metronome's sounds
+  listen transcribe ID [--again]     the guitar stem's notes (basic-pitch)
+  listen separate ID WORK_FOLDER     the song's six stems (Demucs), paused while the rig is live
+"
+
+@derive(std.Json)
+struct Answer { ok: bool, @std.Json(omit_empty) result: Option<listen.PassScore> = .None, @std.Json(omit_empty) error: Option<str> = .None }
+
+@derive(std.Json)
+struct Tags { title: str = "", artist: str = "", TITLE: str = "", ARTIST: str = "" }
+
+@derive(std.Json)
+struct Format { duration: str = "0", tags: Tags = Tags {} }
+
+@derive(std.Json)
+struct Probe { format: Format = Format {} }
+
+priv fn number(s: str) -> f64 fails { tabs.Error } {
+    std.num.parse_f64(s) catch { _ => fail tabs.Error.NotATab("'$s' isn't a number") }
+}
+
+/// Seconds from "m:ss" or a plain number.
+priv fn seconds(s: str) -> f64 fails { tabs.Error } {
+    let parts = s.split(":")
+    if parts.len() == 2 { number(parts[0])? * 60.0 + number(parts[1])? } else { number(parts[0])? }
+}
+
+/// A number with `digits` decimals in at least `width` characters.
+priv fn fixed(x: f64, digits: u64, width: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..digits { scale *= 10 }
+    let r = tabs.round_to(x.abs(), digits)
+    let whole = std.f64.round(r * scale.to_f64()).to_u64()
+    let s = "${whole / scale}"
+    if digits > 0 {
+        let rest = "${whole % scale}"
+        while rest.len() < digits { rest = "0$rest" }
+        s = "$s.$rest"
+    }
+    if x < 0.0 { s = "-$s" }
+    padded(s, width)
+}
+
+priv fn padded(s: str, width: u64) -> str {
+    let out = s.clone()
+    while out.len() < width { out = " $out" }
+    out
+}
+
+priv fn clock(t: f64) -> str {
+    let m = (t / 60.0).floor()
+    let s = fixed(t - 60.0 * m, 1, 4)
+    "${m.to_u64()}:${s.replace(" ", "0")}"
+}
+
+priv fn cells(f: listen.Features, from: f64, to: f64) -> str {
+    let out = ""
+    let song = 0.0
+    let guitar: Option<f64> = .None
+    for name in ["song", "guitar", "vocals", "drums"] {
+        let v: Option<f64> = .None
+        for c in f.curves { if c.name == name { v = listen.level(c.db, from, to) } }
+        if name == "song" { song = v ?? 0.0 }
+        if name == "guitar" { guitar = v }
+        out.push("${if v is .Some(x) { fixed(x, 1, 6) } else { "     -" }}  ")
+    }
+    let gap = if guitar is .Some(g) {
+        let s = fixed(g - song, 1, 0)
+        padded(if g - song >= 0.0 { "+$s" } else { s }, 6)
+    } else { "     -" }
+    "$out$gap"
+}
+
+const HEAD: str = "  song  guitar  vocals   drums  gtr-song"
+
+priv fn overview(song: str) needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let f = listen.features(song)?
+    let path = tabs.record_path(song)?
+    let cmd = std.sys.command("ffprobe")
+    for a in ["-v", "error", "-show_entries", "format=duration:format_tags=title,artist", "-of", "json", path.clone()] { std.sys.arg(mut cmd, a.clone()) }
+    let p = (try std.json.decode<Probe>(std.text.from_utf8(std.sys.run_bytes(cmd, 1_000_000)?.stdout) ?? "")).ok() ?? Probe {}
+    let tags = p.format.tags
+    let title = if !tags.title.is_empty() { tags.title.clone() } else if !tags.TITLE.is_empty() { tags.TITLE.clone() } else { listen.stem_name(path) }
+    let artist = if !tags.artist.is_empty() { tags.artist.clone() } else if !tags.ARTIST.is_empty() { tags.ARTIST.clone() } else { "artist unknown" }
+    let db = f.downbeats
+    let gaps: Vec<f64> = []
+    for i in 1..db.len() { gaps.push(db[i] - db[i - 1]) }
+    let stems = ""
+    for c in f.curves { if c.name != "song" { stems.push("${if stems.is_empty() { "" } else { ", " }}${c.name}") } }
+    if stems.is_empty() { stems = "none (no Backing yet)" }
+    let out = "$title ($artist), ${clock(tabs.round_to(number(p.format.duration)?, 2))}\n"
+    out.push("tempo ~${fixed(f.tempo, 1, 0)} bpm; bar ~${fixed(if db.len() > 2 { tabs.median(gaps) } else { 0.0 }, 2, 0)} s; first downbeat ${if db.is_empty() { "-" } else { clock(db[0]) }}; stems: $stems\n")
+    out.push("\nsegments (dB, 0 = the song's loudest)\n  from     to      $HEAD\n")
+    for i in 1..f.segments.len() {
+        let a = f.segments[i - 1]
+        let b = f.segments[i]
+        if b - a >= 1.0 { out.push("  ${padded(clock(a), 7)} ${padded(clock(b), 7)}  ${cells(f, a, b)}\n") }
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn bars(song: str, from: f64, to: f64) needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let f = listen.features(song)?
+    let db: Vec<u64> = []
+    for i in 0..f.downbeats.len() { if f.downbeats[i] >= from - 0.01 && f.downbeats[i] <= to { db.push(i) } }
+    if db.len() < 2 { fail tabs.Error.NotATab("no bars there (check the times)") }
+    let out = "bar starts between ${clock(from)} and ${clock(to)}\n  bar  start     $HEAD\n"
+    for i in 0..db.len() {
+        let a = f.downbeats[db[i]]
+        let b = if i + 1 < db.len() { f.downbeats[db[i + 1]] } else { std.f64.min(to, a + (a - f.downbeats[db[i - 1]])) }
+        out.push("  ${padded("${db[i] + 1}", 4)} ${padded(clock(a), 7)}  ${cells(f, a, b)}\n")
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn answer(line: str) -> Answer needs { std.sys.Host } {
+    let pass = std.json.decode<listen.Pass>(line) catch { _ => return Answer { ok: false, error: .Some("bad request") } }
+    let why = ""
+    let out: Option<listen.PassScore> = .None
+    try { out = .Some(listen.score(pass)?) } catch {
+        tabs.Error.NotATab(w) => { why = w.clone() },
+        std.sys.IoError { path, .. } => { why = "can't read $path" },
+        _ => { why = "can't score this" },
+    }
+    if out is .Some(r) { Answer { ok: true, result: .Some(r.clone()) } } else { Answer { ok: false, error: .Some("coach: $why") } }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std.sys.IoError, std.Malformed, std.io.TooLong } {
+    let n = args.len()
+    let verb = if n > 0 { args[0].clone() } else { "" }
+    if verb == "score" && n >= 4 {
+        let section = std.json.decode<listen.Section>(std.sys.Fs.read_text(args[2])?) catch { _ => fail tabs.Error.NotATab("${args[2]} isn't a Section") }
+        let p = listen.Pass { di: args[1].clone(), section, speed: number(args[3])? }
+        let i: u64 = 4
+        while i < n {
+            let x = if i + 1 < n { args[i + 1].clone() } else { "" }
+            match args[i] {
+                "--notes" => { p.detail = .Some(true) },
+                "--stem" => { p.stem = .Some(x) },
+                "--song-id" => { p.song_id = .Some(x) },
+                "--latency-ms" => { p.latency_ms = .Some(number(x)?) },
+                "--stem-lag-ms" => { p.stem_lag_ms = .Some(number(x)?) },
+                "--hint-ms" => { p.hint_ms = .Some(number(x)?) },
+                _ => {},
+            }
+            i += if args[i] == "--notes" { 1 } else { 2 }
+        }
+        std.sys.Stdio.write_out("${std.json.encode(listen.score(p)?)}\n")?
+        return 0
+    }
+    if verb == "worker" {
+        let lines = std.io.StdinLineReader.new(std.io.Options.default())
+        while lines.next_line()? is .Some(line) {
+            if !tabs.trimmed(line).is_empty() { std.sys.Stdio.write_out("${std.json.encode(answer(line))}\n")? }
+        }
+        return 0
+    }
+    if verb == "overview" && n >= 2 {
+        overview(args[1])?
+        return 0
+    }
+    if verb == "bars" && n >= 4 {
+        bars(args[1], seconds(args[2])?, seconds(args[3])?)?
+        return 0
+    }
+    if verb == "grid" && n >= 4 {
+        std.sys.Stdio.write_out("${std.json.encode(listen.grid(args[1], seconds(args[2])?, seconds(args[3])?)?)}\n")?
+        return 0
+    }
+    if verb == "song-grid" && n >= 2 {
+        std.sys.Stdio.write_out("${listen.song_grid(args[1])?.to_json()}\n")?
+        return 0
+    }
+    if verb == "metronome" && n >= 2 {
+        std.sys.Fs.write_atomic(args[1], listen.wav(listen.demo(if n > 2 { number(args[2])? } else { 110.0 }, 48000), 48000))?
+        std.sys.Stdio.write_out("${args[1]}\n")?
+        return 0
+    }
+    if verb == "transcribe" && n >= 2 {
+        let count = listen.transcribe(args[1], n > 2 && args[2] == "--again")?
+        std.sys.Stdio.write_out("$count notes -> ${tabs.stems_dir(args[1])}/notes.json\n")?
+        return 0
+    }
+    if verb == "separate" && n >= 3 {
+        let folder = listen.separate(tabs.record_path(args[1])?, args[2], { done, paused =>
+            std.sys.Stdio.eprintln("${fixed(100.0 * done, 0, 0)} %${if paused { ", paused: the rig is live" } else { "" }}")
+            true
+        })?
+        std.sys.Stdio.write_out("$folder\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out(USAGE)?
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args()) }
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let why = ""
+    let code: u8 = 1
+    try { code = run(args)? } catch {
+        tabs.Error.NotATab(w) => { why = w.clone() },
+        std.sys.IoError { path, .. } => { why = "can't read or write $path" },
+        _ => { why = "it can't read that" },
+    }
+    if !why.is_empty() { std.sys.Stdio.eprintln("listen: $why") }
+    code
+}

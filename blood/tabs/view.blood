@@ -1,0 +1,578 @@
+/// The tab as NOTES and the highway draw it: a Section's bars, the AUTO guess as a tab, and how a bar is laid out.
+namespace tabs
+
+/// A drawn note: on string `s` of the guitar shown and `rs` of the record. Layout adds `lbl`, how its fret is
+/// written, and `nx`, where the note a hammer, pull or slide leads to stands.
+@derive(std.Json)
+pub struct DrawnNote {
+    id: str
+    s: i64
+    rs: i64
+    f: i64
+    tie: bool
+    techs: Vec<str>
+    bend: f64
+    midi: Option<i64> = .None
+    lbl: str = ""
+    nx: Option<f64> = .None
+    @std.Json(omit_empty) edited: Option<bool> = .None
+    @std.Json(omit_empty) added: Option<bool> = .None
+}
+
+/// Where a palm mute or let ring starts, goes on and ends.
+@derive(std.Json)
+pub struct Run { pm: str = "", lr: str = "" }
+
+/// A drawn beat. `nb` is its beams, `bl` and `br` how many join its neighbors; `tg` and `tgx` are a tuplet's number.
+@derive(std.Json)
+pub struct DrawnBeat {
+    x: f64
+    q: f64
+    t: f64
+    value: i64
+    dots: i64
+    tup: i64
+    rest: bool
+    grace: bool
+    voice: i64
+    techs: Vec<str>
+    notes: Vec<DrawnNote>
+    nb: i64 = 0
+    g: i64 = 0
+    bl: i64 = 0
+    br: i64 = 0
+    w: f64 = 0.0
+    run: Run = Run {}
+    tg: u64 = 0
+    tgx: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct DrawnBar {
+    p: u64
+    n: u64
+    t0: f64
+    t1: f64
+    ts: Vec<i64>
+    tempo: f64
+    marker: str
+    open: bool
+    close: i64
+    alt: Vec<i64>
+    err_ms: Option<f64> = .None
+    found: Option<f64> = .None
+    conf: Option<f64> = .None
+    beats: Vec<DrawnBeat>
+    ts_shown: bool = false
+    tempo_shown: bool = false
+    w: f64 = 0.0
+    cb: i64 = 0
+}
+
+/// An attack with its ties merged in, on the record's clock.
+@derive(std.Json)
+pub struct FlatNote {
+    id: str
+    t: f64
+    q: f64
+    p: u64
+    beat: u64
+    midi: i64
+    rs: i64
+    string: i64
+    fret: i64
+    dur_q: f64
+    grace: bool
+    techs: Vec<str>
+    bend: f64
+    d: f64
+    tech: str
+}
+
+@derive(std.Json)
+pub struct SectionScore {
+    notes: Vec<FlatNote>
+    bars: Vec<DrawnBar>
+    plan: Plan
+    mode: str
+    strings: u64
+    tuning: Vec<i64>
+    labels: Vec<str>
+    offset: u64
+}
+
+/// The one-word technique NOTES and the highway used before.
+pub fn legacy_tech(techs: Vec<str>, bend: f64) -> str {
+    if bend != 0.0 {
+        let half = std.f64.round_ties_even(bend * 2.0)
+        return if half == 2.0 { "b½" } else if half == 6.0 { "b1½" } else { "b" }
+    }
+    for k in ["h", "p", "/", "\\", "~", "pm", "r"] { if techs.contains(k) { return k.clone() } }
+    ""
+}
+
+/// Beams, grouped by the beat (a dotted quarter in 6/8, 9/8, 12/8) and broken by rests.
+priv fn beam(mut beats: Vec<DrawnBeat>, ts: Vec<i64>) {
+    let num = ts[0]
+    let den = ts[1]
+    let unit = if den == 8 && num % 3 == 0 && num > 3 { 1.5 } else if den >= 4 { 4.0 / den.to_f64() } else { 1.0 }
+    if den <= 4 { unit = std.f64.max(unit, 1.0) }
+    for b in mut beats {
+        let power = std.f64.round_ties_even(std.f64.log2(b.value.to_f64())).to_i64()
+        b.nb = if b.rest || b.voice == 2 { 0 } else { std.num.max(0, power - 2) }
+        b.g = (b.q / unit + 1e-6).floor().to_i64()
+    }
+    for i in 1..beats.len() {
+        let a = beats[i - 1].nb
+        let c = beats[i].nb
+        if a != 0 && c != 0 && beats[i - 1].g == beats[i].g && !beats[i - 1].grace && !beats[i].grace {
+            beats[i - 1].br = std.num.min(a, c)
+            beats[i].bl = std.num.min(a, c)
+        }
+    }
+}
+
+@derive(Eq, std.Hash)
+priv struct AttackKey { p: u64, beat: u64, s: i64 }
+
+/// How many quarters each attack rings with its ties, across bars.
+priv fn tie_lengths(tab: Tab, tl: Vec<Played>) -> Map<AttackKey, f64> {
+    let out: Map<AttackKey, f64> = Map.new()
+    let open: Map<i64, (u64, u64, f64)> = Map.new()
+    for p in 0..tl.len() {
+        let beats = tab.bars[tl[p].bar].beats
+        for i in 0..beats.len() { for n in beats[i].notes {
+            if n.tie && open.lookup(n.s) is .Some(o) {
+                out.insert(AttackKey { p: o.0, beat: o.1, s: n.s }, tl[p].q0 + beats[i].q + beats[i].dur - o.2)
+            } else {
+                open.insert(n.s, (p, i, tl[p].q0 + beats[i].q))
+                out.insert(AttackKey { p, beat: i, s: n.s }, beats[i].dur)
+            }
+        } }
+    }
+    out
+}
+
+/// The tab's bars in [from, to) on the record's clock. `mine` fingers the same pitches on the owner's tuning; else
+/// it is the record's strings and frets, on the owner's strings `as_recorded` picks.
+pub fn section_score(from: f64, to: f64, tab: Tab, al: Alignment, mine: bool, guitar: Vec<i64>) -> SectionScore {
+    let tl = timeline(tab)
+    let plan = as_recorded(tab.tuning, guitar) ?? Plan { offset: 0, shift: 0, retune: [], unused: [] }
+    let k_off = plan.offset.to_i64()
+    let bars: Vec<DrawnBar> = []
+    let flat: Vec<FlatNote> = []
+    for p in 0..std.num.min(tl.len(), al.bars.len()) {
+        let tb = tl[p]
+        let a = al.bars[p]
+        if a.t1 <= from + 1e-3 || a.t0 >= to - 1e-3 { continue }
+        let bar = tab.bars[tb.bar]
+        let length = bar_quarters(bar.ts)
+        let beats: Vec<DrawnBeat> = []
+        for i in 0..bar.beats.len() {
+            let b = bar.beats[i]
+            let t = round_to(place(tb, a.t0, a.t1, b.q), 4)
+            let notes: Vec<DrawnNote> = []
+            for n in b.notes {
+                let id = "f$p.$i.${n.s}"
+                notes.push(DrawnNote { id: id.clone(), s: n.s + k_off, rs: n.s, f: n.f, tie: n.tie, techs: n.techs.clone(), bend: n.bend, midi: n.midi })
+                if n.midi is .Some(midi) && !n.tie && !n.techs.contains("x") {
+                    let techs = n.techs.clone()
+                    for x in b.techs { techs.push(x.clone()) }
+                    let tech = legacy_tech(techs, n.bend)
+                    flat.push(FlatNote { id, t, q: b.q, p, beat: i, midi, rs: n.s, string: n.s + k_off, fret: n.f, dur_q: b.dur,
+                        grace: b.grace, techs, bend: n.bend, d: 0.0, tech })
+                }
+            }
+            let tup = if b.tup is .Some(x) { x[0] } else { 0i64 }
+            beats.push(DrawnBeat { x: if length != 0.0 { round_to(b.q / length, 5) } else { 0.0 }, q: b.q, t, value: b.value, dots: b.dots,
+                tup, rest: b.rest, grace: b.grace, voice: b.voice ?? 1, techs: b.techs.clone(), notes })
+        }
+        beam(mut beats, bar.ts)
+        bars.push(DrawnBar { p, n: tb.n, t0: round_to(a.t0, 4), t1: round_to(a.t1, 4), ts: bar.ts.clone(), tempo: round_to(tb.tempo, 1),
+            marker: bar.marker.clone(), open: bar.open, close: bar.close, alt: bar.alt.clone(), err_ms: a.err_ms, found: a.found, beats })
+    }
+
+    // each attack's length in seconds: its own, ties included, on its bar's clock and past its end at the bar's pace
+    let tied = tie_lengths(tab, tl)
+    for x in mut flat {
+        let tb = tl[x.p]
+        let a = al.bars[x.p]
+        let q_end = x.q + (tied.lookup(AttackKey { p: x.p, beat: x.beat, s: x.rs }) ?? x.dur_q)
+        let per_q = if tb.len != 0.0 { (a.t1 - a.t0) / tb.len } else { 0.5 }
+        let end = if q_end <= tb.len { place(tb, a.t0, a.t1, q_end) } else { a.t1 + (q_end - tb.len) * per_q }
+        x.d = round_to(std.f64.max(0.02, end - x.t), 4)
+    }
+    if mine { refinger(mut flat, mut bars, tab.tuning, guitar) }
+    let shown = if mine { guitar.clone() } else { tab.tuning.clone() }
+    let offset = if mine { 0 } else { plan.offset }
+    SectionScore { notes: flat, bars, plan, mode: if mine { "mine" } else { "recorded" }, strings: shown.len(), labels: labels(shown),
+        tuning: shown, offset }
+}
+
+/// The same pitches on the owner's strings, each near the string the record has it on.
+priv fn refinger(mut flat: Vec<FlatNote>, mut bars: Vec<DrawnBar>, record: Vec<i64>, guitar: Vec<i64>) {
+    let rows: Vec<Heard> = []
+    let prefer: Vec<u64> = []
+    for x in flat {
+        rows.push(Heard { t: x.t, d: x.d, midi: x.midi, amp: 0.6 })
+        prefer.push(nearest_string(record[x.rs.to_u64() - 1], guitar))
+    }
+    let spots = fingering(rows, guitar, prefer)
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..flat.len() {
+        flat[i].string = if spots[i] is .Some(s) { s.string.to_i64() } else { 0 }
+        flat[i].fret = if spots[i] is .Some(s) { s.fret } else { -1 }
+        by_id.insert(flat[i].id.clone(), i)
+    }
+    for bar in mut bars { for b in mut bar.beats {
+        let t = b.t
+        for n in mut b.notes {
+            if by_id.lookup(n.id) is .Some(i) {
+                n.s = flat[i].string
+                n.f = flat[i].fret
+            } else if n.midi is .Some(midi) {
+                // a tied note follows the note it continues
+                let want: i64 = -1
+                for x in flat { if x.rs == n.rs && x.t <= t { want = x.string } }
+                let s: i64 = 0
+                let f: i64 = -1
+                for i in 0..guitar.len() {
+                    let fret = midi - guitar[i]
+                    let string = i.to_i64() + 1
+                    if fret >= 0 && fret <= FRETS && (s == 0 || string == want) {
+                        s = string
+                        f = fret
+                    }
+                }
+                n.s = s
+                n.f = f
+            }
+        }
+    } }
+}
+
+// ---- the AUTO guess
+
+/// A transcribed and fingered note (string 0: it has no place).
+@derive(std.Json)
+pub struct AutoNote { id: str, t: f64, d: f64, midi: i64, string: i64, fret: i64, tech: str = "", amp: f64 = 0.0 }
+
+/// A written length: value, dots and whether it's a triplet's.
+@derive(Copy)
+priv struct Written { value: i64, dots: i64, triplet: bool }
+
+priv fn Written.quarters(w: Written) -> f64 { length_of(w.value, w.dots, if w.triplet { .Some([3, 2]) } else { .None }) }
+
+/// The nearest written value that fits in `d` quarters.
+priv fn written(d: f64) -> Written {
+    let table: [(i64, i64, bool); 14] = [(1, 0, false), (2, 1, false), (2, 0, false), (4, 1, false), (4, 0, false), (8, 1, false), (2, 0, true),
+        (8, 0, false), (4, 0, true), (16, 1, false), (16, 0, false), (8, 0, true), (32, 0, false), (16, 0, true)]
+    for x in table {
+        let w = Written { value: x.0, dots: x.1, triplet: x.2 }
+        if w.quarters() <= d + 1e-6 { return w }
+    }
+    Written { value: 32, dots: 0, triplet: false }
+}
+
+/// Python's `sum` of floats, which carries the rounding error along.
+priv fn py_sum(xs: Vec<f64>) -> f64 {
+    let s = 0.0
+    let c = 0.0
+    for x in xs {
+        let t = s + x
+        c += if s.abs() >= x.abs() { s - t + x } else { x - t + s }
+        s = t
+    }
+    s + c
+}
+
+/// Rests on the grid from `cur` to `to`, and where they end.
+priv fn rest_until(mut out: Vec<DrawnBeat>, edges: Vec<f64>, from: f64, to: f64) -> f64 {
+    let cur = from
+    while to - cur > 1e-6 {
+        let left = to - cur
+        let into = std.f64.rem_euclid(cur, 1.0)
+        let w = written(std.f64.min(left, if left < 1.0 { 4.0 - into } else { left }))
+        let e = std.num.min(3, cur.to_u64())
+        out.push(DrawnBeat { x: cur / 4.0, q: cur, t: round_to(edges[e] + into * (edges[e + 1] - edges[e]), 4), value: w.value, dots: w.dots,
+            tup: if w.triplet { 3 } else { 0 }, rest: true, grace: false, voice: 1, techs: [], notes: [] })
+        cur += w.quarters()
+    }
+    cur
+}
+
+/// The beat (0 to 3) that `q` quarters is in.
+priv fn beat_index(q: f64) -> u64 { if q > 0.0 { std.num.min(3, q.to_u64()) } else { 0 } }
+
+priv struct AutoGroup { q: f64, notes: Vec<u64> }
+
+/// The AUTO guess drawn as a tab: each attack on a 16th (or an eighth triplet) of the record's beat grid, lasting
+/// until the next, 4 beats a bar. `conf` (0 to 1) is how well its attacks sit on the grid and how sure the model was.
+pub fn auto_score(notes: Vec<AutoNote>, bars: Vec<f64>, section_to: f64, beats: Vec<f64>) -> Vec<DrawnBar> {
+    let out: Vec<DrawnBar> = []
+    let by_t: Vec<u64> = []
+    for i in 0..notes.len() { by_t.push(i) }
+    by_t.sort_by { a, b =>
+        let x = notes[a]
+        let y = notes[b]
+        if x.t != y.t { by_value(x.t, y.t) } else if x.string != y.string { x.string.cmp(y.string) } else { a.cmp(b) }
+    }
+    let grid = beats.clone()
+    grid.sort_by { a, b => by_value(a, b) }
+    for k in 0..bars.len() {
+        let b0 = bars[k]
+        let b1 = if k + 1 < bars.len() { bars[k + 1] } else { section_to }
+        if b1 - b0 < 0.2 { continue }
+        let edges: Vec<f64> = []
+        for b in grid { if b0 - 1e-3 <= b && b < b1 - 0.05 { edges.push(b) } }
+        if edges.len() != 4 || (edges[0] - b0).abs() > 0.05 {
+            edges = []
+            for j in 0..4 { edges.push(b0 + (b1 - b0) * j.to_f64() / 4.0) }
+        }
+        edges.push(b1)
+        let groups: Vec<AutoGroup> = []
+        let miss_s: Vec<f64> = []
+        let amps: Vec<f64> = []
+        for i in by_t {
+            let x = notes[i]
+            if !(b0 - 0.03 <= x.t && x.t < b1 - 0.03) || x.string == 0 { continue }
+            let above = below(edges, x.t + 1e-9)
+            let j = std.num.min(3, if above > 0 { above - 1 } else { 0 })
+            let q = j.to_f64() + (x.t - edges[j]) / (edges[j + 1] - edges[j])
+            let q16 = (std.f64.round_ties_even(q * 4.0) + 0.0) / 4.0 // Python rounds to a whole number, which has no -0
+            let q3 = (std.f64.round_ties_even(q * 3.0) + 0.0) / 3.0
+            let e = beat_index(q)
+            let beat_s = edges[e + 1] - edges[e]
+            let e16 = (q - q16).abs() * beat_s
+            let e3 = (q - q3).abs() * beat_s
+            let at = round_to(std.f64.min(if e3 < 0.5 * e16 && e16 > 0.02 { q3 } else { q16 }, 3.75), 4)
+            miss_s.push(if e3 < e16 { e3 } else { e16 })
+            amps.push(if x.amp == 0.0 { 0.6 } else { x.amp })
+            let hit: Option<u64> = .None
+            for g in 0..groups.len() { if groups[g].q == at { hit = .Some(g) } }
+            if hit is .Some(g) { groups[g].notes.push(i) } else { groups.push(AutoGroup { q: at, notes: [i] }) }
+        }
+        groups.sort_by { a, b => by_value(a.q, b.q) }
+        let drawn: Vec<DrawnBeat> = []
+        let cur = 0.0
+        for g in 0..groups.len() {
+            let q = groups[g].q
+            cur = rest_until(mut drawn, edges, cur, q)
+            let next = if g + 1 < groups.len() { groups[g + 1].q } else { 4.0 }
+            let ring = 0.0
+            let first = std.f64.INFINITY
+            let ns: Vec<DrawnNote> = []
+            for i in groups[g].notes {
+                let x = notes[i]
+                ring = std.f64.max(ring, x.d)
+                first = std.f64.min(first, x.t)
+                ns.push(DrawnNote { id: x.id.clone(), s: x.string, rs: x.string, f: x.fret, tie: false,
+                    techs: if x.tech.is_empty() { [] } else { [x.tech.clone()] }, bend: 0.0, midi: .Some(x.midi) })
+            }
+            let e = beat_index(q)
+            let long = std.f64.round_ties_even(ring / (edges[e + 1] - edges[e]) * 4.0) / 4.0
+            let w = written(std.f64.min(next - q, std.f64.max(0.25, long)))
+            drawn.push(DrawnBeat { x: q / 4.0, q, t: first, value: w.value, dots: w.dots, tup: if w.triplet { 3 } else { 0 }, rest: false,
+                grace: false, voice: 1, techs: [], notes: ns })
+            cur = q + w.quarters()
+        }
+        let _ = rest_until(mut drawn, edges, cur, 4.0)
+        beam(mut drawn, [4, 4])
+        let conf: Option<f64> = .None
+        if !amps.is_empty() {
+            miss_s.sort_by { a, b => by_value(a, b) }
+            let fit = 1.0 - std.f64.min(1.0, miss_s[miss_s.len() / 2] / 0.06)
+            let sure = py_sum(amps) / amps.len().to_f64() / 0.7
+            conf = .Some(round_to(std.f64.max(0.0, std.f64.min(1.0, sure)) * (0.5 + 0.5 * fit), 2))
+        }
+        out.push(DrawnBar { p: k, n: k + 1, t0: round_to(b0, 4), t1: round_to(b1, 4), ts: [4, 4], tempo: round_to(60.0 / ((b1 - b0) / 4.0), 1),
+            marker: "", open: false, close: 0, alt: [], conf, beats: drawn })
+    }
+    out
+}
+
+// ---- how NOTES lays bars out
+
+/// A beat's room in cells of a two-digit fret: wider for a longer note, but far from in proportion.
+priv fn weight(b: DrawnBeat) -> f64 {
+    if b.grace { return 0.7 }
+    let d = std.f64.max(1.0 / 32.0, length_of(b.value, b.dots, if b.tup != 0 { .Some([b.tup, 2]) } else { .None }))
+    1.0 + 0.55 * std.f64.log2(1.0 + d / 0.25)
+}
+
+priv fn label(n: DrawnNote) -> str {
+    let f = if n.techs.contains("x") { "x" } else { "${n.f}" }
+    if n.techs.contains("NH") { f = "<${n.f}>" }
+    if n.tie || n.techs.contains("()") { "($f)" } else { f }
+}
+
+/// Places the bars' beats: `x` (0 to 1 across the bar) and widths, tuplet numbers, fret labels, what a hammer, pull or
+/// slide leads to, which bars show their time and tempo, and the palm mute and let ring runs across bars.
+pub fn layout(mut bars: Vec<DrawnBar>) {
+    for k in 0..bars.len() {
+        let ts = bars[k].ts.clone()
+        let weights: Vec<f64> = []
+        for b in bars[k].beats { if b.voice == 1 { weights.push(weight(b)) } }
+        let total = py_sum(weights)
+        if total == 0.0 { total = 1.0 }
+        let length = bar_quarters(ts)
+        let pts: Vec<Tempo> = [] // a place in quarters and its x
+        let acc = 0.0
+        for b in mut bars[k].beats { if b.voice == 1 {
+            let w = weight(b)
+            b.x = round_to(acc / total, 5)
+            b.w = round_to(w, 3)
+            pts.push(Tempo { q: b.q, bpm: b.x })
+            acc += w
+        } }
+        pts.push(Tempo { q: length, bpm: 1.0 })
+        for b in mut bars[k].beats { if b.voice != 1 {
+            let lo = Tempo { q: 0.0, bpm: 0.0 }
+            let hi = Tempo { q: length, bpm: 1.0 }
+            let has_lo = false
+            let has_hi = false
+            for p in pts {
+                if p.q <= b.q && (!has_lo || p.q > lo.q) {
+                    lo = p.clone()
+                    has_lo = true
+                }
+                if p.q > b.q && (!has_hi || p.q < hi.q) {
+                    hi = p.clone()
+                    has_hi = true
+                }
+            }
+            b.w = 0.0
+            b.x = round_to(lo.bpm + (hi.bpm - lo.bpm) * (if hi.q > lo.q { (b.q - lo.q) / (hi.q - lo.q) } else { 0.0 }), 5)
+        } }
+        sort_by_x(mut bars[k].beats)
+        let new_ts = k == 0 || bars[k - 1].ts != ts
+        bars[k].ts_shown = new_ts
+        bars[k].tempo_shown = bars[k].tempo != 0.0 && (k == 0 || (bars[k].tempo - bars[k - 1].tempo).abs() > 0.5) && bars[k].conf.is_none()
+        bars[k].w = round_to(total + (if new_ts { 1.2 } else { 0.0 }) + 0.6, 3)
+        let n = bars[k].beats.len()
+        for b in mut bars[k].beats {
+            b.tg = 0
+            b.tgx = b.x
+            for x in mut b.notes { x.lbl = label(x) }
+        }
+        // each tuplet gets its number once, under its middle
+        let run: Vec<u64> = []
+        for i in 0..=n {
+            let in_tuplet = i < n && bars[k].beats[i].tup != 0 && bars[k].beats[i].voice == 1
+            if in_tuplet && (run.is_empty() || run.len().to_i64() < bars[k].beats[run[0]].tup) {
+                run.push(i)
+                continue
+            }
+            if !run.is_empty() {
+                let end = bars[k].beats[run[run.len() - 1]].x
+                bars[k].beats[run[0]].tg = run.len()
+                bars[k].beats[run[0]].tgx = end
+            }
+            run = []
+            if in_tuplet { run.push(i) }
+        }
+        for i in 0..n { for j in 0..bars[k].beats[i].notes.len() {
+            let techs = bars[k].beats[i].notes[j].techs
+            let leads = techs.contains("h") || techs.contains("p") || techs.contains("/") || techs.contains("\\")
+            let nx: Option<f64> = .None
+            if leads { nx = next_on(bars[k].beats, i + 1, bars[k].beats[i].notes[j].s) }
+            bars[k].beats[i].notes[j].nx = nx
+        } }
+    }
+    let pm = runs(bars, "pm")
+    let lr = runs(bars, "lr")
+    let i: u64 = 0
+    for bar in mut bars { for b in mut bar.beats {
+        b.run = Run { pm: pm[i].clone(), lr: lr[i].clone() }
+        i += 1
+    } }
+}
+
+priv fn sort_by_x(mut beats: Vec<DrawnBeat>) {
+    let order: Vec<u64> = []
+    for i in 0..beats.len() { order.push(i) }
+    order.sort_by { a, b => if beats[a].x != beats[b].x { by_value(beats[a].x, beats[b].x) } else { a.cmp(b) } }
+    let out: Vec<DrawnBeat> = []
+    for i in order { out.push(beats[i].clone()) }
+    beats = out
+}
+
+priv fn next_on(beats: Vec<DrawnBeat>, from: u64, s: i64) -> Option<f64> {
+    for i in from..beats.len() { for n in beats[i].notes { if n.s == s { return .Some(beats[i].x) } } }
+    .None
+}
+
+/// Per beat, across the bars, where a run of notes with `tech` stands.
+priv fn runs(bars: Vec<DrawnBar>, tech: str) -> Vec<str> {
+    let on: Vec<bool> = []
+    for bar in bars { for b in bar.beats {
+        let any = false
+        for n in b.notes { any = any || n.techs.contains(tech) }
+        on.push(any)
+    } }
+    let out: Vec<str> = []
+    for i in 0..on.len() {
+        let before = i > 0 && on[i - 1]
+        let after = i + 1 < on.len() && on[i + 1]
+        out.push(if !on[i] { "" } else if before && after { "on" } else if after { "start" } else if before { "end" } else { "one" })
+    }
+    out
+}
+
+/// Each drawn bar's index in Practice's bars, by the nearest start within half a bar, -1 when none is near.
+pub fn cb_map(mut bars: Vec<DrawnBar>, coach: Vec<f64>) {
+    for bar in mut bars {
+        let span = std.f64.max(0.2, bar.t1 - bar.t0)
+        let best = std.f64.INFINITY
+        bar.cb = -1
+        for j in 0..coach.len() {
+            let d = (coach[j] - bar.t0).abs()
+            if d <= span / 2.0 && d < best {
+                best = d
+                bar.cb = j.to_i64()
+            }
+        }
+    }
+}
+
+// ---- the shell's view
+
+/// A float as Python prints it.
+priv fn py_float(x: f64) -> str {
+    let s = "$x"
+    if s.contains(".") || s.contains("e") || s.contains("n") { s } else { "$s.0" }
+}
+
+/// `count` played bars from `first`, each with its place on the record and its error.
+pub fn ascii_tab(tab: Tab, al: Option<Alignment>, first: u64, count: u64) -> str {
+    let tl = timeline(tab)
+    let names = labels(tab.tuning)
+    let lines: Vec<str> = []
+    for p in first..std.num.max(first, std.num.min(tl.len(), first + count)) {
+        let bar = tab.bars[tl[p].bar]
+        let cols = std.num.max(16, (bar_quarters(bar.ts) * 4.0).to_u64())
+        let grid: Vec<Vec<u8>> = []
+        for _ in names { grid.push(Vec.filled<u8>(cols, '-')) }
+        for b in bar.beats {
+            let c = (b.q * 4.0).to_u64()
+            for n in b.notes {
+                if n.s < 1 || n.s.to_u64() > names.len() { continue }
+                let text = if n.tie { "(${n.f})" } else { "${n.f}" }
+                for j in 0..text.len() { if c + j < cols { grid[n.s.to_u64() - 1][c + j] = text.byte(j) } }
+            }
+        }
+        let t0 = 0.0
+        let err = "None"
+        if al is .Some(a) && p < a.bars.len() {
+            t0 = a.bars[p].t0
+            if a.bars[p].err_ms is .Some(e) { err = py_float(e) }
+        }
+        lines.push("bar ${tl[p].n} (${p + 1} played) ${bar.ts[0]}/${bar.ts[1]} @ ${std.text.fmt_f64_fixed_ties_even(t0, 2)}s err $err ms")
+        for i in 0..names.len() {
+            let pad = if names[i].len() < 2 { " " } else { "" }
+            lines.push("$pad${names[i]}|${std.text.from_utf8(grid[i]) ?? ""}|")
+        }
+        lines.push("")
+    }
+    std.text.join(lines, "\n")
+}

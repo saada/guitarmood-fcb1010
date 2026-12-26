@@ -1,0 +1,126 @@
+/// One JSON value held and passed as a whole: a file, or a part of one. It's the same table as json.blood's, with
+/// `root` naming the value. `at`, `items` and `members` give copies, and `put` and `drop_key` may move every place in
+/// the table, so a place found before them is no longer good.
+namespace pyjson
+
+pub struct Member { pub key: str, pub value: Json }
+
+pub fn Json.of_null() -> Json {
+    let j = Json.new()
+    j.root = j.null()
+    j
+}
+
+pub fn Json.of_bool(b: bool) -> Json {
+    let j = Json.new()
+    j.root = j.bool(b)
+    j
+}
+
+pub fn Json.of_float(x: f64) -> Json {
+    let j = Json.new()
+    j.root = j.float(x)
+    j
+}
+
+/// A whole number by its digits.
+pub fn Json.of_digits(text: str) -> Json {
+    let j = Json.new()
+    j.root = j.digits(text)
+    j
+}
+
+pub fn Json.of_text(s: str) -> Json {
+    let j = Json.new()
+    j.root = j.str(s)
+    j
+}
+
+pub fn Json.of_list(items: Vec<Json>) -> Json {
+    let j = Json.new()
+    let kids: Vec<u64> = []
+    for x in items { kids.push(j.add(x, x.root)) }
+    j.root = j.list(kids)
+    j
+}
+
+/// An object with no members yet.
+pub fn Json.of_object() -> Json {
+    let j = Json.new()
+    j.root = j.obj()
+    j
+}
+
+/// The value at a place, as one of its own.
+pub fn Json.value(j: Json, v: u64) -> Json {
+    let out = Json.new()
+    out.root = out.add(j, v)
+    out
+}
+
+pub fn Json.kind(j: Json) -> Kind { j.cells[j.root].kind }
+
+/// The member's value, or null when it's missing or this isn't an object.
+pub fn Json.at(j: Json, key: str) -> Json { if j.get(j.root, key) is .Some(x) { j.value(x) } else { Json.of_null() } }
+
+pub fn Json.holds(j: Json, key: str) -> bool { j.has(j.root, key) }
+
+/// Replaces a member where it stands, or adds it at the end. Anything but an object becomes one.
+pub fn Json.put(mut j: Json, key: str, value: Json) {
+    if !(j.kind() is .Obj) { j = Json.of_object() }
+    let old = j.holds(key)
+    let x = j.add(value, value.root)
+    let root = j.root
+    j.set(root, key, x)
+    // the value that was there would stay in the table
+    if old { j = j.value(root) }
+}
+
+pub fn Json.drop_key(mut j: Json, key: str) {
+    let kept = Json.of_object()
+    for m in j.members() { if m.key != key { kept.put(m.key, m.value) } }
+    j = move kept
+}
+
+pub fn Json.members(j: Json) -> Vec<Member> {
+    let keys = j.keys(j.root)
+    let kids = j.kids(j.root)
+    [Member { key: keys[i].clone(), value: j.value(kids[i]) } for i in 0..keys.len()]
+}
+
+pub fn Json.items(j: Json) -> Vec<Json> { if j.kind() is .List { [j.value(k) for k in j.kids(j.root)] } else { [] } }
+
+pub fn Json.as_text(j: Json) -> str { if j.kind() is .Str { j.cells[j.root].s.clone() } else { "" } }
+
+pub fn Json.is_text(j: Json, want: str) -> bool { j.kind() is .Str && j.cells[j.root].s == want }
+
+/// The number, or 0 when it isn't one; a bool isn't.
+pub fn Json.as_f64(j: Json) -> f64 { if j.kind() is .Bool { 0.0 } else { j.n(j.root).f() } }
+
+pub fn Json.is_null(j: Json) -> bool { j.kind() is .Null }
+
+/// What Python's `if` makes of it.
+pub fn Json.is_set(j: Json) -> bool { j.truth(j.root) }
+
+/// `json.dumps(j, indent=indent)`. With no indent it's `json.dumps(j)`.
+pub fn Json.to_text(j: Json, indent: u64) -> str { j.dumps(j.root, Style { indent }) }
+
+/// The same text: `1` isn't `1.0`, and members count in their order.
+impl std.Eq for Json {
+    fn eq(a: Json, b: Json) -> bool { alike(a, a.root, b, b.root) }
+}
+
+priv fn alike(a: Json, v: u64, b: Json, w: u64) -> bool {
+    match (a.cells[v].kind, b.cells[w].kind) {
+        (.Null, .Null) => true,
+        (.Bool, .Bool) | (.Int, .Int) => a.cells[v].i == b.cells[w].i,
+        (.Num, .Num) => json_float(a.cells[v].f) == json_float(b.cells[w].f),
+        (.Str, .Str) | (.Big, .Big) => a.cells[v].s == b.cells[w].s,
+        (.List, .List) | (.Obj, .Obj) => {
+            if a.cells[v].keys != b.cells[w].keys || a.cells[v].kids.len() != b.cells[w].kids.len() { return false }
+            for i in 0..a.cells[v].kids.len() { if !alike(a, a.cells[v].kids[i], b, b.cells[w].kids[i]) { return false } }
+            true
+        }
+        _ => false,
+    }
+}

@@ -1,0 +1,68 @@
+/// Who may come in, without a lasting secret in an address. The QR code holds a code for one use. The phone that opens it gets
+/// a cookie, and the code is spent. A cookie ends 12 hours after that, or 30 minutes after the phone was last there.
+///
+/// The caller passes the time in ms and the random words.
+namespace remote
+
+pub const CODE_MS: u64 = 600_000
+pub const IDLE_MS: u64 = 1_800_000
+pub const LIFE_MS: u64 = 43_200_000
+/// The one that was away longest makes room for one more.
+pub const MAX_PHONES: u64 = 8
+
+priv struct Phone { key: str, until: u64, seen: u64 }
+
+pub struct Pairing {
+    pub code_ms: u64 = CODE_MS
+    pub idle_ms: u64 = IDLE_MS
+    pub life_ms: u64 = LIFE_MS
+    code: str = ""
+    code_until: u64 = 0
+    phones: Vec<Phone> = []
+}
+
+/// The code was spent or is too old: a new one is needed.
+pub fn Pairing.wants_code(p: Pairing, now: u64) -> bool { p.code.is_empty() || now >= p.code_until }
+
+pub fn Pairing.set_code(mut p: Pairing, code: str, now: u64) {
+    p.code = code.clone()
+    p.code_until = now + p.code_ms
+}
+
+/// A code for a cookie: `key` is the new cookie's. False when it isn't the code, which stays.
+pub fn Pairing.trade(mut p: Pairing, code: str, key: str, now: u64) -> bool {
+    if p.wants_code(now) || !allowed(p.code, code) { return false }
+    p.code = ""
+    p.forget_old(now)
+    if p.phones.len() >= MAX_PHONES {
+        let oldest: u64 = 0
+        for i in 1..p.phones.len() { if p.phones[i].seen < p.phones[oldest].seen { oldest = i } }
+        let gone = p.phones[oldest].key.clone()
+        p.phones.retain { x => x.key != gone }
+    }
+    p.phones.push(Phone { key: key.clone(), until: now + p.life_ms, seen: now })
+    true
+}
+
+priv fn Pairing.forget_old(mut p: Pairing, now: u64) {
+    let idle = p.idle_ms
+    p.phones.retain { x => now < x.until && now - x.seen < idle }
+}
+
+/// The phone with this cookie may come in, and was here now.
+pub fn Pairing.lets_in(mut p: Pairing, key: str, now: u64) -> bool {
+    p.forget_old(now)
+    for x in mut p.phones {
+        if allowed(x.key, key) {
+            x.seen = now
+            return true
+        }
+    }
+    false
+}
+
+/// Every phone out, and the code with them.
+pub fn Pairing.forget(mut p: Pairing) {
+    p.phones = []
+    p.code = ""
+}

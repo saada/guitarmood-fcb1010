@@ -1,0 +1,545 @@
+/// `guitarmood tone serve REPO LIVE CLIENT HISTORY`: the work behind Gear and Tone, a JSON line in for each job and JSON lines out. A turn goes into
+/// tone.csv and History, into the preset file TONE3000 plays, and to the rig, as `turns.py` and `engine.py` do it; a word as
+/// `tone_bridge.py` does. `applogic.turns`, `rigapp.work.Turning` and `rigapp.tone.Worker` decide, and this file carries it out.
+/// With LIVE 0 nothing is written or sent: it only reads. CLIENT is the
+/// host's name on the ALSA sequencer.
+namespace app
+
+/// A job. `what` is gear, preview, turn, reset, apply, words, word, ab, shipped, replay or recover; "tap" only says that one waits.
+@derive(std.Json)
+struct ToneAsk {
+    what: str
+    stem: str = ""
+    name: str = ""
+    /// None when the preset isn't the one playing: its files only.
+    pc: Option<i64> = .None
+    channel: u64 = 0
+    /// The TONE3000 switches flipped since the preset loaded, and the effects, when known.
+    flipped: Vec<u64> = []
+    lead: Option<bool> = .None
+    delay: bool = false
+    modulation: bool = false
+    knobs: Vec<str> = []
+    v: f64 = 0.0
+    word: str = ""
+}
+
+/// An answer. `said` is rig (`rig` is the preset as it plays now), gear, heard, knob, words, done, failed, later or recovered.
+@derive(std.Json)
+struct ToneSaid {
+    said: str
+    stem: str = ""
+    shipped: Vec<applogic.turns.Shipped> = []
+    phase: str = ""
+    detail: str = ""
+    words: Vec<applogic.tone_screen.Word> = []
+    as_shipped: Option<bool> = .None
+    shape: Vec<applogic.tone_screen.Fader> = []
+    heard: Option<applogic.tone_screen.Heard> = .None
+    based: bool = false
+    kept: bool = false
+    /// The newest word on this preset that History can take back, "" for none.
+    entry: str = ""
+}
+
+struct Toner {
+    p: presets.cli.Places
+    live: bool
+    client: str
+    folders: pedal.Folders
+    files: Vec<presets.RigFile> = []
+    hall: Vec<presets.Capture> = []
+    /// The presets as `csv` makes them.
+    j: pyjson.Json
+    roots: Vec<u64> = []
+    csv: str = ""
+    worker: rigapp.tone.Worker
+    built: Vec<(str, Vec<u8>)> = []
+    were: Vec<(str, Vec<u8>)> = []
+    port: str = ""
+    mark: u64 = 0
+}
+
+priv fn reply(s: ToneSaid) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${std.json.encode(s)}\n")? }
+
+/// Why a job stopped, in words for the screen.
+struct Stopped { why: str }
+
+priv fn no_file(path: str) -> Stopped { Stopped { why: "$path can't be read or written" } }
+priv fn no_sound(text: str) -> Stopped { Stopped { why: applogic.tone_screen.plain_error(text) } }
+const NO_TEXT: str = "a file of the rig's can't be read"
+
+priv fn Toner.live_file(t: Toner, name: str) -> str { "${presets.cli.live_folder(t.p)}/Presets/${presets.preset_id(name)}.t3kpreset" }
+
+/// The presets and the sheet as they are on disk now.
+priv fn Toner.fresh(mut t: Toner) needs { std.sys.Host } fails { Stopped } {
+    t.read() catch {
+        std.sys.IoError { path, .. } => fail no_file(path)
+        presets.cli.Quit { text, .. } => fail no_sound(text)
+        std.Malformed { .. } | std.json.Bad { .. } => fail Stopped { why: NO_TEXT.clone() }
+    }
+}
+
+priv fn Toner.read(mut t: Toner) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+    let files = presets.cli.rig_files(t.p)?
+    let csv = presets.cli.read_lines(t.p.csv())?
+    let same = files.len() == t.files.len()
+    if same { for i in 0..files.len() { if files[i].name != t.files[i].name || files[i].text != t.files[i].text { same = false } } }
+    if !same {
+        t.hall = presets.cli.reverbs(t.p, files)?
+        t.worker.files = files.clone()
+        t.files = move files
+    } else if csv == t.csv { return }
+    t.resolve(csv)?
+}
+
+priv fn Toner.resolve(mut t: Toner, csv: str) fails { presets.cli.Quit, std.json.Bad } {
+    let j = pyjson.Json.new()
+    let sheet = presets.tone_sheet(csv, presets.cli.stems_of(t.files), "tone.csv")
+    let hall = t.hall
+    let roots = presets.load_rigs(mut j, t.files, sheet, { x, b, level => presets.echo_scale(x, b, level, hall) }) catch {
+        presets.ToneError { errors } => fail presets.cli.Quit { text: std.text.join(errors, "\n") },
+        _ => ?
+    }
+    t.j = move j
+    t.roots = move roots
+    t.csv = csv.clone()
+}
+
+priv fn Toner.root(t: Toner, stem: str) -> Option<u64> {
+    for r in t.roots { if presets.rig_stem(t.j, r) == .Some(stem.clone()) { return .Some(r) } }
+    .None
+}
+
+priv fn Toner.show(t: Toner, stem: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if t.root(stem) is .Some(r) { std.sys.Stdio.write_out("{\"said\": \"rig\", \"rig\": ${t.j.dumps(r, pyjson.Style {})}}\n")? }
+}
+
+priv fn Toner.shipped(t: Toner, stem: str) -> Vec<applogic.turns.Shipped> needs { std.sys.Host } {
+    let head = presets.cli.head_text(t.p.csv()) catch { _ => return [] }
+    let hall = t.hall
+    applogic.turns.defaults(stem, t.csv, head, t.files, { x, b, level => presets.echo_scale(x, b, level, hall) })
+}
+
+priv fn Toner.gear(t: Toner, stem: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    t.show(stem)?
+    reply(ToneSaid { said: "gear", stem: stem.clone(), shipped: t.shipped(stem) })?
+}
+
+// ---- the rig
+
+fn sent(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.argv_command(args)
+    c.stdout = .Capture
+    let r = std.sys.Process.run_status(c) catch { _ => return .None }
+    if r.status == .Code(0) { .Some(r.stdout.clone()) } else { .None }
+}
+
+/// The host's MIDI port, "" when it isn't there. Python's `qtractor_rig.qtractor_port`, for rigd.
+fn rig_port(client: str) -> str needs { std.sys.Process } {
+    for l in (sent(["aconnect", "-l"]) ?? "").lines() {
+        if !l.starts_with("client ") || !l.contains(": '$client'") { continue }
+        if (try l.find(":")).ok() is .Some(n) { return "${l[7..n]}:0" }
+    }
+    ""
+}
+
+fn hex_byte(n: i64) -> str {
+    let d = "0123456789ABCDEF"
+    let x = (n & 255).to_u64()
+    "${d[x / 16..x / 16 + 1]}${d[x % 16..x % 16 + 1]}"
+}
+
+/// The line that asks the window to send a burst: the window's router sends all the rig hears, so its switches know of it and a rig
+/// that crashes hears it again. False when there's no rig.
+priv fn Toner.send(t: Toner, all: Vec<presets.Midi>) -> bool needs { std.sys.Stdio } {
+    if all.is_empty() { return true }
+    if !t.live || t.port == "" { return false }
+    let words: Vec<str> = []
+    for m in all { words.push(match m {
+        .Cc { ch, a, b } => "cc $ch $a $b",
+        .Pc { ch, a } => "pc $ch $a",
+    }) }
+    (try std.sys.Stdio.write_out("$MIDI_LINE${std.text.join(words, ";")}\"}\n")).is_ok()
+}
+
+priv fn Toner.log_file(t: Toner) -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("TONE3000_LOG") ?? "${presets.cli.live_folder(t.p)}/TONE3000.log") }
+
+priv fn Toner.mark_log(mut t: Toner) needs { std.sys.Env, std.sys.Fs } { t.mark = if (try std.sys.Fs.stat(t.log_file())).ok() is .Some(s) { s.len } else { 0 } }
+
+priv fn Toner.loaded(t: Toner) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let said = std.sys.Fs.read(t.log_file()) catch { _ => return false }
+    if t.mark >= said.len() { return false }
+    let word = std.bytes.of_str("Loaded preset:")
+    for i in t.mark..said.len() { if i + word.len() <= said.len() && said[i..i + word.len()] == word[0..word.len()] { return true } }
+    false
+}
+
+priv fn pause(s: f64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (s * 1.0e9).to_i64() }) }
+
+priv fn Toner.tails(t: Toner) -> Vec<applogic.turns.Tails> needs { std.sys.Fs } { applogic.turns.read_tails(std.sys.Fs.read_text("${t.p.home}/Music/fcb-rig/tails/tails.json") ?? "") }
+
+// ---- a knob
+
+priv fn ToneAsk.lamps(a: ToneAsk) -> Option<presets.Lamps> { if a.lead is .Some(on) { .Some(presets.Lamps { lead: on, delay: a.delay, modulation: a.modulation }) } else { .None } }
+
+/// What one turn hears while it moves, with nothing kept.
+priv fn Toner.preview(mut t: Toner, a: ToneAsk) needs { std.sys.Host } {
+    if t.root(a.stem) is .Some(r) && !a.knobs.is_empty() {
+        let tails = t.tails()
+        // rigd starts with the rhythm's effects, and an unknown scene hears a turn as that
+        let out = if applogic.turns.is_fx(a.knobs[0]) && a.lead.is_none() { [] } else { applogic.turns.preview_messages(mut t.j, r, a.knobs[0], a.v, a.channel, a.lamps() ?? presets.Lamps {}, tails) }
+        let _ = t.send(out)
+    }
+}
+
+/// The knobs' change in tone.csv, History and the live preset file. `was` is what goes back when a file can't be written.
+priv fn Toner.write_knobs(mut t: Toner, a: ToneAsk, mode: rigapp.work.Mode) -> applogic.turns.Turned needs { std.sys.Host } fails { Stopped } {
+    t.written(a, mode) catch {
+        applogic.turns.CantTurn { says } => fail no_sound(says)
+        std.sys.IoError { path, .. } => fail no_file(path)
+        presets.cli.Quit { text, .. } => fail no_sound(text)
+        std.Malformed { .. } | std.json.Bad { .. } => fail Stopped { why: NO_TEXT.clone() }
+    }
+}
+
+priv fn Toner.written(mut t: Toner, a: ToneAsk, mode: rigapp.work.Mode) -> applogic.turns.Turned needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, applogic.turns.CantTurn } {
+    t.read()?
+    let .Some(root) = t.root(a.stem) else { fail applogic.turns.CantTurn { says: "no preset ${a.stem}" } }
+    let name = t.j.text(root, "name")
+    let hall = t.hall
+    let live: Vec<u8> = []
+    if a.knobs.any({ k => applogic.turns.how(k) == .Some("reload") }) {
+        live = std.sys.Fs.read(t.live_file(name)) catch { std.sys.IoError { .. } => fail applogic.turns.CantTurn { says: "$name isn't built yet: the next rig start builds it" } }
+    }
+    let f = applogic.turns.Files { csv: t.csv.clone(), rigs: t.files.clone(), live }
+    let was: Vec<Option<f64>> = []
+    for k in a.knobs { was.push(presets.knob_value(mut t.j, root, k)) }
+    let to: Vec<Option<f64>> = []
+    let differs: Vec<bool> = []
+    let j = pyjson.Json.new()
+    let turned = match mode {
+        .Turn => {
+            to.push(.Some(presets.clamp_knob(a.knobs[0], a.v).f()))
+            differs.push(true)
+            applogic.turns.set_knob(mut j, a.stem, a.knobs[0], a.v, f, { x, b, level => presets.echo_scale(x, b, level, hall) })?
+        }
+        .Reset => {
+            let head = presets.cli.head_text(t.p.csv()) catch { presets.cli.NoHead { why } => fail applogic.turns.CantTurn { says: why.clone() } }
+            let ship = applogic.turns.defaults(a.stem, t.csv, head, t.files, { x, b, level => presets.echo_scale(x, b, level, hall) })
+            for i in 0..a.knobs.len() {
+                let d: Option<f64> = .None
+                for x in ship { if x.knob == a.knobs[i] { d = .Some(x.v) } }
+                to.push(d)
+                differs.push(if was[i] is .Some(w) && d is .Some(x) { presets.knob_off(a.knobs[i], w, x) } else { was[i].is_some() != d.is_some() })
+            }
+            if !differs.contains(true) { applogic.turns.apply_knobs(mut j, a.stem, [], f, { x, b, level => presets.echo_scale(x, b, level, hall) })? } else { applogic.turns.reset_knobs(mut j, a.stem, a.knobs, head, f, { x, b, level => presets.echo_scale(x, b, level, hall) })? }
+        }
+        .Undo => applogic.turns.apply_knobs(mut j, a.stem, a.knobs, f, { x, b, level => presets.echo_scale(x, b, level, hall) })?,
+    }
+    let place = if a.name == "" { a.stem.clone() } else { a.name.clone() }
+    if rigapp.work.history_title(place, a.knobs, mode, was, to, differs) is .Some(title) {
+        let cells: Vec<(str, str)> = []
+        for c in applogic.turns.cells_before(t.csv, a.stem, a.knobs) { cells.push((c.col.clone(), if c.text is .Some(x) { x.clone() } else { "" })) }
+        let extra = pyjson.Json.of_object()
+        extra.put("cells", t.cells_json(a.stem, cells))
+        extra.put("stem", pyjson.Json.of_text(a.stem))
+        extra.put("knobs", pyjson.Json.of_list([pyjson.Json.of_text(k) for k in a.knobs]))
+        extra.put("pc", if a.pc is .Some(n) { pyjson.Json.of_digits("$n") } else { pyjson.Json.of_null() })
+        if songwork.moment() is .Some(now) { let _ = pedal.record(t.folders, now, "knob", title, [], extra) }
+    }
+    let before = t.csv.clone()
+    if turned.csv != before { presets.cli.replace_text(t.p.csv(), turned.csv)? }
+    if turned.live is .Some(bytes) {
+        std.sys.Fs.write_atomic(t.live_file(name), bytes) catch { std.sys.IoError { path, kind } => {
+            // both or neither
+            if turned.csv != before { presets.cli.replace_text(t.p.csv(), before)? }
+            fail std.sys.IoError { path, kind }
+        } }
+    }
+    t.resolve(turned.csv)?
+    turned
+}
+
+priv fn Toner.cells_json(t: Toner, stem: str, cells: Vec<(str, str)>) -> pyjson.Json needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(t.p.csv()) ?? t.p.csv()
+    let out: Vec<pyjson.Json> = []
+    for c in cells {
+        let x = pyjson.Json.of_object()
+        x.put("path", pyjson.Json.of_text(path))
+        x.put("row", pyjson.Json.of_text(stem))
+        x.put("col", pyjson.Json.of_text(c.0))
+        x.put("text", if c.1 == "" { pyjson.Json.of_null() } else { pyjson.Json.of_text(c.1) })
+        out.push(move x)
+    }
+    pyjson.Json.of_list(out)
+}
+
+priv fn Toner.turn(mut t: Toner, a: ToneAsk) needs { std.sys.Host } fails { std.sys.IoError } {
+    if !t.live || a.knobs.is_empty() {
+        reply(ToneSaid { said: "knob", stem: a.stem.clone(), phase: "failed", detail: "The rig is off, so nothing was changed" })?
+        return
+    }
+    let mode: rigapp.work.Mode = match a.what { "reset" => .Reset, "apply" => .Undo, _ => .Turn }
+    let pc: Option<u64> = if a.pc is .Some(n) { .Some(n.to_u64()) } else { .None }
+    let steps = rigapp.work.Turning.new(rigapp.work.Knobs { names: a.knobs.clone(), mode, channel: a.channel, pc, flipped: a.flipped.clone(), effects_known: a.lead.is_some() }, .Rigd)
+    let answer: rigapp.work.Answer = .Ok
+    let moved: Vec<str> = []
+    let said = false
+    loop {
+        let .Some(x) = steps.next(answer) else { break }
+        answer = .Ok
+        match x {
+            .KnobSays { phase, detail } => {
+                said = phase != "applying"
+                reply(ToneSaid { said: "knob", stem: a.stem.clone(), phase: phase.clone(), detail: detail.clone() })?
+            }
+            .WriteKnobs => {
+                let got = t.write_knobs(a, mode) catch { Stopped { why } => {
+                    answer = .Failed(why.clone())
+                    continue
+                } }
+                let inside = false
+                let r = t.root(a.stem) ?? 0
+                for m in got.moved {
+                    if !m.blocks.is_empty() { moved.push(m.knob.clone()) }
+                    if applogic.turns.how(m.knob) == .Some("reload") && m.blocks.len() < applogic.turns.targets(t.j, r, m.knob).len() { inside = true }
+                }
+                answer = .Wrote { inside, moved: !moved.is_empty() }
+                t.port = rig_port(t.client)
+            }
+            .ShowKnobRig => t.show(a.stem)?,
+            .SendKnobCcs => for k in a.knobs {
+                if applogic.turns.how(k) != .Some("cc") || applogic.turns.is_fx(k) && a.lead.is_none() { continue }
+                if !t.send(applogic.turns.cc_messages(mut t.j, t.root(a.stem) ?? 0, k, a.channel, a.lamps() ?? presets.Lamps {})) { answer = .Failed("the rig didn't answer: it plays when the preset next loads") }
+            },
+            .MarkLog => t.mark_log(),
+            .LoadPreset { ch, pc } => if !t.send([.Pc { ch: ch.to_i64(), a: pc.to_i64() }]) { answer = .Failed("the rig didn't answer: it plays when the preset next loads") },
+            .AskLoaded => { answer = .Yes(t.loaded()) }
+            .Wait(s) => pause(s),
+            .PressAgain(cc) => { let _ = t.send([.Cc { ch: 0, a: cc.to_i64(), b: 127 }]) }
+            .RestoreEffects => for m in presets.restore_messages(a.lamps() ?? presets.Lamps {}) { let _ = t.send([m]) },
+            .SendTails => {
+                let silent = 0u64
+                let tails = t.tails()
+                for k in moved {
+                    let all = applogic.turns.tail_messages(t.j, t.root(a.stem) ?? 0, k, a.channel, tails)
+                    if all.is_empty() { silent += 1 }
+                    for m in all { let _ = t.send([m]) }
+                }
+                answer = .Count(silent)
+            }
+            _ => {}
+        }
+    }
+    if !said {
+        t.show(a.stem)?  // the board's knob goes back
+        reply(ToneSaid { said: "knob", stem: a.stem.clone(), phase: "failed", detail: steps.why.clone() })?
+    }
+}
+
+// ---- a word
+
+priv fn Toner.last_word(t: Toner, stem: str) -> str needs { std.sys.Fs } {
+    for m in pedal.entries(t.folders, 100) {
+        let e = pedal.edit_of(m)
+        if e.kind == "tone" && e.cells > 0 && e.undone_by.is_none() && !e.is_undo && m.at("stem").as_text() == stem { return e.id.clone() }
+    }
+    ""
+}
+
+priv fn Toner.marker(t: Toner) -> str { "${std.path.parent(t.folders.history) ?? "/tmp"}/tone-ab.json" }
+
+priv fn Toner.carry(mut t: Toner, a: ToneAsk, d: rigapp.tone.Do, w: presets.cli.Works, mut lines: std.sys.Poller) -> rigapp.tone.Answer needs { std.sys.Host } fails { Stopped } {
+    t.carried(a, d, w, mut lines) catch {
+        std.sys.IoError { path, .. } => fail no_file(path)
+        presets.cli.Quit { text, .. } => fail no_sound(text)
+        std.Malformed { .. } | std.json.Bad { .. } => fail Stopped { why: NO_TEXT.clone() }
+    }
+}
+
+priv fn Toner.carried(mut t: Toner, a: ToneAsk, d: rigapp.tone.Do, w: presets.cli.Works, mut lines: std.sys.Poller) -> rigapp.tone.Answer needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+    match d {
+        .ReadSheet => {
+            t.read()?
+            .Text(t.csv.clone())
+        }
+        .ReadShipped => .Text(presets.cli.head_text(t.p.csv()) catch { presets.cli.NoHead { why } => return .Failed(why.clone()) }),
+        .Record(e) => {
+            let extra = pyjson.Json.of_object()
+            extra.put("cells", t.cells_json(e.stem, e.cells))
+            extra.put("stem", pyjson.Json.of_text(e.stem))
+            extra.put("word", pyjson.Json.of_text(e.word))
+            extra.put("pc", pyjson.Json.of_digits("${e.pc}"))
+            extra.put("diff", pyjson.Json.of_list([pyjson.Json.of_text(x) for x in e.diff]))
+            if songwork.moment() is .Some(now) { let _ = pedal.record(t.folders, now, "tone", e.title, [], extra) }
+            .Ok
+        }
+        .WriteSheet { was, text } => {
+            if presets.cli.read_lines(t.p.csv())? != was { return .Yes(false) }
+            presets.cli.replace_text(t.p.csv(), text)?
+            .Yes(true)
+        }
+        .WriteMarker(stem) => {
+            let at = t.marker()
+            std.sys.Fs.make_dir_all(std.path.parent(at) ?? "/tmp")?
+            std.sys.Fs.write_atomic(at, std.bytes.of_str("{\"stem\": ${pyjson.quoted(stem).replace("'", "\"")}, \"t\": ${std.sys.Clock.wall().ns.to_f64() / 1.0e9}}"))?
+            .Ok
+        }
+        .ReadMarker => {
+            let text = std.sys.Fs.read_text(t.marker())?
+            let v = std.json.Value.parse(text)?
+            .Text(if v.get_view("stem") is .Some(s) { s.as_str() ?? "" } else { "" })
+        }
+        .RemoveMarker => {
+            if std.sys.Fs.exists(t.marker())? { std.sys.Fs.remove(t.marker())? }
+            .Ok
+        }
+        .Build { text, names, .. } => {
+            t.resolve(text)?
+            t.built = []
+            t.were = []
+            for i in 0..t.roots.len() {
+                let r = t.roots[i]
+                let name = t.j.text(r, "name")
+                if names.contains(name) { t.built.push((name.clone(), presets.cli.preset_bytes(mut t.j, r, t.p, w)?)) }
+            }
+            .Ok
+        }
+        .Put(name) => {
+            let path = t.live_file(name)
+            if !std.sys.Fs.exists(path)? { return .Put(.Missing) }
+            let old = std.sys.Fs.read(path)?
+            for b in t.built { if b.0 == name {
+                if b.1 == old { return .Put(.Same) }
+                std.sys.Fs.write_atomic(path, b.1)?
+                t.were.push((name.clone(), old.clone()))
+                return .Put(.Wrote)
+            } }
+            .Failed("$name wasn't built")
+        }
+        .PutBack(name) => {
+            for b in t.were { if b.0 == name { std.sys.Fs.write_atomic(t.live_file(name), b.1)? } }
+            .Ok
+        }
+        .ShowRig(text) => {
+            if t.csv != text { t.resolve(text)? }
+            t.show(a.stem)?
+            .Ok
+        }
+        .FindPort => {
+            t.port = rig_port(t.client)
+            .Text(t.port.clone())
+        }
+        .MarkLog => {
+            t.mark_log()
+            .Ok
+        }
+        .Send { first, tails, last } => {
+            let all = first.clone()
+            if tails && t.root(a.stem) is .Some(r) {
+                let where = t.tails()
+                for k in ["room.mix", "delay.mix", "delay2.mix"] { for m in applogic.turns.tail_messages(t.j, r, k, a.channel, where) { if !all.contains(m) { all.push(m) } } }
+            }
+            for m in last { all.push(m) }
+            if t.send(all) { .Ok } else { .Failed("the rig didn't answer") }
+        }
+        .AskLoaded => .Yes(t.loaded()),
+        .Wait(s) => {
+            pause(s)
+            .Ok
+        }
+        .AskTap => {
+            let seen: Vec<std.sys.PollEvent> = []
+            .Yes(std.sys.Poll.wait(mut lines, mut seen, .Some(0))? > 0)
+        }
+    }
+}
+
+priv fn Toner.word(mut t: Toner, a: ToneAsk, w: presets.cli.Works, mut lines: std.sys.Poller) needs { std.sys.Host } fails { std.sys.IoError } {
+    t.fresh() catch { Stopped { why } => {
+        reply(ToneSaid { said: "failed", stem: a.stem.clone(), detail: why.clone() })?
+        return
+    } }
+    if !t.live && a.what != "words" {
+        reply(ToneSaid { said: "failed", stem: a.stem.clone(), detail: "The rig is off, so nothing was changed" })?
+        return
+    }
+    let on = applogic.tone_screen.Playing { stem: a.stem.clone(), name: a.name.clone(), pc: a.pc ?? 0, channel: a.channel.to_i64() }
+    if a.what == "recover" {
+        if !(std.sys.Fs.exists(t.marker()) ?? true) {
+            reply(ToneSaid { said: "recovered" })?
+            return
+        }
+        t.worker.recover()
+    } else {
+        let job: applogic.tone_screen.Job = match a.what {
+            "word" => .Say { on, word: a.word.clone() }, "ab" => .Hear { on, side: if a.word == "a" { .A } else { .B }, playing: a.pc.is_some() }
+            "shipped" => .Reset(on), "replay" => .Replay(on), _ => .Words(a.stem.clone()),
+        }
+        t.worker.begin(job, rigapp.tone.Pedal { flipped: [x.to_i64() for x in a.flipped], lamps: a.lamps(), rigd: true })
+    }
+    let answer: rigapp.tone.Answer = .Ok
+    loop {
+        let hall = t.hall.clone()
+        let .Some(d) = t.worker.next(answer, { x, b, level => presets.echo_scale(x, b, level, hall) }) else { break }
+        answer = t.carry(a, d, w, mut lines) catch { Stopped { why } => .Failed(why.clone()) }
+    }
+    match t.worker.outcome() {
+        .Say(.WordsDone { words, shipped, shape, .. }) => reply(ToneSaid { said: "words", stem: a.stem.clone(), words: words.clone(), as_shipped: shipped, shape: shape.clone(), entry: t.last_word(a.stem) })?,
+        .Say(.Done { heard, shape, based, kept, .. }) => reply(ToneSaid { said: "done", stem: a.stem.clone(), heard: .Some(heard.clone()), shape: shape.clone(), based, kept })?,
+        .Say(.Failed { why, .. }) => reply(ToneSaid { said: "failed", stem: a.stem.clone(), detail: why.clone() })?,
+        .Later(_) => reply(ToneSaid { said: "later", stem: a.stem.clone() })?,
+        .Recovered { clean } => reply(ToneSaid { said: "recovered", detail: if clean { "" } else { "the sound before your words is still in its file" } })?,
+        _ => reply(ToneSaid { said: "failed", stem: a.stem.clone(), detail: "it stopped" })?,
+    }
+}
+
+/// The command.
+priv fn tone_work(args: Vec<str>) -> u8 needs { std.sys.Host, window.Libc } {
+    if args.len() == 2 && args[0] == "undo" {
+        // as History's Undo does it, for a check without a window
+        let ns = std.sys.Clock.wall().ns
+        let at = history.Moment { now: std.json.Value.parse("${ns.to_f64() / 1.0e9}") ?? std.json.Value.Null, ns: ns.to_u64(), hex: "0000" }
+        if undo_cells(0, history.Panel {}, songwork.history(), args[1], at) is .History { panel, .. } { std.sys.Stdio.write_out("${panel.message}\n") ?? () }
+        return 0
+    }
+    if args.len() != 5 || args[0] != "serve" {
+        std.sys.Stdio.eprintln("guitarmood tone serve REPO LIVE CLIENT HISTORY | undo ENTRY")
+        return 2
+    }
+    let p = presets.cli.Places { rigs: "${args[1]}/rigs", home: std.sys.Env.var("HOME") ?? "" }
+    try {
+        let vocab = presets.read_vocab(presets.cli.read_lines("${p.rigs}/vocab.csv")?, "vocab.csv")
+        let t = Toner { p, live: args[2] == "1", client: args[3].clone(), folders: pedal.Folders { shipped: "", saved: "", history: if args[4] == "" { songwork.history() } else { args[4].clone() } }, j: pyjson.Json.new(), worker: rigapp.tone.Worker.new([], vocab) }
+        let w = presets.cli.works(t.p, std.sys.Env.var("T3K_COUNTED_IDS") is .Some(_))?
+        let poll = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        let lines = std.io.StdinLineReader.new(std.io.Options {})
+        loop {
+            let next = lines.next_line() catch { _ => break }
+            let .Some(line) = next else { break }
+            let a = std.json.decode<ToneAsk>(line) catch { _ => continue }
+            match a.what {
+                "tap" => {}
+                "gear" => {
+                    t.port = if t.live { rig_port(t.client) } else { "" }
+                    let why = ""
+                    t.fresh() catch { Stopped { why: w } => { why = w.clone() } }
+                    if why == "" { t.gear(a.stem)? } else { reply(ToneSaid { said: "knob", stem: a.stem.clone(), phase: "failed", detail: why })? }
+                }
+                "preview" => {
+                    t.preview(a)
+                    reply(ToneSaid { said: "heard" })?
+                }
+                "turn" | "reset" | "apply" => t.turn(a)?,
+                _ => t.word(a, w, mut poll)?,
+            }
+        }
+        std.sys.Poll.close(mut poll)?
+    } catch { _ => {
+        std.sys.Stdio.eprintln("tone: $NO_TEXT")
+        return 1
+    } }
+    0
+}

@@ -1,0 +1,65 @@
+/// Runs golden/rigapp/peek.json (its make_peek.py) through peek.blood, at the moments of golden/applogic/view.json.
+///
+///     cd blood && blood run rigapp.golden_peek.main -- golden/applogic/view.json golden/applogic/presets.json golden/rigapp/peek.json
+namespace rigapp.golden_peek
+
+@derive(std.Json)
+struct Step { op: str, args: Vec<u64>, practice: applogic.state.Practice, on_screen: bool }
+
+@derive(std.Json)
+struct Run { guitar: pedal.Guitar, whammy: bool, steps: Vec<Step> }
+
+@derive(std.Json)
+struct Moments { board: applogic.rig.Board, runs: Vec<Run> }
+
+@derive(std.Json)
+struct Want {
+    peek: u64, @std.Json(rename: "from") playing_bank: u64, bank: u64, title: str, switches: Vec<applogic.rig.Cell>, facts: Vec<str>, playing: str
+    synced: bool, cover: str, reference: str, tuning: bool, presses: u64, last: str, last_sw: u64, up: Option<u64>, down: Option<u64>, stages: u64
+    foot: Vec<applogic.rig.Cell>, exp_a: applogic.rig.Treadle, exp_b: applogic.rig.Treadle
+}
+
+@derive(std.Json)
+struct Look { bank: u64, want: Option<Want> }
+
+@derive(std.Json)
+struct Looks { runs: Vec<Vec<Look>> }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands } {
+    let args = std.os.args()
+    let c = std.json.decode<Moments>(std.sys.Fs.read_text(args[0])?)?
+    let j = pyjson.Json.new()
+    let list = j.parse(std.sys.Fs.read_text(args[1])?)?
+    let roots = j.kids(list)
+    let looks = std.json.decode<Looks>(std.sys.Fs.read_text(args[2])?)?
+    let checked = 0u64
+    let wrong = 0u64
+    for k in 0..c.runs.len() {
+        let g = applogic.rig.Rig.new(c.board, c.runs[k].whammy)
+        for i in 0..c.runs[k].steps.len() {
+            let s = c.runs[k].steps[i].clone()
+            match s.op {
+                "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: false, octaver: g.daw.octaver, harmony: g.daw.harmony }, false, .None) },
+                "addr" => { g.address(c.board, s.args[0], s.args[1]) },
+                "pc" => { let _ = g.feed(c.board, .Program { ch: s.args[0], program: s.args[1] }) },
+                _ => { let _ = g.feed(c.board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
+            }
+            let look = looks.runs[k][i].clone()
+            let desk = applogic.rig.Desk { guitar: c.runs[k].guitar.clone(), practice: s.practice.clone(), on_screen: s.on_screen }
+            let before = g.clone()
+            let got = rigapp.peek.peek(g, look.bank, c.board, mut j, roots, desk)?
+            let same = got.is_none() == look.want.is_none() && g == before
+            if got is .Some(p) { if look.want is .Some(w) {
+                same = same && w.peek == p.bank.number && w.playing_bank == g.bank && p.bank.number == w.bank && p.bank.title == w.title && p.switches == w.switches && p.facts == w.facts
+                    && p.playing == w.playing && p.synced == w.synced && p.cover == w.cover && p.reference == w.reference && p.tuning == w.tuning && p.presses == w.presses
+                    && p.last == w.last && p.last_sw == w.last_sw && p.up == w.up && p.down == w.down && p.chain.len() == w.stages && p.foot.cells == w.foot
+                    && p.exp_a == w.exp_a && p.exp_b == w.exp_b
+                if !same { std.sys.Stdio.write_out("run $k step $i: ${p.last} not ${w.last}; ${std.json.encode(p.switches)} not ${std.json.encode(w.switches)}\n")? }
+            } }
+            checked += 1
+            if !same { wrong += 1 }
+        }
+    }
+    std.sys.Stdio.write_out("$checked checks, $wrong wrong\n")?
+    if wrong == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,195 @@
+/// Live scoring (HighwayView.qml's page): the shared highway, with the loop, the level and the way out one press away, and the pass's
+/// result over it. What's judged comes from `learning.live_screen`.
+namespace screens.learn
+
+pub enum LiveMsg { Do(Ask), Road(screens.highway.Msg), Dismiss }
+
+pub struct Live {
+    road: screens.highway.State
+    view: applogic.state.LearnView
+    level: i64 = 1
+    result: Option<Result> = .None
+    /// Why nothing is scored, "" when it is.
+    problem: str = ""
+    /// The judged notes of passes that haven't ended, with their pass. The highway shows the newest pass only.
+    priv notes: Vec<(u64, applogic.highway.Judged)> = []
+    priv pass: u64 = 0
+    /// The loop went back, and no note of the new pass has been judged yet.
+    priv wrapped: bool = false
+    /// The song's place when the result came.
+    priv shown_at: f64 = 0.0
+}
+
+pub fn Live.new(move road: screens.highway.State, view: applogic.state.LearnView, level: i64) -> Live { Live { road: move road, view: view.clone(), level: level } }
+
+priv fn go(a: Ask) -> LiveMsg { .Do(a.clone()) }
+
+/// The highway with nothing judged.
+priv fn Live.clear(mut s: Live) {
+    s.road.played = []
+    s.road.seen = 0
+    s.road.streak = 0
+    s.road.hits = 0
+    s.road.broke_at = -1.0e9
+    s.road.hit_at = -1.0e9
+    s.road.marks = Vec.filled(s.road.view.gems.len(), drawing.Mark.Open)
+}
+
+/// The song's place now. The last notes of a pass are judged after the loop went back, and stay off the new pass.
+pub fn Live.song_at(mut s: Live, t: f64) {
+    if t < s.road.now {
+        s.clear()
+        s.wrapped = true
+    }
+    s.road.update(.SongAt { t: t })
+}
+
+/// One note as the judge heard it. A note of another tab or level isn't on the highway.
+pub fn Live.heard(mut s: Live, pass: u64, n: learning.live_judge.Judged) {
+    if applogic.gig.Verdict.from_name(n.verdict.name()) is .Some(k) { s.notes.push((pass, applogic.highway.Judged { t: n.t, verdict: k, dt_ms: n.dt_ms })) }
+    // the result makes way for the next pass, after a second at least
+    if s.result.is_some() && (s.road.now < s.shown_at || s.road.now - s.shown_at > s.road.speed) { s.result = .None }
+    if pass > s.pass {
+        if s.pass > 0 && !s.wrapped { s.clear() }
+        s.pass = pass
+        s.wrapped = false
+    }
+    if s.wrapped || pass < s.pass { return }
+    for i in 0..s.road.view.ids.len() {
+        if s.road.view.ids[i] == n.id {
+            s.road.played.push(drawing.Played { gem: i, t: n.t, mark: drawing.Mark.from_name(n.verdict.name()), dt: (n.dt_ms ?? 0.0) / 1000.0 })
+            s.road.update(.Judged { i: s.road.played.len() - 1 })
+            return
+        }
+    }
+}
+
+/// What `learning.live_screen` asked for that shows here. `bars` are the Section's bar starts, and `best` the best accuracy at this
+/// speed and level.
+pub fn Live.on(mut s: Live, e: learning.live_screen.Effect, bars: Vec<f64>, best: Option<i64>) {
+    match e {
+        .Judged { pass, note } => s.heard(pass, note),
+        .PassEnded(p) => {
+            let notes: Vec<applogic.highway.Judged> = []
+            let later: Vec<(u64, applogic.highway.Judged)> = []
+            for x in s.notes { if x.0 == p.pass { notes.push(x.1) } else if x.0 > p.pass { later.push(x) } }
+            s.notes = move later
+            if p.partial { return }  // a pass the loop cut short has no card
+            s.shown_at = s.road.now
+            let at = applogic.highway.PassAt { speed: s.view.speed, level: p.level.to_i64(), max_level: .Some(live_levels.LEVELS.to_i64()), best: best }
+            let r = applogic.highway.pass_result(notes, bars, at, applogic.gig.PassStats { accuracy_pct: .Some(p.stats.accuracy_pct), best_streak: .Some(p.stats.best_streak.to_i64()) })
+            s.result = .Some(Result { r: move r, pass_no: p.pass, partial: p.partial, levels: true, guessed: s.road.view.guessed })
+        },
+        _ => {},
+    }
+}
+
+/// Clicks and keys. The highway's own steppers ask for a speed too.
+pub fn Live.update(mut s: Live, move m: LiveMsg) -> Vec<Ask> {
+    match move m {
+        .Do(a) => {
+            s.result = .None
+            [move a]
+        },
+        .Dismiss => {
+            s.result = .None
+            []
+        },
+        .Road(r) => {
+            match r {
+                .Speed { by } => return [.Speed { pct: stepped(s.view.speed ?? 100, 5 * by) }],
+                .Tab => return [.Open { panel: "notes" }],
+                _ => {},
+            }
+            s.road.update(r)
+            []
+        },
+    }
+}
+
+/// Wait mode as `learning.live_screen` has it: on, and whether the record stands still now, at the next note.
+pub fn Live.waits(mut s: Live, on: bool, still: bool) {
+    s.road.wait = on
+    s.road.waiting = if on && still { s.next_note() } else { "" }
+}
+/// The first note that's asked for and not judged, "5 on B" (HighwayView.qml's `nextWanted`).
+priv fn Live.next_note(s: Live) -> str {
+    let r = s.road
+    for i in 0..r.view.gems.len() {
+        let g = r.view.gems[i]
+        if g.req && g.t >= r.now - 0.05 && r.marks[i] == .Open { return "${g.f} on ${r.view.names[(g.s - 1).to_u64()]}" }
+    }
+    "the next note"
+}
+
+fn Live.tools(s: Live) -> Vec<kit.Choice<LiveMsg>> {
+    let looping = s.view.loop_bars.is_some()
+    [
+        kit.Choice { label: "Stop (P)", look: kit.Btn { primary: true }, msg: go(.Stop) }
+        kit.Choice { label: if looping { "Whole Section (L)" } else { "Loop the weak bars (L)" }, look: kit.Btn { on: looping }, msg: go(if looping { .Whole } else { .Drill }) }
+        kit.Choice { label: "Fewer notes", look: kit.Btn { off: s.level <= 1 }, msg: go(.Level { n: s.level - 1 }) }
+        kit.Choice { label: "More notes", look: kit.Btn { off: s.level >= live_levels.LEVELS.to_i64() }, msg: go(.Level { n: s.level + 1 }) }
+        kit.Choice { label: if s.road.wait { "Don't wait" } else { "Wait for me" }, look: kit.Btn { on: s.road.wait, tone: .Info }, msg: go(.Wait { on: !s.road.wait }) }
+        kit.Choice { label: "Close", look: kit.Btn {}, msg: go(.Close) }
+    ]
+}
+
+/// The tools' height over the highway, which gets the rest.
+pub fn Live.top(s: Live, t: drawing.Theme) -> f64 {
+    let widths: Vec<f64> = []
+    for b in s.tools() { widths.push(kit.button_width(t, b.label)) }
+    let u = t.ui
+    let words = if s.problem == "" { 0.0 } else { drawing.round(u.body * kit.LINE * 2.0) + u.gap_xs }
+    drawing.flow(widths, u.touch, u.gap_s, u.gap_s, u.w - 2.0 * u.gap_s).high + 2.0 * u.gap_s + words
+}
+
+/// Where the tools' row ends, or the whole width when they need two.
+pub fn Live.tools_end(s: Live, t: drawing.Theme) -> f64 {
+    let x = 2.0 * t.ui.gap_s
+    for b in s.tools() { x += kit.button_width(t, b.label) + t.ui.gap_s }
+    std.f64.min(x, t.ui.w)
+}
+
+/// The band the notes ride through, in the whole window, for `kit.faults`.
+pub fn Live.band(s: Live, t: drawing.Theme) -> drawing.Rect {
+    let now = s.clone()
+    now.fit(t)
+    let r = now.road.road()
+    drawing.Rect { y: r.y + now.top(t), ..r }
+}
+
+/// Fits the highway into the window: when it opens, when the window changes, and before the first picture.
+pub fn Live.fit(mut s: Live, t: drawing.Theme) {
+    s.road.w = t.ui.w
+    s.road.h = t.ui.h - s.top(t)
+    s.road.skin = t.skin
+    s.road.still = !t.m.on
+    s.road.speed = (s.view.speed ?? 100).to_f64() / 100.0
+}
+
+pub fn Live.draw(s: Live, t: drawing.Theme, mut v: ui.View<LiveMsg>) {
+    let u = t.ui
+    let c = t.c
+    let back = v.style(ui.Style { bg: .Some(kit.color(c.background)) })
+    v.stack("live", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        v.col("screen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            keys(mut v, s.view.speed ?? 100, s.view.loop_bars.is_some(), true, go)
+            v.key(.Escape, ui.Mods {}, go(.Close))
+            let top = v.style(ui.Style { pad: kit.pad(u.gap_s, u.gap_s) })
+            v.col("top", ui.Box { w: .Fill, h: kit.pt(s.top(t)), gap: u.gap_xs.to_f32(), style: top }) { mut v =>
+                kit.buttons(mut v, t, "tools", s.tools(), u.w - 2.0 * u.gap_s)
+                kit.say(mut v, t, "problem", s.problem, .Body, c.yellow, true)
+            }
+            v.stack("road", ui.Box { w: .Fill, h: kit.pt(s.road.h) }) { mut v =>
+                v.scope("notes", { move m: screens.highway.Msg => LiveMsg.Road(m) }) { mut v => if t.skin == .Forge { screens.highway.draw_forge(s.road, mut v, true) } else { screens.highway.draw_today(s.road, mut v) } }
+            }
+        }
+        if s.result is .Some(r) {
+            let w = std.f64.min(u.dp(720.0), u.w - 2.0 * u.gap_l)
+            kit.dialog(mut v, t, "result", r.title(), w, .Dismiss) { mut v =>
+                keys(mut v, s.view.speed ?? 100, s.view.loop_bars.is_some(), true, go)  // the dialog keeps the screen's own from working
+                r.draw(t, mut v, w - 2.0 * u.gap_xl - 4.0, go)
+            }
+        }
+    }
+}

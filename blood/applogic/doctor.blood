@@ -1,0 +1,491 @@
+/// The doctor: everything known about the rig's health turned into one cause and one fix. doctor.py's rules as they
+/// are: facts in, a verdict out. A fact that is none is unknown, never a fault.
+namespace applogic.doctor
+
+const HEEL_DB: f64 = -40.0
+const SILENT_IN_DB: f64 = -60.0
+const PLAYING_DB: f64 = -40.0
+const QUIET_OUT_DB: f64 = -70.0
+const LOW_VOLUME: f64 = 0.1
+const LOAD_WARN: i64 = 90
+const TEMP_WARN: f64 = 95.0
+const HOT_C: f64 = 90.0
+const BUSY_PCT: i64 = 50
+
+@derive(std.Json)
+pub struct Interface { present: Option<bool> = .None, name: str = "", known: bool = false }
+
+@derive(std.Json)
+pub struct Links { guitar_in: Option<bool> = .None, out: Option<bool> = .None }
+
+@derive(Eq, std.Json)
+pub struct Capture { found: bool = false, id: Option<i64> = .None, muted: bool = false, volume: Option<f64> = .None }
+
+/// One of health's parts: "ok", "warn" or "bad", and why.
+@derive(std.Json)
+pub struct Part { level: str = "", detail: str = "" }
+
+@derive(std.Json)
+pub struct Disk { level: str = "", free_gb: Option<f64> = .None }
+
+@derive(std.Json)
+pub struct Busy { name: str, pct: i64 }
+
+/// EXP B's gain, none for a mute.
+@derive(Copy, std.Json)
+pub struct Volume { db: Option<f64> = .None }
+
+@derive(std.Json)
+pub struct Facts {
+    /// "live", "demo", "starting", "stopping", "error" or "".
+    engine: str = ""
+    engine_detail: str = ""
+    rig_running: Option<bool> = .None
+    interface: Interface = Interface {}
+    usb: Part = Part {}
+    links: Links = Links {}
+    capture: Option<Capture> = .None
+    tuner: Option<bool> = .None
+    volume: Option<Volume> = .None
+    out_db: Option<f64> = .None
+    in_peak: Option<f64> = .None
+    silent: bool = false
+    silences: i64 = 0
+    fcb: Option<bool> = .None
+    router: Option<bool> = .None
+    router_detail: str = ""
+    xruns: Option<i64> = .None
+    load: Option<i64> = .None
+    quantum: i64 = 0
+    rig_quantum: i64 = 0
+    temp: Option<f64> = .None
+    throttled: bool = false
+    top: Vec<Busy> = []
+    preset: Part = Part {}
+    disk: Disk = Disk {}
+    journal: Option<str> = .None
+    /// The player opened the doctor, so a silent guitar input is worth naming.
+    asked: bool = false
+}
+
+/// A cause with its fix. `action` is what the button runs, "" for a fix by hand.
+@derive(Eq, std.Json)
+pub struct Finding { cause: str, level: str, headline: str, fix: str, action: str = "", action_label: str = "", why: str = "" }
+
+@derive(Eq, std.Json)
+pub struct Check { name: str, level: str, words: str }
+
+@derive(Eq, std.Json)
+pub struct Stage { stage: str, words: str, level: str }
+
+/// The verdict: at most one headline, then everything found and checked.
+@derive(Eq, std.Json)
+pub struct Verdict { top: Finding, findings: Vec<Finding>, checks: Vec<Check>, chain: Vec<Stage> }
+
+pub fn action_label(action: str) -> str {
+    match action {
+        "restart" => "RESTART THE RIG", "relink" => "RE-LINK THE PORTS", "open_input" => "OPEN THE GUITAR INPUT",
+        "tuner_off" => "TURN THE TUNER OFF", "reconnect_pedal" => "RECONNECT THE PEDAL", "reset_quantum" => "PUT THE BUFFER BACK",
+        "raise_buffer" => "RAISE THE BUFFER", "reload_preset" => "LOAD IT AGAIN", _ => "",
+    }
+}
+
+priv fn found(cause: str, level: str, headline: str, fix: str, action: str) -> Finding {
+    Finding { cause: cause.clone(), level: level.clone(), headline: headline.clone(), fix: fix.clone(), action: action.clone(), action_label: action_label(action) }
+}
+
+/// "The Scarlett 2i2" for "Scarlett 2i2 USB".
+pub fn short_name(name: str) -> str {
+    let n = name.trim()
+    if n.ends_with("USB") && n.len() > 3 {
+        let before = n[..n.len() - 3]
+        if std.text.trim_end(before).len() < before.len() { n = std.text.trim_end(before) }
+    }
+    if n == "" { "The audio interface" } else { "The $n" }
+}
+
+/// `f"{x:.0f}"`.
+priv fn no_decimals(x: f64) -> str {
+    let k = applogic.num.whole(x.abs())
+    if x < 0.0 { "-$k" } else { "$k" }
+}
+
+priv fn db(x: f64) -> str {
+    let r = applogic.num.whole(x)
+    if r == 0 { "0 dB" } else if r > 0 { "+$r dB" } else { "$r dB" }
+}
+
+priv fn drops(n: i64) -> str { "$n drop${if n == 1 { "" } else { "s" }} in the last minute" }
+
+priv fn Facts.playing(f: Facts) -> bool { if f.in_peak is .Some(p) { p >= PLAYING_DB } else { false } }
+
+/// EXP B is at the heel, so it mutes the rig.
+priv fn Facts.heel(f: Facts) -> bool { if f.volume is .Some(v) { v.heel() } else { false } }
+
+priv fn Volume.heel(v: Volume) -> bool { if v.db is .Some(x) { x < HEEL_DB } else { true } }
+
+priv fn Facts.tuning(f: Facts) -> bool { f.tuner == .Some(true) }
+
+priv fn Facts.up(f: Facts) -> bool { f.rig_running == .Some(true) }
+
+priv fn rig(f: Facts) -> Option<Finding> {
+    let clue = f.journal ?? ""
+    if f.engine == "error" {
+        let detail = f.engine_detail.trim().clone()
+        while detail.ends_with(".") { detail = detail[..detail.len() - 1].clone() }
+        let why = if clue != "" { clue } else { detail.clone() }
+        let x = found("rig_error", "stop", "The rig didn't start",
+            "${if why == "" { "" } else { "$why. " }}Try it again: GuitarMood restarts and brings the rig back up.", "restart")
+        x.why = detail.clone()
+        return .Some(x)
+    }
+    if f.engine != "live" || f.rig_running != .Some(false) { return .None }
+    .Some(found("rig_down", "stop", "The rig stopped",
+        "${if clue == "" { "" } else { "$clue. " }}Restart it: GuitarMood comes back on the sound you were playing.", "restart"))
+}
+
+priv fn interface(f: Facts) -> Option<Finding> {
+    if f.interface.present != .Some(false) { return .None }
+    let level = if f.engine == "demo" { "warn" } else { "stop" } // view only: nothing was going to sound
+    .Some(if f.interface.known {
+        found("interface", level, "${short_name(f.interface.name)} is unplugged",
+            "Plug its USB cable back in (or the hub it's on). The rig picks it up again; if it stays silent, restart the rig.", "")
+    } else {
+        found("interface", level, "No audio interface found",
+            "Plug in the Scarlett's USB cable. The guitar goes in Input 2, the headphones in its socket.", "")
+    })
+}
+
+priv fn links(f: Facts) -> Option<Finding> {
+    if !f.up() { return .None }
+    if f.links.guitar_in == .Some(false) {
+        return .Some(found("guitar_link", "stop", "The guitar isn't patched into the rig",
+            "Nothing feeds the rig's guitar input. Re-link it: the Scarlett's Input 2 goes back into the rig.", "relink"))
+    }
+    if f.links.out != .Some(false) { return .None }
+    .Some(found("out_link", "stop", "The rig isn't patched to the headphones",
+        "The rig's output reaches nothing. Re-link it to the Scarlett's outputs.", "relink"))
+}
+
+priv fn capture(f: Facts) -> Option<Finding> {
+    let c = f.capture?
+    if !c.found { return .None }
+    if c.muted {
+        return .Some(found("input_muted", "stop", "The guitar input is muted",
+            "Linux's mixer has the Scarlett's Input 2 muted, so nothing reaches the rig. Open it again.", "open_input"))
+    }
+    let v = c.volume?
+    if v >= LOW_VOLUME { return .None }
+    .Some(found("input_muted", "stop", "The guitar input is turned down",
+        "Linux's mixer has the Scarlett's Input 2 at ${applogic.num.whole(v * 100.0)} %. Open it back to 100 %.", "open_input"))
+}
+
+priv fn tuner(f: Facts) -> Option<Finding> {
+    if !f.tuning() { return .None }
+    .Some(found("tuner", "warn", "Tuner mute is on: press SW10",
+        "SW10's tuner mutes the rig while you tune. Press SW10 again (or T) to play.", "tuner_off"))
+}
+
+priv fn volume(f: Facts) -> Option<Finding> {
+    if !f.heel() { return .None }
+    .Some(found("volume", if f.playing() && !f.tuning() { "stop" } else { "warn" }, "EXP B is at the heel: rock it forward",
+        "The volume pedal is down, so the rig is silent. Rock EXP B toward the toe: full toe is the rig's level.", ""))
+}
+
+/// The guitar comes in and nothing goes out, and neither the tuner nor the volume pedal explains it.
+priv fn silence(f: Facts) -> Option<Finding> {
+    if f.tuning() || f.heel() || (!f.silent && f.silences == 0) { return .None }
+    if f.preset.level == "warn" {
+        let why = if f.preset.detail == "" { "TONE3000 logged nothing" } else { f.preset.detail.clone() }
+        return .Some(found("silence", "stop", "No sound: the preset didn't load", "$why. Load it again; if it stays silent, restart the rig.", "reload_preset"))
+    }
+    let what = if f.silent { "The guitar comes in but nothing comes out" } else {
+        "The rig went silent ${f.silences} time${if f.silences == 1 { "" } else { "s" }} while you played"
+    }
+    .Some(found("silence", if f.silent { "stop" } else { "warn" }, what,
+        "Not the tuner, not the volume pedal, and every port is linked: a plugin or the rig stuck. Restart the rig.", "restart"))
+}
+
+priv fn pedal_link(f: Facts) -> Option<Finding> {
+    if f.engine != "live" && f.engine != "demo" { return .None }
+    if f.router == .Some(false) {
+        let d = f.router_detail.trim()
+        return .Some(found("router", "warn", "The pedal isn't reaching the rig",
+            "The FCB router stopped${if d == "" { "" } else { " ($d)" }}. Reconnect it: the pedal works again in two seconds.", "reconnect_pedal"))
+    }
+    if f.fcb != .Some(false) { return .None }
+    .Some(found("fcb", "warn", "The FCB1010 is unplugged", "Plug in its USB MIDI cable. The keys and the screen still play the rig meanwhile.", ""))
+}
+
+priv fn graph(f: Facts) -> Option<Finding> {
+    if f.quantum == 0 || f.rig_quantum == 0 || f.quantum == f.rig_quantum { return .None }
+    let n = f.xruns ?? 0
+    .Some(found("graph", "warn", if n != 0 { "Crackles: ${drops(n)}" } else { "The audio buffer changed" },
+        "Another app set it to ${f.quantum} samples; the rig runs at ${f.rig_quantum}. Put it back.", "reset_quantum"))
+}
+
+/// The busiest program that isn't the rig's own.
+priv fn busiest(f: Facts, least: i64) -> Option<Busy> {
+    for b in f.top { if b.pct >= least && !applogic.drops.is_ours(b.name) { return .Some(b.clone()) } }
+    .None
+}
+
+priv fn hot(f: Facts) -> bool { f.throttled || (if f.temp is .Some(t) { t >= HOT_C } else { false }) }
+
+priv fn overloaded(f: Facts) -> bool { if f.load is .Some(l) { l >= LOAD_WARN } else { false } }
+
+priv fn crackles(f: Facts) -> Option<Finding> {
+    let n = f.xruns ?? 0
+    if n < 1 { return .None }
+    let head = "Crackles: ${drops(n)}"
+    if busiest(f, BUSY_PCT) is .Some(b) { return .Some(found("crackles", "warn", head, "${b.name} is using ${b.pct} % CPU: close it (or its busiest tab).", "")) }
+    if hot(f) {
+        return .Some(found("crackles", "warn", head, match f.temp {
+            .Some(t) => "The laptop is at ${no_decimals(t)} °C and slowing down: plug it in, give it air, close what you don't need.",
+            .None => "The CPU slowed down for heat: plug it in, give it air.",
+        }, ""))
+    }
+    let why = if overloaded(f) { "The rig uses ${f.load ?? 0} % of each cycle." } else { "No one cause stands out." }
+    .Some(found("crackles", "warn", head, "$why Raise the buffer: a little more latency, no crackles.", "raise_buffer"))
+}
+
+priv fn load(f: Facts) -> Option<Finding> {
+    if !overloaded(f) || (f.xruns ?? 0) != 0 { return .None }
+    .Some(found("load", "warn", "The rig is near its limit",
+        "It uses ${f.load ?? 0} % of each cycle: one busy moment and it crackles. Raise the buffer.", "raise_buffer"))
+}
+
+priv fn preset(f: Facts) -> Option<Finding> {
+    if f.preset.level != "warn" { return .None }
+    .Some(found("preset", "warn", "The last preset didn't load", "${f.preset.detail}. Load it again.", "reload_preset"))
+}
+
+priv fn troubled(level: str) -> bool { level == "warn" || level == "bad" }
+
+priv fn disk(f: Facts) -> Option<Finding> {
+    if !troubled(f.disk.level) { return .None }
+    .Some(found("disk", "warn", match f.disk.free_gb { .Some(gb) => "Only ${applogic.num.general(gb)} GB free", .None => "The disk is nearly full" },
+        "Takes and recordings stop when it fills. Delete old Takes or recordings.", ""))
+}
+
+priv fn usb(f: Facts) -> Option<Finding> {
+    if !troubled(f.usb.level) || f.interface.present == .Some(false) { return .None }
+    .Some(found("usb", "warn", "USB trouble near the Scarlett",
+        "${f.usb.detail}. A loose cable or an underpowered hub: plug it straight into the laptop.", ""))
+}
+
+priv fn heat(f: Facts) -> Option<Finding> {
+    let t = f.temp?
+    if t < TEMP_WARN || (f.xruns ?? 0) != 0 { return .None }
+    .Some(found("hot", "warn", "The laptop is at ${no_decimals(t)} °C",
+        "It slows down to cool off, and the rig crackles when it does. Plug it in and give it air.", ""))
+}
+
+priv fn input_silent(f: Facts) -> Option<Finding> {
+    if !f.asked || !f.up() || f.in_peak? >= SILENT_IN_DB { return .None }
+    .Some(found("input_silent", "warn", "No sound: the guitar input is silent",
+        "Nothing comes in from the guitar. Check the cable, the guitar's volume knob, and the Scarlett's Input 2: INST on, the gain knob past 12 o'clock.", ""))
+}
+
+/// Everything wrong: what stops the sound first, then in the README's order.
+pub fn findings(f: Facts) -> Vec<Finding> {
+    let all: [Option<Finding>; 16] = [rig(f), interface(f), links(f), capture(f), tuner(f), volume(f), silence(f), pedal_link(f), graph(f), crackles(f),
+        load(f), preset(f), disk(f), usb(f), heat(f), input_silent(f)]
+    let out: Vec<Finding> = []
+    for level in ["stop", "warn"] { for x in all { if x is .Some(y) && y.level == level { out.push(y.clone()) } } }
+    out
+}
+
+pub fn diagnose(f: Facts) -> Verdict {
+    let findings = findings(f)
+    let top = if findings.is_empty() {
+        found("", "ok", match f.engine {
+            "demo" => "View only: the rig is off", "starting" => "Starting the rig…", "stopping" => "Stopping the rig…", "" => "Checking…",
+            _ => "All good: the rig is sounding",
+        }, "", "")
+    } else { findings[0].clone() }
+    Verdict { top, findings, checks: checks(f), chain: chain(f) }
+}
+
+priv fn check(name: str, level: str, words: str) -> Check { Check { name: name.clone(), level: level.clone(), words: words.clone() } }
+
+priv fn ok_or(bad: bool, level: str) -> str { if bad { level.clone() } else { "ok" } }
+
+/// Every check in words. "off" is a fact not measured.
+pub fn checks(f: Facts) -> Vec<Check> {
+    let out: Vec<Check> = []
+    match f.engine {
+        "demo" => { out.push(check("The rig", "off", "view only: GuitarMood didn't start the rig")) },
+        "error" => { out.push(check("The rig", "bad", if f.engine_detail == "" { "didn't start" } else { "didn't start: ${f.engine_detail}" })) },
+        "starting" => { out.push(check("The rig", "warn", "starting")) },
+        "stopping" => { out.push(check("The rig", "warn", "stopping")) },
+        _ => { if f.rig_running is .Some(run) { out.push(check("The rig", ok_or(!run, "bad"), if run { "running" } else { "not running" })) } },
+    }
+    if f.interface.present is .Some(here) {
+        out.push(check("Audio interface", ok_or(!here, "bad"), if here { "${if f.interface.name == "" { "found" } else { f.interface.name.clone() }} on USB" } else { "not on USB" }))
+    }
+    if f.links.guitar_in is .Some(yes) { out.push(check("Guitar into the rig", ok_or(!yes, "bad"), if yes { "linked" } else { "nothing linked" })) }
+    if f.links.out is .Some(yes) { out.push(check("Rig to the headphones", ok_or(!yes, "bad"), if yes { "linked" } else { "nothing linked" })) }
+    if f.capture is .Some(c) {
+        if c.found {
+            let low = if c.volume is .Some(v) { v < LOW_VOLUME } else { false }
+            let words = if c.muted { "muted" } else if c.volume is .Some(v) { "${applogic.num.whole(v * 100.0)} %" } else { "open" }
+            out.push(check("Input in the mixer", ok_or(c.muted || low, "bad"), words))
+        } else { out.push(check("Input in the mixer", "warn", "not found in PipeWire")) }
+    }
+    out.push(match f.in_peak {
+        .Some(p) => if p >= SILENT_IN_DB { check("Guitar signal", "ok", "${no_decimals(p)} dBFS at its loudest in 10 s") } else { check("Guitar signal", "warn", "silent for 10 s") },
+        .None => check("Guitar signal", "off", if f.up() { "not measured" } else { "not measured: the rig is off" }),
+    })
+    if f.out_db is .Some(o) { out.push(check("Rig output", ok_or(f.silent, "bad"), "${no_decimals(o)} dBFS now")) }
+    if f.tuner is .Some(on) { out.push(check("Tuner mute (SW10)", ok_or(on, "warn"), if on { "on: the rig is muted" } else { "off" })) }
+    if f.volume is .Some(v) { out.push(check("Volume pedal (EXP B)", ok_or(v.heel(), "warn"), if v.heel() { "at the heel: silent" } else { db(v.db ?? 0.0) })) }
+    if f.silences != 0 { out.push(check("Silences while playing", "warn", "${f.silences} in the last 2 minutes")) }
+    if f.router.is_some() || f.fcb.is_some() {
+        let words = if f.router == .Some(false) { "the FCB router is down" } else if f.fcb == .Some(false) { "the FCB1010 isn't connected" } else { "connected and routed" }
+        out.push(check("The pedal", ok_or(f.router == .Some(false) || f.fcb == .Some(false), "bad"), words))
+    }
+    if f.xruns is .Some(n) { out.push(check("Dropouts", ok_or(n >= 1, "warn"), "$n in the last minute")) }
+    if f.load is .Some(l) { out.push(check("The rig's load", ok_or(l >= LOAD_WARN, "warn"), "$l % of each cycle")) }
+    if f.quantum != 0 {
+        let off = f.rig_quantum != 0 && f.quantum != f.rig_quantum
+        out.push(check("Audio buffer", ok_or(off, "warn"), "${f.quantum} samples${if off { ", the rig's is ${f.rig_quantum}" } else { ", as the rig wants" }}"))
+    }
+    if f.temp is .Some(t) {
+        let who = if busiest(f, 0) is .Some(b) { ", ${b.name} is using ${b.pct} %" } else { "" }
+        out.push(check("CPU", ok_or(hot(f), "warn"), "${no_decimals(t)} °C${if f.throttled { ", throttled" } else { "" }}$who"))
+    }
+    if f.preset.level == "ok" || f.preset.level == "warn" {
+        out.push(check("Preset", f.preset.level, if f.preset.detail != "" { f.preset.detail.clone() } else if f.preset.level == "ok" { "loaded" } else { "didn't load" }))
+    }
+    if f.disk.free_gb is .Some(gb) { out.push(check("Disk", ok_or(f.disk.level != "ok", "warn"), "${applogic.num.general(gb)} GB free")) }
+    if troubled(f.usb.level) { out.push(check("USB", f.usb.level, if f.usb.detail == "" { "trouble" } else { f.usb.detail.clone() })) }
+    if f.journal is .Some(line) { out.push(check("The rig's journal", ok_or(line != "", "warn"), if line == "" { "no errors" } else { line })) }
+    out
+}
+
+priv fn at(stage: str, words: str, level: str) -> Stage { Stage { stage: stage.clone(), words: words.clone(), level: level.clone() } }
+
+/// The way from the guitar to the headphones, and where the sound stops.
+pub fn chain(f: Facts) -> Vec<Stage> {
+    let out: Vec<Stage> = [match f.in_peak {
+        .Some(p) => if p >= SILENT_IN_DB { at("GUITAR", "${no_decimals(p)} dB", "ok") } else { at("GUITAR", "silent", "warn") },
+        .None => at("GUITAR", "—", "off"),
+    }]
+    let c = f.capture ?? Capture {}
+    out.push(if c.muted { at("INPUT", "muted", "bad") } else if f.links.guitar_in == .Some(false) { at("INPUT", "not linked", "bad") }
+        else if c.found || f.links.guitar_in == .Some(true) { at("INPUT", "open", "ok") } else { at("INPUT", "—", "off") })
+    out.push(match f.rig_running {
+        .Some(run) => if run { at("RIG", "running", "ok") } else { at("RIG", "stopped", if f.engine == "demo" { "off" } else { "bad" }) },
+        .None => at("RIG", "—", "off"),
+    })
+    if f.tuner is .Some(on) { out.push(if on { at("TUNER", "MUTE", "bad") } else { at("TUNER", "off", "ok") }) }
+    if f.volume is .Some(v) { out.push(if v.heel() { at("VOLUME", "heel", "bad") } else { at("VOLUME", db(v.db ?? 0.0), "ok") }) }
+    out.push(match f.out_db {
+        .Some(o) => if o >= QUIET_OUT_DB { at("OUT", "${no_decimals(o)} dB", "ok") } else { at("OUT", "silent", if f.silent { "bad" } else { "off" }) },
+        .None => at("OUT", "—", "off"),
+    })
+    out
+}
+
+/// One link of the audio graph, by port names.
+@derive(std.Json)
+pub struct Link { from: str, to: str }
+
+/// Whether something feeds the guitar input and something hears the rig, our own taps apart.
+pub fn link_state(list: Vec<Link>, guitar_in: str, rig_out: Vec<str>) -> Links {
+    let fed = false
+    let heard = false
+    for l in list {
+        if l.to == guitar_in && !l.from.starts_with("guitarmood-silence") { fed = true }
+        if rig_out.contains(l.from) && !l.to.starts_with("guitarmood-silence") { heard = true }
+    }
+    Links { guitar_in: .Some(fed), out: .Some(heard) }
+}
+
+/// The newest telling line of the rig's journal in words, or "". The lines come oldest first.
+pub fn journal_clue(lines: Vec<str>) -> str {
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let said = clue_in(lines[i])
+        if said != "" { return said }
+    }
+    ""
+}
+
+priv fn clue_in(line: str) -> str {
+    if line.contains("no guitar port linked") { return "rigd found no guitar port to link" }
+    if cant_link(line) is .Some(said) { return said }
+    if line.contains("panicked at") { return "rigd crashed" }
+    let low = applogic.text.lower(line)
+    if low.contains("did not come up") { return "the rig didn't come up in time" }
+    if exited(line, low) is .Some(said) { return said }
+    let best: Option<u64> = .None
+    for verb in ["failed to load ", "failed to instantiate "] {
+        if (try low.find(verb)).ok() is .Some(a) && a + verb.len() < line.len() && (best.is_none() || a + verb.len() < (best ?? 0)) { best = .Some(a + verb.len()) }
+    }
+    if best is .Some(a) { return "a plugin failed to load: ${sixty(line[a..])}" }
+    ""
+}
+
+/// The text's first 60 characters, trimmed first.
+priv fn sixty(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.trim().chars() {
+        if n < 60 { std.text.push_scalar(mut out, c) }
+        n += 1
+    }
+    out
+}
+
+priv fn word_at(s: str, from: u64) -> str {
+    let i = from
+    while i < s.len() && s.byte(i) > ' ' { i += 1 }
+    s[from..i].clone()
+}
+
+priv fn cant_link(line: str) -> Option<str> {
+    let a = (try line.find("can't link ")).ok()? + 11
+    let from = word_at(line, a)
+    let to_at = a + from.len()
+    if from == "" || !line[to_at..].starts_with(" -> ") { return .None }
+    let to = word_at(line, to_at + 4)
+    if to == "" { .None } else { .Some("rigd couldn't link ${sixty(from)} to ${sixty(to)}") }
+}
+
+priv fn exited(line: str, low: str) -> Option<str> {
+    let a = (try low.find("main process exited, code=")).ok()? + 26
+    let comma = a + (try line[a..].find(", ")).ok()?
+    if comma == a || line[a..comma].contains(" ") || !low[comma..].starts_with(", status=") { return .None }
+    let status = word_at(line, comma + 9)
+    if status == "" { .None } else { .Some("the rig exited (${sixty(status)})") }
+}
+
+/// The guitar input in PipeWire's mixer, from `pw-dump`: the capture whose description this is. The volume is its loudest channel's,
+/// 0 to 1.
+pub fn capture_state(dump: str, description: str) -> Capture {
+    let j = pyjson.Json.new()
+    let .Some(root) = (try j.parse(dump)).ok() else { return Capture {} }
+    for o in j.kids(root) {
+        let .Some(info) = j.get(o, "info") else { continue }
+        let .Some(p) = j.get(info, "props") else { continue }
+        if j.text(o, "type") != "PipeWire:Interface:Node" || j.text(p, "node.description") != description || j.text(p, "media.class") != "Audio/Source" { continue }
+        let out = Capture { found: true, id: if j.get(o, "id") is .Some(x) && j.is_num(x) { .Some(j.n(x).f().to_i64()) } else { .None } }
+        if j.get(info, "params") is .Some(params) {
+            for props in presets.chain_of(j, params, "Props") {
+                if j.has(props, "mute") { out.muted = j.truthy(props, "mute") }
+                let loudest: Option<f64> = .None
+                for v in presets.chain_of(j, props, "channelVolumes") {
+                    let x = j.n(v).f()
+                    if loudest.is_none() || x > (loudest ?? 0.0) { loudest = .Some(x) }
+                }
+                if loudest.is_none() && j.has(props, "volume") { loudest = .Some(j.number(props, "volume", .I(0)).f()) }
+                if loudest.is_some() { out.volume = loudest }
+            }
+        }
+        return out
+    }
+    Capture {}
+}

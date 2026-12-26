@@ -1,0 +1,46 @@
+/// What the pages want from the app. A page only draws its state: the app does what's asked, brings the state up to date and draws again.
+/// docs/blood-screens.md has the table of who does what.
+namespace screens.pages
+
+@derive(Eq)
+pub enum Ask {
+    Close
+    /// Another panel, by the name `onboarding` and the doctor use: "guitars", "studio", "drops", ...
+    Open { panel: str }
+    /// History: `history.on` with the ask of the same name.
+    Undo { id: str }
+    UndoLast
+    RedoLast
+    /// Setup: look at the files again, skip a step or take that back, and the reminder.
+    Check
+    Skip { id: str, on: bool }
+    Dismiss { on: bool }
+    /// The doctor: run a fix (`applogic.doctor.Finding.action`), or look again.
+    Fix { action: str }
+    Recheck
+    /// The board: a switch (what the foot's press does), a practice or gig job, another bank, or a song for an empty switch.
+    Press { sw: u64 }
+    Job { key: str }
+    Bank { number: u64 }
+    NewSong { bank: u64, sw: u64 }
+    /// Vibe, asked for another pedal in the sound that plays.
+    AddPedal
+    /// A pedal's knob on the board, by `applogic.turns`' name: heard while it turns, kept when `done`.
+    Turn { knob: str, v: f64, done: bool }
+    /// The tuner: back to playing (SW10), the rig's pitch shift by semitones, and what A4 is.
+    TunerOff
+    Shift { by: i64 }
+    SetA4 { hz: f64 }
+    /// The metronome: `metronome_msg` turns these into `learning.metronome`'s messages.
+    Click
+    ClickSound { name: str }
+    ClickLevel { n: i64 }
+    /// Tone: `tone_msg` turns these into `applogic.tone_screen`'s messages.
+    Say { word: str }
+    Before
+    /// The hand on Before, and off it: `Hold` makes `Before` or `Now` of it.
+    HoldBefore { down: bool }
+    Now
+    Shipped
+    ToneUndo
+}

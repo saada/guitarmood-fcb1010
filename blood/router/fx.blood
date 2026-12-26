@@ -59,6 +59,13 @@ priv fn Effects.press(x: Effects, l: Layout, job: Job) -> Vec<Event> {
     out
 }
 
+/// The three switches as they stand. The lead's comes first: it brings its scene's own delay and modulation.
+fn Effects.standing(x: Effects) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for s in [(CC_LEAD, x.lead), (CC_DELAY, x.delay), (CC_MOD, x.mod)] { out.push(.Cc { ch: FX_CHANNEL, cc: s.0, value: if s.1 { 127 } else { 0 } }) }
+    out
+}
+
 /// A burst with its `Fx` markers turned into messages, the state following each one.
 pub fn Effects.resolve(mut x: Effects, l: Layout, burst: Vec<Event>) -> Vec<Event> {
     let out: Vec<Event> = []

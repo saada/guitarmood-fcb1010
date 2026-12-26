@@ -1,0 +1,127 @@
+/// The learning side's own I/O by hand, for the checks: the listen check's clip and the doctor's fixes.
+///
+///     cd blood && blood run learning.bench.main -- clip NOTES.json FROM TO STEM LAG OUT.wav
+///     cd blood && blood run learning.bench.main -- fix RIG.json relink|open_input|SAMPLES
+///
+///     cd blood && blood run learning.bench.main -- practice CASE.json      Practice, with the steps to take
+///     cd blood && blood run learning.bench.main -- replay CASE.json        scores passes that are on disk
+///     cd blood && blood run learning.bench.main -- clicks                  the metronome against the beat, for five minutes
+///     ... practice REPO serve ... | learning.bench.main follow PLAIN.wav ONE.wav | rigd metronome L R      as the window follows the player
+///     cd blood && blood run learning.bench.main -- progress LOG.jsonl TODAY
+///     cd blood && blood run learning.bench.main -- coach SECTION.json      what Practice shows, for check_coach.py
+///
+/// golden/learning/check_session.sh runs the last three. golden/learning/check_clip.py and check_fixes.py run it. `fix` changes the audio graph: only with stand-in programs.
+namespace learning.bench
+
+fn number(i: u64) -> f64 needs { std.sys.Env } fails { std.json.Bad } { learning.json.parse(std.os.args()[i])?.as_number() ?? 0.0 }
+
+fn clip() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.listen_check.NoClip } {
+    let notes = std.json.decode<Vec<tabs.TabNote>>(std.sys.Fs.read_text(std.os.args()[1])?)?
+    learning.listen_check.make(notes, number(2)?, number(3)?, std.os.args()[4], number(5)?, std.os.args()[6])?
+}
+
+fn fix() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let rig = std.json.decode<learning.doctor_fix.Rig>(std.sys.Fs.read_text(std.os.args()[1])?)?
+    match std.os.args()[2] {
+        "relink" => learning.doctor_fix.relink(rig),
+        "open_input" => learning.doctor_fix.open_input(rig),
+        _ => learning.doctor_fix.set_buffer(number(2)?.to_i64()) ?? "set",
+    }
+}
+
+/// Something to do once `scored` passes are in and the player is past `past` in the song.
+@derive(std.Json)
+struct Step { scored: u64, past: f64, speeds: Vec<f64> = [], presses: Vec<str> = [] }
+
+@derive(std.Json)
+struct Played { wav: str, speed: f64, at: str }
+
+@derive(std.Json)
+struct Case { section: str, guitar: Vec<str>, scorer: Vec<str>, args: Vec<str>, env: Vec<str>, socket: str, stems: str = "", beats: Vec<str> = [], steps: Vec<Step> = [], passes: Vec<Played> = [] }
+
+fn case() -> (Case, learning.practicing.Rig) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let c = std.json.decode<Case>(std.sys.Fs.read_text(std.os.args()[1])?)?
+    let out = learning.player.Output { args: c.args.clone(), env: c.env.clone() }
+    (c.clone(), learning.practicing.Rig { section: c.section.clone(), guitar: c.guitar.clone(), scorer: c.scorer.clone(), out, socket: c.socket.clone(), stems: c.stems.clone(), beats: c.beats.clone() })
+}
+
+/// "click on", "trainer off", "loop 0-1", "loop" or "drill", as practice.py's `press` has them.
+fn press(words: str) -> learning.practicing.Press {
+    let w = words.split(" ")
+    let arg = if w.len() > 1 { w[1].clone() } else { "" }
+    match w[0] {
+        "click" => .Click(arg),
+        "trainer" => .Trainer(arg == "on"),
+        "drill" => .Drill,
+        "slower" => .Step(-0.05),
+        "faster" => .Step(0.05),
+        "hear" => .Hear(arg),
+        "hearfirst" => .HearFirst(arg == "on"),
+        "guide" => .Guide(std.num.parse_i64(arg) ?? 0),
+        "mix" => .Mix(arg),
+        "cycle" => .Cycle,
+        _ => {
+            let ends = arg.split("-")
+            if ends.len() < 2 { return .Loop(.None) }
+            .Loop(.Some(learning.progress.LoopBars { first: std.num.parse_i64(ends[0]) ?? 0, last: std.num.parse_i64(ends[1]) ?? 0 }))
+        },
+    }
+}
+
+fn practice() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.sections.SectionError, learning.mpv.NoPlayer } {
+    let (c, rig) = case()?
+    let m = learning.practice_state.Memory {}
+    let i: u64 = 0
+    let k: u64 = 0
+    learning.practicing.play(rig, mut m, { v =>
+        if i >= c.steps.len() { return .Stop }
+        let s = c.steps[i]
+        if v.scored < s.scored || v.scoring || (v.position ?? -1.0) < s.past { return .Go }
+        let n = s.speeds.len() + s.presses.len()
+        let at = k
+        k += 1
+        // the last one ends the step: the loop may have started again by the next look
+        if k >= n {
+            i += 1
+            k = 0
+        }
+        if at < s.speeds.len() { .Speed(s.speeds[at]) } else if at < n { .Press(press(s.presses[at - s.speeds.len()])) } else { .Go }
+    }, { x => if x is .Words(words) { std.sys.Stdio.eprintln(words) } })?
+}
+
+fn replay() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.sections.SectionError, learning.mpv.NoPlayer } {
+    let (c, rig) = case()?
+    let m = learning.practice_state.Memory {}
+    for p in c.passes { std.sys.Stdio.eprintln(learning.practicing.replay(rig, p.wav, p.speed, p.at, mut m)?) }
+}
+
+fn progress() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let rows = learning.pass_log.Lines.new(std.os.args()[1])
+    rows.read()
+    let s = learning.progress.summary(learning.pass_log.passes(rows.rows, []), learning.days.of_iso(std.os.args()[2])?)?
+    std.sys.Stdio.write_out("${std.json.encode(s)}\n")?
+}
+
+fn coach() needs { std.sys.Host } fails { std.sys.IoError } { std.sys.Stdio.write_out("${std.json.encode(learning.coach.read(std.os.args()[1]))}\n")? }
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        match std.os.args()[0] {
+            "clip" => clip()?,
+            "practice" => practice()?,
+            "replay" => replay()?,
+            "follow" => follow()?,
+            "clicks" => clicks(std.os.args().contains("python"))?,
+            "progress" => progress()?,
+            "coach" => coach()?,
+            _ => std.sys.Stdio.write_out("${fix()?}\n")?,
+        }
+        0
+    } catch {
+        learning.listen_check.NoClip { why } => { std.sys.Stdio.eprintln(why); 1 },
+        learning.mpv.NoPlayer { why } => { std.sys.Stdio.eprintln(why); 1 },
+        learning.sections.SectionError { message } => { std.sys.Stdio.eprintln(message); 1 },
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't use $path"); 1 },
+        _ => { std.sys.Stdio.eprintln("the input isn't what the checks write"); 2 },
+    }
+}

@@ -1,0 +1,234 @@
+/// VIBE's panel: a job started from a prompt, watched, heard, installed or thrown away (`app.py`'s Bridge, vibe.py), and the
+/// TONE3000 sign-in. The commands of a job and what its files say are `rigapp.vibe`.
+namespace shell.vibes
+
+const BUSY_MS: u64 = 1000
+const IDLE_MS: u64 = 15000
+
+/// Of `kind`s: these change the preset that plays, so they need one, and have a before and an after to hear.
+priv fn needs_current(kind: str) -> bool { kind == "tune" || kind == "pedal" }
+
+/// One render a tune left: its file, its length, and its own loudness when that's known.
+@derive(std.Eq, std.Show)
+pub struct Render { pub which: str, pub file: str, pub lufs: Option<f64> }
+
+@derive(std.Eq, std.Show)
+pub struct Job { pub id: str, pub state: str, pub renders: Vec<Render> = [] }
+
+/// Connect TONE3000: a code to type in the browser (the device flow of tone3000.py).
+@derive(std.Eq, std.Show)
+pub enum SignIn { Unknown, Out, Asking, Code { code: str, uri: str }, In, Failed { why: str } }
+
+pub struct Vibes {
+    pub jobs: Vec<Job> = []
+    pub selected: str = ""
+    pub busy: str = ""
+    pub error: str = ""
+    pub open: bool = false
+    /// The job and the render that plays in the headphones.
+    pub playing: Option<(str, str)> = .None
+    pub sign_in: SignIn = .Unknown
+    /// Seconds between two asks, and the ones left.
+    interval: f64 = 5.0
+    left: f64 = 0.0
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    /// The first look, and each timer's end.
+    Tick
+    Jobs { jobs: Vec<Job>, error: str }
+    Open { is_open: bool }
+    /// `current` is the preset that plays, in words. `at` is "bank,switch" of an empty switch, or "".
+    Start { prompt: str, kind: str, current: str, at: str }
+    Started { id: str, error: str }
+    Select { id: str }
+    Cancel { id: str }
+    Discard { id: str }
+    Discarded
+    Install { id: str }
+    /// Its PR went in: `press` is the new preset's "bank,switch".
+    Merged { press: str, error: str }
+    Hear { id: str, which: str }
+    StopHearing
+    /// A Take, a loop or a song plays in the headphones now, or the window closes.
+    SomethingElsePlays
+    HearingFailed { why: str }
+    SignedIn { yes: bool }
+    Connect { client: str }
+    /// The address with the code in it, when there is one.
+    Code { code: str, uri: str, whole: str, interval: f64, expires: f64, error: str }
+    AskAgain
+    /// "ok", "pending", "slow_down", or why not.
+    Answered { word: str }
+}
+
+@derive(std.Eq, std.Show)
+pub enum Do {
+    /// -> Jobs
+    ReadJobs
+    ReadLog { id: str }
+    /// The one timer that ends in `Tick`: a new one takes the place of the last.
+    LookIn { ms: u64 }
+    /// -> Started
+    StartJob { prompt: str, kind: str, current: str, at: Option<(u64, u64)> }
+    CancelJob { id: str }
+    /// -> Discarded
+    DiscardJob { id: str }
+    /// Merges its PR. -> Merged
+    MergeJob { id: str }
+    /// `shell.rig.Msg.Restart`, with the checkout brought up to date.
+    Restart { press: str }
+    /// Practice and Takes stop: one thing in the headphones at a time.
+    StopPractice
+    /// Loops it at this gain, from where the last one was when `goes_on`.
+    Play { file: str, gain_db: f64, goes_on: bool }
+    StopPlaying
+    /// TONE3000's own sign-in, done by tone3000.py: only it reads or writes the file that keeps it. -> SignedIn
+    AskSignedIn
+    /// -> Code
+    AskCode { client: str }
+    OpenUrl { url: str }
+    /// -> AskAgain
+    AskIn { seconds: f64 }
+    /// -> Answered
+    AskWhether
+}
+
+/// The gain that puts a render at Practice's -16 LUFS. One of unknown loudness is taken for the presets' -14.
+priv fn gain(lufs: Option<f64>) -> f64 { ((-16.0 - (lufs ?? -14.0)) * 100.0).round_ties_even() / 100.0 }
+
+priv fn place(at: str) -> Option<(u64, u64)> {
+    let .Some(p) = shell.desk.Place.parse(at) else { return .None }
+    .Some((p.bank, p.sw))
+}
+
+priv fn Vibes.pace(v: Vibes) -> u64 {
+    for j in v.jobs { if j.state == "running" { return BUSY_MS } }
+    if v.open { BUSY_MS } else { IDLE_MS }
+}
+
+priv fn Vibes.quiet(mut v: Vibes) -> Vec<Do> {
+    let was = v.playing.is_some()
+    v.playing = .None
+    if was { [.StopPlaying] } else { [] }
+}
+
+pub fn on(mut v: Vibes, m: Msg) -> Vec<Do> {
+    match m {
+        .Tick => [.ReadJobs],
+        .Jobs { jobs, error } => {
+            v.error = error.clone()
+            if !error.is_empty() { return [.LookIn { ms: v.pace() }] }
+            v.jobs = jobs.clone()
+            if v.selected.is_empty() && !jobs.is_empty() { v.selected = jobs[0].id.clone() }
+            let out: Vec<Do> = [.LookIn { ms: v.pace() }]
+            if !v.selected.is_empty() { out.push(.ReadLog { id: v.selected.clone() }) }
+            out
+        }
+        .Open { is_open } => {
+            v.open = is_open
+            if is_open { [.ReadJobs] } else { v.quiet() }
+        }
+        .Start { prompt, kind, current, at } => {
+            if prompt.trim().is_empty() || v.busy == "starting…" { return [] }
+            v.busy = "starting…"
+            v.error = ""
+            [.StartJob { prompt: prompt.trim().clone(), kind: kind.clone(), current: if needs_current(kind) { current.clone() } else { "" }, at: place(at) }]
+        }
+        .Started { id, error } => {
+            v.busy = ""
+            v.error = error.clone()
+            if !error.is_empty() { return [] }
+            v.selected = id.clone()
+            [.ReadJobs]
+        }
+        .Select { id } => {
+            v.selected = id.clone()
+            [.ReadLog { id: id.clone() }]
+        }
+        .Cancel { id } => [.CancelJob { id: id.clone() }],
+        .Discard { id } => {
+            v.busy = "discarding…"
+            [.DiscardJob { id: id.clone() }]
+        }
+        .Discarded => {
+            v.busy = ""
+            [.ReadJobs]
+        }
+        .Install { id } => {
+            // one merge at a time: a second press would merge again while the rig closes
+            if v.busy == "merging the PR…" || v.busy.starts_with("restarting") { return [] }
+            v.busy = "merging the PR…"
+            v.error = ""
+            [.MergeJob { id: id.clone() }]
+        }
+        .Merged { press, error } => {
+            v.busy = if error.is_empty() { "restarting the rig on the new preset…" } else { "" }
+            v.error = error.clone()
+            if error.is_empty() { [.Restart { press: press.clone() }] } else { [] }
+        }
+        .Hear { id, which } => {
+            for j in v.jobs {
+                if j.id != id { continue }
+                for r in j.renders {
+                    if r.which != which { continue }
+                    let goes_on = v.playing.is_some()
+                    v.playing = .Some((id.clone(), which.clone()))
+                    let out: Vec<Do> = if goes_on { [.StopPlaying] } else { [] }
+                    out.push(.StopPractice)
+                    out.push(.Play { file: r.file.clone(), gain_db: gain(r.lufs), goes_on })
+                    return out
+                }
+            }
+            []
+        }
+        .StopHearing | .SomethingElsePlays => v.quiet(),
+        .HearingFailed { why } => {
+            v.playing = .None
+            v.error = "A/B: $why"
+            []
+        }
+        .SignedIn { yes } => {
+            v.sign_in = if yes { .In } else { .Out }
+            []
+        }
+        .Connect { client } => {
+            if client.trim().is_empty() || v.sign_in is .Asking | .Code { .. } { return [] }
+            v.sign_in = .Asking
+            [.AskCode { client: client.trim().clone() }]
+        }
+        .Code { code, uri, whole, interval, expires, error } => {
+            if v.sign_in != .Asking { return [] }
+            if !error.is_empty() {
+                v.sign_in = .Failed { why: error.clone() }
+                return []
+            }
+            v.sign_in = .Code { code: code.clone(), uri: uri.clone() }
+            v.interval = interval
+            v.left = expires
+            [.OpenUrl { url: if whole.is_empty() { uri.clone() } else { whole.clone() } }, .AskIn { seconds: interval }]
+        }
+        .AskAgain => {
+            if !(v.sign_in is .Code { .. }) { return [] }
+            v.left -= v.interval
+            [.AskWhether]
+        }
+        .Answered { word } => {
+            if !(v.sign_in is .Code { .. }) { return [] }
+            if word == "ok" {
+                v.sign_in = .In
+                return []
+            }
+            if word == "slow_down" { v.interval += 5.0 } else if word != "pending" {
+                v.sign_in = .Failed { why: word.clone() }
+                return []
+            }
+            if v.left <= 0.0 {
+                v.sign_in = .Failed { why: "the code expired: connect again" }
+                return []
+            }
+            [.AskIn { seconds: v.interval }]
+        }
+    }
+}

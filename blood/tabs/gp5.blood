@@ -1,0 +1,477 @@
+/// Guitar Pro 3, 4 and 5: one binary layout that grew. What `tabs.py` gets from PyGuitarPro 0.11, read directly.
+namespace tabs
+
+priv struct Reader { at: u64, major: u64, minor: u64 }
+
+/// A tuplet divides a beat by one of 3, 5, 6, 7, 9 to 13, and all of those divide this: places stay whole numbers.
+const PARTS: i64 = 180_180
+const BEND_SEMITONE: f64 = 25.0
+
+priv struct RawBeat {
+    at: i64 // from the bar's start, in ticks (960 a quarter) times PARTS
+    status: i64
+    value: i64
+    dotted: bool
+    tup: Option<Vec<i64>>
+    tapped: bool
+    vibrato: bool
+    tempo: i64
+    notes: Vec<Note>
+}
+
+/// A bar's voice as read so far, and each string's last fret in the bars before.
+priv struct Line { beats: Vec<RawBeat>, last: Map<i64, i64> }
+
+/// What a beat gives each of its notes in Guitar Pro 3.
+priv struct Shared { vibrato: bool, harmonic: str }
+
+priv fn Reader.skip(mut r: Reader, d: [u8], n: u64) fails { Error } {
+    if n > d.len() - r.at { fail .NotATab("the file stops early") }
+    r.at += n
+}
+
+priv fn Reader.u(mut r: Reader, d: [u8], bytes: u64) -> u64 fails { Error } {
+    let v = le(d, r.at, bytes)?
+    r.at += bytes
+    v
+}
+priv fn Reader.u8(mut r: Reader, d: [u8]) -> i64 fails { Error } { r.u(d, 1)?.to_i64() }
+priv fn Reader.i8(mut r: Reader, d: [u8]) -> i64 fails { Error } {
+    let v = r.u(d, 1)?.to_i64()
+    if v >= 128 { v - 256 } else { v }
+}
+priv fn Reader.i32(mut r: Reader, d: [u8]) -> i64 fails { Error } {
+    let v = r.u(d, 4)?.to_i64()
+    if v >= 2_147_483_648 { v - 4_294_967_296 } else { v }
+}
+
+/// Newer than 5.0.0.
+priv fn Reader.late(r: Reader) -> bool { r.major == 5 && r.minor > 0 }
+
+priv fn bit(flags: i64, mask: i64) -> bool { (if flags < 0 { flags + 256 } else { flags }) / mask % 2 == 1 }
+
+/// Text in Windows-1252.
+priv fn latin(d: [u8]) -> str fails { Error } {
+    let high: [u64; 32] = [0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+        0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178]
+    let out = std.bytes.Bytes.new()
+    for b in d {
+        let c = if b >= 128 && b < 160 { high[(b - 128).to_u64()] } else { b.to_u64() }
+        if c == 0 && b != 0 { fail .NotATab("text that isn't Windows-1252") }
+        if c < 0x80 { out.push_byte(c.to_u8()) } else if c < 0x800 {
+            out.push_byte((0xC0 + c / 64).to_u8())
+            out.push_byte((0x80 + c % 64).to_u8())
+        } else {
+            out.push_byte((0xE0 + c / 4096).to_u8())
+            out.push_byte((0x80 + c / 64 % 64).to_u8())
+            out.push_byte((0x80 + c % 64).to_u8())
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// A length byte, then `room` bytes of which that many count.
+priv fn Reader.short(mut r: Reader, d: [u8], room: u64) -> str fails { Error } {
+    let n = std.num.min(r.u(d, 1)?, room)
+    let from = r.at
+    r.skip(d, room)?
+    latin(d[from..from + n])?
+}
+
+/// A length, then a `short` of it.
+priv fn Reader.text(mut r: Reader, d: [u8]) -> str fails { Error } {
+    let n = r.i32(d)?
+    if n < 1 || n > 256 { fail .NotATab("a text with a wrong length") }
+    r.short(d, (n - 1).to_u64())?
+}
+priv fn Reader.texts(mut r: Reader, d: [u8], n: i64) fails { Error } { for _ in 0..n { let _ = r.text(d)? } }
+
+priv fn Reader.version(mut r: Reader, d: [u8]) -> bool fails { Error } {
+    let v = r.short(d, 30)?
+    let clip = v.starts_with("CLIPBOARD")
+    match v {
+        "FICHIER GUITAR PRO v3.00" => { r.major = 3 },
+        "FICHIER GUITAR PRO v4.00" | "FICHIER GUITAR PRO v4.06" | "FICHIER GUITAR PRO L4.06" | "CLIPBOARD GUITAR PRO 4.0 [c6]" => { r.major = 4 },
+        "FICHIER GUITAR PRO v5.00" | "CLIPBOARD GP 5.0" => { r.major = 5 },
+        "FICHIER GUITAR PRO v5.10" | "CLIPBOARD GP 5.1" | "CLIPBOARD GP 5.2" => {
+            r.major = 5
+            r.minor = 1
+        },
+        _ => fail .NotATab("unsupported version '$v'"),
+    }
+    clip
+}
+
+pub fn read_gp345(d: [u8]) -> Score fails { Error } {
+    let r = Reader { at: 0, major: 0, minor: 0 }
+    if r.version(d)? { r.skip(d, if r.major == 5 { 28 } else { 16 })? }
+    let title = r.text(d)?
+    let _ = r.text(d)?
+    let artist = r.text(d)?
+    r.texts(d, if r.major == 5 { 6 } else { 5 })?
+    let lines = r.i32(d)?
+    r.texts(d, lines)?
+    if r.major < 5 { r.skip(d, 1)? } // triplet feel
+    if r.major >= 4 {
+        r.skip(d, 4)?
+        for _ in 0..5 {
+            r.skip(d, 4)?
+            let n = r.i32(d)?
+            if n < 0 { fail .NotATab("a text with a wrong length") }
+            r.skip(d, n.to_u64())?
+        }
+    }
+    if r.major == 5 {
+        if r.late() { r.skip(d, 19)? }
+        r.skip(d, 30)? // the page
+        r.texts(d, 11)?
+    }
+    let tempo = r.i32(d)?
+    if r.late() { r.skip(d, 1)? }
+    r.skip(d, match r.major { 3 => 4, _ => 5 })? // key and octave
+    r.skip(d, 64 * 12)? // MIDI channels
+    if r.major == 5 { r.skip(d, 19 * 2 + 4)? } // directions, reverb
+    let measures = r.i32(d)?
+    let track_count = r.i32(d)?
+    if measures < 0 || measures > 100_000 || track_count < 0 || track_count > 1000 { fail .NotATab("a file with wrong counts") }
+    let bars: Vec<MasterBar> = []
+    let alternatives: Vec<i64> = []
+    for k in 0..measures.to_u64() { bars.push(r.header(d, bars, mut alternatives, k)?) }
+    let tracks: Vec<Track> = []
+    for k in 0..track_count.to_u64() { tracks.push(r.track(d, k)?) }
+    if r.major == 5 { r.skip(d, if r.late() { 1 } else { 2 })? }
+
+    // per track and voice, every beat so far: a tie takes its fret from the last note on its string
+    let lines_of: Vec<Line> = []
+    for _ in 0..2 * tracks.len() { lines_of.push(Line { beats: [], last: Map.new() }) }
+    for _ in 0..measures {
+        for t in 0..tracks.len() {
+            let out: Vec<Beat> = []
+            let heard: u64 = if r.major == 5 { 2 } else { 1 }
+            for v in 0..heard {
+                let line = Line { beats: [], last: lines_of[2 * t + v].last.clone() }
+                r.voice(d, tracks[t].tuning.len(), mut line)?
+                for b in line.beats { if b.status != 0 { out.push(finished(b, v.to_i64() + 1)) } }
+                lines_of[2 * t + v] = move line
+            }
+            for v in 0..heard { lines_of[2 * t + v].remember() }
+            if r.major == 5 && r.at < d.len() { r.skip(d, 1)? } // line break
+            tracks[t].bars.push(voices(out))
+        }
+    }
+    Score { title, artist, tempo: if tempo == 0 { 120.0 } else { tempo.to_f64() }, bars, tracks }
+}
+
+priv fn finished(b: RawBeat, voice: i64) -> Beat {
+    let dots: i64 = if b.dotted { 1 } else { 0 }
+    let notes = b.notes.clone()
+    if b.vibrato { for n in mut notes { if !n.techs.contains("~") { n.techs = with_vibrato(n.techs) } } }
+    Beat { q: round_to(b.at.to_f64() / PARTS.to_f64() / 960.0, 6), dur: round_to(length_of(b.value, dots, b.tup), 6), value: b.value, dots,
+        tup: b.tup.clone(), rest: b.status == 2 || b.notes.is_empty(), grace: false, techs: if b.tapped { ["T"] } else { [] }, notes,
+        tempo: if b.tempo > 0 { .Some(b.tempo.to_f64()) } else { .None }, voice: .Some(voice) }
+}
+
+/// The beat's vibrato in its place: after the hammer, slides and bend.
+priv fn with_vibrato(techs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let before: Vec<str> = ["hp", "sl", "\\o", "/o", "s/", "s\\", "pb", "r"]
+    let done = false
+    for t in techs {
+        if !done && !before.contains(t) {
+            out.push("~")
+            done = true
+        }
+        out.push(t.clone())
+    }
+    if !done { out.push("~") }
+    out
+}
+
+priv fn Reader.header(mut r: Reader, d: [u8], bars: Vec<MasterBar>, mut alternatives: Vec<i64>, k: u64) -> MasterBar fails { Error } {
+    let five = r.major == 5
+    if five && k > 0 { r.skip(d, 1)? }
+    let flags = r.u8(d)?
+    if k == 0 && !(bit(flags, 1) && bit(flags, 2)) { fail .NotATab("a first bar without a time signature") }
+    let num = if bit(flags, 1) { r.i8(d)? } else { bars[k - 1].ts[0] }
+    let den = if bit(flags, 2) { r.i8(d)? } else { bars[k - 1].ts[1] }
+    let close: i64 = if bit(flags, 8) { r.i8(d)? } else { -1 }
+    let alt: i64 = 0
+    if !five && bit(flags, 16) {
+        let value = r.u8(d)?
+        let had: i64 = 0
+        for i in 0..k {
+            if bars[k - 1 - i].open { break }
+            had = had | alternatives[k - 1 - i]
+        }
+        alt = (if value >= 62 { -1 } else { (1i64 << value) - 1 }) ^ had
+    }
+    let marker = ""
+    if bit(flags, 32) {
+        marker = r.text(d)?
+        r.skip(d, 4)?
+    }
+    if bit(flags, 64) { r.skip(d, 2)? }
+    if five {
+        if bit(flags, 16) { alt = r.u8(d)? }
+        if close > -1 { close -= 1 }
+        if bit(flags, 1) || bit(flags, 2) { r.skip(d, 4)? }
+        if !bit(flags, 16) { r.skip(d, 1)? }
+        r.skip(d, 1)?
+    }
+    alternatives.push(alt)
+    let endings: Vec<i64> = []
+    for i in 0i64..8 { if alt & (1i64 << i) != 0 { endings.push(i + 1) } }
+    MasterBar { ts: [num, den], open: bit(flags, 4), close: if close >= 0 { std.num.max(2, close + 1) } else { 0 }, alt: endings, marker }
+}
+
+priv fn Reader.track(mut r: Reader, d: [u8], k: u64) -> Track fails { Error } {
+    if r.major == 5 && (k == 0 || !r.late()) { r.skip(d, 1)? }
+    let flags = r.u8(d)?
+    let name = r.short(d, 40)?
+    let strings = r.i32(d)?
+    let tuning: Vec<i64> = []
+    for i in 0..7 {
+        let m = r.i32(d)?
+        if strings > i.to_i64() { tuning.push(m) }
+    }
+    r.skip(d, 4)?
+    let channel = r.i32(d)? - 1
+    if channel < 0 || channel > 63 { fail .NotATab("a track on no channel") }
+    r.skip(d, 8)?
+    let capo = r.i32(d)?
+    r.skip(d, 4)?
+    if r.major == 5 {
+        r.skip(d, 5 + 12 + 12)?
+        r.rse_instrument(d)?
+        if r.late() {
+            r.skip(d, 4)?
+            r.texts(d, 2)?
+        }
+    }
+    Track { name, tuning, capo, percussion: bit(flags, 1) || channel == 9, bars: [] }
+}
+
+priv fn Reader.rse_instrument(mut r: Reader, d: [u8]) fails { Error } { r.skip(d, if r.late() { 16 } else { 15 })? }
+
+/// At a bar's end, what its notes leave ringing.
+priv fn Line.remember(mut l: Line) {
+    for b in l.beats { if b.status != 0 { for n in b.notes { l.last.insert(n.s, n.f) } } }
+    l.beats = []
+}
+
+priv fn Reader.voice(mut r: Reader, d: [u8], strings: u64, mut line: Line) fails { Error } {
+    let at: i64 = 0
+    for _ in 0..r.i32(d)? { at += r.beat(d, strings, at, mut line)? }
+}
+
+/// Reads a beat into the one already at `at`, or a new one, and says how long it lasts. Only an empty beat, which
+/// lasts no time, is written over, so it is always the last.
+priv fn Reader.beat(mut r: Reader, d: [u8], strings: u64, at: i64, mut line: Line) -> i64 fails { Error } {
+    let flags = r.u8(d)?
+    let b = RawBeat { at, status: 1, value: 4, dotted: false, tup: .None, tapped: false, vibrato: false, tempo: 0, notes: [] }
+    let n = line.beats.len()
+    if n > 0 && line.beats[n - 1].at == at {
+        b = line.beats[n - 1].clone()
+        line.beats.truncate(n - 1)
+    }
+    b.status = if bit(flags, 64) { r.u8(d)? } else { 1 }
+    if b.status > 2 { fail .NotATab("a beat of no kind") }
+    let power = r.i8(d)? + 2
+    if power < 0 || power > 11 { fail .NotATab("a beat of no length") }
+    let value = 1i64 << power
+    let ticks = 3840 / value
+    let dotted = bit(flags, 1)
+    if dotted { ticks += ticks / 2 }
+    let tup: Option<Vec<i64>> = .None
+    let time = ticks * PARTS
+    if bit(flags, 32) {
+        let n = r.i32(d)?
+        let of: i64 = match n { 3 => 2, 5 | 6 | 7 => 4, 9 | 10 | 11 | 12 | 13 => 8, _ => 0 }
+        if of > 0 {
+            tup = .Some([n, of])
+            time = time * of / n
+        }
+    }
+    if bit(flags, 2) { r.chord(d)? }
+    if bit(flags, 4) { let _ = r.text(d)? }
+    let shared = Shared { vibrato: false, harmonic: "" }
+    if bit(flags, 8) {
+        // new effects take the old ones' place, a tempo written on the beat before included
+        b.tempo = 0
+        r.beat_effects(d, mut b, mut shared)?
+    }
+    if bit(flags, 16) { b.tempo = r.mix_table(d)? }
+    let on = r.u8(d)?
+    for s in 1..=strings {
+        if s <= 7 && bit(on, 1i64 << (7 - s.to_i64())) { r.note(d, s.to_i64(), shared, mut b, line)? }
+        b.value = value
+        b.dotted = dotted
+        b.tup = tup.clone()
+    }
+    if r.major == 5 {
+        let shown = r.u(d, 2)?
+        if shown & 0x0800 != 0 { r.skip(d, 1)? }
+    }
+    let empty = b.status == 0
+    line.beats.push(move b)
+    if empty { 0 } else { time }
+}
+
+/// The fret a tie holds, which the file doesn't say: the last note's on its string in the same voice, or 0 when there is
+/// none before it.
+priv fn held_fret(s: i64, line: Line) -> i64 {
+    let n = line.beats.len()
+    for i in 0..n {
+        let x = line.beats[n - 1 - i]
+        if x.status != 0 { for j in 0..x.notes.len() {
+            let y = x.notes[x.notes.len() - 1 - j]
+            if y.s == s { return y.f }
+        } }
+    }
+    line.last.lookup(s) ?? 0
+}
+
+priv fn Reader.chord(mut r: Reader, d: [u8]) fails { Error } {
+    if r.u8(d)? == 0 {
+        let _ = r.text(d)?
+        if r.i32(d)? != 0 { r.skip(d, 24)? }
+    } else if r.major == 3 {
+        r.skip(d, 4 + 20 + 1 + 23 + 12 + 4 + 24 + 4 + 24 + 8)?
+    } else {
+        r.skip(d, 4 + 3 + 8 + 1 + 23 + 3 + 4 + 28 + 1 + 15 + 8 + 8)?
+    }
+}
+
+priv fn Reader.beat_effects(mut r: Reader, d: [u8], mut b: RawBeat, mut shared: Shared) fails { Error } {
+    let flags = r.u8(d)?
+    let more: i64 = if r.major == 3 { 0 } else { r.u8(d)? }
+    b.vibrato = bit(flags, 2)
+    b.tapped = false
+    if bit(flags, 32) {
+        let slap = r.u8(d)?
+        if slap > 3 { fail .NotATab("a slap of no kind") }
+        b.tapped = slap == 1
+        if r.major == 3 { r.skip(d, 4)? }
+    }
+    if bit(more, 4) { let _ = r.bend(d)? }
+    if bit(flags, 64) { r.skip(d, 2)? }
+    if bit(more, 2) { r.skip(d, 1)? }
+    if r.major == 3 {
+        shared.vibrato = bit(flags, 1)
+        if bit(flags, 4) { shared.harmonic = "NH" }
+        if bit(flags, 8) { shared.harmonic = "AH" }
+    }
+}
+
+/// A mix table change's tempo, 0 when it has none.
+priv fn Reader.mix_table(mut r: Reader, d: [u8]) -> i64 fails { Error } {
+    r.skip(d, 1)?
+    if r.major == 5 {
+        r.rse_instrument(d)?
+        if !r.late() { r.skip(d, 1)? }
+    }
+    let timed: u64 = 0
+    for _ in 0..6 { if r.i8(d)? >= 0 { timed += 1 } }
+    if r.major == 5 { let _ = r.text(d)? }
+    let tempo = r.i32(d)?
+    r.skip(d, timed)?
+    if tempo >= 0 { r.skip(d, if r.late() { 2 } else { 1 })? }
+    if r.major >= 4 { r.skip(d, 1)? }
+    if r.major == 5 { r.skip(d, 1)? }
+    if r.late() { r.texts(d, 2)? }
+    std.num.max(0, tempo)
+}
+
+priv struct Bend { most: f64, kind: i64, falls: bool }
+
+priv fn Reader.bend(mut r: Reader, d: [u8]) -> Option<Bend> fails { Error } {
+    let kind = r.i8(d)?
+    if kind < 0 || kind > 7 { fail .NotATab("a bend of no kind") }
+    r.skip(d, 4)?
+    let most = std.f64.NEG_INFINITY
+    let v = 0.0
+    let points = r.i32(d)?
+    for _ in 0..points {
+        r.skip(d, 4)?
+        v = std.f64.round_ties_even(r.i32(d)?.to_f64() / BEND_SEMITONE)
+        most = std.f64.max(most, v)
+        r.skip(d, 1)?
+    }
+    if points <= 0 { return .None }
+    .Some(Bend { most, kind, falls: v < most })
+}
+
+priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBeat, line: Line) fails { Error } {
+    let five = r.major == 5
+    let flags = r.u8(d)?
+    let kind: i64 = if bit(flags, 32) { r.u8(d)? } else { 0 }
+    if !five && bit(flags, 1) { r.skip(d, 2)? }
+    if bit(flags, 16) { r.skip(d, 1)? }
+    let f: i64 = 0
+    if bit(flags, 32) {
+        f = r.i8(d)?
+        if kind == 2 { f = held_fret(s, line) }
+        f = if five { if f >= 0 && f < 100 { f } else { 0 } } else { std.num.clamp(f, 0, 99) }
+    }
+    if bit(flags, 128) { r.skip(d, 2)? } // fingers
+    if five { r.skip(d, if bit(flags, 1) { 9 } else { 1 })? }
+
+    let techs: Vec<str> = []
+    let one: i64 = 0
+    let two: i64 = 0
+    let bend = 0.0
+    let grace: Option<i64> = .None
+    let harmonic = shared.harmonic.clone()
+    let bent: Option<Bend> = .None
+    let slides: Vec<str> = []
+    if bit(flags, 8) {
+        one = r.u8(d)?
+        if r.major >= 4 { two = r.u8(d)? }
+        if bit(one, 1) { bent = r.bend(d)? }
+        if bit(one, 16) {
+            grace = .Some(if five { r.u8(d)? } else { r.i8(d)? })
+            r.skip(d, if five { 4 } else { 3 })?
+        }
+        if bit(two, 4) { r.skip(d, 1)? }
+        if r.major == 3 && bit(one, 4) { slides.push("sl") }
+        if bit(two, 8) {
+            let how = if five { r.u8(d)? } else { r.i8(d)? }
+            if five {
+                let mask: i64 = 1
+                for name in ["sl", "sl", "\\o", "/o", "s/", "s\\"] {
+                    if bit(how, mask) { slides.push(name.clone()) }
+                    mask *= 2
+                }
+            } else {
+                slides.push(match how { -2 => "s\\", -1 => "s/", 0 | 1 | 2 => "sl", 3 => "\\o", 4 => "/o", _ => fail .NotATab("a slide of no kind") })
+            }
+        }
+        if bit(two, 16) {
+            let how = r.i8(d)?
+            harmonic = match how { 1 => "NH", 3 => "TH", 4 => "PH", 5 => "SH", _ => "AH" }
+            if five && how == 2 { r.skip(d, 3)? }
+            if five && how == 3 { r.skip(d, 1)? }
+            if five && (how < 1 || how > 5) || !five && how == 2 { fail .NotATab("a harmonic of no kind") }
+        }
+        if bit(two, 32) { r.skip(d, 2)? }
+    }
+    if bit(one, 2) { techs.push("hp") }
+    for x in slides { techs.push(x.clone()) }
+    if bent is .Some(x) {
+        bend = x.most / 2.0 // quarter tones
+        if x.kind == 4 || x.kind == 5 { techs.push("pb") }
+        if x.falls || x.kind == 2 || x.kind == 3 || x.kind == 5 { techs.push("r") }
+    }
+    if shared.vibrato || bit(two, 64) { techs.push("~") }
+    if bit(two, 2) { techs.push("pm") }
+    if bit(one, 8) { techs.push("lr") }
+    if bit(flags, 4) { techs.push("()") }
+    if bit(two, 1) { techs.push("st") }
+    if bit(flags, 64) || five && bit(flags, 2) { techs.push("acc") }
+    if !harmonic.is_empty() { techs.push(harmonic) }
+    if bit(two, 32) { techs.push("tr") }
+    if bit(two, 4) { techs.push("tp") }
+    if grace is .Some(g) { techs.push("g$g") }
+    if kind == 3 { techs.push("x") }
+    b.notes.push(Note { s, f, tie: kind == 2, techs, bend })
+}

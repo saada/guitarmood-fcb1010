@@ -1,0 +1,108 @@
+/// The setup of a new FCB1010, step by step. It writes nothing to the pedal: "Send the layout" is a dry run that says what it would send.
+/// The test hears the switches through the router, which reads the pedal already.
+namespace app
+
+pub struct PedalRoom {
+    pub page: Option<rigapp.setup.State> = .None
+    /// It looks at the real ports, not at made-up ones.
+    live: bool = false
+    shown: bool = false
+}
+
+const NO_RIG: str = "The rig isn't on, so the pedal isn't looked at"
+
+/// The MIDI ports by name, from ALSA's own list: "CLIENT:PORT 24:0", as the setup reads them.
+fn ports_in(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let client = ""
+    let number = ""
+    for line in list.lines() {
+        let quoted = (line.split_once("\"") ?? continue).after.clone()
+        let name = quoted[0..quoted.find("\"") ?? quoted.len()].clone()
+        let digits = (line.split_once(":") ?? continue).before.replace("Client", "").replace("Port", "").trim().clone()
+        if line.starts_with("Client") {
+            client = move name
+            number = move digits
+        } else if line.trim().starts_with("Port") && client != "System" { out.push("$client:$name $number:$digits") }
+    }
+    out
+}
+
+priv fn PedalRoom.turned(mut r: PedalRoom, m: rigapp.setup.Msg, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        for e in x.on(m) {
+            if !r.live {
+                out.push(.NotYet("That part of the pedal's setup"))
+                break
+            }
+            match e {
+                .ListPorts => if here.rig { out.push(.Read { key: "ports", path: "/proc/asound/seq/clients" }) } else { let _ = x.on(.GotPorts { ports: [], error: NO_RIG.clone() }) },
+                .Send { port, bytes } => {
+                    x.busy = ""
+                    x.message = "A dry run: the layout is ${bytes.len()} bytes for $port. Nothing was sent to the pedal"
+                }
+                .Listen(_) => if !here.rig { let _ = x.on(.ListenFailed(NO_RIG.clone())) },
+                .StopListening => {}
+                .Save { how, port } => out.push(rig_work(here, "pedal-done", [how.clone(), port.clone()])),
+            }
+        }
+        r.page = .Some(move x)
+    }
+    out
+}
+
+/// What the router says it sent, as the pedal's own messages: a switch, or where a treadle stands.
+fn pedal_news(line: str) -> Vec<rigapp.setup.Heard> {
+    let out: Vec<rigapp.setup.Heard> = []
+    let rest = if line.starts_with("event ") { line[6..line.len()].clone() } else { return out }
+    let cut = rest.split_once("|") ?? return out
+    if (try cut.before.split_once(",")).ok() is .Some(at) {
+        let bank = std.num.parse_u64(at.before) ?? return out
+        let sw = std.num.parse_u64(at.after) ?? return out
+        out.push(.Switch { bank, sw })
+    }
+    for e in cut.after.split(";") {
+        let w = e.trim().split(" ")
+        // where a treadle stands is the message's own raw value
+        let (cc, raw) = if w.len() == 4 && w[0] == "cc" && w[2] == "27" { (27u64, w[3].clone()) } else if w.len() == 6 && w[0] == "whammy" { (27u64, w[5].clone()) } else if w.len() == 3 && w[0] == "volume" { (7u64, w[1].clone()) } else { continue }
+        let value = std.num.parse_u64(raw) ?? continue
+        out.push(.Control { ch: 1, cc, value })
+    }
+    out
+}
+
+pub fn PedalRoom.hear(mut r: PedalRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    match h {
+        .Shown(true) => {
+            r.live = true
+            r.shown = true
+            r.page = .Some(rigapp.setup.State {})
+            r.turned(.Open, here)
+        }
+        .Shown(false) => {
+            r.shown = false
+            []
+        }
+        .Text { key: "ports", text, error } => r.turned(.GotPorts { ports: ports_in(text), error: if error == "" { "" } else { "The MIDI ports can't be read: $error" } }, here),
+        .Line { .. } | .Ended { .. } => if work_said(h) is .Some(a) && a.error != "" { [.Say("The setup wasn't saved: ${a.error}")] } else { [] },
+        .Router(line) => {
+            let testing = if r.page is .Some(x) { x.step == "test" } else { false }
+            let out: Vec<Act> = []
+            if r.shown && testing { for x in pedal_news(line) { for a in r.turned(.Heard(x), here) { out.push(a.clone()) } } }
+            out
+        }
+        _ => [],
+    }
+}
+
+pub fn PedalRoom.on(mut r: PedalRoom, move m: screens.rig.PedalMsg, here: Here) -> Vec<Act> {
+    let .Do(does) = m else { return [.Go(.Back)] }
+    r.turned(does, here)
+}
+
+pub fn PedalRoom.draw(r: PedalRoom, t: drawing.Theme, mut v: ui.View<screens.rig.PedalMsg>) { if r.page is .Some(x) { screens.rig.draw_pedal(x, t, mut v) } }
+
+pub fn PedalRoom.missing(r: PedalRoom) -> str { if r.page.is_some() { "" } else { "The pedal's setup hasn't opened yet" } }

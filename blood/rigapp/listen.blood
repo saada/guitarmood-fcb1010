@@ -1,0 +1,115 @@
+/// The engine's MIDI loops without a thread (`engine.py`: _midi_loop, _watch_router): reading the pedal when GuitarMood has no router
+/// of its own, or a replayed log, and saying whether somebody else's router runs. The router GuitarMood owns is `shell.rig`'s.
+/// The programs and timers are the caller's, as `runner`'s Keep, End and After. Nothing here sends anything.
+namespace rigapp.listen
+
+const AGAIN_MS: u64 = 2000
+const WATCH_MS: u64 = 3000
+
+@derive(Eq)
+pub enum Do {
+    /// The names on ALSA's list. -> Pedal
+    LookForPedal
+    /// `aseqdump` on the pedal's port, or what replays the log. -> Line for each, then Ended
+    StartReader
+    StopReader
+    /// Is a router's client on ALSA's list? -> Router
+    LookForRouter
+    /// -> Look
+    LookAfter(u64)
+    /// -> Watch
+    WatchAfter(u64)
+    Fcb { there: bool, why: str }
+    RouterState { up: bool, why: str }
+    /// For the translator, then `engine.Pedals.route`.
+    Message(router.Event)
+}
+
+@derive(Eq)
+pub enum Msg {
+    Start
+    Pedal { there: bool }
+    Line(str)
+    /// `said`: its stderr. `started` is false when it couldn't be run at all.
+    Ended { started: bool, said: str }
+    Router { there: bool }
+    Look
+    Watch
+    Stop
+}
+
+@derive(Copy, Eq)
+priv enum At { Off, Looking, Reading, Resting, Over }
+
+@derive(Copy)
+pub struct Listener {
+    /// A log is read once, and no router is looked for.
+    pub replay: bool = false
+    at: At = .Off
+    watching: bool = false
+    /// The missing pedal is on the screen already.
+    warned: bool = false
+}
+
+pub fn on(mut l: Listener, m: Msg) -> Vec<Do> {
+    match m {
+        .Start => {
+            if l.at is .Looking | .Reading | .Resting { return [] }
+            l.warned = false
+            if l.replay { return l.read() }
+            l.at = .Looking
+            let first = !l.watching
+            l.watching = true
+            if first { [.LookForRouter, .LookForPedal] } else { [.LookForPedal] }
+        },
+        .Pedal { there } => {
+            if !(l.at is .Looking) { return [] }
+            if there { return l.read() }
+            l.at = .Resting
+            let known = l.warned
+            l.warned = true
+            if known { [.LookAfter(AGAIN_MS)] } else { [.Fcb { there: false, why: "plug in the FCB1010's USB MIDI cable" }, .LookAfter(AGAIN_MS)] }
+        },
+        .Look => {
+            if !(l.at is .Resting) { return [] }
+            l.at = .Looking
+            [.LookForPedal]
+        },
+        .Line(line) => {
+            if !(l.at is .Reading) { return [] }
+            if router.parse_aseqdump(line) is .Some(e) { [.Message(e)] } else { [] }
+        },
+        .Ended { started, said } => {
+            if !(l.at is .Reading) { return [] }
+            if !started {
+                l.at = .Over
+                return [.Fcb { there: false, why: said.clone() }]
+            }
+            if l.replay {
+                l.at = .Over
+                return [.Fcb { there: true, why: "replay finished" }]
+            }
+            l.at = .Resting
+            l.warned = true
+            let last = said.trim().split("\n")
+            [.Fcb { there: false, why: if said.trim().is_empty() { "the FCB1010 went away" } else { last[last.len() - 1].clone() } }, .LookAfter(AGAIN_MS)]
+        },
+        .Router { there } => {
+            if !l.watching { return [] }
+            [.RouterState { up: there, why: if there { "" } else { "no FCB router is running: start the rig (qtractor_rig.py up)" } }, .WatchAfter(WATCH_MS)]
+        },
+        .Watch => if l.watching { [.LookForRouter] } else { [] },
+        .Stop => {
+            let reading = l.at is .Reading
+            l.at = .Off
+            l.watching = false
+            if reading { [.StopReader] } else { [] }
+        },
+    }
+}
+
+priv fn Listener.read(mut l: Listener) -> Vec<Do> {
+    l.at = .Reading
+    l.warned = false
+    [.StartReader, .Fcb { there: true, why: "" }]
+}

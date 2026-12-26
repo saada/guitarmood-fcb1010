@@ -1,0 +1,118 @@
+/// The rig's pitch shift, -12 to 12 semitones: the message rigd takes live (D89) and the words for it. From `retune.py`.
+namespace applogic.retune
+
+pub type Semitones = i64 where self >= -12 && self <= 12
+
+/// `F0 7D 01 <st + 64> F7`, as aseqsend's hex bytes.
+pub fn sysex(st: Semitones) -> Vec<str> {
+    let v = (st + 64).to_u64()
+    let digits = "0123456789ABCDEF"
+    let hi = v / 16
+    let lo = v % 16
+    ["F0", "7D", "01", "${digits[hi..hi + 1]}${digits[lo..lo + 1]}", "F7"]
+}
+
+/// The shift in words, for the status line.
+pub fn name(st: i64) -> str {
+    if st == 0 { return "no pitch shift" }
+    let sign = if st > 0 { "+" } else { "" }
+    let s = if st.abs() == 1 { "" } else { "s" }
+    "$sign$st semitone$s"
+}
+
+/// tone.csv has no `pitch_st` column or no `*` row.
+pub struct NoCell { missing: str }
+
+/// tone.csv's text with the `*` row's `pitch_st` set. That row is written again as Python's csv writer does, and
+/// every line end becomes LF, as it does today (docs/blood-old-bugs.md). No other byte changes.
+pub fn star_text(file: str, st: Semitones) -> str fails { NoCell } {
+    let sheet = file.replace("\r\n", "\n").replace("\r", "\n")
+    let out = ""
+    let col: Option<u64> = .None
+    let width: u64 = 0
+    let done = false
+    let from: u64 = 0
+    while from < sheet.len() {
+        let body = sheet.find_from("\n", from) ?? sheet.len()
+        let end = std.num.min(body + 1, sheet.len())
+        let line = sheet[from..body].clone()
+        let cells = if done { [] } else { cells_of(sheet[from..end].clone()) }
+        if from == 0 {
+            width = cells.len()
+            for i in 0..width { if col.is_none() && cells[i].trim() == "pitch_st" { col = .Some(i) } }
+            if col.is_none() { fail NoCell { missing: "pitch_st" } }
+        }
+        if !done && !cells.is_empty() && cells[0].trim() == "*" {
+            while cells.len() < width { cells.push("") }
+            cells[col ?? 0] = "${st + 0}"
+            out.push(row_of(cells))
+            done = true
+        } else {
+            out.push(line)
+        }
+        out.push(sheet[body..end])
+        from = end
+    }
+    if !done { fail NoCell { missing: "*" } }
+    out
+}
+
+priv fn cells_of(line: str) -> Vec<str> {
+    if line.is_empty() || line == "\n" { return [] }
+    let cells: Vec<str> = []
+    let cell = ""
+    let quoted = false
+    let fresh = true // nothing of this cell read yet
+    let closed = false // a quote just ended the quoted part
+    for c in line.chars() {
+        if quoted && c == '"' {
+            quoted = false
+            closed = true
+        } else if quoted {
+            std.text.push_scalar(mut cell, c)
+        } else if c == '\n' {
+            continue // a line's end counts only inside quotes
+        } else if c == ',' {
+            cells.push(std.mem.take(mut cell))
+            fresh = true
+            closed = false
+        } else if c == '"' && (fresh || closed) {
+            if closed { cell.push("\"") }
+            quoted = true
+            fresh = false
+            closed = false
+        } else {
+            std.text.push_scalar(mut cell, c)
+            fresh = false
+            closed = false
+        }
+    }
+    cells.push(cell)
+    cells
+}
+
+priv fn row_of(cells: Vec<str>) -> str {
+    let out = ""
+    for i in 0..cells.len() {
+        if i > 0 { out.push(",") }
+        let c = cells[i]
+        if c.contains(",") || c.contains("\"") || c.contains("\n") || c.contains("\r") { out.push("\"${c.replace("\"", "\"\"")}\"") }
+        else { out.push(c) }
+    }
+    out
+}
+
+/// The `*` row's `pitch_st` as Python reads it: 0 without one.
+pub fn star_of(file: str) -> i64 {
+    let col: Option<u64> = .None
+    for line in file.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        let cells = cells_of(line)
+        if col is .Some(i) {
+            if !cells.is_empty() && cells[0].trim() == "*" { return if i < cells.len() { (std.num.parse_f64(cells[i].trim()) ?? 0.0).round_ties_even().to_i64() } else { 0 } }
+        } else {
+            for i in 0..cells.len() { if col.is_none() && cells[i].trim() == "pitch_st" { col = .Some(i) } }
+            if col.is_none() { return 0 }
+        }
+    }
+    0
+}

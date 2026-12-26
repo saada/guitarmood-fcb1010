@@ -1,0 +1,485 @@
+/// STUDIO: a song and its Sections. `filming.desk` decides what a press means, `screens.songs.Studio` draws it, and the program
+/// `songwork` (`guitarmood songs`) does the work: quick things in order through one that stays, slow ones each in one of its own.
+///
+/// Opening, playing or looping a song or a Section never moves the rig's pitch shift. A Section's `pitch_st` says how the record is
+/// tuned, and only the owner moves the shift, on its own screen (AGENTS.md, D124).
+namespace app
+
+/// How often the list is read again while Studio is open: a Backing's progress is in it.
+const LIST_MS: u64 = 2000
+
+pub struct StudioRoom {
+    pub page: Option<screens.songs.Studio> = .None
+    desk: SongDesk = SongDesk { name: "studio" }
+    player: Preview = Preview {}
+    /// The page is the owner's songs, not a made-up one.
+    live: bool = false
+    shown: bool = false
+    /// The first list is in, so a song can be picked.
+    picked: bool = false
+    /// The Section editor in Studio's place (section.blood): the same work, answers and player.
+    section: Option<screens.rig.Section> = .None
+    /// It opens on Practice's Section: whether that is still to be asked, and its id until its song is in.
+    current: bool = false
+    first: str = ""
+}
+
+// ---- what Studio and Notes share
+
+/// The work beside the window. Its answers come back with what was asked, one JSON line each.
+struct SongDesk { name: str, turn: u64 = 0, open: bool = false }
+
+fn SongDesk.key(d: SongDesk) -> str { "${d.name}${d.turn}" }
+
+fn SongDesk.start(mut d: SongDesk, here: Here) -> Act {
+    d.turn += 1
+    d.open = true
+    .Keep { key: d.key(), argv: [here.me.clone(), "songs", "serve", here.repo.clone()], how: runner.How {} }
+}
+
+fn SongDesk.stop(mut d: SongDesk) -> Act {
+    d.open = false
+    .End { key: d.key() }
+}
+
+/// Something quick, after everything asked before it.
+fn SongDesk.quick(d: SongDesk, what: str, more: Vec<filming.py.Pair>) -> Act { .Tell { key: d.key(), text: "${order(what, more)}\n" } }
+
+/// Something slow, beside the rest and at the lowest priority.
+fn slow(what: str, song: str, more: Vec<filming.py.Pair>, here: Here) -> Act {
+    let all: Vec<filming.py.Pair> = [word("song", song)]
+    for m in more { all.push(m.clone()) }
+    .Run { key: "$what $song", argv: ["nice", "-n", "19", here.me.clone(), "songs", "one", here.repo.clone(), order(what, all)], folder: here.repo.clone(), limit_ms: 0 }
+}
+
+priv fn order(what: str, more: Vec<filming.py.Pair>) -> str {
+    let all: Vec<filming.py.Pair> = [word("do", what)]
+    for m in more { all.push(m.clone()) }
+    filming.py.dumps(.Obj(all))
+}
+
+fn word(key: str, s: str) -> filming.py.Pair { filming.py.pair(key, filming.py.text(s)) }
+
+/// A slow thing that ended without an answer, as the answer it owed.
+fn no_answer(key: str, err: str) -> filming.py.Val {
+    let i = key.find(" ") ?? key.len()
+    let last = "it stopped without an answer"
+    for l in err.lines() { if !l.trim().is_empty() { last = l.trim().clone() } }
+    .Obj([word("do", key[0..i]), word("song", if i < key.len() { key[i + 1..key.len()] } else { "" }), word("error", last)])
+}
+
+/// mpv playing one stretch once, and where it is.
+struct Preview { turn: u64 = 0, on: bool = false }
+
+fn Preview.key(p: Preview) -> str { "play${p.turn}" }
+
+fn Preview.start(mut p: Preview, what: learning.player.Playback, here: Here) -> Vec<Act> {
+    let out = p.stop()
+    p.turn += 1
+    p.on = true
+    // it goes where Practice plays, into the rig's interface. When the rig isn't ours it runs without sound
+    let to = if here.rig { learning.player.jack(OUTPUT, PREVIEW_BLOCK) } else { learning.player.Output { args: ["--ao=null"], env: [] } }
+    let argv: Vec<str> = ["env"]
+    for e in to.env { argv.push(e.clone()) }
+    argv.push("mpv")
+    for a in what.args(to, "", learning.player.STRETCH) { if a != "--no-terminal" && !a.starts_with("--input-ipc-server=") { argv.push(a.clone()) } }
+    // it says its place in the song, a line each time
+    let file = argv.pop() ?? ""
+    for a in ["--input-terminal=no", "--msg-level=all=no,statusline=status", "--term-status-msg=$${=time-pos}", file] { argv.push(a.clone()) }
+    out.push(.Keep { key: p.key(), argv, how: runner.How { grace_ms: 500 } })
+    out
+}
+
+fn Preview.stop(mut p: Preview) -> Vec<Act> {
+    if !p.on { return [] }
+    p.on = false
+    [.End { key: p.key() }]
+}
+
+/// The rig's block size (qtractor_rig.py's QUANTUM).
+const PREVIEW_BLOCK: u64 = 512
+
+// ---- Studio
+
+pub fn StudioRoom.hear(mut r: StudioRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Shown(true) && r.page.is_none() && r.section.is_none() {
+        r.live = true
+        r.page = .Some(screens.songs.Studio { s: filming.desk.State {}, home: here.home.clone() })
+    }
+    if !r.live { return [] }
+    match h {
+        .Shown(true) => {
+            r.shown = true
+            r.picked = false
+            let out: Vec<Act> = [r.desk.start(here), .After { key: "list", ms: LIST_MS }]
+            r.tell(.Open, here, mut out)
+            out
+        }
+        .Shown(false) => {
+            r.shown = false
+            let out: Vec<Act> = []
+            r.tell(.Close, here, mut out)
+            out.push(.Forget { key: "list" })
+            out.push(r.desk.stop())
+            out
+        }
+        .Fired { key: "list" } if r.shown => {
+            let out: Vec<Act> = [.After { key: "list", ms: LIST_MS }]
+            if !r.desk.open { out.push(r.desk.start(here)) }
+            r.tell(.Poll, here, mut out)
+            out
+        }
+        .Line { key, text } if key == r.player.key() => {
+            let out: Vec<Act> = []
+            if (try std.num.parse_f64(text.trim())).ok() is .Some(at) && r.player.on { r.tell(.At { pos: at }, here, mut out) }
+            out
+        }
+        .Line { key, text } if key == r.desk.key() || key.contains(" ") => {
+            let out: Vec<Act> = []
+            if filming.py.parse(text) is .Some(a) { r.answer(a, here, mut out) }
+            out
+        }
+        .Ended { key, code, err } => {
+            let out: Vec<Act> = []
+            if key == r.player.key() && r.player.on {
+                r.player.on = false
+                r.tell(.Ended, here, mut out)
+                if code != 0 { r.tell(.Playing { from: 0.0, to: 0.0, error: "mpv didn't play it" }, here, mut out) }
+            } else if key == r.desk.key() && r.shown {
+                // the next look at the list starts another
+                r.desk.open = false
+                r.tell(.Say { text: "Studio's own worker stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}" }, here, mut out)
+            } else if key.contains(" ") && code != 0 { r.answer(no_answer(key, err), here, mut out) }
+            out
+        }
+        _ => [],
+    }
+}
+
+/// Gives the screen's logic a message, and turns what it asks for into acts.
+priv fn StudioRoom.tell(mut r: StudioRoom, m: filming.desk.Msg, here: Here, mut out: Vec<Act>) {
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        x.playing = plays(here)
+        x.update(.Do { m: m.clone() })
+        r.page = .Some(move x)
+    }
+    if r.section.is_some() { r.edit(.Do(m.clone()), here, mut out) }
+    r.asked(here, mut out)
+}
+
+/// The Section editor hears a message, and what it wants is done as Studio's is.
+fn StudioRoom.edit(mut r: StudioRoom, m: screens.rig.SectionMsg, here: Here, mut out: Vec<Act>) {
+    let does: Vec<screens.rig.SectionDo> = []
+    let id = ""
+    let held = std.mem.replace(mut r.section, .None)
+    if move held is .Some(x) {
+        x.playing = plays(here)
+        does = x.on(m)
+        id = x.id.clone()
+        r.section = .Some(move x)
+    }
+    for d in does {
+        match d {
+            .Close => out.push(.Leave),
+            .Pitch => out.push(.Go(.Open { name: "pitch" })),
+            .Practice => {
+                out.push(.Leave)
+                out.push(.Practice { section: id.clone(), bars: .None })
+            }
+            .Do(x) => r.does(x, here, mut out),
+        }
+    }
+}
+
+/// The preset the board plays, as a Section keeps it.
+priv fn plays(here: Here) -> filming.py.Val {
+    let .Some(d) = here.desk else { return .Null }
+    let pc = d.rig.playing_pc() ?? return .Null
+    for s in pedal.SONGS { if s.pc.to_u64() == pc {
+        return .Obj([filming.py.pair("bank", .Int(s.bank.to_i64())), filming.py.pair("switch", .Int(s.switch.to_i64())), filming.py.pair("pc", .Int(pc.to_i64())), word("name", s.name)])
+    } }
+    .Null
+}
+
+priv fn StudioRoom.asked(mut r: StudioRoom, here: Here, mut out: Vec<Act>) {
+    let asks: Vec<screens.songs.StudioAsk> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        asks = std.mem.replace(mut x.asks, [])
+        r.page = .Some(move x)
+    }
+    for a in asks {
+        match a {
+            .Practice { section } => {
+                out.push(.Practice { section: section.clone(), bars: .None })
+            }
+            .Do { d } => r.does(d, here, mut out),
+        }
+    }
+}
+
+priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut out: Vec<Act>) {
+    match d {
+        .List { song } => {
+            let more: Vec<filming.py.Pair> = [word("song", song)]
+            if r.current { more.push(filming.py.pair("current", .Bool(true))) }
+            out.push(r.desk.quick("list", more))
+        }
+        .PickFirst => { r.picked = false }
+        .Select { song } => r.tell(.Select { song: song.clone() }, here, mut out),
+        .Say { text } => r.tell(.Say { text: text.clone() }, here, mut out),
+        .ReadSong { song } => out.push(r.desk.quick("read", [word("song", song)])),
+        .LoadWave { song, .. } => {
+            out.push(slow("wave", song, [], here))
+            out.push(slow("gain", song, [], here))
+        }
+        .LoadGrid { song } => out.push(slow("grid", song, [], here)),
+        .AddSong { path } => out.push(slow("add", "", [word("path", path)], here)),
+        .AddTab { song, path } => out.push(slow("tab", song, [word("path", path)], here)),
+        .QueueBacking { song } => out.push(r.desk.quick("queue", [word("song", song)])),
+        .CancelBacking { song } => out.push(r.desk.quick("cancel", [word("song", song)])),
+        // Practice isn't in this window yet, so there's nothing of its to stop or to tell
+        .StopPractice | .TellPractice => {}
+        .StopPlaying => { for a in r.player.stop() { out.push(a.clone()) } }
+        .Play { record, song, remove, from, to, gain } => {
+            let records = filming.files.Studio { records: std.path.parent(record) ?? "", shorts: "" }
+            let file = if remove == "" { record.clone() } else { filming.files.backing_path(records, song, remove) }
+            for a in r.player.start(learning.player.Playback { record: file, cue: from, end: to, gain_db: gain, looped: false }, here) { out.push(a.clone()) }
+            r.tell(.Playing { from, to, error: "" }, here, mut out)
+        }
+        .Ask { song, part } => out.push(r.desk.quick("ask", [word("song", song), word("part", part)])),
+        .CancelAsk { ask } => out.push(r.desk.quick("cancel-ask", [word("id", ask)])),
+        .ReadAsk { song } => out.push(r.desk.quick("read-ask", [word("song", song)])),
+        .SaveSection { song, edit } => out.push(r.desk.quick("save", [word("song", song), filming.py.pair("edit", edit.clone())])),
+        .SetSound { section, sound } => out.push(r.desk.quick("sound", [word("section", section), filming.py.pair("sound", sound.clone())])),
+        // a note in the Section's file about the record's tuning: nothing here moves the rig's own shift
+        .SetPitch { section, semitones } => out.push(r.desk.quick("pitch", [word("section", section), filming.py.pair("semitones", match semitones { .Some(n) => .Int(n), .None => .Null })])),
+        .DeleteSection { section } => out.push(r.desk.quick("delete", [word("section", section)])),
+    }
+}
+
+priv fn part_of(a: filming.py.Val, key: str) -> filming.py.Val { a.at(key) ?? .Null }
+
+/// What came of something asked for.
+priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut out: Vec<Act>) {
+    let song = a.text_at("song")
+    let error = a.text_at("error")
+    let m: filming.desk.Msg = match a.text_at("do") {
+        "list" => {
+            r.tell(.Listed { songs: part_of(a, "songs"), sections: part_of(a, "sections"), ask: part_of(a, "ask"), error: error.clone() }, here, mut out)
+            if !r.picked && error == "" {
+                r.picked = true
+                let song = a.text_at("of")
+                r.first = if song == "" { "" } else { a.text_at("section") }
+                r.current = false
+                r.tell(if song == "" { .PickFirst } else { .Select { song } }, here, mut out)
+            }
+            return
+        }
+        "read" => .Picked { song: part_of(a, "song"), sections: part_of(a, "sections"), suggested: part_of(a, "suggested"), ask: part_of(a, "ask"), error: error.clone() },
+        "wave" => .Waved { song, wave: part_of(a, "wave"), alone: a.truth_at("alone"), failed: error != "" },
+        "gain" => {
+            let db = a.num_at("db") ?? return
+            .Gained { song, db }
+        }
+        "grid" => .Gridded { song, grid: part_of(a, "grid"), error: error.clone() },
+        "add" => .Added { song: part_of(a, "song"), error: error.clone() },
+        "tab" => .TabRead { ok: error == "", out: filming.py.dumps(a), err: error.clone() },
+        "queue" => .Queued { error: error.clone() },
+        "ask" => .Asked { part: a.text_at("part"), error: error.clone() },
+        "read-ask" => .AskRead { ask: part_of(a, "ask") },
+        "save" => .Saved { section: part_of(a, "section"), error: error.clone() },
+        "sound" | "pitch" => .SoundSet { section: part_of(a, "section").text_at("id"), now: part_of(a, "section"), error: error.clone() },
+        "practice" if error == "" => {
+            out.push(.Go(.Open { name: "learn-stage" }))
+            return
+        }
+        "cancel" | "delete" | "practice" | "cancel-ask" => if error == "" { return } else { .Say { text: error.clone() } },
+        _ => return,
+    }
+    r.tell(m, here, mut out)
+    // the song is in, so its Section can open
+    if r.first != "" && a.text_at("do") == "read" && error == "" {
+        let id = std.mem.take(mut r.first)
+        r.edit(.Load { id }, here, mut out)
+    }
+}
+
+pub fn StudioRoom.on(mut r: StudioRoom, move m: screens.songs.StudioMsg, here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
+    let closed = false
+    if move held is .Some(x) {
+        x.playing = plays(here)
+        x.update(move m)
+        closed = x.closed
+        x.closed = false
+        if !r.live {
+            if !closed && !x.asks.is_empty() { out.push(.NotYet("That part of Studio")) }
+            x.asks = []
+        }
+        r.page = .Some(move x)
+    }
+    r.asked(here, mut out)
+    if closed { out.push(.Go(.Back)) }
+    out
+}
+
+pub fn StudioRoom.draw(r: StudioRoom, t: drawing.Theme, mut v: ui.View<screens.songs.StudioMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn StudioRoom.missing(_r: StudioRoom) -> str { "" }
+
+// ---- tests
+
+/// What a room asked for, in a line. A way to the rig is said out loud.
+fn acts_said(acts: Vec<Act>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in acts {
+        out.push(match a {
+            .Keep { key, argv, .. } => "keep $key ${std.text.join(argv, " ")}",
+            .Run { key, argv, .. } => "run $key: ${argv[argv.len() - 1]}",
+            .Tell { key, text } => "$key ${text.trim()}",
+            .End { key } => "end $key",
+            .After { key, ms } => "after $key $ms",
+            .Forget { key } => "forget $key",
+            .Go(.Back) => "back",
+            .NotYet(x) => "not yet $x",
+            // it brings the preset only: learn_tests.blood
+            .Practice { section, .. } => "practice $section",
+            .Router(x) => "RIG router $x",
+            .Go(.Open { name: "learn-stage" }) => "open the practice stage",
+            .Go(_) => "RIG go",
+            _ => "RIG other",
+        })
+    }
+    out
+}
+
+/// What of it would reach the rig or its pitch shift. Opening, playing and looping must leave this empty. Work beside the window may
+/// only be asked for by these names, and none of them knows the rig.
+fn moves_the_rig(said: Vec<str>) -> Vec<str> {
+    let safe: Vec<str> = ["list", "read", "wave", "gain", "grid", "practice", "queue", "cancel", "add", "tab", "notes", "notes-loop", "notes-hear", "notes-realign", "notes-listen", "notes-correct", "tab-tracks", "tab-import", "notes-history"]
+    let out: Vec<str> = []
+    for x in said {
+        let bad = x.starts_with("RIG") || x.contains("retune") || x.contains("shift") || x.contains("pitch") || x.contains("whammy")
+        if (try x.find("{\"do\":")).ok() is .Some(i) {
+            let asked = (filming.py.parse(x[i..x.len()]) ?? .Null).text_at("do")
+            let known = false
+            for s in safe { known = known || s == asked }
+            bad = bad || !known
+        } else if x.starts_with("keep") { bad = bad || !(x.starts_with("keep play") && x.contains(" mpv ") || x.contains(" songs serve ")) }
+        if bad { out.push(x.clone()) }
+    }
+    out
+}
+
+const A_SONG: str = "{\"id\":\"a\",\"title\":\"A\",\"artist\":\"\",\"duration\":60.0,\"record\":\"/r/a.flac\",\"backings\":{\"guitar\":\"/r/backing/a.no-guitar.flac\",\"guitar+vocals\":null},\"job\":null}"
+const A_SECTION: str = "{\"id\":\"a-riff\",\"name\":\"Riff\",\"cue\":2.0,\"first_note\":4.0,\"end\":12.0,\"record\":\"/r/a.flac\",\"pitch_st\":-1,\"bpm\":120.0}"
+
+fn studio_open(here: Here, mut all: Vec<str>) -> StudioRoom {
+    let r = StudioRoom {}
+    let news: Vec<Heard> = [
+        .Shown(true),
+        .Line { key: "studio1", text: "{\"do\":\"list\",\"songs\":[$A_SONG],\"sections\":[],\"ask\":null,\"error\":\"\"}" },
+        .Line { key: "studio1", text: "{\"do\":\"read\",\"song\":$A_SONG,\"sections\":[$A_SECTION],\"suggested\":null,\"ask\":null,\"error\":\"\"}" },
+    ]
+    for x in news { for a in acts_said(r.hear(x, here)) { all.push(a.clone()) } }
+    r
+}
+
+test "Studio opens on its first song, keeps the list fresh while it's shown, and ends its worker when it leaves" {
+    let h = Here { me: "gm", repo: "/repo", home: "/h" }
+    let all: Vec<str> = []
+    let r = studio_open(h, mut all)
+    assert std.text.join(all.slice(0, 5), "; ") == "keep studio1 gm songs serve /repo; after list 2000; studio1 {\"do\":\"list\",\"song\":\"\"}; studio1 {\"do\":\"read\",\"song\":\"a\"}; run wave a: {\"do\":\"wave\",\"song\":\"a\"}"
+    assert all.len() == 7
+    assert std.text.join(acts_said(r.hear(.Fired { key: "list" }, h)), "; ") == "after list 2000; studio1 {\"do\":\"list\",\"song\":\"a\"}"
+    assert std.text.join(acts_said(r.hear(.Shown(false), h)), "; ") == "forget list; end studio1"
+    assert acts_said(r.hear(.Fired { key: "list" }, h)).is_empty()
+}
+
+test "a song plays without sound unless the rig is ours, says where it is, and stops by itself" {
+    let h = Here { me: "gm", repo: "/repo" }
+    let all: Vec<str> = []
+    let r = studio_open(h, mut all)
+    let quiet = acts_said(r.on(.Do { m: .Play { from: 4.0, to: 12.0 } }, h))
+    assert quiet.len() == 1 && quiet[0].starts_with("keep play1 env mpv ") && quiet[0].contains("--ao=null") && quiet[0].ends_with(" /r/a.flac")
+    let _ = r.hear(.Line { key: "play1", text: "5.25" }, h)
+    assert r.page is .Some(x) && x.s.play.num_at("pos") is .Some(at) && at == 5.25
+    let _ = r.on(.Do { m: .Source { name: "guitar" } }, h)
+    let loud = acts_said(r.on(.Do { m: .Play { from: 4.0, to: 12.0 } }, Here { me: "gm", repo: "/repo", rig: true }))
+    assert loud[0] == "end play2" && loud[1].contains("--ao=jack") && loud[1].ends_with("/r/backing/a.no-guitar.flac")
+    let _ = r.hear(.Ended { key: "play3", code: 0, err: "" }, h)
+    assert r.page is .Some(x) && !x.s.play.truth_at("playing")
+}
+
+test "a slow job that dies says why, and so does the worker" {
+    let h = Here { me: "gm", repo: "/repo" }
+    let all: Vec<str> = []
+    let r = studio_open(h, mut all)
+    let _ = r.hear(.Ended { key: "add ", code: 1, err: "songs: no room\n" }, h)
+    assert r.page is .Some(x) && x.s.message == "Couldn't add it: songs: no room"
+    let _ = r.hear(.Ended { key: "studio1", code: 2, err: "" }, h)
+    assert r.page is .Some(x) && x.s.message.contains("stopped")
+    assert acts_said(r.hear(.Fired { key: "list" }, h))[1] == "keep studio2 gm songs serve /repo"
+}
+
+test "opening, playing or picking a song or a Section with a pitch note never touches the rig or its pitch shift" {
+    for rig in [false, true] {
+        let h = Here { me: "gm", repo: "/repo", rig }
+        let all: Vec<str> = []
+        let r = studio_open(h, mut all)
+        for m in [screens.songs.StudioMsg.Load { id: "a-riff" }, .Do { m: .Play { from: 4.0, to: 12.0 } }, .Do { m: .Toggle }, .Do { m: .Toggle }, .Do { m: .Source { name: "guitar" } }, .Do { m: .Stop }, .Do { m: .Select { song: "a" } }, .Zoom, .Whole] {
+            for x in acts_said(r.on(m.clone(), h)) { all.push(x.clone()) }
+        }
+        r.does_practice("a-riff", h, mut all)
+        // Practice selects the Section, opens its stage and starts it: learn_tests.blood
+        assert all[all.len() - 1] == "practice a-riff"
+        for x in acts_said(r.hear(.Line { key: "studio1", text: "{\"do\":\"practice\",\"section\":\"a-riff\",\"error\":\"\"}" }, h)) { all.push(x.clone()) }
+        assert all[all.len() - 1] == "open the practice stage"
+        for x in acts_said(r.hear(.Shown(false), h)) { all.push(x.clone()) }
+        assert all.len() > 10
+        assert std.text.join(moves_the_rig(all), "; ") == ""
+    }
+}
+
+/// "Save and practice", after the save.
+fn StudioRoom.does_practice(mut r: StudioRoom, section: str, here: Here, mut all: Vec<str>) {
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        x.asks.push(.Practice { section: section.clone() })
+        r.page = .Some(move x)
+    }
+    let out: Vec<Act> = []
+    r.asked(here, mut out)
+    for x in acts_said(out) { all.push(x.clone()) }
+}
+
+test "the Section editor opens on Practice's Section, saves through the same work, and never moves the rig" {
+    for rig in [false, true] {
+        let h = Here { me: "gm", repo: "/repo", rig }
+        let all: Vec<str> = []
+        let r = SectionRoom {}
+        let news: Vec<Heard> = [
+            .Shown(true),
+            .Line { key: "section1", text: "{\"do\":\"list\",\"songs\":[$A_SONG],\"sections\":[],\"ask\":null,\"of\":\"a\",\"section\":\"a-riff\",\"error\":\"\"}" },
+            .Line { key: "section1", text: "{\"do\":\"read\",\"song\":$A_SONG,\"sections\":[$A_SECTION],\"suggested\":null,\"ask\":null,\"error\":\"\"}" },
+        ]
+        for x in news { for a in acts_said(r.hear(x, h)) { all.push(a.clone()) } }
+        assert std.text.join(all.slice(0, 4), "; ") == "keep section1 gm songs serve /repo; after list 2000; section1 {\"do\":\"list\",\"song\":\"\",\"current\":true}; section1 {\"do\":\"read\",\"song\":\"a\"}"
+        assert r.room.section is .Some(x) && x.id == "a-riff" && x.name == "Riff" && x.first == 4.0
+        for m in [screens.rig.SectionMsg.Do(.Play { from: 2.0, to: 12.0 }), .Put { which: .End, t: 10.0, free: true }, .Zoom] { for a in acts_said(r.on(m.clone(), h)) { all.push(a.clone()) } }
+        assert r.room.section is .Some(x) && x.end == 10.0
+        let save = acts_said(r.on(.Save { practice: true }, h))
+        assert save.len() == 1 && save[0].starts_with("section1 {\"do\":\"save\",\"song\":\"a\"") && save[0].contains("\"end\":10")
+        // practiced only once it's saved
+        assert acts_said(r.hear(.Line { key: "section1", text: "{\"do\":\"save\",\"error\":\"The disk is full\"}" }, h)).is_empty()
+        let _ = r.on(.Save { practice: true }, h)
+        let then = acts_said(r.hear(.Line { key: "section1", text: "{\"do\":\"save\",\"section\":$A_SECTION,\"error\":\"\"}" }, h))
+        assert then.contains("practice a-riff")
+        for x in acts_said(r.hear(.Shown(false), h)) { all.push(x.clone()) }
+        assert all[all.len() - 1] == "end section1"
+        assert std.text.join(moves_the_rig(all), "; ") == ""
+    }
+}

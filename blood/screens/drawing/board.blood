@@ -1,0 +1,171 @@
+/// The board's places: the playing sound over everything, its signal path under it, and the pedal along the bottom, as it lies on the floor.
+/// It's read standing up, so the sound's name gets all the room that's left.
+namespace drawing
+
+@derive(Copy)
+pub struct BoardRoom {
+    ui: Tokens
+    /// The bank and the setlist's button, the sound's name, and who played it.
+    head: Rect, name: Rect, by: Rect
+    /// The record's cover beside the name, and one line for the rig on the record; no size when there's none or no room.
+    cover: Rect, record: Rect
+    /// The signal path; no height on a short window.
+    chain: Rect
+    /// The banks, down the right side of a wide window; else no width.
+    setlist: Rect
+    foot: Rect
+    cell_w: f64, cell_h: f64
+    /// Bank up and down, and the two treadles: columns right of the switches, no width when the switches need it.
+    steps_w: f64, treadles_w: f64
+}
+
+pub fn BoardRoom.new(w: f64, h: f64, line: f64, art: bool = false, rec: bool = false) -> BoardRoom {
+    let ui = Tokens.new(w, h)
+    let m = ui.gap_l
+    let inside = w - 2.0 * m
+    let side = if w >= 1150.0 { round(clamp(w * 0.22, ui.dp(230.0), ui.dp(340.0))) } else { 0.0 }
+    let main = if side > 0.0 { inside - side - ui.gap_xl } else { inside }
+    let foot_h = round(clamp(h * 0.35, 150.0, 460.0))
+    let foot = Rect { x: m, y: h - ui.gap_m - foot_h, w: inside, h: foot_h }
+    let head = Rect { x: m, y: ui.gap_m, w: main, h: max(ui.touch, round(ui.title * line)) }
+    let chain_h = if h >= 620.0 { round(clamp(h * 0.165, ui.dp(62.0), ui.dp(170.0))) } else { 0.0 }
+    let chain = Rect { x: m, y: foot.y - ui.gap_l - chain_h, w: main, h: chain_h }
+    let rec_h = if rec && h >= 620.0 { round(ui.label * line * 1.5) } else { 0.0 }
+    let record = Rect { x: m, y: (if chain_h > 0.0 { chain.y - ui.gap_m } else { foot.y - ui.gap_m }) - rec_h, w: main, h: rec_h }
+    let by_h = round(ui.title * line)
+    let by = Rect { x: m, y: record.y - (if rec_h > 0.0 { ui.gap_xs } else { 0.0 }) - by_h, w: main, h: by_h }
+    let top = head.y + head.h + ui.gap_xs
+    let size = if art && main >= 620.0 && h >= 560.0 { round(min(by.y - top - ui.gap_xs, main * 0.24)) } else { 0.0 }
+    let cover = Rect { x: m + main - size, y: top + (by.y - top - size) / 2.0, w: size, h: size }
+    let steps_w = if w >= 700.0 { round(clamp(w * 0.12, 96.0, ui.dp(220.0))) } else { 0.0 }
+    let treadles_w = if w >= 1000.0 { round(clamp(w * 0.13, 110.0, ui.dp(210.0))) } else { 0.0 }
+    let switches = inside - (if steps_w > 0.0 { steps_w + ui.gap_s } else { 0.0 }) - (if treadles_w > 0.0 { treadles_w + ui.gap_s } else { 0.0 })
+    BoardRoom { ui: ui, head: head, name: Rect { x: m, y: top, w: main - (if size > 0.0 { size + ui.gap_l } else { 0.0 }), h: by.y - top }, by: by, cover: cover, record: record, chain: chain,
+        setlist: Rect { x: w - m - side, y: ui.gap_m, w: side, h: foot.y - ui.gap_l - ui.gap_m }, foot: foot,
+        cell_w: (switches - 4.0 * ui.gap_s) / 5.0, cell_h: (foot_h - ui.gap_s) / 2.0, steps_w: steps_w, treadles_w: treadles_w }
+}
+
+/// The pedal under a page that isn't the board: nothing, a line of numbers and names, SW1 to 5 on one row, or both rows.
+@derive(Eq, Copy)
+pub enum Strip { No, Line, Row, Both }
+/// Below the first no page gives any of its height away, and below the second only a line of it.
+pub const STRIP_FROM: f64 = 600.0
+pub const STRIP_ROWS_FROM: f64 = 900.0
+
+/// Which one a page gets (Main.qml's `footShown`, `footCompact`). `playing` is the pedal's own jobs on a page made for reading from
+/// two metres: the highway, a round of a game, GIG. `home` is a mode's own page. The board draws its switches itself.
+pub fn strip_for(mode: str, home: bool, stage: bool, playing: bool, w: f64, h: f64) -> Strip {
+    if home && mode == "play" { return .No }
+    if h < STRIP_FROM { return .No }
+    let row = playing || (home && mode == "gig")
+    if !row && !(home && (stage || mode == "film")) && w < 1100.0 { return .No }
+    if h < STRIP_ROWS_FROM { .Line } else if row { .Row } else { .Both }
+}
+/// How high it is in a window of these measures.
+pub fn Strip.high(s: Strip, u: Tokens) -> f64 {
+    let both = round(clamp(u.h * 0.26, u.dp(128.0), u.dp(330.0)))
+    match s { .No => 0.0, .Line => u.touch + 2.0 * u.gap_xs, .Both => both, .Row => round(max(u.touch + 3.0 * u.caption + 3.0 * u.gap_s, both * 0.5)) }
+}
+/// The board's switches, bank steps and treadles in the strip's own room, from its top left. On one row SW1 to 5 fill the height.
+pub fn BoardRoom.strip(u: Tokens, s: Strip, line: f64) -> BoardRoom {
+    let r = BoardRoom.new(u.w, u.h, line)
+    let h = s.high(u) - 2.0 * u.gap_xs
+    let cell_h = if s == .Row { h } else { (h - u.gap_s) / 2.0 }
+    BoardRoom { ui: u, foot: Rect { x: r.foot.x, y: if s == .Row { u.gap_xs - cell_h - u.gap_s } else { u.gap_xs }, w: r.foot.w, h: h }, cell_h: cell_h, ..r }
+}
+
+/// The line's switches from 1 on, side by side: all ten where their names have room, else the near row.
+pub fn line_cells(u: Tokens) -> Vec<Rect> {
+    let n: u64 = if u.w >= 1000.0 { 10 } else { 5 }
+    let w = (u.w - 2.0 * u.gap_s - (n - 1).to_f64() * u.gap_xs) / n.to_f64()
+    let out: Vec<Rect> = []
+    for i in 0..n { out.push(Rect { x: u.gap_s + i.to_f64() * (w + u.gap_xs), y: u.gap_xs, w: w, h: u.touch }) }
+    out
+}
+
+/// Switch 1 to 10 where the foot finds it: 6 to 10 in the far row.
+pub fn BoardRoom.cell(r: BoardRoom, sw: u64) -> Rect {
+    let n = (sw + 9) % 10
+    Rect { x: r.foot.x + (n % 5).to_f64() * (r.cell_w + r.ui.gap_s), y: r.foot.y + (if n < 5 { r.cell_h + r.ui.gap_s } else { 0.0 }), w: r.cell_w, h: r.cell_h }
+}
+/// Bank up (`low` false) or down.
+pub fn BoardRoom.step(r: BoardRoom, low: bool) -> Rect {
+    let c = r.cell(if low { 5 } else { 10 })
+    Rect { x: c.x + c.w + r.ui.gap_s, w: r.steps_w, ..c }
+}
+/// EXP A, or B below it.
+pub fn BoardRoom.treadle(r: BoardRoom, low: bool) -> Rect {
+    let c = r.step(low)
+    Rect { x: r.foot.x + r.foot.w - r.treadles_w, w: r.treadles_w, ..c }
+}
+
+/// Words as large as a box allows, on one line or two.
+pub struct Fitted { lines: Vec<str>, px: f64 }
+
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) { if b & 0xC0 != 0x80 { n += 1 } }
+    n
+}
+/// The first `n` characters, the last one an ellipsis when some are gone.
+pub fn cut(s: str, n: u64) -> str {
+    if letters(s) <= n { return s.clone() }
+    let b = std.bytes.of_str(s)
+    let i: u64 = 0
+    let seen: u64 = 0
+    while i < b.len() {
+        if b[i] & 0xC0 != 0x80 {
+            if seen + 1 >= n { break }
+            seen += 1
+        }
+        i += 1
+    }
+    "${std.text.trim_end(s[0..i])}…"
+}
+
+/// Words in `most` lines of `n` characters, never ending in the middle of a word: what comes after a " · " goes first, then whole words.
+/// Only a single word longer than a line is cut.
+pub fn short(words: str, n: u64, most: u64) -> Vec<str> {
+    let said = words.trim()
+    // cut already where it came from: without its last half word
+    if said.ends_with("…") { said = said[0..said.rfind(" ") ?? said.len()].clone() }
+    loop {
+        if letters(said) <= n { return [said] }
+        let at = said.rfind(" · ") ?? break
+        said = said[0..at].clone()
+    }
+    let out: Vec<str> = []
+    let line = ""
+    for w in said.split(" ") {
+        let longer = if line == "" { w.clone() } else { "$line $w" }
+        if letters(longer) <= n || line == "" { line = longer; continue }
+        out.push(line)
+        line = w.clone()
+        if out.len() == most { break }
+    }
+    if out.len() < most && line != "" { out.push(line) }
+    [cut(x, n) for x in out]
+}
+
+pub fn fitted(words: str, w: f64, h: f64, most: f64, least: f64, advance: f64, line: f64) -> Fitted {
+    let one = fit_px(letters(words), w, h, most, least, advance, line)
+    let best = Fitted { lines: [words.clone()], px: one }
+    let over = letters(words).to_f64() * one * advance > w  // too long even at `least`: two lines keep more of it
+    let longest = letters(words)
+    let b = std.bytes.of_str(words)
+    for i in 1..b.len() {
+        if b[i] != ' ' { continue }
+        let a = words[0..i].clone()
+        let z = words[i + 1..words.len()].clone()
+        let long = std.num.max(letters(a), letters(z))
+        let px = fit_px(long, w, h / 2.0, most, 1.0, advance, line)
+        if px > best.px || over && best.px == least && h >= 2.0 * least * line && long < longest {
+            best = Fitted { lines: [a, z], px: max(px, min(least, most)) }
+            longest = long
+        }
+    }
+    let room = std.num.max(1, (w / (best.px * advance)).floor().to_u64())
+    let out: Vec<str> = []
+    for l in best.lines { out.push(cut(l, room)) }
+    Fitted { lines: out, px: best.px }
+}

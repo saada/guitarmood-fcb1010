@@ -1,0 +1,203 @@
+/// What `ui.lint_layout` doesn't look at: text and buttons cut by the window or by their group. It reads layout nodes, and text drawn at
+/// a place (`kit.text`) isn't one; it also trusts a fixed size, so a button wider than its place passes.
+namespace kit
+
+pub struct Cut { words: str, why: str, x: f64, y: f64 }
+
+/// The least room between words or a button and the window's edge.
+pub const EDGE: f64 = 4.0
+
+/// Everything wrong with a drawn screen, in words: what `ui.lint_layout` finds and what `cuts` finds. `road` is the band notes ride through,
+/// from one side of the window to the other: there, and only there, the sides may cut a plate, its number or its light. Above and
+/// below the band they may not, and nothing else may be cut anywhere.
+pub fn faults<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Rect> = Option.None) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) {
+        if f.rule.slug() == "clip_violation" && rides(f.detail, f.rect, road) { continue }
+        out.push("${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}")
+    }
+    for x in lost(w) { out.push("painted after a child of its group, so it never shows: $x") }
+    for c in cuts(w, wide, high, road) { out.push("\"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}") }
+    out
+}
+
+/// The groups that painted something after their first child, which `ui` drops.
+fn lost<Msg>(w: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        if d.parent[i] == ui.NO_NODE { continue }
+        let up = d.parent[i].to_u64()
+        if d.id[i] == d.id[up].child(LATE) {
+            let r = w.slab.shown.presented[up]
+            out.push("the group at ${r.x.to_i64()}, ${r.y.to_i64()}, ${r.w.to_i64()} x ${r.h.to_i64()}")
+        }
+    }
+    out
+}
+
+/// Whether something past the window's edge is meant to be. `ui` measures a text's box, which is wider than its letters: `cuts` measures those.
+priv fn rides(what: str, r: ui.Rect, road: Option<drawing.Rect>) -> bool {
+    if what.starts_with("run:") { return true }
+    let .Some(b) = road else { return false }
+    let top = r.y.to_f64()
+    let foot = top + r.h.to_f64()
+    // a light has no edge to cut: it counts by its middle
+    if what.starts_with("image:") { let mid = (top + foot) / 2.0; return mid >= b.y && mid <= b.y + b.h }
+    top >= b.y && foot <= b.y + b.h
+}
+
+/// Words and buttons that are cut, or too near the window's edge.
+pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Rect> = Option.None) -> Vec<Cut> {
+    let out: Vec<Cut> = []
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    for p in d.paint_texts {
+        let i = p.node.to_u64()
+        if s.alpha[i] <= 0.02 || p.color_a <= 0.02 { continue }
+        let words = letters(d.bytes.view_of(), p.byte_off.to_u64(), p.byte_len.to_u64())
+        let box = s.presented[i]
+        let px = p.size_pt.to_f64()
+        let long = ink_width(words, px)
+        let room = p.w.to_f64() - long
+        let x = box.x.to_f64() + p.x.to_f64() + (if p.align & 3 == 0 { 0.0 } else if p.align & 3 == 1 { room / 2.0 } else { room })
+        let mid = box.y.to_f64() + p.y.to_f64() + p.h.to_f64() / 2.0
+        let up = px * 0.39  // a capital's top and, for the letters that hang, a g's foot, from the line's middle
+        let down = px * (if hangs(words) { 0.57 } else { 0.37 })
+        let clips = s.style[i].clip_children
+        if clips && (x + long < box.x.to_f64() || x > (box.x + box.w).to_f64()) { continue }
+        let top = if clips { std.f64.max(0.0, box.y.to_f64()) } else { EDGE }
+        let foot = if clips { std.f64.min(high, (box.y + box.h).to_f64()) } else { high - EDGE }
+        let scrolls = in_scroll(w, i)
+        // on the road a number slides in and out at the sides; its own height must stay on it
+        let rides = if road is .Some(b) { clips && mid - up >= b.y && mid + down <= b.y + b.h } else { false }
+        let side = if clips { std.f64.max(EDGE, box.x.to_f64()) } else { EDGE }
+        let end = if clips { std.f64.min(wide - EDGE, (box.x + box.w).to_f64()) } else { wide - EDGE }
+        let why = if !scrolls && mid - up < top { "cut or crowded at the top" } else if !scrolls && mid + down > foot { "cut or crowded at the bottom" }
+            else if !rides && x < side { "cut or crowded at the left" } else if !rides && x + long > end { "cut or crowded at the right" } else { "" }
+        if why != "" { out.push(Cut { words: words, why: why.clone(), x: x, y: mid }) }
+    }
+    for i in 0..d.len() {
+        let button = d.kind[i] is ui.engine.Kind.Button
+        if s.alpha[i] <= 0.02 || !button && !(d.kind[i] is ui.engine.Kind.Text) || d.text_len[i] == 0 { continue }
+        let r = s.presented[i]
+        let words = letters(d.bytes.view_of(), d.text_at[i].to_u64(), d.text_len[i].to_u64())
+        let scrolls = in_scroll(w, i)
+        let why = if r.x.to_f64() < EDGE { "cut or crowded at the left" } else if (r.x + r.w).to_f64() > wide - EDGE { "cut or crowded at the right" }
+            else if !scrolls && r.y.to_f64() < EDGE { "cut or crowded at the top" } else if !scrolls && (r.y + r.h).to_f64() > high - EDGE { "cut or crowded at the bottom" }
+            else if button && d.font[i].size_pt.to_f64() > 0.0 && ink_width(words, d.font[i].size_pt.to_f64()) > r.w.to_f64() { "wider than its button" } else { "" }
+        if why != "" { out.push(Cut { words: words, why: why.clone(), x: r.x.to_f64(), y: r.y.to_f64() }) }
+    }
+    for c in covers(w, road) { out.push(c.clone()) }
+    out
+}
+
+/// Words or a button, where they show.
+priv struct Thing { node: u64, words: str, button: bool, painted: bool, l: f64, t: f64, r: f64, b: f64 }
+
+/// Words and buttons that lie over one another. What's under a dialog, or under anything with a face of its own, is covered on purpose,
+/// and so is a plate by its light: on the road only what isn't of it counts.
+fn covers<Msg>(w: ui.Scene<Msg>, road: Option<drawing.Rect> = Option.None) -> Vec<Cut> {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let all: Vec<Thing> = []
+    for p in d.paint_texts {
+        let i = p.node.to_u64()
+        if s.alpha[i] <= 0.02 || p.color_a <= 0.02 { continue }
+        let words = letters(d.bytes.view_of(), p.byte_off.to_u64(), p.byte_len.to_u64())
+        let px = p.size_pt.to_f64()
+        let room = p.w.to_f64() - ink_width(words, px)
+        let x = s.presented[i].x.to_f64() + p.x.to_f64() + (if p.align & 3 == 0 { 0.0 } else if p.align & 3 == 1 { room / 2.0 } else { room })
+        let mid = (s.presented[i].y + p.y).to_f64() + p.h.to_f64() / 2.0
+        if road is .Some(b) && mid >= b.y && mid <= b.y + b.h { continue }
+        push_shown(mut all, w, Thing { node: i, words, button: false, painted: true, l: x, t: mid - px * 0.37, r: x + p.w.to_f64() - room, b: mid + px * 0.37 })
+    }
+    for i in 0..d.len() {
+        let button = d.kind[i] is ui.engine.Kind.Button
+        let px = d.font[i].size_pt.to_f64()
+        // `over` is a button of no words of its own: a card's words are under it on purpose
+        if s.alpha[i] <= 0.02 || !button && !(d.kind[i] is ui.engine.Kind.Text) || d.text_len[i] == 0 || px <= 0.0 { continue }
+        let r = s.presented[i]
+        let mid = r.y.to_f64() + r.h.to_f64() / 2.0
+        let high = if button { r.h.to_f64() / 2.0 } else { std.f64.min(r.h.to_f64() / 2.0, std.f64.max(px * 0.37, r.h.to_f64() / 2.0 - px * 0.4)) }
+        push_shown(mut all, w, Thing { node: i, words: letters(d.bytes.view_of(), d.text_at[i].to_u64(), d.text_len[i].to_u64()), button, painted: false, l: r.x.to_f64(), t: mid - high, r: (r.x + r.w).to_f64(), b: mid + high })
+    }
+    let out: Vec<Cut> = []
+    for a in 0..all.len() { for b in 0..a {
+        let x = all[a]
+        let y = all[b]
+        if std.f64.min(x.r, y.r) - std.f64.max(x.l, y.l) <= 1.5 || std.f64.min(x.b, y.b) - std.f64.max(x.t, y.t) <= 1.5 { continue }
+        if behind(w, x, y) || behind(w, y, x) { continue }
+        out.push(Cut { words: x.words.clone(), why: "and \"${y.words}\" lie over one another", x: std.f64.max(x.l, y.l), y: std.f64.max(x.t, y.t) })
+    } }
+    out
+}
+
+/// Keeps what shows of it: a list or a clipping group cuts what's outside.
+priv fn push_shown<Msg>(mut all: Vec<Thing>, w: ui.Scene<Msg>, x: Thing) {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let y = x.clone()
+    let i = x.node
+    loop {
+        if s.style[i].clip_children || d.kind[i] is ui.engine.Kind.Scroll {
+            let r = s.presented[i]
+            y.l = std.f64.max(y.l, r.x.to_f64())
+            y.t = std.f64.max(y.t, r.y.to_f64())
+            y.r = std.f64.min(y.r, (r.x + r.w).to_f64())
+            y.b = std.f64.min(y.b, (r.y + r.h).to_f64())
+        }
+        if d.parent[i] == ui.NO_NODE { break }
+        i = d.parent[i].to_u64()
+    }
+    if y.r > y.l && y.b > y.t { all.push(move y) }
+}
+
+/// Whether `x` is part of `y`, or `y` lies under a face that `x` stands on: a dialog, a panel that opened over it.
+priv fn behind<Msg>(w: ui.Scene<Msg>, x: Thing, y: Thing) -> bool {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    let ups: Vec<u64> = [y.node]
+    while d.parent[ups[ups.len() - 1]] != ui.NO_NODE { ups.push(d.parent[ups[ups.len() - 1]].to_u64()) }
+    let i = x.node
+    loop {
+        if ups.contains(i) { return i == y.node && i != x.node }
+        let r = s.presented[i]
+        let face = if s.style[i].bg is .Some(c) { c.a > 0.5 } else { false }
+        if face && (i != x.node || x.painted) && r.x.to_f64() <= y.l + 1.0 && r.y.to_f64() <= y.t + 1.0 && (r.x + r.w).to_f64() >= y.r - 1.0 && (r.y + r.h).to_f64() >= y.b - 1.0 { return true }
+        if d.parent[i] == ui.NO_NODE { return false }
+        i = d.parent[i].to_u64()
+    }
+}
+
+priv fn letters(all: [u8], from: u64, n: u64) -> str { std.text.from_utf8_slice(all[from..from + n]) catch { std.Malformed { .. } => "?" } }
+
+priv fn hangs(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if b == 'g' || b == 'j' || b == 'p' || b == 'q' || b == 'y' || b == ',' || b == '/' { return true } }
+    false
+}
+
+priv fn in_scroll<Msg>(w: ui.Scene<Msg>, node: u64) -> bool {
+    let d = w.slab.v.decl
+    let i = node
+    if d.kind[i] is ui.engine.Kind.Scroll { return true }
+    while d.parent[i] != ui.NO_NODE {
+        i = d.parent[i].to_u64()
+        if d.kind[i] is ui.engine.Kind.Scroll { return true }
+    }
+    false
+}
+
+/// How much of a drawn page is its own content: what shows of the part of `page` that scrolls, without its title and its buttons. None for a
+/// screen that has no `page`.
+pub fn content<Msg>(w: ui.Scene<Msg>, high: f64) -> Option<f64> {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        if d.parent[i] == ui.NO_NODE { continue }
+        let up = d.parent[i].to_u64()
+        if d.parent[up] == ui.NO_NODE || d.id[i] != d.id[up].child("body") || d.id[up] != d.id[d.parent[up].to_u64()].child("page") { continue }
+        let r = w.slab.shown.presented[i]
+        return .Some(std.f64.min(high, (r.y + r.h).to_f64()) - std.f64.max(0.0, r.y.to_f64()))
+    }
+    .None
+}

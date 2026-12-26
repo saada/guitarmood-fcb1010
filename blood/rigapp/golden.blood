@@ -1,0 +1,373 @@
+/// Runs golden/rigapp/*.json (its make.py) through the port and prints every mismatch.
+///
+///     cd blood && blood run rigapp.golden.main -- golden/rigapp rigapp/prompts
+///
+/// Everything must be equal. The one exception, set before the first run: a string's own frequency on the tuner comes from
+/// `pow`, which may differ in its last bits between math libraries, so numbers there are held to a billionth of a hertz.
+namespace rigapp.golden
+
+const CLOSE: f64 = 0.000000001
+const NOW: str = "20261226-001500"
+
+@derive(Copy)
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if ok { return }
+    t.wrong += 1
+    if t.wrong <= 12 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+@derive(std.Json)
+struct Find {
+    guitar: Vec<rigapp.silence.Level>
+    sound: Vec<rigapp.silence.Level>
+    from: f64
+    to: f64
+    cut: f64
+    found: Vec<rigapp.silence.Stretch>
+    now: f64
+    excused: Vec<f64>
+    dead: bool
+}
+
+@derive(std.Json)
+struct Told { t: f64, title: str }
+
+@derive(std.Json)
+struct Look { now: f64, excused: bool, guitar: Vec<rigapp.silence.Level>, sound: Vec<rigapp.silence.Level>, events: Vec<Told> }
+
+@derive(std.Json)
+struct LinkCase { text: str, links: Vec<rigapp.silence.Link> }
+
+@derive(std.Json)
+struct SilenceCases { finds: Vec<Find>, watches: Vec<Vec<Look>>, links: Vec<LinkCase> }
+
+fn run_silence(c: SilenceCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.finds.len() {
+        let f = c.finds[i]
+        check(mut t, rigapp.silence.find_silences(f.guitar, f.sound, f.from, f.to, f.cut) == f.found, "silences $i")?
+        check(mut t, rigapp.silence.dead_now(f.guitar, f.sound, f.now, f.excused) == f.dead, "dead now $i")?
+    }
+    for k in 0..c.watches.len() {
+        let w = rigapp.silence.Watch {}
+        for i in 0..c.watches[k].len() {
+            let l = c.watches[k][i]
+            if l.excused { w.excuse(l.now) }
+            let found = w.check(l.now, l.guitar, l.sound, l.excused)
+            let same = found.len() == l.events.len()
+            if same { for n in 0..found.len() {
+                let e = rigapp.silence.silence_event(found[n], l.now, 1000.0 + l.now)
+                if e.t != l.events[n].t || e.title != l.events[n].title { same = false }
+            } }
+            check(mut t, same, "watch $k, look $i")?
+        }
+    }
+    for l in c.links { check(mut t, rigapp.silence.links(l.text) == l.links, "links")? }
+}
+
+@derive(std.Json)
+struct SetupExp { a: Vec<u64>, b: Vec<u64> }
+
+@derive(std.Json)
+struct SetupState {
+    done: bool, step: str, ports: Vec<str>, port: str, busy: str, message: str, pressed: Vec<str>, exp: SetupExp, foreign: str, passed: bool
+}
+
+@derive(std.Json)
+struct SetupStep { op: str, text: str, ports: Vec<str>, live: bool, kind: str, nums: Vec<u64>, effects: Vec<str>, state: SetupState }
+
+@derive(std.Json)
+struct SetupCases { runs: Vec<Vec<SetupStep>>, bytes: str }
+
+fn setup_msg(s: SetupStep) -> rigapp.setup.Msg {
+    match s.op {
+        "open" => .Open,
+        "close" => .Close,
+        "goto" => .Goto(s.text.clone()),
+        "scan" => .Scan,
+        "ports" => .GotPorts { ports: s.ports.clone(), error: s.text.clone() },
+        "port" => .SetPort(s.text.clone()),
+        "send" => .Send,
+        "sent" => .Sent(s.text.clone()),
+        "noflash" => .NoFlash,
+        "done" => .MarkDone,
+        "live" => .PressedLive { live: s.live },
+        _ => match s.kind {
+            "cc" => .Heard(.Control { ch: s.nums[0], cc: s.nums[1], value: s.nums[2] }),
+            "pc" => .Heard(.Program { ch: s.nums[0], number: s.nums[1] }),
+            _ => .Heard(.Switch { bank: s.nums[0], sw: s.nums[1] }),
+        },
+    }
+}
+
+fn ends(t: Option<rigapp.setup.Travel>) -> Vec<u64> { if t is .Some(x) { [x.low, x.high] } else { [] } }
+
+fn run_setup(c: SetupCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for k in 0..c.runs.len() {
+        let s = rigapp.setup.State {}
+        for i in 0..c.runs[k].len() {
+            let want = c.runs[k][i]
+            let effects: Vec<str> = []
+            for e in s.on(setup_msg(want)) {
+                effects.push(match e {
+                    .ListPorts => "ports",
+                    .StopListening => "stop",
+                    .Listen(port) => "listen $port",
+                    .Save { how, port } => "save $how $port",
+                    .Send { port, bytes } => {
+                        check(mut t, std.enc.hex_str(bytes) == c.bytes, "setup $k, step $i: the pedal's bytes")?
+                        "send $port ${bytes.len()}"
+                    },
+                })
+            }
+            check(mut t, effects == want.effects, "setup $k, step $i (${want.op}): ${std.text.join(effects, ", ")} not ${std.text.join(want.effects, ", ")}")?
+            let w = want.state.clone()
+            let same = s.done == w.done && s.step == w.step && s.ports == w.ports && s.port == w.port && s.busy == w.busy && s.message == w.message
+                && s.pressed == w.pressed && ends(s.exp_a) == w.exp.a && ends(s.exp_b) == w.exp.b && s.foreign == w.foreign && s.passed == w.passed
+            check(mut t, same, "setup $k, step $i (${want.op}): the state")?
+        }
+    }
+}
+
+@derive(std.Json)
+struct AnyRecord { artist: str, album: str, year: str, @std.Json(rename: "type") kind: str }
+
+fn record_of(r: AnyRecord) -> rigapp.covers.Record { rigapp.covers.Record { artist: r.artist.clone(), album: r.album.clone(), year: r.year.clone(), single: r.kind == "single" } }
+
+@derive(std.Json)
+struct MissingCase { records: Vec<AnyRecord>, files: Vec<str>, missing: Vec<str> }
+
+@derive(std.Json)
+struct FetchCase { record: AnyRecord, answer: std.json.Value, kind: str, size: u64, urls: Vec<str>, file: Option<str> }
+
+@derive(std.Json)
+struct CoverCases { missing: Vec<MissingCase>, fetches: Vec<FetchCase>, uris: Vec<Vec<str>> }
+
+fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Json.read(std.json.encode(v))? }
+
+fn run_covers(c: CoverCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    for i in 0..c.missing.len() {
+        let m = c.missing[i]
+        let got: Vec<str> = [rigapp.covers.slug(r) for r in rigapp.covers.missing([record_of(r) for r in m.records], m.files)]
+        check(mut t, got == m.missing, "covers $i: missing")?
+    }
+    for i in 0..c.fetches.len() {
+        let f = c.fetches[i]
+        let r = record_of(f.record)
+        let urls: Vec<str> = [rigapp.covers.search_url(r)]
+        let file: Option<str> = .None
+        if rigapp.covers.release_group(json_of(f.answer)?, r) is .Some(id) {
+            urls.push(rigapp.covers.cover_url(id))
+            file = rigapp.covers.file_for(r, f.kind, f.size)
+        }
+        check(mut t, urls == f.urls && file == f.file, "covers $i: ${std.text.join(urls, " ")}")?
+    }
+    for u in c.uris { check(mut t, rigapp.covers.file_uri(u[0]) == u[1], "URI of ${u[0]}")? }
+}
+
+@derive(std.Json)
+struct Read { hz: f64, level: f64, now: f64, shows: std.json.Value }
+
+@derive(std.Json)
+struct TunerRun { tuning: str, a4: f64, reads: Vec<Read> }
+
+@derive(std.Json)
+struct PaceCase { hops: Vec<Vec<f64>>, drawn: Vec<std.json.Value> }
+
+@derive(std.Json)
+struct TunerCases { runs: Vec<TunerRun>, paces: Vec<PaceCase>, a4: Vec<Vec<f64>> }
+
+/// The same value, with numbers held to CLOSE.
+fn near(a: pyjson.Json, b: pyjson.Json) -> bool {
+    if a.kind() is .Int | .Big | .Num && b.kind() is .Int | .Big | .Num { return (a.as_f64() - b.as_f64()).abs() <= CLOSE }
+    if a.kind() is .List && b.kind() is .List {
+        let xs = a.items()
+        let ys = b.items()
+        if xs.len() != ys.len() { return false }
+        for i in 0..xs.len() { if !near(xs[i], ys[i]) { return false } }
+        return true
+    }
+    if a.kind() is .Obj && b.kind() is .Obj {
+        let xs = a.members()
+        if xs.len() != b.members().len() { return false }
+        for m in xs { if !b.holds(m.key) || !near(m.value, b.at(m.key)) { return false } }
+        return true
+    }
+    a == b
+}
+
+fn run_tuner(c: TunerCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    for k in 0..c.runs.len() {
+        let tuner = rigapp.tuner.Tuner { tuning: c.runs[k].tuning.clone(), a4: c.runs[k].a4 }
+        for i in 0..c.runs[k].reads.len() {
+            let r = c.runs[k].reads[i]
+            let got = tuner.reading(r.hz, r.level, r.now)
+            let want = json_of(r.shows)?
+            check(mut t, near(got, want), "tuner $k, reading $i: ${got.to_text(0)} not ${want.to_text(0)}")?
+        }
+    }
+    for k in 0..c.paces.len() {
+        let tuner = rigapp.tuner.Tuner { tuning: "E A D G B E" }
+        let pace = rigapp.tuner.Pace {}
+        let drawn: Vec<pyjson.Json> = []
+        let now = 1.0
+        for h in c.paces[k].hops {
+            now += h[2]
+            let r = tuner.reading(h[0], h[1], now)
+            if pace.next(r, now) { drawn.push(r) }
+        }
+        if pace.last() is .Some(r) { drawn.push(r.clone()) }
+        let same = drawn.len() == c.paces[k].drawn.len()
+        if same { for i in 0..drawn.len() { same = same && near(drawn[i], json_of(c.paces[k].drawn[i])?) } }
+        check(mut t, same, "pace $k: ${drawn.len()} drawn, not ${c.paces[k].drawn.len()}")?
+    }
+    for a in c.a4 {
+        let tuner = rigapp.tuner.Tuner { tuning: "E" }
+        tuner.set_a4(a[0])
+        check(mut t, tuner.a4 == a[1], "A4 ${a[0]}")?
+    }
+}
+
+@derive(std.Json)
+struct StartCase {
+    prompt: str, kind: str, current: str, @std.Json(rename: "where") at: Option<Vec<u64>>, busy: bool, claude: bool, says: str, id: str
+    git: Vec<Vec<str>>, agent: Vec<str>, job: str
+}
+
+@derive(std.Json)
+struct LogCase {
+    events: str, job: std.json.Value, result: Option<str>, errors: Option<str>, running: bool, status: std.json.Value, lines: Vec<rigapp.vibe.Line>
+    install: Vec<str>, says: str, discard: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+struct VibeCases { starts: Vec<StartCase>, logs: Vec<LogCase> }
+
+fn run_vibe(c: VibeCases, prompts: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let new = std.sys.Fs.read_text("$prompts/new.txt")?
+    let tune = std.sys.Fs.read_text("$prompts/tune.txt")?
+    let add = std.sys.Fs.read_text("$prompts/pedal.txt")?
+    let places = rigapp.vibe.Places { jobs: "/x/jobs", repo: "/x/repo", model: "opus" }
+    for i in 0..c.starts.len() {
+        let s = c.starts[i]
+        let .Some(kind) = rigapp.vibe.kind_named(s.kind) else {
+            check(mut t, false, "vibe $i: ${s.kind}")?
+            continue
+        }
+        let at: Option<(u64, u64)> = if s.at is .Some(w) { .Some((w[0], w[1])) } else { .None }
+        let ask = rigapp.vibe.Ask { prompt: s.prompt.clone(), kind, current: s.current.clone(), at }
+        let says = rigapp.vibe.refusal(ask, rigapp.vibe.Ready { one_runs: s.busy, claude_there: s.claude }) ?? ""
+        check(mut t, says == s.says, "vibe $i: says '$says'")?
+        if !says.is_empty() { continue }
+        let got = match kind {
+            .Tune => rigapp.vibe.start(ask, places, NOW, tune),
+            .Pedal => rigapp.vibe.start(ask, places, NOW, add),
+            _ => rigapp.vibe.start(ask, places, NOW, new),
+        }
+        check(mut t, got.id == s.id && got.git == s.git, "vibe $i: the job ${got.id}")?
+        check(mut t, got.agent == s.agent, "vibe $i: the agent's command")?
+        check(mut t, rigapp.vibe.job_json(ask, got, "opus", 1000.25, 42) == s.job, "vibe $i: job.json")?
+    }
+    for i in 0..c.logs.len() {
+        let l = c.logs[i]
+        let files = rigapp.vibe.JobFiles { job: json_of(l.job)?, events: l.events.clone(), result: l.result.clone(), errors: l.errors.clone(), running: l.running }
+        let status = rigapp.vibe.status(files, 1000.25)
+        check(mut t, status.to_text(0) == json_of(l.status)?.to_text(0), "vibe log $i: ${status.to_text(0)}")?
+        check(mut t, rigapp.vibe.event_lines(l.events, 5) == l.lines, "vibe log $i: its lines")?
+        let says = ""
+        let install: Vec<str> = rigapp.vibe.install(status) catch { rigapp.vibe.Refused { why } => {
+            says = why.clone()
+            []
+        } }
+        check(mut t, install == l.install && says == l.says, "vibe log $i: install")?
+        check(mut t, rigapp.vibe.discard(status, true) == l.discard, "vibe log $i: discard")?
+    }
+}
+
+@derive(std.Json)
+struct SpanCase { s: f64, text: str }
+
+@derive(std.Json)
+struct PresetLog { text: str, at: u64, presets: Vec<str> }
+
+@derive(std.Json)
+struct RowCase { line: str, row: Option<std.json.Value> }
+
+@derive(std.Json)
+struct Tick {
+    now: f64, wall: f64, host_runs: bool, rows: Vec<rigapp.health.Row>, loaded: Vec<str>, events: Vec<applogic.drops.Event>, temp: Option<f64>
+    top: Vec<applogic.drops.Busy>, throttles: Option<u64>, free_gb: f64, sent: Option<str>
+    lights: Vec<Vec<str>>, numbers: Vec<Option<i64>>, name: str, warning: str, level: str, logged: u64, log: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+struct HealthRun { rigd: bool, watched: Vec<applogic.drops.Device>, ticks: Vec<Tick> }
+
+@derive(std.Json)
+struct HealthCases { spans: Vec<Vec<std.json.Value>>, logs: Vec<PresetLog>, rows: Vec<RowCase>, runs: Vec<HealthRun> }
+
+fn light(l: rigapp.health.Light) -> Vec<str> { [l.grade.name(), l.detail.clone()] }
+
+fn run_health(c: HealthCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    for s in c.spans { check(mut t, rigapp.health.span(s[0].as_f64() ?? 0.0) == (s[1].as_str() ?? ""), "span")? }
+    for i in 0..c.logs.len() {
+        let got = rigapp.health.loaded_presets(c.logs[i].text)
+        check(mut t, got.0 == c.logs[i].presets && got.1 == c.logs[i].at, "loaded presets $i")?
+    }
+    for r in c.rows {
+        let got = rigapp.health.parse_row(r.line)
+        let same = got.is_none() == r.row.is_none()
+        if got is .Some(g) { if r.row is .Some(v) {
+            let w = json_of(v)?
+            let bq = if g.bq is .Some(x) { pyjson.Json.of_float(x) } else { pyjson.Json.of_null() }
+            same = w.at("name").is_text(g.name) && w.at("status").is_text(g.status) && w.at("err").as_f64() == g.err.to_f64() && w.at("bq") == bq
+                && w.at("quant").as_f64() == g.quant.to_f64() && w.at("rate").as_f64() == g.rate.to_f64()
+                && w.at("follower").is_set() == g.follower && w.at("async").is_set() == g.async_
+        } }
+        check(mut t, same, "pw-top row '${r.line}'")?
+    }
+    for k in 0..c.runs.len() {
+        let h = rigapp.health.Health { host: if c.runs[k].rigd { .Rigd } else { .Qtractor }, rig_quantum: 512, watched: c.runs[k].watched.clone() }
+        for i in 0..c.runs[k].ticks.len() {
+            let w = c.runs[k].ticks[i].clone()
+            if w.sent is .Some(name) { h.preset_sent(name, w.now) }
+            h.tick(rigapp.health.Seen {
+                now: w.now, wall: w.wall, host_runs: w.host_runs, rows: w.rows.clone(), loaded: w.loaded.clone(), events: w.events.clone(), temp: w.temp
+                top: w.top.clone(), throttles: w.throttles, free_gb: .Some(w.free_gb)
+            })
+            let s = h.strip.clone()
+            let lights: Vec<Vec<str>> = [light(s.audio), light(s.usb), light(s.preset), light(s.disk), light(s.rig)]
+            for n in 0..lights.len() { check(mut t, lights[n] == w.lights[n], "health $k, tick $i, light $n: ${std.text.join(lights[n], " ")} not ${std.text.join(w.lights[n], " ")}")? }
+            check(mut t, s.warning == w.warning && s.worst.name() == w.level && s.logged == w.logged && s.loaded == w.name, "health $k, tick $i: ${s.worst.name()} ${s.logged}")?
+            if w.host_runs {
+                let numbers: Vec<Option<i64>> = [.Some(s.xruns.to_i64()), s.load, .Some(s.quantum.to_i64()), .Some(s.rate.to_i64())]
+                check(mut t, numbers == w.numbers, "health $k, tick $i: numbers")?
+            }
+            let log: Vec<Vec<str>> = []
+            for e in h.log.entries {
+                let line: Vec<str> = [e.event.title.clone(), "${e.event.count}"]
+                for clue in e.event.clues { line.push(clue.clone()) }
+                log.push(move line)
+            }
+            let at = 0u64
+            while at < log.len() && at < w.log.len() && log[at] == w.log[at] { at += 1 }
+            check(mut t, log == w.log, "health $k, tick $i, log line $at: ${if at < log.len() { std.text.join(log[at], "; ") } else { "none" }} not ${if at < w.log.len() { std.text.join(w.log[at], "; ") } else { "none" }}")?
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    let dir = args[0].clone()
+    let t = Tally {}
+    run_silence(std.json.decode<SilenceCases>(std.sys.Fs.read_text("$dir/silence.json")?)?, mut t)?
+    run_setup(std.json.decode<SetupCases>(std.sys.Fs.read_text("$dir/setup.json")?)?, mut t)?
+    run_covers(std.json.decode<CoverCases>(std.sys.Fs.read_text("$dir/covers.json")?)?, mut t)?
+    run_tuner(std.json.decode<TunerCases>(std.sys.Fs.read_text("$dir/tuner.json")?)?, mut t)?
+    run_vibe(std.json.decode<VibeCases>(std.sys.Fs.read_text("$dir/vibe.json")?)?, args[1], mut t)?
+    run_health(std.json.decode<HealthCases>(std.sys.Fs.read_text("$dir/health.json")?)?, mut t)?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

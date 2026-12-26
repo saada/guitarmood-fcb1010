@@ -1,0 +1,5 @@
+Package {
+    name: "listen.studio"
+    entry: "listen.studio.main"
+    deps: [Dep { name: "listen" }, Dep { name: "filming" }, Dep { name: "tabs" }]
+}

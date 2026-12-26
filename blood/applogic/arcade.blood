@@ -1,0 +1,616 @@
+/// The three guitar games (experiments D111): NOTE HUNT, POCKET and SHAPE SHIFTER. A port of `minigames.py`'s rules,
+/// whose module doc says how each is judged. Nothing here reads a clock or rolls a die: the caller gives the time and,
+/// where a call may show a new target, one random number. The click's audio and the scores file stay outside.
+namespace applogic.arcade
+
+const TIGHT_S: f64 = 0.025
+const OK_S: f64 = 0.060
+const MIN_DB: f64 = -45.0
+const OFF_ENV: f64 = 0.20
+const RING_S: f64 = 0.40
+const RING_DB: f64 = 2.0
+const CLOSE_S: f64 = 0.30
+const HUNT_FRETS: i64 = 24
+const SHAPES_PER_LEVEL: u64 = 3
+
+// ---------------------------------------------------------------- notes and names
+
+/// "F#" is 6, "Gb" 6, "E" 4. The name starts with a letter from A to G.
+pub fn pc_of(name: str) -> i64 {
+    let n: i64 = match name.byte(0) {
+        'C' => 0, 'D' => 2, 'E' => 4, 'F' => 5, 'G' => 7, 'A' => 9, _ => 11,
+    }
+    for i in 1..name.len() { n += if name.byte(i) == '#' { 1 } else if name.byte(i) == 'b' { -1 } else { 0 } }
+    (n + 12) % 12
+}
+
+/// The other spelling of a black key, "Gb" for F#, or "" for a natural note.
+pub fn other_name(pc: i64) -> str {
+    match pc { 1 => "Db", 3 => "D#", 6 => "Gb", 8 => "G#", 10 => "A#", _ => "" }
+}
+
+/// A chord tone `semis` and `letters` above `root`: the third of Bb is D.
+pub fn spell(root: str, semis: i64, letters: u64) -> str {
+    let names = "CDEFGAB"
+    let li = ((names.find(root[..1]) ?? 0) + letters) % 7
+    let letter = names[li..li + 1].clone()
+    let sign = match (pc_of(root) + semis - pc_of(letter) + 24) % 12 { 0 => "", 1 => "#", 2 => "##", 11 => "b", _ => "bb" }
+    "$letter$sign"
+}
+
+pub struct Chord { name: str, notes: Vec<str>, classes: Vec<i64> }
+
+@derive(Copy)
+priv struct Tone { semis: i64, letters: u64 }
+
+priv fn tones(quality: str) -> Vec<Tone> {
+    let third: i64 = match quality { "m" => 3, "m7" => 3, "sus4" => 5, "sus2" => 2, _ => 4 }
+    let step: u64 = match quality { "sus4" => 3, "sus2" => 1, _ => 2 }
+    let out: Vec<Tone> = [Tone { semis: 0, letters: 0 }, Tone { semis: third, letters: step }, Tone { semis: 7, letters: 4 }]
+    if quality == "maj7" { out.push(Tone { semis: 11, letters: 6 }) }
+    if quality == "7" || quality == "m7" { out.push(Tone { semis: 10, letters: 6 }) }
+    out
+}
+
+/// "F#m7" and its notes, F# A C# E.
+pub fn chord(name: str) -> Chord {
+    let cut: u64 = if name.len() > 1 && (name.byte(1) == '#' || name.byte(1) == 'b') { 2 } else { 1 }
+    let root = name[..cut].clone()
+    let notes: Vec<str> = []
+    let classes: Vec<i64> = []
+    for t in tones(name[cut..].clone()) {
+        let note = spell(root, t.semis, t.letters)
+        classes.push(pc_of(note))
+        notes.push(note)
+    }
+    Chord { name: name.clone(), notes, classes }
+}
+
+/// SHAPE SHIFTER's chords up to a level: open triads, then every root, then sevenths.
+priv fn shapes_to(level: u64) -> Vec<str> {
+    let text = "C Am G Em D Dm E A F"
+    if level >= 1 { text.push(" Bb Eb F#m C#m Bm B Ab Gm Cm Fm Dsus4 Asus2") }
+    if level >= 2 { text.push(" G7 C7 D7 A7 E7 Cmaj7 Fmaj7 Am7 Dm7 Em7 Bbmaj7 F#m7") }
+    text.split(" ")
+}
+
+priv fn pitch_class(midi: f64) -> i64 { ((applogic.num.whole(midi) % 12) + 12) % 12 }
+
+// ---------------------------------------------------------------- what every round shares
+
+/// x1 for the first four in a row, then one more for each four, up to x4.
+pub fn multiplier(combo: i64) -> i64 { std.num.min(4, 1 + std.num.max(0, combo - 1) / 4) }
+
+/// A note heard. `t` is its place on POCKET's click track; `guess` says the pitch is only the judge's third look.
+@derive(Copy, std.Json)
+pub struct Heard {
+    midi: Option<f64> = .None
+    pluck_at: Option<f64> = .None
+    t: Option<f64> = .None
+    db: Option<f64> = .None
+    env: Option<f64> = .None
+    guess: bool = false
+}
+
+/// What the screen is told. Only the fields its `kind` has are filled in.
+@derive(Eq, std.Json)
+pub struct Verdict {
+    kind: str
+    at: f64
+    latency_ms: Option<f64> = .None
+    text: Option<str> = .None
+    played: Option<str> = .None
+    points: Option<i64> = .None
+    mult: Option<i64> = .None
+    reaction_ms: Option<i64> = .None
+    dt_ms: Option<f64> = .None
+    beat: Option<u64> = .None
+    index: Option<u64> = .None
+    seconds: Option<f64> = .None
+}
+
+priv fn verdict(kind: str, now: f64, ev: Heard) -> Verdict {
+    let latency: Option<f64> = match ev.pluck_at { .Some(p) => .Some(applogic.num.round_to(1000.0 * (now - p), 1)), .None => .None }
+    Verdict { kind: kind.clone(), at: applogic.num.round_to(now, 4), latency_ms: latency }
+}
+
+/// The clock, the score and the combo. `ends` is none until the round begins.
+pub struct Round {
+    seconds: f64
+    ends: Option<f64> = .None
+    over: bool = false
+    score: i64 = 0
+    combo: i64 = 0
+    best_combo: i64 = 0
+    hits: i64 = 0
+    misses: i64 = 0
+    wrong: i64 = 0
+}
+
+@derive(Copy)
+priv struct Won { points: i64, mult: i64 }
+
+priv fn hit(mut r: Round, points: i64) -> Won {
+    r.combo += 1
+    r.best_combo = std.num.max(r.best_combo, r.combo)
+    r.hits += 1
+    let mult = multiplier(r.combo)
+    r.score += points * mult
+    Won { points: points * mult, mult }
+}
+
+priv fn finish(mut r: Round, now: f64) -> Vec<Verdict> {
+    if r.over { return [] }
+    r.over = true
+    [verdict("over", now, Heard {})]
+}
+
+priv fn at_end(mut r: Round, now: f64) -> Vec<Verdict> {
+    if r.ends is .Some(e) && now >= e { finish(mut r, now) } else { [] }
+}
+
+/// Ends the round where it stands.
+pub fn Round.stop(mut r: Round, now: f64) { let _ = finish(mut r, now) }
+
+pub fn Round.left(r: Round, now: f64) -> f64 { match r.ends { .Some(e) => std.f64.max(0.0, e - now), .None => 0.0 } }
+
+priv fn percent(hits: i64, n: i64) -> i64 { if n == 0 { 0 } else { applogic.num.whole((100 * hits).to_f64() / n.to_f64()) } }
+
+/// The row every game shows.
+@derive(Eq, std.Json)
+pub struct Row { left: f64, seconds: f64, score: i64, combo: i64, mult: i64, hits: i64, misses: i64, wrong: i64 }
+
+priv fn row(r: Round, left: f64) -> Row {
+    Row {
+        left: applogic.num.round_to(left, 2), seconds: r.seconds, score: r.score, combo: r.combo, mult: multiplier(r.combo),
+        hits: r.hits, misses: r.misses, wrong: r.wrong,
+    }
+}
+
+@derive(Eq, std.Json)
+pub struct Result { score: i64, hits: i64, misses: i64, wrong: i64, best_combo: i64, accuracy: i64, seconds: f64 }
+
+priv fn result(r: Round, accuracy: i64) -> Result {
+    Result {
+        score: r.score, hits: r.hits, misses: r.misses, wrong: r.wrong, best_combo: r.best_combo, accuracy,
+        seconds: applogic.num.round_to(r.seconds, 1),
+    }
+}
+
+// ---------------------------------------------------------------- NOTE HUNT
+
+/// An open string, 1 the highest.
+@derive(std.Json)
+pub struct OpenString { n: u64, name: str, midi: i64 }
+
+priv struct Target { pc: i64, since: f64, limit: f64, string: Option<u64> }
+
+/// A note name to find before its timer runs out. With `strings` it must be played on the one named.
+pub struct Hunt { round: Round, strings: Vec<OpenString>, priv target: Option<Target> = .None, streak: i64 = 0, priv reactions: Vec<f64> = [] }
+
+pub fn Hunt.new(seconds: f64, move strings: Vec<OpenString>) -> Hunt { Hunt { round: Round { seconds }, strings } }
+
+priv fn hunt_next(mut h: Hunt, now: f64, random: u64) {
+    let limit = std.f64.max(2.0, 6.0 - 0.35 * h.streak.to_f64())
+    let last: i64 = match h.target { .Some(t) => t.pc, .None => -1 }
+    let n: u64 = if last < 0 { 12 } else { 11 }
+    let pc = (random % n).to_i64()
+    if last >= 0 && pc >= last { pc += 1 }
+    let string: Option<u64> = if h.strings.is_empty() { .None } else { .Some(random / n % h.strings.len()) }
+    h.target = .Some(Target { pc, since: now, limit, string })
+}
+
+pub fn Hunt.begin(mut h: Hunt, now: f64, random: u64) {
+    h.round.ends = .Some(now + h.round.seconds)
+    hunt_next(mut h, now, random)
+}
+
+pub fn Hunt.onset(mut h: Hunt, ev: Heard, now: f64, random: u64) -> Vec<Verdict> {
+    let .Some(midi) = ev.midi else { return [] }
+    let .Some(t) = h.target.clone() else { return [] }
+    let pluck = ev.pluck_at ?? now
+    let started = (h.round.ends ?? now) - h.round.seconds
+    if h.round.over || now < started || pluck < t.since { return [] } // too early for this target
+    let pc = pitch_class(midi)
+    let name = applogic.highway.note_name(pc)
+    let v = verdict("wrong", now, ev)
+    let there = match t.string {
+        .Some(s) => h.strings[s].midi <= applogic.num.whole(midi) && applogic.num.whole(midi) <= h.strings[s].midi + HUNT_FRETS,
+        .None => true,
+    }
+    if pc != t.pc || !there {
+        h.round.wrong += 1
+        h.round.combo = 0
+        let string = match t.string { .Some(s) => h.strings[s].name.clone(), .None => "" }
+        v.text = .Some(if pc == t.pc { "$name ISN'T ON THE $string STRING THERE" } else { "PLAYED $name" })
+        v.played = .Some(name)
+        return [v]
+    }
+    let left = std.f64.max(0.0, t.since + t.limit - pluck)
+    h.streak += 1
+    let won = hit(mut h.round, 100 + applogic.num.whole(100.0 * left / t.limit))
+    h.reactions.push(pluck - t.since)
+    v.kind = "hit"
+    v.text = .Some("Found $name")
+    v.played = .Some(name)
+    v.points = .Some(won.points)
+    v.mult = .Some(won.mult)
+    v.reaction_ms = .Some(applogic.num.whole(1000.0 * (pluck - t.since)))
+    hunt_next(mut h, now, random)
+    [v]
+}
+
+pub fn Hunt.tick(mut h: Hunt, now: f64, random: u64) -> Vec<Verdict> {
+    let out: Vec<Verdict> = []
+    if !h.round.over && h.target.clone() is .Some(t) && now >= t.since + t.limit && now < (h.round.ends ?? 0.0) {
+        h.round.misses += 1
+        h.streak = 0
+        h.round.combo = 0
+        let v = verdict("miss", now, Heard {})
+        v.text = .Some("Time: it was ${applogic.highway.note_name(t.pc)}")
+        out.push(v)
+        hunt_next(mut h, now, random)
+    }
+    out.append_move(at_end(mut h.round, now))
+    out
+}
+
+/// When to call `tick` next.
+pub fn Hunt.next_deadline(h: Hunt) -> Option<f64> {
+    if h.round.over { return .None }
+    match h.target { .Some(t) => .Some(std.f64.min(h.round.ends ?? 0.0, t.since + t.limit)), .None => h.round.ends }
+}
+
+@derive(Eq, std.Json)
+pub struct HuntView { text: str, alt: str, sub: str, limit: f64, left: f64, streak: i64 }
+
+/// The target shown, or none before the round begins.
+pub fn Hunt.view(h: Hunt, now: f64) -> Option<HuntView> {
+    let .Some(t) = h.target.clone() else { return .None }
+    .Some(HuntView {
+        text: applogic.highway.note_name(t.pc), alt: other_name(t.pc),
+        sub: match t.string { .Some(s) => "On string ${h.strings[s].n} (${h.strings[s].name})", .None => "Anywhere on the neck" },
+        limit: applogic.num.round_to(t.limit, 2), left: applogic.num.round_to(std.f64.max(0.0, t.since + t.limit - now), 2),
+        streak: h.streak,
+    })
+}
+
+pub fn Hunt.row(h: Hunt, now: f64) -> Row { row(h.round, h.round.left(now)) }
+
+pub fn Hunt.result(h: Hunt) -> Result { result(h.round, percent(h.round.hits, h.round.hits + h.round.misses + h.round.wrong)) }
+
+/// The median time to find a note.
+pub fn Hunt.reaction_ms(h: Hunt) -> Option<i64> {
+    match median(h.reactions) { .Some(x) => .Some(applogic.num.whole(1000.0 * x)), .None => .None }
+}
+
+priv fn median(xs: Vec<f64>) -> Option<f64> {
+    if xs.is_empty() { return .None }
+    let sorted = xs.clone()
+    sorted.sort_by { a, b => applogic.num.by_value(a, b) }
+    .Some(sorted[sorted.len() / 2])
+}
+
+// ---------------------------------------------------------------- POCKET
+
+/// A click at `t` on the track. `n` counts the scored beats from 1 and is 0 in the count-in.
+@derive(Copy, Eq, std.Json)
+pub struct Beat { t: f64, bpm: i64, n: u64, count: bool }
+
+/// Four clicks of count-in at 80 BPM, then `seconds` of beats, 6 BPM faster every 8, up to 150.
+pub fn beat_plan(seconds: f64) -> Vec<Beat> {
+    let out: Vec<Beat> = []
+    let t = 0.5
+    for _ in 0..4 {
+        out.push(Beat { t: applogic.num.round_to(t, 6), bpm: 80, n: 0, count: true })
+        t += 60.0 / 80.0
+    }
+    let from = t
+    let n: u64 = 0
+    while t - from < seconds {
+        let bpm = std.num.min(150, 80 + 6 * (n / 8).to_i64())
+        n += 1
+        out.push(Beat { t: applogic.num.round_to(t, 6), bpm, n, count: false })
+        t += 60.0 / bpm.to_f64()
+    }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum Taken { Open, Counted, Tight, Ok, Missed }
+
+@derive(Copy)
+priv struct Stroke { t: f64, db: Option<f64> }
+
+/// The time now, and where the click track is (none until it plays).
+@derive(Copy, std.Json)
+pub struct Clock { mono: f64, pos: Option<f64> = .None }
+
+/// Every click is a beat to play on. `sync` is the player's learned offset in seconds, taken off every onset.
+pub struct Pocket {
+    round: Round
+    sync: f64
+    beats: Vec<Beat>
+    extra: i64 = 0
+    priv done: Vec<Taken>
+    priv next_open: u64 = 0
+    priv offs: Vec<f64> = []
+    priv prev: Option<Stroke> = .None
+}
+
+pub fn Pocket.new(seconds: f64, sync: f64) -> Pocket {
+    let beats = beat_plan(seconds)
+    let done = Vec.filled<Taken>(beats.len(), .Open)
+    Pocket { round: Round { seconds }, sync, beats, done }
+}
+
+pub fn Pocket.begin(mut p: Pocket, now: f64) { p.round.ends = .Some(now + p.round.seconds) }
+
+priv fn nearest(p: Pocket, t: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let far = 0.0
+    let from = if p.next_open > 2 { p.next_open - 2 } else { 0 }
+    for k in from..p.beats.len() {
+        let d = (p.beats[k].t - t).abs()
+        if best.is_none() || d < far {
+            best = .Some(k)
+            far = d
+        } else if p.beats[k].t > t { break }
+    }
+    best
+}
+
+priv fn first_scored(p: Pocket) -> f64 {
+    for b in p.beats { if !b.count { return b.t } }
+    0.0
+}
+
+/// The last string ringing on: soon after the stroke before and quieter.
+priv fn rings(prev: Option<Stroke>, t: f64, db: Option<f64>) -> bool {
+    let .Some(p) = prev else { return false }
+    let .Some(before) = p.db else { return false }
+    let .Some(now) = db else { return false }
+    t - p.t < RING_S && now <= before - RING_DB
+}
+
+priv fn offset_words(dt: f64) -> str {
+    let ms = applogic.num.whole(1000.0 * dt)
+    if ms == 0 { "on the beat" } else if ms > 0 { "$ms ms late" } else { "${-ms} ms early" }
+}
+
+pub fn Pocket.onset(mut p: Pocket, ev: Heard, now: f64) -> Vec<Verdict> {
+    let .Some(at) = ev.t else { return [] }
+    if p.round.over { return [] }
+    if ev.db is .Some(db) && db < MIN_DB { return [] }
+    let t = at - p.sync
+    let prev = p.prev
+    p.prev = .Some(Stroke { t, db: ev.db })
+    let .Some(k) = nearest(p, t) else { return [] }
+    let b = p.beats[k]
+    let dt = t - b.t
+    let v = verdict("off", now, ev)
+    v.dt_ms = .Some(applogic.num.round_to(1000.0 * dt, 1))
+    if dt.abs() > OK_S {
+        if b.count || t < first_scored(p) - OK_S || (ev.env ?? OFF_ENV) < OFF_ENV || rings(prev, t, ev.db) { return [] }
+        p.extra += 1
+        p.round.combo = 0
+        v.text = .Some("Off, ${offset_words(dt)}")
+        return [v]
+    }
+    if !(p.done[k] is .Open) { return [] } // a strum's tail or a double pick
+    if b.count {
+        p.done[k] = .Counted
+        return []
+    }
+    let tight = dt.abs() <= TIGHT_S
+    p.done[k] = if tight { .Tight } else { .Ok }
+    p.offs.push(dt)
+    let won = hit(mut p.round, if tight { 300 } else { 100 })
+    v.kind = if tight { "tight" } else { "ok" }
+    v.text = .Some("${if tight { "Tight" } else { "OK" }} ${offset_words(dt)}")
+    v.points = .Some(won.points)
+    v.mult = .Some(won.mult)
+    v.beat = .Some(b.n)
+    [v]
+}
+
+/// Every open beat whose window closed by click-track time `decided` is a miss. The last one ends the round.
+pub fn Pocket.advance(mut p: Pocket, decided: f64, now: f64) -> Vec<Verdict> {
+    let out: Vec<Verdict> = []
+    while p.next_open < p.beats.len() && p.beats[p.next_open].t + OK_S < decided - p.sync {
+        let k = p.next_open
+        if p.done[k] is .Open {
+            if p.beats[k].count {
+                p.done[k] = .Counted
+            } else {
+                p.done[k] = .Missed
+                p.round.misses += 1
+                p.round.combo = 0
+                let v = verdict("miss", now, Heard {})
+                v.text = .Some("Missed a beat")
+                v.beat = .Some(p.beats[k].n)
+                out.push(v)
+            }
+        }
+        p.next_open += 1
+    }
+    if p.next_open >= p.beats.len() { out.append_move(finish(mut p.round, now)) }
+    out
+}
+
+pub fn Pocket.tick(mut p: Pocket, clock: Clock, now: f64) -> Vec<Verdict> {
+    if p.round.over { return [] }
+    match clock.pos { .Some(pos) => p.advance(pos - CLOSE_S, now), .None => [] }
+}
+
+/// When to call `tick` next: the next beat's miss.
+pub fn Pocket.next_deadline(p: Pocket, clock: Clock) -> Option<f64> {
+    if p.round.over || p.next_open >= p.beats.len() { return .None }
+    let .Some(pos) = clock.pos else { return .Some(clock.mono + 0.1) }
+    let due = p.beats[p.next_open].t + OK_S + p.sync + CLOSE_S
+    .Some(clock.mono + std.f64.max(0.0, due - pos) + 0.005)
+}
+
+@derive(Eq, std.Json)
+pub struct PocketView { text: str, sub: str, beat: u64, of: u64, bar: i64, count: bool, tight: u64, sync_ms: f64 }
+
+priv fn scored(p: Pocket) -> u64 {
+    let n: u64 = 0
+    for b in p.beats { if !b.count { n += 1 } }
+    n
+}
+
+priv fn tight(p: Pocket) -> u64 {
+    let n: u64 = 0
+    for d in p.done { if d is .Tight { n += 1 } }
+    n
+}
+
+pub fn Pocket.view(p: Pocket, clock: Clock) -> PocketView {
+    let pos = clock.pos ?? -1.0
+    let k: u64 = 0
+    for i in 0..p.beats.len() { if !(p.beats[i].t > pos) { k = i } else { break } }
+    let b = p.beats[k]
+    PocketView {
+        text: "${b.bpm}", sub: if b.count { "COUNT-IN · LISTEN" } else { "BPM" }, beat: b.n, of: scored(p),
+        bar: if b.n > 0 { ((b.n - 1) % 4).to_i64() } else { -1 }, count: b.count, tight: tight(p),
+        sync_ms: applogic.num.round_to(1000.0 * p.sync, 1),
+    }
+}
+
+pub fn Pocket.row(p: Pocket, clock: Clock) -> Row {
+    row(p.round, if p.round.over { 0.0 } else { std.f64.max(0.0, p.beats[p.beats.len() - 1].t - (clock.pos ?? 0.0)) })
+}
+
+pub fn Pocket.result(p: Pocket) -> Result { result(p.round, percent(p.round.hits, scored(p).to_i64())) }
+
+/// How steady the round was: the median offset and its spread, and the fastest beat played.
+@derive(Eq, std.Json)
+pub struct Steadiness {
+    beats: u64
+    tight: u64
+    extra: i64
+    median_ms: Option<f64> = .None
+    spread_ms: Option<f64> = .None
+    top_bpm: Option<i64> = .None
+}
+
+pub fn Pocket.steadiness(p: Pocket) -> Steadiness {
+    let s = Steadiness { beats: scored(p), tight: tight(p), extra: p.extra }
+    if median(p.offs) is .Some(m) { s.median_ms = .Some(applogic.num.round_to(1000.0 * m, 1)) }
+    if p.offs.len() > 1 {
+        let n = p.offs.len().to_f64()
+        let sorted = p.offs.clone()
+        sorted.sort_by { a, b => applogic.num.by_value(a, b) }
+        let mean = applogic.num.sum(sorted) / n
+        let squares: Vec<f64> = []
+        for x in sorted { squares.push((x - mean) * (x - mean)) }
+        s.spread_ms = .Some(applogic.num.round_to(1000.0 * (applogic.num.sum(squares) / (n - 1.0)).sqrt(), 1))
+    }
+    for k in 0..p.beats.len() {
+        if p.done[k] is .Tight | .Ok { s.top_bpm = .Some(std.num.max(s.top_bpm ?? 0, p.beats[k].bpm)) }
+    }
+    s
+}
+
+/// This round's median offset on top of the sync it ran with, or none with fewer than eight beats.
+pub fn Pocket.sync_sample(p: Pocket) -> Option<f64> {
+    if p.offs.len() < 8 { return .None }
+    .Some((median(p.offs) ?? 0.0) + p.sync)
+}
+
+/// Keeps a round's sync, at most 80 ms either way, with the two before it. The sync is their median.
+pub fn add_sync(mut kept: Vec<f64>, value: f64) {
+    kept.push(applogic.num.round_to(std.f64.max(-0.080, std.f64.min(0.080, value)), 4))
+    while kept.len() > 3 { kept = kept.slice(1, kept.len()) }
+}
+
+pub fn sync_of(kept: Vec<f64>) -> f64 { median(kept) ?? 0.0 }
+
+// ---------------------------------------------------------------- SHAPE SHIFTER
+
+/// A chord's notes in order, one onset each, in any octave.
+pub struct Shapes {
+    round: Round
+    completed: u64 = 0
+    priv shape: Option<Chord> = .None
+    priv got: u64 = 0
+    priv since: f64 = 0.0
+    priv last_pc: i64 = -1
+    priv level: u64 = 0
+}
+
+pub fn Shapes.new(seconds: f64) -> Shapes { Shapes { round: Round { seconds } } }
+
+priv fn shapes_next(mut s: Shapes, now: f64, random: u64) {
+    s.level = std.num.min(2, s.completed / SHAPES_PER_LEVEL)
+    let last = match s.shape { .Some(c) => c.name.clone(), .None => "" }
+    let pool: Vec<str> = []
+    for c in shapes_to(s.level) { if c != last { pool.push(c.clone()) } }
+    s.shape = .Some(chord(pool[random % pool.len()]))
+    s.got = 0
+    s.since = now
+    s.last_pc = -1
+}
+
+pub fn Shapes.begin(mut s: Shapes, now: f64, random: u64) {
+    s.round.ends = .Some(now + s.round.seconds)
+    shapes_next(mut s, now, random)
+}
+
+pub fn Shapes.onset(mut s: Shapes, ev: Heard, now: f64, random: u64) -> Vec<Verdict> {
+    let .Some(midi) = ev.midi else { return [] }
+    let .Some(c) = s.shape.clone() else { return [] }
+    let pluck = ev.pluck_at ?? now
+    if s.round.over || pluck < s.since { return [] }
+    let pc = pitch_class(midi)
+    if pc != c.classes[s.got] {
+        if pc == s.last_pc || ev.guess { return [] }
+        for k in 0..s.got { if c.classes[k] == pc { return [] } } // a note already played, ringing on
+        s.round.wrong += 1
+        s.round.combo = 0
+        let v = verdict("wrong", now, ev)
+        let name = applogic.highway.note_name(pc)
+        v.text = .Some("Played $name, wanted ${c.notes[s.got]}")
+        v.played = .Some(name)
+        return [v]
+    }
+    s.got += 1
+    s.last_pc = pc
+    if s.got < c.classes.len() {
+        let v = verdict("note", now, ev)
+        v.text = .Some(c.notes[s.got - 1].clone())
+        v.index = .Some(s.got - 1)
+        return [v]
+    }
+    let took = pluck - s.since
+    let won = hit(mut s.round, 50 * c.classes.len().to_i64() + std.num.max(0, applogic.num.whole(100.0 - 10.0 * took)))
+    s.completed += 1
+    let v = verdict("shape", now, ev)
+    v.text = .Some(c.name.clone())
+    v.points = .Some(won.points)
+    v.mult = .Some(won.mult)
+    v.seconds = .Some(applogic.num.round_to(took, 2))
+    shapes_next(mut s, now, random)
+    [v]
+}
+
+pub fn Shapes.tick(mut s: Shapes, now: f64) -> Vec<Verdict> { at_end(mut s.round, now) }
+
+pub fn Shapes.next_deadline(s: Shapes) -> Option<f64> { if s.round.over { .None } else { s.round.ends } }
+
+/// The chord shown: its notes, how many are played, the chords done and the level from 1.
+@derive(Eq, std.Json)
+pub struct ShapesView { text: str, notes: Vec<str>, got: u64, sub: str, completed: u64, level: u64 }
+
+pub fn Shapes.view(s: Shapes) -> Option<ShapesView> {
+    let .Some(c) = s.shape.clone() else { return .None }
+    .Some(ShapesView {
+        text: c.name.clone(), notes: c.notes.clone(), got: s.got, sub: std.text.join(c.notes, "  "), completed: s.completed,
+        level: s.level + 1,
+    })
+}
+
+pub fn Shapes.row(s: Shapes, now: f64) -> Row { row(s.round, s.round.left(now)) }
+
+pub fn Shapes.result(s: Shapes) -> Result { result(s.round, percent(s.round.hits, s.round.hits + s.round.wrong)) }

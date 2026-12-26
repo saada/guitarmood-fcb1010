@@ -1,0 +1,7 @@
+/// LEARN's screens on the kit: Practice, live scoring on the highway, a pass's result, today's plan and "Done for today".
+Package {
+    name: "screens.learn"
+    entry: "screens.learn.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "applogic" }, Dep { name: "learning" }, Dep { name: "live_levels" }, Dep { name: "screens.highway", caps: [.Fs, .Env, .Stdio, .Clock] }, Dep { name: "screens.pages", caps: [.Fs, .Env, .Stdio], allow_ffi: true }, Dep { name: "ui", allow_ffi: true }]
+}

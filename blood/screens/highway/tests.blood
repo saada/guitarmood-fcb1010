@@ -1,0 +1,138 @@
+/// What the two highways promise, on a made-up riff, without a window.
+namespace screens.highway
+
+priv fn listed(s: str) -> str { s[0..s.len() - 1].clone() }
+
+/// Three-note chords every second and a run on string 3 between them, all played well.
+priv fn riff(skin: drawing.Skin) -> State fails { std.json.Bad } {
+    let notes = ""
+    let chords = ""
+    let played = ""
+    for i in 0..40u64 {
+        for k in 5..8u64 {
+            notes.push("{\"id\":\"$i.$k\",\"t\":$i.0,\"d\":0.4,\"s\":$k,\"f\":7,\"tech\":\"\",\"req\":true,\"rep\":false,\"room\":1.0},")
+            played.push("{\"id\":\"$i.$k\",\"t\":$i.0,\"verdict\":\"hit\",\"dt\":-9},")
+        }
+        chords.push("{\"t\":$i.0,\"lo\":5,\"hi\":7,\"n\":3,\"req\":true,\"name\":\"B5\",\"fresh\":true,\"onBar\":true,\"clear\":2.0},")
+        for k in 1..8u64 {
+            notes.push("{\"id\":\"$i-$k\",\"t\":$i.${k * 125},\"d\":0.1,\"s\":3,\"f\":12,\"tech\":\"h\",\"req\":true,\"rep\":false,\"room\":0.125},")
+            played.push("{\"id\":\"$i-$k\",\"t\":$i.${k * 125},\"verdict\":\"hit\",\"dt\":4},")
+        }
+    }
+    let demo = std.json.Value.parse("{\"view\":{\"from\":0.0,\"to\":40.0,\"strings\":7,\"dense\":0.125,\"notes\":[${listed(notes)}],\"chords\":[${listed(chords)}],\"hands\":[{\"t0\":0.0,\"t1\":9.0,\"lo\":5,\"hi\":9},{\"t0\":10.0,\"t1\":40.0,\"lo\":10,\"hi\":15}],\"barLines\":[{\"t\":8.0,\"n\":5},{\"t\":10.0,\"n\":6}],\"barStarts\":[0.0,2.0,4.0],\"beats\":[0.5,1.0,1.5],\"names\":[\"e\",\"B\",\"G\",\"D\",\"A\",\"E\",\"B\"],\"guessed\":true,\"level\":5,\"required\":216,\"ghosts\":0},\"played\":[${listed(played)}]}")?
+    let view = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
+    let hits = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
+    let s = State.new(view, hits, 1200.0, 700.0)
+    s.skin = skin
+    let one = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
+    s.lights = kit.Lights { warm: one, hot: one, fire: one }
+    s
+}
+
+priv fn drawn(s: State) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(4096, s.w.to_f32(), s.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => if s.skin == .Forge { draw_forge(s, mut v, true) } else { draw_today(s, mut v) } }
+    w
+}
+
+test "nothing is drawn over a chord as it's struck, a little early or late" {
+    let s = riff(.Forge)?
+    // the chord at 10 s is played 10 ms before its time
+    for i in 0..s.played.len() { if s.played[i].t == 10.0 { s.played[i].t = 9.99 } }
+    for ms in [-8i64, -4, 0, 10, 40] {
+        s.update(.SongAt { t: 10.0 + ms.to_f64() / 1000.0 })
+        assert s.marks[drawing.first_from(s.view.gems, 9.9999)] == .Hit
+        let w = drawn(s)
+        let f = drawing.Forge.new(s.w, s.h, s.view.song, s.zoom)
+        let over = w.slab.shown.id.len()
+        for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == ui.key("forge").child("plates").child("in") { over = i } }
+        assert over < w.slab.shown.id.len()
+        let bars: u64 = 0
+        for p in w.slab.v.decl.paints {
+            let middle = p.mark.at.x.to_f64() + p.mark.at.w.to_f64() / 2.0
+            if p.node.to_u64() >= over && (middle - f.hit_x).abs() < 30.0 && p.mark.at.y.to_f64() > f.y(4.5, 1.0) && p.mark.at.y.to_f64() < f.top + f.high { bars += 1 }
+        }
+        assert bars == 0
+    }
+}
+
+test "words and buttons are clear of the edges, in both looks and at every size" {
+    let sizes: [(f64, f64); 7] = [(420.0, 800.0), (600.0, 800.0), (700.0, 800.0), (1200.0, 700.0), (900.0, 560.0), (1920.0, 1080.0), (2560.0, 1440.0)]
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let found: Vec<str> = []
+    for skin in skins { for z in sizes { for t in [3.0f64, 7.9, 9.4] {
+        let s = riff(skin)?
+        s.w = z.0
+        s.h = z.1
+        s.update(.SongAt { t: t })
+        let w = drawn(s)
+        for f in kit.faults(w, z.0, z.1, .Some(s.road())) { found.push("${z.0.to_i64()} at ${(t * 10.0).to_i64()}: $f") }
+        s.update(.More)
+        s.wait = true
+        s.waiting = "5 on B"
+        for f in kit.faults(drawn(s), z.0, z.1, .Some(s.road())) { found.push("${z.0.to_i64()}, more, at ${(t * 10.0).to_i64()}: $f") }
+    } } }
+    assert std.text.join(found, "\n") == ""
+}
+
+test "More, opened in a narrow window, leaves the notes at the line in sight" {
+    for skin in [drawing.Skin.Plain, .Forge] { for wide in [420.0f64, 600.0] {
+        let s = riff(skin)?
+        s.w = wide
+        s.h = 700.0
+        s.update(.SongAt { t: 6.0 })
+        s.update(.More)
+        let w = drawn(s)
+        let d = w.slab.v.decl
+        let seen = false
+        for i in 0..d.len() {
+            if d.parent[i] == ui.NO_NODE { continue }
+            let up = d.parent[i].to_u64()
+            if d.parent[up] == ui.NO_NODE || d.id[i] != d.id[up].child("in") || d.id[up] != d.id[d.parent[up].to_u64()].child("opened") { continue }
+            let r = w.slab.shown.presented[i]
+            seen = true
+            assert r.w > 100.0 && r.x.to_f64() > wide * 0.4 && (r.x + r.w).to_f64() <= wide
+        }
+        assert seen
+    } }
+}
+
+test "a busy forge stays cheap: lights are pictures, and tails are its only triangles" {
+    let s = riff(.Forge)?
+    s.update(.SongAt { t: 9.13 })
+    let w = drawn(s)
+    let d = w.slab.v.decl
+    assert d.images.len() > 0 && d.images.len() <= 16
+    assert d.tris.len() <= 60
+    assert d.strokes.len() <= 80
+    assert d.paints.len() <= 260
+    // the embers are at most a tenth of what a dense passage draws without them
+    s.streak = 60
+    for k in 0..20u64 {
+        s.now = k.to_f64() * 0.37
+        let e = drawn(s).slab.v.decl
+        let at = std.u64.MAX
+        for i in 1..e.len() { if e.id[i] == e.id[e.parent[i].to_u64()].child("embers") { at = i } }
+        let embers = 0u64
+        for p in e.paints { if at < e.len() && p.node.to_u64() > at && p.node.to_u64() < e.end[at].to_u64() { embers += 1 } }
+        assert embers > 0 && 10 * embers <= e.paints.len() - embers + e.paint_texts.len() + e.strokes.len() + e.images.len()
+    }
+}
+
+test "a chip over a button is found, and a panel that opened over it is not" {
+    let look = drawing.Theme.new(.Plain, 400.0, 300.0)
+    for face in [false, true] {
+        let w = ui.Scene.open<Msg>(64, 400.0, 300.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(face, mut sh, ui.OutlineText {}) { face, mut v =>
+            v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                kit.place(mut v, "under", kit.at(20.0, 100.0, 120.0, 60.0), false) { mut v => kit.button(mut v, look, "b", "Under", kit.Btn {}, .Tab) }
+                let st = v.style(ui.Style { bg: if face { .Some(kit.color(look.c.lighter)) } else { .None } })
+                kit.place(mut v, "over", kit.at(10.0, 80.0, 300.0, 120.0), false) { mut v => v.stack("face", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => let _ = kit.chip(mut v, look, "Level 5", 10.0, 45.0, look.c.light, false) } }
+            }
+        }
+        let found = [c.why.clone() for c in kit.cuts(w, 400.0, 300.0)]
+        assert found.len() == (if face { 0u64 } else { 1u64 })
+    }
+}

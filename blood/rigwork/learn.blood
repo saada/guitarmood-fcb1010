@@ -1,0 +1,84 @@
+/// LEARN's first page (learn_home): today's plan, the Sections, and each song's next step. And the record's parts.
+namespace rigwork
+
+/// A Section on the page. `clean` is its best clean speed, in percent.
+@derive(std.Json)
+pub struct Row { id: str, name: str, song: str = "", clean: Option<i64> = .None }
+
+/// `songs` and `next` are the pipeline board's own (`filming.board.snapshot`).
+@derive(std.Json)
+pub struct Learn {
+    plan: learning.today.Status
+    now: f64
+    sections: Vec<Row> = []
+    current: str = ""
+    week_minutes: f64 = 0.0
+    error: str = ""
+}
+
+priv fn learn(p: Place, n: Now) -> str needs { std.sys.Fs } fails { No } {
+    let at = p.section()
+    let day = n.local[0..10].clone()
+    let paths = filming.board.Paths { records: p.records(), shorts: std.path.parent(at) ?? "" }
+    let lib = filming.board.library(paths)
+    let all = learning.today.passes(at)
+    let played: Vec<filming.pipeline.Pass> = []
+    for x in all { played.push(filming.pipeline.Pass { section: x.section.clone(), part: if x.loop_bars.is_some() { .Some("loop") } else { .None }, current: x.current, clean: x.clean, speed: x.speed, score: x.score ?? 0.0 }) }
+    let kept: Vec<str> = []
+    for t in filming.board.takes(paths) { if t.take.kept || t.take.youtube.is_some() { kept.push(t.record.clone()) } }
+    try {
+        let hints = std.json.decode<learning.plan.Hints>(filming.py.dumps(filming.board.hints(lib, played, kept)))?
+        let plan = learning.today.status(at, day, n.seconds(), hints, .None)?
+        let sums = learning.progress.summary(all, learning.days.of_iso(day)?)?
+        let rows: Vec<Row> = []
+        for s in learning.sections.library(at) {
+            let id = s.id.clone() ?? ""
+            let clean: Option<i64> = .None
+            for x in sums.sections { if x.id == id && x.best_clean is .Some(b) { clean = .Some(drawn(b.speed)) } }
+            rows.push(Row { id, name: s.name.clone(), song: learning.files.stem(s.record), clean })
+        }
+        // one that's done or running holds the pipeline's plan too, so a song leads back to it
+        let mine = filming.pipeline.Plan { main: plan.plan.main.clone() ?? "", state: plan.state.clone() }
+        let board = filming.board.snapshot(paths, [], played, mine, true)
+        let page = Learn { plan: move plan, now: n.seconds(), sections: rows, current: learning.sections.current_id(at) ?? "", week_minutes: sums.totals.week_minutes }
+        "{\"page\": ${std.json.encode(page)}, \"board\": ${filming.py.dumps(board)}}"
+    } catch { _ => fail No { why: "the practice log can't be read" } }
+}
+
+priv fn drawn(speed: f64) -> i64 { learning.num.round_int(speed * 100.0) }
+
+@derive(std.Json, Eq)
+pub struct Fader { part: str, label: str, level: i64 }
+@derive(std.Json)
+pub struct Mix { ok: bool, on: bool, why: str = "", custom: bool = false, parts: Vec<Fader> = [] }
+
+/// practice.py `mix_brief`.
+priv fn mix_of(p: Place, state: learning.json.Value, s: learning.sections.Section) -> Mix needs { std.sys.Fs } {
+    let ok = s.backing_record.is_some()
+    for x in ["guitar", "drums", "vocals"] { if !learning.files.is_file("${p.records()}/stems/${learning.files.stem(s.record)}/$x.flac") { ok = false } }
+    let l = learning.practice_state.mix_levels(state, s)
+    let bare = state.clone()
+    bare.set("mixes", learning.json.dict())
+    let made = learning.practice_state.mix_levels(bare, s)
+    let heard = learning.practice_state.hearing(state) == "backing"
+    Mix {
+        ok, on: ok && heard, why: if ok && heard { "" } else if ok { "Hear the Backing to mix the parts" } else { "The mixer needs the song's Backing and stems (Studio makes them)" }
+        custom: l.guitar != made.guitar || l.drums != made.drums || l.bass != made.bass || l.vocals != made.vocals
+        parts: [Fader { part: "guitar", label: "Guitar", level: l.guitar }, Fader { part: "drums", label: "Drums", level: l.drums }, Fader { part: "bass", label: "Bass and keys", level: l.bass }, Fader { part: "vocals", label: "Vocals", level: l.vocals }]
+    }
+}
+
+priv fn mix(p: Place, args: Vec<str>) -> str needs { std.sys.Fs } fails { No } {
+    let at = p.section()
+    let s = learning.sections.load(at) catch { _ => return std.json.encode(Mix { ok: false, on: false, why: "Pick a Section to practice first" }) }
+    let state = learning.practice_state.load(at)
+    if !args.is_empty() {
+        if args[0] == "reset" { learning.practice_state.forget(mut state, "mixes", s.key()) } else {
+            if args.len() < 2 || !["guitar", "drums", "bass", "vocals"].any({ x => x == args[0] }) { fail No { why: "which part?" } }
+            let level = std.num.parse_i64(args[1]) catch { _ => fail No { why: "${args[1]} isn't a level" } }
+            learning.practice_state.set_mix(mut state, s, args[0], std.num.clamp(level, 0, 100))
+        }
+        learning.practice_state.save(at, state) catch { std.sys.IoError { path, kind } => fail No { why: "$path: $kind" } }
+    }
+    std.json.encode(mix_of(p, state, s))
+}

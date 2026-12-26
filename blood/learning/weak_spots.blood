@@ -1,0 +1,289 @@
+/// Weak spots: the bars of a Section the owner keeps missing, across passes. A port of the folding in
+/// `weak_spots.py`, whose module doc says how passes are weighted and why bars rank by misses.
+/// `notes_files` reads and writes the passes.
+namespace learning.weak_spots
+
+pub const MIN_PASSES: u64 = 4
+const MIN_PITCH_OK: f64 = 0.5
+const RECENT: u64 = 16
+const HALF_LIFE: f64 = 8.0
+const MARK_MISS: f64 = 0.5
+const CLUSTER: f64 = 0.020
+const TOL_MS: f64 = 60.0
+const WRONG_PITCH_HIT: f64 = 0.25
+const TIMING_WEIGHT: f64 = 0.30
+const CLEAN_HIT: f64 = 0.93
+const CLEAN_WITHIN: f64 = 0.75
+const CLEAN_MS: f64 = 25.0
+const DRILL_BARS: i64 = 2
+const DRILL_BACKOFF: f64 = 0.10
+const DRILL_START: f64 = 0.5
+
+/// The Section's bars and beats now. No `starts` means each pass's own bar numbers count.
+pub struct Bars { starts: Vec<f64> = [], end: Option<f64> = .None, beats: Vec<f64> = [] }
+
+@derive(Copy)
+pub struct NoteSpot {
+    t: f64
+    bar: Option<i64>
+    passes: u64
+    beat: Option<f64>
+    miss: f64
+    trouble: f64
+    abs_ms: Option<f64>
+    wrong: Option<f64>
+}
+
+@derive(Copy)
+pub struct BarSpot {
+    bar: i64
+    notes: u64
+    passes: u64
+    ready: bool
+    miss: f64
+    abs_ms: Option<f64>
+    wrong: Option<f64>
+    trouble: f64
+}
+
+pub struct Skipped { pass: str, why: str }
+
+pub struct Spots { passes: u64, skipped: Vec<Skipped>, bars: Vec<BarSpot>, notes: Vec<NoteSpot> }
+
+/// Which bars to loop and how fast.
+@derive(Copy, std.Json)
+pub struct Drill { first: i64, last: i64, speed: f64, clean_at: Option<f64>, played_at: Option<f64> }
+
+/// The bar, from 0, holding song time `t`, or none outside them.
+pub fn bar_of(t: f64, starts: Vec<f64>, end: Option<f64>) -> Option<i64> {
+    if starts.is_empty() || t < starts[0] - 0.05 { return .None }
+    if end is .Some(e) && t > e + 0.05 { return .None }
+    let k: u64 = 0
+    while k + 1 < starts.len() && starts[k + 1] <= t { k += 1 }
+    .Some(k.to_i64())
+}
+
+/// Where `t` falls in its bar, in beats from 1: 1.5 is halfway between beats 1 and 2.
+pub fn beat_of(t: f64, beats: Vec<f64>, bar_start: f64) -> Option<f64> {
+    let bs: Vec<f64> = []
+    for b in beats { if b >= bar_start - 0.03 { bs.push(b) } }
+    if bs.len() < 2 || t < bs[0] - 0.05 { return .None }
+    let k: u64 = 0
+    while k + 1 < bs.len() && bs[k + 1] <= t { k += 1 }
+    let span = if k + 1 < bs.len() { bs[k + 1] - bs[k] } else { bs[k] - bs[k - 1] }
+    .Some(learning.num.round_to((1 + k).to_f64() + std.f64.max(0.0, t - bs[k]) / span, 2))
+}
+
+/// Why a pass doesn't count, or none when it does.
+pub fn unusable(r: learning.pass_marks.Record) -> Option<str> {
+    if r.t.is_empty() { return .Some("no notes") }
+    if r.pitch_ok is .Some(p) && p < MIN_PITCH_OK {
+        return .Some("aligned a note off (pitch ${learning.num.round_int(100.0 * p)} %)")
+    }
+    .None
+}
+
+/// A note's share of the score: 0 for a miss, 0.70 to 1.00 by timing, a quarter of that on a wrong pitch.
+pub fn credit(ms: Option<f64>, ok: Option<bool>) -> f64 {
+    let .Some(late) = ms else { return 0.0 }
+    let tight = std.f64.max(0.0, 1.0 - late.abs() / TOL_MS)
+    (if ok == .Some(false) { WRONG_PITCH_HIT } else { 1.0 }) * (1.0 - TIMING_WEIGHT + TIMING_WEIGHT * tight)
+}
+
+/// The first time of each expected note across passes: times within 20 ms of the one before are one note.
+priv fn cluster_starts(records: Vec<learning.pass_marks.Record>, used: Vec<u64>) -> Vec<f64> {
+    let times: Vec<f64> = []
+    for i in used { for t in records[i].t { times.push(t) } }
+    times.sort_by { a, b => learning.num.compare(a, b) }
+    let out: Vec<f64> = []
+    for i in 0..times.len() { if i == 0 || times[i] - times[i - 1] > CLUSTER { out.push(times[i]) } }
+    out
+}
+
+priv fn bar_at(r: learning.pass_marks.Record, k: u64, now: Bars) -> Option<i64> {
+    if !now.starts.is_empty() { return bar_of(r.t[k], now.starts, now.end) }
+    if k < r.bar.len() { r.bar[k] } else { .None }
+}
+
+/// One expected note while passes are folded into it.
+priv struct Fold {
+    times: Vec<f64> = []
+    bar: Option<i64> = .None
+    passes: u64 = 0
+    weight: f64 = 0.0
+    miss: f64 = 0.0
+    credit: f64 = 0.0
+    hit_weight: f64 = 0.0
+    late: f64 = 0.0
+    wrong: f64 = 0.0
+}
+
+priv fn fold(mut n: Fold, t: f64, bar: Option<i64>, ms: Option<f64>, ok: Option<bool>, half_life: Option<f64>) {
+    let w = if half_life is .Some(h) { std.f64.pow(0.5, n.passes.to_f64() / h) } else { 1.0 }
+    n.times.push(t)
+    if n.bar.is_none() { n.bar = bar }
+    n.weight += w
+    n.passes += 1
+    n.credit += w * credit(ms, ok)
+    if ms is .Some(late) {
+        n.hit_weight += w
+        n.late += w * late.abs()
+        if ok == .Some(false) { n.wrong += w }
+    } else {
+        n.miss += w
+    }
+}
+
+priv fn spot(n: Fold, now: Bars) -> NoteSpot {
+    let t = learning.num.sorted(n.times)[n.times.len() / 2]
+    let beat: Option<f64> = .None
+    if n.bar is .Some(b) && !now.beats.is_empty() && !now.starts.is_empty() {
+        beat = beat_of(t, now.beats, now.starts[b.to_u64()])
+    }
+    let hit = n.hit_weight > 0.0
+    NoteSpot {
+        t: learning.num.round_to(t, 3), bar: n.bar, passes: n.passes, beat
+        miss: learning.num.round_to(n.miss / n.weight, 3)
+        trouble: learning.num.round_to(1.0 - n.credit / n.weight, 3)
+        abs_ms: if hit { .Some(learning.num.round_to(n.late / n.hit_weight, 1)) } else { .None }
+        wrong: if hit { .Some(learning.num.round_to(n.wrong / n.hit_weight, 3)) } else { .None }
+    }
+}
+
+priv fn mean_to(xs: Vec<f64>, digits: u64) -> Option<f64> {
+    if xs.is_empty() { .None } else { .Some(learning.num.round_to(learning.num.mean(xs), digits)) }
+}
+
+priv fn bar_spot(bar: i64, notes: Vec<NoteSpot>, seen: u64, how: Folding) -> BarSpot {
+    let miss: Vec<f64> = []
+    let trouble: Vec<f64> = []
+    let late: Vec<f64> = []
+    let wrong: Vec<f64> = []
+    for n in notes {
+        if n.bar == .Some(bar) {
+            miss.push(n.miss)
+            trouble.push(n.trouble)
+            if n.abs_ms is .Some(x) { late.push(x) }
+            if n.wrong is .Some(x) { wrong.push(x) }
+        }
+    }
+    let passes = std.num.min(seen, how.recent)
+    BarSpot {
+        bar, notes: miss.len(), passes, ready: passes >= how.min_passes, miss: mean_to(miss, 3) ?? 0.0
+        abs_ms: mean_to(late, 1), wrong: mean_to(wrong, 3), trouble: mean_to(trouble, 3) ?? 0.0
+    }
+}
+
+/// How passes are folded: each note counts its own `recent` newest ones, a pass weighs half of the one `half_life`
+/// passes after it (none: all weigh the same), and a bar is ready with `min_passes` over it.
+@derive(Copy)
+pub struct Folding { half_life: Option<f64> = .Some(HALF_LIFE), min_passes: u64 = MIN_PASSES, recent: u64 = RECENT }
+
+/// Folds passes, newest first, into per-bar and per-note trouble.
+pub fn aggregate(records: Vec<learning.pass_marks.Record>, now: Bars, how: Folding) -> Spots {
+    let used: Vec<u64> = []
+    let skipped: Vec<Skipped> = []
+    for i in 0..records.len() {
+        if unusable(records[i]) is .Some(why) { skipped.push(Skipped { pass: records[i].pass.clone(), why: why.clone() }) } else { used.push(i) }
+    }
+    let starts = cluster_starts(records, used)
+    let folds: Vec<Fold> = []
+    for _ in 0..starts.len() { folds.push(Fold {}) }
+    let seen: Map<i64, u64> = Map.new()
+    for i in used {
+        let here: Set<i64> = Set.new()
+        for k in 0..records[i].t.len() {
+            let r: view learning.pass_marks.Record = records[i]
+            let id = learning.num.below(starts, r.t[k])
+            if id == starts.len() || starts[id] > r.t[k] { id -= 1 }
+            if folds[id].passes < how.recent {
+                let bar = bar_at(r, k, now)
+                fold(mut folds[id], r.t[k], bar, r.ms[k], r.ok[k], how.half_life)
+                if bar is .Some(b) { let _ = here.insert(b) }
+            }
+        }
+        for b in here.items_view() { seen.insert(b, (seen.lookup(b) ?? 0) + 1) }
+    }
+    let notes: Vec<NoteSpot> = []
+    let numbers: Vec<i64> = []
+    for n in folds {
+        let s = spot(n, now)
+        if s.bar is .Some(b) && !numbers.contains(b) { numbers.push(b) }
+        notes.push(s)
+    }
+    numbers.sort()
+    let bars: Vec<BarSpot> = []
+    for b in numbers { bars.push(bar_spot(b, notes, seen.lookup(b) ?? 0, how)) }
+    Spots { passes: used.len(), skipped, bars, notes }
+}
+
+/// The `k` worst ready bars, worst first. A bar with no misses isn't weak.
+pub fn ranked(bars: Vec<BarSpot>, k: u64) -> Vec<BarSpot> {
+    let out: Vec<BarSpot> = []
+    for b in bars { if b.ready && b.miss > 0.0 { out.push(b) } }
+    out.sort_by { a, b =>
+        if a.miss != b.miss { learning.num.compare(b.miss, a.miss) } else if a.trouble != b.trouble {
+            learning.num.compare(b.trouble, a.trouble)
+        } else { a.bar.cmp(b.bar) }
+    }
+    out.truncate(k)
+    out
+}
+
+/// 0 solid, 1 some, 2 often, 3 most.
+pub fn level(miss: f64) -> u64 {
+    if miss >= 0.30 { 3 } else if miss >= 0.15 { 2 } else if miss >= 0.05 { 1 } else { 0 }
+}
+
+/// Whether bars `first` to `last` came out clean in a pass, or none when it didn't cover them.
+pub fn bar_clean(r: learning.pass_marks.Record, first: i64, last: i64, now: Bars) -> Option<bool> {
+    let notes: u64 = 0
+    let hits: u64 = 0
+    let tight: u64 = 0
+    for k in 0..r.t.len() {
+        if bar_at(r, k, now) is .Some(b) && first <= b && b <= last {
+            notes += 1
+            if r.ms[k] is .Some(ms) {
+                hits += 1
+                if ms.abs() <= CLEAN_MS { tight += 1 }
+            }
+        }
+    }
+    if notes == 0 { return .None }
+    let n = hits.to_f64()
+    .Some(hits > 0 && n >= CLEAN_HIT * notes.to_f64() && tight.to_f64() >= CLEAN_WITHIN * n)
+}
+
+priv fn drill_speed(x: f64) -> f64 { learning.num.round_to(std.f64.min(1.0, std.f64.max(0.5, x)), 2) }
+
+/// What to loop: the worst ready bar, with its neighbor when that's among the worst three. The speed is the fastest
+/// they came out clean at, else a tenth under the slowest they were played at.
+pub fn drill(records: Vec<learning.pass_marks.Record>, bars: Vec<BarSpot>, now: Bars) -> Option<Drill> {
+    let top = ranked(bars, 3)
+    if top.is_empty() { return .None }
+    let first = top[0].bar
+    let last = top[0].bar
+    for next in [top[0].bar + 1, top[0].bar - 1] {
+        if last - first + 1 < DRILL_BARS && top.any({ b => b.bar == next }) {
+            first = std.num.min(first, next)
+            last = std.num.max(last, next)
+        }
+    }
+    let clean_at: Option<f64> = .None
+    let played_at: Option<f64> = .None
+    for r in records {
+        if unusable(r).is_none() && r.speed is .Some(speed) && bar_clean(r, first, last, now) is .Some(clean) {
+            played_at = .Some(std.f64.min(speed, played_at ?? speed))
+            if clean { clean_at = .Some(std.f64.max(speed, clean_at ?? speed)) }
+        }
+    }
+    let speed = if clean_at is .Some(s) { drill_speed(s) } else if played_at is .Some(s) { drill_speed(s - DRILL_BACKOFF) } else { DRILL_START }
+    .Some(Drill { first, last, speed, clean_at, played_at })
+}
+
+/// The notes to mark: missed in at least half of 4 or more passes.
+pub fn marked(notes: Vec<NoteSpot>) -> Vec<NoteSpot> {
+    let out: Vec<NoteSpot> = []
+    for n in notes { if n.passes >= MIN_PASSES && n.miss >= MARK_MISS { out.push(n) } }
+    out
+}

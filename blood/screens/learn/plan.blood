@@ -1,0 +1,104 @@
+/// Today's plan (PlanCard.qml): the steps and how far along they are, the time left, and at the end what got better. It draws
+/// `learning.today.Status`.
+namespace screens.learn
+
+pub enum PlanMsg { Do(Ask), Why { i: u64 } }
+
+/// `now` is the clock, in seconds since 1970. `open` is the step whose reason shows, none for the one that plays.
+pub struct Plan { st: learning.today.Status, now: f64, open: Option<u64> = .None }
+
+pub fn Plan.on(mut s: Plan, move m: PlanMsg) -> Vec<Ask> {
+    match move m {
+        .Do(a) => [move a],
+        .Why { i } => {
+            s.open = if s.open == .Some(i) { .None } else { .Some(i) }
+            []
+        },
+    }
+}
+
+/// "3:20 left", "Time's up", or "" when nothing's counted.
+pub fn left_words(st: learning.today.Status, now: f64) -> str {
+    let left = if st.counting && st.ends_at is .Some(e) { e - now } else if st.left_s is .Some(n) { n.to_f64() } else { return "" }
+    if left <= 0.0 { "Time's up" } else { "${clock(left)} left" }
+}
+
+priv fn amount(x: learning.plan.Step) -> str {
+    if x.take { return "one Take" }
+    if x.passes == .Some(1) { return "one pass" }
+    let tenths = drawing.round(x.minutes * 10.0).to_i64()
+    if tenths % 10 == 0 { "${tenths / 10} min" } else { "${tenths / 10}.${tenths % 10} min" }
+}
+
+priv fn guard_tone(name: str) -> drawing.Tone { match name { "warn" => .Warn, "bad" => .Bad, "good" => .Good, _ => .Info } }
+
+pub fn guards<Msg>(all: Vec<learning.plan.GuardLine>, t: drawing.Theme, mut v: ui.View<Msg>) {
+    for i in 0..all.len() {
+        let tone = guard_tone(all[i].tone)
+        v.row_at("guard", i, ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.mark(mut v, t, "mark", tone, t.ui.body_large)
+            kit.say(mut v, t, "words", plain(all[i].text), .Body, t.c.tone(tone), tone == .Warn)
+        }
+    }
+}
+
+/// The steps, top to bottom. `asks`: a step has a button for its reason, which sends `why`.
+pub fn steps<Msg: std.Clone>(all: Vec<learning.plan.Step>, states: Vec<str>, open: Option<u64>, t: drawing.Theme, mut v: ui.View<Msg>, asks: bool, why: (u64) -> Msg) {
+    let u = t.ui
+    let c = t.c
+    let dot = drawing.round(u.dp(30.0))
+    for i in 0..all.len() {
+        let x = all[i]
+        let state = if i < states.len() { states[i].clone() } else { "todo" }
+        let now = state == "now"
+        let shown = open == .Some(i) || now && open.is_none()
+        kit.item(mut v, t, "step", i, now) { mut v =>
+            v.stack("dot", ui.Box { w: kit.pt(dot), h: kit.pt(dot), pad: kit.pad(dot * 0.22, dot * 0.22) }) { mut v =>
+                kit.framed(mut v, kit.at(0.0, 0.0, dot, dot), if now { c.accent } else { c.background }, dot / 2.0, 2.0, if state == "done" { c.green } else if now { c.accent } else { c.quiet })
+                if state == "done" { kit.mark(mut v, t, "mark", .Good, dot * 0.56) }
+                else { kit.text(mut v, "${i + 1}", kit.at(0.0, 0.0, dot, dot), kit.Ink { px: u.label, color: if now { c.ink } else { c.bright }, bold: true, align: .Center }) }
+            }
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                kit.say(mut v, t, "title", "${say(x.title)}${if x.optional { " (optional)" } else { "" }}", .Large, c.bright, true)
+                kit.say(mut v, t, "what", std.text.join(parts(x.what), ", "), .Body, c.light)
+                kit.say(mut v, t, "amount", "${amount(x)}${if state == "done" { ", done" } else if state == "skipped" { ", skipped" } else if now { ", now" } else { "" }}", .Label, if now { c.accent } else { c.light })
+                if shown { kit.say(mut v, t, "why", plain(x.why), .Body, c.light) }
+            }
+            if asks && x.why != "" { kit.button(mut v, t, "ask", "Why", kit.Btn { on: shown }, why(i)) }
+        }
+    }
+}
+
+pub fn Plan.draw(s: Plan, t: drawing.Theme, mut v: ui.View<PlanMsg>) {
+    let c = t.c
+    let w = kit.inner(t)
+    let p = s.st.plan
+    let going = s.st.state == "running" || s.st.state == "paused"
+    let over = s.st.state == "done" || s.st.state == "stopped"
+    let sub = if s.st.state == "done" { "Done for today" } else if over { "Stopped" } else if going { left_words(s.st, s.now) } else if p.steps.is_empty() { "" } else { "${screens.pages.minutes(p.minutes)} on ${if p.main_name == "" { "your Section" } else { p.main_name }}, hands-free" }
+    kit.page(mut v, t, "Today's plan", sub, .Do(.Close), { mut v =>
+        guards(p.guards, t, mut v)
+        kit.say(mut v, t, "note", plain(p.note), .Body, c.light)
+        if s.st.recap is .Some(r) {
+            kit.panel(mut v, t, "recap", "", .Some(.Good)) { mut v =>
+                for i in 0..r.bests.len() { v.row_at("best", i, ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), align: .Center }) { mut v =>
+                    kit.mark(mut v, t, "mark", .Good, t.ui.title)
+                    kit.say(mut v, t, "words", r.bests[i], .Large, c.green, true)
+                } }
+                for i in 0..r.lines.len() { v.col_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", plain(r.lines[i]), if i == 0 { .Large } else { .Body }, if i == 0 { c.bright } else { c.light }, i == 0) } }
+            }
+        }
+        steps<PlanMsg>(p.steps, s.st.states, s.open, t, mut v, true) { i => PlanMsg.Why { i: i } }
+    }, { mut v =>
+        kit.say(mut v, t, "pedal", if s.st.state == "paused" { "Resume sets this step up again where you left it." } else if going { "On the pedal, SW5 is the next step and SW1 pauses." } else { "" }, .Body, c.light)
+        let all: Vec<kit.Choice<PlanMsg>> = []
+        if s.st.state == "running" { add(mut all, "Next step", .Plan { what: "next" }, true) }
+        if s.st.state == "paused" { add(mut all, "Resume", .Plan { what: "resume" }, true) }
+        if over { add(mut all, "Done for today", .Done, true) }
+        if !going && !p.steps.is_empty() { add(mut all, if over { "New plan" } else { "Start" }, .Plan { what: "start" }, !over) }
+        if going { add(mut all, "Stop", .Plan { what: "stop" }, false) }
+        if !all.is_empty() { kit.buttons(mut v, t, "actions", all, w) }
+    })
+}
+
+priv fn add(mut to: Vec<kit.Choice<PlanMsg>>, label: str, what: Ask, primary: bool) { to.push(kit.Choice { label: label.clone(), look: kit.Btn { primary: primary }, msg: PlanMsg.Do(what.clone()) }) }

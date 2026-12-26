@@ -1,0 +1,751 @@
+/// The tone sheet and the rules that lay it over the presets: tone3000.py's `tone_sheet`, `apply_tone`, `load_rigs`
+/// and `preset_params`. JSON, then `*`, then the `@tag` rows in file order, then the preset's own row.
+/// An "add" column's `*` and `@tag` cells are offsets; a "set" column's are defaults for presets with an empty cell.
+namespace presets
+
+/// A tone.csv column. `chains` is which chains it reaches (L, R). `role` is a block's role, or "end" (a chain's last
+/// capture), "verb" (always-on reverbs), "daw", "fx", or "" for a TONE3000 parameter. `band` is an EQ band, else -1.
+pub struct Column { name: str, add: bool, unit: str, lo: pyjson.N, hi: pyjson.N, chains: str, role: str, types: str, field: str, band: i64 }
+
+const COLUMN_TABLE: str = """
+    out_db add dB -24 24 LR end nam,ir out_db
+    in_db add dB -24 24 LR amp nam in_db
+    tight_db add dB -12 0 LR amp nam tight_db
+    boost_db add dB -24 24 L boost nam,ir out_db
+    drive_db add dB -24 24 L drive nam,ir out_db
+    amp_db add dB -24 24 L amp nam,ir out_db
+    cab_db add dB -24 24 L cab nam,ir out_db
+    r_amp_db add dB -24 24 R amp nam,ir out_db
+    r_cab_db add dB -24 24 R cab nam,ir out_db
+    eq_100 add dB -24 24 LR end nam,ir #0
+    eq_250 add dB -24 24 LR end nam,ir #1
+    eq_650 add dB -24 24 LR end nam,ir #2
+    eq_1k6 add dB -24 24 LR end nam,ir #3
+    eq_3k5 add dB -24 24 LR end nam,ir #4
+    eq_8k add dB -24 24 LR end nam,ir #5
+    boost_on set 0/1 0 1 L boost nam,ir enabled
+    drive_on set 0/1 0 1 L drive nam,ir enabled
+    echo_on set 0/1 0 1 LR echo echo enabled
+    echo_ms set ms 0 2000 LR echo echo delay_ms
+    echo_fb set 0-0.8 0 0.8 LR echo echo feedback
+    echo_mix set 0-1 0 1 LR echo echo mix
+    echo_cutoff set Hz 200 20000 LR echo echo cutoff_hz
+    amb_mix set 0-1 0 1 LR ambience ir mix
+    echo2_mix set 0-1 0 1 LR echo2 echo mix
+    verb_db add dB -24 12 LR verb ir,echo verb_db
+    gate_db set dB -100 0 - - - gateThreshold
+    gate_hold set ms 0 200 - - - gateHold
+    gate_release set ms 5 500 - - - gateRelease
+    gate_range set dB 20 80 - - - gateRange
+    bass set 0-10 0 10 - - - toneBass
+    mid set 0-10 0 10 - - - toneMid
+    treble set 0-10 0 10 - - - toneTreble
+    pitch_st set semitones -12 12 - - - pitchSemitones
+    hicut_hz set Hz 2000 20000 - daw - hicut_hz
+    delay_ms set ms 20 2700 - fx - delay.time
+    delay_fb set 0-0.95 0 0.95 - fx - delay.feedback
+    delay_db set dB -60 6 - fx - delay.db
+    reverb_db set dB -60 6 - fx - reverb.db
+    double_db set dB -60 6 - fx - double.db
+    mod_mix set 0-1 0 1 - fx - mod.mix
+    lead_db set dB -24 12 - fx - lead.level.db
+    lead_delay_db set dB -60 6 - fx - lead.delay.db
+    """
+
+priv fn dash(s: str) -> str { if s == "-" { "" } else { s.clone() } }
+
+priv fn limit(s: str) -> pyjson.N { (parse_number(s) catch { std.Malformed { .. } => .None }) ?? .I(0) }
+
+pub fn columns() -> Vec<Column> {
+    let out: Vec<Column> = []
+    for line in COLUMN_TABLE.lines() {
+        let w = line.trim().split(" ")
+        if w.len() < 9 { continue }
+        let band = if w[8].starts_with("#") { limit(w[8][1..]).f().to_i64() } else { -1 }
+        out.push(Column { name: w[0].clone(), add: w[1] == "add", unit: w[2].clone(), lo: limit(w[3]), hi: limit(w[4]),
+            chains: dash(w[5]), role: dash(w[6]), types: dash(w[7]), field: if band < 0 { w[8].clone() } else { "" }, band })
+    }
+    out
+}
+
+pub fn column_at(cols: Vec<Column>, name: str) -> Option<u64> {
+    for i in 0..cols.len() { if cols[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// One row's numbers, a place for each of `columns()`.
+pub struct Cells { at: Vec<Option<pyjson.N>> }
+
+pub struct TagRow { tag: str, cells: Cells, line: u64 }
+
+pub struct PresetRow { stem: str, cells: Cells, tags: Vec<str> }
+
+pub struct RowLine { key: str, line: u64 }
+
+pub struct Sheet { star: Cells, tag_rows: Vec<TagRow>, rows: Vec<PresetRow>, lines: Vec<RowLine>, errors: Vec<str> }
+
+priv fn no_cells() -> Cells { Cells { at: Vec.filled<Option<pyjson.N>>(columns().len(), .None) } }
+
+pub fn Sheet.empty() -> Sheet { Sheet { star: no_cells(), tag_rows: [], rows: [], lines: [], errors: [] } }
+
+pub fn Sheet.row(s: Sheet, stem: str) -> Option<u64> {
+    for i in 0..s.rows.len() { if s.rows[i].stem == stem { return .Some(i) } }
+    .None
+}
+
+pub fn Sheet.line_of(s: Sheet, key: str) -> Option<u64> {
+    for l in s.lines { if l.key == key { return .Some(l.line) } }
+    .None
+}
+
+/// Lowercase letters, digits and dashes, not starting with a dash.
+priv fn is_tag(t: str) -> bool {
+    if t.is_empty() || t.starts_with("-") { return false }
+    for c in std.bytes.of_str(t) { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false } }
+    true
+}
+
+/// Reads a tone.csv's text. `stems` are the presets that have a file. Every mistake names its line, row and column.
+pub fn tone_sheet(text: str, stems: Vec<str>, name: str) -> Sheet {
+    let sheet = Sheet.empty()
+    let cols = columns()
+    let lines = csv_records(split_lines(text, false))
+    let header: Vec<str> = []
+    if !lines.is_empty() { for h in lines[0] { header.push(h.trim()) } }
+    if header.is_empty() || header[0] != "preset" {
+        sheet.errors.push("$name line 1: the first column must be 'preset'")
+        return sheet
+    }
+    for i in 1..header.len() {
+        let c = header[i]
+        let n: u64 = 0
+        for h in header { if h == c { n += 1 } }
+        if c != "tags" && column_at(cols, c).is_none() {
+            let known: Vec<str> = ["tags"]
+            for k in cols { known.push(k.name.clone()) }
+            sheet.errors.push("$name line 1, column '$c': unknown column (known: ${std.text.join(known, ", ")})")
+        } else if n > 1 { sheet.errors.push("$name line 1, column '$c': appears twice") }
+    }
+    for i in 1..lines.len() { read_row(mut sheet, lines[i], header, cols, stems, name, i + 1) }
+    for t in sheet.tag_rows {
+        let carried = false
+        for r in sheet.rows { carried = carried || r.tags.contains(t.tag) }
+        if !carried { sheet.errors.push("$name line ${t.line} (@${t.tag}): no preset carries the tag '${t.tag}'") }
+    }
+    sheet
+}
+
+priv fn read_row(mut sheet: Sheet, cells: Vec<str>, header: Vec<str>, cols: Vec<Column>, stems: Vec<str>, name: str, n: u64) {
+    let key = if cells.is_empty() { "" } else { cells[0].trim() }
+    if key.is_empty() || key.starts_with("#") { return }
+    let where_ = "$name line $n ($key)"
+    let shared = key == "*" || key.starts_with("@")
+    if key.starts_with("@") && !is_tag(key[1..]) {
+        sheet.errors.push("${where_}: a tag row is @ + lowercase letters, digits and dashes")
+        return
+    }
+    if !shared && !stems.contains(key) {
+        sheet.errors.push("${where_}: no rigs/$key.json")
+        return
+    }
+    if sheet.line_of(key) is .Some(first) {
+        sheet.errors.push("${where_}: duplicate row (first on line $first)")
+        return
+    }
+    if cells.len() > header.len() { sheet.errors.push("${where_}: ${cells.len()} cells but ${header.len()} columns") }
+    let row = no_cells()
+    let tags: Vec<str> = []
+    for i in 1..std.num.min(cells.len(), header.len()) {
+        let col = header[i]
+        let text = cells[i].trim()
+        if col == "tags" {
+            tags = words(text)
+            if !tags.is_empty() && shared { sheet.errors.push("${where_}, column tags: only preset rows carry tags") }
+            for t in tags {
+                if !is_tag(t) { sheet.errors.push("${where_}, column tags: '$t' is not lowercase letters, digits and dashes") }
+            }
+            continue
+        }
+        let .Some(c) = column_at(cols, col) else { continue }
+        let read = try { parse_number(text)? } catch {
+            std.Malformed { .. } => {
+                sheet.errors.push("${where_}, column $col: '$text' is not a number")
+                continue
+            }
+        }
+        let .Some(v) = read else { continue }
+        let x = v.f()
+        if cols[c].unit == "0/1" && x != 0.0 && x != 1.0 {
+            sheet.errors.push("${where_}, column $col: $text must be 0 or 1")
+        } else if !(cols[c].lo.f() <= x && x <= cols[c].hi.f()) {
+            sheet.errors.push("${where_}, column $col: $text is outside ${range_of(cols[c])}")
+        } else { row.at[c] = .Some(v) }
+    }
+    sheet.lines.push(RowLine { key: key.clone(), line: n })
+    if key == "*" { sheet.star = row }
+    else if key.starts_with("@") { sheet.tag_rows.push(TagRow { tag: key[1..].clone(), cells: row, line: n }) }
+    else { sheet.rows.push(PresetRow { stem: key.clone(), cells: row, tags }) }
+}
+
+priv fn range_of(c: Column) -> str { "${c.lo.repr()}..${c.hi.repr()} ${c.unit}" }
+
+/// Python's `sum`: whole numbers stay whole, and floats carry the bits each addition drops.
+priv fn sum(xs: Vec<pyjson.N>) -> pyjson.N {
+    let whole: i64 = 0
+    let f = 0.0
+    let lost = 0.0
+    let floats = false
+    for x in xs {
+        match x {
+            .I(i) => if floats { f += i.to_f64() } else { whole += i },
+            .F(v) => {
+                if !floats {
+                    floats = true
+                    f = whole.to_f64()
+                }
+                let t = f + v
+                lost += if f.abs() >= v.abs() { (f - t) + v } else { (v - t) + f }
+                f = t
+            }
+        }
+    }
+    if floats { .F(f + lost) } else { .I(whole) }
+}
+
+/// Why a preset or its row can't be resolved.
+pub struct ToneError { errors: Vec<str> }
+
+const VOICINGS: str = """
+    humbucker 0 0 0 0 0 0
+    single-coil -2 -2 -1.5 0 4 4
+    p90 -1.5 -1 0 1 1.5 -0.5
+    filtertron -2 -2 -1 0.5 4 5
+    piezo -6 -4 -1 3 6 6
+    """
+
+/// A voicing's six gains, or none for a name that isn't one.
+priv fn voicing(name: str) -> Option<Vec<f64>> {
+    for line in VOICINGS.lines() {
+        let w = line.trim().split(" ")
+        if w.len() != 7 || w[0] != name { continue }
+        let out: Vec<f64> = []
+        for i in 1..7 { out.push(limit(w[i]).f()) }
+        return .Some(out)
+    }
+    .None
+}
+
+/// Turns a preset's `voicing` into pre-model EQ on the blocks that carry it. A block with its own `eq_pre` keeps it.
+priv fn expand_voicing(mut j: pyjson.Json, rig: u64, mut errs: Vec<str>) {
+    let .Some(spec) = j.get(rig, "voicing") else { return }
+    if j.cells[spec].kind is .Null { return }
+    let sides: Vec<str> = ["left", "right"]
+    let names: Vec<u64> = [spec, spec]
+    if j.is_obj(spec) {
+        sides = j.keys(spec)
+        names = j.kids(spec)
+    }
+    let role = if j.has(rig, "voicing_block") { j.text(rig, "voicing_block") } else { "amp" }
+    let unknown: Vec<str> = []
+    for s in sides { if s != "left" && s != "right" { unknown.push(s.clone()) } }
+    if !unknown.is_empty() {
+        unknown.sort()
+        let parts: Vec<str> = []
+        for u in unknown { parts.push(pyjson.quoted(u)) }
+        errs.push("voicing: unknown chain(s) [${std.text.join(parts, ", ")}] (left, right)")
+        return
+    }
+    for i in 0..sides.len() {
+        let side = sides[i]
+        let name = j.cells[names[i]].s.clone()
+        let .Some(gains) = voicing(name) else {
+            errs.push("voicing '$name': unknown (known: humbucker, single-coil, p90, filtertron, piezo)")
+            continue
+        }
+        let chain = chain_of(j, rig, side)
+        if side == "right" && (chain.is_empty() || right_slot(role) == 0) { continue }
+        let found = false
+        for b in chain {
+            if j.text(b, "role") != role || j.text(b, "type") != "nam" { continue }
+            found = true
+            if j.truthy(b, "eq_pre") || j.truthy(b, "_voicing") { continue }
+            let set = false
+            if j.get(b, "eq") is .Some(eq) { for g in j.kids(eq) { set = set || j.truth(g) } }
+            if set {
+                errs.push("voicing: $side $role '${j.text(b, "label")}' has a post-model eq, and a block has one EQ")
+                continue
+            }
+            if name != "humbucker" {
+                let items: Vec<u64> = []
+                for g in gains { items.push(j.float(g)) }
+                let eq = j.list(items)
+                j.set(b, "eq", eq)
+                j.set_bool(b, "eq_pre", true)
+            }
+            j.set_str(b, "_voicing", name)
+        }
+        if !found { errs.push("voicing: the $side chain has no $role capture to carry it (set voicing_block)") }
+    }
+}
+
+/// A role's slot in the left (or only) chain, and in a dual rig's right one. 0 for a role with no slot of its own.
+pub fn left_slot(role: str) -> u64 {
+    match role { "boost" => 1, "drive" => 2, "amp" => 3, "cab" => 4, "echo" => 5, "echo2" => 6, _ => 0 }
+}
+
+pub fn right_slot(role: str) -> u64 { match role { "amp" => 1, "cab" => 2, "echo" => 3, "echo2" => 4, _ => 0 } }
+
+pub fn chain_of(j: pyjson.Json, rig: u64, side: str) -> Vec<u64> {
+    let .Some(c) = j.get(rig, side) else { return [] }
+    j.kids(c)
+}
+
+priv fn is_verb(j: pyjson.Json, b: u64) -> bool {
+    let kind = j.text(b, "type")
+    kind == "ir" && j.text(b, "role") == "ambience" || kind == "echo" && j.truthy(b, "reverb") && (!j.has(b, "enabled") || j.truthy(b, "enabled"))
+}
+
+/// The blocks a column sets in this preset; none for a parameter's column.
+pub fn tone_targets(j: pyjson.Json, rig: u64, c: Column) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if c.role.is_empty() || c.role == "daw" || c.role == "fx" { return out }
+    for side in ["left", "right"] {
+        let chain = chain_of(j, rig, side)
+        if c.role == "verb" {
+            for b in chain { if is_verb(j, b) { out.push(b) } }
+            continue
+        }
+        if !c.chains.contains(if side == "left" { "L" } else { "R" }) { continue }
+        let types = c.types.split(",")
+        if c.role == "end" {
+            if end_block(j, chain, types) is .Some(b) { out.push(b) }
+            continue
+        }
+        for b in chain { if j.text(b, "role") == c.role && types.contains(j.text(b, "type")) { out.push(b) } }
+    }
+    out
+}
+
+/// A chain's last capture: its cab, or its amp when the cab's slot is empty.
+priv fn end_block(j: pyjson.Json, chain: Vec<u64>, types: Vec<str>) -> Option<u64> {
+    for role in ["cab", "amp"] {
+        let hit: Option<u64> = .None
+        for b in chain { if j.text(b, "role") == role && types.contains(j.text(b, "type")) { hit = .Some(b) } }
+        if hit.is_some() { return hit }
+    }
+    .None
+}
+
+pub struct FxPlace { block: u64, key: str }
+
+/// The `fx` block a column's field lives in, and its key there. None when the preset hasn't that block.
+priv fn fx_place(j: pyjson.Json, rig: u64, field: str) -> Option<FxPlace> {
+    let path = field.split(".")
+    let .Some(at) = j.get(rig, "fx") else { return .None }
+    for i in 0..path.len() - 1 {
+        match j.get(at, path[i]) { .Some(next) if j.is_obj(next) => { at = next }, _ => return .None }
+    }
+    .Some(FxPlace { block: at, key: path[path.len() - 1].clone() })
+}
+
+/// What an effects column's field plays: the preset's own value, else what rigd assumes.
+pub fn fx_value(mut j: pyjson.Json, rig: u64, field: str) -> Option<f64> {
+    if fx_place(j, rig, field).is_none() { return .None }
+    let both = scenes(mut j, j.get(rig, "fx") ?? 0)
+    if field == "delay.time" { return .Some(times_ms(j, both.rhythm)[0]) }
+    let lead = field.starts_with("lead.")
+    .Some(j.number(if lead { both.lead } else { both.rhythm }, if lead { field[5..].clone() } else { field.clone() }, .I(0)).f())
+}
+
+/// The preset's own value for a column on one block, or what the builder assumes.
+pub fn block_value(j: pyjson.Json, b: u64, c: Column) -> pyjson.N {
+    if c.band >= 0 {
+        if j.get(b, "eq") is .Some(eq) && j.truth(eq) { return j.n(j.kids(eq)[c.band.to_u64()]) }
+        return .F(0.0)
+    }
+    j.number(b, c.field, match c.field { "enabled" => .I(1), "mix" => .F(1.0), "delay_ms" => .I(0), "feedback" => .F(0.5), "cutoff_hz" => .F(3500.0), _ => .F(0.0) })
+}
+
+/// Does this block's one EQ run before its model?
+pub fn pre_eq(j: pyjson.Json, b: u64) -> bool { j.truthy(b, "eq_pre") || j.truthy(b, "tight_db") }
+
+/// Sets a column's value on one block; the text says why it can't.
+priv fn set_block_value(mut j: pyjson.Json, b: u64, c: Column, v: pyjson.N) -> str {
+    if c.field == "tight_db" {
+        if j.truthy(b, "eq") && !j.truthy(b, "eq_pre") {
+            return "its EQ runs after the model (tone.csv eq_* on a full-rig amp), and a block has one EQ"
+        }
+        j.set_num(b, "tight_db", v)
+    } else if c.band >= 0 {
+        if pre_eq(j, b) { return "its EQ runs before the model (a voicing or tight_db); edit that voicing in the JSON" }
+        let gains: Vec<u64> = []
+        if j.truthy(b, "eq") { gains = j.kids(j.get(b, "eq") ?? 0) } else { for _ in 0..6 { gains.push(j.float(0.0)) } }
+        gains[c.band.to_u64()] = j.num(v)
+        let eq = j.list(gains)
+        j.set(b, "eq", eq)
+    } else if c.field == "enabled" {
+        j.set_bool(b, "enabled", !v.is_zero())
+    } else if c.field == "delay_ms" {
+        j.set_num(b, "delay_ms", .I(v.f().round_ties_even().to_i64()))
+    } else { j.set_num(b, c.field, v) }
+    ""
+}
+
+/// Moves one always-on reverb by `db`; the text says why it can't.
+priv fn apply_verb(mut j: pyjson.Json, b: u64, db: pyjson.N, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) -> str {
+    let m = j.number(b, "mix", .F(1.0)).f()
+    if j.text(b, "type") == "echo" && j.truthy(b, "delay_ms") {
+        let rev = j.shallow(j.get(b, "reverb") ?? 0)
+        let old = j.number(rev, "level_db", .F(-6.0)).f()
+        let new = pyjson.round_to(old + db.f(), 3)
+        // the echo keeps its level through TONE3000's unit-energy normalisation of echo and reverb together
+        let .Some(before) = echo_scale(j, b, old) else { return "its reverb's capture isn't here" }
+        let .Some(after) = echo_scale(j, b, new) else { return "its reverb's capture isn't here" }
+        let mix = m * before / after
+        if mix > 1.0 {
+            return "the echo would need mix ${std.text.fmt_f64_fixed_ties_even(mix, 2)} to keep its repeats; lower verb_db or level_db"
+        }
+        j.set_num(rev, "level_db", .F(new))
+        j.set(b, "reverb", rev)
+        j.set_num(b, "mix", .F(pyjson.round_to(mix, 4)))
+        return ""
+    }
+    if m >= 1.0 { return "a fully wet block (mix 1) has no dry to scale its reverb against" }
+    let r = std.f64.pow(10.0, db.f() / 20.0) * m / (1.0 - m)
+    j.set_num(b, "mix", .F(pyjson.round_to(r / (1.0 + r), 4)))
+    ""
+}
+
+priv fn name_or_none(j: pyjson.Json, b: u64, key: str) -> str { if j.has(b, key) { j.text(b, key) } else { "None" } }
+
+priv fn label_or_type(j: pyjson.Json, b: u64) -> str { if j.has(b, "label") { j.text(b, "label") } else { name_or_none(j, b, "type") } }
+
+/// The sheet's layers for one preset: the `*` row, its tags' rows, and its own.
+priv struct Layers { shared: Vec<Cells>, own: Cells }
+
+priv fn layers_of(sheet: Sheet, stem: str) -> Layers {
+    let out = Layers { shared: [sheet.star.clone()], own: no_cells() }
+    let .Some(r) = sheet.row(stem) else { return out }
+    for t in sheet.tag_rows { if sheet.rows[r].tags.contains(t.tag) { out.shared.push(t.cells.clone()) } }
+    out.own = sheet.rows[r].cells.clone()
+    out
+}
+
+/// A file's name without its last extension.
+pub fn stem_of(file: str) -> str {
+    let i = file.len()
+    while i > 1 {
+        i -= 1
+        if file.byte(i) == '.' { return file[0..i].clone() } }
+    file.clone()
+}
+
+/// Lays the sheet over one preset, in place.
+pub fn apply_tone(mut j: pyjson.Json, rig: u64, sheet: Sheet, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) fails { ToneError } {
+    let stem = stem_of(j.text(rig, "_file"))
+    let layers = layers_of(sheet, stem)
+    let line = match sheet.line_of(stem) { .Some(n) => "$n", .None => "?" }
+    let where_ = "tone.csv line $line ($stem)"
+    let errors: Vec<str> = []
+    expand_voicing(mut j, rig, mut errors)
+    let params = match j.get(rig, "tone_params") { .Some(p) => j.shallow(p), .None => j.obj() }
+    let cols = columns()
+    // the reverb's column after the echo and ambience ones it scales, and out_db, a fader on what the rest gives, last
+    let order: Vec<u64> = []
+    for i in 0..cols.len() { if cols[i].name != "verb_db" && cols[i].name != "out_db" { order.push(i) } }
+    order.push(column_at(cols, "verb_db") ?? 0)
+    order.push(column_at(cols, "out_db") ?? 0)
+    for i in order {
+        let c = cols[i]
+        let at = "${where_}, column ${c.name}"
+        let cell = layers.own.at[i]
+        let inherited: Vec<pyjson.N> = []
+        for l in layers.shared { if l.at[i] is .Some(v) { inherited.push(v) } }
+        let default: Option<pyjson.N> = if cell.is_some() { cell } else if inherited.is_empty() { .None } else { .Some(inherited[inherited.len() - 1]) }
+        let offset = sum(inherited).round(6)
+        let own = cell ?? .I(0)
+        let fader = (if own.is_zero() { pyjson.N.I(0) } else { own }).add(offset).round(6)
+        if c.name == "out_db" { j.set_num(rig, "_out_db", fader) }
+        if c.role == "daw" {
+            if default is .Some(v) {
+                if !j.has(rig, "daw") {
+                    let d = j.obj()
+                    j.set(rig, "daw", d)
+                }
+                j.set_num(j.get(rig, "daw") ?? 0, c.field, .F(v.f()))
+            }
+            continue
+        }
+        if c.role == "fx" {
+            let .Some(p) = fx_place(j, rig, c.field) else {
+                if cell.is_some() {
+                    let block = c.field[0..c.field.len() - last_part(c.field).len() - 1]
+                    errors.push("$at: this preset's fx has no $block block")
+                }
+                continue
+            }
+            if default is .Some(v) { if c.field == "delay.time" { set_time(mut j, p.block, v) } else { j.set_num(p.block, p.key, v) } }
+            continue
+        }
+        if c.role.is_empty() {
+            if default is .Some(v) {
+                j.set_num(params, c.field, .F(v.f()))
+                if c.name == "pitch_st" { j.set_num(params, "pitchEnabled", .F(if v.is_zero() { 0.0 } else { 1.0 })) }
+            }
+            continue
+        }
+        let targets = tone_targets(j, rig, c)
+        if c.name == "verb_db" && fx_reverb(mut j, rig, fader) { continue }
+        if cell.is_some() && targets.is_empty() {
+            errors.push("$at: this preset has no ${c.role} block to set")
+            continue
+        }
+        if c.name == "verb_db" {
+            j.set_num(rig, "_verb_db", fader)
+            if !targets.is_empty() && !(c.lo.f() <= fader.f() && fader.f() <= c.hi.f()) {
+                errors.push("$at: resolves to ${pyjson.general(fader.f())}, outside ${range_of(c)}")
+                continue
+            }
+            if fader.is_zero() { continue }
+            for b in targets {
+                let role = name_or_none(j, b, "role")
+                let label = label_or_type(j, b)
+                let why = apply_verb(mut j, b, fader, echo_scale)
+                if !why.is_empty() { errors.push("$at: $role '$label': $why") }
+            }
+            continue
+        }
+        for b in targets {
+            let found: Option<pyjson.N> = default
+            if c.name == "out_db" {
+                found = if fader.is_zero() { .None } else { .Some(block_value(j, b, c).add(fader).round(3)) }
+            } else if c.add {
+                let base = cell ?? block_value(j, b, c)
+                found = if !offset.is_zero() { .Some(base.add(offset).round(3)) } else { cell }
+            }
+            let .Some(v) = found else { continue }
+            if c.band >= 0 && cell.is_none() && pre_eq(j, b) { continue }
+            let role = name_or_none(j, b, "role")
+            if !(c.lo.f() <= v.f() && v.f() <= c.hi.f()) {
+                errors.push("$at: resolves to ${pyjson.general(v.f())} on $role '${label_or_type(j, b)}', outside ${range_of(c)}")
+                continue
+            }
+            let why = set_block_value(mut j, b, c, v)
+            if !why.is_empty() { errors.push("$at: $role '${j.text(b, "label")}': $why") }
+        }
+    }
+    if !errors.is_empty() { fail ToneError { errors } }
+    j.set(rig, "tone_params", params)
+}
+
+priv fn last_part(field: str) -> str {
+    let parts = field.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+/// `verb_db` on a preset whose reverb is rigd's: it moves the reverb in both scenes. False when it has none.
+priv fn fx_reverb(mut j: pyjson.Json, rig: u64, db: pyjson.N) -> bool {
+    let .Some(fx) = j.get(rig, "fx") else { return false }
+    if !j.truthy(fx, "reverb") { return false }
+    j.set_num(rig, "_verb_db", db)
+    let blocks: Vec<u64> = [j.get(fx, "reverb") ?? 0]
+    if j.get(fx, "lead") is .Some(lead) { if j.get(lead, "reverb") is .Some(r) { blocks.push(r) } }
+    for r in blocks {
+        if !j.has(r, "db") || db.is_zero() { continue }
+        j.set_num(r, "db", pyjson.most(.F(-60.0), pyjson.least(.F(6.0), j.number(r, "db", .I(0)).add(db))).round(3))
+    }
+    true
+}
+
+pub struct RigFile { name: str, text: str }
+
+/// Every preset with the sheet laid over it, by PC, then a generated harmony preset for each scene bank.
+pub fn load_rigs(mut j: pyjson.Json, files: Vec<RigFile>, sheet: Sheet, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { ToneError, std.json.Bad } {
+    if !sheet.errors.is_empty() { fail ToneError { errors: sheet.errors.clone() } }
+    let sorted: Vec<u64> = []
+    for i in 0..files.len() { sorted.push(i) }
+    sorted.sort_by { a, b => files[a].name.cmp(files[b].name) }
+    let rigs: Vec<u64> = []
+    for i in sorted {
+        let rig = j.parse(files[i].text)?
+        j.set_str(rig, "_file", files[i].name)
+        apply_tone(mut j, rig, sheet, echo_scale)?
+        rigs.push(rig)
+    }
+    by_number(j, mut rigs, "pc")
+    let heavy: Vec<u64> = []
+    for r in rigs { if j.text(r, "scene") == "heavy" { heavy.push(r) } }
+    if rigs.is_empty() { return rigs }
+    let next = pc_of(j, rigs[rigs.len() - 1]) + 1
+    by_number(j, mut heavy, "bank")
+    for i in 0..heavy.len() { rigs.push(harmony_rig(mut j, heavy[i], next + i.to_i64())) }
+    rigs
+}
+
+pub fn pc_of(j: pyjson.Json, rig: u64) -> i64 { j.number(rig, "pc", .I(0)).f().to_i64() }
+
+/// Sorts by a whole-number member; equals keep their order.
+priv fn by_number(j: pyjson.Json, mut rigs: Vec<u64>, key: str) {
+    let order: Vec<u64> = []
+    for i in 0..rigs.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let x = j.number(rigs[a], key, .I(0)).f().to_i64()
+        let y = j.number(rigs[b], key, .I(0)).f().to_i64()
+        if x != y { x.cmp(y) } else { a.cmp(b) }
+    }
+    let out: Vec<u64> = []
+    for i in order { out.push(rigs[i]) }
+    rigs = out
+}
+
+/// The harmony guitarist's rig for a scene bank: the heavy preset's partner side, amp and cab only.
+priv fn harmony_rig(mut j: pyjson.Json, heavy: u64, pc: i64) -> u64 {
+    let side = chain_of(j, heavy, "right")
+    if side.is_empty() {
+        let left = chain_of(j, heavy, "left")
+        for i in j.number(heavy, "split_after", .I(0)).f().to_u64()..left.len() { side.push(left[i]) }
+    }
+    let chain: Vec<u64> = []
+    for role in ["boost", "drive"] {
+        let b = j.obj()
+        j.set_str(b, "role", role)
+        j.set_str(b, "type", "insert")
+        chain.push(b)
+    }
+    for b in side {
+        let role = j.text(b, "role")
+        if role == "amp" || role == "cab" { chain.push(j.shallow(b)) }
+    }
+    if j.get(heavy, "song") is .Some(song) && j.truthy(song, "harmony_trim_db") {
+        let last = chain[chain.len() - 1]
+        let out = j.number(last, "out_db", .F(0.0)).add(j.number(song, "harmony_trim_db", .I(0)))
+        j.set_num(last, "out_db", pyjson.most(.F(-24.0), pyjson.least(.F(24.0), out)).round(1))
+    }
+    let name = j.text(heavy, "name")
+    let rig = j.obj()
+    j.set_num(rig, "pc", .I(pc))
+    j.set_str(rig, "name", name.replace("Heavy", "Harmony"))
+    j.set_str(rig, "scene", "harmony")
+    j.set(rig, "bank", j.get(heavy, "bank") ?? 0)
+    j.set_str(rig, "_file", "(generated from ${j.text(heavy, "_file")})")
+    j.set_str(rig, "reference", "Twin-lead harmony voice for $name")
+    j.set_str(rig, "rig", "the partner guitarist's amp + cab from $name")
+    j.set_str(rig, "notes", "Generated: right-hand (partner) chain of the heavy preset, no echo/ambience.")
+    let left = j.list(chain)
+    j.set(rig, "left", left)
+    let params = j.obj()
+    if j.get(heavy, "params") is .Some(p) {
+        let keys = j.keys(p)
+        let vals = j.kids(p)
+        for i in 0..keys.len() { if !keys[i].starts_with("chain") && !keys[i].starts_with("align") { j.set(params, keys[i], vals[i]) } }
+    }
+    j.set(rig, "params", params)
+    for key in ["tone_params", "levels", "daw"] {
+        let v = match j.get(heavy, key) { .Some(x) => j.shallow(x), .None => j.obj() }
+        j.set(rig, key, v)
+    }
+    rig
+}
+
+const BASE_PARAMS: str = "inputLevel=0.5 outputLevel=0.5299999713897705 outputBalance=0.5 toneBass=5 toneMid=5 toneTreble=5 gateThreshold=-70 gateEnabled=1 toneEqEnabled=1 spreadEnabled=0 spreadOffset=0.8100000023841858 spreadWobble=0.25 spreadWobbleEnabled=1 spreadCrossover=0.5 spreadCrossoverEnabled=1 spreadDiffuseEnabled=1 alignEnabled=0 alignOffset=0.5 alignWobble=0.25 alignWobbleEnabled=0 alignCrossover=0.5 alignCrossoverEnabled=0 alignDiffuseEnabled=0 chainPanLeft=0 chainPanRight=1 chainPanLinked=1 chainInvertLeft=0 chainInvertRight=0 gateRelease=100 gateHold=50 gateRange=80 pitchEnabled=0 pitchSemitones=0 pitchStep=1 pitchTonality=20000 pitchWindow=1"
+
+/// Every TONE3000 parameter a preset sets on load: the baseline, the JSON's `params`, the global ones, then the sheet's.
+pub fn preset_params(mut j: pyjson.Json, rig: u64) -> u64 {
+    let out = j.obj()
+    for pair in BASE_PARAMS.split(" ") {
+        let kv = pair.split("=")
+        j.set_num(out, kv[0], .F(limit(kv[1]).f()))
+    }
+    j.set_num(out, "gateEnabled", .F(0.0))
+    lay_over(mut j, out, rig, "params")
+    j.set_num(out, "outputLevel", .F(0.75))
+    j.set_num(out, "gateEnabled", .F(1.0))
+    j.set_num(out, "gateThreshold", .F(-60.0))
+    lay_over(mut j, out, rig, "tone_params")
+    if j.text(rig, "scene") == "heavy" { j.set_num(out, "inputLevel", .F(63.0 / 127.0)) }
+    out
+}
+
+priv fn lay_over(mut j: pyjson.Json, onto: u64, rig: u64, key: str) {
+    let .Some(o) = j.get(rig, key) else { return }
+    let keys = j.keys(o)
+    let vals = j.kids(o)
+    for i in 0..keys.len() { j.set(onto, keys[i], vals[i]) }
+}
+
+/// The two pitch parameters a preset's file says: all of the preset's shift, or none of a downshift that rigd plays.
+@derive(Copy)
+pub struct FilePitch { enabled: f64, semitones: f64 }
+
+pub fn file_pitch(j: pyjson.Json, params: u64, rigd_downshifts: bool) -> FilePitch {
+    let st = 0.0
+    if j.truthy(params, "pitchEnabled") { st = j.number(params, "pitchSemitones", .I(0)).f().round_ties_even() }
+    if rigd_downshifts && -12.0 <= st && st < 0.0 { st = 0.0 }
+    // the shift was a whole number in between, so there's no -0
+    FilePitch { enabled: if st == 0.0 { 0.0 } else { 1.0 }, semitones: st + 0.0 }
+}
+
+/// Each column's value in a resolved preset: a number, a list where the chains differ, null where it has no such block.
+pub fn tone_settings(mut j: pyjson.Json, rig: u64) -> u64 {
+    let params = preset_params(mut j, rig)
+    let out = j.obj()
+    for c in columns() {
+        let v: Option<u64> = .None
+        if c.role == "daw" { if j.get(rig, "daw") is .Some(d) { v = j.get(d, c.field) } }
+        else if c.role == "fx" { if fx_value(mut j, rig, c.field) is .Some(f) { v = .Some(j.float(f)) } }
+        else if c.role.is_empty() { v = j.get(params, c.field) }
+        else {
+            let vals: Vec<pyjson.N> = []
+            for b in tone_targets(j, rig, c) { vals.push(block_value(j, b, c)) }
+            if c.name == "out_db" || c.name == "verb_db" {
+                let fx = false
+                if c.name == "verb_db" { if j.get(rig, "fx") is .Some(f) { fx = j.has(f, "reverb") } }
+                vals = if !vals.is_empty() || fx { [j.number(rig, "_${c.name}", .I(0))] } else { [] }
+            }
+            let same = true
+            for x in vals { same = same && x.f() == vals[0].f() }
+            if !vals.is_empty() && same { v = .Some(j.num(vals[0])) }
+            else if !vals.is_empty() {
+                let items: Vec<u64> = []
+                for x in vals { items.push(j.num(x)) }
+                v = .Some(j.list(items))
+            }
+        }
+        let at = match v { .Some(x) => x, .None => j.null() }
+        j.set(out, c.name, at)
+    }
+    out
+}
+
+/// A preset's file name without .json, or none for a generated one.
+pub fn rig_stem(j: pyjson.Json, rig: u64) -> Option<str> {
+    let file = j.text(rig, "_file")
+    if file.ends_with(".json") { .Some(stem_of(file)) } else { .None }
+}
+
+/// A preset by file stem, name or PC.
+pub fn find_rig(j: pyjson.Json, rigs: Vec<u64>, name: str) -> Option<u64> {
+    for r in rigs { if rig_stem(j, r) == .Some(name.clone()) || j.text(r, "name") == name || "${pc_of(j, r)}" == name { return .Some(r) } }
+    .None
+}
+
+/// The names of the presets a tune target reaches, by PC: `*`, `@tag`, or one preset. A generated harmony preset
+/// follows its bank's heavy one.
+pub fn affected(j: pyjson.Json, rigs: Vec<u64>, sheet: Sheet, target: str) -> Vec<str> {
+    let hit: Vec<u64> = []
+    if target == "*" { hit = rigs.clone() }
+    else if target.starts_with("@") {
+        for r in rigs {
+            if sheet.row(rig_stem(j, r) ?? "") is .Some(i) { if sheet.rows[i].tags.contains(target[1..]) { hit.push(r) } }
+        }
+    } else if find_rig(j, rigs, target) is .Some(r) { hit.push(r) }
+    let banks: Vec<i64> = []
+    for r in hit { if j.text(r, "scene") == "heavy" { banks.push(j.number(r, "bank", .I(0)).f().to_i64()) } }
+    for r in rigs {
+        if j.text(r, "scene") == "harmony" && banks.contains(j.number(r, "bank", .I(0)).f().to_i64()) && !hit.contains(r) { hit.push(r) }
+    }
+    by_number(j, mut hit, "pc")
+    let out: Vec<str> = []
+    for r in hit { out.push(j.text(r, "name")) }
+    out
+}

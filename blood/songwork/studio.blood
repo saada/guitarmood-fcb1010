@@ -1,0 +1,231 @@
+/// Studio's side: songs, Backings, Sections and Ask Claude, on the same files as studio.py and suggest.py.
+namespace songwork
+
+/// The files' tags, read once for each version of the file.
+pub fn Place.tags_of(mut p: Place, path: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .Null }
+    let key = "$path|${st.modified.ns}|${st.len}"
+    if p.tags.lookup(key) is .Some(v) { return v.clone() }
+    let v = filming.songs.tags(path) catch { _ => .Obj([field("title", words(filming.files.stem(std.path.file_name(path) ?? path))), field("artist", words("")), field("album", words("")), field("duration", .Num(0.0))]) }
+    p.tags.insert(key, v.clone())
+    v
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { learning.files.is_file(path) }
+
+/// A song as studio.py's `song`.
+priv fn Place.song(mut p: Place, id: str, record: str, busy: bool) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
+    let ps: Vec<filming.py.Pair> = [field("id", words(id)), field("record", words(record))]
+    for t in filming.py.fields(p.tags_of(record)) { ps.push(t.clone()) }
+    let have: Vec<filming.py.Pair> = []
+    for r in ["guitar", "guitar+vocals"] {
+        let f = filming.files.backing_path(p.at, id, r)
+        have.push(field(r, if there(f) { words(f) } else { filming.py.Val.Null }))
+    }
+    ps.push(field("backings", .Obj(have)))
+    ps.push(field("job", filming.files.job(p.at, id, busy) ?? .Null))
+    .Obj(ps)
+}
+
+/// Every song, by title.
+priv fn Place.songs(mut p: Place) -> Vec<filming.py.Val> needs { std.sys.Fs, std.sys.Process } {
+    let busy = listen.worker_alive(p.at)
+    let all: Vec<(str, filming.py.Val)> = []
+    for n in filming.files.names_in(p.at.records, filming.files.audio()) {
+        if n.starts_with(".") || !there("${p.at.records}/$n") { continue }
+        let s = p.song(filming.files.stem(n), "${p.at.records}/$n", busy)
+        all.push((filming.py.lower(s.text_at("title")), s))
+    }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    [x.1.clone() for x in all]
+}
+
+/// The library's Sections made from this song, in the library's order.
+priv fn Place.sections(p: Place, record: str) -> filming.py.Val needs { std.sys.Fs } {
+    let out: Vec<filming.py.Val> = []
+    for s in learning.sections.library(p.section) { if s.record == record { out.push(filming.py.parse(s.to_json().dumps()) ?? .Null) } }
+    .List(out)
+}
+
+@derive(std.Json)
+struct Record { artist: str = "", album: str = "" }
+
+/// The preset the song's Sections start on, or nothing when the repo's files don't say.
+pub fn Place.suggested(mut p: Place, id: str, record: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
+    let t = p.tags_of(record)
+    try {
+        let songs: Vec<pedal.Song> = []
+        for s in pedal.SONGS { songs.push(s.clone()) }
+        let b = pedal.Board.new(move songs, pedal.cli.read_rigs(p.repo)?, [])?
+        let albums: Vec<pedal.AlbumPreset> = []
+        if filming.files.read_json("${p.repo}/rigs/albums/index.json") is .Some(index) {
+            for r in filming.py.fields(index) { if r.val is .Obj(_) { albums.push(pedal.AlbumPreset { name: r.key, artist: r.val.text_at("artist"), album: r.val.text_at("album") }) } }
+        }
+        let title = t.text_at("title")
+        let .Some(s) = b.suggest_sound(b.recipes(std.sys.Fs.read_text("${p.repo}/rigs/songs.csv")?)?, albums, if title == "" { id } else { title }, t.text_at("artist"), t.text_at("album")) else { return .Null }
+        filming.py.Val.Obj([field("bank", .Int(s.bank.to_i64())), field("switch", .Int(s.switch.to_i64())), field("pc", .Int(s.pc.to_i64())), field("name", words(s.name)), field("why", words(s.why)), field("record_st", .Int(s.record_st))])
+    } catch { _ => .Null }
+}
+
+pub fn history() -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("GUITARMOOD_HISTORY") ?? "~/.local/state/guitarmood/history") }
+
+/// Now, as history names an entry.
+pub fn moment() -> Option<pedal.Moment> needs { std.sys.Host } {
+    let ns = std.sys.Clock.wall().ns
+    let c = std.sys.argv_command(["date", "-d", "@${ns / 1_000_000_000}", "+%Y%m%d-%H%M%S"])
+    c.stdout = .Capture
+    let local = (std.sys.Process.run_status(c) catch { _ => return .None }).stdout.trim().clone()
+    let token = ""
+    for b in std.sys.Random.bytes(2) ?? [0u8, 0] { for d in [b / 16, b % 16] { token.push("0123456789abcdef"[d.to_u64()..d.to_u64() + 1]) } }
+    .Some(pedal.Moment { local, ns: ns.to_u64(), token })
+}
+
+/// Keeps the files as they are, for an undo, before a change.
+pub fn keep(kind: str, title: str, paths: Vec<str>, section: str) needs { std.sys.Host } {
+    let .Some(now) = moment() else { return }
+    let more = pyjson.Json.of_object()
+    if section != "" { more.put("section", pyjson.Json.of_text(section)) }
+    let _ = pedal.record(pedal.Folders { shipped: "", saved: "", history: history() }, now, kind, title, paths, more)
+}
+
+priv fn Place.section_file(p: Place, id: str) -> str { "${p.at.shorts}/sections/$id.json" }
+
+/// A change to a Section.
+priv enum Change { Save { edit: filming.files.Edit, long: f64, hint: Option<filming.py.Val> }, Sound { id: str, sound: Option<filming.py.Val> }, Pitch { id: str, semitones: Option<i64> } }
+
+priv fn Change.make(c: Change, at: filming.files.Studio) -> filming.files.Saved needs { std.sys.Fs } fails { filming.files.Refused, std.sys.IoError } {
+    match c {
+        .Save { edit, long, hint } => filming.files.save_section(at, edit, long, hint)?,
+        .Sound { id, sound } => filming.files.set_section_sound(at, id, true, sound, false, .None)?,
+        .Pitch { id, semitones } => filming.files.set_section_sound(at, id, false, .None, true, semitones)?,
+    }
+}
+
+/// Changes a Section: first on a copy of the library, which says what history calls the change, then history keeps the real file as it
+/// is, and the changed one takes its place in one step.
+priv fn Place.change(p: Place, what: Change) -> filming.files.Saved needs { std.sys.Host } fails { filming.files.Refused, std.sys.IoError } {
+    let aside = "${p.at.shorts}/.saving"
+    let _ = try std.sys.Fs.remove_tree(aside)
+    std.sys.Fs.make_dir_all("$aside/sections")?
+    defer { let _ = try std.sys.Fs.remove_tree(aside) }
+    for n in filming.files.names_in("${p.at.shorts}/sections", [".json"]) { let _ = std.sys.Fs.copy_file("${p.at.shorts}/sections/$n", "$aside/sections/$n")? }
+    let at = filming.files.Studio { records: p.at.records.clone(), shorts: aside.clone() }
+    let s = what.make(at) catch {
+        filming.files.Refused { why } => fail filming.files.Refused { why: why.replace("/.saving/", "/") }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let path = p.section_file(s.id)
+    keep("section", s.history, [path.clone()], s.id)
+    std.sys.Fs.make_dir_all("${p.at.shorts}/sections")?
+    std.sys.Fs.rename("$aside/sections/${s.id}.json", path)?
+    s
+}
+
+priv fn Place.queue(p: Place, song: str) needs { std.sys.Host } fails { filming.files.Refused, std.sys.IoError } {
+    let _ = listen.queue_backing(p.at, song)?
+    let run = p.me.clone()
+    for a in ["worker", p.repo.clone()] { run.push(a.clone()) }
+    let _ = listen.ensure_worker(p.at, run, p.repo)
+}
+
+fn Place.studio(mut p: Place, name: str, x: filming.py.Val) -> Vec<filming.py.Pair> needs { std.sys.Host } fails { Refused, filming.files.Refused, tabs.Error, std.sys.IoError } {
+    let song = x.text_at("song")
+    let id = x.text_at("section")
+    match name {
+        "list" => {
+            let all = p.songs()
+            let mine: filming.py.Val = .List([])
+            for s in all { if song != "" && s.text_at("id") == song { mine = p.sections(s.text_at("record")) } }
+            let out: Vec<filming.py.Pair> = [field("songs", .List(all.clone())), field("sections", mine), field("ask", p.asked(song))]
+            // the Section Practice has, for the editor that opens on it
+            if x.truth_at("current") { if (try p.current()).ok() is .Some(c) {
+                out.push(field("of", filming.py.text(c.1)))
+                out.push(field("section", filming.py.text(c.0.id ?? "")))
+            } }
+            out
+        }
+        "read" => {
+            let record = filming.files.record_path(p.at, song)?
+            [field("song", p.song(song, record, listen.worker_alive(p.at))), field("sections", p.sections(record)), field("suggested", p.suggested(song, record)), field("ask", p.asked(song))]
+        }
+        "wave" => {
+            // a guitar that can't be read leaves the song alone
+            let record = filming.files.record_path(p.at, song)?
+            let alone = false
+            let w = listen.song_wave(p.at, song) catch { _ => {
+                alone = true
+                listen.waveform(record, "/dev/null/none", 20)?
+            } }
+            [field("wave", filming.py.parse(std.json.encode(w)) ?? .Null), field("alone", .Bool(alone))]
+        }
+        "gain" => {
+            let record = filming.files.record_path(p.at, song)?
+            let long = p.tags_of(record).num_at("duration") ?? 0.0
+            let db = learning.mpv.measure(record, 0.0, if long == 0.0 { 36000.0 } else { long }) catch { _ => fail Refused { why: "its level can't be measured" } }
+            [field("db", .Num(db))]
+        }
+        "grid" => [field("grid", filming.py.parse(listen.song_grid(song)?.to_json()) ?? .Null)],
+        "add" => {
+            let src = x.text_at("path")
+            if !there(src) { fail Refused { why: "not an audio file: $src" } }
+            let (id, wants) = filming.songs.add_song(p.at, src, filming.songs.tags(src)?.text_at("title"))?
+            if wants { p.queue(id)? }
+            [field("song", p.song(id, filming.files.record_path(p.at, id)?, listen.worker_alive(p.at)))]
+        }
+        "queue" => {
+            p.queue(song)?
+            []
+        }
+        "cancel" => {
+            filming.files.cancel(p.at, song)?
+            []
+        }
+        "save" => {
+            let e = x.at("edit") ?? .Null
+            let record = filming.files.record_path(p.at, song)?
+            let long = p.tags_of(record).num_at("duration") ?? 0.0
+            let edit = filming.files.Edit {
+                song: song.clone(), name: e.text_at("name"), first_note: e.num_at("first_note") ?? -1.0, end: e.num_at("end") ?? -1.0, cue: e.num_at("cue"), remove: e.text_at("remove"), section: e.text_at("id"), bpm: e.num_at("bpm") ?? 0.0,
+            }
+            let hint = p.suggested(song, record)
+            let given: Option<filming.py.Val> = if hint is .Null { .None } else { .Some(hint) }
+            let s = p.change(.Save { edit, long, hint: given })?
+            [field("section", s.val)]
+        }
+        "sound" => {
+            let v: Option<filming.py.Val> = match x.at("sound") { .None | .Some(.Null) => .None, .Some(v) => .Some(v.clone()) }
+            let s = p.change(.Sound { id, sound: v })?
+            [field("section", s.val)]
+        }
+        "pitch" => {
+            let s = p.change(.Pitch { id, semitones: x.int_at("semitones") })?
+            [field("section", s.val)]
+        }
+        "delete" => {
+            let path = p.section_file(id)
+            if there(path) {
+                let name = if filming.files.read_json(path) is .Some(v) && v.at("name") is .Some(_) { v.text_at("name") } else { id.clone() }
+                keep("section", "Deleted Section “$name”", [path], id)
+            }
+            let _ = filming.files.delete_section(p.at, id)?
+            []
+        }
+        "practice" => {
+            let _ = learning.sections.select(id, p.section) catch {
+                learning.sections.SectionError { message } => fail Refused { why: message }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
+            []
+        }
+        "ask" => {
+            p.ask(song, x.text_at("part"))?
+            []
+        }
+        "read-ask" => [field("ask", p.asked(song))],
+        "cancel-ask" => {
+            p.cancel_ask(x.text_at("id"))?
+            []
+        }
+        _ => fail Refused { why: "nothing does “$name”" },
+    }
+}

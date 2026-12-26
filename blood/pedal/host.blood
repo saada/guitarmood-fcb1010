@@ -1,0 +1,146 @@
+/// Which program hosts the rig, its names on the graph, and what it costs. A port of `rig_host.py`.
+/// Paths and environment variables are read by the caller.
+namespace pedal
+
+@derive(Copy, Eq)
+pub enum Host { Rigd, Qtractor }
+
+const FRONT_SAMPLES: f64 = 14.0
+const WHAMMY_SAMPLES: f64 = 96.0
+const LIMITER_SAMPLES: f64 = 64.0
+const CONVERTERS_MS: f64 = 1.0
+
+/// The host that RIG_HOST or else the host file names. Anything unknown is rigd.
+pub fn chosen(env: str, file: str) -> Host {
+    let word = if env.is_empty() { stripped(file) } else { env.clone() }
+    if word == "qtractor" { .Qtractor } else { .Rigd }
+}
+
+/// The process name.
+pub fn Host.process(h: Host) -> str { if h == .Rigd { "rigd" } else { "qtractor" } }
+
+/// What the board calls it, which is its ALSA client's name too.
+pub fn Host.name(h: Host) -> str { if h == .Rigd { "rigd" } else { "Qtractor" } }
+
+pub fn Host.node_prefix(h: Host) -> str { if h == .Rigd { "rigd-" } else { "Qtractor" } }
+
+pub fn Host.guitar_in(h: Host) -> str { if h == .Rigd { "rigd-front:in" } else { "Qtractor:Guitar/in_1" } }
+
+pub fn Host.rig_out(h: Host) -> (str, str) {
+    if h == .Rigd { ("rigd-bus:out_l", "rigd-bus:out_r") } else { ("Qtractor:Rig/out_1", "Qtractor:Rig/out_2") }
+}
+
+pub fn Host.record_print_in(h: Host) -> (str, str) {
+    if h == .Rigd { ("rigd-bus:print_l", "rigd-bus:print_r") } else { ("Qtractor:Record Print/in_1", "Qtractor:Record Print/in_2") }
+}
+
+/// rigd plays a retune below 0 itself, by RIG_DOWNSHIFT or else the downshift file.
+pub fn Host.downshifts(h: Host, env: str, file: str) -> bool {
+    let word = if env.is_empty() { stripped(file) } else { env.clone() }
+    h == .Rigd && word == "rigd"
+}
+
+/// The shift a preset file carries on a rig tuned `st`.
+pub fn preset_shift(st: i64, rigd_downshifts: bool) -> i64 { if rigd_downshifts && -12 <= st && st < 0 { 0 } else { st } }
+
+/// A node's share of the cycle from pw-top, when it has one.
+@derive(std.Json)
+pub struct NodeLoad { pub node: str, pub bq: Option<f64> }
+
+/// The rig's share of the cycle: rigd's front and bus and its slowest instance, or Qtractor's one node.
+pub fn Host.load(h: Host, rows: Vec<NodeLoad>) -> Option<f64> {
+    let prefix = h.node_prefix()
+    let any = false
+    let front = 0.0
+    let bus = 0.0
+    let slowest: Option<f64> = .None
+    for r in rows {
+        if !r.node.starts_with(prefix) { continue }
+        let .Some(bq) = r.bq else { continue }
+        any = true
+        if h == .Rigd && r.node == "rigd-front" { front = bq } else if h == .Rigd && r.node == "rigd-bus" { bus = bq } else {
+            slowest = .Some(if slowest is .Some(s) { std.f64.max(s, bq) } else { bq })
+        }
+    }
+    if any { .Some(front + bus + (slowest ?? 0.0)) } else { .None }
+}
+
+/// A port's latency as PipeWire reports it.
+@derive(Copy)
+priv struct PortLatency { quantums: f64 = 0.0, samples: f64 = 0.0, ns: f64 = 0.0 }
+
+priv fn number(v: std.json.Value, key: str) -> f64 {
+    let .Some(x) = v.get_view(key) else { return 0.0 }
+    x.as_f64() ?? 0.0
+}
+
+priv fn text_is(v: Option<view std.json.Value>, want: str) -> bool {
+    let .Some(x) = v else { return false }
+    let .Some(s) = x.as_str_view() else { return false }
+    s == want
+}
+
+priv fn info_part(o: std.json.Value, part: str) -> Option<view std.json.Value> {
+    let .Some(info) = o.get_view("info") else { return .None }
+    info.get_view(part)
+}
+
+/// The latency of `port` ("node:port") seen from the capture ("Output") or playback ("Input") side.
+priv fn port_latency(objects: std.json.Value, port: str, direction: str) -> Option<PortLatency> {
+    let colon = port.find(":") ?? port.len()
+    let node: view str = port[0..colon]
+    let name: view str = port[colon + 1..port.len()]
+    let ids: Vec<i64> = []
+    for i in 0..objects.len() {
+        let .Some(o) = objects.at_view(i) else { continue }
+        if !text_is(o.get_view("type"), "PipeWire:Interface:Node") { continue }
+        let .Some(props) = info_part(o, "props") else { continue }
+        if text_is(props.get_view("node.name"), node) { ids.push(number(o, "id").to_i64()) }
+    }
+    for i in 0..objects.len() {
+        let .Some(o) = objects.at_view(i) else { continue }
+        if !text_is(o.get_view("type"), "PipeWire:Interface:Port") { continue }
+        let .Some(props) = info_part(o, "props") else { continue }
+        if props.get_view("node.id").is_none() || !ids.contains(number(props, "node.id").to_i64()) { continue }
+        if !text_is(props.get_view("port.name"), name) { continue }
+        let .Some(params) = info_part(o, "params") else { return .Some(PortLatency {}) }
+        let .Some(all) = params.get_view("Latency") else { return .Some(PortLatency {}) }
+        for k in 0..all.len() {
+            let .Some(x) = all.at_view(k) else { continue }
+            if text_is(x.get_view("direction"), direction) {
+                return .Some(PortLatency { quantums: number(x, "maxQuantum"), samples: number(x, "maxRate"), ns: number(x, "maxNs") })
+            }
+        }
+        return .Some(PortLatency {})
+    }
+    .None
+}
+
+priv fn PortLatency.ms(p: PortLatency, quantum: f64, rate: f64) -> f64 {
+    round1((p.quantums * quantum + p.samples + p.ns * rate / 1000000000.0) * 1000.0 / rate)
+}
+
+/// Guitar in to speakers out, in ms.
+@derive(Copy)
+pub struct RoundTrip { pub ms: f64, pub capture_ms: f64, pub dsp_ms: f64, pub playback_ms: f64, pub converters_ms: f64 }
+
+/// The round trip from `pw-dump`'s objects, or none when the rig's ports aren't on the graph.
+pub fn Host.round_trip(h: Host, objects: std.json.Value, quantum: u64, rate: f64, whammy: bool) -> Option<RoundTrip> {
+    if quantum == 0 { return .None }
+    let .Some(capture) = port_latency(objects, h.guitar_in(), "Output") else { return .None }
+    let .Some(playback) = port_latency(objects, h.rig_out().0, "Input") else { return .None }
+    let q = quantum.to_f64()
+    let capture_ms = capture.ms(q, rate)
+    let playback_ms = playback.ms(q, rate)
+    let samples = FRONT_SAMPLES + LIMITER_SAMPLES + if whammy { WHAMMY_SAMPLES } else { 0.0 }
+    let dsp_ms = round1(samples * 1000.0 / rate)
+    .Some(RoundTrip { ms: round1(capture_ms + dsp_ms + playback_ms + CONVERTERS_MS), capture_ms, dsp_ms, playback_ms, converters_ms: CONVERTERS_MS })
+}
+
+/// The socket where the running rigd streams the guitar's onsets and tuning, from its state. None when Qtractor is the host,
+/// when RIG_EARS is 0, or when the socket is gone.
+pub fn Host.ears(h: Host, env: str, state: pyjson.Json) -> Option<str> needs { std.sys.Fs } {
+    if h != .Rigd || env == "0" { return .None }
+    let path = state.at("ears").as_text()
+    if !path.is_empty() && exists(path) { .Some(path) } else { .None }
+}

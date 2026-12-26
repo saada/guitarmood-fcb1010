@@ -1,0 +1,26 @@
+/// A look at another bank without playing it (`board.peek`, D100: the setlist and the pedal's up and down).
+namespace rigapp.peek
+
+/// The board while `bank` is looked at: that bank's switches and names with nothing lit as playing, and what plays, its
+/// sound and its pedalboard as they are. None when it's the bank that plays, or no bank.
+pub fn peek(r: applogic.rig.Rig, bank: u64, b: applogic.rig.Board, mut rigs: pyjson.Json, roots: Vec<u64>, d: applogic.rig.Desk) -> Option<applogic.rig.Snapshot> fails { pedal.BadBands } {
+    if bank == r.bank || !b.banks.any({ x => x.number == bank }) { return .None }
+    let live = r.snapshot(b, mut rigs, roots, d)?
+    let looking = r.clone()
+    looking.bank = bank
+    looking.song_sw = .None
+    looking.last_sw = .None
+    looking.scene = ""
+    let look = looking.snapshot(b, mut rigs, roots, d)?
+    look.playing = live.playing.clone()
+    look.synced = live.synced
+    look.chain = live.chain.clone()
+    look.cover = live.cover.clone()
+    look.reference = live.reference.clone()
+    look.tuning = live.tuning
+    look.presses = live.presses
+    look.exp_a = live.exp_a.clone()
+    look.exp_b = live.exp_b.clone()
+    look.last = "Looking at bank $bank · ${look.bank.name}: nothing changed · press a switch to play it"
+    .Some(look)
+}

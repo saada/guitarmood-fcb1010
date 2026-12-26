@@ -1,0 +1,285 @@
+/// Where everything on the tab goes, so that nothing touches: each bar as wide as what's in it, a crowded one cut in two when the page is
+/// narrower, and the words over the staff on as many rows as they need.
+namespace screens.songs
+
+/// What's written over a beat, but for how far a bend goes: tapping, harmonics, vibrato, an accent.
+pub fn over(b: tabs.DrawnBeat) -> str {
+    let techs = b.techs.clone()
+    for n in b.notes { for x in n.techs { techs.push(x.clone()) } }
+    let out: Vec<str> = []
+    if techs.contains("T") { out.push("T") }
+    for h in [("AH", "A.H."), ("PH", "P.H."), ("TH", "T.H."), ("SH", "S.H.")] { if techs.contains(h.0) { out.push(h.1.clone()) } }
+    if bend_of(b) == 0.0 && techs.contains("r") { out.push("rel.") }
+    if techs.contains("~") { out.push("~~") }
+    if techs.contains("acc") { out.push(">") }
+    if techs.contains("tp") { out.push("tr.p.") }
+    std.text.join(out, " ")
+}
+priv fn bend_of(b: tabs.DrawnBeat) -> f64 {
+    let out: f64 = 0.0
+    for n in b.notes { out = std.f64.max(out, n.bend) }
+    out
+}
+priv fn bend_words(semitones: f64) -> str {
+    match drawing.round(semitones).to_i64() { 1 => "½", 2 => "full", 3 => "1½", 4 => "2", n => "${n.to_f64() / 2.0}" }
+}
+
+/// A word over the staff, on its row, with dashes from it to `end` when it holds that long.
+pub struct Word { text: str, x: f64, end: f64, row: u64 }
+
+/// A line of bars with what's needed to place things on it. `bars` are what's drawn: a crowded bar can be on it in part, and `more` says it's
+/// not the bar's beginning.
+pub struct Line { size: drawing.TabSize, at: drawing.TabLine, first: i64, bars: Vec<tabs.DrawnBar>, places: Vec<drawing.TabBar>, more: Vec<bool>, words: Vec<Word> }
+
+/// The time signature's size, and where it starts in its bar.
+pub fn sign_px(z: drawing.TabSize) -> f64 { drawing.round(std.f64.min(z.gap * (z.strings.to_f64() - 1.0) / 2.6, z.fret * 1.6)) }
+pub fn thick(t: drawing.Theme) -> f64 { std.f64.max(3.0, t.ui.dp(4.0)) }
+pub fn dot_size(z: drawing.TabSize) -> f64 { std.f64.max(4.0, z.beam * 1.6) }
+pub fn sign_x(t: drawing.Theme, z: drawing.TabSize, b: tabs.DrawnBar) -> f64 { t.ui.gap_xs + (if b.open { thick(t) * 2.6 + dot_size(z) } else { 0.0 }) }
+pub fn sign_wide(z: drawing.TabSize, b: tabs.DrawnBar) -> f64 {
+    if !b.ts_shown || b.ts.len() != 2 { return 0.0 }
+    std.f64.max(kit.ink_width("${b.ts[0]}", sign_px(z)), kit.ink_width("${b.ts[1]}", sign_px(z)))
+}
+
+/// The words over a bar: its ending, its part, its tempo, how often it's played.
+pub fn names_of(b: tabs.DrawnBar) -> str {
+    let said: Vec<str> = []
+    if !b.alt.is_empty() { said.push("${b.alt[0]}.") }
+    if b.marker != "" { said.push(b.marker.clone()) }
+    if b.tempo_shown { said.push("${drawing.round(b.tempo).to_i64()} bpm") }
+    if b.close > 2 { said.push("×${b.close}") }
+    std.text.join(said, "  ")
+}
+
+/// How far a bend's line stands from its number: past the mark's letter, when there is one.
+pub fn Notes.bend_at(s: Notes, z: drawing.TabSize, b: tabs.DrawnBeat, n: tabs.DrawnNote) -> f64 {
+    let m = s.mark_on(b)
+    kit.ink_width(n.lbl, z.fret) / 2.0 + 2.0 + z.fret * 0.35 + (if m.letter == "" { 0.0 } else { kit.ink_width(m.letter, drawing.MIN_FONT) + 2.0 })
+}
+
+/// What a beat takes to its left and right.
+priv fn Notes.reach(s: Notes, z: drawing.TabSize, t: drawing.Theme, b: tabs.DrawnBeat) -> drawing.TabSpot {
+    let half = z.line
+    for n in b.notes { half = std.f64.max(half, kit.ink_width(s.shown(n), s.digit_px(z, b)) / 2.0 + 2.0) }
+    let left = half
+    let right = half
+    if b.rest { right = std.f64.max(right, z.fret * 0.4) }
+    if b.rest { left = right }
+    if b.voice == 1 && !b.rest {
+        if b.dots > 0 { right = std.f64.max(right, t.ui.gap_xs + b.dots.to_f64() * z.beam * 2.0) }
+        if b.nb > 0 && b.bl == 0 && b.br == 0 { right = std.f64.max(right, z.fret * 0.5) }
+    }
+    let m = s.mark_on(b)
+    if m.letter != "" { right = std.f64.max(right, half + 2.0 + kit.ink_width(m.letter, drawing.MIN_FONT)) }
+    if m.chord && m.look.is_some() { left += CHORD_BAR }
+    for n in b.notes { if n.bend > 0.0 {
+        let a = s.bend_at(z, b, n)
+        let w = std.f64.max(4.0, kit.ink_width(bend_words(bend_of(b)), z.small) / 2.0)
+        right = std.f64.max(right, a + w)
+        left = std.f64.max(left, w - a)
+    } }
+    drawing.TabSpot { u: b.x, left, right }
+}
+/// The room a chord's one mark takes beside it.
+pub const CHORD_BAR: f64 = 8.0
+
+/// `loose` is how much of the time between beats is kept as space, 1 for all of it; `ends` is false for a bar that goes on on the next line.
+priv fn Notes.place(s: Notes, t: drawing.Theme, z: drawing.TabSize, b: tabs.DrawnBar, more: bool, loose: f64, ends: bool) -> drawing.TabBar {
+    let spots: Vec<drawing.TabSpot> = []
+    for beat in b.beats {
+        let r = s.reach(z, t, beat)
+        let i = spots.len()
+        while i > 0 && spots[i - 1].u > r.u + 1e-6 { i -= 1 }
+        // two voices at one place
+        if i > 0 && (spots[i - 1].u - r.u).abs() <= 1e-6 {
+            spots[i - 1] = drawing.TabSpot { u: spots[i - 1].u, left: std.f64.max(spots[i - 1].left, r.left), right: std.f64.max(spots[i - 1].right, r.right) }
+        } else { spots.insert(i, r) ?? () }
+    }
+    let units = b.w - (if b.ts_shown { 1.2 } else { 0.0 }) - 0.6
+    let sign = sign_wide(z, b)
+    let lead = if more { t.ui.gap_xs } else { sign_x(t, z, b) + sign + (if sign > 0.0 { t.ui.gap_s } else { 0.0 }) }
+    let names = names_of(b)
+    let least = if names == "" { drawing.MIN_TOUCH + 4.0 } else { kit.ink_width(names, z.small) + 2.0 * t.ui.gap_s }
+    let tail = if b.close > 0 { thick(t) * 3.8 + t.ui.gap_xs } else { 0.0 }
+    let out = drawing.TabBar.new(spots, units * z.cell * loose, lead, tail, if more { 0.0 } else { std.f64.max(least, drawing.MIN_TOUCH + 4.0) }, t.ui.gap_xs, !ends)
+    out.from = b.t0
+    out.to = b.t1
+    for beat in b.beats { if beat.voice == 1 {
+        out.x.push(out.at(beat.x))
+        out.t.push(beat.t)
+    } }
+    out
+}
+
+/// A bar cut before its first beat at `u` or later: what's drawn first, and the rest.
+priv fn cut(b: tabs.DrawnBar, u: f64) -> (tabs.DrawnBar, tabs.DrawnBar) {
+    let a = b.clone()
+    let z = b.clone()
+    a.beats = [x.clone() for x in b.beats if x.x < u - 1e-6]
+    z.beats = [x.clone() for x in b.beats if x.x >= u - 1e-6]
+    let t = b.t1
+    for x in z.beats { t = std.f64.min(t, x.t) }
+    a.close = 0
+    a.t1 = t
+    z.t0 = t
+    z.open = false
+    z.ts_shown = false
+    z.tempo_shown = false
+    z.marker = ""
+    z.alt = []
+    (a, z)
+}
+
+pub fn Notes.lines(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> {
+    let strings = std.num.max(1, s.names.len())
+    let z = drawing.TabSize.new(t.ui, s.zoom, strings, drawing.Lanes {})
+    let room = w - z.label - 2.0
+    let bars: Vec<tabs.DrawnBar> = []
+    let places: Vec<drawing.TabBar> = []
+    let more: Vec<bool> = []
+    for whole in s.bars {
+        let b = whole.clone()
+        let rest = false
+        loop {
+            // a bar that's too wide gives up its open space first
+            let p = s.place(t, z, b, rest, 1.0, true)
+            for loose in [0.7f64, 0.45, 0.2, 0.0] { if p.end > room { p = s.place(t, z, b, rest, loose, true) } }
+            let fits: u64 = 0
+            // the last spot that's whole before the page ends
+            for i in 0..p.px.len() { if p.end <= room || i == 0 || (i + 1 < p.px.len() && p.px[i + 1] <= room) { fits = i + 1 } }
+            if p.end <= room || fits >= p.u.len() {
+                bars.push(b)
+                places.push(p)
+                more.push(rest)
+                break
+            }
+            let (a, z2) = cut(b, p.u[fits])
+            places.push(s.place(t, z, a, rest, 0.0, false))
+            bars.push(a)
+            more.push(rest)
+            b = z2
+            rest = true
+        }
+    }
+    let out: Vec<Line> = []
+    for l in drawing.tab_lines([p.end for p in places], z.label, room) {
+        let to = l.first + l.x.len()
+        let line = Line { size: z, at: l.clone(), first: s.first(), bars: [x.clone() for x in bars.slice(l.first, to)], places: [], more: more.slice(l.first, to), words: [] }
+        for j in 0..l.x.len() { line.places.push(places[l.first + j].wide(l.w[j])) }
+        line.words = s.words_over(line, t)
+        let lanes = drawing.Lanes {}
+        for b in line.bars { if names_of(b) != "" { lanes.names = true } }
+        for x in line.words { lanes.rows = std.num.max(lanes.rows, x.row + 1) }
+        line.size = drawing.TabSize.new(t.ui, s.zoom, strings, lanes)
+        out.push(line)
+    }
+    out
+}
+
+/// A word that starts at `x`, or earlier when the line ends before it does.
+priv fn word_at(l: Line, text: str, x: f64, end: f64) -> Word {
+    let long = kit.ink_width(text, l.size.small)
+    let from = std.f64.max(0.0, std.f64.min(x, l.at.end - long))
+    Word { text: text.clone(), x: from, end: std.f64.max(end, from + long), row: 0 }
+}
+
+/// The words over a line's staff. A bend's stand at the end of its line, next to the strings; the others go where there's room.
+priv fn Notes.words_over(s: Notes, l: Line, t: drawing.Theme) -> Vec<Word> {
+    let z = l.size
+    let bends: Vec<Word> = []
+    let rest: Vec<Word> = []
+    let held: [Option<Word>; 2] = [.None, .None]
+    for j in 0..l.bars.len() { for beat in l.bars[j].beats {
+        let x = l.at.x[j] + l.places[j].at(beat.x)
+        for n in beat.notes { if n.bend > 0.0 {
+            let long = kit.ink_width(bend_words(n.bend), z.small)
+            bends.push(word_at(l, bend_words(n.bend), x + s.bend_at(z, beat, n) - long / 2.0, 0.0))
+            break
+        } }
+        let runs: [(str, str); 2] = [(beat.run.pm.clone(), "P.M."), (beat.run.lr.clone(), "let ring")]
+        for k in 0..2u64 {
+            let run = runs[k].0.clone()
+            if run == "one" { rest.push(word_at(l, runs[k].1, x - z.fret * 0.3, 0.0)) }
+            if run == "start" { held[k] = .Some(Word { text: runs[k].1.clone(), x: x - z.fret * 0.3, end: x, row: 0 }) }
+            if run == "on" || run == "end" {
+                // it began on the line above
+                let h = held[k].clone() ?? Word { text: runs[k].1.clone(), x: x - z.fret * 0.3, end: x, row: 0 }
+                h.end = x + z.fret * 0.4
+                held[k] = .Some(h)
+            }
+            if run == "end" && held[k] is .Some(h) {
+                rest.push(word_at(l, h.text, h.x, h.end))
+                held[k] = .None
+            }
+        }
+        let top = over(beat)
+        if top != "" { rest.push(word_at(l, top, x - z.fret * 0.3, 0.0)) }
+    } }
+    for k in 0..2u64 { if held[k] is .Some(h) { rest.push(word_at(l, h.text, h.x, l.at.end)) } }
+    let out = bends
+    for x in rest { out.push(x.clone()) }
+    let rows = drawing.stacked([(x.x, x.end) for x in out], t.ui.gap_xs)
+    for i in 0..out.len() { out[i].row = rows[i] }
+    out
+}
+
+/// A hammer's or pull's slur over a string, or a slide's line along it, from the bar's left edge in pixels. `lift` is how far a slur rises.
+pub struct Stroke { slur: bool, x0: f64, y0: f64, x1: f64, y1: f64, lift: f64 }
+/// The place `k` of the way along it, 0 to 1.
+pub fn Stroke.at(q: Stroke, k: f64) -> (f64, f64) { (q.x0 + (q.x1 - q.x0) * k, q.y0 + (q.y1 - q.y0) * k - 2.0 * k * (1.0 - k) * q.lift) }
+
+/// The slurs and slides of a line's bar `j`. One goes only as far as the beat beside it, so it never runs through what's between two notes:
+/// when the note it leads to is further on, it's a short one that ends before the next beat.
+pub fn Notes.strokes(s: Notes, t: drawing.Theme, l: Line, j: u64) -> Vec<Stroke> {
+    let z = l.size
+    let b = l.bars[j]
+    let sh = l.places[j]
+    let out: Vec<Stroke> = []
+    for beat in b.beats {
+        let m = s.mark_on(beat)
+        let beside: Option<f64> = .None
+        for o in b.beats { if o.x > beat.x + 1e-6 && o.x < (beside ?? 1e9) { beside = .Some(o.x) } }
+        for n in beat.notes {
+            let k = n.s - l.first
+            if k < 0 || k >= z.strings.to_i64() { continue }
+            let slur = n.techs.contains("h") || n.techs.contains("p")
+            let up = n.techs.contains("/") || n.techs.contains("s/") || n.techs.contains("/o")
+            let down = n.techs.contains("\\") || n.techs.contains("s\\") || n.techs.contains("\\o")
+            if !slur && !up && !down { continue }
+            let x = sh.at(beat.x)
+            let half = kit.ink_width(s.shown(n), s.digit_px(z, beat)) / 2.0 + 2.0
+            let from = x + half + (if m.letter != "" && n.s == m.top { kit.ink_width(m.letter, drawing.MIN_FONT) + 2.0 } else { 0.0 })
+            // a bend on this string or a lower one rises past it
+            let bent = 0.0
+            for o in beat.notes { if o.bend > 0.0 && o.s >= n.s { bent = std.f64.max(bent, x + s.bend_at(z, beat, o) + 4.0) } }
+            let end = l.at.w[j] - (if b.close > 0 { thick(t) * 3.8 } else { 0.0 }) - 2.0
+            let stop = std.f64.min(end, x + z.cell)
+            let far = stop
+            if beside is .Some(u) {
+                let edge = sh.at(u)
+                let bar = 0.0
+                let wide = 0.0
+                let leads = false
+                for o in b.beats { if (o.x - u).abs() <= 1e-6 {
+                    wide = std.f64.max(wide, s.reach(z, t, o).left)
+                    for q in o.notes { if q.s == n.s { leads = true } }
+                    let c = s.mark_on(o)
+                    if c.chord && c.look.is_some() { bar = c.half(z) + CHORD_BAR }
+                } }
+                stop = if leads { edge - wide } else { std.f64.min(stop, edge - wide - 2.0) }
+                far = if leads && bar == 0.0 { edge } else { stop }
+            }
+            let y = z.string(k)
+            if slur {
+                let x0 = std.f64.max(x, bent)
+                if far > x0 + 3.0 { out.push(Stroke { slur: true, x0, y0: y - z.gap * 0.5, x1: far, y1: y - z.gap * 0.5, lift: z.gap * 0.32 }) }
+            }
+            let x0 = std.f64.max(from, bent)
+            if (up || down) && stop > x0 + 2.0 {
+                let d = if up { z.gap * 0.28 } else { -z.gap * 0.28 }
+                out.push(Stroke { slur: false, x0, y0: y + d, x1: stop, y1: y - d, lift: 0.0 })
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,29 @@
+#!/bin/bash
+# blood/try-it [plain|forge] [PLACE]: GuitarMood in Blood, to look around in. Everything in it is made up but the board, which is this
+# repo's. It has a home folder of its own that is thrown away afterwards, and no rig: no sound, no pedal, no camera, nothing sent anywhere.
+# PLACE is where it opens: tone, gig, learn, film, setup, guitars, vibe, section, band, ...
+set -u
+cd "$(dirname "$(realpath "$0")")" || exit 1
+look=${1:-plain}
+[[ $look = plain || $look = forge ]] || { sed -n '2,4s/^# //p' "$0"; exit 2; }
+: "${WAYLAND_DISPLAY:?it opens a window, so run it on the desktop}"
+app=${TRY_APP:-${XDG_CACHE_HOME:-$HOME/.cache}/guitarmood/try-it}
+if [ -z "${TRY_APP:-}" ]; then
+    mkdir -p "$(dirname "$app")"
+    if ./quiet-check "Building the app" >/dev/null 2>&1; then
+        echo "Building it: a minute the first time, a few seconds after that."
+        ./build-app "$app" >"$app.log" 2>&1 \
+            || { echo "It didn't build:"; tail -n 20 "$app.log"; exit 1; }
+    elif [ -x "$app" ]; then echo "The rig is playing, so this is the last build."
+    else echo "The rig is playing, and building would disturb it. Try again when it's off."; exit 1; fi
+fi
+home=$(mktemp -d "${TMPDIR:-/tmp}/guitarmood-try.XXXXXX") || exit 1
+trap 'rm -rf "$home"' EXIT
+mkdir -m 700 "$home/run"
+display=$WAYLAND_DISPLAY
+[[ $display = /* ]] || display=$XDG_RUNTIME_DIR/$display
+# only the display's own socket is passed on: no sound server, no D-Bus, no ALSA sequencer client, no sign-in
+env -i PATH=/usr/bin LANG="${LANG:-C.UTF-8}" HOME="$home" XDG_RUNTIME_DIR="$home/run" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+    XDG_STATE_HOME="$home/.local/state" XDG_CACHE_HOME="$home/.cache" WAYLAND_DISPLAY="$display" \
+    "$app" window look="$look" made-up=1 board="$PWD/golden/applogic/view.json" presets="$PWD/golden/applogic/presets.json" \
+    song="$PWD/screens/highway/demo.json" history="$home/history" ${2:+open="$2"}

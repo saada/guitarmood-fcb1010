@@ -1,0 +1,203 @@
+/// Guitar profiles: the match and gate that make any guitar reach the rig like the JP70. A port of `guitars.py`'s rules.
+/// The files stay with the caller.
+namespace pedal
+
+const BANDS: u64 = 6
+const BAND_LABELS: [str; 6] = ["100", "250", "650", "1.6k", "3.5k", "8k"]
+const EQ_LIMIT: f64 = 6.0
+const GAIN_LIMIT: f64 = 18.0
+const CC_GAIN: u8 = 108
+const CC_BAND: u8 = 109
+const CC_GATE: u8 = 119
+const GATE_LOW: f64 = 0.000016
+const GATE_HIGH: f64 = 1.0
+pub const GATE_DEFAULT_DB: f64 = -66.0
+const GATE_MARGIN_DB: f64 = 10.0
+const GATE_MIN_DB: f64 = -90.0
+const GATE_MAX_DB: f64 = -36.0
+
+/// The input trim and the six bands of EQ, in dB.
+@derive(std.Json)
+pub struct Match { pub gain_db: f64 = 0.0, pub eq_db: Vec<f64> = [] }
+
+/// The gate as measured from a guitar's idle noise.
+@derive(std.Json)
+pub struct Gate { pub threshold_db: Option<f64>, pub floor_db: Option<f64>, pub at: Option<str> }
+
+/// One sound of a guitar that has several.
+@derive(std.Json)
+pub struct Voice {
+    pub id: str
+    pub name: str = ""
+    pub setting: Option<str>
+    @std.Json(rename: "match")
+    pub match_: Option<Match>
+    pub gate: Option<Gate>
+    /// Kept as it is: only GuitarMood reads it.
+    pub calibration: Option<str>
+}
+
+@derive(std.Json)
+pub struct Guitar {
+    pub id: str
+    pub name: str = ""
+    pub voice: Option<str>
+    pub voices: Vec<Voice> = []
+    @std.Json(rename: "match")
+    pub match_: Option<Match>
+    pub setting: Option<str>
+    pub gate: Option<Gate>
+    pub calibration: Option<str>
+    pub exp_a: Option<str>
+    pub aliases: Map<str, str> = []
+}
+
+/// An EQ with the wrong number of bands.
+@derive(Copy)
+pub struct BadBands { pub found: u64 }
+
+pub fn flat_match() -> Match { Match { gain_db: 0.0, eq_db: Vec.filled<f64>(BANDS, 0.0) } }
+
+/// A match with every number in range, to 0.1 dB.
+pub fn clean_match(m: Option<Match>) -> Match fails { BadBands } {
+    let .Some(given) = m else { return flat_match() }
+    let out = flat_match()
+    out.gain_db = round1(std.f64.clamp(given.gain_db, -GAIN_LIMIT, GAIN_LIMIT))
+    if given.eq_db.is_empty() { return out }
+    if given.eq_db.len() != BANDS { fail BadBands { found: given.eq_db.len() } }
+    for i in 0..BANDS { out.eq_db[i] = round1(std.f64.clamp(given.eq_db[i], -EQ_LIMIT, EQ_LIMIT)) }
+    out
+}
+
+priv fn Gate.is_measured(g: Gate) -> bool { g.threshold_db.is_some() || g.floor_db.is_some() || g.at.is_some() }
+
+/// A guitar from its file. A calibration is an object there, and stays JSON text here.
+pub fn guitar_of(from: pyjson.Json) -> Guitar fails { std.json.Bad } {
+    let j = from.clone()
+    let voices = [kept_as_text(v) for v in j.at("voices").items()]
+    if !voices.is_empty() { j.put("voices", pyjson.Json.of_list(voices)) }
+    std.json.decode<Guitar>(kept_as_text(j).to_text(0))?
+}
+
+priv fn kept_as_text(from: pyjson.Json) -> pyjson.Json {
+    let j = from.clone()
+    let c = j.at("calibration")
+    if c.is_set() && !c.is_null() && !(c.kind() is .Str) { j.put("calibration", pyjson.Json.of_text(c.to_text(0))) }
+    j
+}
+
+/// A guitar with the selected voice's settings as its own.
+pub fn resolve(g: Guitar) -> Guitar fails { BadBands } {
+    let out = g.clone()
+    if !g.voices.is_empty() {
+        let at = 0u64
+        for i in 0..g.voices.len() {
+            if g.voice is .Some(want) && g.voices[i].id == want {
+                at = i
+                break
+            }
+        }
+        let v = g.voices[at].clone()
+        out.voice = .Some(v.id.clone())
+        out.match_ = v.match_.clone()
+        out.setting = .Some(v.setting.clone() ?? v.name.clone())
+        out.gate = if v.gate is .Some(gate) && gate.is_measured() { v.gate.clone() } else { .None }
+        out.calibration = if v.calibration is .Some(c) && !c.is_empty() { v.calibration.clone() } else { .None }
+    }
+    out.match_ = .Some(clean_match(out.match_)?)
+    out
+}
+
+priv fn db_to_cc(db: f64) -> u8 { to_steps(db, -GAIN_LIMIT, GAIN_LIMIT, 127.0).to_u8() }
+
+pub fn from_cc(value: u8) -> f64 { -GAIN_LIMIT + value.to_f64() / 127.0 * (2.0 * GAIN_LIMIT) }
+
+/// The CCs that set the Guitar Match stage to this guitar.
+pub fn match_ccs(g: Guitar) -> Vec<CcValue> fails { BadBands } {
+    let m = clean_match(g.match_)?
+    let out = [CcValue { cc: CC_GAIN, value: db_to_cc(m.gain_db) }]
+    for i in 0..BANDS { out.push(CcValue { cc: CC_BAND + i.to_u8(), value: db_to_cc(m.eq_db[i]) }) }
+    out
+}
+
+/// The gate threshold this guitar plays with, in dBFS.
+pub fn gate_threshold(g: Guitar) -> f64 {
+    if g.gate is .Some(gate) && gate.threshold_db is .Some(t) { round1(std.f64.clamp(t, GATE_MIN_DB, GATE_MAX_DB)) } else { GATE_DEFAULT_DB }
+}
+
+/// The threshold for a guitar whose idle noise reads `floor_db` at its loud end.
+pub fn gate_for(floor_db: f64) -> f64 { round1(std.f64.clamp(floor_db + GATE_MARGIN_DB, GATE_MIN_DB, GATE_MAX_DB)) }
+
+pub fn gate_from_cc(value: u8) -> f64 {
+    let x = value.to_f64() / 127.0
+    20.0 * (GATE_LOW + x * x * x * (GATE_HIGH - GATE_LOW)).log10()
+}
+
+/// The CC value that puts the gate nearest `db`, the lower of two equals.
+pub fn gate_cc(db: f64) -> u8 {
+    let best = 0u8
+    let off = (gate_from_cc(0) - db).abs()
+    for c in 1..128u8 {
+        let d = (gate_from_cc(c) - db).abs()
+        if d < off {
+            best = c
+            off = d
+        }
+    }
+    best
+}
+
+/// Everything sent when the guitar, its voice, its match or its gate changes.
+pub fn input_ccs(g: Guitar) -> Vec<CcValue> fails { BadBands } {
+    let out = match_ccs(g)?
+    out.push(CcValue { cc: CC_GATE, value: gate_cc(gate_threshold(g)) })
+    out
+}
+
+/// The match as the stage plays it, in CC steps.
+pub fn quantized(m: Option<Match>) -> Match fails { BadBands } {
+    let out = clean_match(m)?
+    out.gain_db = round2(from_cc(db_to_cc(out.gain_db)))
+    for i in 0..BANDS { out.eq_db[i] = round2(from_cc(db_to_cc(out.eq_db[i]))) }
+    out
+}
+
+/// EXP A and SW6 are a whammy for this guitar, not a wah.
+pub fn plays_whammy(g: Guitar) -> bool { g.exp_a is .Some(job) && job == "whammy" }
+
+/// The match in a line for the board, or "flat".
+pub fn summary(g: Guitar) -> str fails { BadBands } {
+    let m = clean_match(g.match_)?
+    let parts: Vec<str> = []
+    if m.gain_db.abs() >= 0.1 { parts.push("${signed1(m.gain_db)} dB") }
+    for i in 0..BANDS { if m.eq_db[i].abs() >= 0.1 { parts.push("${BAND_LABELS[i]} ${signed1(m.eq_db[i])}") } }
+    if parts.is_empty() { "flat" } else { std.text.join(parts, " · ") }
+}
+
+/// An id made from a name: lower-case ASCII letters and digits, the rest dashes.
+pub fn slug(name: str) -> str {
+    let out = ""
+    for c in lower_ascii(name).chars() {
+        if is_word(c) { push_char(mut out, c) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    let end = std.num.min(if out.ends_with("-") { out.len() - 1 } else { out.len() }, 48)
+    if end == 0 { "guitar" } else { out[0..end].clone() }
+}
+
+/// A fresh id for a new guitar.
+pub fn new_id(name: str, taken: Vec<str>) -> str {
+    let base = slug(name)
+    let id = base.clone()
+    let n = 2u64
+    while taken.contains(id) {
+        id = "$base-$n"
+        n += 1
+    }
+    id
+}
+
+/// The guitar and voice an id was merged into.
+pub fn alias(all: Vec<Guitar>, id: str) -> Option<(str, str)> {
+    for g in all { if g.aliases.get_view(id) is .Some(v) { return .Some((g.id.clone(), v.to_owned())) } }
+    .None
+}

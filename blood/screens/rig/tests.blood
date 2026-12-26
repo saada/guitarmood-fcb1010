@@ -1,0 +1,206 @@
+namespace screens.rig
+
+priv fn look() -> drawing.Theme { drawing.Theme.new(.Plain, 1200.0, 700.0) }
+priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }) }, Cover { name: "b", image: ui.ImageId.external(ui.ExternalSlot { raw: 2 }) }] }
+
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let one = Lit { s: move s, t: look(), art: fake_art() }
+    for z in sizes { for skin in skins {
+        one.t = drawing.Theme.new(skin, z.0, z.1)
+        let at = "$name ${z.0.to_i64()} ${if skin == .Plain { "plain" } else { "forge" }}"
+        let w = ui.Scene.open<Msg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
+        for f in kit.faults(w, z.0, z.1) { out.push("$at: $f") }
+        let bright = kit.color(one.t.c.bright)
+        for n in 0..16u64 {
+            w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
+            let edge = false
+            for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
+        }
+    } }
+    out
+}
+
+/// What every button in the Section editor says: Tab to each on a tall window, and Enter.
+priv fn every(s: Section, stops: u64) -> Vec<SectionMsg> {
+    let w = ui.Scene.open<SectionMsg>(4096, 1200.0, 3000.0)
+    let sh = ui.FakeShell {}
+    let said = Told { s: s.clone(), all: [] }
+    let _ = w.step_with(said, mut sh, ui.OutlineText {}) { x, mut v => x.s.draw(drawing.Theme.new(.Plain, 1200.0, 3000.0), mut v) }
+    for _ in 0..stops { for key in [ui.KeyIn.Tab, ui.KeyIn.Enter] {
+        w.input_with(mut said, .Key { key: key }, { x, mut v => x.s.draw(drawing.Theme.new(.Plain, 1200.0, 3000.0), mut v) }, { mut x, move m, move c => {
+            x.all.push(m.clone())
+            move c
+        } })
+    } }
+    said.all.clone()
+}
+priv struct Told { s: Section, all: Vec<SectionMsg> }
+
+test "nothing is cut, and every Tab stop has the bright edge: Vibe and Guitars" {
+    let none: Vec<str> = []
+    for k in ["vibe", "vibe-new"] { assert faults<Vibe, VibeMsg>(k, made_vibe(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["guitars", "guitars-listening", "guitars-done"] { assert faults<Guitars, GuitarsMsg>(k, made_guitars(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+}
+test "nothing is cut, and every Tab stop has the bright edge: the pedal and Find" {
+    let none: Vec<str> = []
+    for k in ["port", "receive", "save", "calibrate", "test", "done"] { assert faults<rigapp.setup.State, PedalMsg>(k, made_pedal(k)) { x, mut v => draw_pedal(x.s, x.t, mut v) } == none }
+    for k in ["find", "find-text"] { assert faults<Find, FindMsg>(k, made_find(k)) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } == none }
+}
+test "nothing is cut, and every Tab stop has the bright edge: the sheets" {
+    let none: Vec<str> = []
+    for k in ["bar", "pitch", "pitch-down", "setlist", "dropouts", "phone", "phone-off", "keys", "band"] { assert faults<str, SheetMsg>(k, k.clone()) { x, mut v => made_sheet(x.s, x.art, x.t, mut v) } == none }
+}
+
+test "Build waits until it can, then asks once and clears the words" {
+    let s = Vibe {}
+    assert s.waits() == "Say what you want to hear" && s.on(.Build).is_empty()
+    let _ = s.on(.Type("abc"))
+    assert s.waits() != ""
+    let _ = s.on(.Type("a big lead"))
+    assert s.waits() == ""
+    let _ = s.on(.Kind("tune"))
+    assert s.waits() == "Pick a sound on the pedal first"
+    s.current = "Night Lead"
+    s.s.jobs = [shell.vibes.Job { id: "a", state: "running" }]
+    assert s.waits() == "One build at a time" && s.on(.Build).is_empty()
+    s.s.jobs = []
+    let out = s.on(.Build)
+    let asked = false
+    for d in out { if d is .Do(x) { if x is .StartJob { prompt, kind, current, .. } { asked = prompt == "a big lead" && kind == "tune" && current == "Night Lead" } } }
+    assert asked && s.prompt == ""
+}
+
+priv fn labels(s: Vibe) -> Vec<str> { [c.label.clone() for c in s.acts()] }
+test "what a build can do follows its state" {
+    let s = made_vibe("vibe")
+    assert labels(s) == ["Install and play it", "Hear before", "Hear after", "Discard"]
+    s.s.playing = .Some(("a", "after"))
+    assert labels(s) == ["Install and play it", "Hear before", "Stop after", "Discard"]
+    s.s.selected = "c"
+    assert s.acts().is_empty()
+}
+
+test "a guitar's match, in words" {
+    let items = made_guitars("guitars").view.at("items").items()
+    assert match_words(items[0]) == "Every sound is made for this guitar, so it needs no match."
+    assert match_words(items[1]) == "Matched to the JP70: 2.4 dB quieter, with this tone:"
+    assert match_words(items[2]).starts_with("Not matched yet")
+}
+
+test "while a guitar is measured, it can only finish or cancel, and finishing takes 8 seconds of playing" {
+    let s = made_guitars("guitars-listening")
+    assert s.locked() && s.acts().len() == 2 && !s.acts()[0].look.off
+    s.s.calibration = .Some(read("{\"phase\":\"listening\",\"played\":7.9,\"target\":30}"))
+    assert s.acts()[0].look.off
+    let done = made_guitars("guitars-done")
+    assert !done.locked() && done.acts()[0].label == "Use level and tone"
+}
+
+test "Find: every word counts, a name that starts with it comes first, Enter presses its switch" {
+    let s = made_find("find")
+    assert s.hits().len() == 5
+    let _ = s.on(.Type("night"))
+    assert [h.label.clone() for h in s.hits()] == ["Night Lead", "Night Study", "Glass River"]
+    let _ = s.on(.Step { by: 1 })
+    assert s.on(.GoPicked) == .Some((4, 2))
+    let _ = s.on(.Step { by: 9 })
+    assert s.pick == 2
+    let _ = s.on(.Step { by: -9 })
+    assert s.pick == 0
+    let _ = s.on(.Type("night trio"))
+    assert [h.label.clone() for h in s.hits()] == ["Night Study"] && s.pick == 0
+    let _ = s.on(.Type("nothing like it"))
+    assert s.on(.GoPicked) is .None && s.on(.Go { i: 0 }) is .None
+}
+
+test "the pitch in words" {
+    assert pitch_words(0) == "No shift" && pitch_words(-1) == "Down 1 semitone (E flat)" && pitch_words(-2) == "Down 2 semitones (D standard)" && pitch_words(3) == "Up 3 semitones"
+}
+
+test "the pedal's steps, and sending belongs to the second" {
+    assert step_of("port") == 0 && step_of("send") == 1 && step_of("receive") == 1 && step_of("test") == 4 && step_of("done") == 5
+}
+
+test "nothing is cut, and every Tab stop has the bright edge: Learn's home, the Section editor and the banner" {
+    let none: Vec<str> = []
+    for k in ["home", "home-new"] { assert faults<Home, HomeMsg>(k, made_home(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["section", "section-new"] { assert faults<Section, SectionMsg>(k, made_section(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    assert faults<applogic.doctor.Finding, BannerMsg>("banner", made_stop()) { x, mut v => draw_banner(x.s, false, x.t, mut v) } == none
+}
+
+test "a marker goes to a steady beat near it, and nowhere else" {
+    let beats: Vec<(f64, bool)> = [(0.0, true), (0.5, true), (1.0, true), (1.5, false), (3.5, true), (5.5, true)]
+    assert snap(0.6, beats) == 0.5 && snap(0.75, beats) == 0.5 && snap(0.76, beats) == 1.0
+    assert snap(1.45, beats) == 1.45 && snap(3.85, beats) == 3.85 && snap(3.75, beats) == 3.5 && snap(9.0, beats) == 9.0 && snap(2.0, []) == 2.0
+}
+
+test "the markers keep their order: the cue two bars before the first note, the end after it" {
+    let s = made_section("section-new")
+    assert !s.drafted() && s.on(.Save { practice: false }).is_empty()
+    let _ = s.on(.Put { which: .First, t: 60.1, free: false })
+    assert s.first == 60.0 && s.cue == 56.0
+    let _ = s.on(.Put { which: .End, t: 40.0, free: false })
+    assert s.end == 60.5
+    let _ = s.on(.Put { which: .End, t: 80.13, free: true })
+    let _ = s.on(.Put { which: .Cue, t: 70.0, free: false })
+    assert s.end == 80.13 && s.cue == 60.0
+    let _ = s.on(.Put { which: .First, t: 90.0, free: false })
+    assert s.end == 91.0 && s.cue == 60.0
+    assert s.on(.Save { practice: false }).is_empty()
+    let _ = s.on(.Name("Outro"))
+    let out = s.on(.Save { practice: true })
+    assert out.len() == 1
+    if out[0] is .Do(d) { if d is .SaveSection { song, edit } { assert song == "example-song" && edit.text_at("name") == "Outro" && edit.num_at("first_note") == .Some(90.0) && edit.text_at("remove") == "guitar" } else { assert false } } else { assert false }
+}
+
+test "on the waveform a press near a marker takes it, elsewhere it plays" {
+    let s = made_section("section")
+    let played = s.on(.Wave { t: 35.0, reach: 0.5, phase: 0 })
+    assert played.len() > 0 && s.held is .None
+    assert s.on(.Wave { t: 47.3, reach: 0.5, phase: 0 }).is_empty() && s.held == .Some(Marker.End)
+    let _ = s.on(.Wave { t: 44.1, reach: 0.5, phase: 1 })
+    let _ = s.on(.Wave { t: 44.1, reach: 0.5, phase: 2 })
+    assert s.end == 44.0 && s.held is .None && s.first == 25.0
+}
+
+test "Learn's home says where today stands" {
+    let s = made_home("home")
+    assert s.today() == "Slow and clean"
+    s.plan.state = "paused"
+    assert s.today() == "Slow and clean, paused"
+    s.plan.state = "none"
+    assert s.today() == "21 min on Night Study, intro"
+    assert made_home("home-new").today() == "Add a song and mark a Section to practice"
+}
+
+test "a Section's saved pitch is a note: the page opens the rig's own shift, and no button sets one" {
+    assert drawing.record_words(-1) == "The record is 1 semitone down" && drawing.record_words(2) == "The record is 2 semitones up" && drawing.record_words(0) == ""
+    let s = made_section("section")
+    let out = s.on(.Pitch)
+    assert out.len() == 1 && out[0] is .Pitch
+    // every button on the page, pressed: none asks for a pitch
+    let saw = false
+    let all = every(s, 24)
+    for m in all {
+        if m is .Pitch { saw = true }
+        if m is .Do(d) { if d is .SetPitch { .. } { assert false } }
+    }
+    assert saw
+}
+
+test "the bar's doctor and guitar: the headline when something's wrong, cut to the room, and the guitar goes before it's cut" {
+    let t = look()
+    let ok = Light { level: "ok", headline: "Everything works" }
+    let bad = Light { level: "stop", headline: "The guitar's sound card is gone, so nothing reaches the rig" }
+    assert ok.words() == "Doctor" && bad.words() == bad.headline
+    assert ok.width(t, 500.0) == ok.width(t, 5000.0) && bad.width(t, 240.0) == 240.0 && bad.width(t, 30.0) == Light {}.width(t, 0.0)
+    let g = InHand { name: "Strandberg Boden N2.7", voice: "Voice 2" }
+    assert g.words() == "Boden N2.7, Voice 2" && InHand { matched: false, ..g.clone() }.words() == "Boden N2.7, not matched" && InHand { listening: true, matched: false, ..g.clone() }.words() == "Boden N2.7, listening"
+    assert g.width(t, 900.0) > g.width(t, g.width(t, 900.0) - 1.0) && g.width(t, 40.0) == 0.0 && InHand { name: "" }.width(t, 900.0) == 0.0
+}

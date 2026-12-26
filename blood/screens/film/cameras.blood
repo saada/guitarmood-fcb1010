@@ -1,0 +1,71 @@
+/// CamerasPanel.qml: each camera with its picture, or why there's none, what it shows, how it's cropped and turned. The logic is
+/// `filming.cameras`, and so are the messages.
+namespace screens.film
+
+const ROLES: [(str, str); 3] = [("fretboard", "Fretboard"), ("picking", "Picking"), ("wide", "Wide")]
+const CROPS: [(str, str); 3] = [("left", "Left"), ("center", "Center"), ("right", "Right")]
+
+fn choices(i: i64, key: str, all: [(str, str); 3], now: str) -> Vec<kit.Choice<filming.cameras.Msg>> {
+    let out: Vec<kit.Choice<filming.cameras.Msg>> = []
+    for x in all { out.push(kit.Choice { label: x.1, look: kit.Btn { on: x.0 == now }, msg: .SetField { i: i, key: key.clone(), value: filming.py.text(x.0) } }) }
+    out
+}
+
+pub fn draw_cameras(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, pictures: Vec<Picture> = []) {
+    let c = t.c
+    let u = t.ui
+    let w = kit.inner(t)
+    let shown = s.shown()
+    let all = list_of(shown, "angles")
+    kit.page(mut v, t, "Cameras", "", .Close, { mut v =>
+        if all.is_empty() {
+            kit.panel(mut v, t, "none", "", .None) { mut v =>
+                kit.say(mut v, t, "title", "No cameras yet", .Title, c.bright, true)
+                kit.say(mut v, t, "words", "Takes record sound only until you add one. A phone joins through the Moblin app.", .Large, c.light)
+            }
+        }
+        let (n, wide) = split(w, u.dp(480.0), u.gap_m, 2)
+        kit.grid(mut v, "cameras", all.len(), n, u.gap_m) { mut v, i => camera(all[i], i.to_i64(), t, mut v, wide, picture_of(pictures, all[i].text_at("name"))) }
+    }, { mut v =>
+        v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            kit.say(mut v, t, "message", s.message, .Body, c.bright, true)
+            let out: Vec<kit.Choice<filming.cameras.Msg>> = []
+            if s.dirty { out.push(kit.Choice { label: "Save", look: kit.Btn { primary: true }, msg: .Save }) }
+            out.push(kit.Choice { label: "Add a phone", look: kit.Btn { primary: all.is_empty() }, msg: .AddPhone })
+            for d in list_of(shown, "devices") { out.push(kit.Choice { label: "Add ${filming.py.first_chars(d.text_at("label"), 28)}", look: kit.Btn {}, msg: .AddUsb { device: d.text_at("device") } }) }
+            kit.buttons(mut v, t, "actions", out, w)
+        }
+    })
+}
+
+fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, wide: f64, image: ui.ImageId) {
+    let c = t.c
+    let u = t.ui
+    let ok = x.truth_at("ok")
+    let high = u.dp(200.0)
+    let pic = drawing.round(high * 9.0 / 16.0)
+    kit.panel(mut v, t, "camera", "", .None) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            kit.field(mut v, t, "name", "The camera's name", x.text_at("name")) { move text => filming.cameras.Msg.SetField { i: i, key: "name", value: filming.py.text(text) } }
+            kit.button(mut v, t, "remove", "Remove", kit.Btn { tone: .Bad }, .Remove { i: i })
+        }
+        v.row("mid", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+            viewfinder(mut v, t, "picture", pic, high, x.text_at("role"), ok, if ok { .Good } else { .Bad }, image)
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+                v.row("state", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                    kit.mark(mut v, t, "mark", if ok { .Good } else { .Bad }, u.body_large)
+                    kit.say(mut v, t, "words", if ok { "It has a picture" } else { opened(x.text_at("why")) }, .Body, c.bright, true)
+                }
+                let url = x.text_at("url")
+                if url != "" { kit.say(mut v, t, "url", "Moblin's URL: $url", .Body, c.light) } else if !x.truth_at("audio") { kit.say(mut v, t, "deaf", "No microphone, so it syncs less exactly", .Body, c.light) }
+                let room = wide - 2.0 * u.gap_l - pic - u.gap_m - 4.0
+                kit.say(mut v, t, "shows", "It shows", .Label, c.quiet)
+                kit.buttons(mut v, t, "role", choices(i, "role", ROLES, x.text_at("role")), room)
+            }
+        }
+        let crop = choices(i, "crop", CROPS, x.text_at("crop"))
+        crop.push(kit.Choice { label: "Turn (${x.int_at("rotate") ?? 0}°)", look: kit.Btn {}, msg: .Turn { i: i } })
+        kit.say(mut v, t, "keep", "The part it keeps", .Label, c.quiet)
+        kit.buttons(mut v, t, "crop", crop, wide - 2.0 * u.gap_l - 4.0)
+    }
+}

@@ -1,0 +1,141 @@
+/// Draws a screen to a file, without a window, and says what its layout gets wrong.
+///
+///     play SCREEN SKIN W H OUT.png
+///     play time SKIN W H FRAMES
+///
+/// `time` plays a dense song at 120 frames a second with every note hit, so the forge is at its hottest with all its embers, draws every
+/// frame from nothing and waits for the GPU. It fails when one frame in a hundred takes LIMIT_MS or more.
+///
+/// SKIN is plain or forge. SCREEN is one of SCREENS. It fails when `ui`'s layout checks find something.
+namespace screens.play
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
+
+priv const LIMIT_MS: f64 = 8.0
+
+priv struct Lit<S> { s: S, t: drawing.Theme }
+
+priv fn shoot<S, Msg: std.Clone + std.Storable>(t: drawing.Theme, out: str, move first: S, light: (mut S, kit.Lights) -> (), draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<ui.LayoutFinding>> needs { ui.WindowHost } {
+    let s = Lit { s: move first, t: t }
+    let sh = ui.Window.open(t.ui.w.to_f32(), t.ui.h.to_f32(), "play", .Dark, .Headless { scale: .Scale1x })
+    defer sh.close()
+    let _ = kit.fonts(mut sh)
+    light(mut s.s, kit.Lights.new(mut sh, t.c))
+    let w = ui.Scene.new<Msg>(t.ui.w.to_f32(), t.ui.h.to_f32())
+    for k in 1..12u64 {
+        w.input_with(mut s, .Tick { now_ns: k * 16666667 }, draw, { mut _s, move _m, move c => move c })
+        let kind = w.step_host_with(s, mut sh, draw)
+        let _ = sh.present(mut w, kind, true)
+    }
+    if !sh.screenshot(out) { return .None }
+    .Some(ui.lint_layout(w, ui.LayoutLintConfig.strict()))
+}
+
+/// Every note up to `song` is hit, on time.
+priv fn hit_to(mut g: Gig, song: f64, mut next: u64) {
+    loop {
+        let .Some(r) = g.road else { return }
+        if next >= r.view.gems.len() { return }
+        let at = r.view.gems[next].t
+        if at > song { return }
+        let _ = g.update(.Heard { gem: next, dt: 4.0, note: applogic.gig.Judged { t: at, verdict: .Hit }, now: 100.0 + at })
+        next += 1
+    }
+}
+
+priv fn ms(ns: u64) -> f64 { (ns.to_f64() / 1.0e4).round() / 100.0 }
+
+priv fn timed(t: drawing.Theme, n: u64) -> u8 needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let sh = ui.Window.open(t.ui.w.to_f32(), t.ui.h.to_f32(), "play", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() {
+        say("no renderer")?
+        return 2
+    }
+    defer sh.close()
+    let _ = kit.fonts(mut sh)
+    let g = made_dense(t)
+    g.lights = kit.Lights.new(mut sh, t.c)
+    let next: u64 = 0
+    hit_to(mut g, 20.0, mut next)
+    let x = Lit { s: move g, t }
+    let w = ui.Scene.new<GigMsg>(t.ui.w.to_f32(), t.ui.h.to_f32())
+    let took: Vec<u64> = []
+    let drew: Vec<u64> = []
+    for i in 0..n + 30 {  // the first 30 fill the glyph and buffer caches
+        let song = 20.0 + i.to_f64() / 120.0
+        let t0 = std.sys.Clock.now()
+        hit_to(mut x.s, song, mut next)
+        let _ = x.s.update(.At { now: 100.0 + song, song })
+        w.invalidate()
+        let kind = w.step_host_with(x, mut sh) { x, mut v => x.s.draw(x.t, mut v) }
+        let t1 = std.sys.Clock.now()
+        let _ = sh.present(mut w, kind, true)
+        if i >= 30 {
+            took.push(std.sys.Clock.now() - t0)
+            drew.push(t1 - t0)
+        }
+    }
+    took.sort()
+    drew.sort()
+    let p99 = took[n * 99 / 100].to_f64() / 1.0e6
+    let heat = if x.s.road is .Some(r) { r.heat() } else { 0.0 }
+    say("$n frames, heat $heat: median ${ms(took[n / 2])} ms, p99 ${ms(took[n * 99 / 100])} ms, worst ${ms(took[n - 1])} ms; drawing alone: median ${ms(drew[n / 2])} ms, p99 ${ms(drew[n * 99 / 100])} ms; the limit is $LIMIT_MS ms")?
+    if p99 < LIMIT_MS { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let a: u64 = if args.len() > 5 { 1 } else { 0 }
+    let name = args[a]
+    let t = drawing.Theme.new(if args[a + 1] == "forge" { .Forge } else { .Plain }, std.num.parse_f64(args[a + 2])?, std.num.parse_f64(args[a + 3])?)
+    if name == "time" { return provide { ui.WindowHost } { timed(t, std.num.parse_u64(args[a + 4])?)? } }
+    provide { ui.WindowHost } {
+        let found: Option<Vec<ui.LayoutFinding>> = if name.starts_with("gig") { shoot<Gig, GigMsg>(t, args[a + 4], gig_named(name, t), { mut g, lights => g.lights = lights; if g.road is .Some(r) { let x = r.clone(); x.lights = lights; g.road = .Some(move x) } }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("games") { shoot<Games, GamesMsg>(t, args[a + 4], games_named(name), { mut g, l => g.lights = l }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("gear") { shoot<Gear, GearMsg>(t, args[a + 4], made_gear(), { mut _g, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("ask") { shoot<Ask, AskMsg>(t, args[a + 4], made_ask(if name == "ask" { "" } else { name[4..].clone() }), { mut _g, _l => }) { x, mut v => ask_alone(x.s, x.t, mut v) } }
+            else { Option<Vec<ui.LayoutFinding>>.None }
+        let .Some(all) = found else {
+            say("no picture of $name")?
+            return 1
+        }
+        for f in all { say("  ${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}")? }
+        say("$name ${args[a + 1]} ${t.ui.w.to_i64()} x ${t.ui.h.to_i64()}: ${all.len()} found")?
+        return if all.is_empty() { 0 } else { 1 }
+    }
+    0
+}
+
+priv fn gig_named(name: str, t: drawing.Theme) -> Gig {
+    match name {
+        "gig-count" => made_song(t, 0),
+        "gig-play" => made_song(t, 40),
+        "gig-paused" => { let g = made_song(t, 40); let _ = g.update(.Do(.Pause)); g },
+        "gig-end" => made_end(t),
+        // the same end 1.5 s on, and as a new record
+        "gig-done" => { let g = made_end(t); g.now += 1.5; g },
+        "gig-record" => { let g = made_end(t); if g.s.result is .Some(r) { let x = r.clone(); x.new_record = true; x.record_before_text = "9,200"; g.s.result = .Some(move x) }; g.now += 1.45; g },
+        "gig-mile" => { let g = made_song(t, 14); g.now = g.mile_at + 0.12; g },
+        _ => made_gig(),
+    }
+}
+
+priv fn games_named(name: str) -> Games {
+    match name {
+        "games-card" => { let g = made_games(.Hunt); let _ = g.update(.Do(.Pick(.Hunt))); g },
+        "games-count" => { let g = made_games(.Hunt); let _ = g.update(.Do(.Pick(.Hunt))); let _ = g.update(.Do(.Go)); let _ = g.update(.Do(.Listening)); g },
+        "games-hunt" => made_round(.Hunt, 2.0),
+        "games-hit" => { let g = made_round(.Hunt, 2.0); g.now.mono = g.hit_at + 0.12; g.slip_at = 0.0; g },
+        "games-record" => { let g = made_round(.Pocket, 9.0); let _ = g.update(.Stop); if g.s.end is .Some(e) { let x = e.clone(); x.new_best = true; g.s.end = .Some(move x) }; g.now.mono += 1.3; g },
+        "games-pocket" => made_round(.Pocket, 9.0),
+        "games-shapes" => made_round(.Shapes, 2.0),
+        "games-end" => { let g = made_round(.Hunt, 2.0); let _ = g.update(.Stop); g },
+        _ => made_games(.Hunt),
+    }
+}
+
+/// The row by itself, where the studio will have a waveform over it.
+fn ask_alone(a: Ask, t: drawing.Theme, mut v: ui.View<AskMsg>) {
+    let st = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: kit.pad(kit.margin(t), t.ui.gap_l), style: st }) { mut v => a.draw(t, mut v, kit.inner(t)) }
+}

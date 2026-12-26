@@ -1,0 +1,454 @@
+/// Clicks and keys on the pages, without a window.
+namespace screens.pages
+
+priv const T: drawing.Skin = .Forge
+priv fn look() -> drawing.Theme { drawing.Theme.new(T, 1200.0, 700.0) }
+
+test "a slider and a toggle answer the keyboard" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(512, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let was = s.level
+    let body = ui.key("root").child("page").child("body").child("inputs")
+    w.input_with(mut s, .Focus { id: body.child("level").child("knob") }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    w.input_with(mut s, .Key { key: .Left }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.level == was - 5.0 && w.focus_visible()
+    w.input_with(mut s, .Key { key: .End }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.level == 100.0
+    w.input_with(mut s, .Activate { id: body.child("count").child("switch").child("press") }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert !s.on
+}
+
+test "Escape closes the question first, then the page" {
+    let s = Controls { asking: true }
+    let w = ui.Scene.open<ControlsMsg>(512, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Key { key: .Escape }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert !s.asking && !s.closed
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Key { key: .Escape }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.closed
+}
+
+test "Undo asks for the newest, and nothing while it's busy" {
+    let s = made_history()
+    let w = ui.Scene.open<Ask>(512, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw_history(s, look(), mut v) }
+    w.input_with(mut asked, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { _a, mut v => draw_history(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true, shift: true } }, { _a, mut v => draw_history(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 2 && asked[0] == .UndoLast && asked[1] == .RedoLast
+    s.busy = "Undoing"
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw_history(s, look(), mut v) }
+    w.input_with(mut asked, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { _a, mut v => draw_history(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 2
+}
+
+test "Setup opens on the next step, and Skip asks and goes on" {
+    let s = made_start(false)
+    assert s.shown() == 2 && s.data.steps[2].id == "pedal" && s.data.done == 7 && s.data.total == 10
+    assert s.on(.Skip) == [Ask.Skip { id: "pedal", on: true }] && s.shown() == 3
+    assert s.on(.Go { i: 99 }).is_empty() && s.shown() == s.data.steps.len() - 1
+    s.on(.Go { i: 11 })
+    assert s.on(.Skip) == [Ask.Skip { id: "youtube", on: false }] && s.shown() == 11
+    assert Start { data: onboarding.Shown {} }.shown() == 0
+}
+
+test "Progress charts the picked Section, then Practice's, then the first" {
+    let s = made_progress()?
+    assert s.shown() == .Some(0)
+    s.current = "seven-string-scales"
+    let .Some(d) = s.data.summary else { assert false; return }
+    assert d.sections[s.shown() ?? 99].id == "seven-string-scales"
+    assert s.on(.Pick { id: "night-study-intro" }).is_empty() && d.sections[s.shown() ?? 99].id == "night-study-intro"
+    assert s.on(.Ask(.Close)) == [Ask.Close]
+}
+
+test "words" {
+    assert minutes(0.4) == "0 min" && minutes(89.0) == "89 min" && minutes(90.0) == "1.5 h" && minutes(1284.0) == "21.4 h" && minutes(120.0) == "2 h"
+    assert plain_name("night-study-solo") == "Night study solo" && plain_name("Solo") == "Solo" && plain_name("Verse - 2") == "Verse - 2" && plain_name("solo") == "solo"
+    assert since(3.0) == "3 s" && since(7200.0) == "2 h" && since(-4.0) == "0 s"
+    let t = learning.progress.Totals { passes: 9, minutes: 1.0, days: 1, week_minutes: 1.0, old: 3, rescored: 1 }
+    assert rule_note(t, 2).ends_with("rule only: 1 pass from before it was scored again from its recording. 3 passes from an older rule count in minutes and the streak only: 2 are waiting to be scored again (with the rig up and Practice idle), 1 no longer has its recording.")
+}
+
+// ---- every page, in both looks, small and large: nothing cut, and the keyboard's place always shows
+
+priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }) }, Cover { name: "b", image: ui.ImageId.external(ui.ExternalSlot { raw: 2 }) }] }
+
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let one = Lit { s: move s, t: look(), art: fake_art() }
+    for z in sizes { for skin in skins {
+        one.t = drawing.Theme.new(skin, z.0, z.1)
+        let at = "$name ${z.0.to_i64()} ${if skin == .Plain { "plain" } else { "forge" }}"
+        let w = ui.Scene.open<Msg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
+        for f in kit.faults(w, z.0, z.1) { out.push("$at: $f") }
+        let bright = kit.color(one.t.c.bright)
+        for n in 0..16u64 {
+            w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
+            let edge = false
+            for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
+        }
+    } }
+    out
+}
+
+test "no page cuts a word, and every Tab stop has the bright edge" {
+    let none: Vec<str> = []
+    assert faults<history.Panel, Ask>("history", made_history()) { x, mut v => draw_history(x.s, x.t, mut v) } == none
+    assert faults<Progress, ProgressMsg>("progress", made_progress()?) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Start, StartMsg>("start", made_start(false)) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Doctor, Ask>("doctor", made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Board, Ask>("board", made_board("")) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } == none
+    assert faults<Board, Ask>("board job", made_board("job")) { x, mut v => x.s.draw(x.t, mut v) } == none
+    for which in ["tuner", "tuner-sharp", "tuner-held", "tuner-quiet"] { assert faults<Tuner, Ask>(which, made_tuner(which)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for on in [true, false] { assert faults<Metronome, Ask>("metronome", made_metronome(on)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for which in ["tone", "tone-before"] { assert faults<applogic.tone_screen.State, Ask>(which, made_tone(which)) { x, mut v => draw_tone(x.s, x.t, mut v) } == none }
+    assert faults<Controls, ControlsMsg>("controls", Controls {}) { x, mut v => x.s.draw(x.t, mut v) } == none
+}
+
+test "a switch on the board does what the foot's press does" {
+    let b = made_board("")
+    assert pressed(b.snap, b.snap.foot.cells[1]) == .Some(.Press { sw: 2 }) && pressed(b.snap, b.snap.foot.cells[4]) == .Some(.NewSong { bank: 2, sw: 5 })
+    let j = made_board("job")
+    assert pressed(j.snap, j.snap.foot.cells[0]) == .Some(.Job { key: "start" })
+    assert pressed(j.snap, sw(5, "empty", "", "—", "", false)) is .None
+    assert job_mark("▶ ■") == ("play", "Play") && job_mark("■ STOP") == ("stop", "Stop") && job_mark("FASTER") == ("", "Faster")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("sw3").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("up").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.Press { sw: 3 }, Ask.Bank { number: 3 }]
+}
+
+test "the sound's name is the biggest thing on the board, whatever it's called" {
+    let names: [str; 3] = ["Night Lead", "Paper Lanterns Over the Harbor", "Up"]
+    let sizes: [(f64, f64); 3] = [(900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    for name in names { for z in sizes {
+        let b = made_board("")
+        b.snap.switches[0].label = name.clone()
+        let w = ui.Scene.open<Ask>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(b, mut sh, ui.OutlineText {}) { b, mut v => b.with(fake_art()).draw(drawing.Theme.new(.Forge, z.0, z.1), mut v) }
+        let r = drawing.BoardRoom.new(z.0, z.1, kit.LINE)
+        let big: f64 = 0.0
+        let other: f64 = 0.0
+        for p in w.slab.v.decl.paint_texts {
+            let mine = p.node.to_u64() == 0 && p.y.to_f64() >= r.name.y - 1.0 && p.y.to_f64() < r.by.y - 1.0
+            if mine { big = std.f64.max(big, p.size_pt.to_f64()) } else { other = std.f64.max(other, p.size_pt.to_f64()) }
+        }
+        assert big >= 1.4 * other && big >= z.1 * 0.07
+    } }
+}
+
+// ---- the kit
+
+/// In a window so tall that nothing scrolls: `ui` gives the keyboard only to what's on screen.
+priv fn act(mut s: Controls, inputs: Vec<ui.Input>) {
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    for i in inputs {
+        w.input_with(mut s, i.clone(), { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    }
+}
+priv fn part_of(name: str) -> ui.Id { ui.key("root").child("page").child("body").child(name) }
+priv fn middle(s: Controls, id: ui.Id) -> (f32, f32) {
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let .Some(r) = w.rect_of(id) else { return (-1.0, -1.0) }
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+test "a dial turns with the hand, and says when it's let go; a key lets go at once" {
+    let s = Controls {}
+    let id = part_of("more").child("knobs").child("delay").child("knob")
+    let (x, y) = middle(s, id)
+    act(mut s, [.Down { x: x, y: y - 30.0 }, .Move { x: x + 30.0, y: y }])
+    assert s.delay == 1000.0 && s.kept == 380.0   // a quarter turn from the top: 5/6 of the way
+    act(mut s, [.Down { x: x, y: y - 30.0 }, .Move { x: x + 30.0, y: y }, .Up { x: x + 30.0, y: y }])
+    assert s.kept == 1000.0
+    act(mut s, [.Focus { id: id }, .Key { key: .Left }])
+    assert s.delay == 990.0 && s.kept == 990.0
+    act(mut s, [.Focus { id: id }, .Key { key: .Home }])
+    assert s.kept == 20.0
+}
+
+test "a card takes the keyboard" {
+    for key in [ui.KeyIn.Enter, ui.KeyIn.Space] {
+        let s = Controls {}
+        act(mut s, [.Focus { id: part_of("list").child("item").index(2).child("press") }, .Key { key: key }])
+        assert s.picked == 2
+    }
+}
+
+test "a page scrolls to what's asked for, once" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 500.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let page = w.rect_of(ui.key("root").child("page").child("body")) ?? ui.Rect.zero()
+    let last = part_of("list").child("item").index(2)
+    let first = part_of("tabs")
+    for id in [last, first] {
+        assert kit.show(mut w, id)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+        let r = w.rect_of(id) ?? ui.Rect.zero()
+        assert r.h > 0.0 && r.y >= page.y - 0.5 && r.y + r.h <= page.y + page.h + 0.5
+        assert !kit.show(mut w, id)
+    }
+    assert !kit.show(mut w, ui.key("nothing"))
+}
+
+test "a pasted file is its path" {
+    assert kit.paths("file:///home/me/My%20song%C3%A9.wav\r\n# a note\nfile://desk/tmp/a.wav\n") == ["/home/me/My song\u{e9}.wav", "/tmp/a.wav"]
+    assert kit.paths(" /tmp/100%.wav ") == ["/tmp/100%.wav"] && kit.paths("file:///a%2") == ["/a%2"] && kit.paths("").is_empty()
+}
+
+test "Tab goes over the fold and back" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 500.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let ends: [ui.Id; 2] = [part_of("list").child("item").index(2).child("press"), part_of("tabs").child("tab").index(0).child("face").child("press")]
+    for k in 0..2u64 {
+        let presses = 0u64
+        while w.eph.focus != ends[k] && presses < 40 {
+            presses += 1
+            let next = kit.tab(mut w, k == 1)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+            let i: ui.Input = if next is .Some(id) { .Focus { id: id } } else { .Key { key: .Tab, mods: ui.Mods { shift: k == 1 } } }
+            w.input_with(mut s, i, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        }
+        assert presses > 8 && presses < 40
+    }
+}
+
+test "a question keeps the keyboard: it opens on the safe answer, Tab stays in it, and closing goes back" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let held = kit.Held {}
+    let was = part_of("tabs").child("tab").index(1).child("face").child("press")
+    let no = ui.key("root").child("ask").child("middle").child("card").child("answers").child("no")
+    let yes = ui.key("root").child("ask").child("middle").child("card").child("answers").child("yes")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Focus { id: was }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert held.next(w) is .None
+    s.asking = true
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    assert held.next(w) == .Some(no)
+    w.input_with(mut s, .Focus { id: no }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    for back in [false, true] { for want in [yes, no, yes, no] {
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: back } }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        assert w.eph.focus == want && held.next(w) is .None
+    } }
+    // a click on the dark part neither answers nor reaches the page
+    for x in [10.0f32, 600.0f32] {
+        w.input_with(mut s, .Down { x: x, y: 20.0 }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        w.input_with(mut s, .Up { x: x, y: 20.0 }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    }
+    assert s.asking && !s.closed
+    w.input_with(mut s, .Key { key: .Escape }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    assert !s.asking && held.next(w) == .Some(was) && held.next(w) is .None
+}
+
+test "a question opens on the safe answer when that comes last" {
+    let w = ui.Scene.open<Ask>(256, 900.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}) { _n, mut v => v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.dialog(mut v, look(), "ask", "Send it?", 460.0, .Close) { mut v =>
+            kit.button(mut v, look(), "send", "Send", kit.Btn {}, .Recheck)
+            kit.button(mut v, look(), "cancel", "Cancel", kit.Btn {}, .Close)
+        }
+    } }
+    let held = kit.Held {}
+    assert held.next(w) == .Some(ui.key("root").child("ask").child("middle").child("card").child("cancel"))
+}
+
+test "what a group paints after its first child is found" {
+    let sh = ui.FakeShell {}
+    for late in [false, true] {
+        let w = ui.Scene.open<Ask>(256, 400.0, 300.0)
+        let _ = w.step_with(late, mut sh, ui.OutlineText {}) { late, mut v => v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let ink = kit.Ink { px: 16.0, color: look().c.bright }
+            kit.text(mut v, "first", kit.at(20.0, 20.0, 200.0, 24.0), ink)
+            kit.place(mut v, "child", kit.at(20.0, 60.0, 200.0, 24.0), false) { mut v => kit.text(mut v, "inside", kit.at(0.0, 0.0, 200.0, 24.0), ink) }
+            if late { kit.text(mut v, "late", kit.at(20.0, 100.0, 200.0, 24.0), ink) }
+        } }
+        assert kit.faults(w, 400.0, 300.0).len() == (if late { 1u64 } else { 0u64 })
+    }
+}
+
+// ---- the tuner, the metronome and Tone
+
+test "the tuner says which way, and says it without color" {
+    let flat = made_tuner("tuner")
+    assert flat.says() == "Tune up" && flat.r.note == "E" && cents_text(flat.r.cents) == "−18.4"
+    let sharp = made_tuner("tuner-sharp")
+    assert sharp.says() == "Tune down" && cents_text(sharp.r.cents) == "+7.2" && !sharp.close()
+    let held = made_tuner("tuner-held")
+    assert held.says() == "In tune" && held.close() && held.r.strings[2].tuned && !held.all_done()
+    assert made_tuner("tuner-quiet").says() == "Now string 5, A" && Tuner {}.says() == "Play a string"
+    held.r.held = false
+    assert held.says() == "Hold it"
+    for i in 0..7u64 { held.r.strings[i].tuned = true }
+    held.r.pitched = false
+    assert held.says() == "All in tune" && held.next() is .None
+    // the strobe drifts right when sharp and left when flat
+    sharp.tick(0.02)
+    flat.tick(0.02)
+    assert sharp.phase > 0.0 && sharp.phase < 0.5 && flat.phase > 0.5
+}
+
+/// The largest text drawn with these words.
+priv fn size_of(w: ui.Scene<Ask>, words: str) -> f64 {
+    let d = w.slab.v.decl
+    let big: f64 = 0.0
+    for p in d.paint_texts {
+        let got = std.text.from_utf8_slice(d.bytes.view_of()[p.byte_off.to_u64()..p.byte_off.to_u64() + p.byte_len.to_u64()]) catch { std.Malformed { .. } => "?" }
+        if got == words { big = std.f64.max(big, p.size_pt.to_f64()) }
+    }
+    big
+}
+
+test "the note, then the cents, are the tuner's biggest words, and the needle is on their side" {
+    let sizes: [(f64, f64); 4] = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    for z in sizes { for which in ["tuner", "tuner-sharp"] {
+        let s = made_tuner(which)
+        let w = ui.Scene.open<Ask>(2048, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(drawing.Theme.new(.Forge, z.0, z.1), mut v) }
+        let note = size_of(w, s.r.note)
+        let cents = size_of(w, cents_text(s.r.cents))
+        assert note >= z.1 * 0.2 && note > cents && cents >= z.1 * 0.08 && cents > 1.3 * size_of(w, s.says())
+        assert size_of(w, if which == "tuner" { "cents flat" } else { "cents sharp" }) > 0.0
+    } }
+}
+
+test "the tuner's buttons" {
+    let asked: Vec<Ask> = []
+    let s = made_tuner("tuner")
+    let w = ui.Scene.open<Ask>(2048, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let top = ui.key("tuner")
+    for i in [ui.Input.Activate { id: top.child("shift").child("in").child("more").child("in").child("press") }, ui.Input.Activate { id: top.child("a4").child("in").child("less").child("in").child("press") }, ui.Input.Key { key: .Char { ch: 116 } }] {
+        w.input_with(mut asked, i.clone(), { _a, mut v => s.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    }
+    assert asked == [Ask.Shift { by: 1 }, Ask.SetA4 { hz: 439.0 }, Ask.TunerOff]
+}
+
+test "the metronome's asks move its state" {
+    let s = made_metronome(false)
+    for a in [Ask.Click, Ask.ClickSound { name: "bell" }, Ask.ClickLevel { n: 2 }, Ask.Close] { if metronome_msg(a) is .Some(m) { let _ = learning.metronome.on(mut s.m, m, 5.0) } }
+    assert s.m.mode == .On && s.m.sound == "bell" && s.m.level == 2
+}
+
+priv fn does(mut s: applogic.tone_screen.State, a: Ask) { if tone_msg(a) is .Some(m) { let _ = applogic.tone_screen.on(mut s, m) } }
+
+test "Tone's asks move its state, and its line says what happened" {
+    let s = made_tone("tone")
+    assert tone_status(s) == "brighter, heard in 0.4 s"
+    does(mut s, .Before)
+    assert s.side is .A
+    does(mut s, .Now)
+    assert s.side is .B
+    does(mut s, .Say { word: "darker" })
+    assert s.busy == "darker" && tone_status(s) == "Making it darker"
+    s.live = false
+    s.busy = ""
+    assert tone_status(s) == "The rig is off, so words only show what they would do"
+    assert tone_status(applogic.tone_screen.State {}) == "Pick a sound on the pedal first"
+}
+
+test "a knob on the board turns its effect" {
+    let b = made_board("")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    let id = ui.key("board").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
+    w.input_with(mut asked, .Focus { id: id }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Key { key: .Home }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 1 && asked[0] is .Turn { knob, done, .. } && knob == "delay.time" && done
+}
+
+test "the record's rig says what's a guess" {
+    let r = applogic.rig.Record { guitar: "A guitar", chain: [applogic.rig.RecordGear { name: "An amp", sure: "documented" }, applogic.rig.RecordGear { name: "A pedal", sure: "inferred" }], right: [applogic.rig.RecordGear { name: "X", sure: "" }, applogic.rig.RecordGear { name: "Y", sure: "" }] }
+    assert r.words() == ["A guitar", "An amp", "A pedal ?", "2nd guitar: X, Y"]
+}
+
+test "a check goes when its string sounds out of tune, and comes back when it's in" {
+    let t = made_tuner("tuner")
+    assert t.r.strings[1].tuned && !t.done(1) && t.done(0) && !t.all_done()
+    let ear = rigapp.tuner.Tuner { tuning: "B E A D G B E" }
+    let hz = rigapp.tuner.string_targets("B E A D G B E", 440.0)[1].hz
+    for off in [0.0f64, 9.0, 0.5] {
+        for k in 0..12u64 { t.heard(ear.reading(hz * std.f64.pow(2.0, off / 1200.0), -20.0, 1.0 + off * 10.0 + k.to_f64() * 0.05)) }
+        assert t.done(1) == (off < 2.0)
+    }
+}
+
+test "Before held is heard only while it's held; tapped, it stays" {
+    let h = Hold {}
+    assert h.on(false, 0.5) is .None
+    assert h.on(true, 1.0) == .Some(Ask.Before) && h.on(false, 1.1) is .None
+    assert h.on(true, 2.0) == .Some(Ask.Before) && h.on(false, 2.4) == .Some(Ask.Now) && h.on(false, 2.5) is .None
+    let s = made_tone("tone")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => draw_tone(s, look(), mut v) }
+    let id = ui.Id.none()
+    for m in w.slab.v.decl.marks { if m.input_handler { id = w.slab.v.decl.id[m.node.to_u64()] } }
+    let .Some(node) = w.slab.v.decl.find(id) else { assert false; return }
+    let r = w.slab.shown.presented[node.to_u64()]
+    w.input_with(mut asked, .Down { x: r.x + 20.0, y: r.y + 20.0 }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Up { x: r.x + 20.0, y: r.y + 20.0 }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.HoldBefore { down: true }, Ask.HoldBefore { down: false }]
+    w.input_with(mut asked, .Key { key: .Enter }, { _a, mut v => draw_tone(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 3 && asked[2] == .Before
+}
+
+test "the pedal's strip fits its room and its switches press, and the chain ends in Add pedal" {
+    let none: Vec<str> = []
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 760.0), (600.0, 760.0), (900.0, 560.0), (1200.0, 660.0), (2560.0, 1400.0)]
+    for z in sizes { for skin in [drawing.Skin.Plain, .Forge] { for strip in [drawing.Strip.Line, .Row, .Both] {
+        let t = drawing.Theme.new(skin, z.0, z.1)
+        let h = strip.high(t.ui)
+        let b = made_board(if strip == .Row { "job" } else { "" })
+        let w = ui.Scene.open<Ask>(4096, z.0.to_f32(), h.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(b, mut sh, ui.OutlineText {}) { b, mut v => b.draw_strip(strip, t, mut v) }
+        for f in kit.faults(w, z.0, h) { out.push("${z.0}: $f") }
+        let asked: Vec<Ask> = []
+        w.input_with(mut asked, .Activate { id: ui.key("strip").child("sw1").child("in").child("press") }, { _a, mut v => b.draw_strip(strip, t, mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+        assert asked == [if strip == .Row { Ask.Job { key: "start" } } else { Ask.Press { sw: 1 } }]
+    } } }
+    assert out == none
+    let b = made_board("")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("add").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.AddPedal]
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "learning.play"
+    entry: "learning.play.main"
+    deps: [Dep { name: "learning" }]
+}

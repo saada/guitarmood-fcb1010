@@ -1,0 +1,181 @@
+/// Gear: the pedals and the amp of the sound that plays, with their knobs. A turn is heard while it moves and kept when it rests, in
+/// tone.csv and History, by the program `guitarmood tone` (tone_work.blood). The board's own knobs come here too.
+namespace app
+
+pub struct GearRoom {
+    pub page: Option<screens.play.Gear> = .None
+    live: bool = false
+    shown: bool = false
+    link: ToneLink = ToneLink { name: "knobs" }
+    /// The newest turn not yet heard, and whether one is on its way: the rig hears a turn as fast as it answers.
+    newest: Option<(str, f64)> = .None
+    hears: bool = false
+    /// The turn that was sent to be kept, until its answer.
+    kept: Option<(str, f64)> = .None
+}
+
+/// The gear on the board, without the sockets.
+priv fn faces(here: Here) -> Vec<applogic.gear.Face> {
+    let out: Vec<applogic.gear.Face> = []
+    if here.snap is .Some(s) { for g in s.chain { if g.gear.kind != "jack" { out.push(g.gear.clone()) } } }
+    out
+}
+
+/// The page shows what the rig plays. A knob under the hand stays there.
+priv fn GearRoom.look(mut r: GearRoom, here: Here) {
+    let held = std.mem.replace(mut r.page, .None)
+    let .Some(g) = move held else { return }
+    let name = if playing_now(here) is .Some(a) { a.name.clone() } else { "" }
+    if name == "" && here.snap is .Some(s) { name = s.playing.clone() }
+    if g.turned.is_none() || g.turned == r.kept || name != g.sound { let _ = g.update(.Sound { name, pieces: faces(here) }) }
+    r.page = .Some(move g)
+}
+
+priv fn GearRoom.ask(mut r: GearRoom, what: str, knobs: Vec<str>, v: f64, here: Here) -> Vec<Act> {
+    let .Some(a) = playing_now(here) else { return [.Say("This sound follows another preset, so its knobs turn there")] }
+    a.what = what.clone()
+    a.knobs = knobs.clone()
+    a.v = v
+    r.link.ask(a, here)
+}
+
+priv fn GearRoom.preview(mut r: GearRoom, here: Here) -> Vec<Act> {
+    if r.hears || !here.rig { return [] }
+    let .Some(n) = r.newest.clone() else { return [] }
+    r.newest = .None
+    r.hears = true
+    r.ask("preview", [n.0.clone()], n.1, here)
+}
+
+/// Keeps a turn.
+priv fn GearRoom.keep(mut r: GearRoom, knob: str, v: f64, here: Here) -> Vec<Act> {
+    r.newest = .None
+    if !here.rig {
+        r.back(here)
+        return [.Say("The rig is off, so nothing was changed")]
+    }
+    r.kept = .Some((knob.clone(), v))
+    r.ask("turn", [knob.clone()], v, here)
+}
+
+/// The knobs as the preset has them.
+priv fn GearRoom.back(mut r: GearRoom, here: Here) {
+    if r.page is .Some(g) { r.kept = g.turned.clone() }
+    r.look(here)
+    r.kept = .None
+}
+
+/// A knob on the board: heard while it turns, kept when it's `done`.
+fn GearRoom.board_turn(mut r: GearRoom, knob: str, v: f64, done: bool, here: Here) -> Vec<Act> {
+    if applogic.turns.how(knob).is_none() { return [] }
+    if done { return r.keep(knob, v, here) }
+    r.newest = .Some((knob.clone(), v))
+    r.preview(here)
+}
+
+pub fn GearRoom.hear(mut r: GearRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Shown(true) && r.page.is_none() {
+        r.live = true
+        r.page = .Some(screens.play.Gear { sound: "" })
+    }
+    match h {
+        .Shown(true) if r.live => {
+            r.shown = true
+            r.look(here)
+            if playing_now(here).is_some() { r.ask("gear", [], 0.0, here) } else { [] }
+        }
+        .Shown(false) if r.live => {
+            r.shown = false
+            let out: Vec<Act> = [.Forget { key: "settle" }]
+            for a in r.on(.Settled, here) { out.push(a.clone()) }
+            for a in r.link.rest(false) { out.push(a.clone()) }
+            out
+        }
+        .Board if r.live => {
+            let was = if r.page is .Some(g) { g.sound.clone() } else { "" }
+            r.look(here)
+            if r.page is .Some(g) && g.sound != was && playing_now(here).is_some() { r.ask("gear", [], 0.0, here) } else { [] }
+        }
+        .Undone { kind, stem, knobs } if kind == "knob" => {
+            let out: Vec<Act> = []
+            let here_too = playing_now(here) is .Some(a) && a.stem == stem
+            if here.rig {
+                let a = ToneAsk { what: "apply", stem: stem.clone() }
+                if here_too && playing_now(here) is .Some(now) { a = now }
+                a.what = "apply"
+                a.knobs = knobs.clone()
+                out = r.link.ask(a, here)
+            } else if here_too { out = r.ask("gear", [], 0.0, here) }
+            out
+        }
+        .Fired { key: "settle" } => r.on(.Settled, here),
+        .Line { key, text } if key == r.link.key() => {
+            if midi_line(text) is .Some(a) { return [a] }
+            if rig_line(text) is .Some(rig) { return [.Plays(rig)] }
+            let a = std.json.decode<ToneSaid>(text) catch { _ => return [] }
+            r.answer(a, here)
+        }
+        .Ended { key, err, .. } if key == r.link.key() && r.link.open => {
+            r.link.open = false
+            r.hears = false
+            r.back(here)
+            [.Say("The knobs' own worker stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}")]
+        }
+        _ => [],
+    }
+}
+
+priv fn GearRoom.answer(mut r: GearRoom, a: ToneSaid, here: Here) -> Vec<Act> {
+    if a.phase == "applying" { return [] }
+    r.link.got()
+    let out: Vec<Act> = []
+    match a.said {
+        "heard" => {
+            r.hears = false
+            out = r.preview(here)
+        }
+        "gear" => out.push(.Shipped(a.shipped.clone())),
+        "knob" => {
+            r.back(here)
+            // said when there is something to say: a turn that plays is heard
+            if a.phase != "live" { out.push(.Say(if a.phase == "failed" { "Not changed: ${a.detail}" } else { "Kept: ${a.detail}" })) }
+        }
+        _ => {}
+    }
+    for x in r.link.rest(r.shown) { out.push(x.clone()) }
+    out
+}
+
+pub fn GearRoom.on(mut r: GearRoom, move m: screens.play.GearMsg, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let settled = m is .Settled
+    let held = std.mem.replace(mut r.page, .None)
+    let .Some(x) = move held else { return [] }
+    let does = x.update(move m)
+    let same = settled && x.turned == r.kept && r.kept.is_some()
+    r.page = .Some(move x)
+    for d in does {
+        match d {
+            .Close => out.push(.Leave),
+            _ if !r.live => { if d is .Set { .. } | .Reset(_) { out.push(.Say("A made-up sound: nothing is written")) } else if d is .SettleIn(ms) { out.push(.After { key: "settle", ms: ms.to_u64() }) } }
+            .Preview { knob, v } => {
+                r.newest = .Some((knob.clone(), v))
+                for a in r.preview(here) { out.push(a.clone()) }
+            }
+            .SettleIn(ms) => {
+                out.push(.Forget { key: "settle" })
+                out.push(.After { key: "settle", ms: ms.to_u64() })
+            }
+            .Set { knob, v } => if !same { for a in r.keep(knob, v, here) { out.push(a.clone()) } },
+            .Reset(names) => if here.rig { for a in r.ask("reset", names, 0.0, here) { out.push(a.clone()) } } else {
+                r.back(here)
+                out.push(.Say("The rig is off, so nothing was changed"))
+            },
+        }
+    }
+    out
+}
+
+pub fn GearRoom.draw(r: GearRoom, t: drawing.Theme, mut v: ui.View<screens.play.GearMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn GearRoom.missing(r: GearRoom) -> str { if r.page.is_some() { "" } else { "Reading the sound" } }

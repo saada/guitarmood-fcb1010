@@ -1,0 +1,565 @@
+/// The thread that looks after the rig: each `shell.rig.Do` done with real programs, and what came of it given back.
+/// What takes time stands in one line and is done one after another, so nothing passes a rig that's being started or stopped.
+namespace runner
+
+const HELPER: str = "qtractor-rig-helper"
+const ROUTER: str = "router"
+const GUARD: str = "guard"
+const PEDAL: str = "pedal"
+const STEP: str = "step"
+const WAITS: str = "waits"
+const RETRY: str = "retry"
+/// How often the programs are looked at, and with none of them the timers.
+const LOOK_NS: u64 = 4_000_000
+const IDLE_NS: u64 = 50_000_000
+
+struct Alarm { id: str, ours: bool, at: u64 }
+
+/// What a step gets to go on with: it's the first, or its command or its pause is over.
+struct Got { first: bool = false, code: i64 = 0, out: str = "", err: str = "" }
+
+/// The thing being done now, and how far it is.
+struct Job { what: shell.rig.Do, at: u64 = 0, tries: u64 = 0, misses: u64 = 0, pid: Option<u64> = .None, note: str = "" }
+
+struct Service {
+    tools: Tools
+    rig: shell.rig.Rig
+    programs: Vec<Program> = []
+    alarms: Vec<Alarm> = []
+    line: Vec<shell.rig.Do> = []
+    job: Option<Job> = .None
+    standing: Standing = Standing {}
+    port: str = ""
+    router_up: bool = false
+    /// The way down has begun: a start that's under way is cut short.
+    hurry: bool = false
+    bye: Option<Bye> = .None
+}
+
+priv fn ns() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+}
+
+/// `"KEY": 12` in a state file, however it's laid out.
+fn number_in(json: str, key: str) -> Option<u64> {
+    let at = std.text.find(json, "\"$key\":") ?? json.len()
+    if at == json.len() { return .None }
+    let from = at + key.len() + 3
+    while from < json.len() && json.byte(from) == ' ' { from += 1 }
+    let to = from
+    while to < json.len() && json.byte(to) >= '0' && json.byte(to) <= '9' { to += 1 }
+    if to == from { return .None }
+    .Some(std.text.parse_u64(json[from..to]) ?? 0)
+}
+
+/// The client with this name on ALSA's list, as "128:0".
+pub fn client_port(list: str, name: str) -> str {
+    for l in list.split("\n") {
+        if !l.starts_with("Client ") || !l.contains("\"$name\"") { continue }
+        let colon = std.text.find(l, ":") ?? 7
+        return "${l[7..colon].trim()}:0"
+    }
+    ""
+}
+
+priv fn processes(text: str) -> Vec<shell.rig.Proc> {
+    let out: Vec<shell.rig.Proc> = []
+    for l in text.split("\n") {
+        let gap = std.text.find(l, " ") ?? l.len()
+        if gap == l.len() { continue }
+        out.push(shell.rig.Proc { pid: std.text.parse_u64(l[0..gap]) ?? 0, args: l[gap + 1..l.len()].clone() })
+    }
+    out
+}
+
+priv fn unit_of(s: Service, host: str) -> str { if host == "qtractor" { "qtractor-rig" } else { s.tools.unit.clone() } }
+
+// ------------------------------------------------------------------ programs and timers
+
+/// Starts one, or says why not as if it had ended at once.
+priv fn Service.keep(mut s: Service, id: str, ours: bool, argv: Vec<str>, whole: bool, limit_ms: u64, news: std.sync.Channel<News>, how: How = How {}) -> bool
+    needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    if argv.is_empty() { return false }
+    let made: Option<Program> = try { .Some(start(id, ours, argv, ours && id == GUARD, how)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(got) = made else {
+        if !ours { let _ = news.send(.Ended { id: id.clone(), code: -1, err: "${argv[0]} didn't start" }) }
+        return false
+    }
+    let p = got
+    p.whole = whole
+    if limit_ms > 0 { p.kill_at = ns() + limit_ms * 1_000_000 }
+    s.programs.push(move p)
+    true
+}
+
+priv fn Service.say(mut s: Service, id: str, ours: bool, text: str) {
+    for p in mut s.programs { if p.id == id && p.ours == ours { p.inbox.push_str(text) } }
+}
+
+priv fn Service.end(mut s: Service, id: str, ours: bool) -> bool needs { std.sys.Process, System, std.sys.Clock } {
+    let there = false
+    let now = ns()
+    for p in mut s.programs {
+        if p.id == id && p.ours == ours {
+            p.ask_to_end(now)
+            there = true
+        }
+    }
+    there
+}
+
+priv fn Service.after(mut s: Service, id: str, ours: bool, ms: u64) needs { std.sys.Clock } {
+    s.alarms.push(Alarm { id: id.clone(), ours, at: ns() + ms * 1_000_000 })
+}
+
+/// Looks at every program once. True when something came.
+priv fn Service.look(mut s: Service, news: std.sync.Channel<News>) -> bool needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    let any = false
+    let now = ns()
+    let i: u64 = 0
+    let over: Vec<Over> = []
+    let heard: Vec<(str, bool, str)> = []
+    while i < s.programs.len() {
+        let (lines, code) = s.programs[i].look(now)
+        let up = s.programs[i].came_up(code)
+        let ours = s.programs[i].ours
+        if up && !ours {
+            any = true
+            let _ = news.send(.Started(s.programs[i].id.clone()))
+        }
+        let bytes = s.programs[i].take_bytes()
+        if !bytes.is_empty() {
+            any = true
+            let _ = news.send(.Bytes { id: s.programs[i].id.clone(), bytes })
+        }
+        for l in lines { heard.push((s.programs[i].id.clone(), s.programs[i].ours, l.clone())) }
+        let late = s.programs[i].kill_at > 0 && now >= s.programs[i].kill_at
+        if code.is_none() && !late {
+            i += 1
+            continue
+        }
+        match try s.programs.swap_remove(i) {
+            .Ok(p) => over.push(p.finish(code ?? -1)),
+            .Err(_) => break,
+        }
+    }
+    for h in heard {
+        any = true
+        let (id, ours, l) = h
+        if ours { s.heard(id, l, news) } else { let _ = news.send(.Line { id: id.clone(), text: l.clone() }) }
+    }
+    for o in over {
+        any = true
+        if !o.ours {
+            let _ = news.send(.Ended { id: o.id.clone(), code: if o.started { o.code } else { -1 }, err: o.err.clone() })
+        } else if o.id == STEP {
+            s.go_on(Got { code: o.code, out: o.out.clone(), err: o.err.clone() }, news)
+        } else if o.id == ROUTER {
+            s.router_up = false
+            s.tell(.RouterEnded { why: if o.err.trim().is_empty() { "the router ended" } else { last_line(o.err) } }, news)
+        }
+    }
+    any
+}
+
+priv fn Service.heard(mut s: Service, id: str, l: str, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    if id == PEDAL { let _ = news.send(.Pedal(l.clone())) }
+    if id != ROUTER { return }
+    if l.starts_with("status ready ") {
+        s.router_up = true
+        s.tell(.RouterUp, news)
+    }
+    s.standing.heard(l, s.tools.practice)
+    let _ = news.send(.Router(l.clone()))
+}
+
+/// The timers that are due.
+priv fn Service.ring(mut s: Service, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    let now = ns()
+    let due: Vec<Alarm> = []
+    let i: u64 = 0
+    while i < s.alarms.len() {
+        if s.alarms[i].at <= now { due.push(s.alarms[i].clone()) }
+        i += 1
+    }
+    s.alarms.retain { a => a.at > now }
+    for a in due {
+        if !a.ours {
+            let _ = news.send(.Fired(a.id.clone()))
+        } else if a.id == RETRY {
+            s.tell(.TryRouter, news)
+        } else {
+            s.go_on(Got {}, news)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the rig's decisions
+
+priv fn Service.tell(mut s: Service, m: shell.rig.Msg, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    if m is .Close | .Rest | .Restart { .. } { s.hurry = true }
+    if m is .PlayAgain | .RigStopped { .. } { s.hurry = false }
+    for d in shell.rig.on(mut s.rig, m) { s.carry(d, news) }
+    if s.hurry { s.cut_short() }
+    s.next_job(news)
+}
+
+/// Does it now, or puts it in the line.
+priv fn Service.carry(mut s: Service, d: shell.rig.Do, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    match d {
+        .Tell { engine, detail } => { let _ = news.send(.Engine { engine: engine.clone(), detail: detail.clone() }) }
+        .Warn { text } => { let _ = news.send(.Warning(text.clone())) }
+        .RouterState { up, why } => { let _ = news.send(.RouterState { up, why: why.clone() }) }
+        .Fresh => { let _ = news.send(.Fresh) }
+        .CloseParts => { let _ = news.send(.CloseParts) }
+        .Exit { code } => { s.bye = .Some(Bye { code }) }
+        .Arm { host } => {
+            let unit = unit_of(s, host)
+            let _ = s.end(GUARD, true)
+            if !s.keep(GUARD, true, [s.tools.guard.clone(), "systemctl", "--user", "stop", unit], false, 0, news) {
+                let _ = news.send(.Warning("the start's guard isn't there (${s.tools.guard}): a crash now would leave the rig on"))
+            }
+        }
+        .Disarm => s.say(GUARD, true, "ok\n"),
+        .Listen => { let _ = s.keep(PEDAL, true, s.tools.listen.clone(), false, 0, news) }
+        .StopListening => { let _ = s.end(PEDAL, true) }
+        .StartRouter => {
+            let argv = s.tools.router.clone()
+            for a in ["--own", s.tools.own.clone(), "--rig", s.tools.client.clone()] { argv.push(a.clone()) }
+            if s.keep(ROUTER, true, argv, false, 0, news) { s.say(ROUTER, true, s.standing.lines()) } else {
+                s.tell(.RouterEnded { why: "the router didn't start: ${argv[0]}" }, news)
+            }
+        }
+        .StopRouter => { if !s.end(ROUTER, true) { s.tell(.RouterEnded { why: "" }, news) } }
+        .RetryRouter { ms } => s.after(RETRY, true, ms),
+        _ => s.line.push(d.clone()),
+    }
+}
+
+/// The start under way ends at its next step; a command that runs for it ends now.
+priv fn Service.cut_short(mut s: Service) needs { std.sys.Process, System, std.sys.Clock } {
+    if s.job is .Some(j) {
+        if (j.what is .StartRig { .. } && j.at == BUILDS) || j.what is .BuildPresets { let _ = s.end(STEP, true) }
+    }
+}
+
+priv fn Service.next_job(mut s: Service, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    if s.job.is_some() || s.line.is_empty() { return }
+    let what = s.line.remove(0) ?? shell.rig.Do.Look
+    s.job = .Some(Job { what: what.clone() })
+    s.go_on(Got { first: true }, news)
+}
+
+/// A command for the job, whose end is its next `Got`. One that can't start ends at once.
+priv fn Service.run(mut s: Service, argv: Vec<str>, limit_ms: u64, news: std.sync.Channel<News>) -> bool needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    s.keep(STEP, true, argv, true, limit_ms, news)
+}
+
+priv fn Service.over(mut s: Service, answer: Option<shell.rig.Msg>, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    s.job = .None
+    if answer is .Some(m) { s.tell(m, news) } else { s.next_job(news) }
+}
+
+priv fn failure(g: Got) -> str {
+    if g.code == 0 { return "" }
+    let why = last_line(if g.err.trim().is_empty() { g.out } else { g.err })
+    if why.is_empty() { "it ended with ${g.code}" } else { why }
+}
+
+/// The job's next step. Each one either asks for a command or a pause and returns, or ends the job.
+priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    let .Some(job) = s.job else { return }
+    let j = job.clone()
+    match j.what {
+        .Look => {
+            if g.first { if s.run(["pgrep", "-a", "-x", "rigd|qtractor"], 5000, news) { return } }
+            let procs = processes(g.out)
+            let other = if s.rig.host == "rigd" { "qtractor" } else { "rigd" }
+            let found = shell.rig.rig_among(procs, s.rig.host)
+            s.over(.Some(.Looked { rig: found, other: if shell.rig.rig_among(procs, other).is_some() { other } else { "" } }), news)
+        }
+        .StopHelper => {
+            if g.first { if s.run(["systemctl", "--user", "stop", HELPER], 10000, news) { return } }
+            s.over(.Some(.HelperStopped { router: s.router_there() }), news)
+        }
+        .Adopt => {
+            let state = read(s.tools.state)
+            let _ = news.send(.Adopted(state.clone()))
+            let port = s.find_port()
+            let tuning = state.contains("\"Tuner Mute\": true") || state.contains("\"Tuner Mute\":true")
+            s.standing.tuning = tuning
+            s.standing.adopted(state)
+            s.over(.Some(.Adopted { port, tuning, error: "" }), news)
+        }
+        .BuildPresets => {
+            if g.first { if s.run(s.tools.presets.clone(), 300000, news) { return } }
+            let why = if g.first && !s.tools.presets.is_empty() { "${s.tools.presets[0]} didn't start" } else { failure(g) }
+            s.over(.Some(.Built { error: why }), news)
+        }
+        .StartRig { host } => {
+            if g.first { s.standing.fresh() }
+            s.starting(j, host, g, news)
+        }
+        .FirstSong { .. } => s.sending(j, s.tools.first_song_by.clone(), s.tools.first_song.clone(), news),
+        .SetGuitar => s.sending(j, s.tools.guitar_by.clone(), s.tools.guitar.clone(), news),
+        .SeeRouter => s.over(.Some(.RouterSeen { there: s.router_there() }), news),
+        .TunerOff => {
+            if g.first { if s.run(s.tools.tuner_off.clone(), 5000, news) { return } }
+            s.over(.None, news)
+        }
+        .StopRig { host, pid } => s.stopping(j, host, pid, g, news),
+        .KillRig { pid, .. } => s.killing(j, pid, g, news),
+        .ExecAgain { press, pull } => {
+            if g.first && pull { if s.run(s.tools.pull.clone(), 60000, news) { return } }
+            s.bye = .Some(Bye { again: true, press: press.clone() })
+            s.job = .None
+        }
+        _ => s.over(.None, news),
+    }
+}
+
+priv fn Service.router_there(s: Service) -> bool needs { std.sys.Fs } { !client_port(read(s.tools.clients), s.tools.own).is_empty() }
+
+priv fn Service.find_port(mut s: Service) -> str needs { std.sys.Fs } {
+    let p = client_port(read(s.tools.clients), s.tools.client)
+    if !p.is_empty() { s.port = p.clone() }
+    p
+}
+
+/// One message after another, in order, or the one program that sends them.
+priv fn Service.sending(mut s: Service, j: Job, by: Vec<str>, messages: Vec<Vec<str>>, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    let at = j.at
+    if at >= (if by.is_empty() { messages.len() } else { 1 }) || s.port.is_empty() || s.rig.no_rig {
+        s.over(.None, news)
+        return
+    }
+    let next = j.clone()
+    next.at = at + 1
+    s.job = .Some(next)
+    if !by.is_empty() {
+        let argv = by.clone()
+        argv.push(s.port.clone())
+        if !s.run(argv, 15000, news) { s.over(.None, news) }
+        return
+    }
+    let argv: Vec<str> = ["aseqsend", "-p", s.port.clone()]
+    for b in messages[at] { argv.push(b.clone()) }
+    if !s.run(argv, 3000, news) { s.over(.None, news) }
+}
+
+const BUILDS: u64 = 0
+const LAUNCHED: u64 = 1
+const LOOKS: u64 = 2
+const PAUSES: u64 = 3
+const CLEARS: u64 = 4
+
+/// Builds, starts the unit, and looks for it twice a second for a minute: its process, its state file and its MIDI port.
+priv fn Service.starting(mut s: Service, was: Job, host: str, g: Got, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    let j = was.clone()
+    if j.at == BUILDS {
+        if !g.first && g.code != 0 { j.note = "the session wasn't built: ${failure(g)}" }
+        if s.hurry { j.note = "closed while it started" }
+        if !j.note.is_empty() {
+            s.over(.Some(.RigUp { pid: .None, port: "", error: j.note.clone() }), news)
+            return
+        }
+        if j.tries < s.tools.session.len() {
+            let argv = s.tools.session[j.tries].clone()
+            j.tries += 1
+            s.job = .Some(j.clone())
+            if s.run(argv, 300000, news) { return }
+            s.over(.Some(.RigUp { pid: .None, port: "", error: "${argv[0]} didn't start" }), news)
+            return
+        }
+        j.at = LAUNCHED
+        j.tries = 0
+        let argv: Vec<str> = ["systemd-run", "--user", "--quiet", "--collect", "--unit=${unit_of(s, host)}"]
+        for a in s.tools.unit_options { argv.push(a.clone()) }
+        for a in s.tools.host { argv.push(a.clone()) }
+        s.job = .Some(j)
+        if s.run(argv, 20000, news) { return }
+        s.over(.Some(.RigUp { pid: .None, port: "", error: "systemd-run didn't start" }), news)
+        return
+    }
+    if j.at == LAUNCHED && g.code != 0 { j.note = failure(g) }
+    if j.at == LAUNCHED || j.at == PAUSES {
+        if j.note.is_empty() {
+            j.at = LOOKS
+            s.job = .Some(j)
+            let _ = s.run(["pgrep", "-a", "-x", host.clone()], 5000, news)
+            return
+        }
+    } else if j.at == LOOKS {
+        j.pid = shell.rig.rig_among(processes(g.out), host)
+        let port = s.find_port()
+        let state = read(s.tools.state)
+        if j.pid is .Some(p) { if !port.is_empty() && (host == "qtractor" || number_in(state, "pid") == .Some(p)) {
+            s.over(.Some(.RigUp { pid: .Some(p), port, error: "" }), news)
+            return
+        } }
+        j.tries += 1
+        j.misses = if j.pid.is_none() { j.misses + 1 } else { 0 }
+        // it's on its way: whoever closes can stop it by its process
+        if s.hurry && j.pid.is_some() { j.note = "closed while it started" }
+        if j.tries >= 120 || (j.tries > 5 && j.misses > (if s.tools.revives { 5 } else { 0 })) { j.note = "$host did not come up: journalctl --user -u ${unit_of(s, host)}" }
+        if j.note.is_empty() {
+            j.at = PAUSES
+            s.job = .Some(j)
+            s.after(WAITS, true, 500)
+            return
+        }
+    } else {
+        s.over(.Some(.RigUp { pid: j.pid, port: "", error: j.note.clone() }), news)
+        return
+    }
+    // systemd may be about to start it again: with no process to stop later, its unit goes now
+    if j.pid.is_some() {
+        s.over(.Some(.RigUp { pid: j.pid, port: "", error: j.note.clone() }), news)
+        return
+    }
+    j.at = CLEARS
+    s.job = .Some(j)
+    if !s.run(["systemctl", "--user", "stop", unit_of(s, host)], 15000, news) { s.go_on(Got {}, news) }
+}
+
+const SAVES: u64 = 10
+const SAVED: u64 = 11
+const UNIT_STOPS: u64 = 12
+const CHECKS: u64 = 13
+const WAITS_CHECK: u64 = 14
+
+priv fn Service.alive(s: Service, host: str, pid: u64, list: str) -> bool {
+    for p in processes(list) { if p.pid == pid && shell.rig.rig_among([p.clone()], host).is_some() { return true } }
+    false
+}
+
+/// Qtractor saves first. Then the unit, which can't stop another's rig: this one's own process was in it, or took it over.
+/// Then the process itself, if it isn't the unit's. Ten seconds in all.
+priv fn Service.stopping(mut s: Service, was: Job, host: str, pid: u64, g: Got, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    let j = was.clone()
+    if g.first && host == "qtractor" && !s.tools.saved.is_empty() {
+        let _ = send_signal(pid.to_i32(), 10)
+        j.at = SAVES
+        s.job = .Some(j.clone())
+        if s.run(["stat", "-c", "%y", s.tools.saved.clone()], 5000, news) { return }
+    }
+    if j.at == SAVES || j.at == SAVED {
+        // the first look is the time before; a save is over when it's another and stays the same for a look
+        let stamp = g.out.trim().clone()
+        let done = j.at == SAVED && !g.out.is_empty() && j.note == "!$stamp"
+        let changed = j.tries > 0 && !stamp.is_empty() && j.note != stamp && !j.note.starts_with("!")
+        if j.at == SAVES && !done && j.tries < 60 {
+            if j.tries == 0 { j.note = stamp.clone() } else if changed { j.note = "!$stamp" }
+            j.tries += 1
+            j.at = SAVED
+            s.job = .Some(j)
+            s.after(WAITS, true, 500)
+            return
+        }
+        if j.at == SAVED && g.out.is_empty() {
+            j.at = SAVES
+            s.job = .Some(j.clone())
+            if s.run(["sh", "-c", "sleep 0; stat -c %y \"$1\"", "-", s.tools.saved.clone()], 5000, news) { return }
+        }
+    }
+    if j.at < UNIT_STOPS {
+        j.at = UNIT_STOPS
+        j.tries = 0
+        s.job = .Some(j.clone())
+        if s.run(["systemctl", "--user", "stop", unit_of(s, host)], 15000, news) { return }
+    }
+    if j.at == CHECKS {
+        if !s.alive(host, pid, g.out) {
+            s.over(.Some(.RigStopped { error: "" }), news)
+            return
+        }
+        if j.tries == 0 { let _ = send_signal(pid.to_i32(), 15) }
+        j.tries += 1
+        if j.tries > 40 {
+            s.over(.Some(.RigStopped { error: "$host still running: journalctl --user -u ${unit_of(s, host)}" }), news)
+            return
+        }
+        j.at = WAITS_CHECK
+        s.job = .Some(j)
+        s.after(WAITS, true, 250)
+        return
+    }
+    j.at = CHECKS
+    s.job = .Some(j)
+    if !s.run(["pgrep", "-a", "-x", host.clone()], 5000, news) { s.over(.Some(.RigStopped { error: "pgrep didn't start" }), news) }
+}
+
+priv fn Service.killing(mut s: Service, was: Job, pid: u64, g: Got, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    if g.first { if s.run(["pgrep", "-a", "-x", s.rig.host.clone()], 5000, news) { return } }
+    if s.alive(s.rig.host, pid, g.out) { let _ = send_signal(pid.to_i32(), 9) }
+    s.over(.Some(.RigKilled { error: "" }), news)
+}
+
+// ------------------------------------------------------------------ the thread
+
+priv fn Service.obey(mut s: Service, a: Ask, news: std.sync.Channel<News>) needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
+    match a {
+        .Rig(m) => s.tell(m, news),
+        .Router(l) => {
+            s.standing.asked(l)
+            if s.router_up { s.say(ROUTER, true, "$l\n") }
+        }
+        .Keep { id, argv } => { let _ = s.keep(id, false, argv, false, 0, news) }
+        .KeepAs { id, argv, how } => { let _ = s.keep(id, false, argv, false, 0, news, how) }
+        .Pause { id, on } => { for p in s.programs { if p.id == id && !p.ours { p.pause(on) } } }
+        .Tell { id, text } => s.say(id, false, text),
+        .End { id } => { let _ = s.end(id, false) }
+        .After { id, ms } => s.after(id, false, ms),
+        .Forget { id } => s.alarms.retain { t => t.ours || t.id != id },
+    }
+}
+
+/// A signal waits. The caller's thread holds them back; a watcher of this thread's own would leave them blocked in every program
+/// it starts. It's never read, as any of them means the same: close.
+priv fn signalled(fd: i32) -> bool needs { std.sys.Poll } {
+    if fd < 0 { return false }
+    try {
+        let p = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut p) ?? ()
+        std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(1)
+        let _ = std.sys.Poll.wait(mut p, mut ready, .Some(0))?
+        !ready.is_empty()
+    } catch { std.sys.IoError { .. } => false }
+}
+
+fn serve(tools: Tools, rig: shell.rig.Rig, asks: std.sync.Channel<Ask>, news: std.sync.Channel<News>, signal_fd: i32) -> Bye
+    needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let s = Service { tools: tools.clone(), rig: rig.clone() }
+    let ended = false
+    let looked: u64 = 0
+    while s.bye.is_none() {
+        if !ended && ns() - looked >= IDLE_NS {
+            looked = ns()
+            ended = signalled(signal_fd)
+            if ended { s.tell(.Close, news) }
+        }
+        let busy = s.look(news)
+        s.ring(news)
+        let wait = if busy { 0 } else if s.programs.is_empty() { IDLE_NS } else { LOOK_NS }
+        // everything that waits, so that a crowd of asks can't fall behind
+        let next = asks.recv_timeout(wait)
+        while next is .Ok(a) {
+            s.obey(a, news)
+            next = asks.recv_timeout(0)
+        }
+    }
+    // the rig is down: what the window kept goes too
+    let now = ns()
+    for p in mut s.programs { p.ask_to_end(now) }
+    while !s.programs.is_empty() {
+        let _ = s.look(news)
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+    let _ = news.send(.Bye)
+    let Service { programs, bye, .. } = s
+    for p in move programs { let _ = p.finish(-1) }
+    bye ?? Bye {}
+}

@@ -1,0 +1,148 @@
+/// What `up` and `down` of `qtractor_rig.py` do, decided from what is running. Nothing here runs a command: a plan is the
+/// commands and messages in order, one a line, for whoever does.
+namespace pedal
+
+/// Where the rig's files and programs are.
+@derive(std.Json)
+pub struct RigPaths { pub binary: str, pub rigd_dir: str, pub session: str, pub conf: str, pub python: str, pub script: str }
+
+/// When a started host shows up, in looks half a second apart.
+@derive(Copy, std.Json)
+pub struct Rise { pub pid: u64, pub seen_at: u64, pub gone_at: u64, pub ready_at: u64 }
+
+@derive(std.Json)
+pub struct UpFacts {
+    pub rigd: bool
+    pub other_running: bool
+    pub own_running: bool
+    pub standalone_running: bool
+    pub helper: bool
+    pub quantum: u64
+    pub guitar: Vec<GraphPort>
+    /// The split source's own name, the last of `guitar`.
+    pub split: str
+    pub split_asked: bool
+    /// cargo, when it's installed, and what it said if it failed.
+    pub cargo: Option<str>
+    pub cargo_error: Option<str>
+    pub binary_there: bool
+    pub paths: RigPaths
+    pub rise: Rise
+}
+
+/// What a look at a starting host means.
+@derive(Copy, Eq)
+pub enum Look { Up, Wait, Failed }
+
+/// What a look finds: no process, a process, or one that has its ports and state too.
+@derive(Copy, Eq)
+pub enum Seen { Gone, Starting, Ready }
+
+/// rigd that is gone after its fifth look has exited. Qtractor gets its whole time.
+pub fn Host.look(h: Host, n: u64, seen: Seen) -> Look {
+    let looks: u64 = if h == .Rigd { 120 } else { 60 }
+    if n >= looks { .Failed } else if seen == .Ready { .Up } else if h == .Rigd && n > 4 && seen == .Gone { .Failed } else { .Wait }
+}
+
+/// How `up` says where the guitar comes in.
+pub fn say_guitar(first: GraphPort, split: str, split_asked: bool) -> str {
+    if first.client != split || first.port != "capture_MONO" {
+        return "guitar: ${first.client}:${first.port} (the raw capture port, one quantum ahead of the split source)"
+    }
+    if split_asked { "guitar: $split (RIG_GUITAR=split)" } else { "guitar: $split (the split source: the raw capture port wasn't found)" }
+}
+
+priv fn waited(mut out: Vec<str>, looks: u64, seconds: str) { if looks > 0 { out.push("wait $seconds s, $looks times") } }
+
+priv fn last_line(s: str) -> str {
+    let last = "?"
+    for l in stripped(s).lines() { last = l.clone() }
+    last
+}
+
+/// `up`'s commands and messages. A last line that starts with "exit" is a failure.
+pub fn up_plan(f: UpFacts) -> Vec<str> {
+    let host: Host = if f.rigd { .Rigd } else { .Qtractor }
+    let other: Host = if f.rigd { .Qtractor } else { .Rigd }
+    let out: Vec<str> = []
+    if f.other_running {
+        out.push("exit ${other.process()} is running too (the rig's host is ${host.process()} now): close it first, or `qtractor_rig.py host ${other.process()}` to keep it")
+        return out
+    }
+    if f.own_running {
+        out.push("exit ${host.name()} is running — `qtractor_rig.py down` first (it rewrites its config).")
+        return out
+    }
+    for step in ["build the tails", "check the presets", "write the session"] { out.push("do $step") }
+    out.push("say ${say_guitar(f.guitar[0], f.split, f.split_asked)}")
+    out.push("do patch Qtractor.conf")
+    out.push("say wrote ${f.paths.session} and patched ${f.paths.conf}")
+    if f.rigd {
+        out.push("do write rigd's config")
+        if f.cargo is .Some(cargo) {
+            out.push("run $cargo build --release --quiet")
+            if f.binary_there { if f.cargo_error is .Some(e) { out.push("say note: rigd didn't rebuild, starting the last build (${last_line(e)})") } }
+        }
+        if !f.binary_there {
+            out.push("exit no rigd binary: install Rust (rustup) and run `cargo build --release` in rig-host/")
+            return out
+        }
+    } else if f.standalone_running { out.push("say note: the TONE3000 standalone is running too — quit it or you'll hear both") }
+    let (unit, starts) = if f.rigd { ("rigd", "${f.paths.binary} run ${f.paths.rigd_dir}/config.json") } else { ("qtractor-rig", "qtractor ${f.paths.session}") }
+    // qtractor_rig.RIGD_RESTART: it comes back after a crash or a hang, three times in five minutes
+    let restart = if f.rigd { " -p Restart=on-abnormal -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3" } else { "" }
+    out.push("run systemd-run --user --quiet --collect --unit=$unit$restart --setenv=PIPEWIRE_QUANTUM=${f.quantum}/48000 $starts")
+    let n = 0u64
+    let look: Look = .Wait
+    while look == .Wait {
+        let running = f.rise.seen_at <= n && n < f.rise.gone_at
+        look = host.look(n, if !running { .Gone } else if f.rise.ready_at <= n { .Ready } else { .Starting })
+        if look == .Wait { n += 1 }
+    }
+    waited(mut out, n, "0.5")
+    if look == .Failed {
+        out.push("exit ${host.name()} did not come up — journalctl --user -u $unit")
+        return out
+    }
+    if f.helper {
+        out.push("run systemd-run --user --quiet --collect --unit=qtractor-rig-helper -p Restart=always -p RestartSec=2 --setenv=RIG_HOST=${host.process()} ${f.paths.python} ${f.paths.script} helper")
+    }
+    out.push("say ${host.name()} up (pid ${f.rise.pid}, quantum ${f.quantum})${if f.helper { " + FCB router and per-song helper" } else { "" }}")
+    out
+}
+
+@derive(Copy, std.Json)
+pub struct DownFacts {
+    pub rigd: bool
+    pub pid: Option<u64>
+    /// rigd is gone once systemd has stopped its unit.
+    pub stops_with_unit: bool
+    /// The look, half a second apart from 1, that finds Qtractor's session saved.
+    pub saved_at: u64
+    /// The look, a quarter of a second apart, that finds the host gone after SIGTERM.
+    pub gone_at: u64
+}
+
+/// `down`'s commands and messages. Qtractor saves before it's told to quit, so it never asks.
+pub fn down_plan(f: DownFacts) -> Vec<str> {
+    let host: Host = if f.rigd { .Rigd } else { .Qtractor }
+    let out: Vec<str> = ["run systemctl --user stop qtractor-rig-helper"]
+    let .Some(pid) = f.pid else {
+        out.push("say ${host.name()} is not running")
+        return out
+    }
+    let gone_at = f.gone_at
+    if f.rigd {
+        out.push("run systemctl --user stop rigd")
+        if f.stops_with_unit { gone_at = 0 } else { out.push("send SIGTERM to $pid") }
+    } else {
+        out.push("send SIGUSR1 to $pid")
+        waited(mut out, std.num.clamp(f.saved_at, 1, 60), "0.5")
+        out.push("send SIGTERM to $pid")
+    }
+    waited(mut out, std.num.min(gone_at, 40), "0.25")
+    if gone_at < 40 { out.push(if f.rigd { "say rigd stopped" } else { "say Qtractor saved and closed" }) } else {
+        out.push(if f.rigd { "exit rigd still running — journalctl --user -u rigd" } else { "exit Qtractor still running (a dialog may be open)" })
+    }
+    out
+}

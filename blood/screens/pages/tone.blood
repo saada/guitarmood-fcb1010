@@ -1,0 +1,164 @@
+/// TONE (ToneView.qml): the playing sound by words. The faders show where its settings are, a word moves them, Before and Now play the
+/// sound from before this sitting and the one there is. The state is `applogic.tone_screen`'s.
+/// Before plays as soon as it's pressed. Let go at once and it stays; hold it, and letting go brings Now back (`Hold`).
+namespace screens.pages
+
+/// The message `applogic.tone_screen` takes for an ask of this page.
+pub fn tone_msg(a: Ask) -> Option<applogic.tone_screen.Msg> {
+    match a { .Say { word } => .Some(.Say(word.clone())), .Before => .Some(.Hear(.A)), .Now => .Some(.Hear(.B)), .Shipped => .Some(.Reset), .ToneUndo => .Some(.UndoLast), _ => .None }
+}
+
+/// Before under the hand. Give it each `HoldBefore` with the time in seconds, and do what it returns.
+pub struct Hold { since: Option<f64> = .None }
+/// As long as this, and it was held, not tapped: ToneView's 0.3 s.
+pub const HELD_S: f64 = 0.3
+pub fn Hold.on(mut h: Hold, down: bool, now: f64) -> Option<Ask> {
+    if down {
+        h.since = .Some(now)
+        return .Some(.Before)
+    }
+    let from = h.since?
+    h.since = .None
+    if now - from >= HELD_S { .Some(.Now) } else { .None }
+}
+
+/// One line: what's wrong, or what just happened.
+pub fn tone_status(s: applogic.tone_screen.State) -> str {
+    if s.error != "" { return s.error.clone() }
+    if s.busy != "" { return if s.busy == "reset" { "Putting it back as shipped" } else { "Making it ${s.busy}" } }
+    if !s.live { return if s.name() != "" { "The rig is off, so words only show what they would do" } else { "Pick a sound on the pedal first" } }
+    let .Some(h) = s.last else { return "Tap a word to hear it" }
+    if h.word == "" { return "Tap a word to hear it" }
+    if h.say != "" { return h.say.clone() }
+    let out = if h.ms is .Some(ms) { "${h.word}, heard in ${applogic.num.one_decimal(ms / 1000.0, false)} s" } else { h.word.clone() }
+    for n in h.notes { out = "$out; $n" }
+    out
+}
+
+pub fn draw_tone(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let beside = w >= 880.0
+    let left = if beside { drawing.round(w * 0.44) } else { w }
+    let right = if beside { w - left - u.gap_xl } else { w }
+    kit.page(mut v, t, "Tone", "", .Close, { mut v =>
+        v.key(.Char { ch: 122 }, ui.Mods { cmd: true }, .ToneUndo)
+        if beside {
+            v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
+                v.col("sound", ui.Box { w: kit.pt(left), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => sound(s, t, mut v, left) }
+                v.col("words", ui.Box { w: kit.pt(right), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => vocabulary(s, t, mut v, right) }
+            }
+        } else {
+            sound(s, t, mut v, w)
+            vocabulary(s, t, mut v, w)
+        }
+    }, { mut v =>
+        v.row("status", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+            if s.error != "" { kit.mark(mut v, t, "mark", .Bad, u.title) }
+            kit.say(mut v, t, "words", tone_status(s), .Large, if s.error != "" { c.red } else { c.light })
+        }
+        let all: Vec<kit.Choice<Ask>> = []
+        all.push(kit.Choice { label: "Undo", look: kit.Btn { off: !s.can_undo() || s.busy != "" }, msg: Ask.ToneUndo })
+        all.push(kit.Choice { label: "Reset to shipped", look: kit.Btn { off: s.shipped != .Some(false) || s.busy != "" || !s.live }, msg: Ask.Shipped })
+        all.push(kit.Choice { label: "Knobs", look: kit.Btn {}, msg: Ask.Open { panel: "gear" } })
+        all.push(kit.Choice { label: "Ask Claude", look: kit.Btn {}, msg: Ask.Open { panel: "tune" } })
+        kit.buttons(mut v, t, "acts", all, w)
+    })
+}
+
+/// The sound's name, its faders, and before and now.
+priv fn sound(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<Ask>, w: f64) {
+    let u = t.ui
+    let name = s.name()
+    kit.big(mut v, t, "name", if name == "" { "No sound yet" } else { name }, w, u.stage * 1.1, t.c.bright)
+    if s.shape.is_empty() { return }
+    faders(s, t, mut v, w, drawing.clamp(u.h * 0.36, 150.0, 420.0))
+    let ab = s.has_a()
+    v.row("ab", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+        let each = (w - u.gap_s) / 2.0
+        let high = u.touch * 1.5
+        for i in 0..2u64 {
+            let before = i == 0
+            let on = ab && before == (s.side is .A)
+            v.stack_at("side", i, ui.Box { w: kit.pt(each), h: kit.pt(high) }) { mut v =>
+                kit.framed(mut v, kit.at(0.0, 0.0, each, high), if on { t.c.magenta.alpha(0.28).on(t.c.background) } else { t.c.lighter }, u.radius_m, 2.0, if on { t.c.magenta } else { t.c.selection })
+                let label = if before { "Before" } else { "Now" }
+                kit.text(mut v, if on { "$label, playing" } else { label }, kit.at(0.0, 0.0, each, high), kit.Ink { px: u.body_large, color: if on { t.c.bright } else if ab { t.c.light } else { t.c.quiet }, bold: true, align: .Center })
+                if ab { kit.over(mut v, t, label, each, high, u.radius_m, if before { .Before } else { .Now })
+                    if before { v.on_input { move e => match e.kind { .Down { .. } => .Send(.HoldBefore { down: true }), .Up { .. } | .Cancel => .Send(.HoldBefore { down: false }), _ => .Pass } } }
+                }
+            }
+        }
+    }
+    if !ab { kit.say(mut v, t, "no a", "Before is there once a word has changed this sound.", .Label, t.c.quiet) }
+}
+
+/// Each setting as a fader: the cap is where it is, the notch where it was shipped, and the line between them how far it moved.
+priv fn faders(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<Ask>, w: f64, high: f64) {
+    let u = t.ui
+    let c = t.c
+    let n = s.shape.len()
+    let col = w / n.to_f64()
+    let line = u.caption * kit.LINE
+    let cap = std.f64.min(col * 0.62, u.dp(38.0))
+    let thick = std.f64.max(9.0, u.dp(13.0))
+    let run = high - thick - 2.0 * line - u.gap_xs
+    let goal: Vec<applogic.tone_screen.Goal> = []
+    for x in s.words { if s.busy != "" && x.word == s.busy { goal = x.to.clone() } }
+    v.stack("faders", ui.Box { w: kit.pt(w), h: kit.pt(high) }) { mut v =>
+        for i in 0..n {
+            let f = s.shape[i]
+            let at = f.at  // a tapped word's place until the rig answers, and A's own while A plays
+            for g in goal { if g.col == f.col && g.at is .Some(x) { at = x } }
+            if s.side is .A && f.a is .Some(x) { at = x }
+            let mid = col * (i.to_f64() + 0.5)
+            let slot = std.f64.max(3.0, u.dp(4.0))
+            let y = thick / 2.0 + (1.0 - at) * run
+            kit.fill(mut v, kit.at(mid - slot / 2.0, thick / 2.0, slot, run), c.selection, slot / 2.0)
+            let moved = false
+            if f.shipped is .Some(was) {
+                let y0 = thick / 2.0 + (1.0 - was) * run
+                moved = (at - was).abs() > 0.002
+                kit.fill(mut v, kit.at(mid - cap * 0.4, y0 - 1.0, cap * 0.8, 2.0), c.quiet)
+                if moved { kit.fill(mut v, kit.at(mid - slot / 2.0, std.f64.min(y, y0), slot, (y - y0).abs()), c.magenta) }
+            }
+            kit.framed(mut v, kit.at(mid - cap / 2.0, y - thick / 2.0, cap, thick), if moved { c.magenta } else { c.light }, u.radius_s / 2.0, 1.0, c.background)
+            // every other name in a narrow window, as wide as two
+            let each = col >= kit.ink_width("4 kHz ", u.caption)
+            if each || i % 2 == 0 {
+                let room = if each { col } else { std.f64.min(col * 2.0, 2.0 * std.f64.min(mid, w - mid)) }
+                small(t, mut v, f.label, kit.at(mid - room / 2.0, high - 2.0 * line, room, line), u.caption, c.light, .Center, false)
+                small(t, mut v, if kit.ink_width(f.text, u.caption) > room { f.text.replace(" ", "").replace("dB", "") } else { f.text }, kit.at(mid - room / 2.0, high - line, room, line), u.caption, if moved { c.bright } else { c.quiet }, .Center, moved)
+            }
+        }
+    }
+}
+
+/// The words, opposites side by side, each with what it would move.
+priv fn vocabulary(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<Ask>, w: f64) {
+    let u = t.ui
+    let c = t.c
+    if s.words.is_empty() {
+        if s.name() != "" { kit.say(mut v, t, "wait", "Working out what each word does here", .Body, c.quiet) }
+        return
+    }
+    let cols = std.num.max(2, drawing.columns(w, 150.0, u.gap_s, 4) / 2 * 2)
+    let each = (w - u.gap_s * (cols - 1).to_f64()) / cols.to_f64()
+    let line = u.caption * kit.LINE
+    let high = drawing.clamp(u.h * 0.1, u.touch * 1.8, 110.0)
+    kit.grid(mut v, "all", s.words.len(), cols, u.gap_s) { mut v, i =>
+        let x = s.words[i]
+        let busy = s.busy == x.word && s.busy != ""
+        let can = x.ok && s.live && s.busy == ""
+        v.stack("word", ui.Box { w: kit.pt(each), h: kit.pt(high) }) { mut v =>
+            kit.framed(mut v, kit.at(0.0, 0.0, each, high), if busy { c.magenta.alpha(0.28).on(c.background) } else if x.ok { c.lighter } else { c.background }, u.radius_m, 2.0, if busy { c.magenta } else { c.selection })
+            let inside = each - 2.0 * u.gap_s
+            let px = drawing.fit_px(kit.chars(x.word), inside, high - line - u.gap_s, u.title * 1.2, u.label, kit.ADVANCE, kit.LINE)
+            kit.text(mut v, x.word, kit.at(u.gap_s, u.gap_xs, inside, high - line - 1.5 * u.gap_s), kit.Ink { px: px, color: if x.ok { c.bright } else { c.quiet }, bold: true, align: .Center })
+            let does = if busy { "one moment" } else if !x.ok { x.reason.clone() } else { std.text.join(x.diff, ", ") }
+            small(t, mut v, does, kit.at(u.gap_s, high - line - u.gap_s, inside, line), u.caption, c.light, .Center, false)
+            if can { kit.over(mut v, t, "${x.word}: ${x.why}", each, high, u.radius_m, .Say { word: x.word.clone() }) }
+        }
+    }
+}

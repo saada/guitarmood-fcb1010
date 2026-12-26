@@ -1,0 +1,166 @@
+#!/bin/bash
+# blood/check-all [-v] [--full] [NAME...]: every package's unit tests and its golden comparison, JOBS at a time (3), one line each.
+# Ends with 1 if anything failed, and says what. `-v` also prints what each failure said. `--full` adds the FULL table: minutes long,
+# before a change to rigfx or dsp ships.
+#
+# A golden comparison is a program that reads the answers the old code gave and compares the port's. Add a line below for a
+# new one: name, entry, arguments. @ is a scratch folder of its own. sh:FILE is a script instead, given that folder.
+# Not here, because they need cargo, Python or the owner's own files: ELSEWHERE below says what runs instead.
+set -u
+cd "$(dirname "$(realpath "$0")")"
+BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}
+export BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu}  # the window's renderer
+export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-3}
+GOLDEN="
+live_levels|live_levels.golden.main|golden/live_levels/cases.json
+applogic|applogic.golden.main|golden/applogic
+pedal|pedal.golden.main|pedal/golden/cases.json
+pedal|pedal.golden_files.main|pedal/golden/files.json @
+pedal|pedal.golden_session.main|pedal/golden/session.json
+pedal|pedal.golden_rig.main|pedal/golden/rig.json @
+rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
+rigapp|rigapp.golden_app.main|golden/rigapp
+rigapp|rigapp.golden_match.main|golden/rigapp/match.json
+rigapp|rigapp.golden_work.main|golden/rigapp/work.json
+rigapp|rigapp.golden_tone.main|golden/rigapp/tone.json
+rigapp|rigapp.golden_loops.main|golden/rigapp/loops.json
+rigapp|rigapp.golden_guitar.main|golden/rigapp/guitar.json
+rigapp|rigapp.golden_peek.main|golden/applogic/view.json golden/applogic/presets.json golden/rigapp/peek.json
+learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json golden/learning/bridges.json golden/learning/doctor.json golden/learning/notes_screen.json golden/learning/player.json golden/learning/drawn.json @ golden/learning/wait.json
+presets|presets.golden.main|golden/presets/build.json golden/presets/fx.json golden/presets/sheet.json golden/presets/check.json golden/presets/t3kb.json
+host|host.check.main|host/golden/cases.json
+router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
+tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json golden/tabs/notes.json
+listen|listen.golden.main|golden/listen/listen.json
+filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl golden/filming/desk.jsonl golden/filming/film.jsonl golden/filming/screens.jsonl
+screens|drawing.golden.main|golden/window/drawing.json screens/highway/demo.json
+window|sh:golden/window/replay.sh|@
+shell|shell.golden.main|golden/shell
+app|sh:golden/app/shots.sh|@
+rigfx|sh:golden/effects/quick.sh|@
+audio|sh:golden/audio.sh|@
+shell|sh:shell/side/check.sh|@
+"
+# With --full only.
+FULL="
+rigfx|sh:golden/effects/full.sh|@
+"
+# Compared elsewhere, and why. A package with no tests, no golden line and no line here fails.
+ELSEWHERE="
+dsp|against rigd's Rust in rigfx's line; every tuning with --full rigfx
+rigd|its ears and metronome against the Rust rigd's, two rigds on a private server: rigd/check
+learning|its player with mpv itself: golden/learning/check_play.py, and learning/play/check.sh on a graph of its own; the listen clip and the doctors fixes (stand-in programs only): golden/learning/check_clip.py, check_fixes.py, and what Practice's panel gets: check_coach.py, with learning/bench; a whole session on an audio server of its own: golden/learning/check_session.sh
+screens|pictures: tools/compare in its own folder
+app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py; the rig's own commands beside Python's, in a made-up laptop: golden/app/rig_commands.py; what the rig hears of every press, needs alsa-midi: golden/app/effects.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; install, uninstall and the old names in made-up homes: golden/app/installed.py; the pedal's MIDI on ports of its own, needs python-rtmidi: golden/app/pedal_midi.py; calibrating a guitar beside Python's, on made-up takes: golden/app/guitar.py
+playing|a whole song and the mini-games in the real window: golden/app/gig.py and golden/app/games.py; its road and judge are applogics and learnings, checked there
+practice|a Section played, scored and changed in the real window: golden/app/learn.py; its player and plan are learnings, checked there
+songwork|the library, tabs and Studio against the Python, with pyguitarpro: golden/songwork/check.py; the window with them: golden/songwork/see.py
+remote|its answers against remote.py: remote/side/compare.py, limits.py and pairing.py, with Python
+runner|the rig's whole life with stand-ins, a minute: runner/side/life.py, with Python
+vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
+"
+
+./quiet-check "blood/check-all" || exit 1
+free=$(($(df --output=avail -k "$HOME" | tail -n 1) / 1048576))
+if [ "$free" -lt 5 ]; then echo "check-all: only $free GB free on the disk with your home folder, and the builds need 5. Free some space and run it again."; exit 1; fi
+
+T=$(mktemp -d /dev/shm/blood-check-all.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+t0=$(date +%s)
+
+# Several of these compare in a fixed folder in /tmp, which another run may be using: each gets a /tmp of its own.
+alone() { timeout "${LIMIT:-100}" unshare --user --map-current-user --mount --keep-caps bash -c 'mount -t tmpfs none /tmp && exec setpriv --ambient-caps -all "$@"' - "$@"; }
+
+# The shared cache drops a build when another program wants the same package: that says nothing about the code, so try again.
+tool() {
+    local out=$1 i
+    shift
+    for i in 1 2 3; do
+        "$BLOOD" "$@" >"$out" 2>&1 && return 0
+        grep -q 'superseded by a newer owner' "$out" || return 1
+    done
+    return 1
+}
+export -f alone tool
+
+# one ID PACKAGE KIND ENTRY ARGS...: writes ID.out and ID.code
+one() {
+    local id=$1 kind=$3 entry=$4 args=() a
+    shift 4
+    if [ "$kind" = tests ]; then
+        tool "$T/$id.out" test "$entry"
+    elif [[ $entry = sh:* ]]; then
+        mkdir "$T/$id.dir"
+        alone bash "${entry#sh:}" "$T/$id.dir" >"$T/$id.out" 2>&1
+    elif ! tool "$T/$id.out" build "$entry" -o "$T/$id.bin"; then
+        false
+    else
+        for a in "$@"; do
+            if [ "$a" = @ ]; then mkdir "$T/$id.dir"; a=$T/$id.dir; fi
+            args+=("$a")
+        done
+        alone "$T/$id.bin" "${args[@]}" >"$T/$id.out" 2>&1
+    fi
+    echo $? >"$T/$id.code"
+}
+export -f one
+export T
+
+verbose=0 want=()
+for a in "$@"; do
+    case $a in -v) verbose=1 ;; --full) GOLDEN+=$FULL; export LIMIT=900 ;; *) want+=("$a") ;; esac
+done
+asked() { [ ${#want[@]} = 0 ] || [[ " ${want[*]} " = *" $1 "* ]]; }
+
+# A package's own name: the first in its file, or its folder.
+name_of() { local a; a=$(grep -m 1 -oE 'name: "[^"]+"' "$1/package.blood" | head -n 1 | cut -d'"' -f2); echo "${a:-${1//\//.}}"; }
+members=$(grep -oE '^ +"[a-z_./]+' workspace.blood | tr -d ' "' | sort -u)
+names=$(cut -d/ -f1 <<<"$members" | sort -u)
+jobs=() n=0
+for m in $members; do
+    p=${m%%/*}
+    [ "$p" != vendor ] && asked "$p" || continue
+    if grep -qsE '^test ' "$m"/*.blood; then jobs+=("$n $p tests $(name_of "$m")"); n=$((n + 1)); fi
+done
+while IFS='|' read -r p entry args; do
+    [ -n "$p" ] && asked "$p" || continue
+    jobs+=("$n $p golden $entry $args"); n=$((n + 1))
+done <<<"$GOLDEN"
+# the effects are compared inside rigd, and cargo does nothing when it's current
+if asked rigfx; then
+    export RIGD=$PWD/../rig-host/target/release/rigd
+    (cd ../rig-host && PATH=$HOME/.cargo/bin:$PATH cargo build --release --offline --quiet -j "${JOBS:-3}") || { echo "rigd doesn't build"; exit 1; }
+fi
+# The live audio check goes last and by itself: beside a compiler its server loses cycles, and then the recording is short of them.
+printf '%s\n' "${jobs[@]}" | grep -v 'sh:golden/audio.sh' | xargs -P "${JOBS:-3}" -I{} bash -c 'one {}'
+printf '%s\n' "${jobs[@]}" | grep 'sh:golden/audio.sh' | xargs -I{} bash -c 'one {}'
+
+bad=()
+[ ${#want[@]} = 0 ] && { ./port-table --check >"$T/table" 2>&1 && word="ok  " || { word=FAIL; bad+=(docs); }; printf '%s %-12s %s\n' "$word" docs "$(tail -n 1 "$T/table")"; }
+for p in $names; do
+    asked "$p" || continue
+    said=() failed=0 found=0
+    for j in "${jobs[@]}"; do
+        read -r id of kind entry _ <<<"$j"
+        [ "$of" = "$p" ] || continue
+        found=1
+        last=$(tail -n 1 "$T/$id.out" 2>/dev/null | cut -c 1-110)
+        [ "$kind" = tests ] && last="tests: $(grep -oE '(passed|failed)=[0-9]+' <<<"$last" | tr '\n' ' ')"
+        if [ "$(cat "$T/$id.code" 2>/dev/null)" != 0 ]; then
+            failed=1
+            last="$last <- $entry"
+            [ $verbose = 1 ] && head -n 20 "$T/$id.out" | cut -c 1-300
+        fi
+        said+=("$last")
+    done
+    note=$(sed -n "s/^$p|//p" <<<"$ELSEWHERE")
+    [ -n "$note" ] && said+=("elsewhere: $note")
+    if [ $failed = 1 ] || { [ $found = 0 ] && [ -z "$note" ]; }; then
+        bad+=("$p"); word=FAIL
+        [ $found = 0 ] && said+=("nothing checks it")
+    elif [ $found = 0 ]; then word="----"; else word="ok  "; fi
+    text=$(printf '%s; ' "${said[@]}")
+    printf '%s %-12s %s\n' "$word" "$p" "${text%; }"
+done
+echo
+if [ ${#bad[@]} = 0 ]; then echo "PASS in $(($(date +%s) - t0)) s"; else echo "FAIL in $(($(date +%s) - t0)) s: ${bad[*]}"; exit 1; fi

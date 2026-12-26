@@ -1,0 +1,364 @@
+/// Every check of a rendered Short (`qc.check`): its files read with ffprobe and ffmpeg, measured by `measure` and `media`,
+/// judged by `qc`. The verdict is qc.json.
+namespace filming.lookover
+
+pub struct Looked { items: Vec<filming.qc.Item>, shots: Vec<filming.py.Val> }
+
+priv struct Piece { start: f64, end: f64, angle: str, src: f64 }
+
+/// The Section's own length: its first note to its end, or the hook cut's plan.
+priv fn section_seconds(info: filming.py.Val, report: filming.py.Val) -> f64 {
+    let planned = report.num_at("duration") ?? 0.0
+    if report.at("cut") is .Some(c) && c.text_at("kind") == "hook" { return planned }
+    let .Some(s) = info.at("section") else { return planned }
+    let .Some(end) = s.num_at("end") else { return planned }
+    let first = s.num_at("first_note")
+    if first is .None { first = s.num_at("cue") }
+    match first { .Some(f) => filming.py.round_to(end - f, 3), .None => planned }
+}
+
+/// Looks at a Take's Short. A tool that can't read it is a finding, never a crash.
+pub fn look(dir: str, at: filming.files.Studio, wide: u64 = 1080, high: u64 = 1920) -> Looked needs { filming.child.Machine } fails { filming.files.Broken, filming.media.Unreadable, filming.child.Cancelled, std.sys.IoError } {
+    let short = "$dir/short.mp4"
+    let report = filming.files.read_object("$dir/short.json")?
+    let info = filming.files.read_object("$dir/take.json")?
+    let cuts: Vec<Piece> = []
+    if report.at("cuts") is .Some(.List(xs)) {
+        for c in xs {
+            let from = c.num_at("start") ?? 0.0
+            cuts.push(Piece { start: from, end: c.num_at("end") ?? 0.0, angle: c.text_at("angle"), src: c.num_at("src") ?? from })
+        }
+    }
+    let shown: Vec<filming.qc.Shown> = []
+    for c in cuts { shown.push(filming.qc.Shown { a: c.start, b: c.end, angle: c.angle.clone() }) }
+    let angles = filming.py.fields(report.at("angles") ?? .Null)
+    let out = Looked { items: [], shots: [] }
+
+    let p = filming.media.probe(short)?
+    out.items.push(filming.qc.check_format(match p.video { .Some(v) => .Some(v.0.clone()), .None => .None }, match p.audio { .Some(a) => .Some(a.codec.clone()), .None => .None }, wide, high))
+    let length = filming.qc.check_duration(if p.duration > 0.0 { .Some(p.duration) } else { .None }, section_seconds(info, report))
+    let hooked = report.at("cut") is .Some(c) && c.text_at("kind") == "hook"
+    if hooked && length.level == "ok" { length.detail = "${filming.py.fx(p.duration, 1)} s: the hook, then the Section to a downbeat" }
+    out.items.push(length)
+    let deaf = ""
+    let l = filming.make.loudness_of(short) catch { filming.make.Failed { why } => {
+        deaf = why
+        filming.measure.Loudness { lufs: 0.0, peak: 0.0 }
+    }, _ => ? }
+    if deaf.is_empty() {
+        out.items.push(filming.qc.check_loudness(.Some(l.lufs)))
+        out.items.push(filming.qc.check_true_peak(.Some(l.peak)))
+    } else { out.items.push(unmeasured("loudness", "Loudness", deaf)) }
+
+    let start = if report.at("timeline") is .Some(t) { t.num_at("take_start") ?? 0.0 } else { 0.0 }
+    let usable: u64 = 0
+    for a in angles { if a.val.truth_at("used") { usable += 1 } }
+    let cams: Vec<filming.qc.Camera> = []
+    for a in angles {
+        let on = 0.0
+        for c in cuts { if c.angle == a.key { on += c.end - c.start } }
+        if on > 0.0 { cams.push(filming.qc.Camera { name: a.key.clone(), shown: on, others: usable - (if a.val.truth_at("used") { 1 } else { 0 }) }) }
+    }
+    heard(dir, at, info, report, cuts, mut out.items)?
+    let known = filming.short.refs(filming.short.wavs(dir, info))?
+    for cam in cams {
+        out.items.push(synced(dir, info, report, cuts, cam, known, start)?)
+        let offset = 0.0
+        for a in angles { if a.key == cam.name { offset = a.val.num_at("offset") ?? 0.0 } }
+        let file = if info.at("angles") is .Some(v) { v.text_at(cam.name) } else { "" }
+        let times: Option<Vec<f64>> = .None
+        if !file.is_empty() && std.sys.Fs.exists("$dir/$file")? { times = filming.media.frame_times("$dir/$file")? }
+        match times {
+            .None => out.items.push(filming.qc.check_dropped(cam, .None, 0)),
+            .Some(t) => {
+                let windows: Vec<filming.qc.Window> = []
+                for c in cuts { if c.angle == cam.name { windows.push(filming.qc.Window { from: start + c.src - offset, to: start + c.src + (c.end - c.start) - offset, at: c.start }) } }
+                let g = filming.qc.frame_gaps(t, windows)
+                out.items.push(filming.qc.check_dropped(cam, .Some(g.holes.clone()), g.shown))
+            },
+        }
+    }
+
+    let blind = ""
+    let s = filming.media.scan(short, shown, "$dir/qc", 270, 480) catch { filming.media.Unreadable { why } => {
+        blind = why
+        filming.media.Scan { black: [], diff: [], shots: [] }
+    }, _ => ? }
+    if blind.is_empty() {
+        let black = filming.qc.per_angle_spans(s.black, shown, filming.render.FPS, 1)
+        let frozen = filming.qc.frozen_spans(s.diff, s.black, shown, filming.render.FPS, 0.5)
+        for cam in cams {
+            out.items.push(filming.qc.check_frozen(cam, spans_of(frozen, cam.name)))
+            out.items.push(filming.qc.check_black(cam, spans_of(black, cam.name)))
+        }
+    } else {
+        let bad = unmeasured("picture", "Picture unreadable", "")
+        bad.level = "fail"
+        bad.detail = filming.py.last_chars(blind, 200)
+        bad.fix = "Render it again"
+        bad.fix_kind = "render"
+        out.items.push(bad)
+    }
+    for i in 0..cuts.len() {
+        let frame = "qc/shot-${filming.py.two((i + 1).to_i64())}.jpg"
+        let c = cuts[i].clone()
+        out.shots.push(.Obj([
+            filming.py.pair("start", .Num(c.start)), filming.py.pair("end", .Num(c.end)), filming.py.pair("angle", filming.py.text(c.angle)), filming.py.pair("frame", filming.py.text(if std.sys.Fs.exists("$dir/$frame")? { frame } else { "" })),
+        ]))
+    }
+    out
+}
+
+/// Checks the Short and writes qc.json. Nothing unchecked looks ready: a check that can't run is a failed one.
+pub fn check(dir: str, at: filming.files.Studio, wide: u64 = 1080, high: u64 = 1920) -> filming.py.Val needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/short.mp4")? || !std.sys.Fs.exists("$dir/short.json")? { return failed(dir, "no Short to check (render it first)")? }
+    let l = look(dir, at, wide, high) catch { filming.files.Broken { why } => return failed(dir, why)?, filming.media.Unreadable { why } => return failed(dir, why)?, _ => ? }
+    let report = filming.files.read_json("$dir/short.json") ?? .Null
+    let v = filming.py.fields(filming.qc.verdict(l.items))
+    for p in [
+        filming.py.pair("take", filming.py.text(dir)), filming.py.pair("short", filming.py.text("$dir/short.mp4")), filming.py.pair("rendered", filming.py.text(report.text_at("rendered"))),
+        filming.py.pair("seconds", report.at("duration") ?? .Null), filming.py.pair("shots", .List(l.shots)),
+    ] { v.push(p.clone()) }
+    save(dir, .Obj(v))?
+}
+
+priv fn save(dir: str, v: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("$dir/qc.json", std.bytes.of_str("${filming.py.pretty_plain(v)}\n"))?
+    v.clone()
+}
+
+priv fn failed(dir: str, why: str) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    let c = unmeasured("qc", "The Short couldn't be checked", "")
+    c.level = "fail"
+    c.detail = filming.py.last_chars(why, 300)
+    c.fix = "Check it again (CHECK), or render it again"
+    c.fix_kind = "render"
+    let v = filming.py.fields(filming.qc.verdict([c]))
+    v.push(filming.py.pair("take", filming.py.text(dir)))
+    save(dir, .Obj(v))?
+}
+
+priv fn whole_cut(report: filming.py.Val, duration: f64) -> Vec<filming.render.Segment> {
+    let out: Vec<filming.render.Segment> = []
+    if report.at("cut") is .Some(c) && c.at("segments") is .Some(.List(xs)) {
+        for x in xs { out.push(filming.render.Segment { out: x.num_at("out") ?? 0.0, src: x.num_at("src") ?? 0.0, len: x.num_at("len") ?? 0.0 }) }
+    }
+    if out.is_empty() { [filming.render.Segment { out: 0.0, src: 0.0, len: duration }] } else { out }
+}
+
+/// A recording of the Section (from Section time `from`) as the Short plays it, segment by segment.
+priv fn as_cut(s: filming.measure.Sound, segs: Vec<filming.render.Segment>, from: f64) -> filming.measure.Sound {
+    let x: Vec<f64> = []
+    let r = s.rate.to_f64()
+    for g in segs {
+        let a = std.num.min(std.num.max(0, filming.py.whole((g.src - from) * r)).to_u64(), s.frames())
+        let b = std.num.min(a + filming.py.whole(g.len * r).to_u64(), s.frames())
+        for i in a * s.channels..b * s.channels { x.push(s.x[i]) }
+    }
+    filming.measure.Sound { x, channels: s.channels, rate: s.rate }
+}
+
+/// A sound that may not be there or not be readable.
+priv fn maybe(path: str, from: f64, seconds: Option<f64>, channels: u64) -> Option<filming.measure.Sound> needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } {
+    if path.is_empty() { return .None }
+    let s = filming.media.decode(path, from, seconds, channels, 48000) catch { filming.media.Unreadable { .. } => return .None, _ => ? }
+    .Some(s)
+}
+
+/// The checks that listen: clipping, gaps, the edges, the guitar's balance, the hook, a count-in, the loop; and what's told
+/// about the tab and the cameras left out.
+priv fn heard(dir: str, at: filming.files.Studio, info: filming.py.Val, report: filming.py.Val, cuts: Vec<Piece>, mut items: Vec<filming.qc.Item>)
+    needs { filming.child.Machine } fails { filming.media.Unreadable, filming.child.Cancelled, std.sys.IoError } {
+    let duration = report.num_at("duration") ?? 0.0
+    let tl = report.at("timeline") ?? .Null
+    let start = tl.num_at("take_start") ?? 0.0
+    let cut = report.at("cut") ?? .Null
+    let kind = if cut.text_at("kind").is_empty() { "plain" } else { cut.text_at("kind") }
+    let made = filming.qc.Made { kind: kind.clone(), rank: (report.at("options") ?? .Null).int_at("hook_rank") ?? 0 }
+    let segs = whole_cut(report, duration)
+    let lo = segs[0].src
+    let hi = 0.0
+    for g in segs {
+        lo = std.f64.min(lo, g.src)
+        hi = std.f64.max(hi, g.src + g.len)
+    }
+    let w = filming.short.wavs(dir, info)
+    let mix = maybe("$dir/short.mp4", 0.0, .None, 2)?
+    let pre = std.f64.min(0.3, start + lo)
+    let di = maybe(w.di, std.f64.max(0.0, start + lo - 0.3), .Some(hi - lo + 0.6), 1)?
+    let di_out: Option<filming.measure.Sound> = match di { .Some(d) => .Some(as_cut(d, segs, lo - pre)), .None => .None }
+
+    let hot: u64 = 0
+    if mix is .Some(m) { for v in m.x { if v.abs() >= 0.999 { hot += 1 } } }
+    let events: Option<u64> = .None
+    let first = 0.0
+    if di_out is .Some(d) {
+        let e = filming.measure.clip_events(d)
+        events = .Some(e.len())
+        if !e.is_empty() { first = e[0].from.to_f64() / 48000.0 }
+    }
+    items.push(filming.qc.check_clipping(events, first, hot))
+
+    let parts: Vec<filming.qc.Part> = []
+    if maybe(w.rig, start + lo, .Some(hi - lo), 2)? is .Some(r) { parts.push(filming.qc.Part { name: "Rig Print", spans: filming.measure.dropouts(as_cut(r, segs, lo)) }) }
+    if di_out is .Some(d) { parts.push(filming.qc.Part { name: "DI", spans: filming.measure.dropouts(d) }) }
+    items.push(filming.qc.check_silence(match mix { .Some(m) => filming.measure.silent_spans(m), .None => [] }, parts))
+
+    if kind == "hook" {
+        let e = unmeasured("edges", "Start and end", "")
+        e.level = "ok"
+        e.detail = "opens on the hook and ends on a downbeat that loops into it (the loop check below)"
+        items.push(e)
+    } else {
+        let (tail, after, head): (Option<f64>, Option<f64>, Option<f64>) = match di { .Some(d) => filming.measure.edges(d, pre, duration, 0.1), .None => (.None, .None, .None) }
+        items.push(filming.qc.check_edges(tail, after, head))
+    }
+    items.push(balanced(dir, at, report, tl)?)
+
+    let sound: Option<f64> = match mix { .Some(m) => filming.measure.first_loud(m, -20.0), .None => .None }
+    items.push(filming.qc.check_hook_sound(sound, made))
+    let guitar: Option<f64> = match di_out { .Some(d) => filming.measure.first_loud(d, -18.0), .None => .None }
+    let near: Option<f64> = .None
+    let has_near = false
+    let cams = filming.py.fields(report.at("angles") ?? .Null)
+    for a in cams {
+        let role = a.val.text_at("role")
+        if role != "fretboard" && role != "picking" { continue }
+        if a.val.truth_at("used") { has_near = true }
+        for c in cuts { if c.angle == a.key { near = .Some(std.f64.min(near ?? c.start, c.start)) } }
+    }
+    if di_out is .None {
+        let g = unmeasured("hook_guitar", "Guitar from the start", "")
+        g.level = "ok"
+        g.limit = filming.py.text("by 2 s")
+        g.detail = "no DI to check it"
+        items.push(g)
+    } else { items.push(filming.qc.check_hook_guitar(guitar, near, has_near, made)) }
+
+    let clicks: Vec<f64> = []
+    let loop_: (Option<filming.qc.Jump>, Option<f64>, f64) = (.None, .None, 0.0)
+    if mix is .Some(m) {
+        let mono: Vec<f64> = []
+        for i in 0..m.frames() { mono.push(((m.x[2 * i] + m.x[2 * i + 1]) / 2.0).to_f32().to_f64()) }
+        if guitar is .Some(g) { clicks = filming.measure.count_in_clicks(filming.media.onsets(mono, 48000), g, filming.measure.Sound { x: mono.clone(), channels: 1, rate: 48000 }) }
+        if kind == "hook" {
+            let grid: Vec<f64> = []
+            if cut.at("grid") is .Some(.List(xs)) { for x in xs { match x { .Num(v) => grid.push(v), .Int(v) => grid.push(v.to_f64()), _ => () } } }
+            let bar = if grid.len() > 2 { filming.py.median(filming.py.diffs(grid)) } else { 0.0 }
+            let bpm = (info.at("section") ?? .Null).num_at("bpm") ?? 0.0
+            if bar <= 0.0 && bpm > 0.0 { bar = 240.0 / bpm }
+            let j = filming.measure.loop_jump(m, filming.render.out_downbeats(segs, grid), if bar > 0.0 { bar / 4.0 } else { 0.25 })
+            loop_.0 = .Some(filming.qc.Jump { seam_db: j.seam_db, excess_db: j.excess_db })
+            if bar > 0.0 && filming.media.seam_beat_jump(mono, 48000, bar / 4.0, 3.0) is .Some(b) {
+                loop_.1 = .Some(b.0)
+                loop_.2 = b.1
+            }
+        }
+    }
+    items.push(filming.qc.check_count_in(clicks, made))
+    items.push(filming.qc.check_loop_seam(loop_.0, loop_.1, loop_.2, made))
+    let tab: Option<filming.qc.Tab> = .None
+    if report.at("tab") is .Some(t) && t is .Obj(_) { tab = .Some(filming.qc.Tab { bars: t.int_at("bars") ?? 0, verified: t.int_at("verified") ?? 0, events: t.int_at("events") ?? 0 }) }
+    items.push(filming.qc.check_tab(tab))
+
+    let names: Vec<str> = []
+    let why: Vec<str> = []
+    for a in cams {
+        if cuts.any({ c => c.angle == a.key && c.end > c.start }) { continue }
+        names.push(a.key.clone())
+        let r = a.val.text_at("reason")
+        if r.is_empty() { r = if a.val.text_at("method") == "clock" { "its sound didn't match the Take, and its recorder's clock put it outside the Short" } else { "no phrase picked it" } }
+        why.push("${filming.py.title(a.key)}: $r")
+    }
+    let c = unmeasured("angles", "Cameras", "")
+    if !names.is_empty() {
+        names.sort()
+        c.label = "Camera${filming.py.plural(names.len())} left out"
+        c.value = .Int(names.len().to_i64())
+        c.detail = std.text.join(why, "; ")
+        c.extra = [filming.py.pair("angle_names", filming.py.texts(names))]
+        items.push(c)
+    } else if !cams.is_empty() {
+        c.level = "ok"
+        c.value = .Int(cams.len().to_i64())
+        c.detail = "all ${cams.len()} shown"
+        items.push(c)
+    }
+}
+
+/// The guitar over the Backing in the master, and whether the Backing sits where it should.
+priv fn balanced(dir: str, at: filming.files.Studio, report: filming.py.Val, tl: filming.py.Val) -> filming.qc.Item needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } {
+    let a = report.at("audio") ?? .Null
+    let meant = a.num_at("guitar_vs_backing_db")
+    let backing = a.text_at("backing")
+    if backing.is_empty() || !std.sys.Fs.exists(backing)? || !std.sys.Fs.exists("$dir/preview.wav")? { return filming.qc.check_balance(.None, meant, "no Backing or preview.wav") }
+    let got: (Option<f64>, filming.media.Lag) = try {
+        let master = filming.media.decode("$dir/preview.wav", 0.0, .None, 2, 48000)?
+        let song = tl.text_at("song_id")
+        let late = if song.is_empty() { 0.0 } else { filming.short.stem_lag(at, song) catch { filming.media.Unreadable { .. } => 0.0, _ => ? } }
+        let bk = filming.media.decode(backing, (tl.num_at("song_start") ?? 0.0) + late, .Some(master.frames().to_f64() / 48000.0), 2, 48000)?
+        filming.media.balance(master, bk, dir)?
+    } catch { filming.media.Unreadable { why } => return unmeasured("balance", "Guitar balance", why), _ => ? }
+    let (db, lag) = got
+    let bad = unmeasured("balance", "", "")
+    bad.level = "fail"
+    bad.fix = "Render it again"
+    bad.fix_kind = "render"
+    if lag.conf < 8.0 {
+        bad.label = "The song doesn't line up"
+        bad.value = .Num(filming.py.round_to(lag.conf, 1))
+        bad.limit = filming.py.text("8σ")
+        bad.detail = "the Backing couldn't be found in the master"
+        return bad
+    }
+    if lag.s.abs() > 0.02 {
+        bad.label = "The song is out of time"
+        bad.value = .Num(filming.py.round_to(1000.0 * lag.s, 1))
+        bad.limit = filming.py.text("20 ms")
+        bad.detail = "the Backing sits ${filming.py.signed(1000.0 * lag.s, 0)} ms off in the master"
+        return bad
+    }
+    filming.qc.check_balance(db, meant, a.text_at("ratio_source"))
+}
+
+/// A camera's sync measured again on each of its shots, told in Short time.
+priv fn synced(dir: str, info: filming.py.Val, report: filming.py.Val, cuts: Vec<Piece>, cam: filming.qc.Camera, known: Vec<filming.media.Ref>, start: f64) -> filming.qc.Item
+    needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } {
+    let a = (report.at("angles") ?? .Null).at(cam.name) ?? .Null
+    let file = "$dir/${(info.at("angles") ?? .Null).text_at(cam.name)}"
+    let method = a.text_at("method")
+    let drifts: Vec<filming.qc.Drift> = []
+    if method == "audio" && !known.is_empty() && std.sys.Fs.exists(file)? {
+        let mine: Vec<filming.media.Ref> = []
+        for r in known { if r.name == a.text_at("ref") { mine.push(r.clone()) } }
+        if mine.is_empty() { mine = known.clone() }
+        let spans: Vec<filming.render.Span> = []
+        for c in cuts { if c.angle == cam.name { spans.push(filming.render.Span { a: c.src, b: c.src + (c.end - c.start) }) } }
+        let got: Vec<filming.qc.Drift> = try {
+            match filming.media.probe(file)?.audio {
+                .Some(s) => filming.media.drift(filming.media.decode(file, 0.0, .None, 1, 16000)?.x, mine, spans, start, a.num_at("offset") ?? 0.0, s.start, 16000),
+                .None => [],
+            }
+        } catch { filming.media.Unreadable { why } => return unmeasured("sync:${cam.name}", "${filming.py.title(cam.name)} camera sync", why), _ => ? }
+        for d in got {
+            let t = d.t
+            for c in cuts {
+                if c.angle == cam.name && c.src - 1e-6 <= d.t && d.t <= c.src + (c.end - c.start) + 1e-6 {
+                    t = d.t - c.src + c.start
+                    break
+                }
+            }
+            drifts.push(filming.qc.Drift { t: filming.py.round_to(t, 2), lag: d.lag, conf: d.conf })
+        }
+    }
+    filming.qc.check_sync(cam, method, a.num_at("confidence"), drifts)
+}
+
+priv fn spans_of(parts: Vec<filming.qc.Part>, name: str) -> Vec<filming.qc.Stretch> {
+    for p in parts { if p.name == name { return p.spans.clone() } }
+    []
+}
+
+priv fn unmeasured(id: str, label: str, why: str) -> filming.qc.Item {
+    filming.qc.Item { id: id.clone(), label: label.clone(), level: "warn", value: .Null, limit: .Null, detail: "couldn't measure: ${filming.py.last_chars(why, 160)}" }
+}

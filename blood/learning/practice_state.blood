@@ -1,0 +1,212 @@
+/// What Practice remembers between runs (practice-state.json): the speed, loop, drill, chain and mix of each Section,
+/// the trainer, the latency. A port of the saved state in `practice.py`, and of what a scored pass changes in it.
+namespace learning.practice_state
+
+const CLEAN_RUN: u64 = 3
+const SPEED_STEP: f64 = 0.05
+const LATENCY_AGREE: u64 = 3
+const LATENCY_SPREAD_MS: f64 = 15.0
+const LATENCY_CONFIDENCE: f64 = 0.1
+const HINT_PITCH: f64 = 0.5
+const HINTS_KEPT: u64 = 7
+
+pub fn path_of(section_path: str) -> str { learning.files.beside(section_path, "practice-state.json") }
+
+/// The saved state, empty when there's none or it's broken.
+pub fn load(section_path: str) -> learning.json.Value needs { std.sys.Fs } {
+    learning.files.read_json(path_of(section_path)) ?? learning.json.dict()
+}
+
+pub fn save(section_path: str, state: learning.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_of(section_path)
+    learning.files.replace(path, learning.files.with_suffix(path, ".tmp"), state.indented())?
+}
+
+/// What Practice plays, as saved: "song" or "backing".
+pub fn hearing(state: learning.json.Value) -> str { state.text_at("hear") ?? "song" }
+
+/// `state[kind][key]`, or none.
+priv fn saved(state: learning.json.Value, kind: str, key: str) -> Option<learning.json.Value> {
+    if state.get(kind) is .Some(all) && all.get(key) is .Some(v) { .Some(v.to_owned()) } else { .None }
+}
+
+/// Keeps a Section's value: `state[kind][key] = value`.
+pub fn remember(mut state: learning.json.Value, kind: str, key: str, move value: learning.json.Value) {
+    let all: learning.json.Value = if state.get(kind) is .Some(x) { x.to_owned() } else { learning.json.dict() }
+    all.set(key, move value)
+    state.set(kind, move all)
+}
+
+/// Drops a Section's value. A kind that isn't there stays away.
+pub fn forget(mut state: learning.json.Value, kind: str, key: str) {
+    if state.truthy_at(kind) {
+        let all: learning.json.Value = if state.get(kind) is .Some(x) { x.to_owned() } else { learning.json.dict() }
+        let _ = all.remove(key)
+        state.set(kind, move all)
+    }
+}
+
+/// SW4's place in its cycle: "chain" while a chain runs, "drill" while the loop is the drill's, else "whole".
+pub fn drill_mode(state: learning.json.Value, key: str) -> str {
+    if saved(state, "chain", key) is .Some(c) && c.truthy() { return "chain" }
+    if saved(state, "drills", key) is .Some(d) && d.truthy() && saved(state, "loops", key) is .Some(l) && l == d { "drill" } else { "whole" }
+}
+
+/// A part's saved level, or the one it was made at when there's none to read.
+priv fn level(mix: learning.json.Value, part: str, made: i64) -> i64 {
+    let kept: Option<i64> = if mix.get(part) is .Some(v) { learning.sections.whole_number(v) } else { .Some(made) }
+    std.num.clamp(kept ?? made, 0, 100)
+}
+
+/// The mixer's levels: the Section's saved ones, else the Backing as it was made.
+pub fn mix_levels(state: learning.json.Value, s: learning.sections.Section) -> learning.practice.Levels {
+    let guide = if state.get("guide") is .Some(g) { learning.sections.whole_number(g) ?? 0 } else { 0 }
+    let mix = saved(state, "mixes", s.key()) ?? learning.json.dict()
+    learning.practice.Levels {
+        guitar: level(mix, "guitar", guide), drums: level(mix, "drums", 100), bass: level(mix, "bass", 100)
+        vocals: level(mix, "vocals", if has_vocals(s) { 100 } else { 0 })
+    }
+}
+
+/// Whether the Section's Backing keeps the vocals.
+pub fn has_vocals(s: learning.sections.Section) -> bool { !learning.files.stem(s.backing_record.clone() ?? "").contains("no-vocals") }
+
+/// Sets one part's level. A mix that's back as the Backing was made is forgotten.
+pub fn set_mix(mut state: learning.json.Value, s: learning.sections.Section, part: str, level: i64) {
+    let l = mix_levels(state, s)
+    let mix = learning.json.dict()
+    mix.set("guitar", learning.json.int_of(l.guitar))
+    mix.set("drums", learning.json.int_of(l.drums))
+    mix.set("bass", learning.json.int_of(l.bass))
+    mix.set("vocals", learning.json.int_of(l.vocals))
+    mix.set(part, learning.json.int_of(level))
+    remember(mut state, "mixes", s.key(), move mix)
+    let now = mix_levels(state, s)
+    let bare = state.clone()
+    bare.set("mixes", learning.json.dict())
+    let made = mix_levels(bare, s)
+    if now.guitar == made.guitar && now.drums == made.drums && now.bass == made.bass && now.vocals == made.vocals {
+        forget(mut state, "mixes", s.key())
+    }
+}
+
+/// Back to the whole Section: no chain, loop or drill.
+pub fn whole(mut state: learning.json.Value, key: str) { for k in ["chain", "loops", "drills"] { forget(mut state, k, key) } }
+
+priv fn set_chain(mut state: learning.json.Value, key: str, from: i64, bars: i64) {
+    let chain = learning.json.dict()
+    chain.set("from", learning.json.int_of(from))
+    chain.set("bars", learning.json.int_of(bars))
+    remember(mut state, "chain", key, move chain)
+    remember(mut state, "loops", key, learning.json.pair_of(learning.progress.LoopBars { first: from, last: bars - 1 }))
+}
+
+/// Starts the chain on the last of the Section's bars.
+pub fn start_chain(mut state: learning.json.Value, key: str, bars: i64) {
+    set_chain(mut state, key, bars - 1, bars)
+    forget(mut state, "drills", key)
+}
+
+/// Loops the weak bars at the drill's speed, with the trainer on.
+pub fn start_drill(mut state: learning.json.Value, key: str, d: learning.weak_spots.Drill) {
+    let bars = learning.progress.LoopBars { first: d.first, last: d.last }
+    remember(mut state, "loops", key, learning.json.pair_of(bars))
+    remember(mut state, "drills", key, learning.json.pair_of(bars))
+    forget(mut state, "chain", key)
+    remember(mut state, "speeds", key, .Float(d.speed))
+    state.set("trainer", .Bool(true))
+}
+
+/// What Practice keeps in memory from pass to pass.
+/// `mock`: the next whole pass that is played is a mock take.
+pub struct Memory { clean_run: u64 = 0, clean_at: Option<(str, f64)> = .None, latencies: Vec<f64> = [], mock: bool = false }
+
+/// Learns the rig's latency once three confident passes in a row agree. True when it's just been learned.
+pub fn learn_latency(mut m: Memory, mut state: learning.json.Value, result: learning.json.Value) -> bool {
+    let sure = (result.number_at("latency_confidence") ?? 0.0) >= LATENCY_CONFIDENCE
+    let latency = result.number_at("latency_ms")
+    if !sure || latency.is_none() {
+        m.latencies = []
+        return false
+    }
+    m.latencies.push(latency ?? 0.0)
+    if m.latencies.len() > LATENCY_AGREE { m.latencies = m.latencies.slice(1, m.latencies.len()) }
+    if m.latencies.len() < LATENCY_AGREE { return false }
+    let s = learning.num.sorted(m.latencies)
+    if s[LATENCY_AGREE - 1] - s[0] > LATENCY_SPREAD_MS { return false }
+    state.set("latency_ms", .Float(learning.num.round_to(s[LATENCY_AGREE / 2], 1)))
+    true
+}
+
+/// A pass whose pitches line up found the real latency: it joins the last seven. True when it did.
+pub fn learn_hint(mut state: learning.json.Value, result: learning.json.Value) -> bool {
+    if (result.number_at("pitch_ok") ?? 0.0) < HINT_PITCH { return false }
+    let .Some(latency) = result.number_at("latency_ms") else { return false }
+    let hints: Vec<learning.json.Value> = []
+    if state.get("latency_hints") is .Some(old) && old is .List(xs) { for x in xs { hints.push(x.clone()) } }
+    hints.push(.Float(latency))
+    let from = if hints.len() > HINTS_KEPT { hints.len() - HINTS_KEPT } else { 0 }
+    state.set("latency_hints", .List(hints.slice(from, hints.len())))
+    true
+}
+
+/// The pass being played: its Section's key and loop, its speed, and whether it's still the one playing. `speed_now` is the
+/// player's speed by now, when it may have changed since.
+pub struct Now { key: str, loop_bars: Option<learning.progress.LoopBars>, speed: f64, live: bool, speed_now: Option<f64> = .None }
+
+/// What a scored pass leads to: the words, the cues, a new speed for the player, and whether its loop moved.
+pub struct Next {
+    said: str, cues: Vec<str>, speed: Option<f64>, moved: bool, saved: bool
+    /// The latency this pass settled, in ms.
+    taught: Option<f64> = .None
+}
+
+/// The chain after a clean pass: one more bar before, or the whole Section once the first bar is in.
+priv fn grow_chain(mut state: learning.json.Value, key: str, first: i64, bars: i64) -> Next {
+    if first > 0 {
+        set_chain(mut state, key, first - 1, bars)
+        return Next {
+            said: "Chain: clean · now from bar $first (${bars - first + 1} of $bars bars)", cues: ["step-up"], speed: .None, moved: true, saved: true
+        }
+    }
+    forget(mut state, "chain", key)
+    forget(mut state, "loops", key)
+    Next { said: "Chain done: all $bars bars clean · the whole Section now", cues: ["chain-done"], speed: .None, moved: true, saved: true }
+}
+
+/// Counts a scored pass towards the trainer or the chain. `take` is "mock" for a mock take.
+pub fn after_pass(mut m: Memory, mut state: learning.json.Value, now: Now, result: learning.json.Value, take: str) -> Next {
+    let clean = result.truthy_at("clean")
+    let same = if m.clean_at is .Some(at) { at.0 == now.key && at.1 == now.speed } else { false }
+    m.clean_run = if clean && same { m.clean_run + 1 } else if clean { 1 } else { 0 }
+    m.clean_at = .Some((now.key.clone(), now.speed))
+    let score = if result.get("score") is .Some(v) { v.to_text() } else { "?" }
+    let words = if clean { "clean" } else { "not clean" }
+    let mock = if take == "mock" { "Mock take · " } else { "" }
+    let text = "$mock$score · $words"
+    let cues: Vec<str> = if clean { ["clean"] } else { [] }
+    if now.live && saved(state, "chain", now.key) is .Some(chain) && chain.truthy() {
+        let first = chain.int_at("from") ?? 0
+        let bars = chain.int_at("bars") ?? 0
+        if now.loop_bars == .Some(learning.progress.LoopBars { first, last: bars - 1 }) {
+            if !clean { return Next { said: "$text · the chain waits for a clean pass", cues: [], speed: .None, moved: false, saved: false } }
+            m.clean_run = 0
+            return grow_chain(mut state, now.key, first, bars)
+        }
+    }
+    if !now.live || !state.truthy_at("trainer") { return Next { said: text, cues, speed: .None, moved: false, saved: false } }
+    if m.clean_run < CLEAN_RUN || (now.speed_now ?? now.speed) != now.speed {
+        let at = learning.progress.percent(now.speed)
+        return Next { said: "$text · ${m.clean_run}/$CLEAN_RUN at $at", cues, speed: .None, moved: false, saved: false }
+    }
+    m.clean_run = 0
+    let faster = learning.practice.clamp_speed(now.speed + SPEED_STEP)
+    if faster <= now.speed {
+        return Next { said: "$CLEAN_RUN clean at full speed: FILM (bank 8) records the Takes", cues, speed: .None, moved: false, saved: false }
+    }
+    remember(mut state, "speeds", now.key, .Float(faster))
+    Next {
+        said: "$CLEAN_RUN clean in a row · ${learning.progress.percent(now.speed)} → ${learning.progress.percent(faster)}"
+        cues: ["step-up", learning.practice.speed_cue(faster)], speed: .Some(faster), moved: false, saved: true
+    }
+}
