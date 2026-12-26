@@ -280,7 +280,7 @@ def games_events(still):
     out["new"] = r["newBest"]
     out["end0"] = view.property("toldBest")
     w.rig.press()
-    out["pressed"] = [view.property("toldBest"), w.find("gameFinalScore").property("text") == str(r["score"]), view.property("celebrated")]
+    out["pressed"] = [view.property("toldBest"), w.find("gameFinalScore").property("text") == f"{r['score']:,}", view.property("celebrated")]
     return w, out
 
 

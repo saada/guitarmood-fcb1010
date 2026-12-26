@@ -7813,6 +7813,11 @@ saying the same thing, one action under two names ("UPLOAD · PRIVATE", "Upload 
 exist in hints, "default" on a pedal. All fixed. The skill's "no glows" gives way to the owner's own ask where light says
 something (pressed, chosen, hit, won); nothing glows or moves as decoration at rest.
 
+**A second pass** fixed what the first left: the callout's hit green lit up against the dark stage, STUDIO as a page like the
+others (Back, no box of its own), a tip that says what a tab's mark means, thousands separators in the mini-games, "samples"
+for "quantum", and no green tick beside "the rig is off". Left as they are: the empty lower half of FILM's ready page and
+LEARN's stage page, and the names cut short at 640x400 (the audit doesn't flag those).
+
 **The audit had a hole.** TONE scored 100 while it failed to load and drew nothing. A QML load error is now a hard finding.
 
 **Simulated / not measured.** All offscreen: not seen on the owner's screen, no real pedal press, no real camera, no upload,

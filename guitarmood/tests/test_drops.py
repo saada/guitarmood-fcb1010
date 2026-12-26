@@ -106,7 +106,7 @@ def test_repeats_merge_and_clear_keeps_the_old_log(tmp_path):
 
 def test_clues_name_the_likeliest_cause_first():
     ev = {"kind": "drop"}
-    assert drops.likely_cause(ev, {"quantum": 1200, "load": 75}, 512)[0].startswith("the audio graph runs at quantum 1200")
+    assert drops.likely_cause(ev, {"quantum": 1200, "load": 75}, 512)[0].startswith("the audio buffer is 1200 samples")
     clues = drops.likely_cause(ev, {"preset": {"name": "Octavarium", "ago": 0.6}, "load": 40, "temp": 71,
                                     "top": [("qtractor", 60), ("chromium", 55)]}, 512)
     assert clues == ["a preset was loading (Octavarium, 0.6 s before)", "chromium at 55 % CPU"]  # qtractor is ours

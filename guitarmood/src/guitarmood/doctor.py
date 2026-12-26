@@ -202,7 +202,7 @@ def _graph(f):
         n = f.get("xruns") or 0
         lead = f"Crackles: {n} drop{'s' if n != 1 else ''} in the last minute" if n else "The audio buffer changed"
         return _f("graph", "warn", lead,
-                  f"Something set the audio graph to quantum {q}; the rig runs at {rq}. Put it back.", "reset_quantum")
+                  f"Another app set it to {q} samples; the rig runs at {rq}. Put it back.", "reset_quantum")
     return None
 
 
@@ -348,13 +348,13 @@ def checks(f):
     if f.get("quantum"):
         q, rq = f["quantum"], f.get("rig_quantum") or 0
         out.append(_check("Audio buffer", "warn" if rq and q != rq else "ok",
-                          f"quantum {q}" + (f", the rig's is {rq}" if rq and q != rq else ", as the rig wants")))
+                          f"{q} samples" + (f", the rig's is {rq}" if rq and q != rq else ", as the rig wants")))
     t = f.get("temp")
     if t is not None:
         busy = [(n, p) for n, p in (f.get("top") or []) if n not in OURS][:1]
         out.append(_check("CPU", "warn" if t >= HOT_C or f.get("throttled") else "ok",
                           f"{t:.0f} °C" + (", throttled" if f.get("throttled") else "")
-                          + (f" · busiest: {busy[0][0]} {busy[0][1]} %" if busy else "")))
+                          + (f", {busy[0][0]} is using {busy[0][1]} %" if busy else "")))
     p = f.get("preset") or {}
     if p.get("level") in ("ok", "warn"):
         out.append(_check("Preset", p["level"], p.get("detail") or ("loaded" if p["level"] == "ok" else "didn't load")))

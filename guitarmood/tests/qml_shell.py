@@ -50,8 +50,13 @@ def attach(app, engine, win, out):
             then()
             return
         m, rest = modes[0], modes[1:]
+        first = []  # the slide as it began: on a busy machine it can be over before the click returns
+        plate = find("modePlate")
+        began = lambda: first or not slide() or first.extend([slide(), running()])
+        plate.slideChanged.connect(began)
         click(f"modeTab_{m}")
-        seen["moved"][m] = [win.property("mode"), slide(), running()]
+        plate.slideChanged.disconnect(began)
+        seen["moved"][m] = [win.property("mode"), *(first or [0, []])]
 
         def settled():
             seen["rest"][m] = running()

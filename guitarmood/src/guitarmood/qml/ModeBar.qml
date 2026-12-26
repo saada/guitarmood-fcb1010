@@ -201,6 +201,20 @@ Item {
                                 }
                             }
                         }
+                        Rectangle {  // what a mark on the tab means, once the pointer rests there
+                            objectName: "tabTip"
+                            readonly property string why: tab.pedal ? "The pedal is on " + tab.modelData.word + "'s bank"
+                                : bar.busy[tab.modelData.key] ? ({ learn: "Practice is running", film: "Filming", gig: "A song is playing",
+                                                                   tone: "Claude's sound is ready, or on its way" })[tab.modelData.key] || "" : ""
+                            visible: tab.tipped && why !== ""
+                            anchors { top: parent.bottom; topMargin: Ui.gapXs; horizontalCenter: parent.horizontalCenter }
+                            width: tipText.implicitWidth + 2 * Ui.gapM; height: tipText.implicitHeight + 2 * Ui.gapS
+                            radius: Ui.radiusS; color: Ui.c.darker_background
+                            UiText { id: tipText; anchors.centerIn: parent; role: "body"; text: parent.why; color: Ui.c.bright_foreground }
+                        }
+                        property bool tipped: false
+                        Timer { running: tabHit.containsMouse; interval: 500; onTriggered: { tab.tipped = true; bar.z = 50 }
+                                onRunningChanged: if (!tabHit.containsMouse) { tab.tipped = false; bar.z = 0 } }
                         MouseArea { id: tabHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: bar.picked(tab.modelData.key) }
                     }
