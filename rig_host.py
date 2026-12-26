@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 
 HOST_FILE = Path.home() / "Music/fcb-rig/host"
+DOWNSHIFT_FILE = HOST_FILE.with_name("downshift")
 HOSTS = ("rigd", "qtractor")
 DEFAULT = "rigd"
 
@@ -50,6 +51,20 @@ def ears(state, env=None):
         return None
     path = (state or {}).get("ears")
     return path if path and Path(path).exists() else None
+
+
+def downshift():
+    """Who plays a retune below 0 (D122): "rigd", its own shifter with the attacks on time, when it's the host and
+    RIG_DOWNSHIFT or ~/Music/fcb-rig/downshift says so, else "tone3000", as always."""
+    word = os.environ.get("RIG_DOWNSHIFT") or (DOWNSHIFT_FILE.read_text().strip() if DOWNSHIFT_FILE.is_file() else "")
+    return "rigd" if RIGD and word == "rigd" else "tone3000"
+
+
+def preset_shift(st):
+    """The shift a preset file carries on a rig tuned st (D124). TUNING is the rig's, never a preset's, but loading a
+    preset sets TONE3000's shifter to what its file says, and a file that says nothing sets 0. So a file says exactly
+    what TONE3000 is playing already: nothing when rigd plays the downshift (shift.rs split), all of it otherwise."""
+    return 0 if downshift() == "rigd" and -12 <= st < 0 else st
 
 
 def load(rows):

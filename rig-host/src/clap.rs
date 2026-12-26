@@ -4,6 +4,7 @@
 //! thread owns its [`Processor`] (`start_processing`, `process`, `stop_processing`). The CLAP spec
 //! allows those two to run at the same time.
 
+use std::cell::OnceCell;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
@@ -212,6 +213,8 @@ pub struct Plugin {
     pub inputs: Vec<u32>,
     pub outputs: Vec<u32>,
     active: bool,
+    /// pitchEnabled's and pitchSemitones' ids, looked up once.
+    pitch_ids: OnceCell<Option<(u32, u32)>>,
     _lib: libloading::Library, // last: unloaded after everything above is dropped
 }
 
@@ -270,7 +273,7 @@ impl Plugin {
                 ((*plugin).destroy.unwrap())(plugin);
                 bail!("plugin init failed");
             }
-            let mut p = Plugin { plugin, entry, _host: host, shared, inputs: vec![], outputs: vec![], active: false, _lib: lib };
+            let mut p = Plugin { plugin, entry, _host: host, shared, inputs: vec![], outputs: vec![], active: false, pitch_ids: OnceCell::new(), _lib: lib };
             p.inputs = p.port_channels(true);
             p.outputs = p.port_channels(false);
             Ok(p)
@@ -298,6 +301,25 @@ impl Plugin {
                 })
                 .collect()
         }
+    }
+
+    fn param_value(&self, id: u32) -> Option<f64> {
+        unsafe {
+            let params = self.ext::<clap_sys::ext::params::clap_plugin_params>(CLAP_EXT_PARAMS);
+            let mut v = 0.0;
+            (!params.is_null() && ((*params).get_value.unwrap())(self.plugin, id, &mut v)).then_some(v)
+        }
+    }
+
+    /// `pitch_st`, cheap enough to ask every 10 ms: the two parameters alone.
+    pub fn pitch_now(&self) -> Option<i32> {
+        let (on, st) = self.pitch_ids.get_or_init(|| {
+            let params = self.params();
+            let id = |name: &str| params.iter().find(|q| q.1 == name).map(|q| q.0);
+            id("pitchEnabled").zip(id("pitchSemitones"))
+        }).as_ref()?;
+        let (on, st) = (self.param_value(*on)?, self.param_value(*st)?);
+        Some(if on > 0.5 { (st * 48.0 - 24.0).round() as i32 } else { 0 })
     }
 
     /// The pitch shifter as the plugin has it now, in semitones (0 = off), if it has one.

@@ -88,10 +88,11 @@ def test_who_plays_a_downshift_is_tone3000_unless_the_owner_says_rigd(tmp_path, 
     spec = importlib.util.spec_from_file_location("rigd_export", qr.RIG_HOST_DIR / "export.py")
     export = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(export)
-    monkeypatch.setattr(export.qr, "SESSION_DIR", tmp_path)
+    rh = export.rig_host
+    monkeypatch.setattr(rh, "DOWNSHIFT_FILE", tmp_path / "downshift")
     monkeypatch.delenv("RIG_DOWNSHIFT", raising=False)
-    assert export.downshift() == "tone3000"
+    assert rh.downshift() == "tone3000"
     (tmp_path / "downshift").write_text("rigd\n")
-    assert export.downshift() == "rigd"
+    assert rh.downshift() == "rigd"
     monkeypatch.setenv("RIG_DOWNSHIFT", "something else")  # rigd's config parser would refuse an unknown word
-    assert export.downshift() == "tone3000"
+    assert rh.downshift() == "tone3000"

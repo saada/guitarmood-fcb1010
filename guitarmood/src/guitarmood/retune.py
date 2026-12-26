@@ -6,12 +6,13 @@ anywhere in tone.csv's -12..+12, and 0 is the shifter off. No note names: the ow
 song's tuning against whatever the guitar is in (D88: "C standard" read as a six-string's is
 -4 from the seven-string's top six strings, where a button named C had moved the low B up to C).
 The setting is the `*` row's `pitch_st` cell in rigs/tone.csv, so `tone3000.py build`, rigsim and
-the next rig start all agree with the button. A preset or @tag row with its own `pitch_st` keeps
-it (the "set" rule), as tone.csv does everywhere. The shifter adds 11-31 ms while it is on.
+the next rig start all agree with the button. The tuning is the rig's, never a preset's: on rigd no
+preset change moves it (D124). TONE3000's shifter adds 11-31 ms while it is on.
 
-Applying it: the shifter is global in TONE3000 (an input stage before both chains), and no
-Program Change touches it: rewriting the presets and reloading them left every instance at its
-old pitch (D33). Each instance takes the value when it starts, from the preset the session starts
+Applying it: the shifter is global in TONE3000 (an input stage before both chains). On Qtractor,
+rewriting the presets and reloading them left every instance at its old pitch (D33). In rigd a
+Program Change does set the shifter, to what the preset's file says (D124), so a file carries only
+what TONE3000 itself plays (rig_host.preset_shift) and rigd puts back anything else. Each instance takes the value when it starts, from the preset the session starts
 on, so GuitarMood restarts the rig (engine.Engine._retune) and then reads every instance's pitch
 shifter back from the saved session. rigd hosts TONE3000 itself, so it sets the shifter's
 parameters live instead, within a cycle, with no restart (D89: `sysex`).
@@ -75,8 +76,8 @@ PITCH_PARAMS = ("pitchEnabled", "pitchSemitones")
 
 
 def write_presets(folder=None, rigs=None):
-    """Set the pitch shifter in every live preset to what rigs/ + tone.csv now resolve it to,
-    and touch nothing else in them: a full rebuild (`tone3000.py build`, `tune --apply`) takes
+    """Set the pitch shifter in every live preset to what a file has to carry at this tuning (0 while rigd plays
+    the downshift, D124), and touch nothing else in them: a full rebuild (`tone3000.py build`, `tune --apply`) takes
     ~12 s and would also ship any rigs/ edit not built yet. -> how many files changed."""
     folder = Path(folder or t3k.PRESETS)
     changed = 0
@@ -84,7 +85,7 @@ def write_presets(folder=None, rigs=None):
         path = folder / f"{t3k.preset_id(rig['name'])}.t3kpreset"
         if not path.exists():
             continue
-        want = t3k.preset_params(rig)
+        want = t3k.file_pitch(t3k.preset_params(rig))
         node = t3k.load_t3kb(path.read_bytes())
         params = node.child("Params")
         have = {q.get("id"): q for q in params.children}
