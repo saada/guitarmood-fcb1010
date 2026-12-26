@@ -35,7 +35,7 @@ pub fn TabSize.new(u: Tokens, zoom: f64, strings: u64, lanes: Lanes) -> TabSize 
     let lane = max(small + u.gap_xs, round(fret * 0.62))
     let head = max(MIN_TOUCH, round(u.caption * 1.45))
     let used = (if lanes.names { 1.0 } else { 0.0 }) + lanes.rows.to_f64()
-    let top = head + used * lane + round(gap * 0.6)
+    let top = head + used * lane + round(gap * 0.8)
     let bottom = top + (strings.to_f64() - 1.0) * gap
     let stem_top = bottom + round(gap * 0.6)
     let stem = round(fret * 1.25)
