@@ -84,6 +84,7 @@ priv fn misses(ps: Vec<learning.pass_marks.Record>, now: learning.weak_spots.Bar
 pub struct Live { run: learning.plan.Run, live: bool, playing: bool }
 
 /// The card. `state` is "setup", "ready", "running", "paused", "done" or how the run ended.
+@derive(std.Json)
 pub struct Status {
     state: str
     plan: learning.plan.Plan

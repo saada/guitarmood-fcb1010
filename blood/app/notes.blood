@@ -86,6 +86,8 @@ priv fn NotesRoom.asked(mut r: NotesRoom, here: Here, mut out: Vec<Act>) {
                 out.push(r.desk.quick("notes-undo", [word("song", song)]))
                 out.push(r.desk.quick("notes", [word("part", part)]))
             }
+            // only a way to the rig's one Pitch shift page, where only the owner presses
+            .Pitch => out.push(.Go(.Open { name: "pitch" })),
             .Do { e } => r.does(e, part, here, mut out),
         }
     }
@@ -245,6 +247,9 @@ test "Notes opens the Section, corrects, checks and loops it, and never touches 
         assert listen[listen.len() - 1].starts_with("keep play1 env ") && listen[listen.len() - 1].ends_with(" /tmp/x.wav")
         for some in [loops, fix, check, listen, acts_said(r.on(.Do { m: .LoopAll }, h)), acts_said(r.on(.Do { m: .Follow }, h)), acts_said(r.hear(.Shown(false), h))] { for x in some { all.push(x.clone()) } }
         assert std.text.join(moves_the_rig(all), "; ") == ""
+        // the button about the shift only opens the rig's own page for it
+        let to = r.on(.Rig, h)
+        assert to.len() == 1 && to[0] is .Go(.Open { name: "pitch" })
     }
 }
 

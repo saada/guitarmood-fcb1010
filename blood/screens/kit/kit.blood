@@ -112,11 +112,13 @@ pub fn place<Msg>(mut v: ui.View<Msg>, key: str, r: drawing.Rect, clip: bool, bo
     }
 }
 
+pub fn chip_width(look: drawing.Theme, label: str) -> f64 { ink_width(label, look.ui.caption) + 2.0 * look.ui.gap_s + look.ui.gap_xs }
+
 /// UiChip: a pill with a fact in it, drawn at `x`, its middle at `y`. -> its width.
 pub fn chip<Msg>(mut v: ui.View<Msg>, look: drawing.Theme, label: str, x: f64, y: f64, tone: drawing.Rgba, filled: bool) -> f64 {
     let u = look.ui
     let h = u.caption * LINE + u.gap_xs * 1.5
-    let w = ink_width(label, u.caption) + 2.0 * u.gap_s + u.gap_xs
+    let w = chip_width(look, label)
     let back = if filled { tone.alpha(0.16) } else { look.c.foreground.alpha(0.12) }
     fill(mut v, at(x, y - h / 2.0, w, h), back.on(look.c.background), if look.skin == .Plain { h / 2.0 } else { u.radius_s })
     text(mut v, label, at(x, y - h / 2.0, w, h), Ink { px: u.caption, color: tone, bold: true, align: .Center })

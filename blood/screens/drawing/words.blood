@@ -37,3 +37,6 @@ priv fn kept(w: str) -> bool {
     for i in 2..w.len() { if w.byte(i) < '0' || w.byte(i) > '9' { return false } }
     true
 }
+
+/// A record in another tuning, as a note. No Section, song or preset moves the rig's pitch (experiments D124): the owner does, for the whole rig.
+pub fn record_words(st: i64) -> str { if st == 0 { "" } else { "The record is ${if st < 0 { -st } else { st }} semitone${if st == 1 || st == -1 { "" } else { "s" }} ${if st < 0 { "down" } else { "up" }}" } }

@@ -47,10 +47,10 @@ fn Show.stop(mut s: Show) -> Vec<Act> {
 /// The answer to `preview`: the program to run, if there's a clip.
 fn Show.start(mut s: Show, v: filming.py.Val) -> Vec<Act> {
     let out = s.stop()
-    let argv = words(v, "argv")
+    let argv = film_words(v, "argv")
     if argv.is_empty() { return out }
     s.turn += 1
-    s.names = words(v, "names")
+    s.names = film_words(v, "names")
     s.wide = (v.int_at("wide") ?? 0).to_u64()
     s.high = (v.int_at("high") ?? 0).to_u64()
     out.push(.Keep { key: s.key(), argv, how: runner.How { raw: true, quiet: true } })
@@ -85,7 +85,7 @@ fn Show.pictured(mut s: Show, key: str, image: ui.ImageId) {
     s.pictures.push(screens.film.Picture { name: key.clone(), image })
 }
 
-fn words(v: filming.py.Val, key: str) -> Vec<str> {
+fn film_words(v: filming.py.Val, key: str) -> Vec<str> {
     let out: Vec<str> = []
     for x in vals(v, key) { if x is .Str(s) { out.push(s.clone()) } }
     out

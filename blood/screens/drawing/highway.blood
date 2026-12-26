@@ -62,7 +62,7 @@ pub fn Room.new(w: f64, h: f64, song: Song, zoom: f64) -> Room {
     let hud_h = round(max(ui.touch, min(ui.stage * 1.15, h * 0.17)))
     let ribbon_h = round(max(ui.caption + ui.gap_s, min(ui.label * 2.1, h * 0.06)))
     let chips = h >= ui.dp(260.0)
-    let tools = h >= ui.dp(400.0) && w >= ui.dp(620.0)
+    let tools = h >= ui.dp(400.0)  // however narrow: only More is in the row then
     let top = if chips { hud_h + gap + ribbon_h + gap } else { hud_h + gap }
     let tools_y = h - ui.touch
     let bottom = if tools { tools_y - ui.gap_xs } else { h }

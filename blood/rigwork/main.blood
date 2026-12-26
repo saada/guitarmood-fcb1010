@@ -1,0 +1,90 @@
+/// What the window's rig screens ask for: small jobs on files, each run beside the window and answered in one line of JSON.
+///
+///     guitarmood rigwork HOME REPO VERB ...
+///     guitars                 every guitar, and which is in the hand
+///     guitar ID               that one is in the hand now
+///     voice ID VOICE          its voice
+///     forget ID               deletes a saved guitar; History can put it back
+///     sounds                  every song, scene and recipe on the board
+///     learn                   today's plan, the Sections and each song's next step
+///     section ID              the Section to practice
+///     mix [PART LEVEL|reset]  the record's parts, each at its own level
+///     pedal-done HOW PORT     the FCB1010 is set up
+///
+/// It never reaches the rig, the pedal, a sound card or the network. A mistake is {"error": "..."}, and the exit is 1.
+namespace rigwork
+
+pub struct No { why: str }
+
+pub struct Place { home: str, repo: str }
+
+pub fn Place.config(p: Place) -> str { "${p.home}/.config/guitarmood" }
+pub fn Place.section(p: Place) -> str { "${p.home}/Music/fcb-rig/shorts/section.json" }
+pub fn Place.records(p: Place) -> str { "${p.home}/Projects/shorts/records" }
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let code: u8 = 0
+    let said = answer(args) catch { No { why } => {
+        code = 1
+        let j = pyjson.Json.of_object()
+        j.put("error", pyjson.Json.of_text(why))
+        j.to_text(0)
+    } }
+    std.sys.Stdio.write_out("${said.replace("\n", " ")}\n") ?? ()
+    code
+}
+
+pub fn answer(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { No } {
+    if args.len() < 3 { fail No { why: "HOME REPO VERB" } }
+    let p = Place { home: args[0].clone(), repo: args[1].clone() }
+    let rest = args.slice(3, args.len())
+    match args[2] {
+        "guitars" | "guitar" | "voice" | "forget" => guitars(p, args[2], rest)?,
+        "sounds" => sounds(p)?,
+        "learn" => learn(p, now()?)?,
+        "section" => {
+            if rest.is_empty() { fail No { why: "which Section?" } }
+            let _ = learning.sections.select(rest[0], p.section()) catch {
+                learning.sections.SectionError { message } => fail No { why: message.clone() }
+                std.sys.IoError { path, kind } => fail No { why: "$path: $kind" }
+            }
+            learn(p, now()?)?
+        }
+        "mix" => mix(p, rest)?,
+        "pedal-done" => pedal_done(p, now()?, rest)?,
+        _ => fail No { why: "${args[2]}?" },
+    }
+}
+
+/// The time of day: seconds since 1970, and here as 2026-01-31T09:05:07.
+pub struct Now { ns: i64, local: str }
+
+priv fn now() -> Now needs { std.sys.Clock } fails { No } {
+    let t = std.sys.Clock.wall()
+    let off = std.sys.Clock.zone_offset(t) catch { std.sys.IoError { path, kind } => fail No { why: "$path: $kind" } }
+    Now { ns: t.ns, local: presets.civil(t.ns / 1000000000 + off) }
+}
+
+fn Now.seconds(n: Now) -> f64 { n.ns.to_f64() / 1.0e9 }
+
+/// As the history names an entry: 20260131-090507.
+pub fn stamp(local: str) -> str { "${local[0..4]}${local[5..7]}${local[8..10]}-${local[11..13]}${local[14..16]}${local[17..19]}" }
+
+priv fn history_of(p: Place) -> str needs { std.sys.Env } {
+    let own = std.sys.Env.var("GUITARMOOD_HISTORY") ?? ""
+    if own == "" { "${p.home}/.local/state/guitarmood/history" } else { own }
+}
+
+/// fcb_setup.py `save_done`.
+priv fn pedal_done(p: Place, n: Now, args: Vec<str>) -> str needs { std.sys.Fs } fails { No } {
+    if args.len() < 2 { fail No { why: "HOW PORT" } }
+    let j = pyjson.Json.of_object()
+    j.put("done", pyjson.Json.of_text(n.local.replace("T", " ")))
+    j.put("how", pyjson.Json.of_text(args[0]))
+    j.put("port", pyjson.Json.of_text(args[1]))
+    try {
+        std.sys.Fs.make_dir_all(p.config())?
+        std.sys.Fs.write_atomic("${p.config()}/fcb-setup.json", std.bytes.of_str(j.to_text(0)))?
+    } catch { std.sys.IoError { path, kind } => fail No { why: "$path: $kind" } }
+    "{}"
+}
