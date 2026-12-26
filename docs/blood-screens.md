@@ -76,6 +76,18 @@ The panels around the rig (`screens.rig`; pictures `rig-…`, drawn by `blood bu
 `Band.faders` also fits inside Practice. The phone's address has a token in it: don't log it. In the editor the wheel doesn't zoom and Shift doesn't place
 a marker freely: "Zoom in" and the 0.1 s buttons do.
 
+LEARN's screens (`screens.learn`; pictures `learn-…`, drawn by `blood build screens.learn.main`) have an `Ask` of their own:
+
+| Screen | State | Messages |
+|---|---|---|
+| Practice, stopped and playing | `Practice.new(learning.coach.read(section), plan, now, said)`, then `playing`, `sections` | `PracticeMsg`; `p.on(msg)` gives the `Ask`s |
+| Live scoring and the pass's result | `Live { road, view, level }`: `fit(t)` first, `song_at(t)` each frame, `on(effect, bars, best)` for `learning.live_screen`'s effects | `LiveMsg`; `l.update(msg)` |
+| Today's plan | `Plan { st: learning.today.status(..), now }` | `PlanMsg`; `p.on(msg)` |
+| Done for today | `Day { s: learning.session_screen.State, tomorrow }` | `Ask`; `day_msg(ask)` for the session |
+| Doctor, Progress | `doctor_page(state, ..)`, `progress_page(state, current)` make the pages above | `doctor_msg(ask)` |
+
+While a pass plays, `-` and `=` are slower and faster, `l` loops the weak bars or goes back to the whole Section, `p` stops.
+
 `Ask` (`pages/ask.blood`) is everything a page can want:
 
 | Ask | The app |

@@ -264,7 +264,7 @@ priv fn weak_step(main: Section, k: Known, weak: Option<Weak>) -> Step {
             } else { "at ${pct(d.speed)}" }
             let words = bars_words(.Some(d.loop_bars))
             let s = step("weak", "WEAK SPOTS", main, d.speed, 6.0, "drill",
-                "Your most-missed $words across your last ${w.passes} passes (D71), $speed; the trainer speeds it up.")
+                "Your most-missed $words across your last ${w.passes} passes, $speed; the trainer speeds it up.")
             s.loop_bars = .Some(d.loop_bars)
             s.trainer = true
             s.drill = true
@@ -380,7 +380,7 @@ pub fn build(day: str, sections: Vec<Section>, passes: Vec<learning.progress.Pas
     done(Plan {
         day: day.clone(), kind: "plan", main: .Some(main.id.clone()), main_name: main.name.clone(), steps, guards: guard_lines(passes, day)?
         note: if k.current > 0 { "" } else {
-            "Your passes so far were scored under an older rule: they count as played, not as clean or best (D72)."
+            "Your passes so far were scored under an older rule: they count as played, not as clean or best."
         }
     }, k.best_clean.is_some())
 }
@@ -616,7 +616,7 @@ priv fn drilled_line(d: Drilled) -> str {
     let was = d.before.miss ?? 0.0
     let change = 100.0 * (now - was)
     let word = if change.abs() < 5.0 { "about the same" } else if change < 0.0 { "down" } else { "up" }
-    "$bars: ${learning.num.round_int(100.0 * was)} % of notes missed before today, $missed % today over $n passes ($word). Misses per bar repeat between sessions (D71); their timing and pitch are rough, so they're not compared."
+    "$bars: ${learning.num.round_int(100.0 * was)} % of notes missed before today, $missed % today over $n passes ($word). Misses per bar repeat between sessions; their timing and pitch are rough, so they're not compared."
 }
 
 /// The end-of-plan summary in plain words.

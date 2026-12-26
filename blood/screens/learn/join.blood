@@ -1,0 +1,27 @@
+/// The kit's Progress and Doctor pages on the learning side's own state: what they draw, and what a press on them becomes.
+namespace screens.learn
+
+/// `current` is the Section Practice has open.
+pub fn progress_page(s: learning.progress_screen.State, current: str) -> screens.pages.Progress { screens.pages.Progress { data: s.clone(), current: current.clone() } }
+
+/// `now` is the clock the drops were logged by.
+pub fn doctor_page(s: learning.doctor_screen.State, drops: Vec<applogic.drops.Entry>, now: f64, latency_ms: Option<f64>) -> screens.pages.Doctor {
+    let v = s.verdict.clone()
+    if s.action() == "" { v.top.action = "" }  // an app that only looks on runs no fix
+    screens.pages.Doctor { verdict: v, drops: drops.clone(), now: now, latency_ms: latency_ms, busy: s.busy.clone(), said: s.said.clone() }
+}
+
+/// What a press on the Doctor page tells its state. None is for the app itself: another panel.
+pub fn doctor_msg(a: screens.pages.Ask) -> Option<learning.doctor_screen.Msg> {
+    match a {
+        .Close => .Some(.Open(false)),
+        .Fix { action } => .Some(.Fix(action.clone())),
+        .Recheck => .Some(.Recheck),
+        _ => .None,
+    }
+}
+
+/// The same for "Done for today".
+pub fn day_msg(a: Ask) -> Option<learning.session_screen.Msg> {
+    match a { .StopNow => .Some(.Stop), .Done => .Some(.Stop), .KeepPlaying => .Some(.Cancel), .PlayAgain => .Some(.PlayAgain), .CloseApp => .Some(.Quit), _ => .None }
+}
