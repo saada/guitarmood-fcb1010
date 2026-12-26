@@ -96,10 +96,19 @@ priv fn App.news(mut a: App, n: runner.News) -> bool {
         .Warning(w) => a.asks.push(a.s.say(w)),
         .RouterState { up, .. } => { a.s.router_up = up }
         .Router(line) => for w in a.s.router_said(line) { a.asks.push(w.clone()) },
+        .Line { id, text } => for w in a.s.kept(id, { key => .Line { key: key.clone(), text: text.clone() } }) { a.asks.push(w.clone()) },
+        .Bytes { id, bytes } => for w in a.s.kept(id, { key => .Bytes { key: key.clone(), bytes: bytes.clone() } }) { a.asks.push(w.clone()) },
+        .Started(id) => for w in a.s.kept(id, { key => .Started { key: key.clone() } }) { a.asks.push(w.clone()) },
+        .Ended { id, code, err } => for w in a.s.kept(id, { key => .Ended { key: key.clone(), code, err: err.clone() } }) { a.asks.push(w.clone()) },
         .Bye => return true,
         _ => {}
     }
     false
+}
+
+/// What's asked for goes to who does it.
+priv fn hand(w: Work, mut lanes: Lanes, to_files: std.sync.Channel<Work>, to_lanes: std.sync.Channel<Work>, asks: std.sync.Channel<runner.Ask>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, window.Libc } {
+    if w is .Runner { ask } { let _ = asks.send(ask.clone()) } else { lanes.ask(w, to_files, to_lanes) }
 }
 
 @inline
@@ -112,12 +121,17 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
     let ready = false
     let told = false
     let was = ""
-    for w in a.s.begin() { lanes.ask(w, to_files, to_lanes) }
+    for w in a.s.begin() { hand(w, mut lanes, to_files, to_lanes, asks) }
     while r.next(mut a,
         { _a, mut sh => sh.window_with(ui.app.MAIN, "GuitarMood", spec); sh.on_close(.Quit) },
         { _id, a, mut v => draw(a.s, mut v) },
         { mut a, move m, mut _c => for w in on(mut a.s, move m) { a.asks.push(w.clone()) } }) {
         let changed = false
+        let now = std.sys.Clock.now().to_f64() / 1.0e9
+        let dt = now - a.s.here.now
+        a.s.here.now = now
+        a.s.here.wall_ns = std.sys.Clock.wall().ns
+        if a.s.tick(std.f64.min(dt, 0.1), mut a.asks) { changed = true }
         if !ready {
             ready = true
             let c = a.s.theme().c
@@ -138,19 +152,16 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
             a.s.resize(i.w.to_f64(), i.h.to_f64())
             changed = true
         }
-        for w in std.mem.take(mut a.asks) { lanes.ask(w, to_files, to_lanes) }
+        for w in std.mem.take(mut a.asks) { hand(w, mut lanes, to_files, to_lanes, asks) }
         while lanes.next(answers, 0) is .Some(x) {
-            for w in on(mut a.s, .Came { answer: x.clone() }) { lanes.ask(w, to_files, to_lanes) }
+            for w in on(mut a.s, .Came { answer: x.clone() }) { hand(w, mut lanes, to_files, to_lanes, asks) }
             changed = true
         }
-        if o.rig {
-            while news.try_recv() is .Ok(n) {
-                if a.news(n) { return 0 }
-                changed = true
-            }
+        while news.try_recv() is .Ok(n) {
+            if a.news(n) { return 0 }
+            changed = true
         }
         if a.s.closing {
-            if !o.rig { return 0 }
             if !told { let _ = asks.send(.Rig(.Close)) }
             told = true
         }
@@ -175,51 +186,44 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     let s = Screen.new(o.look, o.w, o.h, o.store, o.song, facts)
     s.still = o.still
     if o.board != "" {
-        s.desk = try { Option<Desk>.Some(read_desk(o)?) } catch { _ => {
+        s.here.desk = try { Option<Desk>.Some(read_desk(o)?) } catch { _ => {
             std.sys.Stdio.eprintln("the board can't be read: ${o.board}, ${o.presets}")
             return 1
         } }
         s.look()
     }
     if o.made_up { s.made_up() }
+    let home = std.sys.Env.var("HOME") ?? ""
+    // the whole path: a program that is started gets it through another one, whose own /proc/self/exe isn't this
+    let me = std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"
+    s.here.home = home.clone()
+    s.here.config = "$home/.config/guitarmood"
+    s.here.repo = o.repo.clone()
+    s.here.python = o.python.clone()
+    s.here.me = me.clone()
+    s.here.state = tools(o, home, me).state.clone()
+    s.here.rig = o.rig
     if o.open != "" { let _ = on(mut s, .Nav { msg: .Open { name: o.open.clone() } }) }
     let a = App { s: move s }
     let code: u8 = 0
-    if o.rig {
-        let home = std.sys.Env.var("HOME") ?? ""
-        // the whole path: a program that is started gets it through another one, whose own /proc/self/exe isn't this
-        let me = std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"
-        let bye = runner.beside(tools(o, home, me), shell.rig.Rig {}, { asks, news =>
-            let _ = asks.send(.Rig(.Start))
-            beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
-        }) catch { std.sys.IoError { path, kind } => {
-            std.sys.Stdio.eprintln("$path: $kind")
-            return 1
-        } }
-        let again: Vec<str> = ["/proc/self/exe", "window"]
-        for x in args { again.push(x.clone()) }
-        runner.finish(bye, again) catch { _ => return 1 }
-        return if code != 0 { code } else { bye.code }
-    }
-    let asks: std.sync.Channel<runner.Ask> = std.sync.Channel.unbounded()
-    defer asks.release()
-    let news: std.sync.Channel<runner.News> = std.sync.Channel.unbounded()
-    defer news.release()
-    beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
-    code
+    // without `rig=1` the runner keeps programs for the screens, and never looks at the rig
+    let rig = shell.rig.Rig { no_rig: !o.rig }
+    let bye = runner.beside(tools(o, home, me), rig, { asks, news =>
+        if o.rig { let _ = asks.send(.Rig(.Start)) }
+        beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
+    }) catch { std.sys.IoError { path, kind } => {
+        std.sys.Stdio.eprintln("$path: $kind")
+        return 1
+    } }
+    let again: Vec<str> = ["/proc/self/exe", "window"]
+    for x in args { again.push(x.clone()) }
+    runner.finish(bye, again) catch { _ => return 1 }
+    if code != 0 { code } else { bye.code }
 }
 
 /// Made-up content for the screens that can't read the owner's files yet. Nothing in it is anyone's.
 fn Screen.made_up(mut s: Screen) {
     s.doctor = .Some(screens.pages.made_doctor())
     s.progress = (try screens.pages.made_progress()).ok()
-    s.gig = .Some(screens.play.made_gig())
-    s.games = .Some(screens.play.made_games(.Hunt))
-    s.gear = .Some(screens.play.made_gear())
-    s.studio = .Some(screens.songs.made_studio(0))
-    s.notes = .Some(screens.songs.made_notes(true))
-    s.filming = .Some(screens.film.made_filming("ready"))
-    s.takes = .Some(screens.film.made_takes(""))
-    s.songs = .Some(screens.film.made_songs(""))
-    s.cameras = .Some(screens.film.made_cameras(""))
+    s.rooms.made_up()
 }

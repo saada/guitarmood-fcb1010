@@ -1,0 +1,113 @@
+/// The tuner, and the example of a live screen. While SW10 is on, rigd's ears (experiments D112) say the pitch of every 1024 samples,
+/// `rigapp.tuner` makes a reading of it, and `screens.pages.Tuner` draws it.
+namespace app
+
+/// A reading at most this often, but a new note at once (D98).
+const EVERY_S: f64 = 1.0 / 30.0
+
+pub struct TunerRoom {
+    pub page: screens.pages.Tuner = screens.pages.Tuner {}
+    ear: rigapp.tuner.Tuner = rigapp.tuner.Tuner { tuning: "B E A D G B E" }
+    /// tuner.json, as it was read: other settings in it stay.
+    kept: str = ""
+    shown: bool = false
+    /// Each time it listens has a number, so a line from the last time isn't taken for this one's.
+    turn: u64 = 0
+    told: f64 = -1.0
+    was: str = ""
+}
+
+priv fn TunerRoom.wire(r: TunerRoom) -> str { "ears${r.turn}" }
+
+/// Looks for the rig's ears again in a second: the rig may still be starting.
+priv fn TunerRoom.trouble(mut r: TunerRoom, why: str) -> Vec<Act> {
+    r.page.error = why.clone()
+    [.After { key: "again", ms: 1000 }]
+}
+
+pub fn TunerRoom.hear(mut r: TunerRoom, h: Heard, here: Here) -> Vec<Act> {
+    match h {
+        .Shown(true) => {
+            r.shown = true
+            r.ear = rigapp.tuner.Tuner { tuning: "B E A D G B E" }
+            r.page = screens.pages.Tuner {}
+            r.told = -1.0
+            r.page.heard(r.ear.reading(0.0, -200.0, here.now))
+            [.Read { key: "a4", path: "${here.config}/tuner.json" }, .Read { key: "state", path: here.state.clone() }]
+        }
+        .Shown(false) => {
+            r.shown = false
+            [.Forget { key: "again" }, .End { key: r.wire() }]
+        }
+        .Tick(dt) => {
+            r.page.tick(dt)
+            []
+        }
+        .Text { key: "a4", text, .. } => {
+            r.kept = text.clone()
+            let a4 = read_settings(text).at("a4").as_f64()
+            if a4 > 0.0 {
+                r.ear.set_a4(a4)
+                r.page.heard(r.ear.reading(0.0, -200.0, here.now))
+            }
+            []
+        }
+        .Text { key: "state", text, .. } => {
+            let socket = ears_of(text)
+            if socket == "" { return r.trouble("The rig isn't listening yet") }
+            r.turn += 1
+            [.Wire { key: r.wire(), socket: socket, first: learning.ears.TUNER.clone() }]
+        }
+        .Fired { key: "again" } => if r.shown { [.Read { key: "state", path: here.state.clone() }] } else { [] },
+        .Line { key, text } if key == r.wire() => {
+            let x = learning.ears.reading(text) ?? return []
+            let j = r.ear.reading(x.hz, x.level_db, here.now)
+            let what = "${j.at("pitched").is_set()} ${j.at("note").as_text()} ${j.at("held").is_set()}"
+            if what == r.was && here.now - r.told < EVERY_S { return [] }
+            r.was = what
+            r.told = here.now
+            r.page.error = ""
+            r.page.heard(j)
+            []
+        }
+        .Ended { key, .. } if key == r.wire() && r.shown => r.trouble("The guitar input stopped"),
+        _ => [],
+    }
+}
+
+pub fn TunerRoom.on(mut r: TunerRoom, move m: screens.pages.Ask, here: Here) -> Vec<Act> {
+    match m {
+        .TunerOff => [.Go(.Key { key: "T" })],
+        .Shift { by } => [.Go(.Retune { step: by })],
+        .SetA4 { hz } => {
+            r.ear.set_a4(hz)
+            r.page.r.a4 = r.ear.a4
+            r.kept = with_a4(r.kept, r.ear.a4)
+            [.Write { key: "a4", path: "${here.config}/tuner.json", text: "${r.kept}\n" }]
+        }
+        _ => [],
+    }
+}
+
+pub fn TunerRoom.draw(r: TunerRoom, t: drawing.Theme, mut v: ui.View<screens.pages.Ask>) { r.page.draw(t, mut v) }
+
+pub fn TunerRoom.missing(_r: TunerRoom) -> str { "" }
+
+/// The strobe drifts while a string sounds.
+pub fn TunerRoom.moving(r: TunerRoom) -> bool { r.page.r.pitched && !r.page.close() }
+
+priv fn read_settings(text: str) -> pyjson.Json {
+    try {
+        let j = pyjson.Json.read(text)?
+        if j.kind() is .Obj { j } else { pyjson.Json.of_object() }
+    } catch { std.json.Bad { .. } => pyjson.Json.of_object() }
+}
+
+/// The socket in rigd's state.json, or "" from a rig that has none.
+priv fn ears_of(state: str) -> str { read_settings(state).at("ears").as_text() }
+
+priv fn with_a4(kept: str, a4: f64) -> str {
+    let j = read_settings(kept)
+    j.put("a4", pyjson.Json.of_float(a4))
+    j.dumps(j.root, pyjson.Style {})
+}

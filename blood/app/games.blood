@@ -1,0 +1,29 @@
+/// The mini-games.
+namespace app
+
+pub struct GamesRoom { pub page: Option<screens.play.Games> = .None }
+
+pub fn GamesRoom.hear(mut _r: GamesRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn GamesRoom.on(mut r: GamesRoom, move m: screens.play.GamesMsg, _here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.update(move m)
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                .LeavePage => return [.Go(.Back)],
+                .Listen(_) | .PlayClick { .. } => { out = [.NotYet("Hearing the guitar for a game")] }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+pub fn GamesRoom.draw(r: GamesRoom, t: drawing.Theme, mut v: ui.View<screens.play.GamesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn GamesRoom.missing(r: GamesRoom) -> str { if r.page.is_some() { "" } else { "The mini-games can't hear the guitar in Blood yet" } }

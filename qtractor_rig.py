@@ -19,10 +19,11 @@ Usage:
   uv run qtractor_rig.py router [python|blood]
                                    Show or choose the FCB router (rig_host.router()): python (the
                                    default) or the Blood one (blood_router.py), which it builds first
-  uv run qtractor_rig.py host [rigd|qtractor]
+  uv run qtractor_rig.py host [rigd|qtractor|blood]
                                    Show or choose what hosts the rig's audio (rig_host.py): rigd (the
                                    default, rig-host/, experiments D83-D87) runs this same session's
-                                   plugins; qtractor opens the session in Qtractor.
+                                   plugins; qtractor opens the session in Qtractor; blood is rigd written
+                                   in Blood (blood/rigd, D135), which it builds first. Back: `host rigd`.
 
 Signal flow. The rigs sit on MIDI tracks because Qtractor only feeds MIDI to plugins on
 MIDI tracks/buses, and only the CLAP build of TONE3000 gets raw Program Change:
@@ -86,7 +87,7 @@ QTRACTOR_CONF = Path.home() / ".config/rncbc.org/Qtractor.conf"
 # (PIPEWIRE_QUANTUM), and so do the streams that must match it (practice.py's player, calibrate.py's
 # capture: D36's distortion was a stream at another size). Qtractor: 512, since 256 burst xruns once
 # OBS recorded alongside (D36). rigd: see D97. RIG_QUANTUM overrides both (a bench, or trying 256).
-QUANTUMS = {"rigd": 512, "qtractor": 512}
+QUANTUMS = {"rigd": 512, "blood": 512, "qtractor": 512}
 QUANTUM = int(os.environ.get("RIG_QUANTUM") or QUANTUMS[rig_host.HOST])
 
 GUITAR = (t3k.AUDIO["audioInputDeviceName"], "capture_MONO")
@@ -96,6 +97,8 @@ ROUTER = (fcb_router.CLIENT, fcb_router.OUT_PORT)  # what the FCB bus listens to
 TONE3000_CLAP = Path.home() / ".clap/TONE3000.clap"
 RIG_HOST_DIR = Path(__file__).resolve().parent / "rig-host"
 RIGD_BIN = RIG_HOST_DIR / "target/release/rigd"
+BLOOD_RIGD_BIN = RIG_HOST_DIR / "target/blood/rigd"  # `host blood`'s, named rigd so that pgrep finds it
+BLOOD_NOTE = "blood-rigd-in-use"  # rig-host/blood-host.sh's, beside the config
 RIGD_DIR = SESSION_DIR / "rigd"  # its config (rig-host/export.py) and state.json
 RIGD_STATE = RIGD_DIR / "state.json"
 
@@ -1089,20 +1092,69 @@ def build_rigd():
 RIGD_RESTART = ["-p", "Restart=on-abnormal", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3"]
 
 
+# The Blood rigd comes back after any end nobody asked for, a start that failed too, because then it's the Rust one that comes.
+# One that doesn't stop when asked is killed while `down` still waits.
+BLOOD_RESTART = ["-p", "Restart=on-failure", *RIGD_RESTART[2:], "-p", "TimeoutStopSec=8"]
+
+
+def build_blood_rigd():
+    """The Blood rigd, built if its source moved on (the compiler's cache does nothing when it's current). Raises
+    RuntimeError with what went wrong; the last build stays."""
+    import blood_router
+    BLOOD_RIGD_BIN.parent.mkdir(parents=True, exist_ok=True)
+    new = BLOOD_RIGD_BIN.with_name("rigd.new")
+    try:
+        r = subprocess.run([str(blood_router.COMPILER), "build", "rigd.main", "--release", "-o", str(new)], cwd=RIG_HOST_DIR.parent / "blood",
+                           env={"BLOOD_CACHE_MAX_GB": "2", **os.environ}, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(str(e)) from e
+    if r.returncode or not new.exists():
+        raise RuntimeError((r.stderr.strip() or r.stdout.strip() or "the compiler failed")[-600:])
+    new.replace(BLOOD_RIGD_BIN)
+
+
+def rigd_command():
+    """What the unit runs: the Rust rigd, or the Blood one with the Rust one behind it."""
+    config = str(RIGD_DIR / "config.json")
+    if rig_host.HOST == "blood":
+        return [*BLOOD_RESTART], [str(RIG_HOST_DIR / "blood-host.sh"), str(BLOOD_RIGD_BIN), str(RIGD_BIN), config]
+    return [*RIGD_RESTART], [str(RIGD_BIN), "run", config]
+
+
+def rigd_unit_alive():
+    """rigd's unit runs, or waits to start it again."""
+    out = subprocess.run(["systemctl", "--user", "show", "rigd", "--property=ActiveState", "--value"], capture_output=True, text=True).stdout
+    return out.strip() in ("active", "activating")
+
+
+def rigd_kind(p):
+    """"Blood" when process p is the Blood rigd, else "Rust"."""
+    try:
+        return "Blood" if Path(f"/proc/{p}/exe").resolve().parent.name == BLOOD_RIGD_BIN.parent.name else "Rust"
+    except OSError:
+        return "Rust"
+
+
 def up_rigd(helper):
     build()
     build_rigd()
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd", *RIGD_RESTART,
-                    f"--setenv=PIPEWIRE_QUANTUM={QUANTUM}/48000", str(RIGD_BIN), "run", str(RIGD_DIR / "config.json")],
-                   check=True)
+    if rig_host.HOST == "blood":
+        try:
+            build_blood_rigd()
+        except RuntimeError as e:
+            print(f"note: the Blood rigd didn't build, {'starting the last build' if BLOOD_RIGD_BIN.exists() else 'the Rust one plays'} ({(str(e).splitlines() or ['?'])[-1]})")
+    restart, command = rigd_command()
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd", *restart,
+                    f"--setenv=PIPEWIRE_QUANTUM={QUANTUM}/48000", *command], check=True)
     for i in range(120):  # TONE3000 loads its models: a few seconds
         p = pid()
         if p and RIGD_STATE.exists() and (rigd_state() or {}).get("pid") == p and qtractor_port():
             start_helper(helper)
-            print(f"rigd up (pid {p}, quantum {QUANTUM})" + (" + FCB router and per-song helper" if helper else ""))
+            kind = f"{rigd_kind(p)}, " if rig_host.HOST == "blood" else ""
+            print(f"rigd up ({kind}pid {p}, quantum {QUANTUM})" + (" + FCB router and per-song helper" if helper else ""))
             return
-        if i > 4 and not p:
-            break  # it exited
+        if i > 4 and not p and not (rig_host.HOST == "blood" and rigd_unit_alive()):
+            break  # it exited, and nothing starts it again
         time.sleep(0.5)
     sys.exit("rigd did not come up — journalctl --user -u rigd")
 
@@ -1152,6 +1204,9 @@ def up(helper=True):
 def down():
     subprocess.run(["systemctl", "--user", "stop", "qtractor-rig-helper"], capture_output=True)
     if not (p := pid()):
+        if rig_host.HOST == "blood" and rigd_unit_alive():  # between two starts: the next one mustn't come
+            subprocess.run(["systemctl", "--user", "stop", "rigd"], capture_output=True)
+            return print("rigd stopped before its next start")
         return print(f"{rig_host.NAME} is not running")
     if rig_host.RIGD:  # SIGTERM: rigd closes a take's files, then its clients; it has no session to save
         subprocess.run(["systemctl", "--user", "stop", "rigd"], capture_output=True)
@@ -1209,6 +1264,12 @@ def choose_host(name=None):
         sys.exit(f"host: one of {', '.join(rig_host.HOSTS)}")
     if pid() or any(subprocess.run(["pgrep", "-x", p], capture_output=True).stdout for p in ("qtractor", "rigd")):
         sys.exit("the rig is running — `qtractor_rig.py down` (or close GuitarMood) first")
+    if name == "blood":
+        try:
+            build_blood_rigd()
+        except RuntimeError as e:
+            sys.exit(f"the Blood rigd doesn't build, nothing was changed: {e}")
+        (RIGD_DIR / BLOOD_NOTE).unlink(missing_ok=True)  # chosen again: it gets another chance
     rig_host.HOST_FILE.parent.mkdir(parents=True, exist_ok=True)
     rig_host.HOST_FILE.write_text(name + "\n")
     print(f"the rig's host is {name}: `up` and GuitarMood start it from now on")

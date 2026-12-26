@@ -1,0 +1,28 @@
+/// CAMERAS: which ones film, and from where.
+namespace app
+
+pub struct CamerasRoom { pub page: Option<filming.cameras.State> = .None }
+
+pub fn CamerasRoom.hear(mut _r: CamerasRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn CamerasRoom.on(mut r: CamerasRoom, move m: filming.cameras.Msg, _here: Here) -> Vec<Act> {
+    if m is .Close { return [.Go(.Back)] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = filming.cameras.on(mut x, m)
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                _ => { out = [.NotYet("Finding cameras")] }
+            }
+        }
+    }
+    out
+}
+
+pub fn CamerasRoom.draw(r: CamerasRoom, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>) { if r.page is .Some(x) { screens.film.draw_cameras(x, t, mut v) } }
+
+pub fn CamerasRoom.missing(r: CamerasRoom) -> str { if r.page.is_some() { "" } else { "Cameras aren't connected in Blood yet" } }

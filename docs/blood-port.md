@@ -514,8 +514,8 @@ cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
 
 [`blood/rigd/`](../blood/rigd/main.blood) will replace the Rust rigd, with the same commands. So far it has `rigd run CONFIG`
 (D135), `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R` (D133). The other commands print the usage and end with 2.
-Nothing uses it yet, and `run` isn't ready for the live rig: its timing hasn't been measured yet
-(`rigd/check/quiet.sh`, D135).
+It's off. `uv run qtractor_rig.py host blood` makes `up` and GuitarMood start it, `host rigd` goes back (rig-host/README.md). It hasn't
+played on a sound card yet.
 
 An audio thread can't be handed Blood values, because only flat records cross to C. There are two ways round it:
 
@@ -525,7 +525,8 @@ An audio thread can't be handed Blood values, because only flat records cross to
   otherwise never returned. `rigd run` plays this way (`rigd/player.blood`):
   the main thread makes only TONE3000 itself, and hands it over as a flat `Voice`. No C shim was needed.
 
-After a hang the same build doesn't play again: `rigd run` starts the program that `RIGD_RUST` names, or ends with 1.
+When a run of it hangs, crashes or can't start, the next start is the Rust rigd (`rig-host/blood-host.sh`, checked with both
+programs by `rigd/check/fallback.sh`).
 
 `rigd/check/` compares all three commands with the Rust rigd's.
 

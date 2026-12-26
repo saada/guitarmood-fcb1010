@@ -1,0 +1,25 @@
+/// NOTES: what was written down about a song.
+namespace app
+
+pub struct NotesRoom { pub page: Option<screens.songs.Notes> = .None }
+
+pub fn NotesRoom.hear(mut _r: NotesRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn NotesRoom.on(mut r: NotesRoom, move m: screens.songs.NotesMsg, _here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
+    if move held is .Some(x) {
+        x.update(move m)
+        if x.closed { out.push(.Go(.Back)) } else if !x.asks.is_empty() { out.push(.NotYet("That part of Notes")) }
+        x.closed = false
+        x.asks = []
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn NotesRoom.draw(r: NotesRoom, t: drawing.Theme, mut v: ui.View<screens.songs.NotesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn NotesRoom.missing(r: NotesRoom) -> str { if r.page.is_some() { "" } else { "Notes isn't connected to your songs in Blood yet" } }

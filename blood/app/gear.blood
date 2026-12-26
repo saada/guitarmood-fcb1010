@@ -1,0 +1,29 @@
+/// TONE as the owner's gear: the pedals and the amp, with their knobs.
+namespace app
+
+pub struct GearRoom { pub page: Option<screens.play.Gear> = .None }
+
+pub fn GearRoom.hear(mut _r: GearRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn GearRoom.on(mut r: GearRoom, move m: screens.play.GearMsg, _here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.update(move m)
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                .Close => return [.Go(.Go { mode: "play", page: "" })],
+                .Preview { .. } => { out = [.NotYet("Turning a knob for real")] }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+pub fn GearRoom.draw(r: GearRoom, t: drawing.Theme, mut v: ui.View<screens.play.GearMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn GearRoom.missing(r: GearRoom) -> str { if r.page.is_some() { "" } else { "Tone isn't connected in Blood yet" } }
