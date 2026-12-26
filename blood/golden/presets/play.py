@@ -85,7 +85,7 @@ for name in runs[0]:
         if d > most:
             bad.append((name, k, "Python", p, "Blood", q))
 # tune: one word, and rigsim's own table under it; then back
-shutil.copytree(repo, t / "repo", ignore=lambda d, names: [n for n in names if Path(d) == repo and n not in ("rigs", "blood", "tone3000.py") or Path(d) == repo / "blood" and n != "presets"])
+shutil.copytree(repo, t / "repo", ignore=lambda d, names: [n for n in names if Path(d) == repo and n not in ("rigs", "blood") or Path(d) == repo / "blood" and n != "presets"])
 for words in (["10-nirvana", "warmer"], ["--undo"]):
     r = box("/gm/gm", "tone3000", "tune", *words, env={"RIG_REPO": "/t/repo", "RIGSIM_CACHE": "/t/tuned"})
     print(r.stdout)

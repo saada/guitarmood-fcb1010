@@ -8,7 +8,7 @@
 # 2. Builds GuitarMood and what stands beside it (blood/build-app) as ~/.local/bin/guitarmood, or $GUITARMOOD_OUT.
 # 3. Installs the pinned TONE3000 and opens and closes it once, so it writes its settings.
 # 4. `guitarmood tone3000 configure` and `build`: audio, MIDI and calibration for this rig, then every rigs/*.json preset.
-# 5. `guitarmood rig build`: the session (`rig up` writes rigd's config). Then rigd itself, as blood/out/rigd.
+# 5. `guitarmood rig build`: rigd's config, and rigd itself as blood/out/rigd. A rigd that doesn't build stops here, as nothing else plays.
 #
 # uv isn't needed for any of this, only for a new song's Backing and notes: it's named at the end when it's missing.
 #
@@ -126,10 +126,10 @@ say "Configuring TONE3000 for this rig"
 say "Building presets from rigs/*.json"
 "$APP" tone3000 build
 
-# 5. the session, and its host
-say "Generating the rig session"
+# 5. rigd's config, and rigd
+say "Writing rigd's config"
 "$APP" rig build
-say "Building rigd, the rig's audio host"
+# `rig build` goes on with the last rigd when a new one doesn't build: here that's an error
 mkdir -p "$HERE/blood/out"
 (cd "$HERE/blood" && BLOOD_CC="${BLOOD_CC:-$WGPU/clang-wgpu}" nice -n 19 "$BLOOD" build rigd.main --release -o out/rigd)
 

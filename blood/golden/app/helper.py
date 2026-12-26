@@ -1,5 +1,5 @@
 """The pedal's side of a rig without GuitarMood (`guitarmood rig helper`): SW10's tuner window with the very commands the old Python ran
-for it (WANT, taken from both side by side in the tag old-python), and LEARN's Practice. On window.py's private display; every program it could reach is a stand-in, and the ALSA ports are
+for it (WANT, taken from both side by side at commit 137b513), and LEARN's Practice. On window.py's private display; every program it could reach is a stand-in, and the ALSA ports are
 made here.
 
     python golden/app/helper.py APP GUARD SCRATCH      (as window.py; under a minute)

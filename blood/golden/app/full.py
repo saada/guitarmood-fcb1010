@@ -52,7 +52,7 @@ def world(c):
             (records / part).parent.mkdir(parents=True, exist_ok=True)
             ff("-f", "lavfi", "-i", f"sine=f={hz}:d={s}:r=48000", "-af", "volume='0.1+0.5*mod(t,1)':eval=frame", records / part)
         if i < 3:
-            subprocess.run([str(window.APP), "tabs", "import", sid, f"{repo}/guitarmood/tests/fixtures/d107-riff.gp5"], env={"HOME": str(home), "PATH": "/usr/bin"}, capture_output=True)
+            subprocess.run([str(window.APP), "tabs", "import", sid, f"{window.BLOOD}/golden/app/files/riff.gp5"], env={"HOME": str(home), "PATH": "/usr/bin"}, capture_output=True)
     sys.path[:0] = [repo]
     import practice_coach as pc
     sections = {}

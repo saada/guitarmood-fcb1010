@@ -371,9 +371,10 @@ def own(desk):
         ok("a press reaches the rig", c.plays())
         trap = (c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""
         ok("the traps work", "pw-dump" in trap, trap)
-        ok("no Python ran", "python" not in trap and "uv" not in trap, trap)
+        ok("no Python, uv or cargo ran", not re.search(r"^(python3?|uv|cargo) ", trap, re.M), trap)
         ok("every preset is installed", len(list((h / ".config/TONE3000/Presets").glob("*.t3kpreset"))) == files.presets(repo))
-        ok("the session and the config are there", all((h / "Music/fcb-rig" / f).stat().st_size > 1000 for f in ("rig.qtr", "rigd/config.json", "rigd/heavy.t3kb")))
+        ok("the config and the states are there", all((h / "Music/fcb-rig/rigd" / f).stat().st_size > 1000 for f in ("config.json", "heavy.t3kb")))
+        ok("and nothing for Qtractor", not list(h.rglob("*.qtr")) and not list(h.rglob("Qtractor.conf")))
         log = c.log()
         want = ("systemd-run --user --quiet --collect --unit=rigd -p Restart=on-failure -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3 -p TimeoutStopSec=8 "
                 f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/blood/out/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
@@ -426,7 +427,14 @@ def installed(desk):
         entry = h / ".local/share/applications/guitarmood.desktop"
         entry.parent.mkdir(parents=True)
         entry.write_text("[Desktop Entry]\nExec=something-old\n")
-        env = clean(WAYLAND_DISPLAY=str(DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{c.dir}/sys", "RIG_REPO": str(repo)}
+        # as the owner's laptop is: what the old ways of choosing a host and a router left, and the first GuitarMood's rules
+        for f in ("host", "router"):
+            (h / "Music/fcb-rig" / f).write_text("blood\n")
+        hypr = h / ".config/hypr/hyprland.lua"
+        hypr.parent.mkdir(parents=True)
+        hypr.write_text("a = 1\n\n-- GuitarMood (begin): managed by `uv run guitarmood install`\no.window(\"qtractor\")\n-- GuitarMood (end)\nb = 2\n")
+        env = clean(WAYLAND_DISPLAY=str(DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{c.dir}/sys", "RIG_REPO": str(repo),
+                                                                      "RIGD_DSP_LIB": "/nowhere/libdsp.so", "RIGD_FX_LIB": "/nowhere/librigfx.so"}
 
         def install(*more):
             r = subprocess.run([app, "install", *more], env=env, capture_output=True, text=True)
@@ -434,6 +442,7 @@ def installed(desk):
         good, line, said = install()
         ok("install over an old launcher", good and str(app) in line, said)
         ok("and again: the same", install()[:2] == (True, line))
+        ok("the old window rules are gone, and nothing else is", hypr.read_text() == "a = 1\nb = 2\n", hypr.read_text())
         before = {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()}
         del env["RIG_REPO"]  # a launcher has none
         m = Mood.__new__(Mood)
@@ -457,7 +466,7 @@ def installed(desk):
         time.sleep(0.6)
         desk.picture("installed")
         ok("the made-up preset is on it", "The Made Up Band · 1999" in json.dumps(made_up, ensure_ascii=False), made_up)
-        ok("no Python ran", "python" not in ((c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""))
+        ok("no Python, uv or cargo ran", not re.search(r"^(python3?|uv|cargo) ", (c.dir / "trap").read_text(), re.M))
         desk.tell("[app_id=guitarmood] kill")
         ok("the close button ends it", m.ends(12) == 0)
         time.sleep(0.5)
@@ -636,46 +645,57 @@ def doctor(desk):
         c.close()
 
 
-def fallback(desk):
-    """The Blood host was chosen. While today's plays instead, the board says so and what to do; it goes when the Blood one is back."""
-    import shutil
-    c = life.Case("fallback")
+def gives_up(desk):
+    """What can't start says so in red: a rigd that crashes, comes back, crashes until systemd stops trying, and starts again afterwards; then a router
+    that keeps ending; then a rig whose config can't be made. What's left of an earlier crash never keeps the next start from working."""
+    c = life.Case("gives-up")
     plug(c)
-    repo, at = c.dir / "repo", c.dir / "Music/fcb-rig"
-    shutil.copytree(BLOOD.parent / "rigs", repo / "rigs", dirs_exist_ok=True)
-    (at / "rigd").mkdir(parents=True, exist_ok=True)
-    (at / "host").write_text("blood\n")
-    hosts = []
-
-    def plays(kind):
-        """A host by that name: only a sleep, which the state file points to."""
-        f = repo / f"rig-host/target/{kind}/rigd"
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("never run")
-        f.chmod(0o755)
-        hosts.append(subprocess.Popen([str(f), "600"], executable="/usr/bin/sleep"))
-        (at / "rigd/state.json").write_text(json.dumps({"pid": hosts[-1].pid}))
-
-    c.env |= {"RIG_REPO": str(repo)}
+    (c.dir / "Music/fcb-rig").mkdir(parents=True, exist_ok=True)
+    for f in ("host", "router"):  # as the old ways left them on the laptop
+        (c.dir / "Music/fcb-rig" / f).write_text("blood\n")
+    c.env |= {"RIGD_DSP_LIB": "/nowhere/libdsp.so", "RIGD_FX_LIB": str(c.dir / "stderr")}
     try:
-        plays("blood")
-        m = Mood(desk, "fallback", "open=play", case=c, made_up=False)
-        ok("the Blood host plays: all good", m.until("rig live", 15) and m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
-        plays("release")
-        ok("today's plays instead: the board says that the Blood one died", m.until("light warn The Blood host died: today's plays", 9) and "banner yes" in m.at(), m.at())
+        m = Mood(desk, "gives-up", "open=play", case=c, made_up=False)
+        ok("a rig: all good", m.until("rig live", 15) and m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        (c.dir / "crashes").touch()
+        os.kill(c.pid("rigd"), signal.SIGKILL)
+        ok("rigd crashed: it says that it's starting again", m.until("light stop The rig stopped: it's starting again", 8) and "banner yes" in m.at(), m.at())
+        ok("systemd stopped trying: it says that, in red", m.until("light stop The rig can't stay up: it stopped three times", 15) and "banner yes" in m.at(), m.at())
         time.sleep(0.4)
-        desk.picture("banner-fallback")
-        plays("blood")
-        ok("the Blood one is back: it's gone", m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        desk.picture("banner-gives-up")
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        (c.dir / "crashes").unlink()
+        m = Mood(desk, "gives-up-again", "open=play", case=c, made_up=False)
+        ok("the next start works, whatever the last one left", m.until("rig live", 15) and m.until("light ok All good", 9), m.at())
+        me, end = str(APP), time.monotonic() + 20
+        router = lambda: next((p for p, x in life.ours(c.dir).items() if " router run" in x or x.startswith(f"{me} router")), None)
+        killed = 0
+        while time.monotonic() < end and "light stop The pedal is dead" not in m.at():
+            if (p := router()) and "pedal true" in m.at():
+                os.kill(p, signal.SIGKILL)
+                killed += 1
+                m.until("pedal false", 2)
+            time.sleep(0.05)
+        ok("a router that keeps ending: the pedal is dead, in red", "light stop The pedal is dead: its router can't start" in m.at() and "banner yes" in m.at() and killed >= 3, f"{killed} {m.at()}")
+        time.sleep(0.4)
+        desk.picture("banner-dead-pedal")
+        ok("one that stays up again: all good", m.until("light ok All good", 12), m.at())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        (c.dir / "faults/session-fails").touch()
+        m = Mood(desk, "gives-up-build", "open=play", case=c, made_up=False)
+        ok("a rig that can't be made says why, in red", m.until("light stop The rig didn't start", 15) and "banner yes" in m.at(), m.at())
+        time.sleep(0.4)
+        desk.picture("banner-no-start")
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
         c.gone(5)
         for w in c.wrong:
             ok(f"{c.name}: {w}", False)
     finally:
-        for h in hosts:
-            h.kill()
-            h.wait()
         c.close()
 
 
@@ -1930,7 +1950,7 @@ def main():
             installed(desk)
             taken_back(desk)
             doctor(desk)
-            fallback(desk)
+            gives_up(desk)
             phone(desk)
             vibe(desk)
             connect(desk)

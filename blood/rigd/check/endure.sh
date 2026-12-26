@@ -10,7 +10,7 @@ export FRAMES
 # HEAP: rigd's own heap calls in a cycle. GROW: bytes; the least that rigd itself held in the last minute against the least in
 # the second. One state.json's text (its length changes with what's on) is under 4 KB, so that's no growth.
 export LATE=0 WORST=7 WHOLE=9 HEAP=0 GROW=4096 CYCLES=${CYCLES:-$((300 * 48000 / FRAMES))}
-if pgrep -ax 'rigd|qtractor' | grep -q ' run \|qtractor' || pgrep -x TONE3000 >/dev/null || pgrep -af '[g]uitarmood$' | grep -qv 'blood build'; then
+if pgrep -ax rigd | grep -q ' run ' || pgrep -x TONE3000 >/dev/null || pgrep -af '[g]uitarmood$' | grep -qv 'blood build'; then
     echo "refused: the owner's rig or GuitarMood is up"; exit 2
 fi
 read -r load _ </proc/loadavg

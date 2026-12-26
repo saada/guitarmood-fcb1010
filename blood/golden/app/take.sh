@@ -3,7 +3,7 @@
 # It all runs in a box without network, devices, the owner's home or their sound server: PipeWire is one of its own (audio/private.sh) and rigd's
 # client on the ALSA sequencer has a name of its own. `late` counts the cycles that come late with three amps at 512, with and without a Take,
 # and `taps` with the doctor's two taps on the sound, and with those and a Take;
-# CONFIG_FOLDER is what host/plugin/golden/tone3000/rig.py made (the tag old-python has it).
+# CONFIG_FOLDER is what host/plugin/golden/tone3000/rig.py made (commit 137b513 has it).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../.." && pwd)
 "$here/../../quiet-check" "Recording made-up Takes"

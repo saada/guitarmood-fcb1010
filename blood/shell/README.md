@@ -1,7 +1,7 @@
 # shell
 
 What the app decides, without a window: each part takes a `Msg` and returns `Do`s, and touches nothing itself. "From" names the Python it was
-ported from (the tag `old-python`).
+ported from (commit 137b513).
 
 | File | What it decides | From |
 |---|---|---|

@@ -143,7 +143,7 @@ names = [json.loads(f.read_text())["name"] for f in (REPO / "rigs").glob("*.json
 built = {p.name for p in (HOME / ".config/TONE3000/Presets").glob("*.t3kpreset")}
 ok("every preset", {made.uuid(n) + ".t3kpreset" for n in names} <= built, (len(names), len(built)))
 ok("TONE3000 is set for this rig", "Scarlett" in (HOME / ".config/TONE3000/TONE3000.settings").read_text())
-ok("the session", "<session" in (HOME / "Music/fcb-rig/rig.qtr").read_text())  # `rig up` writes rigd's config
+ok("rigd's config", len(json.loads((HOME / "Music/fcb-rig/rigd/config.json").read_text())["instances"]) == 3)
 ok("nothing left behind", not list(SCRATCH.glob("tmp.*")))
 presets = {p.name: p.stat().st_size for p in (HOME / ".config/TONE3000/Presets").glob("*.t3kpreset")}
 program(BIN / "uv", LOG)

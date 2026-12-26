@@ -9,11 +9,11 @@ const ALLOWED: [str; 23] = [
     "Bash(cp:*)", "Bash(mv:*)",
 ]
 const ALLOWED_MORE: [str; 5] = ["Bash(diff:*)", "Bash(python3:*)", "Bash(jq:*)", "Bash(blood/check-board:*)", "Bash(blood/check-all:*)"]
-const DENIED: [str; 40] = [
+const DENIED: [str; 38] = [
     "Bash(guitarmood tone3000 build:*)", "Bash(nice -n 19 guitarmood tone3000 build:*)", "Bash(guitarmood tone3000 configure:*)",
     "Bash(nice -n 19 guitarmood tone3000 configure:*)", "Bash(guitarmood rig build:*)", "Bash(nice -n 19 guitarmood rig build:*)",
     "Bash(guitarmood rig up:*)", "Bash(nice -n 19 guitarmood rig up:*)", "Bash(guitarmood rig down:*)", "Bash(nice -n 19 guitarmood rig down:*)",
-    "Bash(guitarmood rig host:*)", "Bash(nice -n 19 guitarmood rig host:*)", "Bash(guitarmood rig helper:*)",
+    "Bash(guitarmood rig helper:*)",
     "Bash(nice -n 19 guitarmood rig helper:*)", "Bash(guitarmood rig send:*)", "Bash(nice -n 19 guitarmood rig send:*)",
     "Bash(guitarmood rig record:*)", "Bash(nice -n 19 guitarmood rig record:*)", "Bash(guitarmood rig stop:*)",
     "Bash(nice -n 19 guitarmood rig stop:*)", "Bash(guitarmood router:*)", "Bash(nice -n 19 guitarmood router:*)", "Bash(guitarmood window:*)",

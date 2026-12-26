@@ -1,5 +1,5 @@
 #!/bin/bash
-# stop.sh in the box, with the threads' stacks of every stop that hangs: [STOPS=30] [SEED=1] bash stops.sh SCRATCH [blood|rust]
+# stop.sh in the box, with the threads' stacks of every stop that hangs: [STOPS=30] [SEED=1] bash stops.sh SCRATCH
 set -eu
 s=$(cd "$1" && pwd) here=$(cd "$(dirname "$0")" && pwd) who=${2:-blood}
 out=$s/t/stop-$who; rm -f "$out/hung"

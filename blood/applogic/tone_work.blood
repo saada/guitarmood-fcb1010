@@ -196,7 +196,7 @@ pub fn reset_plan(f: Files, stem: str) -> Option<Plan> fails { Cant } {
 // ---------------------------------------------------------------- a job, step by step
 
 /// What the rig has now, as a job starts: the switches flipped since the preset loaded, the effects playing, and rigd's tails. `port` is
-/// false when the rig isn't answering, and `rigd` is false under Qtractor.
+/// false when the rig isn't answering.
 pub struct Rig { pc: Option<i64>, toggles: Vec<i64>, fx: Option<presets.Lamps>, tails: Vec<applogic.turns.Tails>, port: bool, rigd: bool }
 
 /// For HISTORY, kept before the cells change.

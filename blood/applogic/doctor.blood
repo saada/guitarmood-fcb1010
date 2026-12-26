@@ -517,3 +517,36 @@ pub fn capture_state(dump: str, description: str) -> Capture {
     }
     Capture {}
 }
+
+test "a router that keeps ending says so in red, and one that ended once doesn't" {
+    let f = Facts { engine: "live", rig_running: .Some(true), router: .Some(false), router_detail: "no such device", router_ends: 1 }
+    let once = findings(f)[0]
+    assert once.cause == "router" && once.level == "warn" && !shows_banner(once)
+    f.router_ends = 3
+    let dead = findings(f)[0]
+    assert dead.level == "stop" && shows_banner(dead) && dead.action == "restart" && dead.fix.contains("no such device") && dead.fix.contains("blood/update")
+}
+
+test "rigd comes back by itself, or has stopped trying: both in red, and only the last asks for a restart" {
+    let f = Facts { engine: "live", rig_running: .Some(false), coming_back: true, journal: .Some("rigd crashed") }
+    let back = findings(f)[0]
+    assert back.level == "stop" && back.action == "" && back.headline.contains("starting again") && back.fix.starts_with("rigd crashed. ")
+    f.coming_back = false
+    f.gave_up = true
+    let over = findings(f)[0]
+    assert over.level == "stop" && over.action == "restart" && over.headline.contains("three times") && over.fix.contains("blood/update")
+}
+
+test "systemd has stopped trying until something starts again" {
+    let lines: Vec<str> = ["Started [systemd-run] /x/rigd run c.json.", "rigd.service: Failed with result 'exit-code'.", "rigd.service: Start request repeated too quickly.", "Failed to start [systemd-run] /x/rigd run c.json."]
+    assert gave_up(lines) && journal_clue(lines) == ""
+    lines.push("Started [systemd-run] /x/rigd run c.json.")
+    assert !gave_up(lines) && !gave_up([])
+}
+
+test "what stopped the start isn't hidden by an old line of the journal" {
+    let f = Facts { engine: "error", engine_detail: "the rig's config wasn't built: no such preset", journal: .Some("rigd crashed") }
+    assert findings(f)[0].fix.starts_with("the rig's config wasn't built: no such preset. ")
+    f.engine_detail = "rigd did not come up: journalctl --user -u rigd"
+    assert findings(f)[0].fix.starts_with("rigd crashed. ")
+}

@@ -1,5 +1,5 @@
 """The effects' samples, bit for bit, against digests kept in kept.json. They were written on the day the same code gave the Rust rigd's own samples
-(the tag old-python: blood/golden/effects/quick.py, full.sh). After a change that's meant to be heard: python3 quick.py PLUG SCRATCH keep
+(commit 137b513: blood/golden/effects/quick.py, full.sh). After a change that's meant to be heard: python3 quick.py PLUG SCRATCH keep
 
     python3 golden/effects/quick.py PLUG SCRATCH [keep]        PLUG: host.plugin.main
 """

@@ -1,7 +1,7 @@
 # presets: golden inputs and answers
 
-What `tone3000.py`, `fx.py` and `knobs.py` answer today. A port is right when it gives the same answers. `make.py` writes the
-files; `blood run presets.golden.main -- golden/presets/*.json` checks the port. Trees, captures, IRs and mistakes are made up.
+What the Python answered on the day it went (commit 137b513 has it, with the `make.py` that wrote the
+files). `blood run presets.golden.main -- golden/presets/*.json` compares this code with it. Trees, captures, IRs and mistakes are made up.
 The presets are `rigs/*.json` (without `record`, `sources` and `notes`) and `rigs/tone.csv` as committed.
 
 Every comparison is exact: bytes, text, and floats written with the fewest digits that read back as the same double.

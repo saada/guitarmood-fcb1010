@@ -81,7 +81,7 @@ def pedal(desk):
         time.sleep(1.0)
 
         def press(bank, sw):
-            """The pedal's own address, as fcb_router.py's map has it: SW1-5 a Program change, SW6-10 a CC with the bank in it."""
+            """The pedal's own address: SW1-5 a Program change, SW6-10 a CC with the bank in it."""
             e = window.ProgramChangeEvent(channel=15, value=10 * bank + sw - 1) if sw < 6 else window.ControlChangeEvent(channel=15, param=96 + sw, value=bank)
             c.client.event_output(e, port=c.port)
             c.client.drain_output()

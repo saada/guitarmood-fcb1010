@@ -1,6 +1,6 @@
 # live_levels: golden inputs and answers
 
-`cases.json` is what `live_levels.py` answers today. A port is right when it gives the same answers.
+`cases.json` is what the Python answered on the day it went (commit 137b513).
 The file is UTF-8 JSON, one case a line. Every tab in it is made up.
 
 Times are seconds and floats are IEEE 754 doubles, written with the fewest digits that read back as the

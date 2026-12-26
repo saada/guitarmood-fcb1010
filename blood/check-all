@@ -3,7 +3,7 @@
 # Ends with 1 if anything failed, and says what. `-v` also prints what each failure said.
 #
 # A golden comparison is a program that reads the answers kept in a file and compares this code's. The files were written by the
-# Python and the Rust this replaced (the tag old-python has their makers). Add a line below for a new one: name, entry, arguments.
+# Python and the Rust this replaced (commit 137b513 has their makers). Add a line below for a new one: name, entry, arguments.
 # @ is a scratch folder of its own. sh:FILE is a script instead, given that folder.
 # Not here, because they need a display, a Python package or minutes: ELSEWHERE below says what to run.
 set -u
@@ -15,7 +15,6 @@ GOLDEN="
 live_levels|live_levels.golden.main|golden/live_levels/cases.json
 applogic|applogic.golden.main|golden/applogic
 pedal|pedal.golden.main|pedal/golden/cases.json
-pedal|sh:pedal/golden/board_csv.sh|@
 pedal|pedal.golden_files.main|pedal/golden/files.json @
 pedal|pedal.golden_session.main|pedal/golden/session.json
 pedal|pedal.golden_rig.main|pedal/golden/rig.json @
@@ -49,7 +48,7 @@ dsp|the pitch shift in rigd itself: rigd/check
 rigd|a week of evenings in minutes, clicks, xruns and memory, on an audio server of its own: rigd/check
 learning|its player with mpv itself, on a graph of its own: learning/play/check.sh; and learning/bench
 screens|pictures: tools/compare in its own folder
-app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; a fresh laptop set up by bootstrap.sh, stand-ins only: golden/app/bootstrap.py; the way back to the old programs: golden/app/evenings.py
+app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; a fresh laptop set up by bootstrap.sh, stand-ins only: golden/app/bootstrap.py
 playing|a whole song and the mini-games in the real window: golden/app/gig.py and golden/app/games.py; its road and judge are applogics and learnings, checked there
 practice|a Section played, scored and changed in the real window: golden/app/learn.py; its player and plan are learnings, checked there
 songwork|the library, tabs and Studio in the real window: golden/songwork/see.py
