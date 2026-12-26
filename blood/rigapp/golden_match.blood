@@ -1,0 +1,200 @@
+/// Runs golden/rigapp/match.json (its make_match.py) through match.blood and prints every mismatch.
+///
+///     cd blood && blood run --release rigapp.golden_match.main -- golden/rigapp/match.json
+///
+/// Set before the first run: samples, counts, notes and words must be equal, and a pitch must be within a millionth of a
+/// hertz. The Python rounds every other number to 1 or 2 decimals. The two transforms (numpy's and ours) differ in their last
+/// bits, so a number that sits between two steps may land on the other one: one step (0.01, or 0.1 where the Python keeps one
+/// decimal) passes and is counted, a larger difference fails. Words that quote such a number must still be equal.
+namespace rigapp.golden_match
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0, numbers: u64 = 0, stepped: u64 = 0 }
+
+fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if ok { return }
+    t.wrong += 1
+    if t.wrong <= 14 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+@derive(std.Json)
+struct Pluck { at: f64, midi: i64, amp: f64, decay: f64, dull: f64, stiff: f64 }
+
+@derive(std.Json)
+struct Take { seconds: f64, hiss: f64, seed: u64, plucks: Vec<Pluck> }
+
+@derive(std.Json)
+struct TakeCase { take: Take, sum: i64, @std.Json(rename: "print") fingerprint: std.json.Value }
+
+@derive(std.Json)
+struct CompareCase { new: u64, @std.Json(rename: "ref") against: Option<u64>, says: std.json.Value }
+
+@derive(std.Json)
+struct CalibrateCase { new: u64, same: Option<u64>, says: std.json.Value }
+
+@derive(std.Json)
+struct FrameCase { take: Take, hz: f64 }
+
+@derive(std.Json)
+struct GateCase { take: Take, says: std.json.Value }
+
+@derive(std.Json)
+struct NameCase { n: i64, name: str }
+
+@derive(std.Json)
+struct Cases {
+    takes: Vec<TakeCase>, @std.Json(rename: "ref") reference: std.json.Value, compared: Vec<CompareCase>, calibrated: Vec<CalibrateCase>
+    frames: Vec<FrameCase>, gates: Vec<GateCase>, names: Vec<NameCase>
+}
+
+fn play(t: Take) -> Vec<f64> {
+    let n = (t.seconds * 48000.0).to_u64()
+    let x = Vec.filled<f64>(n, 0.0)
+    for p in t.plucks {
+        let at = (p.at * 48000.0).to_u64()
+        let m = std.num.min(n - at, 72000)
+        let f0 = 440.0 * std.f64.pow(2.0, (p.midi.to_f64() - 69.0) / 12.0)
+        for k in 1..=12u64 {
+            let h = k.to_f64()
+            let f = f0 * h * (1.0 + p.stiff * h * h).sqrt()
+            let level = p.amp * std.f64.pow(h, -p.dull)
+            let fall = -p.decay * h.sqrt()
+            for i in 0..m {
+                let s = i.to_f64() / 48000.0
+                x[at + i] += level * std.f64.sin(6.283185307179586 * f * s) * std.f64.exp(fall * s)
+            }
+        }
+    }
+    let s = t.seed
+    for i in 0..n {
+        s = (s * 1664525 + 1013904223) & 0xFFFFFFFF
+        let v = x[i] + t.hiss * (s.to_f64() / 2147483648.0 - 1.0)
+        x[i] = std.f64.clamp((v * 32767.0 + 0.5).floor(), -32768.0, 32767.0) / 32768.0
+    }
+    x
+}
+
+fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.parse(std.json.encode(v))? }
+
+fn number(j: pedal.Json) -> Option<f64> { if j is .Null { .None } else { .Some(j.as_f64()) } }
+
+fn print_of(j: pedal.Json) -> rigapp.match_.Fingerprint {
+    let notes: Vec<rigapp.match_.Note> = []
+    for m in j.at("notes").members() {
+        let v = m.value.clone()
+        notes.push(rigapp.match_.Note {
+            name: m.key.clone(), midi: v.at("midi").as_f64().to_i64(), frames: v.at("frames").as_f64().to_u64(), attacks: v.at("attacks").as_f64().to_u64()
+            attack_db: number(v.at("attack_db")), h: [number(x) for x in v.at("h").items()], n: [x.as_f64().to_u64() for x in v.at("n").items()]
+        })
+    }
+    rigapp.match_.Fingerprint {
+        seconds: j.at("seconds").as_f64(), live_seconds: j.at("live_seconds").as_f64(), pitched_frames: j.at("pitched_frames").as_f64().to_u64()
+        register_frames: [x.as_f64().to_u64() for x in j.at("register_frames").items()], notes, ltas: [x.as_f64() for x in j.at("ltas").items()]
+        attacks: j.at("attacks").as_f64().to_u64(), attack_db: number(j.at("attack_db")), attack_spread_db: number(j.at("attack_spread_db"))
+        loud_db: j.at("loud_db").as_f64(), peak_dbfs: j.at("peak_dbfs").as_f64()
+    }
+}
+
+/// Equal, or one step of `step` apart.
+fn near(mut t: Tally, a: Option<f64>, b: Option<f64>, step: f64) -> bool {
+    if a is .Some(x) && b is .Some(y) {
+        t.numbers += 1
+        if x == y { return true }
+        t.stepped += 1
+        return (x - y).abs() < step * 1.001
+    }
+    a.is_none() && b.is_none()
+}
+
+fn all_near(mut t: Tally, a: Vec<Option<f64>>, b: Vec<Option<f64>>, step: f64) -> bool {
+    let same = a.len() == b.len()
+    for i in 0..std.num.min(a.len(), b.len()) { if !near(mut t, a[i], b[i], step) { same = false } }
+    same
+}
+
+fn numbers(j: pedal.Json) -> Vec<Option<f64>> { [number(x) for x in j.items()] }
+
+fn texts(j: pedal.Json) -> Vec<str> { [x.as_text() for x in j.items()] }
+
+fn same_match(mut t: Tally, m: pedal.Match, w: pedal.Json) -> bool {
+    let gains: Vec<Option<f64>> = [.Some(g) for g in m.eq_db]
+    let level = near(mut t, .Some(m.gain_db), number(w.at("gain_db")), 0.1)
+    all_near(mut t, gains, numbers(w.at("eq_db")), 0.1) && level
+}
+
+fn takes(c: Cases, mut t: Tally) -> Vec<rigapp.match_.Fingerprint> needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let wanted: Vec<rigapp.match_.Fingerprint> = []
+    for i in 0..c.takes.len() {
+        let x = play(c.takes[i].take)
+        let sum = 0i64
+        for v in x { sum += (v * 32768.0).to_i64() }
+        check(mut t, sum == c.takes[i].sum, "take $i: other samples")?
+        let got = rigapp.match_.fingerprint(x)
+        let want = print_of(json_of(c.takes[i].fingerprint)?)
+        check(mut t, got.seconds == want.seconds && got.live_seconds == want.live_seconds && got.pitched_frames == want.pitched_frames && got.register_frames == want.register_frames
+            && got.attacks == want.attacks, "take $i: ${got.live_seconds} s, ${got.pitched_frames} pitched, ${got.attacks} attacks, not ${want.live_seconds}, ${want.pitched_frames}, ${want.attacks}")?
+        let a: Vec<Option<f64>> = [.Some(v) for v in got.ltas]
+        let b: Vec<Option<f64>> = [.Some(v) for v in want.ltas]
+        check(mut t, all_near(mut t, a, b, 0.01), "take $i: spectrum")?
+        let more: Vec<Option<f64>> = [got.attack_db, got.attack_spread_db, .Some(got.loud_db), .Some(got.peak_dbfs)]
+        check(mut t, all_near(mut t, more, [want.attack_db, want.attack_spread_db, .Some(want.loud_db), .Some(want.peak_dbfs)], 0.01), "take $i: levels")?
+        check(mut t, got.notes.len() == want.notes.len(), "take $i: ${got.notes.len()} notes, not ${want.notes.len()}")?
+        for n in 0..std.num.min(got.notes.len(), want.notes.len()) {
+            let g = got.notes[n].clone()
+            let w = want.notes[n].clone()
+            check(mut t, g.name == w.name && g.midi == w.midi && g.frames == w.frames && g.attacks == w.attacks && g.n == w.n, "take $i, ${w.name}: counts")?
+            check(mut t, all_near(mut t, g.h, w.h, 0.01) && near(mut t, g.attack_db, w.attack_db, 0.01), "take $i, ${w.name}: levels")?
+        }
+        wanted.push(want)
+    }
+    wanted
+}
+
+fn same_compared(mut t: Tally, g: rigapp.match_.Compared, w: pedal.Json) -> bool {
+    let plays = same_match(mut t, g.match_, w.at("match"))
+    let bands = all_near(mut t, g.measured_db, numbers(w.at("measured_db")), 0.01)
+    let more: Vec<Option<f64>> = [g.residual_db, .Some(g.level_db), .Some(g.eq_level_db)]
+    all_near(mut t, more, [number(w.at("residual_db")), number(w.at("level_db")), number(w.at("eq_level_db"))], 0.01) && plays && bands
+        && g.notes_shared == texts(w.at("notes_shared")) && g.note_pairs.to_f64() == w.at("note_pairs").as_f64() && g.level_notes.to_f64() == w.at("level_notes").as_f64()
+        && w.at("quality").is_text(g.quality) && g.warnings == texts(w.at("warnings"))
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands } {
+    let c = std.json.decode<Cases>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    let prints = takes(c, mut t)?
+    let shipped = print_of(json_of(c.reference)?)
+    for i in 0..c.compared.len() {
+        let x = c.compared[i].clone()
+        let got = rigapp.match_.compare(prints[x.new], if x.against is .Some(j) { prints[j].clone() } else { shipped.clone() })?
+        check(mut t, same_compared(mut t, got, json_of(x.says)?), "comparison $i: ${std.text.join(got.warnings, "; ")} not ${std.text.join(texts(json_of(x.says)?.at("warnings")), "; ")}")?
+    }
+    for i in 0..c.calibrated.len() {
+        let x = c.calibrated[i].clone()
+        let w = json_of(x.says)?
+        let got = rigapp.match_.calibrate(prints[x.new], shipped, if x.same is .Some(j) { .Some(prints[j].clone()) } else { .None })?
+        let same = same_match(mut t, got.match_, w.at("matches").at("level")) && got.warnings == texts(w.at("warnings")) && w.at("quality").is_text(got.quality)
+        if got.tone is .Some(tone) {
+            let own = w.at("matches").at("tone")
+            if tone.match_ is .Some(m) { same = same && same_match(mut t, m, own) } else { same = same && own.is_null() }
+            same = same && w.at("tone").at("quality").is_text(tone.compared.quality)
+        } else { same = same && w.at("tone").is_null() }
+        check(mut t, same, "calibration $i: ${std.text.join(got.warnings, "; ")}")?
+    }
+    let f = rigapp.spectrum.Fourier.new(16384)
+    for i in 0..c.frames.len() {
+        let x = play(c.frames[i].take)
+        let got = rigapp.spectrum.pitch(f, x[0..8192].to_vec(), 48000.0)
+        check(mut t, (got - c.frames[i].hz).abs() < 0.000001, "pitch $i: $got not ${c.frames[i].hz}")?
+    }
+    for i in 0..c.gates.len() {
+        let got = rigapp.match_.noise_gate(play(c.gates[i].take))
+        let w = json_of(c.gates[i].says)?
+        let a: Vec<Option<f64>> = if w.has("floor_db") { [.Some(got.floor_db), .Some(got.threshold_db), .Some(got.quiet_db), .Some(got.max_db)] } else { [] }
+        let b: Vec<Option<f64>> = if w.has("floor_db") { [number(w.at("floor_db")), number(w.at("threshold_db")), number(w.at("quiet_db")), number(w.at("max_db"))] } else { [] }
+        check(mut t, all_near(mut t, a, b, 0.1) && got.seconds == w.at("seconds").as_f64() && w.at("warning").is_text(got.warning), "gate $i: ${got.warning} not ${w.at("warning").as_text()}")?
+    }
+    for n in c.names { check(mut t, rigapp.match_.note_name(n.n) == n.name, "note name")? }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; ${t.stepped} of ${t.numbers} rounded numbers one step off\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

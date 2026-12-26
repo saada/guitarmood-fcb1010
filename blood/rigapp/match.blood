@@ -1,0 +1,578 @@
+/// A take of a guitar against the reference guitar the rig is voiced for (`guitar_match.py`, D37): the take's fingerprint,
+/// the match that makes the guitar reach the rig like the reference, and the Guitar Gate's threshold (D45).
+namespace rigapp.match_
+
+const RATE: f64 = 48000.0
+const FRAME: u64 = 8192
+const HOP: u64 = 2048
+const HARMONIC_MAX_HZ: f64 = 9000.0
+const BAND_COUNT: u64 = 21
+const REGISTERS: [f64; 6] = [55.0, 98.0, 165.0, 277.0, 466.0, 1100.0]
+const MAX_HARMONICS: f64 = 40.0
+const FLOOR_DB: f64 = 45.0
+const MIN_FRAMES: u64 = 3
+const GATE_DB: f64 = -55.0
+const ATTACK_WINDOW: u64 = 480
+const EQ_LIMIT: f64 = 6.0
+const GAIN_LIMIT: f64 = 18.0
+const TINY: f64 = 0.00000000000000000001
+const SMALL: f64 = 0.000000000001
+
+/// A note's harmonics in dB under its frame, none where too few frames say, and how many frames said it.
+@derive(Eq)
+pub struct Note { pub name: str, pub midi: i64, pub frames: u64, pub attacks: u64, pub attack_db: Option<f64>, pub h: Vec<Option<f64>>, pub n: Vec<u64> }
+
+@derive(Eq)
+pub struct Fingerprint {
+    pub seconds: f64
+    pub live_seconds: f64
+    pub pitched_frames: u64
+    pub register_frames: Vec<u64>
+    pub notes: Vec<Note>
+    pub ltas: Vec<f64>
+    pub attacks: u64
+    pub attack_db: Option<f64>
+    pub attack_spread_db: Option<f64>
+    pub loud_db: f64
+    pub peak_dbfs: f64
+    /// The guitar it's of, when its file says so.
+    pub guitar: str = "jp70"
+}
+
+priv fn db10(x: f64) -> f64 { 10.0 * std.f64.log10(x) }
+
+/// The third-octave bands' centers, 80 Hz to 8 kHz.
+priv fn centers() -> Vec<f64> { [80.0 * std.f64.pow(2.0, i.to_f64() / 3.0) for i in 0..BAND_COUNT] }
+
+priv fn edges() -> Vec<f64> {
+    let out: Vec<f64> = [c * std.f64.pow(2.0, -1.0 / 6.0) for c in centers()]
+    out.push(centers()[BAND_COUNT - 1] * std.f64.pow(2.0, 1.0 / 6.0))
+    out
+}
+
+/// The band a frequency is in, none outside all of them.
+priv fn band_of(edges: Vec<f64>, hz: f64) -> Option<u64> {
+    let n = 0u64
+    for e in edges { if e < hz { n += 1 } }
+    if n == 0 || n > BAND_COUNT { .None } else { .Some(n - 1) }
+}
+
+pub fn midi(hz: f64) -> i64 { (69.0 + 12.0 * std.f64.log2(hz / 440.0)).round_ties_even().to_i64() }
+
+pub fn note_name(n: i64) -> str {
+    let names: Vec<str> = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    "${names[n.rem_floor(12).to_u64()]}${n.div_floor(12) - 1}"
+}
+
+priv struct Attack { db: f64, at: f64 }
+
+/// Each picked note: a rise of 9 dB within 60 ms, at its loudest 10 ms.
+priv fn attacks(x: Vec<f64>) -> Vec<Attack> {
+    let hop = ATTACK_WINDOW / 2
+    let out: Vec<Attack> = []
+    if x.len() / hop < 11 { return out }
+    let n = x.len() / hop - 1
+    let env: Vec<f64> = []
+    for i in 0..n {
+        let sum = 0.0
+        for k in i * hop..i * hop + ATTACK_WINDOW { sum += x[k] * x[k] }
+        env.push(db10(sum / ATTACK_WINDOW.to_f64() + SMALL))
+    }
+    let last: Option<u64> = .None
+    for i in 12..std.num.max(12, n - 8) {
+        let v = env[i]
+        if v < GATE_DB + 15.0 { continue }
+        if last is .Some(l) { if i - l < 12 { continue } }
+        let low = v
+        for k in i - 12..i { low = if k == i - 12 { env[k] } else { std.f64.min(low, env[k]) } }
+        let top = v
+        for k in i - 8..i + 9 { top = std.f64.max(top, env[k]) }
+        if v - low >= 9.0 && v >= top {
+            out.push(Attack { db: v, at: ((i * hop).to_f64() + ATTACK_WINDOW.to_f64() / 2.0) / RATE })
+            last = .Some(i)
+        }
+    }
+    out
+}
+
+/// The harmonics' levels in dB. A stiff string's high ones run sharp, so each is looked for where the last two point.
+priv fn harmonics(mag: Vec<f64>, f0: f64, df: f64) -> Vec<Option<f64>> {
+    let count = std.f64.min(MAX_HARMONICS, (HARMONIC_MAX_HZ / f0).floor()).to_u64()
+    let out: Vec<Option<f64>> = []
+    let half = std.num.max(1, (0.25 * f0 / df).to_i64())
+    let prev = 0.0
+    let step = f0
+    for k in 1..=count {
+        let guess = prev + step
+        let c = (guess / df).round_ties_even().to_i64()
+        let a = std.num.max(c - half, 1)
+        let b = std.num.min(c + half + 1, mag.len().to_i64())
+        if guess > HARMONIC_MAX_HZ || a >= b { break }
+        let near = mag[a.to_u64()..b.to_u64()].to_vec()
+        let j = a.to_u64()
+        for i in a.to_u64()..b.to_u64() { if mag[i] > mag[j] { j = i } }
+        out.push(.Some(20.0 * std.f64.log10(mag[j] + TINY)))
+        let found = j.to_f64() * df
+        if j + 1 < mag.len() {
+            let (y0, y1, y2) = (mag[j - 1], mag[j], mag[j + 1])
+            let den = y0 - 2.0 * y1 + y2
+            found = (j.to_f64() + if den != 0.0 { 0.5 * (y0 - y2) / den } else { 0.0 }) * df
+        }
+        if mag[j] > 4.0 * rigapp.spectrum.median(near) {
+            if k >= 2 { step = std.f64.min(std.f64.max(found - prev, 0.98 * f0), 1.15 * f0) }
+            prev = found
+        } else { prev = guess }
+    }
+    while out.len() < count { out.push(.None) }
+    out
+}
+
+priv struct Pitched { frame: u64, midi: i64, h: Vec<Option<f64>> }
+
+priv fn round2_of(x: f64) -> f64 { applogic.num.round_to(x, 2) }
+priv fn round1_of(x: f64) -> f64 { applogic.num.round_to(x, 1) }
+
+/// The fingerprint of a mono take at 48 kHz.
+pub fn fingerprint(x: Vec<f64>) -> Fingerprint {
+    let padded = x.clone()
+    while padded.len() < FRAME { padded.push(0.0) }
+    let count = 1 + (padded.len() - FRAME) / HOP
+    let window: Vec<f64> = [0.5 - 0.5 * std.f64.cos(6.283185307179586 * i.to_f64() / (FRAME - 1).to_f64()) for i in 0..FRAME]
+    let rms: Vec<f64> = []
+    for i in 0..count {
+        let sum = 0.0
+        for k in i * HOP..i * HOP + FRAME { sum += padded[k] * padded[k] }
+        rms.push(db10(sum / FRAME.to_f64() + TINY))
+    }
+    let least = std.f64.max(GATE_DB, rigapp.spectrum.percentile(rms, 95.0) - 35.0)
+    let short = rigapp.spectrum.Fourier.new(FRAME)
+    let long = rigapp.spectrum.Fourier.new(2 * FRAME)
+    let df = RATE / FRAME.to_f64()
+    let bins = FRAME / 2 + 1
+    let power = Vec.filled<f64>(bins, 0.0)
+    let f0: Vec<f64> = []
+    let pitched: Vec<Pitched> = []
+    let live = 0u64
+    for i in 0..count {
+        if !(rms[i] > least) {
+            f0.push(0.0)
+            continue
+        }
+        live += 1
+        let frame = padded[i * HOP..i * HOP + FRAME].to_vec()
+        let hz = rigapp.spectrum.pitch(long, frame, RATE)
+        f0.push(hz)
+        let re: Vec<f64> = [frame[k] * window[k] for k in 0..FRAME]
+        let im = Vec.filled<f64>(FRAME, 0.0)
+        short.forward(mut re, mut im)
+        let mag: Vec<f64> = []
+        let all = 0.0
+        for k in 0..bins {
+            let p = re[k] * re[k] + im[k] * im[k]
+            power[k] += p
+            all += p
+            mag.push(p.sqrt())
+        }
+        if hz > 0.0 {
+            let level = db10(all + TINY)
+            let rows: Vec<Option<f64>> = []
+            for v in harmonics(mag, hz, df) { rows.push(if v is .Some(d) { .Some(d - level) } else { .None }) }
+            pitched.push(Pitched { frame: i, midi: midi(hz), h: move rows })
+        }
+    }
+    let hits = attacks(x)
+    let started: Vec<(i64, f64)> = [] // the note each attack starts: the pitch 40 to 200 ms after its peak
+    for a in hits {
+        let from = ((a.at + 0.04) * RATE / HOP.to_f64()).to_u64()
+        let to = ((a.at + 0.2) * RATE / HOP.to_f64()).to_u64()
+        let heard: Vec<f64> = []
+        for j in from..to + 1 { if j < f0.len() { if f0[j] > 0.0 { heard.push(f0[j]) } } }
+        if !heard.is_empty() { started.push((midi(rigapp.spectrum.median(heard)), a.db)) }
+    }
+    let numbers: Vec<i64> = []
+    for p in pitched { if !numbers.contains(p.midi) { numbers.push(p.midi) } }
+    numbers.sort()
+    let notes: Vec<Note> = []
+    for n in numbers { notes.push(note_of(n, pitched, started)) }
+    let all_db: Vec<f64> = [a.db for a in hits]
+    let loud: Vec<f64> = [v for v in rms if v > least]
+    let peak = 0.0
+    for v in x { peak = std.f64.max(peak, v.abs()) }
+    let registers: Vec<u64> = []
+    for r in 0..5u64 { registers.push([v for v in f0 if v >= REGISTERS[r] && v < REGISTERS[r + 1]].len()) }
+    Fingerprint {
+        seconds: round1_of(x.len().to_f64() / RATE), live_seconds: round1_of((live * HOP).to_f64() / RATE), pitched_frames: pitched.len(),
+        register_frames: move registers, notes: move notes, ltas: spectrum_db(power, live, df), attacks: hits.len(),
+        attack_db: if all_db.is_empty() { .None } else { .Some(round2_of(rigapp.spectrum.median(all_db))) },
+        attack_spread_db: if all_db.len() > 3 { .Some(round2_of(rigapp.spectrum.percentile(all_db, 75.0) - rigapp.spectrum.percentile(all_db, 25.0))) } else { .None },
+        loud_db: round2_of(if loud.is_empty() { GATE_DB } else { rigapp.spectrum.percentile(loud, 95.0) }), peak_dbfs: round2_of(20.0 * std.f64.log10(peak + SMALL)),
+    }
+}
+
+priv fn note_of(n: i64, pitched: Vec<Pitched>, started: Vec<(i64, f64)>) -> Note {
+    let width = 0u64
+    let frames = 0u64
+    for p in pitched { if p.midi == n {
+        width = std.num.max(width, p.h.len())
+        frames += 1
+    } }
+    let middles: Vec<Option<f64>> = []
+    let counts: Vec<u64> = []
+    let top = -std.f64.INFINITY
+    for k in 0..width {
+        let seen: Vec<f64> = []
+        for p in pitched { if p.midi == n && k < p.h.len() { if p.h[k] is .Some(v) { seen.push(v) } } }
+        counts.push(seen.len())
+        middles.push(if seen.is_empty() { .None } else { .Some(rigapp.spectrum.median(seen)) })
+        if !seen.is_empty() { top = std.f64.max(top, rigapp.spectrum.median(seen)) }
+    }
+    let h: Vec<Option<f64>> = []
+    for k in 0..width {
+        let kept: Option<f64> = .None
+        if middles[k] is .Some(v) { if !(v < top - FLOOR_DB) { kept = .Some(round2_of(v)) } }
+        if kept.is_none() { counts[k] = 0 }
+        h.push(if counts[k] < 2 { .None } else { kept })
+    }
+    let hits: Vec<f64> = [s.1 for s in started if s.0 == n]
+    Note { name: note_name(n), midi: n, frames, attacks: hits.len(), attack_db: if hits.is_empty() { .None } else { .Some(round2_of(rigapp.spectrum.median(hits))) }, h, n: counts }
+}
+
+/// The take's long-term spectrum by band, against its 200 Hz to 4 kHz.
+priv fn spectrum_db(power: Vec<f64>, live: u64, df: f64) -> Vec<f64> {
+    let e = edges()
+    let sums = Vec.filled<f64>(BAND_COUNT, 0.0)
+    let counts = Vec.filled<u64>(BAND_COUNT, 0)
+    for k in 0..power.len() {
+        if band_of(e, k.to_f64() * df) is .Some(b) {
+            sums[b] += power[k] / std.num.max(live, 1).to_f64()
+            counts[b] += 1
+        }
+    }
+    let ltas: Vec<f64> = [db10(sums[b] / counts[b].to_f64() + TINY) for b in 0..BAND_COUNT]
+    let c = centers()
+    let mid: Vec<f64> = [ltas[b] for b in 0..BAND_COUNT if c[b] >= 200.0 && c[b] <= 4000.0]
+    let sum = 0.0
+    for v in mid { sum += v }
+    [round2_of(v - sum / mid.len().to_f64()) for v in ltas]
+}
+
+@derive(Copy)
+priv enum Shape { Low, Bell, High }
+
+@derive(Copy)
+priv struct Band { shape: Shape, hz: f64, q: f64 }
+
+/// The Guitar Match stage's six bands.
+priv const BANDS: [Band; 6] = [
+    Band { shape: .Low, hz: 100.0, q: 0.71 }, Band { shape: .Bell, hz: 250.0, q: 1.0 }, Band { shape: .Bell, hz: 650.0, q: 1.0 },
+    Band { shape: .Bell, hz: 1600.0, q: 1.0 }, Band { shape: .Bell, hz: 3500.0, q: 1.4 }, Band { shape: .High, hz: 8000.0, q: 0.71 },
+]
+
+/// A band's gain in dB at `hz` when it is set to `gain`.
+priv fn band_db(band: Band, gain: f64, hz: f64) -> f64 {
+    let a = std.f64.pow(10.0, gain / 40.0)
+    let w = 6.283185307179586 * band.hz / RATE
+    let (c, s) = (std.f64.cos(w), std.f64.sin(w))
+    let alpha = s / (2.0 * band.q)
+    let k = 2.0 * a.sqrt() * alpha
+    let (b0, b1, b2, a0, a1, a2) = match band.shape {
+        .Bell => (1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a),
+        .Low => (a * (a + 1.0 - (a - 1.0) * c + k), 2.0 * a * (a - 1.0 - (a + 1.0) * c), a * (a + 1.0 - (a - 1.0) * c - k),
+            a + 1.0 + (a - 1.0) * c + k, -2.0 * (a - 1.0 + (a + 1.0) * c), a + 1.0 + (a - 1.0) * c - k),
+        .High => (a * (a + 1.0 + (a - 1.0) * c + k), -2.0 * a * (a - 1.0 + (a + 1.0) * c), a * (a + 1.0 + (a - 1.0) * c - k),
+            a + 1.0 - (a - 1.0) * c + k, 2.0 * (a - 1.0 - (a + 1.0) * c), a + 1.0 - (a - 1.0) * c - k),
+    }
+    let t = 6.283185307179586 * hz / RATE
+    let (x1, y1, x2, y2) = (std.f64.cos(t), -std.f64.sin(t), std.f64.cos(2.0 * t), -std.f64.sin(2.0 * t))
+    let (nr, ni) = (b0 + b1 * x1 + b2 * x2, b1 * y1 + b2 * y2)
+    let (dr, di) = (a0 + a1 * x1 + a2 * x2, a1 * y1 + a2 * y2)
+    10.0 * std.f64.log10((nr * nr + ni * ni) / (dr * dr + di * di))
+}
+
+/// How much the EQ lifts a guitar with this spectrum.
+priv fn eq_level(ltas: Vec<f64>, eq: Vec<f64>) -> f64 {
+    let c = centers()
+    let (all, lifted) = (0.0f64, 0.0f64)
+    for i in 0..ltas.len() {
+        let p = std.f64.pow(10.0, ltas[i] / 10.0)
+        let db = 0.0
+        for b in 0..6u64 { if eq[b] != 0.0 { db += band_db(BANDS[b], eq[b], c[i]) } }
+        all += p
+        lifted += p * std.f64.pow(10.0, db / 10.0)
+    }
+    db10(lifted / all)
+}
+
+/// A harmonic both guitars have: which note pair, its frequency, how much louder the new guitar's is, and its weight.
+@derive(Copy)
+priv struct Pair { group: u64, hz: f64, db: f64, weight: f64 }
+
+priv fn pairs(new: Fingerprint, ref_: Fingerprint) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    let group = 0u64
+    for v in new.notes {
+        if v.frames < MIN_FRAMES { continue }
+        for off in [0i64, -1, 1] {
+            let found: Option<u64> = .None
+            for i in 0..ref_.notes.len() { if ref_.notes[i].midi == v.midi + off && ref_.notes[i].frames >= MIN_FRAMES { found = .Some(i) } }
+            let .Some(at) = found else { continue }
+            let f0 = 440.0 * std.f64.pow(2.0, (v.midi.to_f64() + off.to_f64() / 2.0 - 69.0) / 12.0)
+            let rows: Vec<Pair> = []
+            let r = ref_.notes[at].clone()
+            for k in 0..std.num.min(v.h.len(), r.h.len()) {
+                if v.h[k] is .Some(a) { if r.h[k] is .Some(b) {
+                    let hz = (k + 1).to_f64() * f0
+                    let side = if hz < 70.0 || hz > 7000.0 { 0.5 } else { 1.0 }
+                    rows.push(Pair { group, hz, db: a - b, weight: (if off == 0 { 1.0 } else { 0.5 }) * side * std.num.min(v.n[k], r.n[k]).to_f64().sqrt() })
+                } }
+            }
+            if rows.len() >= 4 {
+                out.append_copy(rows)
+                group += 1
+            }
+            if off == 0 && !rows.is_empty() { break }
+        }
+    }
+    out
+}
+
+/// Solves the symmetric system `a` x = `b`.
+priv fn solve(move a: Vec<Vec<f64>>, move b: Vec<f64>) -> Vec<f64> {
+    let n = b.len()
+    for c in 0..n {
+        let best = c
+        for r in c..n { if a[r][c].abs() > a[best][c].abs() { best = r } }
+        if best != c {
+            let row = a[best].clone()
+            a[best] = a[c].clone()
+            a[c] = row
+            let v = b[best]
+            b[best] = b[c]
+            b[c] = v
+        }
+        for r in c + 1..n {
+            let m = a[r][c] / a[c][c]
+            for k in c..n { a[r][k] = a[r][k] - m * a[c][k] }
+            b[r] = b[r] - m * b[c]
+        }
+    }
+    let x = Vec.filled<f64>(n, 0.0)
+    for i in 0..n {
+        let r = n - 1 - i
+        let v = b[r]
+        for k in r + 1..n { v -= a[r][k] * x[k] }
+        x[r] = v / a[r][r]
+    }
+    x
+}
+
+priv struct Fit { gains: Vec<f64>, residual: f64, db: Vec<f64> }
+
+/// The six gains, and a level per note pair, that best explain the differences. A gain past the stage's reach is held
+/// there and the others are fitted again.
+priv fn fit(rows: Vec<Pair>, groups: u64) -> Fit {
+    let basis: Vec<Vec<f64>> = [[band_db(BANDS[b], 3.0, r.hz) / 3.0 for b in 0..6u64] for r in rows]
+    let db: Vec<f64> = [r.db for r in rows]
+    for g in 0..groups {
+        let (sum, mean) = (0.0f64, 0.0f64)
+        let means = Vec.filled<f64>(6, 0.0)
+        for r in rows { if r.group == g { sum += r.weight } }
+        for i in 0..rows.len() { if rows[i].group == g {
+            mean += rows[i].weight / sum * rows[i].db
+            for b in 0..6u64 { means[b] += rows[i].weight / sum * basis[i][b] }
+        } }
+        for i in 0..rows.len() { if rows[i].group == g {
+            db[i] -= mean
+            for b in 0..6u64 { basis[i][b] = basis[i][b] - means[b] }
+        } }
+    }
+    let gains = Vec.filled<f64>(6, 0.0)
+    let free: Vec<u64> = [0, 1, 2, 3, 4, 5]
+    while !free.is_empty() {
+        let n = free.len()
+        let a: Vec<Vec<f64>> = [Vec.filled<f64>(n, 0.0) for _ in 0..n]
+        let y = Vec.filled<f64>(n, 0.0)
+        for i in 0..rows.len() {
+            let rest = db[i]
+            for b in 0..6u64 { if !free.contains(b) { rest -= basis[i][b] * gains[b] } }
+            for p in 0..n {
+                y[p] += rows[i].weight * basis[i][free[p]] * rest
+                for q in 0..n { a[p][q] = a[p][q] + rows[i].weight * basis[i][free[p]] * basis[i][free[q]] }
+            }
+        }
+        for p in 0..n { a[p][p] = a[p][p] + 1.0 }
+        let x = solve(move a, move y)
+        let worst: Option<u64> = .None
+        for p in 0..n {
+            gains[free[p]] = x[p]
+            if x[p].abs() > EQ_LIMIT { if worst is .Some(w) { if x[p].abs() > x[w].abs() { worst = .Some(p) } } else { worst = .Some(p) } }
+        }
+        let .Some(w) = worst else { break }
+        let held = free[w]
+        gains[held] = if x[w] < 0.0 { -EQ_LIMIT } else { EQ_LIMIT }
+        free = [b for b in free if b != held]
+    }
+    let (sum, squares) = (0.0f64, 0.0f64)
+    for i in 0..rows.len() {
+        let rest = db[i]
+        for b in 0..6u64 { rest -= basis[i][b] * gains[b] }
+        sum += rows[i].weight
+        squares += rows[i].weight * rest * rest
+    }
+    Fit { gains, residual: (squares / sum).sqrt(), db }
+}
+
+/// How much harder the new guitar hits, from the notes picked on both, or on neighbors one or two semitones away at a
+/// lower weight. None with fewer than two such notes.
+pub fn note_level(new: Fingerprint, ref_: Fingerprint) -> (Option<f64>, u64) {
+    let diffs: Vec<(f64, f64)> = []
+    let paired = 0u64
+    for v in new.notes {
+        let .Some(mine) = v.attack_db else { continue }
+        if v.attacks < 2 { continue }
+        for far in 0..3i64 {
+            let any = false
+            for r in ref_.notes {
+                let .Some(theirs) = r.attack_db else { continue }
+                if r.attacks < 2 || (r.midi - v.midi).abs() != far { continue }
+                diffs.push((mine - theirs, (if far == 0 { 1.0 } else if far == 1 { 0.5 } else { 0.25 }) * std.num.min(v.attacks, r.attacks).to_f64()))
+                any = true
+            }
+            if any {
+                paired += 1
+                break
+            }
+        }
+    }
+    if paired < 2 { return (.None, paired) }
+    diffs.sort_by({ a, b => applogic.num.by_value(a.0, b.0) })
+    let all = 0.0
+    for d in diffs { all += d.1 }
+    let sum = 0.0
+    for d in diffs {
+        sum += d.1
+        if sum >= all / 2.0 { return (.Some(d.0), paired) }
+    }
+    (.None, paired)
+}
+
+pub struct Compared {
+    pub match_: pedal.Match
+    pub measured_db: Vec<Option<f64>>
+    pub residual_db: Option<f64>
+    pub notes_shared: Vec<str>
+    pub note_pairs: u64
+    pub level_db: f64
+    pub level_notes: u64
+    pub eq_level_db: f64
+    pub quality: str
+    pub warnings: Vec<str>
+}
+
+/// The match that makes `new` reach the rig like `ref_`, and how sure it is.
+pub fn compare(new: Fingerprint, ref_: Fingerprint) -> Compared fails { pedal.BadBands } {
+    let rows = pairs(new, ref_)
+    let groups = if rows.is_empty() { 0 } else { rows[rows.len() - 1].group + 1 }
+    let warnings: Vec<str> = []
+    let eq = Vec.filled<f64>(6, 0.0)
+    let measured: Vec<Option<f64>> = [.None for _ in 0..BAND_COUNT]
+    let residual: Option<f64> = .None
+    if groups > 0 {
+        let f = fit(rows, groups)
+        for b in 0..6u64 { eq[b] = -f.gains[b] }
+        residual = .Some(round2_of(f.residual))
+        let e = edges()
+        for b in 0..BAND_COUNT {
+            let (sum, weight, n) = (0.0f64, 0.0f64, 0u64)
+            for i in 0..rows.len() { if band_of(e, rows[i].hz) == .Some(b) {
+                sum += f.db[i] * rows[i].weight
+                weight += rows[i].weight
+                n += 1
+            } }
+            if n >= 3 { measured[b] = .Some(round2_of(sum / weight)) }
+        }
+    } else { warnings.push("no note was played on both guitars: the tone is left flat, only the level is matched") }
+    let lift = eq_level(new.ltas, eq)
+    let (found, level_notes) = note_level(new, ref_)
+    let level = 0.0
+    if found is .Some(l) { level = l } else {
+        if new.attack_db is .Some(a) && ref_.attack_db is .Some(b) {
+            level = a - b
+            warnings.push("no note was picked on both guitars: the level compares all attacks, so it depends on what was played")
+        } else {
+            level = new.loud_db - ref_.loud_db
+            warnings.push("no picked notes found: level matched on the loudest frames instead")
+        }
+    }
+    let gain = -level - lift
+    if new.peak_dbfs > -1.0 { warnings.push("the input clipped (${applogic.num.one_decimal(new.peak_dbfs, true)} dBFS): turn the interface's gain down and calibrate again") }
+    if new.live_seconds < 15.0 { warnings.push("only ${applogic.num.whole(new.live_seconds)} s of playing: 30 s or more is steadier") }
+    if gain.abs() > GAIN_LIMIT { warnings.push("the level is ${applogic.num.one_decimal(gain, true)} dB off, past the stage's ±18 dB: set the interface's gain") }
+    if eq.any({ g => g.abs() >= EQ_LIMIT - 0.000001 }) { warnings.push("a band sits at the ±6 dB cap: the guitar is further from the reference than the stage closes") }
+    let shared: Vec<str> = []
+    for v in new.notes { if v.frames >= MIN_FRAMES && ref_.notes.any({ r => r.name == v.name && r.frames >= MIN_FRAMES }) { shared.push(v.name.clone()) } }
+    let quality = if groups >= 6 { "good" } else if groups >= 3 { "fair" } else { "low" }
+    if quality != "good" { warnings.push("only $groups note(s) in common with the reference take: play open strings and a few frets on every string") }
+    Compared {
+        match_: pedal.clean_match(.Some(pedal.Match { gain_db: gain, eq_db: eq }))?, measured_db: measured, residual_db: residual, notes_shared: shared,
+        note_pairs: groups, level_db: round2_of(level), level_notes, eq_level_db: round2_of(lift), quality, warnings,
+    }
+}
+
+/// The stage's match with this EQ, for a guitar that hits `level_db` harder.
+priv fn match_for(new: Fingerprint, level_db: f64, eq: Vec<f64>) -> pedal.Match fails { pedal.BadBands } {
+    pedal.clean_match(.Some(pedal.Match { gain_db: -level_db - eq_level(new.ltas, eq), eq_db: eq.clone() }))?
+}
+
+/// The tone's match, trusted only from a take of the same phrase on the reference guitar.
+pub struct Tone { pub compared: Compared, pub match_: Option<pedal.Match> }
+
+pub struct Calibrated { pub level: Compared, pub quality: str, pub warnings: Vec<str>, pub match_: pedal.Match, pub tone: Option<Tone> }
+
+/// A guitar against the reference's shipped fingerprint, and against a take of the same phrase when there is one.
+pub fn calibrate(new: Fingerprint, ref_: Fingerprint, same_phrase: Option<Fingerprint>) -> Calibrated fails { pedal.BadBands } {
+    let level = compare(new, ref_)?
+    let warnings: Vec<str> = []
+    for w in level.warnings {
+        let about_tone = w.starts_with("a band sits") || w.starts_with("only ") || w.starts_with("no note was played on both")
+        if !about_tone || (w.starts_with("only ") && w.contains(" s of playing")) { warnings.push(w.clone()) }
+    }
+    let quality = if level.level_notes >= 4 { "good" } else if level.level_notes >= 2 { "fair" } else { "low" }
+    if quality == "low" { warnings.push("few notes in common with the reference: pick the open strings and play some low riffs too") }
+    let flat = match_for(new, level.level_db, Vec.filled<f64>(6, 0.0))?
+    let tone: Option<Tone> = .None
+    if same_phrase is .Some(p) {
+        let t = compare(new, p)?
+        let own: Option<pedal.Match> = .None
+        if t.note_pairs >= 3 { own = .Some(match_for(new, level.level_db, t.match_.eq_db)?) }
+        else { warnings.push("the tone reference shares too few notes with this take: play the same phrase on both") }
+        tone = .Some(Tone { compared: move t, match_: own })
+    }
+    Calibrated { level, quality, warnings, match_: flat, tone }
+}
+
+/// The Guitar Gate from a take with the strings muted. `warning` says why it can't be used.
+@derive(Eq)
+pub struct Noise { pub floor_db: f64 = 0.0, pub threshold_db: f64 = 0.0, pub quiet_db: f64 = 0.0, pub max_db: f64 = 0.0, pub seconds: f64, pub warning: str = "" }
+
+pub fn noise_gate(x: Vec<f64>) -> Noise {
+    let seconds = x.len().to_f64() / RATE
+    let db: Vec<f64> = []
+    for i in 0..x.len() / 2400 {
+        let sum = 0.0
+        for k in i * 2400..(i + 1) * 2400 { sum += x[k] * x[k] }
+        db.push(20.0 * std.f64.log10((sum / 2400.0).sqrt() + SMALL))
+    }
+    if db.is_empty() { return Noise { seconds: round1_of(seconds), warning: "no audio came in" } }
+    let quiet = rigapp.spectrum.percentile(db, 5.0)
+    let floor = rigapp.spectrum.percentile([v for v in db if v < quiet + 10.0], 90.0)
+    let top = rigapp.spectrum.percentile(db, 100.0)
+    let rang = [v for v in db if v > floor + 12.0].len().to_f64() / db.len().to_f64()
+    let warning = if seconds < 1.5 { "only ${applogic.num.one_decimal(seconds, false)} s: hold the strings quiet a little longer" }
+        else if rang > 0.1 { "a string rang (${applogic.num.whole(rang * 100.0)}% of the time, up to ${applogic.num.whole(top)} dBFS): rest your hand on the strings and measure again" }
+        else { "" }
+    Noise { floor_db: round1_of(floor), threshold_db: pedal.gate_for(floor), quiet_db: round1_of(quiet), max_db: round1_of(top), seconds: round1_of(seconds), warning }
+}
+
+/// What the screen shows of a mute-the-strings measurement that has heard `heard` samples: the seconds and the level.
+pub fn noise_progress(heard: u64, block: Vec<f64>) -> (f64, f64) { (round1_of(heard.to_f64() / RATE), round1_of(rigapp.calibrate.loudness(block).rms)) }
