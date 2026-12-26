@@ -210,6 +210,14 @@ priv fn window_with_phone() -> Screen needs { std.sys.Fs } fails { std.sys.IoErr
 
 priv fn by_phone(mut s: Screen, id: u64, action: str, arg: str) -> str { works_said(s.tell(.Phone, spoke("phone1", "ask $id {\"action\": \"$action\", \"arg\": \"$arg\"}"))) }
 
+test "Practice's words reach the phone without the file they name" {
+    assert without_file("Practice: no Section yet (/made/up/section.json)") == "Practice: no Section yet"
+    for x in ["Practice: Riff (slow)", "Practice stopped", "a (/b) c"] { assert without_file(x) == x }
+    let r = LearnRoom {}
+    let _ = r.tells(practice.Told { say: .Some("Practice: no Section yet (/made/up/section.json)") }, Here {})
+    assert r.said == "Practice: no Section yet"
+}
+
 test "a phone's press goes the way of the screen's button, with Takes, Film and Tone off the screen" {
     let s = provide { std.sys.Host } { window_with_phone()? }
     let fine = "phone/phone1 answer 1 {\"ok\":true,\"error\":\"\",\"v\":"

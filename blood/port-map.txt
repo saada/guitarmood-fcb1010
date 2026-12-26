@@ -25,7 +25,7 @@ practice_coach.py|learning/practice_state.blood learning/capture.blood learning/
 practice.py|learning/practice.blood learning/click.blood learning/panel.blood learning/player.blood learning/mpv.blood|golden/learning/check_play.py||
 progress.py|learning/progress.blood learning/pass_log.blood|golden/learning/make_progress.py||
 qc.py|filming/qc.blood filming/measure.blood filming/media.blood|golden/filming/make.py||reading the picture; running ffmpeg
-qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood app/rig_commands.blood app/helper.blood|golden/app/end_to_end.py golden/app/rig_commands.py golden/app/effects.py||`record` and `stop`, the audio links
+qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood app/rig_commands.blood app/helper.blood|golden/app/end_to_end.py golden/app/rig_commands.py golden/app/effects.py golden/app/helper.py||`record` and `stop`, the audio links
 quiet.py|quiet/quiet.blood quiet/cli/main.blood|golden/presets/bench.py||
 render.py|filming/render.blood filming/tab.blood filming/measure.blood filming/media.blood|golden/filming/make.py||running ffmpeg
 rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood app/pedal_midi.blood|pedal/golden/make.py golden/app/pedal_midi.py||
@@ -60,7 +60,7 @@ guitarmood/src/guitarmood/health.py|rigapp/health.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/highway.py|applogic/highway.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/highway_bridge.py|playing/road.blood applogic/highway.blood app/learn.blood|golden/app/gig.py||
 guitarmood/src/guitarmood/history_bridge.py|window/history.blood screens/pages/history.blood|golden/window/make_history.py||undoing a tone.csv edit and an installed tone
-guitarmood/src/guitarmood/install.py||||all of it
+guitarmood/src/guitarmood/install.py|shell/install.blood app/install.blood|golden/shell/make_shell.py golden/app/installed.py||
 guitarmood/src/guitarmood/live_bridge.py|learning/live_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/metronome_bridge.py|learning/metronome.blood|golden/learning/make_bridges.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/minigames.py|applogic/arcade.blood|golden/applogic/make.py||

@@ -40,13 +40,18 @@ straight to the rig, as the Python router does.
 | `arm` | SW6 pressed on screen in whammy mode |
 | `exp_a whammy` or `exp_a wah` | the guitar changed |
 | `preset_bank 3` | a preset picked on screen, in that bank |
-| `press 3 2` | a switch pressed on screen or on a phone: what the pedal's own press of bank 3, SW2 does, and its `event` |
 | `played pc 0 5;cc 0 81 127` | what a press on screen sent the rig (`pc CH PROGRAM`, `cc CH CC VALUE`, channels from 0) |
 | `games 1=JOB 3=JOB` or `games off` | the mini-games came on screen, or went. A job has no spaces |
 | `sound PC BANK SW PITCH NAME` | a Section's sound. `-` for what isn't given; the name may have spaces |
 | `volume RAW VALUE` | where EXP B (0-127) and its stage (0-16383) stand, from the router before this one: no jump at the next move |
+| `press BANK SW` | a switch clicked on the board: just what the pedal's own press does |
+| `send EVENTS` | messages for the rig as they are (`cc 11 41 77;cc 11 118 127`): a knob turned on the screen |
+| `begin` | the rig has just started, on its first song |
 | `tuner on` or `tuner off` | the rig is in its tuner already, or not: SW10 goes on from there |
 | `stop` | stop |
+
+A rig that crashed and is back is told all that played (`journal.blood`), once `--state FILE`, rigd's state file, names a new process;
+without that option, 1.5 s after its port is there.
 
 ### After a preset
 

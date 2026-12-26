@@ -107,7 +107,7 @@ class Desk:
         subprocess.run(["grim", str(SCRATCH / f"{name}.png")], env=self.env, check=True)
 
     def pixels(self, where):
-        return subprocess.run(["grim", "-t", "ppm", "-g", where, "-"], env=self.env, capture_output=True, check=True).stdout[15:]
+        return subprocess.run(["grim", "-t", "ppm", "-g", where, "-"], env=self.env, capture_output=True, check=True).stdout.split(b"\n", 3)[3]
 
     def __exit__(self, *_):
         self.mouse.stdin.close()
@@ -606,8 +606,10 @@ def phone(desk):
         ok("a phone's press is the pedal's: the rig gets it and the board shows it", said["ok"] and m.until("bank 2 | plays ", 3) and c.wait("the preset", lambda: c.log().count("preset ") > before, 5), f"{said} {m.at()}")
         ok("an empty switch does nothing, and says so", act("press", "1:4")["error"] == "that switch is empty in this bank")
         c.wait("the phone lists the Takes", lambda: len(now()["takes"]) == 2, 8)
-        rows = now()["takes"]
-        ok("newest first, with no folder in them", [x["take"] for x in rows] == [2, 1] and rows[0]["label"] == "guitar only" and str(c.dir) not in json.dumps(now()), str(rows))
+        rows, whole = now()["takes"], now()
+        ok("newest first", [x["take"] for x in rows] == [2, 1] and rows[0]["label"] == "guitar only", str(rows)[:300])
+        leaks = {k: str(v)[:200] for k, v in whole.items() if str(c.dir) in json.dumps(v)}
+        ok("a phone sees no folder of this laptop", not leaks, str(leaks))
         r, sound = ask_phone(port, f"/media/{rows[0]['id']}?t=paired", me)
         ok("a Take plays on the phone", r.status == 200 and r.getheader("Content-Type") == "audio/mp4" and sound[4:8] == b"ftyp", f"{r.status} {len(sound)}")
         ok("nobody else can hear it", ask_phone(port, f"/media/{rows[0]['id']}")[0].status == 403)
@@ -910,6 +912,120 @@ def sheet(desk):
 sheet_forge = sheet
 
 
+def clicks(desk):
+    """The board's switches clicked, beside the same presses on the pedal: the rig hears the same, once each."""
+    c = life.Case("clicks")
+    heard = c.dir / "heard"
+    try:
+        m = Mood(desk, "clicks", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        ok("a press reaches the rig", c.plays())
+        time.sleep(1.8)  # the whammy's stage has been put at rest
+
+        def hears(act):
+            n = heard.stat().st_size
+            act()
+            time.sleep(0.2)
+            return heard.read_bytes()[n:].decode().split("\n")[:-1]
+
+        def pedal(bank, sw):
+            c.client.event_output(ProgramChangeEvent(channel=15, value=bank * 10 + sw - 1) if sw <= 5 else ControlChangeEvent(channel=15, param=96 + sw, value=bank), port=c.port)
+            c.client.drain_output()
+        table = {(b, s) for b, s, ev in json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"] if ev}
+        desk.picture("clicks-board")
+        for way in CLICKS:
+            wrong_here, n = [], 0
+            for bank in range(1, 8):
+                pedal(bank, 1)
+                time.sleep(0.25)
+                for sw in (6, 7, 7, 8, 9, 3, 2, 10):
+                    if (bank, sw) not in table:
+                        continue
+                    pedal(bank, 1)
+                    time.sleep(0.15)
+                    want = hears(lambda: pedal(bank, sw))
+                    if sw == 10:  # out of the tuner, back to the board
+                        pedal(bank, 10)
+                        time.sleep(0.3)
+                    pedal(bank, 1)
+                    time.sleep(0.15)
+                    got = hears(lambda: way[1](desk, sw))
+                    n += 1
+                    if want != got or not want:
+                        wrong_here.append((bank, sw, want, got))
+                    if sw == 10:  # out of the tuner again
+                        pedal(bank, 10)
+                        time.sleep(0.2)
+            ok(f"{n} switches {way[0]} are the pedal's", n > 30 and not wrong_here, (len(wrong_here), wrong_here[:3]))
+        # another bank, only looked at, plays nothing; a switch in it plays
+        pedal(1, 1)
+        time.sleep(0.3)
+        ok("another bank plays nothing", hears(lambda: desk.key("Up")) == [] and m.until("bank 2 |", 2), m.at())
+        want = hears(lambda: pedal(2, 1))
+        pedal(1, 1)
+        time.sleep(0.3)
+        desk.key("Up")
+        m.until("bank 2 |", 2)
+        ok("its switch plays from it", hears(lambda: foot(desk, 1)) == want and m.until("bank 2 | plays ", 2), m.at())
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def foot(desk, sw):
+    """The middle of a switch on the drawn board."""
+    desk.click((98, 270, 442, 615, 787)[(sw - 1) % 5], 632 if sw <= 5 else 513)
+
+
+CLICKS = [("clicked", foot)]
+
+
+def covers(desk):
+    """Made-up pictures in the covers' folder: the board shows the one of what plays, and the setlist a bank's. Nothing is fetched."""
+    import re as rx
+    c = life.Case("covers")
+    try:
+        folder = c.dir / ".config/guitarmood/covers"
+        folder.mkdir(parents=True)
+        albums = {k: v for k, v in json.loads((BLOOD.parent / "rigs/albums/index.json").read_text()).items() if not k.startswith("_")}
+        slug = lambda r: rx.sub(r"[^a-z0-9]+", "-", f"{r['artist']} {r['album']}".lower()).strip("-")
+        name = "Van Halen I Brown"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0xff00ff:s=500x480", "-frames:v", "1", str(folder / f"{slug(albums[name])}.png")], check=True)
+        other = next(slug(r) for r in albums.values() if slug(r) != slug(albums[name]))
+        (folder / f"{other}.jpg").write_text("not a picture")
+        pink = lambda: (lambda px: sum(px[i] > 200 and px[i + 1] < 60 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)))(desk.pixels("0,0 1200x700"))
+        m = Mood(desk, "covers", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        time.sleep(1.5)
+        layout = json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"]
+        pcs = {x["pc"]: x.get("cover") for x in json.loads((BLOOD / "golden/applogic/view.json").read_text())["board"]["presets"]}
+        at = lambda good: next((b, s) for b, s, ev in layout if s <= 5 and any(e[:2] == ["pc", 0] and good(pcs.get(e[2])) for e in ev))
+        press = lambda at: (c.client.event_output(ProgramChangeEvent(channel=15, value=at[0] * 10 + at[1] - 1), port=c.port), c.client.drain_output(), time.sleep(1.2))
+        press(at(lambda x: x not in (None, f"cover:{name}")))
+        desk.picture("cover-none")
+        bare = pink()
+        press(at(lambda x: x == f"cover:{name}"))
+        desk.picture("cover")
+        ok("the board shows the record's cover", pink() > bare + 5000, (bare, pink()))
+        press((at(lambda x: x == f"cover:{name}")[0], 6))
+        ok("and keeps it at the next press", pink() > bare + 5000, pink())
+        desk.key("l")
+        m.until("at setlist |", 2)
+        time.sleep(0.8)
+        desk.picture("cover-setlist")
+        ok("the setlist has it at its bank", 1000 < pink() < 4000, pink())
+        ok("no picture is no harm", m.p.poll() is None)
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -978,6 +1094,7 @@ def guitar(desk):
     sys.path[:0] = [str(BLOOD.parent), str(BLOOD / "golden/rigapp")]
     import make_match as made
     c = life.Case("guitar")
+    plug(c)
     try:
         repo = files.copy(c.dir)
         take = made.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6)
@@ -1092,6 +1209,8 @@ def main():
             try_it(desk)
             rig(desk, result)
             pitch(desk)
+            clicks(desk)
+            covers(desk)
             guitar(desk)
             own(desk)
             doctor(desk)

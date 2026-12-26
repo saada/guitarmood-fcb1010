@@ -25,6 +25,7 @@ def main():
     result = {}
     with Desk() as desk:
         c = life.Case("games")
+        window.plug(c)
         c.env["RIG_QUANTUM"] = "128"
         c.env["SHORTS_CAPTURE"] = f"{sys.executable} {window.HERE}/recorder.py {c.dir}/recorded"
         ears = None

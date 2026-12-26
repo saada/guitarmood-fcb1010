@@ -22,6 +22,7 @@ def main():
     result = {}
     with Desk() as desk:
         c = life.Case("gig")
+        window.plug(c)
         c.env["RIG_QUANTUM"] = "128"
         ears = None
         try:

@@ -398,9 +398,11 @@ priv fn spreadsheet(j: pyjson.Json, rows: Vec<Row>, volume: bool) -> str {
     out
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } { command(std.os.args()) }
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
     try {
-        run(std.os.args())?
+        run(args)?
         0
     } catch {
         presets.cli.Quit { text, code } => {

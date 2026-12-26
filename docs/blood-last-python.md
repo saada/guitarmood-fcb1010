@@ -11,9 +11,9 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 
 | Runs today | What it does | In Blood | Missing | Who |
 |---|---|---|---|---|
-| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py) | Writing the entry, the icon and Hyprland's rules: `guitarmood install` and `uninstall` | here |
+| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py); `guitarmood install` and `uninstall` write it, the icon and Hyprland's rules (golden/app/installed.py, in made-up homes) | The window it starts has no board of its own yet (`board=`), so nobody runs `install` before the switch | here |
 | `app.py`, QML, bridges | The window | `app/`, `screens/`, one room a screen | What each room still says isn't connected | the screens' branches |
-| `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap); a song's echo and harmony at each preset change, and SW10's mute, from the router itself (golden/app/effects.py) | A press on the screen isn't connected yet | here |
+| `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap); a song's echo and harmony at each preset change, and SW10's mute, from the router itself (golden/app/effects.py); a click on the board is the router's `press`, as the pedal's own (golden/app/window.py clicks, effects.py), and a crashed rig is told what played (effects.py) | The real rig hasn't been tried | here |
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
 | systemd unit `rigd` | The audio host, Rust, started by `systemd-run` | `rigd/`, chosen with `host blood` (rigd/check/live.sh) | The owner's trial by ear | blood-rigd |
 | `fcb_router.py`, inside the app | The pedal's addresses to the rig's messages | `router/` (golden/router/make.py); the window's reads `guitarmood rig layout` | The owner's trial | here |
@@ -25,12 +25,12 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `studio.py`, `tabs.py`, `notes.py` | Songs, Backings, tabs, corrections | `guitarmood songs` (golden/songwork/check.py), `tabs/`, `listen/` | Nothing but the two models below | done |
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
 | `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
-| `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py) | Reading the system, doing the fixes | blood-live-rig |
-| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py) | The rooms | blood-live-rig |
+| `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the doctor's room (`app/doctor.blood`) | A real laptop's faults | done |
+| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | Connecting TONE3000 from Vibe | here |
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its buttons aren't joined to the commands below | here |
-| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py) | Nothing in the app starts it; its actions and the Takes' phone copies | blood-live-rig |
+| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room, on this laptop's own address only | Opening it to the Wi-Fi; pressing a switch, filming and Takes from the phone | here |
 | `history.py` | Undo | files and cells (pedal/golden/make_files.py) | Taking an installed tone back; the app says "isn't connected" | here |
-| `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood` | The downloads, and a song's own cover from its file | here |
+| `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; the board and the setlist show what's on the disk (golden/app/window.py covers) | The downloads, and a song's own cover from its file | here |
 | `theme.py` | The desktop's colors, followed live | `shell/theme.blood` (golden/shell/make_shell.py) | Nothing reads it: the window has its own two palettes | owner |
 
 ## What's typed or run by an agent
@@ -42,12 +42,12 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `rig.py show`, `layout`, checks | `guitarmood rig show`, `verify`, `layout` (pedal/golden/make.py) | |
 | `rig.py syx`, `ports`, `send`, `monitor`, `pull` | `guitarmood rig` and the same words (golden/app/pedal_midi.py). `send` needs `--port`, else it's a dry run; there's no `--legacy` | A real pedal |
 | `qtractor_rig.py` up, down, host, router, build | `guitarmood rig` and the same words, and `status` (golden/app/rig_commands.py) | A real systemd. `up` starts Python's `helper` while the router is Python's |
-| `qtractor_rig.py helper` | `guitarmood rig helper` (golden/app/effects.py) | The tuner's windows and Practice in it, never tried; FILM's switches need the window |
+| `qtractor_rig.py helper` | `guitarmood rig helper` (golden/app/effects.py) | Fretwise and Chromatic themselves: golden/app/helper.py has stand-ins, beside Python's calls. FILM's switches need the window |
 | `qtractor_rig.py` record, stop, map | `map` as text, `pedal/session.blood` | All three as commands |
 | `fcb_router.py` table, volume, bench | `guitarmood router table`, `volume` | `bench` |
-| `coach.py`, `studio_analysis.py`, `studio.py`, `guitar_match.py`, `rigsim.py` | Programs of their own: `listen.cli`, `listen.studio`, `presets.bench`, `presets.sim` | They aren't in `guitarmood`, so there's no one command to type |
+| `coach.py`, `studio_analysis.py`, `studio.py`, `guitar_match.py`, `rigsim.py` | `guitarmood coach`, `studio`, `guitar_match`, `rigsim`; the old names work with `.py` too, and `qtractor_rig` is `rig`, `fcb_router` is `router` (golden/app/installed.py) | `studio_analysis` is `guitarmood listen` with other words; `rigsim` needs `RIGSIM_HOST` for a new sound |
 | `notes.py show`, `cues.py`, `practice.py`, `filming.py`, `render.py`, `qc.py` from a terminal | The same work through the app's programs | Their old words |
-| `guitarmood covers`, `install`, `uninstall` | | All three |
+| `guitarmood covers`, `install`, `uninstall` | The same words (golden/app/installed.py) | `covers` says what's missing and downloads nothing |
 | `bootstrap.sh` | Stays a script | It calls `python3 tone3000.py`, `biasfx2.py`, `qtractor_rig.py` and cargo |
 
 ## Can go
@@ -73,6 +73,6 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 1. Done: the live build, `up`, `down`, `host`, `router`, `status`; the app's own start without Python. `helper` too. Left: `record`, `stop`, `map`.
 2. Done against stand-in ports: `syx`, `ports`, `send`, `monitor`, `pull`.
 3. YouTube's sign-in, against a stand-in.
-4. `install` and `uninstall`; album covers, against a stand-in.
+4. Done in made-up homes: `install`, `uninstall`, the covers already on the disk. Left: fetching covers, against a stand-in.
 5. Taking an installed tone back.
-6. One command for the terminal tools, then `bootstrap.sh`.
+6. Done: one command for the terminal tools. Left: `bootstrap.sh`.

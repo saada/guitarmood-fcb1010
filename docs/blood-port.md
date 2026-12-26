@@ -189,12 +189,12 @@ the retired `biasfx2.py` aren't listed.
 <!-- port-table -->
 | State | Files | Lines |
 |---|---|---|
-| not started | 9 | 2116 |
+| not started | 8 | 2036 |
 | partly ported | 17 | 9508 |
 | partly proven | 39 | 23045 |
 | partly wired in | 2 | 1328 |
 | ported | 18 | 1734 |
-| proven | 49 | 22461 |
+| proven | 50 | 22541 |
 | wired in | 6 | 1772 |
 | QML, not started | 38 | 5093 |
 
@@ -260,7 +260,7 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/highway.py` | 300 | proven | applogic/highway.blood |  |
 | `guitarmood/src/guitarmood/highway_bridge.py` | 467 | proven | playing/road.blood, applogic/highway.blood, app/learn.blood |  |
 | `guitarmood/src/guitarmood/history_bridge.py` | 141 | partly proven | window/history.blood, screens/pages/history.blood | undoing a tone.csv edit and an installed tone |
-| `guitarmood/src/guitarmood/install.py` | 80 | not started |  | all of it |
+| `guitarmood/src/guitarmood/install.py` | 80 | proven | shell/install.blood, app/install.blood |  |
 | `guitarmood/src/guitarmood/live_bridge.py` | 823 | partly proven | learning/live_screen.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/metronome_bridge.py` | 379 | partly proven | learning/metronome.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/minigames.py` | 677 | proven | applogic/arcade.blood |  |

@@ -424,7 +424,7 @@ fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { 
     runner.Tools {
         presets: with_repo(whole, me, ["tone3000", "build"]), session: [with_repo(whole, me, ["rig", "build", "--host"])]
         host: runs, unit: r.unit(), unit_options: options, state: "${r.dir()}/rigd/state.json", saved: r.session()
-        router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone()]
+        router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone(), "--state", if r.host == .Rigd { "${r.dir()}/rigd/state.json" } else { "" }]
         guard: guard.clone(), client: r.host.name(), revives: r.word == "blood"
         first_song_by: with_repo(whole, me, ["rig", "send-song"]), guitar_by: with_repo(whole, me, ["rig", "send-guitar"])
     }

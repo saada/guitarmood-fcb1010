@@ -22,6 +22,7 @@ APP, REPO = str(window.APP), window.BLOOD.parent
 def main():
     with Desk() as desk:
         c = life.Case("gig")
+        window.plug(c)
         c.env["RIG_QUANTUM"] = "128"
         ears = None
         try:

@@ -69,6 +69,28 @@ test "a switch pressed on a screen does what the pedal's own press does, and non
     for bad in ["press", "press 0", "press 0 0", "press 0 11", "press 10 1", "press 0 1 2", "press x 1"] { assert (try parse_command(bad)).ok().is_none() }
 }
 
+priv fn back(t: Translator) -> str { Burst { events: t.again() }.text() }
+
+test "a rig that's back hears its preset, scene, switches, knobs and song, and none of what was turned back" {
+    let t = Translator.new(Layout.parse(r#"{"layout": [[0, 1, [["pc", 0, 5], ["cc", 0, 105, 0]]], [0, 6, [["cc", 0, 20, 127]]], [0, 7, [["fx", "delay"]]]],
+        "fx": {"5": {"scenes": [{"delay": true, "mod": false}, {"delay": false, "mod": true}], "boost": true}}, "songs": [[5, 0, [["cc", 0, 85, 48]]]]}"#)?)
+    // before any press, the song the session starts on
+    assert back(t) == "-|cc 0 85 48"
+    for sw in [1u64, 6, 7] { t.translate(Address { bank: 0, sw }.message(), 0.0) }
+    assert back(t) == "-|pc 0 5;cc 0 105 0;cc 0 20 127;cc 11 110 0;cc 11 40 0;cc 11 20 0;cc 0 85 48"
+    // twice is as before, and a knob that's kept comes back once, as it was turned last
+    t.translate(Address { bank: 0, sw: 6 }.message(), 0.0)
+    for v in [10u64, 99] { t.apply(parse_command("send cc 11 41 $v;cc 11 118 127")?, 0.0) }
+    assert back(t) == "-|pc 0 5;cc 0 105 0;cc 11 41 99;cc 11 118 127;cc 11 110 0;cc 11 40 0;cc 11 20 0;cc 0 85 48"
+}
+
+test "a switch clicked is a switch pressed" {
+    let (a, b) = (Translator.new(Layout.parse(TINY)?), Translator.new(Layout.parse(TINY)?))
+    for sw in [1u64, 8, 7, 8] {
+        assert a.apply(parse_command("press 0 $sw")?, 0.0).burst.text() == b.translate(Address { bank: 0, sw }.message(), 0.0).text()
+    }
+}
+
 test "two decimals round from the exact value" {
     assert round2(-0.125) == -0.12
     assert round2(1.005) == 1.0

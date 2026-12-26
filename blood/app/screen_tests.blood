@@ -55,7 +55,7 @@ test "an edit that can't be undone says why, and nothing hangs" {
     }
 }
 
-test "every key and every mode leads to a page, and a page that isn't here says so" {
+test "every key and every mode leads to a page" {
     let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
     for k in KEYS { let _ = on(mut s, .Nav { msg: .Key { key: k.1.clone() } }) }
     for m in shell.nav.MODES {
