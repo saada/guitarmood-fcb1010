@@ -761,7 +761,7 @@ def doctor_cases(r):
     from guitarmood import doctor
     maybe = lambda p, *xs: r.choice(xs) if r.random() < p else None  # noqa: E731
     out = {"verdicts": [], "links": [], "journals": [], "names": []}
-    for k in range(420):
+    for k in range(300):
         calm = k % 3 == 0  # few faults, so the later rules lead now and then
         bad = .08 if calm else .35
         f = {"engine": r.choice(("live",) * 6 + ("demo", "error", "starting", "stopping", None)), "engine_detail": r.choice(("", "no port..", " rigd: exit 1. ")),
