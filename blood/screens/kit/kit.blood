@@ -21,11 +21,11 @@ pub fn at(x: f64, y: f64, w: f64, h: f64) -> drawing.Rect { drawing.Rect { x: x,
 
 /// A filled rectangle on the open group, under its text and its children.
 pub fn fill<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius: f64 = 0.0) {
-    let _ = v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32() })
+    if !v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32() }) { late(mut v) }
 }
 /// The same with a border inside its edge.
 pub fn framed<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius: f64, line: f64, edge: drawing.Rgba) {
-    let _ = v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32(), border_w: line.to_f32(), border_color: color(edge) })
+    if !v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32(), border_w: line.to_f32(), border_color: color(edge) }) { late(mut v) }
 }
 
 @derive(Copy)
@@ -34,10 +34,13 @@ pub struct Ink { px: f64, color: drawing.Rgba, bold: bool = false, align: ui.Tex
 pub fn Ink.font(i: Ink) -> ui.Font {
     ui.Font { letter_spacing: i.tracking.to_f32(), ..ui.Font.aligned(i.px.to_f32(), if i.bold { BOLD } else { FONT }, i.align) }
 }
+/// `ui` refuses what a group paints after its first child, and says so only here: leave something `faults` finds.
+priv fn late<Msg>(mut v: ui.View<Msg>) { v.rect(LATE, ui.Box { w: pt(0.0), h: pt(0.0) }) }
+const LATE: str = "painted too late"
 /// One line of text, its middle on the rectangle's middle. It isn't cut or made smaller: pick `px` with drawing.fit_px.
 pub fn text<Msg>(mut v: ui.View<Msg>, s: str, r: drawing.Rect, i: Ink) {
     let h = i.px * LINE
-    let _ = v.paint_text(s, ui.PaintText { at: rect(at(r.x, r.y + (r.h - h) / 2.0, r.w, h)), color: color(i.color), font: i.font(), scale: i.scale.to_f32() })
+    if !v.paint_text(s, ui.PaintText { at: rect(at(r.x, r.y + (r.h - h) / 2.0, r.w, h)), color: color(i.color), font: i.font(), scale: i.scale.to_f32() }) { late(mut v) }
 }
 /// How many characters.
 pub fn chars(s: str) -> u64 {

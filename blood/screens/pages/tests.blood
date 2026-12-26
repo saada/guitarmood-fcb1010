@@ -238,6 +238,64 @@ test "Tab goes over the fold and back" {
     }
 }
 
+test "a question keeps the keyboard: it opens on the safe answer, Tab stays in it, and closing goes back" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let held = kit.Held {}
+    let was = part_of("tabs").child("tab").index(1).child("face").child("press")
+    let no = ui.key("root").child("ask").child("middle").child("card").child("answers").child("no")
+    let yes = ui.key("root").child("ask").child("middle").child("card").child("answers").child("yes")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Focus { id: was }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert held.next(w) is .None
+    s.asking = true
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    assert held.next(w) == .Some(no)
+    w.input_with(mut s, .Focus { id: no }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    for back in [false, true] { for want in [yes, no, yes, no] {
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: back } }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        assert w.eph.focus == want && held.next(w) is .None
+    } }
+    // a click on the dark part neither answers nor reaches the page
+    for x in [10.0f32, 600.0f32] {
+        w.input_with(mut s, .Down { x: x, y: 20.0 }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        w.input_with(mut s, .Up { x: x, y: 20.0 }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    }
+    assert s.asking && !s.closed
+    w.input_with(mut s, .Key { key: .Escape }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    assert !s.asking && held.next(w) == .Some(was) && held.next(w) is .None
+}
+
+test "a question opens on the safe answer when that comes last" {
+    let w = ui.Scene.open<Ask>(256, 900.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}) { _n, mut v => v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.dialog(mut v, look(), "ask", "Send it?", 460.0, .Close) { mut v =>
+            kit.button(mut v, look(), "send", "Send", kit.Btn {}, .Recheck)
+            kit.button(mut v, look(), "cancel", "Cancel", kit.Btn {}, .Close)
+        }
+    } }
+    let held = kit.Held {}
+    assert held.next(w) == .Some(ui.key("root").child("ask").child("middle").child("card").child("cancel"))
+}
+
+test "what a group paints after its first child is found" {
+    let sh = ui.FakeShell {}
+    for late in [false, true] {
+        let w = ui.Scene.open<Ask>(256, 400.0, 300.0)
+        let _ = w.step_with(late, mut sh, ui.OutlineText {}) { late, mut v => v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let ink = kit.Ink { px: 16.0, color: look().c.bright }
+            kit.text(mut v, "first", kit.at(20.0, 20.0, 200.0, 24.0), ink)
+            kit.place(mut v, "child", kit.at(20.0, 60.0, 200.0, 24.0), false) { mut v => kit.text(mut v, "inside", kit.at(0.0, 0.0, 200.0, 24.0), ink) }
+            if late { kit.text(mut v, "late", kit.at(20.0, 100.0, 200.0, 24.0), ink) }
+        } }
+        assert kit.faults(w, 400.0, 300.0).len() == (if late { 1u64 } else { 0u64 })
+    }
+}
+
 // ---- the tuner, the metronome and Tone
 
 test "the tuner says which way, and says it without color" {
