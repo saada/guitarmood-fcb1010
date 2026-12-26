@@ -474,8 +474,9 @@ def song_view(song_id, speed=1.0, shift=None):
     hears it: -> {id, name, title, artist, from, to, first_note, bars, beats, loop, loop_bars, speed, tab, tuning,
     source, status, section (the whole song as a Section: cue 0, its end the last note + TAIL_S), grid (the beats
     and downbeats both the highway and the judge pick the level's notes by), record, backing, seconds}.
-    shift: the rig's pitch shift now (semitones; None: unknown). The frets fit it (D115), over NOTES' own choice:
-    what's on the lanes is what the hands play on the rig as it's set."""
+    shift: the rig's pitch shift now (semitones; None: unknown). A guessed tab's frets fit it (D115), over NOTES'
+    own choice. A real tab stays on the record's strings and frets whatever TUNING says, unless NOTES says "mine";
+    GIG offers the pitch it needs."""
     notes, practice, studio, tabs = _repo()
     from .notes_bridge import default_part
     import live_levels
@@ -492,7 +493,7 @@ def song_view(song_id, speed=1.0, shift=None):
     try:
         plan = tabs.as_recorded(tabs.song_tuning(song_id)["strings"]) or {}
         fit = notes.fitting_mode(plan, section.get("pitch_st", shift))
-        if fit:
+        if fit and tabs.load(song_id) is None:  # a real tab keeps its shapes (or NOTES' choice): TUNING follows it (D124)
             section["tab_mode"] = fit
         sn = notes.section_notes(section, lead=0.0, part=default_part(section))
     except Exception:  # noqa: BLE001 - said on the card

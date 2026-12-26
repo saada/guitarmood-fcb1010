@@ -506,6 +506,22 @@ def test_the_frets_fit_the_rigs_pitch_shift():
     assert notes.fitting_mode(tabs.as_recorded(e_std), 0) == "mine" and notes.fitting_mode(tabs.as_recorded(e_std), -4) is None
 
 
+def test_a_real_tab_keeps_the_records_shapes_at_any_tuning(monkeypatch):
+    """As I Am at TUNING 0 came up fingered on B E A D G B E (D124): only a guessed tab bends to the rig's shift."""
+    from guitarmood import gig
+    notes, practice, studio, tabs = gig._repo()
+    asked = []
+    monkeypatch.setattr(tabs, "song_tuning", lambda song, tab=None: {"strings": [60, 55, 51, 46, 41, 36], "name": "C standard"})
+    monkeypatch.setattr(notes, "section_notes", lambda section, **k: asked.append(section.get("tab_mode")))
+    monkeypatch.setattr(gig, "song_sound", lambda song: {})
+    for real, want in ((None, ["mine", "recorded"]), ({"bars": []}, [None, None])):
+        asked.clear()
+        monkeypatch.setattr(tabs, "load", lambda song, t=real: t)
+        for st in (0, -4):
+            gig.song_view("no-such-song", shift=st)
+        assert asked == want
+
+
 def test_gig_reads_the_shift_when_a_song_starts(qapp, tmp_path, monkeypatch):
     from guitarmood import gig_bridge
     from guitarmood.gig_bridge import Gig
