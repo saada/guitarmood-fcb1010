@@ -31,6 +31,8 @@ pub struct Packet {
     retune: Vec<Vec<i64>> = []
     file: str
     gain_db: f64 = 0.0
+    /// Seconds from UTC to the time here: a record says when in the time here.
+    zone_s: i64 = 0
 }
 
 priv struct Named { title: str, artist: str, row: Option<tabs.SongRow>, seconds: f64 }
@@ -90,6 +92,8 @@ priv fn read(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(
 
 /// Every song with stems, by title.
 pub fn songs(p: Place) -> Listed needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    // the window writes the records in there
+    let _ = try std.sys.Fs.make_dir_all(p.gig)
     let csv = read(p.csv)
     let all = Listed {}
     for name in filming.files.names_in(p.studio.records, filming.files.audio()) {

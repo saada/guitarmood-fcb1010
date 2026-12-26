@@ -65,8 +65,12 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
                 g.miles += 1
             }
             if is < was && was >= 10 { g.say("$was in a row, then a slip") } else if is > was && applogic.gig.milestone(is) { g.say("$is in a row") }
-            if g.road is .Some(r) && gem < r.marks.len() {
-                let road = r.clone()
+            let held = std.mem.replace(mut g.road, .None)
+            if move held is .Some(road) {
+                if gem >= road.marks.len() {
+                    g.road = .Some(move road)
+                    return out
+                }
                 road.played.push(drawing.Played { gem, t: note.t, mark: mark_of(note.verdict), dt })
                 road.update(.Judged { i: road.played.len() - 1 })
                 g.road = .Some(move road)
@@ -75,8 +79,8 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
         },
         .At { now, song } => {
             g.now = now
-            if g.road is .Some(r) {
-                let road = r.clone()
+            let held = std.mem.replace(mut g.road, .None)
+            if move held is .Some(road) {
                 road.update(.SongAt { t: song })
                 g.road = .Some(move road)
             }

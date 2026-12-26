@@ -5,21 +5,24 @@ const PLAY_USAGE: str = """
     guitarmood play REPO songs                          every song Gig can play
     guitarmood play REPO song ID [PITCH]                one of them made ready, its level measured
     guitarmood play REPO section ID T0 T1 BPM NAME      the Section over a stretch, made if there is none
+    guitarmood play REPO count MS                       the count-in's sound: four beats this far apart. Prints its file
     guitarmood play REPO select ID                      makes a Section the one LEARN has
     """
 
-priv fn run(p: Place, args: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+priv fn run(p: Place, args: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { tabs.Error, filming.files.Refused, learning.mpv.NoPlayer, learning.sections.SectionError, std.sys.IoError, std.Malformed, std.Overflow } {
     let n = args.len()
     if n == 1 && args[0] == "songs" { return .Some(std.json.encode(songs(p))) }
     if (n == 2 || n == 3) && args[0] == "song" {
         let x = load(p, args[1], if n == 3 { .Some(std.num.parse_i64(args[2])?) } else { .None })?
         if x.loaded.tab { x.gain_db = gain(p, x.file, x.view.to)? }
+        x.zone_s = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
         return .Some(std.json.encode(x))
     }
     if n == 6 && args[0] == "section" {
         return .Some(section(p, args[1], args[5], std.num.parse_f64(args[2])?, std.num.parse_f64(args[3])?, std.num.parse_f64(args[4])?)?)
     }
+    if n == 2 && args[0] == "count" { return .Some(count(p, std.num.parse_i64(args[1])?)?) }
     if n == 2 && args[0] == "select" { return .Some(learning.sections.select(args[1], p.section())?.name) }
     .None
 }
@@ -48,4 +51,18 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
     std.sys.Stdio.eprintln(why)
     1
+}
+
+/// Four beats, the first one higher, made once for each tempo.
+priv fn count(p: Place, ms: i64) -> str needs { std.sys.Fs, std.sys.Process } fails { learning.mpv.NoPlayer, std.sys.IoError } {
+    let apart = ms.to_f64() / 1000.0
+    let dir = "${p.gig}/count"
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/blood-$ms.flac"
+    if learning.files.is_file(path) { return path }
+    let beats: Vec<f64> = []
+    for i in 0..4u64 { beats.push(i.to_f64() * apart) }
+    let click = learning.player.Click { path: path.clone(), cue: 0.0, first: 0.0, end: 4.0 * apart, count_in_only: false, rate: 48000, shift: 0.0 }
+    learning.mpv.make_click(click, learning.grid.Grid { beats, downbeats: [0.0], first_note: .Some(0.0) })?
+    path
 }
