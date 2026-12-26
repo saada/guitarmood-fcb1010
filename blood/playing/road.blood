@@ -1,0 +1,87 @@
+/// A song made ready, as the highway draws it and as the judge hears it. The highway's half is highway_bridge.py's `compute`.
+namespace playing
+
+/// The notes the judge asks for: a note's place is the owner's string, and a guessed tab is judged on time only.
+pub fn Packet.judged(p: Packet) -> learning.live_screen.Tab {
+    let out = learning.live_screen.Tab { trusted: p.loaded.source == "file", shift: p.loaded.pitch_st ?? 0, grid: p.grid() }
+    for r in p.retune { if r.len() == 2 { out.retune.push((r[0], r[1])) } }
+    for x in p.notes {
+        if x.string <= 0 || x.t >= p.view.to { continue }
+        out.notes.push(learning.live_screen.TabNote {
+            note: learning.live_judge.Note { id: x.id.clone(), t: x.t, midi: .Some(x.midi), di: x.di, string: x.string, fret: .Some(x.fret) }
+            d: .Some(x.d), tech: if x.tech == "" { .None } else { .Some(x.tech.clone()) }
+        })
+    }
+    out
+}
+
+/// What the judge and the highway both pick a level's notes by.
+priv fn Packet.grid(p: Packet) -> live_levels.Grid {
+    if p.view.beats.is_empty() { live_levels.Grid { beats: [], downbeats: [] } } else { live_levels.Grid { beats: p.view.beats.clone(), downbeats: p.view.bars.clone() } }
+}
+
+pub fn Packet.over(p: Packet) -> learning.live_screen.Loop { learning.live_screen.Loop { key: "gig:${p.loaded.song}", from: 0.0, first: p.view.first_note, to: p.view.to } }
+
+/// The highway's whole-song view: its gems at a level, chords, hand boxes and bars.
+pub fn Packet.road(p: Packet, level: i64) -> drawing.View {
+    let view = p.view
+    let open: Vec<applogic.highway.Open> = []
+    if view.tuning is .Some(t) { for m in t { open.push(.Midi(m)) } }
+    let tuning = applogic.highway.tuning(open)
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..p.notes.len() { by_id.insert(p.notes[i].id.clone(), i) }
+    let kept: Vec<applogic.highway.Note> = []
+    let bare: Vec<live_levels.Note> = []
+    for x in view.tab {
+        if (x.string ?? 0) > tuning.n.to_i64() { continue }
+        let .Some(i) = by_id.lookup(x.id) else { continue }
+        kept.push(applogic.highway.Note { id: x.id.clone(), t: x.t, d: x.d ?? 0.0, string: x.string ?? 0, fret: x.fret ?? -1, tech: p.notes[i].tech.clone() })
+        bare.push(live_levels.Note { t: x.t, midi: p.notes[i].midi })
+    }
+    let asked: Set<str> = Set.new()
+    for i in live_levels.notes_for(bare, level, p.grid()) { let _ = asked.insert(kept[i].id.clone()) }
+    let made = applogic.highway.lane_notes(kept, .Some(asked))
+    // each gem's seconds to its neighbor on the string: its width
+    let room = Vec.filled<f64>(made.len(), 9.0)
+    let last: Map<i64, u64> = Map.new()
+    for i in 0..made.len() {
+        if last.lookup(made[i].s) is .Some(q) {
+            let d = made[i].t - made[q].t
+            room[q] = std.f64.min(room[q], d)
+            room[i] = d
+        }
+        last.insert(made[i].s, i)
+    }
+    let gaps = room.clone()
+    gaps.sort_by { a, b => applogic.num.by_value(a, b) }
+    let dense = if gaps.is_empty() { 1.0 } else { applogic.num.round_to(gaps[gaps.len() / 10], 4) }
+    let gems: Vec<drawing.Gem> = []
+    let ids: Vec<str> = []
+    let techs: Vec<str> = []
+    let required: i64 = 0
+    for i in 0..made.len() {
+        let g = made[i]
+        gems.push(drawing.Gem { t: g.t, d: g.d, s: g.s, f: g.f, req: g.req, rep: g.rep, room: if room[i] > 0.0 { room[i] } else { 9.0 }, tech: g.tech != "" })
+        ids.push(g.id.clone())
+        techs.push(g.tech.clone())
+        if g.req { required += 1 }
+    }
+    let brackets: Vec<drawing.Bracket> = []
+    let chords: Vec<drawing.Name> = []
+    for c in applogic.highway.named(made, tuning.midi, view.bars) {
+        brackets.push(drawing.Bracket { t: c.t, lo: c.lo, hi: c.hi, req: c.req })
+        if c.fresh && c.name != "" { chords.push(drawing.Name { t: c.t, name: c.name.clone(), on_bar: c.on_bar, req: c.req, clear: c.clear }) }
+    }
+    let hands: Vec<drawing.Hand> = []
+    for h in applogic.highway.hand_spans(made, 0.35) { hands.push(drawing.Hand { t0: h.t0, t1: h.t1, lo: h.lo, hi: h.hi }) }
+    let lines = applogic.highway.grid(view.bars, view.beats, 0.0, view.to)
+    let bars: Vec<drawing.BarLine> = []
+    for b in lines.bars { bars.push(drawing.BarLine { t: b.t, n: b.n.to_i64() }) }
+    let longest: u64 = 1
+    for x in tuning.names { longest = std.num.max(longest, x.len()) }
+    drawing.View {
+        song: drawing.Song { from: 0.0, strings: tuning.n.to_i64(), bar_s: drawing.bar_seconds(view.bars, view.beats), dense: if dense > 0.0 { dense } else { 1.0 }, name_len: longest.to_i64() }
+        to: view.to, ghosts: made.len().to_i64() - required, gems, ids, techs, brackets, chords, hands, bars, beats: lines.beats.clone(), names: tuning.names.clone()
+        guessed: p.loaded.source == "auto", level, required
+    }
+}

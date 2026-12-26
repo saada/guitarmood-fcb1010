@@ -1,0 +1,252 @@
+/// The songs Gig can play and one song made ready, from the files STUDIO and NOTES keep. A port of the reading in gig.py
+/// (`songs`, `song_view`, `song_sound`).
+namespace playing
+
+/// Where things are. `gig` holds gains.json.
+pub struct Place { csv: str, gig: str, studio: filming.files.Studio }
+
+pub fn place(repo: str) -> Place needs { std.sys.Env } {
+    Place { csv: std.path.join(repo, "rigs/songs.csv"), gig: tabs.expand(std.sys.Env.var("GUITARMOOD_GIG") ?? "~/.config/guitarmood/gig"), studio: listen.studio() }
+}
+
+pub fn Place.section(p: Place) -> str { "${p.studio.shorts}/section.json" }
+
+/// What a card shows that Gig's logic doesn't need. `pitch` is the shift that puts the guitar in the record's tuning.
+@derive(std.Json)
+pub struct Fact { id: str, seconds: f64, pitch: Option<i64> = .None }
+
+@derive(std.Json)
+pub struct Listed { songs: Vec<applogic.gig_screen.Song> = [], facts: Vec<Fact> = [] }
+
+@derive(std.Json)
+pub struct Note { id: str, t: f64, d: f64, midi: i64, di: Option<i64> = .None, string: i64, fret: i64, tech: str = "" }
+
+/// A song made ready: what Gig's logic asks for, its notes, how the judge hears them, and the file that plays.
+@derive(std.Json)
+pub struct Packet {
+    loaded: applogic.gig_screen.Loaded
+    view: applogic.gig.SongView
+    notes: Vec<Note> = []
+    /// The strings to retune as recorded, and their pitch.
+    retune: Vec<Vec<i64>> = []
+    file: str
+    gain_db: f64 = 0.0
+}
+
+priv struct Named { title: str, artist: str, row: Option<tabs.SongRow>, seconds: f64 }
+
+/// The first artist beside this song in rigs/songs.csv.
+priv fn artist_in(csv: str, song: str) -> str {
+    let heads: Vec<str> = []
+    for l in csv.lines() {
+        let cells: Vec<str> = [""]
+        let quoted = false
+        for c in l.split("") {
+            if c == "\"" { quoted = !quoted } else if c == "," && !quoted { cells.push("") } else { cells[cells.len() - 1].push(c) }
+        }
+        if heads.is_empty() {
+            heads = cells
+            continue
+        }
+        let found = ""
+        let same = false
+        for i in 0..std.num.min(heads.len(), cells.len()) {
+            if heads[i] == "song" { same = cells[i].trim() == song }
+            if heads[i] == "artist" { found = cells[i].trim() }
+        }
+        if same { return found }
+    }
+    ""
+}
+
+priv fn plain_artist(a: str) -> str {
+    let s = a.trim()
+    if s.ends_with(" - Topic") { s[0..s.len() - 8].clone() } else { s }
+}
+
+/// rigs/songs.csv's title and artist, else the file's tags, else its name.
+priv fn named(csv: str, song: str, record: str) -> Named needs { std.sys.Process } {
+    let row: Option<tabs.SongRow> = (try tabs.songs_row(csv, song)).ok() ?? .None
+    let out = Named { title: song.clone(), artist: "", row: row.clone(), seconds: 0.0 }
+    if (try filming.songs.tags(record)).ok() is .Some(t) {
+        if t.text_at("title") != "" { out.title = t.text_at("title") }
+        out.artist = plain_artist(t.text_at("artist"))
+        out.seconds = t.num_at("duration") ?? 0.0
+    }
+    if row is .Some(r) {
+        if r.song != "" { out.title = r.song.clone() }
+        let who = artist_in(csv, r.song)
+        if who != "" { out.artist = who }
+    }
+    out
+}
+
+priv fn tuning_of(song: str, tab: Option<tabs.SongTab>, row: Option<tabs.SongRow>) -> tabs.SongTuning needs { std.sys.Env, std.sys.Fs } {
+    let strings: Option<Vec<i64>> = if tab is .Some(t) { .Some(t.tab.tuning.clone()) } else { .None }
+    tabs.song_tuning(strings, tabs.settings(song).tuning ?? "", row)
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+
+/// Every song with stems, by title.
+pub fn songs(p: Place) -> Listed needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let csv = read(p.csv)
+    let all = Listed {}
+    for name in filming.files.names_in(p.studio.records, filming.files.audio()) {
+        let song = filming.files.stem(name)
+        let dir = tabs.stems_dir(song)
+        let tab = tabs.load(song)
+        let guess = learning.files.is_file("$dir/notes.json")
+        if tab.is_none() && !guess && !learning.files.is_file("$dir/guitar.flac") { continue }
+        let n = named(csv, song, "${p.studio.records}/$name")
+        let tuning = tuning_of(song, tab, n.row)
+        let pitch: Option<i64> = .None
+        if tuning.source != "assumed" {
+            if tabs.as_recorded(tuning.strings, tabs.owner()) is .Some(plan) { if plan.retune.is_empty() { pitch = .Some(plan.shift) } }
+        }
+        all.songs.push(applogic.gig_screen.Song { id: song.clone(), title: n.title.clone(), artist: n.artist.clone(), tab: if tab.is_some() { "file" } else if guess { "auto" } else { "none" } })
+        all.facts.push(Fact { id: song.clone(), seconds: learning.num.round_to(n.seconds, 0), pitch })
+    }
+    let order: Vec<u64> = []
+    for i in 0..all.songs.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let x = tabs.lower(all.songs[a].title)
+        let y = tabs.lower(all.songs[b].title)
+        if x != y { x.cmp(y) } else { a.cmp(b) }
+    }
+    let out = Listed {}
+    for i in order {
+        out.songs.push(all.songs[i].clone())
+        out.facts.push(all.facts[i].clone())
+    }
+    out
+}
+
+/// The sound and pitch shift of the song's first Section that has one.
+priv fn sound_of(p: Place, record: str) -> learning.json.Value needs { std.sys.Fs } {
+    for s in learning.sections.library(p.section()) {
+        if s.record != record { continue }
+        let v = learning.sections.sound(s, p.section())
+        if v.truthy_at("sound") || v.int_at("pitch_st").is_some() { return v }
+    }
+    learning.json.dict()
+}
+
+@derive(std.Json)
+struct BarsFile { bars: Vec<f64> = [] }
+
+/// STUDIO's likely bar lines for this version of the song, beside the beats that `tabs.record_beats` reads.
+priv fn bar_lines(song: str, record: str) -> Vec<f64> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(st) = (try std.sys.Fs.stat(record)).ok() else { return [] }
+    let drums: i64 = if (try std.sys.Fs.stat("${tabs.stems_dir(song)}/drums.flac")).ok() is .Some(d) { d.modified.ns } else { 0 }
+    let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if cache.is_empty() { cache = tabs.expand("~/.cache") }
+    let .Some(f) = (try std.json.decode<BarsFile>(read("$cache/guitarmood/analysis/$song-${st.len}-${st.modified.ns}-$drums-grid1.json"))).ok() else { return [] }
+    f.bars.clone()
+}
+
+/// A word that starts with "solo" or "lead": the rhythm part under it isn't what you're learning.
+fn is_lead(name: str) -> bool {
+    let word = ""
+    for c in "${tabs.lower(name)} ".chars() {
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c >= 128 {
+            word.push(if c < 128 { std.text.from_utf8_lossy([c.to_u8()]) } else { "_" })
+            continue
+        }
+        if word.starts_with("solo") || word.starts_with("lead") { return true }
+        word = ""
+    }
+    false
+}
+
+/// A song with its notes, bars, tuning and sound. `shift` is the rig's pitch shift, when it's known.
+pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let record = tabs.record_path(song)?
+    let n = named(read(p.csv), song, record)
+    let sound = sound_of(p, record)
+    let pitch = sound.int_at("pitch_st")
+    let tab = tabs.load(song)
+    let settings = tabs.settings(song)
+    let tuning = tuning_of(song, tab, n.row)
+    let plan = tabs.as_recorded(tuning.strings, tabs.owner()) ?? tabs.Plan { offset: 0, shift: 0, retune: [], unused: [] }
+    let to = std.f64.max(n.seconds, 1.0)
+    let fixes = tabs.corrections(song)?
+    let files = applogic.gig.SongFiles { seconds: n.seconds }
+    let notes: Vec<Note> = []
+    let source = ""
+    let mode = ""
+    let how: Option<tabs.SectionNotes> = .None
+    if tab is .Some(t) {
+        if t.align is .Some(al) {
+            let nudge = settings.nudge ?? 0.0
+            how = .Some(tabs.tab_notes(t.tab, if nudge == 0.0 { al.clone() } else { tabs.shift_alignment(al, nudge) }, 0.0, to, fixes, (settings.mode ?? "") == "mine", tuning, plan))
+        }
+    } else if learning.files.is_file("${tabs.stems_dir(song)}/notes.json") {
+        // a guessed tab's frets fit the rig's pitch (D115), over NOTES' own choice
+        let wanted = tabs.fitting_mode(plan, if pitch.is_some() { pitch } else { shift })
+        if wanted == "" { wanted = settings.mode ?? "mine" }
+        how = .Some(tabs.auto_notes(tabs.heard_notes(song), 0.0, to, fixes, is_lead(n.title), wanted, tuning, plan))
+    }
+    if how is .Some(sn) {
+        source = sn.source.clone()
+        mode = sn.mode.clone()
+        files.shown = sn.shown.clone()
+        files.first = sn.first.to_i64()
+        for x in sn.notes {
+            files.notes.push(applogic.gig.TabNote { id: x.id.clone(), t: x.t, d: .Some(x.d), string: .Some(x.string), fret: .Some(x.fret) })
+            notes.push(Note { id: x.id.clone(), t: x.t, d: x.d, midi: x.midi, di: x.di, string: x.string, fret: x.fret, tech: x.tech.clone() })
+        }
+        if sn.bars is .Some(bars) { for b in bars { files.score.push(applogic.gig.ScoreBar { t0: b.t0, t1: b.t1, beats: if b.ts.is_empty() { 4 } else { b.ts[0] } }) } }
+    }
+    files.grid_beats = tabs.record_beats(song)
+    files.grid_lines = bar_lines(song, record)
+    let view = applogic.gig.song_view(files)
+    let backing = filming.files.backing_path(p.studio, song, "guitar")
+    let has = learning.files.is_file(backing)
+    let loaded = applogic.gig_screen.Loaded {
+        song: song.clone(), title: n.title.clone(), artist: n.artist.clone(), tab: !view.tab.is_empty(), source, backing: has, status: view.status.clone()
+        beats: view.beats.clone(), bars: view.bars.clone(), first_note: view.first_note, end: view.to, to: .Some(view.to)
+        sound: if sound.truthy_at("sound") { sound_line(sound, pitch) } else { "" }, pitch_st: pitch
+    }
+    let out = Packet { loaded, view, notes, file: if has { backing } else { record } }
+    if mode == "recorded" { for r in plan.retune { out.retune.push([r.string.to_i64(), r.to_midi]) } }
+    out
+}
+
+/// The router's line for a Section's sound (router/README.md, "Commands"): "PC BANK SW PITCH NAME", "-" for what isn't there.
+priv fn sound_line(s: learning.json.Value, pitch: Option<i64>) -> str {
+    let v = learning.json.dict()
+    if s.get("sound") is .Some(x) { v = x.to_owned() }
+    let words: Vec<str> = []
+    for k in ["pc", "bank", "switch"] { words.push(if v.int_at(k) is .Some(n) { "$n" } else { "-" }) }
+    words.push(if pitch is .Some(n) { "$n" } else { "-" })
+    let name = v.text_at("name") ?? ""
+    words.push(if name == "" { "-" } else { name })
+    std.text.join(words, " ")
+}
+
+/// The gain that brings the file to Practice's level, measured once for each version of it (gains.json).
+pub fn gain(p: Place, file: str, end: f64) -> f64 needs { std.sys.Fs, std.sys.Process } fails { learning.mpv.NoPlayer, std.sys.IoError } {
+    let st = std.sys.Fs.stat(file)?
+    let key = "$file|${st.modified.ns}|${st.len}"
+    let path = "${p.gig}/gains.json"
+    let kept = learning.files.read_json(path) ?? learning.json.dict()
+    if kept.number_at(key) is .Some(x) { return x }
+    let db = learning.mpv.measure(file, 0.0, end)?
+    kept.set(key, .Float(db))
+    std.sys.Fs.make_dir_all(p.gig)?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(kept.indented()))?
+    db
+}
+
+/// The library's Section over a stretch, else a new one. -> its id
+pub fn section(p: Place, song: str, name: str, t0: f64, t1: f64, bpm: f64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, filming.files.Refused, std.sys.IoError } {
+    let record = tabs.record_path(song)?
+    let have: Vec<applogic.gig_screen.Section> = []
+    for s in learning.sections.library(p.section()) {
+        if s.record == record { have.push(applogic.gig_screen.Section { id: s.id.clone().unwrap_or(""), first_note: s.first_note.unwrap_or(s.cue), end: s.end }) }
+    }
+    if applogic.gig_screen.section_covering(have, t0, t1) is .Some(id) { return id }
+    let seconds = filming.songs.tags(record)?.num_at("duration") ?? 0.0
+    filming.files.save_section(p.studio, filming.files.Edit { song: song.clone(), name: name.clone(), first_note: t0, end: t1, bpm }, seconds, .None)?.id
+}
