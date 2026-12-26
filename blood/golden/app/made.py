@@ -64,6 +64,12 @@ def build(app, home, repo):
     assert r.returncode == 0, r.stderr[-600:]
 
 
+def tune(app, home, repo, st):
+    """The pitch shift on the disk, as the app sets it with the rig closed."""
+    r = subprocess.run([app, "rigwork", str(home), str(repo), "tuning", str(st)], env={"HOME": str(home), "PATH": "/usr/bin", "LANG": "C.UTF-8"}, cwd=repo, capture_output=True, text=True, timeout=100)
+    assert r.returncode == 0, r.stderr[-600:]
+
+
 def grid_file(section, folder):
     key = hashlib.sha1(f"{section['record']}|{section['cue']:.3f}|{section['end']:.3f}|2".encode()).hexdigest()[:16]
     return Path(folder) / f"{key}.json"

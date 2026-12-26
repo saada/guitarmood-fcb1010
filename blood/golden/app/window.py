@@ -1733,9 +1733,9 @@ def pitch_button(desk):
             c = life.Case(f"pitch-button{st}")
             plug(c)
             try:
-                repo = files.copy(c.dir)
-                files.python(c.dir, "make", HOME=str(c.dir))
-                files.python(c.dir, "set", st, HOME=str(c.dir))
+                repo = files.repo(c.dir)
+                files.build(APP, c.dir, repo)
+                files.tune(APP, c.dir, repo, st)
                 sheet = (repo / "rigs/tone.csv").read_bytes()
                 m = Mood(desk, f"pitch-button{st}", case=c, made_up=False, repo=repo)
                 ok(f"{st}: the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
