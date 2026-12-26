@@ -16,12 +16,15 @@ pedal|pedal.golden.main|pedal/golden/cases.json
 pedal|pedal.golden_files.main|pedal/golden/files.json @
 pedal|pedal.golden_session.main|pedal/golden/session.json
 pedal|pedal.golden_rig.main|pedal/golden/rig.json @
-learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json @
+learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json @
 presets|presets.golden.main|golden/presets/build.json golden/presets/fx.json golden/presets/sheet.json golden/presets/check.json golden/presets/t3kb.json
 host|host.check.main|host/golden/cases.json
 router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
-tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json
-filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl
+tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json golden/tabs/notes.json
+filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl golden/filming/desk.jsonl golden/filming/film.jsonl golden/filming/screens.jsonl
+rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
+rigapp|rigapp.golden_app.main|golden/rigapp
+screens|drawing.golden.main|golden/window/drawing.json screens/highway/demo.json
 window|sh:golden/window/replay.sh|@
 shell|shell.golden.main|golden/shell
 shell|sh:shell/side/check.sh|@
@@ -33,6 +36,7 @@ dsp|its samples against rigd's Rust: dsp/parity, with a cargo build
 audio|a graph of its own: audio/check.sh
 screens|pictures: tools/compare in its own folder
 remote|its answers against remote.py: remote/side/compare.py and limits.py, with Python
+app|the rig it makes against Python's, needs numpy: golden/app/end_to_end.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 
@@ -97,6 +101,7 @@ done <<<"$GOLDEN"
 printf '%s\n' "${jobs[@]}" | xargs -P 6 -I{} bash -c 'one {}'
 
 bad=()
+[ ${#want[@]} = 0 ] && { ./port-table --check >"$T/table" 2>&1 && word="ok  " || { word=FAIL; bad+=(docs); }; printf '%s %-12s %s\n' "$word" docs "$(tail -n 1 "$T/table")"; }
 for p in $names; do
     asked "$p" || continue
     said=() failed=0 found=0

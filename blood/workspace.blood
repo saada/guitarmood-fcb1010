@@ -10,6 +10,7 @@ Workspace {
         "presets",
         "presets/golden",
         "pedal",
+        "rigapp",
         "learning",
         "learning/golden",
         "applogic",
@@ -32,6 +33,7 @@ Workspace {
         "tabs/cli",
         "audio",
         "presets/cli",
+        "app",
         "screens/first",
         "vendor/abi",
         "vendor/ui",
@@ -41,6 +43,13 @@ Workspace {
         "vendor/ui.handoff",
         "vendor/ui.render_plan",
         "vendor/ui.tokens",
+        "remote",
+        "remote/app",
+        "screens/drawing",
+        "screens/kit",
+        "screens/highway",
+        "screens/drawing/golden",
+        "presets/bench",
     ]
     toolchain: "0.0.23"
 }

@@ -149,6 +149,9 @@ priv fn at_end(mut r: Round, now: f64) -> Vec<Verdict> {
     if r.ends is .Some(e) && now >= e { finish(mut r, now) } else { [] }
 }
 
+/// Ends the round where it stands.
+pub fn Round.stop(mut r: Round, now: f64) { let _ = finish(mut r, now) }
+
 pub fn Round.left(r: Round, now: f64) -> f64 { match r.ends { .Some(e) => std.f64.max(0.0, e - now), .None => 0.0 } }
 
 priv fn percent(hits: i64, n: i64) -> i64 { if n == 0 { 0 } else { applogic.num.whole((100 * hits).to_f64() / n.to_f64()) } }
@@ -593,6 +596,8 @@ pub fn Shapes.onset(mut s: Shapes, ev: Heard, now: f64, random: u64) -> Vec<Verd
 }
 
 pub fn Shapes.tick(mut s: Shapes, now: f64) -> Vec<Verdict> { at_end(mut s.round, now) }
+
+pub fn Shapes.next_deadline(s: Shapes) -> Option<f64> { if s.round.over { .None } else { s.round.ends } }
 
 /// The chord shown: its notes, how many are played, the chords done and the level from 1.
 @derive(Eq, std.Json)

@@ -135,6 +135,8 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.U
     let there = [c"check-bus:in_l", c"check-bus:in_r", c"check-bus:di", c"check-bus:print_l", c"check-bus:print_r"]
     let here = [c"check-source:o0", c"check-source:o1", c"check-source:o2", c"check-source:o3", c"check-source:o4"]
     for c in 0..CHANNELS { need(Jack.link(b, here[c], there[c]) == 0, "not connected")? }
+    // the server's clock: it plays to nowhere
+    need(Jack.link(b, c"check-bus:out_l", c"Nowhere:playback_FL") == 0 && Jack.link(b, c"check-bus:out_r", c"Nowhere:playback_FR") == 0, "no output")?
     wait(300)
 
     let commands: std.sync.Channel<u8> = std.sync.Channel.new(16)
@@ -170,8 +172,6 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.U
     }
     std.sys.Stdio.write_out("takes: ${one.0} frames, ${one.1} samples wrong; ${two.0} frames, ${two.1} wrong\n")?
     std.sys.Stdio.write_out("ready on the audio thread before its first block: $before; block callbacks ${count(blocks)}, now ${Jack.block(b)}; xruns $quiet, then $late\n")?
-    // A server without devices may not count late cycles, so this is told, not required.
-    if late == 0 { std.sys.Stdio.write_out("NOT PROVEN: the xrun callback was never called\n")? }
     std.sys.Stdio.write_out("waiting for the server to end\n")?
     let left: u64 = 50
     while left > 0 && Rings.waiting(ends) == 0 {
@@ -180,7 +180,7 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.U
     }
     std.sys.Stdio.write_out("shutdown callback ${count(ends)}\n")?
     if left == 0 { let _ = Jack.deactivate(b) }
-    need(one.1 + two.1 + quiet == 0 && before && Jack.block(b) == 256 && left > 0, "it isn't right")?
+    need(one.1 + two.1 + quiet == 0 && late > 0 && before && Jack.block(b) == 256 && left > 0, "it isn't right")?
 }
 
 priv fn wire(b: std.ffi.MutPtr<Bus>, input: [u64; 5], output: [u64; 2], w: Wires, ready: u64) needs { std.Unsafe } {

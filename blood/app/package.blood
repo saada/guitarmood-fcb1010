@@ -1,0 +1,13 @@
+/// The one program that replaces GuitarMood's Python: today its command line, and the loop its screens will run on.
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "pedal" }
+        Dep { name: "presets" }
+        Dep { name: "presets.cli" }
+        Dep { name: "tabs.cli" }
+        Dep { name: "router.app" }
+        Dep { name: "router.alsa", allow_ffi: true }
+    ]
+}

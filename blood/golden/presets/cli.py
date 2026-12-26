@@ -1,10 +1,10 @@
 """The command line next to the old programs: the same commands in two scratch repos, and everything they say and write compared.
 
-    HOME=SCRATCH/home python blood/golden/presets/cli.py SCRATCH PROGRAM CACHE PACKS [build|words|crash|time ...]
+    HOME=SCRATCH/home python blood/golden/presets/cli.py SCRATCH PROGRAM CACHE PACKS [build|words|live|crash|time ...]
 
 PROGRAM is `blood build presets.cli.main -o PROGRAM`; CACHE is the folder of captures already downloaded and PACKS the local
-packs, both only read, through links. Nothing is downloaded. SCRATCH holds the owner's captures afterwards, so it stays out of the
-repo. Block ids, random in the app, are counted on both sides. The old build's last step, TONE3000's MIDI map, is skipped.
+packs, both only read, through links. Nothing is downloaded. "live" writes the live folders of two made-up homes. SCRATCH holds the owner's captures afterwards, so it stays out of the
+repo. Block ids, random in the app, are counted on both sides.
 """
 import csv
 import difflib
@@ -32,9 +32,13 @@ def counted(rig):
     count[0] = 0
     return build(rig)
 t.uuid = SimpleNamespace(uuid4=uuid4, uuid5=t.uuid.uuid5, NAMESPACE_URL=t.uuid.NAMESPACE_URL)
-t.build_preset, t.write_midi_map = counted, lambda: None
-cmd, args = sys.argv[1], sys.argv[2:]
-if cmd == "build":
+t.build_preset = counted
+cmd, args = sys.argv[1], [a for a in sys.argv[2:] if a != "--count-ids"]
+if cmd == "build" and not args:
+    t.refuse_live("build")
+    t.build()
+elif cmd == "build":
+    t.write_midi_map = lambda: None
     t.refuse_live("build")
     t.PRESETS = t.Path(args[1])
     t.PRESETS.mkdir(parents=True, exist_ok=True)
@@ -47,7 +51,7 @@ else:
      "map": t.show_map, "tune": lambda: t.cli_tune(args)}.get(cmd, lambda: sys.exit(t.__doc__))()
 '''
 scratch, program, cache, packs = (Path(p).resolve() for p in sys.argv[1:5])
-parts = sys.argv[5:] or ["build", "words", "crash", "time"]
+parts = sys.argv[5:] or ["build", "words", "live", "crash", "time"]
 home, top = Path.home(), Path(__file__).resolve().parents[3]
 assert home.is_relative_to(scratch), "HOME must be inside SCRATCH"
 wrong = checks = 0
@@ -196,6 +200,84 @@ if "words" in parts:
     both(["knobs", a, "--reset"], env)
     print("commands done", flush=True)
 
+def made_up_home(side):
+    """A home with a TONE3000 that has run once: its settings, two factory presets, and a rig preset saved again in the app."""
+    sys.path.insert(0, str(top))
+    import html
+    import tone3000 as t
+    at = scratch / "homes" / side
+    shutil.rmtree(at, ignore_errors=True)
+    (at / ".cache").mkdir(parents=True)
+    (at / ".cache/tone3000-rig").symlink_to(home / ".cache/tone3000-rig")
+    (at / "Music").symlink_to(home / "Music")
+    folder = at / ".config/TONE3000"
+    (folder / "Presets/Factory").mkdir(parents=True)
+    state = t.Node("TONE3000").set("inputMode", "left").set("gain", 0.5).set("blob", bytes(range(200)))
+    state.children = [t.Node("PARAMETERS", children=[t.Node("PARAM").set("id", "osEnabled").set("value", 1.0)]),
+                      t.Node("MidiMappings", children=[t.Node("Mapping").set("targetId", "old").set("number", 9)]).set("channel", 3)]
+    saved = html.escape(t.juce_b64encode(t.dump_t3kb(state)), quote=True)
+    (folder / "TONE3000.settings").write_text(f'<?xml version="1.0"?>\n<PROPERTIES>\n  <VALUE name="session" val="made-up &amp; private é"/>\n'
+                                              f'  <VALUE name="filterState" val="{saved}"/>\n  <VALUE name="last" val="1"/>\n</PROPERTIES>\n')
+    for name, id_ in (("Factory/b", "fb"), ("Factory/a", "fa")):
+        (folder / f"Presets/{name}.t3kpreset").write_bytes(t.dump_preset(t.Node("T3KPreset").set("id", id_).set("name", name)))
+    twin = t.preset_id(t.load_rigs()[3]["name"])
+    (folder / "Presets/My copy.t3kpreset").write_bytes(t.dump_preset(t.Node("T3KPreset").set("id", twin).set("name", "x")))
+    (folder / "Presets/mine.t3kpreset").write_bytes(t.dump_preset(t.Node("T3KPreset").set("id", "mine").set("name", "Mine")))
+    (folder / "Presets/order.json").write_text('["user:mine", "factory:fb", "user:mine", "user:gone"]')
+    return at
+
+
+def tree(at):
+    return {str(f.relative_to(at)): f.read_bytes() for f in sorted((at / ".config").rglob("*")) if f.is_file()}
+
+
+if "live" in parts:
+    fresh()
+    homes = {side: made_up_home(side) for side in ("old", "new")}
+    start = tree(homes["new"])
+    stem = min(p.stem for p in (top / "rigs").glob("*.json"))
+    (homes["new"] / ".config/TONE3000/Presets/.x.t3kpreset.blood-tmp-999999999-1").write_text("left by a crash")
+
+    def pair(what, args, env=()):
+        got = [go(side, args, {"HOME": str(homes[side]), "RIG_DOWNSHIFT": "rigd"} | dict(env)) for side in ("old", "new")]
+        if "Traceback" in got[0][2]:
+            print("the old one crashes on", what, "|", got[0][2].strip().splitlines()[-1][:200], "| new:", got[1][2].strip()[:200])
+            same((what, "last words"), got[1][2].strip()[-300:], got[0][2].strip()[-len(got[1][2].strip()):][-300:])
+            got = [(*r[:2], "") for r in got]
+        same(what, *got)
+        a, b = tree(homes["old"]), tree(homes["new"])
+        same((what, "live files"), {n for n in a.keys() | b.keys() if a.get(n) != b.get(n)}, set())
+        a, b = files("old"), files("new")
+        same((what, "rigs"), {n for n in a.keys() | b.keys() if a.get(n) != b.get(n)}, set())
+        return got[1]
+
+    pair("tune --apply before a build", ["tune", "@clean", "warmer", "--apply", "--no-sim", "--count-ids"])
+    print(pair("build", ["build", "--count-ids"])[1].strip()[-140:])
+    end = tree(homes["new"])
+    print("live files:", len(start), "then", len(end), "| the settings changed:", start[".config/TONE3000/TONE3000.settings"] != end[".config/TONE3000/TONE3000.settings"])
+    pair("build again", ["build", "--count-ids"])
+    was = tree(homes["new"])
+    print(pair("tune --apply", ["tune", "@clean", "fatter", "--apply", "--no-sim", "--count-ids"])[1].strip()[-120:])
+    now = tree(homes["new"])
+    print("presets that tune --apply changed:", sum(was[n] != now[n] for n in now))
+    pair("undo --apply", ["tune", "--undo", "--apply", "--no-sim", "--count-ids"])
+    same("undo puts them back", tree(homes["new"]), was)
+    for args in (["build", "--count-ids"], ["tune", "@clean", "fatter", "--apply", "--no-sim"]):
+        pair((args, "refused"), args, {"TONE3000_NO_LIVE": "1"})
+    pair("csv --init refused", ["csv", "--init"])
+    pair("csv --init --force", ["csv", "--init", "--force"])
+    for side in ("old", "new"):
+        (scratch / "repos" / side / "rigs/tone.csv").unlink()
+    print(pair("csv --init", ["csv", "--init"])[1].strip()[-100:])
+    print("what csv --init writes loads:", pair("csv of the new sheet", ["csv"])[0] == 0)
+    for side in ("old", "new"):
+        shutil.copy(top / "rigs/tone.csv", scratch / "repos" / side / "rigs")
+    for side in ("old", "new"):  # a home where TONE3000 never ran
+        shutil.rmtree(homes[side] / ".config/TONE3000/Presets/Factory")
+        (homes[side] / ".config/TONE3000/TONE3000.settings").write_text("<PROPERTIES/>")
+    pair("build with no saved state", ["build", "--count-ids"])
+    shutil.rmtree(scratch / "homes")
+
 if "crash" in parts:
     a = min(p.stem for p in (top / "rigs").glob("*.json"))
     for args, name, limit in ((["tune", "@clean", "fatter", "--no-sim"], "tone.csv", 2048), (["knobs", a, "delay.db=-12"], "tone.csv", 2048), (["docs"], "RIGS.md", 65536)):
@@ -212,6 +294,8 @@ if "crash" in parts:
                 print("  left behind:", left)
             if side == "new":
                 same((args, "crash"), (code != 0, whole), (True, True))
+                go(side, ["csv"])
+                same((args, "the next start clears up"), [n for n in files(side) if "blood-tmp" in n], [])
     live = home / ".config/TONE3000/Presets"
     shutil.rmtree(live.parent, ignore_errors=True)
     said = go("new", ["build", "--to", str(live)])

@@ -1,0 +1,66 @@
+/// What the highway knows, and what can happen to it.
+namespace screens.highway
+
+@derive(Copy)
+pub enum Msg { Zoom { by: i64 }, Speed { by: i64 }, More, Tab, SongAt { t: f64 }, Judged { i: u64 } }
+
+pub struct State {
+    view: drawing.View
+    played: Vec<drawing.Played>
+    w: f64, h: f64
+    now: f64 = 0.0
+    speed: f64 = 1.0
+    /// Bars wanted, 0 to let the room pick.
+    zoom: f64 = 0.0
+    /// The colors stay and the motion goes.
+    still: bool = false
+    marks: Vec<drawing.Mark>
+    /// How many of `played` were judged by now, and the one before.
+    seen: u64 = 0
+    streak: i64 = 0
+    hits: i64 = 0
+    next: f64 = 0.0
+}
+
+pub fn State.new(move view: drawing.View, move played: Vec<drawing.Played>, w: f64, h: f64) -> State {
+    let n = view.gems.len()
+    State { view: view, played: played, w: w, h: h, marks: Vec.filled(n, drawing.Mark.Open) }
+}
+
+priv const ZOOMS: [f64; 8] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
+
+pub fn State.room(s: State) -> drawing.Room { drawing.Room.new(s.w, s.h, s.view.song, s.zoom) }
+
+pub fn State.update(mut s: State, m: Msg) {
+    match m {
+        .SongAt { t } => {
+            if t < s.now {  // the loop went back: a pass begun afresh
+                s.marks = Vec.filled(s.view.gems.len(), drawing.Mark.Open)
+                s.seen = 0
+                s.streak = 0
+                s.hits = 0
+            }
+            s.now = t
+            while s.seen < s.played.len() && s.played[s.seen].t <= t { s.update(.Judged { i: s.seen }) }
+            s.next = drawing.next_time(s.view.gems, s.marks, s.now, s.speed)
+        },
+        .Judged { i } => {
+            let mark = s.played[i].mark
+            s.marks[s.played[i].gem] = mark
+            s.seen = i + 1
+            if mark == .Hit { s.streak += 1 } else { s.streak = 0 }
+            if mark == .Hit { s.hits += 1 }
+        },
+        .Zoom { by } => {
+            let shown = s.room().bars
+            let i: i64 = 0
+            while i < 7 && ZOOMS[i.to_u64()] < shown - 0.01 { i += 1 }
+            s.zoom = ZOOMS[std.num.clamp(i + by, 0, 7).to_u64()]
+        },
+        .Speed { by } => s.speed = drawing.clamp(s.speed + 0.05 * by.to_f64(), 0.5, 1.2),
+        .More => {},
+        .Tab => {},
+    }
+}
+
+pub fn State.accuracy(s: State) -> f64 { if s.seen == 0 { -1.0 } else { 100.0 * s.hits.to_f64() / s.seen.to_f64() } }

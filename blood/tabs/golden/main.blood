@@ -1,7 +1,7 @@
 /// Runs the golden cases (blood/golden/tabs/make.py) through the port and prints every mismatch.
 ///
 ///     cd blood && blood run --release tabs.golden.main -- golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json \
-///         golden/tabs/view.json
+///         golden/tabs/view.json golden/tabs/notes.json
 namespace tabs.golden
 
 @derive(std.Json)
@@ -268,15 +268,144 @@ priv fn run_view(g: ViewGolden, mut t: Tally) needs { std.sys.Stdio } fails { st
     for c in g.rows.cases { same(mut t, tabs.songs_row(g.rows.csv, c.id)?, c.want, "songs.csv '${c.id}'")? }
 }
 
+@derive(std.Json)
+struct ListCase { heard: Vec<Vec<f64>>, ghosts: Vec<u64>, top: Vec<u64>, attacks: Vec<Vec<u64>> }
+
+@derive(std.Json)
+struct FitCase { strings: Vec<i64>, shift: Option<i64>, want: str }
+
+@derive(std.Json)
+struct PinCase { notes: Vec<Vec<f64>>, pins: Vec<Option<tabs.Fingered>>, want: Vec<Option<tabs.Fingered>> }
+
+/// Something the owner did to a song's corrections.
+@derive(std.Json)
+struct Step { what: str, id: str, change: tabs.Edit, t: f64, d: Option<f64>, on: bool }
+
+@derive(std.Json)
+struct AutoNotesCase {
+    heard: Vec<Vec<f64>>
+    tuning: tabs.SongTuning
+    corrections: tabs.Corrections
+    steps: Vec<Step>
+    from: f64
+    to: f64
+    mode: str
+    top: bool
+    want: tabs.SectionNotes
+    ascii: str
+}
+
+@derive(std.Json)
+struct TabNotesCase {
+    score: tabs.Score
+    align: tabs.Alignment
+    tuning: tabs.SongTuning
+    corrections: tabs.Corrections
+    steps: Vec<Step>
+    from: f64
+    to: f64
+    mine: bool
+    want: tabs.SectionNotes
+    ascii: str
+}
+
+@derive(std.Json)
+struct IdCase { t: f64, midi: i64, want: str }
+
+@derive(std.Json)
+struct NotesGolden { lists: Vec<ListCase>, fits: Vec<FitCase>, fingers: Vec<PinCase>, autos: Vec<AutoNotesCase>, tabs: Vec<TabNotesCase>, ids: Vec<IdCase> }
+
+priv fn heard_of(rows: Vec<Vec<f64>>) -> Vec<tabs.Heard> {
+    let out: Vec<tabs.Heard> = []
+    for h in rows { out.push(tabs.Heard { t: h[0], d: h[1], midi: h[2].to_i64(), amp: h[3] }) }
+    out
+}
+
+/// The corrections the steps leave. The golden ones may hold edits made without a step, which `also` has.
+priv fn replay(steps: Vec<Step>, also: tabs.Corrections, what: str, mut t: Tally) -> tabs.Corrections needs { std.sys.Stdio } fails { std.sys.IoError, tabs.Error } {
+    let c = tabs.Corrections {}
+    for s in steps {
+        if s.what == "add" {
+            let e = s.change
+            let id = tabs.add(mut c, s.t, e.string ?? 0, e.fret ?? 0, s.d ?? 0.0, e.tech.clone() ?? "", e.midi)
+            same(mut t, id, s.id, "$what: an added note's id")?
+        } else if s.what == "bar" {
+            tabs.set_verified(mut c, s.t, s.on)
+            check(mut t, tabs.is_verified(c, s.t) == s.on || !s.on, "$what: a bar checked by ear")?
+        } else { tabs.edit(mut c, s.id, s.change, s.d)? }
+    }
+    for k in also.edits.keys() { if c.edits.lookup(k).is_none() && also.edits.lookup(k) is .Some(e) { c.edits.insert(k.clone(), e.clone()) } }
+    c
+}
+
+priv fn same_notes(got: tabs.SectionNotes, want: tabs.SectionNotes, what: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    check(mut t, got.notes.len() == want.notes.len(), "$what: note count")?
+    for i in 0..std.num.min(got.notes.len(), want.notes.len()) { same(mut t, got.notes[i], want.notes[i], "$what: note $i")? }
+    let a = got.bars.clone() ?? []
+    let b = want.bars.clone() ?? []
+    check(mut t, a.len() == b.len(), "$what: bar count")?
+    for i in 0..std.num.min(a.len(), b.len()) { same(mut t, a[i], b[i], "$what: bar $i")? }
+    let rest = got.clone()
+    rest.notes = []
+    rest.bars = .None
+    let other = want.clone()
+    other.notes = []
+    other.bars = .None
+    same(mut t, rest, other, "$what: the rest")?
+}
+
+priv fn run_notes(g: NotesGolden, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, tabs.Error } {
+    for i in 0..g.lists.len() {
+        let c = g.lists[i]
+        let rows = heard_of(c.heard)
+        let ghosts: Vec<u64> = []
+        let flags = tabs.ghosts(rows)
+        for k in 0..flags.len() { if flags[k] { ghosts.push(k) } }
+        same(mut t, ghosts, c.ghosts, "ghosts $i")?
+        same(mut t, tabs.top_line(rows), c.top, "top line $i")?
+        same(mut t, tabs.chords(rows), c.attacks, "attacks $i")?
+    }
+    for c in g.fits {
+        let plan = tabs.as_recorded(c.strings, tabs.owner()) ?? tabs.Plan { offset: 0, shift: 0, retune: [], unused: [] }
+        same(mut t, tabs.fitting_mode(plan, c.shift), c.want, "what fits a shift")?
+    }
+    for i in 0..g.fingers.len() {
+        let c = g.fingers[i]
+        same(mut t, tabs.pinned_fingering(heard_of(c.notes), c.pins, tabs.owner(), []), c.want, "pinned fingering $i")?
+    }
+    for c in g.ids { same(mut t, tabs.note_id(c.t, c.midi), c.want, "a note's id")? }
+    for i in 0..g.autos.len() {
+        let c = g.autos[i]
+        let fixes = replay(c.steps, c.corrections, "auto notes $i", mut t)?
+        same(mut t, fixes, c.corrections, "auto notes $i: corrections")?
+        let plan = tabs.as_recorded(c.tuning.strings, tabs.owner()) ?? tabs.Plan { offset: 0, shift: 0, retune: [], unused: [] }
+        let got = tabs.auto_notes(heard_of(c.heard), c.from, c.to, fixes, c.top, c.mode, c.tuning, plan)
+        same_notes(got, c.want, "auto notes $i", mut t)?
+        same(mut t, tabs.notes_ascii(got, 48, 0.125), c.ascii, "auto notes $i as text")?
+    }
+    for i in 0..g.tabs.len() {
+        let c = g.tabs[i]
+        let fixes = replay(c.steps, c.corrections, "tab notes $i", mut t)?
+        same(mut t, fixes, c.corrections, "tab notes $i: corrections")?
+        let tab = tabs.keep(c.score, tabs.pick_track(c.score, .None, "")?, "")
+        let plan = tabs.as_recorded(c.tuning.strings, tabs.owner()) ?? tabs.Plan { offset: 0, shift: 0, retune: [], unused: [] }
+        let got = tabs.tab_notes(tab, c.align, c.from, c.to, fixes, c.mine, c.tuning, plan)
+        same_notes(got, c.want, "tab notes $i", mut t)?
+        same(mut t, tabs.notes_ascii(got, 48, 0.125), c.ascii, "tab notes $i as text")?
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, tabs.Error } {
     let args = std.os.args()
+    if args[0] == "song" { return run_song(args[1..args.len()].to_vec())? }
     let t = Tally {}
     run_model(std.json.decode<ModelGolden>(std.sys.Fs.read_text(args[0])?)?, mut t)?
     run_align(std.json.decode<AlignGolden>(std.sys.Fs.read_text(args[1])?)?, mut t)?
     let files = std.json.decode<Vec<FileCase>>(std.sys.Fs.read_text(args[2])?)?
     run_files(files, std.path.parent(args[2]) ?? ".", mut t)?
     if args.len() > 3 { run_view(std.json.decode<ViewGolden>(std.sys.Fs.read_text(args[3])?)?, mut t)? }
+    if args.len() > 4 { run_notes(std.json.decode<NotesGolden>(std.sys.Fs.read_text(args[4])?)?, mut t)? }
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; bar times at most ${t.worst_time} s apart, bar errors ${t.worst_ms} ms\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

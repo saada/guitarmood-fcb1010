@@ -162,21 +162,24 @@ pub fn press_message(cc: u8) -> Msg { if fx_job(cc) is .Some(job) { .Fx(job) } e
 
 priv fn preset_index(bank: u64, switch: u64) -> u64 { bank * 10 + switch - 1 }
 
-/// The message the universal flash sends for a switch: its address.
+/// The message the universal flash sends for a switch: its address, as the router reads it (router/event.blood).
 pub fn address(bank: u64, switch: u64) -> Msg {
-    if switch <= 5 { return .Pc { ch: ADDRESS_CHANNEL, program: preset_index(bank, switch).to_u8() } }
-    .Cc { ch: ADDRESS_CHANNEL, cc: ADDRESS_CC + (switch - 6).to_u8(), value: bank.to_u8() }
+    match (router.Address { bank, sw: switch }).message() {
+        .Cc { ch, cc, value } => .Cc { ch: ch.to_u8(), cc: cc.to_u8(), value: value.to_u8() },
+        .Pc { ch, program } => .Pc { ch: ch.to_u8(), program: program.to_u8() },
+        _ => .Pc { ch: ADDRESS_CHANNEL, program: 0 },
+    }
 }
 
 /// The bank and switch an address names.
 pub fn address_of(m: Msg) -> Option<(u64, u64)> {
-    match m {
-        .Pc { ch, program } if ch == ADDRESS_CHANNEL && program <= 99 && program % 10 < 5 =>
-            .Some(((program / 10).to_u64(), (program % 10).to_u64() + 1)),
-        .Cc { ch, cc, value } if ch == ADDRESS_CHANNEL && cc >= ADDRESS_CC && cc < ADDRESS_CC + 5 && value <= 9 =>
-            .Some((value.to_u64(), (cc - ADDRESS_CC).to_u64() + 6)),
-        _ => .None,
+    let e: router.Event = match m {
+        .Pc { ch, program } => .Pc { ch: ch.to_u64(), program: program.to_u64() },
+        .Cc { ch, cc, value } => .Cc { ch: ch.to_u64(), cc: cc.to_u64(), value: value.to_u64() },
+        .Fx(_) => return .None,
     }
+    let .Some(at) = router.decode(e) else { return .None }
+    .Some((at.bank, at.sw))
 }
 
 priv fn program(on: u8) -> ProgramSlot { ProgramSlot { on: true, program: on } }

@@ -9,6 +9,7 @@ here says it differs on purpose.
 | `retune.write_star` | a tone.csv with CRLF line ends | every line comes back with LF, though its doc says no other byte changes | the same (`applogic.retune.star_text`) |
 | `onboarding.scored_pass` | two passes logged, none scored | says "2 passs logged" | the same (`applogic.onboarding`) |
 | `RigState.feed` | CC 24, 26 or 31 with value 127 on MIDI channel 1: DELAY, LEAD or MOD on a preset without `fx` (only Maiden Harmony today, which SW1-5 don't load) | turns the tuner on, and the rig mutes | the same (`applogic.rig`) |
+| `suggest.result` | a proposal file whose JSON is a list, a number or text | raises `AttributeError` | differs on purpose: no proposal (`applogic.suggest.proposal`) |
 
 `aseqdump` never prints the first one, so no real input meets the difference.
 
@@ -47,17 +48,16 @@ The port matches the old behavior unless an entry says otherwise.
 - A POST that is refused (403 or 404) or longer than 4,096 bytes keeps its connection open with the body unread. The server then
   reads that body as the next request. It still needs the token, so nothing gets in.
 - Every connection gets its own thread, with no limit and no timeout. 100 unfinished requests from anyone on the network held
-  100 threads.
-  The Blood server keeps 64 connections, drops the oldest unfinished one for a new one, and gives a request 30 s
+  100 threads. The Blood server keeps 64 connections, drops the oldest unfinished one for a new one, and gives a request 30 s
   (`blood/remote/side/limits.py` tries it with 200 strangers).
 - `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
 - A Take whose file is gone ends the connection with no answer. The Blood server does the same.
 
 ### The token travels in the open
 
-The page is plain HTTP, and the token is in its address (`?t=`), in every request. Anyone who can read the network's traffic, or
-the phone's history or a screenshot of the QR code, can press switches and see and delete what the page shows, until the remote is turned off. On a home
-Wi-Fi with a password that is few people; on a venue's or a hotel's it can be anyone. The Blood server has the same exposure.
+The page is plain HTTP, and the token is in its address (`?t=`). Anyone who can read the network's traffic, the phone's history or
+a photo of the QR code can press switches, and watch and delete Takes, until the remote is turned off. On a home Wi-Fi with a
+password that is few people. On a venue's or a hotel's it can be anyone. The Blood server has the same exposure.
 
 | Option | Stops | Doesn't stop | Costs |
 |---|---|---|---|
@@ -94,7 +94,20 @@ the live server is unchanged.
 
 Each is matched on purpose or fixed in both, so old and new can be compared.
 
+| Where | What happens | What's right |
+|---|---|---|
+| `tabs.py` through PyGuitarPro 0.11 (`getTiedNoteValue`), GP3 to GP5 | A tied note can get the wrong fret. The library finds the beat it is reading by value, not by place, so an earlier beat of the bar that looks the same hides what came after it. Open string, held, fret 5, held (quarters on string 1) reads as 0, 0, 5, **0** | The tie holds the note before it: 0, 0, 5, **5**. The drawn tab shows the wrong fret; attacks merge ties, so timing and judging don't change. Made-up file: `blood/golden/tabs/files/ties.gp5` |
+| `tabs.py` `read_gpif`, .gp and .gpx | A track that names no capo gets the capo of the last track before it that named one (`locals().get("capo", 0)`), which moves all its pitches | No capo named is capo 0 |
 | Where | What happens | What's right | Now |
 |---|---|---|---|
 | `tabs.py` through PyGuitarPro 0.11 (`getTiedNoteValue`), GP3 to GP5 | A tied note can get the wrong fret. The library finds the beat it is reading by value, not by place, so an earlier beat of the bar that looks the same hides what came after it. Open string, held, fret 5, held (quarters on string 1) reads as 0, 0, 5, **0** | The tie holds the note before it: 0, 0, 5, **5**. The drawn tab shows the wrong fret; attacks merge ties, so timing and judging don't change. Made-up file: `blood/golden/tabs/files/ties.gp5` | Fixed in Blood, and in `tabs.py` by PR #147. `blood/golden/tabs` is made with that fix |
 | `tabs.py` `read_gpif`, .gp and .gpx | A track that names no capo gets the capo of the last track before it that named one (`locals().get("capo", 0)`), which moves all its pitches | No capo named is capo 0 | Fixed in Blood, and in `tabs.py` by PR #147. `blood/golden/tabs` is made with that fix |
+
+## `remote.py`, the phone page
+
+- A POST that is refused (403 or 404) or longer than 4,096 bytes keeps its connection open with the body unread. The server then
+  reads that body as the next request. It still needs the token, so nothing gets in.
+- Every connection gets its own thread, with no limit and no timeout. 100 unfinished requests from anyone on the network held
+  100 threads.
+- `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
+- A Take whose file is gone ends the connection with no answer. The Blood server does the same.

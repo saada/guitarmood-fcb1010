@@ -1,151 +1,18 @@
-/// The whammy: EXP A as a Floyd Rose bar. A port of `whammy.py`, whose module doc has the reasons (D39, D49, D50).
+/// How far each preset's bar dives, and what the app shows of it. The bar itself (`whammy.py`) is the router's: router/whammy.blood.
 namespace pedal
 
-const PITCH_LOW: f64 = -24.0
-const PITCH_HIGH: f64 = 24.0
-pub const DIVE_ST: f64 = -24.0
-const PB_MAX: f64 = 16383.0
-const REST_RAW: i64 = 123
-const GLIDE_MIN: f64 = 0.005
-const GLIDE_MAX: f64 = 0.06
-const RELEASE: f64 = 0.03
-const FEEL: f64 = 1.7
-const TAU: f64 = 0.02
-const SETTLED: f64 = 48.0 / 16383.0 / 2.0
-const TICK: f64 = 0.004
-const CC_ARMED: u8 = 115
-const CC_ACTIVE: u8 = 118
+pub const DIVE_ST: f64 = router.DIVE_ST
 
-/// What the whammy sends on MIDI channel 1.
-@derive(Copy, Eq)
-pub enum WhammyEvent { Cc { cc: u8, value: u8 }, Bend(u64) }
+pub fn st_from_pitchbend(value: u64) -> f64 { router.st_from_pitchbend(value) }
 
-/// The 14-bit pitch bend that plays `st` semitones.
-pub fn pitchbend(st: f64) -> u64 { to_steps(st, PITCH_LOW, PITCH_HIGH, PB_MAX) }
-
-pub fn st_from_pitchbend(value: u64) -> f64 { PITCH_LOW + value.to_f64() / PB_MAX * (PITCH_HIGH - PITCH_LOW) }
-
-/// A tremolo bar `travel` of the way down (0 at rest, 1 on the body), in semitones.
-pub fn floyd_st(travel: f64, dive: f64) -> f64 {
-    let t = std.f64.clamp(travel, 0.0, 1.0)
-    if t == 0.0 { return 0.0 }
-    let k = 1.0 - std.f64.pow(2.0, dive / 6.0)
-    6.0 * (1.0 - k * t).log2()
-}
-
-/// The treadle's travel (0 toe, 1 heel) in semitones: the bar's curve, with more of the travel near the note.
-pub fn pedal_st(travel: f64, dive: f64) -> f64 { floyd_st(std.f64.clamp(travel, 0.0, 1.0).pow(FEEL), dive) }
-
-/// EXP A's 0 to 127 in semitones.
-pub fn shift_for(raw: i64, dive: f64) -> f64 {
-    if raw >= REST_RAW { 0.0 } else { pedal_st((REST_RAW - raw).to_f64() / REST_RAW.to_f64(), dive) }
-}
-
-@derive(Copy)
-priv struct Ramp { t0: f64, t1: f64, from: f64, to: f64 }
-
-/// The whammy's state. Callers pass the time in seconds and send what comes back.
-pub struct Whammy {
-    pub mode: bool = false
-    pub armed: bool = true
-    pub dive: f64 = DIVE_ST
-    pub raw: i64 = 127
-    /// The shift now, in semitones.
-    pub cur: f64 = 0.0
-    priv bend: u64
-    /// Where the ramp says the bar is. `cur` follows it.
-    priv goal: f64 = 0.0
-    priv ramp: Option<Ramp> = .None
-    priv last_tick: Option<f64> = .None
-    priv last_pedal: Option<f64> = .None
-}
-
-pub fn Whammy.new(mode: bool, dive: f64) -> Whammy { Whammy { mode, dive, bend: pitchbend(0.0) } }
-
-priv fn on_off(on: bool) -> u8 { if on { 127 } else { 0 } }
-
-/// Puts the stage at rest: no shift, on in whammy mode and bypassed otherwise.
-pub fn Whammy.rest(mut w: Whammy) -> Vec<WhammyEvent> {
-    w.cur = 0.0
-    w.goal = 0.0
-    w.ramp = .None
-    w.last_tick = .None
-    w.bend = pitchbend(0.0)
-    [.Bend(w.bend), .Cc { cc: CC_ACTIVE, value: on_off(w.mode) }, .Cc { cc: CC_ARMED, value: on_off(w.mode && w.armed) }]
-}
-
-pub fn Whammy.set_mode(mut w: Whammy, on: bool) -> Vec<WhammyEvent> {
-    w.mode = on
-    w.armed = true
-    w.raw = 127
-    w.rest()
-}
-
-pub fn Whammy.toggle_arm(mut w: Whammy, now: f64) -> Vec<WhammyEvent> {
-    w.armed = !w.armed
-    let out: Vec<WhammyEvent> = [.Cc { cc: CC_ARMED, value: on_off(w.armed) }]
-    let glide = if w.armed { GLIDE_MIN } else { RELEASE }
-    for e in w.retarget(now, glide) { out.push(e) }
-    out
-}
-
-pub fn Whammy.set_dive(mut w: Whammy, dive: f64, now: f64) -> Vec<WhammyEvent> {
-    if dive == w.dive { return [] }
-    w.dive = dive
-    if w.raw < REST_RAW { w.retarget(now, GLIDE_MIN) } else { [] }
-}
-
-/// The shift the pedal asks for.
-pub fn Whammy.target(w: Whammy) -> f64 { if w.mode && w.armed { shift_for(w.raw, w.dive) } else { 0.0 } }
-
-/// The pitch is still moving, so keep ticking.
-pub fn Whammy.gliding(w: Whammy) -> bool { w.ramp.is_some() || (w.cur - w.goal).abs() > SETTLED }
-
-/// EXP A moved to `raw`. Gives what to send now, and `tick` gives the rest.
-pub fn Whammy.pedal(mut w: Whammy, raw: i64, now: f64) -> Vec<WhammyEvent> {
-    w.raw = raw
-    if !w.mode || !w.armed { return [] }
-    let gap = if w.last_pedal is .Some(t) { now - t } else { GLIDE_MAX }
-    w.last_pedal = .Some(now)
-    w.retarget(now, std.f64.clamp(gap, GLIDE_MIN, GLIDE_MAX))
-}
-
-priv fn Whammy.retarget(mut w: Whammy, now: f64, glide: f64) -> Vec<WhammyEvent> {
-    let to = w.target()
-    if !w.gliding() && to == w.cur { return [] }
-    w.ramp = .Some(Ramp { t0: now, t1: now + glide, from: w.goal, to })
-    w.tick(now)
-}
-
-/// Moves the glide on to `now` and gives the pitch bend to send, if it changed.
-pub fn Whammy.tick(mut w: Whammy, now: f64) -> Vec<WhammyEvent> {
-    if !w.gliding() {
-        w.last_tick = .Some(now)
-        return []
-    }
-    if w.ramp is .Some(r) {
-        let frac = if now >= r.t1 { 1.0 } else { std.f64.max(0.0, (now - r.t0) / (r.t1 - r.t0)) }
-        w.goal = r.from + (r.to - r.from) * frac
-        if frac >= 1.0 { w.ramp = .None }
-    }
-    let dt = if w.last_tick is .Some(t) { std.f64.max(0.0, now - t) } else { TICK }
-    w.last_tick = .Some(now)
-    w.cur += (w.goal - w.cur) * (1.0 - (-dt / TAU).exp())
-    if w.ramp.is_none() && (w.cur - w.goal).abs() <= SETTLED { w.cur = w.goal }
-    let bend = pitchbend(w.cur)
-    if bend == w.bend { return [] }
-    w.bend = bend
-    [.Bend(bend)]
-}
-
-/// How far each preset's heel dives: the bar's whole range on every one (D49).
 @derive(Copy)
 pub struct Dive { pub pc: u8, pub st: f64 }
 
+/// The bar's whole range on every preset (D49).
 pub fn ranges(pcs: Vec<u8>) -> Vec<Dive> { [Dive { pc, st: DIVE_ST } for pc in pcs] }
 
 /// What a display shows.
 @derive(Copy)
 pub struct WhammyStatus { pub mode: bool, pub armed: bool, pub st: f64, pub dive: f64, pub raw: i64 }
 
-pub fn Whammy.status(w: Whammy) -> WhammyStatus { WhammyStatus { mode: w.mode, armed: w.armed, st: round2(w.cur), dive: w.dive, raw: w.raw } }
+priv fn on_off(on: bool) -> u8 { if on { 127 } else { 0 } }

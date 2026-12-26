@@ -180,7 +180,7 @@ pub struct Context {
     nodes: Vec<str> = []
 }
 
-priv fn ours(name: str) -> bool {
+pub fn is_ours(name: str) -> bool {
     match name {
         "qtractor" => true, "pipewire" => true, "pipewire-pulse" => true, "wireplumber" => true,
         "TONE3000" => true, "guitarmood" => true, "python3" => true, "pw-top" => true,
@@ -208,7 +208,7 @@ pub fn likely_cause(kind: str, detail: str, ctx: Context, rig_quantum: i64) -> V
         clues.push("the CPU was hot (${applogic.num.whole(t)} °C) and may have throttled")
     }
     let busy: Vec<str> = []
-    for b in ctx.top { if b.pct >= BUSY_PCT && !ours(b.name) && busy.len() < 2 { busy.push("${b.name} at ${b.pct} % CPU") } }
+    for b in ctx.top { if b.pct >= BUSY_PCT && !is_ours(b.name) && busy.len() < 2 { busy.push("${b.name} at ${b.pct} % CPU") } }
     if !busy.is_empty() { clues.push(std.text.join(busy, ", ")) }
     if clues.is_empty() && kind == "drop" {
         let nodes: Vec<str> = []

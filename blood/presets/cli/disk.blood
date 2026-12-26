@@ -17,7 +17,7 @@ pub fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? ""
 pub fn find_places() -> Places needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Quit } {
     let at = std.sys.Fs.resolve(if env("RIG_REPO").is_empty() { "." } else { env("RIG_REPO") })?
     loop (dir: str = at) {
-        if std.sys.Fs.exists("$dir/rigs/tone.csv")? { return Places { rigs: "$dir/rigs", home: env("HOME") } }
+        if std.sys.Fs.exists("$dir/rigs/tone.csv")? || std.sys.Fs.exists("$dir/rigs/vocab.csv")? { return Places { rigs: "$dir/rigs", home: env("HOME") } }
         let up = std.path.parent(dir) ?? ""
         if up.is_empty() || up == dir { fail Quit { text: "no rigs/tone.csv here or above: set RIG_REPO to the repo" } }
         continue(up)
@@ -48,37 +48,37 @@ pub fn stems_of(files: Vec<presets.RigFile>) -> Vec<str> {
     out
 }
 
-/// A tone's catalog record from the cache.
-pub fn tone_text(p: Places, tone: i64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Quit } {
-    let path = "${p.cache()}/tone-$tone.json"
-    if !std.sys.Fs.exists(path)? { fail Quit { text: "tone $tone isn't in the capture cache, and this program downloads nothing" } }
-    std.sys.Fs.read_text(path)?
-}
-
 /// A tone's record and one of its models, in `j`.
 pub fn model_in(j: presets.Json, tone: u64, model: i64) -> u64 fails { Quit } {
     for m in presets.chain_of(j, tone, "models") { if j.number(m, "id", .I(-1)).f().to_i64() == model { return m } }
-    fail Quit { text: "the tone's record has no model $model" }
+    fail Quit { text: "StopIteration: " }
 }
 
-pub fn capture(p: Places, j: presets.Json, spec: u64) -> presets.Capture needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+pub fn capture(p: Places, j: presets.Json, spec: u64) -> presets.Capture needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let tone = j.number(spec, "tone_id", .I(0)).f().to_i64()
     let model = j.number(spec, "model_id", .I(0)).f().to_i64()
     let record = tone_text(p, tone)?
     let r = presets.Json.new()
     let root = r.parse(record)?
     let m = model_in(r, root, model)?
-    let parts = r.text(m, "model_url").split("/")
-    let name = if r.truthy(m, "storage_name") { r.text(m, "storage_name") } else { parts[parts.len() - 1].clone() }
-    let path = "${p.cache()}/$name"
-    if name.is_empty() || !std.sys.Fs.exists(path)? { fail Quit { text: "model $model isn't in the capture cache, and this program downloads nothing" } }
-    presets.Capture { tone, model, record, data: std.sys.Fs.read(path)? }
+    presets.Capture { tone, model, record, data: model_file(p, r, m)? }
 }
 
 pub fn expand(p: Places, path: str) -> str { if path.starts_with("~/") { "${p.home}${path[1..]}" } else { path.clone() } }
 
+/// Clears what a crashed run left in a folder: temporary files whose program is gone.
+pub fn sweep(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(folder)? { return }
+    for e in std.sys.Fs.list(folder)? {
+        let parts = e.name.split(".blood-tmp-")
+        if !e.name.starts_with(".") || parts.len() != 2 { continue }
+        let pid = std.num.parse_u64(parts[1].split("-")[0]) catch { _ => continue }
+        if !std.sys.Fs.exists("/proc/$pid")? { std.sys.Fs.remove("$folder/${e.name}")? }
+    }
+}
+
 /// The reverbs summed into echo blocks: the sheet needs them to keep an echo's level.
-pub fn reverbs(p: Places, files: Vec<presets.RigFile>) -> Vec<presets.Capture> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+pub fn reverbs(p: Places, files: Vec<presets.RigFile>) -> Vec<presets.Capture> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let out: Vec<presets.Capture> = []
     for f in files {
         if !f.text.contains("\"reverb\"") { continue }
@@ -92,7 +92,7 @@ pub fn reverbs(p: Places, files: Vec<presets.RigFile>) -> Vec<presets.Capture> n
 }
 
 /// Every resolved preset, in `j`.
-pub fn resolved(mut j: presets.Json, p: Places, files: Vec<presets.RigFile>, csv: str) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+pub fn resolved(mut j: presets.Json, p: Places, files: Vec<presets.RigFile>, csv: str) -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let sheet = presets.tone_sheet(csv, stems_of(files), "tone.csv")
     let hall = reverbs(p, files)?
     let rigs: Vec<u64> = []
@@ -135,7 +135,7 @@ const KEEP: u64 = 400
 
 /// A preset's file, from the cache when nothing it's made of has changed. A capture never changes under its ids, which
 /// the resolved preset holds; a local file is known by its size and time.
-pub fn preset_bytes(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+pub fn preset_bytes(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     if w.program.is_empty() { return built(mut j, rig, p, w)? }
     let key = "${w.program}|${w.downshifts}|${w.counted}|${j.dumps(rig, presets.Style { sort_keys: true })}"
     for path in local_files(j, rig) {
@@ -196,7 +196,12 @@ priv fn local_files(j: presets.Json, rig: u64) -> Vec<str> {
     out
 }
 
-priv fn built(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn built(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+    presets.dump_preset(assembled(mut j, rig, p, w)?.root)
+}
+
+/// A preset, and the tails that the session plays instead of it.
+pub fn assembled(mut j: presets.Json, rig: u64, p: Places, w: Works) -> presets.Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let shop = presets.Shop { captures: [], files: [], board: presets.layout_board(), rigd_downshifts: w.downshifts }
     for path in local_files(j, rig) { shop.files.push(presets.LocalFile { path: path.clone(), data: std.sys.Fs.read(expand(p, path))? }) }
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) {
@@ -205,11 +210,7 @@ priv fn built(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> nee
     } }
     let ids: Vec<str> = []
     for n in 0..64u64 { ids.push(if w.counted { "id$n" } else { random_id()? }) }
-    let out: Vec<u8> = []
-    let wrong = ""
-    try { out = presets.dump_preset(presets.build_preset(mut j, rig, shop, { n => ids[n].clone() })?.root) } catch { presets.NoBuild { why } => { wrong = why.clone() } }
-    if !wrong.is_empty() { fail Quit { text: wrong } }
-    out
+    presets.build_preset(mut j, rig, shop, { n => ids[n].clone() }) catch { presets.NoBuild { why } => fail Quit { text: why } }
 }
 
 /// A version 4 UUID, without its dashes.

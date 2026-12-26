@@ -1,0 +1,107 @@
+# What port-table reads: file | its modules in blood/ | what proves them | FILE:TEXT that shows the app or rigd calling them | what's missing
+# A state is worked out, never written here. Paths of modules and proofs are relative to blood/.
+angles.py|filming/angles.blood|golden/filming/make.py||starting the recorders
+bootstrap.sh||||stays a script
+cues.py|filming/cues.blood|golden/filming/make.py||running its ffmpeg commands
+coach.py||||all of it
+coach_worker.py||||all of it
+fcb_router.py|router/translator.blood router/volume.blood router/alsa/client.blood router/app/main.blood|golden/router/make.py|blood_router.py:class BloodRouter|taking its layout from `guitarmood rig layout` and not rig.py
+blood_router.py||||goes when GuitarMood is Blood
+filming.py|filming/session.blood filming/preflight.blood|golden/filming/make.py||running ffmpeg, the cameras and the player
+fx.py|presets/fx.blood router/fx.blood|golden/presets/make.py||
+guitar_match.py||||all of it
+guitars.py|pedal/guitar.blood pedal/store.blood|pedal/golden/make_files.py||
+history.py|pedal/undo.blood pedal/store.blood window/history.blood|pedal/golden/make_files.py||
+knobs.py|presets/knobs.blood presets/cli/knobs.blood|golden/presets/cli.py||
+lib/fcb1010.py|pedal/sysex.blood pedal/config_text.blood|pedal/golden/make.py||sending and receiving a dump
+live_judge.py|learning/live_judge.blood learning/worker.blood|golden/learning/make.py||the Python onset detector, not needed: rigd's ears hear
+live_levels.py|live_levels/live_levels.blood|golden/live_levels/make.py||
+metronome.py||||all of it (rigd's half is ported)
+notes.py|tabs/hand.blood tabs/notes.blood|golden/tabs/make_notes.py||the note detector
+pass_marks.py|learning/pass_marks.blood|golden/learning/make.py||
+pipeline.py|filming/pipeline.blood filming/board.blood|golden/filming/make.py||running its jobs
+plan.py|learning/plan.blood learning/plan_file.blood|golden/learning/make_plan.py||
+practice_coach.py|learning/practice_state.blood learning/capture.blood learning/grid.blood|golden/learning/make_files.py||recording a pass, and the models it runs
+practice.py|learning/practice.blood learning/click.blood learning/panel.blood|golden/learning/make_files.py||the player
+progress.py|learning/progress.blood learning/pass_log.blood|golden/learning/make_progress.py||
+qc.py|filming/qc.blood filming/measure.blood filming/media.blood|golden/filming/make.py||reading the picture; running ffmpeg
+qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood|golden/app/end_to_end.py||doing `up` and `down` (their steps are worked out), the audio links
+quiet.py||||all of it
+render.py|filming/render.blood filming/tab.blood filming/measure.blood filming/media.blood|golden/filming/make.py||running ffmpeg
+rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood|pedal/golden/make.py||sending SysEx
+rig_ears.py|learning/ears.blood|golden/learning/make_screens.py||the socket
+rig_host.py|pedal/host.blood|pedal/golden/make.py||
+rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||
+rigsim.py||||all of it
+rigsim_validate.py||||all of it
+studio.py|filming/studio.blood filming/files.blood filming/songs.blood|golden/filming/make.py||running its jobs, stem separation
+studio_analysis.py||||the models it runs
+tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
+tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||configure
+weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
+whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
+youtube.py||||all of it
+guitarmood/src/guitarmood/app.py|app/main.blood app/work.blood|||the window; the loop runs only its own test
+guitarmood/src/guitarmood/board.py|applogic/state.blood applogic/snapshot.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/calibrate.py|rigapp/calibrate.blood|golden/rigapp/make.py||
+guitarmood/src/guitarmood/cameras_bridge.py|filming/cameras.blood|golden/filming/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/covers.py|rigapp/covers.blood|golden/rigapp/make.py||the downloads
+guitarmood/src/guitarmood/doctor.py|applogic/doctor.blood|golden/applogic/make.py||reading the system
+guitarmood/src/guitarmood/doctor_bridge.py||||all of it
+guitarmood/src/guitarmood/drops.py|applogic/drops.blood|golden/applogic/make.py||following the journal
+guitarmood/src/guitarmood/engine.py|rigapp/engine.blood|golden/rigapp/make.py||the rig's processes and threads
+guitarmood/src/guitarmood/fcb_setup.py|rigapp/setup.blood|golden/rigapp/make.py||the MIDI port
+guitarmood/src/guitarmood/filming_bridge.py|filming/filmdesk.blood|golden/filming/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/gear.py|applogic/gear.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/gig.py|applogic/gig.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/gig_bridge.py|applogic/gig_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/health.py|rigapp/health.blood|golden/rigapp/make.py||
+guitarmood/src/guitarmood/highway.py|applogic/highway.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/highway_bridge.py|window/highway.blood|golden/window/make_highway.py||
+guitarmood/src/guitarmood/history_bridge.py|window/history.blood|golden/window/make_history.py||
+guitarmood/src/guitarmood/install.py||||all of it
+guitarmood/src/guitarmood/live_bridge.py|learning/live_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/metronome_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/minigames.py|applogic/arcade.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/minigames_bridge.py|applogic/games_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/notes_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/onboarding.py|applogic/onboarding.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/onboarding_bridge.py|window/onboarding.blood|golden/window/make_onboarding.py||
+guitarmood/src/guitarmood/pipeline_bridge.py|filming/songboard.blood|golden/filming/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/progress_bridge.py|learning/progress_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/remote.py|remote/request.blood remote/app/main.blood|remote/side/compare.py||the endpoints and the phone's copies of Takes, which use GuitarMood's objects
+guitarmood/src/guitarmood/retune.py|applogic/retune.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/session.py|applogic/session.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/session_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/silence.py|rigapp/silence.blood|golden/rigapp/make.py||the two recorders
+guitarmood/src/guitarmood/state.py|applogic/state.blood applogic/rig.blood applogic/snapshot.blood applogic/chain.blood applogic/pedals.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/studio_bridge.py|filming/desk.blood|golden/filming/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/suggest.py|applogic/suggest.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/takes_bridge.py|filming/takes.blood|||its drawing, and doing what it asks
+guitarmood/src/guitarmood/theme.py||||all of it
+guitarmood/src/guitarmood/tone_bridge.py|applogic/tone_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/tuner.py|rigapp/tuner.blood|golden/rigapp/make.py||
+guitarmood/src/guitarmood/turns.py|applogic/turns.blood|golden/applogic/make.py||
+guitarmood/src/guitarmood/vibe.py|rigapp/vibe.blood|golden/rigapp/make.py||running the agent
+rig-host/src/blood.rs||||goes with the last of the Rust
+rig-host/src/clap.rs|host/plugin/clap.blood host/plugin/callbacks.blood|host/plugin/golden/compare.sh||
+rig-host/src/detect.rs|dsp/detect.blood|dsp/parity/src/main.rs||
+rig-host/src/ears.rs|host/ears.blood|host/check/main.blood||the socket and the ring
+rig-host/src/lv2.rs|host/plugin/lv2.blood|host/plugin/golden/compare.sh||
+rig-host/src/main.rs|audio/main.blood audio/bus.blood audio/jack.blood host/plugin/section.blood|host/plugin/golden/compare.sh||one program that plays the rig: these parts aren't joined
+rig-host/src/metronome.rs|host/metronome.blood|host/check/main.blood||its audio client
+rig-host/src/midi.rs|host/midi.blood|host/check/main.blood||its ALSA client
+rig-host/src/pitch.rs|dsp/pitch.blood|dsp/parity/src/main.rs||
+rig-host/src/recorder.rs|host/recorder.blood audio/recorder.blood|host/check/main.blood||
+rig-host/src/rig.rs|host/config.blood host/controls.blood host/tail.blood|host/check/main.blood||
+rig-host/src/shift.rs|dsp/shift.blood|dsp/parity/src/main.rs||
+rig-host/src/watch.rs||||all of it
+rig-host/src/fx.rs|rigfx/rigfx.blood rigfx/level.blood rigfx/double.blood rigfx/cut.blood|../experiments/d126/parity.py|rig-host/src/fx/library.rs:fx_apply|choosing each scene's settings
+rig-host/src/fx/bench.rs||||a test tool
+rig-host/src/fx/convolver.rs|rigfx/reverb.blood rigfx/fft.blood|../experiments/d130/reverb.py|rig-host/src/fx/library.rs:fx_room|
+rig-host/src/fx/delay.rs|rigfx/delay.blood|../experiments/d126/parity.py|rig-host/src/fx/library.rs:fx_apply|
+rig-host/src/fx/dsp.rs|rigfx/dsp.blood|../experiments/d126/parity.py|rig-host/src/fx/library.rs:fx_apply|
+rig-host/src/fx/library.rs||||goes with the last of the Rust
+rig-host/src/fx/modulation.rs|rigfx/modulation.blood|../experiments/d126/parity.py|rig-host/src/fx/library.rs:fx_apply|
+rig-host/src/fx/params.rs|presets/fx.blood|golden/presets/make.py||reading a preset inside rigd
+rig-host/src/fx/reverb.rs|rigfx/reverb.blood|../experiments/d130/reverb.py|rig-host/src/fx/library.rs:fx_room|

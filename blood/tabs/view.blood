@@ -15,6 +15,8 @@ pub struct DrawnNote {
     midi: Option<i64> = .None
     lbl: str = ""
     nx: Option<f64> = .None
+    @std.Json(omit_empty) edited: Option<bool> = .None
+    @std.Json(omit_empty) added: Option<bool> = .None
 }
 
 /// Where a palm mute or let ring starts, goes on and ends.

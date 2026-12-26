@@ -1,0 +1,179 @@
+/// The rig's side of GuitarMood (`engine.py`): what a press sends, which pedal values wait for the screen, and what each
+/// request becomes. Requests give effects in order, and the caller carries them out. A live retune, and writing a knob to
+/// the tone sheet, aren't here yet.
+namespace rigapp.engine
+
+const CC_VOLUME: u64 = 7
+const CC_WAH: u64 = 20
+const CC_WAH_SWEEP: u64 = 27
+const CC_TUNER_MUTE: u64 = 29
+
+/// What the router plays, and what it says of the whammy and the volume.
+@derive(Eq)
+pub enum Event {
+    Program { ch: u64, number: u64 }
+    Control { ch: u64, cc: u64, value: u64 }
+    Bend { ch: u64, value: u64 }
+    Fine { ch: u64, cc: u64, value: u64 }
+    Whammy(str)
+    Volume(str)
+}
+
+/// Whether it only moves a pedal's readout.
+pub fn Event.is_pedal(e: Event) -> bool {
+    match e {
+        .Program { .. } => false,
+        .Control { cc, .. } => cc == CC_WAH_SWEEP || cc == CC_VOLUME,
+        _ => true,
+    }
+}
+
+priv fn Event.same_pedal(a: Event, b: Event) -> bool {
+    match (a, b) {
+        (.Bend { ch: x, .. }, .Bend { ch: y, .. }) => x == y,
+        (.Control { ch: x, cc: i, .. }, .Control { ch: y, cc: k, .. }) => x == y && i == k,
+        (.Fine { ch: x, cc: i, .. }, .Fine { ch: y, cc: k, .. }) => x == y && i == k,
+        (.Whammy(_), .Whammy(_)) => true,
+        (.Volume(_), .Volume(_)) => true,
+        _ => false,
+    }
+}
+
+/// The newest value of each pedal, held until the screen draws: the whammy moves 250 times a second.
+pub struct Pedals { held: Vec<Event> = [] }
+
+/// What a burst from the router becomes for the board: the held pedals, the switch's address, then the burst. A burst of
+/// pedal values alone gives nothing and is held. The bool says that the board should come and take them.
+pub fn Pedals.route(mut p: Pedals, address: Option<(u64, u64)>, events: Vec<Event>) -> (Vec<Event>, bool) {
+    if address.is_none() && !events.is_empty() && !events.any({ e => !e.is_pedal() }) {
+        let wake = p.held.is_empty()
+        for e in events {
+            p.held = [h.clone() for h in p.held if !h.same_pedal(e)]
+            p.held.push(e.clone())
+        }
+        return ([], wake)
+    }
+    let out = p.take()
+    for e in events { out.push(e.clone()) }
+    (out, false)
+}
+
+pub fn Pedals.take(mut p: Pedals) -> Vec<Event> { std.mem.take(mut p.held) }
+
+/// The bytes of a message, for the rig's own port.
+pub fn midi_bytes(e: Event) -> Vec<u8> {
+    match e {
+        .Program { ch, number } => [(0xC0 | ch).to_u8(), number.to_u8()],
+        .Control { ch, cc, value } => [(0xB0 | ch).to_u8(), cc.to_u8(), value.to_u8()],
+        _ => [],
+    }
+}
+
+/// What the screen asks of the rig.
+pub enum Request {
+    /// A switch pressed on the screen.
+    Send(Vec<Event>)
+    /// A song's echo time in ms and harmony scale.
+    Song { echo_ms: f64, scale: str }
+    Tuner(bool)
+    Guitar(pedal.Guitar)
+    /// A knob on its way, with its newest value.
+    Preview(Vec<Event>)
+    Retune(i64)
+    Knob(str)
+}
+
+@derive(Eq)
+pub enum Effect {
+    /// One message, or a burst that must go out in one.
+    Midi(Vec<u8>)
+    PitchFailed(str)
+    KnobFailed { knob: str, why: str }
+    /// The work of a retune or a knob, which follows its own steps.
+    Retune(i64)
+    TurnKnob(str)
+}
+
+/// How the rig is now.
+@derive(Copy)
+pub struct Rig {
+    /// GuitarMood shows the board and drives nothing.
+    pub display_only: bool
+    pub has_port: bool
+    pub runs: bool
+}
+
+priv fn cc(number: u64, value: u64) -> Effect { .Midi([0xB0, number.to_u8(), value.to_u8()]) }
+
+pub fn act(r: Request, rig: Rig) -> Vec<Effect> fails { pedal.BadBands } {
+    let off = rig.display_only || !rig.has_port
+    match r {
+        .Retune(st) => {
+            if rig.display_only { return [.PitchFailed("display only: the tuning wasn't changed")] }
+            if off || !rig.runs { return [.PitchFailed("the rig isn't running: the tuning wasn't changed")] }
+            [.Retune(st)]
+        },
+        .Knob(knob) => {
+            if rig.display_only { return [.KnobFailed { knob: knob.clone(), why: "display only: nothing was changed" }] }
+            if off || !rig.runs { return [.KnobFailed { knob: knob.clone(), why: "the rig isn't running: nothing was changed" }] }
+            [.TurnKnob(knob.clone())]
+        },
+        .Preview(events) => {
+            if off || events.is_empty() { return [] }
+            let burst: Vec<u8> = []
+            for e in events { burst.append_copy(midi_bytes(e)) }
+            [.Midi(burst)]
+        },
+        .Send(events) => if off { [] } else { [Effect.Midi(midi_bytes(e)) for e in events] },
+        .Tuner(on) => if off { [] } else { [cc(CC_TUNER_MUTE, if on { 127 } else { 0 })] },
+        .Guitar(g) => {
+            if off { return [] }
+            let out: Vec<Effect> = []
+            for c in pedal.input_ccs(g)? { out.push(cc(c.cc.to_u64(), c.value.to_u64())) }
+            out
+        },
+        .Song { echo_ms, scale } => {
+            if off { return [] }
+            let step = pedal.scale_cc(scale) ?? 0
+            [cc(85, (echo_ms / 1000.0 * 127.0).round_ties_even().to_u64()), cc(86, step), cc(87, step), cc(88, step)]
+        },
+    }
+}
+
+/// A press on the screen when the router has the whammy on SW6: the wah's own message arms the whammy instead. Gives what's
+/// left to send, and whether to arm.
+pub fn without_wah(events: Vec<Event>, whammy: bool) -> (Vec<Event>, bool) {
+    let arm: Event = .Control { ch: 0, cc: CC_WAH, value: 127 }
+    if !whammy || !events.contains(arm) { return (events.clone(), false) }
+    ([e.clone() for e in events if e != arm], true)
+}
+
+/// The knobs that still turn. Only a knob's newest value is worth playing, and only its last turn is worth writing.
+pub struct Turns { newest: Vec<(str, u64)> = [] }
+
+/// A new turn's number.
+pub fn Turns.turn(mut t: Turns, knob: str) -> u64 {
+    for i in 0..t.newest.len() {
+        if t.newest[i].0 == knob {
+            t.newest[i].1 += 1
+            return t.newest[i].1
+        }
+    }
+    t.newest.push((knob.clone(), 1))
+    1
+}
+
+pub fn Turns.is_newest(t: Turns, knob: str, turn: u64) -> bool {
+    for n in t.newest { if n.0 == knob { return n.1 == turn } }
+    true
+}
+
+/// Which plugins the running rigd says are on, by the board's names.
+pub fn plugins_on(state: pedal.Json) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for m in state.at("plugins").members() {
+        let name = match m.key { "Wah" => "wah", "Octaver" => "octaver", "Harmony In" => "harmony", "Vibe" => "vibe", "Tuner Mute" => "tuner", _ => "" }
+        if !name.is_empty() { out.push((name, m.value.is_set())) }
+    }
+    out
+}

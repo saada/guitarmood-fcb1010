@@ -1,0 +1,43 @@
+/// The messages of rigd's ears (`rig-host/src/ears.rs`): the host hears the guitar, finds the onsets and the pitch, and
+/// sends a line of JSON for each. The app owns the socket; this gives it the lines to send and reads the ones it gets.
+namespace learning.ears
+
+/// A sample's place in the guitar's stream, and the monotonic time it reached rigd.
+@derive(Copy)
+pub struct Clock { sample: i64, arrived: f64 }
+
+@derive(Copy)
+pub struct Onset { sample: i64, midi: Option<f64>, level_db: Option<f64> }
+
+/// A line to the live judge. The clock counts first, then the onsets, then `heard_to`: the sample everything before is
+/// decided up to.
+pub struct Heard { clock: Option<Clock> = .None, onsets: Vec<Onset> = [], heard_to: Option<i64> = .None }
+
+/// A line to the tuner: 0 Hz when there's no pitch to read.
+@derive(Copy)
+pub struct Reading { hz: f64, level_db: f64 }
+
+pub const TUNER: str = "tuner\n"
+pub const QUIT: str = "quit\n"
+
+pub fn judge(speed: f64) -> str { "judge ${learning.json.float_text(speed)}\n" }
+pub fn speed(x: f64) -> str { "speed ${learning.json.float_text(x)}\n" }
+
+/// A judge's line, or none when it isn't one.
+pub fn heard(line: str) -> Option<Heard> {
+    let .Some(v) = (try learning.json.parse(line)).ok() else { return .None }
+    let out = Heard { heard_to: v.int_at("p") }
+    if v.get("c") is .Some(c) && c is .List(at) && at.len() == 2 {
+        if learning.sections.whole_number(at[0]) is .Some(sample) && at[1].as_number() is .Some(arrived) { out.clock = .Some(Clock { sample, arrived }) }
+    }
+    if v.get("o") is .Some(o) && o is .List(all) {
+        for x in all { if x.int_at("i") is .Some(sample) { out.onsets.push(Onset { sample, midi: x.number_at("midi"), level_db: x.number_at("db") }) } }
+    }
+    .Some(out)
+}
+
+/// A tuner's line, or none when it isn't one.
+pub fn reading(line: str) -> Option<Reading> {
+    let .Some(v) = (try learning.json.parse(line)).ok() else { return .None }
+    .Some(Reading { hz: v.number_at("hz") ?? 0.0, level_db: v.number_at("db") ?? -200.0 })
+}
