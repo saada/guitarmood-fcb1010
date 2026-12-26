@@ -522,7 +522,8 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **SW1** stops the session, **SW4 KEEP** stops it now and keeps the best whole Take so far, and
    **SW2 RETAKE** discards the Take recording (or the one just recorded), which then goes again;
    **SW3 HEAR LAST** plays the last Take back. It keeps the best whole Take (clean first, then score, then timing), queues
-   its Short and opens TAKES on it. The other Takes are deleted only once that Short has rendered.
+   its Short and opens TAKES on it. The other Takes go to the desktop's trash, only
+   once that Short has rendered and passed its check. If the trash can't be used, they stay and it says so.
    `uv run filming.py sessions` lists them, and `uv run filming.py settle` runs that clean-up by hand.
 5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
    `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
@@ -542,7 +543,7 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **In GuitarMood:** SHORTS → **TAKES** lists every Take with its cameras (a dropped one in red).
    **HEAR** plays the Short's mastered sound in the headphones, **KEEP** makes the Take the Section's keeper,
    **RENDER** queues its Short (with progress, and "paused while the rig plays"), **WATCH** plays the
-   finished Short in a window, **SHORT ▸ CHECK & UPLOAD** opens its preview (below) and **DELETE**, pressed twice, removes the Take.
+   finished Short in a window, **SHORT ▸ CHECK & UPLOAD** opens its preview (below) and **DELETE**, pressed twice, moves the Take to the trash.
 6. **The Short checks itself** (`qc.py`, experiments D77). Right after a render, in the same quiet job,
    QC looks for whatever would embarrass you on YouTube and writes `<take>/qc.json`: the loudness and
    peaks, clipping on the guitar input, the guitar against the song, gaps and dropouts, the length
@@ -600,7 +601,7 @@ GuitarMood can serve Practice to your phone, so you don't have to walk back to t
    - **TAKES:** the last 30 Takes. **▶ PLAY** plays one on the phone: the Short if it's rendered,
      else its mastered sound, else the Rig Print mixed with the song as heard (a small AAC copy,
      made once as quiet background work), else the guitar alone. **KEEP** makes it the keeper, and **DELETE**,
-     tapped twice, removes it. A rendered Short shows its QC verdict and **UPLOAD · PRIVATE**; one that
+     tapped twice, moves it to the trash. A rendered Short shows its QC verdict and **UPLOAD · PRIVATE**; one that
      didn't pass asks "upload anyway?" first, as in the window.
    - The top line is Practice's last word, as in the SHORTS panel. The dot says LIVE, RECONNECTING or OFFLINE.
      The page follows the Omarchy theme.

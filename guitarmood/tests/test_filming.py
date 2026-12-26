@@ -410,7 +410,8 @@ def a_session(keeper, others):
     d.mkdir(parents=True, exist_ok=True)
     (d / "20261211T200000.json").write_text(json.dumps({"v": 1, "started": "2026-12-11T20:00:00", "state": "rendering",
                                                          "section": "solo", "keeper": str(keeper),
-                                                         "others": [str(o) for o in others], "takes": []}))
+                                                         "others": [str(o) for o in others],
+                                                         "takes": [{"n": 1, "dir": str(keeper), "score": 96.0}]}))
     return d / "20261211T200000.json"
 
 
@@ -455,11 +456,11 @@ def test_the_other_takes_stay_until_the_short_has_passed_its_check(verdict):
     said = []
     assert filming.settle(log=said.append) == [] and o.is_dir() and trashed() == []
     assert len(said) == 1 and "stay" in said[0]
-    assert "the other Takes stay" in filming.last_session(max_age_s=1e12)["message"]
+    assert "the other Takes stay" in filming.last_status(max_age_s=1e12)["message"]
     assert filming.settle(log=said.append) == [] and len(said) == 1  # said once, not every 30 s
     passed(k)  # fixed: now they go
     assert filming.settle() == [str(o)] and trashed() == [o.name] and json.loads(rec.read_text())["state"] == "settled"
-    assert "in the trash" in filming.last_session(max_age_s=1e12)["message"]
+    assert "in the trash" in filming.last_status(max_age_s=1e12)["message"]
 
 
 def a_tool(monkeypatch, tmp_path, name, script):
@@ -774,3 +775,14 @@ def test_the_phone_sees_the_preflight_and_drives_the_session(qapp):
     lone = remote.Remote(FakeBridge(), SimpleNamespace(state={}), router=lambda: None, list_takes=lambda: [])
     assert lone.act("film", "start") == {"ok": False, "error": "FILM IT isn't here"}
     assert lone.snapshot()["film"] is None
+
+
+def test_the_panel_says_where_the_other_takes_are():
+    shown = []
+    b = SimpleNamespace(_set=lambda message: shown.append(message))
+    filming_bridge.FilmIt._on_settled(b, (0, "Solo: the other Takes stay, because the Short hasn't passed its check"))
+    filming_bridge.FilmIt._on_settled(b, (0, ""))
+    filming_bridge.FilmIt._on_settled(b, (1, ""))
+    filming_bridge.FilmIt._on_settled(b, (2, ""))
+    assert shown == ["Solo: the other Takes stay, because the Short hasn't passed its check",
+                     "The Short passed its check: 1 other Take is in the trash", "The Short passed its check: 2 other Takes are in the trash"]

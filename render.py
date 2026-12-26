@@ -41,7 +41,7 @@ qc.py checks the Short and writes qc.json (D77). take.json "skip": [Angle names]
   uv run render.py now TAKE_DIR         render in the foreground (testing; still waits for the rig)
   uv run render.py preview TAKE_DIR     the Short's mastered audio only -> <take>/preview.wav
   uv run render.py cuts TAKE_DIR        three cuts for title / A-B tests -> <take>/cuts/{straight,hook,tab}.mp4
-  uv run render.py keep|delete TAKE_DIR make the Take the Section's keeper / delete it
+  uv run render.py keep|delete TAKE_DIR make the Take the Section's keeper / move it to the trash
 """
 
 import json
@@ -57,6 +57,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import practice  # noqa: E402
 import studio  # noqa: E402
+import trash  # noqa: E402
 
 NICE = ["nice", "-n", "19"]  # every ffmpeg here: the rig may be playing
 SR = 48000  # the rig's rate: every part is decoded to it
@@ -258,15 +259,19 @@ def keep(take_dir):
 
 
 def delete(take_dir):
-    """Remove a Take (and its queued render). If it was the keeper, `keeper` points at the newest
+    """Move a Take to the trash (its Short with it; its queued render goes). If the trash can't be used,
+    RenderError and it stays. If it was the keeper, `keeper` points at the newest
     other kept Take, or goes."""
     d = _take_dir(take_dir)
     if d.resolve().parent.parent != takes_dir().resolve():
         raise RenderError(f"not a Take under {takes_dir()}: {d}")
     link = d.parent / "keeper"
     was = link.is_symlink() and link.resolve() == d.resolve()
+    try:
+        trash.put(d)
+    except trash.TrashError as e:
+        raise RenderError(str(e)) from e
     (studio.queue_dir() / f"{job_id(d)}.json").unlink(missing_ok=True)
-    shutil.rmtree(d)
     if was:
         kept = [t for t in takes() if Path(t["dir"]).parent == d.parent and t["keeper"]]
         _point_keeper(d.parent, Path(kept[0]["dir"]).name if kept else None)

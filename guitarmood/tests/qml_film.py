@@ -412,9 +412,9 @@ def events():
     s.click(turn)
     s.click(s.buttons()["Delete"])
     out["delete_first"] = s.take_calls("takes")
-    s.fakes["takes"].put(state={"confirm": "/x/take-4", "message": "Press Delete again to delete this Take for good (its Short too)"})
+    s.fakes["takes"].put(state={"confirm": "/x/take-4", "message": "Press again: this Take and its Short go to the trash"})
     s.wait(30)
-    out["delete_asks"] = [b for b in s.buttons() if b.startswith("Delete")] + [t for t in s.texts() if "for good (" in t]
+    out["delete_asks"] = [b for b in s.buttons() if b in ("Delete", "Move to trash")] + [t for t in s.texts() if t.startswith("Press again")]
     s.click(s.buttons()["Move to trash"])
     out["delete_second"] = s.take_calls("takes")
     s.click(next(b for b in s.named("takeTurn") if b.property("text") == "Back"))

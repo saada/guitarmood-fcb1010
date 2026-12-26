@@ -3,8 +3,8 @@
 # ///
 """FILM IT: one button films a Short (experiments D76). A pre-flight checks everything that can ruin
 one, then 3 Takes of the Section are recorded back to back at 100 %, each scored like any pass, and
-the best is kept and its render queued by itself. The other Takes are deleted only once the keeper's
-Short has rendered.
+the best is kept and its render queued by itself. The other Takes go to the trash only once
+the keeper's Short has rendered and passed its check.
 
 The pre-flight (GuitarMood's FILM IT panel runs it; every check here is a pure function of what was
 read). Each check is {"id", "label", "level": ok|warn|fail, "detail", "fix"}; START needs no fail.
@@ -50,10 +50,11 @@ The best Take (best_take): whole Takes only; one with every Angle beats one that
 clean beats not clean, then the score, then timing (within 25 ms, then the mean |offset|), then the
 later Take. It's kept (render.keep) and its render queued (render.queue_render: made while the rig
 is closed). A session file, shorts/film/<started>.json, remembers the keeper and the rest; settle()
-deletes the rest once the keeper's short.mp4 is there (GuitarMood runs it at start and every
-SETTLE_S; `uv run filming.py settle` by hand). A Take that was kept by hand meanwhile is never deleted.
+moves the rest to the desktop's trash once the keeper's Short is there and passed its check (GuitarMood
+runs it at start and every SETTLE_S; `uv run filming.py settle` by hand). A Take that was kept by hand
+meanwhile stays, and so do all of them while the trash can't be used (D140).
 
-  uv run filming.py settle        delete the other Takes of sessions whose keeper has rendered
+  uv run filming.py settle        the other Takes to the trash, where the keeper's Short passed its check
   uv run filming.py sessions      the FILM IT sessions on disk
 """
 
@@ -872,7 +873,8 @@ def last_status(section_path=None, max_age_s=12 * 3600, now=None):
             keeper = {k2: k.get(k2) for k2 in ("n", "dir", "score", "clean", "dropped", "take")}
         state = {"rendering": "done", "settled": "done", "filming": "stopped", "recording": "stopped", "between": "stopped",
                  "scoring": "stopped", "starting": "stopped"}.get(rec.get("state"), rec.get("state"))
-        msg = (f"Kept {take_words(keeper)} · " + ("rendered; the other Takes are deleted" if rec.get("state") == "settled"
+        msg = (f"Kept {take_words(keeper)} · " + ("rendered; the other Takes are in the trash" if rec.get("state") == "settled"
+                                                   else f"the other Takes stay, because {rec['stays']}" if rec.get("stays")
                                                    else "rendering") if keeper and keeper.get("n") else
                "No whole Take: nothing kept")
         return {"state": state, "section": rec.get("section"), "name": rec.get("name"), "of": rec.get("of", TAKES),
@@ -883,45 +885,73 @@ def last_status(section_path=None, max_age_s=12 * 3600, now=None):
     return None
 
 
+def _save(path, rec):
+    """The session file, whole or as it was (a full disk). -> written?"""
+    tmp = path.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(rec, indent=1) + "\n")
+        tmp.replace(path)
+        return True
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        return False
+
+
 def settle(section_path=None, log=lambda text: None):
-    """Every session whose keeper has rendered (its short.mp4 there, its job done or gone): the other
-    Takes are deleted, unless one was kept by hand meanwhile. Never before. -> [deleted dirs]."""
+    """Every session whose keeper has rendered (its short.mp4 there, its job done or gone) and whose Short
+    passed its check (qc.json: ok, and of this render): the other Takes go to the trash, unless one was
+    kept by hand meanwhile. Never before, and never deleted (D140). While the check hasn't passed or the
+    trash can't be used they stay, the session says why ("stays"), and the next call looks again. One
+    brought back from the trash ("trashed" names it) stays. -> [dirs now in the trash]."""
+    import qc
     import render
     gone = []
     for path, rec in sessions(section_path):
         if rec.get("state") != "rendering" or not rec.get("keeper"):
             continue
-        keeper = Path(rec["keeper"])
+        keeper, stays = Path(rec["keeper"]), ""
         if not (keeper / "take.json").is_file():
             rec["state"] = "abandoned"  # the keeper was deleted by hand: the rest stay
-        else:
-            job = render_job(keeper)
-            if not job["short"] or job["state"] in ("waiting", "running", "paused"):
+            _save(path, rec)
+            continue
+        job = render_job(keeper)
+        if not job["short"] or job["state"] in ("waiting", "running", "paused"):
+            continue
+        q = qc.load(keeper)
+        if not q or not q.get("ok") or q.get("stale"):
+            stays = "the Short hasn't passed its check"
+        for d in (rec.get("others") or []) if not stays else []:
+            try:
+                info = json.loads((Path(d) / "take.json").read_text())
+            except (OSError, ValueError):
+                continue  # already gone
+            if info.get("keeper") or d in rec.get("trashed", []):
+                continue  # kept by hand, or brought back: it stays
+            try:
+                render.delete(d)
+            except (OSError, render.RenderError) as e:
+                stays = stays or str(e)
                 continue
-            for d in rec.get("others") or []:
-                try:
-                    info = json.loads((Path(d) / "take.json").read_text())
-                except (OSError, ValueError):
-                    continue  # already gone
-                if info.get("keeper"):
-                    continue  # kept by hand: it stays
-                try:
-                    render.delete(d)
-                    gone.append(d)
-                    log(f"deleted {d}")
-                except (OSError, render.RenderError) as e:
-                    log(f"couldn't delete {d}: {e}")
-            rec["state"], rec["settled"] = "settled", time.strftime("%Y-%m-%dT%H:%M:%S")
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rec, indent=1) + "\n")
-        tmp.replace(path)
+            gone.append(d)
+            rec.setdefault("trashed", []).append(d)
+            _save(path, rec)  # after each one, so a stop halfway knows what went
+            log(f"moved to the trash: {d}")
+        if stays:
+            if stays != rec.get("stays"):
+                log(f"{rec.get('name') or rec.get('section')}: the other Takes stay, because {stays}")
+                rec["stays"] = stays
+                _save(path, rec)
+            continue
+        rec.pop("stays", None)
+        rec["state"], rec["settled"] = "settled", time.strftime("%Y-%m-%dT%H:%M:%S")
+        _save(path, rec)
     return gone
 
 
 def main(argv):
     if argv[1:2] == ["settle"]:
         gone = settle(log=print)
-        print(f"{len(gone)} Take{'s' if len(gone) != 1 else ''} deleted")
+        print(f"{len(gone)} Take{'s' if len(gone) != 1 else ''} moved to the trash")
         return 0
     if argv[1:2] == ["sessions"]:
         if not sessions():
