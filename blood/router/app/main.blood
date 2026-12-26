@@ -5,6 +5,7 @@ const USAGE: str = """
     router [run]    play: the pedal's addresses in, the layout's messages out
     router table    print every address and what it sends now
     router volume   print the EXP B volume taper
+    router bench    what it adds between a press and the rig, on ports of its own
 
     --hooks              take commands on stdin and tell what happens on stdout (GuitarMood); the end of stdin stops it
     --repo DIR           the checkout whose rig.py makes the layout (default: here)
@@ -42,7 +43,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadUsage } {
     while i < args.len() {
         let a = args[i].clone()
         i += 1
-        if a == "run" || a == "table" || a == "volume" {
+        if a == "run" || a == "table" || a == "volume" || a == "bench" {
             o.command = a
             continue
         }
@@ -226,6 +227,14 @@ priv fn command(o: Options) -> u8 needs {
     match o.command {
         "table" => std.sys.Stdio.write_out(source.load()?.table())?,
         "volume" => std.sys.Stdio.write_out(router.volume_table())?,
+        "bench" => {
+            let (good, said) = bench(source.load()?)?
+            if !good {
+                std.sys.Stdio.eprintln(said)
+                return 1
+            }
+            std.sys.Stdio.write_out(said)?
+        }
         _ => run(o, source)?,
     }
     0

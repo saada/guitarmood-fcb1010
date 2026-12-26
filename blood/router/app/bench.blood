@@ -1,0 +1,124 @@
+/// `router bench`: what the router adds between a press and the rig (`fcb_router.py bench`), on ports made here. The bench sends each
+/// address into the router and stamps what comes back; the same hop without a router is the baseline. No pedal and no rig.
+namespace router.app
+
+const BENCH: str = "FCB Router bench"
+const PRESSES: u64 = 1000
+
+/// One press: until its first message was back, and until its last, in ns.
+@derive(Copy)
+struct Took { first: u64, all: u64 }
+
+/// A press and how many messages the rig hears of it.
+struct Press { at: router.Address, back: u64 }
+
+/// The mapped switches in turn, `n` presses, each with what its own state makes of it.
+priv fn presses(layout: router.Layout, n: u64) -> (Vec<Press>, u64) {
+    let all: Vec<router.Address> = []
+    for bank in 0..10u64 { for sw in 1..=10u64 { if !layout.events(router.Address { bank, sw }).is_empty() { all.push(router.Address { bank, sw }) } } }
+    let alone = router.Translator.new(layout.clone())
+    let out: Vec<Press> = []
+    if all.is_empty() { return (out, 0) }
+    for i in 0..n {
+        let at = all[i % all.len()]
+        let events = alone.translate(at.message(), 0.0).events.clone()
+        for e in alone.after(events) { events.push(e.clone()) }
+        let back: u64 = 0
+        for e in events { if e.is_midi() { back += 1 } }
+        out.push(Press { at, back })
+    }
+    (out, all.len())
+}
+
+priv fn timed(s: router.alsa.Seq, tx: router.alsa.Port, all: Vec<Press>, direct: bool) -> (Vec<Took>, str) needs { router.alsa.Alsa, std.sys.Clock } fails { router.alsa.AlsaError } {
+    let out: Vec<Took> = []
+    // what linking left
+    while s.receive(20)?.is_some() {}
+    for p in all {
+        let want = if direct { 1 } else { p.back }
+        if want == 0 { continue }
+        let start = std.sys.Clock.now()
+        s.send(tx, [p.at.message()])?
+        let got: u64 = 0
+        let first: u64 = 0
+        while got < want {
+            match s.receive(1000)? {
+                .Some(.Link) => continue,
+                .Some(_) => {
+                    got += 1
+                    if first == 0 { first = std.sys.Clock.now() - start }
+                }
+                .None => return (out, "bank ${p.at.bank} SW${p.at.sw}: $got/$want messages came back"),
+            }
+        }
+        out.push(Took { first, all: std.sys.Clock.now() - start })
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    (out, "")
+}
+
+/// This program's own words with `bench` changed for `run` between the bench's ports: a router of its own, as the rig has one.
+priv fn beside() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for w in (std.sys.Fs.read_text("/proc/self/cmdline") ?? "").split("\0") { if !w.is_empty() { out.push(w.clone()) } }
+    let me = std.sys.Fs.resolve("/proc/self/exe") ?? ""
+    for i in 0..out.len() { if i == 0 { out[i] = me.clone() } else if out[i] == "bench" { out[i] = "run" } }
+    for w in ["--own", "FCB Router (bench)", "--pedal", BENCH.clone(), "--rig", BENCH.clone(), "--rig-port", "rx"] { out.push(w.clone()) }
+    out
+}
+
+/// The runs with the router, once it's there and has put the rig at rest.
+priv fn routed(s: router.alsa.Seq, tx: router.alsa.Port, all: Vec<Press>) -> (Vec<Took>, str) needs { router.alsa.Alsa, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { router.alsa.AlsaError, std.sys.IoError } {
+    let words = beside()
+    let c = std.sys.argv_command(words)
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
+    defer child.abort()
+    let late = std.sys.Clock.now() + 10_000_000_000
+    while s.listeners(tx)?.is_empty() {
+        if std.sys.Clock.now() > late { return ([], "the router didn't start") }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    std.sys.Clock.sleep(std.time.millis(2000))
+    timed(s, tx, all, false)?
+}
+
+/// Microseconds with one decimal.
+priv fn us(ns: u64) -> str { "${(ns + 50) / 1000}.${(ns + 50) / 100 % 10}" }
+
+priv fn row(words: str, all: Vec<u64>) -> str {
+    let by = all.clone()
+    by.sort()
+    let n = by.len()
+    "  $words median ${router.right(us(by[n / 2]), 7)}  p99 ${router.right(us(by[n * 99 / 100]), 7)}  max ${router.right(us(by[n - 1]), 7)}\n"
+}
+
+priv fn middle(all: Vec<u64>) -> i64 {
+    let by = all.clone()
+    by.sort()
+    by[by.len() / 2].to_i64()
+}
+
+/// Its table, or what went wrong.
+priv fn bench(layout: router.Layout) -> (bool, str) needs { router.alsa.Alsa, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { router.alsa.AlsaError, std.sys.IoError } {
+    let (all, switches) = presses(layout, PRESSES)
+    if all.is_empty() { return (false, "no switch is mapped") }
+    let s = router.alsa.Seq.open(BENCH)?
+    defer s.close()
+    let tx = s.output("tx")?
+    let rx = s.input("rx")?
+    s.link(tx, rx, true)?
+    let (alone, lost) = timed(s, tx, all, true)?
+    s.link(tx, rx, false)?
+    if lost != "" { return (false, lost) }
+    let (with, why) = routed(s, tx, all)?
+    if why != "" { return (false, why) }
+    let first = [x.first for x in with]
+    let base = [x.first for x in alone]
+    let out = "${with.len()} presses over $switches mapped switches (µs)\n"
+    out.push(row("direct link (no router)     ", base))
+    out.push(row("via router, first message   ", first))
+    out.push(row("via router, whole burst     ", [x.all for x in with]))
+    let more = middle(first) - middle(base)
+    out.push("  added by the router (median) ${router.right("${if more < 0 { "-" } else { "" }}${us(more.abs().to_u64())}", 7)}\n")
+    (true, out)
+}
