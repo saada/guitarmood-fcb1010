@@ -5,6 +5,9 @@
 ///
 /// While it records, `film/.recording` says so and is locked. Whoever finds it unlocked finishes that Take (`guitarmood take settle SHORTS`):
 /// the host stops, and what it got goes into its Take.
+///
+/// It tells rigd every few seconds that it's still there. When nobody finishes the Take, because both programs died, Blood's rigd ends it by
+/// itself (audio/recorder.blood). The old rigd and Qtractor don't know that word: there it goes on until the app opens again.
 namespace app
 
 /// How it ended, for Film's program: whole, or cut short with a reason on stderr. 1 is a Take that never started.
@@ -14,8 +17,13 @@ const TAKE_CUT: u8 = 4
 /// What the three WAVs take: 2, 1 and 2 channels of 32-bit float at 48 kHz.
 const TAKE_BYTES_S: f64 = 960000.0
 /// Left free on the disk for the end of the files, the cameras' too.
-const TAKE_SPARE: f64 = 200.0e6
-const TAKE_LOOK_NS: u64 = 100_000_000
+/// rigd ends a Take below this too.
+const TAKE_SPARE: f64 = 2.0e9
+/// rigd waits 30 s for the next one.
+const TAKE_GO_ON_NS: u64 = 5_000_000_000
+/// As long as rigd lets one get, less a second.
+const TAKE_MOST_S: f64 = 899.0
+const TAKE_MOST_NS: u64 = 899_000_000_000
 const TAKE_DISK_NS: u64 = 3_000_000_000
 /// How long the host may take to begin, and to finish its files.
 const TAKE_BEGINS_NS: u64 = 3_000_000_000
@@ -186,11 +194,27 @@ priv fn Place.records(r: Place) -> Option<bool> needs { std.sys.Fs } {
 }
 
 /// Finishes a Take, `ours` or one whose program died: the host stops recording, and the Take gets what there is.
-priv fn finish_left(r: Place, fd: std.os.Fd, shorts: str, ours: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Broken } {
-    let .Some(left) = note_in(std.sys.Fs.read_text("$shorts/film/.recording") ?? "") else { return }
+priv fn finish_left(r: Place, fd: std.os.Fd, shorts: str, ours: bool) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Broken } {
+    let .Some(left) = note_in(std.sys.Fs.read_text("$shorts/film/.recording") ?? "") else { return "" }
     if r.take_port().is_some() && (ours || (r.records() ?? true)) { r.take_mmc(["01", "07"])? }
     gathered(r.dir(), left)?
     write_note(fd, "")?
+    let .Some(info) = (try filming.files.read_object("${left.dir}/take.json")).ok() else { return "" }
+    let s = 0.0
+    for n in filming.files.names_in(left.dir, [".wav"]) { if n.contains("rig-DI-") { s = (std.num.max(size_at("${left.dir}/$n"), TAKE_HEAD) - TAKE_HEAD).to_f64() / 192000.0 } }
+    left_says(info.int_at("take") ?? 0, (info.at("section") ?? .Null).text_at("name"), s, (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE)
+}
+
+/// What the app says of a Take whose programs died.
+fn left_says(n: i64, name: str, seconds: f64, full: bool) -> str {
+    let kept = if seconds < 1.0 { "No sound was recorded" } else { "Its first ${span_of(seconds)} in Takes" }
+    let why = if full { ". The disk is almost full: make room before the next one" } else if seconds >= TAKE_MOST_S { ". A Take ends after 15 minutes" } else { "" }
+    "GuitarMood stopped while Take $n of $name was recording. $kept$why"
+}
+
+priv fn span_of(s: f64) -> str {
+    let n = s.floor().to_i64()
+    if n == 1 { "second is" } else if n < 120 { "$n seconds are" } else { "${n / 60} minutes are" }
 }
 
 // ---------------------------------------------------------------- the host
@@ -199,6 +223,11 @@ priv fn finish_left(r: Place, fd: std.os.Fd, shorts: str, ours: bool) needs { st
 priv fn Place.take_port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     let own = presets.cli.env("GUITARMOOD_TAKE_CLIENT")
     port_named(if own == "" { r.host.name() } else { own })
+}
+
+/// Tells rigd that this program is still there. One that gets lost doesn't matter: the next one comes in time.
+priv fn Place.go_on(r: Place) needs { std.sys.Process, std.sys.Env } {
+    if r.host != .Qtractor && r.take_port() is .Some(port) { let _ = ran(["aseqsend", "-p", port, "F0", "7D", "02", "F7"]) }
 }
 
 priv fn Place.take_mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
@@ -267,6 +296,8 @@ priv fn section_in(dir: str) -> learning.sections.Section needs { std.sys.Fs } f
 priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher, host: Option<u64>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Signals } fails { std.sys.IoError } {
     let began = std.sys.Clock.now()
     let looked = began
+    let told = began
+    let quiet: u64 = 0
     let heard = r.records().is_none()
     loop {
         doze(100)
@@ -274,7 +305,17 @@ priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher
         if host is .Some(pid) && !std.sys.Fs.exists("/proc/$pid")? { return "The rig stopped: this Take ends there" }
         if !m.alive() { return "" }
         let now = std.sys.Clock.now()
-        heard = heard || (r.records() ?? false)
+        let on = r.records()
+        heard = heard || (on ?? false)
+        // twice, or a state file that can't be read for a moment would end it
+        quiet = if heard && on == .Some(false) { quiet + 1 } else { 0u64 }
+        if quiet > 1 {
+            return if (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE { "The disk is almost full: this Take ends there" } else if now - began > TAKE_MOST_NS { "A Take ends after 15 minutes" } else { "The rig stopped recording: this Take ends there" }
+        }
+        if now - told > TAKE_GO_ON_NS {
+            told = now
+            r.go_on()
+        }
         if !heard && now - began > TAKE_BEGINS_NS { return "The rig isn't recording" }
         if now - looked > TAKE_DISK_NS {
             looked = now
@@ -291,7 +332,7 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
     let shorts = std.path.parent(std.path.parent(std.path.parent(dir) ?? "") ?? "") ?? ""
     let .Some(note) = hold_note(shorts)? else { fail Broken { what: "A Take is recording already" } }
     defer std.sys.Fs.close_quiet(move note)
-    finish_left(r, note, shorts, false)?
+    let _ = finish_left(r, note, shorts, false)?
     let s = section_in(dir)?
     if r.take_port().is_none() { fail Broken { what: "The rig is off: start it, then record" } }
     if r.records() ?? false { fail Broken { what: "The rig is recording something else already" } }
@@ -309,7 +350,9 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
         let left = Rolling { dir: dir.clone(), before: wavs_in(r.dir()) }
         write_note(note, noted(left))?
         began = true
-        r.take_mmc(["06", "02"])?
+        r.take_mmc(["06"])?
+        r.go_on()
+        r.take_mmc(["02"])?
         m.pause(false)?
         why = rolled(r, mut m, signals, host)?
     } catch {
@@ -319,9 +362,15 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
     }
     learning.mpv.close(move m, socket)
     // whatever went wrong, the host stops, and what it has is the Take's
-    finish_left(r, note, shorts, true) catch {
-        Broken { what } => { if trouble == "" { trouble = what.clone() } }
-        std.sys.IoError { path, kind } => { if trouble == "" { trouble = "$path: $kind" } }
+    let _ = finish_left(r, note, shorts, true) catch {
+        Broken { what } => {
+            if trouble == "" { trouble = what.clone() }
+            ""
+        }
+        std.sys.IoError { path, kind } => {
+            if trouble == "" { trouble = "$path: $kind" }
+            ""
+        }
     }
     // once it has begun it's a Take, whatever went wrong. A note that's still there says it isn't finished
     if trouble != "" && began { return if (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE { "The disk is full: this Take ends there" } else { trouble } }
@@ -341,7 +390,8 @@ fn take_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             let r = place_of(presets.cli.Places { rigs: "", home: presets.cli.env("HOME") })
             let .Some(note) = hold_note(args[1])? else { return TAKE_WHOLE }
             defer std.sys.Fs.close_quiet(move note)
-            finish_left(r, note, args[1], false)?
+            let said = finish_left(r, note, args[1], false)?
+            if said != "" { say(said) }
             return TAKE_WHOLE
         }
         why = take_one(args[0], args.contains("count-in"))?

@@ -58,6 +58,7 @@ priv fn receive(q: Sequencer, to: u64, commands: std.sync.Channel<u8>, stop: std
                 let msg: Vec<u8> = []
                 for i in 0..std.num.min(len, 256).to_u64() { msg.push(std.ffi.MutPtr.from_raw<u8>(at + i).read()) }
                 if host.mmc(msg) is .Some(c) { let _ = commands.try_send(c) }
+                else if host.go_on(msg) { let _ = commands.try_send(audio.GO_ON) }
                 else if host.pitch(msg) is .Some(st) { publish(to, [host.PITCH, (st + 64).to_u8()]) }
                 continue
             }

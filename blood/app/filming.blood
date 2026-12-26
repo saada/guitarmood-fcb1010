@@ -279,6 +279,11 @@ priv fn FilmingRoom.opened(mut r: FilmingRoom, here: Here) -> Vec<Act> {
     r.turned(.Do(if song != "" { .FilmSong { song, record: "", library: r.library.clone() } } else { .FilmSection { section: "", current: "", library: r.library.clone() } }), here)
 }
 
+/// When the app opens: whether a Take was recording when it last ended.
+pub fn FilmingRoom.start(r: FilmingRoom, here: Here) -> Vec<Act> {
+    if r.page.is_some() || here.home == "" { [] } else { [.Read { key: "left", path: "${here.home}/Music/fcb-rig/shorts/film/.recording" }] }
+}
+
 pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
     if h is .Router(line) { return r.pedal(line, here) }
     if h is .TunerSwitch {
@@ -313,6 +318,7 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             if !r.running { out.push(.Forget { key: "tick" }) }
             return out
         }
+        .Text { key: "left", text, error } => return if error == "" && text.trim() != "" { [hands(here, "left", [])] } else { [] },
         .Text { key: "note", text, error } => {
             r.note = if error == "" && text.contains("film") { text.clone() } else { "" }
             let out: Vec<Act> = [hands(here, "sections", []), hands(here, "angles", [])]
@@ -404,8 +410,11 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             r.needs_rig = a.v.truth_at("needs_rig")
             r.word = a.v.text_at("word")
             r.library = vals(a.v, "sections").map { x => filming.filmdesk.Section { id: x.text_at("id"), name: x.text_at("name"), record: x.text_at("record"), seconds: x.num_at("seconds") ?? 0.0, keeper: x.truth_at("keeper") } }
-            if r.shown { r.opened(here) } else { [] }
+            let out: Vec<Act> = if a.v.text_at("left") == "" { [] } else { [.Say(a.v.text_at("left"))] }
+            if r.shown { for x in r.opened(here) { out.push(x.clone()) } }
+            out
         }
+        "left" => if a.error != "" { [.Say(a.error)] } else if a.v.text_at("left") != "" { [.Say(a.v.text_at("left"))] } else { [] },
         "angles" => [hands(here, "preview", [filming.py.dumps(.List(vals(a.v, "specs")))])],
         "preview" => if r.shown { r.shows.start(a.v) } else { [] },
         "preflight" => r.turned(.Do(.Checked { readings: read_checks(a) }), here),

@@ -1189,6 +1189,16 @@ def sheet(desk):
 sheet_forge = sheet
 
 
+def full(desk):
+    """Every live screen with a life in it, wide and narrow: full.py. `only full [PLACE...]` or `only full_forge`."""
+    sys.modules["window"] = sys.modules["__main__"]  # one count of the checks
+    import full as f
+    f.full(desk)
+
+
+full_forge = full
+
+
 def clicks(desk):
     """The board's switches clicked, beside the same presses on the pedal: the rig hears the same, once each."""
     c = life.Case("clicks")
@@ -1572,7 +1582,7 @@ def main():
 def only(names):
     """These cases by themselves: `window.py APP GUARD SCRATCH only phone doctor`."""
     with Desk() as desk:
-        for x in names:
+        for x in names[:1] if names[0].startswith("full") else names:  # what follows `full` is places
             globals()[x](desk)
     print(f"{checks} checks, {len(wrong)} wrong")
     return 1 if wrong else 0

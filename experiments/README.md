@@ -8441,3 +8441,12 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
   owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
 - **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
+
+## D147 — A Take whose programs all died ends by itself, and the app says so when it opens
+
+- **Question.** When GuitarMood and its recorder both die, rigd recorded until the app opened again (D146), for hours and until the disk was full. Can the recording side end it, without cutting what others record?
+- **Said before it ran.** `guitarmood take` tells rigd every 5 s to go on (`F0 7D 02 F7`, which the Rust rigd and Qtractor pass over). A take that has heard it ends 30 s after the last one, after
+  15 minutes (`practice.py` has no limit), or with under 2 GB free. One that never has goes on as before.
+- **Method.** `blood/golden/app/take.sh` as in D146, both programs killed with -9 each time, on a disk of 2.7 GB. The 15 minutes are 2 s there (`RIGD_TAKE_MOST`); the 30 s and the 2 GB are the real ones.
+- **Result.** RESULT
+- **Not measured.** 15 real minutes, a real interface. The Rust rigd and Qtractor as the host still record until the app opens.

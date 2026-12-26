@@ -281,3 +281,18 @@ test "nothing records while the rig is off, and Film doesn't call it live" {
     r.needs_rig = false
     assert r.no_take("one", h) == "" && r.world(h).rig
 }
+
+test "a Take that both programs left behind is told of once, when the app opens" {
+    let h = Here { home: "/h", me: "/bin/guitarmood" }
+    let r = FilmingRoom {}
+    assert wants(r.start(h)) == "read /h/Music/fcb-rig/shorts/film/.recording"
+    assert wants(r.hear(.Text { key: "left", text: "", error: "none" }, h)) == ""
+    assert wants(r.hear(.Text { key: "left", text: "", error: "" }, h)) == ""
+    assert wants(r.hear(.Text { key: "left", text: "{\"dir\": \"/t\"}", error: "" }, h)) == "left"
+    assert wants(r.hear(.Line { key: "left|", text: "{\"left\": \"It stopped\"}" }, h)) == "say It stopped"
+    assert wants(r.hear(.Line { key: "left|", text: "{\"left\": \"\"}" }, h)) == ""
+    assert left_says(3, "Paper Lanterns: Solo", 31.4, false) == "GuitarMood stopped while Take 3 of Paper Lanterns: Solo was recording. Its first 31 seconds are in Takes"
+    assert left_says(3, "S", 900.0, false).ends_with("Its first 15 minutes are in Takes. A Take ends after 15 minutes")
+    assert left_says(3, "S", 1.9, false).ends_with("Its first second is in Takes")
+    assert left_says(3, "S", 0.2, true).ends_with("No sound was recorded. The disk is almost full: make room before the next one")
+}

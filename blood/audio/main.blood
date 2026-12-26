@@ -98,7 +98,7 @@ priv fn verify(dir: str, take: u64) -> (u64, u64) needs { std.sys.Fs } fails { s
     (n, wrong)
 }
 
-priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.Unsafe, std.tasks.Tasks, std.sys.Host } fails { Failed, std.sys.IoError } {
+priv fn live(dir: str) needs { Jack, Callbacks, Rings, Disk, Memory, Processing, std.Unsafe, std.tasks.Tasks, std.sys.Host } fails { Failed, std.sys.IoError } {
     // Never the owner's server: only one whose folder says it's this test's.
     let folder = std.sys.Env.var("PIPEWIRE_RUNTIME_DIR") ?? ""
     need(std.sys.Fs.exists("$folder/private-to-this-test")?, "PIPEWIRE_RUNTIME_DIR isn't check.sh's")?
@@ -142,7 +142,7 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.U
     let commands: std.sync.Channel<u8> = std.sync.Channel.new(16)
     let takes: std.sync.Channel<Vec<str>> = std.sync.Channel.new(16)
     scope {
-        let taking = fork { writer(dir, 48000, wires, commands, Board { armed: 0, writing: 0 }, takes) }
+        let taking = fork { writer(dir, 48000, wires, commands, Board { armed: 0, writing: 0 }, takes, MOST_NS) }
         for c in [PLAY, RECORD, PLAY] { let _ = commands.send(c) } // the first does nothing: not armed
         wait(1000)
         let _ = commands.send(STOP)
@@ -196,9 +196,9 @@ priv fn wire(b: std.ffi.MutPtr<Bus>, input: [u64; 5], output: [u64; 2], w: Wires
     p.write_at(10, ready)
 }
 
-pub fn main() -> u8 needs { std.sys.Host } { provide { Jack, Callbacks, Rings, Memory, Processing, std.Unsafe, std.tasks.PoolTasks } { run() } }
+pub fn main() -> u8 needs { std.sys.Host } { provide { Jack, Callbacks, Rings, Disk, Memory, Processing, std.Unsafe, std.tasks.PoolTasks } { run() } }
 
-priv fn run() -> u8 needs { Jack, Callbacks, Rings, Memory, Processing, std.Unsafe, std.tasks.Tasks, std.sys.Host } {
+priv fn run() -> u8 needs { Jack, Callbacks, Rings, Disk, Memory, Processing, std.Unsafe, std.tasks.Tasks, std.sys.Host } {
     let args = std.os.args()
     if args.len() != 2 {
         std.sys.Stdio.eprintln("usage: audio take DIR | audio live DIR")

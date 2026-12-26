@@ -634,7 +634,7 @@ priv fn take(at: Place, mut s: filming.session.Session, n: u64, section: filming
     let whole = then == "" && code == .Some(0)
     // killed: the host may still record, and the Take's sound isn't in it yet
     if code.is_none() {
-        settle_rig(at)
+        let _ = settle_rig(at)
         why = "The recorder stopped: this Take ends there"
     }
     // a press that came before the song did left nothing to keep
@@ -650,15 +650,16 @@ priv fn take(at: Place, mut s: filming.session.Session, n: u64, section: filming
     Rolled { dir, dropped: lost, whole, then, failed, why }
 }
 
-/// Has GuitarMood's own recorder finish a Take whose program died: the host stops, and the Take gets its sound.
-priv fn settle_rig(at: Place) needs { std.sys.Fs, std.sys.Process } {
-    if !at.needs_rig || (std.sys.Fs.read_text("${at.shorts}/film/.recording") ?? "") == "" { return }
+/// Has GuitarMood's own recorder finish a Take whose program died: the host stops, and the Take gets its sound. -> what the app says of it, or "".
+priv fn settle_rig(at: Place) -> str needs { std.sys.Fs, std.sys.Process } {
+    if !at.needs_rig || (std.sys.Fs.read_text("${at.shorts}/film/.recording") ?? "") == "" { return "" }
     let argv = at.rig.clone()
     argv.push("settle")
     argv.push(at.shorts.clone())
     let c = std.sys.argv_command(argv)
+    c.stdout = .Capture
     c.timeout_ns = RIG_ENDS_NS
-    let _ = try std.sys.Process.run_status(c)
+    if (try std.sys.Process.run_status(c)).ok() is .Some(out) { out.stdout.trim().clone() } else { "" }
 }
 
 /// Three Takes of a Section, the best one kept and its render queued (`filming.Session._run`). There is no scorer here yet, so
@@ -981,7 +982,7 @@ priv fn one(at: Place, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clo
         then = match heard(at) { "stop" | "next" => "keep", "redo" => "discard", _ => "" }
         if then == "discard" { let _ = delete(at, got.dir, stamp("%Y-%m-%dT%H:%M:%S")?)? }
     }
-    settle_rig(at) // when the disk was full, its sound is missing until now
+    let _ = settle_rig(at) // when the disk was full, its sound is missing until now
     if then == "keep" { keep(got.dir)? }
     one_is(n, if then == "keep" { "kept" } else { "discarded" }, s.name)
 }
@@ -1028,14 +1029,15 @@ priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sy
             settle(at, working(at))?
             .Obj([])
         },
+        "left" => .Obj([p("left", t(settle_rig(at)))]),
         "unsettle" => {
             unsettle(at)?
             .Obj([])
         },
         "preview" => preview(at, list(filming.py.parse("{\"specs\": $x}") ?? .Null, "specs")),
         "sections" => {
-            settle_rig(at)
-            .Obj([p("sections", .List(library(at))), p("rig", .Bool(!at.rig.is_empty())), p("needs_rig", .Bool(at.needs_rig)), p("word", t(at.word()))])
+            let left = settle_rig(at)
+            .Obj([p("left", t(left)), p("sections", .List(library(at))), p("rig", .Bool(!at.rig.is_empty())), p("needs_rig", .Bool(at.needs_rig)), p("word", t(at.word()))])
         }
         "view" | "upload" | "upload-anyway" => .Obj([p("view", view(st, x, working(at))?)]),
         "keep" => {
