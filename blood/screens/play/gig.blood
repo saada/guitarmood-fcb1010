@@ -252,6 +252,13 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let back = v.style(ui.Style { bg: if g.road.is_some() { .None } else { .Some(kit.color(c.background)) } })  // the road paints its own
     v.stack("song", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         if g.road is .Some(r) {
+            // the road is as wide and looks like the window it's in, whatever it was made for
+            let r = r.clone()
+            r.w = u.w
+            r.h = u.h
+            r.skin = t.skin
+            r.still = !t.m.on
+            r.lights = g.lights
             kit.place(mut v, "road", whole, true) { mut v =>
                 v.scope("notes", { move m: screens.highway.Msg => GigMsg.Road(m) }) { mut v => if t.skin == .Forge { screens.highway.draw_forge(r, mut v, true) } else { screens.highway.draw_today(r, mut v) } }
             }
