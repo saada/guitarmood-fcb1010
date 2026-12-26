@@ -118,6 +118,13 @@ over any page while `BannerRoom.page` has a finding.
 - **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
   `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
 
+**Building and looking around.** `blood/build-app OUT` makes the app and what must stand beside it: `OUT-film`, which the filming screens ask for
+everything, and `OUT-guard`. `blood/try-it [plain|forge] [PLACE]` opens it for the owner with made-up songs, a home folder that's thrown away, and
+no rig. `golden/app/window.py` checks the real window on a display of its own; `golden/filming/live/window.py` films made-up clips there.
+
+**The graphics card.** The app uses the built-in one unless `~/.config/guitarmood/gpu` says `any` (or `gpu=any`). The board is on the display 0.27 s
+after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s when the NVIDIA card has to wake up.
+
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:
 - **Tab:** call `kit.tab(mut w, back)` before giving `ui` a Tab. When it returns an id, draw a frame and send `.Focus { id }` instead.

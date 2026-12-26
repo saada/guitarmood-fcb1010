@@ -210,8 +210,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.me = me.clone()
     s.here.state = tools(o, home, me, quantum).state.clone()
     s.here.rig = o.rig
-    if o.open != "" { let _ = on(mut s, .Nav { msg: .Open { name: o.open.clone() } }) }
-    let a = App { s: move s }
+    s.here.film = std.sys.Fs.exists("$me-film") ?? false
+    let first: Vec<Work> = if o.open != "" { s.open_at(o.open) } else { [] }
+    let a = App { s: move s, asks: move first }
     let code: u8 = 0
     // without `rig=1` the runner keeps programs for the screens, and never looks at the rig
     let rig = shell.rig.Rig { no_rig: !o.rig }

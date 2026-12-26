@@ -12,8 +12,7 @@ if [ -z "${TRY_APP:-}" ]; then
     mkdir -p "$(dirname "$app")"
     if ./quiet-check "Building the app" >/dev/null 2>&1; then
         echo "Building it: a minute the first time, a few seconds after that."
-        BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu} BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-4} \
-            nice -n 19 "${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}" build app.main --release -o "$app.new" >"$app.log" 2>&1 && mv "$app.new" "$app" \
+        ./build-app "$app" >"$app.log" 2>&1 \
             || { echo "It didn't build:"; tail -n 20 "$app.log"; exit 1; }
     elif [ -x "$app" ]; then echo "The rig is playing, so this is the last build."
     else echo "The rig is playing, and building would disturb it. Try again when it's off."; exit 1; fi

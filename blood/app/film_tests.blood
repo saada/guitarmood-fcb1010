@@ -83,3 +83,17 @@ priv fn after(argv: Vec<str>) -> str {
     for i in 2..argv.len() { out.push(argv[i].clone()) }
     std.text.join(out, " ")
 }
+
+test "opened on a place, its screen's first requests go out; and without the filming program the screen says so" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here.home = "/h"
+    s.here.me = "/bin/guitarmood"
+    let out = s.open_at("film")
+    assert s.toast == ""
+    let read = ""
+    for w in out { if w is .Read { path, .. } { read = path.clone() } }
+    assert read == "/h/.cache/guitarmood/open-next.json"
+    s.here.film = false
+    for w in out { if w is .Read { id, .. } { let _ = on(mut s, .Came { answer: .Text { id, text: "", error: "none" } }) } }
+    assert s.toast.contains("filming program isn't here")
+}
