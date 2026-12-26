@@ -24,6 +24,9 @@ pub struct Slow {
     /// None when this read left it out.
     capture: Option<applogic.doctor.Capture> = .None
     journal: Option<str> = .None
+    /// The interface and the hubs above it, by port: what a line of the kernel's is about.
+    usb: Vec<applogic.drops.Device> = []
+    hubs: Vec<applogic.drops.Device> = []
 }
 
 pub enum Msg {

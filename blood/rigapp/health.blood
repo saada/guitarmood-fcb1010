@@ -165,6 +165,8 @@ pub struct Health {
     pub host: pedal.Host
     pub rig_quantum: u64
     pub log: applogic.drops.Log = applogic.drops.Log {}
+    /// The entries that changed since the caller last took them, for the log's file.
+    pub changed: Vec<str> = []
     /// The interface and the pedal on USB, as last seen.
     pub watched: Vec<applogic.drops.Device> = []
     pub strip: Strip = Strip {}
@@ -203,7 +205,34 @@ priv fn note(mut h: Health, event: applogic.drops.Event, c: applogic.drops.Conte
     let e = event.clone()
     e.clues = applogic.drops.likely_cause(e.kind, e.detail, c, h.rig_quantum.to_i64())
     if e.t == 0.0 { e.t = wall }
-    let _ = h.log.add(e)
+    let i = h.log.add(e) ?? return
+    let new = h.log.entries[i]
+    if new.ctx == "" && new.last == e.t && new.event.t == e.t && new.event.count == e.count && new.parts.is_empty() { h.log.entries[i].ctx = context_json(c) }
+    h.touched(i)
+}
+
+priv fn Health.touched(mut h: Health, i: u64) {
+    let id = h.log.entries[i].id.clone()
+    if !h.changed.contains(id) { h.changed.push(id) }
+}
+
+/// The context as drops.jsonl has it, without what isn't known.
+fn context_json(c: applogic.drops.Context) -> str {
+    let j = pyjson.Json.of_object()
+    if c.load is .Some(x) { j.put("load", pyjson.Json.of_digits("$x")) }
+    if c.quantum != 0 { j.put("quantum", pyjson.Json.of_digits("${c.quantum}")) }
+    if c.temp is .Some(x) { j.put("temp", pyjson.Json.of_float(x)) }
+    if !c.top.is_empty() { j.put("top", pyjson.Json.of_list([pyjson.Json.of_list([pyjson.Json.of_text(b.name), pyjson.Json.of_digits("${b.pct}")]) for b in c.top])) }
+    if c.throttled is .Some(x) { j.put("throttled", pyjson.Json.of_bool(x)) }
+    if !c.nodes.is_empty() { j.put("nodes", pyjson.Json.of_list([pyjson.Json.of_text(n) for n in c.nodes])) }
+    if !c.joined.is_empty() { j.put("joined", pyjson.Json.of_list([pyjson.Json.of_list([pyjson.Json.of_text(b.name), pyjson.Json.of_float(b.ago)]) for b in c.joined])) }
+    if c.preset is .Some(p) {
+        let one = pyjson.Json.of_object()
+        one.put("name", pyjson.Json.of_text(p.name))
+        one.put("ago", pyjson.Json.of_float(p.ago))
+        j.put("preset", one)
+    }
+    if j.members().is_empty() { "" } else { j.to_text(0) }
 }
 
 /// The dropouts since the last look on the rig's own nodes, the worst node first.
@@ -323,7 +352,7 @@ priv fn disk(free: Option<f64>) -> Light {
 pub fn Health.tick(mut h: Health, s: Seen) {
     for e in s.events {
         if e.kind == "back" {
-            let _ = h.log.add(e)
+            if h.log.add(e) is .Some(i) { h.touched(i) }
             continue
         }
         let live = s.wall - e.t < 10.0 && s.host_runs

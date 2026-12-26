@@ -4,11 +4,12 @@
 ///     doctor relink|open_input           the fixes: only the owner's press on a fix's button starts one
 ///     doctor buffer SAMPLES
 ///     doctor watch LOG FOLDER            until it's ended, a line a second (Watched): the presets TONE3000 loads, heat, what's busy, the disk
+///     doctor tap in|out                  until it's ended, how loud the guitar or the rig is (silence.blood)
 namespace app
 
 /// USB sound cards that aren't cameras, by port: drops.py's `usb_audio_devices`.
-priv fn usb_cards(sys: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
+priv fn usb_cards(sys: str) -> Vec<applogic.drops.Device> needs { std.sys.Fs } {
+    let out: Vec<applogic.drops.Device> = []
     let cards = (try std.sys.Fs.list("$sys/class/sound")).ok() ?? return out
     for c in cards {
         if !c.name.starts_with("card") { continue }
@@ -22,8 +23,19 @@ priv fn usb_cards(sys: str) -> Vec<str> needs { std.sys.Fs } {
         }
         if camera { continue }
         let name = (std.sys.Fs.read_text("$dev/product") ?? "").trim().clone()
-        out.push(if name == "" { port } else { name })
+        out.push(applogic.drops.Device { port: port.clone(), name: if name == "" { port } else { name } })
     }
+    out
+}
+
+/// Every hub above them: drops.py's `hub_names`.
+priv fn usb_hubs(sys: str, cards: Vec<applogic.drops.Device>) -> Vec<applogic.drops.Device> needs { std.sys.Fs } {
+    let out: Vec<applogic.drops.Device> = []
+    for c in cards { for up in applogic.drops.ancestors(c.port) {
+        if out.any({ x => x.port == up }) { continue }
+        let name = (std.sys.Fs.read_text("$sys/bus/usb/devices/$up/product") ?? "").trim().clone()
+        out.push(applogic.drops.Device { port: up.clone(), name: if name == "" { "USB hub" } else { name } })
+    } }
     out
 }
 
@@ -43,7 +55,7 @@ priv fn said(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
 priv fn slow_facts(sys: str, links: bool, full: bool, journal: bool) -> learning.doctor_screen.Slow needs { std.sys.Fs, std.sys.Process } {
     let host: pedal.Host = .Rigd
     let cards = usb_cards(sys)
-    let out = learning.doctor_screen.Slow { interface: applogic.doctor.Interface { present: .Some(!cards.is_empty()), name: if cards.is_empty() { "" } else { cards[0].clone() } } }
+    let out = learning.doctor_screen.Slow { interface: applogic.doctor.Interface { present: .Some(!cards.is_empty()), name: if cards.is_empty() { "" } else { cards[0].name.clone() } }, usb: cards.clone(), hubs: usb_hubs(sys, cards) }
     if links {
         let ends = host.rig_out()
         let all: Vec<applogic.doctor.Link> = [applogic.doctor.Link { from: x.from.clone(), to: x.to.clone() } for x in rigapp.silence.links(said("pw-link", ["-l"]))]
@@ -192,12 +204,14 @@ fn doctor_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             if args.len() == 3 && args[0] == "watch" {
                 watch(std.sys.Env.var("GUITARMOOD_SYS") ?? "", args[1], args[2])
                 return 0
+            } else if args.len() == 2 && args[0] == "tap" && (args[1] == "in" || args[1] == "out") {
+                return tap(args[1])
             } else if args.len() == 4 && args[0] == "slow" {
                 std.json.encode(slow_facts(std.sys.Env.var("GUITARMOOD_SYS") ?? "/sys", args[1] == "1", args[2] == "1", args[3] == "1"))
             } else if args.len() == 2 && args[0] == "buffer" && (try std.num.parse_i64(args[1])).ok() is .Some(n) {
                 learning.doctor_fix.set_buffer(n) ?? ""
             } else {
-                std.sys.Stdio.eprintln("doctor slow LINKS FULL JOURNAL | relink | open_input | buffer SAMPLES | watch LOG FOLDER")
+                std.sys.Stdio.eprintln("doctor slow LINKS FULL JOURNAL | relink | open_input | buffer SAMPLES | watch LOG FOLDER | tap in|out")
                 return 2
             }
         }

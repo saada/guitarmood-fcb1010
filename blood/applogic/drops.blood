@@ -223,9 +223,10 @@ pub fn likely_cause(kind: str, detail: str, ctx: Context, rig_quantum: i64) -> V
 
 // ---------------------------------------------------------------- the log
 
-/// An event as the log keeps it: `last` is its newest repeat, `parts` the rest of its incident, `back` when the device returned.
+/// An event as the log keeps it: `last` is its newest repeat, `parts` the rest of its incident, `back` when the device returned, and `ctx` what was
+/// going on when it began, as the file has it.
 @derive(Eq, std.Json)
-pub struct Entry { id: str, event: Event, last: f64, parts: Vec<str> = [], back: Option<f64> = .None }
+pub struct Entry { id: str, event: Event, last: f64, parts: Vec<str> = [], back: Option<f64> = .None, ctx: str = "" }
 
 /// Newest first, at most 300.
 pub struct Log { entries: Vec<Entry> = [] }

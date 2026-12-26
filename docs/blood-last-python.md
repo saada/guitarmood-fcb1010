@@ -72,8 +72,9 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 ## What's left before the Python can go, in order
 
 1. **Publishing a Short** (here): `filming/youtube.blood` over `curl`, as the sign-in is, then `publish` and `finish` as commands.
-2. **The doctor:** it doesn't read the kernel's or PipeWire's journal yet (USB cuts), doesn't watch for silence while the guitar plays,
-   and doesn't write the drop log itself. "Isn't connected" is only left on made-up pages.
+2. **The doctor's ears on the real rig:** it follows the kernel's and PipeWire's journals (USB cuts), listens for a silence while the guitar plays, and
+   writes `drops.jsonl`, which both GuitarMoods read (`golden/app/window.py only doctor`). All of it against stand-ins: the two taps have D64's settings,
+   but they haven't run beside `rigd` yet. One evening's `pw-top` with and without `GUITARMOOD_SILENCE=0` settles that.
 3. **The phone page** on a real phone: every check keeps it on 127.0.0.1.
 4. **Covers** that aren't on the disk: the downloads, against a stand-in.
 5. **Commands:** `studio_analysis.py`'s old words, `tune` without `rigsim.py`, and `bootstrap.sh`, which calls three Python scripts and cargo.

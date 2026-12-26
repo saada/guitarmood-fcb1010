@@ -1,4 +1,4 @@
-/// When the sound was cut, and what probably did it: the log that GuitarMood keeps (drops.py). Nothing in Blood writes to it yet but Clear.
+/// When the sound was cut, and what probably did it: the log that GuitarMood keeps (drops.py). `BannerRoom` writes it, in the Python's own lines, so either can read the other's.
 namespace app
 
 pub struct DropoutsRoom {
@@ -24,10 +24,10 @@ fn drops_in(text: str) -> Vec<applogic.drops.Entry> {
         if id == "" || !j.holds("t") { continue }
         let t = j.at("t").as_f64()
         let e = applogic.drops.Entry {
-            id: id, last: if j.holds("last") { j.at("last").as_f64() } else { t }, parts: words(j, "parts"), back: if j.at("back").is_set() { .Some(j.at("back").as_f64()) } else { .None }
+            id: id, ctx: if j.at("ctx").is_set() { j.at("ctx").to_text(0) } else { "" }, last: if j.holds("last") { j.at("last").as_f64() } else { t }, parts: words(j, "parts"), back: if j.at("back").is_set() { .Some(j.at("back").as_f64()) } else { .None }
             event: applogic.drops.Event {
                 kind: j.at("kind").as_text(), title: j.at("title").as_text(), detail: j.at("detail").as_text(), key: j.at("key").as_text(), t
-                count: if j.holds("count") { j.at("count").as_f64().to_i64() } else { 1 }, ports: words(j, "ports"), clues: words(j, "clues")
+                count: if j.holds("count") { j.at("count").as_f64().to_i64() } else { 1 }, rank: j.at("rank").as_f64().to_i64(), ports: words(j, "ports"), clues: words(j, "clues")
             }
         }
         let at = out.len()
@@ -36,6 +36,36 @@ fn drops_in(text: str) -> Vec<applogic.drops.Entry> {
     }
     out.sort_by { a, b => if a.event.t > b.event.t { .Less } else if a.event.t < b.event.t { .Greater } else { .Equal } }
     if out.len() > KEEP { out.slice(0, KEEP) } else { out }
+}
+
+priv fn texts(x: Vec<str>) -> pyjson.Json { pyjson.Json.of_list([pyjson.Json.of_text(s) for s in x]) }
+
+/// An entry as its line in the file.
+fn drop_line(e: applogic.drops.Entry) -> str {
+    let j = pyjson.Json.of_object()
+    j.put("id", pyjson.Json.of_text(e.id))
+    j.put("count", pyjson.Json.of_digits("${e.event.count}"))
+    j.put("last", pyjson.Json.of_float(e.last))
+    j.put("kind", pyjson.Json.of_text(e.event.kind))
+    j.put("key", pyjson.Json.of_text(e.event.key))
+    j.put("title", pyjson.Json.of_text(e.event.title))
+    if e.event.detail != "" { j.put("detail", pyjson.Json.of_text(e.event.detail)) }
+    if e.event.rank != 0 { j.put("rank", pyjson.Json.of_digits("${e.event.rank}")) }
+    if !e.event.ports.is_empty() { j.put("ports", texts(e.event.ports)) }
+    j.put("t", pyjson.Json.of_float(e.event.t))
+    if (try pyjson.Json.read(e.ctx)).ok() is .Some(c) { j.put("ctx", c) }
+    j.put("clues", texts(e.event.clues))
+    if !e.parts.is_empty() { j.put("parts", texts(e.parts)) }
+    if e.back is .Some(t) { j.put("back", pyjson.Json.of_float(t)) }
+    "${j.to_text(0)}\n"
+}
+
+/// A file grown to four times what's kept is written anew, oldest first.
+fn compacted(text: str, log: Vec<applogic.drops.Entry>) -> Option<str> {
+    if text.split("\n").len() <= 4 * KEEP { return .None }
+    let out = ""
+    for i in 0..log.len() { out.push(drop_line(log[log.len() - 1 - i])) }
+    .Some(out)
 }
 
 /// What the log itself says of now. The doctor knows more.
