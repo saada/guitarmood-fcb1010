@@ -82,4 +82,15 @@ test "a busy forge stays cheap: lights are pictures, and tails are its only tria
     assert d.tris.len() <= 60
     assert d.strokes.len() <= 80
     assert d.paints.len() <= 260
+    // the embers are at most a tenth of what a dense passage draws without them
+    s.streak = 60
+    for k in 0..20u64 {
+        s.now = k.to_f64() * 0.37
+        let e = drawn(s).slab.v.decl
+        let at = std.u64.MAX
+        for i in 1..e.len() { if e.id[i] == e.id[e.parent[i].to_u64()].child("embers") { at = i } }
+        let embers = 0u64
+        for p in e.paints { if at < e.len() && p.node.to_u64() > at && p.node.to_u64() < e.end[at].to_u64() { embers += 1 } }
+        assert embers > 0 && 10 * embers <= e.paints.len() - embers + e.paint_texts.len() + e.strokes.len() + e.images.len()
+    }
 }
