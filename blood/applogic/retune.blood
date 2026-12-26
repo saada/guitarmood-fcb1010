@@ -1,0 +1,21 @@
+/// The rig's pitch shift, -12 to 12 semitones: the message rigd takes live (D89) and the words for it. From `retune.py`.
+namespace applogic.retune
+
+pub type Semitones = i64 where self >= -12 && self <= 12
+
+/// `F0 7D 01 <st + 64> F7`, as aseqsend's hex bytes.
+pub fn sysex(st: Semitones) -> Vec<str> {
+    let v = (st + 64).to_u64()
+    let digits = "0123456789ABCDEF"
+    let hi = v / 16
+    let lo = v % 16
+    ["F0", "7D", "01", "${digits[hi..hi + 1]}${digits[lo..lo + 1]}", "F7"]
+}
+
+/// The shift in words, for the status line.
+pub fn name(st: i64) -> str {
+    if st == 0 { return "no pitch shift" }
+    let sign = if st > 0 { "+" } else { "" }
+    let s = if st.abs() == 1 { "" } else { "s" }
+    "$sign$st semitone$s"
+}

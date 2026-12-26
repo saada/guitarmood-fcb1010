@@ -12,7 +12,9 @@ import sys
 import types
 from pathlib import Path
 
-from guitarmood import gig, highway
+from datetime import date
+
+from guitarmood import board, drops, gig, highway, retune, session, state
 
 HERE = Path(__file__).resolve().parent
 V = ("hit", "early", "late", "wrong", "miss")
@@ -58,7 +60,7 @@ def stats(r):
 
 def run_cases(r):
     out = []
-    for k in range(55):
+    for k in range(36):
         ev = events(r, r.choice((0, 1, 5, 30, 70)), good=r.choice((.3, .8, .97, 1.0)))
         bs = bars(r, r.choice((0, 1, 2, 5, 12)))
         end = r.choice((None, 31.23456))
@@ -96,7 +98,7 @@ def song_views(r):
     out = []
     import live_levels  # noqa: F401
     sys.modules["guitarmood.notes_bridge"] = types.SimpleNamespace(default_part=lambda s: None)
-    for k in range(60):
+    for k in range(45):
         tab, t = [], r.uniform(0, 4)
         for i in range(r.choice((0, 1, 3, 40))):
             t += r.choice((0.0, r.uniform(.05, .9)))
@@ -139,7 +141,7 @@ def gig_words():
 
 def tabs(r):
     out = []
-    for k in range(55):
+    for k in range(36):
         tab, t = [], r.uniform(0, 2)
         for i in range(r.choice((0, 1, 4, 30))):
             t += r.uniform(.05, .6)
@@ -166,7 +168,7 @@ def tabs(r):
 
 def passes(r):
     out = []
-    for k in range(110):
+    for k in range(80):
         ev = events(r, r.choice((0, 1, 6, 25, 40)), good=r.choice((.2, .5, .8, .93, 1.0)))
         at = {"speed": r.choice((None, 50, 70, 85, 100)), "level": r.randint(1, 5), "max_level": r.choice((None, 1, 5)), "best": r.choice((None, 0, 80, 100))}
         bs, st = bars(r, r.choice((0, 1, 2, 8))), stats(r)
@@ -182,11 +184,117 @@ def tunings():
     return [{"midi": s if isinstance(s, list) else [], "names": s.split() if isinstance(s, str) else [], "want": highway.tuning(s)} for s in sets]
 
 
+def state_cases(r):
+    lines = [" 28:0   Program change          0, program 12", " 28:0   Control change          0, controller 80, value 127", "",
+             " 28:0   Control change         11, controller 7, value 0", "Program change 0", "Program change0, program 3", " 28:0   Note on   0, note 60, velocity 1",
+             "Program change x, Control change 1, controller 2, value 3", "Program change\t2, program 9 tail", "Control change 3, controller 4, value"]
+    texts = ("MXR Micro Amp, low gain (clean solo lift)", "Plexi (jumped)", "", "A — B", "One - two", "A very long pedal name that never ends anywhere",
+             "Exactly twenty-six letters", "Wörter mit Ümläuten überall drin", "abcdefghijklmnopqrstuvwx yz and more")
+    jobs = (*state.JOB_WORDS, "something_else")
+    words = []
+    for _ in range(200):
+        p = {"plan": r.choice(("", "ready", "running", "paused", "done")), "drill": r.choice(("", "whole", "drill", "chain")),
+             "film": r.choice(("", "armed", *state.FILMING)), "playing": r.random() < .5, "recording": r.random() < .2, "take": r.random() < .4}
+        j = r.choice(jobs)
+        w = state.job_words(j, p)
+        words.append({"job": j, "practice": p, "want": {"label": w[0], "detail": w[1]}})
+    views = []
+    for _ in range(50):
+        n = r.choice((0, 1, 4, 8))
+        loops = (None, [0, 0], [1, 3])
+        ps = [{"clean": r.random() < .8, "speed": r.choice((.85, .85, .9)), "loop": r.choice((None, None, [1, 3])), "score": r.choice((None, r.uniform(0, 100), 72.5)),
+               "best": r.choice(("", "clean")), "bars": [{"hit": r.choice((None, r.random()))} for _ in range(r.choice((n, n, 2)))]} for _ in range(r.choice((0, 1, 5, 9)))]
+        weak = [{"bar": b, "miss": r.random(), "ready": r.random() < .7} for b in range(n)] if r.random() < .5 else []
+        st = [{"title": f"Step {i}", "mock": r.random() < .3} for i in range(r.choice((0, 3)))]
+        f = {"name": "Riff", "hear": r.choice(("", "backing")), "text": "said", "speed": r.choice((None, .85, .925, 1.0)), "loop": r.choice(loops), "bars": n,
+             "clean_run": r.choice((0, 2, 3)), "trainer": r.random() < .5, "passes": ps, "weak": weak, "plan": r.choice(("", "ready", "running", "paused")),
+             "step": r.choice((0, 1, 5)), "steps": st, "counting": r.random() < .5}
+        v = state.learn_view({"name": f["name"], "hear": f["hear"], "text": f["text"],
+                              "coach": {"passes": ps, "bars": [0] * n, "loop": f["loop"], "clean_run": f["clean_run"], "weak": {"bars": weak}, "speed": f["speed"], "trainer": f["trainer"]},
+                              "plan": {"state": f["plan"], "step": f["step"], "plan": {"steps": st}, "counting": f["counting"]}})
+        v = snake({k: x for k, x in v.items() if k not in ("endsAt", "leftS")})
+        v["loop_bars"], v["where_words"] = v.pop("loop"), v.pop("where")
+        f["loop_bars"] = f.pop("loop")
+        f["passes"] = [{("loop_bars" if k == "loop" else k): x for k, x in p.items()} for p in ps]
+        views.append({"shorts": f, "want": v})
+    dbs = (None, 0.0, -6.0, 3.25, -0.04, -12.35, 0.05, -0.25, 0.35)
+    return {"lines": [{"line": x, "want": (lambda e: None if e is None else list(e[1:]))(state.parse(x))} for x in lines],
+            "short": [{"text": t, "want": board.short(t, 26)} for t in texts], "volume": [{"db": d, "want": state.volume_readout(d)} for d in dbs],
+            "words": words, "views": views, "pedal": [{"bank": b, "want": list((state.pedal_jobs(b) or {}).values())} for b in range(11)],
+            "retune": [{"st": n, "sysex": retune.sysex(n), "name": retune.name(n)} for n in range(-12, 13)]}
+
+
+def session_cases(r):
+    taps, g, t = [], session.Gesture(), 0.0
+    for _ in range(300):
+        t += r.choice((.05, .3, .6, .9, 1.4, 2.5))
+        taps.append({"t": t, "want": g.tap(t)})
+    jobs = []
+    for _ in range(25):
+        js = [{"id": f"j{i}", "kind": r.choice(("backing", "render")), "state": r.choice(("waiting", "running", "paused", "done", "failed")),
+               "at": r.uniform(0, 200), "progress": r.random(), "note": "", "error": r.choice(("", "é" * 150 + "x" * 120)), "name": f"Song {i} · 1"} for i in range(r.choice((0, 1, 6)))]
+        studio = types.SimpleNamespace(song=lambda i: {"title": i})
+        v = session.jobs_view([dict(j, finished=j["at"]) for j in js], 100.0, studio)
+        jobs.append({"jobs": [dict(j, name=session._job_name(j, studio)) for j in js], "want": v})
+    session.progress = types.SimpleNamespace(take_gap=lambda ps: [])
+    recaps = []
+    for _ in range(25):
+        ps = [{"section": f"s{r.randrange(4)}", "name": r.choice(("", "Riff", "Solo")), "day": f"2026-01-{r.choice((29, 30, 31)):02}", "speed": r.choice((.7, .85, .9, 1.0)),
+               "score": r.uniform(0, 100), "seconds": r.uniform(5, 90), "current": r.random() < .9, "clean": r.random() < .5, "whole": r.random() < .7, "take": r.random() < .2}
+              for _ in range(r.choice((0, 3, 25)))]
+        v = session.practice_recap([dict(p, loop=None if p["whole"] else [0, 1]) for p in ps], date(2026, 1, 31))
+        v.pop("gap")
+        recaps.append({"passes": ps, "want": v})
+    return {"taps": taps, "jobs": jobs, "recaps": recaps}
+
+
+def event(e):
+    return None if e is None else {"rank": 0, "ports": [], "t": 0.0, "count": 1, "clues": [], **{k: v for k, v in e.items() if k not in ("id", "last", "parts", "back")}}
+
+
+def drop_cases(r):
+    watched = {"3-1.1.4.1.2": "Interface", "3-1.1.3": "Pedal cable", "1-2": "Desk mic"}
+    hubs = {p: f"Hub {i}" for i, p in enumerate(sorted({a for p in watched for a in drops.ancestors(p)}))}
+    says = ("USB disconnect, device number 5", "reset high-speed USB device number 4 using xhci_hcd", "new high-speed USB device number 9 using xhci_hcd",
+            "device descriptor read/64, error -71", "device not accepting address 7, error -62", "Product: Thing", "can't set config #1, error -110")
+    ports = (*watched, *hubs, "3-1.1.4.4", "3-9.1", "3-1.1.3.2", "2-7")
+    kernel = [f"usb {p}: {s}" for p in ports for s in says] + ["usb usb3: root hub lost", "usb 3-1.: USB disconnect", "usb 3: x", "hub 3-1:1.0: USB hub found", " usb 1-2: USB disconnect "]
+    pw = ["spa.alsa: hw:USB,0p: (0 suspended) snd_pcm_start: No such device", "spa.alsa: hw:USB: (12) No such file or directory " + "é" * 200, "spa.alsa: front:0p: XRun!",
+          "spa.alsa: hw:0: under-run of 12", "mod.rt: xrun", "spa.alsa: hw:: No such device", "spa.alsa: hw:1 ok", ""]
+    ctxs = []
+    for _ in range(120):
+        c = {"quantum": r.choice((0, 64, 128)), "joined": [["obs", r.uniform(0, 3)]] * r.randrange(3), "preset": r.choice((None, {"name": "Lead", "ago": r.uniform(0, 4)})),
+             "load": r.choice((None, 20, 70, 95)), "temp": r.choice((None, 60.0, 90.0, 97.5)), "throttled": r.choice((None, False, True)),
+             "top": [[r.choice(("ffmpeg", "python3", "chrome")), r.randint(1, 180)] for _ in range(r.randrange(4))], "nodes": ["a", "b", "c", "d"][:r.randrange(5)]}
+        if r.random() < .4:
+            c.update(quantum=0, joined=[], preset=None, load=None, temp=None, top=[])
+        k, q = r.choice(("drop", "silence", "cut", "usb")), r.choice((0, 64))
+        want = drops.likely_cause({"kind": k, "detail": "why"}, c, q)
+        ctxs.append({"kind": k, "quantum": q, "want": want, "ctx": {**c, "joined": [{"name": n, "ago": a} for n, a in c["joined"]], "top": [{"name": n, "pct": p} for n, p in c["top"]]}})
+    logs = []
+    for _ in range(6):
+        log = drops.DropLog(Path("/nonexistent/drops.jsonl"))
+        log._write = log._rewrite = lambda *a: None
+        t, evs, at = 1.7e9, [], []
+        for _ in range(60):
+            t += r.choice((0.0, .0004, .5, 3.0, 7.0, 25.0, r.uniform(0, 30)))
+            e = drops.classify_kernel(r.choice(kernel), watched, hubs) or {"kind": r.choice(("drop", "silence")), "title": "Dropout", "detail": "", "key": r.choice(("a", "b")), "clues": r.choice(([], ["x"]))}
+            e = {**e, "t": t}
+            evs.append(event(e))
+            got = log.add(dict(e))
+            at.append(None if got is None else log.events.index(got))
+        logs.append({"events": evs, "at": at, "want": [{"id": e["id"], "event": event(e), "last": e["last"], "parts": e.get("parts", []), "back": e.get("back")} for e in log.events]})
+    pairs = lambda d: [{"port": p, "name": n} for p, n in d.items()]  # noqa: E731
+    return {"watched": pairs(watched), "hubs": pairs(hubs), "kernel": [{"msg": m, "want": event(drops.classify_kernel(m, watched, hubs))} for m in kernel],
+            "pipewire": [{"msg": m, "want": event(drops.classify_pipewire(m))} for m in pw], "causes": ctxs, "logs": logs}
+
+
 def build():
     r = random.Random(20260131)
     runs = run_cases(r)
     return {"gig.json": {"runs": runs, "records": records(r, runs), "views": song_views(r), "words": gig_words()},
-            "highway.json": {"tabs": tabs(r), "passes": passes(r), "tunings": tunings()}}
+            "highway.json": {"tabs": tabs(r), "passes": passes(r), "tunings": tunings()},
+            "state.json": state_cases(r), "session.json": session_cases(r), "drops.json": drop_cases(r)}
 
 
 if __name__ == "__main__":

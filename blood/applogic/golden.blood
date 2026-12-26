@@ -179,11 +179,137 @@ priv fn check_highway(mut r: Report, cases: HighwayCases) needs { std.sys.Stdio 
     }
 }
 
+// ---------------------------------------------------------------- state and retune
+
+@derive(std.Json)
+struct LineCase { line: str, want: Option<Vec<u64>> = .None }
+
+@derive(std.Json)
+struct TextCase { text: str, want: str }
+
+@derive(std.Json)
+struct VolumeCase { db: Option<f64> = .None, want: str }
+
+@derive(std.Json)
+struct PracticeCase { job: str, practice: applogic.state.Practice, want: applogic.gig.Words }
+
+@derive(std.Json)
+struct LearnCase { shorts: applogic.state.Shorts, want: applogic.state.LearnView }
+
+@derive(std.Json)
+struct PedalCase { bank: u64, want: Vec<str> }
+
+@derive(std.Json)
+struct RetuneCase { st: i64, sysex: Vec<str>, name: str }
+
+@derive(std.Json)
+struct StateCases {
+    lines: Vec<LineCase>
+    short: Vec<TextCase>
+    volume: Vec<VolumeCase>
+    words: Vec<PracticeCase>
+    views: Vec<LearnCase>
+    pedal: Vec<PedalCase>
+    retune: Vec<RetuneCase>
+}
+
+priv fn check_state(mut r: Report, cases: StateCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in cases.lines {
+        let got: Option<Vec<u64>> = match applogic.state.parse(c.line) {
+            .Some(.Program { ch, program }) => .Some([ch, program]),
+            .Some(.Control { ch, cc, value }) => .Some([ch, cc, value]),
+            .None => .None,
+        }
+        check(mut r, got == c.want, "parse ${c.line}")?
+    }
+    for c in cases.short { check(mut r, applogic.text.short(c.text, 26) == c.want, "short ${c.text}")? }
+    for c in cases.volume { check(mut r, applogic.state.volume_readout(c.db) == c.want, "volume ${c.want}")? }
+    for c in cases.words { check(mut r, applogic.state.job_words(c.job, c.practice) == c.want, "words of ${c.job}")? }
+    for k in 0..cases.views.len() {
+        let got = applogic.state.learn_view(cases.views[k].shorts)
+        check(mut r, got == cases.views[k].want, "learn $k: ${std.json.encode(got)}")?
+    }
+    for c in cases.pedal {
+        let got: Vec<str> = []
+        for sw in 0..8u64 { if applogic.state.pedal_job(c.bank, sw) is .Some(j) { got.push(j) } }
+        check(mut r, got == c.want, "pedal bank ${c.bank}")?
+    }
+    for c in cases.retune {
+        check(mut r, applogic.retune.sysex(applogic.retune.Semitones(c.st)) == c.sysex, "sysex ${c.st}")?
+        check(mut r, applogic.retune.name(c.st) == c.name, "name ${c.st}")?
+    }
+}
+
+// ---------------------------------------------------------------- session
+
+@derive(std.Json)
+struct TapCase { t: f64, want: bool }
+
+@derive(std.Json)
+struct QueueCase { jobs: Vec<applogic.session.Job>, want: applogic.session.Queue }
+
+@derive(std.Json)
+struct RecapCase { passes: Vec<applogic.session.Pass>, want: applogic.session.Recap }
+
+@derive(std.Json)
+struct SessionCases { taps: Vec<TapCase>, jobs: Vec<QueueCase>, recaps: Vec<RecapCase> }
+
+priv fn check_session(mut r: Report, cases: SessionCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let g = applogic.session.Gesture.new()
+    for c in cases.taps { check(mut r, g.tap(c.t) == c.want, "tap at ${c.t}")? }
+    for k in 0..cases.jobs.len() {
+        check(mut r, applogic.session.jobs_view(cases.jobs[k].jobs, 100.0) == cases.jobs[k].want, "queue $k")?
+    }
+    for k in 0..cases.recaps.len() {
+        let got = applogic.session.practice_recap(cases.recaps[k].passes, "2026-01-31")
+        check(mut r, got == cases.recaps[k].want, "recap $k: ${std.json.encode(got)}")?
+    }
+}
+
+// ---------------------------------------------------------------- drops
+
+@derive(std.Json)
+struct MessageCase { msg: str, want: Option<applogic.drops.Event> = .None }
+
+@derive(std.Json)
+struct CauseCase { kind: str, quantum: i64, ctx: applogic.drops.Context, want: Vec<str> }
+
+@derive(std.Json)
+struct LogCase { events: Vec<applogic.drops.Event>, at: Vec<Option<u64>>, want: Vec<applogic.drops.Entry> }
+
+@derive(std.Json)
+struct DropCases {
+    watched: Vec<applogic.drops.Device>
+    hubs: Vec<applogic.drops.Device>
+    kernel: Vec<MessageCase>
+    pipewire: Vec<MessageCase>
+    causes: Vec<CauseCase>
+    logs: Vec<LogCase>
+}
+
+priv fn check_drops(mut r: Report, cases: DropCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in cases.kernel { check(mut r, applogic.drops.classify_kernel(c.msg, cases.watched, cases.hubs) == c.want, "kernel ${c.msg}")? }
+    for c in cases.pipewire { check(mut r, applogic.drops.classify_pipewire(c.msg) == c.want, "pipewire ${c.msg}")? }
+    for k in 0..cases.causes.len() {
+        let c = cases.causes[k]
+        check(mut r, applogic.drops.likely_cause(c.kind, "why", c.ctx, c.quantum) == c.want, "cause $k")?
+    }
+    for k in 0..cases.logs.len() {
+        let c = cases.logs[k]
+        let log = applogic.drops.Log {}
+        for i in 0..c.events.len() { check(mut r, log.add(c.events[i]) == c.at[i], "log $k: event $i")? }
+        check(mut r, log.entries == c.want, "log $k")?
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let dir = std.os.args()[0]
     let r = Report {}
     check_gig(mut r, std.json.decode<GigCases>(std.sys.Fs.read_text("$dir/gig.json")?)?)?
     check_highway(mut r, std.json.decode<HighwayCases>(std.sys.Fs.read_text("$dir/highway.json")?)?)?
+    check_state(mut r, std.json.decode<StateCases>(std.sys.Fs.read_text("$dir/state.json")?)?)?
+    check_session(mut r, std.json.decode<SessionCases>(std.sys.Fs.read_text("$dir/session.json")?)?)?
+    check_drops(mut r, std.json.decode<DropCases>(std.sys.Fs.read_text("$dir/drops.json")?)?)?
     std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
     if r.wrong == 0 { 0 } else { 1 }
 }

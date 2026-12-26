@@ -50,3 +50,10 @@ pub fn one_decimal(x: f64, sign: bool) -> str {
 pub fn by_value(a: f64, b: f64) -> Ordering {
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }
+
+/// `f"{x:.3f}"` of a time that isn't negative.
+pub fn three_decimals(x: f64) -> str {
+    let k = nearest(x, 1000.0).to_u64()
+    let part = "${1000 + k % 1000}"
+    "${k / 1000}.${part[1..]}"
+}
