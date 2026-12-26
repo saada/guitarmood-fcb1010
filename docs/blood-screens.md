@@ -4,24 +4,25 @@
 
 | Package in `blood/screens/` | Holds | May use `ui` |
 |---|---|---|
-| `drawing` | every number: sizes, colors, places, curves | no |
-| `kit` | the look: text, boxes, light, controls | yes |
-| one per screen (`highway`) | State, Msg, `update`, draw functions | through `kit` first |
+| `drawing` | every number and color: `theme.blood`, places, curves, wrapping, charts | no |
+| `kit` | `kit.blood` draws at a place (the highway); `controls.blood` has the controls and lays pages out | yes |
+| `highway`, `pages` | State, Msg, `update`, `draw` | through `kit` first |
 
 ## Rules
-1. **Numbers go in `drawing`, as pure functions.** Port one against today's QML with golden values (`drawing/golden`); for something new,
+1. **One theme, two looks.** `drawing.Theme.new(.Forge or .Plain, w, h, still)` once a frame. Sizes come from `t.ui`, colors from `t.c`,
+   motion from `t.m`. A new color, radius or duration goes in `drawing/theme.blood`, for both looks, never in a screen.
+2. **Numbers go in `drawing`, as pure functions.** Port one against today's QML with golden values (`drawing/golden`); for something new,
    test what it promises (`drawing/tests.blood`). Then break it and see the test fail.
-2. **Make one `kit.Look.new(w, h)` a frame** and take sizes from `look.ui`, colors from `look.c`. No loose colors in a port.
-3. **Text goes through `kit.text`,** with its size from `drawing.fit_px`; nothing shrinks or cuts it for you. Never under `drawing.MIN_FONT`.
-4. **Mix see-through colors yourself:** `c.alpha(0.3).on(behind)`. `ui` blends in linear light and Qt in sRGB, so real alpha looks brighter.
-   Keep real alpha for light and for things that fade over it.
-5. **Mind the order in a group:** rectangles, then texts, then triangles and children. Give light its own `kit.place` under the numbers.
-6. **Never color alone:** a verdict, a heat or a state also has a word, a shape or a height.
-7. **Honor `still`** (reduced motion): no springs, sparks or rings that move. Colors stay.
-8. **Call `kit.fonts(mut sh)` once** after opening the window.
-
-The pieces: `fill`, `framed`, `text`, `glow`, `fade`, `quad`, `slash`, `place`, `button`, `chip`, `panel`, `row`.
-`panel` and `button`'s lit state are checked by the compiler but no screen has drawn them yet.
+3. **A page is `kit.page`:** name and Close on top, the middle scrolls, the main actions at the bottom. `kit.narrow(t)` picks one column.
+   `kit.buttons`, `kit.tabs` and `kit.grid` wrap; pass them the width they really have (`kit.inner(t)`, less the padding of a panel).
+4. **Words:** `kit.say` wraps, `kit.word` is one line as wide as it is, `kit.text` is one line at a place, sized with `drawing.fit_px`.
+5. **`kit.dialog` and `kit.toast` go beside the page in one filling stack,** or they land off screen (`pages/controls.blood`).
+6. **Focus is the one bright edge.** `accent` means picked. A new control sets `pressed_border` to `t.c.bright`, and works from the keys.
+7. **Never color alone:** a state also has a word or a mark (`kit.mark`: tick, `!`, cross, dash).
+8. **At a place, mind the order in a group:** rectangles, then pictures, then texts. Light gets its own `kit.place` under the numbers, and
+   comes from `kit.Lights`' three shared pictures. Places can't be negative.
+9. **Mix see-through colors yourself:** `c.alpha(0.3).on(behind)`. `ui` blends in linear light and Qt in sRGB.
+10. **Call `kit.fonts(mut sh)` once** after opening the window.
 
 ## Build, look, time
 From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-native (its flags stay on):
@@ -29,13 +30,20 @@ From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-nativ
 blood build screens.highway.main --release -o OUT/highway
 OUT/highway screens/highway/demo.json shot OUT.png 12.3 forge        # or today; add -still for reduced motion
 python3 screens/highway/bench.py OUT/highway screens/highway/demo.json 600 10.5 forge
+python3 screens/highway/cost.py OUT/highway screens/highway/demo.json 20.5 forge draws.so    # draw calls and CPU a frame
+blood build screens.pages.main --release -o OUT/pages
+OUT/pages history forge 600 800 OUT.png                               # fails when ui's layout checks find something
 ```
-Neither opens a window. The bench draws every frame in full, waits for the GPU, and refuses beside a live rig. Target: p99 under 8 ms.
+None opens a window. The bench draws every frame in full, waits for the GPU, and refuses beside a live rig. Target: p99 under 8 ms.
 
 ## The two highways
 - `today.blood`: HighwayView.qml as it is (`screens/pictures/today-over-blood.png`, today's on top).
 - `forge.blood`: notes are steel that heats on its way to the anvil, a hit strikes sparks, and a combo takes the metal from cold iron to
-  white hot. Not in it yet: the chips and the Speed, Show, More and Tab buttons.
+  white hot. A note is its string's color; the next one has the only white edge.
+
+## The pages
+History, Progress, Get started (called Setup, as today) and Doctor, with made-up data, and `controls` with every piece of the kit.
+Their `asked` says what the host should do. Not joined to `blood/window` yet, and the steps' words can't be selected to copy.
 
 ## Today's QML in `ui`
 | QML | Here |

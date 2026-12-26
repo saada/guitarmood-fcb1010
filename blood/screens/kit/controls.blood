@@ -1,5 +1,6 @@
 /// The controls and the layout of ordinary screens, in both looks. Each takes the theme, a key and what it says; clicks and keys come back
-/// as messages. Keyboard focus shows as `ui`'s ring outside the control and an accent edge on it.
+/// as messages. Keyboard focus is the one bright edge on the page: `accent` means
+/// picked, `bright` means the keys go here.
 namespace kit
 
 pub fn pt(x: f64) -> ui.Sizing { ui.Sizing.Fixed { pt: x.to_f32() } }
@@ -45,20 +46,20 @@ pub fn button_width(t: drawing.Theme, label: str, small: bool = false) -> f64 {
 /// Tonal; filled when `primary`; edged when `on`; faint and dead when `off`.
 pub fn button<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, b: Btn, move msg: Msg) {
     let u = t.ui
-    let base = t.c.background
+    let base = t.c.lighter  // the lightest face a button stands on, so it shows on every one
     let hue = if b.primary && b.tone == .Calm { t.c.accent } else { t.c.tone(b.tone) }
     let ink = if b.primary { t.c.ink } else if b.on { t.c.bright } else if b.tone == .Calm { t.c.light } else { hue }
-    let rest = if b.primary { hue } else { hue.alpha(if b.on { 0.26 } else { 0.13 }).on(base) }
-    let over = if b.primary { drawing.blend(hue, t.c.bright, 0.25) } else { hue.alpha(if b.on { 0.36 } else { 0.24 }).on(base) }
+    let rest = if b.primary { hue } else { if b.tone == .Calm && !b.on { t.c.foreground.alpha(0.17).on(base) } else { hue.alpha(if b.on { 0.30 } else { 0.20 }).on(base) } }
+    let over = if b.primary { drawing.blend(hue, t.c.bright, 0.25) } else { hue.alpha(if b.on { 0.40 } else { 0.32 }).on(base) }
     let st = v.style(ui.Style {
         radius: u.radius_s.to_f32(), bg: .Some(color(rest)), hover_bg: .Some(color(over)), pressed_bg: .Some(color(over)),
-        border_w: (if b.primary { 0.0 } else { 1.5 * u.line }).to_f32(), border: .Some(color(if b.on { hue } else { rest })), pressed_border: .Some(color(t.c.accent)),
+        border_w: 2.0, border: .Some(color(if b.on { hue } else { rest })), pressed_border: .Some(color(t.c.bright)),
         color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font(), text_align: .Some(.Center), opacity: if b.off { 0.45 } else { 1.0 },
     })
     let w = pt(button_width(t, label, b.small))
     let h = pt(if b.small { drawing.MIN_TOUCH } else { u.touch })
     if b.off {
-        v.stack(key, ui.Box { w: w, h: h, style: st, align: .Center, justify: .Center }) { mut v =>
+        v.row(key, ui.Box { w: w, h: h, style: st, align: .Center }) { mut v =>
             v.describe(ui.DISABLED, "")
             let words = v.style(ui.Style { color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font() })
             v.text_box("label", label, .Fill, .Hug, words)
@@ -87,7 +88,7 @@ pub fn panel<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, title: str, t
 pub fn item<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit: bool, body: (mut ui.View<Msg>) -> ()) {
     let u = t.ui
     let face = if lit { t.c.accent.alpha(0.20).on(t.c.background) } else { t.c.lighter }
-    let st = v.style(ui.Style { bg: .Some(color(face)), radius: u.radius_m.to_f32(), pad: pad(u.gap_m, u.gap_s), border_w: 1.5, border: .Some(color(if lit { t.c.accent } else { face })) })
+    let st = v.style(ui.Style { bg: .Some(color(face)), radius: u.radius_m.to_f32(), pad: pad(u.gap_m, u.gap_s), border_w: 2.0, border: .Some(color(if lit { t.c.accent } else { face })), pressed_border: .Some(color(t.c.bright)) })
     v.row_at(name, ix, ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center, style: st }) { mut v => body(mut v) }
 }
 
@@ -95,7 +96,7 @@ pub fn item<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit:
 pub fn field<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: str, send: (move str) -> Msg) {
     let u = t.ui
     let st = v.style(ui.Style {
-        bg: .Some(color(t.c.darker)), color: .Some(color(t.c.bright)), radius: u.radius_s.to_f32(), border_w: 1.5, border: .Some(color(t.c.quiet)), pressed_border: .Some(color(t.c.accent)),
+        bg: .Some(color(t.c.darker)), color: .Some(color(t.c.bright)), radius: u.radius_s.to_f32(), border_w: 1.5, border: .Some(color(t.c.quiet)), pressed_border: .Some(color(t.c.bright)),
         pad: pad(u.gap_s, u.gap_xs), font: Ink { px: u.body, color: t.c.bright }.font(),
     })
     v.field(key, label, value, ui.FieldSpec { w: .Fill, h: pt(u.touch), style: st }) { move s => send(move s) }
@@ -113,7 +114,7 @@ pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, l
         fill(mut v, at(0.0, (h - bar) / 2.0, width, bar), t.c.selection, bar / 2.0)
         fill(mut v, at(0.0, (h - bar) / 2.0, x + knob / 2.0, bar), t.c.accent, bar / 2.0)
         framed(mut v, at(x, (h - knob) / 2.0, knob, knob), t.c.bright, if t.skin == .Plain { knob / 2.0 } else { u.radius_s }, 2.0, t.c.accent)
-        let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), radius: u.radius_s.to_f32(), font: ui.Font.sized(0.0, 0u8) })
+        let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)), radius: u.radius_s.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
         v.button_box("knob", label, pt(width), pt(h), none, send(drawing.clamp(value + step, lo, hi)))
         v.describe_u64(0u8, (k * 100.0 + 0.5).to_u64())
         v.on_drag { ev =>
@@ -139,7 +140,7 @@ pub fn toggle<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, l
         v.stack("switch", ui.Box { w: pt(w), h: pt(h) }) { mut v =>
             framed(mut v, at(0.0, 0.0, w, h), if on { t.c.accent } else { t.c.selection }, r, 1.5, if on { t.c.accent } else { t.c.quiet })
             fill(mut v, at(if on { w - knob - 5.0 } else { 5.0 }, 5.0, knob, knob), if on { t.c.ink } else { t.c.light }, std.f64.max(1.0, r - 5.0))
-            let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), radius: r.to_f32(), font: ui.Font.sized(0.0, 0u8) })
+            let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)), radius: r.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
             v.button_box("press", label, pt(w), pt(h), none, msg.clone())
             v.describe_switch(on)
         }
@@ -160,7 +161,7 @@ pub fn tabs<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, labels: [str],
             let p = spots.at[i]
             let ink = if on { t.c.bright } else { t.c.foreground }
             let st = v.style(ui.Style { bg: .Some(color(if on { t.c.accent.alpha(0.18).on(t.c.background) } else { t.c.background })), hover_bg: .Some(color(t.c.accent.alpha(0.26).on(t.c.background))),
-                pressed_bg: .Some(color(t.c.accent.alpha(0.26).on(t.c.background))), radius: u.radius_s.to_f32(), color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font(), text_align: .Some(.Center) })
+                pressed_bg: .Some(color(t.c.accent.alpha(0.26).on(t.c.background))), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)), radius: u.radius_s.to_f32(), color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font(), text_align: .Some(.Center) })
             v.stack_at("tab", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: p.x.to_f32(), top: p.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.stack("face", ui.Box { w: pt(widths[i]), h: pt(u.touch) }) { mut v =>
                     v.button_box("press", labels[i], pt(widths[i]), pt(u.touch), st, send(i))
@@ -192,7 +193,7 @@ pub fn buttons<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, 
     }
 }
 
-/// A question over the screen, which goes dark and dead behind it. Escape, and a click beside it, send `close`.
+/// A question over the screen (declare it beside the page, in the same stack), which goes dark and dead behind it. Escape, and a click beside it, send `close`.
 @inline
 pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, title: str, width: f64, move close: Msg, body: (mut ui.View<Msg>) -> ()) {
     let u = t.ui
@@ -214,7 +215,7 @@ pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, t
     }
 }
 
-/// A line at the bottom that says what just happened, with its mark; the screen under it still works.
+/// A line at the bottom, beside the page in the same stack, that says what just happened, with its mark; the screen under it still works.
 pub fn toast<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, tone: drawing.Tone) {
     if words == "" { return }
     let u = t.ui
@@ -292,3 +293,94 @@ pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, s
 pub fn margin(t: drawing.Theme) -> f64 { if t.ui.w > 1180.0 { (t.ui.w - 1100.0) / 2.0 } else { t.ui.gap_l } }
 pub fn inner(t: drawing.Theme) -> f64 { t.ui.w - 2.0 * margin(t) }
 pub fn narrow(t: drawing.Theme) -> bool { t.ui.w < 760.0 }
+
+/// A number and what it is.
+pub fn tile<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, value: str, label: str, sub: str = "", tone: Option<drawing.Tone> = Option.None) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        say(mut v, t, "value", value, .Headline, if tone is .Some(k) { t.c.tone(k) } else { t.c.bright }, true)
+        say(mut v, t, "label", label, .Label, t.c.light)
+        say(mut v, t, "sub", sub, .Label, t.c.quiet)
+    }
+}
+
+/// Equal columns, `n` things in as many rows as they need. `cell` draws thing `i` in a column of its own.
+@inline
+pub fn grid<Msg>(mut v: ui.View<Msg>, key: str, n: u64, columns: u64, gap: f64, cell: (mut ui.View<Msg>, u64) -> ()) {
+    let cols = std.num.max(1, columns)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: gap.to_f32() }) { mut v =>
+        for r in 0..(n + cols - 1) / cols {
+            v.row_at("row", r, ui.Box { w: .Fill, h: .Hug, gap: gap.to_f32() }) { mut v =>
+                for c in 0..cols {
+                    v.col_at("cell", c, ui.Box { w: .Fill, h: .Hug }) { mut v => if r * cols + c < n { cell(mut v, r * cols + c) } }
+                }
+            }
+        }
+    }
+}
+
+/// One day on a chart: its name, a second line (the speed), and its value, or none.
+pub struct Day { label: str, sub: str = "", v: Option<f64> }
+
+/// ProgressChart: a line with dots, or columns; hairlines at 0, half and the top; the days under it, thinned to what fits.
+pub fn chart<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, title: str, unit: str, days: Vec<Day>, top: f64, columns: bool, tone: drawing.Tone, w: f64, high: f64, none: str) {
+    let u = t.ui
+    let c = t.c
+    let line = drawing.round(u.caption * LINE)
+    let most: f64 = 0.0
+    let longest: u64 = 0
+    let some = false
+    let two = false
+    for d in days {
+        if d.v is .Some(x) {
+            most = std.f64.max(most, x)
+            some = true
+        }
+        longest = std.num.max(longest, std.num.max(chars(d.label), chars(d.sub)))
+        if d.sub != "" { two = true }
+    }
+    let plot = drawing.Chart.new(w, high, days.len(), if top > 0.0 { top } else { drawing.nice_top(most) }, ADVANCE * u.caption, longest, chars(unit), line, two, u.gap_s)
+    v.col(key, ui.Box { w: pt(w), h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+        say(mut v, t, "title", title, .Body, c.bright, true)
+        if !some {
+            v.col("none", ui.Box { w: .Fill, h: pt(high), align: .Center, justify: .Center, pad: pad(u.gap_l, 0.0) }) { mut v => say(mut v, t, "words", none, .Label, c.quiet) }
+            return
+        }
+        v.stack("plot", ui.Box { w: pt(w), h: pt(high) }) { mut v =>
+            for k in 0..3u64 {
+                let value = plot.top * k.to_f64() / 2.0
+                let y = plot.y(value)
+                fill(mut v, at(plot.left, y, plot.right - plot.left, 1.0), c.selection)
+                let tenths = drawing.round(value * 10.0).to_i64()
+                let n = if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+                text(mut v, if unit == "" { n } else { "$n $unit" }, at(0.0, y - line / 2.0, plot.left - u.gap_xs, line), Ink { px: u.caption, color: c.quiet, align: .Right })
+            }
+            let hue = c.tone(tone)
+            for i in 0..days.len() {
+                let x = plot.x(i)
+                if plot.named(i) {
+                    text(mut v, days[i].label, at(x - 60.0, plot.base + 4.0, 120.0, line), Ink { px: u.caption, color: c.quiet, align: .Center })
+                    if days[i].sub != "" { text(mut v, days[i].sub, at(x - 60.0, plot.base + 4.0 + line, 120.0, line), Ink { px: u.caption, color: c.quiet, align: .Center }) }
+                }
+                if columns && days[i].v is .Some(n) {
+                    let bar = std.f64.min(u.dp(24.0), plot.slot * 0.62)
+                    if n > 0.0 { fill(mut v, at(x - bar / 2.0, plot.y(n), bar, plot.base - plot.y(n)), hue, std.f64.min(4.0, u.radius_s)) }
+                }
+            }
+            if !columns {
+                v.canvas("line", ui.Size { w: w.to_f32(), h: high.to_f32() }) { mut g, _t =>
+                    let last: Option<(f64, f64)> = .None
+                    for i in 0..days.len() {
+                        if days[i].v is .Some(n) {
+                            let p = (plot.x(i), plot.y(n))
+                            if last is .Some(q) { g.line(ui.canvas.Pt.new(q.0.to_f32(), q.1.to_f32()), ui.canvas.Pt.new(p.0.to_f32(), p.1.to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: color(hue) }) }
+                            last = .Some(p)
+                        }
+                    }
+                }
+                v.stack("dots", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    for i in 0..days.len() { if days[i].v is .Some(n) { framed(mut v, at(plot.x(i) - 5.0, plot.y(n) - 5.0, 10.0, 10.0), hue, 5.0, 1.5, c.background) } }
+                }
+            }
+        }
+    }
+}

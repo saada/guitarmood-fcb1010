@@ -1,0 +1,52 @@
+/// HistoryPanel.qml: every change GuitarMood made, newest first, each one undoable (D69).
+namespace screens.pages
+
+pub struct Change { id: str, title: str, when: str, ago: str, undone: bool = false, restarts: bool = false, action: str = "Undo" }
+
+pub enum HistoryMsg { Undo { id: str }, UndoLast, RedoLast, Close }
+
+/// `busy` and `message` come from the store (blood/window/history.blood); `asked` is what the screen wants of it.
+pub struct History { rows: Vec<Change>, undo: bool, redo: bool, busy: str = "", message: str = "", asked: str = "" }
+
+pub fn History.update(mut s: History, move m: HistoryMsg) {
+    match move m {
+        .Undo { id } => s.asked = "undo $id",
+        .UndoLast => s.asked = "undo last",
+        .RedoLast => s.asked = "redo last",
+        .Close => s.asked = "close",
+    }
+}
+
+pub fn History.draw(s: History, t: drawing.Theme, mut v: ui.View<HistoryMsg>) {
+    let c = t.c
+    let u = t.ui
+    let idle = s.busy == ""
+    kit.page(mut v, t, "History", "", .Close, { mut v =>
+        if s.rows.len() == 0 { kit.say(mut v, t, "none", "Nothing to take back yet. Turn a knob or say a word in Tone and it shows up here.", .Large, c.light) }
+        for i in 0..s.rows.len() {
+            let r = s.rows[i]
+            kit.item(mut v, t, "change", i, false) { mut v =>
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                    kit.say(mut v, t, "title", r.title, .Large, if r.undone { c.quiet } else { c.bright })
+                    kit.say(mut v, t, "when", if r.undone { "Undone" } else { "${r.when}, ${r.ago}" }, .Label, c.quiet)
+                    if kit.narrow(t) && r.action != "" { undo(r, t, mut v, idle) }
+                }
+                if !kit.narrow(t) && r.action != "" { undo(r, t, mut v, idle) }
+            }
+        }
+    }, { mut v =>
+        let words = if idle { s.message } else { s.busy }
+        if words != "" { kit.say(mut v, t, "message", words, .Body, c.tone(if idle { .Good } else { .Warn }), true) }
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.button(mut v, t, "undo", "Undo", kit.Btn { primary: true, off: !s.undo || !idle }, .UndoLast)
+            kit.button(mut v, t, "redo", "Redo", kit.Btn { off: !s.redo || !idle }, .RedoLast)
+            kit.say(mut v, t, "keys", "Ctrl+Z, Ctrl+Shift+Z", .Label, c.quiet)
+        }
+    })
+    if s.undo && idle { v.key(.Char { ch: 122 }, ui.Mods { cmd: true }, .UndoLast) }
+    if s.redo && idle { v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .RedoLast) }
+}
+
+priv fn undo(r: Change, t: drawing.Theme, mut v: ui.View<HistoryMsg>, idle: bool) {
+    kit.button(mut v, t, "undo", if r.restarts { "${r.action} and restart the rig" } else { r.action }, kit.Btn { off: !idle }, .Undo { id: r.id.clone() })
+}

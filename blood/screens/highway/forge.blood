@@ -164,7 +164,7 @@ priv fn plates(s: State, g: Stage, mut v: ui.View<Msg>, first: u64, end: u64) {
     }
     for b in s.view.brackets {
         let ahead = b.t - s.now
-        if ahead < -0.02 || ahead > f.ahead { continue }
+        if ahead < 0.0 || ahead > f.ahead { continue }
         let p = f.spot(ahead)
         let w = f.lane_h * 0.34 * p.k
         let top = f.y(b.lo.to_f64(), p.k)
