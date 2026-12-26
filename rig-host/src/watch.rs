@@ -70,33 +70,49 @@ pub fn spawn(beats: Vec<(String, Beat)>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The note that a run uses the Blood library. It's gone after a run that ended well, so if it's there at the start, the
-/// last run died with that library.
+/// What names a Blood library: the effects (fx/library.rs), and the shifter, the tuner and the onsets (blood.rs).
+const LIBS: [&str; 2] = ["RIGD_FX_LIB", "RIGD_DSP_LIB"];
+
+/// The note that a run uses Blood libraries, and which. It's gone after a run that ended well, so if it's there at the start,
+/// the last run died with them. Nothing says which one hung, so none of them gets another run.
 pub struct Trial(PathBuf);
 
 impl Trial {
     /// Before any thread starts, because it may change the environment. `beside`: rigd's config.
     pub fn begin(beside: &Path) -> Option<Trial> {
-        let lib = std::env::var_os("RIGD_FX_LIB").filter(|p| !p.is_empty())?;
-        let note = beside.with_file_name("fx-lib-in-use");
-        match Self::try_begin(Path::new(&lib), &note) {
+        let mut libs = Vec::new();
+        for var in LIBS {
+            let Some(lib) = std::env::var_os(var).filter(|p| !p.is_empty()) else { continue };
+            match std::fs::metadata(&lib) {
+                // A library built anew gets a new chance.
+                Ok(m) => libs.push(format!("{} {} {:?}\n", Path::new(&lib).display(), m.len(), m.modified().ok())),
+                Err(e) => {
+                    eprintln!("rigd: Rust in place of {var}: {}: {e}", Path::new(&lib).display());
+                    std::env::remove_var(var);
+                }
+            }
+        }
+        if libs.is_empty() {
+            return None;
+        }
+        let note = beside.with_file_name("blood-libs-in-use");
+        match Self::try_begin(&libs.concat(), &note) {
             Ok(()) => Some(Trial(note)),
             Err(why) => {
-                eprintln!("rigd: effects: all in Rust: {why}");
-                std::env::remove_var("RIGD_FX_LIB");
+                eprintln!("rigd: effects, shifter, tuner and onsets: all in Rust: {why}");
+                for var in LIBS {
+                    std::env::remove_var(var);
+                }
                 None
             }
         }
     }
 
-    fn try_begin(lib: &Path, note: &Path) -> Result<(), String> {
-        let m = std::fs::metadata(lib).map_err(|e| format!("{}: {e}", lib.display()))?;
-        // A library built anew gets a new chance.
-        let me = format!("{} {} {:?}\n", lib.display(), m.len(), m.modified().ok());
-        if std::fs::read_to_string(note).is_ok_and(|t| t == me) {
-            return Err(format!("the last run died with {}. To try it again, build it anew or delete {}", lib.display(), note.display()));
+    fn try_begin(libs: &str, note: &Path) -> Result<(), String> {
+        if std::fs::read_to_string(note).is_ok_and(|t| t == libs) {
+            return Err(format!("the last run died with these Blood libraries. To try them again, build one anew or delete {}", note.display()));
         }
-        std::fs::write(note, me).map_err(|e| format!("{}: {e}", note.display()))
+        std::fs::write(note, libs).map_err(|e| format!("{}: {e}", note.display()))
     }
 
     /// rigd was asked to stop, and could.
@@ -132,20 +148,48 @@ mod tests {
         assert_eq!((0..100).find(|_| look.at(now())), Some(LOOKS));
     }
 
+    /// The only test that changes these variables, and no other test may read them meanwhile: it runs in a process of its own.
     #[test]
-    fn a_library_that_took_rigd_down_gets_no_second_run() {
+    fn libraries_that_took_rigd_down_get_no_second_run() {
+        const CHILD: &str = "RIGD_TRIAL_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let me = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "watch::tests::libraries_that_took_rigd_down_get_no_second_run"]).env(CHILD, "1").output().unwrap();
+            assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("rigd-watch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (lib, note) = (dir.join("lib.so"), dir.join("note"));
-        std::fs::write(&lib, "one").unwrap();
-        assert!(Trial::try_begin(&lib, &note).is_ok());
-        assert!(Trial::try_begin(&lib, &note).is_err(), "the last run never ended");
-        assert!(Trial::try_begin(&lib, &note).is_err(), "nor may a third start try it");
-        std::fs::write(&lib, "another").unwrap();
-        assert!(Trial::try_begin(&lib, &note).is_ok(), "a new build");
-        Trial(note.clone()).end();
-        assert!(Trial::try_begin(&lib, &note).is_ok(), "a run that ended well");
-        assert!(Trial::try_begin(&dir.join("none"), &note).is_err());
+        let (fx, dsp, cfg) = (dir.join("fx.so"), dir.join("dsp.so"), dir.join("rigd.json"));
+        std::fs::write(&fx, "one").unwrap();
+        std::fs::write(&dsp, "one").unwrap();
+        // -> which libraries the run gets, and the run
+        let start = |vars: &[(&str, &Path)]| {
+            LIBS.iter().for_each(|v| std::env::remove_var(v));
+            vars.iter().for_each(|(v, p)| std::env::set_var(v, p));
+            let run = Trial::begin(&cfg);
+            (LIBS.map(|v| std::env::var_os(v).is_some()), run)
+        };
+        let both: &[(&str, &Path)] = &[("RIGD_FX_LIB", &fx), ("RIGD_DSP_LIB", &dsp)];
+        assert_eq!(start(both).0, [true, true]);
+        assert_eq!(start(both).0, [false, false], "the last run never ended");
+        assert_eq!(start(both).0, [false, false], "nor may a third start try them");
+        std::fs::write(&dsp, "another").unwrap();
+        let (got, run) = start(both);
+        assert_eq!(got, [true, true], "one of them built anew");
+        run.unwrap().end();
+        assert_eq!(start(both).0, [true, true], "a run that ended well");
+        // Each library alone, and a library that isn't there doesn't cost the other one.
+        for (i, one) in both.iter().enumerate() {
+            let want = [i == 0, i == 1];
+            assert_eq!(start(&[*one]).0, want);
+            assert_eq!(start(&[*one]).0, [false, false]);
+            let _ = std::fs::remove_file(cfg.with_file_name("blood-libs-in-use"));
+            let none = dir.join("none");
+            assert_eq!(start(&[*one, (LIBS[1 - i], &none)]).0, want);
+            let _ = std::fs::remove_file(cfg.with_file_name("blood-libs-in-use"));
+        }
+        assert!(start(&[]).1.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
