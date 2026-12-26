@@ -1,0 +1,7 @@
+arpeggio,engine,off dB,worst attack ms,missed,doubled
+E9,ideal,-14.2,,,
+E9,today: TONE3000 splice 30 ms,-13.3,33.9,0,0
+E9,rigd shift.rs,-12.3,0.1,0,0
+low B,ideal,-14.7,,,
+low B,today: TONE3000 splice 30 ms,-15.6,39.6,0,0
+low B,rigd shift.rs,-11.8,0.1,0,0

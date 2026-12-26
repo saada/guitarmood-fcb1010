@@ -25,6 +25,14 @@ pub enum Role {
     Harmony,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Downshift {
+    #[default]
+    Tone3000,
+    Rigd,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Ccs {
     pub control_channel: u8,
@@ -79,6 +87,9 @@ pub struct Config {
     #[serde(default)]
     pub front: Vec<SlotCfg>,
     pub instances: Vec<InstanceCfg>,
+    /// Who plays a retune below 0: TONE3000's shifter, or rigd's own (shift.rs, D122).
+    #[serde(default)]
+    pub downshift: Downshift,
     /// The Rig bus: compressor, volume, limiter.
     #[serde(default)]
     pub bus: Vec<SlotCfg>,
@@ -334,6 +345,8 @@ mod tests {
         assert_eq!(c.guitar_candidates(), vec!["raw:capture_AUX1", "split:capture_MONO"]);
         let old = config(r#""guitar_port": "split:capture_MONO","#); // a config from before D97
         assert_eq!(old.guitar_candidates(), vec!["split:capture_MONO"]);
+        assert_eq!(old.downshift, Downshift::Tone3000); // and before D122: nothing changes unasked
+        assert_eq!(config(r#""guitar_port": "a", "downshift": "rigd","#).downshift, Downshift::Rigd);
     }
 
     #[test]

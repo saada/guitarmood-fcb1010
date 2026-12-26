@@ -26,6 +26,9 @@
 //!       the section's parameter table (JSON), a config's `fx` checked, the CC bytes that set a
 //!       parameter (for aseqsend), and each block's cost per 512-frame cycle.
 //!
+//!   rigd shift DI.wav OUT.wav SEMITONES [BLOCK]
+//!       offline, rigd's own downshift alone (shift.rs, D122), and its CPU per block.
+//!
 //!   rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav
 //!       offline, the ears' onset detector (JSON lines: i, midi, db, env, fed = the sample index fed
 //!       when it came out) or the tuner's readings (hz, db) on a 48 kHz WAV: experiments/d112 holds
@@ -45,6 +48,7 @@ mod midi;
 mod pitch;
 mod recorder;
 mod rig;
+mod shift;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -85,6 +89,10 @@ fn main() -> Result<()> {
             }
             eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
             Ok(())
+        }
+        ["shift", di, out, st, rest @ ..] => {
+            let block = rest.first().map(|s| s.parse()).transpose()?.unwrap_or(RENDER_BLOCK);
+            shift_wav(di, out, st.parse()?, block)
         }
         ["ears", "tuner", wav] => {
             let x = mono_48k(wav)?;
@@ -187,6 +195,30 @@ fn mono_48k(path: &str) -> Result<Vec<f32>> {
     Ok(chans.into_iter().next().unwrap_or_default())
 }
 
+/// The downshift alone on a mono WAV: what `experiments/d122/bench.py` measures.
+fn shift_wav(di: &str, out: &str, st: i32, block: usize) -> Result<()> {
+    anyhow::ensure!((shift::LOWEST..=0).contains(&st), "{st}: rigd's own shifter plays {}..0 semitones", shift::LOWEST);
+    anyhow::ensure!((1..=MAX_FRAMES).contains(&block), "block {block}: 1..{MAX_FRAMES} frames");
+    let mut x = mono_48k(di)?;
+    let (mut s, mut us) = (shift::Shift::new(), vec![]);
+    s.set(st);
+    no_denormals();
+    for l in x.chunks_mut(block) {
+        let mut r = l.to_vec();
+        let t0 = Instant::now();
+        s.process(l, &mut r);
+        us.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    us.sort_by(f64::total_cmp);
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(out, spec)?;
+    x.iter().try_for_each(|v| w.write_sample(*v))?;
+    w.finalize()?;
+    let at = |q: usize| us.get((us.len() * q / 100).min(us.len().saturating_sub(1))).copied().unwrap_or(0.0);
+    println!("{:.1} {:.1} {:.1} us per block: median, p99, worst", at(50), at(99), at(100));
+    Ok(())
+}
+
 fn cpu_s() -> f64 {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts) };
@@ -279,6 +311,8 @@ struct Chain {
     cfg: InstanceCfg,
     ccs: Ccs,
     pre: Stage,
+    /// rigd's own downshift, right before TONE3000 where TONE3000's shifter is (config `downshift`).
+    shift: Option<shift::Shift>,
     proc: clap::Processor,
     tails: Vec<Tail>,
     post: Stage,
@@ -301,6 +335,7 @@ impl Chain {
             cfg: cfg.clone(),
             ccs: ccs.clone(),
             pre: Stage::new(host, &cfg.pre, verbose)?,
+            shift: None,
             proc: plugin.processor(MAX_FRAMES),
             tails,
             post: Stage::new(host, &cfg.post, verbose)?,
@@ -313,10 +348,22 @@ impl Chain {
         })
     }
 
+    /// Take the downshifts over from TONE3000, starting at the shift its state came with.
+    fn own_downshift(&mut self, st: i32) {
+        self.shift = Some(shift::Shift::new());
+        self.midi(0, &[midi::PITCH, (st + 64) as u8]);
+    }
+
     fn midi(&mut self, time: u32, bytes: &[u8]) {
         if let [midi::PITCH, v] = bytes {
             let st = *v as i32 - 64;
-            self.proc.pitch(st); // GuitarMood's retune: TONE3000's shifter, live, no restart
+            let mut theirs = st;
+            if let Some(s) = &mut self.shift {
+                let ours;
+                (ours, theirs) = shift::split(st);
+                s.set(ours);
+            }
+            self.proc.pitch(theirs); // GuitarMood's retune: TONE3000's shifter, live, no restart
             if let Some(p) = &self.pitch {
                 p.store(st, Ordering::Relaxed);
             }
@@ -356,6 +403,9 @@ impl Chain {
         self.gate.apply(open, bl);
         right.apply(open, br);
         self.pre.process(bl, br);
+        if let Some(s) = &mut self.shift {
+            s.process(bl, br);
+        }
         self.proc.process(bl, br, l, r);
         for t in &mut self.tails {
             t.process(l, r);
@@ -698,6 +748,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             status.pitch.store(plugin.pitch_st().unwrap_or(0), Ordering::Relaxed); // as its state starts it
             chain.pitch = Some(status.pitch.clone());
         }
+        if cfg.downshift == rig::Downshift::Rigd {
+            chain.own_downshift(plugin.pitch_st().unwrap_or(0));
+        }
         let handler = InstanceHandler {
             chain,
             in_l: c.register_port("in_l", jack::AudioIn::default())?,
@@ -772,6 +825,9 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     plugin.activate(RATE as f64, RENDER_BLOCK as u32)?; // the live rig's cycle, as `run` does
     let mut front = Stage::new(&host, &cfg.front, verbose)?;
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
+    if cfg.downshift == rig::Downshift::Rigd {
+        chain.own_downshift(plugin.pitch_st().unwrap_or(0));
+    }
     let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
     let mut fx = Effects::new(cfg)?;
     let (chans, rate) = rig::read_wav(Path::new(di))?;

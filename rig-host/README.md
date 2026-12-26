@@ -138,6 +138,12 @@ alone on an amp's sound, without the volume pedal and limiter. Both take `C0:22`
     live, value / 127, gliding over one block: GuitarMood's MIX knob on a moved reverb (D90).
 - `src/fx.rs`, `src/fx/`: the effects section. `params.rs` is the one table of names, CCs and ranges, and reads the
   config; `delay.rs`, `modulation.rs` (with the double), `reverb.rs`, `convolver.rs`; `bench.rs`; `tests.rs`.
+
+- `src/shift.rs`: rigd's own downshift, -1..-12 semitones, right before each TONE3000 (D122). Off unless the
+  config says `"downshift": "rigd"`, which `export.py` writes when `RIG_DOWNSHIFT` or
+  `~/Music/fcb-rig/downshift` holds the word `rigd`. Then a retune below 0 is played here and TONE3000's
+  shifter stays off; a retune up is still TONE3000's. `rigd shift DI.wav OUT.wav SEMITONES` runs it alone.
+  Unit tested.
 - `src/midi.rs`: the sequencer port, and a lock-free broadcast of its messages to every audio client.
   `rigd-front` marks each cycle's messages, so a switch lands in the same cycle on every client. Unit tested.
 - `src/recorder.rs`: MMC takes. The bus hands each cycle's five channels to a lock-free ring, and a writer
