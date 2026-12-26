@@ -244,7 +244,7 @@ for s in drums bass other vocals guitar piano; do echo x > "$d/$s.wav"; done
     check(p.returncode == 0 and out.strip() == str(work / "htdemucs_6s/made-up"), "demucs: its stems", p.returncode, out, err)
     check("25 %, paused: the rig is live" in err and "25 %\n" in err, "demucs: how far", err)
     p = subprocess.run([str(binary), "separate", "made-up", str(work)], capture_output=True, text=True, env={**env, "BREAK": "1"}, timeout=30)
-    check(p.returncode == 1 and "Demucs failed: " in p.stderr and "no memory left" in p.stderr, "demucs: a failure", p.stderr)
+    check(p.returncode == 1 and "Demucs failed (4): " in p.stderr and "no memory left" in p.stderr, "demucs: a failure", p.stderr)
     print(f"{checked} checks, {wrong} wrong")
     return 1 if wrong else 0
 
