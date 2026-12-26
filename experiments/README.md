@@ -8210,3 +8210,14 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, false alarms: none** in 180 preset changes in 12 s, 4 s of a graph standing still, and 12 freezes of 1.5 s as a sleeping laptop makes them. The unit test covers a callback that is running at every look, but a different one each time, and one just under the limit.
 - **Restart limit:** after two more kills it stayed down.
 - **Not simulated:** a real suspend and wake with the audio interface, unplugging the interface, a machine so short of memory that a callback waits over 1 s for the disk (that would fire), GuitarMood open during a restart. From its code the pedal's router finds the new rigd by itself, but the song has to be picked again. A take being recorded at that moment isn't closed.
+
+## D132 — After a hang, both Blood libraries go; and an xrun callback in Blood, called for real
+
+*Code:* `rig-host/src/watch.rs`, `blood/dsp/parity/hang.sh`, `blood/audio/late.c` and `private.sh`.
+
+- **Question:** D131's guard dropped only the effects library (`RIGD_FX_LIB`). Does rigd also come back when the shifter, tuner and onsets library (`RIGD_DSP_LIB`) hangs? And does Blood's xrun callback work?
+- **How it works now:** the note is `blood-libs-in-use` and names every Blood library of the run. A start that finds the same ones drops them all, because nothing says which one hung. Building one anew, or deleting the note, gives them another try. A library file that isn't there costs only itself.
+- **Method:** the real `rigd run` with both libraries, the shifter built to never return, and a made-up CLAP plugin in place of TONE3000, on an audio server without devices.
+- **Result, the hang:** rigd said the callback was stuck for 1 s and aborted. The second start loaded neither library, was still up 4 s after it was ready, and stopped with code 0. No third start. The machine was busy (load 33), so the start times mean nothing.
+- **Result, the xrun callback:** three 60 ms naps in a player gave 2 calls, and none before the naps. PipeWire's libjack keeps the first xrun to itself. PipeWire's null sink never reports a late cycle, so `late.c` adds the report a sound card's driver makes.
+- **Not measured:** a sound card's own xrun, TONE3000 beside a hanging shifter, anything on the live rig, the sound by ear.
