@@ -27,17 +27,23 @@ def main():
         c = life.Case("games")
         ears = None
         try:
+            gig_world.make(c.dir, str(window.APP), window.BLOOD.parent)
             gig_world.quiet_mpv(c.dir / "bin")
             scores = c.dir / ".config/guitarmood/minigames.json"
-            scores.parent.mkdir(parents=True)
+            scores.parent.mkdir(parents=True, exist_ok=True)
             scores.write_text(json.dumps({"best": {"hunt": {"score": 1, "key": "hunt"}}, "mine": 1}, indent=1))
             find = lambda: next(iter(list(c.dir.glob("fcb-games-*.sock")) + list(window.RUN.glob("fcb-games-*.sock"))))
             ears = gig_world.Ears(c.dir / "judge.sock", gig_world.strokes(minigames.beat_plan(75.0)), find, sweep=True)
-            m = Mood(desk, "games", f"look={sys.argv[4] if len(sys.argv) > 4 else 'forge'}", "made-up=0", "open=games", case=c)
+            m = Mood(desk, "games", f"look={sys.argv[4] if len(sys.argv) > 4 else 'forge'}", "made-up=0", case=c)
             ok("the rig is live", m.until("rig live", 15), m.at())
             ok("the pedal is up", m.until("pedal true", 8), m.at())
             state = json.loads((c.dir / "state.json").read_text())
             (c.dir / "state.json").write_text(json.dumps(state | {"ears": str(c.dir / "judge.sock")}))
+            desk.click(window.BAR["Gig"], 18)
+            ok("Gig opens", m.until("at gig |"), m.at())
+            time.sleep(1.2)
+            desk.click(878, 370)
+            ok("its Note Hunt card opens the games", m.until("at learn/games |", 3), m.at())
             time.sleep(0.5)
             desk.picture("games-pick")
 
