@@ -28,6 +28,8 @@ Workspace {
         "shell",
         "shell/golden",
         "shell/guard",
+        "runner",
+        "runner/side",
         "tabs",
         "tabs/golden",
         "tabs/cli",

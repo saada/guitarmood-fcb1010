@@ -1,0 +1,167 @@
+"""Programs that stand in for the real ones in life.py. They touch the folder in LIFE_DIR, their own ALSA ports and nothing else.
+
+    systemd-run, systemctl, pgrep   by those names, first on PATH: a unit is a small supervisor that starts its program again
+                                    when it's killed, as rigd's unit does
+    rigd, tone3000                  a host with a MIDI port and a state file, and the plugin it starts
+    aseqsend                        writes down what it was told to send
+    presets, session                write down that they ran
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ME = Path(__file__).resolve()
+DIR = Path(os.environ["LIFE_DIR"])
+FAULTS = DIR / "faults"
+
+
+def fault(name):
+    """A fault that life.py asked for, once."""
+    f = FAULTS / name
+    if f.exists():
+        f.unlink()
+        return True
+    return False
+
+
+def note(what):
+    with open(DIR / "log", "a") as f:
+        f.write(f"{time.monotonic():.3f} {what}\n")
+
+
+def alive(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] not in "ZX"
+    except OSError:
+        return False
+
+
+def pid_in(name):
+    try:
+        p = int((DIR / name).read_text())
+    except (OSError, ValueError):
+        return None
+    return p if alive(p) else None
+
+
+def program(name, *args, **kw):
+    return subprocess.Popen([sys.executable, str(ME), name, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **kw)
+
+
+def systemd_run(args):
+    note("systemd-run")
+    if fault("no-unit"):
+        sys.exit("Failed to start transient service unit: made up")
+    if pid_in("unit"):
+        sys.exit("Unit rigd.service was already loaded")
+    if fault("slow-unit"):
+        time.sleep(1)
+    program("unit", start_new_session=True, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        if pid_in("unit"):
+            return
+        time.sleep(0.02)
+
+
+def unit():
+    (DIR / "unit").write_text(str(os.getpid()))
+    child, going = None, True
+
+    def end(*_):
+        nonlocal going
+        going = False
+        if child and child.poll() is None:
+            child.terminate()
+    signal.signal(signal.SIGTERM, end)
+    while going:
+        child = program("rigd")
+        code = child.wait()
+        if code == 0 or not going:
+            break
+        time.sleep(0.3)
+    (DIR / "unit").unlink(missing_ok=True)
+
+
+def systemctl(args):
+    note("systemctl " + " ".join(args))
+    if args[-1] == "rigd" and (p := pid_in("unit")):
+        os.kill(p, signal.SIGTERM)
+        for _ in range(300):
+            if not alive(p):
+                return
+            time.sleep(0.02)
+
+
+def pgrep(_args):
+    p = pid_in("rigd")
+    if p:
+        print(f"{p} /stand-in/rigd run config.json")
+    sys.exit(0 if p else 1)
+
+
+def rigd():
+    from alsa_midi import EventType, PortCaps, SequencerClient
+    if fault("rigd-fails"):
+        sys.exit(0)
+    (DIR / "rigd").write_text(str(os.getpid()))
+    note(f"rigd {os.getpid()}")
+    stuck = fault("stuck")
+    going = True
+
+    def end(*_):
+        nonlocal going
+        going = going and stuck
+    signal.signal(signal.SIGTERM, end)
+    plugin = program("tone3000")
+    client = SequencerClient(os.environ["LIFE_RIG"])
+    port = client.create_port("FCB", PortCaps.WRITE | PortCaps.SUBS_WRITE)
+    time.sleep(0.3)
+    if not fault("half"):  # up as a process, and never ready
+        (DIR / "state.json").write_text(json.dumps({"pid": os.getpid(), "plugins": {"Tuner Mute": False}}))
+    while going:
+        if plugin.poll() is not None:  # rigd starts a plugin's process again
+            note("tone3000 again")
+            plugin = program("tone3000")
+        e = client.event_input(timeout=0.02)
+        if e is not None and e.type == EventType.CONTROLLER:
+            note(f"midi {e.param} {e.value}")
+    plugin.kill()
+    plugin.wait()
+    del port
+    client.close()
+
+
+def tone3000():
+    (DIR / "tone3000").write_text(str(os.getpid()))
+    parent = os.getppid()
+    while os.getppid() == parent:
+        time.sleep(0.05)
+
+
+def main():
+    name, args = sys.argv[1], sys.argv[2:]
+    if name in ("presets", "session"):
+        note(name)
+        if fault(f"{name}-slow"):
+            time.sleep(20)
+        if fault(f"{name}-fails"):
+            sys.exit(f"{name}: made-up mistake")
+    elif name == "aseqsend":
+        note("aseqsend " + " ".join(args[2:]))
+        assert re.fullmatch(r"\d+:0", args[1])
+    elif name in ("systemctl", "pgrep"):
+        {"systemctl": systemctl, "pgrep": pgrep}[name](args)
+    elif name == "systemd-run":
+        systemd_run(args)
+    else:
+        {"unit": unit, "rigd": rigd, "tone3000": tone3000}[name]()
+
+
+if __name__ == "__main__":
+    main()
