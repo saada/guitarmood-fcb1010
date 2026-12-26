@@ -465,3 +465,78 @@ pub fn SongClock.position(c: SongClock, at: f64) -> Option<f64> {
     }
     .None
 }
+
+const SEARCH: f64 = 0.4
+const LAG_STEP: f64 = 0.001
+const CANDIDATES: u64 = 5
+const BLUR: i64 = 32
+const APART: f64 = 0.03
+
+/// Attack times as a train of 8 ms bumps on a grid, and where it isn't zero.
+priv fn train(times: Vec<f64>, lo: f64, n: u64) -> Vec<f64> {
+    let hits = Vec.filled<f64>(n, 0.0)
+    for t in times {
+        let at = std.f64.clamp(std.f64.round_ties_even((t - lo) / LAG_STEP), 0.0, (n - 1).to_f64()).to_u64()
+        hits[at] += 1.0
+    }
+    let bump: Vec<f64> = []
+    for k in -BLUR..=BLUR {
+        let x = k.to_f64() * LAG_STEP / 0.008
+        bump.push(std.f64.exp(-0.5 * (x * x)))
+    }
+    let out = Vec.filled<f64>(n, 0.0)
+    for i in 0..n {
+        if hits[i] == 0.0 { continue }
+        for k in 0..bump.len() {
+            let at = i.to_i64() + k.to_i64() - BLUR
+            if 0 <= at && at < n.to_i64() { out[at.to_u64()] += hits[i] * bump[k] }
+        }
+    }
+    out
+}
+
+/// The lags, best first, where the two trains line up best, each at least 30 ms from the ones before it.
+/// The Python correlates them with an FFT. This sums the products, so a level stretch has no peaks of noise.
+priv fn lag_candidates(attacks: Vec<f64>, onsets: Vec<f64>) -> Vec<f64> {
+    let first = learning.num.sorted(attacks)
+    let lo = first[0] - SEARCH - 0.1
+    let hi = first[first.len() - 1] + SEARCH + 0.1
+    let n = std.f64.ceil((hi - lo) / LAG_STEP).to_u64()
+    let want = train(attacks, lo, n)
+    let got = train(onsets, lo, n)
+    let reach = learning.num.round_int(SEARCH / LAG_STEP)
+    let fit = Vec.filled<f64>((2 * reach + 1).to_u64(), 0.0)
+    for i in 0..n {
+        if got[i] == 0.0 { continue }
+        for s in 0..fit.len() {
+            let at = i.to_i64() + s.to_i64() - reach
+            if 0 <= at && at < n.to_i64() { fit[s] += want[at.to_u64()] * got[i] }
+        }
+    }
+    let peaks: Vec<u64> = []
+    for i in 1..fit.len() - 1 { if fit[i] >= fit[i - 1] && fit[i] >= fit[i + 1] && fit[i] > 0.0 { peaks.push(i) } }
+    peaks.sort_by { a, b => if fit[a] == fit[b] { a.cmp(b) } else { learning.num.compare(fit[b], fit[a]) } }
+    let out: Vec<f64> = []
+    for i in peaks {
+        let lag = (i.to_i64() - reach).to_f64() * LAG_STEP
+        if out.len() < CANDIDATES && !out.any({ c => (lag - c).abs() < APART }) { out.push(lag) }
+    }
+    out
+}
+
+/// The latency that lines a pass's onsets up with the tab, and how well it fits. None with too few notes.
+pub fn estimate_latency(tab: Vec<Note>, onsets: Vec<Onset>, shift: i64) -> Option<(f64, f64)> {
+    let attacks: Vec<f64> = []
+    for a in attacks_of(tab, shift) { attacks.push(a.t) }
+    if attacks.len() < 4 || onsets.len() < 4 { return .None }
+    let heard: Vec<f64> = []
+    for o in onsets { heard.push(o.song_t) }
+    let best: Option<(f64, f64)> = .None
+    for lag in lag_candidates(attacks, heard) {
+        let fit = latency_fit(tab, onsets, lag, shift)
+        let better = if best is .Some(b) { fit > b.1 || (fit == b.1 && lag > b.0) } else { true }
+        if better { best = .Some((lag, fit)) }
+    }
+    let .Some(b) = best else { return .None }
+    .Some((b.0 - centre(tab, onsets, b.0, shift), b.1))
+}

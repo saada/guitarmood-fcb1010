@@ -1,7 +1,9 @@
 /// Runs the golden cases (blood/golden/learning/make*.py) through the port, prints every mismatch and counts them.
 /// Every number must be equal, floats too.
 ///
-///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json
+///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json SCRATCH
+///
+/// SCRATCH is a folder it may write in and empty.
 namespace learning.golden
 
 @derive(std.Json)
@@ -330,7 +332,7 @@ priv fn run_spots(c: SpotsCase, name: str, mut t: Tally) needs { std.sys.Stdio }
     check(mut t, same, "$name: drill")?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
     let t = Tally {}
     for r in golden.rounds {
@@ -344,6 +346,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     for i in 0..golden.spots.len() { run_spots(golden.spots[i], "spots $i", mut t)? }
     run_progress_file(std.sys.Fs.read_text(std.os.args()[1])?, mut t)?
     run_plan_file(std.sys.Fs.read_text(std.os.args()[2])?, mut t)?
+    run_files_file(std.sys.Fs.read_text(std.os.args()[3])?, std.os.args()[4], mut t)?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

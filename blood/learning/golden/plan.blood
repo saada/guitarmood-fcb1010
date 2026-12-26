@@ -70,7 +70,7 @@ priv fn run_plan(c: PlanCase, name: str, mut t: Tally) needs { std.sys.Stdio } f
         let r = learning.plan.resolve_speed(want.steps[s.step], s.best_clean, s.saved)
         check(mut t, r.0 == s.speed && r.1 == s.take, "$name: speed of step ${s.step}")?
     }
-    let run = learning.plan.Run.new(want.clone(), c.start, c.start_stamp)
+    let run = learning.plan.Run.new(want.clone(), c.start, c.start_stamp, false)
     for i in 0..c.ops.len() {
         let o = c.ops[i]
         let said: Option<bool> = .None

@@ -468,11 +468,19 @@ pub struct Run {
     ended: Option<str> = .None
     state: str = "running"
     log: Vec<Ended> = []
+    /// "started" once the step's Take is rolling.
+    take: Option<str> = .None
+    /// The step's time is up, and it moves on when the pass ends.
+    up: bool = false
+    /// The bars the drill looped.
+    drilled: Option<learning.progress.LoopBars> = .None
+    /// Whether the trainer was on before the plan, to put it back.
+    trainer_before: bool = false
 }
 
-pub fn Run.new(move plan: Plan, now: f64, stamp: str) -> Run {
+pub fn Run.new(move plan: Plan, now: f64, stamp: str, trainer_before: bool) -> Run {
     let acc = Vec.filled<f64>(plan.steps.len(), 0.0)
-    Run { plan, acc, saved_at: .Some(now), started: stamp.clone() }
+    Run { plan, acc, saved_at: .Some(now), started: stamp.clone(), trainer_before }
 }
 
 pub fn Run.live(r: Run) -> bool { r.state == "running" && r.step < r.plan.steps.len() }
@@ -516,6 +524,8 @@ pub fn Run.advance(mut r: Run, now: f64, how: str, stamp: str) {
     log_step(mut r, how, stamp)
     r.step += 1
     r.wraps = 0
+    r.take = .None
+    r.up = false
     if r.step >= r.plan.steps.len() {
         r.state = "done"
         r.ended = .Some(stamp.clone())

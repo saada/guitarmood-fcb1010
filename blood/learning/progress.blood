@@ -10,7 +10,7 @@ const GAP_WINDOW: i64 = 14
 pub struct LoopBars { first: i64, last: i64 }
 
 /// One logged pass. `current` means it was scored under today's rule, so its score compares.
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct Pass {
     t: str
     day: str
