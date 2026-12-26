@@ -1,0 +1,8 @@
+/// The filming screens on the kit: Film it, Takes with the Short's preview, Cameras, and Songs (the pipeline). Their logic is filming's.
+Package {
+    name: "screens.film"
+    entry: "screens.film.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "filming", caps: [.Fs] }, Dep { name: "ui", allow_ffi: true }]
+}

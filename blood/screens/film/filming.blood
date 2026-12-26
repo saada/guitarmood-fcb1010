@@ -1,0 +1,230 @@
+/// FilmItPanel.qml: read standing up with a guitar on, so one sign says whether it's recording and what to do next. Under it, what to fix
+/// and the cameras; while filming, each Take as it comes in. The logic is `filming.filmdesk`.
+namespace screens.film
+
+pub struct Filming { desk: filming.filmdesk.State }
+
+pub enum FilmingMsg {
+    Do(filming.filmdesk.Msg)
+    OpenTakes
+    /// The rig may close, and the renders run.
+    DoneForToday
+}
+
+/// What the app does.
+pub enum FilmingDo {
+    Desk(filming.filmdesk.Do)
+    OpenTakes { section: str }
+    DoneForToday
+}
+
+pub fn Filming.on(mut s: Filming, m: FilmingMsg, w: filming.filmdesk.World) -> Vec<FilmingDo> {
+    match m {
+        .Do(x) => filming.filmdesk.on(mut s.desk, x, w).map { d => FilmingDo.Desk(d.clone()) },
+        .OpenTakes => [.OpenTakes { section: s.desk.section.clone() }],
+        .DoneForToday => [.DoneForToday],
+    }
+}
+
+/// The big sign. `small` is over the big words and always says whether it's recording; `next` is what to do.
+pub struct Sign { small: str, big: str, next: str, tone: drawing.Tone, recording: bool = false }
+
+/// A session that hasn't ended.
+pub fn Filming.active(s: Filming) -> bool {
+    if s.desk.view != "session" { return false }
+    match s.desk.session.text_at("state") { "starting" => true, "recording" => true, "scoring" => true, "between" => true, "deciding" => true, _ => false }
+}
+
+fn render_line(x: filming.py.Val) -> str {
+    let Option.Some(j) = part(x, "job") else { return "Its Short comes next." }
+    match j.text_at("state") {
+        "done" => "Its Short is ready: open Takes.",
+        "failed" => "Its Short failed to render: ${j.text_at("note")}",
+        "running" => "Rendering its Short: ${percent(j.num_at("progress") ?? 0.0)}",
+        "paused" => "Its Short waits while the rig plays.",
+        _ => "Its Short renders when you're done for today.",
+    }
+}
+
+pub fn Filming.sign(s: Filming) -> Sign {
+    let d = s.desk
+    let idle = "Not recording"
+    if d.view == "session" {
+        let x = d.session
+        let n = x.int_at("n") ?? 1
+        let of = x.int_at("of") ?? 3
+        return match x.text_at("state") {
+            "" => Sign { small: idle, big: "Starting", next: "Waiting for the rig.", tone: .Info },
+            "armed" => Sign { small: idle, big: "Starting", next: "Waiting for the rig.", tone: .Info },
+            "starting" => Sign { small: "Not recording yet", big: "Get ready", next: "$of Takes at full speed. Recording starts by itself.", tone: .Warn },
+            "recording" => Sign { small: "Take $n of $of", big: "Recording", next: "Play to the end. SW1 stops.", tone: .Bad, recording: true },
+            "scoring" => Sign { small: idle, big: "Scoring", next: "Take $n is being scored. Wait for the next one.", tone: .Info },
+            "between" => Sign { small: idle, big: if x.num_at("left_s") is .Some(left) { "Next in ${std.f64.max(0.0, left.ceil()).to_i64()}" } else { "Next Take" }, next: "Take $n of $of starts by itself. SW1 stops.", tone: .Warn },
+            "deciding" => Sign { small: idle, big: "Choosing", next: "The best whole Take wins.", tone: .Info },
+            "done" => if part(x, "keeper") is .Some(k) {
+                Sign { small: idle, big: if k.int_at("n") is .Some(i) { "Take $i wins" } else { "Kept" }, next: render_line(x), tone: .Good }
+            } else { Sign { small: idle, big: "Nothing kept", next: "No Take ran to its end. They're all still in Takes.", tone: .Warn } },
+            "failed" => Sign { small: idle, big: "Stopped", next: if x.text_at("message") == "" { "Film again when you're ready." } else { x.text_at("message") }, tone: .Bad },
+            _ => Sign { small: idle, big: "Nothing kept", next: "No Take ran to its end. They're all still in Takes.", tone: .Warn },
+        }
+    }
+    if d.section == "" { return Sign { small: idle, big: "Nothing to film", next: d.message.clone(), tone: .Calm } }
+    if d.checks.is_empty() { return Sign { small: idle, big: "Checking", next: "Checking the cameras, the rig, the disk and the tuning.", tone: .Info } }
+    let fails = d.checks.filter({ c => c.level == "fail" }).len()
+    let warns = d.checks.filter({ c => c.level == "warn" }).len()
+    if fails > 0 { return Sign { small: idle, big: "$fails to fix", next: "Fix ${if fails == 1 { "it" } else { "them" }} first. This checks again by itself.", tone: .Bad } }
+    Sign { small: idle, big: "Ready", next: "Press SW1 to film 3 Takes.${if warns > 0 { " $warns thing${filming.py.plural(warns)} to look at below." } else { "" }}", tone: if warns > 0 { .Warn } else { .Good } }
+}
+
+/// The buttons at the bottom: the one to press first is filled.
+pub fn Filming.actions(s: Filming) -> Vec<kit.Choice<FilmingMsg>> {
+    let d = s.desk
+    let out: Vec<kit.Choice<FilmingMsg>> = []
+    let state = d.session.text_at("state")
+    if s.active() {
+        out.push(kit.Choice { label: "Stop filming (SW1)", look: kit.Btn { tone: .Bad, primary: true }, msg: .Do(.Stop) })
+        if state == "between" { out.push(kit.Choice { label: "Start the next Take now", look: kit.Btn {}, msg: .Do(.Next) }) }
+        return out
+    }
+    if d.view == "session" {
+        let kept = state == "done" && part(d.session, "keeper") is .Some(_)
+        out.push(kit.Choice { label: "Open Takes", look: kit.Btn { primary: kept }, msg: .OpenTakes })
+        out.push(kit.Choice { label: "Film again", look: kit.Btn { primary: !kept }, msg: .Do(.Start) })
+        let ready = match part(d.session, "job") { .Some(j) => j.text_at("state") == "done", .None => false }
+        if kept && !ready { out.push(kit.Choice { label: "Done for today (SW10 x3)", look: kit.Btn { tone: .Good }, msg: .DoneForToday }) }
+        return out
+    }
+    if d.section == "" { return out }
+    let can = d.verdict().truth_at("can_start") && !d.checks.is_empty() && !d.checking
+    out.push(kit.Choice { label: "Start filming (SW1)", look: kit.Btn { tone: .Bad, primary: true, off: !can }, msg: .Do(.Start) })
+    out.push(kit.Choice { label: if d.checking { "Checking" } else { "Check again" }, look: kit.Btn { off: d.checking }, msg: .Do(.Check) })
+    out
+}
+
+pub fn Filming.draw(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>) {
+    let c = t.c
+    let u = t.ui
+    let d = s.desk
+    let w = kit.inner(t)
+    kit.page(mut v, t, "Film it", d.name, .Do(.Close), { mut v =>
+        s.big_sign(t, mut v, w)
+        if d.view == "session" { s.takes_so_far(t, mut v, w) } else { s.before(t, mut v, w) }
+    }, { mut v =>
+        v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            if d.message != "" && d.section != "" { kit.say(mut v, t, "message", d.message, .Body, c.bright, true) }
+            if d.handoff_in is .Some(left) { kit.say(mut v, t, "handoff", "Takes opens in $left s. The other Takes are deleted once its Short has rendered, never before.", .Body, c.light) }
+            kit.buttons(mut v, t, "actions", s.actions(), w)
+        }
+    })
+}
+
+/// Red all over and with a dot while it's recording, and never otherwise.
+fn Filming.big_sign(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let x = s.sign()
+    let h = drawing.round(u.h * (if d_session(s) { 0.44 } else if kit.narrow(t) { 0.26 } else { 0.32 }))
+    let face = if x.recording { c.red } else { c.tone(x.tone).alpha(0.14).on(c.background) }
+    let ink = if x.recording { c.ink } else { c.bright }
+    v.stack("sign", ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
+        kit.framed(mut v, kit.at(0.0, 0.0, w, h), face, u.radius_l, 3.0, if x.recording { c.red } else { c.tone(x.tone) })
+        let room = w - 2.0 * u.gap_l
+        let small = drawing.fit_px(kit.chars(x.small), room * 0.8, h * 0.18, u.headline, u.body, kit.ADVANCE, kit.LINE)
+        let big = drawing.fit_px(kit.chars(x.big), room, h * 0.5, h, u.title, kit.ADVANCE, kit.LINE)
+        if x.recording {
+            let dot = small * 0.8
+            let long = kit.ink_width(x.small, small)
+            kit.fill(mut v, kit.at((w - long) / 2.0 - dot * 1.6, h * 0.17 - dot / 2.0, dot, dot), ink, dot / 2.0)
+        }
+        kit.text(mut v, x.small, kit.at(u.gap_l, h * 0.08, room, h * 0.18), kit.Ink { px: small, color: if x.recording { ink } else { c.light }, bold: true, align: .Center })
+        kit.text(mut v, x.big, kit.at(u.gap_l, h * 0.26, room, h * 0.46), kit.Ink { px: big, color: ink, bold: true, align: .Center })
+        v.col("next", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: u.gap_l.to_f32(), top: (h * 0.72).to_f32(), right: u.gap_l.to_f32(), bottom: 0.0 }, align: .Center }) { mut v =>
+            let px = if kit.narrow(t) { u.body_large } else { u.title }
+            let st = v.style(ui.Style { color: .Some(kit.color(ink)), font: kit.Ink { px: px, color: ink, bold: true, align: .Center }.font(), text_align: .Some(.Center) })
+            v.text_box("words", x.next, .Fill, .Hug, st)
+        }
+    }
+}
+
+fn d_session(s: Filming) -> bool { s.desk.view == "session" }
+
+/// Before filming: what to fix, what to look at, the cameras, and what's fine.
+fn Filming.before(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let d = s.desk
+    if d.sections.len() > 1 {
+        let labels: Vec<str> = []
+        let picked: u64 = d.sections.len()
+        for i in 0..d.sections.len() {
+            labels.push("${d.sections[i].name}${if d.sections[i].keeper { " (filmed)" } else { "" }}")
+            if d.sections[i].id == d.section { picked = i }
+        }
+        let all = d.sections.clone()
+        kit.tabs(mut v, t, "sections", labels.view_of(), picked, w) { i => FilmingMsg.Do(.Choose { section: all[i].id.clone(), library: all.clone() }) }
+    }
+    for level in ["fail", "warn"] {
+        for i in 0..d.checks.len() {
+            let k = d.checks[i]
+            if k.level != level { continue }
+            kit.item(mut v, t, "fix", i, false) { mut v =>
+                kit.mark(mut v, t, "mark", level_tone(k.level), u.title)
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    kit.say(mut v, t, "what", "${k.label}: ${k.detail}", .Large, c.bright, true)
+                    kit.say(mut v, t, "fix", k.fix, .Large, c.light)
+                }
+            }
+        }
+    }
+    let cams = d.checks.filter { k => k.extra.any { p => p.key == "angle" } }
+    if !cams.is_empty() {
+        kit.heading(mut v, t, "cameras", "The cameras")
+        let high = std.f64.max(150.0, u.h * 0.32)
+        let wide = drawing.round(high * 9.0 / 16.0)
+        let (n, _) = split(w, wide, u.gap_m, 8)
+        v.row("frames", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+            for i in 0..std.num.min(n, cams.len()) {
+                let name = filming.py.Val.Obj(cams[i].extra.clone()).text_at("angle")
+                v.col_at("camera", i, ui.Box { w: kit.pt(wide), h: .Hug, gap: 4.0 }) { mut v =>
+                    viewfinder(mut v, t, "frame", wide, high, name, cams[i].level != "fail", level_tone(cams[i].level))
+                    kit.say(mut v, t, "name", filming.py.title(name), .Body, c.light)
+                }
+            }
+        }
+    }
+    let fine = d.checks.filter { k => k.level != "fail" && k.level != "warn" }
+    if fine.is_empty() { return }
+    kit.heading(mut v, t, "fine", "Checked")
+    kit.grid(mut v, "checks", fine.len(), drawing.columns(w, 230.0, u.gap_m, 4), u.gap_s) { mut v, i =>
+        v.row("check", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.mark(mut v, t, "mark", level_tone(fine[i].level), u.body_large)
+            kit.say(mut v, t, "name", fine[i].label, .Body, c.bright)
+        }
+    }
+}
+
+/// Each Take of the session as it comes in.
+fn Filming.takes_so_far(s: Filming, t: drawing.Theme, mut v: ui.View<FilmingMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let x = s.desk.session
+    let all = list_of(x, "takes")
+    let kept: Option<i64> = match part(x, "keeper") { .Some(k) => k.int_at("n"), .None => .None }
+    kit.grid(mut v, "takes", all.len(), drawing.columns(w, 180.0, u.gap_m, 5), u.gap_m) { mut v, i =>
+        let k = all[i]
+        let won = kept is .Some(n) && k.int_at("n") == .Some(n)
+        let state = k.text_at("state")
+        kit.panel(mut v, t, "take", "Take ${k.int_at("n") ?? 0}", if won { .Some(.Good) } else { .None }) { mut v =>
+            if k.num_at("score") is .Some(score) { kit.say(mut v, t, "score", "${filming.py.whole(score)}", .Headline, c.bright, true) }
+            v.row("said", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+                let clean = k.at("clean") is .Some(.Bool(true))
+                let tone: drawing.Tone = if state == "failed" { .Bad } else if clean { .Good } else if state == "recording" { .Info } else { .Calm }
+                kit.mark(mut v, t, "mark", tone, u.body_large)
+                kit.say(mut v, t, "words", if k.at("clean") is .Some(.Bool(b)) { if b { "Clean" } else { "Not clean" } } else { plain(state) }, .Large, c.light)
+            }
+            let lost = names_in(k, "dropped")
+            if !lost.is_empty() { kit.say(mut v, t, "lost", "Lost the ${std.text.join(lost, " and ")} camera", .Body, c.yellow) }
+            if won { kit.say(mut v, t, "won", "The keeper", .Body, c.green, true) }
+        }
+    }
+}

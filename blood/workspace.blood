@@ -58,6 +58,7 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
+        "screens/film",
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",
