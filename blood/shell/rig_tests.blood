@@ -1,0 +1,291 @@
+namespace shell.rig
+
+/// What else runs on the laptop when GuitarMood starts.
+@derive(std.Eq, Copy)
+enum Before { Nothing, LeftOn, SecondLaunch, OtherHost, SomebodysTest }
+
+/// What goes wrong, at the n-th thing asked for.
+@derive(std.Eq, Copy)
+enum Fault { None, Fails, StartsHalf, Dies }
+
+const TEST_PID: u64 = 70
+const OTHER_PID: u64 = 80
+const THEIR_PID: u64 = 90
+
+/// A made-up laptop: processes are numbers, and each `Do` changes them as the real one would.
+struct World {
+    before: Before
+    rigs: Vec<u64> = []
+    /// Started by this GuitarMood.
+    ours: Vec<u64> = []
+    their_router: bool = false
+    our_router: bool = false
+    helper: bool = false
+    armed: bool = false
+    next: u64 = 100
+    asked: u64 = 0
+    fault: Fault
+    fault_at: u64
+    answers: Vec<Msg> = []
+    dead: bool = false
+    exits: u64 = 0
+    was_live: bool = false
+    wrong: str = ""
+}
+
+priv fn World.new(before: Before, fault: Fault, fault_at: u64) -> World {
+    let w = World { before, fault, fault_at }
+    match before {
+        .Nothing => {}
+        .LeftOn => {
+            w.rigs.push(THEIR_PID)
+            w.helper = true
+        }
+        .SecondLaunch => {
+            w.rigs.push(THEIR_PID)
+            w.their_router = true
+        }
+        .OtherHost => w.rigs.push(OTHER_PID),
+        .SomebodysTest => w.rigs.push(TEST_PID),
+    }
+    w
+}
+
+priv fn World.complain(mut w: World, what: str) { if w.wrong.is_empty() { w.wrong = what.clone() } }
+
+/// One thing done, with its answer put in line.
+priv fn World.does(mut w: World, d: Do) {
+    w.asked += 1
+    let hit = w.asked == w.fault_at
+    let fails = hit && w.fault == .Fails
+    if w.exits > 0 { w.complain("something is done after the end") }
+    match d {
+        .Look => {
+            let procs: Vec<Proc> = []
+            for p in w.rigs {
+                let args = if p == TEST_PID { "/x/rigd run c.json --silent" } else if p == OTHER_PID { "qtractor rig.qtr" } else { "/x/rigd run c.json" }
+                procs.push(Proc { pid: p, args })
+            }
+            w.answers.push(.Looked { rig: rig_among(procs, "rigd"), other: if w.before == .OtherHost { "qtractor" } else { "" } })
+        }
+        .StopHelper => {
+            w.helper = false
+            w.answers.push(.HelperStopped { router: w.their_router })
+        }
+        .Adopt => w.answers.push(.Adopted { port: "128:0", tuning: false, error: if fails { "no state" } else { "" } }),
+        .BuildPresets => w.answers.push(.Built { error: if fails { "bad preset" } else { "" } }),
+        .Arm { .. } => { w.armed = true }
+        .Disarm => { w.armed = false }
+        .StartRig { .. } => {
+            if !w.armed { w.complain("a rig starts without its guard") }
+            for p in w.rigs { if p == THEIR_PID || p == OTHER_PID { w.complain("a second rig starts") } }
+            if fails {
+                w.answers.push(.RigUp { pid: .None, port: "", error: "no unit" })
+            } else {
+                w.next += 1
+                w.rigs.push(w.next)
+                w.ours.push(w.next)
+                let half = hit && w.fault == .StartsHalf
+                w.answers.push(.RigUp { pid: .Some(w.next), port: if half { "" } else { "128:0" }, error: if half { "rigd did not come up" } else { "" } })
+            }
+        }
+        .SeeRouter => w.answers.push(.RouterSeen { there: w.their_router || w.helper || w.our_router }),
+        .StartRouter => {
+            if w.their_router || w.our_router || w.helper { w.complain("two routers") }
+            if fails {
+                w.answers.push(.RouterEnded { why: "no ALSA" })
+            } else {
+                w.our_router = true
+                w.answers.push(.RouterUp)
+            }
+        }
+        .StopRouter => {
+            w.our_router = false
+            w.answers.push(.RouterEnded { why: "" })
+        }
+        .RetryRouter { .. } => { if w.asked < 60 { w.answers.push(.TryRouter) } }
+        .StopRig { pid, .. } => {
+            if w.our_router { w.complain("the rig goes before its router") }
+            w.stops(pid, !fails)
+            w.answers.push(.RigStopped { error: if fails { "rigd still running" } else { "" } })
+        }
+        .KillRig { pid, .. } => {
+            w.stops(pid, true)
+            w.answers.push(.RigKilled { error: "" })
+        }
+        .Tell { engine, .. } => { if engine == "live" { w.was_live = true } }
+        .Exit { .. } | .ExecAgain { .. } => {
+            w.exits += 1
+            if w.our_router { w.complain("the end leaves a router") }
+        }
+        _ => {}
+    }
+    if hit && w.fault == .Dies { w.dies() }
+}
+
+priv fn World.stops(mut w: World, pid: u64, works: bool) {
+    if pid == TEST_PID || pid == OTHER_PID { w.complain("somebody else's program is stopped") }
+    if w.before == .SecondLaunch && pid == THEIR_PID { w.complain("the other GuitarMood's rig is stopped") }
+    if works { w.rigs.retain { p => p != pid } }
+}
+
+/// kill -9 on GuitarMood: its router reads the end of its input, and the guard takes a rig that wasn't up yet.
+priv fn World.dies(mut w: World) {
+    w.dead = true
+    w.our_router = false
+    if w.armed {
+        let ours = w.ours.clone()
+        w.rigs.retain { p => !ours.contains(p) }
+    }
+}
+
+priv fn World.left_of_ours(w: World) -> u64 {
+    let n: u64 = 0
+    for p in w.rigs { if w.ours.contains(p) { n += 1 } }
+    n
+}
+
+/// One GuitarMood from its start to its end. `what` happens after `at` answers, and Close when all is quiet.
+priv fn live_through(before: Before, fault: Fault, fault_at: u64, what: Msg, at: u64, last_first: bool) -> World {
+    let w = World.new(before, fault, fault_at)
+    let r = Rig {}
+    let todo = on(mut r, .Start)
+    let step: u64 = 0
+    let closed = false
+    loop {
+        for d in todo { if !w.dead { w.does(d) } }
+        if w.dead || w.exits > 0 { break }
+        if step == at {
+            todo = on(mut r, what)
+        } else if !w.answers.is_empty() {
+            let i = if last_first { w.answers.len() - 1 } else { 0 }
+            let m = w.answers[i].clone()
+            let rest: Vec<Msg> = []
+            for k in 0..w.answers.len() { if k != i { rest.push(w.answers[k].clone()) } }
+            w.answers = move rest
+            todo = on(mut r, m)
+        } else if !closed {
+            closed = true
+            // a start that failed has cleaned up by now, with the window still open
+            if r.phase == .Failed && w.left_of_ours() > 0 { w.complain("a failed start leaves its rig") }
+            todo = on(mut r, .Close)
+        } else {
+            w.complain("it never ends")
+            break
+        }
+        step += 1
+        if step > 300 {
+            w.complain("it goes round and round")
+            break
+        }
+    }
+    w
+}
+
+priv fn check(w: World, what: str) -> str {
+    let wrong = w.wrong.clone()
+    if wrong.is_empty() && !w.dead {
+        if w.exits != 1 { wrong = "${w.exits} ends" }
+        if w.left_of_ours() > 0 { wrong = "the end leaves the rig on" }
+        if w.before == .LeftOn && w.rigs.contains(THEIR_PID) && w.was_live { wrong = "the rig that was joined stays on" }
+    }
+    if wrong.is_empty() && w.dead && !w.was_live && w.left_of_ours() > 0 { wrong = "a crash in the start leaves a rig" }
+    if wrong.is_empty() && (w.before == .SecondLaunch || w.before == .OtherHost || w.before == .SomebodysTest) {
+        let theirs = if w.before == .SecondLaunch { THEIR_PID } else if w.before == .OtherHost { OTHER_PID } else { TEST_PID }
+        if !w.rigs.contains(theirs) { wrong = "somebody's rig is gone" }
+    }
+    if wrong.is_empty() { "" } else { "$what: $wrong" }
+}
+
+test "every fault and every press, at every step: nothing of ours stays, nothing of others goes, one router" {
+    let runs: u64 = 0
+    let bad = ""
+    let presses = [Msg.Close, .Rest, .Restart { press: "3,2", pull: true }]
+    for b in 0..5 {
+        let before = [Before.Nothing, .LeftOn, .SecondLaunch, .OtherHost, .SomebodysTest][b]
+        for f in 0..4 {
+            let fault = [Fault.None, .Fails, .StartsHalf, .Dies][f]
+            for fault_at in 1..26u64 {
+                for p in 0..presses.len() {
+                    for at in 0..20u64 {
+                        for last_first in [false, true] {
+                            let w = live_through(before, fault, fault_at, presses[p], at, last_first)
+                            runs += 1
+                            if bad.is_empty() { bad = check(w, "before $b, fault $f at $fault_at, press $p at $at, $last_first") }
+                        }
+                    }
+                }
+                if fault == .None { break }
+            }
+        }
+    }
+    assert bad == ""
+    assert runs == 45600
+}
+
+priv fn quiet(before: Before) -> (Rig, World) {
+    let w = World.new(before, .None, 0)
+    let r = Rig {}
+    let todo = on(mut r, .Start)
+    for _ in 0..40u64 {
+        for d in todo { w.does(d) }
+        if w.answers.is_empty() { break }
+        let m = w.answers[0].clone()
+        let rest: Vec<Msg> = []
+        for k in 1..w.answers.len() { rest.push(w.answers[k].clone()) }
+        w.answers = move rest
+        todo = on(mut r, m)
+    }
+    (move r, move w)
+}
+
+test "a fresh start owns its rig, a rig left on is joined, a second launch is a guest, another host refuses" {
+    let (a, wa) = quiet(.Nothing)
+    assert a.phase == .Live && a.owner == .Started { pid: 101 } && wa.our_router
+    let (b, wb) = quiet(.LeftOn)
+    assert b.phase == .Live && b.owner == .Joined { pid: THEIR_PID } && wb.our_router && !wb.helper
+    let (c, wc) = quiet(.SecondLaunch)
+    assert c.phase == .Live && c.owner == .Guest { pid: THEIR_PID } && !wc.our_router
+    let (d, wd) = quiet(.OtherHost)
+    assert d.phase == .Failed && wd.rigs == [OTHER_PID] && !wd.our_router
+    let (e, we) = quiet(.SomebodysTest)
+    assert e.phase == .Live && e.owner == .Started { pid: 101 } && we.rigs == [TEST_PID, 101]
+}
+
+test "a rest keeps the window, and playing again starts from a fresh board" {
+    let r = Rig {}
+    let (got, _) = quiet(.Nothing)
+    r = move got
+    assert on(mut r, .Rest) == [Do.Tell { engine: "stopping", detail: "Stopping rigd…" }, .StopRouter]
+    assert on(mut r, .RouterEnded { why: "" }) == [Do.StopRig { host: "rigd", pid: 101 }]
+    let _ = on(mut r, .RigStopped { error: "" })
+    assert r.phase == .Off
+    assert on(mut r, .PlayAgain) == [Do.Look]
+    let _ = on(mut r, .Looked { rig: .None, other: "" })
+    let _ = on(mut r, .Built { error: "" })
+    let out = on(mut r, .RigUp { pid: .Some(7), port: "1:0", error: "" })
+    assert out.contains(Do.Fresh)
+    assert on(mut r, .PlayAgain) == []
+}
+
+test "display only never looks at the rig" {
+    let r = Rig { no_rig: true }
+    let out = on(mut r, .Start)
+    assert out == [Do.Tell { engine: "demo", detail: "Display only: the rig is not started" }, .Listen]
+    assert on(mut r, .Close) == [Do.StopListening, .CloseParts, .Exit { code: 0 }]
+    assert on(mut r, .Close) == []
+}
+
+test "a rig that won't stop is killed, and only then does the window go" {
+    let (r, _) = quiet(.Nothing)
+    let _ = on(mut r, .Close)
+    let _ = on(mut r, .RouterEnded { why: "" })
+    assert on(mut r, .RigStopped { error: "still running" }) == [Do.Tell { engine: "error", detail: "still running" }, .KillRig { host: "rigd", pid: 101 }]
+    assert on(mut r, .RigKilled { error: "" }) == [Do.CloseParts, .Exit { code: 0 }]
+}
+
+test "which process is the rig" {
+    assert rig_among([Proc { pid: 1, args: "/a/rigd run c.json --silent" }, Proc { pid: 2, args: "/b/rigd run c.json" }], "rigd") == .Some(2)
+    for args in ["/a/rigd fx render c a b", "/a/rigd scan", "/a/rigd-old run c", "vim rigd", ""] { assert rig_among([Proc { pid: 1, args: args.clone() }], "rigd") == .None }
+    assert rig_among([Proc { pid: 5, args: "qtractor /x/rig.qtr" }], "qtractor") == .Some(5)
+}

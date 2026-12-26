@@ -1,0 +1,458 @@
+/// The window's places: modes, pages, sheets, keys and Back (`Main.qml`'s functions and shortcuts, experiments D99-D111).
+/// `on` changes the screen and returns what the screen asks of the rest of the program.
+namespace shell.nav
+
+pub const MODES: [str; 5] = ["play", "learn", "film", "tone", "gig"]
+
+/// What the rest of the program says, as far as navigation looks at it.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Facts {
+    /// The mode of the pedal's bank (`applogic.snapshot.Mode`).
+    pub pedal: str = "play"
+    /// A loop plays, or today's plan runs.
+    pub practicing: bool = false
+    pub pinned: bool = false
+    pub highway: bool = true
+    pub tone_view: bool = true
+    pub gig_view: bool = true
+    pub gig_busy: bool = false
+    /// The guitars' sheet is measuring a guitar and stays open.
+    pub listening: bool = false
+    /// DONE FOR TODAY's phase, "idle" when it isn't up.
+    pub recap: str = "idle"
+    /// A Short's preview is open on TAKES.
+    pub short: bool = false
+    /// The mini-games have a step back of their own.
+    pub game_back: bool = false
+    /// The window is big enough for the tab beside the stage.
+    pub roomy: bool = false
+    /// A text field has the keys: NOTES' (`typing_notes`) or another.
+    pub typing: bool = false
+    pub typing_notes: bool = false
+    pub up: i64 = -1
+    pub down: i64 = -1
+    pub pitch: i64 = 0
+    pub pitch_busy: bool = false
+    pub lowest: i64 = -4
+    pub highest: i64 = 4
+    /// The host retunes without a restart.
+    pub instant: bool = true
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Pick { Auto, Home, Stage }
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Sheet { Guitars, Search, Pitch, Setlist, History, Plan, Phone }
+
+pub struct Nav {
+    pub facts: Facts
+    pub mode: str = "play"
+    /// Pages over the mode's root, the one on screen last.
+    pub trail: Vec<str> = []
+    pub pick: Pick = .Auto
+    /// In the order Back closes them.
+    pub sheets: [bool; 7] = [false; 7]
+    pub doctor: bool = false
+    /// The practice options' own two sheets.
+    pub options_plan: bool = false
+    pub options_phone: bool = false
+    pub notes_beside: bool = true
+    /// FILM IT, as it last said.
+    pub film_open: bool = false
+    pub film_session: str = ""
+    /// The shift the presses have reached, before it goes to the rig.
+    pub pending: Option<i64> = .None
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    Facts { facts: Facts }
+    /// FILM IT said something new.
+    Filming { open: bool, session: str }
+    Go { mode: str, page: str }
+    Push { page: str }
+    Toggle { page: str }
+    PickMode { mode: str }
+    Back
+    /// Any place by its name: GUITARMOOD_PANEL, a key, the doctor's fix.
+    Open { name: str }
+    /// A GET STARTED step's button.
+    Guide { action: str }
+    /// The one next action on a PIPELINE card. `arg` is its song, section, Take or address.
+    Pipeline { kind: str, arg: str, state: str }
+    /// TONE's VIBE: `at` is "bank,switch" of an empty switch, or "".
+    Vibe { kind: str, at: str }
+    /// GIG's hardest stretch, or a weak spot: practice it now.
+    PracticeNow
+    Close { sheet: Sheet }
+    /// "Ctrl+1", "Shift+S", "Escape", "?", as Qt writes them.
+    Key { key: str }
+    /// A step of TUNING, and the total after the presses settle.
+    Retune { step: i64 }
+    RetuneTo { st: i64 }
+    RetuneSettled
+}
+
+@derive(std.Eq, std.Show)
+pub enum Do {
+    Press { sw: u64 }
+    LoadBank { bank: i64 }
+    ToggleTuner
+    /// Restarts the timer that ends in `RetuneSettled`.
+    RetuneAfter { ms: u64 }
+    SetTuning { st: i64 }
+    FilmSection
+    FilmClose
+    GigShown { on: bool }
+    OpenVibe { kind: str, at: str }
+    FocusSearch
+    RecapDone
+    RecapCancel
+    CloseShort
+    GameBack
+    Undo
+    Redo
+    Shorts { action: str, arg: str }
+    SelectSong { song: str }
+    QueueBacking { song: str }
+    FilmSong { song: str }
+    RenderShort { take: str }
+    OpenShort { take: str }
+    OpenUrl { url: str }
+    RefreshPipeline
+}
+
+/// The mode a page belongs to: "" is over whatever mode is on screen. None for no page of that name.
+pub fn home_of(page: str) -> Option<str> {
+    match page {
+        "options" | "studio" | "notes" | "progress" | "pipeline" | "games" => .Some("learn"),
+        "takes" => .Some("film"),
+        "vibe" => .Some("tone"),
+        "cameras" | "setup" | "drops" | "fcb" => .Some(""),
+        _ => .None,
+    }
+}
+
+pub fn Nav.new(facts: Facts) -> Nav { Nav { mode: facts.pedal.clone(), facts: facts.clone() } }
+
+pub fn Nav.page(n: Nav) -> str { if n.trail.is_empty() { "" } else { n.trail[n.trail.len() - 1].clone() } }
+
+/// LEARN's practice stage is on screen, not its home.
+pub fn Nav.learn_stage(n: Nav) -> bool {
+    n.mode == "learn" && n.trail.is_empty() && (n.pick == .Stage || (n.pick == .Auto && (n.facts.pedal == "learn" || n.facts.practicing)))
+}
+
+/// The note highway has the stage's whole width.
+pub fn Nav.highway_wide(n: Nav) -> bool { n.learn_stage() && n.facts.highway && (n.facts.practicing || n.facts.pinned) }
+
+pub fn Nav.notes_room(n: Nav) -> bool { n.facts.roomy && !n.highway_wide() }
+
+/// The tab is beside the stage.
+pub fn Nav.notes_pane(n: Nav) -> bool { n.learn_stage() && n.notes_beside && n.notes_room() }
+
+pub fn Nav.shows(n: Nav, s: Sheet) -> bool { n.sheets[slot(s)] }
+
+pub fn Nav.any_sheet(n: Nav) -> bool {
+    for up in n.sheets { if up { return true } }
+    false
+}
+
+/// The modes this window has: GIG only with its view.
+pub fn Nav.modes(n: Nav) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in MODES { if m != "gig" || n.facts.gig_view { out.push(m.clone()) } }
+    out
+}
+
+priv fn slot(s: Sheet) -> u64 {
+    match s { .Guitars => 0, .Search => 1, .Pitch => 2, .Setlist => 3, .History => 4, .Plan => 5, .Phone => 6 }
+}
+
+priv fn filming(session: str) -> bool {
+    session == "starting" || session == "recording" || session == "scoring" || session == "between" || session == "deciding"
+}
+
+priv fn Nav.set(mut n: Nav, s: Sheet, up: bool) { n.sheets[slot(s)] = up }
+
+priv fn Nav.go(mut n: Nav, mode: str, page: str) {
+    if mode == "learn" && page.is_empty() { n.pick = .Auto }
+    n.mode = mode.clone()
+    n.trail = if page.is_empty() { [] } else { [page.clone()] }
+}
+
+priv fn Nav.push(mut n: Nav, page: str) {
+    let home = home_of(page) ?? ""
+    if !home.is_empty() && home != n.mode {
+        n.go(home, page)
+        return
+    }
+    n.trail = n.trail.filter { p => p != page }
+    n.trail.push(page.clone())
+}
+
+priv fn Nav.toggle(mut n: Nav, page: str) -> Vec<Do> {
+    if n.page() == page { return n.back() }
+    n.push(page)
+    []
+}
+
+/// A mode's tab: its root, on the screen only. (Main.qml means LEARN on its stage to go home here, and then forgets it.)
+priv fn Nav.pick_mode(mut n: Nav, mode: str) { n.go(mode, "") }
+
+priv fn Nav.stage(mut n: Nav) {
+    n.go("learn", "")
+    n.pick = .Stage
+}
+
+/// Esc and every Back: the top sheet, else one page, else LEARN's stage to its home.
+priv fn Nav.back(mut n: Nav) -> Vec<Do> {
+    if n.doctor {
+        n.doctor = false
+        return []
+    }
+    for i in 0..7u64 {
+        if n.sheets[i] {
+            if i > 0 || !n.facts.listening { n.sheets[i] = false }
+            return []
+        }
+    }
+    if n.facts.recap != "idle" { return if n.facts.recap == "arming" { [.RecapCancel] } else { [] } }
+    let page = n.page()
+    if page == "options" && n.options_plan {
+        n.options_plan = false
+    } else if page == "options" && n.options_phone {
+        n.options_phone = false
+    } else if page == "takes" && n.facts.short {
+        return [.CloseShort]
+    } else if page == "games" && n.facts.game_back {
+        return [.GameBack]
+    } else if !n.trail.is_empty() {
+        n.trail.truncate(n.trail.len() - 1)
+    } else if n.learn_stage() {
+        n.pick = .Home
+    }
+    []
+}
+
+priv fn Nav.vibe(mut n: Nav, kind: str, at: str) -> Vec<Do> {
+    n.go("tone", if n.facts.tone_view { "vibe" } else { "" })
+    [.OpenVibe { kind: kind.clone(), at: at.clone() }]
+}
+
+priv fn Nav.search(mut n: Nav) -> Vec<Do> {
+    n.set(.Search, true)
+    [.FocusSearch]
+}
+
+priv fn Nav.home_with(mut n: Nav, s: Sheet) {
+    n.go("learn", "")
+    n.pick = .Home
+    n.set(s, true)
+}
+
+priv fn Nav.open(mut n: Nav, name: str) -> Vec<Do> {
+    if n.modes().contains(name) {
+        n.go(name, "")
+        return []
+    }
+    match name {
+        "learn-home" => {
+            n.go("learn", "")
+            n.pick = .Home
+        }
+        "learn-stage" => n.stage(),
+        "shorts" => n.go("learn", "options"),
+        "vibe" => return n.vibe("song", ""),
+        "doctor" => { n.doctor = true }
+        "getstarted" => n.push("setup"),
+        "guitars" => n.set(.Guitars, true),
+        "history" => n.set(.History, true),
+        "pitch" => n.set(.Pitch, true),
+        "setlist" => n.set(.Setlist, true),
+        "search" => return n.search(),
+        "plan" => n.home_with(.Plan),
+        "phone" => n.home_with(.Phone),
+        "done" | "recap" => return [.RecapDone],
+        _ => { if home_of(name).is_some() { n.push(name) } }
+    }
+    []
+}
+
+priv fn Nav.guide(mut n: Nav, action: str) -> Vec<Do> {
+    match action {
+        "fcb" | "cameras" => n.push(action),
+        "studio" | "pipeline" => n.go("learn", action),
+        "shorts" => n.go("learn", "options"),
+        "takes" => n.go("film", "takes"),
+        "vibe" => n.go("tone", ""),
+        "guitars" | "history" | "pitch" | "phone" | "doctor" => return n.open(action),
+        _ => {}
+    }
+    []
+}
+
+priv fn Nav.pipeline(mut n: Nav, kind: str, arg: str, state: str) -> Vec<Do> {
+    match kind {
+        "studio" => {
+            n.go("learn", "studio")
+            if arg.is_empty() { [] } else { [.SelectSong { song: arg.clone() }] }
+        }
+        "backing" => [.QueueBacking { song: arg.clone() }, .RefreshPipeline],
+        "plan" => {
+            n.home_with(.Plan)
+            if state == "ready" { [.Shorts { action: "plan", arg: "start" }] } else if state == "paused" { [.Shorts { action: "plan", arg: "resume" }] } else { [] }
+        }
+        // the word the pipeline's own data uses
+        "practise" => {
+            n.stage()
+            [.Shorts { action: "select", arg: arg.clone() }]
+        }
+        "film" => [.FilmSong { song: arg.clone() }],
+        "render" => [.RenderShort { take: arg.clone() }, .RefreshPipeline],
+        "preview" => [.OpenShort { take: arg.clone() }],
+        "url" => if arg.is_empty() { [] } else { [.OpenUrl { url: arg.clone() }] },
+        _ => [],
+    }
+}
+
+priv fn Nav.retune_to(mut n: Nav, st: i64) -> Vec<Do> {
+    if n.facts.pitch_busy { return [] }
+    let low = if st < n.facts.lowest { n.facts.lowest } else { st }
+    n.pending = .Some(if low > n.facts.highest { n.facts.highest } else { low })
+    [.RetuneAfter { ms: if n.facts.instant { 200 } else { 900 } }]
+}
+
+priv fn Nav.flip(mut n: Nav, s: Sheet) { n.sheets[slot(s)] = !n.sheets[slot(s)] }
+
+priv fn Nav.key(mut n: Nav, key: str) -> Vec<Do> {
+    // the modes answer while a text field has the keys, and up and down unless it's NOTES'
+    if key == "Ctrl+Tab" || key == "Ctrl+Shift+Tab" {
+        let all = n.modes()
+        let at: u64 = 0
+        for i in 0..all.len() { if all[i] == n.mode { at = i } }
+        n.pick_mode(all[(at + (if key == "Ctrl+Tab" { 1 } else { all.len() - 1 })) % all.len()].clone())
+        return []
+    }
+    if key.starts_with("Ctrl+") && key.len() == 6 && key.byte(5) >= '1' && key.byte(5) <= '9' {
+        let all = n.modes()
+        let i = (key.byte(5) - '1').to_u64()
+        if i < all.len() { n.pick_mode(all[i].clone()) }
+        return []
+    }
+    if key == "Up" || key == "PgUp" || key == "Down" || key == "PgDown" {
+        let bank = if key == "Up" || key == "PgUp" { n.facts.up } else { n.facts.down }
+        return if n.facts.typing_notes || bank < 0 { [] } else { [.LoadBank { bank }] }
+    }
+    if n.facts.typing || n.facts.typing_notes { return [] }
+    if key.len() == 1 && key.byte(0) >= '0' && key.byte(0) <= '9' {
+        let d = (key.byte(0) - '0').to_u64()
+        return [.Press { sw: if d == 0 { 10 } else { d } }]
+    }
+    let studio = n.page() == "studio"
+    match key {
+        "Ctrl+," => return n.toggle("setup"),
+        "[" => return n.retune_by(-1),
+        "]" => return n.retune_by(1),
+        "G" => { if !n.shows(.Guitars) || !n.facts.listening { n.flip(.Guitars) } }
+        "T" => return [.ToggleTuner],
+        "/" | "Ctrl+K" | "Ctrl+F" => { if !n.shows(.Search) { return n.search() } }
+        "V" => n.go(if n.mode == "tone" && n.trail.is_empty() { "play" } else { "tone" }, ""),
+        "Shift+S" => return n.toggle("studio"),
+        "Ctrl+Z" => return [.Undo],
+        "Ctrl+Shift+Z" | "Ctrl+Y" => return [.Redo],
+        // STUDIO keeps its own Escape, for its draft
+        "Escape" => { if !n.doctor && n.facts.recap == "idle" && (!studio || n.any_sheet()) { return n.back() } }
+        _ => {
+            if studio { return [] }
+            match key {
+                "S" => return n.toggle("options"),
+                "F" => return n.toggle("fcb"),
+                "D" => { n.doctor = !n.doctor }
+                "H" => n.flip(.History),
+                "L" => n.flip(.Setlist),
+                "?" | "F1" => return n.toggle("setup"),
+                "P" => return n.toggle("progress"),
+                "I" => return n.toggle("pipeline"),
+                "N" => {
+                    if n.notes_pane() {
+                        n.notes_beside = false
+                    } else if n.learn_stage() && n.notes_room() {
+                        n.notes_beside = true
+                    } else {
+                        return n.toggle("notes")
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    []
+}
+
+priv fn Nav.retune_by(mut n: Nav, step: i64) -> Vec<Do> { n.retune_to((n.pending ?? n.facts.pitch) + step) }
+
+/// The pedal moved to another mode's bank: that mode comes up.
+priv fn Nav.pedal_moved(mut n: Nav, was: str) {
+    let now = n.facts.pedal.clone()
+    // GIG shares LEARN's bank, and a song that plays keeps its screen whatever bank the feet step to
+    if (was == "gig" && now == "learn") || (was == "learn" && now == "gig") || (n.facts.gig_busy && n.mode == "gig") { return }
+    // the mini-games play on LEARN's bank
+    if now == "learn" && n.page() == "games" { return }
+    n.go(now, "")
+}
+
+/// FILM's root is FILM IT's pre-flight: it opens there and closes elsewhere, unless a session films.
+priv fn Nav.film_follow(mut n: Nav) -> Vec<Do> {
+    let root = n.mode == "film" && n.trail.is_empty()
+    if root && !n.film_open {
+        n.film_open = true
+        return [.FilmSection]
+    }
+    if !root && n.film_open && !filming(n.film_session) {
+        n.film_open = false
+        return [.FilmClose]
+    }
+    []
+}
+
+pub fn on(mut n: Nav, m: Msg) -> Vec<Do> {
+    let mode = n.mode.clone()
+    let page = n.page()
+    let out: Vec<Do> = []
+    match m {
+        .Facts { facts } => {
+            let was = n.facts.pedal.clone()
+            let practiced = n.facts.practicing
+            n.facts = facts.clone()
+            if n.facts.practicing && !practiced && n.pick == .Home { n.pick = .Auto }
+            if n.facts.pedal != was { n.pedal_moved(was) }
+        }
+        .Filming { open, session } => {
+            n.film_open = open
+            n.film_session = session.clone()
+            if open && !(n.mode == "film" && n.trail.is_empty()) { n.go("film", "") }
+        }
+        .Go { mode: to, page: p } => n.go(to, p),
+        .Push { page: p } => n.push(p),
+        .Toggle { page: p } => { out = n.toggle(p) }
+        .PickMode { mode: to } => n.pick_mode(to),
+        .Back => { out = n.back() }
+        .Open { name } => { out = n.open(name) }
+        .Guide { action } => { out = n.guide(action) }
+        .Pipeline { kind, arg, state } => { out = n.pipeline(kind, arg, state) }
+        .Vibe { kind, at } => { out = n.vibe(kind, at) }
+        .PracticeNow => n.stage(),
+        .Close { sheet } => n.set(sheet, false),
+        .Key { key } => { out = n.key(key) }
+        .Retune { step } => { out = n.retune_by(step) }
+        .RetuneTo { st } => { out = n.retune_to(st) }
+        .RetuneSettled => {
+            if n.pending is .Some(st) { if st != n.facts.pitch { out.push(.SetTuning { st }) } }
+            n.pending = .None
+        }
+    }
+    if n.mode != mode && (n.mode == "gig" || mode == "gig") { out.push(.GigShown { on: n.mode == "gig" }) }
+    if n.mode != mode || n.page() != page { for d in n.film_follow() { out.push(d.clone()) } }
+    out
+}
