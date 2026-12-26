@@ -609,7 +609,7 @@ struct ViewStep {
 }
 
 @derive(std.Json)
-struct ViewRun { guitar: pedal.Guitar, whammy: bool, steps: Vec<ViewStep> }
+struct ViewRun { guitar: pedal.Guitar, whammy: bool, stage: bool, steps: Vec<ViewStep> }
 
 @derive(std.Json)
 struct KnobCase { knob: str, v: f64, say: str, label: str, how: str }
@@ -618,7 +618,7 @@ struct KnobCase { knob: str, v: f64, say: str, label: str, how: str }
 struct TurnCase { pc: i64, knob: str, v: f64, channel: u64, lead: bool, delay: bool, mod: bool, cc: Vec<Vec<i64>>, preview: Vec<Vec<i64>> }
 
 @derive(std.Json)
-struct ViewCases { board: applogic.rig.Board, runs: Vec<ViewRun>, shipped: Vec<applogic.turns.Shipped>, knobs: Vec<KnobCase>, turned: Vec<TurnCase> }
+struct ViewCases { board: applogic.rig.Board, stage: applogic.rig.Bank, runs: Vec<ViewRun>, shipped: Vec<applogic.turns.Shipped>, knobs: Vec<KnobCase>, turned: Vec<TurnCase> }
 
 priv fn numbers(ms: Vec<presets.Midi>) -> Vec<Vec<i64>> {
     let out: Vec<Vec<i64>> = []
@@ -631,21 +631,26 @@ priv fn check_view(mut r: Report, cases: ViewCases, text: str) needs { std.sys.S
     let list = j.parse(text)?
     let roots = j.kids(list)
     let size = j.cells.len()
+    let staged = cases.board.clone()
+    for i in 0..staged.banks.len() { if staged.banks[i].number == cases.stage.number { staged.banks[i] = cases.stage.clone() } }
+    staged.start_bank = cases.stage.number
+    staged.songs = [x.clone() for x in cases.board.songs if x.bank != cases.stage.number]
     for k in 0..cases.runs.len() {
         let c = cases.runs[k]
-        let g = applogic.rig.Rig.new(cases.board, c.whammy)
+        let board = if c.stage { staged.clone() } else { cases.board.clone() }
+        let g = applogic.rig.Rig.new(board, c.whammy)
         check(mut r, pedal.plays_whammy(c.guitar) == c.whammy, "view $k: whammy")?
         for i in 0..c.steps.len() {
             let s = c.steps[i]
             let w = s.want
             match s.op {
                 "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: false, octaver: g.daw.octaver, harmony: g.daw.harmony }, false, .None) },
-                "addr" => { g.address(cases.board, s.args[0], s.args[1]) },
-                "pc" => { let _ = g.feed(cases.board, .Program { ch: s.args[0], program: s.args[1] }) },
-                _ => { let _ = g.feed(cases.board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
+                "addr" => { g.address(board, s.args[0], s.args[1]) },
+                "pc" => { let _ = g.feed(board, .Program { ch: s.args[0], program: s.args[1] }) },
+                _ => { let _ = g.feed(board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
             }
             let desk = applogic.rig.Desk { guitar: c.guitar.clone(), practice: s.practice.clone(), gig: s.gig.clone(), games: s.games.clone(), shipped: cases.shipped.clone(), on_screen: s.on_screen }
-            let got = g.snapshot(cases.board, mut j, roots, desk)?
+            let got = g.snapshot(board, mut j, roots, desk)?
             let at = "view $k step $i"
             check(mut r, got.foot.mode.name() == w.mode && got.foot.bank == w.foot_bank && got.foot.preset_bank == w.preset_bank, "$at: mode")?
             check(mut r, got.foot.cells == w.foot, "$at foot ${std.json.encode(got.foot.cells)}\n want ${std.json.encode(w.foot)}")?
@@ -672,7 +677,7 @@ priv fn check_view(mut r: Report, cases: ViewCases, text: str) needs { std.sys.S
             if j.number(root, "pc", .I(0)).f() != c.pc.to_f64() { continue }
             let cc = numbers(applogic.turns.cc_messages(mut j, root, c.knob, c.channel, on))
             check(mut r, cc == c.cc, "${c.pc} ${c.knob}: ${std.json.encode(cc)}, not ${std.json.encode(c.cc)}")?
-            let seen = numbers(applogic.turns.preview_messages(mut j, root, c.knob, c.v, c.channel, on))
+            let seen = numbers(applogic.turns.preview_messages(mut j, root, c.knob, c.v, c.channel, on, []))
             check(mut r, seen == c.preview, "${c.pc} ${c.knob} preview: ${std.json.encode(seen)}, not ${std.json.encode(c.preview)}")?
         }
     }
@@ -713,7 +718,7 @@ struct GigFootSeen { phase: str, level: i64, speed: i64, next_speed: i64 }
 struct GigStep {
     op: str, did: Vec<str>, want: GigSeen, n: i64 = 0, key: str = "", fail: bool = false, view: Option<GigSong> = .None
     said: Option<str> = .None, job: str = "", note: Option<GigNote> = .None, now: f64 = 0.0, stats: Option<applogic.gig.PassStats> = .None
-    sections: Vec<applogic.gig_screen.Section> = [], tabs: Option<TabFile> = .None, laid: Option<LaidTab> = .None
+    held: bool = false, sections: Vec<applogic.gig_screen.Section> = [], tabs: Option<TabFile> = .None, laid: Option<LaidTab> = .None
 }
 
 @derive(std.Json)
@@ -779,11 +784,13 @@ priv fn gig_host(e: applogic.gig_screen.Effect, s: GigStep, songs: Vec<applogic.
         },
         .OpenSection(id) => { did.push("select $id") },
         .ReadTab { song, file } => {
+            if s.held { return [] } // the file is still being read
             did.push("tracks $file")
             if s.tabs is .Some(t) { return [.TabRead { song: song.clone(), title: t.title.clone(), tracks: t.tracks.clone(), pick: t.pick }] }
             return [.TabFailed("bad header")]
         },
         .LayTab { song, file, track } => {
+            if s.held { return [] }
             did.push("import $song $file --track $track")
             if s.laid is .Some(t) {
                 return [.TabImported { song: song.clone(), track_name: t.track_name.clone(), track: t.track, tuning: t.tuning.clone(), played: t.played }]
@@ -843,6 +850,7 @@ priv fn check_gig_screen(mut r: Report, cases: GigScreenCases) needs { std.sys.S
             }
             let todo: Vec<applogic.gig_screen.Msg> = []
             if gig_msg(x) is .Some(m) { todo.push(m) }
+            if x.op == "read" { todo = gig_host(.ReadTab { song: s.song.clone(), file: x.key.clone() }, x, cases.songs, mut did) }
             while !todo.is_empty() {
                 let next: Vec<applogic.gig_screen.Msg> = []
                 for m in std.mem.take(mut todo) {
@@ -1126,6 +1134,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     check_suggest(mut r, std.json.decode<SuggestCases>(std.sys.Fs.read_text("$dir/suggest.json")?)?)?
     check_doctor(mut r, std.json.decode<DoctorCases>(std.sys.Fs.read_text("$dir/doctor.json")?)?)?
     check_tone_screen(mut r, std.json.decode<ToneCases>(std.sys.Fs.read_text("$dir/tone_screen.json")?)?)?
+    check_work(mut r, dir)?
     check_view(mut r, std.json.decode<ViewCases>(std.sys.Fs.read_text("$dir/view.json")?)?, std.sys.Fs.read_text("$dir/presets.json")?)?
     std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
     if r.wrong == 0 { 0 } else { 1 }

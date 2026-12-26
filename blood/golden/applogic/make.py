@@ -5,6 +5,7 @@
 
 Keys are the Python ones in snake_case. A float is compared exactly: both sides do the same IEEE operations.
 """
+import copy
 import json
 import random
 import re
@@ -18,6 +19,7 @@ from datetime import date
 from guitarmood import board, drops, gear, gig, highway, minigames, onboarding, retune, session, state
 
 import screens  # noqa: E402 - beside this file
+import work  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 V = ("hit", "early", "late", "wrong", "miss")
@@ -645,18 +647,31 @@ def view_cases(r):
     guitars += [{"id": "made-up", "name": "Sterling Test", "match": {"gain_db": 2.5, "eq_db": [0, 1, 0, 0, -1.5, 0]}, "gate": {"threshold_db": -61.2}, "exp_a": "whammy"}]
     known = ("id", "name", "match", "gate", "exp_a", "voice", "setting")
     runs = []
-    for k in range(6):
+    # no bank has scene switches today, so a made-up one keeps that half of the state tested
+    kinds = list(dict.fromkeys([*state.SCENE_BY_DRIVE.values(), "rhythm", "clean", "acoustic"]))
+    stage = board.Bank(0, "scenes", b.banks[0].title, b.banks[0].subtitle, {n + 1: board.Switch(n + 1, "scene", q, q.title(), "made up") for n, q in enumerate(kinds)}, {},
+                       {"heavy": b.start_pc, "clean": next(pc for pc, q in b.rigs.items() if q.get("scene") == "clean")})
+    stage_data = {"number": 0, "title": stage.title, "scenes": True, "heavy": stage.presets["heavy"], "clean": stage.presets["clean"], "switches": row(stage.switches), "subtitle": stage.subtitle, "name": stage.name, "tagline": stage.tagline,
+                     "tempo": "", "scale_note": "", "scale": ""}
+    whole = b
+    for k in range(10):
+        if k == 8:
+            b = copy.copy(whole)
+            b.banks, b.start_bank = {**whole.banks, 0: stage}, 0
+            b.song_pc = {pc: at for pc, at in whole.song_pc.items() if at[0] != 0}  # a scene bank holds no songs
         g = state.RigState(b)
         g.guitar = guitars[k % 3]
         steps = []
-        for i in range(16):
+        for i in range(16 if k < 6 else 5 if k < 8 else 7):
             x = r.random()
             songs = list(b.song_pc)
             e = ("pc", 0, r.choice(songs + list(b.heavy_pc))) if i % 2 == 0 else \
                 ("cc", 0, 81, r.choice((0, 127))) if x < .15 else ("pc", 1, r.choice([pc for pc, q in b.rigs.items() if q.get("scene") in ("clean", "acoustic")])) if x < .3 else \
                 ("cc", 11, 110, r.choice((0, 127))) if x < .5 else ("cc", 0, r.choice((20, 21, 22, 23, 25, 28, 92, 80, 27, 7)), r.choice((127, 72, 127))) if x < .85 else \
                 ("addr", r.choice((8, 9, 9, 0, 1)), r.randint(1, 5))
-            if i == 9 and k % 2:
+            if k > 5 and i < (4 if k < 9 else 0):  # before the first preset
+                e = (("addr", 9, 1), ("cc", 0, 7, 90), ("cc", 11, 110, 127), ("cc", 0, 25, 127))[i]
+            if (i == 9 and k % 2) or (i == 1 and k > 7):
                 e = ("adopt",)
                 g.adopt({"wah": True, "vibe": False, "tuner": False})
             else:
@@ -683,7 +698,8 @@ def view_cases(r):
                             "cover": s["cover"], "reference": s["reference"], "presses": s["presses"], "last_sw": s["lastSw"], "last": s["last"], "up": nb(s["up"]), "down": nb(s["down"]),
                             "bank": s["bank"], "title": s["title"], "synced": s["synced"], "cards": s["banks"] if i == 5 else []}
             steps.append(step)
-        runs.append({"guitar": {q: v for q, v in g.guitar.items() if q in known}, "whammy": g.whammy_mode, "steps": steps})
+        runs.append({"guitar": {q: v for q, v in g.guitar.items() if q in known}, "whammy": g.whammy_mode, "stage": k > 7, "steps": steps})
+    b = whole
     knobs = []
     for knob in turns.kb.KNOBS:
         for v in (0.0, .125, .3333, 7.0, 999.4, 1234.5, 380.0):
@@ -698,7 +714,7 @@ def view_cases(r):
                 turned.append({"pc": pc, "knob": knob, "v": v, "channel": ch, "lead": on["lead"], "delay": on["delay"], "mod": on["mod"],
                                "cc": msgs(turns.cc_messages(rig, knob, ch, on)), "preview": msgs(turns.preview_messages(rig, knob, v, ch, rigd=True, tails={}, state=on))})
     slim = lambda rig: {q: v for q, v in rig.items() if q in ("pc", "name", "scene", "left", "right", "fx", "daw", "chorus", "vibe", "tone_params", "instance")}  # noqa: E731
-    return ({"board": data, "runs": runs, "shipped": [{"knob": q, "v": v} for q, v in shipped.items()], "knobs": knobs, "turned": turned}, [slim(q) for q in b.rigs.values()])
+    return ({"board": data, "stage": stage_data, "runs": runs, "shipped": [{"knob": q, "v": v} for q, v in shipped.items()], "knobs": knobs, "turned": turned}, [slim(q) for q in b.rigs.values()])
 
 
 def suggest_cases(r):
@@ -813,6 +829,11 @@ def build():
     old["suggest.json"] = suggest_cases(random.Random(45))
     old["doctor.json"] = doctor_cases(random.Random(46))
     old["tone_screen.json"] = screens.tone_runs(random.Random(102))
+    old["turns.json"] = work.turn_cases(random.Random(90))
+    old["tone_work.json"] = work.tone_jobs(random.Random(119))
+    old["suggest_jobs.json"] = work.suggest_jobs(random.Random(121))
+    old["capture.json"] = {"cases": work.capture_cases(random.Random(47))}
+    old["gig_songs.json"] = work.gig_songs(random.Random(116))
     return old
 
 
