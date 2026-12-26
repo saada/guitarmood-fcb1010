@@ -103,7 +103,7 @@ def turn_cases(r):
     tails = {int(k): v for k, v in TAILS.items()}
     old = (qr.load_tail_map, qr.rig_host.RIGD)
     qr.load_tail_map, qr.rig_host.RIGD = (lambda: tails), True
-    out = {"rigs": [{"name": f"{s}.json", "text": json.dumps(x)} for s, x in rigs().items()], "csv": sheet(CSV), "head": sheet(HEAD), "tails": json.dumps(TAILS), "faces": [], "messages": [], "turns": [], "defaults": []}
+    out = {"rigs": [{"name": f"{s}.json", "text": json.dumps(x)} for s, x in rigs().items()], "csv": sheet(CSV), "head": sheet(HEAD), "tails": json.dumps(TAILS), "faces": [], "messages": [], "absent": [], "turns": [], "defaults": []}
     for rig in t3k.load_rigs():
         pc, raw = rig["pc"], json.loads(json.dumps(rig))
         for side in ("left", "right"):
@@ -115,6 +115,7 @@ def turn_cases(r):
                     out["faces"].append({"pc": pc, "role": role, "lead": bool(scene), "want": face(gear.fx_pedal(role, {"scene": fx.scenes(raw["fx"])[scene], "lead": bool(scene)}, raw))})
         for knob in kb.KNOBS:
             if kb.value(raw, knob) is None:
+                out["absent"] += [{"pc": pc, "knob": knob, "channel": ch, "tail": ccs(turns.tail_messages(raw, knob, ch))} for ch in (0, 1)]
                 continue
             for ch in (0, 1, 2, 3):
                 on = {q: r.random() < .5 for q in ("lead", "delay", "mod")}

@@ -29,6 +29,10 @@ struct FaceCase { pc: i64, right: bool = false, at: u64 = 0, role: str = "", lea
 @derive(std.Json)
 struct TurnMessages { pc: i64, knob: str, v: f64, channel: u64, lead: bool, delay: bool, mod: bool, cc: Vec<Vec<i64>>, preview: Vec<Vec<i64>>, tail: Vec<Vec<i64>>, all: Vec<Vec<i64>> }
 
+/// A knob that the preset has nothing for.
+@derive(std.Json)
+struct AbsentKnob { pc: i64, knob: str, channel: u64, tail: Vec<Vec<i64>> }
+
 @derive(std.Json)
 struct MovedCase { knob: str, at: Vec<Vec<i64>> }
 
@@ -40,7 +44,7 @@ struct FileTurn { op: str, stem: str, names: Vec<str>, v: f64, live: str, cells:
 struct DefaultCase { stem: str, want: Vec<applogic.turns.Shipped> }
 
 @derive(std.Json)
-struct TurnsCases { rigs: Vec<NamedText>, csv: str, head: str, tails: str, faces: Vec<FaceCase>, messages: Vec<TurnMessages>, turns: Vec<FileTurn>, defaults: Vec<DefaultCase> }
+struct TurnsCases { rigs: Vec<NamedText>, csv: str, head: str, tails: str, faces: Vec<FaceCase>, messages: Vec<TurnMessages>, absent: Vec<AbsentKnob>, turns: Vec<FileTurn>, defaults: Vec<DefaultCase> }
 
 priv fn files_of(rigs: Vec<NamedText>) -> Vec<presets.RigFile> { [presets.RigFile { name: x.name.clone(), text: x.text.clone() } for x in rigs] }
 
@@ -82,6 +86,10 @@ priv fn check_turns(mut r: Report, c: TurnsCases) needs { std.sys.Stdio } fails 
         let tail = numbers(applogic.turns.tail_messages(j, root, x.knob, x.channel, tails))
         check(mut r, tail == x.tail, "$at tail: ${std.json.encode(tail)}, not ${std.json.encode(x.tail)}")?
         check(mut r, numbers(applogic.turns.fx_messages(mut j, root, on)) == x.all, "$at: every effect")?
+    }
+    for x in c.absent {
+        let tail = numbers(applogic.turns.tail_messages(j, root_of(j, roots, x.pc), x.knob, x.channel, tails))
+        check(mut r, tail == x.tail, "${x.pc} has no ${x.knob}, yet ${std.json.encode(tail)}")?
     }
     for i in 0..c.turns.len() { check_turn(mut r, c, i, rigs)? }
     for x in c.defaults {
