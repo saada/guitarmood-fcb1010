@@ -138,11 +138,19 @@ class Mood:
         lines = [x for x in self.log.read_text().splitlines() if x.startswith("at ")]
         return lines[-1] if lines else ""
 
+    def on_screen(self):
+        """The display shows the window. Its log can be ahead of that: with the laptop busy, "rig live" came before the first picture, and a click
+        then went to the empty desktop (experiments D145). Neither the log nor sway's tree says when: the picture does, once it has more than one color."""
+        if not getattr(self, "seen", False):
+            px = self.desk.pixels("0,0 200x40")
+            self.seen = any(px[i:i + 3] != px[:3] for i in range(3, len(px), 3))
+        return self.seen
+
     def until(self, text, limit=6.0):
-        """The last thing it says of itself has `text` in it. -> seconds since it was started, or None"""
+        """The last thing it says of itself has `text` in it, and the display shows it. -> seconds since it was started, or None"""
         end = time.monotonic() + limit
         while time.monotonic() < end:
-            if text in self.at():
+            if text in self.at() and self.on_screen():
                 return time.monotonic() - self.began
             time.sleep(0.005)
         return None
