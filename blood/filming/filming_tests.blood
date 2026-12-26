@@ -15,6 +15,11 @@ test "the hook cut starts with the hook and ends on a downbeat" {
 
 test "a time in the Short reads as minutes and seconds" { assert filming.qc.clock(74.9) == "1:14" }
 
+/// A rig by a name of our own, and a watch that goes on until a file is there.
+layer Dummy(rig: str): filming.child.Rig needs { std.sys.Process } { fn live() -> bool { filming.child.named(rig) } }
+
+layer Until(file: str): filming.child.Watch needs { std.sys.Fs } { fn on(_done: f64, _note: str) -> bool { !(std.sys.Fs.exists(file) ?? false) } }
+
 /// Reads how many ticks a process of ours has written so far.
 priv fn ticks(file: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() }
 
@@ -31,14 +36,14 @@ test "work stops while the rig is live and goes on after" {
         let watch = "sleep 0.6; $dir/$rig 1.5 & sleep 0.6; wc -c < $dir/ticks > $dir/early; sleep 0.7; wc -c < $dir/ticks > $dir/late; wait"
         let side = std.sys.spawn_io(std.sys.argv_command(["sh", "-c", watch]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
         let work = "for i in $(seq 40); do printf . >> $dir/ticks; sleep 0.05; done; printf done"
-        let done = try filming.media.run_paused(["sh", "-c", work], rig)
+        let done: Option<filming.child.Ran> = try { provide { Dummy(rig), Until("$dir/never") } { filming.child.run(filming.child.Job { argv: ["sh", "-c", work] })? } }
         let _ = side.wait()?
-        let r = done?
+        let .Some(r) = done else { assert false; return }
         let early = std.sys.Fs.read_text("$dir/early")?
         let late = std.sys.Fs.read_text("$dir/late")?
-        assert r.1 == 1
+        assert r.pauses == 1
         assert early == late && early.trim() != "0" && early.trim() != "40"
-        assert ticks("$dir/ticks") == 40 && std.text.from_utf8_slice(r.0 ?? [])? == "done"
+        assert ticks("$dir/ticks") == 40 && std.text.from_utf8_lossy(r.out) == "done"
     }
 }
 
@@ -52,11 +57,11 @@ test "work waits for the rig before it starts" {
         std.sys.Fs.copy_file("/usr/bin/sleep", "$dir/$rig")?
         let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "+x", "$dir/$rig"]))?
         let side = std.sys.spawn_io(std.sys.argv_command(["sh", "-c", "$dir/$rig 1; true"]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
-        while !filming.media.live(rig) { std.sys.Clock.sleep(std.time.millis(10)) }
-        let done = try filming.media.run_paused(["pgrep", "-cx", rig.clone()], rig)
+        while !filming.child.named(rig) { std.sys.Clock.sleep(std.time.millis(10)) }
+        let done: Option<filming.child.Ran> = try { provide { Dummy(rig), Until("$dir/never") } { filming.child.run(filming.child.Job { argv: ["pgrep", "-cx", rig.clone()] })? } }
         let _ = side.wait()?
-        let r = done?
-        assert r.0 is .None
+        let .Some(r) = done else { assert false; return }
+        assert !r.good()
     }
 }
 
@@ -136,5 +141,134 @@ test "a broken angles.json is named" {
             std.sys.Fs.write(path, std.bytes.of_str(text))?
             assert filming.health.broken_angles(path) is .Some(_)
         }
+    }
+}
+
+priv fn work_in(dir: str, told: str) -> filming.child.Job { filming.child.Job { argv: ["sh", "-c", told.clone(), "bf-ends-work"], part: "$dir/part", made: "$dir/made" } }
+
+/// A cancel, a failure and an empty file each leave nothing behind; a good one gets its name.
+test "a command leaves a whole file or none" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-ends-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        provide { Dummy("no-rig-here"), Until("$dir/part") } {
+            let cut = false
+            let _ = filming.child.run(work_in(dir, "printf half > $dir/part; sleep 20")) catch { filming.child.Cancelled {} => {
+                cut = true
+                filming.child.Ran { out: [], err: "", status: .Unknown }
+            }, _ => ? }
+            assert cut && !std.sys.Fs.exists("$dir/part")? && !std.sys.Fs.exists("$dir/made")?
+            assert !(std.sys.Process.run_status(std.sys.argv_command(["pgrep", "-f", "bf-ends-work"]))?.status == (.Code { code: 0 }))
+        }
+        provide { Dummy("no-rig-here"), Until("$dir/never") } {
+            let bad = filming.child.run(work_in(dir, "printf half > $dir/part; echo no >&2; echo 'disk full' >&2; exit 3"))?
+            assert !bad.good() && bad.why() == "disk full" && !std.sys.Fs.exists("$dir/part")? && !std.sys.Fs.exists("$dir/made")?
+            let empty = filming.child.run(work_in(dir, ": > $dir/part"))?
+            assert !empty.good() && !std.sys.Fs.exists("$dir/part")? && !std.sys.Fs.exists("$dir/made")?
+            let none = filming.child.run(work_in(dir, "true"))?
+            assert !none.good() && !std.sys.Fs.exists("$dir/made")?
+            let fine = filming.child.run(work_in(dir, "printf whole > $dir/part"))?
+            assert fine.good() && !std.sys.Fs.exists("$dir/part")? && std.sys.Fs.read_text("$dir/made")? == "whole"
+        }
+    }
+}
+
+priv fn stand_in(dir: str, body: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // Its last word is the file, as ffmpeg's is.
+    std.sys.Fs.write("$dir/tool", std.bytes.of_str("#!/bin/bash\nfor f; do :; done\necho \"$$@\" > $dir/args\necho $$$$ >> $dir/pids\n$body\n"))?
+    let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "+x", "$dir/tool"]))?
+    "$dir/tool"
+}
+
+priv fn now_s() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
+
+/// The programs a stand-in left running.
+priv fn alive(dir: str) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let n: u64 = 0
+    for pid in (std.sys.Fs.read_text("$dir/pids") ?? "").lines() { if std.sys.Fs.exists("/proc/${pid.trim()}/cmdline") ?? false { n += 1 } }
+    n
+}
+
+/// Recorders with a stand-in for ffmpeg: no camera, no microphone.
+test "a recorder writes, is seen to stop, and is ended" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-rec-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let spec = filming.angles.Spec { name: .Some("neck"), kind: .Some("v4l2"), device: .Some("/made/up") }
+
+        // It grows, then SIGINT closes the file properly.
+        let good = stand_in(dir, "trap 'printf end >> \"$$f\"; exit 0' INT\nwhile :; do printf x >> \"$$f\"; sleep 0.05; done")?
+        let r = filming.recorder.start(good, spec, dir, now_s())?
+        std.sys.Clock.sleep(std.time.millis(600))
+        let lost = r.dropped(now_s())
+        let file = filming.recorder.stop(move r)
+        assert !lost && file == .Some("$dir/neck.mkv") && std.sys.Fs.read_text("$dir/neck.mkv")?.ends_with("end")
+        assert std.sys.Fs.read_text("$dir/args")?.trim() == "-hide_banner -loglevel error -nostdin -y ${std.text.join(filming.angles.record_args(spec, "$dir/neck.mkv"), " ")}"
+        assert alive(dir) == 0
+        std.sys.Fs.remove("$dir/neck.mkv")?
+
+        // It goes away by itself, with nothing recorded.
+        let gone = filming.recorder.start(stand_in(dir, "exit 1")?, spec, dir, now_s())?
+        std.sys.Clock.sleep(std.time.millis(400))
+        let ended = gone.dropped(now_s())
+        let none = filming.recorder.stop(move gone)
+        assert ended && none is .None
+
+        // It runs on but its file stands still: dropped after 1.5 s, not before.
+        let still = filming.recorder.start(stand_in(dir, "printf x > \"$$f\"; sleep 30")?, spec, dir, 0.0)?
+        std.sys.Clock.sleep(std.time.millis(400))
+        let at = [still.dropped(10.0), still.dropped(11.4), still.dropped(11.6)]
+        let kept = filming.recorder.stop(move still)
+        assert !at[0] && !at[1] && at[2] && kept is .Some(_)
+
+        // One that won't hear SIGINT is killed.
+        let deaf = filming.recorder.start(stand_in(dir, "trap '' INT\nprintf x > \"$$f\"\nwhile :; do sleep 0.1; done")?, spec, dir, 0.0)?
+        std.sys.Clock.sleep(std.time.millis(400))
+        let _ = filming.recorder.stop(move deaf)
+        assert alive(dir) == 0
+    }
+}
+
+test "a phone's relay comes back a second after it ends, and closes" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-relay-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let spec = filming.angles.Spec { name: .Some("wide"), kind: .Some("srt"), port: .Some(9001) }
+        let r = filming.recorder.open(stand_in(dir, "[ $$(wc -l < $dir/pids) = 1 ] && exit 0\nwhile :; do sleep 0.1; done")?, spec)?
+        std.sys.Clock.sleep(std.time.millis(400))
+        r.look(10.0) ?? ()
+        r.look(10.9) ?? ()
+        let early = r.starts
+        r.look(11.1) ?? ()
+        std.sys.Clock.sleep(std.time.millis(400))
+        r.look(20.0) ?? ()
+        r.look(30.0) ?? ()
+        let late = r.starts
+        let up = alive(dir)
+        filming.recorder.close(move r)
+        assert early == 1 && late == 2 && up == 1 && alive(dir) == 0
+        assert std.sys.Fs.read_text("$dir/args")?.contains("srt://0.0.0.0:9001?mode=listener")
+    }
+}
+
+test "a picture from a camera arrives whole or says why not" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-snap-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let usb = filming.angles.Spec { name: .Some("neck"), kind: .Some("v4l2"), device: .Some("/made/up") }
+        let phone = filming.angles.Spec { name: .Some("wide"), kind: .Some("srt"), port: .Some(9001) }
+        let out = "$dir/pics/neck.jpg"
+        assert filming.recorder.snapshot(stand_in(dir, "printf pic > \"$$f\"")?, usb, out, 1.0)? == "" && std.sys.Fs.read_text(out)? == "pic"
+        std.sys.Fs.remove(out)?
+        assert filming.recorder.snapshot(stand_in(dir, "printf half > \"$$f\"; echo '/made/up: Device or resource busy' >&2; exit 1")?, usb, out, 1.0)? == "busy (recording a Take?)"
+        assert filming.recorder.snapshot(stand_in(dir, "echo 'No such file or directory' >&2; exit 1")?, usb, out, 1.0)? == "not plugged in"
+        assert filming.recorder.snapshot(stand_in(dir, "exec sleep 30")?, usb, out, -1.5)? == "the camera didn't answer"
+        // The phone's relay has nothing, its own port does.
+        assert filming.recorder.snapshot(stand_in(dir, "case \"$$*\" in *udp*) exit 1;; esac; printf pic > \"$$f\"")?, phone, out, 1.0)? == ""
+        assert alive(dir) == 0 && filming.files.names_in("$dir/pics", [".part.jpg"]).is_empty()
     }
 }

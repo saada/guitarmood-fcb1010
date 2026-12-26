@@ -302,7 +302,7 @@ pub fn take_apart(master: filming.measure.Sound, backing: filming.measure.Sound)
 }
 
 /// The guitar over the Backing (dB, none when either is silent), from a scratch folder ffmpeg reads.
-pub fn balance(master: filming.measure.Sound, backing: filming.measure.Sound, work: str) -> (Option<f64>, Lag) needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
+pub fn balance(master: filming.measure.Sound, backing: filming.measure.Sound, work: str) -> (Option<f64>, Lag) needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
     let a = take_apart(master, backing)
     let fit = loudness(a.fit, master.channels, master.rate, work)?
     let rest = loudness(a.rest, master.channels, master.rate, work)?
@@ -311,16 +311,16 @@ pub fn balance(master: filming.measure.Sound, backing: filming.measure.Sound, wo
 }
 
 /// The loudness of a sound, measured by ffmpeg from a scratch file.
-pub fn loudness(x: Vec<f64>, channels: u64, rate: u64, work: str) -> filming.measure.Loudness needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
+pub fn loudness(x: Vec<f64>, channels: u64, rate: u64, work: str) -> filming.measure.Loudness needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
     let raw = "$work/loud.f32"
     let b = std.bytes.Bytes.new()
     for v in x { b.push_u32_le(v.to_f32().to_bits()) }
     std.sys.Fs.write(raw, b.into_vec())?
     let argv: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-f", "f32le", "-ar", "$rate", "-ac", "$channels", "-i", raw.clone(),
         "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"]
-    let r = std.sys.Process.run_status(std.sys.argv_command(argv))?
+    let r = told(argv)?
     std.sys.Fs.remove(raw)?
-    match filming.measure.read_loudness(r.stderr) { .Some(l) => l, .None => fail Unreadable { why: "ebur128 measured nothing" } }
+    match filming.measure.read_loudness(r.err) { .Some(l) => l, .None => fail Unreadable { why: "ebur128 measured nothing" } }
 }
 
 // ---------------------------------------------------------------- files
@@ -366,30 +366,20 @@ pub fn read_probe(told: str) -> Option<Probe> {
     .Some(out)
 }
 
-priv fn run_text(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.argv_command(argv)
-    cmd.stdout = .Capture
-    std.sys.Process.run_status(cmd)?
-}
+/// Runs a command to its end as `filming.child` does. Its output, or what it said went wrong.
+priv fn told(argv: Vec<str>) -> filming.child.Ran needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } { filming.child.run(filming.child.Job { argv: argv.clone() })? }
 
-pub fn probe(path: str) -> Probe needs { std.sys.Process } fails { Unreadable, std.sys.IoError } {
-    match read_probe(run_text(probe_args(path))?.stdout) { .Some(p) => p, .None => fail Unreadable { why: "ffprobe can't read ${std.path.file_name(path) ?? path}" } }
-}
+priv fn said(argv: Vec<str>) -> str needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } { std.text.from_utf8_lossy(told(argv)?.out) }
 
-/// What a command writes to its output, as bytes, through a scratch file.
-priv fn run_bytes(argv: Vec<str>, work: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let raw = "$work/out.raw"
-    let cmd = std.sys.argv_command(argv)
-    cmd.stdout = .File { path: raw.clone() }
-    let r = std.sys.Process.run_status(cmd)?
-    let got = std.sys.Fs.read(raw)?
-    std.sys.Fs.remove(raw)?
-    if r.status == (.Code { code: 0 }) { .Some(got) } else { .None }
+pub fn probe(path: str) -> Probe needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
+    match read_probe(said(probe_args(path))?) { .Some(p) => p, .None => fail Unreadable { why: "ffprobe can't read ${std.path.file_name(path) ?? path}" } }
 }
 
 /// A file's sound, from `start` for `duration`: padded with silence to its whole length.
-pub fn decode(path: str, start: f64, duration: Option<f64>, channels: u64, rate: u64, work: str) -> filming.measure.Sound needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
-    let .Some(raw) = run_bytes(filming.render.decode_args(path, start, duration, channels, rate), work)? else { fail Unreadable { why: "can't decode ${std.path.file_name(path) ?? path}" } }
+pub fn decode(path: str, start: f64, duration: Option<f64>, channels: u64, rate: u64) -> filming.measure.Sound needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
+    let r = told(filming.render.decode_args(path, start, duration, channels, rate))?
+    if !r.good() { fail Unreadable { why: "can't decode ${std.path.file_name(path) ?? path}: ${filming.py.last_chars(r.err.trim(), 200)}" } }
+    let raw = r.out
     let x: Vec<f64> = []
     for i in 0..raw.len() / 4 { x.push(std.f32.from_bits(std.bytes.load_u32_le(raw, 4 * i)).to_f64()) }
     if duration is .Some(d) {
@@ -438,65 +428,15 @@ pub fn read_frames(raw: Vec<u8>, size: u64) -> Scan {
     out
 }
 
-const SIGCONT: i32 = 18
-const SIGSTOP: i32 = 19
-/// How long the work can go on beside a rig that has just started (ns), plus the look itself.
-const LOOK_NS: u64 = 250000000
-
-/// The programs that are the rig.
-pub const RIG: str = "qtractor|rigd"
-
-/// Whether a rig runs now. `programs` is pgrep's pattern of whole names. When pgrep can't say, one does.
-pub fn live(programs: str) -> bool needs { std.sys.Process } {
-    let r = run_text(["pgrep", "-x", programs.clone()]) catch { std.sys.IoError { .. } => return true }
-    r.status != (.Code { code: 1 })
-}
-
-/// What a command writes, read while it runs, and how often it was paused. It doesn't start beside a live rig, and it's
-/// stopped (SIGSTOP) as soon as a look finds one, until the rig is gone.
-pub fn run_paused(argv: Vec<str>, programs: str) -> (Option<Vec<u8>>, u64) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    while live(programs) { std.sys.Clock.sleep(std.time.millis(250)) }
-    let child = std.sys.spawn_io(std.sys.argv_command(argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
-    let pid = child.pid().to_u64()
-    let got = std.bytes.Bytes.new()
-    let pauses: u64 = 0
-    let looked = std.sys.Clock.now()
-    loop {
-        if std.sys.Clock.now() - looked >= LOOK_NS {
-            if live(programs) {
-                pauses += 1
-                // A child that can't be stopped is ended: it never runs on beside the rig.
-                std.sys.Process.kill(pid, SIGSTOP) catch { std.os.Errno { .. } => {
-                    child.abort()
-                    return (.None, pauses)
-                } }
-                while live(programs) { std.sys.Clock.sleep(std.time.millis(250)) }
-                std.sys.Process.kill(pid, SIGCONT) catch { std.os.Errno { .. } => {
-                    child.abort()
-                    return (.None, pauses)
-                } }
-            }
-            looked = std.sys.Clock.now()
-        }
-        match try child.read_stdout_within(mut got, LOOK_NS) {
-            .Ok(n) => if n == 0 { break },
-            .Err(e) => if e.kind != .TimedOut {
-                child.abort()
-                fail e
-            },
-        }
-    }
-    let ended = child.wait()?
-    (if ended == (.Code { code: 0 }) { .Some(got.into_vec()) } else { .None }, pauses)
-}
-
 /// Every frame of a Short, and a picture of each shot, paused while the rig is live.
-pub fn scan(path: str, cuts: Vec<filming.qc.Shown>, shots: str, w: u64, h: u64, programs: str) -> Scan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Unreadable, std.sys.IoError } {
+pub fn scan(path: str, cuts: Vec<filming.qc.Shown>, shots: str, w: u64, h: u64) -> Scan needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
     if !shots.is_empty() {
         std.sys.Fs.make_dir_all(shots)?
         for n in filming.files.names_in(shots, [".jpg"]) { if n.starts_with("shot-") { std.sys.Fs.remove("$shots/$n")? } }
     }
-    let .Some(raw) = run_paused(scan_args(path, cuts, shots, w, h), programs)?.0 else { fail Unreadable { why: "couldn't decode short.mp4" } }
+    let r = told(scan_args(path, cuts, shots, w, h))?
+    if !r.good() { fail Unreadable { why: "couldn't decode short.mp4: ${filming.py.last_chars(r.err.trim(), 200)}" } }
+    let raw = r.out
     let out = read_frames(raw, w * h)
     if !shots.is_empty() { out.shots = filming.files.names_in(shots, [".jpg"]).filter { n => n.starts_with("shot-") } }
     out
@@ -520,11 +460,11 @@ pub fn read_frame_times(told: str, video_start: f64) -> Option<Vec<f64>> {
     .Some(t.map { x => x - first + video_start })
 }
 
-pub fn frame_times(path: str) -> Option<Vec<f64>> needs { std.sys.Process } fails { std.sys.IoError } {
-    let told = run_text(frame_times_args(path))?.stdout
+pub fn frame_times(path: str) -> Option<Vec<f64>> needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } {
+    let times = said(frame_times_args(path))?
     let start = 0.0
-    if read_probe(run_text(probe_args(path))?.stdout) is .Some(p) { if p.video is .Some(v) { start = v.1.start } }
-    read_frame_times(told, start)
+    if read_probe(said(probe_args(path))?) is .Some(p) { if p.video is .Some(v) { start = v.1.start } }
+    read_frame_times(times, start)
 }
 
 // ---------------------------------------------------------------- the thumbnail

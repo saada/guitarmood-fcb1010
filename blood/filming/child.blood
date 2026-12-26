@@ -1,0 +1,166 @@
+/// The video tools as programs of ours: one at a time, never beside a live rig, with progress and a cancel. They end with this
+/// program however it ends, and a file only gets its name once it's whole. (`blood/runner` keeps programs that talk in lines
+/// beside a window; these write files, get paused, and are waited for.)
+namespace filming.child
+
+const SIGINT: i32 = 2
+const SIGCONT: i32 = 18
+const SIGSTOP: i32 = 19
+/// How long the work can go on beside a rig that has just started (ns), plus the look itself.
+const LOOK_NS: u64 = 250000000
+
+/// Whether the rig plays now.
+pub service Rig { fn live() -> bool }
+
+/// Whoever waits for the work: how far it is, and whether to go on (false cancels it).
+pub service Watch { fn on(done: f64, note: str) -> bool }
+
+/// What a heavy command needs.
+pub bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Clock, Rig, Watch }
+
+pub struct Cancelled {}
+
+/// Any Qtractor or rigd by name, as the Python asks. When pgrep can't say, one is live.
+pub layer Pgrep: Rig needs { std.sys.Process } { fn live() -> bool { named("qtractor|rigd") } }
+
+/// Whether a program with one of these whole names (pgrep's pattern) runs.
+pub fn named(programs: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(["pgrep", "-x", programs.clone()])
+    let r = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return true }
+    r.status != (.Code { code: 1 })
+}
+
+pub struct Job {
+    argv: Vec<str>
+    /// The folder it runs in; "" for ours.
+    cwd: str = ""
+    /// ffmpeg's -progress file and the seconds it makes: its share of the whole work goes from `from` to `to`.
+    progress: str = ""
+    seconds: f64 = 0.0
+    from: f64 = 0.0
+    to: f64 = 1.0
+    note: str = ""
+    /// The file it writes and the name that gets once it's done. "" for a command that makes none.
+    part: str = ""
+    made: str = ""
+}
+
+pub struct Ran { out: Vec<u8>, err: str, status: std.sys.Exit, pauses: u64 = 0 }
+
+pub fn Ran.good(r: Ran) -> bool { r.status == (.Code { code: 0 }) }
+
+/// The last thing it said about what went wrong.
+pub fn Ran.why(r: Ran) -> str { if r.err.trim().is_empty() { "no message" } else { filming.py.last_line(r.err.trim()) } }
+
+/// How far ffmpeg's progress file says it is (0 to 1).
+pub fn fraction(told: str, seconds: f64) -> f64 {
+    let done = 0.0
+    for line in told.lines() { if line.starts_with("out_time_us=") { done = std.num.parse_f64(line[12..line.len()]) ?? done } }
+    if seconds > 0.0 { std.f64.min(1.0, std.f64.max(0.0, done / 1000000.0 / seconds)) } else { 0.0 }
+}
+
+/// `argv` ending when we do (`with`: the signal), at the lowest priority.
+priv fn bound(argv: Vec<str>, with: str, quiet: bool) -> std.sys.Command {
+    let all: Vec<str> = ["setpriv", "--pdeathsig", with.clone(), "--"]
+    if quiet { for a in ["nice", "-n", "19"] { all.push(a.clone()) } }
+    for a in argv { all.push(a.clone()) }
+    std.sys.argv_command(all)
+}
+
+priv fn drop_file(path: str) needs { std.sys.Fs } { if !path.is_empty() { std.sys.Fs.remove(path) ?? () } }
+
+/// Waits while the rig is live.
+pub fn wait_for_quiet(done: f64) needs { std.sys.Clock, Rig, Watch } fails { Cancelled } {
+    while Rig.live() {
+        if !Watch.on(done, "paused: the rig is live") { fail Cancelled {} }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+/// Runs a command to its end. Beside a live rig it doesn't start, and it's stopped (SIGSTOP) as soon as a look finds one.
+/// Cancelled or failed, it leaves no program and no file.
+pub fn run(j: Job) -> Ran needs { Machine } fails { Cancelled, std.sys.IoError } {
+    wait_for_quiet(j.from)?
+    drop_file(j.part)
+    drop_file(j.progress)
+    errdefer drop_file(j.part)
+    let r = follow(j)?
+    if !j.part.is_empty() {
+        let size = if r.good() { (std.sys.Fs.stat(j.part) catch { std.sys.IoError { .. } => {
+            return Ran { out: [], err: "it made no file", status: .Unknown, pauses: r.pauses }
+        } }).len } else { 0 }
+        if size == 0 { drop_file(j.part) } else { std.sys.Fs.rename(j.part, j.made)? }
+        if r.good() && size == 0 { return Ran { out: [], err: "it made an empty file", status: .Unknown, pauses: r.pauses } }
+    }
+    r
+}
+
+priv fn follow(j: Job) -> Ran needs { Machine } fails { Cancelled, std.sys.IoError } {
+    let cmd = bound(j.argv, "KILL", true)
+    cmd.cwd = j.cwd.clone()
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true })?
+    let pid = child.pid().to_u64()
+    let got = std.bytes.Bytes.new()
+    let pauses: u64 = 0
+    let looked = std.sys.Clock.now()
+    let done = j.from
+    loop {
+        if std.sys.Clock.now() - looked >= LOOK_NS {
+            if !j.progress.is_empty() { done = j.from + (j.to - j.from) * fraction(std.sys.Fs.read_text(j.progress) ?? "", j.seconds) }
+            let go_on = Watch.on(done, j.note)
+            if go_on && Rig.live() {
+                pauses += 1
+                // One that can't be stopped is ended: it never runs on beside the rig.
+                go_on = signal(pid, SIGSTOP)
+                while go_on && Rig.live() {
+                    go_on = Watch.on(done, "paused: the rig is live")
+                    std.sys.Clock.sleep(std.time.millis(250))
+                }
+                go_on = go_on && signal(pid, SIGCONT)
+            }
+            if !go_on {
+                child.abort()
+                fail Cancelled {}
+            }
+            looked = std.sys.Clock.now()
+        }
+        match try child.read_stdout_within(mut got, LOOK_NS) {
+            .Ok(n) => if n == 0 { break },
+            .Err(e) => if e.kind != .TimedOut {
+                child.abort()
+                fail e
+            },
+        }
+    }
+    let end = child.close()?
+    Ran { out: got.into_vec(), err: end.stderr.clone(), status: end.status, pauses }
+}
+
+/// Whether the signal could be sent.
+priv fn signal(pid: u64, sig: i32) -> bool needs { std.sys.Process } {
+    if pid <= 1 { return false }
+    try {
+        std.sys.Process.kill(pid, sig)?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
+// ---------------------------------------------------------------- a program that runs beside the rig: a camera's recorder
+
+/// Starts one that isn't waited for. It gets a SIGINT, as `end` gives it, if this program dies first.
+pub fn beside(argv: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(bound(argv, "INT", false), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+/// SIGINT lets ffmpeg close its file; after 3 s it's killed. Whether it ended by itself.
+pub fn end(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    if (child.try_wait() ?? .None) is .None {
+        let _ = signal(child.pid().to_u64(), SIGINT)
+        if (child.wait_within(3000000000) ?? .None) is .None {
+            child.abort()
+            return false
+        }
+    }
+    child.abort()
+    true
+}

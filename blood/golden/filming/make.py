@@ -1392,6 +1392,110 @@ def make_short_view():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def md5_of(path, which):
+    return subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", str(path), "-map", f"0:{which}:0", "-f", "md5", "-"], capture_output=True, text=True).stdout.strip()
+
+
+def make_runs():
+    """The real ffmpeg on test patterns and tones, small and short: what the render makes, decoded; and qc's verdicts on
+    good and broken Shorts. One ffmpeg at a time."""
+    from fractions import Fraction  # noqa: F401
+    d = Path(ROOT) / "take"
+    work = d / ".render"
+    ff = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]
+    enc = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p", "-g", "15"]
+    lav = lambda spec: ["-f", "lavfi", "-i", spec]  # noqa: E731
+    wide = [*ff, *lav("testsrc2=s=160x90:r=30:d=3"), *lav("sine=f=440:r=48000:d=3"), *enc, "-c:a", "pcm_s16le", f"{d}/wide.mkv"]
+    neck = [*ff, *lav("testsrc=s=90x160:r=30:d=2.5"), *enc, f"{d}/neck.mkv"]
+    phone = [*ff, *lav("testsrc2=s=160x90:r=30:d=2"), *lav("sine=f=330:r=48000:d=2"), *enc, "-c:a", "aac", "-f", "mpegts", f"{d}/phone.ts"]
+    tone = lambda name, expr, s=3: [*ff, *lav(f"aevalsrc='{expr}|{expr}':s=48000:d={s}"), "-c:a", "pcm_f32le", f"{d}/{name}"]  # noqa: E731
+    master = tone("master.wav", "0.3*sin(2*PI*220*t)")
+    old = render.SIZE, render.vaapi_ok
+    render.SIZE = (108, 192)
+
+    def fresh(make, files=()):
+        shutil.rmtree(ROOT, ignore_errors=True)
+        work.mkdir(parents=True)
+        for m in make:
+            subprocess.run(m, check=False, capture_output=True)
+        for n, text in dict(files).items():
+            (d / n).write_text(text if isinstance(text, str) else json.dumps(text))
+
+    def or_why(f):
+        try:
+            return f()
+        except (render.RenderError, qc.QCError) as e:
+            return str(e)
+    never = lambda: False  # noqa: E731
+    try:
+        spec = {"wide": {"name": "wide", "kind": "v4l2", "crop": "left"}, "neck": {"name": "neck", "kind": "srt", "rotate": 180}}
+        offs = {"wide": 0.0, "neck": 0.25}
+        ass = render.tab_ass([(0.2, 0.5, 6, 3), (0.7, 0.4, 5, 5)], [{"out": 0.0, "src": 0.0, "len": 1.5}], 1.5, "Night", "", loop=False, bar_s=2.0)[0] if False else None
+        encodes = [([(0.0, 0.7, "wide", 0.0), (0.7, 1.5, "neck", 0.7)], 1.5, 0.5, "x264", [wide, neck, master]), ([(0.0, 1.0, "neck", 0.0)], 1.0, 0.1, "x264", [neck, master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [wide])]
+        for shots, dur, t0, kind, make in encodes:
+            fresh(make)
+            angles_ = {n: {"path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for n in spec}
+
+            def go(shots=shots, dur=dur, t0=t0, kind=kind, angles_=angles_):
+                out, used = render._encode(d, {"take_start": t0, "duration": dur}, shots, angles_, d / "master.wav", work, lambda *a: None, never, 0.05, dur, None, "short.mp4", kind)
+                return [used, render.probe(out)["duration"], md5_of(out, "v"), md5_of(out, "a")]
+            case("run.encode", {"make": make, "encode": {"shots": [{"start": a, "end": b, "src": s, "path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for a, b, n, s in shots], "take_start": t0, "duration": dur, "master": str(d / "master.wav"), "work": str(work),
+                                                                                  "out_name": "short.mp4", "kind": kind, "width": 108, "height": 192}}, or_why(go))
+        for expr in ("0.05*sin(2*PI*220*t)+0.02*sin(2*PI*3000*t)", "0.9*sin(2*PI*110*t)*gt(mod(t,0.5),0.4)", "0"):
+            make = [tone("mix.wav", expr)]
+            fresh(make)
+
+            def go():
+                out, i, tp, gain = render._master(render.decode(d / "mix.wav"), work, name="master.wav")  # noqa: B023
+                subprocess.run([*render.NICE, "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(out), "-c:a", "pcm_s24le", str(work / "preview.wav")], check=True)
+                return [i, max(tp, -999.0), round(gain, 6), md5_of(out, "a"), md5_of(work / "preview.wav", "a")]
+            case("run.master", {"make": make, "path": str(d / "mix.wav")}, or_why(go))
+        fresh([phone])
+        out = render._indexed(d / "phone.ts", work)
+        case("run.index", {"make": [phone], "path": str(d / "phone.ts")}, [str(out), render.probe(out)["duration"], md5_of(out, "v")])
+        fresh([wide])
+        args = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", "1.2000", "-i", f"{d}/wide.mkv", "-frames:v", "1", "-vf", render.picture(spec["wide"]), "-q:v", "3", str(work / "thumb.jpg")]
+        subprocess.run(args, check=True)
+        case("run.thumb", {"make": [wide], "args": args}, md5_of(work / "thumb.jpg", "v"))
+        fresh([])
+        made = cues.render(out=Path(ROOT) / "cues")
+        case("run.chimes", {"make": []}, [[n, cues.peak_db(Path(ROOT) / "cues" / f"{n}.flac"), md5_of(Path(ROOT) / "cues" / f"{n}.flac", "a")] for n in made])
+
+        render.SIZE = old[0]
+        # qc on made-up Shorts: 3 s, two cameras (wide to 1.5 s, neck after)
+        good = "testsrc2=s=108x192:r=60:d=3"
+        snd = "aevalsrc='0.215*sin(2*PI*220*t)|0.215*sin(2*PI*220*t)':s=48000:d=3"
+        short = lambda pic, sound=snd, extra=(): [*ff, *lav(pic), *(lav(sound) if sound else []), *enc, "-r", "60", *(["-c:a", "aac", "-b:a", "128k"] if sound else []), *extra, f"{d}/short.mp4"]  # noqa: E731
+        join = lambda *parts: ";".join(f"{p}[p{i}]" for i, p in enumerate(parts)) + ";" + "".join(f"[p{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}"  # noqa: E731
+        pat, still, dark = (lambda s: f"testsrc2=s=108x192:r=60:d={s}"), (lambda s: f"color=gray:s=108x192:r=60:d={s}"), (lambda s: f"color=black:s=108x192:r=60:d={s}")
+        shorts = {"good": short(good), "froze a little": short(join(pat(0.5), still(0.7), pat(1.8))), "froze": short(join(pat(1.6), still(1.2), pat(0.2))), "froze under the limit": short(join(pat(1), still(0.4), pat(1.6))), "froze over the cut": short(join(pat(1.1), still(0.8), pat(1.1))),
+                  "one black frame": short(join(pat(1), dark("0.016667"), pat(2))), "black": short(join(pat(0.3), dark(0.5), pat(1), dark(0.05), pat(1.15))), "all black": short(dark(3)), "nearly black": short("color=0x101010:s=108x192:r=60:d=3"), "30 fps doubled": short("testsrc2=s=108x192:r=30:d=3"),
+                  "no sound": short(good, None), "silent": short(good, "anullsrc=r=48000:cl=stereo:d=3"), "loud": short(good, snd.replace("0.215*", "1.4*")), "landscape": short(good.replace("108x192", "192x108")), "half as long": short(good.replace("d=3", "d=1.5"), snd.replace("d=3", "d=1.5")),
+                  "not a video": ["sh", "-c", f"printf broken > {d}/short.mp4"], "cut short": ["sh", "-c", " ".join(__import__("shlex").quote(a) for a in short(good)) + f"; head -c 60000 {d}/short.mp4 > {d}/x; mv {d}/x {d}/short.mp4"], "turned": ["true"]}
+        cam = lambda keep: [*ff, *lav("testsrc=s=64x36:r=30:d=3.2"), "-vf", f"select='{keep}'", "-fps_mode", "passthrough", *enc, f"{d}/neck.mkv"]  # noqa: E731
+        holes = {"": "1", "one": "not(eq(n,60))", "long": "not(between(n,60,71))", "some": "not(between(n,60,63))", "every tenth": "mod(n,10)"}
+        ids = ("format", "duration", "loudness", "true_peak", "picture")
+        real = {k: getattr(qc, k) for k in ("scan_video",)}
+        runs = [(k, "") for k in shorts if k != "turned"] + [("good", h) for h in holes if h]
+        for which, hole in runs:
+            make = [shorts[which], [*ff, *lav("testsrc=s=64x36:r=30:d=3.2"), *enc, f"{d}/wide.mkv"], cam(holes[hole])]
+            files = {"take.json": {"take": 1, "section": {"name": "N", "cue": 1.0, "first_note": 2.0, "end": 5.0}, "angles": {"wide": "wide.mkv", "neck": "neck.mkv", "extra": None}},
+                     "short.json": {"rendered": "now", "duration": 3.0, "timeline": {"take_start": 0.1}, "cut": {"kind": "plain"}, "cuts": [{"start": 0.0, "end": 1.5, "angle": "wide", "src": 0.0}, {"start": 1.5, "end": 3.0, "angle": "neck", "src": 1.5}],
+                                    "angles": {"wide": {"used": True, "role": "wide", "offset": 0.0, "method": "clock"}, "neck": {"used": True, "role": "fretboard", "offset": 0.05, "method": "clock"}, "extra": {"used": False}}}}
+            fresh(make, files)
+
+            def go():
+                q = qc.check(d, rig_live=never, poll=0.05)
+                return [[c for c in q["checks"] if c["id"] in ids or c["id"].split(":")[0] in ("dropped", "frozen", "black")], q["shots"]]
+            got = or_why(go)
+            print("qc", which, hole, [(c["id"], c["level"]) for c in got[0] if c["level"] != "ok"] if isinstance(got, list) else got, file=sys.stderr)
+            case("run.look", {"make": make, "files": files}, json.loads(json.dumps(got, default=float)))
+        del real, ass
+    finally:
+        render.SIZE, render.vaapi_ok = old
+        shutil.rmtree(ROOT, ignore_errors=True)
+
+
 def make_desk():
     """The TAKES screen: random presses on today's bridge, its files and programs answered from a script."""
     import shutil as sh
@@ -1504,16 +1608,21 @@ def build():
     make_angles()
     subprocess.run = old
     make_render()
-    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube", "make_short_view"):
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube", "make_short_view", "make_runs"):
         if name in globals():
-            if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube"):
+            if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube", "make_runs"):
                 SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
+    if "--run" in sys.argv:  # only the cases that run ffmpeg
+        make_runs()
+        (HERE / "run.jsonl").write_text("\n".join(CASES) + "\n")
+        print(f"run.jsonl: {len(CASES)} cases")
+        sys.exit(0)
     build()
-    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:SPLIT[4]], "film.jsonl": CASES[SPLIT[4]:SPLIT[5]], "youtube.jsonl": CASES[SPLIT[5]:]}
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:SPLIT[4]], "film.jsonl": CASES[SPLIT[4]:SPLIT[5]], "youtube.jsonl": CASES[SPLIT[5]:SPLIT[6]], "run.jsonl": CASES[SPLIT[6]:]}
     if "--check" in sys.argv:
         same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
         print("the cases match the Python" if same else "the cases differ from the Python")
