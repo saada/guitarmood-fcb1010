@@ -4,8 +4,8 @@
 ///     rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT]
 ///            [--wav FOLDER] [--jobs N] [--volume] [--no-cache] [--jobs N] [--load-timeout S]
 ///
-/// Sounds rigsim.py has rendered come from its cache. A new one needs a host for TONE3000, a program that RIGSIM_HOST names
-/// (render.blood says how it's called); without it, rigsim.py renders.
+/// Sounds it has rendered come from its cache. A new one is played by TONE3000's CLAP in `rigd play`, or in the program that RIGSIM_HOST
+/// names (render.blood says how it's called).
 namespace presets.sim
 
 const USAGE: str = "usage: rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT] [--wav FOLDER] [--volume] [--no-cache] [--jobs N] [--load-timeout S]"
@@ -224,7 +224,7 @@ priv fn failed(mut j: pyjson.Json, why: str) -> u64 {
     o
 }
 
-priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
+priv fn run(args: Vec<str>, player: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
     let t0 = std.sys.Clock.now()
     let p = presets.cli.find_places()?
     let counted = args.contains("--count-ids")
@@ -233,6 +233,15 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     let a = asked(plain, p)?
     let cache = if presets.cli.env("RIGSIM_CACHE").is_empty() { "${p.cache()}/sim" } else { presets.cli.env("RIGSIM_CACHE") }
     let heard = guitar(a.di, cache)?
+    // which TONE3000 plays, and so whose sounds the cache holds
+    let host: Vec<str> = []
+    let plugin = "${p.home}/.vst3/TONE3000.vst3/Contents/x86_64-linux/TONE3000.so"
+    if !presets.cli.env("RIGSIM_HOST").is_empty() { host.push(presets.cli.env("RIGSIM_HOST")) }
+    else if !player.is_empty() {
+        host = player.clone()
+        plugin = "${p.home}/.clap/TONE3000.clap"
+        host.push(plugin.clone())
+    }
     let di = heard.x
     let base = presets.cli.state_bytes(p)?
     let works = presets.cli.works(p, counted)?
@@ -299,7 +308,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     if take.to < take.from + 19200 { fail presets.cli.Quit { text: "${heard.name}: too short to measure" } }
     let parts: Vec<u64> = [j.str(word), window, j.num(.I(256)), j.float(-1.0), j.float(0.01)]
     let mode = j.list(parts)
-    let common = shared(mut j, p, mode, di, base, works.tails)?
+    let common = shared(mut j, p, plugin, mode, di, base, works.tails)?
 
     // each preset, and what it was before when that differs: one sound is one render
     let rows: Vec<Row> = []
@@ -339,8 +348,8 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
         results.push(0)
     }
     if !todo.is_empty() {
-        let studio = Studio { host: presets.cli.env("RIGSIM_HOST"), folder: cache.clone(), base, load_timeout: a.load_timeout.clone(), works }
-        if studio.host.is_empty() { fail presets.cli.Quit { text: "${j.text(todo[0].rig, "name")} isn't in the cache, and rendering needs a host for TONE3000 (RIGSIM_HOST): uv run rigsim.py renders it", code: 2 } }
+        let studio = Studio { host, folder: cache.clone(), base, load_timeout: a.load_timeout.clone(), works }
+        if studio.host.is_empty() { fail presets.cli.Quit { text: "${j.text(todo[0].rig, "name")} isn't in the cache, and rendering needs a host for TONE3000: `guitarmood rigsim` has one, or RIGSIM_HOST names it", code: 2 } }
         quiet.refuse("rigsim") catch { quiet.Busy { why } => fail presets.cli.Quit { text: why.clone() } }
         std.sys.Fs.make_dir_all("$cache/results")?
         if !a.wav.is_empty() { std.sys.Fs.make_dir_all(a.wav)? }
@@ -398,11 +407,12 @@ priv fn spreadsheet(j: pyjson.Json, rows: Vec<Row>, volume: bool) -> str {
     out
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } { command(std.os.args()) }
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } { command(std.os.args(), []) }
 
-pub fn command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
+/// `player`: the words that start `rigd play`, before the plugin.
+pub fn command(args: Vec<str>, player: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
     try {
-        run(args)?
+        run(args, player)?
         0
     } catch {
         presets.cli.Quit { text, code } => {

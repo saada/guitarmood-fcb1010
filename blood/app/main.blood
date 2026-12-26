@@ -16,7 +16,7 @@ const USAGE: str = """
     guitarmood coach score DI SECTION SPEED ...        how a pass went
     guitarmood studio songs|add|queue|adopt ...
     guitarmood guitar_match fingerprint|compare ...
-    guitarmood rigsim [PRESET ...]         how loud and bright presets are; a new sound needs RIGSIM_HOST
+    guitarmood rigsim [PRESET ...]         how loud and bright presets are, played by TONE3000 itself without the rig
     guitarmood install|uninstall           the launcher's entry and icon, and Hyprland's rules
     guitarmood covers [missing]            fetches the records' covers that aren't here; missing: only says which
     guitarmood window ...                  the window: today only for trying it out
@@ -69,15 +69,15 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let rest = if args.is_empty() { args.clone() } else { args.slice(1, args.len()) }
     match if args.is_empty() { "" } else { new_name(args[0]) } {
         "rig" => provide { router.alsa.Alsa } { rig(rest) },
-        "tone3000" => presets.cli.command(rest),
+        "tone3000" => presets.cli.command(rest, [own_program(), "rigsim"]),
         "knobs" => {
             let same: Vec<str> = ["knobs"]
             for x in rest { same.push(x.clone()) }
-            presets.cli.command(same)
+            presets.cli.command(same, [])
         }
         "studio" => listen.studio.command(rest, [own_program(), "studio"]),
         "guitar_match" => presets.bench.command(rest),
-        "rigsim" => presets.sim.command(rest),
+        "rigsim" => presets.sim.command(rest, ["${own_program()}-click", "play"]),
         "install" => install_command(rest),
         "uninstall" => uninstall_command(rest),
         "covers" => covers_command(rest),

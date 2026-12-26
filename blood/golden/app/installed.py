@@ -82,7 +82,7 @@ for name, text in {"no Hyprland": None, "rules of their own": "-- mine\no.bind(1
         ok(f"{name}: {step} leaves the same files", files(homes[0]) == files(homes[1]), (files(homes[0]), files(homes[1])))
         if step == "install":
             line = next(x for x in (homes[1] / ENTRY).read_text().splitlines() if x.startswith("Exec="))
-            ok(f"{name}: the launcher starts this program", line == f'Exec=omarchy-launch-or-focus "^guitarmood$" "{OWN} window rig=1 repo={REPO} guard={OWN}-guard"', line)
+            ok(f"{name}: the launcher starts this program", line == f'Exec=omarchy-launch-or-focus "^guitarmood$" "{OWN} window look=forge rig=1 repo={REPO} guard={OWN}-guard"', line)
 
 # the way back to the Python program is today's own entry, word for word
 (BIN / "uv").write_text("#!/bin/sh\n")
@@ -96,6 +96,9 @@ new = (back[1] / ENTRY).read_text()
 r = blood(back[1], "install", "--python")
 ok("back to the Python launcher with one command", r[0] == 0 and (back[1] / ENTRY).read_text() == (back[0] / ENTRY).read_text() and "uv run --project" in (back[1] / ENTRY).read_text(), r)
 ok("and to this one again", blood(back[1], "install")[0] == 0 and (back[1] / ENTRY).read_text() == new)
+plain = new.replace("look=forge", "look=plain")
+(back[1] / ENTRY).write_text(plain)
+ok("a look the owner picked stays", "look=plain" in plain and blood(back[1], "install")[0] == 0 and (back[1] / ENTRY).read_text() == plain)
 
 # what the installed window shows of the board: the same as Python's board.py on the same rigs/
 said = """
@@ -180,7 +183,7 @@ for w in ([], ["bars", "x"], ["score", "x", "y", "1"], ["separate", "x", "y"]):
     r = blood(home, "studio_analysis", *w)
     ok(f"studio_analysis {w} says its four words", r[0] == 2 and r[1].count("\n  studio_analysis ") == 4 and "listen" not in r[1], r)
 
-# tune with no uv anywhere: the sheet is changed, and what didn't run is said
+# tune with no TONE3000 here: the sheet is changed, and what didn't run is said (with one: golden/presets/play.py)
 copy = SCRATCH / "tuned"
 shutil.copytree(REPO / "rigs", copy / "rigs", ignore=shutil.ignore_patterns(".tune-history"))
 sheet = (copy / "rigs/tone.csv").read_text()
@@ -189,11 +192,7 @@ NONE.mkdir()
 bare = env(home) | {"RIG_REPO": str(copy), "PATH": str(NONE)}
 for words, after in ((["@clean", "fatter"], "has the change"), (["--undo"], "is back as it was")):
     r = subprocess.run([OWN, "tone3000", "tune", *words], env=bare, cwd=SCRATCH, capture_output=True, text=True)
-    ok(f"tune {words[0]} without uv says the render didn't run", r.returncode == 0 and r.stdout.count("Not run: the render") == 1 and after in r.stdout and "preset(s) changed" in r.stdout, r)
+    ok(f"tune {words[0]} without TONE3000 says the render didn't finish", r.returncode == 0 and r.stdout.count("Not finished: the render") == 1 and after in r.stdout and "preset(s) changed" in r.stdout, r)
     ok("and the sheet is what it says", ((copy / "rigs/tone.csv").read_text() == sheet) == (words[0] == "--undo"))
-(NONE / "uv").write_text("#!/bin/sh\nexit 3\n")
-(NONE / "uv").chmod(0o755)
-r = subprocess.run([OWN, "tone3000", "tune", "@clean", "fatter"], env=bare, cwd=SCRATCH, capture_output=True, text=True)
-ok("a render that fails is said too", r.returncode == 0 and "Not finished: the render" in r.stdout, r)
 print(f"{checks} checks, {wrong} wrong")
 sys.exit(1 if wrong else 0)

@@ -1358,6 +1358,50 @@ def section(desk):
         c.close()
 
 
+SAVE_PRACTICE, START_RIG = (300, 1369), (129, 173)
+
+
+def rig_off(desk):
+    """Save and practice while the rig is off: the Section is Practice's, its page says why nothing plays, and "Start the rig" there starts it."""
+    c = life.Case("rig-off")
+    plug(c)
+    try:
+        last = library(c)
+        file = next(f for f in c.dir.rglob("shorts/section.json") if f.is_file())
+        file.unlink()
+        fault = c.dir / "faults"
+        fault.mkdir(exist_ok=True)
+        (fault / "rigd-fails").touch()
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x1700")
+        m = Mood(desk, "rig-off", "open=studio", "look=forge", case=c, made_up=False)
+        ok("the rig didn't start", m.until("rig error", 25), m.at())
+        time.sleep(2)
+        click = lambda x, y: desk.click(x, round(y * 700 / 1700))
+        click(400, 153)  # the banner's Hide
+        time.sleep(0.4)
+        click(800, 560)  # the Section's row
+        time.sleep(1)
+        desk.picture("rig-off-studio")
+        click(*SAVE_PRACTICE)
+        c.wait("Save and practice makes it Practice's Section with the rig off", file.exists, 5)
+        ok("and opens the practice stage", m.until("at learn stage |", 3), m.at())
+        time.sleep(1.5)
+        desk.picture("rig-off-stage")
+        seen = len(c.log())
+        click(*START_RIG)
+        ok("Start the rig starts it", m.until("rig live", 25), m.at())
+        ok("the host was started once more", c.log()[seen:].count("systemd-run --user") == 1, c.log()[seen:])
+        time.sleep(1.5)
+        desk.picture("rig-off-started")
+        m.p.poll() is None and m.p.terminate()
+        c.gone(15)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x700")
+        c.close()
+
+
 LIVE = ["", "learn", "learn-stage", "plan", "metronome", "studio", "notes", "section", "film", "takes", "pipeline", "cameras", "gig", "games", "tone", "gear", "vibe",
         "guitars", "fcb", "search", "pitch", "setlist", "drops", "phone", "keys", "band", "history", "doctor", "setup"]
 
@@ -1914,6 +1958,7 @@ def main():
             connect(desk)
             repair(desk)
             section(desk)
+            rig_off(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")

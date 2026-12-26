@@ -15,6 +15,7 @@ GOLDEN="
 live_levels|live_levels.golden.main|golden/live_levels/cases.json
 applogic|applogic.golden.main|golden/applogic
 pedal|pedal.golden.main|pedal/golden/cases.json
+pedal|sh:pedal/golden/board_csv.sh|@
 pedal|pedal.golden_files.main|pedal/golden/files.json @
 pedal|pedal.golden_session.main|pedal/golden/session.json
 pedal|pedal.golden_rig.main|pedal/golden/rig.json @
@@ -145,6 +146,7 @@ for p in $names; do
         [ "$of" = "$p" ] || continue
         found=1
         last=$(tail -n 1 "$T/$id.out" 2>/dev/null | cut -c 1-110)
+        [ -n "$last" ] || last="$entry said nothing: exit $(cat "$T/$id.code" 2>/dev/null) (124: its time ran out)"
         [ "$kind" = tests ] && last="tests: $(grep -oE '(passed|failed)=[0-9]+' <<<"$last" | tr '\n' ' ')"
         if [ "$(cat "$T/$id.code" 2>/dev/null)" != 0 ]; then
             failed=1

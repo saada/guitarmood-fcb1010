@@ -8528,6 +8528,18 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Counted by hand.** Two of the 7 passed 8 s and ended just before the check would have killed them, which stopped the check. They have no time in the CSV.
 - **Not measured.** The owner's stop itself: nobody had its stacks, so that this was its cause is likely, not proven. A real interface, the real unit, and why a core was short there.
 
+## D152 — Two checks of check-all that failed once and passed when run again: a wait for somebody else's made-up rig, and late cycles
+
+- **Question.** In one full `check-all`, filming's comparison failed without a word and the audio check failed on all three tries. By themselves both passed. Ours, or the checks'?
+- **Method.** Each in a loop, 20 runs, beside busy loops or beside a made-up `rigd run` (a sleeping program with that name, in a scratch home). Filming takes 2 s, so 10 s was its limit. `check-flakes-d152.csv`.
+- **Filming: the check.** Its ffmpeg runs pause while a rig plays, and it took other checks' made-up rigs for the owner's. It waited, silent, until `check-all`'s 100 s ran out. Beside busy loops 0 of 20 failed,
+  beside a made-up rig 20 of 20, with no output each time. That a made-up rig was up during the first failure is likely, not proven.
+- **Fix.** A rig whose HOME is no user's of this computer isn't waited for: 0 of 20. Beside one in the owner's home the check ends at once and says why, and `check-all` names an exit code when a check said nothing.
+- **Audio: the check's timing.** At nice 19 beside 12 busy loops, 6 of 13 failed. Four had late cycles during the takes (1 to 6), and the 7 that passed had none: the source's sound never came, so the recording was
+  short of it. Two said "not connected": `jack_activate` returns before the other client has heard of the ports.
+- **Fix.** The check tries for 3 s to connect. It makes its own first late cycles, because libjack keeps the first one to itself, and runs again only after a late cycle in the takes. Wrong samples without one fail at once.
+- **Not measured.** The audio check after its fix: the loop was stopped at 13 runs because it slowed other checks.
+
 ## D153 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
 
 - **Question.** D150 left one gap: GuitarMood killed before `setpriv` has run. Does its recorder stay, and can that be closed?

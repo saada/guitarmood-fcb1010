@@ -36,6 +36,8 @@ pub enum Ask {
     Wait { on: bool }
     /// A rendered Short's preview in Takes (`TakesMsg.See`). `ask` opens the question before an upload over it; nothing here uploads.
     Short { dir: str, ask: bool }
+    /// The rig is off, and practice needs it.
+    StartRig
     /// "Done for today", from here or from the pedal.
     Done
     StopNow

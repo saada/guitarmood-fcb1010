@@ -24,7 +24,9 @@ the same way every time and nobody clicks.
   None of it plays until `qtractor_rig.py host blood` or `router blood`, `guitarmood install` from the Blood build, or
   `RIGD_DSP_LIB` or `RIGD_FX_LIB` in the user's systemd environment says so. Look before you say which one plays.
 - The FCB layout lives in `rig.py`'s tables and changes often, so read it fresh each time from
-  `uv run rig.py show` and the README practice guide.
+  `uv run rig.py show` and the README practice guide. The Blood app reads the same board from
+  `rigs/board.csv`, so after an edit of `rig.py`'s tables run `python3 blood/pedal/golden/board_csv.py`
+  and commit both (`--check` compares them). Blood needs no build after a preset or layout change.
 - Layout changes never need a flash. The pedal holds the universal address map for good, and
   `fcb_router.py` maps addresses to `rig.py`'s layout live (README "FCB1010 side"). Never ask
   the owner to flash for a layout change, and never `rig.py send --legacy`.
