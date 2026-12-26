@@ -300,7 +300,7 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
     wait(rig.keeper)
     let input: Vec<f32> = Vec.filled(LEAD_IN, 0.0)
     for x in di { input.push(x) }
-    let out = std.bytes.Bytes.with_capacity(8 * input.len())
+    let out: Vec<f32> = Vec.filled(2 * input.len(), 0.0)
     let fl: Vec<f32> = Vec.filled(BLOCK, 0.0)
     let fr: Vec<f32> = Vec.filled(BLOCK, 0.0)
     let l: Vec<f32> = Vec.filled(BLOCK, 0.0)
@@ -340,8 +340,8 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
         for p in rig.keeper.plugins { p.play_audio_thread(false) }
         mode.main()
         for k in 0..n {
-            out.push_u32_le(std.f32.to_bits(sl[k]))
-            out.push_u32_le(std.f32.to_bits(sr[k]))
+            out[2 * (at + k)] = sl[k]
+            out[2 * (at + k) + 1] = sr[k]
         }
         rig.keeper.idle()
         if loads && how.settle { wait(rig.keeper) }
@@ -349,7 +349,9 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
     }
     rig.close()
     mode.close()
-    out
+    let bytes = std.bytes.Bytes.with_capacity(4 * out.len())
+    for x in out { bytes.push_u32_le(std.f32.to_bits(x)) }
+    bytes
 }
 
 /// 1.5 s for the plugins to finish loading.
