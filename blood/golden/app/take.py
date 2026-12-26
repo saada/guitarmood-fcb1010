@@ -429,11 +429,12 @@ def ticks(mine):
 
 
 def taps():
-    late([("alone1", 0, 0), ("taps1", 1, 0), ("both1", 1, 1), ("both2", 1, 1), ("taps2", 1, 0), ("alone2", 0, 0)])
+    """As the owner has it: the taps run since the rig came up, and a Take begins beside them. Both beginnings are inside the look."""
+    late([("alone1", 0, 0), ("taps1", 1, 0), ("take1", 0, 1), ("both1", 1, 1), ("take2", 0, 1), ("both2", 1, 1), ("taps2", 1, 0)], True)
 
 
-def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0, 1))):
-    """Each run is (its name, with the taps, with a Take)."""
+def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0, 1)), inside=False):
+    """Each run is (its name, with the taps, with a Take). `inside`: the Take begins two seconds into the look, and not before it."""
     sys.path.insert(0, "/repo/blood/rigd/check")
     import quiet
     global END
@@ -447,12 +448,25 @@ def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0,
     rig.start()
     time.sleep(6)  # the amps load their presets
 
-    def look(name, listen):
+    def when(d):
+        """The cycles that weren't done in time, in seconds from the look's start. The profiler can list one twice."""
+        every = quiet.cycles(d / "profile")
+        bad = {max((c["finish"] for c in clients), default=0): clock["nsec"] for clock, clients in every
+               if len(clients) != quiet.CLIENTS or any(c["status"] != "finished" or c["finish"] > clock["next_nsec"] for c in clients)}
+        return [round((t - every[0][0]["nsec"]) / 1e9, 2) for t in bad.values()]
+
+    def look(name, listen, start=None):
         d = Path("/t") / name
         d.mkdir()
         # two seconds in, so that their wiring is counted too
         mine = []
-        threading.Timer(2, lambda: mine.extend(ears(listen, d))).start()
+        if start and listen:
+            mine.extend(ears(True, d))
+            time.sleep(2)
+        elif listen:
+            threading.Timer(2, lambda: mine.extend(ears(True, d))).start()
+        if start:
+            threading.Timer(2, start).start()
         stat = Path(f"/proc/{rig.p.pid}/stat")
         (d / "stat-from").write_text(stat.read_text())
         a = time.time()
@@ -475,7 +489,7 @@ def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0,
             m["ears"] = spent / (time.time() - a - 2)
             ok(f"{name}: both taps heard their side for 15 s or more, louder than -40 dBFS", len(heard) == 2 and all(len(h) > 300 and float(np.median(h)) > -40 for h in heard),
                str([(len(h), round(float(np.median(h)), 1) if h else None) for h in heard]))
-        print(f"      {name}: {m['cycles']} cycles, {m['late']} late, worst client {max(m['worst'].values()):.2f} ms, 99 % of the cycles done in {m['slow']:.2f} of 10.67 ms, rigd takes {m['cpu']:.0f} % of a core, load {os.getloadavg()[0]:.1f}", flush=True)
+        print(f"      {name}: {m['cycles']} cycles, {m['late']} late, worst client {max(m['worst'].values()):.2f} ms, 99 % of the cycles done in {m['slow']:.2f} of 10.67 ms, rigd takes {m['cpu']:.0f} % of a core, load {os.getloadavg()[0]:.1f}" + (f", late at {when(d)} s" if m["late"] else ""), flush=True)
         return m
 
     got = {}
@@ -483,9 +497,14 @@ def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0,
         if not takes_one:
             got[name] = look(name, listen)
             continue
-        one = One()
-        one.rolls()
-        got[name] = look(name, listen)
+        if inside:
+            ones = []
+            got[name] = look(name, listen, lambda: ones.append(One()))
+            one = ones[0]
+        else:
+            one = One()
+            one.rolls()
+            got[name] = look(name, listen)
         still = state().get("recording")
         until(lambda: one.state() == "pending", 15)
         ok("the Take recorded all the while", still is True and one.state() == "pending" and one.why() == "", str(one.lines[-1:]))

@@ -8441,3 +8441,17 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
   owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
 - **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
+
+## D147 — The doctor's two taps make no cycle late, alone or beside a Take
+
+- **Question.** GuitarMood in Blood listens to the guitar and to the rig all the while (`app/silence.blood`). Does that cost the rig a cycle, also while a Take is recorded?
+- **Said before it ran.** With three amps at 512: 0 late cycles, no client over 7 ms, under 0.5 ms more in the slowest hundredth than the rig alone, the cycle stays at 512, and both taps
+  take under 2 % of a core.
+- **Method.** `blood/golden/app/take.sh ... taps CONFIG_FOLDER`: D146's box, an audio server of its own without devices, the Blood rigd, and the real `guitarmood doctor tap in|out`, each
+  with its `pw-record`. 20 s a run, 1,873 cycles.
+- **Result** (d147/taps.csv). **The first bench missed the limit**: one cycle was late in one of its two runs with a Take. It was 32 ms into the look, as the Take's player joined, and the
+  taps only began 2 s in. The order was also the wrong way round: on the owner's rig the taps run first. In the owner's order, with both beginnings counted: 0 late in all seven runs, no
+  client over 3.3 ms, at most 1.2 % of a core for the taps, and no more time in the slowest hundredth than alone (2.87 to 3.45 ms against 3.46).
+- **Conclusion.** The taps stay on. A Take's beginning can cost a cycle now and then: 1 of 6 beginnings here, and one in D146, where the made-up interface's second clock was held to be the
+  reason. This one had one clock, so that isn't all of it. It comes before the host records.
+- **Not measured.** A real interface, the desktop's session manager, a load over 3, the Rust rigd.
