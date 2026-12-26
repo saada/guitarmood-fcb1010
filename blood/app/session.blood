@@ -1,0 +1,207 @@
+/// `rig session`: everything the rig starts from, made from rigs/ by one program. The presets, each instance's state, the
+/// tails, Qtractor's session and rigd's config: what tone3000.py's `build`, qtractor_rig.py's `build` and rig-host/export.py make.
+///
+/// It writes to a folder of its own and refuses the live ones.
+namespace app
+
+/// The audio devices (tone3000.py AUDIO) and the router's port (fcb_router.py).
+const GUITAR_CLIENT: str = "Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line"
+const OUTPUT: str = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"
+const HICUT_HZ: f64 = 7000.0
+
+pub struct Broken { what: str }
+
+struct Paths {
+    /// TONE3000's own settings file, for the state it was closed with.
+    settings: str
+    /// The folder of saved guitars.
+    guitars: str
+    /// Where the presets, the states and the configs go.
+    out: str
+    /// The session folder the files name: where they'll be used from.
+    dir: str
+}
+
+priv fn some_text(j: presets.Json, v: u64, key: str) -> Option<str> { if j.truthy(v, key) { .Some(j.text(v, key)) } else { .None } }
+
+/// The saved state inside TONE3000's settings file.
+priv fn saved_state(path: str) -> presets.Node needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, presets.BadPreset, Broken } {
+    let text = std.sys.Fs.read_text(path)?
+    let key = "name=\"filterState\" val=\""
+    let .Some(at) = (try text.find(key)).ok() else { fail Broken { what: "$path has no saved TONE3000 state: run the standalone once" } }
+    let rest = text[at + key.len()..].clone()
+    let end = rest.find("\"") ?? rest.len()
+    presets.load_t3kb(presets.juce_b64decode(rest[0..end].clone())?)?
+}
+
+/// The guitar in use, its voice resolved.
+priv fn active_guitar(p: presets.cli.Places, saved: str) -> pedal.Guitar needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Broken, pedal.BadBands } {
+    let f = pedal.Folders { shipped: "${p.rigs}/guitars", saved: saved.clone(), history: "" }
+    let id = pedal.active_id(f) catch {
+        pedal.Refused { what } => fail Broken { what }
+        _ => ?
+    }
+    let .Some(g) = pedal.get_guitar(f, id) else { fail Broken { what: "no guitar $id" } }
+    pedal.resolve(std.json.decode<pedal.Guitar>(g.dumps(0))?)?
+}
+
+/// The first preset of a scene: an instance starts on it.
+priv fn first_of(j: presets.Json, rigs: Vec<u64>, scene: str) -> Option<u64> {
+    for r in rigs { if j.text(r, "scene") == scene { return .Some(r) } }
+    .None
+}
+
+priv fn hicut(j: presets.Json, rig: Option<u64>) -> f64 {
+    let .Some(r) = rig else { return HICUT_HZ }
+    let .Some(daw) = j.get(r, "daw") else { return HICUT_HZ }
+    j.number(daw, "hicut_hz", .F(HICUT_HZ)).f()
+}
+
+priv fn param_values(j: presets.Json, o: u64) -> Vec<pedal.Param> {
+    let out: Vec<pedal.Param> = []
+    let keys = j.keys(o)
+    let vals = j.kids(o)
+    for i in 0..keys.len() { out.push(pedal.Param { id: keys[i].clone(), value: j.n(vals[i]).f() }) }
+    out
+}
+
+/// Where the cache keeps a capture. It's fetched first if it isn't there.
+priv fn capture_path(p: presets.cli.Places, j: presets.Json, spec: u64) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+    let c = presets.cli.capture(p, j, spec)?
+    let r = presets.Json.new()
+    let root = r.parse(c.record)?
+    let m = presets.cli.model_in(r, root, c.model)?
+    let parts = r.text(m, "model_url").split("/")
+    "${p.cache()}/${if r.truthy(m, "storage_name") { r.text(m, "storage_name") } else { parts[parts.len() - 1].clone() }}"
+}
+
+/// The catalog files behind the effects' reverbs.
+priv fn ir_files(p: presets.cli.Places, j: presets.Json, rigs: Vec<u64>) -> Vec<pedal.IrFile>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+    let out: Vec<pedal.IrFile> = []
+    for r in rigs {
+        let .Some(fx) = j.get(r, "fx") else { continue }
+        let scenes: Vec<u64> = [fx]
+        if j.get(fx, "lead") is .Some(lead) { scenes.push(lead) }
+        for s in scenes {
+            let .Some(reverb) = j.get(s, "reverb") else { continue }
+            let .Some(ir) = j.get(reverb, "ir") else { continue }
+            if !j.is_obj(ir) || !j.truthy(ir, "tone_id") || j.truthy(ir, "file") { continue }
+            let path = capture_path(p, j, ir)?
+            out.push(pedal.IrFile { tone_id: j.number(ir, "tone_id", .I(0)).f().to_u64(), model_id: j.number(ir, "model_id", .I(0)).f().to_u64(), path })
+        }
+    }
+    out
+}
+
+priv fn write_session(p: presets.cli.Places, to: Paths) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, presets.BadPreset, presets.cli.Quit, pedal.BadBands, pedal.BadState, pedal.TooManyTails, Broken } {
+    let j = presets.Json.new()
+    let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
+    let w = presets.cli.works(p, true)?
+    let trees: Vec<presets.Node> = []
+    let tail_rigs: Vec<pedal.TailRig> = []
+    std.sys.Fs.make_dir_all("${to.out}/Presets")?
+    std.sys.Fs.make_dir_all("${to.out}/rigd")?
+    for r in rigs {
+        let b = presets.cli.made(mut j, r, p, w)?
+        std.sys.Fs.write_atomic("${to.out}/Presets/${presets.preset_id(j.text(r, "name"))}.t3kpreset", presets.dump_preset(b.root))?
+        let stages: Vec<pedal.Stage> = []
+        for s in b.stages { stages.push(pedal.Stage { mix: s.mix, irs: [s.left.clone(), s.right.clone()], labels: s.labels.clone() }) }
+        tail_rigs.push(pedal.TailRig { pc: presets.pc_of(j, r).to_u64(), scene: some_text(j, r, "scene"), instance: some_text(j, r, "instance"), stages })
+        trees.push(b.root.clone())
+    }
+    let tails = pedal.build_tails(tail_rigs, "${to.dir}/tails")?
+    std.sys.Fs.make_dir_all("${to.out}/tails")?
+    for t in tails { for c in t.convolvers { std.sys.Fs.write("${to.out}/tails/${c.key}.wav", c.wav)? } }
+    std.sys.Fs.write_atomic("${to.out}/tails/tails.json", std.bytes.of_str(pedal.tails_json(tails)))?
+
+    let saved = saved_state(to.settings)?
+    let packed: Vec<str> = []
+    for scene in ["heavy", "clean", "harmony"] {
+        let start: Option<pedal.StartPreset> = .None
+        let tuned: Vec<pedal.Param> = []
+        if first_of(j, rigs, scene) is .Some(r) {
+            let tree = presets.Node.new("")
+            for i in 0..rigs.len() { if rigs[i] == r { tree = trees[i].clone() } }
+            start = .Some(pedal.StartPreset { id: presets.preset_id(j.text(r, "name")), name: j.text(r, "name"), tree })
+            let values = presets.preset_params(mut j, r)
+            tuned = param_values(j, values)
+        }
+        let globals: Vec<pedal.Param> = [pedal.Param { id: "outputLevel", value: 0.75 }, pedal.Param { id: "gateEnabled", value: 1.0 }, pedal.Param { id: "gateThreshold", value: -60.0 }]
+        let raw = presets.dump_t3kb(pedal.tone3000_state(saved, scene == "heavy", start, tuned, globals)?)
+        std.sys.Fs.write_atomic("${to.out}/rigd/$scene.t3kb", raw)?
+        packed.push(pedal.qcompress(raw))
+    }
+
+    let by_channel: Vec<Vec<pedal.Tail>> = [[], [], []]
+    for t in tails {
+        for c in t.convolvers { by_channel[t.channel].push(pedal.Tail { file: c.file.clone(), mix: c.mix, label: c.labels[0].clone(), enabled: c.enabled }) }
+    }
+    let clean_chorus = false
+    for r in rigs { if j.text(r, "scene") == "clean" && j.has(r, "chorus") { clean_chorus = true } }
+    let guitar_in = pedal.GraphPort { client: GUITAR_CLIENT.clone(), port: "capture_MONO" }
+    let input = pedal.SessionInput {
+        dir: to.dir.clone(), tone3000: "${p.home}/.clap/TONE3000.clap", guitar_in: guitar_in.clone(), output: OUTPUT.clone()
+        fcb: pedal.GraphPort { client: "FCB Router", port: "to rig" }
+        guitar: active_guitar(p, to.guitars)?
+        states: pedal.States { heavy: .Some(packed[0].clone()), clean: .Some(packed[1].clone()), harmony: .Some(packed[2].clone()) }
+        heavy_hicut: hicut(j, first_of(j, rigs, "heavy")), clean_hicut: hicut(j, first_of(j, rigs, "clean")), clean_chorus_on: clean_chorus
+        tails: by_channel
+    }
+    std.sys.Fs.write_atomic("${to.out}/rig.qtr", std.bytes.of_str(pedal.session_xml(input)?))?
+    let whole: Vec<pedal.Json> = []
+    for r in rigs { whole.push(pedal.Json.parse(j.dumps(r, presets.Style {}))?) }
+    let config = pedal.rigd_config(pedal.RigdInput {
+        session: input, out: "${to.dir}/rigd", guitar_ports: [guitar_in], home: p.home.clone(), ir_files: ir_files(p, j, rigs)?
+        downshift: if w.downshifts { "rigd" } else { "tone3000" }
+    }, whole)?
+    std.sys.Fs.write_atomic("${to.out}/rigd/config.json", std.bytes.of_str(config))?
+    std.sys.Stdio.write_out("${rigs.len()} presets, ${tails.len()} instances with tails, a session and rigd's config in ${to.out}\n")?
+}
+
+/// session --settings FILE --guitars DIR --dir DIR --out DIR
+pub fn session(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let to = Paths { settings: "", guitars: "", out: "", dir: "" }
+    let i: u64 = 0
+    while i + 1 < args.len() {
+        match args[i] {
+            "--settings" => { to.settings = args[i + 1].clone() }
+            "--guitars" => { to.guitars = args[i + 1].clone() }
+            "--dir" => { to.dir = args[i + 1].clone() }
+            "--out" => { to.out = args[i + 1].clone() }
+            _ => {}
+        }
+        i += 2
+    }
+    let said = ""
+    try {
+        if to.settings.is_empty() || to.guitars.is_empty() || to.dir.is_empty() || to.out.is_empty() {
+            fail Broken { what: "rig session --settings FILE --guitars DIR --dir DIR --out DIR" }
+        }
+        let p = presets.cli.find_places()?
+        std.sys.Fs.make_dir_all(to.out)?
+        let out = std.sys.Fs.resolve(to.out)?
+        for live in ["${p.home}/.config/TONE3000", "${p.home}/Music/fcb-rig"] {
+            let real = std.sys.Fs.resolve(live) catch { std.sys.IoError { .. } => live.clone() }
+            if out == real || out.starts_with("$real/") { fail Broken { what: "--out $out: refused, that's a live folder" } }
+        }
+        to.out = out
+        write_session(p, to)?
+    } catch {
+        std.sys.IoError { path, kind } => { said = "$path: $kind" }
+        std.Malformed { at } => { said = "a file that can't be read, at byte $at" }
+        std.Overflow { .. } => { said = "a number that's too large" }
+        std.json.Bad { .. } => { said = "a file that isn't JSON" }
+        presets.BadPreset { at, why } => { said = "TONE3000's settings: $why, at byte $at" }
+        presets.cli.Quit { text, .. } => { said = text.clone() }
+        pedal.BadBands { found } => { said = "eq_db needs 6 bands, got $found" }
+        pedal.BadState { why } => { said = "TONE3000's state: $why" }
+        pedal.TooManyTails { says } => { said = says.clone() }
+        Broken { what } => { said = what.clone() }
+    }
+    if said.is_empty() { return 0 }
+    std.sys.Stdio.eprintln(said)
+    1
+}

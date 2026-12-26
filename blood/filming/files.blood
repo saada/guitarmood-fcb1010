@@ -15,6 +15,22 @@ pub fn read_json(path: str) -> Option<filming.py.Val> needs { std.sys.Fs } {
     filming.py.parse(told)
 }
 
+/// A file that isn't what this rig writes: `why` names it.
+pub struct Broken { why: str }
+
+/// A JSON file that must hold an object, or what's wrong with it, by name.
+pub fn read_object(path: str) -> filming.py.Val needs { std.sys.Fs } fails { Broken } {
+    let told = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail Broken { why: "$path: can't be read" },
+        std.Malformed { .. } => fail Broken { why: "$path: not text" },
+    }
+    match filming.py.parse(told) {
+        .Some(.Obj(ps)) => .Obj(ps.clone()),
+        .Some(_) => fail Broken { why: "$path: not a JSON object" },
+        .None => fail Broken { why: "$path: not JSON" },
+    }
+}
+
 /// The files in a folder with these endings, by name; none when there's no folder.
 pub fn names_in(dir: str, endings: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
@@ -93,7 +109,7 @@ priv fn save(path: str, ps: Vec<filming.py.Pair>) needs { std.sys.Fs } fails { s
     std.sys.Fs.write_atomic(path, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
 }
 
-priv fn one_space(name: str) -> str {
+pub fn one_space(name: str) -> str {
     let words: Vec<str> = []
     for w in name.replace("\t", " ").replace("\n", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
     std.text.join(words, " ")

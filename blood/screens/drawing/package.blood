@@ -1,0 +1,2 @@
+/// Every number a screen draws with, as pure functions: no `ui`, no files, no clock.
+Package { name: "drawing" }

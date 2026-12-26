@@ -1,0 +1,50 @@
+/// GuitarMood in Blood. The command line of the tools it holds, the loop (work.blood) and the window's screens on it
+/// (screen.blood). The window itself isn't opened yet: `shot` draws it to a picture.
+namespace app
+
+const USAGE: str = """
+    guitarmood rig show|verify REPO        the pedalboard, and its SysEx checks
+    guitarmood rig layout                  what every switch sends, for the FCB router
+    guitarmood rig session ...             presets, session and rigd's config from rigs/, into a folder of its own
+    guitarmood tone3000 check|build|docs|csv|map|tune ...
+    guitarmood knobs STEM [knob=value ...]
+    guitarmood tabs tracks|import|align|show ...
+    guitarmood router [run|table|volume] ...
+    guitarmood shot OUT.png ...            a picture of the window, without opening one
+    """
+
+priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
+    if args.len() < 3 && !args.is_empty() && args[0] == "layout" || args.contains("--tails") || args.contains("--guitars") { return layout(args) }
+    pedal.cli.command(args) catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        std.Malformed { .. } | std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("a file that can't be read")
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let rest = if args.is_empty() { args.clone() } else { args.slice(1, args.len()) }
+    match if args.is_empty() { "" } else { args[0].clone() } {
+        "rig" => rig(rest),
+        "tone3000" => presets.cli.command(rest),
+        "knobs" => presets.cli.command(args),
+        "tabs" => tabs.cli.command(rest),
+        "router" => provide { std.tasks.PoolTasks, router.alsa.Alsa } { router.app.from_args(rest) },
+        "shot" => provide { std.tasks.PoolTasks, ui.WindowHost } { shot(rest) },
+        "help" | "--help" | "-h" => {
+            std.sys.Stdio.write_out(USAGE) ?? ()
+            0
+        }
+        _ => {
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        }
+    }
+}

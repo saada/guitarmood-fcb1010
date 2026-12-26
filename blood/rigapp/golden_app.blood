@@ -1,0 +1,267 @@
+/// Runs golden/rigapp/{board,calibrate,engine}.json through the port and prints every mismatch. All of it must be equal.
+///
+///     cd blood && blood run rigapp.golden_app.main -- golden/rigapp
+namespace rigapp.golden_app
+
+@derive(Copy)
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if ok { return }
+    t.wrong += 1
+    if t.wrong <= 12 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+@derive(std.Json)
+struct SongRow { bank: u64, @std.Json(rename: "switch") sw: u64, pc: u8, name: str }
+
+@derive(std.Json)
+struct BankCase { number: u64, title: str, name: str, tagline: str, switches: Vec<rigapp.board.Switch> }
+
+@derive(std.Json)
+struct PlayingCase { bank: u64, pc: u64, boost: bool, switches: Vec<rigapp.board.Switch> }
+
+@derive(std.Json)
+struct BlockCase { pc: u64, drive: bool, on: Option<bool>, label: str }
+
+@derive(std.Json)
+struct DetailCase { name: str, reference: str, says: str }
+
+@derive(std.Json)
+struct KeyCase { song: std.json.Value, says: str }
+
+@derive(std.Json)
+struct RecordRow { preset: str, artist: str, album: str, year: str, cover: str }
+
+@derive(std.Json)
+struct MessageCase { bank: u64, sw: u64, pc: Option<u64>, says: str }
+
+fn said(m: pedal.Msg) -> str {
+    match m {
+        .Pc { ch, program } => "pc,$ch,$program",
+        .Cc { ch, cc, value } => "cc,$ch,$cc,$value",
+        .Fx(job) => "fx,${job.name()}",
+    }
+}
+
+@derive(std.Json)
+struct BoardCases {
+    scene_banks: Vec<u64>, after: Vec<pedal.AfterPc>, csv: str, records: Vec<RecordRow>, messages: Vec<MessageCase>, index: Vec<rigapp.board.Found>
+    songs: Vec<SongRow>, infos: Vec<pedal.RigInfo>, rigs: Vec<std.json.Value>, titles: Vec<str>, names: std.json.Value
+    banks: Vec<BankCase>, playing: Vec<PlayingCase>, blocks: Vec<BlockCase>, details: Vec<DetailCase>, keys: Vec<KeyCase>
+}
+
+fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.parse(std.json.encode(v))? }
+
+fn row(xs: Vec<rigapp.board.Switch>) -> str { std.text.join(["${s.sw} ${s.kind} ${s.key} ${s.label} (${s.detail})" for s in xs], "; ") }
+
+fn run_board(c: BoardCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong } {
+    let songs: Vec<pedal.Song> = [pedal.Song { bank: s.bank, switch: s.sw, pc: s.pc, name: s.name.clone() } for s in c.songs]
+    let rigs: Vec<pedal.Json> = []
+    for r in c.rigs { rigs.push(json_of(r)?) }
+    let b = rigapp.board.Board.new(pedal.Board.new(move songs, c.infos, c.scene_banks)?, move rigs, c.titles, json_of(c.names)?)
+    check(mut t, b.banks.len() == c.banks.len(), "banks")?
+    for i in 0..b.banks.len() {
+        let w = c.banks[i].clone()
+        check(mut t, b.banks[i].number == w.number && b.banks[i].title == w.title && b.banks[i].name == w.name && b.banks[i].tagline == w.tagline, "bank $i: its names")?
+        check(mut t, b.banks[i].switches == w.switches, "bank $i: ${row(b.banks[i].switches)} not ${row(w.switches)}")?
+    }
+    let rows = b.layout.layout(c.after)
+    for m in c.messages {
+        let got = std.text.join([said(x) for x in b.messages(rows, m.bank, m.sw, m.pc)], " ")
+        check(mut t, got == m.says, "bank ${m.bank} SW${m.sw} sends '$got' not '${m.says}'")?
+    }
+    let records: Vec<rigapp.board.Record> = [rigapp.board.Record { preset: r.preset.clone(), artist: r.artist.clone(), album: r.album.clone(), year: r.year.clone(), cover: r.cover.clone() } for r in c.records]
+    let index = b.index(records, b.layout.recipes(c.csv)?)
+    check(mut t, index.len() == c.index.len(), "search: ${index.len()} not ${c.index.len()}")?
+    for i in 0..std.num.min(index.len(), c.index.len()) { check(mut t, index[i] == c.index[i], "search $i: ${std.json.encode(index[i])} not ${std.json.encode(c.index[i])}")? }
+    for p in c.playing {
+        let got = b.switches(p.bank, p.pc, p.boost)?
+        check(mut t, got == p.switches, "bank ${p.bank}, song ${p.pc}: ${row(got)} not ${row(p.switches)}")?
+    }
+    for x in c.blocks {
+        let got = b.block(x.pc, x.drive)
+        check(mut t, got.0 == x.on && got.1 == x.label, "block of ${x.pc}: ${got.1} not ${x.label}")?
+    }
+    for d in c.details {
+        let got = rigapp.board.song_detail(d.name, d.reference)
+        check(mut t, got == d.says, "detail of '${d.reference}': '$got' not '${d.says}'")?
+    }
+    for k in c.keys {
+        let got = rigapp.board.key_name(json_of(k.song)?)
+        check(mut t, got == k.says, "key: '$got' not '${k.says}'")?
+    }
+}
+
+@derive(std.Json)
+struct Block { n: u64, pattern: Vec<f64>, dt: f64 }
+
+@derive(std.Json)
+struct ListenCase { target: f64, longest: f64, blocks: Vec<Block>, notes: Vec<str>, says: Vec<std.json.Value> }
+
+@derive(std.Json)
+struct ApplyCase { result: std.json.Value, mode: str, name: str, guitar: std.json.Value }
+
+@derive(std.Json)
+struct GateCase { result: std.json.Value, guitar: Option<std.json.Value>, says: str }
+
+@derive(std.Json)
+struct CalibrateCases { runs: Vec<ListenCase>, guitar: std.json.Value, taken: Vec<str>, applies: Vec<ApplyCase>, gates: Vec<GateCase> }
+
+/// The same members whatever their order, numbers by value.
+fn same(a: pedal.Json, b: pedal.Json) -> bool {
+    if a is .Number(_) && b is .Number(_) { return a.as_f64() == b.as_f64() }
+    if a is .Object(xs) && b is .Object(ys) {
+        if xs.len() != ys.len() { return false }
+        for m in xs { if !b.has(m.key) || !same(m.value, b.at(m.key)) { return false } }
+        return true
+    }
+    a == b
+}
+
+fn run_calibrate(c: CalibrateCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    for k in 0..c.runs.len() {
+        let r = c.runs[k].clone()
+        let l = rigapp.calibrate.Listening { target: r.target, longest: r.longest }
+        let says: Vec<pedal.Json> = []
+        let now = 0.0
+        let samples = 0u64
+        let read = 0u64
+        for b in r.blocks {
+            now += b.dt
+            samples += b.n
+            let x: Vec<f64> = [b.pattern[i % b.pattern.len()] for i in 0..b.n]
+            let level = rigapp.calibrate.loudness(x)
+            let note: Option<str> = .None
+            // The Python reads a note once it has 2,048 samples behind it.
+            if l.wants_note(level) && read < r.notes.len() {
+                note = .Some(r.notes[read].clone())
+                read += 1
+            }
+            let heard = l.hear(level, b.n, now, note)
+            if heard.report is .Some(report) { says.push(report.clone()) }
+            if heard.enough { break }
+        }
+        if l.last() is .Some(report) { says.push(report.clone()) }
+        check(mut t, says.len() == r.says.len() && read == r.notes.len(), "listening $k: ${says.len()} reports, not ${r.says.len()}")?
+        for i in 0..std.num.min(says.len(), r.says.len()) {
+            let want = json_of(r.says[i])?
+            check(mut t, same(says[i], want), "listening $k, report $i: ${says[i].dumps(0)} not ${want.dumps(0)}")?
+        }
+    }
+    let guitar = json_of(c.guitar)?
+    for a in c.applies {
+        let got = rigapp.calibrate.with_match(guitar, json_of(a.result)?, a.mode, a.name, c.taken)
+        let want = json_of(a.guitar)?
+        check(mut t, same(got, want), "calibration: ${got.dumps(0)} not ${want.dumps(0)}")?
+    }
+    for g in c.gates {
+        let says = ""
+        let measured = json_of(g.result)?
+        let got: pedal.Json = rigapp.calibrate.with_gate(guitar, measured) catch { rigapp.calibrate.Unusable { why } => {
+            says = why.clone()
+            .Null
+        } }
+        let want: pedal.Json = if g.guitar is .Some(w) { json_of(w)? } else { .Null }
+        check(mut t, says == g.says && same(got, want), "gate: ${got.dumps(0)}")?
+    }
+}
+
+@derive(std.Json)
+struct RouteStep { address: Option<Vec<u64>>, events: Vec<Vec<str>>, out: Vec<Vec<str>>, says: Vec<Vec<u64>>, wake: bool }
+
+@derive(std.Json)
+struct RouteCase { steps: Vec<RouteStep>, left: Vec<Vec<str>> }
+
+@derive(std.Json)
+struct ActCase {
+    kind: str, events: Vec<Vec<str>>, echo: f64, scale: str, on: bool, guitar: str
+    display_only: bool, port: bool, runs: bool, log: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+struct SendCase { whammy: bool, events: Vec<Vec<str>>, left: Vec<Vec<str>>, arm: bool }
+
+@derive(std.Json)
+struct EngineCases { routes: Vec<RouteCase>, guitars: Vec<std.json.Value>, acts: Vec<ActCase>, sends: Vec<SendCase> }
+
+fn event(w: Vec<str>) -> rigapp.engine.Event fails { std.Malformed, std.Overflow } {
+    match w[0] {
+        "whammy" => .Whammy(w[1].clone()),
+        "volume" => .Volume(w[1].clone()),
+        "pc" => .Program { ch: std.num.parse_u64(w[1])?, number: std.num.parse_u64(w[2])? },
+        "pb" => .Bend { ch: std.num.parse_u64(w[1])?, value: std.num.parse_u64(w[2])? },
+        "c14" => .Fine { ch: std.num.parse_u64(w[1])?, cc: std.num.parse_u64(w[2])?, value: std.num.parse_u64(w[3])? },
+        _ => .Control { ch: std.num.parse_u64(w[1])?, cc: std.num.parse_u64(w[2])?, value: std.num.parse_u64(w[3])? },
+    }
+}
+
+fn events(ws: Vec<Vec<str>>) -> Vec<rigapp.engine.Event> fails { std.Malformed, std.Overflow } {
+    let out: Vec<rigapp.engine.Event> = []
+    for w in ws { out.push(event(w)?) }
+    out
+}
+
+fn guitar_named(guitars: Vec<std.json.Value>, id: str) -> pedal.Guitar fails { std.json.Bad } {
+    for v in guitars {
+        let g = json_of(v)?
+        if g.at("id").is_text(id) {
+            let plain = pedal.Json.Object([])
+            let keep: Vec<str> = ["id", "name", "voice", "voices", "match", "setting", "gate", "exp_a", "aliases"]
+            for m in g.members() { if keep.contains(m.key) { plain.set(m.key, m.value.clone()) } }
+            return std.json.decode<pedal.Guitar>(plain.dumps(0))?
+        }
+    }
+    pedal.Guitar { id: id.clone(), voice: .None, match_: .None, setting: .None, gate: .None, calibration: .None, exp_a: .None }
+}
+
+fn run_engine(c: EngineCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.Malformed, std.Overflow, pedal.BadBands } {
+    for k in 0..c.routes.len() {
+        let p = rigapp.engine.Pedals {}
+        for i in 0..c.routes[k].steps.len() {
+            let s = c.routes[k].steps[i].clone()
+            let address: Option<(u64, u64)> = if s.address is .Some(a) { .Some((a[0], a[1])) } else { .None }
+            let got = p.route(address, events(s.events)?)
+            check(mut t, got.0 == events(s.out)? && got.1 == s.wake, "route $k, step $i")?
+        }
+        check(mut t, p.take() == events(c.routes[k].left)?, "route $k: what's left")?
+    }
+    for i in 0..c.acts.len() {
+        let a = c.acts[i].clone()
+        let request: rigapp.engine.Request = match a.kind {
+            "preview" => .Preview(events(a.events)?),
+            "send" => .Send(events(a.events)?),
+            "song" => .Song { echo_ms: a.echo, scale: a.scale.clone() },
+            "tuner" => .Tuner(a.on),
+            "retune" => .Retune(-1),
+            "knob" => .Knob("k"),
+            _ => .Guitar(guitar_named(c.guitars, a.guitar)?),
+        }
+        let log: Vec<Vec<str>> = []
+        for e in rigapp.engine.act(request, rigapp.engine.Rig { display_only: a.display_only, has_port: a.port, runs: a.runs })? {
+            log.push(match e {
+                .Midi(bytes) => ["midi", std.enc.hex_str(bytes).upper()],
+                .PitchFailed(why) => ["pitch", why.clone()],
+                .KnobFailed { knob, why } => ["knob", knob.clone(), why.clone()],
+                .Retune(st) => ["retune", "$st"],
+                .TurnKnob(knob) => ["turn", knob.clone()],
+            })
+        }
+        check(mut t, log == a.log, "request $i (${a.kind})")?
+    }
+    for i in 0..c.sends.len() {
+        let got = rigapp.engine.without_wah(events(c.sends[i].events)?, c.sends[i].whammy)
+        check(mut t, got.0 == events(c.sends[i].left)? && got.1 == c.sends[i].arm, "send $i")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands } {
+    let dir = std.os.args()[0].clone()
+    let t = Tally {}
+    for c in std.json.decode<Vec<BoardCases>>(std.sys.Fs.read_text("$dir/board.json")?)? { run_board(c, mut t)? }
+    run_calibrate(std.json.decode<CalibrateCases>(std.sys.Fs.read_text("$dir/calibrate.json")?)?, mut t)?
+    run_engine(std.json.decode<EngineCases>(std.sys.Fs.read_text("$dir/engine.json")?)?, mut t)?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

@@ -338,7 +338,7 @@ priv fn whammy_stage(g: Guitar) -> Plugin {
     Plugin {
         label: "Whammy", uri: LV2_WHAMMY.clone(), active: plays_whammy(g)
         ports: [port(2, "Pitch", "0.0"), port(3, "Step", "0"), port(4, "Buffer", "0"), port(5, "Tonality", "20000.0"), port(6, "Mix", "100.0"), port(8, "Splice search", "1")]
-        controls: [Control { kind: "PITCHBEND", number: 0, port: .Some(2), mode: .Hook }, Control { number: CC_ACTIVE.to_u64(), port: .None, mode: .Latch }]
+        controls: [Control { kind: "PITCHBEND", number: 0, port: .Some(2), mode: .Hook }, Control { number: router.CC_ACTIVE, port: .None, mode: .Latch }]
     }
 }
 

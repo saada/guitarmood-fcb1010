@@ -1,0 +1,59 @@
+/// Clicks and keys on the pages, without a window.
+namespace screens.pages
+
+priv const T: drawing.Skin = .Forge
+priv fn look() -> drawing.Theme { drawing.Theme.new(T, 1200.0, 700.0) }
+
+test "a slider and a toggle answer the keyboard" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(512, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let was = s.level
+    let body = ui.key("root").child("page").child("body").child("inputs")
+    w.input_with(mut s, .Focus { id: body.child("level").child("knob") }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    w.input_with(mut s, .Key { key: .Left }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.level == was - 5.0 && w.focus_visible()
+    w.input_with(mut s, .Key { key: .End }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.level == 100.0
+    w.input_with(mut s, .Activate { id: body.child("count").child("switch").child("press") }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert !s.on
+}
+
+test "Escape closes the question first, then the page" {
+    let s = Controls { asking: true }
+    let w = ui.Scene.open<ControlsMsg>(512, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Key { key: .Escape }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert !s.asking && !s.closed
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Key { key: .Escape }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.closed
+}
+
+test "Undo asks for the newest, and nothing while it's busy" {
+    let s = made_history()
+    let w = ui.Scene.open<HistoryMsg>(512, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.asked == "undo last"
+    s.asked = ""
+    s.busy = "Undoing"
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    w.input_with(mut s, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+    assert s.asked == ""
+}
+
+test "Setup opens on the first step to do, and Skip goes on to the next" {
+    let s = made_start(false)
+    assert s.steps[s.at].id == "pedal" && s.count() == (7, 10)
+    s.update(.Skip)
+    assert s.steps[2].skipped && s.at == 3 && s.asked == "skip pedal true" && next_step(s.steps) == 4
+    s.update(.Go { i: 99 })
+    assert s.at == s.steps.len() - 1
+}
+
+test "minutes read as words" { assert minutes(0.4) == "0 min" && minutes(89.0) == "89 min" && minutes(90.0) == "1.5 h" && minutes(1284.0) == "21.4 h" && minutes(120.0) == "2 h" }

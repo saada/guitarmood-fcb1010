@@ -1,0 +1,76 @@
+/// Draws the highway to files or times it, always without a window.
+///
+///     highway DEMO.json shot OUT.png AT [STYLE]
+///     highway DEMO.json time FRAMES FROM [STYLE]
+///
+/// STYLE is `today` (unless said) or `forge`; with `-still`, reduced motion; `forge-dark` is the forge without its glows. `time` walks the song at 120 frames a second and draws every frame from nothing: update, draw, layout,
+/// encode, submit, and wait for the GPU to finish.
+namespace screens.highway
+
+priv const W: f64 = 1200.0
+priv const H: f64 = 700.0
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
+
+priv fn draw_as(style: str, s: State, mut v: ui.View<Msg>) { if style.starts_with("forge") { draw_forge(s, mut v, style != "forge-dark") } else { draw_today(s, mut v) } }
+
+/// One frame. -> the time to draw and lay it out, before the GPU gets it.
+priv fn frame(mut w: ui.Scene<Msg>, mut sh: ui.Window, s: State, style: str) -> u64 needs { ui.WindowHost, std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    w.invalidate()
+    let kind = w.step_host_with(s, mut sh) { s, mut v => draw_as(style, s, mut v) }
+    let drawn = std.sys.Clock.now() - t0
+    let _ = sh.present(mut w, kind, false)
+    drawn
+}
+
+priv fn ms(ns: u64) -> str {
+    let us = ns / 1000
+    "${us / 1000}.${(us % 1000) / 100}${(us % 100) / 10}"
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let args = std.os.args()
+    let a = if args.len() > 0 && args[0].ends_with(".json") { 0 } else { 1 }
+    let demo = std.json.Value.parse(std.sys.Fs.read_text(args[a])?)?
+    let style = if args.len() > a + 4 { args[a + 4].clone() } else { "today" }
+    let at = std.num.parse_f64(args[a + 3])?
+    let view = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
+    let played = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
+    let s = State.new(view, played, W, H)
+    s.still = style.ends_with("-still")
+    s.skin = if style.starts_with("forge") { .Forge } else { .Plain }
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(W.to_f32(), H.to_f32(), "highway", .Dark, .Headless { scale: .Scale1x })
+        if !sh.is_open() {
+            say("no renderer")?
+            return 2
+        }
+        defer sh.close()
+        if !kit.fonts(mut sh) { say("JetBrainsMono Nerd Font isn't installed")? }
+        s.lights = kit.Lights.new(mut sh, s.theme().c)
+        let w = ui.Scene.new<Msg>(W.to_f32(), H.to_f32())
+        if args[a + 1] == "shot" {
+            s.update(.SongAt { t: at })
+            for _ in 0..3 { let _ = frame(mut w, mut sh, s, style) }
+            say(if sh.screenshot(args[a + 2]) { "saved ${args[a + 2]}" } else { "couldn't save ${args[a + 2]}" })?
+            return 0
+        }
+        let n = std.num.parse_u64(args[a + 2])?
+        let took: Vec<u64> = []
+        let drew: Vec<u64> = []
+        for i in 0..n + 30 {  // the first 30 fill the glyph and buffer caches
+            let t0 = std.sys.Clock.now()
+            s.update(.SongAt { t: at + i.to_f64() / 120.0 })
+            let d = frame(mut w, mut sh, s, style)
+            if i >= 30 {
+                took.push(std.sys.Clock.now() - t0)
+                drew.push(d)
+            }
+        }
+        took.sort()
+        drew.sort()
+        say("${took.len()} frames, $style: median ${ms(took[n / 2])} ms, p99 ${ms(took[n * 99 / 100])} ms, worst ${ms(took[n - 1])} ms; drawing alone: median ${ms(drew[n / 2])} ms, p99 ${ms(drew[n * 99 / 100])} ms")?
+    }
+    0
+}

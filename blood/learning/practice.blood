@@ -4,7 +4,7 @@ namespace learning.practice
 
 const LEVEL_LUFS: f64 = -16.0
 const PEAK_CEILING_DB: f64 = -1.0
-const COUNT_IN: u64 = 4
+pub const COUNT_IN: u64 = 4
 
 pub struct NotATime { text: str }
 pub struct NoSuchBars { first: i64, last: i64, bars: u64 }

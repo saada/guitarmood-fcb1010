@@ -1,0 +1,124 @@
+/// The render's files, made: the mastered sound, the Angles' seekable copies, the encode, the thumbnail, and the cues. The
+/// commands are `filming.render`'s; running, pausing and cleaning up is `filming.child`'s.
+namespace filming.make
+
+pub struct Failed { why: str }
+
+/// What a render of one cut needs beside its `Encode`.
+pub struct Mastered { path: str, lufs: f64, peak: f64, gain: f64 }
+
+/// Runs a command that must work; `what` starts the message when it doesn't.
+priv fn must(j: filming.child.Job, what: str) needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let r = filming.child.run(j)?
+    if !r.good() { fail Failed { why: "$what: ${r.why()}" } }
+}
+
+/// `path` as the scratch file beside it: "a/short.mp4" is written as "a/.part-short.mp4".
+priv fn part_of(path: str) -> str { "${std.path.parent(path) ?? "."}/.part-${std.path.file_name(path) ?? path}" }
+
+/// A command whose last word is the file it writes: it's written beside, and named when it's whole.
+priv fn into(argv: Vec<str>, made: str) -> filming.child.Job {
+    let all = argv.slice(0, argv.len() - 1).clone()
+    all.push(part_of(made))
+    filming.child.Job { argv: all, part: part_of(made), made: made.clone() }
+}
+
+pub fn write_sound(path: str, x: filming.measure.Sound) needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let raw = "$path.f32"
+    let b = std.bytes.Bytes.new()
+    for v in x.x { b.push_u32_le(v.to_f32().to_bits()) }
+    std.sys.Fs.write(raw, b.into_vec())?
+    defer std.sys.Fs.remove(raw) ?? ()
+    let argv = filming.measure.wav_args(path, x.rate, x.channels).map { a => if a == "-" { raw.clone() } else { a.clone() } }
+    must(into(argv, path), "couldn't write the sound")?
+}
+
+pub fn loudness_of(path: str) -> filming.measure.Loudness needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let r = filming.child.run(filming.child.Job { argv: filming.measure.loudness_args(path) })?
+    match filming.measure.read_loudness(r.err) { .Some(l) => l, .None => fail Failed { why: "ebur128 measured nothing" } }
+}
+
+/// Gain to -14 LUFS and a limiter at four times the rate, corrected for what the limiter took, three tries at most.
+pub fn master(mix: filming.measure.Sound, work: str, name: str) -> Mastered needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let src = "$work/mix-$name"
+    write_sound(src, mix)?
+    let first = loudness_of(src)?
+    if first.lufs < -1e300 { fail Failed { why: "the mix is silent" } }
+    let out = Mastered { path: "$work/$name", lufs: 0.0, peak: 0.0, gain: -14.0 - first.lufs }
+    for _ in 0..3u64 {
+        let argv: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", src.clone(), "-af", filming.render.master_chain(out.gain, mix.rate), "-c:a", "pcm_f32le", out.path.clone()]
+        must(into(argv, out.path), "the mastering failed")?
+        let l = loudness_of(out.path)?
+        out.lufs = l.lufs
+        out.peak = l.peak
+        if (l.lufs + 14.0).abs() <= 0.15 { break }
+        out.gain += -14.0 - l.lufs
+    }
+    out
+}
+
+/// preview.wav: the master in 24 bits.
+pub fn preview(from: str, wav: str) needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    must(into(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", from.clone(), "-c:a", "pcm_s24le", wav.clone()], wav), "couldn't write the preview")?
+}
+
+/// An Angle's stream copy, which seeks to the frame.
+pub fn index(path: str, work: str) -> str needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let out = "$work/${filming.files.stem(std.path.file_name(path) ?? path)}.mkv"
+    must(into(filming.render.index_args(path, out), out), "couldn't read ${std.path.file_name(path) ?? path}")?
+    out
+}
+
+priv fn code_of(s: std.sys.Exit) -> i64 { match s { .Code { code } => code.to_i64(), .Signal { number } => 0 - number.to_i64(), .Unknown => -1 } }
+
+/// Encodes a cut into the scratch folder, from the Take's folder `dir`. An encode the GPU can't do is done again without it.
+/// -> the file, and the encoder that made it.
+pub fn encode(dir: str, e: filming.render.Encode) -> (str, str) needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let kinds: Vec<str> = if e.kind == "vaapi" { ["vaapi", "x264"] } else { [e.kind.clone()] }
+    let why = ""
+    for k in kinds {
+        let now = filming.render.Encode { ..e.clone() }
+        now.kind = k.clone()
+        let j = into(filming.render.encode_args(now), "${e.work}/${e.out_name}")
+        j.cwd = dir.clone()
+        j.progress = "${e.work}/progress.txt"
+        j.seconds = e.duration
+        j.from = 0.3
+        j.to = 0.95
+        j.note = "encoding"
+        let r = filming.child.run(j)?
+        if r.good() { return ("${e.work}/${e.out_name}", k.clone()) }
+        why = "(${code_of(r.status)}): ${if r.err.trim().is_empty() { "" } else { r.why() }}"
+    }
+    fail Failed { why: "the encode failed $why" }
+}
+
+pub fn thumbnail(t: filming.media.Thumb, out: str) needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } { must(into(t.args, out), "no thumbnail")? }
+
+/// The loudest sample of a sound file (dB), as volumedetect rounds it.
+pub fn peak_db(path: str) -> f64 needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let r = filming.child.run(filming.child.Job { argv: ["ffmpeg", "-hide_banner", "-i", path.clone(), "-af", "volumedetect", "-f", "null", "-"] })?
+    let peak: Option<f64> = .None
+    for line in r.err.lines() {
+        let at = line.find("max_volume: ") ?? line.len()
+        if at == line.len() { continue }
+        let tail = line[at + 12..line.len()].trim().clone()
+        let told = tail[0..tail.find(" ") ?? tail.len()].clone()
+        peak = try { std.num.parse_f64(told)? }.ok()
+    }
+    match peak { .Some(x) => x, .None => fail Failed { why: "volumedetect said no peak" } }
+}
+
+/// Every chime as a FLAC in `out`. The spoken cues need a voice this laptop makes apart.
+pub fn chimes(out: str, work: str) -> Vec<str> needs { filming.child.Machine } fails { Failed, filming.child.Cancelled, std.sys.IoError } {
+    let made: Vec<str> = []
+    std.sys.Fs.make_dir_all(out)?
+    for c in filming.cues.chimes() {
+        let raw = "$work/${c.name}.wav"
+        must(into(filming.cues.chime_args(c, raw), raw), "couldn't make ${c.name}")?
+        let to = "$out/${c.name}.flac"
+        must(into(filming.cues.flac_args(raw, to, peak_db(raw)?), to), "couldn't make ${c.name}")?
+        made.push(c.name.clone())
+    }
+    made
+}

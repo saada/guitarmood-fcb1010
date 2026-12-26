@@ -21,3 +21,14 @@ byte for byte. Its output holds the owner's captures, so it stays in the scratch
 
 `cli.py SCRATCH PROGRAM CACHE PACKS` runs the command line (`presets.cli`) and the old programs side by side in two scratch repos:
 their words, exit codes and files, builds at three TUNINGs with rigd playing a downshift, writes cut off halfway, and times.
+
+`web.py SCRATCH PROGRAM` does the same for the catalog, the downloads and the sign-in, against a server on this machine with
+made-up tokens, and looks for those tokens in every process's command line and environment while curl runs.
+
+`bench.py SCRATCH GOLDEN MATCH [WAV ...]` compares the measuring code (`presets.bench`) with rigsim.py, guitar_match.py and quiet.py
+on made-up audio and the DI WAVs. Rounded results must be equal; samples and unrounded dB may differ by 1e-9.
+
+`sim.py SCRATCH PROGRAM CACHE PACKS` runs rigsim.py and the port (`presets.sim`) on the same commands, with a made-up plugin whose sound
+depends on every byte of its state: words, results and their names in the cache must be equal, so each finds the other's renders. TONE3000
+itself never runs. The port has no host for it: `presets/sim/render.blood` says what a host program is given and gives back. Left in
+rigsim.py: the VST3 wrapping of the state, the made-up riff for a machine without a DI, several renders at once, and the cache of blocks.

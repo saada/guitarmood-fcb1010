@@ -1,0 +1,24 @@
+/// What GuitarMood does to a song's tab and its corrections from its window, for golden/tabs/check_cli.py:
+///
+///     tabs.golden.main -- song nudge SONG_ID SECONDS
+///     tabs.golden.main -- song remove SONG_ID
+///     tabs.golden.main -- song checked SONG_ID BAR_START
+namespace tabs.golden
+
+pub fn run_song(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if args.len() == 3 && args[0] == "nudge" {
+        let _ = tabs.nudge(args[1], std.num.parse_f64(args[2])?)?
+        return 0
+    }
+    if args.len() == 2 && args[0] == "remove" {
+        tabs.remove(args[1])?
+        return 0
+    }
+    if args.len() == 3 && args[0] == "checked" {
+        let c = tabs.corrections(args[1]) catch { _ => return 1 }
+        tabs.set_verified(mut c, std.num.parse_f64(args[2])?, true)
+        tabs.save_corrections(args[1], c)?
+        return 0
+    }
+    2
+}

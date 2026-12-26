@@ -1,0 +1,236 @@
+/// HighwayView.qml's layout: the rows, the lanes, and where each gem, tail, bracket and box goes.
+namespace drawing
+
+@derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+/// How a note was played. The words and shapes say it as well as the color.
+@derive(Copy, Eq)
+pub enum Mark { Open, Hit, Early, Late, Wrong, Miss }
+
+pub fn Mark.from_name(s: str) -> Mark {
+    match s { "hit" => .Hit, "early" => .Early, "late" => .Late, "wrong" => .Wrong, "miss" => .Miss, _ => .Open }
+}
+pub fn Mark.color(m: Mark) -> Rgba {
+    match m { .Hit => rgb(0x009E73), .Early => rgb(0x56B4E9), .Late => rgb(0xE69F00), .Wrong => rgb(0xCC79A7), .Miss => rgb(0xD55E00), .Open => rgb(0).alpha(0.0) }
+}
+/// The same as big words on the dark stage.
+pub fn Mark.word_color(m: Mark) -> Rgba {
+    match m { .Hit => rgb(0x2BD9A0), .Early => rgb(0x56B4E9), .Late => rgb(0xE69F00), .Wrong => rgb(0xE28FC0), .Miss => rgb(0xFF7A1A), .Open => rgb(0xc0caf5) }
+}
+
+@derive(Copy)
+pub struct Gem { t: f64, d: f64, s: i64, f: i64, req: bool, rep: bool, room: f64, tech: bool }
+
+/// What the layout needs to know about the song.
+@derive(Copy)
+pub struct Song { from: f64, strings: i64 = 7, bar_s: f64, dense: f64 = 1.0, name_len: i64 = 1 }
+
+@derive(Copy)
+pub struct Room {
+    ui: Tokens
+    song: Song
+    /// The heads-up row, the ribbon's and the bar numbers' height.
+    hud_h: f64, ribbon_h: f64
+    chips_y: f64
+    road: Rect
+    lanes: Rect
+    tools_y: f64
+    lane_h: f64, gem_h: f64, name_px: f64, names_w: f64, hit_x: f64
+    /// Bars from the line to the right edge, and pixels a second.
+    bars: f64, pps: f64, ahead: f64, behind: f64
+    gem_w: f64, gem_tall: f64
+}
+
+priv fn mid(xs: Vec<f64>, count: u64) -> f64 {
+    let d: Vec<f64> = []
+    for i in 0..count { d.push(xs[i + 1] - xs[i]) }
+    d.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    d[d.len() / 2]
+}
+
+/// A bar's length in seconds: the middle one of the first 64.
+pub fn bar_seconds(bars: Vec<f64>, beats: Vec<f64>) -> f64 {
+    let s = if bars.len() > 1 { mid(bars, std.num.min(bars.len() - 1, 64)) } else if beats.len() > 1 { 4.0 * mid(beats, std.num.min(beats.len() - 1, 64)) } else { 2.0 }
+    clamp(s, 0.6, 8.0)
+}
+
+/// `zoom`: bars wanted, 0 to pick here.
+pub fn Room.new(w: f64, h: f64, song: Song, zoom: f64) -> Room {
+    let ui = Tokens.new(w, h)
+    let gap = max(2.0, ui.gap_xs / 2.0)
+    let hud_h = round(max(ui.touch, min(ui.stage * 1.15, h * 0.17)))
+    let ribbon_h = round(max(ui.caption + ui.gap_s, min(ui.label * 2.1, h * 0.06)))
+    let chips = h >= ui.dp(260.0)
+    let tools = h >= ui.dp(400.0) && w >= ui.dp(620.0)
+    let top = if chips { hud_h + gap + ribbon_h + gap } else { hud_h + gap }
+    let tools_y = h - ui.touch
+    let bottom = if tools { tools_y - ui.gap_xs } else { h }
+    let lanes = Rect { x: 0.0, y: top + ribbon_h, w: w, h: bottom - top - 2.0 * ribbon_h }
+    let lane_h = max(12.0, lanes.h / song.strings.to_f64())
+    let gem_h = max(round(lane_h * 0.8), (MIN_FONT * 1.45).ceil())
+    let name_px = max(MIN_FONT, min(round(lane_h * 0.5), ui.stage * 0.6)).floor()
+    let names_w = round(max(max(ui.label * 1.6, lane_h * 0.55), song.name_len.to_f64() * name_px * 0.62 + ui.gap_s + ui.gap_xs + 2.0))
+    let hit_x = round(names_w + max(gem_h * 1.2, (w - names_w) * 0.16))
+    let road_w = max(1.0, w - hit_x)
+    let dense = max(0.05, song.dense)
+    let auto = if dense * road_w / (2.0 * song.bar_s) >= gem_h * 0.5 { 2.0 } else { 1.0 }
+    let bars = if zoom > 0.0 { zoom } else { auto }
+    let pps = road_w / (bars * song.bar_s)
+    let gem_w = max(round(ui.label * 1.7), min(gem_h * 1.12, dense * pps * 0.92))
+    Room {
+        ui: ui, song: song, hud_h: hud_h, ribbon_h: ribbon_h, chips_y: hud_h + gap, road: Rect { x: 0.0, y: top, w: w, h: bottom - top }, lanes: lanes,
+        tools_y: tools_y, lane_h: lane_h, gem_h: gem_h, name_px: name_px, names_w: names_w, hit_x: hit_x, bars: bars, pps: pps,
+        ahead: road_w / pps, behind: hit_x / pps, gem_w: gem_w, gem_tall: min(gem_h, max(gem_w * 1.5, (MIN_FONT * 1.45).ceil())),
+    }
+}
+
+/// From the lanes' top to the middle of string `s`.
+pub fn Room.lane_y(r: Room, s: i64) -> f64 { r.lane_h * (s.to_f64() - 0.5) }
+/// Where the song time `t` is, in the window.
+pub fn Room.x(r: Room, t: f64, now: f64) -> f64 { r.hit_x + (t - now) * r.pps }
+/// A string's line, thin to thick.
+pub fn Room.gauge(r: Room, s: i64) -> f64 {
+    let g = match s { 1 => 1.0, 2 => 1.2, 3 => 1.6, 4 => 2.0, 5 => 2.6, 6 => 3.2, 7 => 3.8, _ => 4.4 }
+    max(1.0, round(g * r.ui.scale))
+}
+
+/// One gem, about its own point: the string's middle at its time.
+@derive(Copy)
+pub struct GemShape {
+    w: f64, h: f64, radius: f64, alpha: f64
+    dot: bool, solid: bool, next: bool
+    fill: Rgba, line: f64, edge: Rgba, ink: Rgba
+    /// The number's size; none is drawn on a dot.
+    px: f64
+    tail_w: f64, tail_h: f64, tail: Rgba
+    /// The late or early tick: its left edge, 0 wide when there's none.
+    tick_x: f64, tick_w: f64, tick_h: f64
+    /// The technique's badge height, 0 when there's none.
+    tech_h: f64
+}
+
+priv fn digits(f: i64) -> f64 { if f >= 10 { 2.0 } else { 1.0 } }
+
+/// The biggest number that fits a gem.
+pub fn fret_px(count: f64, w: f64, h: f64) -> f64 { max(MIN_FONT, min(h * 0.74, (w - max(2.0, h * 0.12)) / (0.62 * count)).floor()) }
+
+pub fn Room.gem(r: Room, g: Gem, mark: Mark, next_t: f64, now: f64, hue: Rgba, p: Palette) -> GemShape {
+    let judged = mark != .Open
+    let next = g.req && !judged && (g.t - next_t).abs() < 0.012
+    let past = judged || (g.t < next_t - 0.012 && g.t < now)
+    let solid = g.req && !g.rep && !judged
+    let small = g.rep || !g.req
+    let n = digits(g.f)
+    let least = n * 0.62 * MIN_FONT + 4.0
+    let dot = g.rep && g.room * r.pps < least
+    let h = if dot { max(6.0, round(r.gem_h * 0.2)) } else { round(max(r.gem_tall * (if small { 0.74 } else { 1.0 }), (MIN_FONT * 1.45).ceil())) }
+    let fit = max(least, min(r.gem_w, g.room * r.pps * 0.94))
+    let w = if dot { max(4.0, min(h, g.room * r.pps * 0.7)) } else { round(max(least, fit * (if small { 0.84 } else { 1.0 }))) }
+    let own = if judged { mark.color() } else { hue }
+    let tint = own.alpha(if judged { 0.35 } else if g.req { 0.2 } else { 0.0 })
+    let tail_w = g.d * r.pps
+    let ticked = mark == .Early || mark == .Late
+    let tick_w = max(4.0, round(h * 0.14))
+    let gap = max(2.0, r.ui.gap_xs / 2.0)
+    GemShape {
+        w: w, h: h, radius: if dot { w / 2.0 } else { round(min(w, h) * 0.24) },
+        alpha: if mark == .Miss { 0.3 } else if past { 0.5 } else if g.req { 1.0 } else { 0.45 },
+        dot: dot, solid: solid, next: next,
+        fill: if dot { own } else if solid { hue } else { tint.on(p.darker) },
+        line: if dot { 0.0 } else if next { max(3.0, round(r.gem_tall * 0.07)) } else if solid { 0.0 } else { max(2.0, round(r.gem_tall * 0.045)) },
+        edge: if judged { own } else if next { p.bright } else { hue.alpha(if g.req { 0.9 } else { 0.6 }) },
+        ink: if solid { ink_on(hue) } else if g.req { p.bright } else { p.foreground },
+        px: fret_px(n, w, h),
+        tail_w: if !dot && tail_w > w * 0.75 { tail_w } else { 0.0 }, tail_h: max(4.0, round(r.gem_tall * 0.26)), tail: own.alpha(if g.req { 0.5 } else { 0.2 }),
+        tick_x: if mark == .Early { -w / 2.0 - tick_w - gap } else { w / 2.0 + gap }, tick_w: if ticked { tick_w } else { 0.0 }, tick_h: round(h * 0.8),
+        tech_h: if g.tech && !dot && r.gem_tall >= MIN_FONT * 2.0 { max(MIN_FONT + 4.0, round(h * 0.42)) } else { 0.0 },
+    }
+}
+
+priv fn ink_on(c: Rgba) -> Rgba { if 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 0.5 { rgb(0x0b0b10) } else { rgb(0xffffff) } }
+
+/// The technique's badge, `ink` wide inside, about the gem's point.
+pub fn tech_box(g: GemShape, ink: f64) -> Rect {
+    let w = max(g.tech_h, ink + max(4.0, g.tech_h * 0.3))
+    Rect { x: g.w / 2.0 - w * 0.45, y: -g.h / 2.0 - g.tech_h * 0.55, w: w, h: g.tech_h }
+}
+pub fn tech_px(h: f64) -> f64 { max(MIN_FONT, round(h * 0.72)) }
+
+/// A chord's bracket, about its time and the lanes' top.
+pub fn Room.bracket(r: Room, lo: i64, hi: i64) -> Rect {
+    let w = round(r.gem_h * 0.5)
+    Rect { x: -w / 2.0, y: r.lane_y(lo) - r.gem_h * 0.62, w: w, h: r.lane_y(hi) - r.lane_y(lo) + r.gem_h * 1.24 }
+}
+
+/// The hand's box on the ribbon, from its start's time and the ribbon's top.
+pub fn Room.hand(r: Room, t0: f64, t1: f64) -> Rect {
+    let w = max(2.0, (t1 - t0) * r.pps - r.ui.gap_xs)
+    Rect { x: r.ui.gap_xs, y: round(r.ribbon_h * 0.12), w: max(2.0, w - r.ui.gap_xs), h: round(r.ribbon_h * 0.76) }
+}
+
+/// The next note to play: the first one asked for, from the line on, that wasn't judged. `gems` by time.
+pub fn next_time(gems: Vec<Gem>, marks: Vec<Mark>, now: f64, speed: f64) -> f64 {
+    for i in first_from(gems, now - 0.07 * speed)..gems.len() { if gems[i].req && marks[i] == .Open { return gems[i].t } }
+    1.0e9
+}
+
+/// The first gem at or after `t`.
+pub fn first_from(gems: Vec<Gem>, t: f64) -> u64 {
+    let a: u64 = 0
+    let b = gems.len()
+    while a < b {
+        let m = (a + b) / 2
+        if gems[m].t < t { a = m + 1 } else { b = m }
+    }
+    a
+}
+
+/// The streak's light: 10, 25, 50 and 100 in a row.
+pub fn tier(streak: i64) -> i64 { if streak >= 100 { 4 } else if streak >= 50 { 3 } else if streak >= 25 { 2 } else if streak >= 10 { 1 } else { 0 } }
+pub fn Palette.tier(p: Palette, n: i64) -> Rgba { match n { 0 => p.bright, 1 => p.cyan, 2 => p.green, 3 => p.yellow, _ => p.magenta } }
+
+/// The biggest text up to `most` that fits a box, for a font `advance` wide and `line` high per pixel of size; never under `least`.
+pub fn fit_px(chars: u64, w: f64, h: f64, most: f64, least: f64, advance: f64, line: f64) -> f64 {
+    let top = max(min(least, most), min(most, (h / line).floor()))
+    if chars == 0 || w <= 0.0 { return top }
+    max(min(least, most), min(top, (w / (chars.to_f64() * advance)).floor()))
+}
+
+// ---- motion: from 0 to 1, as Qt's curves
+
+pub fn out_quad(t: f64) -> f64 { t * (2.0 - t) }
+pub fn out_cubic(t: f64) -> f64 {
+    let u = t - 1.0
+    u * u * u + 1.0
+}
+/// Goes past its end and comes back.
+pub fn out_back(t: f64) -> f64 {
+    let u = t - 1.0
+    u * u * (2.70158 * u + 1.70158) + 1.0
+}
+/// How far through, for something that began `age` ago and takes `long`.
+pub fn part(age: f64, long: f64) -> f64 { clamp(age / long, 0.0, 1.0) }
+
+@derive(Copy)
+pub struct Burst { gem: f64, ring: f64, ring_alpha: f64, flash: f64, flash_alpha: f64, glow_alpha: f64 }
+
+/// A hit, `age` seconds after it: how big and how bright its parts are.
+pub fn burst(age: f64) -> Burst {
+    let back = part(age - 0.09, 0.2)
+    let away = out_cubic(part(age - 0.09, 0.3))
+    let flash = out_cubic(part(age, 0.32))
+    Burst {
+        gem: if age < 0.0 { 1.0 } else if age < 0.09 { 1.0 + 0.3 * out_quad(age / 0.09) } else { 1.3 - 0.3 * out_back(back) },
+        ring: 1.0 + 0.8 * away, ring_alpha: if age < 0.0 { 0.0 } else { 0.9 * (1.0 - away) },
+        flash: 1.0 + 0.7 * flash, flash_alpha: if age < 0.0 { 0.0 } else { 0.85 * (1.0 - flash) }, glow_alpha: if age < 0.0 { 0.0 } else { 1.0 - flash },
+    }
+}
+
+@derive(Copy)
+pub struct Point { x: f64, y: f64 }
+/// Point `k` of `n` round a circle.
+pub fn around(k: u64, n: u64) -> Point {
+    let a = k.to_f64() / n.to_f64() * 6.283185307179586
+    Point { x: std.f64.cos(a), y: std.f64.sin(a) }
+}

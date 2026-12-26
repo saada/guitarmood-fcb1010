@@ -1,0 +1,356 @@
+/// rigsim.py's command line: how loud and how bright presets are, now and before a change.
+///
+///     blood build presets.sim.main -o rigsim
+///     rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT]
+///            [--wav FOLDER] [--volume] [--no-cache] [--load-timeout S]
+///
+/// Sounds rigsim.py has rendered come from its cache. A new one needs a host for TONE3000, a program that RIGSIM_HOST names
+/// (render.blood says how it's called); without it, rigsim.py renders.
+namespace presets.sim
+
+const USAGE: str = "usage: rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT] [--wav FOLDER] [--volume] [--no-cache] [--load-timeout S]"
+
+const COLUMNS: str = "LUFS lufs,low<250 low,250-800 lowmid,2-5k presence,centroid centroid_hz,crest crest_db"
+
+priv struct Row { pc: i64, name: str, now: u64, was: Option<u64>, after: u64, before: Option<u64> }
+
+priv fn fixed(x: f64, places: u64) -> str { std.text.fmt_f64_fixed_ties_even(x, places) }
+
+priv fn signed(x: f64, places: u64) -> str { if x < 0.0 { fixed(x, places) } else { "+${fixed(x, places)}" } }
+
+/// Characters, not bytes.
+priv fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+priv fn right(s: str, width: u64) -> str { "${" ".repeat(width - std.num.min(width, length(s)))}$s" }
+
+/// The first `most` characters.
+priv fn short(s: str, most: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for b in std.bytes.of_str(s) {
+        if b & 192 != 128 { n += 1 }
+        if n > most { break }
+        end += 1
+    }
+    s[..end].clone()
+}
+
+/// A number and how it changed.
+pub fn cell(before: Option<f64>, after: f64, whole: bool) -> str {
+    let places: u64 = if whole { 0 } else { 1 }
+    let a = fixed(after, places)
+    let .Some(b) = before else { return a }
+    let d = after - b
+    if d.abs() < (if whole { 5.0 } else { 0.05 }) { "$a (=)" } else { "${fixed(b, places)}→$a (${signed(d, places)})" }
+}
+
+priv fn table(j: presets.Json, rows: Vec<Row>) -> str {
+    let lines: Vec<Vec<str>> = []
+    let head: Vec<str> = ["PC", "preset"]
+    for c in COLUMNS.split(",") { head.push(c.split(" ")[0].clone()) }
+    head.push("peak")
+    head.push("L/R")
+    let whole = head.len()
+    lines.push(head)
+    for r in rows {
+        if j.has(r.after, "error") {
+            lines.push(["${r.pc}", r.name.clone(), "ERROR ${j.text(r.after, "error")}"])
+            continue
+        }
+        let name = short(r.name, 28)
+        if j.has(r.after, "loaded") && !j.truthy(r.after, "loaded") {
+            let why: Vec<str> = []
+            for e in presets.chain_of(j, r.after, "load_errors") { why.push(j.cells[e].s.clone()) }
+            name.push(" (!) ${if why.is_empty() { "models never landed" } else { std.text.join(why, " ") }}")
+        }
+        let line: Vec<str> = ["${r.pc}", name]
+        for c in COLUMNS.split(",") {
+            let key = c.split(" ")[1].clone()
+            let was: Option<f64> = .None
+            if r.before is .Some(b) { if j.has(b, key) { was = .Some(j.number(b, key, .F(0.0)).f()) } }
+            line.push(cell(was, j.number(r.after, key, .F(0.0)).f(), key == "centroid_hz"))
+        }
+        line.push(fixed(j.number(r.after, "peak_dbfs", .F(0.0)).f(), 1))
+        line.push("${fixed(j.number(r.after, "left_lufs", .F(0.0)).f(), 1)}/${fixed(j.number(r.after, "right_lufs", .F(0.0)).f(), 1)}")
+        lines.push(line)
+    }
+    let w = Vec.filled<u64>(whole, 0)
+    for l in lines { for i in 0..l.len() { w[i] = std.num.max(w[i], length(l[i])) } }
+    let total = 2 * whole
+    for x in w { total += x }
+    let out: Vec<str> = []
+    for l in lines {
+        let cells: Vec<str> = []
+        for i in 0..l.len() { cells.push(if l.len() < whole { l[i].clone() } else if i == 1 { presets.cli.pad(l[i], w[i]) } else { right(l[i], w[i]) }) }
+        out.push(std.text.join(cells, "  "))
+        if out.len() == 1 { out.push("-".repeat(total)) }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn volume_table(j: presets.Json, rows: Vec<Row>) -> str {
+    let levels = VOLUMES.split(" ")
+    let head: Vec<str> = []
+    for l in levels { head.push(right("$l dB", 14)) }
+    let out: Vec<str> = ["\nEXP B Volume stage vs the -1 dB limiter (pre-limiter peak; per level: % of time > 0.5 dB GR / max GR dB)",
+        "${right("PC", 3)}  ${presets.cli.pad("preset", 30)} ${right("peak", 6)}  ${std.text.join(head, "  ")}"]
+    for r in rows {
+        let .Some(v) = j.get(r.after, "volume") else { continue }
+        let cells: Vec<str> = []
+        for l in levels {
+            let pair = presets.chain_of(j, v, l)
+            cells.push("${right(fixed(j.n(pair[0]).f(), 2), 6)}% / ${right(fixed(j.n(pair[1]).f(), 1), 4)}")
+        }
+        out.push("${right("${r.pc}", 3)}  ${presets.cli.pad(short(r.name, 30), 30)} ${right(fixed(j.number(r.after, "pre_peak_dbfs", .F(0.0)).f(), 1), 6)}  ${std.text.join(cells, "  ")}")
+    }
+    std.text.join(out, "\n")
+}
+
+priv struct Asked { select: Vec<str>, exact: bool = false, before: str = "auto", di: str, csv: str = "", wav: str = "", load_timeout: str = "20.0", sheet: str = "", cache: bool = true, volume: bool = false }
+
+priv fn asked(args: Vec<str>, p: presets.cli.Places) -> Asked needs { std.sys.Env } fails { presets.cli.Quit } {
+    let a = Asked { select: [], di: if presets.cli.env("RIGSIM_DI").is_empty() { "${p.home}/Music/fcb-rig/di-ref.wav" } else { presets.cli.env("RIGSIM_DI") } }
+    let i: u64 = 0
+    while i < args.len() {
+        let parts = args[i].split("=")
+        let name = parts[0].clone()
+        i += 1
+        if !name.starts_with("--") {
+            a.select.push(args[i - 1].clone())
+            continue
+        }
+        if name == "--exact" { a.exact = true }
+        else if name == "--no-cache" { a.cache = false }
+        else if name == "--volume" { a.volume = true }
+        else {
+            let value = if parts.len() > 1 { args[i - 1][name.len() + 1..].clone() } else if i < args.len() { args[i].clone() } else { fail presets.cli.Quit { text: USAGE, code: 2 } }
+            if parts.len() == 1 { i += 1 }
+            match name {
+                "--before" => { a.before = value }
+                "--di" => { a.di = value }
+                "--csv" => { a.csv = value }
+                "--wav" => { a.wav = value }
+                "--sheet" => { a.sheet = value }
+                "--load-timeout" => { a.load_timeout = value }
+                _ => fail presets.cli.Quit { text: USAGE, code: 2 }
+            }
+        }
+    }
+    a
+}
+
+priv fn number(name: str, otherwise: f64) -> f64 needs { std.sys.Env } {
+    if presets.cli.env(name).is_empty() { return otherwise }
+    std.num.parse_f64(presets.cli.env(name)) catch { std.Malformed { .. } => otherwise }
+}
+
+priv fn place(sounds: Vec<str>, key: str) -> u64 {
+    for i in 0..sounds.len() { if sounds[i] == key { return i } }
+    0
+}
+
+priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
+    let t0 = std.sys.Clock.now()
+    let p = presets.cli.find_places()?
+    let counted = args.contains("--count-ids")
+    let plain: Vec<str> = []
+    for x in args { if x != "--count-ids" { plain.push(x.clone()) } }
+    let a = asked(plain, p)?
+    let cache = if presets.cli.env("RIGSIM_CACHE").is_empty() { "${p.cache()}/sim" } else { presets.cli.env("RIGSIM_CACHE") }
+    if !std.sys.Fs.exists(a.di)? { fail presets.cli.Quit { text: "no DI at ${a.di}: the made-up riff that stands in for one is rigsim.py's" } }
+    let raw = std.sys.Fs.read(a.di)?
+    let wav = presets.wav_read(raw) catch { presets.NoBuild { why } => fail presets.cli.Quit { text: "${a.di}: $why" } }
+    if wav.rate != 48000 { fail presets.cli.Quit { text: "${a.di}: ${wav.rate} Hz, need 48000" } }
+    let di: Vec<f64> = []
+    for v in wav.channels[0] { di.push(v.to_f32().to_f64()) }
+    let base = presets.cli.state_bytes(p)?
+    let works = presets.cli.works(p, counted)?
+    // rigd isn't in a render, so TONE3000 plays the whole shift
+    works.downshifts = false
+
+    let j = presets.Json.new()
+    let files = presets.cli.rig_files(p)?
+    let live = presets.cli.read_lines(p.csv())?
+    let rigs: Vec<u64> = []
+    let disk: Vec<u64> = []
+    try {
+        if a.sheet.is_empty() {
+            rigs = presets.cli.resolved(mut j, p, files, live)?
+            disk = rigs.clone()
+        } else {
+            rigs = rigs_from(mut j, p, files, .Some(presets.cli.read_lines(a.sheet)?), "sheet.csv")?
+            disk = presets.cli.resolved(mut j, p, files, live) catch {
+                presets.cli.Quit { .. } => []
+                _ => ?
+            }
+        }
+    } catch {
+        presets.cli.Quit { text, .. } => fail presets.cli.Quit { text: "tone3000.load_rigs: $text" },
+        _ => ?
+    }
+    let sheet = presets.tone_sheet(live, presets.cli.stems_of(files), "tone.csv")
+    let chosen: Vec<u64> = []
+    if a.select.is_empty() { a.select.push("*") }
+    for s in a.select {
+        let selector = if s == "all" { "*" } else { s.clone() }
+        let hits = matching(j, rigs, selector, presets.affected(j, disk, sheet, selector))
+        if hits.is_empty() { fail presets.cli.Quit { text: "no preset matches '$selector'" } }
+        for r in hits { if !chosen.contains(r) { chosen.push(r) } }
+    }
+    chosen.sort_by { x, y => presets.pc_of(j, x).cmp(presets.pc_of(j, y)) }
+    for r in chosen {
+        let wrong = presets.cli.mistakes(mut j, r, p)?
+        if !wrong.is_empty() { fail presets.cli.Quit { text: "${j.text(r, "_file")}: ${std.text.join(wrong, "; ")}" } }
+    }
+    let then = if a.before == "none" || a.before == "last" { Set { label: "None", rigs: [] } } else { before(mut j, p, a.before)? }
+    let word = if a.exact { "exact" } else { "clip" }
+    let last_path = "$cache/last-$word.json"
+    let last = if std.sys.Fs.exists(last_path)? { j.parse(std.sys.Fs.read_text(last_path)?)? } else { j.obj() }
+
+    let start = number("RIGSIM_CLIP_START", 4.75)
+    let length = number("RIGSIM_CLIP_LEN", 2.5)
+    let window = j.obj()
+    let take = Take { x: [], from: 0, to: 0, exact: a.exact }
+    if a.exact {
+        j.set_num(window, "start", .F(0.0))
+        let ends: Vec<u64> = [j.float(4.0), j.float(14.5)]
+        let both = j.list(ends)
+        j.set(window, "window", both)
+        take = Take { x: di.clone(), from: 192000, to: std.num.min(696000, di.len()), exact: true }
+    } else {
+        j.set_num(window, "start", .F(start))
+        j.set_num(window, "preroll", .F(0.75))
+        j.set_num(window, "length", .F(length))
+        take.x = di[std.num.min(di.len(), ((start - 0.75) * 48000.0).to_u64())..std.num.min(di.len(), ((start + length) * 48000.0).to_u64())].to_vec()
+        take.from = 36000
+        take.to = take.x.len()
+    }
+    if take.to < take.from + 19200 { fail presets.cli.Quit { text: "${a.di}: too short to measure" } }
+    let parts: Vec<u64> = [j.str(word), window, j.num(.I(256)), j.float(-1.0), j.float(0.01)]
+    let mode = j.list(parts)
+    let common = shared(mut j, p, mode, di, base, works.tails)?
+
+    // each preset, and what it was before when that differs: one sound is one render
+    let rows: Vec<Row> = []
+    let want: Vec<u64> = []
+    for r in chosen {
+        let row = Row { pc: presets.pc_of(j, r), name: j.text(r, "name"), now: want.len(), was: .None, after: 0, before: .None }
+        want.push(r)
+        let same: Option<u64> = .None
+        for b in then.rigs { if j.text(b, "name") == row.name { same = .Some(b) } }
+        if same is .Some(b) {
+            let whole = true
+            for f in presets.cli.local_files(j, b) { whole = whole && std.sys.Fs.exists(presets.cli.expand(p, f))? }
+            if whole {
+                row.was = .Some(want.len())
+                want.push(b)
+            }
+        }
+        rows.push(row)
+    }
+    let ready = std.sys.Clock.now()
+    let keys: Vec<str> = []
+    let sounds: Vec<str> = []
+    let results: Vec<u64> = []
+    let todo: Vec<u64> = []
+    let studio = Studio { host: presets.cli.env("RIGSIM_HOST"), folder: cache.clone(), base, load_timeout: a.load_timeout.clone(), works }
+    for r in want {
+        absolute(mut j, r, p)
+        let key = rig_key(mut j, r, common)?
+        keys.push(key.clone())
+        if sounds.contains(key) { continue }
+        sounds.push(key.clone())
+        let kept = "$cache/results/$key.json"
+        if a.cache && a.wav.is_empty() && std.sys.Fs.exists(kept)? {
+            results.push(j.parse(std.sys.Fs.read_text(kept)?)?)
+            continue
+        }
+        todo.push(results.len())
+        if studio.host.is_empty() { fail presets.cli.Quit { text: "${j.text(r, "name")} isn't in the cache, and rendering needs a host for TONE3000 (RIGSIM_HOST): uv run rigsim.py renders it", code: 2 } }
+        std.sys.Fs.make_dir_all("$cache/results")?
+        if !a.wav.is_empty() { std.sys.Fs.make_dir_all(a.wav)? }
+        let to = if a.wav.is_empty() { "" } else { "${a.wav}/${j.text(r, "name").replace("/", "_")}-${key[0..8]}.wav" }
+        let wrong = ""
+        let res = render(mut j, r, p, studio, take, to) catch {
+            NoRender { why } => {
+                wrong = why.clone()
+                0
+            }
+            presets.cli.Quit { text, .. } => {
+                wrong = text.clone()
+                0
+            }
+            _ => ?
+        }
+        if wrong.is_empty() { std.sys.Fs.write_atomic(kept, std.bytes.of_str(j.dumps(res, presets.Style {})))? } else {
+            res = j.obj()
+            j.set_str(res, "error", wrong)
+        }
+        results.push(res)
+    }
+    for i in 0..rows.len() {
+        rows[i].after = results[place(sounds, keys[rows[i].now])]
+        if a.before == "last" { rows[i].before = j.get(last, rows[i].name) }
+        else if rows[i].was is .Some(w) { rows[i].before = .Some(results[place(sounds, keys[w])]) }
+    }
+    for r in rows { if !j.has(r.after, "error") { j.set(last, r.name, r.after) } }
+    std.sys.Fs.make_dir_all(cache)?
+    std.sys.Fs.write_atomic(last_path, std.bytes.of_str(j.dumps(last, presets.Style {})))?
+
+    let what = if a.exact { "4.0-14.5 s of the whole DI" } else { "${presets.repr(length)} s clip at ${presets.repr(start)} s (+0.75 s pre-roll)" }
+    let against = if a.before == "none" { "" } else if a.before == "last" { ", before = last run" } else { ", before = ${then.label}" }
+    presets.cli.say("DI: ${a.di}, $what; limiter -1.0 dBFS; bands in dB of 40 Hz-10 kHz energy$against")?
+    presets.cli.say(table(j, rows))?
+    if a.volume { presets.cli.say(volume_table(j, rows))? }
+    let slowest = 0.0
+    for t in todo { slowest = std.f64.max(slowest, j.number(results[t], "t_total", .F(0.0)).f()) }
+    let end = std.sys.Clock.now()
+    presets.cli.say("\n${rows.len()} presets, ${todo.len()} rendered, ${results.len() - todo.len()} from cache in ${fixed((end - t0).to_f64() / 1e9, 2)} s wall (${fixed((ready - t0).to_f64() / 1e9, 2)} s setup)${if todo.is_empty() { "" } else { "; per render: max ${fixed(slowest, 2)} s" }}")?
+    if !a.csv.is_empty() { presets.cli.replace_text(a.csv, spreadsheet(j, rows, a.volume))? }
+}
+
+priv fn spreadsheet(j: presets.Json, rows: Vec<Row>, volume: bool) -> str {
+    let keys = "lufs,peak_dbfs,left_lufs,right_lufs,crest_db,centroid_hz,low,lowmid,mid,presence,air,t_build,t_load,t_render,t_total"
+    let out = "pc,preset,$keys"
+    if volume {
+        out.push(",pre_peak_dbfs")
+        for l in VOLUMES.split(" ") { out.push(",limited_pct_${l}dB,max_gr_db_${l}dB") }
+    }
+    out.push("\n")
+    for r in rows {
+        if j.has(r.after, "error") { continue }
+        out.push("${r.pc},${r.name}")
+        for k in keys.split(",") { out.push(",${j.number(r.after, k, .I(0)).repr()}") }
+        if volume {
+            out.push(",${j.number(r.after, "pre_peak_dbfs", .I(0)).repr()}")
+            let v = j.get(r.after, "volume") ?? r.after
+            for l in VOLUMES.split(" ") { for x in presets.chain_of(j, v, l) { out.push(",${j.n(x).repr()}") } }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    try {
+        run(std.os.args())?
+        0
+    } catch {
+        presets.cli.Quit { text, code } => {
+            std.sys.Stdio.eprintln(text)
+            code
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        _ => {
+            std.sys.Stdio.eprintln("a file that can't be read")
+            1
+        }
+    }
+}

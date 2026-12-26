@@ -1,0 +1,530 @@
+/// LEARN's live judge as the note highway uses it: its state, what can happen to it, and what the app must do about it. A
+/// port of `live_bridge.py`, whose module doc says what each part of the state means. rigd's ears are the only way it
+/// hears: the Python's own recorder and detector aren't here. The app owns the clock, the player, the socket and the
+/// files, and every time it passes in is monotonic seconds.
+namespace learning.live_screen
+
+/// Milliseconds between `Msg.Tick`s while live mode is on.
+pub const POLL_MS: u64 = 25
+const RATE: f64 = 48000.0
+const PITCH_WINDOW: f64 = 0.070
+const DECIDE: f64 = PITCH_WINDOW + 0.08
+const CALIBRATE_MIN: u64 = 8
+const CALIBRATE_FIT: f64 = 0.45
+const ONSET_BIAS: f64 = 0.0126
+const DECIDED_KEPT: u64 = 20
+const LATENCIES_KEPT: u64 = 3
+const STEADY: u64 = 2
+const POLLS_KEPT: u64 = 400
+const CLOCK_SPAN: f64 = 10.0
+const HEARD_MS: f64 = 35.0
+const LISTEN_AGAIN: f64 = 1.0
+
+/// A tab note, with what only the highway draws.
+pub struct TabNote { note: learning.live_judge.Note, d: Option<f64> = .None, tech: Option<str> = .None }
+
+/// What a Section's tab says of how to judge it.
+pub struct Tab {
+    notes: Vec<TabNote> = []
+    /// A real tab, not one guessed from the audio: only then can a note be wrong.
+    trusted: bool = false
+    /// The strings retuned as recorded, 1 the highest, and their pitch.
+    retune: Vec<(i64, i64)> = []
+    /// How far the rig shifts the guitar.
+    shift: i64 = 0
+    grid: live_levels.Grid = live_levels.Grid { beats: [], downbeats: [] }
+}
+
+/// The loop Practice plays: from `from`, the bar played starts at `first`, and back at `to`.
+@derive(Eq)
+pub struct Loop { key: str, bars: Option<learning.progress.LoopBars> = .None, from: f64, first: f64, to: f64 }
+
+/// Practice's player at a poll. `hearing` is a turn the owner listens to, `fixed_level` is GIG's.
+pub struct Playing { over: Loop, position: Option<f64>, speed: f64, hearing: bool = false, fixed_level: bool = false }
+
+/// What live mode says when Qtractor hosts the rig: only rigd has the ears it hears with.
+pub const NEEDS_RIGD: str = "live scoring needs rigd"
+
+pub enum Msg {
+    /// Which program hosts the rig, at the start and when it changes. It's rigd until this says otherwise.
+    Host { rigd: bool }
+    Start
+    Stop
+    Wait(bool)
+    /// The level asked for, and the Section Practice has, if any.
+    Level { level: i64, key: Option<str> }
+    Auto(bool)
+    /// The record was paused, or let go, by its owner and not by wait mode.
+    Hold(bool)
+    /// The record stops on purpose at its end: judge the pass now.
+    FinishPass
+    /// The player, every `POLL_MS`. None when nothing plays.
+    Tick(Option<Playing>)
+    /// The answer to `Effect.ReadTab`.
+    Tab { over: Loop, tab: Tab }
+    /// A line from rigd's ears.
+    Ears(learning.ears.Heard)
+    /// rigd's ears went away, or couldn't be reached.
+    Deaf(str)
+}
+
+pub struct PassEnd { stats: learning.live_judge.Stats, pass: u64, partial: bool, level: u64, latency_ms: Option<f64>, wait: bool }
+
+pub enum Effect {
+    /// Connect to rigd's ears and send this line first.
+    Listen(str)
+    /// Send rigd's ears this line.
+    Tell(str)
+    /// Send `ears.QUIT` and close the connection.
+    Unlisten
+    /// Read the loop's tab and answer with `Msg.Tab`, then send the same `Msg.Tick` again.
+    ReadTab(Loop)
+    PausePlayer
+    ResumePlayer
+    /// The pass was paused, so the scorer after it can't time it.
+    PassSpoiled
+    /// Write live-state.json.
+    Save(str)
+    Say(str)
+    Judged { pass: u64, note: learning.live_judge.Judged }
+    Extra { pass: u64, heard: learning.live_judge.Heard }
+    PassEnded(PassEnd)
+}
+
+priv struct Pass {
+    start: f64
+    judge: learning.live_judge.Judge
+    n: u64
+    partial: bool
+    ended: bool = false
+    onsets: Vec<learning.live_judge.Onset> = []
+    level: u64
+}
+
+pub struct State {
+    /// Live mode is on: it judges whenever Practice plays.
+    listening: bool = false
+    /// It's judging a playing pass.
+    running: bool = false
+    /// Rigd hosts the rig. Without it nothing can be heard, and `problem` says so.
+    rigd: bool = true
+    level: u64 = live_levels.LEVELS
+    wait: bool = false
+    auto: bool = false
+    speed: f64 = 1.0
+    /// The latency was learned in this session.
+    calibrated: bool = false
+    stats: Option<learning.live_judge.Stats> = .None
+    tab: Vec<TabNote> = []
+    /// The indexes in `tab` of the notes the level asks for.
+    required: Vec<u64> = []
+    shift: i64 = 0
+    trusted: bool = false
+    playing: Option<Loop> = .None
+
+    priv quantum: f64
+    priv round_trip_ms: Option<f64> = .None
+    priv saved: learning.json.Value
+    priv connected: bool = false
+    priv again_at: Option<f64> = .None
+    priv read: Option<(Loop, Tab)> = .None
+    priv tuning: Vec<i64> = []
+    priv samples: learning.live_judge.SampleClock
+    priv song: learning.live_judge.SongClock
+    priv passes: Vec<Pass> = []
+    priv count: u64 = 0
+    priv latency: Option<f64> = .None
+    priv latencies: Vec<f64> = []
+    priv decided: Vec<f64> = []
+    priv accuracy: Vec<f64> = []
+    priv paused_at: Option<u64> = .None
+    priv heard_to: Option<f64> = .None
+    priv last_position: Option<f64> = .None
+    priv fixed_level: bool = false
+}
+
+/// `saved` is live-state.json, `quantum` the rig's block in samples, `round_trip_ms` guitar to speakers when it's known.
+pub fn State.new(saved: learning.json.Value, quantum: u64, round_trip_ms: Option<f64>) -> State {
+    State {
+        saved: saved.clone(), quantum: quantum.to_f64(), round_trip_ms, wait: saved.truthy_at("wait"), auto: saved.truthy_at("auto")
+        samples: learning.live_judge.SampleClock.new(RATE, CLOCK_SPAN), song: learning.live_judge.SongClock.new(1.0, POLLS_KEPT)
+    }
+}
+
+// ---- what the highway shows
+
+/// Why live mode is on and can't judge, to show in its place.
+pub fn State.problem(s: State) -> Option<str> { if s.listening && !s.rigd { .Some(NEEDS_RIGD) } else { .None } }
+
+/// Milliseconds from pluck to judgement, the middle of the last 20.
+pub fn State.latency_ms(s: State) -> f64 {
+    if s.decided.is_empty() { return 0.0 }
+    learning.num.round_to(1000.0 * learning.num.sorted(s.decided)[s.decided.len() / 2], 1)
+}
+
+/// Where a pluck made at `at` lands in the song: the highway's line. None when it isn't judging.
+pub fn State.song_time(s: State, at: f64) -> Option<f64> {
+    let .Some(latency) = s.latency else { return .None }
+    if !s.running { return .None }
+    s.song.position(at).map({ move p => p + capture_s(s) * s.speed + latency })
+}
+
+/// Seconds from a pluck to its samples reaching rigd: 1.5 blocks.
+priv fn capture_s(s: State) -> f64 { 1.5 * s.quantum / RATE }
+
+/// live-state.json keeps the latency as a recorder outside the host would learn it, a block later than rigd's ears. So a file
+/// the Python wrote still holds.
+priv fn basis(s: State) -> f64 { 2.5 * s.quantum / RATE - capture_s(s) }
+
+/// The latency before any pass has taught it: the owner lines what they hear up with the record as it leaves the player.
+priv fn default_latency(s: State, speed: f64) -> f64 {
+    let player = 1000.0 * 1.5 * s.quantum / RATE / 1000.0
+    let trip = s.round_trip_ms ?? 0.0
+    -(player + capture_s(s) - (if trip == 0.0 { HEARD_MS } else { trip }) / 1000.0) * speed
+}
+
+// ---- what happens
+
+pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    match m {
+        .Host { rigd } => {
+            if !rigd { detach(mut s, at, mut out) }
+            s.rigd = rigd
+            s.again_at = .None
+        },
+        .Start => { s.listening = true },
+        .Stop => {
+            s.listening = false
+            detach(mut s, at, mut out)
+        },
+        .Wait(wait) => {
+            s.wait = wait
+            for i in 0..s.passes.len() { s.passes[i].judge.options.wait = wait }
+            if !wait { resume(mut s, at, mut out) }
+            save(mut s, "wait", .Bool(wait), mut out)
+        },
+        .Level { level, key } => set_level(mut s, level, key, mut out),
+        .Auto(auto) => {
+            s.auto = auto
+            save(mut s, "auto", .Bool(auto), mut out)
+        },
+        .Hold(held) => hold(mut s, held, at),
+        .FinishPass => finish_pass(mut s, at, mut out),
+        .Tick(playing) => {
+            if s.listening && s.rigd { if playing is .Some(p) { tick(mut s, p, at, mut out) } else { detach(mut s, at, mut out) } }
+        },
+        .Tab { over, tab } => { s.read = .Some((over.clone(), tab.clone())) },
+        .Ears(heard) => hear(mut s, heard, at, mut out),
+        .Deaf(why) => {
+            if s.connected {
+                detach(mut s, at, mut out)
+                if s.again_at.is_none() { out.push(.Say("Live: can't hear the guitar ($why)")) }
+                s.again_at = .Some(at + LISTEN_AGAIN)
+            }
+        },
+    }
+    out
+}
+
+priv fn save(mut s: State, key: str, move value: learning.json.Value, mut out: Vec<Effect>) {
+    s.saved.set(key, move value)
+    out.push(.Save(s.saved.indented()))
+}
+
+priv fn set_level(mut s: State, level: i64, key: Option<str>, mut out: Vec<Effect>) {
+    s.level = std.num.clamp(level, 1, live_levels.LEVELS.to_i64()).to_u64()
+    s.accuracy = []
+    let levels: learning.json.Value = if s.saved.get("levels") is .Some(x) { x.to_owned() } else { learning.json.dict() }
+    if key is .Some(k) && !k.is_empty() { levels.set(k, learning.json.int_of(s.level.to_i64())) }
+    save(mut s, "levels", move levels, mut out)
+    // the next tick reads the tab again
+    s.playing = .None
+    s.read = .None
+}
+
+priv fn hold(mut s: State, held: bool, at: f64) {
+    if held && !s.song.is_paused() {
+        s.song.pause(s.song.position(at) ?? (s.last_position ?? 0.0), at)
+    } else if !held && s.song.is_paused() && s.paused_at.is_none() { s.song.resume(at) }
+}
+
+/// Lets the player go on after wait mode paused it.
+priv fn resume(mut s: State, at: f64, mut out: Vec<Effect>) {
+    if s.paused_at.is_none() { return }
+    s.paused_at = .None
+    out.push(.ResumePlayer)
+    s.song.resume(at)
+    for i in 0..s.passes.len() { s.passes[i].judge.waiting = .None }
+}
+
+/// Practice stopped, or live mode did: a pass cut short isn't judged further.
+priv fn detach(mut s: State, at: f64, mut out: Vec<Effect>) {
+    if !s.running && !s.connected { return }
+    s.running = false
+    s.passes = []
+    s.playing = .None
+    s.read = .None
+    s.last_position = .None
+    resume(mut s, at, mut out)
+    if s.connected { out.push(.Unlisten) }
+    s.connected = false
+}
+
+/// Tells the highway, and notes how long each judgement took.
+priv fn emit(mut s: State, pass: u64, move events: Vec<learning.live_judge.Event>, mut out: Vec<Effect>) {
+    for e in events {
+        match e {
+            .NoteJudged(note) => {
+                if note.pluck_at is .Some(pluck) {
+                    s.decided.push(note.at - pluck)
+                    if s.decided.len() > DECIDED_KEPT { let _ = try s.decided.remove(0) }
+                }
+                out.push(.Judged { pass, note: note.clone() })
+            },
+            .Heard(heard) => out.push(.Extra { pass, heard }),
+        }
+    }
+}
+
+priv fn finish_pass(mut s: State, at: f64, mut out: Vec<Effect>) {
+    if s.passes.is_empty() { return }
+    let ended = s.passes.clone()
+    s.passes = []
+    for i in 0..ended.len() { emit(mut s, ended[i].n, ended[i].judge.finish(at), mut out) }
+    s.stats = .Some(ended[ended.len() - 1].judge.stats())
+    for p in ended { pass_done(mut s, p, mut out) }
+}
+
+// ---- a poll of the player
+
+priv fn tick(mut s: State, p: Playing, at: f64, mut out: Vec<Effect>) {
+    if !s.connected {
+        if s.again_at is .Some(t) && at < t { return }
+    }
+    let same = s.playing == .Some(p.over.clone())
+    if !same {
+        let ready = if s.read is .Some(r) { r.0 == p.over } else { false }
+        if !ready {
+            out.push(.ReadTab(p.over.clone()))
+            return
+        }
+    }
+    if !s.connected {
+        s.connected = true
+        s.samples = learning.live_judge.SampleClock.new(RATE, CLOCK_SPAN)
+        out.push(.Listen(learning.ears.judge(s.speed)))
+    }
+    s.fixed_level = p.fixed_level
+    if p.speed != s.speed { change_speed(mut s, p.speed, at, mut out) }
+    if !same { build(mut s, p.over, at, mut out) }
+    let wrapped = if s.last_position is .Some(last) && p.position is .Some(now) { now < last - 0.5 } else { false }
+    let _ = s.song.poll(at, p.position)
+    if p.position.is_some() { s.last_position = p.position }
+    if s.latency.is_none() { s.latency = .Some(first_latency(mut s)) }
+    if wrapped || s.passes.is_empty() {
+        let late = if p.position is .Some(now) { now > p.over.first - 0.05 } else { false }
+        new_pass(mut s, p.over, at, !wrapped && late)
+    }
+    let last = s.passes.len() - 1
+    if p.hearing && !s.passes[last].judge.attacks.is_empty() && untouched(s.passes[last].judge) && at - s.passes[last].start < 0.5 {
+        s.passes[last].judge = learning.live_judge.Judge.new([], 0.0, 0.0, learning.live_judge.Options {})
+        s.passes[last].partial = true
+    }
+    s.running = true
+    if s.wait { wait_for_note(mut s, at, mut out) }
+}
+
+priv fn untouched(j: learning.live_judge.Judge) -> bool {
+    for d in j.done { if d.is_some() { return false } }
+    true
+}
+
+priv fn change_speed(mut s: State, speed: f64, at: f64, mut out: Vec<Effect>) {
+    s.speed = speed
+    s.song.set_speed(speed, at)
+    out.push(.Tell(learning.ears.speed(speed)))
+    if !s.latencies.is_empty() {
+        s.latency = .Some(learning.num.sorted(s.latencies)[s.latencies.len() / 2] * speed)
+    } else if s.latency.is_some() { s.latency = .Some(first_latency(mut s)) }
+}
+
+/// The last session's latency, else the one the hardware suggests.
+priv fn first_latency(mut s: State) -> f64 {
+    let .Some(kept) = s.saved.number_at("latency_s_per_speed") else { return default_latency(s, s.speed) }
+    s.calibrated = false
+    (kept + basis(s)) * s.speed
+}
+
+/// The strings as the guitar sounds them, low to high, or none for the usual tuning.
+priv fn tuning_of(retune: Vec<(i64, i64)>) -> Vec<i64> {
+    if retune.is_empty() { return [] }
+    let strings: Vec<i64> = [35, 40, 45, 50, 55, 59, 64]
+    for r in retune { if 1 <= r.0 && r.0 <= 7 { strings[(7 - r.0).to_u64()] = r.1 } }
+    strings
+}
+
+/// A new Section, loop or level: its tab and the notes the level asks for. A pass it cuts short is judged as partial.
+priv fn build(mut s: State, over: Loop, at: f64, mut out: Vec<Effect>) {
+    let .Some(r) = s.read.clone() else { return }
+    s.read = .None
+    let other = if s.playing is .Some(p) { p.key != over.key } else { true }
+    if other && s.saved.get("levels") is .Some(levels) && levels.get(over.key) is .Some(v) {
+        let kept = learning.sections.whole_number(v) ?? 0
+        if kept > 0 { s.level = std.num.min(kept.to_u64(), live_levels.LEVELS) }
+    }
+    s.shift = r.1.shift
+    s.trusted = r.1.trusted
+    s.tuning = tuning_of(r.1.retune)
+    s.tab = []
+    let bare: Vec<live_levels.Note> = []
+    for x in r.1.notes {
+        if x.note.string > 0 && over.first - 1e-6 <= x.note.t && x.note.t < over.to {
+            s.tab.push(x.clone())
+            bare.push(live_levels.Note { t: x.note.t, midi: x.note.midi ?? 0 })
+        }
+    }
+    s.required = live_levels.notes_for(bare, s.level.to_i64(), r.1.grid)
+    s.playing = .Some(over.clone())
+    let cut = s.passes.clone()
+    s.passes = []
+    for i in 0..cut.len() {
+        cut[i].partial = true
+        emit(mut s, cut[i].n, cut[i].judge.finish(at), mut out)
+    }
+    for p in cut { pass_done(mut s, p, mut out) }
+}
+
+priv fn new_pass(mut s: State, over: Loop, at: f64, partial: bool) {
+    let from = over.first
+    if partial {
+        let pos = s.song.position(at) ?? 0.0
+        from = std.f64.max(from, (if pos == 0.0 { from } else { pos }) + capture_s(s) * s.speed + (s.latency ?? 0.0) + learning.live_judge.TOL)
+    }
+    let asked: Vec<learning.live_judge.Note> = []
+    for i in s.required { asked.push(s.tab[i].note.clone()) }
+    let judge = learning.live_judge.Judge.new(asked, from, over.to, learning.live_judge.Options {
+        wait: s.wait, shift: s.shift, judge_pitch: s.trusted, tuning: s.tuning.clone()
+    })
+    s.count += 1
+    s.stats = .Some(judge.stats())
+    s.passes.push(Pass { start: at, judge, n: s.count, partial, level: s.level })
+    s.paused_at = .None
+    s.heard_to = .None
+}
+
+/// Wait mode: pauses the player on the next note once its window has closed and everything up to it is heard. On the
+/// note itself it would stop the record for the 0.1 s a right one takes to be judged.
+priv fn wait_for_note(mut s: State, at: f64, mut out: Vec<Effect>) {
+    if s.passes.is_empty() || s.paused_at.is_some() { return }
+    let last = s.passes.len() - 1
+    let .Some(k) = s.passes[last].judge.next_attack(.None) else { return }
+    if s.passes[last].judge.holds(k) { return }
+    let close = s.passes[last].judge.attacks[k].t + learning.live_judge.TOL
+    if (s.song_time(at) ?? -1.0) < close || (s.heard_to ?? -1.0) < close { return }
+    out.push(.PausePlayer)
+    s.song.pause(s.song.position(at) ?? 0.0, at)
+    s.passes[last].judge.waiting = .Some(k)
+    s.passes[last].judge.wait_from = .Some(at - capture_s(s))
+    s.paused_at = .Some(k)
+    out.push(.PassSpoiled)
+}
+
+// ---- what rigd hears
+
+priv fn hear(mut s: State, h: learning.ears.Heard, at: f64, mut out: Vec<Effect>) {
+    if !s.connected { return }
+    s.again_at = .None
+    if h.clock is .Some(c) { s.samples.add(c.arrived, c.sample) }
+    for o in h.onsets { onset(mut s, o, at, mut out) }
+    if h.heard_to is .Some(sample) { close_windows(mut s, sample, at, mut out) }
+}
+
+priv fn onset(mut s: State, o: learning.ears.Onset, at: f64, mut out: Vec<Effect>) {
+    let .Some(t) = s.samples.time_of(o.sample) else { return }
+    let .Some(latency) = s.latency else { return }
+    let .Some(pos) = s.song.position(t) else { return }
+    let k = s.passes.len()
+    while k > 0 && s.passes[k - 1].start > t { k -= 1 }
+    if k == 0 { return }
+    let played = learning.live_judge.Onset { song_t: pos + latency, midi: o.midi, at, level_db: o.level_db, pluck: .Some(t - capture_s(s) - ONSET_BIAS) }
+    let events = s.passes[k - 1].judge.onset(played)
+    s.passes[k - 1].onsets.push(learning.live_judge.Onset { song_t: pos, midi: o.midi, at })
+    if events.any({ e => e is .NoteJudged(_) }) {
+        s.stats = .Some(s.passes[k - 1].judge.stats())
+        if s.passes[k - 1].judge.waiting.is_none() { resume(mut s, at, mut out) }
+    }
+    emit(mut s, s.passes[k - 1].n, move events, mut out)
+}
+
+/// Everything before `sample` is heard: notes whose window has closed are missed, and a pass the record looped away from
+/// ends.
+priv fn close_windows(mut s: State, sample: i64, at: f64, mut out: Vec<Effect>) {
+    let .Some(t) = s.samples.time_of(sample - (DECIDE * RATE).to_i64()) else { return }
+    let pos = s.song.position(t)
+    s.heard_to = .None
+    if s.samples.time_of(sample - ((PITCH_WINDOW + 0.012) * RATE).to_i64()) is .Some(near) && s.song.position(near) is .Some(p) && s.latency is .Some(l) {
+        s.heard_to = .Some(p + l)
+    }
+    let events: Vec<(u64, Vec<learning.live_judge.Event>)> = []
+    let ended: Vec<Pass> = []
+    let playing: Vec<Pass> = []
+    let any = false
+    for i in 0..s.passes.len() {
+        if i + 1 < s.passes.len() {
+            if t >= s.passes[i + 1].start {
+                let made = s.passes[i].judge.finish(at)
+                any = any || !made.is_empty()
+                events.push((s.passes[i].n, move made))
+                ended.push(s.passes[i].clone())
+                continue
+            }
+        } else if t >= s.passes[i].start && pos is .Some(p) && s.latency is .Some(l) {
+            // a sample from before the loop's wrap is the pass before's
+            let made = s.passes[i].judge.advance(p + l, at)
+            any = any || !made.is_empty()
+            events.push((s.passes[i].n, move made))
+        }
+        playing.push(s.passes[i].clone())
+    }
+    if any { s.stats = .Some(s.passes[s.passes.len() - 1].judge.stats()) }
+    if !ended.is_empty() { s.passes = move playing }
+    for e in events { emit(mut s, e.0, e.1.clone(), mut out) }
+    for p in ended { pass_done(mut s, p, mut out) }
+}
+
+priv fn pass_done(mut s: State, p: Pass, mut out: Vec<Effect>) {
+    let stats = p.judge.stats()
+    let wait = p.judge.options.wait
+    out.push(.PassEnded(PassEnd {
+        stats, pass: p.n, partial: p.partial, level: p.level, wait, latency_ms: s.latency.map({ move l => learning.num.round_to(l * 1000.0, 1) })
+    }))
+    if p.partial || wait { return }
+    calibrate(mut s, p, mut out)
+    if !s.auto || s.fixed_level { return }
+    s.accuracy.push(stats.accuracy_pct)
+    if s.accuracy.len() > STEADY { let _ = try s.accuracy.remove(0) }
+    let next = live_levels.next_level(s.level, s.accuracy)
+    if next != s.level {
+        let key: Option<str> = .None
+        if s.playing is .Some(l) { key = .Some(l.key.clone()) }
+        set_level(mut s, next.to_i64(), key, mut out)
+        out.push(.Say("Live: level $next"))
+    }
+}
+
+/// Learns where the owner's playing lines up from a whole pass, for the passes after it.
+priv fn calibrate(mut s: State, p: Pass, mut out: Vec<Effect>) {
+    if p.judge.attacks.len() < CALIBRATE_MIN { return }
+    let tab: Vec<learning.live_judge.Note> = []
+    for a in p.judge.attacks { for x in a.notes { tab.push(x.clone()) } }
+    let .Some(best) = learning.live_judge.estimate_latency(tab, p.onsets, s.shift) else { return }
+    if best.1 < CALIBRATE_FIT { return }
+    // kept for the record at full speed: song seconds stretch with it
+    s.latencies.push(best.0 / std.f64.max(s.speed, 1e-3))
+    if s.latencies.len() > LATENCIES_KEPT { let _ = try s.latencies.remove(0) }
+    let middle = learning.num.sorted(s.latencies)[s.latencies.len() / 2]
+    s.latency = .Some(middle * s.speed)
+    s.calibrated = true
+    save(mut s, "latency_s_per_speed", .Float(middle - basis(s)), mut out)
+}

@@ -8,6 +8,7 @@ Everything here is made up. No command runs: subprocess is replaced by a recorde
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -841,7 +842,7 @@ def make_clips():
     enc = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p"]
     clips = [
         [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=60:d=0.7", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.8", "-c:a", "pcm_s16le", *enc, f"{ROOT}/clip.mkv"],
-        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=30:d=0.3[a];color=black:s=90x160:r=30:d=0.4[b];color=gray:s=90x160:r=30:d=0.3[c];[a][b][c]concat=n=3", *enc, "-r", "60", f"{ROOT}/clip.mp4"],
+        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=30:d=0.3[a];color=0x141414:s=90x160:r=30:d=0.4[b];color=gray:s=90x160:r=30:d=0.3[c];[a][b][c]concat=n=3", *enc, "-r", "60", f"{ROOT}/clip.mp4"],
         [*ff, "-f", "lavfi", "-i", "sine=f=330:r=44100:d=0.5", "-metadata", "title=Été “x”", "-metadata", "ARTIST=Nobody", f"{ROOT}/clip.flac"],
     ]
     for clip in clips:
@@ -887,7 +888,7 @@ def make_songs():
     import rig
     f = Path(ROOT) / "shorts/angles.json"
     bases = [{"name": "Wide ", "kind": "srt", "port": 9000}, {"name": "neck", "kind": "v4l2", "device": "/dev/video0"}, {"kind": "srt", "name": "é"}]
-    for _ in range(70):
+    for round_ in range(70):
         specs = []
         for b in R.sample(bases, R.choice([1, 2, 2, 2])):
             s = dict(b)
@@ -896,6 +897,8 @@ def make_songs():
                                       ("name", ["wide", "a b", 5, None, "-x", "NECK", "o'neil"]), ("kind", ["usb", None]), ("audio", ["hw:é", ""]), ("role", ["wide", 3]), ("extra", [{"a": [1, "ß"]}])])
                 s[key] = R.choice(vals)
             specs.append(s)
+        if round_ < 3:
+            specs = [{"name": "a", "kind": "srt", "port": 9000}, {"name": "b" if round_ else "a", "kind": "srt", "port": [9001, "9000", 9002][round_]}]
         try:
             got = [angles.save(f, specs), f.read_text()]
         except (ValueError, TypeError) as e:
@@ -952,13 +955,13 @@ def make_thumbs():
     old = subprocess.run, render.decode
     Path(ROOT).mkdir(exist_ok=True)
     subprocess.run = record
-    for k in range(24):
+    for k in range(60):
         a = sound(48000, 48000, noise=0, count=3)
         render.decode = lambda *_a, a=a, **_k: synth(a)[:, None]
         at = R.choice([None, None, u(0, 3)])
         names = R.sample(["wide", "neck", "pick", "odd"], R.choice([1, 2, 3, 4]))
         roles = {"wide": "wide", "neck": "fretboard", "pick": "picking", "odd": "other"}
-        angs = {n: {"name": n, "role": roles[n], "used": R.random() < 0.8, "start": u(0, 0.5), "end": u(0.5, 9), "offset": u(-1, 1), "path": f"/a/{n}.mkv", "spec": {"name": n, "kind": "srt", "crop": R.choice(["left", "center"]), "rotate": R.choice([0, 90])}} for n in names}
+        angs = {n: {"name": n, "role": roles[n], "used": R.random() < 0.9, "start": u(0, 0.5), "end": u(2, 9), "offset": u(-1, 1), "path": f"/a/{n}.mkv", "spec": {"name": n, "kind": "srt", "crop": R.choice(["left", "center"]), "rotate": R.choice([0, 90])}} for n in names}
         shots = [(0.0, 0.6, R.choice(names), u(0, 3)), (0.6, 1.4, R.choice(names), u(0, 3))]
         (Path(ROOT) / "thumb.jpg").touch()
         RAN.clear()
@@ -966,6 +969,531 @@ def make_thumbs():
         case("media.thumb", {"a": a, "at": at, "take_start": 0.5, "shots": [{"start": s[0], "end": s[1], "angle": s[2], "src": s[3]} for s in shots], "angles": list(angs.values())}, [got["time"], got["angle"], RAN[-1]])
     subprocess.run, render.decode = old
     sh.rmtree(ROOT, ignore_errors=True)
+
+
+def play_script(make, press, shown, answers, rounds, presses):
+    """Random presses on a screen's old bridge: -> what each did outside, and what it shows after."""
+    out = []
+    for _ in range(rounds):
+        log, ans, ops, want = [], {}, [], []
+        it = make(log, ans)
+        for _ in range(presses):
+            ans.clear()
+            ans.update(answers())
+            op, args = press(it)
+            getattr(it, op)(*args)
+            ops.append({"op": op, "args": args, **ans})
+            want.append(json.loads(json.dumps([log, shown(it)])))
+            log.clear()
+        out.append((ops, want))
+    return out
+
+
+def make_screens():
+    import shutil as sh
+    import threading
+
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication.instance() or QCoreApplication([])
+    from guitarmood import cameras_bridge as cb, pipeline_bridge as pb, studio_bridge as sb
+    was = []
+
+    def patch(mod, name, value):
+        was.append((mod, name, getattr(mod, name)))
+        setattr(mod, name, value)
+    bad = lambda p=0.12: R.choice(["disk full", "no é"]) if R.random() < p else ""  # noqa: E731
+    patch(threading, "Thread", lambda target=None, args=(), **k: SimpleNamespace(start=lambda: target(*args), is_alive=lambda: False, join=lambda *a: None))
+    try:
+        # STUDIO
+        song = lambda i, t: {"id": i, "title": t, "artist": "Nobody", "duration": R.choice([200.5, 0, 90.0]), "record": f"/r/{i}.flac", "backings": R.choice([{"guitar": "/b", "guitar+vocals": "/c"}, {"guitar": "/b", "guitar+vocals": None}, {"guitar": None, "guitar+vocals": None}]),  # noqa: E731
+                             "job": R.choice([None, None, {"state": "waiting"}, {"state": "waiting", "note": "after you"}, {"state": "running", "progress": 0.125}, {"state": "paused", "progress": 0.5}, {"state": "failed", "error": "no disk"}, {"state": "done", "progress": 1.0}])}
+        suggested = {"a": {"bank": 1, "switch": 2, "pc": 5, "name": "Glass"}, "b": None, "c": {"bank": 0, "switch": 1, "pc": 3, "name": "Ünder"}}
+
+        def answers():
+            songs = [song("a", "Night"), song("b", "Été"), song("c", "")][:R.choice([0, 2, 3, 3, 3, 3])]
+            beats = [[round(0.5 * k + 0.01 * (k % 3), 3), k % 5 != 0] for k in range(R.choice([0, 1, 12]))]
+            return {"songs": songs, "list_error": bad(0.05), "pick_error": bad(0.08), "sections": R.choice([[], [{"id": "s1", "name": "Solo", "cue": 1.0, "first_note": 3.0, "end": 30, "backing": {"remove": ["guitar", "vocals"]}, "bpm": 120, "sound": {"name": "X"}, "pitch_st": -2}, {"id": "s2", "name": "é", "cue": 0.5, "end": 9.5}]]),
+                    "ask": R.choice([None, None, {"id": "k1", "part": "solo", "state": "done", "error": "", "elapsed": None, "result": None}, {"id": "k2", "part": "x", "state": "running", "error": "", "elapsed": 4.5, "result": {"a": 1}}]), "wave_fail": R.choice([0, 0, 0, 1, 2]),
+                    "gain": R.choice([None, -3.5, -7.25]), "grid_error": bad(0.2), "grid": {"beats": beats, "bars": [b[0] for b in beats[::4]], "beat": 0.5, "steady_share": 0.9}, "add_error": bad(), "added": R.choice(["a", "b", "c"]), "code": R.choice([0, 0, 1]),
+                    "out": "x\n" + json.dumps({"track_name": "Gtr é", "tuning": "E A D", "error_ms": R.choice([None, 12.5, 3.2])}) + "\n", "err": R.choice(["", "a\ntabs: no guitar track\n\n", "boom"]), "queue_error": bad(), "play_error": bad(), "ask_error": bad(), "save_error": bad(), "sound_error": bad(),
+                    "playing": R.choice([None, {"bank": 3, "switch": 1, "pc": 8, "name": "Now"}]), "saved": {"id": "s9", "name": "Solo", "first_note": 3.25, "end": 70.75}, "set": R.choice([{"name": "Solo", "sound": {"name": "Glass"}, "pitch_st": 0}, {"sound": {"name": ""}}, {"name": "Q", "pitch_st": -3}])}
+        cur = [None, None]
+        told = lambda key, err=OSError: (_ for _ in ()).throw(err(cur[1][key])) if cur[1][key] else None  # noqa: E731
+
+        def did(what, *a, fail="", back=None):
+            cur[0].append([what, *a])
+            if fail:
+                told(fail)
+            return back
+
+        def the_song(i):
+            told("pick_error", studio.StudioError)
+            return next((json.loads(json.dumps(s)) for s in cur[1]["songs"] if s["id"] == i), None) or json.loads(json.dumps({**song(i, "gone"), "job": None, "duration": 10.0, "backings": {"guitar": None, "guitar+vocals": None}}))
+
+        def peaks(record, guitar=None):
+            if cur[1]["wave_fail"] == 2 or cur[1]["wave_fail"] == 1 and guitar is None:
+                raise ValueError("ffmpeg")
+            return {"rate": 20, "duration": 5.0, "peaks": [0.5], "guitar": []}
+        patch(studio, "songs", lambda: told("list_error") or json.loads(json.dumps(cur[1]["songs"])))
+        patch(studio, "song", the_song)
+        patch(studio, "sections_of", lambda i: cur[1]["sections"])
+        patch(studio, "suggest_sound", lambda i: suggested.get(i))
+        patch(studio, "peaks", peaks)
+        patch(studio, "add_song", lambda p: did("add", str(p), fail="add_error") or the_added())
+        the_added = lambda: {**song(cur[1]["added"], "New é"), "job": {"state": "waiting"} if cur[1]["code"] else None}  # noqa: E731
+        patch(studio, "queue_backing", lambda i: did("queue", i, fail="queue_error"))
+        patch(studio, "cancel_backing", lambda i: did("cancel", i))
+        patch(studio, "backing_path", lambda i, r: f"/b/{i}/{r}")
+        patch(studio, "meta", lambda r: {"duration": 9})
+        patch(studio, "save_section", lambda sid, name, a, b, **k: did("save", sid, name, fail="save_error") or cur[1]["saved"])
+        patch(studio, "set_section_sound", lambda i, **k: did("sound", i, k, fail="sound_error") or cur[1]["set"])
+        patch(studio, "delete_section", lambda i: did("delete", i))
+        patch(sb.practice, "measure", lambda *a: (_ for _ in ()).throw(ValueError()) if cur[1]["gain"] is None else (0, 0))
+        patch(sb.practice, "gain_for", lambda a, b: cur[1]["gain"])
+        patch(sb.practice, "Mpv", lambda rec, a, b, sp, gain, **k: did("play", rec, a, b, gain, fail="play_error") or SimpleNamespace(close=lambda: None, alive=lambda: True))
+        patch(sb, "ao", lambda: ([], {}))
+        patch(sb, "song_grid", lambda i: told("grid_error", RuntimeError) or cur[1]["grid"])
+        patch(sb, "suggest", SimpleNamespace(latest=lambda i: cur[1]["ask"], log=lambda i, n: [{"text": "one"}, {"text": "é"}], start=lambda i, p: did("ask", i, p, fail="ask_error"), cancel=lambda i: did("cancel_ask", i)))
+        patch(subprocess, "run", lambda cmd, **k: did("tab", *cmd[-2:]) or SimpleNamespace(returncode=cur[1]["code"], stdout=cur[1]["out"], stderr=cur[1]["err"]))
+
+        def desk(log, ans):
+            cur[:] = [log, ans]
+            ans.update({**answers(), "songs": [], "list_error": ""})
+            return sb.Studio(stop_practice=lambda: log.append(["stop_practice"]), after_save=lambda: log.append(["tell"]), playing=lambda: ans["playing"])
+
+        def press(it):
+            op = R.choice(["open", "open", "close", "_refresh", "selectSong", "selectSong", "selectSong", "selectSong", "addSong", "addSong", "addSong", "queueBacking", "cancelBacking", "playRange", "playRange", "playFrom", "toggle", "toggle", "stop", "setSource", "setSource", "askClaude", "cancelAsk", "saveSection", "setSectionSound", "setSectionSound", "setSectionPitch", "clearSectionPitch", "deleteSection"])
+            who = R.choice(["a", "a", "b", "c"])
+            return op, {"selectSong": [who], "addSong": [R.choice(["file:///x/My%20Song%C3%A9.flac", "~/a b.mp3", "/t/T.GP5", "file:///t/y%2.musicxml#z", "/t/.gp5"])], "queueBacking": [who], "cancelBacking": [who], "playRange": [R.choice([-1.0, 5.5, 500.0]), R.choice([0.0, 20.25])], "playFrom": [3.5], "setSource": [R.choice(["song", "guitar", "guitar+vocals", "bass"])],
+                        "askClaude": ["the  solo"], "saveSection": [{"name": "Solo", "first_note": 3.0, "end": 9.0}], "setSectionSound": ["s1", R.choice(["playing", "suggested", "none"])], "setSectionPitch": ["s1", R.choice([-20, 3])], "clearSectionPitch": ["s1"], "deleteSection": ["s1"]}.get(op, [])
+        real = os.environ["HOME"]
+        os.environ["HOME"] = "/home/me"
+        marks = [0.0, 0.2, 0.26, 0.5, 1.02, 2.8, 5.5, 9.0, 0.503]
+        for ops, want in play_script(desk, press, lambda it: [it._songs, it._song, it._peaksv, it._play, it._ask, it._gridv, it._message, it._poll.isActive(), [[it.snap(t), it.place(t)] for t in marks]], answers, 8, 18):
+            case("desk.presses", {"ops": [{**o, "marks": marks} for o in ops]}, want)
+        os.environ["HOME"] = real
+
+        # CAMERAS
+        base = [{"name": "wide", "kind": "v4l2", "device": "/dev/v0", "audio": "hw:1"}, {"name": "neck", "kind": "srt", "port": 9001, "rotate": 90, "crop": "left"}, {"name": "x", "kind": "srt", "port": 9002, "role": "picking"}]
+        patch(angles, "lan_addresses", lambda: [])
+        patch(cb.Cameras, "_thumbs", lambda self: self_log.append(["pictures"]))
+        self_log = []
+        found = [{"device": "/dev/v0", "label": "Cam", "modes": ["640x480@30"], "audio": "hw:1"}, {"device": "/dev/v1", "label": "Big é", "modes": ["1280x720@60", "1920x1080@50"], "audio": None}, {"device": "/dev/v2", "label": "Odd", "modes": ["800x600"], "audio": "hw:2"}]
+        patch(cb.Cameras, "_discover", lambda self: self._on_found(cur[1]["found"], cur[1]["lan"]))
+        patch(cb.Cameras, "_load", staticmethod(lambda: json.loads(json.dumps(cur[1].get("disk", [])))))
+
+        def save(path, specs):
+            told("save_error", ValueError)
+            return [{**s, "name": str(s.get("name")).lower()} for s in specs]
+        patch(angles, "save", save)
+        patch(cb.time, "time", lambda: 5.0) if False else None
+
+        def cams(log, ans):
+            cur[:] = [log, ans]
+            ans.update(disk=[])
+            return cb.Cameras(reload_practice=lambda: log.append(["reload"]))
+
+        def press_cam(it):
+            op = R.choice(["open", "open", "open", "close", "addPhone", "addPhone", "addUsb", "addUsb", "setField", "setField", "setField", "turn", "turn", "remove", "save", "save", "shot", "shot"])
+            i = R.choice([-1, 0, 0, 1, 2, 9])
+            return ("_shot_" if op == "shot" else op), {"addUsb": [R.choice(["/dev/v0", "/dev/v1", "/dev/v2", "/gone"])], "turn": [i], "remove": [i], "shot": [R.choice(["wide", "neck", "fretboard"]), R.random() < 0.5, R.choice(["", "busy", "address already in use", "i/o error", "could not find"])],
+                                                          "setField": [i, *R.choice([("name", "Neck"), ("name", "wide"), ("role", "fretboard"), ("rotate", 270), ("rotate", "90"), ("crop", "top"), ("port", 9001), ("kind", "x")])]}.get(op, [])
+        patch(cb.Cameras, "close", cb.Cameras.close)
+        cb.Cameras._shot_ = lambda self, n, ok, why: self._on_thumb(n, ok, cb.plain_why(why)) if self._open.is_set() else None
+        patch(cb, "THUMBS", Path("/nowhere"))
+        for ops, want in play_script(cams, press_cam, lambda it: it.state, lambda: {"disk": base[:R.choice([0, 1, 2, 3])], "found": found, "lan": R.choice([[], ["host.local"]]), "save_error": bad()}, 14, 20):
+            case("cameras.presses", {"ops": ops}, want)
+        del cb.Cameras._shot_
+
+        # PIPELINE
+        patch(pipeline, "snapshot", lambda *a, **k: told("board_error") or {"songs": cur[1]["board"], "lanes": [], "next": None, "counts": {"songs": 1}})
+        patch(pb.covers, "song_cover", lambda r: Path("/c/" + r) if cur[1]["art"][r][0] else None)
+        patch(pb, "cached_meta", lambda r: {} if cur[1]["art"][r][1] else None)
+        patch(pb, "read_meta", lambda r: cur[0].append(["look", r]))
+        patch(pb.covers, "song_cover_tried", lambda r: True)
+
+        def board(log, ans):
+            cur[:] = [log, ans]
+            it = pb.Pipeline(film=lambda i: log.append(["film", i]), preview=lambda d: log.append(["short", d]))
+            it.said.connect(lambda t: setattr(it, "msg", t))
+            it.msg = ""
+            return it
+        cards = [{"id": i, "record": i, "title": i.upper(), "stage_title": "FILMED", "lane": n, "next": {"label": "GO", "why": "é", "enabled": n % 2 == 0}} for n, i in enumerate("abc")]
+        for ops, want in play_script(board, lambda it: R.choice([("refresh", []), ("refresh", []), ("setOpen", [True]), ("setOpen", [False]), ("filmIt", ["a"]), ("openShort", ["/t/1"])]), lambda it: [it._data, pipeline.brief(it._data, 2), it.msg, it._timer.interval() // 1000, sorted(it._tried)],
+                                     lambda: {"board": cards[:R.randint(0, 3)], "board_error": bad(), "art": {i: [R.random() < 0.5, R.random() < 0.6] for i in "abc"}}, 12, 12):
+            case("songboard.presses", {"ops": ops}, want)
+    finally:
+        for m, n, v in reversed(was):
+            setattr(m, n, v)
+        sh.rmtree(ROOT, ignore_errors=True)
+    del app
+
+
+def make_film_screen():
+    """The FILM IT screen: checks, arming, the tuner, a session's states and the hand-off, on a clock from the script."""
+    import threading
+
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication.instance() or QCoreApplication([])
+    from guitarmood import filming_bridge as fb
+    names = "B E A".split()
+    lib = [{"id": "s1", "name": "Night solo", "record": "/r/a", "cue": 0.0, "first_note": 4.0, "end": 44.0, "keeper": True}, {"id": "s2", "name": "Night é", "record": "/r/a", "cue": 0.0, "first_note": 2.0, "end": 90.0, "keeper": False},
+           {"id": "s3", "name": "Odd", "record": "/r/b", "cue": 1.0, "first_note": 1.0, "end": 31.0, "keeper": False}]
+    cur = [None, None]
+    pending = []
+    was = []
+
+    def patch(mod, name, value):
+        was.append((mod, name, getattr(mod, name)))
+        setattr(mod, name, value)
+
+    def thread(target=None, args=(), name="", **_):
+        t = SimpleNamespace(alive=False, join=lambda *a: None)
+        t.is_alive = lambda: t.alive
+
+        def go():
+            if name != "film-preflight":
+                return
+            t.alive = True
+            pending.append((t, target, args))
+        t.start = go
+        return t
+
+    def specs():
+        return R.choice([[], [{"name": "wide", "kind": "v4l2", "device": "/dev/v"}], [{"name": "wide", "kind": "v4l2", "device": "/dev/v"}, {"name": "neck", "kind": "srt", "port": 9001}]])
+
+    def answers():
+        cur_clock[0] += R.choice([0.05, 0.5, 0.5, 2.5, 6.0, 40.0])
+        state = R.choice([None, None, None, "armed", "recording", "between", "done", "stopped", "failed"])
+        keeper = {"n": 2, "dir": R.choice(["/t/1", "/t/2"]), "score": 80.5, "clean": True, "dropped": [], "take": 4}
+        st = lambda state, live: {"state": state, "section": R.choice(["s1", "s2", "s3"]), "name": "N", "of": 3, "n": 1, "takes": [{"n": 1, "state": "done", "score": 70.0, "clean": False, "dropped": ["wide"], "dir": "/t/1", "take": 3}], "left_s": None,  # noqa: E731
+                                  "keeper": keeper if state == "done" and R.random() < 0.8 else None, "message": "m", "job": R.choice([None, {"state": "waiting", "progress": 0.0, "note": "", "error": "x"}]), "live": live}
+        return {"clock": round(cur_clock[0], 3), "wall": 5000.0, "rig": R.random() < 0.8, "take_state": R.choice(["", "", "", "", "recording"]), "take_n": 3, "plan_running": R.random() < 0.2, "session": st(state, True) if state else None, "last": R.choice([None, st("done", False), st("stopped", False)]),
+                "library": R.choice([lib, lib, lib, lib, lib, lib[:2], []]), "current": R.choice(["s1", "s3", "gone"]), "song_record": R.choice(["/r/a", "/r/b", ""]), "drops": R.choice([[], [{"t": 4990.0, "kind": "drop", "count": 2}]]), "load": R.choice([None, 20, 90]), "remote": R.random() < 0.5, "phones": R.choice([0, 1, 2]), "tuning": names,
+                "tuner_error": R.choice(["", "", "", "", "no input"]),
+                "read": {"section": R.choice([True, True, True, False]), "section_error": R.choice(["", "gone"]), "specs": specs(), "specs_error": R.choice(["", "", "", "", "bad é"]), "ok": R.random() < 0.8, "luma": R.choice([20.0, 120.0]), "free": R.choice([None, 1e9, 5e11, 5e11]),
+                         "di": R.choice([None, {"clipped": 0, "peak_db": -6.0, "p95_db": -20.0, "age_s": 60.0}]), "ms": 12}}
+    cur_clock = [100.0]
+
+    def film(log, ans):
+        cur[:] = [log, ans]
+        pending.clear()
+        ans.update(answers())
+        box = SimpleNamespace(film=None, take=None, _plan_running=lambda: cur[1]["plan_running"])
+
+        class Router:
+            @property
+            def practice(self):
+                a = cur[1]
+                box.film = SimpleNamespace(state=a["session"]["state"], status=lambda: a["session"]) if a["session"] else None
+                box.take = {"state": a["take_state"], "n": a["take_n"]} if a["take_state"] else None
+                return box if a["rig"] or a["session"] else None
+
+            def inject(self, msg):
+                cur[0].append(["tell", msg[2]])
+
+        class Tuner:
+            def __init__(self, *_a, **_k):
+                pass
+
+            def start(self):
+                cur[0].append(["tuner on"])
+                if cur[1]["tuner_error"]:
+                    raise RuntimeError(cur[1]["tuner_error"])
+                return self
+
+            def stop(self):
+                cur[0].append(["tuner off"])
+
+        class Health:
+            log = property(lambda self: SimpleNamespace(events=cur[1]["drops"]))
+            state = property(lambda self: {"audio": {"load": cur[1]["load"]}})
+        rt = Router()
+        it = fb.FilmIt(router=lambda: rt if cur[1]["rig"] else None, health=Health(), remote=type('Remote', (), {})(), tuning=lambda: names, tuner_cls=Tuner)
+        it._practice = lambda: rt.practice  # a session can outlive the rig for a moment
+        type(it.remote).state = property(lambda self: {"on": cur[1]["remote"], "clients": cur[1]["phones"]})
+        it.keeperReady.connect(lambda d, s: cur[0].append(["ready", d, s]))
+        for t in (it._poll, it._settler, it._first_settle):
+            t.stop()
+        it._save_framing = lambda d: cur[0].append(["framing", d])
+        it._recheck.start = lambda: setattr(it, "rechecking", True)
+        it._recheck.stop = lambda: setattr(it, "rechecking", False)
+        it.rechecking = False
+        return it
+
+    def preflight(self, sid, where):
+        r = cur[1]["read"]
+        s = next((x for x in lib if x["id"] == sid), None) if r["section"] else None
+        shots = {x["name"]: {"ok": r["ok"], "why": "" if r["ok"] else "busy", "thumb": "", "luma": r["luma"], "gray": None} for x in r["specs"][:1]}
+        self._done.emit({"section_id": sid, "section": s, "section_error": r["section_error"], "specs": r["specs"], "specs_error": r["specs_error"], "shots": shots, "refs": {}, "free": r["free"], "di": r["di"], "ms": r["ms"]})
+
+    def finish(self):
+        if pending:
+            t, target, args = pending.pop(0)
+            t.alive = False
+            target(*args)
+
+    def record_path(song):
+        if not cur[1]["song_record"]:
+            raise studio.StudioError("none")
+        return cur[1]["song_record"]
+    try:
+        patch(threading, "Thread", thread)
+        patch(fb, "time", SimpleNamespace(monotonic=lambda: cur[1]["clock"], time=lambda: cur[1]["wall"]))
+        patch(fb.FilmIt, "_library", staticmethod(lambda: cur[1]["library"]))
+        patch(fb.FilmIt, "_has_keeper", staticmethod(lambda s: s["keeper"]))
+        patch(fb.FilmIt, "_preflight", preflight)
+        patch(fb.practice, "current_id", lambda: cur[1]["current"])
+        patch(fb.practice, "library", lambda: cur[1]["library"])
+        patch(filming, "last_status", lambda: cur[1]["last"])
+        patch(studio, "record_path", record_path)
+        fb.FilmIt._finish_ = finish
+
+        def press(it):
+            op = R.choice(["filmIt", "filmSection", "filmSection", "choose", "close", "check", "_tick_check", "_finish_", "_finish_", "_finish_", "_finish_", "_finish_", "tuner_reading", "tuner_reading", "tuner_reading", "tuner_reading", "start", "start", "stop", "next", "_tick", "_tick", "_tick", "_tick", "handoff", "act", "act"])
+            who = R.choice(["s1", "s2", "s3", "song"])
+            return op, {"filmIt": [who], "filmSection": [who], "choose": [who], "act": [R.choice(["open:s1", "open", "check", "start", "start", "stop", "next", "close", "zap:é"])],
+                        "tuner_reading": [R.choice([{"error": "gone"}] + [{"live": True, "pitched": True, "string": k % 3, "stringCents": u(-12, 12, 1), "level_db": u(-50, -5, 1)} for k in range(9)])]}.get(op, [])
+        said = []
+        real_act = fb.FilmIt.act
+        patch(fb.FilmIt, "act", lambda self, a: said.append(real_act(self, a)))
+
+        def shown(it):
+            st = it._state
+            out = [{k: st[k] for k in ("open", "song", "section", "name", "checking", "message", "handoff_in", "checked_ms", "view", "verdict", "session")}, [dict(c) for c in st["checks"]], it.brief(), it.rechecking, it._poll.interval(), it._armed, it._tuner is not None, said[-1] if said else None]
+            said.clear()
+            return out
+        for ops, want in play_script(film, press, shown, answers, 13, 24):
+            case("film.presses", {"ops": ops}, want)
+        del fb.FilmIt._finish_
+    finally:
+        for m, n, v in reversed(was):
+            setattr(m, n, v)
+    del app
+
+
+def make_youtube():
+    """youtube.py against a made-up YouTube: words, bodies, order, retries, refusals, youtube.json. No sign-in, no network."""
+    import youtube
+    import youtube_fake as fake
+    long, tag = "é" * 101, {"title": "Night Song", "artist": "Nobody - Topic"}
+    sections = [{"name": "Night Song solo, part 1", "id": "n1"}, {"name": " night song ", "id": "n2"}, {"name": "The bit", "part": "Outro", "guitarist": "Al Örn", "id": 3}, {"name": "x", "part": "", "guitarist": None}, {"name": "x", "artist": "Dream Theater", "song": "Nothing"},
+                {"name": "x", "artist": "Dream Theater", "song": "Nothing", "guitarist": ""}, {"name": "y", "song": "a <b>"}, {"name": long}, {"name": "Night Song – ünison: ", "artist": "Guitar"}]
+    tagses = [tag, {"TITLE": " Night Song ", "Album_Artist": "Some–Topic"}, {"title": "Only"}, {"artist": "Only"}, {}, {"title": "İzmir", "artist": "Topic"}]
+    edits = [{}, {"title": " Mine "}, {"title": long}, {"title": "", "tags": "a, b ,,c d"}, {"title": "T", "description": "<", "tags": "a,b"}, {"description": "x" * 5001}, {"tags": ["one", " two words ", ""]}, {"title": None, "tags": None}, {"tags": ",".join(["w" * 50] * 10)}, {"tags": ["w y" + "z" * 100] * 5, "title": "it's"}, {"tags": ",".join(["w" * 49] * 10)}]
+
+    def meta_or(f):
+        try:
+            return f()
+        except youtube.YouTubeError as e:
+            return str(e)
+    for sec in sections:
+        for t in tagses:
+            case("yt.metadata", {"section": sec, "tags": t}, json.loads(json.dumps(meta_or(lambda: youtube.metadata(sec, t)))))  # noqa: B023
+    real = youtube.load_take, youtube.record_tags, youtube.duration, youtube._media, youtube.time, youtube.datetime
+    d = Path(ROOT) / "yt" / "n1" / "1"
+    try:
+        youtube.load_take = lambda _d: (Path("/nowhere"), {"section": cur["section"]})
+        youtube.record_tags = lambda _p: cur["tags"]
+        load_edits = youtube.load_edits
+        youtube.load_edits = lambda _d: cur["edits"]
+        for sec in (sections[0], sections[6]):
+            for t in tagses[:3]:
+                for e in edits:
+                    cur = {"section": sec, "tags": t, "edits": e}
+                    case("yt.fill", cur, list(youtube.fill("x")))
+        youtube.load_take, youtube.load_edits = real[0], load_edits
+        busy, quota = fake.refused(503, "backendError"), fake.refused(403, "quotaExceeded", "The request cannot be completed")
+        take = {"take": 3, "section": sections[0], "dropped": [], "keeper": True}
+        two = [[200, {"items": [{"id": "PL7", "snippet": {"title": "Other"}}], "nextPageToken": "p&2 é"}], [200, {"items": [{"id": "PL9", "snippet": {"title": "Nobody playthroughs"}}]}]]
+        waits = [[200, {"items": []}], [200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}], [200, {"items": [{"status": {"uploadStatus": "processed"}}]}]]
+        done = {"video_id": "VID0", "url": "https://youtube.com/shorts/VID0", "privacy": "private", "title": "T é", "playlist": "Nobody playthroughs", "playlist_id": None, "comment_id": None, "playlist_error": "503 backendError", "dropped": ["neck"]}
+        up = lambda *steps, **more: {"script": {"upload": list(steps), **more}}  # noqa: E731
+        runs = [{}, {"send": False}, up(busy), up("go", busy, "go", "drop", "go", "half", "lost"), up("drop", "go", "lost", "go", "lost"), up(*[busy] * 8), up(*[busy] * 9), up(*["drop"] * 9), up("go", *[busy] * 8, "go", *[busy] * 8), up(quota), up("go", quota), up("go", fake.refused(400, "", "bad é")), up(fake.refused(400, "", "ECHO")), up(**{"commentThreads.insert": [fake.refused(400, "", "no: ECHO")]}),
+                up(**{"playlists.list": two}), up(**{"playlists.insert": [quota]}), up(**{"playlistItems.insert": [quota]}), up(**{"commentThreads.insert": [fake.refused(403, "commentsDisabled")]}), up(**{"thumbnails.set": [fake.refused(403, "forbidden")]}), up(**{"thumbnails.set": [quota, busy]}), up(**{"thumbnails.set": [busy]}),
+                up(**{"videos.list": waits}), up(**{"videos.list": [[200, {"items": [{"processingDetails": {"processingStatus": "failed"}}]}]]}), up(**{"videos.list": [[200, {"items": []}]]}), up(privacy="public"), {"thumb": False}, {"video": False}, {"seconds": 60.04}, {"seconds": 74.96}, {"seconds": None, "send": False},
+                {"edits": {"title": "Mine é", "tags": "a, b"}}, {"edits": {"title": "<"}}, {"tags": {}}, {"before": done}, {"before": done, "again": True}, {"before": done, "send": False}, {"take": None}, {"take": {"take": 1}}, {"take": {**take, "dropped": ["neck", "wide"]}}, {"take": {"section": {"name": "Night Song"}}},
+                {"finish": True, "before": done}, {"finish": True, "before": {**done, "playlist_item_id": "x", "comment_id": "y", "thumbnail": "set"}}, {"finish": True, "before": {**done, "comment_id": "y", "thumbnail": "not set"}, **up(**{"playlists.list": [quota]})}, {"finish": True}]
+        for r in runs:
+            c = {"send": True, "again": False, "finish": False, "thumb": True, "video": True, "seconds": 30.5, "tags": tag, "take": take, "edits": None, "before": None, "script": {}, **r}
+            shutil.rmtree(Path(ROOT) / "yt", ignore_errors=True)
+            d.mkdir(parents=True)
+            for name, v in (("take.json", c["take"]), ("upload.json", c["edits"]), ("youtube.json", c["before"])):
+                if v is not None:
+                    (d / name).write_text(json.dumps(v, ensure_ascii=False, separators=(",", ":")))
+            if c["video"]:
+                (d / "short.mp4").write_bytes(bytes(k % 251 for k in range(2500)))
+            if c["thumb"]:
+                (d / "thumb.jpg").write_bytes(b"made-up picture")
+            yt, told, clock = fake.Fake(json.loads(json.dumps(c["script"])), 1000), [], [0.0]
+
+            def wait(s):
+                told.append(["wait", float(s)])
+                clock[0] += s
+            youtube.record_tags = lambda _p: c["tags"]  # noqa: B023
+            youtube.duration = lambda _p: c["seconds"]  # noqa: B023
+            youtube._media = lambda path, mimetype, resumable=True: path
+            youtube.time = SimpleNamespace(monotonic=lambda: clock[0])
+            youtube.datetime = SimpleNamespace(now=lambda _tz: SimpleNamespace(isoformat=lambda timespec: "2026-12-26T00:00:00+00:00"))
+            kw = {"progress": lambda s, f: told.append(["stage", s, f]), "youtube": yt, "send": lambda a, b: told.append(["note", a, b]), "sleep": wait}
+            try:
+                out = youtube.finish(d, **kw) if c["finish"] else youtube.publish(d, dry_run=not c["send"], again=c["again"], **kw)
+            except youtube.YouTubeError as e:
+                out = str(e)
+            except Exception as e:  # noqa: BLE001 - what the app shows of it
+                out = "connection lost" if isinstance(e, OSError) else youtube._reason(e)
+            f = d / "youtube.json"
+            case("yt.publish", c, {"out": out, "told": told, "log": yt.s.log, "file": f.read_text() if f.exists() else ""})
+    finally:
+        youtube.load_take, youtube.record_tags, youtube.duration, youtube._media, youtube.time, youtube.datetime = real
+        youtube.load_edits = load_edits
+        shutil.rmtree(Path(ROOT) / "yt", ignore_errors=True)
+
+
+def make_short_view():
+    """A Take's row and its SHORT preview, from made-up folders."""
+    from guitarmood import takes_bridge as tb
+    import youtube
+    real = youtube.record_tags, studio.job
+    root = Path(ROOT) / "yt"
+    d = root / "n1" / "20261226-1"
+    pick = lambda *xs: R.choice(xs)  # noqa: E731
+    try:
+        for _ in range(60):
+            shutil.rmtree(root, ignore_errors=True)
+            (d / "cuts").mkdir(parents=True)
+            check_ = lambda: {"id": "sync:x", "label": "é", "level": pick("ok", "warn", "fail"), "detail": "d", "value": pick(None, 1, 2.5, "x", True), "at": pick(None, 1.5), **pick({}, {"button": "FIX", "set": {"cut": "plain", "é": [1, None, 2.5]}}, {"set": {}, "fix": "f", "fix_kind": "k", "angle": "neck"})}  # noqa: E731
+            section = pick({"name": "Night Song solo", "id": "n1", "record": "/r/a"}, {"name": "Night Song solo", "artist": "Me", "song": "Night Song"}, {"id": "n1"}, None)
+            files = {"take.json": {"take": pick(3, 0, None), "section": section, "angles": pick({"neck": "a.mkv", "wide": None}, {}, None), "skip": pick([], ["neck"], None), "short": pick(None, {}, {"cut": "plain", "tab": "off"}, {"cut": "?", "tab": False, "hook_rank": 2, "cuts": True}, {"tab": 0}, {"tab": None, "hook_rank": None})},
+                     "qc.json": pick(None, {"rule": pick(1, 2, 2, 2), "ok": R.random() < 0.6, "rendered": pick("a", "b", ""), "checked": "now", "problems": pick([], ["p é"], ["p", "q"]), "warnings": pick([], ["w"]), "checks": [check_() for _ in range(3)], "shots": [{"start": 0.0, "end": 1.5, "angle": "neck", "frame": "thumb.jpg"}, {"start": 1.5, "end": 2, "angle": "wide", "frame": pick(None, "gone.jpg")}]}),
+                     "short.json": pick(None, {}, {"rendered": "a", "warnings": list("abcd"), "tab": {"x": 1}, "encoder": {"kind": "cpu"}, "cut": {"kind": "hook", "hook": {"start": 8.25, "end": 9.75}}}, {"rendered": "b", "cut": {"kind": "plain", "hook": None}}),
+                     "youtube.json": pick(None, {}, {"url": "u", "privacy": "public", "comment_id": "c", "thumbnail": "set"}, {"video_id": "x"}), "upload.json": pick(None, {"title": "Mine"}, {"title": "<", "tags": "a, b"}),
+                     "cuts/cuts.json": pick(None, {"cuts": [{"name": "hook", "file": str(d / "short.mp4"), "thumb": str(d / "thumb.jpg"), "duration": 30.5}, {"name": "gone", "file": "/nowhere/x.mp4"}], "titles": ["a", "b"]}, {"cuts": None})}
+            texts = {k: json.dumps(v, ensure_ascii=False) for k, v in files.items() if v is not None}
+            for k in pick([], [], ["short.mp4"], ["short.mp4", "thumb.jpg"], ["short.mp4", "thumb.jpg", "preview.wav"]):
+                texts[k] = "x"
+            for k in ("qc.json", "short.json", "youtube.json", "upload.json"):
+                if R.random() < 0.06:
+                    texts[k] = "{oops"
+            for k, v in texts.items():
+                (d / k).write_text(v)
+                os.utime(d / k, (1700000000, 1700000000))
+            tags = pick({"title": "Night Song", "artist": "Nobody"}, {})
+            job = pick(None, {"state": "running", "progress": 0.5, "note": None, "error": "é" * 400}, {"state": "failed", "error": None}, {"id": "x"})
+            youtube.record_tags = lambda _p: tags  # noqa: B023
+            studio.job = lambda _i: job  # noqa: B023
+            case("short.view", {"files": texts, "tags": tags, "job": job}, tb.short_view(d))
+            has = lambda n: str(d / n) if n in texts else None  # noqa: E731,B023
+            t = {"section": "n1", "name": "Night", "dir": str(d), "take": pick(None, 4), "recorded": pick("", "2026"), "keeper": pick(True, False), "is_current_keeper": pick(True, False), "angles": pick({}, {"wide": "/w", "neck": None}, {"b": "/b", "é": "/e", "a": "/a"}), "dropped": pick([], ["neck"]), "short": has("short.mp4"), "thumb": has("thumb.jpg"),
+                 "report": files["short.json"], "job": job, "seconds": pick(None, 31.25)}
+            case("short.row", {"files": texts, "take": t}, tb.describe(t))
+    finally:
+        youtube.record_tags, studio.job = real
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def md5_of(path, which):
+    return subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", str(path), "-map", f"0:{which}:0", "-f", "md5", "-"], capture_output=True, text=True).stdout.strip()
+
+
+def make_runs():
+    """The real ffmpeg on test patterns and tones, small and short: what the render makes, decoded; and qc's verdicts on
+    good and broken Shorts. One ffmpeg at a time."""
+    from fractions import Fraction  # noqa: F401
+    d = Path(ROOT) / "take"
+    work = d / ".render"
+    ff = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]
+    enc = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p", "-g", "15"]
+    lav = lambda spec: ["-f", "lavfi", "-i", spec]  # noqa: E731
+    wide = [*ff, *lav("testsrc2=s=160x90:r=30:d=3"), *lav("sine=f=440:r=48000:d=3"), *enc, "-c:a", "pcm_s16le", f"{d}/wide.mkv"]
+    neck = [*ff, *lav("testsrc=s=90x160:r=30:d=2.5"), *enc, f"{d}/neck.mkv"]
+    phone = [*ff, *lav("testsrc2=s=160x90:r=30:d=2"), *lav("sine=f=330:r=48000:d=2"), *enc, "-c:a", "aac", "-f", "mpegts", f"{d}/phone.ts"]
+    tone = lambda name, expr, s=3: [*ff, *lav(f"aevalsrc='{expr}|{expr}':s=48000:d={s}"), "-c:a", "pcm_f32le", f"{d}/{name}"]  # noqa: E731
+    master = tone("master.wav", "0.3*sin(2*PI*220*t)")
+    old = render.SIZE, render.vaapi_ok
+    render.SIZE = (108, 192)
+
+    def fresh(make, files=()):
+        shutil.rmtree(ROOT, ignore_errors=True)
+        work.mkdir(parents=True)
+        for m in make:
+            subprocess.run(m, check=False, capture_output=True)
+        for n, text in dict(files).items():
+            (d / n).write_text(text if isinstance(text, str) else json.dumps(text))
+
+    def or_why(f):
+        try:
+            return f()
+        except (render.RenderError, qc.QCError) as e:
+            return str(e)
+    never = lambda: False  # noqa: E731
+    try:
+        spec = {"wide": {"name": "wide", "kind": "v4l2", "crop": "left"}, "neck": {"name": "neck", "kind": "srt", "rotate": 180}}
+        offs = {"wide": 0.0, "neck": 0.25}
+        ass = render.tab_ass([(0.2, 0.5, 6, 3), (0.7, 0.4, 5, 5)], [{"out": 0.0, "src": 0.0, "len": 1.5}], 1.5, "Night", "", loop=False, bar_s=2.0)[0] if False else None
+        encodes = [([(0.0, 0.7, "wide", 0.0), (0.7, 1.5, "neck", 0.7)], 1.5, 0.5, "x264", [wide, neck, master]), ([(0.0, 1.0, "neck", 0.0)], 1.0, 0.1, "x264", [neck, master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [wide])]
+        for shots, dur, t0, kind, make in encodes:
+            fresh(make)
+            angles_ = {n: {"path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for n in spec}
+
+            def go(shots=shots, dur=dur, t0=t0, kind=kind, angles_=angles_):
+                out, used = render._encode(d, {"take_start": t0, "duration": dur}, shots, angles_, d / "master.wav", work, lambda *a: None, never, 0.05, dur, None, "short.mp4", kind)
+                return [used, render.probe(out)["duration"], md5_of(out, "v"), md5_of(out, "a")]
+            case("run.encode", {"make": make, "encode": {"shots": [{"start": a, "end": b, "src": s, "path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for a, b, n, s in shots], "take_start": t0, "duration": dur, "master": str(d / "master.wav"), "work": str(work),
+                                                                                  "out_name": "short.mp4", "kind": kind, "width": 108, "height": 192}}, or_why(go))
+        for expr in ("0.05*sin(2*PI*220*t)+0.02*sin(2*PI*3000*t)", "0.9*sin(2*PI*110*t)*gt(mod(t,0.5),0.4)", "0"):
+            make = [tone("mix.wav", expr)]
+            fresh(make)
+
+            def go():
+                out, i, tp, gain = render._master(render.decode(d / "mix.wav"), work, name="master.wav")  # noqa: B023
+                subprocess.run([*render.NICE, "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(out), "-c:a", "pcm_s24le", str(work / "preview.wav")], check=True)
+                return [i, max(tp, -999.0), round(gain, 6), md5_of(out, "a"), md5_of(work / "preview.wav", "a")]
+            case("run.master", {"make": make, "path": str(d / "mix.wav")}, or_why(go))
+        fresh([phone])
+        out = render._indexed(d / "phone.ts", work)
+        case("run.index", {"make": [phone], "path": str(d / "phone.ts")}, [str(out), render.probe(out)["duration"], md5_of(out, "v")])
+        fresh([wide])
+        args = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", "1.2000", "-i", f"{d}/wide.mkv", "-frames:v", "1", "-vf", render.picture(spec["wide"]), "-q:v", "3", str(work / "thumb.jpg")]
+        subprocess.run(args, check=True)
+        case("run.thumb", {"make": [wide], "args": args}, md5_of(work / "thumb.jpg", "v"))
+        fresh([])
+        made = cues.render(out=Path(ROOT) / "cues")
+        case("run.chimes", {"make": []}, [[n, cues.peak_db(Path(ROOT) / "cues" / f"{n}.flac"), md5_of(Path(ROOT) / "cues" / f"{n}.flac", "a")] for n in made])
+
+        render.SIZE = old[0]
+        # qc on made-up Shorts: 3 s, two cameras (wide to 1.5 s, neck after)
+        good = "testsrc2=s=108x192:r=60:d=3"
+        snd = "aevalsrc='0.215*sin(2*PI*220*t)|0.215*sin(2*PI*220*t)':s=48000:d=3"
+        short = lambda pic, sound=snd, extra=(): [*ff, *lav(pic), *(lav(sound) if sound else []), *enc, "-r", "60", *(["-c:a", "aac", "-b:a", "128k"] if sound else []), *extra, f"{d}/short.mp4"]  # noqa: E731
+        join = lambda *parts: ";".join(f"{p}[p{i}]" for i, p in enumerate(parts)) + ";" + "".join(f"[p{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}"  # noqa: E731
+        pat, still, dark = (lambda s: f"testsrc2=s=108x192:r=60:d={s}"), (lambda s: f"color=gray:s=108x192:r=60:d={s}"), (lambda s: f"color=black:s=108x192:r=60:d={s}")
+        shorts = {"good": short(good), "froze a little": short(join(pat(0.5), still(0.7), pat(1.8))), "froze": short(join(pat(1.6), still(1.2), pat(0.2))), "froze under the limit": short(join(pat(1), still(0.4), pat(1.6))), "froze over the cut": short(join(pat(1.1), still(0.8), pat(1.1))),
+                  "one black frame": short(join(pat(1), dark("0.016667"), pat(2))), "black": short(join(pat(0.3), dark(0.5), pat(1), dark(0.05), pat(1.15))), "all black": short(dark(3)), "nearly black": short("color=0x101010:s=108x192:r=60:d=3"), "30 fps doubled": short("testsrc2=s=108x192:r=30:d=3"),
+                  "no sound": short(good, None), "silent": short(good, "anullsrc=r=48000:cl=stereo:d=3"), "loud": short(good, snd.replace("0.215*", "1.4*")), "landscape": short(good.replace("108x192", "192x108")), "half as long": short(good.replace("d=3", "d=1.5"), snd.replace("d=3", "d=1.5")),
+                  "not a video": ["sh", "-c", f"printf broken > {d}/short.mp4"], "cut short": ["sh", "-c", " ".join(__import__("shlex").quote(a) for a in short(good)) + f"; head -c 60000 {d}/short.mp4 > {d}/x; mv {d}/x {d}/short.mp4"], "turned": ["true"]}
+        cam = lambda keep: [*ff, *lav("testsrc=s=64x36:r=30:d=3.2"), "-vf", f"select='{keep}'", "-fps_mode", "passthrough", *enc, f"{d}/neck.mkv"]  # noqa: E731
+        holes = {"": "1", "one": "not(eq(n,60))", "long": "not(between(n,60,71))", "some": "not(between(n,60,63))", "every tenth": "mod(n,10)"}
+        ids = ("format", "duration", "loudness", "true_peak", "picture")
+        real = {k: getattr(qc, k) for k in ("scan_video",)}
+        runs = [(k, "") for k in shorts if k != "turned"] + [("good", h) for h in holes if h]
+        for which, hole in runs:
+            make = [shorts[which], [*ff, *lav("testsrc=s=64x36:r=30:d=3.2"), *enc, f"{d}/wide.mkv"], cam(holes[hole])]
+            files = {"take.json": {"take": 1, "section": {"name": "N", "cue": 1.0, "first_note": 2.0, "end": 5.0}, "angles": {"wide": "wide.mkv", "neck": "neck.mkv", "extra": None}},
+                     "short.json": {"rendered": "now", "duration": 3.0, "timeline": {"take_start": 0.1}, "cut": {"kind": "plain"}, "cuts": [{"start": 0.0, "end": 1.5, "angle": "wide", "src": 0.0}, {"start": 1.5, "end": 3.0, "angle": "neck", "src": 1.5}],
+                                    "angles": {"wide": {"used": True, "role": "wide", "offset": 0.0, "method": "clock"}, "neck": {"used": True, "role": "fretboard", "offset": 0.05, "method": "clock"}, "extra": {"used": False}}}}
+            fresh(make, files)
+
+            def go():
+                q = qc.check(d, rig_live=never, poll=0.05)
+                return [[c for c in q["checks"] if c["id"] in ids or c["id"].split(":")[0] in ("dropped", "frozen", "black")], q["shots"]]
+            got = or_why(go)
+            print("qc", which, hole, [(c["id"], c["level"]) for c in got[0] if c["level"] != "ok"] if isinstance(got, list) else got, file=sys.stderr)
+            case("run.look", {"make": make, "files": files}, json.loads(json.dumps(got, default=float)))
+        del real, ass
+    finally:
+        render.SIZE, render.vaapi_ok = old
+        shutil.rmtree(ROOT, ignore_errors=True)
 
 
 def make_desk():
@@ -1027,12 +1555,12 @@ def make_desk():
     for m, n, v in mods:
         setattr(m, n, v)
     try:
-        for _ in range(44):
+        for round_ in range(44):
             log.clear()
             ans.update(held=False)
             desk, ops, want = tb.Takes(stop_practice=lambda: log.append(["stop_practice"])), [], []
             desk.openRequested.connect(lambda: log.append(["show"]))
-            for _ in range(22):
+            for press in range(22):
                 d = f"{ROOT}/" + R.choice(["t1", "t1", "t2", "t3"])
                 bad = lambda p=0.15: R.choice(["disk full", "no é"]) if R.random() < p else ""  # noqa: E731
                 ans.clear()
@@ -1043,6 +1571,10 @@ def make_desk():
                            view={"short": R.choice(["/s.mp4", "/s.mp4", "/s.mp4", ""]), "youtube": R.choice([None, None, None, None, {"url": "https://x/1"}]), "meta_error": R.choice(["", "", "", "too long"]), "meta": {"title": "T", "description": "D"},
                                  "qc": R.choice([None, {"ok": True, "stale": False, "problems": []}, {"ok": True, "stale": False, "problems": []}, {"ok": False, "stale": False, "problems": ["Peaks"]}, {"ok": False, "stale": False, "problems": ["Peaks", "Black"]}, {"ok": True, "stale": True, "problems": []}])})
                 op = R.choice(["open", "open", "close", "show", "refresh", "hear", "watch", "watchFile", "stop", "keep", "remove", "remove", "remove", "cancelConfirm", "renderShort", "openShort", "openShort", "openShort", "closeShort", "setMeta", "resetMeta", "upload", "upload", "upload", "upload", "cancelUpload", "recheck", "recheck", "renderWith", "renderWithout", "signIn", "publish"])
+                if round_ == 0 and press < 9:  # a Take deleted while it plays, and while another does
+                    op, d = [("watch", "t1"), ("remove", "t1"), ("remove", "t1"), ("watch", "t2"), ("remove", "t1"), ("remove", "t1"), ("hear", "t1"), ("remove", "t1"), ("remove", "t1")][press]
+                    d = f"{ROOT}/{d}"
+                    ans.update(play_error="", delete_error="", code=0)
                 ans["held"] = op == "recheck" and R.random() < 0.4
                 arg = {"open": [R.choice(["", "s1"])], "show": ["s2"], "watchFile": [R.choice([f"{ROOT}/t2/cuts/{x}" for x in ("hook.mp4", "hook.txt", "no.mp4")] + [f"{ROOT}/t1/short.mp4"])], "setMeta": [R.choice(["title", "tags", "other"]), R.choice(["T", "Né"])],
                        "upload": [d, R.random() < 0.4], "renderWith": [d, json.dumps(R.choice([{"cut": "plain"}, {"cut": "hook", "hook_rank": 1}, {"tab": "off"}, {"tab": "auto", "cuts": True}, {"cuts": False, "odd": 1}, {"tab": False}]))],
@@ -1076,16 +1608,21 @@ def build():
     make_angles()
     subprocess.run = old
     make_render()
-    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk"):
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube", "make_short_view", "make_runs"):
         if name in globals():
-            if name in ("make_reach", "make_media", "make_desk"):
+            if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube", "make_runs"):
                 SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
+    if "--run" in sys.argv:  # only the cases that run ffmpeg
+        make_runs()
+        (HERE / "run.jsonl").write_text("\n".join(CASES) + "\n")
+        print(f"run.jsonl: {len(CASES)} cases")
+        sys.exit(0)
     build()
-    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:]}
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:SPLIT[4]], "film.jsonl": CASES[SPLIT[4]:SPLIT[5]], "youtube.jsonl": CASES[SPLIT[5]:SPLIT[6]], "run.jsonl": CASES[SPLIT[6]:]}
     if "--check" in sys.argv:
         same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
         print("the cases match the Python" if same else "the cases differ from the Python")

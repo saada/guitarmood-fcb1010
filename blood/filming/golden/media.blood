@@ -66,7 +66,7 @@ priv fn nums_of(xs: Vec<f64>) -> filming.py.Val {
     .List(out)
 }
 
-priv fn of_media(f: str, c: std.json.Cursor) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { std.json.Bad, std.sys.IoError } {
+priv fn of_media(f: str, c: std.json.Cursor) -> filming.py.Val needs { filming.child.Machine } fails { filming.child.Cancelled, std.json.Bad, std.sys.IoError } {
     if f == "media.thumb" { return of_thumb(c)? }
     let m = c.decode<Media>()?
     match f {
@@ -114,7 +114,7 @@ priv fn when(s: filming.media.Audio) -> Vec<filming.py.Pair> {
     [filming.py.pair("codec", filming.py.text(s.codec)), filming.py.pair("start", .Num(s.start)), filming.py.pair("end", .Num(s.end))]
 }
 
-priv fn of_clip(argv: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { filming.media.Unreadable, std.sys.IoError } {
+priv fn of_clip(argv: Vec<str>) -> filming.py.Val needs { filming.child.Machine } fails { filming.media.Unreadable, filming.child.Cancelled, std.sys.IoError } {
     std.sys.Fs.make_dir_all(ROOT)?
     std.sys.Process.run_status(std.sys.argv_command(argv))?
     let path = argv[argv.len() - 1].clone()
@@ -136,7 +136,7 @@ priv fn of_clip(argv: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Pr
     if p.audio is .Some(_) {
         let ways: Vec<(f64, f64, u64, u64)> = [(0.0, -1.0, 1, 16000), (0.21, 0.4, 2, 48000), (0.4, 1.0, 1, 48000)]
         for w in ways {
-            let x = filming.media.decode(path, w.0, if w.1 < 0.0 { .None } else { .Some(w.1) }, w.2, w.3, ROOT)?.x
+            let x = filming.media.decode(path, w.0, if w.1 < 0.0 { .None } else { .Some(w.1) }, w.2, w.3)?.x
             let total: i64 = 0
             for v in x { total += (v * 32768.0).abs().to_i64() }
             out.push(filming.py.pair("decode${w.3}${w.2}", .List([.Int(x.len().to_i64()), .Num(total.to_f64()), .Num(x[x.len() / 3])])))
@@ -145,7 +145,7 @@ priv fn of_clip(argv: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Pr
     let times: filming.py.Val = .Null
     if p.video is .Some(_) {
         let cuts: Vec<filming.qc.Shown> = [filming.qc.Shown { a: 0.0, b: 0.3, angle: "wide" }, filming.qc.Shown { a: 0.3, b: 0.6, angle: "neck" }]
-        let s = filming.media.scan(path, cuts, "$ROOT/shots", 54, 96, ROOT)?
+        let s = filming.media.scan(path, cuts, "$ROOT/shots", 54, 96)?
         let black: Vec<filming.py.Val> = []
         for b in s.black { black.push(.Bool(b)) }
         out.push(filming.py.pair("scan", .List([.Int(s.diff.len().to_i64()), .List(black), nums_of(s.diff.slice(1, s.diff.len()).clone()), filming.py.texts(s.shots)])))

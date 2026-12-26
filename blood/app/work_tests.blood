@@ -1,0 +1,49 @@
+namespace app
+
+/// What a made-up screen saw, in order.
+struct Seen { folder: str, said: Vec<str> = [], done: u64 = 0 }
+
+priv fn seen_on(mut s: Seen, move a: Answer) -> Vec<Work> {
+    match a {
+        .Start => {
+            return [
+                .Write { id: 1, path: "${s.folder}/a", text: "one" }, .Write { id: 2, path: "${s.folder}/a", text: "two" }
+                .Read { id: 3, path: "${s.folder}/a" }, .Read { id: 4, path: "${s.folder}/missing" }
+                .Run { id: 5, program: "sh", args: ["-c", "echo x; echo y; echo bad >&2; printf z; exit 3"], folder: "", limit_ms: 0 }
+                .Run { id: 6, program: "sleep", args: ["30"], folder: "", limit_ms: 50 }
+                .Run { id: 7, program: "no-such-program-here", args: [], folder: "", limit_ms: 0 }
+                .Ask { id: 8, socket: "${s.folder}/nobody", text: "hi", limit_ms: 100 }
+                .After { id: 9, ms: 30 }, .After { id: 10, ms: 10 }, .After { id: 11, ms: 5 }, .Forget { id: 11 }
+            ]
+        }
+        .Text { id, text, error } => s.said.push("$id text $text ${if error.is_empty() { "" } else { "error" }}"),
+        .Saved { id, error } => s.said.push("$id saved $error"),
+        .Line { id, text } => {
+            s.said.push("$id line $text")
+            return []
+        }
+        .Ended { id, code, err, error } => s.said.push("$id ended $code ${err.trim()} ${if error.is_empty() { "" } else { "error" }}"),
+        .Fired { id } => s.said.push("$id fired"),
+        .Edits { .. } => {},
+    }
+    s.done += 1
+    if s.done < 10 { return [] }
+    // a slow program must not hold the end back, and a save asked for on the way out is still done
+    [.Run { id: 12, program: "sleep", args: ["30"], folder: "", limit_ms: 0 }, .Write { id: 13, path: "${s.folder}/last", text: "kept" }, .Quit { code: 7 }]
+}
+
+test "every kind of work comes back, files in order, and quitting is quick" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let s = Seen { folder: dir.path() }
+        let t0 = std.sys.Clock.now()
+        assert run(mut s, seen_on) == 7
+        assert std.sys.Clock.now() - t0 < 5_000_000_000
+        for want in ["3 text two ", "4 text  error", "5 line x", "5 line y", "5 line z", "5 ended 3 bad ", "6 ended -1  error", "7 ended -1  error", "8 text  error", "9 fired", "10 fired"] {
+            assert s.said.contains(want)
+        }
+        assert !s.said.contains("11 fired")
+        assert std.sys.Fs.read_text("${s.folder}/last")? == "kept"
+    }
+}

@@ -1,0 +1,80 @@
+/// Runs golden/rigapp/guitar.json (its make_guitar.py) through guitar_screen.blood: the same clicks and news must ask for the
+/// same things and show the same.
+///
+///     cd blood && blood run rigapp.golden_guitar.main -- golden/rigapp/guitar.json
+namespace rigapp.golden_guitar
+
+@derive(std.Json)
+struct Step { op: str, text: str, more: str, patch: Option<std.json.Value>, fail: str, log: Vec<Vec<str>>, calibration: Option<std.json.Value>, noise: Option<std.json.Value> }
+
+@derive(std.Json)
+struct Cases { runs: Vec<Vec<Step>> }
+
+fn json_of(v: Option<std.json.Value>) -> pedal.Json fails { std.json.Bad } { if v is .Some(x) { pedal.Json.parse(std.json.encode(x))? } else { .Null } }
+
+fn same(got: Option<pedal.Json>, want: pedal.Json) -> bool { if got is .Some(g) { rigapp.golden_app.same(g, want) } else { want.is_null() } }
+
+fn message(x: Step) -> Option<rigapp.guitar_screen.Msg> fails { std.json.Bad } {
+    match x.op {
+        "select" => .Some(.Select(x.text.clone())),
+        "voice" => .Some(.Voice { guitar: x.text.clone(), voice: "v1" }),
+        "delete" => .Some(.Delete(x.text.clone())),
+        "start" => .Some(.Calibrate { guitar: x.text.clone(), active: "jp70" }),
+        "finish" => .Some(.Finish),
+        "cancel" => .Some(.CancelCalibration),
+        "keep" => .Some(.Keep { mode: if x.more.is_empty() { "level" } else { "tone" }, name: x.more.clone() }),
+        "measure" => .Some(.MeasureNoise { guitar: x.text.clone(), active: "jp70" }),
+        "cancelNoise" => .Some(.CancelNoise),
+        "tone" => .Some(.SaveToneReference),
+        "calib" => .Some(.Calibration(json_of(x.patch)?)),
+        "noise" => .Some(.Noise(json_of(x.patch)?)),
+        "over" => .Some(.CalibrationOver { analyzed: !x.more.is_empty() }),
+        "noiseOver" => .Some(.NoiseOver),
+        _ => .None,
+    }
+}
+
+fn logged(e: rigapp.guitar_screen.Effect) -> Vec<str> {
+    match e {
+        .Select(id) => ["select", id.clone()],
+        .Voice { guitar, voice } => ["voice", guitar.clone(), voice.clone()],
+        .Delete(id) => ["delete", id.clone()],
+        .Listen(id) => ["listen", id.clone()],
+        .StopListening => ["stop"],
+        .CancelListening => ["cancel listen"],
+        .Keep { guitar, mode, name } => ["keep", guitar.clone(), mode.clone(), name.clone()],
+        .ListenQuiet(id) => ["quiet", id.clone()],
+        .CancelQuiet => ["cancel quiet"],
+        .SaveGate(id) => ["gate", id.clone()],
+        .SaveToneReference => ["tone"],
+        .Warn(text) => ["warn", text.clone()],
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands } {
+    let c = std.json.decode<Cases>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let checked = 0u64
+    let wrong = 0u64
+    for k in 0..c.runs.len() {
+        let s = rigapp.guitar_screen.State {}
+        for i in 0..c.runs[k].len() {
+            let x = c.runs[k][i].clone()
+            let log: Vec<Vec<str>> = []
+            if x.op == "closing" { s.closing = !s.closing }
+            if message(x)? is .Some(m) {
+                for e in s.on(m)? {
+                    log.push(logged(e))
+                    let answer: Option<str> = if x.fail.is_empty() { .None } else { .Some(x.fail.clone()) }
+                    if e is .Keep { .. } { for more in s.on(.KeepAnswer(answer))? { log.push(logged(more)) } }
+                    else { if e is .SaveGate(_) { for more in s.on(.GateAnswer(answer))? { log.push(logged(more)) } } }
+                }
+            }
+            checked += 1
+            if log == x.log && same(s.calibration, json_of(x.calibration)?) && same(s.noise, json_of(x.noise)?) { continue }
+            wrong += 1
+            if wrong <= 5 { std.sys.Stdio.write_out("run $k step $i ${x.op}: ${std.json.encode(log)} not ${std.json.encode(x.log)}; ${(s.calibration ?? pedal.Json.Null).dumps(0)} not ${json_of(x.calibration)?.dumps(0)}\n")? }
+        }
+    }
+    std.sys.Stdio.write_out("$checked checks, $wrong wrong\n")?
+    if wrong == 0 { 0 } else { 1 }
+}

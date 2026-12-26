@@ -1,0 +1,92 @@
+/// The highway bridge's `view`, typed.
+namespace drawing
+
+@derive(Copy)
+pub struct Bracket { t: f64, lo: i64, hi: i64, req: bool }
+pub struct Name { t: f64, name: str, on_bar: bool, req: bool, clear: f64 }
+@derive(Copy)
+pub struct Hand { t0: f64, t1: f64, lo: i64, hi: i64 }
+@derive(Copy)
+pub struct BarLine { t: f64, n: i64 }
+
+pub struct View {
+    song: Song
+    to: f64
+    gems: Vec<Gem>
+    ids: Vec<str>
+    techs: Vec<str>
+    brackets: Vec<Bracket>
+    /// The new chords' names.
+    chords: Vec<Name>
+    hands: Vec<Hand>
+    bars: Vec<BarLine>
+    beats: Vec<f64>
+    names: Vec<str>
+    guessed: bool
+    level: i64, required: i64, ghosts: i64
+}
+
+priv fn num(v: std.json.Value, key: str) -> f64 { (v.get_view(key) ?? std.json.Value.Null).as_f64() ?? 0.0 }
+priv fn int(v: std.json.Value, key: str) -> i64 { num(v, key).to_i64() }
+priv fn text(v: std.json.Value, key: str) -> str { (v.get_view(key) ?? std.json.Value.Null).as_str() ?? "" }
+priv fn yes(v: std.json.Value, key: str) -> bool { (v.get_view(key) ?? std.json.Value.Null).as_bool() ?? false }
+priv fn all(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(x) { for i in 0..x.len() { if x.at_view(i) is .Some(e) { out.push(e.to_owned()) } } }
+    out
+}
+
+pub fn View.read(v: std.json.Value) -> View {
+    let gems: Vec<Gem> = []
+    let ids: Vec<str> = []
+    let techs: Vec<str> = []
+    for g in all(v, "notes") {
+        let tech = text(g, "tech")
+        gems.push(Gem { t: num(g, "t"), d: num(g, "d"), s: int(g, "s"), f: int(g, "f"), req: yes(g, "req"), rep: yes(g, "rep"),
+            room: if num(g, "room") > 0.0 { num(g, "room") } else { 9.0 }, tech: tech != "" })
+        ids.push(text(g, "id"))
+        techs.push(tech)
+    }
+    let brackets: Vec<Bracket> = []
+    let chords: Vec<Name> = []
+    for c in all(v, "chords") {
+        brackets.push(Bracket { t: num(c, "t"), lo: int(c, "lo"), hi: int(c, "hi"), req: yes(c, "req") })
+        if yes(c, "fresh") && text(c, "name") != "" { chords.push(Name { t: num(c, "t"), name: text(c, "name"), on_bar: yes(c, "onBar"), req: yes(c, "req"), clear: num(c, "clear") }) }
+    }
+    let hands: Vec<Hand> = []
+    for h in all(v, "hands") { hands.push(Hand { t0: num(h, "t0"), t1: num(h, "t1"), lo: int(h, "lo"), hi: int(h, "hi") }) }
+    let bars: Vec<BarLine> = []
+    for b in all(v, "barLines") { bars.push(BarLine { t: num(b, "t"), n: int(b, "n") }) }
+    let starts: Vec<f64> = []
+    for x in all(v, "barStarts") { starts.push(x.as_f64() ?? 0.0) }
+    let beats: Vec<f64> = []
+    for x in all(v, "beats") { beats.push(x.as_f64() ?? 0.0) }
+    let names: Vec<str> = []
+    let longest: u64 = 1
+    for x in all(v, "names") {
+        let n = x.as_str() ?? ""
+        longest = std.num.max(longest, n.len())
+        names.push(n)
+    }
+    View {
+        song: Song { from: num(v, "from"), strings: if int(v, "strings") > 0 { int(v, "strings") } else { 7 }, bar_s: bar_seconds(starts, beats),
+            dense: if num(v, "dense") > 0.0 { num(v, "dense") } else { 1.0 }, name_len: longest.to_i64() },
+        to: num(v, "to"), gems: gems, ids: ids, techs: techs, brackets: brackets, chords: chords, hands: hands, bars: bars, beats: beats, names: names,
+        guessed: yes(v, "guessed"), level: int(v, "level"), required: int(v, "required"), ghosts: int(v, "ghosts"),
+    }
+}
+
+/// One note as it was judged.
+pub struct Played { gem: u64, t: f64, mark: Mark, dt: f64 }
+
+pub fn View.played(v: View, events: std.json.Value) -> Vec<Played> {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..v.ids.len() { at.insert(v.ids[i].clone(), i) }
+    let out: Vec<Played> = []
+    for i in 0..events.len() {
+        if events.at_view(i) is .Some(e) {
+            if at.lookup(text(e, "id")) is .Some(g) { out.push(Played { gem: g, t: num(e, "t"), mark: Mark.from_name(text(e, "verdict")), dt: num(e, "dt") }) }
+        }
+    }
+    out
+}

@@ -1,0 +1,276 @@
+/// The doctor on screen: `applogic.doctor`'s verdict on the live facts, read again every second, and the fixes its buttons
+/// run. A port of `doctor_bridge.py`. The app reads the facts and runs the fixes; the words they end with are here.
+namespace learning.doctor_screen
+
+/// How often the slow facts are read, closed and open, and the mixer's state while it's closed.
+const SLOW_S: f64 = 5.0
+const SLOW_OPEN_S: f64 = 2.0
+const FULL_S: f64 = 30.0
+/// A fix's words stay this long.
+const SAID_S: f64 = 20.0
+/// The sound check: the guitar playing, and the rig at least this loud.
+const PLAYED_DB: f64 = -40.0
+const HEARD_DB: f64 = -50.0
+const MOST_BUFFER: i64 = 2048
+/// Milliseconds after a fix until `Msg.LookAgain`.
+pub const LOOK_AGAIN_MS: u64 = 1500
+
+/// The facts that need another program: the interface on USB, the rig's links, the mixer, the rig's journal.
+@derive(std.Json)
+pub struct Slow {
+    interface: applogic.doctor.Interface = applogic.doctor.Interface {}
+    /// None while the rig is down.
+    links: Option<applogic.doctor.Links> = .None
+    /// None when this read left it out.
+    capture: Option<applogic.doctor.Capture> = .None
+    journal: Option<str> = .None
+}
+
+pub enum Msg {
+    /// The facts that cost nothing, every second. What `Slow` and `asked` hold is filled in here.
+    Facts(applogic.doctor.Facts)
+    /// The answer to `Effect.ReadSlow`, empty when it failed.
+    Read(Slow)
+    Open(bool)
+    /// The banner's own button: hide it until the cause changes.
+    Hide
+    /// CHECK AGAIN.
+    Recheck
+    /// One of `applogic.doctor`'s actions.
+    Fix(str)
+    /// A fix ended, with its words.
+    Fixed(str)
+    /// `Effect.SetBuffer` ended: why it didn't, or none.
+    BufferSet(Option<str>)
+    /// `LOOK_AGAIN_MS` after `Effect.LookAgain`.
+    LookAgain
+}
+
+@derive(Eq)
+pub enum Effect {
+    /// Read `Slow`: the links while the rig runs, the mixer when `full`, the journal when `journal`.
+    ReadSlow { links: bool, full: bool, journal: bool }
+    /// Run this fix and answer with `Msg.Fixed`.
+    Run(str)
+    /// Make every program use this many samples a block, and answer with `Msg.BufferSet`.
+    SetBuffer(i64)
+    /// Setup's sound check: the guitar was heard at this level.
+    Heard(f64)
+    LookAgain
+}
+
+pub struct State {
+    verdict: applogic.doctor.Verdict
+    open: bool = false
+    /// The fix that's running, and what the last one said.
+    busy: str = ""
+    said: str = ""
+
+    priv usual_buffer: i64
+    priv can_fix: bool
+    priv fast: applogic.doctor.Facts = applogic.doctor.Facts {}
+    priv slow: Option<Slow> = .None
+    priv raised: Option<i64> = .None
+    priv asked_buffer: i64 = 0
+    priv hidden: str = ""
+    priv cause_at: Option<f64> = .None
+    priv said_at: f64 = 0.0
+    priv heard: bool = false
+    priv slow_at: Option<f64> = .None
+    priv full_at: Option<f64> = .None
+    priv reading: bool = false
+    priv read_again: bool = false
+}
+
+/// `usual_buffer` is the rig's block when nothing says it. `can_fix` is false when the app only looks on.
+pub fn State.new(usual_buffer: i64, can_fix: bool) -> State {
+    State { verdict: applogic.doctor.diagnose(applogic.doctor.Facts {}), usual_buffer, can_fix }
+}
+
+/// A stage banner on whatever page is up: something stops the sound, and it isn't hidden.
+pub fn State.banner(s: State) -> bool { s.verdict.top.level == "stop" && s.verdict.top.cause != s.hidden }
+
+/// Whole seconds the current cause has been named.
+pub fn State.since(s: State, at: f64) -> i64 { if s.cause_at is .Some(t) { (at - t).to_i64() } else { 0 } }
+
+/// The headline's button: its fix, or "" without one.
+pub fn State.action(s: State) -> str { if s.can_fix { s.verdict.top.action.clone() } else { "" } }
+
+/// Everything known now.
+pub fn State.facts(s: State) -> applogic.doctor.Facts {
+    let f = s.fast.clone()
+    if s.slow is .Some(x) {
+        f.interface = x.interface.clone()
+        f.links = if x.links is .Some(l) { l.clone() } else { applogic.doctor.Links {} }
+        f.capture = x.capture.clone()
+        f.journal = x.journal.clone()
+    }
+    f.asked = s.open
+    f
+}
+
+pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    match m {
+        .Facts(f) => {
+            s.fast = f.clone()
+            refresh(mut s, true, at, mut out)
+        },
+        .Read(slow) => {
+            s.reading = false
+            let got = slow.clone()
+            // a read that left the mixer out keeps what the last full one found
+            if got.capture.is_none() && got.links.is_some() && s.slow is .Some(was) { got.capture = was.capture.clone() }
+            s.slow = .Some(got.clone())
+            if s.read_again { s.slow_at = .None }
+            let again = s.read_again
+            refresh(mut s, again, at, mut out)
+        },
+        .Open(yes) => {
+            if yes == s.open { return out }
+            s.open = yes
+            if yes { s.slow_at = .None }
+            refresh(mut s, true, at, mut out)
+        },
+        .Hide => { s.hidden = s.verdict.top.cause.clone() },
+        .Recheck => {
+            s.said = ""
+            look_again(mut s, at, mut out)
+        },
+        .LookAgain => look_again(mut s, at, mut out),
+        .Fix(id) => {
+            if !s.can_fix || !s.busy.is_empty() || applogic.doctor.action_label(id).is_empty() { return out }
+            s.busy = id.clone()
+            s.said = ""
+            if id == "raise_buffer" || id == "reset_quantum" {
+                s.asked_buffer = buffer_for(s, id == "raise_buffer")
+                out.push(.SetBuffer(s.asked_buffer))
+            } else { out.push(.Run(id.clone())) }
+        },
+        .Fixed(words) => fixed(mut s, words, at, mut out),
+        .BufferSet(why) => {
+            let words = ""
+            let raise = s.busy == "raise_buffer"
+            if !raise { s.raised = .None }
+            if why is .Some(w) {
+                words = "pw-metadata failed: ${last(w.trim(), 120)}"
+            } else if raise {
+                s.raised = .Some(s.asked_buffer)
+                let ms = learning.num.round_int(s.asked_buffer.to_f64() / 48.0)
+                words = "The buffer is at ${s.asked_buffer} now (about $ms ms more): put it back once the crackles stop"
+            } else { words = "The buffer is back at ${s.asked_buffer}" }
+            fixed(mut s, words, at, mut out)
+        },
+    }
+    out
+}
+
+/// Twice the buffer now, or the rig's own.
+priv fn buffer_for(s: State, raise: bool) -> i64 {
+    let rig = if s.fast.rig_quantum != 0 { s.fast.rig_quantum } else { s.usual_buffer }
+    if !raise { return rig }
+    std.num.min(MOST_BUFFER, 2 * (if s.fast.quantum != 0 { s.fast.quantum } else { rig }))
+}
+
+priv fn fixed(mut s: State, words: str, at: f64, mut out: Vec<Effect>) {
+    s.busy = ""
+    s.said = words.clone()
+    s.said_at = at
+    // look at everything again: did it work?
+    s.slow_at = .None
+    s.full_at = .None
+    out.push(.LookAgain)
+}
+
+priv fn look_again(mut s: State, at: f64, mut out: Vec<Effect>) {
+    s.slow_at = .None
+    s.full_at = .None
+    refresh(mut s, true, at, mut out)
+}
+
+priv fn refresh(mut s: State, slow: bool, at: f64, mut out: Vec<Effect>) {
+    let f = s.facts()
+    if slow { read_slow(mut s, f, at, mut out) }
+    let v = applogic.doctor.diagnose(f)
+    if s.raised is .Some(raised) && f.quantum == raised { v = own_raise(v, raised, f.rig_quantum) }
+    if v.top.cause != s.verdict.top.cause {
+        s.cause_at = if v.top.cause.is_empty() { Option.None } else { Option.Some(at) }
+        if s.hidden != v.top.cause { s.hidden = "" }
+    }
+    if at - s.said_at > SAID_S { s.said = "" }
+    if !s.heard && f.engine == "live" && f.in_peak is .Some(peak) && f.out_db is .Some(level) && peak >= PLAYED_DB && level >= HEARD_DB {
+        s.heard = true
+        out.push(.Heard(learning.num.round_to(peak, 1)))
+    }
+    s.verdict = v
+}
+
+priv fn read_slow(mut s: State, f: applogic.doctor.Facts, at: f64, mut out: Vec<Effect>) {
+    if s.reading && s.slow_at.is_none() { s.read_again = true }
+    if s.reading { return }
+    if s.slow_at is .Some(t) && at - t < (if s.open { SLOW_OPEN_S } else { SLOW_S }) { return }
+    let old = if s.full_at is .Some(t) { at - t >= FULL_S } else { true }
+    let full = s.open || s.read_again || old
+    if full { s.full_at = .Some(at) }
+    s.reading = true
+    s.slow_at = .Some(at)
+    s.read_again = false
+    let running = f.rig_running ?? false
+    let rig = f.engine != "demo"
+    out.push(.ReadSlow { links: rig && running, full: rig && running && full, journal: f.engine == "error" || (f.engine == "live" && !running) })
+}
+
+/// The buffer this doctor raised is its own doing, not another app's.
+priv fn own_raise(v: applogic.doctor.Verdict, raised: i64, rig: i64) -> applogic.doctor.Verdict {
+    let out = v.clone()
+    let more = learning.num.round_int(raised.to_f64() / 48.0 - rig.to_f64() / 48.0)
+    for i in 0..out.findings.len() {
+        if out.findings[i].cause != "graph" { continue }
+        out.findings[i].headline = "The buffer is raised to $raised"
+        out.findings[i].fix = "You raised it for the crackles. Put it back to $rig once they stop (it adds about $more ms)."
+    }
+    if out.top.cause == "graph" {
+        out.top.headline = out.findings[0].headline.clone()
+        out.top.fix = out.findings[0].fix.clone()
+    }
+    out
+}
+
+// ---- what a fix says when it ends
+
+/// The last `n` characters.
+priv fn last(text: str, n: u64) -> str {
+    let extra: u64 = 0
+    for _ in text.chars() { extra += 1 }
+    extra = if extra > n { extra - n } else { 0 }
+    let out = ""
+    for c in text.chars() { if extra > 0 { extra -= 1 } else { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// `made` and `failed` are what was linked and what couldn't be, once each.
+pub fn relinked(made: Vec<str>, failed: Vec<str>) -> str {
+    if !failed.is_empty() { return "Couldn't link everything: ${std.text.join(once(failed), "; ")}" }
+    if made.is_empty() { "Every link was already there" } else { "Linked: ${std.text.join(once(made), ", ")}" }
+}
+
+priv fn once(all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in all { if !out.contains(x) { out.push(x.clone()) } }
+    out
+}
+
+pub fn input_opened(found: bool, opened: bool) -> str {
+    if !found { return "The guitar input isn't in PipeWire: is the Scarlett plugged in?" }
+    if opened { "The guitar input is open: unmuted, at 100 %" } else { "wpctl couldn't open the guitar input" }
+}
+
+pub fn restarting() -> str { "Restarting: the rig comes back on the sound you were playing" }
+
+pub fn tuner_off(was_on: bool) -> str { if was_on { "Tuner off: playing" } else { "The tuner was already off" } }
+
+pub fn pedal_reconnected(has_router: bool) -> str {
+    if has_router { "Reconnecting the pedal: a fresh router in two seconds" } else { "GuitarMood isn't running the pedal's router here (view only): nothing to reconnect" }
+}
+
+pub fn preset_sent(known: bool) -> str { if known { "Sent the preset again" } else { "The board doesn't know what's playing: press the switch on the pedal" } }

@@ -1,0 +1,625 @@
+/// The phone page's server as a program. GuitarMood runs it and answers it: see blood/remote/README.md for the lines.
+/// One thread, every socket non-blocking. The token comes in on stdin, never in the arguments, which any program can read.
+namespace remote.app
+
+const LISTENER: u64 = 9223372036854775808
+const SCREEN: u64 = 9223372036854775809
+const PING_MS: u64 = 15000
+/// How long GuitarMood has to answer an action.
+const ANSWER_MS: u64 = 3000
+/// How long a phone has to finish its request, and how long an unused connection stays.
+const REQUEST_MS: u64 = 30000
+const MAX_HEAD: u64 = 65536
+/// A longer action is read this far, as the old server does.
+const MAX_BODY: u64 = 4096
+const MAX_SKIP: u64 = 1048576
+const MAX_CONNS: u64 = 64
+const CHUNK: u64 = 65536
+
+const EXPIRED: str = "This link is old or wrong: turn the phone remote on in GuitarMood (SHORTS → PHONE) and scan its new code.\n"
+const POLICY: str = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'"
+
+@derive(std.Eq, Copy)
+enum Phase { Reading, Body, Asking, Fetching, Streaming, Sending }
+
+struct Conn {
+    inbox: std.bytes.Bytes
+    outbox: std.bytes.Bytes
+    phase: Phase = .Reading
+    /// When this phase began, or a stream's last word.
+    since: u64
+    /// What GuitarMood was asked, while it's asked.
+    id: u64 = 0
+    /// Bytes still to come that belong to a request already answered.
+    skip: u64 = 0
+    /// Bytes of the action's body to wait for.
+    need: u64 = 0
+    keep: bool = false
+    head_only: bool = false
+    /// The phone has said all it will.
+    ended: bool = false
+    closing: bool = false
+    range: Option<str> = .None
+    seen: u64 = 0
+    file: i32 = -1
+    at: u64 = 0
+    left: u64 = 0
+}
+
+struct Hub {
+    conns: Map<i32, Conn>
+    /// Who waits for which answer.
+    asked: Map<u64, i32>
+    token: str = ""
+    /// The snapshot as a JSON object without its last brace: each message adds the time.
+    state: str = "{"
+    version: u64 = 0
+    last_id: u64 = 0
+    page: str
+    open: bool = false
+}
+
+priv fn ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+priv fn pad(n: u64, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = "0$s" }
+    s
+}
+
+priv fn stamped(h: Hub) -> str needs { std.sys.Clock } {
+    let us = (std.sys.Clock.wall().ns / 1000).to_u64()
+    let comma = if h.state.len() > 1 { ", " } else { "" }
+    "${h.state}$comma\"now\": ${us / 1000000}.${pad(us % 1000000, 6)}}"
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out_no_sigpipe("$line\n") ?? () }
+
+// ------------------------------------------------------------------ answers
+
+priv fn reason(code: u64) -> str {
+    match code {
+        200 => "OK",
+        206 => "Partial Content",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        416 => "Range Not Satisfiable",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        _ => "HTTP Version Not Supported",
+    }
+}
+
+priv fn begin(mut c: Conn, code: u64) needs { std.sys.Clock } {
+    let date = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%a, %d %b %Y %H:%M:%S GMT")
+    c.outbox.push_str("HTTP/1.1 $code ${reason(code)}\r\nServer: GuitarMood\r\nDate: $date\r\n")
+}
+
+/// The answer is all in the outbox: the next request, or the end.
+priv fn done(mut c: Conn) needs { std.sys.Clock } {
+    c.phase = .Reading
+    c.since = ms()
+    if !c.keep { c.closing = true }
+}
+
+priv fn answer(mut c: Conn, code: u64, ctype: str, extra: str, body: [u8]) needs { std.sys.Clock } {
+    begin(mut c, code)
+    c.outbox.push_str("Content-Type: $ctype\r\nContent-Length: ${body.len}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n$extra\r\n")
+    if !c.head_only { c.outbox.push_bytes(body) }
+    done(mut c)
+}
+
+priv fn answer_text(mut c: Conn, code: u64, ctype: str, text: str) needs { std.sys.Clock } {
+    answer(mut c, code, ctype, "", std.bytes.of_str(text).view_of())
+}
+
+/// Asks GuitarMood, and waits.
+priv fn ask(mut h: Hub, mut c: Conn, fd: i32, phase: Phase, what: str, arg: str) needs { std.sys.Clock, std.sys.Stdio } {
+    h.last_id += 1
+    c.id = h.last_id
+    c.phase = phase
+    c.since = ms()
+    h.asked.insert(c.id, fd)
+    say("$what ${c.id} $arg")
+}
+
+priv fn get(mut h: Hub, mut c: Conn, fd: i32, path: str) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if path == "/" || path == "/index.html" {
+        let page: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(h.page)?) } catch { std.sys.IoError { .. } => .None }
+        match page {
+            .Some(bytes) => answer(mut c, 200, "text/html; charset=utf-8", "Content-Security-Policy: $POLICY\r\n", bytes.view_of()),
+            .None => { c.closing = true }
+        }
+    } else if path == "/api/state" {
+        answer_text(mut c, 200, "application/json", stamped(h))
+    } else if path == "/api/events" {
+        begin(mut c, 200)
+        c.outbox.push_str("Content-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\nX-Accel-Buffering: no\r\n\r\n")
+        c.outbox.push_str("retry: 1500\ndata: ${stamped(h)}\n\n")
+        c.phase = .Streaming
+        c.seen = h.version
+        c.since = ms()
+        say("stream 1")
+    } else if path.starts_with("/media/") {
+        let id = path[(std.text.rfind(path, "/") ?? 0) + 1..path.len()].clone()
+        if remote.is_take_id(id) {
+            ask(mut h, mut c, fd, .Fetching, "media", id)
+        } else {
+            answer_text(mut c, 404, "text/plain", "no such Take\n")
+        }
+    } else {
+        answer_text(mut c, 404, "text/plain", "not found\n")
+    }
+}
+
+/// A whole head has come. Nothing past the token's check runs without it.
+priv fn request(mut h: Hub, mut c: Conn, fd: i32, head: str) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    c.keep = false
+    c.head_only = false
+    c.range = .None
+    let r = try { remote.parse_head(head)? } catch {
+        remote.Refused { code, why } => {
+            answer_text(mut c, code, "text/plain", "$why\n")
+            return
+        }
+    }
+    c.head_only = r.method == "HEAD"
+    let length = remote.body_length(r.length)
+    c.skip = length ?? 0
+    c.keep = r.keep && !r.chunked && length.is_some() && c.skip <= MAX_SKIP
+    if !remote.allowed(h.token, remote.given_token(r)) {
+        answer_text(mut c, 403, "text/plain; charset=utf-8", EXPIRED)
+        return
+    }
+    if r.method != "POST" {
+        c.range = r.range.clone()
+        get(mut h, mut c, fd, r.path)
+    } else if r.path != "/api/action" {
+        answer_text(mut c, 404, "text/plain", "not found\n")
+    } else if length.is_none() {
+        answer_text(mut c, 400, "application/json", "{\"ok\": false, \"error\": \"bad request\"}")
+    } else {
+        c.need = if c.skip < MAX_BODY { c.skip } else { MAX_BODY }
+        c.skip -= c.need
+        c.phase = .Body
+        if r.expects { c.outbox.push_str("HTTP/1.1 100 Continue\r\n\r\n") }
+    }
+}
+
+/// GuitarMood's word on a Take: `file TYPE PATH`, `none`, `error "why"` or `drop`.
+priv fn media(mut c: Conn, word: str) needs { std.sys.Clock, std.sys.Fs } {
+    if word == "none" {
+        answer_text(mut c, 404, "text/plain", "no such Take\n")
+        return
+    }
+    if word.starts_with("error ") {
+        let why = try { std.json.decode<str>(word[6..word.len()].clone())? } catch { std.json.Bad { .. } => "" }
+        answer_text(mut c, 500, "text/plain", "$why\n")
+        return
+    }
+    c.closing = true
+    if !word.starts_with("file ") { return }
+    let gap = std.text.find_from(word, " ", 5) ?? word.len()
+    if gap == word.len() { return }
+    let ctype = word[5..gap].clone()
+    let opened: Option<(i32, u64)> = try {
+        let f = std.sys.Fs.open(word[gap + 1..word.len()].clone(), .Read)?
+        let size: Option<u64> = try { .Some(std.sys.Fs.size(f)?) } catch { std.sys.IoError { .. } => .None }
+        match size {
+            .Some(n) => .Some((std.os.into_raw(move f), n)),
+            .None => {
+                std.sys.Fs.close(move f) ?? ()
+                .None
+            }
+        }
+    } catch { std.sys.IoError { .. } => .None }
+    let .Some(got) = opened else { return }
+    let (file, size) = got
+    c.closing = false
+    c.file = file
+    let range = match c.range {
+        .Some(r) => remote.byte_range(r, size),
+        .None => Option<(u64, u64)>.None,
+    }
+    if range.is_none() && (c.range ?? "") != "" {
+        begin(mut c, 416)
+        c.outbox.push_str("Content-Range: bytes */$size\r\nContent-Length: 0\r\n\r\n")
+        c.left = 0
+    } else {
+        let (start, count) = match range {
+            .Some(r) => { let (a, b) = r; (a, b - a + 1) }
+            .None => (0u64, size),
+        }
+        begin(mut c, if range.is_some() { 206 } else { 200 })
+        c.outbox.push_str("Content-Type: $ctype\r\nAccept-Ranges: bytes\r\nContent-Length: $count\r\n")
+        if range.is_some() { c.outbox.push_str("Content-Range: bytes $start-${start + count - 1}/$size\r\n") }
+        c.outbox.push_str("\r\n")
+        c.at = start
+        c.left = if c.head_only { 0 } else { count }
+    }
+    c.phase = .Sending
+}
+
+// ------------------------------------------------------------------ one connection
+
+/// Where the head at the start of `b` ends: its length, and the length with the empty line after it.
+priv fn head_end(b: std.bytes.Bytes) -> Option<(u64, u64)> {
+    let v = b.view_of()
+    let at: u64 = 0
+    while at < v.len {
+        let nl = std.bytes.find_byte(v, at, v.len, '\n')
+        if nl == v.len { return .None }
+        if nl + 1 < v.len && v[nl + 1] == '\n' { return .Some((nl, nl + 2)) }
+        if nl + 2 < v.len && v[nl + 1] == '\r' && v[nl + 2] == '\n' { return .Some((nl, nl + 3)) }
+        at = nl + 1
+    }
+    .None
+}
+
+@derive(std.Eq, Copy)
+enum Step { Moved { n: u64 }, Blocked, Failed }
+
+priv fn send(fd: i32, tx: std.bytes.Bytes, from: u64) -> Step needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    let put: Step = try { .Moved(std.sys.Net.send_from(f, tx, from)?) } catch {
+        std.sys.IoError { kind, .. } => if kind == .WouldBlock || kind == .Other(std.os.EINTR) { .Blocked } else { .Failed }
+    }
+    let _ = std.os.into_raw(move f)
+    put
+}
+
+/// The file's next bytes. False when there are none: it got shorter, and the phone was promised more.
+priv fn read_file(mut c: Conn) -> bool needs { std.sys.Fs } {
+    let f = std.os.from_raw(c.file)
+    let want = if c.left < CHUNK { c.left } else { CHUNK }
+    let got = try { std.sys.Fs.read_at(f, c.at, want, mut c.outbox)? } catch { std.sys.IoError { .. } => 0 }
+    let _ = std.os.into_raw(move f)
+    c.at += got
+    c.left -= got
+    got > 0
+}
+
+priv fn close_file(mut c: Conn) needs { std.sys.Fs } {
+    if c.file >= 0 {
+        let f = std.os.from_raw(c.file)
+        std.sys.Fs.close(move f) ?? ()
+        c.file = -1
+    }
+}
+
+/// Goes as far as this connection can now. False when it's over.
+priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    loop {
+        let sent: u64 = 0
+        while sent < c.outbox.len() {
+            match send(fd, c.outbox, sent) {
+                .Moved(n) => { sent += n }
+                .Blocked => break,
+                .Failed => return false,
+            }
+        }
+        c.outbox.consume(sent)
+        if c.outbox.len() > 0 { return true }
+        if c.closing { return false }
+        match c.phase {
+            .Sending => {
+                if c.left == 0 {
+                    close_file(mut c)
+                    done(mut c)
+                } else if !read_file(mut c) {
+                    return false
+                }
+            }
+            .Streaming => {
+                if c.ended { return false }
+                if c.seen == h.version { return true }
+                c.seen = h.version
+                c.since = ms()
+                c.outbox.push_str("data: ${stamped(h)}\n\n")
+            }
+            .Asking | .Fetching => return c.inbox.len() <= MAX_HEAD,
+            .Body => {
+                if c.inbox.len() < c.need && !c.ended { return true }
+                let n = if c.inbox.len() < c.need { c.inbox.len() } else { c.need }
+                let line = remote.action_line(c.inbox.view_of()[0..n])
+                c.inbox.consume(n)
+                match line {
+                    .Some(l) => ask(mut h, mut c, fd, .Asking, "ask", l),
+                    .None => answer_text(mut c, 400, "application/json", "{\"ok\": false, \"error\": \"bad request\"}"),
+                }
+            }
+            .Reading => {
+                let past = if c.skip < c.inbox.len() { c.skip } else { c.inbox.len() }
+                c.inbox.consume(past)
+                c.skip -= past
+                if c.inbox.len() == 0 { return !c.ended }
+                if c.inbox.byte(0) == '\n' || (c.inbox.len() > 1 && c.inbox.byte(0) == '\r' && c.inbox.byte(1) == '\n') { return false }
+                match head_end(c.inbox) {
+                    .None => {
+                        if c.inbox.len() <= MAX_HEAD { return !c.ended }
+                        c.keep = false
+                        answer_text(mut c, 431, "text/plain", "Too long\n")
+                    }
+                    .Some(end) => {
+                        let (n, whole) = end
+                        let head = std.text.from_utf8_lossy(c.inbox.view_of()[0..n])
+                        c.inbox.consume(whole)
+                        request(mut h, mut c, fd, head)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn watch(mut p: std.sys.Poller, fd: i32, raw: u64, interest: std.sys.Interest) -> bool needs { std.sys.Poll } {
+    let token = std.sys.Token { raw: raw }
+    try {
+        std.sys.Poll.modify(mut p, fd, token, interest)?
+        true
+    } catch {
+        std.sys.IoError { .. } => try {
+            std.sys.Poll.register(mut p, fd, token, interest)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+priv fn close_socket(fd: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    std.sys.Net.shutdown_write(f) ?? ()
+    std.sys.Net.close_quiet(move f)
+}
+
+/// Drives `fd` and then watches it for what it waits for, or closes it.
+priv fn go_on(mut h: Hub, mut p: std.sys.Poller, fd: i32, move held: Conn)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let c = held
+    let open = drive(mut h, mut c, fd)
+    if open {
+        if c.outbox.len() > 0 {
+            open = watch(mut p, fd, fd.to_u64() + 1, std.sys.Interest.of(.Writable))
+        } else if c.ended {
+            std.sys.Poll.deregister(mut p, fd) ?? ()
+        } else {
+            open = watch(mut p, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable))
+        }
+    }
+    if open {
+        h.conns.insert(fd, move c)
+    } else {
+        hang_up(mut h, mut p, fd, move c)
+    }
+}
+
+priv fn hang_up(mut h: Hub, mut p: std.sys.Poller, fd: i32, move held: Conn)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs } {
+    let c = held
+    if c.phase == .Streaming { say("stream -1") }
+    if c.phase == .Asking || c.phase == .Fetching { let _ = h.asked.remove(c.id) }
+    close_file(mut c)
+    std.sys.Poll.deregister(mut p, fd) ?? ()
+    close_socket(fd)
+}
+
+/// Room for one more: the connection that has waited longest without finishing a request goes.
+priv fn make_room(mut h: Hub, mut p: std.sys.Poller) -> bool needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs } {
+    if h.conns.len() < MAX_CONNS { return true }
+    let oldest: Option<i32> = .None
+    let since: u64 = 0
+    for fd in h.conns.keys() {
+        let .Some(c) = h.conns.get_view(fd) else { continue }
+        if (c.phase == .Reading || c.phase == .Body) && (oldest.is_none() || c.since < since) {
+            oldest = .Some(fd)
+            since = c.since
+        }
+    }
+    let .Some(fd) = oldest else { return false }
+    if h.conns.remove(fd) is .Some(c) { hang_up(mut h, mut p, fd, move c) }
+    true
+}
+
+priv fn accept_all(mut h: Hub, mut p: std.sys.Poller, listener: i32)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    loop {
+        let l = std.os.from_raw(listener)
+        let next: Option<i32> = try { .Some(std.os.into_raw(std.sys.Net.accept_nonblocking(l)?)) } catch { std.sys.IoError { .. } => .None }
+        let _ = std.os.into_raw(move l)
+        let .Some(fd) = next else { return }
+        if make_room(mut h, mut p) && watch(mut p, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable)) {
+            h.conns.insert(fd, Conn { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), since: ms() })
+        } else {
+            close_socket(fd)
+        }
+    }
+}
+
+priv fn on_phone(mut h: Hub, mut p: std.sys.Poller, ev: std.sys.PollEvent)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let fd = (ev.token.raw - 1).to_i32()
+    let held = h.conns.remove(fd)
+    let .Some(conn) = held else { return }
+    let c = conn
+    if ev.error || (ev.hangup && !ev.readable) {
+        hang_up(mut h, mut p, fd, move c)
+        return
+    }
+    if ev.readable {
+        let f = std.os.from_raw(fd)
+        let ok = try {
+            if std.sys.Net.recv_upto(f, mut c.inbox, CHUNK)? == 0 { c.ended = true }
+            true
+        } catch { std.sys.IoError { kind, .. } => kind == .WouldBlock || kind == .Other(std.os.EINTR) }
+        let _ = std.os.into_raw(move f)
+        if !ok {
+            hang_up(mut h, mut p, fd, move c)
+            return
+        }
+    }
+    go_on(mut h, mut p, fd, move c)
+}
+
+// ------------------------------------------------------------------ GuitarMood's lines
+
+/// The connection that asked `id`, if it still waits.
+priv fn who_asked(mut h: Hub, id: str) -> Option<(i32, Conn)> {
+    let n = std.text.parse_u64(id) ?? 0
+    let .Some(fd) = h.asked.remove(n) else { return .None }
+    let .Some(c) = h.conns.remove(fd) else { return .None }
+    .Some((fd, move c))
+}
+
+/// One line from GuitarMood. False ends the server.
+priv fn obey(mut h: Hub, mut p: std.sys.Poller, listener: i32, line: str) -> bool
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let gap = std.text.find(line, " ") ?? line.len()
+    let word = line[0..gap].clone()
+    if word == "stop" || gap == line.len() { return word != "stop" }
+    let rest = line[gap + 1..line.len()].clone()
+    if word == "token" {
+        h.token = rest
+        return true
+    }
+    if word == "state" {
+        if !rest.ends_with("}") { return true }
+        h.state = rest[0..rest.len() - 1].clone()
+        h.version += 1
+        if !h.open {
+            h.open = watch(mut p, listener, LISTENER, std.sys.Interest.of(.Readable))
+            return h.open
+        }
+        let streams: Vec<i32> = []
+        for fd in h.conns.keys() { if h.conns.get_view(fd) is .Some(c) { if c.phase == .Streaming { streams.push(fd) } } }
+        for fd in streams { if h.conns.remove(fd) is .Some(c) { go_on(mut h, mut p, fd, move c) } }
+        return true
+    }
+    let cut = std.text.find(rest, " ") ?? rest.len()
+    if cut == rest.len() || (word != "answer" && word != "media") { return true }
+    let said = rest[cut + 1..rest.len()].clone()
+    if who_asked(mut h, rest[0..cut].clone()) is .Some(found) {
+        let (fd, conn) = found
+        let c = conn
+        if word == "answer" { answer_text(mut c, 200, "application/json", said) } else { media(mut c, said) }
+        go_on(mut h, mut p, fd, move c)
+    }
+    true
+}
+
+/// Pings the quiet streams, answers what GuitarMood didn't, and lets go of who doesn't finish.
+priv fn tick(mut h: Hub, mut p: std.sys.Poller) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let now = ms()
+    let due: Vec<i32> = []
+    for fd in h.conns.keys() {
+        let .Some(c) = h.conns.get_view(fd) else { continue }
+        let limit = match c.phase {
+            .Reading | .Body => REQUEST_MS,
+            .Asking => ANSWER_MS,
+            .Streaming => PING_MS,
+            .Fetching | .Sending => 18446744073709551615,
+        }
+        if now - c.since >= limit && c.outbox.len() == 0 { due.push(fd) }
+    }
+    for fd in due {
+        let held = h.conns.remove(fd)
+        let .Some(conn) = held else { continue }
+        let c = conn
+        match c.phase {
+            .Asking => {
+                let _ = h.asked.remove(c.id)
+                answer_text(mut c, 200, "application/json", "{\"ok\": false, \"error\": \"GuitarMood didn't answer in time\"}")
+            }
+            .Streaming => {
+                c.since = now
+                c.outbox.push_str(": ping\n\n")
+            }
+            _ => {
+                hang_up(mut h, mut p, fd, move c)
+                continue
+            }
+        }
+        go_on(mut h, mut p, fd, move c)
+    }
+}
+
+/// Takes the whole lines out of `pending`. Bytes before `looked` hold no line end.
+priv fn whole_lines(mut pending: std.bytes.Bytes, looked: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let at = looked
+    let n = pending.len()
+    loop {
+        let nl = std.bytes.find_byte(pending.view_of(), at, n, '\n')
+        if nl == n { break }
+        out.push(std.text.from_utf8_lossy(pending.view_of()[from..nl]))
+        from = nl + 1
+        at = from
+    }
+    pending.consume(from)
+    out
+}
+
+priv fn serve(listener: i32, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let p = poller
+    if !watch(mut p, 0, SCREEN, std.sys.Interest.of(.Readable)) { fail std.sys.IoError { kind: .Invalid, path: "stdin" } }
+    let h = Hub { conns: Map.new(), asked: Map.new(), page: page.clone() }
+    let pending = std.bytes.Bytes.new()
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let ticked = ms()
+    loop {
+        let _ = std.sys.Poll.wait(mut p, mut ready, .Some(250000000))?
+        for i in 0..ready.len() {
+            let ev = ready[i]
+            if ev.token.raw == LISTENER {
+                accept_all(mut h, mut p, listener)
+            } else if ev.token.raw == SCREEN {
+                let looked = pending.len()
+                if std.sys.Stdio.read_in(mut pending)? == 0 { return }
+                for line in whole_lines(mut pending, looked) { if !obey(mut h, mut p, listener, line) { return } }
+            } else {
+                on_phone(mut h, mut p, ev)
+            }
+        }
+        if ms() - ticked >= 250 {
+            ticked = ms()
+            tick(mut h, mut p)
+        }
+    }
+}
+
+priv fn run(host: str, port: u16, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.parse_ip(host, port)?, std.sys.ListenOptions {})?
+    let ready: Option<u16> = try {
+        std.sys.Net.set_nonblocking(l, true)?
+        .Some(std.sys.Net.local_port(l)?)
+    } catch { std.sys.IoError { .. } => .None }
+    let raw = std.os.into_raw(move l)
+    let .Some(bound) = ready else { fail std.sys.IoError { kind: .Invalid, path: "listener" } }
+    say("listening $bound")
+    serve(raw, page)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    let port = if args.len() == 3 { std.text.parse_u64(args[1]) ?? 65536 } else { 65536 }
+    if port > 65535 {
+        std.sys.Stdio.eprintln("usage: remote HOST PORT PAGE    (a numeric address; port 0 is any free one)")
+        return 2
+    }
+    try {
+        run(args[0].clone(), port.to_u16(), args[2].clone())?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("not a numeric address: ${args[0]}")
+            1
+        }
+    }
+}

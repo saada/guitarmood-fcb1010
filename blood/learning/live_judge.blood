@@ -357,6 +357,9 @@ pub fn Judge.next_attack(j: Judge, song_t: Option<f64>) -> Option<u64> {
     .None
 }
 
+/// Whether attack `k` has a match that waits for a closer one.
+pub fn Judge.holds(j: Judge, k: u64) -> bool { if j.held is .Some(h) { h.attack == k } else { false } }
+
 /// A whole pass judged at one latency.
 priv fn judged_at(tab: Vec<Note>, onsets: Vec<Onset>, latency: f64, shift: i64) -> Judge {
     let attacks = attacks_of(tab, shift)
@@ -420,6 +423,8 @@ pub fn SongClock.pause(mut c: SongClock, pos: f64, at: f64) {
     c.paused = true
     stretch(mut c, at, .Some(pos))
 }
+
+pub fn SongClock.is_paused(c: SongClock) -> bool { c.paused }
 
 pub fn SongClock.resume(mut c: SongClock, at: f64) {
     c.paused = false

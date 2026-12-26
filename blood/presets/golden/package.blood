@@ -1,5 +1,5 @@
 Package {
     name: "presets.golden"
     entry: "presets.golden.main"
-    deps: [Dep { name: "presets" }]
+    deps: [Dep { name: "quiet" }, Dep { name: "presets" }, Dep { name: "presets.bench" }]
 }
