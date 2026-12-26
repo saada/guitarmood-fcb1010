@@ -157,9 +157,9 @@ struct Golden {
 }
 
 @derive(Copy)
-struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+pub struct Tally { checked: u64 = 0, wrong: u64 = 0 }
 
-priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     t.checked += 1
     if !same {
         t.wrong += 1
@@ -169,7 +169,7 @@ priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails
 
 priv fn close(a: f64, b: f64) -> bool { (a - b).abs() <= CLOSE }
 
-priv fn hex(bytes: [u8]) -> str {
+pub fn hex(bytes: [u8]) -> str {
     let digits: [u8; 16] = b"0123456789abcdef"
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     for b in bytes {
@@ -181,7 +181,7 @@ priv fn hex(bytes: [u8]) -> str {
 
 priv fn nibble(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
 
-priv fn unhex(s: str) -> Vec<u8> {
+pub fn unhex(s: str) -> Vec<u8> {
     let out: Vec<u8> = []
     for i in 0..s.len() / 2 { out.push(nibble(s.byte(2 * i)) * 16 + nibble(s.byte(2 * i + 1))) }
     out
@@ -190,7 +190,7 @@ priv fn unhex(s: str) -> Vec<u8> {
 priv fn flag(b: bool) -> u8 { if b { 1 } else { 0 } }
 
 /// A configuration as make.py's `flat` writes it: 28 bytes a preset, then 19.
-priv fn flat(f: pedal.Fcb) -> Vec<u8> {
+pub fn flat(f: pedal.Fcb) -> Vec<u8> {
     let out: Vec<u8> = []
     for p in f.presets {
         for s in p.pc {
@@ -208,7 +208,7 @@ priv fn flat(f: pedal.Fcb) -> Vec<u8> {
     out
 }
 
-priv fn unflat(b: Vec<u8>) -> pedal.Fcb {
+pub fn unflat(b: Vec<u8>) -> pedal.Fcb {
     let f = pedal.Fcb.new()
     for i in 0..100u64 {
         let v = b.view_of()[i * 28..i * 28 + 28]

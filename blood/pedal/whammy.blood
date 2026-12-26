@@ -137,3 +137,15 @@ pub fn Whammy.tick(mut w: Whammy, now: f64) -> Vec<WhammyEvent> {
     w.bend = bend
     [.Bend(bend)]
 }
+
+/// How far each preset's heel dives: the bar's whole range on every one (D49).
+@derive(Copy)
+pub struct Dive { pub pc: u8, pub st: f64 }
+
+pub fn ranges(pcs: Vec<u8>) -> Vec<Dive> { [Dive { pc, st: DIVE_ST } for pc in pcs] }
+
+/// What a display shows.
+@derive(Copy)
+pub struct WhammyStatus { pub mode: bool, pub armed: bool, pub st: f64, pub dive: f64, pub raw: i64 }
+
+pub fn Whammy.status(w: Whammy) -> WhammyStatus { WhammyStatus { mode: w.mode, armed: w.armed, st: round2(w.cur), dive: w.dive, raw: w.raw } }

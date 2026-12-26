@@ -261,6 +261,19 @@ priv fn after_pc(after: Vec<AfterPc>, ch: u8, pc: u8) -> Option<view AfterPc> {
     .None
 }
 
+/// What a song change sends so nothing of the last song's plays on (D121).
+priv fn effects_off() -> Vec<Msg> { [Msg.Cc { ch: RIG_CHANNEL, cc, value: 0 } for cc in EFFECT_STATE] }
+
+/// Each switched effect is turned off exactly once.
+priv fn turns_off_every_effect(ms: Vec<Msg>) -> bool {
+    for want in EFFECT_STATE {
+        let n = 0u64
+        for m in ms { if m is .Cc { cc, value, .. } && cc == want { n += if value == 0 { 1 } else { 2 } } }
+        if n != 1 { return false }
+    }
+    true
+}
+
 /// Every switch that sends something, with what the router turns its address into.
 pub fn Board.layout(b: Board, after: Vec<AfterPc>) -> Vec<SwitchMessages> {
     let f = b.build()
@@ -277,7 +290,7 @@ pub fn Board.layout(b: Board, after: Vec<AfterPc>) -> Vec<SwitchMessages> {
             for m in own {
                 if m is .Pc { ch, program } && ch == RIG_CHANNEL {
                     if after_pc(after, ch, program) is .Some(a) { push_ccs(mut all, RIG_CHANNEL, a.song) }
-                    for cc in EFFECT_STATE { all.push(.Cc { ch: RIG_CHANNEL, cc, value: 0 }) }
+                    for m in effects_off() { all.push(m) }
                 }
             }
             for m in own {
@@ -408,6 +421,7 @@ pub fn Board.verify(b: Board, f: Fcb) -> Vec<u8> fails { Wrong } {
         }
     }
     for s in b.songs {
+        expect(turns_off_every_effect(effects_off()), "${s.name}: effect state")?
         for t in b.song_toggles(s.bank, s.pc) {
             expect(t.cc != VIBE_CC || b.vibes.contains(s.pc), "${s.name}: SW${t.switch} ${t.name}, but the preset has no `vibe`")?
         }
