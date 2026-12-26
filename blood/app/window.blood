@@ -228,8 +228,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.repo = o.repo.clone()
     s.here.python = o.python.clone()
     s.here.me = me.clone()
-    s.here.state = tools(o, home, me, quantum).state.clone()
-    s.here.client = tools(o, home, me, quantum).client.clone()
+    let own = tools(o, home, me, quantum)
+    s.here.state = own.state.clone()
+    s.here.client = own.client.clone()
     s.here.store = o.store.clone()
     s.here.rig = o.rig
     if o.pedal != "" { s.here.pedal = o.pedal.clone() }

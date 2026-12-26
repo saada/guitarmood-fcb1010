@@ -101,3 +101,18 @@ priv fn row_of(cells: Vec<str>) -> str {
     }
     out
 }
+
+/// The `*` row's `pitch_st` as Python reads it: 0 without one.
+pub fn star_of(file: str) -> i64 {
+    let col: Option<u64> = .None
+    for line in file.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        let cells = cells_of(line)
+        if col is .Some(i) {
+            if !cells.is_empty() && cells[0].trim() == "*" { return if i < cells.len() { (std.num.parse_f64(cells[i].trim()) ?? 0.0).round_ties_even().to_i64() } else { 0 } }
+        } else {
+            for i in 0..cells.len() { if col.is_none() && cells[i].trim() == "pitch_st" { col = .Some(i) } }
+            if col.is_none() { return 0 }
+        }
+    }
+    0
+}

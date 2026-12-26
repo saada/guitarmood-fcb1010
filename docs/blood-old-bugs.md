@@ -160,3 +160,6 @@ The port copies the old behavior unless a line here says otherwise. The old code
   doesn't, so with `downshift` set to `rigd` and the rig tuned below 0 the file it writes has the shift too. The port builds as `build` does.
 - **Three taps of LEAD can end the day** (`rig.py`'s state, `app.Bridge._on_event`; read, not run). On a preset without an `fx` section, LEAD,
   DELAY and MOD are taken for the tuner's switch, and three taps of that in two seconds arm DONE FOR TODAY. The port counts SW10's own CC only.
+- **Pitch shift: the rig moves, the files don't.** When rigd has the new pitch and tone.csv or a preset can't be written, `retune.set_tuning` puts the
+  files back and GuitarMood shows the old pitch, while the rig still plays the new one until its next start. `app/pitch.blood` does the same, and
+  says the error on the page.

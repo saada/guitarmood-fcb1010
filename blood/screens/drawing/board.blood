@@ -45,22 +45,26 @@ pub fn BoardRoom.new(w: f64, h: f64, line: f64, art: bool = false, rec: bool = f
         cell_w: (switches - 4.0 * ui.gap_s) / 5.0, cell_h: (foot_h - ui.gap_s) / 2.0, steps_w: steps_w, treadles_w: treadles_w }
 }
 
-/// The pedal under a page that isn't the board: nothing, SW1 to 5 on one row, or both rows.
+/// The pedal under a page that isn't the board: nothing, a line of numbers and names, SW1 to 5 on one row, or both rows.
 @derive(Eq, Copy)
-pub enum Strip { No, Row, Both }
+pub enum Strip { No, Line, Row, Both }
+/// Below the first no page gives any of its height away, and below the second only a line of it.
+pub const STRIP_FROM: f64 = 600.0
+pub const STRIP_ROWS_FROM: f64 = 900.0
 
 /// Which one a page gets (Main.qml's `footShown`, `footCompact`). `playing` is the pedal's own jobs on a page made for reading from
 /// two metres: the highway, a round of a game, GIG. `home` is a mode's own page. The board draws its switches itself.
 pub fn strip_for(mode: str, home: bool, stage: bool, playing: bool, w: f64, h: f64) -> Strip {
     if home && mode == "play" { return .No }
-    if playing || (home && mode == "gig") { return .Row }
-    let full = home && (stage || (mode == "film" && h >= 560.0))
-    if full || (w >= 1100.0 && h >= 620.0) { .Both } else { .No }
+    if h < STRIP_FROM { return .No }
+    let row = playing || (home && mode == "gig")
+    if !row && !(home && (stage || mode == "film")) && w < 1100.0 { return .No }
+    if h < STRIP_ROWS_FROM { .Line } else if row { .Row } else { .Both }
 }
 /// How high it is in a window of these measures.
 pub fn Strip.high(s: Strip, u: Tokens) -> f64 {
     let both = round(clamp(u.h * 0.26, u.dp(128.0), u.dp(330.0)))
-    match s { .No => 0.0, .Both => both, .Row => round(max(u.touch + 3.0 * u.caption + 3.0 * u.gap_s, both * 0.5)) }
+    match s { .No => 0.0, .Line => u.touch + 2.0 * u.gap_xs, .Both => both, .Row => round(max(u.touch + 3.0 * u.caption + 3.0 * u.gap_s, both * 0.5)) }
 }
 /// The board's switches, bank steps and treadles in the strip's own room, from its top left. On one row SW1 to 5 fill the height.
 pub fn BoardRoom.strip(u: Tokens, s: Strip, line: f64) -> BoardRoom {
@@ -68,6 +72,15 @@ pub fn BoardRoom.strip(u: Tokens, s: Strip, line: f64) -> BoardRoom {
     let h = s.high(u) - 2.0 * u.gap_xs
     let cell_h = if s == .Row { h } else { (h - u.gap_s) / 2.0 }
     BoardRoom { ui: u, foot: Rect { x: r.foot.x, y: if s == .Row { u.gap_xs - cell_h - u.gap_s } else { u.gap_xs }, w: r.foot.w, h: h }, cell_h: cell_h, ..r }
+}
+
+/// The line's switches from 1 on, side by side: all ten where their names have room, else the near row.
+pub fn line_cells(u: Tokens) -> Vec<Rect> {
+    let n: u64 = if u.w >= 1000.0 { 10 } else { 5 }
+    let w = (u.w - 2.0 * u.gap_s - (n - 1).to_f64() * u.gap_xs) / n.to_f64()
+    let out: Vec<Rect> = []
+    for i in 0..n { out.push(Rect { x: u.gap_s + i.to_f64() * (w + u.gap_xs), y: u.gap_xs, w: w, h: u.touch }) }
+    out
 }
 
 /// Switch 1 to 10 where the foot finds it: 6 to 10 in the far row.

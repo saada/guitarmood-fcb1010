@@ -63,6 +63,8 @@ pub struct Screen {
     pub router_up: bool = false
     pub toast: str = ""
     toast_id: u64 = 0
+    /// The timer that ends the owner's presses for another pitch shift.
+    settle_id: u64 = 0
     /// What was asked for that nothing here does yet. The owner is told so each time.
     pub missed: Vec<str> = []
     /// Work that hasn't answered, by id.
@@ -119,6 +121,8 @@ pub fn Screen.open_at(mut s: Screen, name: str) -> Vec<Work> { on(mut s, .Nav { 
 pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = [s.ask_history(.Look), .Setup { id: s.id(), skip: .None, dismiss: .None }]
     if s.song != "" { out.push(.Read { id: s.id(), path: s.song.clone() }) }
+    let pitch = s.rooms.pitch.start(s.here)
+    for w in s.act(.Pitch, pitch) { out.push(w.clone()) }
     out
 }
 
@@ -200,7 +204,10 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
             s.start.data = data.clone()
             if error != "" { return [s.say(error)] }
         }
-        .Fired { id } => { if id == s.toast_id { s.toast = "" } }
+        .Fired { id } => {
+            if id == s.toast_id { s.toast = "" }
+            if id == s.settle_id && id != 0 { return turn(mut s, .Nav { msg: .RetuneSettled }) }
+        }
         .Text { text, error, .. } => {
             s.song_error = error.clone()
             if error == "" {
@@ -233,6 +240,7 @@ fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
     s.here.theme = .Some(s.under())
     s.here.lights = s.lights
     let acts = s.rooms.hear(room, h, s.here)
+    if room == .Pitch { s.tuned() }
     s.act(owner(room), acts)
 }
 
@@ -247,6 +255,12 @@ priv fn Screen.learned(mut s: Screen) -> Vec<Work> {
     f.recap = s.rooms.learn.recap()
     if f != s.nav.facts { for w in turn(mut s, .Nav { msg: .Facts { facts: f } }) { out.push(w.clone()) } }
     out
+}
+
+/// The shell counts the next press from where the rig is.
+priv fn Screen.tuned(mut s: Screen) {
+    s.nav.facts.pitch = s.rooms.pitch.st
+    s.nav.facts.pitch_busy = s.rooms.pitch.busy
 }
 
 const NO_FILM: str = "The filming program isn't here. Build it with blood/build-app"
@@ -489,6 +503,18 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         .GigShown { .. } | .OpenVibe { .. } => return [],
         // the screen itself finds the Section to film
         .FilmSection => return [],
+        // the one way to another pitch shift: a press of the owner's, settled (docs/blood-screens.md)
+        .RetuneAfter { ms } => {
+            if s.nav.pending is .Some(st) { s.rooms.pitch.pressed(st) }
+            let was = s.settle_id
+            s.settle_id = s.id()
+            return [.Forget { id: was }, .After { id: s.settle_id, ms }]
+        }
+        .SetTuning { st } => {
+            let acts = s.rooms.pitch.set(st, s.here)
+            s.tuned()
+            return s.act(.Pitch, acts)
+        }
         .RefreshPipeline | .FocusSearch | .FilmClose => return [],
         .RecapDone => return s.act(.Practice, s.rooms.learn.day_on(.Stop, s.here)),
         .RecapCancel => return s.act(.Practice, s.rooms.learn.day_on(.Cancel, s.here)),
@@ -497,7 +523,6 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
     }
     [s.not_yet(match d {
         .Press { .. } | .ToggleTuner => "Pressing a switch on the screen",
-        .RetuneAfter { .. } | .SetTuning { .. } => "Retuning",
         .FilmSong { .. } => "Filming a Section",
         .CloseShort | .OpenShort { .. } | .RenderShort { .. } => "Shorts",
         .GameBack => "Going back in a game",

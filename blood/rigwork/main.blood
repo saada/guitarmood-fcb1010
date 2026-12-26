@@ -9,6 +9,7 @@
 ///     learn                   today's plan, the Sections and each song's next step
 ///     section ID              the Section to practice
 ///     mix [PART LEVEL|reset]  the record's parts, each at its own level
+///     tuning ST               the rig's pitch shift, in tone.csv and the built presets (the screen has told the rig)
 ///     pedal-done HOW PORT     the FCB1010 is set up
 ///
 /// It never reaches the rig, the pedal, a sound card or the network. A mistake is {"error": "..."}, and the exit is 1.
@@ -51,6 +52,7 @@ pub fn answer(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.
             learn(p, now()?)?
         }
         "mix" => mix(p, rest)?,
+        "tuning" => tuning(p, rest)?,
         "pedal-done" => pedal_done(p, now()?, rest)?,
         _ => fail No { why: "${args[2]}?" },
     }

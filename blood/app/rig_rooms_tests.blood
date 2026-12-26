@@ -139,3 +139,68 @@ test "made-up pages stay made up" {
     r.made_up()
     for room in [Room.Guitars, .Find, .Home, .Band] { assert asks(r.hear(room, .Shown(true), h)) == "" }
 }
+
+const SHEET: str = "name,pitch_st,drive_db\n*,-2,\nx,,1\n"
+
+test "the pitch shift: the rig first, then the files, and the page says how it went" {
+    let h = here(true)
+    h.client = "Stand-in"
+    h.state = "/s.json"
+    let r = PitchRoom {}
+    assert asks(r.start(h)) == "read sheet /r/rigs/tone.csv"
+    assert asks(r.hear(.Text { key: "sheet", text: SHEET, error: "" }, h)) == ""
+    assert r.st == -2 && r.page is .Some(a) && a.st == -2 && !a.busy
+    assert asks(r.set(-1, h)) == "read clients /proc/asound/seq/clients"
+    assert r.busy && r.page is .Some(b) && b.st == -1 && b.busy
+    // one at a time
+    assert asks(r.set(3, h)) == ""
+    assert asks(r.hear(.Text { key: "clients", text: "Client 129 : \"Stand-in\" [User Legacy]\n", error: "" }, h)) == "run send: -p 129:0 F0 7D 01 3F F7"
+    assert asks(r.hear(.Ended { key: "send", code: 0, err: "" }, h)) == "read state /s.json"
+    assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": -2}", error: "" }, h)) == "after look 20"
+    assert asks(r.hear(.Fired { key: "look" }, h)) == "read state /s.json"
+    assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": -1}", error: "" }, h)) == "run tuning: rigwork /h /r tuning -1"
+    assert asks(r.hear(line("tuning", "{\"st\": -1, \"presets\": 3}"), h)) == "say Down 1 semitone (E flat)"
+    assert !r.busy && r.st == -1
+    // a rig that doesn't answer: the files say it all the same, for the next start
+    let _ = r.set(4, h)
+    let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Stand-in\" [User Legacy]\n", error: "" }, h)
+    let _ = r.hear(.Ended { key: "send", code: 0, err: "" }, h)
+    h.now = 2.5
+    assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": -1}", error: "" }, h)) == "run tuning: rigwork /h /r tuning 4"
+    let _ = r.hear(line("tuning", "{\"st\": 4, \"presets\": 3}"), h)
+    assert r.page is .Some(c) && c.error == "The rig didn't take it (it's at -1): it comes with the next start"
+    // files that can't be written, no rig, another program's name: nothing has changed
+    let _ = r.set(0, h)
+    let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Somebody else\" [User Legacy]\n", error: "" }, h)
+    assert !r.busy && r.st == 4 && r.page is .Some(d) && d.st == 4 && d.error.starts_with("The rig isn't running")
+    assert asks(r.set(1, here(false))).starts_with("say Pitch shift: the rig isn't running")
+}
+
+/// Every work that could move the pitch.
+priv fn tunes(all: Vec<Work>) -> u64 {
+    let n: u64 = 0
+    for w in all { if w is .Run { program, args, .. } && (program == "aseqsend" || args.contains("tuning")) { n += 1 } else if w is .Read { path, .. } && path == "/proc/asound/seq/clients" { n += 1 } }
+    n
+}
+
+test "only the owner's press moves the pitch: keys and buttons settle into one retune, and nothing the rig or a song says does" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/none", "", shell.nav.Facts { pedal: "play" })
+    s.here.rig = true
+    s.here.repo = "/r"
+    let _ = s.begin()
+    // a preset, a Section's own pitch, and every line a rig says
+    for x in ["event 0,2|pc 0 5;cc 0 81 127", "pitch -1 Example", "event -|pc 0 9", "sound 5 0 2 -3 Example", "missing Example"] { assert tunes(s.router_said(x)) == 0 }
+    assert s.nav.pending is .None
+    let mine: Vec<Work> = []
+    for _ in 0..3u64 { for w in on(mut s, .Nav { msg: .Key { key: "[" } }) { mine.push(w.clone()) } }
+    assert tunes(mine) == 0 && s.nav.pending == .Some(-3)
+    let last: u64 = 0
+    let forgot: Vec<u64> = []
+    for w in mine { if w is .After { id, ms: 200 } { last = id } else if w is .Forget { id } { forgot.push(id) } }
+    assert !forgot.contains(last) && forgot.len() == 3
+    assert tunes(on(mut s, .Came { answer: .Fired { id: last } })) == 1
+    assert s.nav.facts.pitch_busy && s.rooms.pitch.busy
+    // while it retunes a press does nothing
+    let _ = on(mut s, .Nav { msg: .Key { key: "]" } })
+    assert s.nav.pending is .None
+}

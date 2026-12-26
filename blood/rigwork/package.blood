@@ -4,6 +4,7 @@ Package {
     caps: [.Fs, .Clock, .Env, .Stdio]
     test_caps: [.Fs, .Clock, .Env, .Stdio]
     deps: [
+        Dep { name: "applogic" }
         Dep { name: "filming" }
         Dep { name: "learning" }
         Dep { name: "pedal" }
