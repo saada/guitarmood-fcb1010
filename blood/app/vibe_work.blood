@@ -1,0 +1,221 @@
+/// `guitarmood vibe`: a build's files and programs (vibe.py), beside the window. `rigapp.vibe` says which commands and what the files mean.
+///
+///     vibe jobs                          the newest 12 builds, one JSON line
+///     vibe log ID                        what its agent said and ran last
+///     vibe start REPO KIND PROMPT CURRENT AT     a worktree off origin/main and an agent in it, which outlives the window
+///     vibe cancel ID | discard ID REPO | merge ID REPO
+///
+/// The folder is $GUITARMOOD_VIBE_DIR or ~/.cache/guitarmood/vibe, as Python has it. Each answer is one JSON line with an "error".
+namespace app
+
+const VIBES_SHOWN: u64 = 12
+
+/// One build as the panel shows it, with the renders it left.
+@derive(std.Json)
+struct VibeRender { which: str, file: str, lufs: Option<f64> = .None, seconds: f64 = 0.0 }
+@derive(std.Json)
+struct VibeJob { id: str, state: str, renders: Vec<VibeRender> }
+@derive(std.Json)
+struct VibeAnswer { error: str = "", id: str = "", press: str = "", jobs: Vec<VibeJob> = [], log: Vec<rigapp.vibe.Line> = [], shown: Vec<str> = [] }
+
+priv fn vibes_dir() -> str needs { std.sys.Env } {
+    let given = std.sys.Env.var("GUITARMOOD_VIBE_DIR") ?? ""
+    if given != "" { given } else { "${std.sys.Env.var("HOME") ?? "/"}/.cache/guitarmood/vibe" }
+}
+
+/// Runs one command in `folder`. -> (it went well, what it said, why not)
+priv fn ran_in(argv: Vec<str>, folder: str) -> (bool, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(argv)
+    std.sys.in_dir(mut cmd, folder)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run_status(cmd) catch { _ => return (false, "", "${argv[0]} isn't here") }
+    let good = out.status is .Code(0)
+    (good, out.stdout.trim().clone(), if out.stderr.trim() == "" { out.stdout.trim().clone() } else { out.stderr.trim().clone() })
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)).ok().is_some() }
+
+priv fn cant(why: str) -> VibeAnswer { VibeAnswer { error: why.clone() } }
+
+priv fn ending(s: str, n: u64) -> str {
+    let out = s.trim().clone()
+    while out.len() > n { out = std.text.join(out.split(" ").slice(1, out.split(" ").len()), " ") }
+    out
+}
+
+/// Its agent still runs. One that has ended and wasn't waited for doesn't.
+priv fn agent_runs(job: pyjson.Json) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.read_text("/proc/${job.at("pid").to_text(0)}/stat") ?? return false
+    !stat.contains(") Z ")
+}
+
+priv fn vibe_job(dir: str, id: str) -> Option<pyjson.Json> needs { std.sys.Fs } { try { .Some(pyjson.Json.read(std.sys.Fs.read_text("$dir/$id/job.json")?)?) } catch { _ => .None } }
+
+priv fn vibe_status(dir: str, id: str, now: f64) -> Option<pyjson.Json> needs { std.sys.Fs } {
+    let .Some(job) = vibe_job(dir, id) else { return .None }
+    let running = agent_runs(job)
+    .Some(rigapp.vibe.status(rigapp.vibe.JobFiles {
+        job, events: std.sys.Fs.read_text("$dir/$id/events.jsonl") ?? "", result: (try std.sys.Fs.read_text("$dir/$id/result.json")).ok()
+        errors: (try std.sys.Fs.read_text("$dir/$id/stderr.log")).ok(), running
+    }, now))
+}
+
+/// A tune's before and after: each a WAV, or a folder with one in it.
+priv fn vibe_renders(st: pyjson.Json) -> Vec<VibeRender> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<VibeRender> = []
+    let kind = st.at("kind").as_text()
+    if kind != "tune" && kind != "pedal" { return out }
+    let ab = st.at("result").at("ab")
+    for which in ["before", "after"] {
+        let path = ab.at(which).as_text()
+        if path == "" { continue }
+        let inside = filming.files.names_in(path, [".wav"])
+        if inside.len() == 1 { path = "$path/${inside[0]}" }
+        if !path.lower().ends_with(".wav") || !is_there(path) { continue }
+        let lufs = ab.at("lufs_$which")
+        let (good, long, _) = ran_in(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path.clone()], "/")
+        out.push(VibeRender { which: which.clone(), file: path.clone(), lufs: if lufs.is_set() { .Some(lufs.as_f64()) } else { .None }, seconds: if good { std.num.parse_f64(long) ?? 0.0 } else { 0.0 } })
+    }
+    out
+}
+
+/// job.json with one more thing in it.
+priv fn vibe_mark(dir: str, id: str, key: str) needs { std.sys.Fs } {
+    let .Some(j) = vibe_job(dir, id) else { return }
+    j.put(key, pyjson.Json.of_bool(true))
+    let _ = try std.sys.Fs.write("$dir/$id/job.json", std.bytes.of_str(j.to_text(1)))
+}
+
+priv fn vibe_cancel(dir: str, id: str) needs { std.sys.Fs, std.sys.Process } {
+    if vibe_job(dir, id) is .Some(job) {
+        // the agent and all it started
+        if agent_runs(job) { let _ = ran_in(["kill", "-TERM", "--", "-${job.at("pid").to_text(0)}"], "/") }
+    }
+    vibe_mark(dir, id, "cancelled")
+}
+
+/// The checkout that worktrees are added from.
+priv fn main_repo(repo: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let (good, common, _) = ran_in(["git", "rev-parse", "--git-common-dir"], repo)
+    if !good { return repo.clone() }
+    let path = if common.starts_with("/") { common } else { "$repo/$common" }
+    std.path.parent(std.sys.Fs.resolve(path) ?? path) ?? repo.clone()
+}
+
+priv fn vibe_start(dir: str, args: Vec<str>) -> VibeAnswer needs { std.sys.Host } {
+    let .Some(kind) = rigapp.vibe.kind_named(args[1]) else { return cant("unknown kind: ${args[1]}") }
+    let at: Option<(u64, u64)> = .None
+    let place = args[4].split(",")
+    if place.len() == 2 { at = .Some((std.text.parse_u64(place[0]) ?? 0, std.text.parse_u64(place[1]) ?? 0)) }
+    let ask = rigapp.vibe.Ask { prompt: args[2].clone(), kind, current: args[3].clone(), at }
+    let now = std.sys.Clock.wall().ns.to_f64() / 1.0e9
+    let one_runs = false
+    for e in std.sys.Fs.list(dir) ?? [] { if vibe_job(dir, e.name) is .Some(j) { one_runs = one_runs || agent_runs(j) } }
+    let (there, _, _) = ran_in(["sh", "-c", "command -v claude"], "/")
+    if rigapp.vibe.refusal(ask, rigapp.vibe.Ready { one_runs, claude_there: there }) is .Some(why) { return cant(why) }
+    let repo = main_repo(args[0])
+    let name = match kind { .Tune => "tune", .Pedal => "pedal", _ => "new" }
+    let order = std.sys.Fs.read_text("${args[0]}/blood/rigapp/prompts/$name.txt") ?? return cant("the agent's orders aren't here: blood/rigapp/prompts/$name.txt")
+    let (_, stamp, _) = ran_in(["date", "+%Y%m%d-%H%M%S"], "/")
+    let model = std.sys.Env.var("GUITARMOOD_VIBE_MODEL") ?? "opus"
+    let s = rigapp.vibe.start(ask, rigapp.vibe.Places { jobs: dir.clone(), repo: repo.clone(), model: model.clone() }, stamp, order)
+    let _ = try std.sys.Fs.make_dir_all(s.folder)
+    for g in s.git {
+        let (good, _, why) = ran_in(g, repo)
+        if !good {
+            let _ = try std.sys.Fs.remove_tree(s.folder)
+            return cant("${g[0]} ${g[1]}: ${ending(why, 300)}")
+        }
+    }
+    // the shell only opens the files: the agent takes its place and its number. TONE3000_NO_LIVE keeps tone3000.py off the live rig
+    let argv: Vec<str> = ["-c", "d=$$1; shift; exec env TONE3000_NO_LIVE=1 \"$$@\" >\"$$d/events.jsonl\" 2>\"$$d/stderr.log\"", "sh", s.folder.clone()]
+    for a in s.agent { argv.push(a.clone()) }
+    let cmd = std.sys.command("/bin/sh")
+    for a in argv { std.sys.arg(mut cmd, a.clone()) }
+    std.sys.in_dir(mut cmd, s.worktree)
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stdout = .Null
+    how.stderr = .Null
+    how.own_group = true
+    how.detached = true
+    let child = std.sys.spawn_io(cmd, how) catch { _ => return cant("the agent didn't start") }
+    let pid = child.pid().to_u64()
+    match move child.detach() {
+        .Ok(_) => {}
+        .Err(std.sys.IoDetachError { child: stuck, error: _ }) => {
+            stuck.abort()
+            return cant("the agent didn't start")
+        }
+    }
+    let _ = try std.sys.Fs.write("${s.folder}/job.json", std.bytes.of_str(rigapp.vibe.job_json(ask, s, model, now, pid)))
+    VibeAnswer { id: s.id.clone() }
+}
+
+priv fn vibe_discard(dir: str, id: str, repo: str, now: f64) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(st) = vibe_status(dir, id, now) else { return }
+    if st.at("state").is_text("running") { vibe_cancel(dir, id) }
+    let tree = st.at("worktree").as_text()
+    let main = main_repo(repo)
+    for c in rigapp.vibe.discard(st, tree != "" && is_there(tree)) { let _ = ran_in(c, if c[0] == "gh" { repo.clone() } else { main.clone() }) }
+    vibe_mark(dir, id, "discarded")
+}
+
+/// Its PR goes in, and history says so. -> the switch to land on
+priv fn vibe_merge(dir: str, id: str, repo: str, now: f64) -> VibeAnswer needs { std.sys.Host } {
+    let .Some(st) = vibe_status(dir, id, now) else { return VibeAnswer { error: "no such build" } }
+    let argv = rigapp.vibe.install(st) catch { rigapp.vibe.Refused { why } => return VibeAnswer { error: why.clone() } }
+    let (good, _, why) = ran_in(argv, repo)
+    if !good { return VibeAnswer { error: "gh pr merge: ${ending(why, 300)}" } }
+    vibe_mark(dir, id, "installed")
+    let res = st.at("result")
+    let pr = res.at("pr_number").to_text(0)
+    let (_, sha, _) = ran_in(["gh", "pr", "view", pr.clone(), "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], repo)
+    if sha != "" {
+        let title = std.text.join([w.clone() for w in st.at("prompt").as_text().split_whitespace()], " ")
+        let short = ""
+        let n: u64 = 0
+        for c in title.chars() {
+            if n < 120 { std.text.push_scalar(mut short, c) }
+            n += 1
+        }
+        if songwork.moment() is .Some(m) { let _ = pedal.record_install(pedal.Folders { shipped: "", saved: "", history: songwork.history() }, m, "Installed: $short", std.text.parse_u64(pr) ?? 0, sha, id) }
+    }
+    VibeAnswer { press: if res.at("bank").is_null() || res.at("switch").is_null() { "" } else { "${res.at("bank").to_text(0)},${res.at("switch").to_text(0)}" } }
+}
+
+fn vibe_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let dir = vibes_dir()
+    let now = std.sys.Clock.wall().ns.to_f64() / 1.0e9
+    let answer = match if args.is_empty() { "" } else { args[0].clone() } {
+        "jobs" => {
+            let all: Vec<pyjson.Json> = []
+            for e in std.sys.Fs.list(dir) ?? [] { if vibe_status(dir, e.name, now) is .Some(j) { all.push(j.clone()) } }
+            all.sort_by { a, b => if a.at("created").as_f64() > b.at("created").as_f64() { .Less } else if a.at("created").as_f64() < b.at("created").as_f64() { .Greater } else { .Equal } }
+            let out = VibeAnswer {}
+            for i in 0..std.num.min(VIBES_SHOWN, all.len()) {
+                out.jobs.push(VibeJob { id: all[i].at("id").as_text(), state: all[i].at("state").as_text(), renders: vibe_renders(all[i]) })
+                out.shown.push(all[i].to_text(0))
+            }
+            out
+        }
+        "log" if args.len() == 2 => VibeAnswer { id: args[1].clone(), log: rigapp.vibe.event_lines(std.sys.Fs.read_text("$dir/${args[1]}/events.jsonl") ?? "", 80) },
+        "start" if args.len() == 6 => vibe_start(dir, args.slice(1, 6)),
+        "cancel" if args.len() == 2 => {
+            vibe_cancel(dir, args[1])
+            VibeAnswer {}
+        }
+        "discard" if args.len() == 3 => {
+            vibe_discard(dir, args[1], args[2], now)
+            VibeAnswer {}
+        }
+        "merge" if args.len() == 3 => vibe_merge(dir, args[1], args[2], now),
+        _ => {
+            std.sys.Stdio.eprintln("vibe jobs | log ID | start REPO KIND PROMPT CURRENT AT | cancel ID | discard ID REPO | merge ID REPO")
+            return 2
+        }
+    }
+    std.sys.Stdio.write_out("${std.json.encode(answer)}\n") ?? ()
+    0
+}

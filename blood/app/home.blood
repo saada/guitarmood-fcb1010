@@ -48,8 +48,9 @@ pub fn HomeRoom.hear(mut r: HomeRoom, h: Heard, here: Here) -> Vec<Act> {
 pub fn HomeRoom.on(mut r: HomeRoom, move m: screens.rig.HomeMsg, here: Here) -> Vec<Act> {
     match m {
         .Open { panel } => [.Go(.Open { name: panel.clone() })],
-        .Practice => [.Go(.Open { name: "learn-stage" })],
-        .Plan { .. } => [.NotYet("Today's plan")],
+        .Practice => [.Practice { section: if r.page is .Some(x) { x.current.clone() } else { "" }, bars: .None }],
+        // the plan runs in Practice's program: its clock, its steps and its marks are there
+        .Plan { what } => if r.live { [.Shorts { action: "plan", arg: what.clone() }] } else { [.NotYet("A made-up plan")] },
         .Pick { id } => [if r.live { rig_work(here, "section", [id.clone()]) } else { .NotYet("Picking a Section") }],
         .Go { next } => if r.live { step_to(next, here) } else { [.NotYet("That song's next step")] },
     }

@@ -24,34 +24,37 @@ priv fn hud(s: State, g: Stage, mut v: ui.View<Msg>) {
     let left = u.gap_l
     let wide = s.w * 0.30
     let small = kit.Ink { px: u.label, color: g.steel(0.62), bold: true }
-    kit.text(mut v, if coming >= 0 { "Move the hand in ${beats_until(s, s.view.hands[coming.to_u64()].t0)}" } else { "Hand" }, kit.at(left, u.gap_xs, wide, line), small)
+    let hand = if coming >= 0 { "Move the hand in ${beats_until(s, s.view.hands[coming.to_u64()].t0)}" } else { "Hand" }
+    kit.text(mut v, hand, kit.at(left, u.gap_xs, wide, line), small)
     let px = drawing.fit_px(kit.chars(now) + kit.chars(words) + 1, wide, h - line - u.gap_xs, u.stage, u.label, kit.ADVANCE, kit.LINE)
     let y = line + u.gap_xs
     kit.text(mut v, now, kit.at(left, y, wide, h - y), kit.Ink { px: px, color: g.steel(1.0), bold: true })
     kit.text(mut v, words, kit.at(left + kit.ink_width(now, px) + px * kit.ADVANCE, y, wide, h - y), kit.Ink { px: px, color: g.look.c.yellow, bold: true })
+    // the last note, in words
+    let (last, last_hue) = said(s)
+    let what = if s.waiting == "" { last } else { "Play ${s.waiting}" }
+    let hue = if s.waiting == "" { last_hue } else { g.look.c.cyan }
+    let mid_x = std.f64.max(s.w * 0.32, left + kit.ink_width(hand, u.label) + u.gap_s)
+    let mid = s.w * 0.68 - mid_x
+    let most = drawing.fit_px(kit.chars(what), mid, h, u.stage, u.label, kit.ADVANCE, kit.LINE)
+    kit.text(mut v, what, kit.at(mid_x, 0.0, mid, h), kit.Ink { px: most, color: hue, bold: true, align: .Center })
     // the run, read left to right: "6 in a row", and under it "84 % right"
     let big = drawing.fit_px(3, s.w * 0.16, h * 1.25, u.hero, u.stage, kit.ADVANCE, kit.LINE)
     let hot = g.look.c.hot(std.f64.max(0.62, g.heat))
     let color = if s.streak < 10 { g.steel(1.0) } else { hot }
     let kick = drawing.spring(s.now - s.hit_at, g.look.m.kick)
     let num_w = kit.ink_width("000", big)
-    // in a narrow window its words are small, so the last note's keep their place
-    let full = kit.ink_width("100 % right", u.title) + 2.0
-    let say_px = if s.w - u.gap_l - full - u.gap_m - num_w < s.w * 0.68 { u.label } else { u.title }
-    let words_w = kit.ink_width("100 % right", say_px) + 2.0
+    let words_w = kit.ink_width("100 % right", u.title) + 2.0
     let words_x = s.w - u.gap_l - words_w
-    let high = say_px * kit.LINE
-    let run_x = words_x - u.gap_m - num_w
-    kit.text(mut v, "${s.streak}", kit.at(run_x, 0.0, num_w, h), kit.Ink { px: big, color: color, bold: true, align: .Right, scale: 1.0 + kick })
-    kit.text(mut v, "in a row", kit.at(words_x, h / 2.0 - high, words_w, high), kit.Ink { px: say_px, color: color, bold: true })
-    // the last note, in words
-    let (what, hue) = said(s)
-    let from = std.f64.min(s.w * 0.32, run_x - u.gap_s)
-    let mid = std.f64.min(s.w * 0.36, run_x - u.gap_s - from)
-    let most = drawing.fit_px(kit.chars(what), mid, h, u.stage, u.label, kit.ADVANCE, kit.LINE)
-    kit.text(mut v, what, kit.at(from, 0.0, mid, h), kit.Ink { px: most, color: hue, bold: true, align: .Center })
+    let high = u.title * kit.LINE
+    // the number alone where the last note's words leave no room beside it
+    let roomy = words_x - u.gap_m - num_w >= s.w * 0.68 && h / 2.0 >= high + kit.EDGE
+    let num_x = if roomy { words_x - u.gap_m - num_w } else { s.w - u.gap_l - num_w }
+    kit.text(mut v, "${s.streak}", kit.at(num_x, 0.0, num_w, h), kit.Ink { px: big, color: color, bold: true, align: .Right, scale: 1.0 + kick })
+    if !roomy { return }
+    kit.text(mut v, "in a row", kit.at(words_x, h / 2.0 - high, words_w, high), kit.Ink { px: u.title, color: color, bold: true })
     let pct = s.accuracy()
-    if pct >= 0.0 { kit.text(mut v, "${whole(pct)} % right", kit.at(words_x, h / 2.0, words_w, high), kit.Ink { px: say_px, color: g.steel(0.8), bold: true }) }
+    if pct >= 0.0 { kit.text(mut v, "${whole(pct)} % right", kit.at(words_x, h / 2.0, words_w, high), kit.Ink { px: u.title, color: g.steel(0.8), bold: true }) }
 }
 
 /// The dark stage, the road, and the anvil's own light.

@@ -1,28 +1,169 @@
-/// VIBE: describe a sound, and Claude builds it.
+/// VIBE: describe a sound, and Claude builds it in a worktree of its own. `shell.vibes` decides, `guitarmood vibe` (vibe_work.blood) does.
+/// A build goes on when the window closes, and the next window finds it.
+///
+/// Connecting TONE3000 isn't here: only tone3000.py may touch the file with the sign-in, and it has no command for it.
 namespace app
 
-pub struct VibeRoom { pub page: Option<screens.rig.Vibe> = .None }
-
-pub fn VibeRoom.hear(mut _r: VibeRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct VibeRoom {
+    pub page: Option<screens.rig.Vibe> = .None
+    /// It shows the owner's builds, not made-up ones.
+    live: bool = false
+    player: Preview = Preview {}
+    /// Where the render that plays is, and how long each one is, so the other picks up from there.
+    pos: f64 = 0.0
+    lengths: Vec<(str, f64)> = []
+    /// The build whose log is being read.
+    reading: str = ""
 }
 
-pub fn VibeRoom.on(mut r: VibeRoom, move m: screens.rig.VibeMsg, _here: Here) -> Vec<Act> {
-    let out: Vec<Act> = []
+priv fn vibe_run(here: Here, key: str, words: Vec<str>) -> Act {
+    let argv: Vec<str> = [here.me.clone(), "vibe"]
+    for w in words { argv.push(w.clone()) }
+    // a merge or a fetch waits for the network
+    .Run { key: key.clone(), argv, folder: here.repo.clone(), limit_ms: 120000 }
+}
+
+/// The preset that plays: its name, and what a tune's agent is told of it.
+fn preset_words(here: Here) -> (str, str) {
+    let .Some(a) = playing_now(here) else { return ("", "") }
+    let .Some(d) = here.desk else { return ("", "") }
+    let on: Vec<str> = []
+    for x in [("wah", d.rig.daw.wah), ("octaver", d.rig.daw.octaver), ("harmony", d.rig.daw.harmony), ("vibe", d.rig.daw.vibe)] { if x.1 { on.push(x.0.clone()) } }
+    let clean = d.rig.select > 63
+    let sw = if d.rig.song_sw is .Some(n) { " SW$n" } else { "" }
+    let scene = if d.rig.scene == "" { "" } else { ", scene ${d.rig.scene}" }
+    let pedals = if on.is_empty() { "" } else { "; on now in the DAW: ${std.text.join(on, ", ")}" }
+    (a.name.clone(), "\"${a.name}\" (rigs/${a.stem}.json, its tone.csv row \"${a.stem}\", PC ${a.pc ?? 0}, bank ${d.rig.bank}$sw; ${if clean { "its clean channel" } else { "the heavy channel" }}$scene$pedals)")
+}
+
+priv fn VibeRoom.told(mut r: VibeRoom, m: screens.rig.VibeMsg, here: Here) -> Vec<Act> {
     let held = std.mem.replace(mut r.page, .None)
-    if move held is .Some(x) {
-        for d in x.on(m) {
-            out.push(match d {
-                .Close => .Go(.Back),
-                .OpenTone => .Go(.Go { mode: "tone", page: "" }),
-                .Do(_) => .NotYet("Vibe"),
-            })
+    let .Some(x) = move held else { return [] }
+    let words = preset_words(here)
+    // the panel says the name; an agent gets the whole of it
+    if r.live { x.current = words.0.clone() }
+    let does = x.on(m)
+    r.page = .Some(move x)
+    let out: Vec<Act> = []
+    for d in does {
+        match d {
+            .Close => out.push(.Go(.Back)),
+            .OpenTone => out.push(.Go(.Go { mode: "tone", page: "" })),
+            .Do(_) if !r.live => out.push(.NotYet("A made-up build")),
+            .Do(x) => for a in r.does(x, words.1, here) { out.push(a.clone()) },
         }
-        r.page = .Some(move x)
     }
     out
 }
 
+priv fn VibeRoom.does(mut r: VibeRoom, d: shell.vibes.Do, playing: str, here: Here) -> Vec<Act> {
+    match d {
+        .ReadJobs => [vibe_run(here, "jobs", ["jobs"])],
+        .ReadLog { id } => {
+            r.reading = id.clone()
+            [vibe_run(here, "log", ["log", id.clone()])]
+        }
+        .LookIn { ms } => [.Forget { key: "look" }, .After { key: "look", ms }],
+        .StartJob { prompt, kind, current, at } => [vibe_run(here, "start", ["start", here.repo.clone(), kind.clone(), prompt.clone(), if current == "" { "" } else { playing.clone() }, if at is .Some(p) { "${p.0},${p.1}" } else { "" }])],
+        .CancelJob { id } => [vibe_run(here, "cancel", ["cancel", id.clone()])],
+        .DiscardJob { id } => [vibe_run(here, "discard", ["discard", id.clone(), here.repo.clone()])],
+        .MergeJob { id } => [vibe_run(here, "merge", ["merge", id.clone(), here.repo.clone()])],
+        .Restart { press } => [.Rig(.Restart { press: press.clone(), pull: true })],
+        .StopPractice => [.StopPractice],
+        .Play { file, gain_db, goes_on } => {
+            let long = 0.0
+            for x in r.lengths { if x.0 == file { long = x.1 } }
+            if long <= 0.0 { return r.told(.Do(.HearingFailed { why: "the render can't be read" }), here) }
+            let from = if goes_on && r.pos < long - 0.1 { r.pos } else { 0.0 }
+            r.player.start(learning.player.Playback { record: file.clone(), cue: from, end: long, gain_db, looped: false }, here)
+        }
+        .StopPlaying => r.player.stop(),
+        .AskSignedIn | .AskCode { .. } | .OpenUrl { .. } | .AskIn { .. } | .AskWhether => [.NotYet("Connecting TONE3000")],
+    }
+}
+
+pub fn VibeRoom.hear(mut r: VibeRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Shown(true) && r.page.is_none() && here.repo != "" {
+        r.live = true
+        r.page = .Some(screens.rig.Vibe {})
+    }
+    if !r.live { return [] }
+    match h {
+        .Shown(on) => {
+            let out = r.told(.Do(.Open { is_open: on }), here)
+            if !on { out.push(.Forget { key: "look" }) }
+            out
+        }
+        .Fired { key: "look" } => r.told(.Do(.Tick), here),
+        .Line { key, text } if key == r.player.key() => {
+            if (try std.num.parse_f64(text.trim())).ok() is .Some(at) && r.player.on { r.pos = at }
+            []
+        }
+        .Ended { key, code, .. } if key == r.player.key() && r.player.on => {
+            r.player.on = false
+            if code != 0 { return r.told(.Do(.HearingFailed { why: "mpv didn't play it" }), here) }
+            // round and round: from its start
+            let on: Option<(str, str)> = if r.page is .Some(x) { x.s.playing.clone() } else { .None }
+            if on is .Some(p) {
+                r.pos = 0.0
+                return r.told(.Do(.Hear { id: p.0.clone(), which: p.1.clone() }), here)
+            }
+            []
+        }
+        .Line { key, text } => {
+            let a = std.json.decode<VibeAnswer>(text) catch { _ => return [] }
+            r.answer(key, a, here)
+        }
+        .Ended { key, code, err } if code != 0 => {
+            let last = "it stopped without an answer"
+            for l in err.lines() { if l.trim() != "" { last = l.trim().clone() } }
+            r.answer(key, VibeAnswer { error: last }, here)
+        }
+        _ => [],
+    }
+}
+
+priv fn VibeRoom.answer(mut r: VibeRoom, key: str, a: VibeAnswer, here: Here) -> Vec<Act> {
+    let m: shell.vibes.Msg = match key {
+        "jobs" => {
+            let jobs: Vec<shell.vibes.Job> = []
+            r.lengths = []
+            for j in a.jobs {
+                let renders: Vec<shell.vibes.Render> = []
+                for x in j.renders {
+                    renders.push(shell.vibes.Render { which: x.which.clone(), file: x.file.clone(), lufs: x.lufs })
+                    r.lengths.push((x.file.clone(), x.seconds))
+                }
+                jobs.push(shell.vibes.Job { id: j.id.clone(), state: j.state.clone(), renders: move renders })
+            }
+            let rows: Vec<pyjson.Json> = []
+            for s in a.shown { rows.push(pyjson.Json.read(s) ?? continue) }
+            if a.error == "" { r.changed({ mut x => { x.jobs = rows.clone() } }) }
+            .Jobs { jobs, error: a.error.clone() }
+        }
+        "log" => {
+            if a.id == r.reading { r.changed({ mut x => { x.log = a.log.clone() } }) }
+            return []
+        }
+        "start" => .Started { id: a.id.clone(), error: a.error.clone() },
+        "discard" => .Discarded,
+        "cancel" => .Tick,
+        "merge" => .Merged { press: a.press.clone(), error: a.error.clone() },
+        _ => return [],
+    }
+    r.told(.Do(m), here)
+}
+
+priv fn VibeRoom.changed(mut r: VibeRoom, f: (mut screens.rig.Vibe) -> ()) {
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        f(mut x)
+        r.page = .Some(move x)
+    }
+}
+
+pub fn VibeRoom.on(mut r: VibeRoom, move m: screens.rig.VibeMsg, here: Here) -> Vec<Act> { r.told(m, here) }
+
 pub fn VibeRoom.draw(r: VibeRoom, t: drawing.Theme, mut v: ui.View<screens.rig.VibeMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn VibeRoom.missing(r: VibeRoom) -> str { if r.page.is_some() { "" } else { "Vibe isn't connected in Blood yet" } }
+pub fn VibeRoom.missing(r: VibeRoom) -> str { if r.page.is_some() { "" } else { "Vibe needs GuitarMood's folder" } }

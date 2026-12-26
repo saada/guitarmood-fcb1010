@@ -17,6 +17,11 @@ pub struct StudioRoom {
     shown: bool = false
     /// The first list is in, so a song can be picked.
     picked: bool = false
+    /// The Section editor in Studio's place (section.blood): the same work, answers and player.
+    section: Option<screens.rig.Section> = .None
+    /// It opens on Practice's Section: whether that is still to be asked, and its id until its song is in.
+    current: bool = false
+    first: str = ""
 }
 
 // ---- what Studio and Notes share
@@ -97,7 +102,7 @@ const PREVIEW_BLOCK: u64 = 512
 // ---- Studio
 
 pub fn StudioRoom.hear(mut r: StudioRoom, h: Heard, here: Here) -> Vec<Act> {
-    if h is .Shown(true) && r.page.is_none() {
+    if h is .Shown(true) && r.page.is_none() && r.section.is_none() {
         r.live = true
         r.page = .Some(screens.songs.Studio { s: filming.desk.State {}, home: here.home.clone() })
     }
@@ -159,7 +164,32 @@ priv fn StudioRoom.tell(mut r: StudioRoom, m: filming.desk.Msg, here: Here, mut 
         x.update(.Do { m: m.clone() })
         r.page = .Some(move x)
     }
+    if r.section.is_some() { r.edit(.Do(m.clone()), here, mut out) }
     r.asked(here, mut out)
+}
+
+/// The Section editor hears a message, and what it wants is done as Studio's is.
+fn StudioRoom.edit(mut r: StudioRoom, m: screens.rig.SectionMsg, here: Here, mut out: Vec<Act>) {
+    let does: Vec<screens.rig.SectionDo> = []
+    let id = ""
+    let held = std.mem.replace(mut r.section, .None)
+    if move held is .Some(x) {
+        x.playing = plays(here)
+        does = x.on(m)
+        id = x.id.clone()
+        r.section = .Some(move x)
+    }
+    for d in does {
+        match d {
+            .Close => out.push(.Leave),
+            .Pitch => out.push(.Go(.Open { name: "pitch" })),
+            .Practice => {
+                out.push(.Leave)
+                out.push(.Practice { section: id.clone(), bars: .None })
+            }
+            .Do(x) => r.does(x, here, mut out),
+        }
+    }
 }
 
 /// The preset the board plays, as a Section keeps it.
@@ -191,7 +221,11 @@ priv fn StudioRoom.asked(mut r: StudioRoom, here: Here, mut out: Vec<Act>) {
 
 priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut out: Vec<Act>) {
     match d {
-        .List { song } => out.push(r.desk.quick("list", [word("song", song)])),
+        .List { song } => {
+            let more: Vec<filming.py.Pair> = [word("song", song)]
+            if r.current { more.push(filming.py.pair("current", .Bool(true))) }
+            out.push(r.desk.quick("list", more))
+        }
         .PickFirst => { r.picked = false }
         .Select { song } => r.tell(.Select { song: song.clone() }, here, mut out),
         .Say { text } => r.tell(.Say { text: text.clone() }, here, mut out),
@@ -227,10 +261,6 @@ priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut o
 
 priv fn part_of(a: filming.py.Val, key: str) -> filming.py.Val { a.at(key) ?? .Null }
 
-/// "Save and practice", once Practice's Section is the saved one: opens the practice stage, whose screen starts the learning loop on it.
-/// This is the one call for it.
-priv fn start_practice() -> Act { .Go(.Open { name: "learn-stage" }) }
-
 /// What came of something asked for.
 priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut out: Vec<Act>) {
     let song = a.text_at("song")
@@ -240,32 +270,40 @@ priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut 
             r.tell(.Listed { songs: part_of(a, "songs"), sections: part_of(a, "sections"), ask: part_of(a, "ask"), error: error.clone() }, here, mut out)
             if !r.picked && error == "" {
                 r.picked = true
-                r.tell(.PickFirst, here, mut out)
+                let song = a.text_at("of")
+                r.first = if song == "" { "" } else { a.text_at("section") }
+                r.current = false
+                r.tell(if song == "" { .PickFirst } else { .Select { song } }, here, mut out)
             }
             return
         }
-        "read" => .Picked { song: part_of(a, "song"), sections: part_of(a, "sections"), suggested: part_of(a, "suggested"), ask: part_of(a, "ask"), error },
+        "read" => .Picked { song: part_of(a, "song"), sections: part_of(a, "sections"), suggested: part_of(a, "suggested"), ask: part_of(a, "ask"), error: error.clone() },
         "wave" => .Waved { song, wave: part_of(a, "wave"), alone: a.truth_at("alone"), failed: error != "" },
         "gain" => {
             let db = a.num_at("db") ?? return
             .Gained { song, db }
         }
-        "grid" => .Gridded { song, grid: part_of(a, "grid"), error },
-        "add" => .Added { song: part_of(a, "song"), error },
-        "tab" => .TabRead { ok: error == "", out: filming.py.dumps(a), err: error },
-        "queue" => .Queued { error },
-        "ask" => .Asked { part: a.text_at("part"), error },
+        "grid" => .Gridded { song, grid: part_of(a, "grid"), error: error.clone() },
+        "add" => .Added { song: part_of(a, "song"), error: error.clone() },
+        "tab" => .TabRead { ok: error == "", out: filming.py.dumps(a), err: error.clone() },
+        "queue" => .Queued { error: error.clone() },
+        "ask" => .Asked { part: a.text_at("part"), error: error.clone() },
         "read-ask" => .AskRead { ask: part_of(a, "ask") },
-        "save" => .Saved { section: part_of(a, "section"), error },
-        "sound" | "pitch" => .SoundSet { section: part_of(a, "section").text_at("id"), now: part_of(a, "section"), error },
+        "save" => .Saved { section: part_of(a, "section"), error: error.clone() },
+        "sound" | "pitch" => .SoundSet { section: part_of(a, "section").text_at("id"), now: part_of(a, "section"), error: error.clone() },
         "practice" if error == "" => {
-            out.push(start_practice())
+            out.push(.Go(.Open { name: "learn-stage" }))
             return
         }
-        "cancel" | "delete" | "practice" | "cancel-ask" => if error == "" { return } else { .Say { text: error } },
+        "cancel" | "delete" | "practice" | "cancel-ask" => if error == "" { return } else { .Say { text: error.clone() } },
         _ => return,
     }
     r.tell(m, here, mut out)
+    // the song is in, so its Section can open
+    if r.first != "" && a.text_at("do") == "read" && error == "" {
+        let id = std.mem.take(mut r.first)
+        r.edit(.Load { id }, here, mut out)
+    }
 }
 
 pub fn StudioRoom.on(mut r: StudioRoom, move m: screens.songs.StudioMsg, here: Here) -> Vec<Act> {
@@ -416,4 +454,32 @@ fn StudioRoom.does_practice(mut r: StudioRoom, section: str, here: Here, mut all
     let out: Vec<Act> = []
     r.asked(here, mut out)
     for x in acts_said(out) { all.push(x.clone()) }
+}
+
+test "the Section editor opens on Practice's Section, saves through the same work, and never moves the rig" {
+    for rig in [false, true] {
+        let h = Here { me: "gm", repo: "/repo", rig }
+        let all: Vec<str> = []
+        let r = SectionRoom {}
+        let news: Vec<Heard> = [
+            .Shown(true),
+            .Line { key: "section1", text: "{\"do\":\"list\",\"songs\":[$A_SONG],\"sections\":[],\"ask\":null,\"of\":\"a\",\"section\":\"a-riff\",\"error\":\"\"}" },
+            .Line { key: "section1", text: "{\"do\":\"read\",\"song\":$A_SONG,\"sections\":[$A_SECTION],\"suggested\":null,\"ask\":null,\"error\":\"\"}" },
+        ]
+        for x in news { for a in acts_said(r.hear(x, h)) { all.push(a.clone()) } }
+        assert std.text.join(all.slice(0, 4), "; ") == "keep section1 gm songs serve /repo; after list 2000; section1 {\"do\":\"list\",\"song\":\"\",\"current\":true}; section1 {\"do\":\"read\",\"song\":\"a\"}"
+        assert r.room.section is .Some(x) && x.id == "a-riff" && x.name == "Riff" && x.first == 4.0
+        for m in [screens.rig.SectionMsg.Do(.Play { from: 2.0, to: 12.0 }), .Put { which: .End, t: 10.0, free: true }, .Zoom] { for a in acts_said(r.on(m.clone(), h)) { all.push(a.clone()) } }
+        assert r.room.section is .Some(x) && x.end == 10.0
+        let save = acts_said(r.on(.Save { practice: true }, h))
+        assert save.len() == 1 && save[0].starts_with("section1 {\"do\":\"save\",\"song\":\"a\"") && save[0].contains("\"end\":10")
+        // practiced only once it's saved
+        assert acts_said(r.hear(.Line { key: "section1", text: "{\"do\":\"save\",\"error\":\"The disk is full\"}" }, h)).is_empty()
+        let _ = r.on(.Save { practice: true }, h)
+        let then = acts_said(r.hear(.Line { key: "section1", text: "{\"do\":\"save\",\"section\":$A_SECTION,\"error\":\"\"}" }, h))
+        assert then.contains("practice a-riff")
+        for x in acts_said(r.hear(.Shown(false), h)) { all.push(x.clone()) }
+        assert all[all.len() - 1] == "end section1"
+        assert std.text.join(moves_the_rig(all), "; ") == ""
+    }
 }
