@@ -4,7 +4,10 @@ import json
 import os
 import stat
 import subprocess
+import threading
 import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -141,3 +144,45 @@ def test_cached_captures_need_no_sign_in(tmp_path, monkeypatch):
     (tmp_path / "rk.nam").write_text("{}")
     hits = t3k.cached_captures(["road", "king"])
     assert [(t["id"], m["id"]) for t, m in hits] == [(5, 50)]
+
+
+def test_a_redirected_download_leaves_the_token_behind(monkeypatch):
+    """TONE3000 may answer with a redirect to a file host. The file still comes, and only TONE3000 sees the token."""
+    asked = {"tone3000": [], "files": []}
+
+    def serve(name, status, headers, body):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked[name].append(self.headers.get("authorization"))
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    files = serve("files", 200, {"content-type": "application/octet-stream"}, b"made-up capture")
+    tone3000 = serve("tone3000", 302, {"location": f"http://127.0.0.1:{files.server_port}/x.nam"}, b"")
+    real = urllib.request.urlopen
+
+    def here(req, timeout=None):  # the request as built, sent to the server on this machine
+        req.full_url = req.full_url.replace("https://www.tone3000.com", f"http://127.0.0.1:{tone3000.server_port}")
+        return real(req, timeout=5)
+
+    monkeypatch.setattr(t3k.urllib.request, "urlopen", here)
+    monkeypatch.setattr(t3k, "access_token", lambda: "made-up-token")
+    try:
+        data = t3k.api_download({"id": 1, "model_url": "https://www.tone3000.com/api/v1/models/1/download/x.nam"})
+    finally:
+        for server in (files, tone3000):
+            server.shutdown()
+            server.server_close()
+    assert data == b"made-up capture"
+    assert asked == {"tone3000": ["Bearer made-up-token"], "files": [None]}
