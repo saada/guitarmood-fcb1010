@@ -35,9 +35,12 @@ def live(every=2.0):
 
 def hosting(line):
     """A `pgrep -a` line is a host the owner plays through: Qtractor, or `rigd run`. Not an offline render, bench or
-    metronome, nor a rigd that has already ended ("[rigd]")."""
+    metronome, nor a rigd that has already ended ("[rigd]"), nor a test copy: `rigd run ... --silent` never reaches the
+    outputs, so nobody is playing through it."""
     words = line.split()[1:]
-    return bool(words) and (words[0].rsplit("/", 1)[-1] == "qtractor" or "run" in words[1:3])
+    if not words:
+        return False
+    return words[0].rsplit("/", 1)[-1] == "qtractor" or ("run" in words[1:3] and "--silent" not in words)
 
 
 def why(what):

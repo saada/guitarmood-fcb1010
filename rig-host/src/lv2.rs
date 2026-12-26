@@ -73,7 +73,31 @@ impl Host {
         self.features.worker_manager().run_workers();
     }
 
+    /// A plugin, ready to play. Call from the main loop: it may take a few milliseconds.
     pub fn slot(&self, cfg: &SlotCfg, rate: f64) -> Result<Slot> {
+        let mut slot = self.load(cfg, rate)?;
+        if cfg.uri == OCTAVER {
+            self.run_in(&mut slot);
+        }
+        Ok(slot)
+    }
+
+    /// gx_detune never sets one of its values, and until it has played 511 samples that value is in its sound: whatever the
+    /// memory held (D134). So it plays silence first, for nobody, and goes back to how the config wants it.
+    fn run_in(&self, slot: &mut Slot) {
+        let n = self.features.max_block_length();
+        let on = std::mem::replace(&mut slot.active, true);
+        let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+        for _ in 0..RUN_IN.div_ceil(n) {
+            l.fill(0.0);
+            r.fill(0.0);
+            slot.process(&mut l, &mut r);
+            self.run_workers();
+        }
+        (slot.active, slot.reset, slot.errors) = (on, true, 0);
+    }
+
+    fn load(&self, cfg: &SlotCfg, rate: f64) -> Result<Slot> {
         let plugin = self.world.plugin_by_uri(&cfg.uri).with_context(|| format!("{}: LV2 plugin {} not installed", cfg.label, cfg.uri))?;
         let counts = plugin.port_counts().clone();
         let (ins, outs) = (counts.audio_inputs, counts.audio_outputs);
@@ -372,7 +396,7 @@ impl Slot {
         let ok = if self.insts.len() == 1 {
             let ports = livi::EmptyPortConnections::new()
                 .with_audio_inputs([&s0[..n], &s1[..n]].into_iter())
-                .with_audio_outputs([l, r].into_iter())
+                .with_audio_outputs([&mut *l, &mut *r].into_iter())
                 .with_atom_sequence_inputs(self.atoms_in[0].iter())
                 .with_atom_sequence_outputs(self.atoms_out[0].iter_mut());
             unsafe { self.insts[0].run(n, ports) }.is_ok()
@@ -382,20 +406,38 @@ impl Slot {
             let (ao, bo) = self.atoms_out.split_at_mut(1);
             let p0 = livi::EmptyPortConnections::new()
                 .with_audio_inputs(std::iter::once(&s0[..n]))
-                .with_audio_outputs(std::iter::once(l))
+                .with_audio_outputs(std::iter::once(&mut *l))
                 .with_atom_sequence_inputs(ai[0].iter())
                 .with_atom_sequence_outputs(ao[0].iter_mut());
             let p1 = livi::EmptyPortConnections::new()
                 .with_audio_inputs(std::iter::once(&s1[..n]))
-                .with_audio_outputs(std::iter::once(r))
+                .with_audio_outputs(std::iter::once(&mut *r))
                 .with_atom_sequence_inputs(bi[0].iter())
                 .with_atom_sequence_outputs(bo[0].iter_mut());
             unsafe { a[0].run(n, p0).is_ok() & b[0].run(n, p1).is_ok() }
         };
-        if !ok {
+        if !ok | mute_if_wild(l, r) {
             self.errors += 1;
         }
     }
+}
+
+/// In samples: 16 times what the bad value needs.
+const RUN_IN: usize = 8192;
+const OCTAVER: &str = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_";
+
+/// +24 dBFS. The rig's sound stays far below it, between its plugins too.
+const WILD: f32 = 16.0;
+
+/// Silences a block that holds NaN, infinity or a level no guitar makes, and says whether it did; any other block keeps
+/// every bit. A plugin's fault (D134) must not reach the speakers, or ring on in the echoes after it.
+pub fn mute_if_wild(l: &mut [f32], r: &mut [f32]) -> bool {
+    let wild = !l.iter().chain(r.iter()).all(|v| v.abs() < WILD); // NaN is never below
+    if wild {
+        l.fill(0.0);
+        r.fill(0.0);
+    }
+    wild
 }
 
 #[cfg(test)]
@@ -474,5 +516,137 @@ mod tests {
         b.kind = Kind::PitchBend;
         assert_eq!(b.value(&[0xE0, 0, 64]), Some((8192, 0x3FFF)));
         assert_eq!(b.value(&[0xE1, 0, 64]), None); // another channel
+    }
+
+    #[test]
+    fn a_wild_block_is_silent_and_any_other_keeps_its_bits() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 16.0, -1e6] {
+            for side in 0..2 {
+                let mut x = [vec![0.5f32; 64], vec![-0.5f32; 64]];
+                x[side][63] = bad;
+                let [l, r] = &mut x;
+                assert!(mute_if_wild(l, r));
+                assert!(l.iter().chain(r.iter()).all(|v| *v == 0.0), "{bad}");
+            }
+        }
+        let sound = [0.0, -0.0, 1.0e-42, 0.7, -1.0, 3.9, -15.99];
+        let (mut l, mut r) = (sound, sound);
+        assert!(!mute_if_wild(&mut l, &mut r));
+        assert!(l.iter().chain(&r).zip(sound.iter().chain(&sound)).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    /// D134: gx_detune never clears one value of its own, so what the Octaver's first block holds is whatever the memory
+    /// held: +122 dBFS in 2 renders of 14. `mallopt` fills new memory with such bytes, so here it happens every time.
+    /// Without the run-in, so this is the guard alone.
+    #[test]
+    fn the_guard_mutes_the_octavers_spike() {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_PERTURB: i32 = -6;
+        let host = Host::new(512).unwrap();
+        let cfg: SlotCfg = serde_json::from_value(serde_json::json!({
+            "uri": OCTAVER, "label": "Octaver", "activated": true,
+            "params": {"2": -12.0, "6": 45.0, "7": 80.0}, "bindings": []
+        }))
+        .unwrap();
+        for fill in [1, 129, 128] {
+            unsafe { mallopt(M_PERTURB, fill) };
+            let slot = host.load(&cfg, 48000.0);
+            unsafe { mallopt(M_PERTURB, 0) };
+            let Ok(mut slot) = slot else {
+                eprintln!("gx_detune isn't installed: skipped");
+                return;
+            };
+            let mut heard = 0.0f32;
+            for _ in 0..40 {
+                let mut l: Vec<f32> = (0..512).map(|i| 0.5 * (i as f32 * std::f32::consts::TAU / 64.0).sin()).collect();
+                let mut r = l.clone();
+                slot.process(&mut l, &mut r);
+                let peak = l.iter().chain(&r).fold(0.0f32, |m, v| if v.is_finite() { m.max(v.abs()) } else { f32::INFINITY });
+                assert!(peak < 2.0, "fill {fill}: a peak of {peak}");
+                heard = heard.max(peak);
+            }
+            assert!(heard > 0.1, "fill {fill}: the Octaver is silent for good");
+        }
+    }
+
+    /// D134: from its first switch-on the Octaver plays what a zeroed one plays, whatever byte the memory was full of. The
+    /// guard can't see to that: 0x44 makes the bad value a peak of 4, which it lets through. The zeroed one was switched
+    /// on once before, on silence: its very first time it fades in from the zero, and it keeps its phases ever after.
+    /// The first block, where the bad value is, has to match within -100 dBFS. After it the octave comes in, and gx_detune
+    /// lets FFTW choose its FFT by a stopwatch, so two of them can be -78 dBFS apart: -60 there, set after seeing that.
+    #[test]
+    fn the_octaver_starts_clean_whatever_the_memory_held() {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_PERTURB: i32 = -6;
+        const PART: usize = RUN_IN;
+        let tone = |hz: f32, k: usize| (k as f32 * hz * std::f32::consts::TAU / 48000.0 + hz).sin();
+        let guitar = |k: usize| 0.2 * (tone(97.3, k) + tone(196.1, k) + tone(331.7, k));
+        let silence = |_: usize| 0.0f32;
+        for block in [64, 128, 512, 1024] {
+            let host = Host::new(block).unwrap();
+            let slot = |byte: u8, run_in: bool, on: bool| {
+                let cfg: SlotCfg = serde_json::from_value(serde_json::json!({
+                    "uri": OCTAVER, "label": "Octaver", "activated": on, "params": {"2": -12.0, "6": 45.0, "7": 80.0},
+                    "bindings": [{"port": "activate", "kind": "cc", "channel": 0, "cc": 21, "latch": true}]
+                }))
+                .unwrap();
+                unsafe { mallopt(M_PERTURB, (byte ^ 0xFF) as i32) }; // 0xFF can't be asked for: that is "off"
+                let slot = if run_in { host.slot(&cfg, 48000.0) } else { host.load(&cfg, 48000.0) }.ok()?;
+                assert_eq!((slot.active, slot.errors), (on, 0));
+                Some(slot)
+            };
+            let play = |slot: &mut Slot, x: &dyn Fn(usize) -> f32| -> Vec<f32> {
+                let mut out = Vec::new();
+                for at in (0..PART).step_by(block) {
+                    let mut l: Vec<f32> = (at..at + block).map(x).collect();
+                    let mut r = l.clone();
+                    slot.process(&mut l, &mut r);
+                    host.run_workers();
+                    assert_eq!(l, r);
+                    out.extend(l);
+                }
+                out
+            };
+            let press = |slot: &mut Slot| {
+                slot.midi(&[0xB0, 21, 0]);
+                slot.midi(&[0xC0, 3]); // a song change
+                slot.midi(&[0xB0, 21, 127]);
+            };
+            let Some(mut old) = slot(0, false, false) else {
+                eprintln!("gx_detune isn't installed: skipped");
+                return;
+            };
+            press(&mut old);
+            play(&mut old, &silence);
+            let want: Vec<Vec<f32>> = (0..3).map(|_| { press(&mut old); play(&mut old, &guitar) }).collect();
+            assert!(want.iter().flatten().all(|v| v.abs() < 1.0));
+            let away = |a: &[f32], b: &[f32]| a.iter().zip(b).fold(0.0f32, |m, (a, b)| if (a - b).is_finite() { m.max((a - b).abs()) } else { f32::INFINITY });
+            let first = block.max(512);
+            let mut worst = 0.0f32;
+            for byte in [0x00, 0x3F, 0x43, 0x44, 0x45, 0x7E, 0x7F, 0xC4, 0xFE] {
+                for on in [false, true] {
+                    let mut new = slot(byte, true, on).unwrap();
+                    for (time, want) in want.iter().enumerate() {
+                        if time > 0 || !on {
+                            press(&mut new);
+                        }
+                        let got = play(&mut new, &guitar);
+                        let (far, later) = (away(&got[..first], &want[..first]), away(&got[first..], &want[first..]));
+                        assert!(far < 1e-5, "memory of {byte:#x}, blocks of {block}, on from the start {on}, switch-on {time}: {far} away");
+                        assert!(later < 1e-3, "memory of {byte:#x}, blocks of {block}, switch-on {time}, after the first block: {later} away");
+                        worst = worst.max(far);
+                    }
+                    let mut new = slot(byte, true, on).unwrap();
+                    press(&mut new);
+                    assert!(play(&mut new, &silence).iter().all(|v| v.abs() < 1e-5), "silence in, a burst out");
+                }
+            }
+            println!("blocks of {block}: the first block at most {:.1} dBFS from the zeroed one", 20.0 * worst.max(1e-12).log10());
+        }
+        unsafe { mallopt(M_PERTURB, 0) };
     }
 }
