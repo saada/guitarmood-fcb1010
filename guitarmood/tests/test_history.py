@@ -130,6 +130,7 @@ def test_the_panel_undoes_refreshes_and_restarts_after_a_tone_undo(store, tmp_pa
     monkeypatch.setattr(vibe, "revert_install", lambda e: calls.append(("revert", e)))
     h.refresh()
     assert h.entries[0]["pr"] == "12" and h.entries[0]["label"] == "TONE"
+    assert h.entries[0]["restarts"]  # an install; a TONE word (cells) goes back live
     h.undo(entry)
     deadline = time.monotonic() + 15  # the revert runs on its own thread: wait for it, not for 200 spins (D98)
     while "restart" not in calls and time.monotonic() < deadline:

@@ -25,6 +25,7 @@ disabled with the reason, found by resolving each word once when the preset chan
 """
 
 import json
+import math
 import os
 import subprocess
 import threading
@@ -103,6 +104,38 @@ def diff(before, after):
     return out
 
 
+# TONE's faders (D119), left to right: into the amp, the tone low to high, then the room, the gate and the level.
+FADERS = ["in_db", "eq_100", "eq_250", "eq_650", "eq_1k6", "eq_3k5", "eq_8k", "hicut_hz", "verb_db", "gate_hold",
+          "gate_release", "out_db"]
+FADER_DB = 12.0  # a dB fader's reach each way: wider than any word's few dB, so a word's step is easy to see
+FADER_RANGE = {"verb_db": (-24.0, 12.0)}  # a room sits well under the dry sound
+
+
+def fader(col, v):
+    """Where a column's value sits on its fader, 0 (bottom) to 1; None when this sound has no such setting."""
+    if isinstance(v, list):  # a dual rig whose sides differ: between them
+        v = [x for x in v if x is not None]
+        v = sum(v) / len(v) if v else None
+    if v is None:
+        return None
+    lo, hi = t3k.TONE_COLUMNS[col][2:4]
+    unit = COLUMN_WORDS.get(col, (col, ""))[1]
+    if unit == "dB":
+        lo, hi = FADER_RANGE.get(col, (-FADER_DB, FADER_DB))
+        at = (v - lo) / (hi - lo)
+    elif unit == "Hz":
+        at = math.log(max(v, lo) / lo) / math.log(hi / lo)
+    else:
+        at = (v - lo) / (hi - lo)
+    return round(max(0.0, min(1.0, at)), 4)
+
+
+def fader_columns():
+    """The columns the words move, in FADERS' order (one it doesn't know yet goes last)."""
+    cols = word_columns()
+    return [c for c in FADERS if c in cols] + [c for c in cols if c not in FADERS]
+
+
 def resolve(text, stem):
     """The preset `stem` (and every rig) as tone.csv `text` resolves it -> (rig, {name: rig})."""
     rigs = t3k.load_rigs(t3k.tone_sheet(text=text))
@@ -156,18 +189,38 @@ class ToneCore:
     def words(self, stem, stop=lambda: False):
         """Every word for this preset: [{word, why, does, ok, reason, diff}] (each one resolved), or None
         when stop() says a tap is waiting (a word heard first, its list after: D102 bench)."""
-        text = self.text()
+        text, cols = self.text(), set(word_columns())
         out = []
         for w, moves, why in vocab():
             if stop():
                 return None
-            row = {"word": w, "why": why, "does": does(moves), "ok": True, "reason": "", "diff": []}
+            row = {"word": w, "why": why, "does": does(moves), "ok": True, "reason": "", "diff": [], "to": {}}
             try:
-                row["diff"] = [x["text"] for x in self.plan(stem, w, text)["diff"]]
+                d = self.plan(stem, w, text)["diff"]
+                row["diff"] = [x["text"] for x in d]
+                # where its faders would go (D119); what follows from them (a make-up cab level, a room's mix) has none
+                row["to"] = {x["col"]: fader(x["col"], x["now"]) for x in d if x["col"] in cols}
             except (t3k.TuneError, t3k.ToneError, ValueError) as e:
                 row.update(ok=False, reason=str(e).splitlines()[0] if str(e) else "not here")
             out.append(row)
         return out
+
+    def shape(self, stem, base=None, text=None):
+        """The sound as faders (D119): [{col, label, name, at, a, shipped, text}], one per column the words move that this
+        sound has. at: now; a: before this sitting's words (`base`, its cells then); shipped: as committed (None: unknown)."""
+        text = self.text() if text is None else text
+
+        def settings(cells=None):
+            return t3k.tone_settings(resolve(kb.cells_text(text, stem, cells, self.path.name) if cells else text, stem)[0])
+        now = settings()
+        a = settings(base) if base else now
+        try:
+            ship = settings(self.shipped(stem))
+        except (kb.NoHead, OSError, ValueError):
+            ship = {}
+        return [{"col": c, "label": SHORT_WORDS.get(c, c), "name": COLUMN_WORDS.get(c, (c, ""))[0], "at": fader(c, now[c]),
+                 "a": fader(c, a.get(c)), "shipped": fader(c, ship.get(c)), "text": say_value(c, now[c])}
+                for c in fader_columns() if fader(c, now.get(c)) is not None]
 
     # ---------------------------------------------------------------- writing
     def write(self, plan):
@@ -269,6 +322,11 @@ class ToneBridge(QObject):
         self._wake = threading.Condition(self._lock)
         self._stem = None
         self._words = []
+        try:
+            self._vocab = [w for w, _, _ in vocab()]  # there from the start; what each does on this sound takes a moment
+        except (t3k.ToneError, OSError, ValueError):
+            self._vocab = []
+        self._shape = []  # the sound as faders (ToneCore.shape)
         self._base = {}  # stem -> {col: cell text}: this sitting's A (before its first word)
         self._ab = "b"
         self._built = {}  # (stem, text hash) -> build, for A/B toggles
@@ -331,7 +389,7 @@ class ToneBridge(QObject):
             if self._ab == "a" and self._stem:  # another preset now: the old one's file back to B
                 self._ab = "b"
                 self._queue(("ab", self._stem, "b", {"stem": self._stem}))
-            self._stem, self._words, self._shipped = stem, [], None
+            self._stem, self._words, self._shape, self._shipped = stem, [], [], None
             if stem:
                 self._queue(("words", stem))
             self._publish()
@@ -462,11 +520,19 @@ class ToneBridge(QObject):
             ship = self.core.current(stem) == self.core.shipped(stem)
         except (kb.NoHead, OSError, ValueError):
             ship = None
+        shape = self._shape_now(stem)
         words = self.core.words(stem, stop=self._tap_waiting)
         if words is None:  # a tap came in: it goes first, the list after it
             self._queue(("words", stem))
             return {"stem": stem, "skip": True}
-        return {"stem": stem, "words": words, "shipped": ship}
+        return {"stem": stem, "words": words, "shipped": ship, "shape": shape}
+
+    def _shape_now(self, stem):
+        """The faders as tone.csv has them now; [] when they can't be read (the words still work)."""
+        try:
+            return self.core.shape(stem, self._base.get(stem))
+        except Exception:  # noqa: BLE001 - a picture of the sound, never a reason to fail a word
+            return []
 
     def _tap_waiting(self):
         with self._lock:
@@ -483,7 +549,8 @@ class ToneBridge(QObject):
         self.core.write(plan)
         t["written"] = time.monotonic()
         heard = self._hear(p, t)
-        return {"stem": stem, "word": plan["word"], "diff": plan["diff"], "notes": plan["notes"], "entry": entry, **heard}
+        return {"stem": stem, "word": plan["word"], "diff": plan["diff"], "notes": plan["notes"], "entry": entry,
+                "shape": self._shape_now(stem), **heard}
 
     def _do_reset(self, p, t0):
         stem = p["stem"]
@@ -496,7 +563,7 @@ class ToneBridge(QObject):
         entry = self._record(plan, title, p)
         self.core.write(plan)
         t["planned"] = t["written"] = time.monotonic()
-        return {"stem": stem, "word": "reset", "diff": plan["diff"], "entry": entry, **self._hear(p, t)}
+        return {"stem": stem, "word": "reset", "diff": plan["diff"], "entry": entry, **self._hear(p, t), "shape": self._shape_now(stem)}
 
     def _do_replay(self, p, t0):
         return {"stem": p["stem"], "word": "undo", "diff": [], **self._hear(p, {"tap": t0, "planned": t0, "written": t0})}
@@ -606,7 +673,7 @@ class ToneBridge(QObject):
                 self._ab = "b"
         elif kind == "words":
             if r.get("stem") == self._stem and not r.get("skip"):
-                self._words, self._shipped = r.get("words", []), r.get("shipped")
+                self._words, self._shipped, self._shape = r.get("words", []), r.get("shipped"), r.get("shape", [])
         else:
             self._busy = ""
             self._error = ""
@@ -614,6 +681,8 @@ class ToneBridge(QObject):
                 self._last = {k: r.get(k) for k in ("word", "diff", "how", "ms", "notes", "say")}
             if kind in ("word", "reset", "replay") and r.get("stem") == self._stem:
                 self._queue(("words", self._stem))  # what each word does from here
+            if r.get("shape") and r.get("stem") == self._stem:
+                self._shape = r["shape"]  # the faders land with the sound, before the words list is worked out again
             if r.get("entry") and self.hist is not None:
                 self.hist.refresh()
         self._publish()
@@ -653,7 +722,7 @@ class ToneBridge(QObject):
         self._state = {
             "stem": stem or "", "name": p.get("name", "") if p.get("stem") == stem else "", "pc": p.get("pc"),
             "live": ok, "why": "" if ok else why, "shown": self._shown,
-            "words": self._words, "busy": self._busy, "error": self._error, "last": last,
+            "vocab": self._vocab, "words": self._words, "shape": self._shape, "busy": self._busy, "error": self._error, "last": last,
             "ab": {"ok": bool(stem and stem in self._base), "on": self._ab},
             "shipped": self._shipped, "changes": self._changes(stem) if stem else [],
             "canUndo": self._undoable(stem) is not None,
