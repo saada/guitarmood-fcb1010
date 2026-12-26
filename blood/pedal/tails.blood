@@ -32,9 +32,9 @@ pub fn float_wav(channels: Vec<Vec<f64>>) -> Vec<u8> {
     let count = channels.len().to_u32()
     let size = n.to_u32() * count * 4
     let out: Vec<u8> = []
-    push_bytes(mut out, b"RIFF")
+    for b in b"RIFF" { out.push(b) }
     out.push_u32_le(36 + size)
-    push_bytes(mut out, b"WAVEfmt ")
+    for b in b"WAVEfmt " { out.push(b) }
     out.push_u32_le(16)
     out.push_u16_le(3)
     out.push_u16_le(count.to_u16())
@@ -42,7 +42,7 @@ pub fn float_wav(channels: Vec<Vec<f64>>) -> Vec<u8> {
     out.push_u32_le(192000 * count)
     out.push_u16_le(4 * count.to_u16())
     out.push_u16_le(32)
-    push_bytes(mut out, b"data")
+    for b in b"data" { out.push(b) }
     out.push_u32_le(size)
     for i in 0..n { for c in channels { out.push_u32_le((if i < c.len() { c[i] } else { 0.0 }).to_f32().to_bits()) } }
     out

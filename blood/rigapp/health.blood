@@ -1,0 +1,345 @@
+/// The health strip in the footer (`health.py`): is the rig sounding right, at a glance. Each second the caller reads the
+/// graph, the log and the disk into `Seen`, and `Health.tick` says what to show and what to log.
+namespace rigapp.health
+
+const PRESET_WAIT: f64 = 2.5
+const XRUN_WINDOW: f64 = 60.0
+const JOIN_WINDOW: f64 = 5.0
+const USB_RECENT: f64 = 600.0
+const LOAD_WARN: f64 = 0.7
+const LOAD_BAD: f64 = 0.9
+
+/// A node's row of `pw-top -b`, with the driver whose cycle it runs in.
+@derive(Eq, std.Json)
+pub struct Row {
+    pub status: str
+    pub name: str
+    pub err: u64
+    pub bq: Option<f64>
+    pub quant: u64
+    pub rate: u64
+    pub follower: bool
+    pub async_: bool = false
+    pub driver: str = ""
+}
+
+priv fn whole(s: str) -> Option<u64> { try { .Some(std.num.parse_u64(s)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None } }
+
+priv fn decimal(s: str) -> Option<f64> { try { .Some(std.num.parse_f64(s)?) } catch { std.Malformed { .. } => .None } }
+
+/// One row, or none for a heading.
+pub fn parse_row(line: str) -> Option<Row> {
+    let parts: Vec<str> = [w.clone() for w in line.split_whitespace()]
+    if parts.len() < 10 || whole(parts[1]).is_none() { return .None }
+    let .Some(err) = whole(parts[8]) else { return .None }
+    let bq = decimal(parts[7])
+    let quant = whole(parts[2])
+    let rate = whole(parts[3])
+    let both = quant.is_some() && rate.is_some()
+    let mark = parts[parts.len() - 2].clone()
+    .Some(Row {
+        status: parts[0].clone(), name: parts[parts.len() - 1].clone(), err, bq
+        quant: if both { quant ?? 0 } else { 0 }, rate: if both { rate ?? 0 } else { 0 }, follower: mark == "+" || mark == "=", async_: mark == "="
+    })
+}
+
+/// Takes the next line of `pw-top` into the table. A follower belongs to the driver above it.
+pub fn take_row(mut rows: Vec<Row>, mut driver: str, line: str) {
+    let .Some(r) = parse_row(line) else { return }
+    if !r.follower { driver = r.name.clone() }
+    r.driver = driver.clone()
+    for i in 0..rows.len() {
+        if rows[i].name == r.name {
+            rows[i] = r.clone()
+            return
+        }
+    }
+    rows.push(r.clone())
+}
+
+/// The nodes whose dropouts are heard on the rig: the host's, the driver of its cycle, and the audio devices in that cycle.
+pub fn rig_nodes(rows: Vec<Row>, host: pedal.Host) -> Vec<str> {
+    let prefix = host.node_prefix()
+    let drivers: Vec<str> = [r.driver.clone() for r in rows if r.name.starts_with(prefix)]
+    [r.name.clone() for r in rows if r.name.starts_with(prefix) || drivers.contains(r.name)
+        || (r.name.starts_with("alsa_") && (drivers.is_empty() || drivers.contains(r.driver)))]
+}
+
+/// The presets that new text of TONE3000's log says it loaded, and how much of the text is whole lines. Only those lines are
+/// read: the log's folder holds sign-in tokens.
+pub fn loaded_presets(chunk: str) -> (Vec<str>, u64) {
+    let whole_to = 0u64
+    for i in 0..chunk.len() { if chunk.byte(i) == '\n' { whole_to = i + 1 } }
+    let out: Vec<str> = []
+    if whole_to > 0 {
+        for line in chunk[0..whole_to - 1].clone().lines() {
+            let at = line.find("Loaded preset:") ?? line.len()
+            if at < line.len() { out.push(line[at + 14..line.len()].trim().clone()) }
+        }
+    }
+    (out, whole_to)
+}
+
+/// A length of time in words.
+pub fn span(seconds: f64) -> str {
+    let s = std.f64.max(0.0, seconds.round_ties_even()).to_u64()
+    if s < 90 { "$s s" } else if s < 5400 { "${s / 60} min" } else { "${s / 3600} h ${s % 3600 / 60} min" }
+}
+
+/// What was going on at an event, in one line.
+pub fn context_line(c: applogic.drops.Context, host: pedal.Host) -> str {
+    let bits: Vec<str> = []
+    if c.preset is .Some(p) { bits.push(p.name.clone()) }
+    if c.load is .Some(l) { bits.push("${host.name()} $l %") }
+    if c.quantum != 0 { bits.push("buffer ${c.quantum}") }
+    if c.temp is .Some(t) { bits.push("CPU ${applogic.num.whole(t)} °C") }
+    let busy: Vec<str> = []
+    for b in c.top { if busy.len() < 3 { busy.push("${b.name} ${b.pct} %") } }
+    if !busy.is_empty() { bits.push("busiest: ${std.text.join(busy, ", ")}") }
+    std.text.join(bits, ", ")
+}
+
+/// How long a cut lasted, for the panel.
+pub fn cut_length(e: applogic.drops.Entry, now: f64) -> str {
+    if e.event.kind != "cut" { return "" }
+    let back = e.back ?? 0.0
+    if back != 0.0 {
+        let gone = back - e.event.t
+        return "back after ${span(gone)}${if gone > 600.0 { " (unplugged?)" } else { "" }}"
+    }
+    if now - e.event.t < 3600.0 { "not back yet" } else { "" }
+}
+
+@derive(Copy, Eq, Ord)
+pub enum Grade { Off, Ok, Warn, Bad }
+
+pub fn Grade.name(g: Grade) -> str { match g { .Off => "off", .Ok => "ok", .Warn => "warn", .Bad => "bad" } }
+
+/// One light of the strip.
+@derive(Eq)
+pub struct Light { pub grade: Grade, pub detail: str = "" }
+
+/// What one look at the machine found.
+pub struct Seen {
+    /// Seconds on a clock that only goes forward, and the time on the wall.
+    pub now: f64
+    pub wall: f64
+    pub host_runs: bool
+    pub rows: Vec<Row> = []
+    /// The presets that TONE3000's log says it loaded since the last look.
+    pub loaded: Vec<str> = []
+    /// Events from the journals and the silence watch.
+    pub events: Vec<applogic.drops.Event> = []
+    pub temp: Option<f64> = .None
+    pub top: Vec<applogic.drops.Busy> = []
+    /// The kernel's count of times the CPU throttled.
+    pub throttles: Option<u64> = .None
+    /// Free disk space in GB where takes go.
+    pub free_gb: Option<f64> = .None
+}
+
+/// The strip: a light each, the worst of them, and its words when they're a warning.
+@derive(Eq)
+pub struct Strip {
+    pub audio: Light = Light { grade: .Off }
+    pub xruns: u64 = 0
+    pub load: Option<i64> = .None
+    pub quantum: u64 = 0
+    pub rate: u64 = 0
+    pub usb: Light = Light { grade: .Ok }
+    pub preset: Light = Light { grade: .Off }
+    pub disk: Light = Light { grade: .Ok }
+    pub rig: Light = Light { grade: .Off }
+    pub loaded: str = ""
+    pub warning: str = ""
+    pub worst: Grade = .Off
+    /// The day's events, without the audio buffer's changes.
+    pub logged: u64 = 0
+}
+
+struct NodeErrors { name: str, err: u64 }
+
+struct Sent { at: f64, name: str }
+
+pub struct Health {
+    pub host: pedal.Host
+    pub rig_quantum: u64
+    pub log: applogic.drops.Log = applogic.drops.Log {}
+    /// The interface and the pedal on USB, as last seen.
+    pub watched: Vec<applogic.drops.Device> = []
+    pub strip: Strip = Strip {}
+    errors: Vec<NodeErrors> = []
+    /// The nodes that ran at the last look.
+    running: Option<Vec<str>> = .None
+    joins: Vec<Sent> = []
+    quantum: u64 = 0
+    xruns: Vec<(f64, u64)> = []
+    expect: Option<Sent> = .None
+    last_loaded: str = ""
+    preset_at: Option<Sent> = .None
+    /// The busiest processes when the rig last ran: a journal event is explained before the new sample is taken.
+    top: Vec<applogic.drops.Busy> = []
+    throttles: Option<u64> = .None
+    throttled_at: Option<f64> = .None
+}
+
+/// The rig was sent a preset, so it must load. One that's already on needn't log anything.
+pub fn Health.preset_sent(mut h: Health, name: str, now: f64) {
+    if !name.is_empty() { h.preset_at = .Some(Sent { at: now, name: name.clone() }) }
+    if !name.is_empty() && name == h.last_loaded { return }
+    h.expect = .Some(Sent { at: now, name: name.clone() })
+}
+
+priv fn context(h: Health, s: Seen, nodes: Vec<str>, load: Option<i64>) -> applogic.drops.Context {
+    let throttled: Option<bool> = if h.throttles.is_none() { .None } else if h.throttled_at is .Some(at) { .Some(s.now - at <= 5.0) } else { .Some(false) }
+    applogic.drops.Context {
+        quantum: h.quantum.to_i64(), load, temp: s.temp, top: h.top.clone(), throttled, nodes: nodes.clone()
+        joined: [applogic.drops.Before { name: j.name.clone(), ago: pedal.round1(s.now - j.at) } for j in h.joins if s.now - j.at <= JOIN_WINDOW]
+        preset: if h.preset_at is .Some(p) { .Some(applogic.drops.Before { name: p.name.clone(), ago: pedal.round1(s.now - p.at) }) } else { .None }
+    }
+}
+
+priv fn note(mut h: Health, event: applogic.drops.Event, c: applogic.drops.Context, wall: f64) {
+    let e = event.clone()
+    e.clues = applogic.drops.likely_cause(e.kind, e.detail, c, h.rig_quantum.to_i64())
+    if e.t == 0.0 { e.t = wall }
+    let _ = h.log.add(e)
+}
+
+/// The dropouts since the last look on the rig's own nodes, the worst node first.
+priv fn new_errors(mut h: Health, rows: Vec<Row>) -> Vec<NodeErrors> {
+    let ours = rig_nodes(rows, h.host)
+    let rises: Vec<NodeErrors> = []
+    for r in rows {
+        let at = h.errors.len()
+        for i in 0..h.errors.len() { if h.errors[i].name == r.name { at = i } }
+        if at == h.errors.len() { h.errors.push(NodeErrors { name: r.name.clone(), err: r.err }) }
+        if r.err > h.errors[at].err && ours.contains(r.name) { rises.push(NodeErrors { name: r.name.clone(), err: r.err - h.errors[at].err }) }
+        h.errors[at].err = r.err
+    }
+    rises
+}
+
+priv fn audio(mut h: Health, s: Seen, mut out: Strip) {
+    if !s.host_runs {
+        h.errors = []
+        h.running = .None
+        h.quantum = 0
+        return
+    }
+    h.top = s.top.clone()
+    if s.throttles is .Some(n) { if h.throttles is .Some(before) { if n > before { h.throttled_at = .Some(s.now) } } }
+    h.throttles = s.throttles
+    let rises = new_errors(mut h, s.rows)
+    let new = 0u64
+    for r in rises { new = std.num.max(new, r.err) }
+    let running: Vec<str> = [r.name.clone() for r in s.rows if r.status == "R"]
+    running.sort()
+    if h.running is .Some(before) { for n in running { if !before.contains(n) { h.joins.push(Sent { at: s.now, name: n.clone() }) } } }
+    if !s.rows.is_empty() { h.running = .Some(running) }
+    h.joins = [Sent { at: j.at, name: j.name.clone() } for j in h.joins if s.now - j.at <= JOIN_WINDOW]
+    let prefix = h.host.node_prefix()
+    let own: Vec<Row> = [r.clone() for r in s.rows if r.name.starts_with(prefix)]
+    let share = h.host.load([pedal.NodeLoad { node: r.name.clone(), bq: r.bq } for r in s.rows])
+    let quant = 0u64
+    let rate = 0u64
+    if !own.is_empty() { for r in s.rows { if r.name == own[0].driver {
+        quant = r.quant
+        rate = r.rate
+    } } }
+    for r in own { if quant == 0 { quant = r.quant } }
+    for r in own { if rate == 0 { rate = r.rate } }
+    let load: Option<i64> = if share is .Some(x) { .Some(applogic.num.whole(x * 100.0)) } else { .None }
+    if quant != 0 && h.rig_quantum != 0 && quant != h.quantum && quant != h.rig_quantum {
+        h.quantum = quant
+        let e = applogic.drops.Event { kind: "graph", key: "quantum", title: "The audio buffer changed to $quant samples", detail: "the rig runs at ${h.rig_quantum}" }
+        note(mut h, e, context(h, s, [], load), s.wall)
+    }
+    if quant != 0 { h.quantum = quant }
+    if new > 0 {
+        h.xruns.push((s.now, new))
+        let names: Vec<str> = [r.name.clone() for r in rises]
+        names.sort()
+        // worst first; equal ones stay in the table's order
+        let nodes: Vec<str> = []
+        for n in 0..new { for r in rises { if r.err == new - n { nodes.push(r.name.clone()) } } }
+        names.truncate(2)
+        let e = applogic.drops.Event { kind: "drop", key: "xrun", count: new.to_i64(), title: "$new dropout${if new == 1 { "" } else { "s" }} on ${std.text.join(names, ", ")}" }
+        note(mut h, e, context(h, s, nodes, load), s.wall)
+    }
+    h.xruns = [x for x in h.xruns if s.now - x.0 <= XRUN_WINDOW]
+    let recent = 0u64
+    for x in h.xruns { recent += x.1 }
+    let of_cycle = share ?? 0.0
+    let grade: Grade = if recent >= 5 || of_cycle >= LOAD_BAD { .Bad } else if recent >= 1 || of_cycle >= LOAD_WARN { .Warn } else { .Ok }
+    let detail = "$recent dropout${if recent == 1 { "" } else { "s" }} in the last minute"
+    if load is .Some(l) { if quant != 0 { detail.push(", ${h.host.name()} at $l % of each $quant-frame cycle") } }
+    out.audio = Light { grade, detail }
+    out.xruns = recent
+    out.load = load
+    out.quantum = quant
+    out.rate = rate
+}
+
+priv fn preset(mut h: Health, s: Seen) -> Light {
+    if !s.loaded.is_empty() {
+        h.last_loaded = s.loaded[s.loaded.len() - 1].clone()
+        h.expect = .None
+    }
+    if !s.host_runs {
+        h.expect = .None
+        return Light { grade: .Off }
+    }
+    if h.expect is .Some(e) {
+        if s.now - e.at <= PRESET_WAIT { return h.strip.preset.clone() }
+        let what = if e.name.is_empty() { "The last preset" } else { e.name.clone() }
+        return Light { grade: .Warn, detail: "$what didn't load: TONE3000 logged nothing in 2.5 s" }
+    }
+    Light { grade: .Ok, detail: if h.last_loaded.is_empty() { "" } else { "Loaded: ${h.last_loaded}" } }
+}
+
+priv fn usb(h: Health, wall: f64) -> Light {
+    for i in 0..std.num.min(20, h.log.entries.len()) {
+        let e = h.log.entries[i].clone()
+        if (e.event.kind != "cut" && e.event.kind != "usb") || wall - e.last > USB_RECENT { continue }
+        let ago = span(wall - e.event.t)
+        if e.event.kind == "usb" { return Light { grade: .Warn, detail: "${e.event.title} ($ago ago)" } }
+        let back = e.back ?? 0.0
+        return Light { grade: .Bad, detail: "${e.event.title} $ago ago${if back != 0.0 { ", back after ${span(back - e.event.t)}" } else { "" }}" }
+    }
+    let names: Vec<str> = []
+    for d in h.watched { if !names.contains(d.name) { names.push(d.name.clone()) } }
+    names.sort()
+    Light { grade: .Ok, detail: if names.is_empty() { "" } else { "${std.text.join(names, " and ")} on USB" } }
+}
+
+priv fn disk(free: Option<f64>) -> Light {
+    let .Some(gb) = free else { return Light { grade: .Ok } }
+    let grade: Grade = if gb < 1.0 { .Bad } else if gb < 5.0 { .Warn } else { .Ok }
+    Light { grade, detail: "${applogic.num.one_decimal(gb, false)} GB free for recordings${if grade == .Ok { "" } else { ": Takes and recordings may stop" }}" }
+}
+
+/// One look, once a second. The strip changes, and new events go to the log.
+pub fn Health.tick(mut h: Health, s: Seen) {
+    for e in s.events {
+        if e.kind == "back" {
+            let _ = h.log.add(e)
+            continue
+        }
+        let live = s.wall - e.t < 10.0 && s.host_runs
+        note(mut h, e, if live { context(h, s, [], .None) } else { applogic.drops.Context {} }, s.wall)
+    }
+    let out = Strip { rig: if s.host_runs { Light { grade: .Ok } } else { Light { grade: .Off, detail: "the rig isn't running" } } }
+    audio(mut h, s, mut out)
+    out.preset = preset(mut h, s)
+    out.loaded = h.last_loaded.clone()
+    out.disk = disk(s.free_gb)
+    out.usb = usb(h, s.wall)
+    // the first of the worst, in this order
+    let worst = out.audio.clone()
+    for l in [out.usb.clone(), out.preset.clone(), out.disk.clone()] { if l.grade > worst.grade { worst = l.clone() } }
+    out.worst = worst.grade
+    if worst.grade >= .Warn { out.warning = worst.detail.clone() }
+    for e in h.log.entries { if s.wall - e.event.t < 86400.0 && e.event.kind != "graph" { out.logged += 1 } }
+    h.strip = move out
+}

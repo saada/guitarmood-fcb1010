@@ -1,0 +1,301 @@
+/// VIBE: a new preset, album, bank, tune or pedal made by an agent in its own worktree (`vibe.py`). This says which
+/// commands to run and what a job's files mean. The caller runs the commands and reads the files. The agents' orders are in
+/// rigapp/prompts/, with {name} for each value and doubled braces for plain ones.
+namespace rigapp.vibe
+
+const ALLOWED: [str; 23] = [
+    "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Bash(uv run:*)", "Bash(nice:*)", "Bash(git:*)", "Bash(gh pr create:*)",
+    "Bash(gh pr view:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(grep:*)", "Bash(find:*)", "Bash(mkdir:*)",
+    "Bash(cp:*)", "Bash(mv:*)",
+]
+const ALLOWED_MORE: [str; 3] = ["Bash(diff:*)", "Bash(python3:*)", "Bash(jq:*)"]
+const DENIED: [str; 14] = [
+    "Bash(uv run tone3000.py build:*)", "Bash(nice -n 19 uv run tone3000.py build:*)", "Bash(uv run qtractor_rig.py:*)",
+    "Bash(nice -n 19 uv run qtractor_rig.py:*)", "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(gh pr merge:*)", "Bash(rm -rf:*)",
+    "Bash(aseqsend:*)", "Bash(pw-play:*)", "Bash(pw-record:*)", "Bash(pkill:*)", "Bash(kill:*)", "Bash(systemctl:*)",
+]
+
+@derive(Copy, Eq)
+pub enum Kind { Song, Album, Bank, Tune, Pedal }
+
+pub fn kind_named(name: str) -> Option<Kind> {
+    match name { "song" => .Some(.Song), "album" => .Some(.Album), "bank" => .Some(.Bank), "tune" => .Some(.Tune), "pedal" => .Some(.Pedal), _ => .None }
+}
+
+pub fn Kind.name(k: Kind) -> str {
+    match k { .Song => "song", .Album => "album", .Bank => "bank", .Tune => "tune", .Pedal => "pedal" }
+}
+
+/// Works on the preset the owner is playing.
+pub fn Kind.needs_current(k: Kind) -> bool { k == .Tune || k == .Pedal }
+
+priv fn Kind.asks_for(k: Kind) -> str {
+    match k {
+        .Song => "one new song preset (one switch)",
+        .Album => "one preset for a whole album, rhythm at load, its lead as the LEAD pedal and its solo delay as DELAY (like Dream Theater's, D41)",
+        .Bank => "a whole new bank: up to five song or album presets that belong together, a bank name and tagline",
+        .Tune => "a change to the sound of the preset they're playing, in their words (tone by words)",
+        .Pedal => "a new pedal on the preset they're playing: a TONE3000 capture (a boost, a drive, another amp or cab) in its slot",
+    }
+}
+
+/// Why something can't be done.
+pub struct Refused { pub why: str }
+
+pub fn slug(text: str, limit: u64) -> str {
+    let s = rigapp.covers.dashed(text)
+    let kept = s[0..std.num.min(limit, s.len())].clone()
+    while kept.ends_with("-") { kept = kept[0..kept.len() - 1].clone() }
+    if kept.is_empty() { "vibe" } else { kept }
+}
+
+/// Python's `format` for a prompt: {name} is a value, and doubled braces are plain ones.
+pub fn filled(template: str, values: Vec<(str, str)>) -> str {
+    let out = ""
+    let from = 0u64
+    let i = 0u64
+    while i < template.len() {
+        let b = template.byte(i)
+        if b != '{' && b != '}' {
+            i += 1
+            continue
+        }
+        out.push(template[from..i])
+        if i + 1 < template.len() && template.byte(i + 1) == b {
+            out.push(if b == '{' { "{" } else { "}" })
+            i += 2
+        } else {
+            let end = i
+            while end < template.len() && template.byte(end) != '}' { end += 1 }
+            for v in values { if v.0 == template[i + 1..end] { out.push(v.1) } }
+            i = std.num.min(end + 1, template.len())
+        }
+        from = i
+    }
+    out.push(template[from..template.len()])
+    out
+}
+
+/// A job as asked for.
+@derive(Eq)
+pub struct Ask {
+    pub prompt: str
+    pub kind: Kind
+    /// The preset the owner is playing, in words. Empty when it doesn't matter.
+    pub current: str = ""
+    /// The empty bank and switch that the owner picked for a new song or album.
+    pub at: Option<(u64, u64)> = .None
+}
+
+pub struct Places { pub jobs: str, pub repo: str, pub model: str }
+
+/// What starts a job. The folder is made first, then `git` runs in the repo, then `agent` in the worktree, on its own.
+pub struct Start { pub id: str, pub folder: str, pub worktree: str, pub branch: str, pub git: Vec<Vec<str>>, pub agent: Vec<str> }
+
+/// Whether a job already runs, and whether Claude Code is installed.
+@derive(Copy)
+pub struct Ready { pub one_runs: bool, pub claude_there: bool }
+
+/// Why this job can't start now, if so.
+pub fn refusal(a: Ask, r: Ready) -> Option<str> {
+    if a.kind.needs_current() && a.current.is_empty() { return .Some("${a.kind.name()} needs the preset the owner is playing") }
+    if r.one_runs { return .Some("a vibe is already running: one at a time (the renders share the CPU with the rig)") }
+    if !r.claude_there { return .Some("Claude Code (`claude`) is not installed or not on PATH") }
+    .None
+}
+
+/// The commands behind a new job, with `at` as 20261226-001500 and the prompt file's text for its kind.
+pub fn start(a: Ask, p: Places, at: str, template: str) -> Start {
+    let id = "$at-${slug(a.prompt, 28)}"
+    let folder = "${p.jobs}/$id"
+    let words = a.prompt.replace("\"", "'")
+    let system = filled(template, [
+        ("kind_text", a.kind.asks_for()), ("prompt", words), ("current", a.current.clone()), ("result", "$folder/result.json"), ("ab", "$folder/ab"),
+    ])
+    let playing = a.current[0..a.current.find(" (") ?? a.current.len()].clone()
+    let ask = match a.kind {
+        .Tune => "Tune the preset I'm playing ($playing): ${a.prompt}",
+        .Pedal => "Add a pedal to the preset I'm playing ($playing): ${a.prompt}",
+        _ => "Build this for the owner's rig: ${a.prompt}",
+    }
+    if a.kind == .Song || a.kind == .Album { if a.at is .Some(w) { ask.push(". Put it on bank ${w.0}'s SW${w.1}, which is empty.") } }
+    let agent: Vec<str> = [
+        "claude", "-p", ask, "--model", p.model.clone(), "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
+        "--append-system-prompt", system, "--add-dir", folder.clone(), "--allowedTools",
+    ]
+    for t in ALLOWED { agent.push(t.clone()) }
+    for t in ALLOWED_MORE { agent.push(t.clone()) }
+    agent.push("--disallowedTools")
+    for t in DENIED { agent.push(t.clone()) }
+    let worktree = "${p.repo}/.claude/worktrees/vibe-$id"
+    let branch = "vibes/$id"
+    let git: Vec<Vec<str>> = [
+        ["git", "fetch", "-q", "origin", "main"],
+        ["git", "worktree", "add", "-q", "-b", branch.clone(), worktree.clone(), "origin/main"],
+    ]
+    Start { id, folder, worktree, branch, git: move git, agent: move agent }
+}
+
+/// job.json for a job that has started.
+pub fn job_json(a: Ask, s: Start, model: str, created: f64, pid: u64) -> str {
+    let j = pedal.Json.Object([])
+    j.set("id", pedal.Json.text(s.id))
+    j.set("prompt", pedal.Json.text(a.prompt))
+    j.set("kind", pedal.Json.text(a.kind.name()))
+    j.set("created", pedal.Json.float(created))
+    j.set("pid", .Number("$pid"))
+    j.set("worktree", pedal.Json.text(s.worktree))
+    j.set("branch", pedal.Json.text(s.branch))
+    j.set("model", pedal.Json.text(model))
+    if !a.current.is_empty() { j.set("current", pedal.Json.text(a.current)) }
+    if a.kind == .Song || a.kind == .Album { if a.at is .Some(w) { j.set("where", .List([.Number("${w.0}"), .Number("${w.1}")])) } }
+    j.dumps(1)
+}
+
+// What a job's files say
+
+/// A job's files and whether its agent still runs.
+pub struct JobFiles { pub job: pedal.Json, pub events: str = "", pub result: Option<str> = .None, pub errors: Option<str> = .None, pub running: bool = false }
+
+priv fn parsed(line: str) -> Option<pedal.Json> { try { .Some(pedal.Json.parse(line)?) } catch { std.json.Bad { .. } => .None } }
+
+/// At most `n` characters of `s`, from its start or its end.
+priv fn clipped(s: str, n: u64, from_end: bool) -> str {
+    let count = 0u64
+    for _ in s.chars() { count += 1 }
+    let skip = if from_end && count > n { count - n } else { 0 }
+    let out = ""
+    let i = 0u64
+    for c in s.chars() {
+        if i >= skip && i < skip + n { std.text.push_scalar(mut out, c) }
+        i += 1
+    }
+    out
+}
+
+/// The job with its state, its result, and what it cost.
+pub fn status(f: JobFiles, now: f64) -> pedal.Json {
+    let last: pedal.Json = .Null
+    for line in f.events.lines() {
+        if line.replace(" ", "").contains("\"type\":\"result\"") { if parsed(line) is .Some(j) { last = j.clone() } }
+    }
+    let result: pedal.Json = .Null
+    if f.result is .Some(text) {
+        if parsed(text) is .Some(j) { result = j.clone() } else {
+            result = .Object([])
+            result.set("summary", pedal.Json.text("result.json is not valid JSON"))
+        }
+    }
+    let state = if f.running { "running" } else if f.job.at("installed").is_set() { "installed" } else if f.job.at("discarded").is_set() { "discarded" }
+        else if last.is_set() && !last.at("is_error").is_set() && result.at("pr_url").is_set() { "done" }
+        else if f.job.at("cancelled").is_set() { "cancelled" } else { "failed" }
+    let error = ""
+    if state == "failed" {
+        if last.is_set() { error = clipped(last.at("result").as_text(), 400, false) } else if f.errors is .Some(e) { error = clipped(e, 400, true) }
+    }
+    let ms = if last.has("duration_ms") { last.at("duration_ms").as_f64() } else { (now - f.job.at("created").as_f64()) * 1000.0 }
+    let out = f.job.clone()
+    out.set("state", pedal.Json.text(state))
+    out.set("result", move result)
+    out.set("cost", last.at("total_cost_usd"))
+    out.set("elapsed", pedal.Json.float(ms / 1000.0))
+    out.set("error", pedal.Json.text(error))
+    out
+}
+
+/// A line of a job's log: what the agent said or ran, or how it ended.
+@derive(Eq, std.Json)
+pub struct Line { pub kind: str, pub text: str }
+
+priv fn one_line(s: str) -> str { std.text.join([w.clone() for w in s.split_whitespace()], " ") }
+
+/// How Python's `str` writes a JSON value.
+priv fn as_str(j: pedal.Json) -> str { if j is .Text(s) { s.clone() } else if j.is_null() { "None" } else { j.dumps(0) } }
+
+priv fn said(input: pedal.Json, key: str) -> str { if input.has(key) { as_str(input.at(key)) } else { "" } }
+
+/// What a tool call did, in a few words.
+pub fn tool_line(name: str, input: pedal.Json) -> str {
+    match name {
+        "Bash" => "$$ ${clipped(one_line(said(input, "command")), 160, false)}",
+        "WebSearch" => "search: ${clipped(said(input, "query"), 140, false)}",
+        "WebFetch" => "read: ${clipped(said(input, "url"), 140, false)}",
+        "Edit" | "Write" | "Read" => {
+            let path = said(input, "file_path")
+            let mark = path.find("/worktrees/") ?? path.len()
+            if mark < path.len() {
+                path = path[mark + 11..path.len()].clone()
+                let slash = path.find("/") ?? path.len()
+                if slash < path.len() { path = path[slash + 1..path.len()].clone() }
+            }
+            "${name.lower()}: ${clipped(path, 140, false)}"
+        },
+        _ => {
+            let ms = input.members()
+            if ms.is_empty() { name.clone() } else { "$name: ${clipped(as_str(ms[0].value), 120, false)}" }
+        },
+    }
+}
+
+/// The last `n` lines of an agent's stream-json log.
+pub fn event_lines(log: str, n: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for raw in log.lines() {
+        let .Some(e) = parsed(raw) else { continue }
+        if e.at("type").is_text("assistant") {
+            for b in e.at("message").at("content").items() {
+                if b.at("type").is_text("text") {
+                    let words = one_line(b.at("text").as_text())
+                    if !words.is_empty() { out.push(Line { kind: "say", text: clipped(words, 300, false) }) }
+                } else if b.at("type").is_text("tool_use") { out.push(Line { kind: "tool", text: tool_line(b.at("name").as_text(), b.at("input")) }) }
+            }
+        } else if e.at("type").is_text("result") {
+            let cost = e.at("total_cost_usd")
+            let minutes = applogic.num.one_decimal(e.at("duration_ms").as_f64() / 60000.0, false)
+            let paid = if cost.is_set() { ", $$${two_decimals(cost.as_f64())}" } else { "" }
+            out.push(Line { kind: if e.at("is_error").is_set() { "error" } else { "done" }, text: "finished in $minutes min$paid" })
+        }
+    }
+    if out.len() > n { out[out.len() - n..out.len()].to_vec() } else { out }
+}
+
+priv fn two_decimals(x: f64) -> str {
+    let n = pedal.scaled(x, 100.0).to_u64()
+    "${n / 100}.${n % 100 / 10}${n % 10}"
+}
+
+// After a job
+
+/// The commands that install a finished job, in the repo: its PR goes in as one commit.
+pub fn install(status: pedal.Json) -> Vec<str> fails { Refused } {
+    let pr = status.at("result").at("pr_number")
+    if !status.at("state").is_text("done") || !pr.is_set() { fail Refused { why: "nothing to install (${status.at("state").as_text()})" } }
+    ["gh", "pr", "merge", pr.dumps(0), "--squash", "--delete-branch"]
+}
+
+/// The commands that throw a job away. The agent is stopped first when it still runs.
+pub fn discard(status: pedal.Json, worktree_there: bool) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let pr = status.at("result").at("pr_number")
+    if pr.is_set() { out.push(["gh", "pr", "close", pr.dumps(0), "--delete-branch"]) }
+    let tree = status.at("worktree").as_text()
+    if !tree.is_empty() && worktree_there { out.push(["git", "worktree", "remove", "--force", tree]) }
+    out.push(["git", "branch", "-D", status.at("branch").as_text()])
+    out
+}
+
+/// The PR that takes back an install, from its history entry: the branch, and the PR's title and text.
+pub struct Revert { pub branch: str, pub title: str, pub body: str }
+
+pub fn revert(entry: Option<pedal.Json>, now: f64) -> Revert fails { Refused } {
+    let .Some(e) = entry else { fail Refused { why: "not an install" } }
+    if !e.at("kind").is_text("tone") { fail Refused { why: "not an install" } }
+    if e.at("undone_by").is_set() { fail Refused { why: "already undone" } }
+    let title = e.at("title").as_text()
+    if title.starts_with("Installed: ") { title = title[11..title.len()].clone() }
+    let sha = clipped(e.at("sha").as_text(), 8, false)
+    Revert {
+        branch: "undo/$sha-${now.floor().to_u64()}", title: clipped("Undo: $title", 200, false)
+        body: "Undoes #${as_str(e.at("pr"))} ($sha) from GuitarMood's HISTORY.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    }
+}
