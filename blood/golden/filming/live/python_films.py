@@ -21,6 +21,10 @@ SHORTS = Path.home() / "Music/fcb-rig/shorts"
 SESSION = Path.home() / "Music/fcb-rig"
 render.SIZE, render.ENCODER = (108, 192), "x264"
 filming.CUE_LEAD_S = 0.2
+# render.py's rate_hooks gives numpy's own bool for a Section without a beat grid, and then its report can't be written. The value is right,
+# so only its type is changed here; the Python itself is left as it is.
+rated = render.rate_hooks
+render.rate_hooks = lambda *a, **k: [{**r, "early": bool(r["early"])} for r in rated(*a, **k)]
 
 
 class Player:

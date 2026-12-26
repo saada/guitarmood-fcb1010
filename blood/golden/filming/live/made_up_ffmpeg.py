@@ -37,7 +37,8 @@ def main(args):
         note("refused", " ".join(args))
         sys.exit("refused: not a made-up camera")
     out = args[-1]
-    does = (CLIPS / f"{name}.does").read_text().split() if (CLIPS / f"{name}.does").exists() else [""]
+    does = (CLIPS / f"{name}.does").read_text().split() if (CLIPS / f"{name}.does").exists() else []
+    does = does or [""]
     if out.startswith("udp:"):  # the relay
         note("relays", f"{name} {os.getpid()}")
         if does[0] == "away":

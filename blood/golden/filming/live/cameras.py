@@ -214,8 +214,12 @@ def same():
     ok("one relay a phone", sorted(listed) == ["fretboard", "picking"], listed)
     # the Short, by each one's own render and check
     film(bl, "renders")
+    ok("the Takes that lost went to the trash once the Short passed", len(takes(bl_shorts)) == 1, takes(bl_shorts))
+    film(bl, "unsettle")  # the Python's go when its window next looks, which isn't running here
     a, b = tree(py, py_shorts), tree(bl, bl_shorts)
     skip = {k for k in a.keys() | b.keys() if "/.render/" in k or k.endswith(("/framing", "/work"))}
+    # the Python keeps the numbers of its sound beside it, to not make it twice (render.py's `preview`); Blood makes it anew
+    skip |= {k for k in a if k.endswith("/preview.json")}
     ok("the same files", a.keys() - skip == b.keys() - skip, (sorted(a.keys() - b.keys() - skip), sorted(b.keys() - a.keys() - skip)))
     n = 0
     for k in sorted(a.keys() & b.keys()):
@@ -231,7 +235,7 @@ def same():
             ok(f"{k}: the same streams, and as long to half a second of the made-up time", x[0] == y[0] and abs(x[1] - y[1]) < 1.5, (x, y))
             n += 1
     ok("every camera's file", n == 9, n)
-    x, y = (json.loads(next(v for k, v in t.items() if k.endswith("/short.json") and "keeper/" not in k).read_text())["report"] for t in (a, b))
+    x, y = (json.loads(next(v for k, v in t.items() if k.endswith("/short.json") and "keeper/" not in k).read_text()) for t in (a, b))
     for name, late in LATE.items():
         at = [r["angles"][name]["offset"] for r in (x, y)]
         ok(f"{name} is in sync to a picture, and as the Python has it", all(abs(abs(o) - late) < FRAME for o in at) and abs(at[0] - at[1]) < FRAME, (at, late))
