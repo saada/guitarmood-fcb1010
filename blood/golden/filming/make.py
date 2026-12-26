@@ -643,6 +643,22 @@ def make_board():
         kept = [t["record"] for t in pipeline.takes(paths) if t["kept"]]
         case("board.snapshot", {"files": files, "links": links, "tags": [{"id": i, **t} for i, t in tags.items()], "passes": [{("part" if a == "loop" else a): v for a, v in p.items()} for p in ps], "plan": plan, "alive": alive},
              [snap, pipeline.hints(lib, ps, kept)])
+    for later in (-1, 0, 1):  # the check made just before, with, and just after its render
+        for name in ("Night Song live", "Night Songs", "Night Song", "Night Song2", "Night Songé", "Night Song’s end"):
+            sh.rmtree(ROOT, ignore_errors=True)
+            rec, d = f"{recs}/night-song.flac", f"{shorts}/takes/s0/t1"
+            files = [{"path": rec, "text": "", "mtime": 100}, {"path": f"{shorts}/sections/s0.json", "text": json.dumps({"name": name, "record": rec}), "mtime": 100},
+                     {"path": f"{d}/take.json", "text": json.dumps({"section": {"id": "s0", "record": rec}, "keeper": True}), "mtime": 100}, {"path": f"{d}/short.mp4", "text": "", "mtime": 100},
+                     {"path": f"{d}/qc.json", "text": '{"ok": true}', "mtime": 100 + later}]
+            for f in files:
+                Path(f["path"]).parent.mkdir(parents=True, exist_ok=True)
+                Path(f["path"]).write_text(f["text"])
+                os.utime(f["path"], (f["mtime"], f["mtime"]))
+            pipeline.progress.passes = lambda p: []
+            pipeline._cache.clear(), pipeline._lib_cache.clear(), pipeline._take_cache.clear()
+            paths = pipeline.Paths(Path(recs), Path(shorts) / "section.json")
+            snap = pipeline.snapshot(paths, None, {}, False)
+            case("board.snapshot", {"files": files, "links": [], "tags": [], "passes": [], "plan": {}, "alive": False}, [snap, pipeline.hints(pipeline.library(paths), [], [rec])])
     pipeline.progress.passes = old
     sh.rmtree(ROOT, ignore_errors=True)
 
