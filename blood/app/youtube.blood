@@ -240,8 +240,8 @@ priv fn yt_ready(folder: str) needs { std.sys.Host } fails { NotSignedIn } {
     let _ = yt_token(folder)?
 }
 
-/// `publish DIR`: what would go up. With `--send`, it goes up. `finish DIR` does what a publish couldn't.
-priv fn yt_publish(folder: str, dir: str, send: bool, again: bool, finish: bool) needs { std.sys.Host } fails { NotSignedIn } {
+/// `publish DIR`: what would go up. With `--send`, it goes up; with `--only=MARK` too, only what had that mark (`filming.shortview.mark`). `finish DIR` does what a publish couldn't.
+priv fn yt_publish(folder: str, dir: str, send: bool, again: bool, finish: bool, only: Option<str>) needs { std.sys.Host } fails { NotSignedIn } {
     let quick = (std.sys.Env.var(YT_STAND_IN) ?? "") != ""
     let at = std.sys.Fs.resolve(tabs.expand(dir)) catch { _ => fail NotSignedIn { why: "$dir: no take.json (is this a Take folder?)" } }
     let done = try {
@@ -260,6 +260,7 @@ priv fn yt_publish(folder: str, dir: str, send: bool, again: bool, finish: bool)
                 let plan = filming.youtube.publish(at, filming.youtube.Order { send: false, again }, tags, seconds, filming.youtube.CHUNK)?
                 if send {
                     yt_ready(folder)?
+                    if only is .Some(o) && filming.shortview.mark(at)? != o { fail NotSignedIn { why: "the Short has changed since you said yes, so nothing was sent" } }
                     filming.youtube.publish(at, filming.youtube.Order { send: true, again }, tags, seconds, filming.youtube.CHUNK)?
                 } else { plan }
             }
@@ -283,7 +284,7 @@ fn youtube_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let verb = if args.is_empty() { "" } else { args[0].clone() }
     let flags = args.filter { a => a.starts_with("--") }
     let rest = args.filter { a => !a.starts_with("--") }
-    let known = verb == "publish" && rest.len() == 2 && !flags.any({ f => f != "--send" && f != "--again" && f != "--dry-run" }) && !(flags.contains("--send") && flags.contains("--dry-run"))
+    let known = verb == "publish" && rest.len() == 2 && !flags.any({ f => f != "--send" && f != "--again" && f != "--dry-run" && !f.starts_with("--only=") }) && !(flags.contains("--send") && flags.contains("--dry-run"))
     let good = known || (verb == "finish" && args.len() == 2 && flags.is_empty()) || args.len() == 1 && (verb == "setup-help" || verb == "auth" || verb == "status")
     if !good {
         std.sys.Stdio.eprintln("usage: guitarmood youtube setup-help | auth | status\n       guitarmood youtube publish TAKE [--send] [--again]     what would go up; --send uploads it, private\n       guitarmood youtube finish TAKE     what's missing: playlist, comment, thumbnail")
@@ -303,7 +304,11 @@ fn youtube_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
                 } }
                 tell_on("Signed in: ${title ?? "no channel on this account"}")
             }
-            _ => yt_publish(folder, rest[1], flags.contains("--send"), flags.contains("--again"), verb == "finish")?,
+            _ => {
+                let only: Option<str> = .None
+                for f in flags { if f.starts_with("--only=") { only = .Some(f["--only=".len()..f.len()].clone()) } }
+                yt_publish(folder, rest[1], flags.contains("--send"), flags.contains("--again"), verb == "finish", only)?
+            }
         }
         0
     } catch { NotSignedIn { why } => {

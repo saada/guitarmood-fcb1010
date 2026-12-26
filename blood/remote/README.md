@@ -22,7 +22,7 @@ Takes in `filming/hands/phone.blood`.
 |---|---|
 | `listening PORT` | the first line |
 | `code CODE` | the code for the QR, which replaces the last one |
-| `ask ID {"action": …, "arg": …}` | an action from the phone, to answer within 3 s |
+| `ask ID WHO {"action": …, "arg": …}` | an action from the phone, to answer within 3 s. WHO is one word per cookie, made from its hash, and `-` without a cookie |
 | `media ID TAKE` | which file is it |
 | `stream 1`, `stream -1` | a phone came or went |
 
@@ -32,10 +32,32 @@ The token comes in on stdin: any program on the laptop can read another's argume
 
 After `pair`, the QR holds `http://HOST:PORT/?c=CODE`. A phone that opens it gets a cookie and the page, and the code is spent: the
 server sends the next one for the QR at once, and also after 10 minutes. The cookie lasts 12 hours, or until the phone has been away for
-30 minutes. An open page counts as being there. Eight phones at most. The page is unchanged: it lands on `/?t=paired`, a word that
-opens nothing.
+30 minutes. An open page counts as being there. Eight phones at most. The page lands on `/?t=paired`, a word that opens nothing.
 
 The caller redraws the QR at every `code`. An app that previews a scanned link spends the code, and the QR's next one works.
+
+## What asks first
+
+`page.html` began as guitarmood's remote.html. The running Python app keeps its own page.
+
+An upload is the only thing that leaves the laptop, so it takes two requests. `take_upload TAKE` sends nothing. Its answer has `confirm`:
+the Short's title and Take, the channel, "Private", what the check found, and a word for one use. `take_upload_yes WORD` uploads when
+- the word comes from the phone that was asked (its cookie), within 60 s, and wasn't sent before, right or wrong;
+- `short.mp4`, `thumb.jpg`, `upload.json` and `take.json` are the same as when it asked, by their contents.
+
+The program that sends looks at the files once more (`guitarmood youtube publish DIR --send --only=MARK`), and holds a lock on the Short, so
+two windows can't send it twice. A bare token can't upload.
+
+| From the phone | Leaves the laptop | Can be undone | Asks |
+|---|---|---|---|
+| UPLOAD | yes, to YouTube, private | only in YouTube | **yes, and the app holds to it** |
+| DELETE a Take | no | yes: it's in the desktop's trash | on the page only, with a second press |
+| KEEP a Take | no | yes. Once its Short passes the check, the session's other Takes go to the trash | no |
+| STOP · DISCARD | no | yes: that Take is in the trash | no |
+| RECORD, and Film's OPEN, CHECK, START, NEXT, STOP and CLOSE | no | a Take can be deleted | no |
+| a TONE word, UNDO, AS SHIPPED | no | yes, with UNDO | no |
+| PLAY a Take | its picture and sound, to that phone | no | no: the phone is paired |
+| the board, the practice buttons, the mix | no | yes, with another press | no |
 
 ## Checks
 
@@ -47,6 +69,7 @@ blood build remote.app.main -o remote/app/phone-server
 python remote/side/compare.py       the same bytes to the old server and this one (a minute or more: this one takes 60 requests a second)
 python remote/side/limits.py        silence, crowds and GuitarMood's end (35 s)
 python remote/side/attack.py        everything a stranger, another site or a phone gone wild may try (40 s)
+python remote/side/upload_page.py   the question before an upload, pressed in a headless Chromium (10 s)
 python remote/side/pairing.py       one-use codes, also in a headless Chromium when there is one (15 s)
 cd ../guitarmood && PYTHONPATH=..:src:../blood/remote/side python -m pytest -p blood_server tests/test_remote.py
 ```

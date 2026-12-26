@@ -13,8 +13,11 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-from blood_server import BINARY, remote_mod  # noqa: E402
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).resolve().parents[2] / "runner/side")]
+import leave  # noqa: E402
+
+leave.nothing()
+from blood_server import BINARY, PAGE  # noqa: E402
 
 wrong = 0
 PAIRED = "/?t=paired"
@@ -30,7 +33,7 @@ class Server:
     """`times`: how long a code, a quiet phone and any phone last, in ms."""
 
     def __init__(self, times=""):
-        self.p = subprocess.Popen([str(BINARY), "127.0.0.1", "0", str(remote_mod.PAGE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([str(BINARY), "127.0.0.1", "0", str(PAGE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.port = int(self.p.stdout.readline().split()[1])
         self.codes = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
@@ -81,7 +84,7 @@ check("one scan pairs", r.status == 303 and r.getheader("Location") == PAIRED an
 second = s.code()
 check("and the QR gets another code", second != first and len(second) == 32)
 page = s.get(PAIRED, phone)
-check("the page, and again", page[0].status == 200 and page[1] == Path(remote_mod.PAGE).read_bytes() and s.get(PAIRED, phone)[0].status == 200)
+check("the page, and again", page[0].status == 200 and page[1] == Path(PAGE).read_bytes() and s.get(PAIRED, phone)[0].status == 200)
 check("neither secret is in the page", first.encode() not in page[1] and phone.split("=")[1].encode() not in page[1])
 check("its requests, as the page sends them", s.get("/api/state?t=paired", phone)[0].status == 200 and s.get("/api/events?t=paired", phone)[0].status == 200)
 check("an action", b'"ok": true' in s.get("/api/action?t=paired", phone, "POST", '{"action": "a", "arg": ""}')[1])

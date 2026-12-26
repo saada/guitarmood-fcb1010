@@ -12,6 +12,7 @@ from pathlib import Path
 
 from guitarmood import remote as remote_mod
 
+PAGE = Path(__file__).resolve().parents[1] / "page.html"  # the phone's own page; compare.py gives both servers the old one
 BINARY = Path(os.environ.get("PHONE_SERVER_BINARY") or Path(__file__).resolve().parents[1] / "app/phone-server")
 
 
@@ -53,7 +54,7 @@ class BloodServer:
                 self.push()
 
     def ask(self, n, text):
-        req = json.loads(text)
+        req = json.loads(text.partition(" ")[2])  # after which phone it is
         res = self.remote.call(str(req["action"]), req["arg"])
         self.push()  # the phone reads the state right after its answer
         self.say(f"answer {n} {json.dumps(res)}")

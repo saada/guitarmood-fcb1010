@@ -210,6 +210,9 @@ pub fn body_length(text: str) -> Option<u64> {
     if digits(d) { .Some(number(d)) } else { .None }
 }
 
+/// Which phone asks, for GuitarMood: the same word for as long as its cookie lasts, and nothing that lets anybody in. "-" without a cookie.
+pub fn who(cookie: str) -> str { if cookie.is_empty() { "-" } else { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("who $cookie")))[0..16].clone() } }
+
 /// The phone's action as one line of JSON for GuitarMood. None when the body isn't a JSON object.
 pub fn action_line(body: [u8]) -> Option<str> {
     if body.len == 0 { return .Some("{\"action\": \"\", \"arg\": \"\"}") }

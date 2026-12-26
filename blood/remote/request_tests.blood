@@ -113,3 +113,9 @@ test "a burst, then so many a second" {
 test "a line end between an action's words stays off the line" {
     assert action_line(std.bytes.of_str("{\"action\": \"a\", \"arg\": [1,\n2\r]}").view_of()) is .Some(l) && !l.contains("\n") && !l.contains("\r")
 }
+
+test "GuitarMood hears which phone asks, and never its cookie" {
+    let a = who("0123456789abcdef0123456789abcdef")
+    assert a.len() == 16 && a == who("0123456789abcdef0123456789abcdef") && a != who("0123456789abcdef0123456789abcdee") && !"0123456789abcdef0123456789abcdef".contains(a)
+    assert who("") == "-"
+}

@@ -17,8 +17,11 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-from blood_server import BINARY, remote_mod  # noqa: E402
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).resolve().parents[2] / "runner/side")]
+import leave  # noqa: E402
+
+leave.nothing()
+from blood_server import BINARY, PAGE  # noqa: E402
 
 wrong = 0
 TICK = os.sysconf("SC_CLK_TCK")
@@ -32,7 +35,7 @@ def check(name, ok, detail=""):
 
 
 class Server:
-    def __init__(self, state=None, page=remote_mod.PAGE):
+    def __init__(self, state=None, page=PAGE):
         self.p = subprocess.Popen([str(BINARY), "127.0.0.1", "0", str(page)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.port = int(self.p.stdout.readline().split()[1])
         self.lines, self.codes, self.slow = [], [], 0.0
@@ -276,7 +279,7 @@ if chrome:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             # Chrome gives it as soon as it has loaded: a picture that takes 5 s leaves time for the state
             page = Path(d) / "page.html"
-            text = remote_mod.PAGE.read_text()
+            text = PAGE.read_text()
             assert change[0] in text
             page.write_text(text.replace(*change).replace("</body>", '<i><img id="hold" src="/media/0123456789ab"></i></body>'))
             s = Server(state, page)
