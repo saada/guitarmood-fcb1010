@@ -1,4 +1,4 @@
 Package {
     name: "listen"
-    deps: [Dep { name: "tabs" }]
+    deps: [Dep { name: "tabs" }, Dep { name: "filming" }, Dep { name: "quiet" }]
 }

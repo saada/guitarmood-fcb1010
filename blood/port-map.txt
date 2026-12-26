@@ -3,7 +3,7 @@
 angles.py|filming/angles.blood|golden/filming/make.py||starting the recorders
 bootstrap.sh||||stays a script
 cues.py|filming/cues.blood|golden/filming/make.py||running its ffmpeg commands
-coach.py|listen/coach.blood listen/cqt.blood|golden/listen/check_listen.py||
+coach.py|listen/coach.blood listen/cqt.blood listen/spectral.blood listen/cli/main.blood|golden/listen/check_listen.py||
 coach_worker.py|listen/cli/main.blood|golden/listen/check_listen.py||
 fcb_router.py|router/translator.blood router/volume.blood router/alsa/client.blood router/app/main.blood|golden/router/make.py|blood_router.py:class BloodRouter|taking its layout from `guitarmood rig layout` and not rig.py
 blood_router.py||||goes when GuitarMood is Blood
@@ -16,17 +16,17 @@ knobs.py|presets/knobs.blood presets/cli/knobs.blood|golden/presets/cli.py||
 lib/fcb1010.py|pedal/sysex.blood pedal/config_text.blood|pedal/golden/make.py||sending and receiving a dump
 live_judge.py|learning/live_judge.blood learning/worker.blood|golden/learning/make.py||the Python onset detector, not needed: rigd's ears hear
 live_levels.py|live_levels/live_levels.blood|golden/live_levels/make.py||
-metronome.py|listen/metronome.blood|golden/listen/make.py||
-notes.py|tabs/hand.blood tabs/notes.blood|golden/tabs/make_notes.py||the note detector
+metronome.py|listen/metronome.blood listen/random.blood|golden/listen/make.py||
+notes.py|tabs/hand.blood tabs/notes.blood listen/transcribe.blood|golden/tabs/make_notes.py||the note detector stays an outside program
 pass_marks.py|learning/pass_marks.blood|golden/learning/make.py||
 pipeline.py|filming/pipeline.blood filming/board.blood|golden/filming/make.py||running its jobs
 plan.py|learning/plan.blood learning/plan_file.blood|golden/learning/make_plan.py||
-practice_coach.py|learning/practice_state.blood learning/capture.blood learning/grid.blood|golden/learning/make_files.py||recording a pass, and the models it runs
+practice_coach.py|learning/practice_state.blood learning/capture.blood learning/grid.blood listen/scorer.blood|golden/learning/make_files.py||recording a pass
 practice.py|learning/practice.blood learning/click.blood learning/panel.blood learning/player.blood learning/mpv.blood|golden/learning/check_play.py||
 progress.py|learning/progress.blood learning/pass_log.blood|golden/learning/make_progress.py||
 qc.py|filming/qc.blood filming/measure.blood filming/media.blood|golden/filming/make.py||reading the picture; running ffmpeg
 qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood|golden/app/end_to_end.py||doing `up` and `down` (their steps are worked out), the audio links
-quiet.py||||all of it
+quiet.py|quiet/quiet.blood quiet/cli/main.blood|golden/presets/bench.py||
 render.py|filming/render.blood filming/tab.blood filming/measure.blood filming/media.blood|golden/filming/make.py||running ffmpeg
 rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood|pedal/golden/make.py||sending SysEx
 rig_ears.py|learning/ears.blood|golden/learning/make_screens.py||the socket
@@ -34,8 +34,8 @@ rig_host.py|pedal/host.blood|pedal/golden/make.py||
 rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||
 rigsim.py||||all of it
 rigsim_validate.py||||all of it
-studio.py|filming/studio.blood filming/files.blood filming/songs.blood|golden/filming/make.py||running its jobs, stem separation
-studio_analysis.py|listen/song.blood listen/beat.blood listen/spectral.blood|golden/listen/check_listen.py||
+studio.py|filming/studio.blood filming/files.blood filming/songs.blood listen/jobs.blood listen/separate.blood listen/studio/main.blood|golden/listen/check_studio.py||the waveform; Demucs stays an outside program
+studio_analysis.py|listen/song.blood listen/beat.blood listen/spectral.blood listen/cqt.blood listen/cli/main.blood|golden/listen/check_listen.py||
 tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
 tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||configure
 weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||

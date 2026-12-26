@@ -225,7 +225,7 @@ the retired `biasfx2.py` aren't listed.
 | `progress.py` | 462 | proven | learning/progress.blood, learning/pass_log.blood |  |
 | `qc.py` | 1175 | partly proven | filming/qc.blood, filming/measure.blood, filming/media.blood | reading the picture; running ffmpeg |
 | `qtractor_rig.py` | 1267 | partly proven | pedal/session.blood, pedal/state.blood, pedal/tails.blood, pedal/chains.blood, pedal/updown.blood, app/session.blood | doing `up` and `down` (their steps are worked out), the audio links |
-| `quiet.py` | 61 | not started |  | all of it |
+| `quiet.py` | 61 | proven | quiet/quiet.blood, quiet/cli/main.blood |  |
 | `render.py` | 1641 | partly proven | filming/render.blood, filming/tab.blood, filming/measure.blood, filming/media.blood | running ffmpeg |
 | `rig.py` | 729 | partly proven | pedal/board.blood, pedal/tables.blood, pedal/titles.blood, pedal/cli.blood, app/layout.blood | sending SysEx |
 | `rig_ears.py` | 132 | partly proven | learning/ears.blood | the socket |

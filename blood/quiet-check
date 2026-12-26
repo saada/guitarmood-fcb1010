@@ -1,0 +1,3 @@
+#!/bin/bash
+# blood/quiet-check WHAT: ends with 1, saying why, while the owner's rig runs (blood/quiet). For scripts that do heavy work.
+cd "$(dirname "$(realpath "$0")")" && exec nice -n 19 "${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}" run quiet.cli.main -- refuse "$1"

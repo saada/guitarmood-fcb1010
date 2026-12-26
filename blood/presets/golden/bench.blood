@@ -124,10 +124,10 @@ pub fn bench(folder: str) -> u8 needs { std.sys.Fs } fails { std.sys.IoError, st
     let x = doubles("$folder/odd.f64")?
     keep("$folder/odd.matched.f64", presets.bench.apply_match(x, presets.bench.Match { gain: 2.5, eq }))?
     let hosts: Vec<u64> = []
-    for q in members(j, ask, "lines") { hosts.push(j.bool(presets.bench.hosting(j.cells[q].s))) }
+    for q in members(j, ask, "lines") { hosts.push(j.bool(quiet.hosting(j.cells[q].s))) }
     let all_hosts = j.list(hosts)
     j.set(out, "hosting", all_hosts)
-    j.set_str(out, "why", presets.bench.why("a bench"))
+    j.set_str(out, "why", quiet.why("a bench"))
     std.sys.Fs.write_atomic("$folder/answer.json", std.bytes.of_str(j.dumps(out, presets.Style {})))?
     0
 }

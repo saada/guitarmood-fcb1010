@@ -1,7 +1,7 @@
 # Sourced with `dir`, a new empty folder: starts an audio server of its own there, process id in `server`. No devices and no
 # other program's ports, and its socket is in `dir`, so the desktop's server and the rig never see it. The caller stops it.
 # Its clock is an output that plays to nowhere: like a sound card it waits for its players, so a late one is an xrun (late.c).
-if pgrep -ax 'rigd|qtractor' | grep -q ' run \|qtractor'; then echo "the rig is live"; exit 1; fi
+"$(dirname "${BASH_SOURCE[0]}")/../quiet-check" "The audio check" || exit 1
 export PIPEWIRE_RUNTIME_DIR=$dir XDG_RUNTIME_DIR=$dir PIPEWIRE_CONFIG_DIR=$dir HOME=$dir
 unset PIPEWIRE_REMOTE PIPEWIRE_CORE DBUS_SESSION_BUS_ADDRESS PULSE_SERVER
 clang -O2 -shared -fPIC -Wall -I/usr/include/spa-0.2 -o "$dir/libspa-late.so" "$(dirname "${BASH_SOURCE[0]}")/late.c"

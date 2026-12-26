@@ -2,7 +2,7 @@
 compares what they say. Needs ffmpeg (with soxr) and librosa.
 
     blood build --release listen.cli.main -o LISTEN_BINARY
-    PYTHONPATH=<repo> python check_listen.py LISTEN_BINARY SCRATCH_FOLDER
+    PYTHONPATH=<repo> python check_listen.py LISTEN_BINARY NEW_FOLDER
 
 Tolerances, set before the first run (librosa works in 32-bit floats and through soxr, we don't):
   a pass     score within 1 point, latency within 1 ms, 98 % of the expected notes at the same time (5.9 ms, a frame),
@@ -133,7 +133,6 @@ def compare_pass(name, a, b):
 
 def main():
     binary, root = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-    shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
     notes = song(root)
 
@@ -222,7 +221,7 @@ def main():
     work.mkdir()
     live = root / "live"
     live.touch()
-    (fake / "pgrep").write_text(f"#!/bin/sh\ntest -e {live}\n")
+    (fake / "pgrep").write_text(f"#!/bin/sh\ntest -e {live} && echo '7 rigd run config.json'\n")
     (fake / "uv").write_text("""#!/bin/sh
 printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2
 for i in 1 2 3 4 5 6; do sleep 0.5; echo $i >> "$COUNT"; done
@@ -245,7 +244,7 @@ for s in drums bass other vocals guitar piano; do echo x > "$d/$s.wav"; done
     check(p.returncode == 0 and out.strip() == str(work / "htdemucs_6s/made-up"), "demucs: its stems", p.returncode, out, err)
     check("25 %, paused: the rig is live" in err and "25 %\n" in err, "demucs: how far", err)
     p = subprocess.run([str(binary), "separate", "made-up", str(work)], capture_output=True, text=True, env={**env, "BREAK": "1"}, timeout=30)
-    check(p.returncode == 1 and "Demucs failed: " in p.stderr and "no memory left" in p.stderr, "demucs: a failure", p.stderr)
+    check(p.returncode == 1 and "Demucs failed (4): " in p.stderr and "no memory left" in p.stderr, "demucs: a failure", p.stderr)
     print(f"{checked} checks, {wrong} wrong")
     return 1 if wrong else 0
 
