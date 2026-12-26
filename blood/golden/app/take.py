@@ -102,8 +102,10 @@ def world(loop_s=10):
     (SHORTS / "sections/lanterns.json").write_text(json.dumps(s))
     (SHORTS / "section.json").write_text(json.dumps(s))
     (SHORTS / "angles.json").write_text("[]")
+    # on the clock the rig is on: the owner's player and rig share one interface. With a clock of its own, wiring the player joins two, and
+    # that costs the rig a cycle
     subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=interface node.description=\"%s\" media.class=Audio/Sink "
-                    "object.linger=true audio.position=[ FL FR ] }" % OUT], check=True, capture_output=True)
+                    "object.linger=true node.group=pipewire.dummy audio.position=[ FL FR ] }" % OUT], check=True, capture_output=True)
     return guitar
 
 
@@ -415,7 +417,6 @@ def late():
     rig = Rig(c | {"guitar_port": "guitar:out", "out_ports": ["listener:in_l", "listener:in_r"], "seq_client": CLIENT, "record_dir": str(SESSION)})
     rig.start()
     time.sleep(6)  # the amps load their presets
-    subprocess.run([str(BIN / "guitarmood"), "--help"], capture_output=True)
 
     def look(name):
         d = Path("/t") / name

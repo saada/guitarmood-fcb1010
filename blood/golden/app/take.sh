@@ -21,6 +21,6 @@ if [ "$what" = late ]; then
 fi
 exec timeout "${LIMIT:-400}" nice -n 19 bwrap --ro-bind /usr /usr --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
     --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin --proc /proc --dev /dev --dev-bind /dev/snd/seq /dev/snd/seq --tmpfs /tmp \
-    --bind "$s/t" /t --ro-bind "$s/bin" /t/bin --size 900000000 --tmpfs /t/home --ro-bind "$repo" /repo "${more[@]}" \
-    --unshare-all --die-with-parent --clearenv --setenv HOME /t/home --setenv PATH /usr/bin --setenv PYTHONDONTWRITEBYTECODE 1 --setenv IN_BOX 1 \
+    --bind "$s/t" /t --ro-bind "$s/bin" /t/bin --size 900000000 --tmpfs /t/home --ro-bind "$repo" /repo \
+    --unshare-all --die-with-parent --clearenv --setenv HOME /t/home --setenv PATH /usr/bin --setenv PYTHONDONTWRITEBYTECODE 1 --setenv IN_BOX 1 "${more[@]}" \
     bash -c 'dir=$(mktemp -d /tmp/take.XXXXXX); . /repo/blood/audio/private.sh; export HOME=/t/home PIPEWIRE_QUANTUM=512/48000 PIPEWIRE_LATENCY=512/48000; exec python3 /repo/blood/golden/app/take.py '"$what"
