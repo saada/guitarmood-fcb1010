@@ -1,1 +1,1 @@
-Package { name: "filming", caps: [] }
+Package { name: "filming", caps: [], test_caps: [.Fs, .Process, .Clock] }

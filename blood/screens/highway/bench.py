@@ -6,9 +6,8 @@ import subprocess
 import sys
 import time
 
-live = [x for x in subprocess.run(["pgrep", "-ax", "rigd|qtractor"], capture_output=True, text=True).stdout.splitlines() if " run " in x or "qtractor" in x]
-if live:
-    sys.exit("the rig is live: " + live[0])
+if subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../quiet-check"), "The highway bench"]).returncode:
+    sys.exit(1)
 exe, demo, frames, start, style = sys.argv[1:6]
 for _ in range(3):
     load = os.getloadavg()[0]

@@ -1,0 +1,207 @@
+/// The metronome's sounds: struck wood, stick, bell and click, made here from a few dying modes and a tick of noise, and
+/// all as loud as each other. A port of `metronome.py`; `host` plays them.
+namespace listen
+
+pub const DEFAULT_SOUND: str = "wood"
+const PEAK: f64 = 0.35
+
+pub fn sounds() -> Vec<str> { ["wood", "stick", "bell", "click"] }
+
+/// What the app calls a sound.
+pub fn sound_name(sound: str) -> str {
+    match sound { "stick" => "SIDE STICK", "bell" => "COWBELL", "click" => "STUDIO CLICK", _ => "WOOD BLOCK" }
+}
+
+/// A volume step's level in dB, 1 to 5.
+pub fn level_db(step: i64) -> f64 { match step { 1 => -12.0, 2 => -6.0, 4 => 3.0, 5 => 6.0, _ => 0.0 } }
+
+@derive(Copy)
+priv struct Mode { hz: f64, gain: f64, decay: f64 }
+
+/// `up` is how much higher beat 1 is struck.
+priv struct Recipe { modes: Vec<Mode>, gain: f64, decay: f64, low: f64, high: f64, up: f64, length: f64 }
+
+priv fn mode(hz: f64, gain: f64, decay: f64) -> Mode { Mode { hz, gain, decay } }
+
+priv fn recipe(sound: str) -> Recipe {
+    match sound {
+        "stick" => Recipe { modes: [mode(412.0, 0.45, 0.018), mode(1720.0, 1.0, 0.013), mode(2390.0, 0.55, 0.010), mode(3560.0, 0.35, 0.006)],
+            gain: 0.9, decay: 0.0030, low: 2000.0, high: 11000.0, up: 1.19, length: 0.13 },
+        "bell" => Recipe { modes: [mode(587.0, 0.75, 0.070), mode(845.0, 1.0, 0.055), mode(1530.0, 0.35, 0.030), mode(2585.0, 0.30, 0.020), mode(3820.0, 0.18, 0.012)],
+            gain: 0.35, decay: 0.0012, low: 2500.0, high: 9000.0, up: 1.26, length: 0.32 },
+        "click" => Recipe { modes: [mode(2100.0, 1.0, 0.0075), mode(4200.0, 0.35, 0.0035)],
+            gain: 0.35, decay: 0.0008, low: 3000.0, high: 14000.0, up: 1.5, length: 0.06 },
+        _ => Recipe { modes: [mode(1040.0, 1.0, 0.024), mode(1622.0, 0.45, 0.013), mode(2704.0, 0.32, 0.008), mode(4210.0, 0.16, 0.004)],
+            gain: 0.55, decay: 0.0016, low: 1500.0, high: 8000.0, up: 1.335, length: 0.16 },
+    }
+}
+
+/// The hiss of the contact: noise between two frequencies, its peak at 1.
+priv fn hiss(n: u64, sr: f64, low: f64, high: f64) -> Vec<f64> {
+    let r = Random.new(116)
+    let spec = spectrum(r.normals(n))
+    let top = std.f64.min(high, 0.45 * sr)
+    for k in 0..n {
+        let f = std.num.min(k, n - k).to_f64() * (1.0 / (n.to_f64() * (1.0 / sr))) // numpy's rounding: a band edge can fall on a bin
+        if f <= low || f >= top {
+            spec.re[k] = 0.0
+            spec.im[k] = 0.0
+        }
+    }
+    let out = from_spectrum(spec)
+    let peak = 0.0
+    for x in out { peak = std.f64.max(peak, x.abs()) }
+    if peak > 0.0 { for x in mut out { x /= peak } }
+    out
+}
+
+priv fn struck(sound: str, accent: bool, rate: u64) -> Vec<f64> {
+    let r = recipe(sound)
+    let sr = rate.to_f64()
+    let n = (r.length * sr).to_u64()
+    let up = if accent { r.up } else { 1.0 }
+    let y = Vec.filled<f64>(n, 0.0)
+    for m in r.modes {
+        if m.hz * up >= 0.45 * sr { continue }
+        let turned = 0.0
+        for i in 0..n {
+            let t = i.to_f64() / sr
+            turned += 1.0 + 0.012 * (-t / 0.004).exp() // a hard strike starts a hair sharp
+            y[i] += m.gain * (std.f64.TAU * m.hz * up * turned / sr).sin() * (-t / m.decay).exp()
+        }
+    }
+    let noise = hiss(n, sr, r.low, r.high)
+    for i in 0..n {
+        let t = i.to_f64() / sr
+        y[i] += r.gain * noise[i] * (-t / r.decay).exp()
+        y[i] = y[i] * std.f64.min(1.0, t / 0.0002) * std.f64.min(1.0, std.f64.max(0.0, (r.length - t) / 0.01)) // no step at either end
+    }
+    y
+}
+
+/// A-weighted energy in dB.
+priv fn loudness(y: Vec<f64>, rate: u64) -> f64 {
+    let sr = rate.to_f64()
+    let spec = spectrum(y)
+    let sum = 0.0
+    for k in 0..=y.len() / 2 {
+        let f2 = (k.to_f64() * sr / y.len().to_f64()).pow(2.0)
+        let far = 12194.0 * 12194.0
+        let a = far * f2 * f2 / ((f2 + 20.6 * 20.6) * ((f2 + 107.7 * 107.7) * (f2 + 737.9 * 737.9)).sqrt() * (f2 + far) + 1e-9)
+        sum += (spec.re[k] * a).pow(2.0) + (spec.im[k] * a).pow(2.0)
+    }
+    10.0 * (sum / sr + 1e-20).log10()
+}
+
+/// One beat of a sound. Beat 1 (`accent`) is 3 dB over the others, which are all as loud whatever the sound.
+pub fn hit(sound: str, accent: bool, rate: u64) -> Vec<f64> {
+    let want = std.f64.INFINITY
+    for s in sounds() {
+        // the peakiest sound's beat 1 just meets PEAK
+        let y = struck(s, true, rate)
+        let peak = 0.0
+        for x in y { peak = std.f64.max(peak, x.abs()) }
+        want = std.f64.min(want, 20.0 * (PEAK / peak).log10() + loudness(y, rate) - 3.0)
+    }
+    let y = struck(sound, accent, rate)
+    let gain = 10.0f64.pow((want + (if accent { 3.0 } else { 0.0 }) - loudness(y, rate)) / 20.0)
+    for x in mut y { x *= gain }
+    y
+}
+
+/// A hit on every beat (s) from 0 to a second after `end`. `accents` are the beats that are beat 1, and `shift` how late
+/// the file runs against the beats' clock.
+pub fn render(beats: Vec<f64>, accents: Vec<f64>, end: f64, rate: u64, sound: str, shift: f64) -> Vec<i16> {
+    let n = ((end + 1.0) * rate.to_f64()).to_u64()
+    let y = Vec.filled<f32>(n, 0.0)
+    let plain = hit(sound, false, rate)
+    let first = hit(sound, true, rate)
+    for b in beats {
+        let one = false
+        for a in accents { one = one || tabs.round_to(a, 3) == tabs.round_to(b, 3) }
+        let at = std.f64.round_ties_even((b + shift) * rate.to_f64())
+        if at < 0.0 { continue }
+        let from = at.to_u64()
+        let len = if one { first.len() } else { plain.len() }
+        for i in 0..len { if from + i < n { y[from + i] += (if one { first[i] } else { plain[i] }).to_f32() } }
+    }
+    let out = Vec.with_capacity<i16>(n)
+    for x in y { out.push((std.f32.min(1.0, std.f32.max(-1.0, x)) * 32767.0).to_i16()) }
+    out
+}
+
+/// The tempo heard around `t`: the middle gap of the beats near it, at the record's speed, or 0.
+pub fn bpm_at(beats: Vec<f64>, t: f64, speed: f64) -> f64 {
+    let i: u64 = 0
+    while i < beats.len() && beats[i] <= t { i += 1 }
+    let gaps: Vec<f64> = []
+    for k in (if i > 3 { i - 3 } else { 0 })..std.num.min(beats.len(), i + 5) {
+        if k + 1 < std.num.min(beats.len(), i + 5) && beats[k + 1] > beats[k] { gaps.push(beats[k + 1] - beats[k]) }
+    }
+    if gaps.is_empty() { return 0.0 }
+    gaps.sort_by { a, b => tabs.by_value(a, b) }
+    60.0 / gaps[gaps.len() / 2] * speed
+}
+
+/// Two bars of each sound, one after another.
+pub fn demo(bpm: f64, rate: u64) -> Vec<i16> {
+    let gap = 60.0 / bpm
+    let beats: Vec<f64> = []
+    for k in 0..8 { beats.push(k.to_f64() * gap) }
+    let out: Vec<i16> = []
+    for s in sounds() { for x in render(beats, [beats[0], beats[4]], 8.0 * gap - 1.0 + gap, rate, s, 0.0) { out.push(x) } }
+    out
+}
+
+/// A mono 16-bit WAV file's bytes.
+pub fn wav(x: Vec<i16>, rate: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("RIFF")
+    put(mut out, 36 + 2 * x.len(), 4)
+    out.push_str("WAVEfmt ")
+    put(mut out, 16, 4)
+    put(mut out, 1, 2)
+    put(mut out, 1, 2)
+    put(mut out, rate, 4)
+    put(mut out, 2 * rate, 4)
+    put(mut out, 2, 2)
+    put(mut out, 16, 2)
+    out.push_str("data")
+    put(mut out, 2 * x.len(), 4)
+    for v in x { put(mut out, (if v < 0 { v.to_i64() + 65536 } else { v.to_i64() }).to_u64(), 2) }
+    out.into_vec()
+}
+
+/// The tab's notes between two times as a plucked string, so a corrected bar can be heard against the record.
+pub fn synth(notes: Vec<tabs.TabNote>, from: f64, to: f64, rate: u64) -> Vec<f32> {
+    let sr = rate.to_f64()
+    let n = std.num.max(1, ((to - from) * sr).to_i64()).to_u64()
+    let out = Vec.filled<f64>(n + rate, 0.0)
+    let r = Random.new(7)
+    for x in notes {
+        if x.t < from - 0.001 || x.t >= to { continue }
+        let period = std.num.max(2, std.f64.round_ties_even(sr / (440.0 * 2.0f64.pow((x.midi - 69).to_f64() / 12.0))).to_i64()).to_u64()
+        let length = (std.f64.min(std.f64.max(x.d, 0.15), 2.0) * sr).to_u64()
+        let string: Vec<f64> = []
+        for _ in 0..period { string.push(r.between(-1.0, 1.0)) }
+        // a note a hair before the start wraps to the end in Python; here it starts with the rest
+        let at = std.f64.max(0.0, (x.t - from) * sr).to_u64()
+        for i in 0..length {
+            let k = i % period
+            if i > 0 && k == 0 {
+                // each time round the string it's averaged with itself: a pluck that dies away
+                let next: Vec<f64> = []
+                for j in 0..period { next.push(0.996 * 0.5 * (string[j] + string[(j + 1) % period])) }
+                string = next
+            }
+            let fade = if length > 1 { (1.0 - i.to_f64() / (length - 1).to_f64()).sqrt() } else { 1.0 }
+            if at + i < out.len() { out[at + i] += string[k] * fade * 0.3 }
+        }
+    }
+    out.truncate(n)
+    let peak = 0.0
+    for x in out { peak = std.f64.max(peak, x.abs()) }
+    let mix: Vec<f32> = []
+    for x in out { mix.push((x / (if peak == 0.0 { 1.0 } else { peak }) * 0.5).to_f32()) }
+    mix
+}

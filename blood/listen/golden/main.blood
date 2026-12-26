@@ -1,0 +1,163 @@
+/// Runs the golden cases (blood/golden/listen/make.py) through the port and prints every mismatch.
+///
+///     cd blood && blood run --release listen.golden.main -- golden/listen/listen.json
+///
+/// Tolerances, set before the first run: sounds within 1e-9 of full scale (a 16-bit sample within 1), latencies within
+/// 1e-6 s, everything else exact.
+namespace listen.golden
+
+@derive(std.Json)
+struct Some_ { length: u64, each: Vec<f64>, energy: f64 }
+
+@derive(std.Json)
+struct HitCase { sound: str, accent: bool, rate: u64, want: Some_ }
+
+@derive(std.Json)
+struct RenderCase { beats: Vec<f64>, accents: Vec<f64>, end: f64, sound: str, shift: f64, want: Some_ }
+
+@derive(std.Json)
+struct BpmCase { t: f64, speed: f64, want: f64 }
+
+@derive(std.Json)
+struct PassCase {
+    expected: Vec<f64>
+    played: Vec<f64>
+    pairs: Vec<listen.Pair>
+    right: Vec<bool>
+    first: Option<f64>
+    end: Option<f64>
+    downbeats: Vec<f64>
+    want: listen.PassScore
+}
+
+@derive(std.Json)
+struct LagCase { at: Vec<f64>, a: Vec<f64>, b: Vec<f64>, want: listen.Lag, tries: Vec<f64> }
+
+@derive(std.Json)
+struct KickCase { kick: Vec<f64>, want: Vec<listen.BarStart> }
+
+@derive(std.Json)
+struct Beat { t: f64, steady: bool }
+
+@derive(std.Json)
+struct GridCase { beats: Vec<Beat>, bars: Vec<f64> }
+
+@derive(std.Json)
+struct SnapCase { t: f64, to: f64, place: str }
+
+@derive(std.Json)
+struct PitchCase { levels: Vec<f64>, want: i64 }
+
+@derive(std.Json)
+struct SynthCase { notes: Vec<tabs.TabNote>, from: f64, to: f64, rate: u64, want: Some_ }
+
+@derive(std.Json)
+struct Golden {
+    hits: Vec<HitCase>
+    render: RenderCase
+    bpms: Vec<BpmCase>
+    passes: Vec<PassCase>
+    lags: Vec<LagCase>
+    kicks: Vec<KickCase>
+    grid: GridCase
+    snaps: Vec<SnapCase>
+    pitches: Vec<PitchCase>
+    synth: SynthCase
+}
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0, worst: f64 = 0.0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if !same {
+        t.wrong += 1
+        std.sys.Stdio.write_out("MISMATCH $what\n")?
+    }
+}
+
+priv fn near(mut t: Tally, a: f64, b: f64, within: f64, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    check(mut t, (a - b).abs() <= within, "$what: $a, not $b")?
+}
+
+priv fn same<T: std.Json>(mut t: Tally, got: T, want: T, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let a = std.json.encode(got)
+    let b = std.json.encode(want)
+    check(mut t, a == b, "$what: $a, not $b")?
+}
+
+priv fn sounds_like(mut t: Tally, got: Vec<f64>, want: Some_, within: f64, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    check(mut t, got.len() == want.length, "$what: ${got.len()} samples, not ${want.length}")?
+    let worst = 0.0
+    let energy = 0.0
+    for x in got { energy += x * x }
+    for i in 0..want.each.len() { if 37 * i < got.len() { worst = std.f64.max(worst, (got[37 * i] - want.each[i]).abs()) } }
+    if within < 0.5 { t.worst = std.f64.max(t.worst, worst) }
+    check(mut t, worst <= within, "$what: a sample is $worst off")?
+    check(mut t, (energy / want.energy - 1.0).abs() < 1e-3, "$what: energy $energy, not ${want.energy}")?
+}
+
+/// For check_studio.py: three passes with one scorer, PROGRAM.
+priv fn passes(program: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let s = listen.Scorer.new([program.clone()])
+    let all = ""
+    for _ in 0..3 {
+        let said = ""
+        try { said = "${s.score(listen.Pass { di: "di.wav", section: listen.Section { cue: 0.0, end: 1.0 }, speed: 1.0 })?.score}" } catch {
+            tabs.Error.NotATab(w) => { said = w.clone() },
+            _ => { said = "it failed" },
+        }
+        all.push("$said\n")
+    }
+    s.close()
+    all.push(if s.running() { "still running\n" } else { "closed\n" })
+    s.finish()
+    std.sys.Stdio.write_out(all)?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "scorer" {
+        passes(args[1])?
+        return 0
+    }
+    if args.len() == 1 && args[0] == "wake" {
+        listen.wake(listen.studio())?
+        return 0
+    }
+    let g = std.json.decode<Golden>(std.sys.Fs.read_text(args[0])?)?
+    let t = Tally {}
+    for c in g.hits { sounds_like(mut t, listen.hit(c.sound, c.accent, c.rate), c.want, 1e-9, "${c.sound} at ${c.rate}")? }
+    let mix: Vec<f64> = []
+    for x in listen.render(g.render.beats, g.render.accents, g.render.end, 48000, g.render.sound, g.render.shift) { mix.push(x.to_f64()) }
+    sounds_like(mut t, mix, g.render.want, 1.0, "a click track")?
+    for c in g.bpms { near(mut t, listen.bpm_at(g.render.beats, c.t, c.speed), c.want, 0.0, "the tempo at ${c.t}")? }
+    for i in 0..g.passes.len() {
+        let c = g.passes[i]
+        same(mut t, listen.matched(c.expected, c.played), c.pairs, "pass $i: pairs")?
+        same(mut t, listen.summarize(c.expected, c.played, c.pairs, c.right, c.first, c.end, c.downbeats), c.want, "pass $i: score")?
+    }
+    for i in 0..g.lags.len() {
+        let c = g.lags[i]
+        let a = listen.Curve { at: c.at.clone(), v: c.a.clone() }
+        let b = listen.Curve { at: c.at.clone(), v: c.b.clone() }
+        let got = listen.latency(a, b, 0.5, 11.0)
+        near(mut t, got.s, c.want.s, 1e-6, "lag $i")?
+        near(mut t, got.sure, c.want.sure, 1e-6, "lag $i: how sure")?
+        let tries = listen.latencies(a, b, 0.5, 11.0)
+        check(mut t, tries.len() == c.tries.len(), "lag $i: tries")?
+        for k in 0..std.num.min(tries.len(), c.tries.len()) { near(mut t, tries[k], c.tries[k], 1e-6, "lag $i: try $k")? }
+    }
+    for i in 0..g.kicks.len() { same(mut t, listen.bar_starts(g.kicks[i].kick), g.kicks[i].want, "bars $i")? }
+    let grid = listen.SongGrid { beats: [], bars: g.grid.bars.clone(), beat: 0.5, steady_share: 1.0, source: "drums", stem_lag: 0.0, version: 1 }
+    for b in g.grid.beats { grid.beats.push((b.t, b.steady)) }
+    for c in g.snaps {
+        near(mut t, listen.snap_to_beat(c.t, grid.beats), c.to, 0.0, "a marker at ${c.t}")?
+        same(mut t, listen.grid_place(c.t, grid), c.place, "the grid at ${c.t}")?
+    }
+    for c in g.pitches { same(mut t, listen.harmonic_pitch(c.levels), c.want, "a pitch")? }
+    let pluck: Vec<f64> = []
+    for x in listen.synth(g.synth.notes, g.synth.from, g.synth.to, g.synth.rate) { pluck.push(x.to_f64()) }
+    sounds_like(mut t, pluck, g.synth.want, 1e-6, "plucked notes")?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; sounds at most ${t.worst} off\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

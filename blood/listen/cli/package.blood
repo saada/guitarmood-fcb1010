@@ -1,0 +1,5 @@
+Package {
+    name: "listen.cli"
+    entry: "listen.cli.main"
+    deps: [Dep { name: "listen" }, Dep { name: "tabs" }]
+}

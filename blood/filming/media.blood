@@ -438,13 +438,65 @@ pub fn read_frames(raw: Vec<u8>, size: u64) -> Scan {
     out
 }
 
-/// Every frame of a Short, and a picture of each shot. The rig must be closed: nothing here pauses for it.
-pub fn scan(path: str, cuts: Vec<filming.qc.Shown>, shots: str, w: u64, h: u64, work: str) -> Scan needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
+const SIGCONT: i32 = 18
+const SIGSTOP: i32 = 19
+/// How long the work can go on beside a rig that has just started (ns), plus the look itself.
+const LOOK_NS: u64 = 250000000
+
+/// The programs that are the rig.
+pub const RIG: str = "qtractor|rigd"
+
+/// Whether a rig runs now. `programs` is pgrep's pattern of whole names. When pgrep can't say, one does.
+pub fn live(programs: str) -> bool needs { std.sys.Process } {
+    let r = run_text(["pgrep", "-x", programs.clone()]) catch { std.sys.IoError { .. } => return true }
+    r.status != (.Code { code: 1 })
+}
+
+/// What a command writes, read while it runs, and how often it was paused. It doesn't start beside a live rig, and it's
+/// stopped (SIGSTOP) as soon as a look finds one, until the rig is gone.
+pub fn run_paused(argv: Vec<str>, programs: str) -> (Option<Vec<u8>>, u64) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    while live(programs) { std.sys.Clock.sleep(std.time.millis(250)) }
+    let child = std.sys.spawn_io(std.sys.argv_command(argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let pid = child.pid().to_u64()
+    let got = std.bytes.Bytes.new()
+    let pauses: u64 = 0
+    let looked = std.sys.Clock.now()
+    loop {
+        if std.sys.Clock.now() - looked >= LOOK_NS {
+            if live(programs) {
+                pauses += 1
+                // A child that can't be stopped is ended: it never runs on beside the rig.
+                std.sys.Process.kill(pid, SIGSTOP) catch { std.os.Errno { .. } => {
+                    child.abort()
+                    return (.None, pauses)
+                } }
+                while live(programs) { std.sys.Clock.sleep(std.time.millis(250)) }
+                std.sys.Process.kill(pid, SIGCONT) catch { std.os.Errno { .. } => {
+                    child.abort()
+                    return (.None, pauses)
+                } }
+            }
+            looked = std.sys.Clock.now()
+        }
+        match try child.read_stdout_within(mut got, LOOK_NS) {
+            .Ok(n) => if n == 0 { break },
+            .Err(e) => if e.kind != .TimedOut {
+                child.abort()
+                fail e
+            },
+        }
+    }
+    let ended = child.wait()?
+    (if ended == (.Code { code: 0 }) { .Some(got.into_vec()) } else { .None }, pauses)
+}
+
+/// Every frame of a Short, and a picture of each shot, paused while the rig is live.
+pub fn scan(path: str, cuts: Vec<filming.qc.Shown>, shots: str, w: u64, h: u64, programs: str) -> Scan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Unreadable, std.sys.IoError } {
     if !shots.is_empty() {
         std.sys.Fs.make_dir_all(shots)?
         for n in filming.files.names_in(shots, [".jpg"]) { if n.starts_with("shot-") { std.sys.Fs.remove("$shots/$n")? } }
     }
-    let .Some(raw) = run_bytes(scan_args(path, cuts, shots, w, h), work)? else { fail Unreadable { why: "couldn't decode short.mp4" } }
+    let .Some(raw) = run_paused(scan_args(path, cuts, shots, w, h), programs)?.0 else { fail Unreadable { why: "couldn't decode short.mp4" } }
     let out = read_frames(raw, w * h)
     if !shots.is_empty() { out.shots = filming.files.names_in(shots, [".jpg"]).filter { n => n.starts_with("shot-") } }
     out

@@ -1,0 +1,519 @@
+/// Scores a pass: what the owner played (their dry guitar) against the record's own guitar. A port of `coach.py`, whose
+/// notes say why each number is what it is.
+namespace listen
+
+const RATE: f64 = 22050.0
+const HOP: u64 = 128
+const N_FFT: u64 = 1024
+const PITCH_HOP: u64 = 256
+const FMIN_MIDI: i64 = 33
+const N_BINS: u64 = 72
+const TOL: f64 = 0.060
+const SEARCH: f64 = 0.400
+const CANDIDATES: u64 = 5
+const CANDIDATE_GAP: f64 = 0.030
+const REFINE: f64 = 0.030
+const MIN_GAP: f64 = 0.045
+const DI_MIN_GAP: f64 = 0.030
+const PITCH_SHARE: f64 = 0.8
+const DELTA: f64 = 0.10
+const GATE_DB: f64 = 45.0
+const STEM_GATE_DB: f64 = 30.0
+const BAR_SECONDS: f64 = 2.0
+const WRONG_PITCH_HIT: f64 = 0.25
+const TIMING_WEIGHT: f64 = 0.30
+const RULE: i64 = 3
+const MP3_STEM_LAG: f64 = 0.02506
+const STEP: f64 = 0.001
+
+/// A played note's index and the expected one's.
+@derive(Copy, std.Json)
+pub struct Pair { expected: u64, played: u64 }
+
+/// The best one-to-one matching in order: near pairs count, and leaving both notes alone always costs more.
+pub fn matched(expected: Vec<f64>, played: Vec<f64>) -> Vec<Pair> {
+    let n = expected.len()
+    let m = played.len()
+    let out: Vec<Pair> = []
+    if n == 0 || m == 0 { return out }
+    let w = m + 1
+    let cost = Vec.filled<f64>((n + 1) * w, 0.0)
+    for j in 0..w { cost[j] = j.to_f64() }
+    for i in 1..=n {
+        cost[i * w] = cost[(i - 1) * w] + 1.0
+        for j in 1..=m {
+            let d = (played[j - 1] - expected[i - 1]).abs()
+            let v = std.f64.min(cost[(i - 1) * w + j], cost[i * w + j - 1]) + 1.0
+            if d <= TOL { v = std.f64.min(v, cost[(i - 1) * w + j - 1] + d / TOL) }
+            cost[i * w + j] = v
+        }
+    }
+    let i = n
+    let j = m
+    while i > 0 && j > 0 {
+        let d = (played[j - 1] - expected[i - 1]).abs()
+        let here = cost[i * w + j]
+        if d <= TOL && close(here, cost[(i - 1) * w + j - 1] + d / TOL) {
+            out.push(Pair { expected: i - 1, played: j - 1 })
+            i -= 1
+            j -= 1
+        } else if close(here, cost[(i - 1) * w + j] + 1.0) { i -= 1 } else { j -= 1 }
+    }
+    out.reverse()
+    out
+}
+
+/// numpy's `isclose`.
+priv fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-8 + 1e-5 * b.abs() }
+
+priv fn smoothed(x: Vec<f64>, sigma: f64) -> Vec<f64> {
+    let r = (4.0 * sigma).to_i64()
+    let k: Vec<f64> = []
+    let sum = 0.0
+    for i in -r..=r {
+        let v = (-0.5 * (i.to_f64() / sigma).pow(2.0)).exp()
+        k.push(v)
+        sum += v
+    }
+    let n = x.len().to_i64()
+    let out = Vec.with_capacity<f64>(x.len())
+    for i in 0..n {
+        let v = 0.0
+        for j in std.num.max(0, i - r)..std.num.min(n, i + r + 1) { v += x[j.to_u64()] * k[(j - i + r).to_u64()] }
+        out.push(v / sum)
+    }
+    out
+}
+
+/// A curve over time, `at` ascending.
+pub struct Curve { at: Vec<f64>, v: Vec<f64> }
+
+/// The curve every millisecond from `from` to `to`, its mean taken off and smoothed; 0 outside it.
+priv fn resampled(c: Curve, from: f64, to: f64) -> Vec<f64> {
+    let n = ((to - from) / STEP).ceil()
+    let out: Vec<f64> = []
+    let i: u64 = 0
+    for k in 0..(if n > 0.0 { n.to_u64() } else { 0 }) {
+        let t = from + k.to_f64() * STEP
+        while i + 1 < c.at.len() && c.at[i + 1] <= t { i += 1 }
+        out.push(if t < c.at[0] || t > c.at[c.at.len() - 1] { 0.0 } else if i + 1 >= c.at.len() { c.v[i] } else {
+            c.v[i] + (c.v[i + 1] - c.v[i]) * (t - c.at[i]) / (c.at[i + 1] - c.at[i])
+        })
+    }
+    let m = mean(out)
+    for x in mut out { x -= m }
+    smoothed(out, 0.008 / STEP)
+}
+
+/// How well the two onset curves line up at each lag from -SEARCH to SEARCH, a millisecond apart.
+priv fn lineup(expected: Curve, played: Curve, from: f64, to: f64) -> Vec<f64> {
+    let r = resampled(expected, from, to)
+    let d = resampled(played, from - SEARCH, to + SEARCH)
+    let size = power_of_two(d.len() + r.len())
+    let plan = tabs.Fft.new(size)
+    // both real signals in one transform
+    let re = Vec.filled<f64>(size, 0.0)
+    let im = Vec.filled<f64>(size, 0.0)
+    for i in 0..d.len() { re[i] = d[i] }
+    for i in 0..r.len() { im[i] = r[i] }
+    let f = Frames { plan, re, im }
+    f.plan.run(mut f.re, mut f.im)
+    let xr = Vec.filled<f64>(size, 0.0)
+    let xi = Vec.filled<f64>(size, 0.0)
+    for k in 0..size {
+        let b = f.bin(k)
+        xr[k] = b.ar * b.br + b.ai * b.bi
+        xi[k] = b.ai * b.br - b.ar * b.bi
+    }
+    f.plan.run(mut xi, mut xr)
+    let k = std.f64.round(SEARCH / STEP).to_u64()
+    let out: Vec<f64> = []
+    for l in 0..=2 * k { out.push(xr[2 * k - l] / size.to_f64()) }
+    out
+}
+
+@derive(Copy, std.Json)
+pub struct Lag { s: f64, sure: f64 }
+
+/// The lag that lines the pass up best, and how sure that is: 1 less the next best's share.
+pub fn latency(expected: Curve, played: Curve, from: f64, to: f64) -> Lag {
+    if to - from < 10.0 * STEP { return Lag { s: 0.0, sure: 0.0 } }
+    let xc = lineup(expected, played, from, to)
+    let best: u64 = 0
+    for i in 1..xc.len() { if xc[i] > xc[best] { best = i } }
+    if !(xc[best] > 0.0) { return Lag { s: 0.0, sure: 0.0 } }
+    let off = 0.0
+    if best > 0 && best + 1 < xc.len() {
+        let den = xc[best - 1] - 2.0 * xc[best] + xc[best + 1]
+        if den != 0.0 { off = 0.5 * (xc[best - 1] - xc[best + 1]) / den }
+    }
+    let second = 0.0
+    for i in 1..xc.len() - 1 {
+        let away = if i > best { i - best } else { best - i }
+        if away > 40 && xc[i] > xc[i - 1] && xc[i] >= xc[i + 1] { second = std.f64.max(second, xc[i]) }
+    }
+    Lag { s: (best.to_f64() - 400.0 + off) * STEP, sure: std.f64.min(1.0, std.f64.max(0.0, 1.0 - second / xc[best])) }
+}
+
+/// The strongest few lags at least CANDIDATE_GAP apart, strongest first.
+pub fn latencies(expected: Curve, played: Curve, from: f64, to: f64) -> Vec<f64> {
+    if to - from < 10.0 * STEP { return [0.0] }
+    let xc = lineup(expected, played, from, to)
+    let crests: Vec<u64> = []
+    for i in 1..xc.len() - 1 { if xc[i] >= xc[i - 1] && xc[i] >= xc[i + 1] && xc[i] > 0.0 { crests.push(i) } }
+    crests.sort_by { a, b => if xc[a] != xc[b] { tabs.by_value(xc[b], xc[a]) } else { a.cmp(b) } }
+    let out: Vec<f64> = []
+    for i in crests {
+        let lag = (i.to_f64() - 400.0) * STEP
+        let apart = true
+        for x in out { apart = apart && (lag - x).abs() >= CANDIDATE_GAP }
+        if apart && out.len() < CANDIDATES { out.push(lag) }
+    }
+    if out.is_empty() { [0.0] } else { out }
+}
+
+/// What was heard in a recording: each note's start, pitch and share of each of the twelve notes.
+pub struct Listened { times: Vec<f64>, curve: Curve, midi: Vec<i64>, chroma: Vec<Vec<f64>> }
+
+/// The pitch of a column of semitone levels: the one whose first five harmonics sum highest.
+pub fn harmonic_pitch(levels: [f64]) -> i64 {
+    let best: u64 = 1
+    let most = -1.0
+    for p in 1..57 {
+        let sum = 0.0
+        for h in 0..5 {
+            let at = p + (match h { 0 => 0u64, 1 => 12, 2 => 19, 3 => 24, _ => 28 })
+            if at < levels.len() { sum += levels[at] * (match h { 0 => 1.0, 1 => 0.5, 2 => 1.0 / 3.0, 3 => 0.25, _ => 0.2 }) }
+        }
+        if sum > most {
+            most = sum
+            best = p
+        }
+    }
+    best.to_i64() + FMIN_MIDI
+}
+
+/// The notes in a recording at RATE. Two starts are `gap` seconds apart or more, and anything `gate` dB under the loudest
+/// moment is noise.
+pub fn listened(y: Vec<f64>, gap: f64, gate: f64) -> Listened {
+    if y.len() < (RATE / 10.0).to_u64() { return Listened { times: [], curve: Curve { at: [0.0], v: [0.0] }, midi: [], chroma: [] } }
+    let env = onset_strength(y, RATE, N_FFT, HOP, RATE / 2.0)
+    for i in 0..std.num.min(env.len(), (0.05 * RATE / HOP.to_f64()).to_u64()) { env[i] = 0.0 } // the padding reads as an attack
+    let at: Vec<f64> = []
+    for i in 0..env.len() { at.push((i * HOP).to_f64() / RATE) }
+    let scale = percentile(env, 98.0)
+    if scale > 0.0 { for v in mut env { v /= scale } }
+    let wait = std.num.max(1, std.f64.round_ties_even(gap * RATE / HOP.to_f64()).to_i64()).to_u64()
+    let how = Picking { pre_max: std.num.max(1, wait / 2), post_max: 2, pre_avg: (0.1 * RATE / HOP.to_f64()).to_u64(),
+        post_avg: (0.05 * RATE / HOP.to_f64()).to_u64() + 1, delta: DELTA, wait }
+    let any = false
+    for v in env { any = any || v != 0.0 }
+    let level = levels(y, 1024, HOP)
+    for v in mut level { v = 20.0 * (v + 1e-9).log10() }
+    let floor = largest(level) - gate
+    let times: Vec<f64> = []
+    if any { for f in peaks(env, how) {
+        let to = std.num.min(level.len(), f + (0.06 * RATE / HOP.to_f64()).to_u64() + 1)
+        if largest(level[f..to]) > floor { times.push(at[f]) }
+    } }
+    let c = pitch_levels(y, RATE, PITCH_HOP, 440.0 * 2.0f64.pow((FMIN_MIDI - 69).to_f64() / 12.0), N_BINS, 12)
+    let midi: Vec<i64> = []
+    let chroma: Vec<Vec<f64>> = []
+    for k in 0..times.len() {
+        let t = times[k]
+        let next = if k + 1 < times.len() { times[k + 1] } else { t + 1.0 }
+        let from = t + 0.02
+        let to = std.f64.max(t + 0.035, std.f64.min(t + 0.12, next - 0.005))
+        let sum = Vec.filled<f64>(N_BINS, 0.0)
+        let some = false
+        let near: u64 = 0
+        for i in 0..c.rows() {
+            let ct = (i * PITCH_HOP).to_f64() / RATE
+            if (ct - from).abs() < ((near * PITCH_HOP).to_f64() / RATE - from).abs() { near = i }
+            if ct < from || ct > to { continue }
+            some = true
+            for b in 0..N_BINS { sum[b] += c.data[N_BINS * i + b] }
+        }
+        if !some { for b in 0..N_BINS { sum[b] = c.data[N_BINS * near + b] } }
+        midi.push(harmonic_pitch(sum))
+        let twelve = Vec.filled<f64>(12, 0.0)
+        for b in 0..N_BINS { twelve[tabs.pitch_class(b.to_i64() + FMIN_MIDI)] += sum[b] }
+        let top = largest(twelve)
+        if top > 0.0 { for v in mut twelve { v /= top } }
+        chroma.push(twelve)
+    }
+    Listened { times, curve: Curve { at, v: env }, midi, chroma }
+}
+
+@derive(std.Json)
+pub struct Timing { mean_ms: Option<f64>, abs_ms: Option<f64>, sd_ms: Option<f64>, within_25ms: f64 }
+
+@derive(std.Json)
+pub struct Parts { N: f64, T: f64, P: f64 }
+
+@derive(std.Json)
+pub struct BarScore { bar: i64, start: f64, end: f64, hit: f64, mean_ms: Option<f64>, abs_ms: Option<f64>, notes: u64, hits: u64, weak: bool }
+
+/// An expected note and what the owner made of it.
+@derive(std.Json)
+pub struct NoteScore { t: f64, midi: i64, ms: Option<f64>, ok: Option<bool>, played_midi: Option<i64>, share: Option<f64> }
+
+@derive(std.Json)
+pub struct PassScore {
+    score: f64
+    expected: u64
+    played: u64
+    hit: u64
+    missed: u64
+    extra: u64
+    timing: Timing
+    pitch_ok: Option<f64>
+    parts: Parts
+    clean: bool
+    bars: Vec<BarScore>
+    @std.Json(omit_empty) rule: Option<i64> = .None
+    @std.Json(omit_empty) stem_lag_ms: Option<f64> = .None
+    @std.Json(omit_empty) latency_ms: Option<f64> = .None
+    latency_confidence: Option<f64> = .None
+    @std.Json(omit_empty) speed: Option<f64> = .None
+    @std.Json(omit_empty) seconds: Option<f64> = .None
+    @std.Json(omit_empty) section: Option<Vec<f64>> = .None
+    @std.Json(omit_empty) bar_grid: Option<str> = .None
+    @std.Json(omit_empty) notes: Option<Vec<NoteScore>> = .None
+    @std.Json(omit_empty) extras: Option<Vec<f64>> = .None
+}
+
+/// A bar's number and where it starts and ends.
+@derive(Copy)
+priv struct Span { bar: i64, from: f64, to: f64 }
+
+/// The bar a time falls in: the song's own from its downbeats, else two-second ones from `first`.
+priv fn bar_at(t: f64, first: f64, downbeats: Vec<f64>) -> Span {
+    if downbeats.len() < 2 {
+        let k = ((t - first) / BAR_SECONDS).floor()
+        return Span { bar: k.to_i64() + 1, from: first + k * BAR_SECONDS, to: first + (k + 1.0) * BAR_SECONDS }
+    }
+    let gaps: Vec<f64> = []
+    for i in 1..downbeats.len() { gaps.push(downbeats[i] - downbeats[i - 1]) }
+    let last = tabs.median(gaps)
+    let k: u64 = 0
+    while k < downbeats.len() && downbeats[k] <= t { k += 1 }
+    if k == 0 { return Span { bar: 0, from: downbeats[0] - last, to: downbeats[0] } }
+    Span { bar: k.to_i64(), from: downbeats[k - 1], to: if k < downbeats.len() { downbeats[k] } else { downbeats[k - 1] + last } }
+}
+
+priv fn part(a: f64, b: u64) -> f64 { if b == 0 { 0.0 } else { a / b.to_f64() } }
+
+/// The score from the notes' times on the song and their matching. `right` says for each pair whether its pitch was.
+pub fn summarize(expected: Vec<f64>, played: Vec<f64>, pairs: Vec<Pair>, right: Vec<bool>, first: Option<f64>, end: Option<f64>, downbeats: Vec<f64>) -> PassScore {
+    let n = expected.len()
+    let h = pairs.len()
+    let late: Vec<f64> = []
+    let size: Vec<f64> = []
+    let near: u64 = 0
+    let tight = 0.0
+    let good: u64 = 0
+    for i in 0..h {
+        let d = played[pairs[i].played] - expected[pairs[i].expected]
+        late.push(d)
+        size.push(d.abs())
+        if d.abs() <= 0.025 { near += 1 }
+        if right[i] { good += 1 }
+        tight += std.f64.max(0.0, 1.0 - d.abs() / TOL)
+    }
+    let p = part(good.to_f64(), h)
+    let notes = part(good.to_f64() + WRONG_PITCH_HIT * (h - good).to_f64(), n)
+    let t = part(tight, h)
+    let within = tabs.round_to(part(near.to_f64(), h), 3)
+    let bars: Vec<BarScore> = []
+    if n > 0 {
+        let least = expected[0]
+        for e in expected { least = std.f64.min(least, e) }
+        let spans: Vec<Span> = []
+        for e in expected { spans.push(bar_at(e, first ?? least, downbeats)) }
+        let numbers: Vec<i64> = []
+        for s in spans { if !numbers.contains(s.bar) { numbers.push(s.bar) } }
+        numbers.sort()
+        for b in numbers {
+            let of: u64 = 0
+            let from = 0.0
+            let to = 0.0
+            for s in spans { if s.bar == b {
+                of += 1
+                from = s.from
+                to = s.to
+            } }
+            let d: Vec<f64> = []
+            let a: Vec<f64> = []
+            for i in 0..h { if spans[pairs[i].expected].bar == b {
+                d.push(late[i])
+                a.push(size[i])
+            } }
+            if first is .Some(f) { from = std.f64.max(from, f) }
+            if end is .Some(e) { to = std.f64.min(to, e) }
+            let hit = part(d.len().to_f64(), of)
+            bars.push(BarScore { bar: b, start: tabs.round_to(from, 3), end: tabs.round_to(to, 3), hit: tabs.round_to(hit, 3),
+                mean_ms: if d.is_empty() { .None } else { .Some(tabs.round_to(mean(d) * 1000.0, 1)) }, abs_ms: if d.is_empty() { .None } else { .Some(tabs.round_to(mean(a) * 1000.0, 1)) },
+                notes: of, hits: d.len(), weak: hit < 0.8 || !d.is_empty() && (mean(d) * 1000.0).abs() > 25.0 })
+        }
+    }
+    let timing = Timing { mean_ms: if h == 0 { .None } else { .Some(tabs.round_to(mean(late) * 1000.0, 1)) }, abs_ms: if h == 0 { .None } else { .Some(tabs.round_to(mean(size) * 1000.0, 1)) },
+        sd_ms: if h == 0 { .None } else { .Some(tabs.round_to(spread(late) * 1000.0, 1)) }, within_25ms: within }
+    PassScore { score: tabs.round_to(100.0 * notes * (1.0 - TIMING_WEIGHT + TIMING_WEIGHT * t), 1), expected: n, played: played.len(), hit: h, missed: n - h,
+        extra: played.len() - h, timing, pitch_ok: if h == 0 { .None } else { .Some(tabs.round_to(p, 3)) },
+        parts: Parts { N: tabs.round_to(notes, 3), T: tabs.round_to(t, 3), P: tabs.round_to(p, 3) },
+        clean: n > 0 && h.to_f64() >= 0.93 * n.to_f64() && within >= 0.75, bars }
+}
+
+/// A Section as the library keeps it: the parts scoring needs.
+@derive(std.Json)
+pub struct Section { cue: f64, end: f64, first_note: Option<f64> = .None, record: str = "", song_id: Option<str> = .None }
+
+/// What to score, and the owner's choices about it. `latency_ms` fixes the lag; `hint_ms` is one more to try.
+@derive(std.Json)
+pub struct Pass {
+    di: str
+    section: Section
+    speed: f64
+    stem: Option<str> = .None
+    song_id: Option<str> = .None
+    latency_ms: Option<f64> = .None
+    hint_ms: Option<f64> = .None
+    stem_lag_ms: Option<f64> = .None
+    detail: Option<bool> = .None
+}
+
+/// One lag's matching: which expected and played notes were in reach, their times on the song, and how good it is.
+priv struct Try { fit: f64, lag: f64, expected: Vec<u64>, played: Vec<u64>, et: Vec<f64>, pt: Vec<f64>, pairs: Vec<Pair>, right: Vec<bool> }
+
+priv fn attempt(expected: Listened, played: Listened, from_stem: f64, p: Pass, seconds: f64, lag: f64, refine: bool) -> Try {
+    let cue = p.section.cue
+    let first = p.section.first_note ?? cue
+    let end = p.section.end
+    let at = lag
+    let t = Try { fit: 0.0, lag, expected: [], played: [], et: [], pt: [], pairs: [], right: [] }
+    for turn in 0..3 {
+        t = Try { fit: 0.0, lag: at, expected: [], played: [], et: [], pt: [], pairs: [], right: [] }
+        let covered = cue + seconds * p.speed + at
+        for i in 0..expected.times.len() {
+            let x = expected.times[i] + from_stem
+            if x >= first && x <= std.f64.min(end, covered) {
+                t.expected.push(i)
+                t.et.push(x)
+            }
+        }
+        for i in 0..played.times.len() {
+            let x = cue + played.times[i] * p.speed + at
+            if x >= first - TOL && x <= end + TOL {
+                t.played.push(i)
+                t.pt.push(x)
+            }
+        }
+        t.pairs = matched(t.et, t.pt)
+        if turn == 2 || !refine || t.pairs.len() < 3 { break }
+        let off: Vec<f64> = []
+        for q in t.pairs { off.push(t.pt[q.played] - t.et[q.expected]) }
+        let next = std.f64.min(lag + REFINE, std.f64.max(lag - REFINE, at - tabs.median(off))) // the hits centered
+        if (next - at).abs() < 0.0005 { break }
+        at = next
+    }
+    let good: u64 = 0
+    for q in t.pairs {
+        let heard = tabs.pitch_class(played.midi[t.played[q.played]])
+        let e = t.expected[q.expected]
+        let ok = heard == tabs.pitch_class(expected.midi[e]) || expected.chroma[e][heard] >= PITCH_SHARE
+        t.right.push(ok)
+        if ok { good += 1 }
+    }
+    let whole = t.et.len().to_f64() + 0.5 * (t.pt.len() - t.pairs.len()).to_f64()
+    t.fit = (good.to_f64() + WRONG_PITCH_HIT * (t.pairs.len() - good).to_f64()) / std.f64.max(1.0, whole)
+    t
+}
+
+/// How late the song's stems run against the record: measured, else the delay Demucs leaves on an mp3.
+priv fn section_lag(p: Pass) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let song = p.song_id.clone() ?? stem_name(p.section.record)
+    if (try tabs.stem_lag(song)).ok() is .Some(s) { return s }
+    if tabs.lower(p.section.record).ends_with(".mp3") { MP3_STEM_LAG } else { 0.0 }
+}
+
+/// A path's file name without its extension.
+pub fn stem_name(path: str) -> str {
+    let name = tabs.file_name(path)
+    let end = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { end = i } }
+    name[0..end].clone()
+}
+
+/// Scores one pass.
+pub fn score(p: Pass) -> PassScore needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let cue = p.section.cue
+    let end = p.section.end
+    let first = p.section.first_note ?? cue
+    let di = sound(p.di, 0.0, .None)?
+    let seconds = di.len().to_f64() / RATE
+    let from = std.f64.max(0.0, first - 1.0)
+    let song = p.song_id.clone() ?? stem_name(p.section.record)
+    let stem = p.stem.clone() ?? "${tabs.stems_dir(song)}/guitar.flac"
+    if !std.sys.Fs.exists(stem)? { fail tabs.Error.NotATab("no guitar stem at $stem (the song's Backing hasn't been made yet?)") }
+    let lag = if p.stem_lag_ms is .Some(ms) { ms / 1000.0 } else { section_lag(p) }
+    let expected = listened(sound(stem, from + lag, .Some(end + 1.0 - from))?, MIN_GAP, STEM_GATE_DB)
+    let played = listened(di, DI_MIN_GAP / p.speed, GATE_DB)
+    let sure: Option<f64> = .None
+    let best: Option<Try> = .None
+    if p.latency_ms is .Some(ms) { best = .Some(attempt(expected, played, from, p, seconds, ms / 1000.0, false)) } else {
+        let a = Curve { at: [], v: expected.curve.v.clone() }
+        for t in expected.curve.at { a.at.push(t + from) }
+        let b = Curve { at: [], v: played.curve.v.clone() }
+        for t in played.curve.at { b.at.push(cue + t * p.speed) }
+        let low = std.f64.max(first - 0.2, from)
+        sure = .Some(latency(a, b, low, end).sure)
+        let lags = latencies(a, b, low, end)
+        if p.hint_ms is .Some(ms) {
+            let new = true
+            for l in lags { new = new && (ms / 1000.0 - l).abs() >= CANDIDATE_GAP }
+            if new { lags.push(ms / 1000.0) }
+        }
+        // each lag matched and its pitches checked: the best notes win
+        for l in lags {
+            let t = attempt(expected, played, from, p, seconds, l, true)
+            let better = if best is .Some(x) { t.fit > x.fit } else { true }
+            if better { best = .Some(t) }
+        }
+    }
+    let .Some(t) = best else { fail tabs.Error.NotATab("nothing to score") }
+    let downbeats = saved_downbeats(song)
+    let out = summarize(t.et, t.pt, t.pairs, t.right, .Some(first), .Some(end), downbeats)
+    if sure is .Some(s) && s < 0.05 { out.clean = false }
+    out.rule = .Some(RULE)
+    out.stem_lag_ms = .Some(tabs.round_to(lag * 1000.0, 2))
+    out.latency_ms = .Some(tabs.round_to(t.lag * 1000.0, 1))
+    if sure is .Some(s) { out.latency_confidence = .Some(tabs.round_to(s, 3)) }
+    out.speed = .Some(p.speed)
+    out.seconds = .Some(tabs.round_to(seconds, 2))
+    out.section = .Some([first, end])
+    out.bar_grid = .Some(if downbeats.len() >= 2 { "downbeats" } else { "2s" })
+    if p.detail ?? false {
+        let notes: Vec<NoteScore> = []
+        for i in 0..t.et.len() {
+            let n = NoteScore { t: tabs.round_to(t.et[i], 3), midi: expected.midi[t.expected[i]], ms: .None, ok: .None, played_midi: .None, share: .None }
+            for k in 0..t.pairs.len() { if t.pairs[k].expected == i {
+                let m = played.midi[t.played[t.pairs[k].played]]
+                n.ms = .Some(tabs.round_to((t.pt[t.pairs[k].played] - t.et[i]) * 1000.0, 1))
+                n.ok = .Some(t.right[k])
+                n.played_midi = .Some(m)
+                n.share = .Some(tabs.round_to(expected.chroma[t.expected[i]][tabs.pitch_class(m)], 2))
+            } }
+            notes.push(n)
+        }
+        let extras: Vec<f64> = []
+        for j in 0..t.pt.len() {
+            let used = false
+            for q in t.pairs { used = used || q.played == j }
+            if !used { extras.push(tabs.round_to(t.pt[j], 3)) }
+        }
+        out.notes = .Some(notes)
+        out.extras = .Some(extras)
+    }
+    out
+}

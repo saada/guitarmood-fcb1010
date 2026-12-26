@@ -21,6 +21,7 @@ presets|presets.golden.main|golden/presets/build.json golden/presets/fx.json gol
 host|host.check.main|host/golden/cases.json
 router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
 tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json golden/tabs/notes.json
+listen|listen.golden.main|golden/listen/listen.json
 filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl golden/filming/desk.jsonl golden/filming/film.jsonl golden/filming/screens.jsonl
 rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
 rigapp|rigapp.golden_app.main|golden/rigapp
@@ -37,6 +38,7 @@ app|the rig it makes against Python's, needs numpy: golden/app/end_to_end.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 
+./quiet-check "blood/check-all" || exit 1
 T=$(mktemp -d /dev/shm/blood-check-all.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 t0=$(date +%s)
