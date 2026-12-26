@@ -130,6 +130,11 @@ over any page while `BannerRoom.page` has a finding.
 - **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
   `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
 
+**Tone and Gear** share one helper, `guitarmood tone serve` (`tone_work.blood`): it owns tone.csv, the preset files and what the rig is told, one
+job at a time. `Act.Plays` says which preset is on, `Act.Shipped` puts turned knobs on the board, and `Heard.Undone` says History took a knob or a
+word back. `golden/app/tone.py` compares every file and message with today's GuitarMood in two scratch repos (6 s); `golden/app/tone_window.py`
+does a word, Before, a knob and their undos with the mouse (25 s).
+
 **Building and looking around.** `blood/build-app OUT` makes the app and what must stand beside it: `OUT-film`, which the filming screens ask for
 everything, and `OUT-guard`. `blood/try-it [plain|forge] [PLACE]` opens it for the owner with made-up songs, a home folder that's thrown away, and
 no rig. `golden/app/window.py` checks the real window on a display of its own; `golden/filming/live/window.py` films made-up clips there.

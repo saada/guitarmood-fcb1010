@@ -112,12 +112,13 @@ class Mood:
         self.desk, self.log = desk, SCRATCH / f"{name}.log"
         g = BLOOD / "golden"
         args = [f"board={g}/applogic/view.json", f"presets={g}/applogic/presets.json", f"song={BLOOD}/screens/highway/demo.json",
-                f"history={SCRATCH}/history", "made-up=1", "log=1", *more]
+                f"history={SCRATCH}/history", "made-up=1", "log=1"]
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
             env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
             args += ["rig=1", f"repo={BLOOD.parent}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
                      f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
+        args += more  # the last word counts
         self.began = time.monotonic()
         self.p = subprocess.Popen([str(APP), "window", *args], env=env, cwd=case.dir if case else SCRATCH, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=open(self.log, "w"), start_new_session=True)
@@ -157,7 +158,7 @@ TOUR = [
     (("click", "History"), "at history |", "history"),
     (("key", "Escape"), "at play |", ""),
     (("click", "Doctor"), "at doctor |", "doctor"),
-    (("click", "Tone"), "at tone |", "gear"),
+    (("click", "Tone"), "at tone |", "tone"),
     (("click", "Gig"), "at gig |", "gig"),
     (("click", "Film"), "at film |", "filming"),
     (("click", "Learn"), "at learn |", "home"),

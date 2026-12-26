@@ -209,6 +209,8 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.python = o.python.clone()
     s.here.me = me.clone()
     s.here.state = tools(o, home, me, quantum).state.clone()
+    s.here.client = tools(o, home, me, quantum).client.clone()
+    s.here.store = o.store.clone()
     s.here.rig = o.rig
     s.here.film = std.sys.Fs.exists("$me-film") ?? false
     let first: Vec<Work> = if o.open != "" { s.open_at(o.open) } else { [] }

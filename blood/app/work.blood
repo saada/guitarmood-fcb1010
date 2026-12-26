@@ -132,6 +132,36 @@ priv fn ask_socket(id: u64, socket: str, text: str, limit_ms: u64, stop: std.syn
     .Text { id, text: std.text.from_utf8_lossy(got.view_of()), error: "" }
 }
 
+/// An undo of tone.csv's cells: they go back as they were, and Gear or Tone makes the rig play it.
+priv fn undo_cells(id: u64, panel: history.Panel, folder: str, entry: str, at: history.Moment) -> Answer needs { std.sys.Fs, window.Libc } {
+    let p = panel.clone()
+    let f = pedal.Folders { shipped: "", saved: "", history: folder.clone() }
+    let effects: Vec<(str, str)> = []
+    let said = try {
+        let .Some(m) = pedal.get_entry(f, entry) else { fail pedal.Refused { what: "that entry is gone" } }
+        let now: Vec<pyjson.Json> = []
+        for c in m.at("cells").items() {
+            let text = presets.cell_text(presets.cli.read_lines(c.at("path").as_text())?, c.at("row").as_text(), c.at("col").as_text())
+            now.push(if text == "" { pyjson.Json.of_null() } else { pyjson.Json.of_text(text) })
+        }
+        for w in pedal.undo_cells(f, pedal.Moment { local: history.local_name(at.ns.to_i64()), ns: at.ns, token: at.hex.clone() }, entry, now)? {
+            let edits: Vec<presets.CellEdit> = []
+            for c in w.cells.members() { edits.push(presets.CellEdit { col: c.key.clone(), text: if c.value.is_null() { "" } else { c.value.as_text() } }) }
+            presets.cli.replace_text(w.path, presets.cells_text(presets.cli.read_lines(w.path)?, w.row, edits)?)?
+        }
+        effects.push((m.at("kind").as_text(), m.to_text(0)))
+        history.undone(m.at("title").as_text(), m.at("is_undo").is_set())
+    } catch {
+        pedal.Refused { what } => "Couldn't undo: $what"
+        presets.NoColumn { name } => "Couldn't undo: tone.csv has no column $name"
+        std.sys.IoError { path, .. } => "Couldn't undo: $path can't be read or written"
+        std.Malformed { .. } => "Couldn't undo: tone.csv isn't text"
+    }
+    let _ = (try history.on(mut p, folder, at, .Look)).ok()
+    p.message = said
+    .History { id, panel: p.clone(), effects, error: "" }
+}
+
 priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, window.Libc } {
     match w {
         .Read { id, path } => .Some(try { Answer.Text { id, text: std.sys.Fs.read_text(path)?, error: "" } } catch {
@@ -157,6 +187,7 @@ priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock, st
             let at = history.Moment { now: std.json.Value.parse("${ns.to_f64() / 1.0e9}") ?? std.json.Value.Null, ns: ns.to_u64(), hex: hex }
             .Some(try {
                 let out = history.on(mut p, folder, at, ask)?
+                for e in out.effects { if e.0 == "cells" { return .Some(undo_cells(id, p, folder, e.1, at)) } }
                 Answer.History { id, panel: p.clone(), effects: out.effects.clone(), error: "" }
             } catch { window.Broken { what } => .History { id, panel: p.clone(), effects: [], error: "Couldn't: $what" } })
         }
