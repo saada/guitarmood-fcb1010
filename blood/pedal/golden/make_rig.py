@@ -166,6 +166,22 @@ def config_case(export, k):
             "rigs": rigs, "config": x_paths(text)}
 
 
+def chain_case(export):
+    """The export's split of a session no generator writes: inserts and plugins in any order."""
+    kinds = [("Insert", "Guitar", ""), ("Insert", "Tuner Mute", ""), ("Insert", "Selector", ""), ("CLAP", "TONE3000", ""), ("LV2", "", "urn:x"), ("LV2", "", "urn:x"),
+             ("LV2", "Tail 1", export.TAIL_URI)]
+    tracks, root = [], export.ET.Element("session")
+    for name in export.TRACKS.values():
+        plugins = [(kind, label or f"P{n}", uri) for n, (kind, label, uri) in enumerate(R.choices(kinds, k=9))]
+        tracks.append({"name": name, "plugins": [{"kind": k, "label": label, "uri": uri} for k, label, uri in plugins]})
+        ps = q.el(q.el(root, "track", name=name), "plugins")
+        for kind, label, uri in plugins:
+            q.fields(q.el(ps, "plugin", type=kind), filename=uri, label=label, activated=1)
+    q.el(q.el(root, "audio-bus", name="Rig"), "output-plugins")
+    got, labels = export.chains(export.ET.tostring(root, "unicode")), lambda ps: [p["label"] for p in ps]
+    return {"tracks": tracks, "front": labels(got["front"]), "split": [[labels(i["pre"]), labels(i["post"])] for i in got["instances"].values()]}
+
+
 class Steps:
     """The world `up` and `down` see: every command and message goes into `log`, and time is the number of waits."""
 
@@ -327,6 +343,7 @@ def build():
     out["states"] = [state_case(k) for k in range(30)]
     out["stale"] = stale_cases()
     out["configs"] = [config_case(export, k) for k in range(8)]
+    out["chains"] = [chain_case(export) for _ in range(40)]
     out["ups"] = [up_case() for _ in range(250)]
     out["downs"] = [down_case() for _ in range(80)]
     return out

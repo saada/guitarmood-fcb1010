@@ -30,6 +30,15 @@ struct StaleCase { stale: Vec<str>, says: Option<str> }
 struct ConfigCase { input: pedal.RigdInput, rigs: std.json.Value, config: str }
 
 @derive(std.Json)
+struct MadePlugin { kind: str, label: str, uri: str }
+
+@derive(std.Json)
+struct MadeTrack { name: str, plugins: Vec<MadePlugin> }
+
+@derive(std.Json)
+struct ChainCase { tracks: Vec<MadeTrack>, front: Vec<str>, split: Vec<Vec<Vec<str>>> }
+
+@derive(std.Json)
 struct UpCase { facts: pedal.UpFacts, steps: Vec<str> }
 
 @derive(std.Json)
@@ -46,6 +55,7 @@ struct Golden {
     states: Vec<StateCase>
     stale: Vec<StaleCase>
     configs: Vec<ConfigCase>
+    chains: Vec<ChainCase>
     ups: Vec<UpCase>
     downs: Vec<DownCase>
 }
@@ -112,6 +122,28 @@ priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally, mut same_stre
     if packed == c.packed { same_stream += 1 }
 }
 
+priv fn labels(slots: Vec<pedal.Json>) -> Vec<str> { [s.at("label").as_text() for s in slots] }
+
+priv fn run_chain(c: ChainCase, i: u64, mut t: pedal.golden.Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let root = pedal.xml("session")
+    for made in c.tracks {
+        let plugins = pedal.xml("plugins")
+        for p in made.plugins {
+            let x = pedal.with(pedal.xml("plugin"), "type", p.kind)
+            x.kids = [pedal.leaf("filename", p.uri), pedal.leaf("label", p.label), pedal.leaf("activated", "1")]
+            plugins.kids.push(move x)
+        }
+        let track = pedal.with(pedal.xml("track"), "name", made.name)
+        track.kids.push(move plugins)
+        root.kids.push(move track)
+    }
+    for k in 0..c.tracks.len() {
+        let got = pedal.chain_of(root, c.tracks[k].name)
+        if k == 0 { pedal.golden.check(mut t, labels(got.front) == c.front, "chain $i: front")? }
+        pedal.golden.check(mut t, labels(got.pre) == c.split[k][0] && labels(got.post) == c.split[k][1], "chain $i: ${c.tracks[k].name}")?
+    }
+}
+
 /// The first step where two plans part.
 priv fn first_step(got: Vec<str>, want: Vec<str>) -> str {
     for i in 0..std.num.min(got.len(), want.len()) { if got[i] != want[i] { return "'${got[i]}' not '${want[i]}'" } }
@@ -148,6 +180,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let want = golden.configs[i].config.clone()
         pedal.golden.check(mut t, got == want, "config $i: ${pedal.golden_session.first_difference(got, want)}")?
     }
+    for i in 0..golden.chains.len() { run_chain(golden.chains[i], i, mut t)? }
     for i in 0..golden.ups.len() {
         let got = pedal.up_plan(golden.ups[i].facts)
         pedal.golden.check(mut t, got == golden.ups[i].steps, "up $i: ${first_step(got, golden.ups[i].steps)}")?

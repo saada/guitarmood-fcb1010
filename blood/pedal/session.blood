@@ -67,12 +67,12 @@ struct Attr { name: str, value: str }
 /// An element with either text or children.
 struct Xml { tag: str, attrs: Vec<Attr> = [], text: str = "", kids: Vec<Xml> = [] }
 
-priv fn xml(tag: str) -> Xml { Xml { tag: tag.clone() } }
+fn xml(tag: str) -> Xml { Xml { tag: tag.clone() } }
 
-priv fn leaf(tag: str, text: str) -> Xml { Xml { tag: tag.clone(), text: text.clone() } }
+fn leaf(tag: str, text: str) -> Xml { Xml { tag: tag.clone(), text: text.clone() } }
 
 /// `x` with one more attribute.
-priv fn with(move x: Xml, name: str, value: str) -> Xml {
+fn with(move x: Xml, name: str, value: str) -> Xml {
     x.attrs.push(Attr { name: name.clone(), value: value.clone() })
     x
 }

@@ -95,7 +95,7 @@ priv fn slot(p: Xml) -> Json {
 /// A track's plugins where rigd runs them: once for every instance, before its TONE3000, and after it.
 struct Chain { front: Vec<Json> = [], pre: Vec<Json> = [], post: Vec<Json> = [] }
 
-priv fn chain_of(root: Xml, track: str) -> Chain {
+fn chain_of(root: Xml, track: str) -> Chain {
     let out = Chain {}
     let after = false
     for t in root.below("track") {
