@@ -211,7 +211,11 @@ def files():
     rig.start()
 
     print("== the same Section by Python and by Blood")
-    clean = lambda d: follows(wav(next(d.glob("*DI*")))[1][:, 0], guitar) == (True, "")  # noqa: E731
+
+    def clean(d):
+        x = np.flatnonzero(np.abs(wav(next(d.glob("*Record_Print*")))[1]).max(1))
+        return follows(wav(next(d.glob("*DI*")))[1][:, 0], guitar) == (True, "") and x[-1] - x[0] >= (END - CUE) * RATE - 2  # the player's own block too
+
     for _ in range(5):  # until the server skipped no block, or the songs can't be compared
         a = by_python()
         if clean(a):
