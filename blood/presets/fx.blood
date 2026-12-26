@@ -421,3 +421,60 @@ pub fn describe(j: Json, s: u64) -> str {
     if j.truthy(s, "reverb.on") { out.push("reverb ${amount_of(j, s, "reverb.db")} dB") }
     if out.is_empty() { "dry" } else { std.text.join(out, "; ") }
 }
+
+/// What a rigd that was already running plays (its state's "fx"), as the messages that lead there.
+pub fn adopted(j: Json, section: u64) -> Vec<Midi> {
+    let none: Vec<Midi> = []
+    let .Some(p) = j.get(section, "preset") else { return none }
+    if !j.is_num(p) { return none }
+    let delay = false
+    let modulation = false
+    if j.get(section, "params") is .Some(o) {
+        delay = j.truthy(o, "delay.on")
+        modulation = j.truthy(o, "mod.on")
+    }
+    let out: Vec<Midi> = [.Pc { ch: 0, a: j.n(p).f().to_i64() }]
+    for m in restore_messages(Lamps { lead: j.truthy(section, "lead"), delay, modulation }) { out.push(m) }
+    out
+}
+
+/// The toggles inside TONE3000 of a preset without `fx`: a controller for each job.
+@derive(Copy)
+pub struct Legacy { lead: i64, delay: i64, modulation: i64 }
+
+/// What the pedal needs to know of a preset: both scenes' lamps, whether LEAD brings a boost, or its old toggles.
+pub struct PedalPreset { pc: i64, scenes: Vec<Lamps>, boost: bool, legacy: Option<Legacy> }
+
+pub fn pedal_presets(mut j: Json, rigs: Vec<u64>, board: Board, delay_cc: i64) -> Vec<PedalPreset> {
+    let out: Vec<PedalPreset> = []
+    for r in rigs {
+        let pc = pc_of(j, r)
+        let left = chain_of(j, r, "left")
+        if j.get(r, "fx") is .Some(fx) {
+            let boost = false
+            let scene = j.text(r, "scene")
+            if !left.is_empty() && j.text(r, "instance") != "clean" && scene != "clean" && scene != "acoustic" {
+                let b = left[0]
+                boost = j.text(b, "role") == "boost" && j.text(b, "type") != "insert" && j.has(b, "enabled") && !j.truthy(b, "enabled")
+            }
+            out.push(PedalPreset { pc, scenes: switch_state(mut j, fx), boost, legacy: .None })
+            continue
+        }
+        let echo: Option<u64> = .None
+        let echo2: Option<u64> = .None
+        for b in left {
+            if j.text(b, "role") == "echo" { echo = .Some(b) }
+            if j.text(b, "role") == "echo2" { echo2 = .Some(b) }
+        }
+        let two = echo2.is_some()
+        let delay = if two { echo2 } else { echo }
+        let on = false
+        if delay is .Some(b) { on = !j.has(b, "enabled") || j.truthy(b, "enabled") }
+        let own = false
+        for s in board.songs { own = own || s.pc == pc && board.ccs(s.bank).contains(delay_cc) }
+        let lamps = Lamps { lead: false, delay: on, modulation: false }
+        let legacy = Legacy { lead: if two || !own { 26 } else { 22 }, delay: if two { 30 } else { 24 }, modulation: 31 }
+        out.push(PedalPreset { pc, scenes: [lamps, lamps], boost: false, legacy: .Some(legacy) })
+    }
+    out
+}

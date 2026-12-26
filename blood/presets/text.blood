@@ -146,5 +146,5 @@ priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 /// A number as tune writes it: at most six decimals, and no ".0".
 pub fn format_number(n: N) -> str {
     let f = round_to(n.f(), 6)
-    if f == f.trunc() { "${f.to_i64()}" } else { repr(f) }
+    if f == 0.0 { "0" } else if f == f.trunc() { std.text.fmt_f64_fixed(f, 0) } else { repr(f) }
 }

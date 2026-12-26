@@ -67,6 +67,15 @@ priv fn write_cint(mut out: Vec<u8>, v: i64) {
     push_le(mut out, m, n)
 }
 
+/// One compressed integer's bytes, and the integer some bytes begin with.
+pub fn cint_bytes(v: i64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    write_cint(mut out, v)
+    out
+}
+
+pub fn cint_of(b: [u8]) -> i64 fails { BadPreset } { read_cint(b, 0)?.value }
+
 priv fn push_le(mut out: Vec<u8>, v: u64, n: u64) {
     for k in 0..n { out.push(((v >> (8 * k)) & 255).to_u8()) }
 }
@@ -208,5 +217,71 @@ pub fn dump_preset(node: Node) -> Vec<u8> {
     push_le(mut out, header.len(), 4)
     push_all(mut out, header)
     write_tree(mut out, node)
+    out
+}
+
+/// A preset file as TONE3000 lists it.
+pub struct Listed { id: str, name: str }
+
+/// Reads only the header, where there is one. A file with no id or name goes by its own (`stem`).
+pub fn preset_header(b: [u8], stem: str) -> Listed fails { BadPreset } {
+    need(b, 0, 4)?
+    let head = Node.new("")
+    if b[0..4].eq(b"T3KH") {
+        need(b, 4, 4)?
+        let at: u64 = 8
+        head = read_tree(b, mut at)?
+        need(b, 8, le(b, 4, 4))?
+    } else { head = load_t3kb(b)? }
+    let id = head.text("id")
+    let name = head.text("name")
+    Listed { id: if id.is_empty() { stem.clone() } else { id }, name: if name.is_empty() { stem.clone() } else { name } }
+}
+
+/// JUCE's MemoryBlock base64: "<size>.<characters>", six bits a character, the lowest first.
+const B64: str = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+
+pub fn juce_b64encode(b: [u8]) -> str {
+    let alphabet = std.bytes.of_str(B64)
+    let out = std.bytes.of_str("${b.len()}.")
+    let bits: u32 = 0
+    let n: u32 = 0
+    for x in b {
+        bits |= x.to_u32() << n
+        n += 8
+        while n >= 6 {
+            out.push(alphabet[(bits & 63).to_u64()])
+            bits >>= 6
+            n -= 6
+        }
+    }
+    if n > 0 { out.push(alphabet[(bits & 63).to_u64()]) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The bytes back, cut or padded with zeros to the size it names. A character outside the alphabet counts as zero.
+pub fn juce_b64decode(s: str) -> Vec<u8> fails { std.Malformed, std.Overflow } {
+    let dot = s.find(".") catch { NotFound { .. } => s.len() }
+    let size = std.num.parse_u64(s[0..dot])?
+    let values = Vec.filled<u32>(256, 0)
+    let alphabet = std.bytes.of_str(B64)
+    for i in 0..64u64 { values[alphabet[i].to_u64()] = i.to_u32() }
+    let out: Vec<u8> = []
+    let bits: u32 = 0
+    let n: u32 = 0
+    let text = std.bytes.of_str(s)
+    for i in dot + 1..text.len() {
+        if out.len() >= size { break }
+        bits |= values[text[i].to_u64()] << n
+        n += 6
+        if n >= 8 {
+            out.push((bits & 255).to_u8())
+            bits >>= 8
+            n -= 8
+        }
+    }
+    // Python fills the last four characters up with zeros, so a part of a byte counts
+    if n > 0 && out.len() < size { out.push((bits & 255).to_u8()) }
+    while out.len() < size { out.push(0) }
     out
 }

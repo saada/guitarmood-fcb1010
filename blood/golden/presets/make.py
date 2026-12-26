@@ -6,6 +6,8 @@ answer today. FORMAT.md describes the files without Python.
 Trees, captures and sheets with mistakes are made up here; the presets are rigs/*.json and rigs/tone.csv as committed.
 Nothing here reads ~/.config/TONE3000, the catalog or its cache.
 """
+import contextlib
+import io
 import json
 import math
 import os
@@ -24,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 import fx  # noqa: E402
 import knobs  # noqa: E402
+import rig as layout  # noqa: E402
 import tone3000 as t3k  # noqa: E402
 
 
@@ -67,6 +70,17 @@ def bad(data):
         return True
 
 
+def headers(trees):
+    out = []
+    for n in trees[:14] + [t3k.Node("T").set("name", "only a name"), t3k.Node("T").set("id", "x")]:
+        for dump in (t3k.dump_t3kb, t3k.dump_preset):
+            class File:
+                stem = "the-file"
+                read_bytes = staticmethod(lambda: dump(n))
+            out.append([dump(n).hex(), *t3k.preset_header(File)])
+    return out
+
+
 def t3kb():
     rnd = random.Random(1)
     trees = [t3k.Node("Empty")] + [made_up(rnd, k % 4) for k in range(32)]
@@ -76,6 +90,13 @@ def t3kb():
     wide.children = [t3k.Node("C").set("i", k) for k in range(300)]
     trees.append(wide)
     cases = [{"tree": tree(n), "t3kb": t3k.dump_t3kb(n).hex(), "preset": t3k.dump_preset(n).hex()} for n in trees]
+    # a negative compressed int: only its own bytes, or a count or a size, which then reads as none
+    ints = [0, 1, -1, 127, 128, -128, 255, -255, 256, -256, 65535, -65536, 2**31, -(2**31), 2**40 + 3, -(2**55) - 1] + [rnd.randrange(-10**9, 10**9) for _ in range(40)]
+    neg = lambda v: t3k.write_cint(-v)  # noqa: E731
+    odd = [b"T3KBN\0" + neg(3) + neg(1), b"T3KBN\0" + neg(300) + t3k.write_cint(1) + b"K\0" + neg(2) + b"\0",
+           b"T3KBN\0" + t3k.write_cint(2) + b"a\0" + neg(5) + b"b\0" + t3k.write_var(("int", -7)) + b"\0"]
+    blobs = [b"", b"\0", b"abc", b"\xff" * 7] + [rnd.randbytes(k) for k in (1, 2, 3, 4, 5, 64, 1000)]
+    cut = [t3k.juce_b64encode(b"hello world")[:k] for k in range(3, 19)] + ["5.", "0.", "40.ab", "3.zz!z", "2.abcdefgh"]
     whole = t3k.dump_preset(t3k.Node("T").set("id", "a").set("x", 1.5).set("s", "hey"))
     broken = [whole[:k] for k in range(len(whole))] + [whole + b"\0", b"T3KX" + whole[4:]]
     assert all(bad(b) for b in broken)
@@ -84,7 +105,10 @@ def t3kb():
     nums += [rnd.uniform(-60, 60) for _ in range(300)] + [round(rnd.uniform(-60, 60), 4) + .00005 for _ in range(300)]
     nums += [rnd.uniform(1, 10) * 10.0 ** rnd.randrange(-12, 15) for _ in range(300)]
     write("t3kb", {"format": 1, "trees": cases, "broken": [b.hex() for b in broken],
-                   "floats": [[x.hex(), struct.pack(">d", x).hex(), repr(x), f"{x:g}"] + [repr(round(x, p)) for p in (0, 1, 2, 3, 4, 6)] for x in nums]})
+                   "cints": [[v, t3k.write_cint(v).hex()] for v in ints], "odd": [[b.hex(), tree(t3k.load_t3kb(b))] for b in odd],
+                   "base64": [[b.hex(), t3k.juce_b64encode(b)] for b in blobs], "decoded": [[c, t3k.juce_b64decode(c).hex()] for c in cut],
+                   "headers": headers(trees),
+                   "floats": [[x.hex(), struct.pack(">d", x).hex(), repr(x), f"{x:g}"] + [repr(round(x, p)) for p in (0, 1, 2, 3, 4, 6)] + [t3k.format_number(x)] for x in nums]})
 
 
 # ---------------------------------------------------------------- the sheet
@@ -104,6 +128,10 @@ def use(files, csv):
         (SCRATCH / f["name"]).write_text(f["text"])
     (SCRATCH / "tone.csv").write_bytes(csv.encode())
     t3k.RIGS, t3k.TONE_CSV = SCRATCH, SCRATCH / "tone.csv"
+
+
+def board():
+    return {"banks": [[b, [cc for _, cc, _ in layout.toggles(b)]] for b in range(10)], "songs": [[b, pc] for b, _, pc, _ in layout.SONGS], "delay_cc": layout.DELAY_CC}
 
 
 def pitches(params):
@@ -138,6 +166,9 @@ def sheet_case(name, sets, k, csv, base, edits=(), full=False, turns=(), reach=(
         dumped = json.dumps(r)
         params = t3k.preset_params(r)
         out["rigs"].append([keep(dumped), keep(json.dumps(t3k.tone_settings(r))), crc(json.dumps(params)), pitches(params), keep(json.dumps(knobs.knobs(r)))])
+    if full:
+        out["pedal"] = [[pc, [[s["delay"], s["mod"]] for s in p["scenes"]], p.get("boost", False), list(p.get("legacy", {}).values())]
+                        for pc, p in fx.pedal_presets(rigs).items()]
     if reach:
         out["reach"] = [[q, "|".join(t3k.affected(q, sheet))] for q in reach]
     if turns:
@@ -228,7 +259,32 @@ def sheet():
         "wet": "preset,tags,amb_mix,verb_db\n02-verb,,1,3\n", "no block": "preset,tags,r_amp_db,echo_ms,lead_db\n04-pair,,1,300,2\n",
     }
     cases += [sheet_case(f"mistakes: {k}", sets, 1, v, base) for k, v in bad.items()]
-    write("sheet", {"format": 1, "tone_csv": base, "file_sets": sets, "sheets": cases})
+    tunes = []
+    words = list(t3k.read_vocab()[0])
+    asks = [(0, None, rnd.choice(["*", *tags, *stems, "3"]), w, rnd.choice([1, 1, 2, -1])) for w in words]
+    asks += [(1, blank, rnd.choice(["*", "@one", "@two", *mstems]), w, rnd.choice([1, 1, 3, -2])) for w in words for _ in range(3)]
+    asks += [(1, blank, *a, 1) for a in (("@none", words[0]), ("nobody", words[0]), ("*", "it's odd"), ("*", words[0].upper().replace("-", "_")), ("5", words[-1]))]
+    nowhere = blank.replace("@two,\n", "").replace("04-pair,\n", "")
+    asks += [(1, nowhere, t, rnd.choice(words), 1) for t in ("@two", "04-pair", "04-pair", "@two", "00-heavy")]
+    for k, csv, target, word, times in asks:
+        use(sets[k], csv or base)
+        row = {"files": k, "target": target, "word": word, "times": times} | ({"csv": csv} if csv else {})
+        try:
+            key, cells, names, notes = t3k.tune_cells(target, word, times)
+            row |= {"key": key, "cells": cells, "names": names, "notes": notes}
+            with contextlib.redirect_stdout(io.StringIO()):
+                t3k.tune(target, word, times)
+            row["after"] = crc(t3k.TONE_CSV.read_text())
+        except (t3k.TuneError, SystemExit) as e:
+            row["refused"] = str(e)
+        tunes.append(row)
+    vocabs = ["", "word,moves,why\nup,out_db +1; eq_250 -.5,louder\n\n#x,y,z\nup,nope 3,\nodd,out_db; mid x,why\n,,\nshort\n"]
+    said = []
+    for v in vocabs:
+        (SCRATCH / "vocab.csv").write_text(v)
+        got, errs = t3k.read_vocab(SCRATCH / "vocab.csv")
+        said.append([v, [[w, [list(m) for m in moves], why] for w, (moves, why) in got.items()], errs])
+    write("sheet", {"board": board(), "vocab_csv": t3k.VOCAB_CSV.read_text(), "tunes": tunes, "vocabs": said, "format": 1, "tone_csv": base, "file_sets": sets, "sheets": cases})
 
 
 # ---------------------------------------------------------------- fx
@@ -310,9 +366,14 @@ def wav(rnd, rate, chans, bits, n, fmt=1):
 
 def build():
     rnd = random.Random(4)
-    t3k.DAW_TAILS = False  # the move of long tails out of the preset isn't ported; no preset in rigs/ has one
     data = {(1, 2): b"made-up capture", (3, 4): wav(rnd, 48000, 1, 24, 600), (3, 5): wav(rnd, 44100, 2, 16, 900), (5, 6): wav(rnd, 48000, 1, 16, 6000),
-            (5, 7): wav(rnd, 96000, 1, 32, 3000, 3), (5, 8): wav(rnd, 48000, 1, 24, 601), (5, 9): wav(rnd, 48000, 1, 32, 500)}
+            (5, 7): wav(rnd, 96000, 1, 32, 3000, 3), (5, 8): wav(rnd, 48000, 1, 24, 601), (5, 9): wav(rnd, 48000, 1, 32, 500), (5, 10): wav(rnd, 12000, 1, 16, 13200)}
+    use([], "preset\n")
+    files = {"Made A2.x.nam": b'{"metadata": {"architecture": "no"}, "architecture": "SlimmableContainer"}', "a1.nam": b'{"architecture": "WaveNet"}',
+             "cab [57].wav": wav(rnd, 48000, 1, 24, 400), "cab44.wav": wav(rnd, 44100, 1, 24, 400)}
+    for name, blob in files.items():
+        (SCRATCH / name).write_bytes(blob)
+    t3k.local_path = lambda spec: SCRATCH / spec["file"].removeprefix("~/")
     tones = {}
     for (tone, model) in data:
         rec = tones.setdefault(tone, {"id": tone, "title": f"Made tone {tone} – “é”", "gear": "amp", "images": [], "license": None, "is_public": True, "gain": 0.5, "models": []})
@@ -334,6 +395,7 @@ def build():
     pool = [nam, nam | {"slim": 0, "out_db": 3.5, "in_db": -30}, nam | {"eq": [1, -2.5, 0, 0, 0, 3], "eq_pre": True}, nam | {"tight_db": -3, "eq": [-23, 0, 0, 0, 0, 0]},
             *[{"role": "cab", "type": "ir", "tone_id": t, "model_id": m} | x for t, m in list(data)[1:] for x in ({}, {"trim_seconds": 0.008}, {"mix": 0.5, "out_db": -1})],
             {"role": "ambience", "type": "ir", "tone_id": 5, "model_id": 6, "trim_seconds": 9.0},
+            *[{"role": "cab" if "cab" in f else "amp", "type": "nam" if ".nam" in f else "ir", "file": "~/" + f} | x for f in files for x in ({}, {"label": "My own", "out_db": 1})],
             *[{"role": "echo", "type": "echo", "delay_ms": ms, "feedback": fb, "cutoff_hz": hz, "enabled": ms > 90} | x for ms, fb, hz in ((60, 0.5, 3500.0), (95, 0.33, 2800), (5, 0.0, 6100.5))
               for x in ({}, {"reverb": rev}, {"wet_db": -7.5, "out_db": 2}, {"label": "Größe", "mix": 0.4}, {"reverb": rev | {"model_id": 7, "trim_seconds": 0.02}})],
             {"role": "echo", "type": "echo", "reverb": rev, "mix": 0.35}, ins, ins]
@@ -344,11 +406,30 @@ def build():
         if rnd.random() < .5:
             r |= {"split_after": rnd.randrange(1, len(r["left"]) + 1), "right": [rnd.choice(pool) for _ in range(rnd.randrange(1, 4))]}
         rigs.append(r)
+    # long echoes and rooms at a chain's end, which move out of the preset unless a footswitch works them
+    room = {"role": "ambience", "type": "ir", "tone_id": 5, "model_id": 10, "mix": 0.2}
+    long = {"role": "echo", "type": "echo", "delay_ms": 375, "feedback": 0.4, "mix": 0.3}
+    cab = {"role": "cab", "type": "ir", "tone_id": 3, "model_id": 4}
+    enders = [room, room, room | {"label": "Hall"}, room | {"mix": 0.3}, long, long | {"delay_ms": 300, "feedback": 0.6}, long | {"enabled": False}, room | {"out_db": 1}, ins, cab, nam, room | {"trim_seconds": 0.5}]
+    for k in range(40):
+        r = {"name": f"Tail {k}", "pc": rnd.choice([0, 1, 5, 9, 20, 30, 34, 90]), "_file": f"tail-{k}.json", "left": [ins, nam, nam, cab] + rnd.choices(enders, k=rnd.randrange(1, 4))}
+        if k % 2:
+            same = rnd.random() < .5
+            r |= {"split_after": rnd.randrange(1, 4), "right": [nam, cab] + (r["left"][4:] if same else rnd.choices(enders, k=rnd.randrange(1, 4)))}
+            r["params"] = rnd.choice([{}, {"chainPanLeft": 0.2}, {"spreadEnabled": 1.0}])
+        if k % 5 == 0:
+            r |= {"scene": rnd.choice(["heavy", "clean", "acoustic"]), "bank": rnd.choice([0, 1])}
+        rigs.append(r)
     out = []
 
     def case(made, **more):
         count[0] = 0
+        t3k.DAW_TAILS = len(out) % 9 != 8
+        more["tails"] = t3k.DAW_TAILS
         blob = t3k.dump_preset(t3k.build_preset(made)).hex()
+        count[0] = 0
+        more["stages"] = [[repr(s["mix"]), "|".join(s["labels"]), *[f"{len(x)} {zlib.crc32(struct.pack(f'<{len(x)}d', *x))}" for x in s["irs"]]]
+                          for s in t3k.build_preset_and_tails(made)[1]]
         out.append({"name": made["name"], **more, "preset": f"{len(blob)} {crc(blob)}"} | ({"bytes": blob} if len(blob) < 12000 else {}))
 
     for r in rigs:
@@ -365,10 +446,52 @@ def build():
             case(r, rig=raw, verb_csv=csv, resolved=json.dumps(r))
         except t3k.ToneError as e:
             case(r, rig=raw, verb_csv=csv, resolved=str(e))
-    write("build", {"format": 1, "captures": [{"tone": t, "model": m, "record": json.dumps(tones[t]), "data": d.hex()} for (t, m), d in data.items()], "builds": out})
+    write("build", {"format": 1, "board": board(), "files": [["~/" + k, v.hex()] for k, v in files.items()], "captures": [{"tone": t, "model": m, "record": json.dumps(tones[t]), "data": d.hex()} for (t, m), d in data.items()], "builds": out})
 
 
-PARTS = {"t3kb": t3kb, "sheet": sheet, "fx": fx_cases, "build": build}
+# ---------------------------------------------------------------- check
+def checks():
+    rnd = random.Random(5)
+    names = ["", " ", "Amp", "x" * 33, "é" * 32, "it's", None, 3]
+
+    def item():
+        out = {"kind": rnd.choice([*t3k.RECORD_KINDS, "Amp", None]), "name": rnd.choice(names), "detail": rnd.choice(["", "gain 7", "y" * 29, None]), "sure": rnd.choice([*t3k.RECORD_SURE, "sure", 1]), "more": 1, "also": 2}
+        return rnd.choice([{k: v for k, v in out.items() if rnd.random() < .8}, {"kind": "amp", "name": "Good", "sure": "reported"}, {"kind": "cab", "name": "Good", "detail": "4x12", "sure": "documented"}, 5])
+
+    def lane():
+        return {k: v for k, v in {"guitar": rnd.choice(["", "A guitar", None]), "chain": rnd.choice([[], "x", [item() for _ in range(3)], [item()]])}.items() if rnd.random() < .9}
+
+    made = [json.loads(f["text"]) for f in made_rigs()]
+    rigs = [dict(r) for r in made]
+    for _ in range(150):
+        r = json.loads(json.dumps(rnd.choice(made)))
+        for change in rnd.sample([
+                {"record": lane() | {"note": rnd.choice(["", "a note", 4])}}, {"record": lane() | {"note": "", "right": lane(), "odd": 1}}, {"record": lane() | {"right": 1}}, {"record": []},
+                {"scene": "loud"}, {"scene": "clean", "bank": "1"}, {"instance": "clean"}, {"instance": "other"}, {"split_after": 0}, {"right": [{"role": "cab", "type": "ir"}]},
+                {"chorus": {"rate_hz": 0.5, "mix": 2, "note": "x", "deep": 1}}, {"vibe": {"depth": "x", "rate_hz": 0.001, "mix": 1}}, {"params": {"nope": 1, "gateHold": 2, "also": 3}},
+                {"left": [{"role": "echo", "type": "echo"}, {"role": "amp", "type": "tube"}, {"type": None}, {}]}, {"left": [{"role": "x", "type": "insert"}] * 13},
+                {"left": [{"role": "boost", "type": "nam", "file": "~/packs/missing.nam"}, {"role": "drive", "type": "ir", "file": "~/packs/here.wav"}, {"role": "amp", "type": "nam", "tone_id": 4}]}], rnd.randrange(1, 4)):
+            r |= change
+        rigs.append(r)
+
+    class Path_:
+        def __init__(self, spec):
+            self.text = spec["file"]
+
+        def is_file(self):
+            return self.text.endswith("here.wav")
+
+        def __str__(self):
+            return "/home/me" + self.text[1:]
+
+    t3k.local_path = Path_
+    lines = [r["record"] for r in rigs if "record" in r and not t3k.validate_record(r["record"])]
+    lines += [{"guitar": "G", "chain": [{"kind": "amp", "name": "A", "detail": "d", "sure": "inferred"}], "right": {"guitar": "", "chain": [{"kind": "cab", "name": "B", "sure": "documented"}]}, "note": "Why"}]
+    seen = [None, {}, {"preset": None}, {"preset": 0}, {"preset": 7, "lead": True, "params": {"delay.on": True}}, {"preset": 3, "params": {"mod.on": True, "delay.on": False}}]
+    write("check", {"format": 1, "rigs": [[r, t3k.validate(r)] for r in rigs], "lines": [[r, t3k.record_line(r)] for r in lines], "adopted": [[s or {}, midi(fx.adopted(s))] for s in seen]})
+
+
+PARTS = {"t3kb": t3kb, "sheet": sheet, "fx": fx_cases, "build": build, "check": checks}
 
 if __name__ == "__main__":
     REAL = t3k.RIGS, t3k.TONE_CSV

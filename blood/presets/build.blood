@@ -1,10 +1,17 @@
 /// A preset's bytes from its resolved JSON: tone3000.py's `build_preset` and the IRs it renders, for a preset whose
-/// captures the caller already has. Not here: local `file` blocks, and `daw_tail_plan`, which moves long echo and
-/// ambience IRs out of the preset, so this builds what Python builds with T3K_DAW_TAILS=0.
+/// captures the caller already has. Long echo and ambience IRs that no footswitch works move out of the preset, to be
+/// played after TONE3000 (tails.blood).
 namespace presets
 
 /// A capture in hand: its tone's catalog record as JSON text, and the model file's bytes.
 pub struct Capture { tone: i64, model: i64, record: str, data: Vec<u8> }
+
+/// A local `file` block's file: its path as the preset writes it, and its bytes.
+pub struct LocalFile { path: str, data: Vec<u8> }
+
+/// Everything a build reads besides the preset. `tails` false keeps every IR in the preset (T3K_DAW_TAILS=0);
+/// `rigd_downshifts` leaves a downshift to rigd.
+pub struct Shop { captures: Vec<Capture>, files: Vec<LocalFile>, board: Board, tails: bool = true, rigd_downshifts: bool = false }
 
 pub struct NoBuild { why: str }
 
@@ -277,15 +284,29 @@ priv fn synth_tone(mut j: Json, model: i64, title: str, what: str) -> u64 {
 }
 
 /// One chain block from its JSON.
-priv fn build_block(mut j: Json, spec: u64, catalog: Vec<Capture>, id: str) -> Node fails { NoBuild } {
+priv fn build_block(mut j: Json, spec: u64, shop: Shop, id: str) -> Node fails { NoBuild } {
     let kind = j.text(spec, "type")
     let on = !j.has(spec, "enabled") || j.truthy(spec, "enabled")
     let mix = j.number(spec, "mix", .F(1.0)).f()
     if kind == "insert" { return plain_block("insert", true, 1.0, id) }
-    if j.truthy(spec, "file") { fail NoBuild { why: "a local file block isn't ported" } }
-    if kind == "echo" { return echo_block(mut j, spec, on, mix, catalog, id)? }
-    let .Some(c) = capture_of(j, spec, catalog) else { fail NoBuild { why: "a block's capture isn't in hand" } }
-    let data = catalog[c].data.clone()
+    if kind == "echo" { return echo_block(mut j, spec, on, mix, shop.captures, id)? }
+    let data: Vec<u8> = []
+    let tone: u64 = 0
+    let model: i64 = 0
+    if j.truthy(spec, "file") {
+        let path = j.text(spec, "file")
+        let at: Option<u64> = .None
+        for i in 0..shop.files.len() { if shop.files[i].path == path { at = .Some(i) } }
+        let .Some(f) = at else { fail NoBuild { why: "$path: local file missing" } }
+        data = shop.files[f].data.clone()
+        model = 2000000000 + (std.hash.crc32(data) % 100000000).to_i64()
+        tone = local_tone(mut j, spec, model, path, data)?
+    } else {
+        let .Some(c) = capture_of(j, spec, shop.captures) else { fail NoBuild { why: "a block's capture isn't in hand" } }
+        data = shop.captures[c].data.clone()
+        model = shop.captures[c].model
+        tone = j.parse(shop.captures[c].record) catch { _ => fail NoBuild { why: "a tone's record isn't JSON" } }
+    }
     if kind == "ir" && (j.truthy(spec, "trim_seconds") || !wav_loads(data)?) {
         let seconds = if j.truthy(spec, "trim_seconds") { j.number(spec, "trim_seconds", .F(60.0)).f() } else { 60.0 }
         if j.text(spec, "role") == "ambience" { seconds = std.f64.min(seconds, TAIL_MAX_S) }
@@ -302,12 +323,33 @@ priv fn build_block(mut j: Json, spec: u64, catalog: Vec<Capture>, id: str) -> N
         pre = true
     }
     let n = plain_block(kind, on, mix, id)
-    let tone = j.parse(catalog[c].record) catch { _ => fail NoBuild { why: "a tone's record isn't JSON" } }
-    load_block(mut n, mut j, tone, catalog[c].model, gains, pre, data)?
+    load_block(mut n, mut j, tone, model, gains, pre, data)?
     if kind == "nam" && j.has(spec, "slim") { n.set("slimSize", .Double(j.number(spec, "slim", .I(1)).f())) }
     if j.truthy(spec, "out_db") { n.set("outputGain", .Double(gain_of(j.number(spec, "out_db", .I(0)).f()))) }
     if j.truthy(spec, "in_db") { n.set("inputGain", .Double(gain_of(j.number(spec, "in_db", .I(0)).f()))) }
     n
+}
+
+/// A local file's made-up catalog record.
+priv fn local_tone(mut j: Json, spec: u64, model: i64, path: str, data: [u8]) -> u64 fails { NoBuild } {
+    let parts = path.split("/")
+    let file = parts[parts.len() - 1].clone()
+    let title = if j.truthy(spec, "label") { j.text(spec, "label") } else { stem_of(file) }
+    let t = synth_tone(mut j, model, title, "local file $file")
+    j.set_str(t, "gear", if j.has(spec, "role") { j.text(spec, "role") } else { "amp" })
+    j.set_num(t, "id", .I(900100000 + model % 100000))
+    j.set_str(t, "format", j.text(spec, "type"))
+    let none = j.null()
+    j.set(t, "license", none)
+    let user = j.obj()
+    j.set_str(user, "username", "local")
+    j.set(t, "user", user)
+    if j.text(spec, "type") == "nam" {
+        // an A2 file is a container; an A1 is the bare network
+        let kind = std.json.Cursor.new(data).str_or("architecture", "") catch { std.json.Bad { .. } => fail NoBuild { why: "$file isn't a NAM file" } }
+        j.set_num(j.kids(j.get(t, "models") ?? 0)[0], "architecture_version", .I(if kind == "SlimmableContainer" { 2 } else { 1 }))
+    }
+    t
 }
 
 /// An echo block's generated IR: the delay, a reverb, both, or the dry sound with its echoes.
@@ -362,17 +404,26 @@ pub fn preset_id(name: str) -> str {
     out
 }
 
-/// The preset as TONE3000 loads it. `new_id` names the nth block made; `rigd_downshifts` leaves a downshift to rigd.
-pub fn build_preset(mut j: Json, rig: u64, catalog: Vec<Capture>, rigd_downshifts: bool, new_id: u64 -> str) -> Node fails { NoBuild } {
+/// A preset, and the IRs that moved out of it.
+pub struct Built { root: Node, stages: Vec<Stage> }
+
+/// The preset as TONE3000 loads it. `new_id` names the nth block made.
+pub fn build_preset(mut j: Json, rig: u64, shop: Shop, new_id: u64 -> str) -> Built fails { NoBuild } {
     let made: u64 = 0
     let chains: Vec<Vec<Node>> = []
     for side in ["left", "right"] {
         let blocks: Vec<Node> = []
         for spec in chain_of(j, rig, side) {
-            blocks.push(build_block(mut j, spec, catalog, new_id(made))?)
+            blocks.push(build_block(mut j, spec, shop, new_id(made))?)
             made += 1
         }
         chains.push(blocks)
+    }
+    let plan = if shop.tails { tail_plan(mut j, rig, chains[0], chains[1], shop.board)? } else { TailPlan { moved: [], stages: [] } }
+    for m in plan.moved {
+        let side: u64 = if m.right { 1 } else { 0 }
+        chains[side][m.at] = plain_block("insert", true, 1.0, new_id(made))
+        made += 1
     }
     // TONE3000 numbers a chain's blocks without its empty slots, so one that something follows is a real block, off
     let pad = j.obj()
@@ -387,7 +438,7 @@ pub fn build_preset(mut j: Json, rig: u64, catalog: Vec<Capture>, rigd_downshift
         for i in 0..chains[c].len() { if chains[c][i].text("type") != "insert" { last = i } }
         for i in 0..last {
             if chains[c][i].text("type") != "insert" { continue }
-            chains[c][i] = build_block(mut j, pad, catalog, new_id(made))?
+            chains[c][i] = build_block(mut j, pad, shop, new_id(made))?
             made += 1
         }
     }
@@ -409,7 +460,7 @@ pub fn build_preset(mut j: Json, rig: u64, catalog: Vec<Capture>, rigd_downshift
     snap.children = [left, right]
     let params = Node.new("Params")
     let values = preset_params(mut j, rig)
-    let pitch = file_pitch(j, values, rigd_downshifts)
+    let pitch = file_pitch(j, values, shop.rigd_downshifts)
     let keys = j.keys(values)
     let vals = j.kids(values)
     for i in 0..keys.len() {
@@ -425,5 +476,5 @@ pub fn build_preset(mut j: Json, rig: u64, catalog: Vec<Capture>, rigd_downshift
     root.set("name", .Str(name.clone()))
     root.set("id", .Str(preset_id(name)))
     root.children = [snap, params]
-    root
+    Built { root, stages: plan.stages.clone() }
 }
