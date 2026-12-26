@@ -1,0 +1,55 @@
+/// Numbers too small to hear, taken as 0, as rigd does on its audio threads: a decaying tail otherwise gets slow. The two
+/// bits (0x8040: flush what comes out, and what goes in) are in the last word of the C library's floating-point state.
+namespace host.plugin
+
+/// For this thread. -> what `denormals_back` takes.
+pub fn denormals_off() -> u32 needs { std.Unsafe, C } {
+    let at = C.calloc(32, 1)
+    let _ = C.fegetenv(at)
+    let was = get32(at + 28)
+    put32(at + 28, was | 0x8040)
+    let _ = C.fesetenv(at)
+    C.free(at)
+    was
+}
+
+priv fn denormals_back(was: u32) needs { std.Unsafe, C } {
+    let at = C.calloc(32, 1)
+    let _ = C.fegetenv(at)
+    put32(at + 28, was)
+    let _ = C.fesetenv(at)
+    C.free(at)
+}
+
+/// Both states, kept, for a render that is the audio thread and the main one by turns.
+pub struct Mode { on: u64, off: u64 }
+
+pub fn Mode.new() -> Mode needs { std.Unsafe, C } {
+    let m = Mode { on: C.calloc(32, 1), off: C.calloc(32, 1) }
+    let _ = C.fegetenv(m.on)
+    let _ = C.fegetenv(m.off)
+    put32(m.off + 28, get32(m.off + 28) | 0x8040)
+    m
+}
+
+pub fn Mode.sound(m: Mode) needs { C } { let _ = C.fesetenv(m.off) }
+pub fn Mode.main(m: Mode) needs { C } { let _ = C.fesetenv(m.on) }
+pub fn Mode.close(m: Mode) needs { C } {
+    C.free(m.on)
+    C.free(m.off)
+}
+
+/// 64 echoes' feedback loops dying away for 20 s: the ns it took, and whether the last ones are exactly 0.
+priv fn dying(off: bool) -> str needs { std.Unsafe, C } {
+    let was = if off { denormals_off() } else { 0 }
+    let z: Vec<f32> = Vec.filled(64, 1.0)
+    let start = now_ns()
+    let sum: f32 = 0.0
+    for i in 0..960000u64 {
+        for k in 0..64u64 { z[k] = z[k] * 0.9995 + z[(k + 1) & 63] * 0.0001 }
+        if i % 480 == 0 { sum += z[0] }
+    }
+    let ns = now_ns() - start
+    if off { denormals_back(was) }
+    "${if off { "off" } else { "on" }}: ${ns / 1000000} ms, last ${std.f32.to_bits(z[0])}, sum ${std.f32.to_bits(sum)}\n"
+}

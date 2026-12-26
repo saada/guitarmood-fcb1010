@@ -1,0 +1,18 @@
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix urid: <http://lv2plug.in/ns/ext/urid#> .
+@prefix work: <http://lv2plug.in/ns/ext/worker#> .
+<urn:rigd:test:work> a lv2:Plugin ;
+    doap:name "Work" ;
+    doap:license <http://opensource.org/licenses/isc> ;
+    lv2:requiredFeature urid:map , work:schedule , state:loadDefaultState ;
+    lv2:extensionData work:interface , state:interface ;
+    state:state [ <urn:rigd:test:seed> 7 ] ;
+    lv2:port [ a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In" ] ,
+        [ a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] ,
+        [ a lv2:ControlPort , lv2:InputPort ; lv2:index 2 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+          lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 4.0 ; pset:value 2.5 ] ,
+        [ a lv2:ControlPort , lv2:InputPort ; lv2:index 3 ; lv2:symbol "keep" ; lv2:name "Keep" ;
+          lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ; pset:value 0.75 ] .

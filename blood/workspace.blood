@@ -13,6 +13,13 @@ Workspace {
         "remote/app",
         "dsp",
         "audio",
+        "host",
+        "host/check",
+        "host/plugin",
+        "quiet",
+        "quiet/cli",
+        "rigd",
+        "rigd/check",
     ]
     toolchain: "0.0.23"
 }

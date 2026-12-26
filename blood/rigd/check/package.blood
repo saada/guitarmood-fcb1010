@@ -1,0 +1,6 @@
+Package {
+    name: "rigd.check"
+    entry: "rigd.check.main"
+    deps: [Dep { name: "audio", allow_ffi: true }]
+    ffi: Ffi { symbols: ["jack_*", "rigd_*", "calloc"], linux: Link { libs: ["jack"] } }
+}

@@ -11,13 +11,13 @@ pub struct Port { priv opaque: u8 }
 @repr(C) @derive(Copy)
 pub struct Ring { priv opaque: u8 }
 
-priv const NO_START_SERVER: i32 = 1
-priv const INPUT: u64 = 1
-priv const OUTPUT: u64 = 2
+pub const NO_START_SERVER: i32 = 1
+pub const INPUT: u64 = 1
+pub const OUTPUT: u64 = 2
 
 /// One end of a ring writes, the other reads, each from one thread, and neither ever waits.
 /// It's `shareable` on that condition: every ring here has one thread at each end, for as long as it lives.
-shareable extern service Rings {
+pub shareable extern service Rings {
     fn create(bytes: u64) -> Option<std.ffi.MutPtr<Ring>> = "jack_ringbuffer_create"
     fn free(r: std.ffi.MutPtr<Ring>) = "jack_ringbuffer_free"
     fn mlock(r: std.ffi.MutPtr<Ring>) -> i32 = "jack_ringbuffer_mlock"
@@ -30,12 +30,12 @@ shareable extern service Rings {
 }
 
 /// What a callback may call.
-extern service Buffers {
+pub extern service Buffers {
     fn thread() -> i32 = "gettid"
     fn of(p: std.ffi.MutPtr<Port>, frames: u32) -> std.ffi.MutPtr<f32> = "jack_port_get_buffer"
 }
 
-extern service Jack {
+pub extern service Jack {
     fn open(name: std.ffi.CStr, options: i32, status: Option<std.ffi.MutPtr<i32>>) -> Option<std.ffi.MutPtr<Client>> = "jack_client_open"
     fn close(c: std.ffi.MutPtr<Client>) -> i32 = "jack_client_close"
     fn rate(c: std.ffi.MutPtr<Client>) -> u32 = "jack_get_sample_rate"
@@ -52,7 +52,7 @@ extern service Jack {
 }
 
 /// One word into `r`, unless it's full.
-priv fn say(r: std.ffi.MutPtr<Ring>, word: u64) needs { Rings } {
+pub fn say(r: std.ffi.MutPtr<Ring>, word: u64) needs { Rings } {
     if Rings.space(r) >= 8 {
         let w: [u64; 1] = [word]
         let _ = Rings.put_words(r, w, 8)
@@ -60,7 +60,7 @@ priv fn say(r: std.ffi.MutPtr<Ring>, word: u64) needs { Rings } {
 }
 
 /// The next word in `r`, if there is one.
-priv fn hear(r: std.ffi.MutPtr<Ring>) -> Option<u64> needs { Rings } {
+pub fn hear(r: std.ffi.MutPtr<Ring>) -> Option<u64> needs { Rings } {
     if Rings.waiting(r) < 8 { return .None }
     let w: [u64; 1] = [0]
     let _ = Rings.take_words(r, mut w, 8)
@@ -68,7 +68,7 @@ priv fn hear(r: std.ffi.MutPtr<Ring>) -> Option<u64> needs { Rings } {
 }
 
 /// The callbacks' addresses, for libjack.
-extern service Callbacks {
+pub extern service Callbacks {
     @c_symbol("audio_bus_process")
     fn bus() -> std.ffi.CFn<fn(u32, mut Bus) -> i32>
     @c_symbol("audio_thread_ready")
