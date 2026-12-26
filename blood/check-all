@@ -20,6 +20,8 @@ rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
 rigapp|rigapp.golden_app.main|golden/rigapp
 rigapp|rigapp.golden_match.main|golden/rigapp/match.json
 rigapp|rigapp.golden_work.main|golden/rigapp/work.json
+rigapp|rigapp.golden_tone.main|golden/rigapp/tone.json
+rigapp|rigapp.golden_loops.main|golden/rigapp/loops.json
 rigapp|rigapp.golden_guitar.main|golden/rigapp/guitar.json
 rigapp|rigapp.golden_peek.main|golden/applogic/view.json golden/applogic/presets.json golden/rigapp/peek.json
 learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json @

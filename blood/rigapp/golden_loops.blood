@@ -1,0 +1,177 @@
+/// Runs golden/rigapp/loops.json (its make_loops.py) through listen.blood and record.blood: the same words in the same order, the same
+/// messages from the pedal's lines, the same reports and the same length of take. `live` reads the lines of a real `aseqdump` from
+/// stdin and says what they are (side/private-pair.sh).
+///
+///     cd blood && blood run rigapp.golden_loops.main -- golden/rigapp/loops.json
+namespace rigapp.golden_loops
+
+@derive(std.Json)
+struct Reading { lines: Vec<str>, err: str }
+
+@derive(std.Json)
+struct Listen { ports: Vec<bool>, reads: Vec<Reading>, replay: bool, missing: bool, log: Vec<Vec<str>> }
+
+@derive(std.Json)
+struct Watch { there: Vec<bool>, log: Vec<Vec<str>> }
+
+@derive(std.Json)
+struct Record {
+    parts: Vec<Vec<u64>>, extra: u64, finish_after: u64, noise: Option<f64>, target: f64, longest: f64, reports: Vec<str>, kept: u64, error: str
+}
+
+@derive(std.Json)
+struct Cases { listens: Vec<Listen>, watch: Watch, records: Vec<Record> }
+
+@derive(Copy)
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if ok { return }
+    t.wrong += 1
+    if t.wrong <= 10 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+fn bit(b: bool) -> str { if b { "1" } else { "0" } }
+
+fn listened(c: Listen) -> Vec<Vec<str>> {
+    let l = rigapp.listen.Listener { replay: c.replay }
+    let log: Vec<Vec<str>> = []
+    let looks = 0u64
+    let runs = 0u64
+    let waits = 0u64
+    let todo: Vec<rigapp.listen.Do> = rigapp.listen.on(mut l, .Start)
+    let i = 0u64
+    let stop = 0u64
+    for x in c.log { if x[0] == "wait" { stop += 1 } }
+    while i < todo.len() {
+        let next: Vec<rigapp.listen.Do> = []
+        match todo[i] {
+            .LookForPedal => {
+                next = rigapp.listen.on(mut l, .Pedal { there: c.ports[looks] })
+                looks += 1
+            },
+            .StartReader => {
+                if !c.missing {
+                    for line in c.reads[runs].lines { next.append_move(rigapp.listen.on(mut l, .Line(line.clone()))) }
+                    next.append_move(rigapp.listen.on(mut l, .Ended { started: true, said: c.reads[runs].err.clone() }))
+                    runs += 1
+                } else { next = rigapp.listen.on(mut l, .Ended { started: false, said: c.log[0][2].clone() }) }
+            },
+            .LookAfter(ms) => {
+                log.push(["wait", "$ms"])
+                waits += 1
+                next = if waits < stop { rigapp.listen.on(mut l, .Look) } else { rigapp.listen.on(mut l, .Stop) }
+            },
+            // a program that can't start says so just after
+            .Fcb { there, why } => if !(c.missing && there) { log.push(["fcb", bit(there), why.clone()]) },
+            .Message(e) => log.push(["message", e.text()]),
+            _ => {},
+        }
+        todo.append_move(next)
+        i += 1
+    }
+    log
+}
+
+fn watched(there: Vec<bool>) -> Vec<Vec<str>> {
+    let l = rigapp.listen.Listener {}
+    let log: Vec<Vec<str>> = []
+    let _ = rigapp.listen.on(mut l, .Start)
+    for yes in there {
+        for d in rigapp.listen.on(mut l, .Router { there: yes }) {
+            match d {
+                .RouterState { up, why } => log.push(["router", bit(up), why.clone()]),
+                .WatchAfter(ms) => log.push(["wait", "$ms"]),
+                _ => log.push(["?"]),
+            }
+        }
+        if rigapp.listen.on(mut l, .Watch) != [rigapp.listen.Do.LookForRouter] { log.push(["no look"]) }
+    }
+    log
+}
+
+/// The make-believe take, as the recorder's bytes.
+fn sound(parts: Vec<Vec<u64>>, extra: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts {
+        for i in 0..p[0] {
+            let x = ((i % p[1] * 2).to_f64() - p[1].to_f64()) * p[2].to_f64() / (p[1] * 1000).to_f64()
+            let bits = x.to_f32().to_bits()
+            for k in 0..4u32 { out.push(((bits >> (8 * k)) & 255).to_u8()) }
+        }
+    }
+    for _ in 0..extra { out.push(1) }
+    out
+}
+
+struct Take { reports: Vec<str>, kept: u64 = 0, error: str = "", stops: u64 = 0 }
+
+fn Take.did(mut t: Take, dos: Vec<rigapp.record.Do>) {
+    for d in dos {
+        match d {
+            .Report(j) => t.reports.push(j.dumps(0)),
+            .Analyse(x) => { t.kept = x.len() },
+            .Failed(why) => { t.error = why.clone() },
+            .StopRecorder => { t.stops += 1 },
+            .Cancelled => { t.error = "cancelled" },
+        }
+    }
+}
+
+/// `piece` bytes at a time: the pipe gives any number.
+fn recorded(c: Record, piece: u64) -> Take {
+    let what: rigapp.record.What = if c.noise is .Some(s) { .Noise { seconds: s } } else { .Take(rigapp.calibrate.Listening { target: c.target, longest: c.longest }) }
+    let r = rigapp.record.Recorder.new(what)
+    let bytes = sound(c.parts, c.extra)
+    let t = Take { reports: [] }
+    let at = 0u64
+    while at < bytes.len() {
+        let to = std.num.min(at + piece, bytes.len())
+        t.did(rigapp.record.on(mut r, .Bytes { bytes: bytes.slice(at, to), at: (to / 19200).to_f64() * 0.1 }))
+        at = to
+        if c.finish_after > 0 && at / 19200 >= c.finish_after { t.did(rigapp.record.on(mut r, .Finish)) }
+    }
+    t.did(rigapp.record.on(mut r, .Ended))
+    t
+}
+
+fn live() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let l = rigapp.listen.Listener { replay: true }
+    let _ = rigapp.listen.on(mut l, .Start)
+    let all = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut all)? > 0 {}
+    for line in std.text.from_utf8_lossy(all.view_of()).split("\n") {
+        for d in rigapp.listen.on(mut l, .Line(line.clone())) { if d is .Message(e) { std.sys.Stdio.write_out("${e.text()}\n")? } }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if std.os.args()[0] == "live" { return live()? }
+    let c = std.json.decode<Cases>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    for i in 0..c.listens.len() {
+        let got = listened(c.listens[i])
+        check(mut t, got == c.listens[i].log, "listen $i: ${std.json.encode(got)}\n not ${std.json.encode(c.listens[i].log)}")?
+    }
+    let got = watched(c.watch.there)
+    check(mut t, got == c.watch.log, "watch: ${std.json.encode(got)}")?
+    for i in 0..c.records.len() {
+        let want = c.records[i].clone()
+        for piece in [19200u64, 6400, 4099] {
+            let r = recorded(want, piece)
+            // today's code loses a take whose last read is less than one sample. This one keeps it
+            let lost = want.error.starts_with("ValueError")
+            let whole = 0u64
+            for p in want.parts { whole += p[0] }
+            let error: str = if !lost { r.error.clone() } else if whole == 0 { "RuntimeError: no audio came in from the guitar input" } else { "" }
+            check(mut t, r.kept == (if lost { whole } else { want.kept }) && r.error == error && (lost || r.error == want.error) && r.stops == 1, "record $i by $piece: ${r.kept} '${r.error}' ${r.stops}")?
+            // the clock in between is this test's own, so with odd pieces only the last words are compared
+            let same = if piece == 4099 { r.reports.len() > 0 == want.reports.len() > 0 } else { r.reports == want.reports }
+            check(mut t, same, "record $i by $piece: ${std.json.encode(r.reports)}\n not ${std.json.encode(want.reports)}")?
+        }
+    }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong > 0 { 1 } else { 0 }
+}

@@ -264,6 +264,11 @@ priv fn named(col: str) -> Named {
 priv fn g(x: f64) -> str { applogic.num.general(x) }
 priv fn signed(x: f64) -> str { if std.f64.copysign(1.0, x) < 0.0 { g(x) } else { "+${g(x)}" } }
 
+/// A column's name on the screen, and on a word's button.
+pub fn label(col: str) -> str { named(col).name }
+
+pub fn short(col: str) -> str { named(col).short }
+
 /// A column's value. A dual rig whose sides differ has two, and none is a setting this sound lacks.
 pub fn say_value(col: str, values: Vec<Option<f64>>) -> str { std.text.join([say_one(named(col).unit, v) for v in values], "/") }
 
