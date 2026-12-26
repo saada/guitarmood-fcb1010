@@ -16,7 +16,7 @@ pedal|pedal.golden.main|pedal/golden/cases.json
 pedal|pedal.golden_files.main|pedal/golden/files.json @
 pedal|pedal.golden_session.main|pedal/golden/session.json
 pedal|pedal.golden_rig.main|pedal/golden/rig.json @
-learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json @
+learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json golden/learning/bridges.json golden/learning/doctor.json golden/learning/notes_screen.json golden/learning/player.json @
 presets|presets.golden.main|golden/presets/build.json golden/presets/fx.json golden/presets/sheet.json golden/presets/check.json golden/presets/t3kb.json
 host|host.check.main|host/golden/cases.json
 router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
@@ -32,6 +32,7 @@ ELSEWHERE="
 rigfx|its samples against rigd's Rust: experiments/d126/parity.py and d130/reverb.py, a minute each, with cargo builds
 dsp|its samples against rigd's Rust: dsp/parity, with a cargo build
 audio|a graph of its own: audio/check.sh
+learning|its player with mpv itself: golden/learning/check_play.py, and learning/play/check.sh on a graph of its own
 screens|pictures: tools/compare in its own folder
 app|the rig it makes against Python's, needs numpy: golden/app/end_to_end.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh

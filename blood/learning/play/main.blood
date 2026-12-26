@@ -48,6 +48,12 @@ fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sy
 
 fn steps(mut m: learning.mpv.Mpv, all: Vec<Step>) -> str needs { std.sys.Net, std.sys.Clock } fails { learning.mpv.NoPlayer } {
     let out = ""
+    // a busy machine takes a while to open the files: the steps count from when it plays
+    let tries: u64 = 0
+    while !all.is_empty() && tries < 250 && m.position().is_none() {
+        std.time.sleep(std.time.millis(20))
+        tries += 1
+    }
     for s in all {
         std.time.sleep(std.time.millis(s.wait_ms))
         let took = true

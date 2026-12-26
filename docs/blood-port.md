@@ -349,6 +349,8 @@ LEARN's live mode and its note highway can't hear the guitar. Scoring after a pa
   instead of the system's own words.
 - A JSON file with `NaN` or `Infinity` in it is refused.
 - When rigd's ears go away, live mode says why and tries again each second. The Python stays silent.
+- With Qtractor as the host, live mode says "live scoring needs rigd".
+- Correcting a tab note that's gone says so. The Python shows the note's id.
 
 Step 7 can run beside 3 to 6, because it touches other files. Step 9 keeps QML first because that removes Python without
 redrawing 72 files, and because it leaves time for Blood's `ui` to grow. The C++ in between is small and temporary.

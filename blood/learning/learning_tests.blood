@@ -79,3 +79,11 @@ test "with Qtractor as the host, live mode says it needs rigd and starts once ri
     let gone = learning.live_screen.on(mut s, .Host { rigd: false }, 3.0)
     assert gone.len() == 1 && gone[0] is .Unlisten && s.problem().is_some()
 }
+
+test "a pitch that runs off its string goes to the nearest fret, the higher string on a tie" {
+    let s = learning.notes_screen.State.new()
+    let x = tabs.TabNote { id: "1.000:70", t: 1.0, d: 0.25, midi: 70, amp: 0.5, string: 4, fret: 20, tech: "", techs: [], edited: false, added: false }
+    let _ = learning.notes_screen.on(mut s, .Loaded(learning.notes_screen.View { song: "a", to: 9.0, notes: .Some([x]), stem: true, transcribed: true }))
+    let out = learning.notes_screen.on(mut s, .MovePitch { id: "1.000:70", by: 7 })
+    assert out.len() == 1 && out[0] is .Correct { title, .. } && title == "Tab · : 4/20 → string 2 fret 18"
+}
