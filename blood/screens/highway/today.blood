@@ -1,0 +1,352 @@
+/// HighwayView.qml in Blood: the same rows, lanes and gems.
+namespace screens.highway
+
+fn span(lo: i64, hi: i64) -> str { if lo == hi { "$lo" } else { "$lo–$hi" } }
+fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
+
+/// The hand's box now and the one it moves to, by index; -1 for none.
+fn hands(s: State, r: drawing.Room) -> (i64, i64) {
+    let k: i64 = -1
+    for i in 0..s.view.hands.len() { if s.view.hands[i].t0 <= s.now + 0.05 { k = i.to_i64() } else { break } }
+    let here = if k >= 0 && s.now <= s.view.hands[k.to_u64()].t1 + 0.6 { k } else { -1 }
+    let n = (k + 1).to_u64()
+    if n >= s.view.hands.len() { return (here, -1) }
+    let b = s.view.hands[n]
+    if b.t0 - s.now > r.ahead { return (here, -1) }
+    if here >= 0 {
+        let a = s.view.hands[here.to_u64()]
+        if (b.lo - a.lo).abs() < 2 && (b.hi - a.hi).abs() < 3 { return (here, -1) }
+    }
+    (here, n.to_i64())
+}
+
+fn beats_until(s: State, t: f64) -> i64 {
+    let n: i64 = 0
+    for b in s.view.beats { if b > s.now + 0.0001 && b < t - 0.02 { n += 1 } }
+    for b in s.view.bars { if b.t > s.now + 0.0001 && b.t < t - 0.02 { n += 1 } }
+    n + 1
+}
+
+fn said(s: State) -> (str, drawing.Rgba) {
+    if s.seen == 0 { return ("", drawing.rgb(0)) }
+    let e = s.played[s.seen - 1]
+    let g = s.view.gems[e.gem]
+    let ms = whole(e.dt.abs())
+    let words = match e.mark { .Hit => "Hit", .Early => "Early $ms ms", .Late => "Late $ms ms", .Wrong => "Wrong note, wanted ${g.f}",
+        .Miss => "Missed ${g.f} on ${s.view.names[(g.s - 1).to_u64()]}", .Open => "" }
+    (words, e.mark.word_color())
+}
+
+priv fn rows(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, here: i64, coming: i64) {
+    let u = look.ui
+    let c = look.c
+    let gap = if s.wide() >= u.dp(720.0) { u.gap_l } else { u.gap_s }
+    let acc_w = drawing.round(u.stage * 3.2)
+    let acc_x = s.wide() - acc_w
+    let run_x = acc_x - gap - drawing.round(u.stage * 2.7)
+    let room = (run_x - 2.0 * gap) / 2.0
+    let pip = std.f64.max(5.0, u.dp(8.0))
+    // where the hand goes
+    let hand = if coming >= 0 {
+        let b = s.view.hands[coming.to_u64()]
+        if here >= 0 { "${span(s.view.hands[here.to_u64()].lo, s.view.hands[here.to_u64()].hi)} → ${span(b.lo, b.hi)}" } else { "→ ${span(b.lo, b.hi)}" }
+    } else if here >= 0 { "Frets ${span(s.view.hands[here.to_u64()].lo, s.view.hands[here.to_u64()].hi)}" } else { "—" }
+    let hand_h = r.hud_h - pip
+    let px = drawing.fit_px(kit.chars(hand), room, hand_h, drawing.round(u.stage * 0.8), u.label, kit.ADVANCE, kit.LINE)
+    kit.text(mut v, hand, kit.at(0.0, 0.0, room, hand_h), kit.Ink { px: px, color: if coming >= 0 { c.yellow } else { c.bright }, bold: true })
+    if coming >= 0 {
+        for i in 0..std.num.min(8, beats_until(s, s.view.hands[coming.to_u64()].t0)) {
+            let w = std.f64.max(12.0, u.dp(22.0))
+            kit.fill(mut v, kit.at(i.to_f64() * (w + u.gap_xs), hand_h, w, pip), c.yellow, pip / 2.0)
+        }
+    }
+    // the last note, in words
+    let (words, hue) = said(s)
+    if words != "" {
+        let px = drawing.fit_px(kit.chars(words), room, r.hud_h, u.stage, u.label, kit.ADVANCE, kit.LINE)
+        kit.text(mut v, words, kit.at(room + gap, 0.0, room, r.hud_h), kit.Ink { px: px, color: hue, bold: true })
+    }
+    // the streak
+    let n = "${s.streak}"
+    let big = drawing.fit_px(n.len(), r.hud_h * 2.0, r.hud_h, u.stage, u.label, kit.ADVANCE, kit.LINE)
+    kit.text(mut v, n, kit.at(run_x, 0.0, r.hud_h * 3.0, r.hud_h), kit.Ink { px: big, color: c.tier(drawing.tier(s.streak)), bold: true })
+    let beside = run_x + kit.ink_width(n, big) * 1.02 + 2.0 + u.gap_s
+    let line = u.label * kit.LINE
+    for i in 0..2u64 {
+        kit.text(mut v, if i == 0 { "in a" } else { "row" }, kit.at(beside, r.hud_h / 2.0 - line + i.to_f64() * line, 90.0, line), kit.Ink { px: u.label, color: c.light, bold: true, tracking: u.tracking })
+    }
+    // the accuracy
+    let pct = s.accuracy()
+    let bar = std.f64.max(4.0, u.dp(6.0))
+    let mid = r.hud_h - line - bar - 4.0
+    let tone = if pct < 0.0 { c.bright } else if pct >= 90.0 { c.green } else if pct >= 70.0 { c.yellow } else { c.red }
+    kit.text(mut v, "notes right", kit.at(acc_x, 0.0, acc_w, line), kit.Ink { px: u.label, color: c.dim, bold: true, tracking: u.tracking })
+    kit.text(mut v, if pct < 0.0 { "— %" } else { "${whole(pct)} %" }, kit.at(acc_x, line + 2.0, acc_w, mid),
+        kit.Ink { px: drawing.fit_px(5, acc_w, mid, u.stage, u.label, kit.ADVANCE, kit.LINE), color: tone, bold: true })
+    kit.fill(mut v, kit.at(acc_x, r.hud_h - bar, acc_w, bar), c.selection, bar / 2.0)
+    if pct > 0.0 { kit.fill(mut v, kit.at(acc_x, r.hud_h - bar, acc_w * pct / 100.0, bar), tone, bar / 2.0) }
+    kit.fill(mut v, kit.at(acc_x + acc_w * 0.9 - 1.0, r.hud_h - bar * 1.5, 2.0, bar * 2.0), c.bright.alpha(0.6).on(c.background))
+    // the chips
+    let y = r.chips_y + r.ribbon_h / 2.0
+    chips(s, look, mut v, 0.0, y, s.wide() - kit.button_width(look, "Tab", true) - look.ui.gap_s)
+}
+
+/// The bed, the strings and the line: what the gems pass over.
+priv fn bed(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
+    let c = look.c
+    let u = look.ui
+    let tier = drawing.tier(s.streak)
+    let hue = c.tier(tier)
+    let edge = if tier > 0 { 2.0 * u.line } else { 0.0 }
+    kit.framed(mut v, r.road, c.darker, u.radius_m, edge, hue.alpha(0.7).on(c.darker))
+    let top = r.lanes.y
+    let past = c.background.alpha(0.55).on(c.darker)
+    kit.fill(mut v, kit.at(r.names_w, top, r.hit_x - r.names_w, r.lanes.h), past)
+    let right = s.wide() - edge
+    for i in 0..s.view.bars.len() {  // every other bar a shade lighter
+        if i % 2 == 0 { continue }
+        let a = std.f64.max(r.names_w, r.x(s.view.bars[i].t, s.now))
+        let b = std.f64.min(right, r.x(if i + 1 < s.view.bars.len() { s.view.bars[i + 1].t } else { s.view.to }, s.now))
+        if b <= a { continue }
+        let mid = drawing.clamp(r.hit_x, a, b)
+        kit.fill(mut v, kit.at(a, top, mid - a, r.lanes.h), c.foreground.alpha(0.045).on(past))
+        kit.fill(mut v, kit.at(mid, top, b - mid, r.lanes.h), c.foreground.alpha(0.045).on(c.darker))
+    }
+    for k in 1..r.song.strings + 1 {
+        let hue = c.string(k)
+        let y = r.lane_y(k)
+        let h = r.gauge(k)
+        kit.fill(mut v, kit.at(r.names_w, top + y - h / 2.0, r.hit_x - r.names_w, h), hue.alpha(0.30).on(past))
+        kit.fill(mut v, kit.at(r.hit_x, top + y - h / 2.0, right - r.hit_x, h), hue.alpha(0.30).on(c.darker))
+        kit.text(mut v, s.view.names[(k - 1).to_u64()], kit.at(u.gap_xs, top + y - r.lane_h / 2.0, r.names_w - u.gap_s, r.lane_h),
+            kit.Ink { px: r.name_px, color: hue, bold: true, align: .Center })
+    }
+    let line = std.f64.max(3.0, 3.0 * u.line)
+    kit.fill(mut v, kit.at(r.hit_x - line / 2.0, top, line, r.lanes.h), c.bright.alpha(0.85).on(past))
+    let dot = std.f64.max(8.0, drawing.round(r.lane_h * 0.13))
+    for k in 1..r.song.strings + 1 { kit.fill(mut v, kit.at(r.hit_x - dot / 2.0, top + r.lane_y(k) - dot / 2.0, dot, dot), c.string(k), dot / 2.0) }
+}
+
+/// The streak's light, from the road's top and bottom edges in.
+priv fn light(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
+    let n = drawing.tier(s.streak)
+    if n == 0 { return }
+    let hue = look.c.tier(n)
+    let on = hue.alpha(0.30 * (0.45 + 0.1 * n.to_f64()) * 0.55)  // Qt mixes in sRGB and `ui` in linear light: about half looks the same
+    let e = 2.0 * look.ui.line
+    let h = drawing.round((r.road.h - 2.0 * e) * 0.16)
+    kit.fade(mut v, kit.at(e, r.road.y + e, r.road.w - 2.0 * e, h), on, hue.alpha(0.0))
+    kit.fade(mut v, kit.at(e, r.road.y + r.road.h - e - h, r.road.w - 2.0 * e, h), hue.alpha(0.0), on)
+}
+
+/// The notes' strip. `x0` and `y0` are its own corner in the window.
+priv fn tape(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
+    let c = look.c
+    let x0 = r.names_w
+    let bed = c.darker
+    let from = s.now - r.behind
+    let to = s.now + r.ahead + 0.6
+    let thin = std.f64.max(1.0, look.ui.line)
+    for b in s.view.beats { if b > from && b < to { kit.fill(mut v, kit.at(r.x(b, s.now) - x0 - thin / 2.0, 0.0, thin, r.lanes.h), c.foreground.alpha(0.16).on(bed)) } }
+    let thick = std.f64.max(3.0, 3.0 * look.ui.line)
+    for b in s.view.bars { if b.t > from - 0.1 && b.t < to { kit.fill(mut v, kit.at(r.x(b.t, s.now) - x0 - thick / 2.0, 0.0, thick, r.lanes.h), c.foreground.alpha(0.5).on(bed)) } }
+    for b in s.view.brackets {
+        if b.t < from - 0.3 || b.t > to { continue }
+        let q = r.bracket(b.lo, b.hi)
+        let next = b.req && (b.t - s.next).abs() < 0.035
+        kit.framed(mut v, drawing.Rect { x: r.x(b.t, s.now) - x0 + q.x, ..q }, c.bright.alpha(if next { 0.30 } else if b.req { 0.14 } else { 0.04 }).on(bed), q.w / 2.0,
+            thin, c.bright.alpha(if next { 0.9 } else if b.req { 0.45 } else { 0.15 }).on(bed))
+    }
+    let i = drawing.first_from(s.view.gems, from - 1.0)
+    while i < s.view.gems.len() && s.view.gems[i].t < to {
+        gem(s, r, look, mut v, i, x0)
+        i += 1
+    }
+}
+
+priv fn rings(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
+    let i = s.seen
+    while i > 0 {
+        i -= 1
+        let e = s.played[i]
+        let age = s.now - e.t
+        if age > 0.4 { return }
+        if e.mark != .Hit && e.mark != .Early && e.mark != .Late { continue }
+        let b = drawing.burst(age)
+        let g = s.view.gems[e.gem]
+        let y = r.lane_y(g.s)
+        let w = r.gem_w * 1.12 * b.flash
+        let h = r.gem_tall * 1.12 * b.flash
+        let x = r.hit_x - r.names_w
+        kit.fill(mut v, kit.at(x - w / 2.0, y - h / 2.0, w, h), e.mark.color().alpha(b.flash_alpha), std.f64.min(w, h) * 0.3)
+        let glow = drawing.round(r.lane_h * 0.34)
+        kit.quad(mut v, [(x - r.gem_w * 1.5, y - glow / 2.0), (x, y - glow / 2.0), (x, y + glow / 2.0), (x - r.gem_w * 1.5, y + glow / 2.0)],
+            [look.c.string(g.s).alpha(0.0), look.c.string(g.s).alpha(0.6 * b.glow_alpha), look.c.string(g.s).alpha(0.6 * b.glow_alpha), look.c.string(g.s).alpha(0.0)])
+        kit.quad(mut v, [(x, y - glow / 2.0), (x + r.gem_w * 5.5, y - glow / 2.0), (x + r.gem_w * 5.5, y + glow / 2.0), (x, y + glow / 2.0)],
+            [look.c.string(g.s).alpha(0.6 * b.glow_alpha), look.c.string(g.s).alpha(0.0), look.c.string(g.s).alpha(0.0), look.c.string(g.s).alpha(0.6 * b.glow_alpha)])
+    }
+}
+
+/// A color as faint as its gem, over the bed.
+priv fn faded(k: drawing.Rgba, alpha: f64, under: drawing.Rgba) -> drawing.Rgba { k.alpha(k.a * alpha).on(under) }
+
+priv fn gem(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, i: u64, x0: f64) {
+    let c = look.c
+    let g = s.view.gems[i]
+    let q = r.gem(g, s.marks[i], s.next, s.now, c.string(g.s), c)
+    let x = r.x(g.t, s.now) - x0
+    if x + std.f64.max(q.w, q.tail_w) < 0.0 { return }
+    let y = r.lane_y(g.s)
+    let under = c.darker
+    if q.tail_w > 0.0 { kit.fill(mut v, kit.at(x, y - q.tail_h / 2.0, q.tail_w, q.tail_h), faded(q.tail, q.alpha, under), q.tail_h / 2.0) }
+    if q.tick_w > 0.0 { kit.fill(mut v, kit.at(x + q.tick_x, y - q.tick_h / 2.0, q.tick_w, q.tick_h), faded(s.marks[i].color(), q.alpha, under), q.tick_w / 2.0) }
+    let pop = if s.marks[i] == .Hit && !s.still { drawing.burst(s.now - g.t).gem } else { 1.0 }
+    let w = q.w * pop
+    let h = q.h * pop
+    kit.framed(mut v, kit.at(x - w / 2.0, y - h / 2.0, w, h), faded(q.fill, q.alpha, under), q.radius * pop, q.line * pop, faded(q.edge, q.alpha, under))
+    if !q.dot { kit.text(mut v, "${g.f}", kit.at(x - w, y - h / 2.0, 2.0 * w, h), kit.Ink { px: q.px, color: faded(q.ink, q.alpha, under), bold: true, align: .Center, scale: pop }) }
+    if s.marks[i] == .Wrong { kit.slash(mut v, x, y, q.w * 1.12, std.f64.max(3.0, drawing.round(q.h * 0.09)), faded(c.bright.alpha(0.85), q.alpha, under)) }
+    if q.tech_h > 0.0 {
+        let px = drawing.tech_px(q.tech_h)
+        let b = drawing.tech_box(q, kit.ink_width(s.view.techs[i], px))
+        let at = kit.at(x + b.x, std.f64.max(1.0, y + b.y), b.w, b.h)  // on the top string it stays under the ribbon
+        kit.fill(mut v, at, faded(c.bright, q.alpha, under), b.h / 2.0)
+        kit.text(mut v, s.view.techs[i], at, kit.Ink { px: px, color: faded(c.darker, q.alpha, under), bold: true, align: .Center })
+    }
+}
+
+priv fn ribbon(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, here: i64, coming: i64) {
+    let c = look.c
+    let u = look.ui
+    let held = here >= 0 && r.x(s.view.hands[here.to_u64()].t0, s.now) < r.names_w
+    for i in 0..s.view.hands.len() {
+        let h = s.view.hands[i]
+        let q = r.hand(h.t0, h.t1)
+        let x = r.x(h.t0, s.now) - r.names_w + q.x
+        if x > s.wide() || x + q.w < 0.0 { continue }
+        let lit = coming == i.to_i64()
+        kit.framed(mut v, drawing.Rect { x: x, ..q }, c.yellow.alpha(if lit { 0.34 } else { 0.10 }).on(c.darker), q.h / 2.0, u.line, c.yellow.alpha(if lit { 1.0 } else { 0.45 }).on(c.darker))
+        let label = span(h.lo, h.hi)
+        let px = std.f64.max(drawing.MIN_FONT, drawing.round(q.h * 0.7))
+        let ink = kit.Ink { px: px, color: c.yellow, bold: true, tracking: u.tracking }
+        if kit.ink_width(label, px, u.tracking) + 2.0 * u.gap_s <= q.w && !(held && here == i.to_i64()) { kit.text(mut v, label, kit.at(x + u.gap_s, q.y, q.w, q.h), ink) }
+    }
+    if held {
+        let h = s.view.hands[here.to_u64()]
+        kit.text(mut v, span(h.lo, h.hi), kit.at(u.gap_s, 0.0, 200.0, r.ribbon_h),
+            kit.Ink { px: std.f64.max(drawing.MIN_FONT, drawing.round(r.ribbon_h * 0.53)), color: c.yellow, bold: true, tracking: u.tracking })
+    }
+}
+
+priv fn bar_row(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>) {
+    let c = look.c
+    let u = look.ui
+    for b in s.view.bars {
+        let x = r.x(b.t, s.now) - r.names_w
+        if x < -90.0 || x > s.wide() { continue }
+        kit.text(mut v, "${b.n}", kit.at(x + u.gap_xs, 0.0, 90.0, r.ribbon_h),
+            kit.Ink { px: std.f64.max(drawing.MIN_FONT, drawing.round(r.ribbon_h * 0.62)), color: c.light, bold: true, tracking: u.tracking })
+    }
+    let px = std.f64.max(drawing.MIN_FONT, drawing.round(r.ribbon_h * 0.78))
+    for n in s.view.chords {
+        let w = kit.ink_width(n.name, px, u.tracking)
+        let x = r.x(n.t, s.now) - r.names_w + (if n.on_bar { u.gap_xs + r.ribbon_h * 1.5 } else { -w / 2.0 })
+        if x < -w || x > s.wide() || n.clear * r.pps <= w * 1.6 + 2.0 * u.gap_s + (if n.on_bar { r.ribbon_h * 1.5 } else { 0.0 }) { continue }
+        kit.text(mut v, n.name, kit.at(x, 0.0, w + 20.0, r.ribbon_h), kit.Ink { px: px, color: c.bright.alpha(if n.req { 1.0 } else { 0.5 }).on(c.darker), bold: true, tracking: u.tracking })
+    }
+}
+
+/// What's known about the tab, from `x`, its middle at `y`. One that would reach past `to` isn't shown; what to play comes first.
+fn chips(s: State, look: drawing.Theme, mut v: ui.View<Msg>, x: f64, y: f64, to: f64) {
+    let from = x
+    let all: Vec<(str, drawing.Rgba, bool)> = []
+    if s.wait { all.push((if s.waiting == "" { "The record waits for you" } else { "Play ${s.waiting}" }, look.c.cyan, s.waiting != "")) }
+    if s.view.guessed { all.push(("Guessed tab", look.c.yellow, true)) }
+    all.push(("Level ${s.view.level}: ${s.view.required} of ${s.view.required + s.view.ghosts} notes", look.c.light, false))
+    for c in all {
+        if from + kit.chip_width(look, c.0) > to { continue }
+        from += kit.chip(mut v, look, c.0, from, y, c.1, c.2) + look.ui.gap_s
+    }
+}
+
+/// Speed and Show, then More. In a narrow window only More, and `opened` has the rest.
+fn steppers(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
+    if !s.tight() { both(s, look, mut v, bars) }
+    kit.button(mut v, look, "more", "More", kit.Btn { on: s.tight() && s.more }, .More)
+}
+
+priv fn both(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
+    stepper(look, mut v, "speed", "Speed", speed_word(s), .Speed { by: -1 }, .Speed { by: 1 })
+    stepper(look, mut v, "zoom", "Show", bars_word(bars), .Zoom { by: -1 }, .Zoom { by: 1 })
+}
+
+priv fn speed_word(s: State) -> str { "${whole(s.speed * 100.0)} %" }
+
+priv fn stepper_width(look: drawing.Theme, label: str, value: str) -> f64 {
+    let u = look.ui
+    kit.ink_width(label, u.label, u.tracking) + 4.0 + 2.0 * kit.button_width(look, "−") + kit.ink_width(value, u.body_large) + 4.0 * u.gap_xs
+}
+
+/// How wide `steppers` is.
+fn steppers_width(s: State, look: drawing.Theme, bars: f64) -> f64 {
+    let more = kit.button_width(look, "More")
+    if s.tight() { more } else { more + stepper_width(look, "Speed", speed_word(s)) + stepper_width(look, "Show", bars_word(bars)) + 2.0 * look.ui.gap_l }
+}
+
+/// What More opens in a narrow window: Speed over Show, on a face of their own that ends at `foot`. It stands at the right,
+/// where the notes are still coming: the ones at the line stay in sight.
+fn opened(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64, wide: f64, foot: f64) {
+    if !s.tight() || !s.more { return }
+    let u = look.ui
+    let w = std.f64.min(wide, std.f64.max(stepper_width(look, "Speed", "100 %"), stepper_width(look, "Show", "1½ bars")) + 2.0 * u.gap_l + 4.0)
+    let h = 2.0 * u.touch + u.gap_s + 2.0 * u.gap_m
+    kit.place(mut v, "opened", kit.at(std.f64.max(0.0, wide - w - u.gap_s), foot - u.gap_s - h, w, h), false) { mut v => kit.panel(mut v, look, "panel", "", .None) { mut v => both(s, look, mut v, bars) } }
+}
+
+/// − value +
+priv fn stepper(look: drawing.Theme, mut v: ui.View<Msg>, key: str, label: str, value: str, move less: Msg, move more: Msg) {
+    let u = look.ui
+    let c = look.c
+    let plain = v.style(ui.Style { color: .Some(kit.color(c.light)), font: kit.Ink { px: u.label, color: c.light, bold: true, tracking: u.tracking }.font() })
+    let strong = v.style(ui.Style { color: .Some(kit.color(c.bright)), font: kit.Ink { px: u.body_large, color: c.bright, bold: true }.font() })
+    kit.row(mut v, key, u.gap_xs) { mut v =>
+        v.text_box("label", label, .Fixed { pt: (kit.ink_width(label, u.label, u.tracking) + 3.0).to_f32() }, .Hug, plain)
+        v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 1.0 })
+        kit.button(mut v, look, "less", "−", kit.Btn {}, move less)
+        v.text("value", value, strong)
+        kit.button(mut v, look, "more", "+", kit.Btn {}, move more)
+    }
+}
+
+pub fn draw_today(s: State, mut v: ui.View<Msg>) {
+    let look = s.theme()
+    let r = s.room()
+    let (here, coming) = hands(s, r)
+    let back = v.style(ui.Style { bg: .Some(kit.color(look.c.background)) })
+    v.stack("highway", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        kit.place(mut v, "inside", kit.at(s.edge(), s.edge(), s.wide(), s.high()), false) { mut v =>
+            if !s.bare { rows(s, r, look, mut v, here, coming) }
+            bed(s, r, look, mut v)
+            light(s, r, look, mut v)
+            kit.place(mut v, "ribbon", kit.at(r.names_w, r.road.y, s.wide() - r.names_w, r.ribbon_h), true) { mut v => ribbon(s, r, look, mut v, here, coming) }
+            // its own group: triangles are drawn over their group's text, and light never crosses a number
+            kit.place(mut v, "hits", kit.at(r.names_w, r.lanes.y, s.wide() - r.names_w, r.lanes.h), true) { mut v => if !s.still { rings(s, r, look, mut v) } }
+            kit.place(mut v, "tape", kit.at(r.names_w, r.lanes.y, s.wide() - r.names_w, r.lanes.h), true) { mut v => tape(s, r, look, mut v) }
+            kit.place(mut v, "bars", kit.at(r.names_w, r.lanes.y + r.lanes.h, s.wide() - r.names_w, r.ribbon_h), true) { mut v => bar_row(s, r, look, mut v) }
+            if s.bare { return }
+            let tab = kit.button_width(look, "Tab", true)
+            kit.place(mut v, "tab", kit.at(s.wide() - tab, r.chips_y - 1.0, tab, drawing.MIN_TOUCH), false) { mut v => kit.button(mut v, look, "tab", "Tab", kit.Btn { small: true }, .Tab) }
+            kit.place(mut v, "tools", kit.at(0.0, r.tools_y, s.wide(), look.ui.touch), false) { mut v =>
+                v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .Center }) { mut v =>
+                    steppers(s, look, mut v, r.bars)
+                }
+            }
+            opened(s, look, mut v, r.bars, s.wide(), r.tools_y)
+        }
+    }
+}
+
+priv fn bars_word(n: f64) -> str {
+    let k = if n == 0.5 { "½" } else if n == 1.5 { "1½" } else { "${n.to_i64()}" }
+    if n > 1.0 { "$k bars" } else { "$k bar" }
+}

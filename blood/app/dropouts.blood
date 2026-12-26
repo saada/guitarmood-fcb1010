@@ -1,0 +1,88 @@
+/// When the sound was cut, and what probably did it: the log that GuitarMood keeps (drops.py). Nothing in Blood writes to it yet but Clear.
+namespace app
+
+pub struct DropoutsRoom {
+    pub page: Option<screens.rig.Dropouts> = .None
+    /// It shows the owner's log, not a made-up one.
+    live: bool = false
+    /// The log's file as it was read.
+    text: str = ""
+}
+
+const KEEP: u64 = 300
+
+priv fn log_path(here: Here, ending: str) -> str { "${here.home}/.local/state/guitarmood/drops$ending" }
+
+priv fn words(j: pyjson.Json, key: str) -> Vec<str> { [x.as_text() for x in j.at(key).items()] }
+
+/// The log's lines, newest first: each id's last line counts, and one that can't be read is left out.
+fn drops_in(text: str) -> Vec<applogic.drops.Entry> {
+    let out: Vec<applogic.drops.Entry> = []
+    for line in text.lines() {
+        let j = pyjson.Json.read(line) ?? continue
+        let id = j.at("id").as_text()
+        if id == "" || !j.holds("t") { continue }
+        let t = j.at("t").as_f64()
+        let e = applogic.drops.Entry {
+            id: id, last: if j.holds("last") { j.at("last").as_f64() } else { t }, parts: words(j, "parts"), back: if j.at("back").is_set() { .Some(j.at("back").as_f64()) } else { .None }
+            event: applogic.drops.Event {
+                kind: j.at("kind").as_text(), title: j.at("title").as_text(), detail: j.at("detail").as_text(), key: j.at("key").as_text(), t
+                count: if j.holds("count") { j.at("count").as_f64().to_i64() } else { 1 }, ports: words(j, "ports"), clues: words(j, "clues")
+            }
+        }
+        let at = out.len()
+        for i in 0..out.len() { if out[i].id == e.id { at = i } }
+        if at < out.len() { out[at] = move e } else { out.push(move e) }
+    }
+    out.sort_by { a, b => if a.event.t > b.event.t { .Less } else if a.event.t < b.event.t { .Greater } else { .Equal } }
+    if out.len() > KEEP { out.slice(0, KEEP) } else { out }
+}
+
+/// What the log itself says of now. The doctor knows more.
+priv fn right_now(log: Vec<applogic.drops.Entry>, now: f64) -> applogic.doctor.Finding {
+    let recent = !log.is_empty() && now - log[0].last < 600.0
+    applogic.doctor.Finding { cause: if recent { "drops" } else { "ok" }, level: if recent { "warn" } else { "ok" }, headline: if recent { "The sound was cut in the last 10 minutes" } else { "No dropout in the last 10 minutes" }, fix: "" }
+}
+
+pub fn DropoutsRoom.hear(mut r: DropoutsRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    match h {
+        .Shown(true) | .Fired { key: "again" } => [.Read { key: "log", path: log_path(here, ".jsonl") }, .Forget { key: "again" }, .After { key: "again", ms: 5000 }],
+        .Shown(false) => [.Forget { key: "again" }],
+        // no file is a log with nothing in it
+        .Text { key: "log", text, .. } => {
+            let now = here.wall_ns.to_f64() / 1.0e9
+            let log = drops_in(text)
+            let open = if r.page is .Some(x) { x.open.clone() } else { "" }
+            r.live = true
+            r.text = text.clone()
+            r.page = .Some(screens.rig.Dropouts { top: right_now(log, now), log, now, open })
+            []
+        }
+        // the old log is safe now
+        .Saved { key: "old", error } => if error == "" { [.Remove { key: "clear", path: log_path(here, ".jsonl") }] } else { [.Say("The log wasn't cleared: $error")] },
+        .Saved { key: "clear", error } => if error == "" { [.Read { key: "log", path: log_path(here, ".jsonl") }] } else { [.Say("The log wasn't cleared: $error")] },
+        _ => [],
+    }
+}
+
+pub fn DropoutsRoom.on(mut r: DropoutsRoom, move m: screens.rig.SheetMsg, here: Here) -> Vec<Act> {
+    match m {
+        .Read { id } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                x.open = id.clone()
+                r.page = .Some(move x)
+            }
+            []
+        }
+        // as drops.py does it: the log moves to drops.old.jsonl
+        .ClearLog if r.live => [.Write { key: "old", path: log_path(here, ".old.jsonl"), text: r.text.clone() }],
+        .Close => [.Go(.Back)],
+        _ => sheet_acts(m, .Search, "Clearing the dropouts"),
+    }
+}
+
+pub fn DropoutsRoom.draw(r: DropoutsRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn DropoutsRoom.missing(r: DropoutsRoom) -> str { if r.page.is_some() { "" } else { "Reading the dropouts" } }

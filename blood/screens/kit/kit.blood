@@ -1,0 +1,135 @@
+/// Drawing at a place: text, boxes and light. Positions and colors come from `drawing`; only this package turns them into `ui` calls.
+/// The controls and the layout of ordinary screens are in controls.blood. docs/blood-screens.md has the rules.
+namespace kit
+
+pub const FONT: u8 = ui.FACE_USER
+pub const BOLD: u8 = 17
+/// JetBrains Mono: a character's width and a line's height, for each pixel of size.
+pub const ADVANCE: f64 = 0.6
+pub const LINE: f64 = 1.32
+
+/// Give the window the desktop's own monospace font, regular and bold.
+pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let plain = sh.font(FONT, "JetBrainsMono Nerd Font", 0)
+    sh.font(BOLD, "JetBrainsMono Nerd Font", 3) && plain
+}
+
+pub fn color(c: drawing.Rgba) -> ui.Color { ui.Color.srgb(byte(c.r), byte(c.g), byte(c.b), c.a.to_f32()) }
+priv fn byte(x: f64) -> u8 { (drawing.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+pub fn rect(r: drawing.Rect) -> ui.Rect { ui.Rect.new(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32()) }
+pub fn at(x: f64, y: f64, w: f64, h: f64) -> drawing.Rect { drawing.Rect { x: x, y: y, w: w, h: h } }
+
+/// A filled rectangle on the open group, under its text and its children.
+pub fn fill<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius: f64 = 0.0) {
+    if !v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32() }) { late(mut v) }
+}
+/// The same with a border inside its edge.
+pub fn framed<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius: f64, line: f64, edge: drawing.Rgba) {
+    if !v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32(), border_w: line.to_f32(), border_color: color(edge) }) { late(mut v) }
+}
+
+@derive(Copy)
+pub struct Ink { px: f64, color: drawing.Rgba, bold: bool = false, align: ui.TextAlign = ui.TextAlign.Left, tracking: f64 = 0.0, scale: f64 = 1.0 }
+
+pub fn Ink.font(i: Ink) -> ui.Font {
+    ui.Font { letter_spacing: i.tracking.to_f32(), ..ui.Font.aligned(i.px.to_f32(), if i.bold { BOLD } else { FONT }, i.align) }
+}
+/// `ui` refuses what a group paints after its first child, and says so only here: leave something `faults` finds.
+priv fn late<Msg>(mut v: ui.View<Msg>) { v.rect(LATE, ui.Box { w: pt(0.0), h: pt(0.0) }) }
+const LATE: str = "painted too late"
+/// One line of text, its middle on the rectangle's middle. It isn't cut or made smaller: pick `px` with drawing.fit_px.
+pub fn text<Msg>(mut v: ui.View<Msg>, s: str, r: drawing.Rect, i: Ink) {
+    let h = i.px * LINE
+    if !v.paint_text(drawing.joined(s), ui.PaintText { at: rect(at(r.x, r.y + (r.h - h) / 2.0, r.w, h)), color: color(i.color), font: i.font(), scale: i.scale.to_f32() }) { late(mut v) }
+}
+/// How many characters.
+pub fn chars(s: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) { if b & 0xC0 != 0x80 { n += 1 } }
+    n
+}
+/// How wide `s` is drawn.
+pub fn ink_width(s: str, px: f64, tracking: f64 = 0.0) -> f64 { chars(s).to_f64() * (px * ADVANCE + tracking) }
+
+/// Round lights as pictures, made once and shared: a glow is then one stretched picture instead of 48 triangles.
+@derive(Copy)
+pub struct Lights { warm: ui.ImageId = ui.ImageId.none(), hot: ui.ImageId = ui.ImageId.none(), fire: ui.ImageId = ui.ImageId.none() }
+
+/// Where the fire's middle is across its picture: it burns by the window's left edge and spreads right.
+pub const FIRE_X: f64 = 0.26
+
+pub fn Lights.new(mut sh: ui.Window, c: drawing.Palette) -> Lights needs { ui.WindowHost } {
+    Lights { warm: light(mut sh, c.hot(0.62), 0.5), hot: light(mut sh, c.hot(0.80), 0.5), fire: light(mut sh, c.hot(0.5), FIRE_X) }
+}
+
+priv const LIGHT: u64 = 96
+priv fn light(mut sh: ui.Window, c: drawing.Rgba, middle: f64) -> ui.ImageId needs { ui.WindowHost } {
+    let px: Vec<u8> = []
+    let n = LIGHT.to_f64()
+    for j in 0..LIGHT { for i in 0..LIGHT {
+        px.push(byte(c.r))
+        px.push(byte(c.g))
+        px.push(byte(c.b))
+        px.push(byte(drawing.falloff((i.to_f64() + 0.5) / n, (j.to_f64() + 0.5) / n, middle)))
+    } }
+    sh.upload_image(px, LIGHT, LIGHT)
+}
+
+/// A light's picture in `r`, `alpha` strong. Give lights their own group, under the numbers. `r` can't start left of or above its group:
+/// `ui` has no negative places.
+pub fn glow<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, r: drawing.Rect, picture: ui.ImageId, alpha: f64) {
+    if alpha <= 0.02 || picture.is_none() || r.w <= 0.0 || r.h <= 0.0 { return }
+    let st = v.style(ui.Style { opacity: alpha.to_f32() })
+    v.stack_at(name, ix, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.image_styled("light", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, picture, st)
+    }
+}
+
+/// A box that goes from one color to another, downward.
+pub fn fade<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, top: drawing.Rgba, bottom: drawing.Rgba) {
+    quad(mut v, [(r.x, r.y), (r.x + r.w, r.y), (r.x + r.w, r.y + r.h), (r.x, r.y + r.h)], [top, top, bottom, bottom])
+}
+/// Four corners in order round, each with its color.
+pub fn quad<Msg>(mut v: ui.View<Msg>, p: [(f64, f64); 4], c: [drawing.Rgba; 4]) {
+    let a = p[0]
+    for k in 1..3u64 {
+        let b = p[k]
+        let d = p[k + 1]
+        v.tri(ui.engine.tri_inst(a.0.to_f32(), a.1.to_f32(), b.0.to_f32(), b.1.to_f32(), d.0.to_f32(), d.1.to_f32(),
+            color(c[0]), color(c[k]), color(c[k + 1]), 1.0, ui.engine.NO_CLIP, 0))
+    }
+}
+
+// ---- groups at a place, and the controls
+
+/// A group at `r` of the open stack. `clip` cuts off what's drawn outside it.
+@inline
+pub fn place<Msg>(mut v: ui.View<Msg>, key: str, r: drawing.Rect, clip: bool, body: (mut ui.View<Msg>) -> ()) {
+    let pad = ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 }
+    let st = v.style(ui.Style { clip_children: clip })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad: pad }) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed { pt: r.w.to_f32() }, h: .Fixed { pt: r.h.to_f32() }, style: st }) { mut v => body(mut v) }
+    }
+}
+
+pub fn chip_width(look: drawing.Theme, label: str) -> f64 { ink_width(label, look.ui.caption) + 2.0 * look.ui.gap_s + look.ui.gap_xs }
+
+/// UiChip: a pill with a fact in it, drawn at `x`, its middle at `y`. -> its width.
+pub fn chip<Msg>(mut v: ui.View<Msg>, look: drawing.Theme, label: str, x: f64, y: f64, tone: drawing.Rgba, filled: bool) -> f64 {
+    let u = look.ui
+    let h = u.caption * LINE + u.gap_xs * 1.5
+    let w = chip_width(look, label)
+    let back = if filled { tone.alpha(0.16) } else { look.c.foreground.alpha(0.12) }
+    fill(mut v, at(x, y - h / 2.0, w, h), back.on(look.c.background), if look.skin == .Plain { h / 2.0 } else { u.radius_s })
+    text(mut v, label, at(x, y - h / 2.0, w, h), Ink { px: u.caption, color: tone, bold: true, align: .Center })
+    w
+}
+
+/// A bar through a point, up to the right: a wrong note.
+pub fn slash<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, long: f64, thick: f64, c: drawing.Rgba) {
+    let dx = 0.788 * long / 2.0  // 38 degrees
+    let dy = 0.616 * long / 2.0
+    let nx = 0.616 * thick / 2.0
+    let ny = 0.788 * thick / 2.0
+    quad(mut v, [(x - dx - nx, y + dy - ny), (x + dx - nx, y - dy - ny), (x + dx + nx, y - dy + ny), (x - dx + nx, y + dy + ny)], [c, c, c, c])
+}

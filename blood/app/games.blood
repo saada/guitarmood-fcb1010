@@ -1,0 +1,354 @@
+/// The mini-games. `applogic.games_screen` has the rules, `screens.play.Games` draws, and this file joins them to the world: rigd's
+/// ears hear the guitar, mpv plays Pocket's click, and minigames.json keeps the scores.
+///
+/// Pocket judges time only, so it hears rigd's ears. Note Hunt and Shape Shifter hear `guitarmood ear`, a recorder that looks at a note
+/// again when its pitch isn't clear at once: rigd's ears send no sound to look at.
+namespace app
+
+const GAMES_LISTENS_S: f64 = 5.0
+/// Before the guitar's first round has taught Pocket how late the owner hears it: the way there and back, and the attack's bias.
+const GAMES_HEARD_S: f64 = 0.035
+const GAMES_BIAS_S: f64 = 0.0126
+const GAMES_ROUNDS_KEPT: u64 = 100
+const GAMES_PEDAL: str = "games 1=game-go 2=game-prev 3=game-next 4=game-stop 5=game-quit"
+
+enum Click { None, Opening, Plays }
+
+pub struct GamesRoom {
+    pub page: Option<screens.play.Games> = .None
+    /// minigames.json as it was read: whatever else is in it stays.
+    kept: learning.json.Value = learning.json.Value.Null, read: bool = false
+    cues: bool = true
+    /// Which listening, click and wire this is: an answer from the one before is dropped.
+    hears: u64 = 0, plays: u64 = 0, wires: u64 = 0
+    pitch: applogic.games_screen.Pitch = .Off
+    /// Asked to listen, and waiting for the ears' first line.
+    waits: bool = false, listens: bool = false
+    samples: learning.live_judge.SampleClock = learning.live_judge.SampleClock.new(48000.0, 10.0)
+    click: Click = .None, opened: f64 = 0.0
+    song: learning.live_judge.SongClock = learning.live_judge.SongClock.new(1.0, 25)
+    asked: Option<f64> = .None
+}
+
+priv fn games_path(here: Here) -> str { "${here.config}/minigames.json" }
+fn GamesRoom.ear(r: GamesRoom) -> str { "ears${r.hears}" }
+fn GamesRoom.wire(r: GamesRoom) -> str { "mpv${r.wires}" }
+priv fn GamesRoom.player(r: GamesRoom) -> str { "player${r.plays}" }
+priv fn GamesRoom.track(r: GamesRoom) -> str { "click${r.plays}" }
+priv fn GamesRoom.socket(r: GamesRoom, here: Here) -> str { "${std.path.parent(here.state) ?? "/tmp"}/fcb-games-${r.plays}.sock" }
+
+priv fn GamesRoom.time(r: GamesRoom, here: Here) -> applogic.games_screen.Now {
+    applogic.games_screen.Now { mono: here.now, click: r.song.position(here.now), random: (here.wall_ns / 1000).to_u64() }
+}
+
+// ---------------------------------------------------------------- what's kept
+
+priv fn GamesRoom.state(r: GamesRoom) -> applogic.games_screen.State {
+    let bests: Vec<applogic.games_screen.Best> = []
+    if r.kept.get("best") is .Some(x) && x is .Dict(all) { for m in all { bests.push(applogic.games_screen.Best { key: m.key.clone(), score: m.value.int_at("score") ?? 0 }) } }
+    let sync: Vec<f64> = []
+    if r.kept.get("sync") is .Some(x) && x is .List(all) { for v in all { if v.as_number() is .Some(n) { sync.push(n) } } }
+    let game: applogic.games_screen.Game = .Hunt
+    let on_string = false
+    if r.kept.get("options") is .Some(o) {
+        game = applogic.games_screen.Game.from_id(o.text_at("game") ?? "") ?? .Hunt
+        on_string = o.truthy_at("hunt_string")
+    }
+    let strings: Vec<applogic.arcade.OpenString> = []
+    let open: [(str, i64); 7] = [("E", 64), ("B", 59), ("G", 55), ("D", 50), ("A", 45), ("E", 40), ("B", 35)]
+    for i in 0..7u64 { strings.push(applogic.arcade.OpenString { n: i + 1, name: open[i].0.clone(), midi: open[i].1 }) }
+    applogic.games_screen.State.new(game, on_string, move strings, move bests, move sync)
+}
+
+/// Only what was read is written back: a made-up page must never replace the owner's scores.
+priv fn GamesRoom.save(r: GamesRoom, here: Here) -> Vec<Act> { if r.read { [.Write { key: "scores", path: games_path(here), text: r.kept.indented() }] } else { [] } }
+
+/// A round as GuitarMood keeps it: the result, what only this game counts, the board it's on and when it ended.
+priv fn round_row(play: applogic.games_screen.Play, key: str, x: applogic.arcade.Result, at: i64) -> learning.json.Value {
+    let row = learning.json.dict()
+    row.set("game", learning.json.str_of(match play { .Hunt(_) => "hunt", .Pocket(_) => "pocket", _ => "shapes" }))
+    let counts: [(str, i64); 6] = [("score", x.score), ("hits", x.hits), ("misses", x.misses), ("wrong", x.wrong), ("best_combo", x.best_combo), ("accuracy", x.accuracy)]
+    for c in counts { row.set(c.0, learning.json.int_of(c.1)) }
+    row.set("seconds", .Float(x.seconds))
+    match play {
+        .Hunt(h) => {
+            row.set("reaction_ms", whole_or_null(h.reaction_ms()))
+            row.set("variant", learning.json.str_of(if h.strings.is_empty() { "" } else { "string" }))
+        }
+        .Pocket(p) => {
+            let s = p.steadiness()
+            row.set("beats", learning.json.int_of(s.beats.to_i64()))
+            row.set("tight", learning.json.int_of(s.tight.to_i64()))
+            row.set("extra", learning.json.int_of(s.extra))
+            row.set("median_ms", learning.json.float_or_null(s.median_ms))
+            row.set("spread_ms", learning.json.float_or_null(s.spread_ms))
+            row.set("top_bpm", whole_or_null(s.top_bpm))
+        }
+        .Shapes(c) => row.set("chords", learning.json.int_of(c.completed.to_i64())),
+        .None => {}
+    }
+    row.set("key", learning.json.str_of(key))
+    row.set("at", learning.json.int_of(at))
+    row
+}
+
+priv fn whole_or_null(x: Option<i64>) -> learning.json.Value { if x is .Some(n) { learning.json.int_of(n) } else { .Null } }
+
+/// A member of `v`, changed.
+priv fn GamesRoom.put(mut r: GamesRoom, part: str, key: str, move value: learning.json.Value) {
+    let have = learning.json.dict()
+    if r.kept.get(part) is .Some(x) && x is .Dict(_) { have = x.to_owned() }
+    have.set(key, move value)
+    r.kept.set(part, move have)
+}
+
+// ---------------------------------------------------------------- the page and its logic
+
+priv fn GamesRoom.tell(mut r: GamesRoom, move m: screens.play.GamesMsg, here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let .Some(g) = move held else { return [] }
+    let does = g.update(move m)
+    r.page = .Some(move g)
+    let out: Vec<Act> = []
+    for d in does { for a in r.does(d, here) { out.push(a.clone()) } }
+    out
+}
+
+priv fn GamesRoom.say_to(mut r: GamesRoom, move m: applogic.games_screen.Msg, here: Here) -> Vec<Act> { r.tell(.Do(move m), here) }
+
+priv fn GamesRoom.does(mut r: GamesRoom, d: applogic.games_screen.Effect, here: Here) -> Vec<Act> {
+    match d {
+        .Listen(pitch) => r.listen(pitch, here),
+        .StopListening => r.unlisten(),
+        .PlayClick { .. } => {
+            r.plays += 1
+            r.click = .Opening
+            r.opened = here.now
+            r.song = learning.live_judge.SongClock.new(1.0, 25)
+            [.Run { key: r.track(), argv: play_part(here, ["pocket"]), folder: "", limit_ms: 20000 }]
+        }
+        .StopClick => r.silence(here),
+        .StartCount => [.Forget { key: "count" }, .After { key: "count", ms: 1000 }],
+        .StopCount => [.Forget { key: "count" }],
+        .TickIn(ms) => [.Forget { key: "due" }, .After { key: "due", ms: ms.to_u64() }],
+        .StopTick => [.Forget { key: "due" }],
+        .Flash(_) => [],
+        .Cue(name) => if here.rig && r.cues { [one_sound("${here.repo}/sounds/cues/$name.flac")] } else { [] },
+        .SaveOption { key, value } => {
+            r.put("options", key, if key == "hunt_string" { .Bool(value == "true") } else { learning.json.str_of(value) })
+            r.save(here)
+        }
+        .SaveRound { key, result, best } => {
+            let row = learning.json.dict()
+            // to the nearest second, as Python's round()
+            if r.page is .Some(g) { row = round_row(g.s.play, key, result, (here.wall_ns + 500000000) / 1000000000) }
+            let rounds: Vec<learning.json.Value> = []
+            if r.kept.get("rounds") is .Some(x) && x is .List(all) { for v in all { rounds.push(v.clone()) } }
+            rounds.push(row.clone())
+            while rounds.len() > GAMES_ROUNDS_KEPT { let _ = try rounds.remove(0) }
+            r.kept.set("rounds", .List(move rounds))
+            if best { r.put("best", key, move row) }
+            r.save(here)
+        }
+        .SaveSync(all) => {
+            let kept: Vec<learning.json.Value> = []
+            for x in all { kept.push(.Float(x)) }
+            r.kept.set("sync", .List(move kept))
+            r.save(here)
+        }
+        .LeavePage => [.Go(.Back)],
+    }
+}
+
+// ---------------------------------------------------------------- the ear
+
+priv fn GamesRoom.listen(mut r: GamesRoom, pitch: applogic.games_screen.Pitch, here: Here) -> Vec<Act> {
+    if !here.rig { return r.say_to(.ListenFailed("the rig isn't running"), here) }
+    r.pitch = pitch
+    r.waits = true
+    r.samples = learning.live_judge.SampleClock.new(48000.0, 10.0)
+    if !(pitch is .Off) {
+        r.hears += 1
+        r.listens = true
+        return [.Keep { key: r.ear(), argv: [here.me.clone(), "ear", if pitch is .New { "new" } else { "sure" }, "${here.quantum}"], how: runner.How {} }, .After { key: "deaf", ms: (GAMES_LISTENS_S * 1000.0).to_u64() }]
+    }
+    // the rig may have started again since the last round
+    [.Read { key: "state", path: here.state.clone() }, .After { key: "deaf", ms: (GAMES_LISTENS_S * 1000.0).to_u64() }]
+}
+
+priv fn GamesRoom.unlisten(mut r: GamesRoom) -> Vec<Act> {
+    r.waits = false
+    let out: Vec<Act> = [.Forget { key: "deaf" }]
+    if r.listens {
+        r.listens = false
+        if r.pitch is .Off { out.push(.Tell { key: r.ear(), text: learning.ears.QUIT.clone() }) }
+        out.push(.End { key: r.ear() })
+    }
+    out
+}
+
+priv fn GamesRoom.deaf(mut r: GamesRoom, why: str, here: Here) -> Vec<Act> {
+    let opening = r.waits
+    let out = r.unlisten()
+    let m: applogic.games_screen.Msg = if opening { .ListenFailed(why.clone()) } else { .Stop(r.time(here)) }
+    for a in r.say_to(move m, here) { out.push(a.clone()) }
+    if !opening { out.push(.Say("The guitar input stopped, so the round ended")) }
+    out
+}
+
+priv fn GamesRoom.heard(mut r: GamesRoom, text: str, here: Here) -> Vec<Act> {
+    let .Some(x) = learning.ears.heard(text) else { return [] }
+    let out: Vec<Act> = []
+    if r.waits {
+        r.waits = false
+        out.push(.Forget { key: "deaf" })
+        for a in r.say_to(.Listening, here) { out.push(a.clone()) }
+    }
+    if x.clock is .Some(c) { r.samples.add(c.arrived, c.sample) }
+    // a recorder gives a sample one cycle later than rigd's ears
+    let way = (if r.pitch is .Off { 1.5 } else { 2.5 }) * here.quantum.to_f64() / 48000.0
+    for o in x.onsets {
+        let .Some(at) = r.samples.time_of(o.sample) else { continue }
+        // where the click was when this note was picked, as the owner heard it
+        let t: Option<f64> = if r.song.position(at) is .Some(p) { .Some(p - (2.0 * way - GAMES_HEARD_S) - GAMES_BIAS_S) } else { .None }
+        let note = applogic.arcade.Heard { midi: o.midi, pluck_at: .Some(at - way - GAMES_BIAS_S), t, db: o.level_db, guess: o.guess }
+        for a in r.say_to(.Heard { note, now: r.time(here) }, here) { out.push(a.clone()) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- Pocket's click
+
+priv fn GamesRoom.play(mut r: GamesRoom, file: str, here: Here) -> Vec<Act> {
+    if !(r.click is .Opening) { return [] }
+    let end = applogic.games_screen.Game.Pocket.seconds() + 60.0
+    let play = learning.player.Playback { record: file.clone(), cue: 0.0, end, speed: 1.0, gain_db: 0.0, looped: false, paused: false }
+    let to = learning.player.jack(OUTPUT, here.quantum)
+    let argv: Vec<str> = ["env"]
+    for x in to.env { argv.push(x.clone()) }
+    argv.push("mpv")
+    for x in play.args(to, r.socket(here), learning.player.STRETCH) { argv.push(x.clone()) }
+    r.opened = here.now
+    [.Keep { key: r.player(), argv, how: runner.How {} }, .After { key: "connect", ms: 60 }]
+}
+
+priv fn GamesRoom.connect(mut r: GamesRoom, here: Here) -> Vec<Act> {
+    if !(r.click is .Opening) { return [] }
+    if here.now - r.opened > GIG_OPENS_S { return r.say_to(.ClickFailed("mpv didn't answer"), here) }
+    r.wires += 1
+    r.asked = .Some(here.now)
+    [.Wire { key: r.wire(), socket: r.socket(here), first: learning.player.line(.Position) }]
+}
+
+priv fn GamesRoom.ask(mut r: GamesRoom, here: Here) -> Vec<Act> {
+    if r.click is .None { return [] }
+    r.asked = .Some(here.now)
+    [.Tell { key: r.wire(), text: learning.player.line(.Position) }]
+}
+
+priv fn GamesRoom.mpv_said(mut r: GamesRoom, text: str, here: Here) -> Vec<Act> {
+    let at: Option<f64> = .None
+    match (try learning.player.reply(text)) {
+        .Ok(.Answer(v)) => { at = v.as_number() }
+        .Ok(.Refused(_)) => {}
+        _ => return [],
+    }
+    let asked = std.mem.replace(mut r.asked, .None) ?? return []
+    let _ = r.song.poll(asked, at)
+    let out: Vec<Act> = [.After { key: "poll", ms: learning.live_screen.POLL_MS }]
+    if r.click is .Opening && at.is_some() {
+        r.click = .Plays
+        for a in r.say_to(.ClickReady(r.time(here)), here) { out.push(a.clone()) }
+    }
+    out
+}
+
+priv fn GamesRoom.silence(mut r: GamesRoom, here: Here) -> Vec<Act> {
+    let was = std.mem.replace(mut r.click, .None)
+    r.asked = .None
+    let out: Vec<Act> = [.Forget { key: "poll" }, .Forget { key: "connect" }]
+    if was is .None { return out }
+    if was is .Plays { out.push(.Tell { key: r.wire(), text: learning.player.line(.Quit) }) }
+    for a in [Act.End { key: r.wire() }, .End { key: r.player() }, .Remove { key: "socket", path: r.socket(here) }] { out.push(a.clone()) }
+    out
+}
+
+// ---------------------------------------------------------------- what comes in
+
+pub fn GamesRoom.hear(mut r: GamesRoom, h: Heard, here: Here) -> Vec<Act> {
+    match h {
+        .Shown(yes) => {
+            let out: Vec<Act> = []
+            if yes && r.page.is_none() { out.push(.Read { key: "scores", path: games_path(here) }) }
+            if yes { out.push(.Read { key: "practice", path: shorts(here, "practice-state.json") }) }
+            for a in r.say_to(.Shown(yes), here) { out.push(a.clone()) }
+            // LEARN's bank does the games' jobs while they're on the screen
+            if here.rig { out.push(.Router(if yes { GAMES_PEDAL.clone() } else { "games off" })) }
+            out
+        }
+        .Tick(_) => r.tell(.At(r.time(here)), here),
+        .Text { key: "scores", text, .. } => {
+            if r.page.is_some() { return [] }
+            r.kept = as_dict(text)
+            r.read = true
+            for part in ["best", "rounds", "sync", "options"] {
+                if r.kept.get(part).is_none() { r.kept.set(part, if part == "rounds" || part == "sync" { .List([]) } else { learning.json.dict() }) }
+            }
+            r.page = .Some(screens.play.Games { s: r.state(), now: r.time(here) })
+            r.say_to(.Shown(true), here)
+        }
+        .Text { key: "practice", text, .. } => {
+            let v = as_dict(text)
+            r.cues = v.get("cues").is_none() || v.truthy_at("cues")
+            []
+        }
+        .Text { key: "state", text, .. } => {
+            if !r.waits || r.listens { return [] }
+            let socket = as_dict(text).text_at("ears") ?? ""
+            if socket == "" { return r.deaf("this rig has no ears", here) }
+            r.hears += 1
+            r.listens = true
+            [.Wire { key: r.ear(), socket, first: learning.ears.judge(1.0) }]
+        }
+        .Line { key, text } if key == r.ear() => if r.listens { r.heard(text, here) } else { [] },
+        .Line { key, text } if key == r.track() => r.play(text, here),
+        .Line { key, text } if key == r.wire() => if r.click is .None { [] } else { r.mpv_said(text, here) },
+        .Fired { key: "deaf" } => if r.waits { r.deaf("nothing came from the rig", here) } else { [] },
+        .Fired { key: "count" } => {
+            let out = r.say_to(.Count(r.time(here)), here)
+            if r.page is .Some(g) && g.s.phase is .Count { out.push(.After { key: "count", ms: 1000 }) }
+            out
+        }
+        .Fired { key: "due" } => r.say_to(.Tick(r.time(here)), here),
+        .Fired { key: "connect" } => r.connect(here),
+        .Fired { key: "poll" } => r.ask(here),
+        .Ended { key, code, err } if key == r.track() && code != 0 => if r.click is .Opening { r.say_to(.ClickFailed(last_line(err)), here) } else { [] },
+        .Ended { key, .. } if key == r.wire() && r.click is .Opening => [.After { key: "connect", ms: 20 }],
+        .Ended { key, err, .. } if key == r.player() && r.click is .Opening => r.say_to(.ClickFailed(last_line(err)), here),
+        .Ended { key, err, .. } if key == r.ear() => if r.listens { r.deaf(if r.pitch is .Off { "the rig stopped" } else { last_line(err) }, here) } else { [] },
+        .Router(line) if line.starts_with("event ") => r.pressed(line, here),
+        _ => [],
+    }
+}
+
+priv fn GamesRoom.pressed(mut r: GamesRoom, line: str, here: Here) -> Vec<Act> {
+    let cut = line.split_once("|") ?? return []
+    let out: Vec<Act> = []
+    for e in cut.after.split(";") {
+        if !e.starts_with("games press ") { continue }
+        let job: str = "${e[12..]}"
+        for a in r.say_to(.Press { job: job.clone(), now: r.time(here) }, here) { out.push(a.clone()) }
+    }
+    out
+}
+
+pub fn GamesRoom.on(mut r: GamesRoom, move m: screens.play.GamesMsg, here: Here) -> Vec<Act> {
+    let _ = r.tell(.At(r.time(here)), here)
+    r.tell(move m, here)
+}
+
+pub fn GamesRoom.draw(r: GamesRoom, t: drawing.Theme, mut v: ui.View<screens.play.GamesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn GamesRoom.missing(r: GamesRoom) -> str { if r.page.is_some() { "" } else { "Reading your scores" } }
+
+pub fn GamesRoom.moving(r: GamesRoom) -> bool { if r.page is .Some(g) { g.moving() } else { false } }

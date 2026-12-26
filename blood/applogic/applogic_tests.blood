@@ -1,0 +1,54 @@
+namespace applogic.gig
+
+test "the tenth right note is the first at x2, and a miss starts again" {
+    let t = Tally {}
+    for k in 0..9u64 { let _ = t.add(Judged { t: k.to_f64(), verdict: .Hit }) }
+    let tenth = t.add(Judged { t: 9.0, verdict: .Late })
+    assert tenth.points == 100 && tenth.stepped && tenth.milestone == .Some(10)
+    assert t.add(Judged { t: 10.0, verdict: .Miss }).mult == 1
+    assert t.score == 1000 && t.best_streak == 10
+}
+
+test "equal stretches: the earlier one, without its clean bars" {
+    let bars: Vec<f64> = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0]
+    let slips: Vec<Judged> = [Judged { t: 1.0, verdict: .Miss }, Judged { t: 11.0, verdict: .Wrong }]
+    let .Some(h) = hardest(slips, bars, .None) else { assert false; return }
+    assert h.first == 1 && h.last == 1 && h.share == 0.5
+    assert hardest([], bars, .None).is_none()
+}
+
+test "a guessed tab's record never meets a real tab's" {
+    assert record_key("a", 3, 90, "file") == "a|L3|90|file"
+    assert record_key("a", 3, 90, "none") == "a|L3|90|auto"
+}
+
+namespace applogic.rig
+
+priv fn said(r: Option<Record>) -> Vec<str> { if r is .Some(x) { x.words() } else { [] } }
+
+test "the record's rig is the playing preset's, clean or heavy, and none until the pedal is known" {
+    let j = pyjson.Json.new()
+    let list = j.parse("[{\"pc\": 3, \"record\": {\"guitar\": \"G\", \"chain\": [{\"name\": \"Amp\", \"sure\": \"documented\"}, {\"name\": \"Fuzz\", \"sure\": \"guess\"}], \"right\": {\"chain\": [{\"name\": \"Combo\"}]}}}, {\"pc\": 4}, {\"pc\": 5, \"record\": {\"guitar\": \"H\"}}]")?
+    let roots = j.kids(list)
+    let r = Rig { bank: 0, heavy_pc: 3, clean_pc: .Some(5), last: "" }
+    assert said(r.record(mut j, roots)) == ["G", "Amp", "Fuzz ?", "2nd guitar: Combo"]
+    r.select = 64
+    assert said(r.record(mut j, roots)) == ["H"]
+    r.clean_pc = .None
+    assert r.record(mut j, roots) is .None
+    r.select = 63
+    r.heavy_pc = 4
+    assert r.record(mut j, roots) is .None
+    r.heavy_pc = 9
+    assert r.record(mut j, roots) is .None
+    r.heavy_pc = 3
+    r.synced = false
+    assert r.record(mut j, roots) is .None
+}
+
+test "a record in another tuning is only said, as retune.record_note says it" {
+    assert applogic.gig_screen.record_note(-1, -1) == ""
+    assert applogic.gig_screen.record_note(0, -1) == "The record needs no pitch shift: turn it off with the pitch buttons"
+    assert applogic.gig_screen.record_note(-1, 0) == "The record is 1 semitone down: set it with the pitch buttons"
+    assert applogic.gig_screen.record_note(2, -1) == "The record is 2 semitones up: set it with the pitch buttons"
+}

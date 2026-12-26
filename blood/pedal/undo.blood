@@ -1,0 +1,48 @@
+/// Which edit Ctrl+Z and Ctrl+Shift+Z take. A port of `history.py`'s choices. The store on disk stays with the caller.
+namespace pedal
+
+/// An entry of the history, as its `meta.json` has it.
+@derive(std.Json)
+pub struct Edit {
+    pub id: str
+    pub kind: str
+    pub title: str
+    /// How many tone.csv cells it holds.
+    pub cells: u64 = 0
+    pub undone_by: Option<str>
+    pub is_undo: bool = false
+    pub undoes: Option<str>
+}
+
+const UNDOABLE: [str; 5] = ["section", "guitar", "tab", "knob", "tone"]
+
+/// Undone by putting files or cells back, as everything but a VIBE install is.
+pub fn Edit.is_cell_or_file(e: Edit) -> bool { e.kind != "tone" || e.cells > 0 }
+
+priv fn Edit.is_undoable(e: Edit) -> bool {
+    for k in UNDOABLE { if e.kind == k { return e.is_cell_or_file() } }
+    false
+}
+
+/// The newest edit not yet undone, by its place in `newest_first`.
+pub fn last_undoable(newest_first: Vec<Edit>) -> Option<u64> {
+    for i in 0..newest_first.len() {
+        let e = newest_first[i]
+        if e.is_undoable() && e.undone_by.is_none() && !e.is_undo { return .Some(i) }
+    }
+    .None
+}
+
+/// The newest undo not yet redone. An edit made after the undos ends redo.
+pub fn last_redoable(newest_first: Vec<Edit>) -> Option<u64> {
+    for i in 0..newest_first.len() {
+        let e = newest_first[i]
+        if !e.is_undoable() { continue }
+        if e.is_undo {
+            if e.undone_by.is_none() { return .Some(i) }
+            continue
+        }
+        if e.undoes.is_none() { return .None }
+    }
+    .None
+}

@@ -1,0 +1,219 @@
+/// The pedals whose knobs come from a preset's own numbers: TONE3000's delay and room, the DAW's stages and rigd's
+/// effects section. The rest of `gear.describe`.
+namespace applogic.gear
+
+priv struct Coat { model: str, sub: str, body: str, ink: str }
+
+priv fn coat(model: str, sub: str, body: str, ink: str) -> Coat {
+    Coat { model: model.clone(), sub: sub.clone(), body: body.clone(), ink: ink.clone() }
+}
+
+priv fn stomp(c: Coat, knobs: Vec<Knob>) -> Face {
+    Face { kind: "stomp", model: c.model.clone(), sub: c.sub.clone(), body: c.body.clone(), ink: c.ink.clone(), knobs: knobs.clone() }
+}
+
+priv fn daw_coat(role: str) -> Option<Coat> {
+    .Some(match role {
+        "chorus" => coat("CE-2-style", "Chorus", "#4b9ec4", "#f2f2f2"),
+        "vibe" => coat("Uni-Vibe-style", "Vibe", "#5f3a86", "#f0e0ff"),
+        "octaver" => coat("Octave", "Octaver", "#2b6b5c", "#f0f0f0"),
+        "harmony" => coat("Harmony", "3rd above", "#7a3f6f", "#f6e6f2"),
+        "echo" => coat("Delay", "Delay", "#2c5b98", "#eef3ff"),
+        "ambience" => coat("Room", "Reverb", "#3f3f6e", "#e8e8ff"),
+        "whammy" => coat("Whammy", "EXP A", "#b3262c", "#f5f5f5"),
+        "wah" => coat("Wah", "EXP A", "#1c1c1c", "#d8d8d8"),
+        "gate" => coat("Gate", "Noise Gate", "#2b2d31", "#f2f2f2"),
+        "hicut" => coat("High Cut", "24 dB/oct", "#8c8f94", "#141414"),
+        _ => return .None,
+    })
+}
+
+/// The effects section's pedals, by role, or by the modulation's mode and the delay's type.
+priv fn fx_coat(role: str, key: str) -> Coat {
+    match key {
+        "lead" => coat("Lead", "SW8", "#8a6d2b", "#fff4d6"),
+        "double" => coat("Double", "second guitar", "#4a5a3c", "#eef3e2"),
+        "ce1" => coat("CE-1-style", "Chorus", "#8f969b", "#1d1d1d"),
+        "ce2" => coat("CE-2-style", "Chorus", "#4b9ec4", "#f2f2f2"),
+        "tri" => coat("Tri-chorus", "Chorus", "#3a4f8c", "#eef3ff"),
+        "jc120" => coat("JC-120-style", "Chorus", "#3a3a3a", "#e8e8e8"),
+        "flanger" => coat("Flanger", "Flanger", "#6b5fa8", "#f2f0ff"),
+        "digital" => coat("Digital", "Delay", "#2c5b98", "#eef3ff"),
+        "tape" => coat("Tape", "Delay", "#5b4632", "#f3e8d6"),
+        "bbd" => coat("Analog", "Delay", "#8c3b5c", "#ffeef5"),
+        "reverb" => coat("Reverb", "Reverb", "#3f3f6e", "#e8e8ff"),
+        _ => Coat { model: applogic.text.title(key), sub: fx_name(role), body: "#555555", ink: "#f0f0f0" },
+    }
+}
+
+pub fn fx_name(role: str) -> str {
+    match role { "lead" => "Lead", "double" => "Double", "mod" => "Chorus", "delay" => "Delay", _ => "Reverb" }
+}
+
+priv fn g(x: f64) -> str { applogic.num.general(x) }
+priv fn signed(x: f64) -> str { if x < 0.0 || x.to_bits() >> 63 == 1 { g(x) } else { "+${g(x)}" } }
+priv fn percent(x: f64) -> str { "${applogic.num.whole(x * 100.0)}%" }
+priv fn num(j: pyjson.Json, at: u64, key: str) -> f64 { j.number(at, key, .I(0)).f() }
+/// A level on the dial: -30 dB is 0 and 0 dB is 10.
+priv fn level(db: f64) -> f64 { std.f64.clamp((db + 30.0) / 3.0, 0.0, 10.0) }
+priv fn dial(name: str, value: f64, text: str) -> Knob { Knob { name: name.clone(), value, text: text.clone() } }
+priv fn at_most_ten(x: f64) -> f64 { if x < 10.0 { x } else { 10.0 } }
+
+/// A plain pedal: the DAW's octaver, harmony, wah and whammy, and any role without a look of its own.
+pub fn plain(role: str) -> Face {
+    let face = stomp(daw_coat(role) ?? Coat { model: applogic.text.title(role), sub: "", body: "#555555", ink: "#f0f0f0" }, [])
+    if role == "wah" || role == "whammy" { face.kind = "wah" }
+    face
+}
+
+pub fn tuner() -> Face { Face { kind: "stomp", model: "TUNER", body: "#2a2b30", ink: "#e6e6e6", meter: true } }
+
+pub fn jack(name: str, detail: str) -> Face { Face { kind: "jack", model: name.clone(), sub: detail.clone(), body: "", ink: "" } }
+
+/// The Guitar Gate: -90 dB is 0 on the dial, -30 dB is 10.
+pub fn gate(threshold_db: f64, measured: bool) -> Face {
+    let f = plain("gate")
+    f.sub = if measured { "measured" } else { "" }
+    f.knobs = [dial("Thresh", std.f64.clamp((threshold_db + 90.0) / 6.0, 0.0, 10.0), "${g(threshold_db)}dB")]
+    f
+}
+
+/// The low-pass every pedalboard ends with.
+pub fn high_cut(hz: f64) -> Face {
+    let f = plain("hicut")
+    let live = applogic.turns.spec("hicut.freq", hz, .None)
+    let value = if live is .Some(l) { at_most_ten((hz - l.lo) * l.dial) } else { 0.0 }
+    f.sub = "${g(hz / 1000.0)} kHz"
+    f.knobs = [Knob { name: "Freq", value, text: "${g(hz / 1000.0)}k", live }]
+    f
+}
+
+/// The DAW's chorus: its depth is a time.
+pub fn chorus(rate_hz: f64, depth_ms: f64, mix: f64) -> Face {
+    let f = plain("chorus")
+    f.knobs = [dial("Rate", at_most_ten(rate_hz * 2.0), "${g(rate_hz)}Hz"), dial("Depth", at_most_ten(depth_ms * 2.0), "${g(depth_ms)}ms"),
+        dial("Mix", mix * 10.0, percent(mix))]
+    f
+}
+
+pub fn vibe(rate_hz: f64, depth: f64, mix: f64) -> Face {
+    let f = plain("vibe")
+    f.knobs = [dial("Rate", at_most_ten(rate_hz * 2.0), "${g(rate_hz)}Hz"), dial("Depth", at_most_ten(depth * 5.0), g(depth)),
+        dial("Mix", mix * 10.0, percent(mix))]
+    f
+}
+
+/// One of the preset's own blocks. `label` stands in for a block that has none.
+pub fn block(j: pyjson.Json, rig: u64, b: u64, label: str) -> Face {
+    let role = if j.has(b, "role") { j.text(b, "role") } else { j.text(b, "type") }
+    let own = j.text(b, "label")
+    let text = if own == "" { label.clone() } else { own }
+    if role == "amp" || role == "stereo" {
+        let t = Tone {}
+        if j.get(rig, "tone_params") is .Some(p) {
+            t = Tone { bass: j.number(p, "toneBass", .F(5.0)).f(), mid: j.number(p, "toneMid", .F(5.0)).f(), treble: j.number(p, "toneTreble", .F(5.0)).f() }
+        }
+        return amp(text, t)
+    }
+    if role == "cab" {
+        let eq: Vec<f64> = []
+        if j.get(b, "eq") is .Some(list) { for x in j.kids(list) { eq.push(j.n(x).f()) } }
+        return cab(text, eq, j.truthy(b, "eq_pre"))
+    }
+    if role == "boost" || role == "drive" { return pedal(text, role) }
+    let wet: Option<f64> = if j.get(b, "wet_db") is .Some(x) && j.is_num(x) { .Some(j.n(x).f()) } else { .None }
+    if role == "echo" || role == "echo2" {
+        if wet is .Some(w) && w <= -60.0 { return lift(num(j, b, "out_db")) }
+        let f = plain("echo")
+        let mix = num(j, b, "mix")
+        let third = dial("Mix", mix * 10.0, percent(mix))
+        if wet is .Some(w) && mix >= 1.0 {
+            let v = 10.0 + w / 3.0
+            third = dial("Wet", if v > 0.0 { v } else { 0.0 }, "${g(w)}dB")
+        } else if applogic.turns.adjustable(j, b) { third.live = applogic.turns.spec(applogic.turns.mix_knob(role), mix, .Some(10.0)) }
+        f.knobs = [dial("Time", at_most_ten(num(j, b, "delay_ms") / 100.0), "${g(num(j, b, "delay_ms"))}ms"),
+            dial("Fdbk", num(j, b, "feedback") * 12.5, applogic.num.two_decimals(num(j, b, "feedback"))), third]
+        return f
+    }
+    if role == "ambience" {
+        let f = plain("ambience")
+        let mix = dial("Mix", num(j, b, "mix") * 25.0, percent(num(j, b, "mix")))
+        if applogic.turns.adjustable(j, b) { mix.live = applogic.turns.spec("room.mix", num(j, b, "mix"), .Some(25.0)) }
+        f.sub = model_name(own, "")
+        f.knobs = [mix, dial("Decay", at_most_ten(num(j, b, "trim_seconds") * 2.5), "${g(num(j, b, "trim_seconds"))}s")]
+        return f
+    }
+    plain(role)
+}
+
+/// A single-impulse echo block at out_db 0, as TONE3000 plays it (experiments D41).
+const LIFT_IR_DB: f64 = -18.9
+
+/// The solo lift: an echo that plays only a dry impulse, so what it adds is level.
+priv fn lift(out_db: f64) -> Face {
+    let up = out_db + LIFT_IR_DB
+    let text = applogic.num.one_decimal(up, true)
+    let f = stomp(coat("Lift", "", "#8a6d2b", "#fff4d6"), [dial("Level", at_most_ten(5.0 + up), "${text}dB")])
+    f.sub = "$text dB"
+    f
+}
+
+/// One block of rigd's effects section, as the scene playing now has it. Levels are against the dry guitar: -30 dB is
+/// 0 on the dial and 0 dB is 10.
+pub fn fx_pedal(mut j: pyjson.Json, rig: u64, role: str, scene: u64, lead: bool) -> Face {
+    let key = match role { "mod" => j.text(scene, "mod.mode"), "delay" => j.text(scene, "delay.type"), _ => role.clone() }
+    let f = stomp(fx_coat(role, key), [])
+    let fx = j.get(rig, "fx") ?? 0
+    match role {
+        "lead" => {
+            let up = presets.knob_value(mut j, rig, "lead.db") ?? 0.0
+            if up == 0.0 { up = 0.0 } // -0 reads +0, though the mids keep their sign
+            let mid = 0.0
+            if j.get(fx, "lead") is .Some(l) && j.get(l, "level") is .Some(v) { mid = j.number(v, "mid_db", .I(0)).f() }
+            f.knobs = [turned(mut j, rig, "Level", 5.0 + up / 2.0, "${signed(up)}dB", "lead.db"), rounded("Mids", 5.0 + mid / 2.0, "${signed(mid)}dB")]
+        },
+        "double" => {
+            let db = num(j, scene, "double.db")
+            let ms = num(j, scene, "double.ms")
+            f.knobs = [turned(mut j, rig, "Level", level(db), "${g(db)}dB", "double.db"), rounded("Time", ms / 4.0, "${g(ms)}ms")]
+        },
+        "mod" => {
+            let rate = num(j, scene, "mod.rate_hz")
+            let depth = num(j, scene, "mod.depth")
+            let mix = num(j, scene, "mod.mix")
+            f.knobs = [rounded("Rate", rate * 2.0, "${g(rate)}Hz"), rounded("Depth", depth * 10.0, g(depth)),
+                turned(mut j, rig, "Mix", mix * 10.0, percent(mix), "mod.mix")]
+        },
+        "delay" => {
+            let ms = presets.times_ms(j, scene)[0]
+            let feedback = num(j, scene, "delay.feedback")
+            let db = num(j, scene, "delay.db")
+            let own = lead && presets.knob_value(mut j, rig, "lead.delay").is_some()
+            f.knobs = [turned(mut j, rig, "Time", ms / 100.0, "${g(ms)}ms", "delay.time"),
+                turned(mut j, rig, "Fdbk", feedback * 10.0, applogic.num.two_decimals(feedback), "delay.feedback"),
+                turned(mut j, rig, "Level", level(db), "${g(db)}dB", if own { "lead.delay" } else { "delay.db" })]
+        },
+        _ => {
+            let db = num(j, scene, "reverb.db")
+            let seconds = 0.0
+            if j.get(fx, "reverb") is .Some(r) && j.get(r, "ir") is .Some(ir) && j.is_obj(ir) { seconds = j.number(ir, "seconds", .I(0)).f() }
+            f.knobs = [turned(mut j, rig, "Level", level(db), "${g(db)}dB", "reverb.db")]
+            if seconds != 0.0 { f.knobs.push(rounded("Decay", seconds * 2.0, "${g(seconds)}s")) }
+        },
+    }
+    f
+}
+
+priv fn on_dial(x: f64) -> f64 { applogic.num.round_to(std.f64.clamp(x, 0.0, 10.0), 2) }
+
+priv fn rounded(name: str, value: f64, text: str) -> Knob { dial(name, on_dial(value), text) }
+
+/// A knob that turns `knob`, where that has a value: the dial then shows the setting, not the scene's number.
+priv fn turned(mut j: pyjson.Json, rig: u64, name: str, value: f64, text: str, knob: str) -> Knob {
+    let k = rounded(name, value, text)
+    if presets.knob_value(mut j, rig, knob) is .Some(v) && applogic.turns.spec(knob, v, .None) is .Some(live) {
+        k.value = on_dial((v - live.lo) * live.dial)
+        k.live = .Some(live)
+    }
+    k
+}

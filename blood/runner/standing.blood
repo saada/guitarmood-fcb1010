@@ -1,0 +1,118 @@
+/// Where the rig stands, for a router that starts now: after a crash it goes on from the same preset, effects, pedal and page
+/// (`blood_router.py`, _state_lines and _follow).
+namespace runner
+
+/// The mini-games and practice have banks of their own: a press there picks no preset.
+struct Standing {
+    preset_bank: str = ""
+    games: str = ""
+    exp_a: str = ""
+    clean: str = ""
+    heavy: str = ""
+    /// The newest value of each controller since the heavy side's last preset.
+    ccs: Vec<(str, str)> = []
+    raw: str = "0"
+    value: str = "0"
+    /// The whammy's mode, and whether it's armed.
+    whammy: bool = false
+    armed: bool = true
+    /// SW10's tuner is on.
+    tuning: bool = false
+    /// The rig was started for this window, so it plays the first song until something else is pressed.
+    begins: bool = false
+}
+
+/// What the screen asked the router.
+fn Standing.asked(mut s: Standing, line: str) {
+    if line.starts_with("preset_bank ") { s.preset_bank = line.clone() }
+    if line.starts_with("games ") { s.games = line.clone() }
+    if line.starts_with("exp_a ") { s.exp_a = line.clone() }
+    if line.starts_with("played ") { s.follow(line[7..line.len()].clone()) }
+}
+
+/// A rig that was already running plays this preset, with these effects on (`fx.adopted`).
+fn Standing.adopted(mut s: Standing, state: str) {
+    try {
+        let c = std.json.Cursor.new(state)
+        let fx = c.get_field("fx")? ?? return
+        let pc = fx.get_field("preset")? ?? return
+        let p = fx.field("params")?
+        let on: Vec<(u64, bool)> = [(110, fx.bool_or("lead", false)?), (40, p.bool_or("delay.on", false)?), (20, p.bool_or("mod.on", false)?)]
+        let words = "pc 0 ${pc.as_u64()?}"
+        for x in on { words.push(";cc 11 ${x.0} ${if x.1 { "127" } else { "0" }}") }
+        s.follow(words)
+    } catch { _ => {} }
+}
+
+/// The rig starts afresh, on its first song: what the last one had is gone. The guitar and the games stay.
+fn Standing.fresh(mut s: Standing) {
+    s.clean = ""
+    s.heavy = ""
+    s.ccs = []
+    s.preset_bank = ""
+    s.tuning = false
+    s.raw = "0"
+    s.value = "0"
+    s.begins = true
+}
+
+/// What the router said it sent. `practice`: the banks whose presses pick no preset.
+fn Standing.heard(mut s: Standing, line: str, practice: Vec<str>) {
+    if !line.starts_with("event ") { return }
+    let bar = std.text.find(line, "|") ?? line.len()
+    if bar == line.len() { return }
+    let where_ = line[6..bar].clone()
+    let at = where_.split(",")
+    let events = line[bar + 1..line.len()].clone()
+    if at.len() == 2 && at[1].len() == 1 && at[1].byte(0) <= '5' && !practice.contains(at[0]) && events.contains("pc ") { s.preset_bank = "preset_bank ${at[0]}" }
+    s.follow(events)
+}
+
+priv fn Standing.follow(mut s: Standing, events: str) {
+    for e in events.split(";") {
+        let w = e.split(" ")
+        if w.len() < 3 { continue }
+        match w[0] {
+            "pc" => {
+                if w[1] == "1" { s.clean = e.clone() }
+                if w[1] == "0" {
+                    s.heavy = e.clone()
+                    s.ccs = []
+                }
+            }
+            "cc" => {
+                if w.len() < 4 { continue }
+                let key = "cc ${w[1]} ${w[2]}"
+                if key == "cc 0 28" && (std.text.parse_u64(w[3]) ?? 0) > 63 { s.tuning = !s.tuning }
+                let there = s.ccs.any { c => c.0 == key }
+                s.ccs = s.ccs.filter { c => c.0 != key }
+                // a switch that turns an effect over: twice is as before
+                let turns = if (try router.parse_message(e)).ok() is .Some(m) { router.is_toggle(m) } else { false }
+                if !turns || !there { s.ccs.push((key, e.clone())) }
+            }
+            "c14" => { if w.len() > 3 { s.value = w[3].clone() } }
+            "volume" => { s.raw = w[1].clone() }
+            "whammy" => {
+                s.whammy = w[1] == "1"
+                s.armed = w[2] == "1"
+            }
+            _ => {}
+        }
+    }
+}
+
+fn Standing.lines(s: Standing) -> str {
+    let played: Vec<str> = []
+    for p in [s.clean.clone(), s.heavy.clone()] { if !p.is_empty() { played.push(p.clone()) } }
+    if !played.is_empty() { for c in s.ccs { played.push(c.1.clone()) } }
+    let out = ""
+    if !s.exp_a.is_empty() { out.push("${s.exp_a}\n") }
+    if s.begins && s.heavy.is_empty() { out.push("begin\n") }
+    if !played.is_empty() { out.push("played ${std.text.join(played, ";")}\n") }
+    if !s.preset_bank.is_empty() { out.push("${s.preset_bank}\n") }
+    if !s.games.is_empty() { out.push("${s.games}\n") }
+    if s.raw != "0" || s.value != "0" { out.push("volume ${s.raw} ${s.value}\n") }
+    if s.tuning { out.push("tuner on\n") }
+    if s.whammy && !s.armed { out.push("arm\n") }
+    out
+}

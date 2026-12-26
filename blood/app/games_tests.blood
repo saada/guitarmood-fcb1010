@@ -1,0 +1,93 @@
+namespace app
+
+priv struct Ran { r: GamesRoom, all: Vec<Act> = [], here: Here }
+
+priv fn Ran.hear(mut x: Ran, h: Heard) { for a in x.r.hear(h, x.here) { x.all.push(a.clone()) } }
+priv fn Ran.on(mut x: Ran, move m: applogic.games_screen.Msg) { for a in x.r.on(.Do(move m), x.here) { x.all.push(a.clone()) } }
+priv fn Ran.wait(mut x: Ran, s: f64) {
+    x.here.now += s
+    x.here.wall_ns += (s * 1.0e9).to_i64()
+}
+
+priv fn Ran.last_saved(x: Ran) -> learning.json.Value {
+    let text = ""
+    for a in x.all { if a is .Write { key: "scores", text: t, .. } { text = t.clone() } }
+    as_dict(text)
+}
+
+priv fn games_room(rig: bool, scores: str) -> Ran {
+    let x = Ran { r: GamesRoom {}, here: Here { home: "/h", config: "/h/c", state: "/run/x/state.json", repo: "/repo", rig, now: 10.0, wall_ns: 1767225600000000000 } }
+    x.hear(.Shown(true))
+    x.hear(.Text { key: "scores", text: scores.clone(), error: "" })
+    x
+}
+
+priv fn Ran.ears(mut x: Ran) {
+    x.hear(.Text { key: "state", text: "{\"ears\": \"/run/x/ears.sock\"}", error: "" })
+    x.hear(.Line { key: x.r.ear(), text: "{\"c\": [480000, ${x.here.now}], \"p\": 480000}" })
+}
+
+/// The ears hear one note now.
+priv fn Ran.note(mut x: Ran, midi: f64, db: f64) {
+    let i = (x.here.now * 48000.0).round().to_i64()
+    x.hear(.Line { key: x.r.ear(), text: "{\"c\": [$i, ${x.here.now}], \"o\": [{\"i\": $i, \"midi\": $midi, \"db\": $db}], \"p\": $i}" })
+}
+
+test "a round of Note Hunt: listened to, counted in, heard and kept beside what else is in the file" {
+    let x = games_room(true, "{\"best\": {\"pocket\": {\"score\": 70}}, \"mine\": 4, \"options\": {\"game\": \"hunt\", \"x\": 1}}")
+    x.on(.Go)
+    x.ears()
+    assert x.r.page is .Some(g) && g.s.phase is .Count
+    for _ in 0..3u64 {
+        x.wait(1.0)
+        x.hear(.Fired { key: "count" })
+    }
+    assert x.r.page is .Some(g) && g.s.phase is .Round
+    // every pitch class once, so one of them is right
+    for i in 0..12i64 {
+        x.wait(0.3)
+        x.note((48 + i).to_f64(), -20.0)
+    }
+    assert x.r.page is .Some(g) && g.hits > 0
+    x.on(.Stop(applogic.games_screen.Now { mono: x.here.now }))
+    let kept = x.last_saved()
+    assert kept.int_at("mine") == .Some(4)
+    assert kept.get("best") is .Some(b) && b.get("pocket").is_some() && b.get("hunt") is .Some(h) && (h.int_at("score") ?? 0) > 0 && h.text_at("key") == .Some("hunt")
+    assert kept.get("options") is .Some(o) && o.int_at("x") == .Some(1)
+    assert !x.r.listens
+}
+
+test "without the rig a game says so, and nothing is played, heard or sent" {
+    let x = games_room(false, "")
+    x.on(.Go)
+    assert x.r.page is .Some(g) && g.s.phase is .Card && g.s.error == "Can't hear the guitar: the rig isn't running"
+    for a in x.all { assert !(a is .Keep { .. } | .Wire { .. } | .Run { .. } | .Router(_)) }
+}
+
+test "leaving in the middle of Pocket stops the click and the ears, and keeps nothing" {
+    let x = games_room(true, "{}")
+    x.on(.Pick(.Pocket))
+    x.on(.Go)
+    x.ears()
+    x.hear(.Line { key: "click1", text: "/h/pocket.wav" })
+    x.hear(.Fired { key: "connect" })
+    x.hear(.Line { key: x.r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" })
+    assert x.r.page is .Some(g) && g.s.phase is .Round
+    let before = x.all.len()
+    x.hear(.Shown(false))
+    let ended: Vec<str> = []
+    for a in x.all.slice(before, x.all.len()) {
+        assert !(a is .Write { .. })
+        if a is .End { key } { ended.push(key.clone()) }
+    }
+    assert std.text.join(ended, " ") == "ears1 mpv1 player1"
+    assert x.all[x.all.len() - 1] is .Router(line) && line == "games off"
+}
+
+test "a made-up page never writes over the owner's scores or records" {
+    let x = Ran { r: GamesRoom { page: .Some(screens.play.made_games(.Hunt)) }, here: Here { config: "/h/c" } }
+    x.on(.Pick(.Shapes))
+    let g = GigRoom { page: .Some(screens.play.made_gig()) }
+    for a in g.on(.Do(.Level(2)), x.here) { x.all.push(a.clone()) }
+    for a in x.all { assert !(a is .Write { .. }) }
+}

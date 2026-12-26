@@ -1,0 +1,398 @@
+/// Every button and key sends its message, publishing always asks first, and nothing is cut off, in both looks. No window.
+namespace screens.film
+
+fn look() -> drawing.Theme { drawing.Theme.new(.Forge, 1200.0, 700.0) }
+fn body() -> ui.Id { ui.key("page").child("body") }
+fn foot() -> ui.Id { ui.key("page").child("foot") }
+fn shut() -> ui.Id { ui.key("page").child("top").child("close") }
+fn spot(row: ui.Id, i: u64) -> ui.Id { row.child("spot").index(i).child("press") }
+fn tab(row: ui.Id, i: u64) -> ui.Id { row.child("tab").index(i).child("face").child("press") }
+fn cell(grid: ui.Id, row: u64, column: u64) -> ui.Id { grid.child("row").index(row).child("cell").index(column) }
+
+/// The one message, or none when there were more or fewer.
+fn only<M: std.Clone>(all: Vec<M>) -> Option<M> { if all.len() == 1 { .Some(all[0].clone()) } else { .None } }
+
+/// What each screen sends for these presses, in a window so tall that nothing scrolls: `ui` gives the keyboard only to what shows.
+fn film(s: Filming, inputs: [ui.Input]) -> Vec<FilmingMsg> {
+    let w = ui.Scene.open<FilmingMsg>(4096, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let out: Vec<FilmingMsg> = []
+    let _ = w.step_with(out, mut sh, ui.OutlineText {}) { _o, mut v => s.draw(look(), mut v) }
+    for e in inputs { w.input_with(mut out, e, { _o, mut v => s.draw(look(), mut v) }, { mut o, move m, move c => { o.push(move m); move c } }) }
+    out
+}
+fn take(s: Takes, inputs: [ui.Input]) -> Vec<TakesMsg> {
+    let w = ui.Scene.open<TakesMsg>(4096, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let out: Vec<TakesMsg> = []
+    let _ = w.step_with(out, mut sh, ui.OutlineText {}) { _o, mut v => s.draw(look(), mut v) }
+    for e in inputs { w.input_with(mut out, e, { _o, mut v => s.draw(look(), mut v) }, { mut o, move m, move c => { o.push(move m); move c } }) }
+    out
+}
+fn cams(s: filming.cameras.State, inputs: [ui.Input]) -> Vec<filming.cameras.Msg> {
+    let w = ui.Scene.open<filming.cameras.Msg>(4096, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let out: Vec<filming.cameras.Msg> = []
+    let _ = w.step_with(out, mut sh, ui.OutlineText {}) { _o, mut v => draw_cameras(s, look(), mut v) }
+    for e in inputs { w.input_with(mut out, e, { _o, mut v => draw_cameras(s, look(), mut v) }, { mut o, move m, move c => { o.push(move m); move c } }) }
+    out
+}
+fn song(s: Songs, inputs: [ui.Input]) -> Vec<SongsMsg> {
+    let w = ui.Scene.open<SongsMsg>(4096, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let out: Vec<SongsMsg> = []
+    let _ = w.step_with(out, mut sh, ui.OutlineText {}) { _o, mut v => s.draw(look(), mut v) }
+    for e in inputs { w.input_with(mut out, e, { _o, mut v => s.draw(look(), mut v) }, { mut o, move m, move c => { o.push(move m); move c } }) }
+    out
+}
+fn now_shown(s: Takes) -> filming.py.Val { match s.desk.short { .Some(x) => x.view.clone(), .None => .Null } }
+
+
+// ---- Film it
+
+test "the sign says Recording, in red, only while it records, and what to do in every state" {
+    for state in ["starting", "recording", "scoring", "between", "deciding", "done", "stopped", "failed"] {
+        let x = made_session(state).sign()
+        assert x.recording == (state == "recording") && (x.big == "Recording") == x.recording
+        assert x.recording || x.small.starts_with("Not recording")
+        assert x.next != ""
+    }
+    for name in ["empty", "checking", "fix", "ready"] {
+        let x = made_filming(name).sign()
+        assert !x.recording && x.small == "Not recording" && x.next != ""
+    }
+    assert made_filming("fix").sign().big == "2 to fix" && made_filming("ready").sign().big == "Ready" && made_filming("checking").sign().big == "Checking"
+    assert made_session("between").sign().big == "Next in 7" && made_session("recording").sign().small == "Take 2 of 3" && made_session("done").sign().big == "Take 2 wins"
+    assert made_session("failed").sign().next == "The recorder stopped: no space left"
+}
+
+test "Film it before filming: Start, Check again, a Section, Close and Escape" {
+    let s = made_filming("ready")
+    let actions = foot().child("actions")
+    assert only(film(s, [.Activate { id: spot(actions, 0) }])) is .Some(.Do(.Start))
+    assert only(film(s, [.Activate { id: spot(actions, 1) }])) is .Some(.Do(.Check))
+    let other = film(s, [.Activate { id: tab(body().child("sections"), 1) }])
+    assert other.len() == 1 && other[0] is .Do(.Choose { section, .. }) && section == "lanterns-verse"
+    let _ = s.on(other[0], made_world())
+    assert s.desk.section == "lanterns-verse" && s.desk.checking
+    assert only(film(s, [.Key { key: .Escape }])) is .Some(.Do(.Close)) && only(film(s, [.Activate { id: shut() }])) is .Some(.Do(.Close))
+    // Start is dead while something must be fixed, or it's checking.
+    assert film(made_filming("fix"), [.Activate { id: spot(actions, 0) }]).is_empty()
+    assert film(made_filming("checking"), [.Activate { id: spot(actions, 0) }, .Activate { id: spot(actions, 1) }]).is_empty()
+}
+
+test "Start tells the rig, and while filming the buttons stop it or go on" {
+    let s = made_filming("ready")
+    let out = s.on(.Do(.Start), made_world())
+    assert out.any { d => d is .Desk(.Tell { film }) && film == "start:lanterns-solo" }
+    let actions = foot().child("actions")
+    for state in ["starting", "recording", "scoring", "between", "deciding"] { assert only(film(made_session(state), [.Activate { id: spot(actions, 0) }])) is .Some(.Do(.Stop)) }
+    assert only(film(made_session("between"), [.Activate { id: spot(actions, 1) }])) is .Some(.Do(.Next))
+    assert made_session("recording").actions().len() == 1
+    let done = made_session("done")
+    assert only(film(done, [.Activate { id: spot(actions, 0) }])) is .Some(.OpenTakes) && only(film(done, [.Activate { id: spot(actions, 1) }])) is .Some(.Do(.Start)) && only(film(done, [.Activate { id: spot(actions, 2) }])) is .Some(.DoneForToday)
+    assert made_session("failed").actions().len() == 2
+}
+
+// ---- Takes
+
+test "a Take's card: watch, its next step, and the rare actions behind More" {
+    let s = made_takes("")
+    let card = cell(body().child("takes"), 0, 0).child("take")
+    assert only(take(s, [.Activate { id: card.child("left").child("play") }])) is .Some(.Do(.Watch { .. }))
+    let main = take(s, [.Activate { id: spot(card.child("right").child("steps"), 0) }])
+    assert main.len() == 1 && main[0] is .Do(.OpenShort { dir, .. }) && dir == "/t/13"
+    let more = take(s, [.Activate { id: spot(card.child("right").child("steps"), 1) }])
+    assert more.len() == 1 && more[0] is .More { dir } && dir == "/t/13"
+    let _ = s.on(more[0])
+    let rare = card.child("right").child("rare")
+    assert only(take(s, [.Activate { id: spot(rare, 0) }])) is .Some(.Do(.Hear { .. })) && only(take(s, [.Activate { id: spot(rare, 1) }])) is .Some(.Do(.Render { .. }))
+    assert only(take(s, [.Activate { id: spot(rare, 3) }])) is .Some(.More { .. })
+    // The second press deletes, not the first.
+    let gone = take(s, [.Activate { id: spot(rare, 2) }])
+    assert only(gone) is .Some(.Do(.Remove { .. }))
+    assert s.on(gone[0]).is_empty() && s.desk.confirm == "/t/13"
+    assert s.on(gone[0]).any { d => d is .Desk(.DeleteTake { dir }) && dir == "/t/13" }
+}
+
+test "a Take's next step, and the one thing to know" {
+    let s = made_takes("")
+    let all = s.rows()
+    let words = all.map { r => step(r).0 }
+    assert words == ["Check and upload", "Keep", "See the render", "Keep", "Check and upload", "Open on YouTube"]
+    let notes = all.map { r => s.note(r).0 }
+    assert notes == ["", "Lost the picking camera", "Rendering 42 %", "Sound only: no camera", "2 problems: the sound clips; a black frame", "On YouTube (private)"]
+    assert leading(all) == "/t/13" && when("20261208-190500") == "Dec 8, 19:05" && when("2026-12-09 21:14:40") == "Dec 9, 21:14" && when("take-3") == "take-3"
+}
+
+test "Takes: a Section, Close, Escape, and with none, Film it and Sign in" {
+    let s = made_takes("")
+    let pick = take(s, [.Activate { id: tab(body().child("sections"), 2) }])
+    assert pick.len() == 1 && pick[0] is .Do(.Show { section }) && section == "lanterns-verse"
+    assert only(take(s, [.Key { key: .Escape }])) is .Some(.Do(.Close)) && only(take(s, [.Activate { id: shut() }])) is .Some(.Do(.Close))
+    let none = made_takes("empty")
+    assert only(take(none, [.Activate { id: body().child("none").child("film") }])) is .Some(.FilmIt)
+    assert only(take(none, [.Activate { id: foot().child("signin") }])) is .Some(.Do(.SignIn))
+}
+
+// ---- the Short, and publishing
+
+fn told(s: Takes) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in s.goes() { out.push("${g.0}: ${g.1}") }
+    out
+}
+
+test "publishing asks first, says all that goes and where, and only the question's own button sends" {
+    let s = made_short("")
+    let ask = take(s, [.Activate { id: spot(foot().child("actions"), 0) }])
+    let up = ui.key("root").child("page").child("foot").child("actions")
+    let asked = take(s, [.Activate { id: spot(up, 0) }])
+    assert ask.is_empty() && only(asked) is .Some(.AskPublish)
+    // Nothing goes on the first press, and a Publish from anywhere else does nothing.
+    assert s.on(.Publish).is_empty()
+    assert s.on(asked[0]).is_empty() && s.questioned()
+    assert told(s) == [
+        "Where: YouTube, the channel Made-up Channel",
+        "Who sees it: Only you. It goes up private, and only you can make it public, in the YouTube app.",
+        "The video: Take 13 of Paper Lanterns: Solo: its Short, with the rig's sound",
+        "Title: Paper Lanterns solo on a seven-string",
+        "Description: Paper Lanterns solo on a seven-string #guitar #sevenstring",
+        "Tags: guitar, seven string, playthrough",
+        "Playlist: Vesper Lane playthroughs, made private if it isn't there",
+        "Its picture: The thumbnail shown here",
+        "First comment: Which section next?",
+        "Stays here: The Takes, the camera files and the separate sound",
+    ]
+    let answer = ui.key("root").child("publish").child("middle").child("card").child("answer")
+    assert only(take(s, [.Activate { id: spot(answer, 0) }])) is .Some(.CancelPublish) && only(take(s, [.Key { key: .Escape }])) is .Some(.CancelPublish)
+    let no = s.clone()
+    assert no.on(.CancelPublish).is_empty() && !no.questioned() && no.on(.Publish).is_empty()
+    let yes = take(s, [.Activate { id: spot(answer, 1) }])
+    assert only(yes) is .Some(.Publish)
+    let out = s.on(yes[0])
+    assert out.len() == 1 && out[0] is .Desk(.ReadUpload { dir, anyway }) && dir == "/t/13" && !anyway && !s.questioned()
+    let .Some(x) = s.desk.short.clone() else { assert false; return }
+    assert s.on(.Do(.UploadRead { view: x.view, anyway: false, error: "" })).any { d => d is .Desk(.Publish { dir }) && dir == "/t/13" }
+}
+
+test "the question shows every line of what goes, without scrolling" {
+    let list = ui.key("root").child("publish").child("middle").child("card").child("goes")
+    let sizes: [(f64, f64); 2] = [(1200.0, 700.0), (600.0, 800.0)]
+    for z in sizes { for name in ["asking", "asking-bad"] {
+        let s = made_short(name)
+        let w = ui.Scene.open<TakesMsg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(drawing.Theme.new(.Plain, z.0, z.1), mut v) }
+        let box = w.rect_of(list) ?? ui.Rect.zero()
+        let warned = w.rect_of(ui.key("root").child("publish").child("middle").child("card").child("risk").child("words"))
+        assert warned.is_some() == (name == "asking-bad")
+        for i in 0..s.goes().len() {
+            let r = w.rect_of(list.child("line").index(i)) ?? ui.Rect.zero()
+            assert r.h > 0.0 && r.y >= box.y - 0.5 && r.y + r.h <= box.y + box.h + 0.5
+        }
+    } }
+}
+
+test "a Short with problems says so in the question, and one that went bad meanwhile asks again" {
+    let s = made_short("asking-bad")
+    assert s.questioned() && risk(now_shown(s)) == "The check found 2 problems: the picking camera is black; the loop clicks"
+    let out = s.on(.Publish)
+    assert out.len() == 1 && out[0] is .Desk(.ReadUpload { anyway, .. }) && anyway
+    // It was fine when asked, but the file on disk has problems now.
+    let t = made_short("asking")
+    let _ = t.on(.Publish)
+    let bad = now_shown(made_short("bad"))
+    assert t.on(.Do(.UploadRead { view: bad, anyway: false, error: "" })).is_empty() && t.questioned()
+}
+
+test "nothing can be published signed out, while it renders, twice, or with wrong words" {
+    for name in ["rendering", "failed", "up"] {
+        let s = made_short(name)
+        assert !s.can_publish() && s.on(.AskPublish).is_empty() && !s.questioned()
+        s.asking = true
+        assert s.on(.Publish).is_empty()
+    }
+    let out = made_short("")
+    let _ = out.on(.Do(.YoutubeSaid { out: "Not signed in", err: "", secret: true }))
+    assert !out.can_publish()
+    assert out.short_actions(out.desk.short ?? filming.takes.Short { view: .Null })[0].msg is .Do(.SignIn)
+}
+
+test "typed words are kept before the question, and shown in it" {
+    let s = made_short("")
+    let _ = s.on(.Type { key: "title", value: "A new title" })
+    assert s.words(now_shown(s), "title") == "A new title"
+    let out = s.on(.AskPublish)
+    assert out.len() == 2 && out[0] is .Desk(.WriteMeta { key, value, .. }) && key == "title" && value == "A new title" && out[1] is .Desk(.ReadShort { .. })
+}
+
+test "the description: a line added, typed, and removed, and the question shows what's left" {
+    let s = made_short("")
+    let told = ui.key("root").child("page").child("body").child("top").child("told")
+    let was = s.words(now_shown(s), "description")
+    let n = was.split("\n").len()
+    let add = take(s, [.Activate { id: spot(told.child("more-description"), 0) }])
+    assert add.len() == 1
+    let _ = s.on(add[0])
+    assert s.words(now_shown(s), "description") == "$was\n"
+    let typed = take(s, [.Focus { id: told.child("description").index(n).child("field") }, .Commit { text: "Tab in the comments" }])
+    assert typed.len() == 1
+    let _ = s.on(typed[0])
+    assert s.words(now_shown(s), "description") == "$was\nTab in the comments"
+    let gone = take(s, [.Activate { id: told.child("description").index(0).child("remove") }])
+    assert gone.len() == 1
+    let _ = s.on(gone[0])
+    let left = s.words(now_shown(s), "description")
+    assert left == "${std.text.join(was.split("\n").slice(1, n), "\n")}\nTab in the comments"
+    assert s.on(.AskPublish).any { d => d is .Desk(.WriteMeta { key, value, .. }) && key == "description" && value == left }
+}
+
+test "the Short's own buttons" {
+    let s = made_short("bad")
+    let root = ui.key("root").child("page")
+    let told = root.child("body").child("top").child("told")
+    assert only(take(s, [.Key { key: .Escape }])) is .Some(.Do(.CloseShort))
+    assert only(take(s, [.Activate { id: root.child("body").child("top").child("short").child("play") }])) is .Some(.Do(.Watch { .. }))
+    assert only(take(s, [.Activate { id: spot(told.child("verdict").child("actions"), 0) }])) is .Some(.Do(.Recheck { .. }))
+    let fix0 = take(s, [.Activate { id: spot(told.child("check").index(0).child("words").child("fix"), 0) }])
+    assert only(fix0) is .Some(.Do(.Alter { change: .Angle { .. }, .. }))
+    let fix1 = take(s, [.Activate { id: spot(told.child("check").index(1).child("words").child("fix"), 0) }])
+    assert fix1.len() == 1 && fix1[0] is .Do(.Alter { change: .Options { set }, .. }) && set.len() == 1 && set[0].key == "hook_rank"
+    assert only(take(s, [.Activate { id: spot(told.child("all"), 0) }])) is .Some(.ShowAll) && only(take(s, [.Activate { id: spot(told.child("skipped"), 0) }])) is .Some(.Do(.Alter { change: .Angle { without: false, .. }, .. }))
+    // The cut it has already: no new render. Another: one.
+    let same = take(s, [.Activate { id: spot(told.child("cuts"), 0) }])
+    let plain_cut = take(s, [.Activate { id: spot(told.child("cuts"), 1) }])
+    assert same.len() == 1 && s.on(same[0]).is_empty() && plain_cut.len() == 1 && s.on(plain_cut[0]).any { d => d is .Desk(.ReadTake { .. }) }
+    assert only(take(s, [.Activate { id: spot(told.child("watch"), 1) }])) is .Some(.Do(.WatchFile { .. }))
+    let typed = take(s, [.Focus { id: told.child("title").index(0).child("field") }, .Key { key: .End }, .Commit { text: "!" }])
+    assert typed.len() == 1 && typed[0] is .Type { key, value } && key == "title" && value == "Paper Lanterns solo on a seven-string!"
+}
+
+// ---- Cameras
+
+test "every button of a camera changes that camera, and Save writes them" {
+    let s = made_cameras("empty")
+    let actions = foot().child("actions")
+    assert only(cams(s, [.Activate { id: spot(actions, 0) }])) is .Some(.AddPhone)
+    let full = made_cameras("")
+    assert only(cams(full, [.Activate { id: spot(actions, 0) }])) is .Some(.Save) && only(cams(full, [.Activate { id: spot(actions, 1) }])) is .Some(.AddPhone)
+    let usb = cams(full, [.Activate { id: spot(actions, 2) }])
+    assert usb.len() == 1 && usb[0] is .AddUsb { device } && device == "/dev/made-up-1"
+    let second = cell(body().child("cameras"), 0, 1).child("camera")
+    let role = cams(full, [.Activate { id: spot(second.child("mid").child("words").child("role"), 2) }])
+    assert role.len() == 1 && role[0] is .SetField { i: 1, key, value } && key == "role" && value is .Str(r) && r == "wide"
+    let crop = cams(full, [.Activate { id: spot(second.child("crop"), 1) }])
+    assert crop.len() == 1 && crop[0] is .SetField { i: 1, key, value } && key == "crop" && value is .Str(r) && r == "center"
+    assert only(cams(full, [.Activate { id: spot(second.child("crop"), 3) }])) is .Some(.Turn { i: 1 }) && only(cams(full, [.Activate { id: second.child("top").child("remove") }])) is .Some(.Remove { i: 1 })
+    let name = cams(full, [.Focus { id: second.child("top").child("name") }, .Key { key: .End }, .Commit { text: "2" }])
+    assert name.len() == 1 && name[0] is .SetField { i: 1, key, value } && key == "name" && value is .Str(r) && r == "picking2"
+    assert only(cams(full, [.Key { key: .Escape }])) is .Some(.Close) && only(cams(full, [.Activate { id: shut() }])) is .Some(.Close)
+    assert only(filming.cameras.on(mut full, .Save)) is .Some(.WriteAngles { .. })
+}
+
+// ---- Songs
+
+test "the big card and each song's button go where their next step says" {
+    let s = made_songs("")
+    let big = song(s, [.Activate { id: spot(body().child("next").child("do"), 0) }])
+    assert big.len() == 1 && only(s.on(big[0])) is .Some(.Board(.FilmIt { .. }))
+    let first = song(s, [.Activate { id: spot(cell(body().child("songs"), 0, 0).child("song").child("do"), 0) }])
+    let went = s.on(first[0])
+    assert went.len() == 1 && went[0] is .Board(.OpenShort { dir }) && dir == "/t/8"
+    let practice = song(s, [.Activate { id: spot(cell(body().child("songs"), 0, 1).child("song").child("do"), 0) }])
+    let there = s.on(practice[0])
+    assert there.len() == 1 && there[0] is .Go { next } && next.text_at("kind") == "practise" && next.text_at("song") == "harbor"
+    // The Short renders by itself: no button.
+    assert song(s, [.Activate { id: spot(cell(body().child("songs"), 1, 0).child("song").child("do"), 0) }]).is_empty()
+    assert only(song(s, [.Key { key: .Escape }])) is .Some(.Do(.SetOpen { open: false })) && only(song(s, [.Activate { id: shut() }])) is .Some(.Do(.SetOpen { open: false }))
+    assert only(song(made_songs("empty"), [.Activate { id: body().child("none").child("add") }])) is .Some(.Go { .. })
+}
+
+test "a stage shows only its songs, and pressing it again shows all" {
+    let s = made_songs("")
+    assert s.listed().map { x => x.text_at("id") } == ["night", "harbor", "glass", "up"]
+    let pick = song(s, [.Activate { id: tab(body().child("stages"), 1) }])
+    assert pick.len() == 1 && pick[0] is .Lane { key } && key == "practicing"
+    let _ = s.on(pick[0])
+    assert s.listed().map { x => x.text_at("id") } == ["harbor"]
+    let _ = s.on(pick[0])
+    assert s.lane == "" && s.listed().len() == 4
+    assert plain("FIX: THE SHORT IS TOO QUIET BY 3 DB") == "Fix: the Short is too quiet by 3 dB" && plain("MAKE IT PUBLIC IN THE YOUTUBE APP") == "Make it public in the YouTube app" && plain("BACKING READY") == "Backing ready"
+    assert initials("The Long Way Back") == "TL" && initials("Up") == "U" && artist("Vesper Lane - Topic") == "Vesper Lane"
+}
+
+priv fn hear(names: Vec<str>, xs: Vec<(u64, f64)>) -> str {
+    let got: Vec<filming.preflight.Heard> = []
+    for x in xs { got.push(filming.preflight.Heard { i: x.0, cents: x.1 }) }
+    tuning_words(filming.preflight.check_tuning(got, names, true))
+}
+
+test "the logic's shouted names are said, and the strings read plainly" {
+    assert said("It still renders; STUDIO moves the first note or the end") == "It still renders; move the first note or the end in the Studio"
+    assert said("STUDIO: mark it") == "The Studio: mark it" && said("FILM IT stopped: no whole Take, nothing kept (2 in TAKES, undecided)") == "Filming stopped: no whole Take, nothing kept (2 in Takes, undecided)"
+    let names: Vec<str> = ["B", "E", "A", "D", "G", "B", "E"]
+    assert hear(names, [(2, -5.0)]) == "in tune: A. Not heard yet: low B, low E, D, G, B, high E"
+    assert hear(names, [(0, 1.0), (1, 8.2), (6, -12.0)]) == "low E is 8 cents sharp, high E is 12 cents flat. In tune: low B. Not heard yet: A, D, G, B"
+    assert hear(names, [(0, 0.0), (1, 0.0), (2, 0.0), (3, 0.0), (4, 0.0), (5, 0.0), (6, 4.9)]) == "all 7 strings are in tune"
+}
+
+// ---- nothing cut, and the keyboard's place always shows
+
+fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> str {
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let one = Lit { s: move s, t: look() }
+    for z in sizes { for skin in skins {
+        one.t = drawing.Theme.new(skin, z.0, z.1)
+        let at = "$name ${z.0.to_i64()} ${if skin == .Plain { "plain" } else { "forge" }}"
+        let w = ui.Scene.open<Msg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
+        for f in kit.faults(w, z.0, z.1) { out.push("$at: $f") }
+        let bright = kit.color(one.t.c.bright)
+        for n in 0..16u64 {
+            w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
+            let edge = false
+            for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
+        }
+    } }
+    std.text.join(out.slice(0, std.num.min(6, out.len())).clone(), "\n")
+}
+
+test "Film it cuts nothing" {
+    for name in ["empty", "checking", "fix", "ready"] { assert faults<Filming, FilmingMsg>("film $name", made_filming(name)) { x, mut v => x.s.draw(x.t, mut v) } == "" }
+    for name in ["starting", "recording", "between", "done", "failed"] { assert faults<Filming, FilmingMsg>("film $name", made_session(name)) { x, mut v => x.s.draw(x.t, mut v) } == "" }
+}
+
+test "Takes and the Short cut nothing" {
+    for name in ["", "empty", "delete"] { assert faults<Takes, TakesMsg>("takes $name", made_takes(name)) { x, mut v => x.s.draw(x.t, mut v) } == "" }
+    for name in ["", "bad", "asking", "asking-bad", "rendering", "failed", "up"] { assert faults<Takes, TakesMsg>("short $name", made_short(name)) { x, mut v => x.s.draw(x.t, mut v) } == "" }
+}
+
+test "Cameras and Songs cut nothing" {
+    for name in ["", "empty"] {
+        assert faults<filming.cameras.State, filming.cameras.Msg>("cameras $name", made_cameras(name)) { x, mut v => draw_cameras(x.s, x.t, mut v) } == ""
+        assert faults<Songs, SongsMsg>("songs $name", made_songs(name)) { x, mut v => x.s.draw(x.t, mut v) } == ""
+    }
+}
+
+test "from the recap a Short opens Takes' own question once it's read, and still nothing is sent" {
+    let ready = made_short("")
+    let .Some(x) = ready.desk.short.clone() else { assert false; return }
+    let s = made_short("")
+    let _ = s.on(.Do(.CloseShort))
+    let out = s.on(.See { dir: "/t/13", ask: true })
+    assert out.any { d => d is .Desk(.ReadShort { dir }) && dir == "/t/13" } && !s.questioned()
+    let read = s.on(.Do(.ShortRead { view: x.view.clone(), error: "" }))
+    assert s.questioned() && !read.any { d => d is .Desk(.Publish { .. }) } && !read.any { d => d is .Desk(.ReadUpload { .. }) }
+    // told no, it doesn't ask again when the Short is read again
+    let _ = s.on(.CancelPublish)
+    let _ = s.on(.Do(.ShortRead { view: x.view.clone(), error: "" }))
+    assert !s.questioned()
+    let _ = s.on(.See { dir: "/t/13", ask: false })
+    let _ = s.on(.Do(.ShortRead { view: x.view, error: "" }))
+    assert !s.questioned()
+}

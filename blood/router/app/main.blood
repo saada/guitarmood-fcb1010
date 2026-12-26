@@ -9,7 +9,11 @@ const USAGE: str = """
     --hooks              take commands on stdin and tell what happens on stdout (GuitarMood); the end of stdin stops it
     --repo DIR           the checkout whose rig.py makes the layout (default: here)
     --python PROGRAM     what runs rig.py (default: python3)
+    --program PROGRAM    GuitarMood itself, whose `rig layout --songs` makes the layout instead: then the router also
+                         sends each song's echo time and harmony after its preset, and SW10's mute
     --layout FILE        read the layout from a file instead
+    --state FILE         the host's state file. A host that comes back after a crash hears its preset, song, switches and knobs
+                         again as soon as this file has its new process (default: 1.5 s after its port is there)
     --own NAME           this ALSA client's name (default: FCB Router)
     --pedal NAME         the pedal's ALSA client (default: USB Midi)
     --rig NAME           the host's ALSA client (default: rigd; Qtractor for the fallback host)
@@ -21,7 +25,9 @@ struct Options {
     hooks: bool = false
     repo: str = "."
     python: str = "python3"
+    program: str = ""
     layout: str = ""
+    state: str = ""
     own: str = "FCB Router"
     pedal: str = "USB Midi"
     rig: str = "rigd"
@@ -50,7 +56,9 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadUsage } {
         match a {
             "--repo" => { o.repo = v }
             "--python" => { o.python = v }
+            "--program" => { o.program = v }
             "--layout" => { o.layout = v }
+            "--state" => { o.state = v }
             "--own" => { o.own = v }
             "--pedal" => { o.pedal = v }
             "--rig" => { o.rig = v }
@@ -111,16 +119,42 @@ priv fn listen(mut c: router.alsa.Client, mut pending: std.bytes.Bytes) -> bool
     true
 }
 
-priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
-    needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+/// How long a host that's back may take before it's told anyway, and how long without a state file.
+const BACK_S: f64 = 20.0
+const SETTLE_S: f64 = 1.5
+
+/// The process a state file names, "" for none.
+priv fn process_in(path: str) -> str needs { std.sys.Fs } {
+    let text = if path.is_empty() { "" } else { std.sys.Fs.read_text(path) ?? "" }
+    let cut = text.split_once("\"pid\":") ?? return ""
+    let rest = cut.after.trim()
+    let n: u64 = 0
+    while n < rest.len() && rest.byte(n) >= '0' && rest.byte(n) <= '9' { n += 1 }
+    rest[..n].clone()
+}
+
+/// A host that's back is told what it knew, once it's up. `known`: the process that was up last.
+priv fn catch_up(mut c: router.alsa.Client, state: str, mut known: str) needs { std.sys.Clock, std.sys.Fs, router.alsa.Alsa } fails { router.alsa.AlsaError } {
+    let now = process_in(state)
+    let waited = if c.back is .Some(b) { router.alsa.seconds() - b.since } else { BACK_S }
+    if waited < (if state.is_empty() { SETTLE_S } else if !now.is_empty() && now != known { 0.0 } else { BACK_S }) { return }
+    if !now.is_empty() { known = now }
+    if c.back.is_some() { c.again()? }
+}
+
+priv fn play(mut c: router.alsa.Client, state: str, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
+    needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Fs, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+    let known = ""
     let pending = std.bytes.Bytes.new()
     // What a router before this one left (GuitarMood's lines) comes before the first press.
     if hooks && router.alsa.stdin_ready() && !listen(mut c, mut pending)? { return }
     let links = c.connect()?
     say_links(links)
+    if links.rig { catch_up(mut c, state, mut known)? }
     let check_at = router.alsa.seconds() + 1.0
     loop {
         if std.sys.Signals.try_recv(signals)?.is_some() { return }
+        if c.back.is_some() { catch_up(mut c, state, mut known)? }
         for b in c.step(hooks)? { say("event ${b.text()}") }
         if news.try_recv() is .Ok(item) {
             match item {
@@ -139,6 +173,7 @@ priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News
             let now = c.connect()?
             if now != links { say_links(now) }
             links = now
+            if links.rig && c.back.is_none() { catch_up(mut c, state, mut known)? }
             check_at = router.alsa.seconds() + 1.0
         }
     }
@@ -165,7 +200,7 @@ priv fn run(o: Options, source: Source) needs {
         let watcher = fork { watch(source, paths, first, news, stop) }
         defer watcher.join_ok()
         defer stop.notify_all()
-        play(mut c, o.hooks, news, signals)?
+        play(mut c, o.state, o.hooks, news, signals)?
     }
     say("status stopped")
 }
@@ -173,7 +208,7 @@ priv fn run(o: Options, source: Source) needs {
 priv fn command(o: Options) -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, router.alsa.Alsa
 } fails { LoadError, std.sys.IoError, router.alsa.AlsaError, router.alsa.AlreadyRunning } {
-    let source: Source = if o.layout.is_empty() { .Rig { repo: o.repo.clone(), python: o.python.clone() } } else { .File(o.layout.clone()) }
+    let source: Source = if !o.layout.is_empty() { .File(o.layout.clone()) } else if !o.program.is_empty() { .Mood { repo: o.repo.clone(), program: o.program.clone() } } else { .Rig { repo: o.repo.clone(), python: o.python.clone() } }
     match o.command {
         "table" => std.sys.Stdio.write_out(source.load()?.table())?,
         "volume" => std.sys.Stdio.write_out(router.volume_table())?,
@@ -183,28 +218,31 @@ priv fn command(o: Options) -> u8 needs {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } {
-    provide { std.tasks.PoolTasks, router.alsa.Alsa } {
-        try { command(read_options(std.os.args())?)? } catch {
-            BadUsage {} => {
-                std.sys.Stdio.eprintln(USAGE)
-                2
-            }
-            LoadError { why } => {
-                std.sys.Stdio.eprintln("no layout: $why")
-                1
-            }
-            router.alsa.AlreadyRunning { name } => {
-                std.sys.Stdio.eprintln("another '$name' is already running (one owner only)")
-                1
-            }
-            router.alsa.AlsaError { call, code } => {
-                std.sys.Stdio.eprintln("ALSA $call failed: $code")
-                1
-            }
-            std.sys.IoError { path, kind } => {
-                std.sys.Stdio.eprintln("$path: $kind")
-                1
-            }
+    provide { std.tasks.PoolTasks, router.alsa.Alsa } { from_args(std.os.args()) }
+}
+
+/// The command line without the program's name.
+pub fn from_args(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, router.alsa.Alsa } {
+    try { command(read_options(args)?)? } catch {
+        BadUsage {} => {
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        }
+        LoadError { why } => {
+            std.sys.Stdio.eprintln("no layout: $why")
+            1
+        }
+        router.alsa.AlreadyRunning { name } => {
+            std.sys.Stdio.eprintln("another '$name' is already running (one owner only)")
+            1
+        }
+        router.alsa.AlsaError { call, code } => {
+            std.sys.Stdio.eprintln("ALSA $call failed: $code")
+            1
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
         }
     }
 }

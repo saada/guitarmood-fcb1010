@@ -1,0 +1,133 @@
+/// The measuring code's answers to bench.py's questions. Samples are files of little-endian doubles, `NAME.f64`.
+namespace presets.golden
+
+priv fn doubles(path: str) -> Vec<f64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(path)?
+    let out: Vec<f64> = []
+    for i in 0..b.len() / 8 {
+        let v: u64 = 0
+        for k in 0..8u64 { v = v | b[i * 8 + k].to_u64() << (8 * k) }
+        out.push(std.f64.from_bits(v))
+    }
+    out
+}
+
+priv fn keep(path: str, x: Vec<f64>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b: Vec<u8> = []
+    for v in x {
+        let u = std.f64.to_bits(v)
+        for k in 0..8u64 { b.push(((u >> (8 * k)) & 255).to_u8()) }
+    }
+    std.sys.Fs.write_atomic(path, b)?
+}
+
+priv fn stereo(folder: str, name: str) -> presets.bench.Stereo needs { std.sys.Fs } fails { std.sys.IoError } {
+    presets.bench.Stereo { left: doubles("$folder/$name.l.f64")?, right: doubles("$folder/$name.r.f64")? }
+}
+
+priv fn listed(mut j: pyjson.Json, x: Vec<f64>) -> u64 {
+    let out: Vec<u64> = []
+    for v in x { out.push(j.num(.F(v))) }
+    j.list(out)
+}
+
+priv fn reals(j: pyjson.Json, o: u64, key: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for v in presets.chain_of(j, o, key) { out.push(j.n(v).f()) }
+    out
+}
+
+/// Answers FOLDER/ask.json in FOLDER/answer.json.
+pub fn bench(folder: str) -> u8 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let j = pyjson.Json.new()
+    let ask = j.parse(std.sys.Fs.read_text("$folder/ask.json")?)?
+    let out = j.obj()
+    for q in members(j, ask, "stereo") {
+        let name = j.text(q, "name")
+        let y = stereo(folder, name)?
+        let stages: Vec<presets.Stage> = []
+        for s in members(j, q, "stages") {
+            let irs = j.text(s, "irs")
+            let ir = stereo(folder, irs)?
+            stages.push(presets.Stage { mix: j.number(s, "mix", .F(1.0)).f(), left: ir.left, right: ir.right, labels: [] })
+        }
+        let o = j.obj()
+        presets.bench.daw_tails(mut y, stages)
+        presets.bench.high_cut(mut y, j.number(q, "hicut", .F(0.0)).f())
+        keep("$folder/$name.cut.f64", y.left)?
+        let head: Vec<u64> = []
+        for db in [0.0f64, 3.0, 6.0] {
+            let h = presets.bench.volume_headroom(y, db)
+            head.push(listed(mut j, [h.percent, h.deepest]))
+        }
+        let heads = j.list(head)
+        j.set(o, "volume", heads)
+        presets.bench.limiter(mut y)
+        keep("$folder/$name.limited.f64", y.right)?
+        keep("$folder/$name.k.f64", presets.bench.k_weight(y.left))?
+        let m = presets.bench.measure(y)
+        let all: Vec<f64> = [m.lufs, m.peak, m.left, m.right, m.crest, m.centroid.to_f64()]
+        for b in m.bands { all.push(b) }
+        let measured = listed(mut j, all)
+        j.set(o, "measure", measured)
+        j.set(out, name, o)
+    }
+    let prints: Vec<u64> = []
+    for q in members(j, ask, "takes") {
+        let x = doubles("$folder/${j.cells[q].s}.f64")?
+        let heard = presets.bench.attacks(x)
+        let hits: Vec<f64> = []
+        for h in heard {
+            hits.push(h.db)
+            hits.push(h.at)
+        }
+        let o = j.obj()
+        let all = listed(mut j, hits)
+        j.set(o, "attacks", all)
+        let gate = presets.bench.noise_gate(mut j, x)
+        j.set(o, "gate", gate)
+        let fp = presets.bench.fingerprint(mut j, move x)
+        j.set(o, "fingerprint", fp)
+        prints.push(o)
+    }
+    let takes = j.list(prints)
+    j.set(out, "takes", takes)
+    let compared: Vec<u64> = []
+    for q in members(j, ask, "pairs") {
+        let new = j.get(q, "new") ?? 0
+        let reference = j.get(q, "ref") ?? 0
+        let o = j.obj()
+        let c = presets.bench.compare(mut j, new, reference, "now")
+        j.set(o, "compare", c)
+        let alone = presets.bench.calibrate(mut j, new, reference, .None, "now")
+        j.set(o, "calibrate", alone)
+        let toned = presets.bench.calibrate(mut j, new, reference, .Some(new), "now")
+        j.set(o, "toned", toned)
+        let other = presets.bench.calibrate(mut j, new, reference, .Some(reference), "now")
+        j.set(o, "phrase", other)
+        compared.push(o)
+    }
+    let all_pairs = j.list(compared)
+    j.set(out, "pairs", all_pairs)
+    let fits: Vec<u64> = []
+    for q in members(j, ask, "fits") {
+        let g = presets.bench.fit_bands(reals(j, q, "target"), reals(j, q, "weights"))
+        fits.push(listed(mut j, g))
+    }
+    let all_fits = j.list(fits)
+    j.set(out, "fits", all_fits)
+    let curves: Vec<f64> = []
+    let eq = reals(j, ask, "eq")
+    for f in reals(j, ask, "freqs") { curves.push(presets.bench.response_db(eq, f)) }
+    let curve = listed(mut j, curves)
+    j.set(out, "curve", curve)
+    let x = doubles("$folder/odd.f64")?
+    keep("$folder/odd.matched.f64", presets.bench.apply_match(x, presets.bench.Match { gain: 2.5, eq }))?
+    let hosts: Vec<u64> = []
+    for q in members(j, ask, "lines") { hosts.push(j.bool(quiet.hosting(j.cells[q].s))) }
+    let all_hosts = j.list(hosts)
+    j.set(out, "hosting", all_hosts)
+    j.set_str(out, "why", quiet.why("a bench"))
+    std.sys.Fs.write_atomic("$folder/answer.json", std.bytes.of_str(j.dumps(out, pyjson.Style {})))?
+    0
+}

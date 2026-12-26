@@ -1,0 +1,181 @@
+/// Made-up data for the pictures and the tests, through the real logic. None of it is anyone's.
+namespace screens.pages
+
+priv fn change(id: str, kind: str, title: str, when: str, ago: str) -> history.Row {
+    history.Row { id: id.clone(), kind: kind.clone(), title: title.clone(), when: when.clone(), ago: ago.clone(), action: "Undo" }
+}
+
+pub fn made_history() -> history.Panel {
+    let rows: Vec<history.Row> = [
+        history.Row { action: "Redo", is_undo: true, ..change("9", "knob", "Undo: Backing volume 60 to 70 % in Example Song", "Sat 14:20", "4 min ago") },
+        history.Row { action: "", undone: true, ..change("8", "knob", "Backing volume 60 to 70 % in Example Song", "Sat 14:18", "6 min ago") },
+        change("7", "section", "Saved the Section \"Chorus\" in Example Song, bars 9 to 16", "Sat 14:12", "12 min ago"),
+        change("6", "knob", "Delay turned down on Night Lead, -9 to -12 dB", "Sat 13:55", "29 min ago"),
+        history.Row { restarts: true, ..change("5", "tone", "Installed the tone \"Example Crunch\" on bank 3, switch 2, with its two captures and one cabinet, leveled to match the rest of the bank", "Fri 21:40", "17 h ago") },
+        change("4", "guitar", "Matched the guitar \"Workshop Seven\" to the JP70", "Fri 20:05", "18 h ago"),
+        change("3", "tab", "Moved two notes in the tab of Example Song, bar 12", "Wed 19:30", "3 d ago"),
+        change("2", "section", "Renamed the Section \"Part 2\" to \"Bridge\"", "Wed 19:02", "3 d ago"),
+        change("1", "tone", "Gate a little tighter on Rhythm Two", "Tue 18:44", "4 d ago"),
+    ]
+    history.Panel { rows: rows, message: "Undone: Backing volume 60 to 70 % in Example Song", undo_title: "Saved the Section \"Chorus\"", redo_title: "Backing volume 60 to 70 % in Example Song" }
+}
+
+/// Four weeks of passes at three Sections, the last of them filmed now and then.
+pub fn made_progress() -> Progress fails { std.Malformed, std.Overflow } {
+    let today = learning.days.of_iso("2026-12-26")?
+    let ids: [str; 3] = ["example-song-chorus", "night-study-intro", "seven-string-scales"]
+    let all: Vec<learning.progress.Pass> = []
+    for d in 0..28u64 {
+        if d % 7 == 3 { continue }
+        for k in 0..3u64 {
+            if k == 1 && d % 2 == 0 || k == 2 && d < 20 { continue }
+            for n in 0..4 + (d * 7 + k) % 5 {
+                let speed = std.f64.min(1.0, 0.55 + 0.05 * (d / 3).to_f64() - 0.05 * k.to_f64())
+                let score = std.f64.min(97.0, 52.0 + 1.3 * d.to_f64() - 4.0 * k.to_f64() + ((n * 5 + d) % 7).to_f64())
+                let day = learning.days.iso(today - 27 + d.to_i64())
+                all.push(learning.progress.Pass { t: "${day}T1${n}:00:00", day: day, section: ids[k].clone(), name: ids[k].clone(), speed: speed, seconds: 55.0 + 9.0 * k.to_f64(), score: .Some(score),
+                    clean: score > 78.0, timing: .Some(std.f64.min(98.0, score + 3.0)), pitch: .Some(std.f64.min(99.0, 80.0 + 0.6 * d.to_f64())), rule: .Some(3), current: true,
+                    take: if k == 0 && n == 2 && d % 9 == 8 { "take-$d" } else { "" } })
+            }
+        }
+    }
+    let s = learning.progress_screen.State.new()
+    let _ = learning.progress_screen.on(mut s, .Open(true))?
+    let _ = learning.progress_screen.on(mut s, .Read(learning.progress_screen.Log { version: 1, rescored_version: 0, passes: all, waiting: 0, today: today }))?
+    Progress { data: s }
+}
+
+pub fn made_start(list: bool) -> Start {
+    let f = applogic.onboarding.Found { rt_limit: .Some(98), interfaces: ["Example 2i2"], guitar: applogic.onboarding.Guitar { id: "jp70", name: "JP70", profile: true, reference: true, calibrated: true },
+        songs: 2, backings: 1, sections: 3, passes: 612, scored: 480, best: 91.0, youtube_secret: true }
+    let steps = applogic.onboarding.steps(f, ["youtube"])
+    let n = applogic.onboarding.summary(steps)
+    Start { data: onboarding.Shown { steps: steps, done: n.done.to_i64(), total: n.total.to_i64(), skipped: n.skipped.to_i64(), complete: n.complete, chip: true }, list: list }
+}
+
+pub fn made_doctor() -> Doctor {
+    let f = applogic.doctor.Facts { engine: "live", rig_running: .Some(true), interface: applogic.doctor.Interface { present: .Some(true), name: "Example 2i2", known: true },
+        links: applogic.doctor.Links { guitar_in: .Some(false), out: .Some(true) }, tuner: .Some(false), volume: .Some(applogic.doctor.Volume { db: .Some(-2.0) }), out_db: .Some(-88.0), in_peak: .Some(-31.0),
+        fcb: .Some(true), router: .Some(true), xruns: .Some(0), load: .Some(31), quantum: 64, rig_quantum: 64, temp: .Some(97.0), throttled: true,
+        top: [applogic.doctor.Busy { name: "example-browser", pct: 140 }], preset: applogic.doctor.Part { level: "ok", detail: "Night Lead" }, disk: applogic.doctor.Disk { level: "warn", free_gb: .Some(6.4) } }
+    let log = applogic.drops.Log {}
+    let _ = log.add(applogic.drops.Event { kind: "cut", title: "Example 2i2 left USB", key: "usb", rank: 3, ports: ["3-1"], t: 1000.0 })
+    let _ = log.add(applogic.drops.Event { kind: "drop", title: "3 samples late", key: "xrun", rank: 1, t: 11800.0, clues: ["example-browser was busy"] })
+    Doctor { verdict: applogic.doctor.diagnose(f), drops: log.entries.clone(), now: 19000.0, latency_ms: .Some(6.4) }
+}
+
+/// The doctor's look with no rig, as `blood/try-it` has it: nothing is wrong, and the drops are the made-up ones.
+pub fn made_quiet_doctor() -> Doctor {
+    let d = made_doctor()
+    d.verdict = applogic.doctor.diagnose(applogic.doctor.Facts { engine: "demo", rig_running: .Some(false), interface: applogic.doctor.Interface { present: .Some(true), name: "Example 2i2", known: true }, disk: applogic.doctor.Disk { level: "ok", free_gb: .Some(120.0) } })
+    d.latency_ms = .None
+    d
+}
+
+priv fn sw(n: u64, kind: str, key: str, label: str, detail: str, on: bool) -> applogic.rig.Cell { applogic.rig.Cell { sw: n, kind: kind.clone(), key: key.clone(), label: label.clone(), detail: detail.clone(), on: on } }
+priv fn gear(role: str, name: str, words: str, on: bool) -> applogic.rig.Stage { applogic.rig.Stage { role: role.clone(), name: name.clone(), detail: words.clone(), on: .Some(on), gear: applogic.gear.plain(role) } }
+
+/// A made-up song on bank 2. `job` is the practice bank instead, `tuning` the tuner.
+pub fn made_board(which: str) -> Board {
+    let all: Vec<applogic.rig.Cell> = [
+        sw(1, "song", "11", "Night Lead", "Example Band · 1984", true), sw(2, "song", "12", "Glass River", "Example Band · 1991", false), sw(3, "song", "13", "Slow Machines", "The Placeholders · 2003", false),
+        sw(4, "song", "14", "Paper Lanterns Over the Harbor", "Sample Trio · 1977", false), sw(5, "empty", "", "—", "", false),
+        sw(6, "toggle", "wah", "Wah", "EXP A sweeps it", false), sw(7, "toggle", "lead", "Lead", "+3 dB · its pedal", true), sw(8, "toggle", "delay", "Delay", "380 ms", true), sw(9, "toggle", "mod", "Chorus", "0.8 Hz", false), sw(10, "toggle", "tuner", "Tuner", "mutes the rig", which == "tuner"),
+    ]
+    all[0].last = true
+    let foot = all.clone()
+    if which == "job" {
+        foot[0] = sw(1, "job", "start", "▶ ■", "Chorus, bars 9 to 16", false)
+        foot[1] = sw(2, "job", "slower", "SLOWER", "85 %", false)
+        foot[2] = sw(3, "job", "faster", "FASTER", "95 %", false)
+        foot[3] = sw(4, "job", "record", "● RECORD", "three Takes", true)
+        foot[4] = sw(5, "job", "next", "NEXT SECTION", "Bridge", false)
+    }
+    let titles: [str; 8] = ["Clean Room", "Night Shift", "Eighties Radio", "Heavy Weather", "Seven Low", "Blues Corner", "Acoustic Hour", "Example Set"]
+    let banks: Vec<applogic.rig.BankCard> = []
+    for i in 0..8u64 { banks.push(applogic.rig.BankCard { number: i, title: titles[i].clone(), subtitle: "", name: titles[i].clone(), tagline: "", current: i == 2, kind: "songs", cover: if i % 3 == 2 { "a" } else if i % 3 == 1 { "b" } else { "" } }) }
+    Board { snap: applogic.rig.Snapshot { foot: applogic.rig.Foot { mode: if which == "job" { .Learn } else { .Play }, bank: if which == "job" { 9 } else { 2 }, preset_bank: 2, cells: foot }, bank: banks[2].clone(), facts: [], playing: "rhythm", synced: true, switches: all,
+        exp_a: applogic.rig.Treadle { cc: 27, label: "Wah sweep", value: .Some(0.35), live: false }, exp_b: applogic.rig.Treadle { cc: 7, label: "Volume", value: .Some(0.82), live: true, readout: "-2 dB" }, tuning: which == "tuner",
+        chain: [gear("guitar", "Guitar", "JP70", true), gear("tuner", "Tuner", "", which == "tuner"), gear("gate", "Gate", "-58 dB", true), gear("wah", "Wah", "EXP A", false), with_knobs(gear("boost", "Boost", "Green 9", true), [("Drive", 2.0, ""), ("Level", 8.0, "")]), with_knobs(gear("amp", "Amp", "Plexi 100", true), [("Gain", 7.0, ""), ("Treble", 5.5, "")]), gear("cab", "Cab", "4x12", true), gear("mod", "Chorus", "0.8 Hz", false), with_knobs(gear("delay", "Delay", "Tape", true), [("TIME", 380.0, "delay.time")]), with_knobs(gear("reverb", "Reverb", "Plate", true), [("LEVEL", -14.0, "reverb.db")])],
+        cover: "a", reference: "Night Lead: Example Band, Sample Album (1984)", presses: 4, last_sw: 1, last: "", up: .Some(3), down: .Some(1), banks: banks }, record: .Some(applogic.rig.Record { guitar: "Example S-type", chain: [applogic.rig.RecordGear { name: "Green overdrive", sure: "inferred" }, applogic.rig.RecordGear { name: "100 W stack", sure: "documented" }, applogic.rig.RecordGear { name: "Tape echo", sure: "documented" }] }) }
+}
+
+/// `rigapp.tuner` hears made-up strings: "tuner" is flat on string 6, "-sharp" is sharp, "-held" is held in tune, "-quiet" is between two.
+pub fn made_tuner(which: str) -> Tuner {
+    let ear = rigapp.tuner.Tuner { tuning: "B E A D G B E" }
+    let out = Tuner {}
+    let strings = rigapp.tuner.string_targets("B E A D G B E", 440.0)
+    let now: f64 = 1.0
+    for i in 0..2u64 { for _ in 0..12u64 {  // the two low strings are done
+        now += 0.05
+        out.heard(ear.reading(strings[i].hz, -20.0, now))
+    } }
+    let off: f64 = if which == "tuner" { -18.4 } else if which == "tuner-sharp" { 7.2 } else { 0.4 }
+    let at = if which == "tuner" { 1u64 } else { 2u64 }
+    for _ in 0..12u64 {
+        now += 0.05
+        out.heard(ear.reading(if which == "tuner-quiet" { 0.0 } else { strings[at].hz * std.f64.pow(2.0, off / 1200.0) }, -20.0, now))
+    }
+    if which == "tuner-quiet" { out.heard(ear.reading(0.0, -70.0, now + 2.0)) }
+    out
+}
+
+pub fn made_metronome(on: bool) -> Metronome {
+    let s = Metronome { m: learning.metronome.State.new(learning.json.Value.Null), bpm: 124.0 }
+    let _ = learning.metronome.on(mut s.m, .SetSound("stick"), 1.0)
+    let _ = learning.metronome.on(mut s.m, .SetLevel(4), 1.0)
+    if on { let _ = learning.metronome.on(mut s.m, .SetOn(true), 1.0) }
+    s
+}
+
+priv fn made_word(word: str, why: str, diff: [str]) -> applogic.tone_screen.Word { applogic.tone_screen.Word { word: word.clone(), why: why.clone(), diff: diff.to_vec() } }
+
+/// A sound after one word, "brighter": Before is there to hear. "tone-before" plays it.
+pub fn made_tone(which: str) -> applogic.tone_screen.State {
+    let on = applogic.tone_screen.Playing { stem: "night-lead", name: "Night Lead", pc: 11, channel: 0 }
+    let s = applogic.tone_screen.State {}
+    let _ = applogic.tone_screen.on(mut s, .Sound { playing: .Some(on.clone()), live: true, why: "" })
+    let _ = applogic.tone_screen.on(mut s, .Shown(true))
+    let cols: [(str, f64, f64); 11] = [("eq_100", 0.0, 0.0), ("eq_250", 1.5, 1.5), ("eq_650", -0.5, -0.5), ("eq_1k6", 0.0, 0.0), ("eq_3k5", 1.5, 0.5), ("eq_8k", 3.0, 1.5), ("in_db", -2.0, -2.0), ("out_db", 0.0, 0.0), ("gate_hold", 50.0, 50.0), ("hicut_hz", 7000.0, 7000.0), ("verb_db", -6.0, -6.0)]
+    let shape: Vec<applogic.tone_screen.Fader> = []
+    for c in cols { shape.push(applogic.tone_screen.Fader { col: c.0.clone(), label: applogic.tone_screen.col_short(c.0), name: applogic.tone_screen.col_name(c.0), at: applogic.tone_screen.fader(c.0, [.Some(c.1)]) ?? 0.0,
+        a: applogic.tone_screen.fader(c.0, [.Some(c.2)]), shipped: applogic.tone_screen.fader(c.0, [.Some(c.2)]), text: applogic.tone_screen.say_value(c.0, [.Some(c.1)]) }) }
+    let words: Vec<applogic.tone_screen.Word> = [
+        made_word("fatter", "body lives in the low mids", ["100 +1", "250 +1.5"]), made_word("thinner", "less low-mid body", ["100 -1", "250 -1.5"]), made_word("brighter", "presence and the top shelf", ["3.5k +1", "8k +1.5"]), made_word("darker", "a deeper shelf cut", ["3.5k -1", "8k -2"]),
+        made_word("tighter", "less bloom on chugs", ["100 -1.5", "hold -20 ms"]), made_word("looser", "more low-end bloom", ["100 +1", "hold +20 ms"]), made_word("more attack", "the pick click", ["3.5k +1.5"]), made_word("less attack", "a softer pick edge", ["3.5k -1.5"]),
+        made_word("more gain", "harder into the amp", ["drive +3", "level -1"]), made_word("less gain", "a cleaner capture", ["drive -3", "level +1"]), made_word("scooped", "the classic mid scoop", ["650 -2.5"]), made_word("mid-forward", "cuts through a band", ["650 +2"]),
+        made_word("drier", "less room", ["room -3"]), made_word("wetter", "more room", ["room +3"]),
+    ]
+    words[11].ok = false
+    words[11].reason = "already at its limit"
+    let _ = applogic.tone_screen.on(mut s, .WordsDone { stem: "night-lead", words: words, shipped: .Some(false), shape: shape.clone() })
+    let _ = applogic.tone_screen.on(mut s, .Done { job: .Say { on: on, word: "brighter" }, heard: applogic.tone_screen.Heard { word: "brighter", ms: .Some(420.0) }, shape: shape, based: true, kept: true })
+    s.undoable = ["night-lead"]
+    if which == "tone-before" { let _ = applogic.tone_screen.on(mut s, .Hear(.A)) }
+    s
+}
+
+priv fn with_knobs(g: applogic.rig.Stage, knobs: [(str, f64, str)]) -> applogic.rig.Stage {
+    let out = g.clone()
+    for k in knobs { out.gear.knobs.push(applogic.gear.Knob { name: k.0.clone(), value: k.1, text: "", live: if k.2 == "" { .None } else { applogic.turns.spec(k.2, k.1, .None) } }) }
+    out
+}
+
+/// Two made-up covers: "a" is a sun over water, "b" a row of hills.
+pub fn made_covers(mut sh: ui.Window) -> Vec<Cover> needs { ui.WindowHost } {
+    let out: Vec<Cover> = []
+    for which in ["a", "b"] {
+        let px: Vec<u8> = []
+        for j in 0..192u64 { for i in 0..192u64 {
+            let x = i.to_f64() / 192.0 - 0.5
+            let y = j.to_f64() / 192.0 - 0.5
+            let c = if which == "a" {
+                let sun = x * x + (y + 0.08) * (y + 0.08) < 0.07
+                if y > 0.14 { if sun || x.abs() < 0.26 && (j / 7) % 2 == 0 { drawing.rgb(0xf2b071) } else { drawing.rgb(0x1f4a5c) } } else if sun { drawing.rgb(0xf7d9a0) } else { drawing.rgb(0xc4553d) }
+            } else if y > 0.18 + 0.10 * std.f64.sin(x * 9.0) { drawing.rgb(0x22352b) } else if y > 0.10 * std.f64.sin(x * 7.0 + 2.0) { drawing.rgb(0x4d7a57) } else { drawing.rgb(0xe8dcc0) }
+            for part in [c.r, c.g, c.b, 1.0] { px.push((part * 255.0 + 0.5).to_u8()) }
+        } }
+        out.push(Cover { name: which.clone(), image: sh.upload_image(px, 192, 192) })
+    }
+    out
+}

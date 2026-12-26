@@ -1,0 +1,38 @@
+/// HistoryPanel.qml: every change GuitarMood made, newest first, each one undoable (D69). Its state is `history.Panel`.
+namespace screens.pages
+
+pub fn draw_history(p: history.Panel, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let c = t.c
+    let u = t.ui
+    let idle = p.busy == ""
+    let undo = p.undo_title != ""
+    let redo = p.redo_title != ""
+    kit.page(mut v, t, "History", "", .Close, { mut v =>
+        if p.rows.len() == 0 { kit.say(mut v, t, "none", "Nothing to take back yet. Turn a knob or say a word in Tone and it shows up here.", .Large, c.light) }
+        for i in 0..p.rows.len() {
+            let r = p.rows[i]
+            kit.item(mut v, t, "change", i, false) { mut v =>
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                    kit.say(mut v, t, "title", r.title, .Large, if r.undone { c.quiet } else { c.bright })
+                    kit.say(mut v, t, "when", if r.undone { "Undone" } else { "${r.when}, ${r.ago}" }, .Label, c.quiet)
+                    if kit.narrow(t) && r.action != "" { undo_one(r, t, mut v, idle) }
+                }
+                if !kit.narrow(t) && r.action != "" { undo_one(r, t, mut v, idle) }
+            }
+        }
+    }, { mut v =>
+        let words = if idle { p.message } else { p.busy }
+        kit.say(mut v, t, "message", words, .Body, c.light)
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.button(mut v, t, "undo", "Undo", kit.Btn { primary: true, off: !undo || !idle }, .UndoLast)
+            kit.button(mut v, t, "redo", "Redo", kit.Btn { off: !redo || !idle }, .RedoLast)
+            kit.say(mut v, t, "keys", "Ctrl+Z, Ctrl+Shift+Z", .Label, c.quiet)
+        }
+    })
+    if undo && idle { v.key(.Char { ch: 122 }, ui.Mods { cmd: true }, .UndoLast) }
+    if redo && idle { v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .RedoLast) }
+}
+
+priv fn undo_one(r: history.Row, t: drawing.Theme, mut v: ui.View<Ask>, idle: bool) {
+    kit.button(mut v, t, "undo", if r.restarts { "${r.action} and restart the rig" } else { r.action }, kit.Btn { off: !idle }, .Undo { id: r.id.clone() })
+}

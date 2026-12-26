@@ -1,0 +1,515 @@
+/// The rules a rendered Short is checked against (`qc.py`): measured numbers in, one item a check out.
+namespace filming.qc
+
+const FPS: f64 = 60.0
+
+/// One check. `fix_kind` says which button fixes it; `extra` is what that button needs.
+pub struct Item { id: str, label: str, level: str, value: filming.py.Val, limit: filming.py.Val, detail: str, fix: str = "", fix_kind: str = "", extra: Vec<filming.py.Pair> = [] }
+
+pub fn Item.to_val(it: Item) -> filming.py.Val {
+    let out: Vec<filming.py.Pair> = [
+        filming.py.pair("id", filming.py.text(it.id)), filming.py.pair("label", filming.py.text(it.label)),
+        filming.py.pair("level", filming.py.text(it.level)), filming.py.pair("value", it.value.clone()),
+        filming.py.pair("limit", it.limit.clone()), filming.py.pair("detail", filming.py.text(it.detail)),
+        filming.py.pair("fix", filming.py.text(it.fix)), filming.py.pair("fix_kind", filming.py.text(it.fix_kind)),
+    ]
+    for p in it.extra { out.push(p.clone()) }
+    .Obj(out)
+}
+
+priv struct Fix { text: str = "", kind: str = "", extra: Vec<filming.py.Pair> = [] }
+
+priv fn item(id: str, label: str, level: str, move value: filming.py.Val, limit: str, detail: str, move fix: Fix) -> Item {
+    let lim: filming.py.Val = if limit.is_empty() { .Null } else { filming.py.text(limit) }
+    Item { id: id.clone(), label: label.clone(), level: level.clone(), value, limit: lim, detail: detail.clone(), fix: fix.text.clone(), fix_kind: fix.kind.clone(), extra: fix.extra.clone() }
+}
+
+priv fn to_do(text: str, kind: str) -> Fix { Fix { text: text.clone(), kind: kind.clone() } }
+
+priv fn rounded(x: f64, d: u8) -> filming.py.Val { .Num(filming.py.round_to(x, d)) }
+
+/// Seconds in the Short as "0:14".
+pub fn clock(t: f64) -> str {
+    let s = std.f64.max(0.0, t).to_i64()
+    "${s / 60}:${filming.py.two(s % 60)}"
+}
+
+priv fn grade(x: f64, warn: f64, bad: f64) -> str { if x >= bad { "fail" } else if x >= warn { "warn" } else { "ok" } }
+
+@derive(std.Json)
+pub struct Video { width: u64, height: u64, rotation: u64 = 0, fps: f64 = 0.0, codec: str }
+
+pub fn check_format(video: Option<Video>, sound: Option<str>, wide: u64 = 1080, high: u64 = 1920) -> Item {
+    let size = "${wide}x$high"
+    let .Some(v) = video else {
+        return item("format", "No picture", "fail", .Null, size, "short.mp4 has no video stream", to_do("Render it again", "render"))
+    }
+    let turned = v.rotation == 90 || v.rotation == 270
+    let w = if turned { v.height } else { v.width }
+    let h = if turned { v.width } else { v.height }
+    let bad: Vec<str> = []
+    if w != wide || h != high { bad.push("${w}x$h${if w > h { " (landscape)" } else { "" }}, not $size") }
+    if (v.fps - FPS).abs() > 0.05 { bad.push("${filming.py.fx(v.fps, 2)} fps, not 60") }
+    if v.codec != "h264" { bad.push("video ${v.codec}, not h264") }
+    match sound {
+        .None => bad.push("no sound"),
+        .Some(s) => if s != "aac" { bad.push("sound $s, not aac") },
+    }
+    let value = filming.py.text("${w}x$h ${filming.py.fx(v.fps, 2)} fps")
+    if bad.is_empty() { return item("format", "Picture format", "ok", value, "$size 60 fps", "vertical 9:16, 60 fps, H.264 + AAC", Fix {}) }
+    item("format", "Wrong picture format", "fail", value, "$size 60 fps", std.text.join(bad, "; "), to_do("Render it again: the render makes 1080x1920 at 60 fps", "render"))
+}
+
+/// `expected` is the Section's first note to its end, 0 when it isn't known.
+pub fn check_duration(seconds: Option<f64>, expected: f64) -> Item {
+    let lim = if expected != 0.0 { "${filming.py.fx(expected, 2)} s" } else { "-" }
+    let .Some(s) = seconds else {
+        return item("duration", "Length unknown", "fail", .Null, lim, "ffprobe couldn't read short.mp4", to_do("Render it again", "render"))
+    }
+    let one = filming.py.fx(s, 1)
+    if s > 60.0 {
+        return item("duration", "Too long for a Short", "fail", rounded(s, 2), "60 s", "$one s: over 60 s, any Content ID claim blocks it worldwide",
+            to_do("Make the Section shorter in STUDIO, then render again", "studio"))
+    }
+    if expected != 0.0 && s < expected - 0.5 {
+        let why = "$one s of the Section's ${filming.py.fx(expected, 1)} s: the Take stopped ${filming.py.fx(expected - s, 1)} s before its end"
+        return item("duration", "The Short ends early", "fail", rounded(s, 2), lim, why, to_do("Record the Take again and let it play to the Section's end", "refilm"))
+    }
+    if expected != 0.0 && (s - expected).abs() > 0.1 {
+        return item("duration", "Length off", "warn", rounded(s, 2), lim, "${filming.py.fx(s, 2)} s, the Section is ${filming.py.fx(expected, 2)} s", to_do("Render it again", "render"))
+    }
+    if !(25.0 <= s && s <= 55.0) { return item("duration", "Length", "warn", rounded(s, 2), "25-55 s", "$one s: Shorts do best at 25-55 s", Fix {}) }
+    item("duration", "Length", "ok", rounded(s, 2), lim, "$one s, the whole Section", Fix {})
+}
+
+/// No loudness is silence.
+/// A level, or none for silence: ffmpeg's -inf.
+priv fn heard_of(level: Option<f64>) -> Option<f64> { if level == .Some(std.f64.NEG_INFINITY) { .None } else { level } }
+
+pub fn check_loudness(lufs: Option<f64>) -> Item {
+    let lim = "-14 LUFS ±1"
+    let .Some(x) = heard_of(lufs) else { return item("loudness", "No sound", "fail", .Null, lim, "short.mp4 is silent", to_do("Render it again", "render")) }
+    let off = x - -14.0
+    let level = grade(off.abs(), 1.0, 2.0)
+    let heard = filming.py.fx(x, 1)
+    if level == "ok" { return item("loudness", "Loudness", "ok", rounded(x, 1), lim, "$heard LUFS", Fix {}) }
+    let quiet = off < 0.0
+    let tail = if quiet { "under YouTube's -14: it will sound weak next to other Shorts" } else { "over YouTube's -14: YouTube turns it down and the limiter squashed it" }
+    item("loudness", if quiet { "Sound too quiet" } else { "Sound too loud" }, level, rounded(x, 1), lim, "$heard LUFS, ${filming.py.fx(off.abs(), 1)} LU $tail",
+        to_do("Render it again (the master aims at -14 LUFS)", "render"))
+}
+
+pub fn check_true_peak(tp: Option<f64>) -> Item {
+    let lim = "-1.0 dBTP"
+    let .Some(x) = heard_of(tp) else { return item("true_peak", "Peaks", "ok", .Null, lim, "silent", Fix {}) }
+    let peak = "true peak ${filming.py.signed(x, 1)} dBTP"
+    if x > 0.0 { return item("true_peak", "Peaks clip", "fail", rounded(x, 2), lim, "$peak: over 0, phones play it distorted", to_do("Render it again", "render")) }
+    if x > -1.0 + 0.2 { return item("true_peak", "Peaks high", "warn", rounded(x, 2), lim, "$peak (aim under -1)", to_do("Render it again", "render")) }
+    item("true_peak", "Peaks", "ok", rounded(x, 2), lim, peak, Fix {})
+}
+
+/// `events` counts the DI's clipped runs (none: no DI), the first at `first_at` s; `hot` counts full-scale samples in the Short.
+pub fn check_clipping(events: Option<u64>, first_at: f64, hot: u64) -> Item {
+    let n = events ?? 0
+    let at = " (first at ${clock(first_at)})"
+    if hot >= 1 { return item("clipping", "The sound clips", "fail", .Int(hot.to_i64()), "0 samples", "$hot samples at full scale in short.mp4", to_do("Render it again", "render")) }
+    if n >= 10 {
+        return item("clipping", "The guitar input clipped", "fail", .Int(n.to_i64()), "under 10", "the DI clipped $n times$at: the interface's input gain is too high",
+            to_do("Turn the Scarlett's input gain down a notch, then record the Take again", "refilm"))
+    }
+    if n > 0 {
+        return item("clipping", "The guitar input clipped", "warn", .Int(n.to_i64()), "under 10", "the DI clipped $n time${filming.py.plural(n)}$at",
+            to_do("Turn the Scarlett's input gain down a notch before the next Take", ""))
+    }
+    item("clipping", "Clipping", "ok", .Int(0), "under 10", if events is .None { "no clipping (no DI to check the input)" } else { "no clipping" }, Fix {})
+}
+
+/// The guitar over the Backing in the master, against what the render meant.
+pub fn check_balance(measured: Option<f64>, intent: Option<f64>, source: str) -> Item {
+    let lim = match intent { .Some(i) => "${filming.py.signed(i, 1)} dB", .None => "-" }
+    let from = if source.is_empty() { "" } else { " ($source)" }
+    let .Some(m) = measured else {
+        return item("balance", "Guitar balance unknown", "warn", .Null, lim, "couldn't measure the guitar against the Backing$from", Fix {})
+    }
+    if intent is .Some(i) {
+        let level = grade((m - i).abs(), 1.5, 3.0)
+        if level != "ok" {
+            let how = if m - i < 0.0 { "too quiet" } else { "too loud" }
+            return item("balance", "Guitar $how against the song", level, rounded(m, 1), lim,
+                "the guitar sits ${filming.py.signed(m, 1)} dB over the Backing; the render meant ${filming.py.signed(i, 1)}", to_do("Render it again", "render"))
+        }
+    }
+    if m < -4.0 { return item("balance", "Guitar buried", "warn", rounded(m, 1), lim, "the guitar sits ${filming.py.fx(-m, 1)} dB under the Backing$from", Fix {}) }
+    if m > 9.0 { return item("balance", "Guitar drowns the song", "warn", rounded(m, 1), lim, "the guitar sits ${filming.py.fx(m, 1)} dB over the Backing$from", Fix {}) }
+    item("balance", "Guitar balance", "ok", rounded(m, 1), lim, "the guitar ${filming.py.signed(m, 1)} dB over the Backing$from", Fix {})
+}
+
+/// A stretch of the Short: when it starts and how long it lasts.
+@derive(Copy, std.Json)
+pub struct Stretch { t: f64, s: f64 }
+
+@derive(std.Json)
+pub struct Part { name: str, spans: Vec<Stretch> }
+
+priv fn longest(xs: Vec<Stretch>) -> Stretch {
+    let best = xs[0]
+    for x in xs { if x.s > best.s { best = x } }
+    best
+}
+
+priv fn at(t: f64) -> Vec<filming.py.Pair> { [filming.py.pair("at", rounded(t, 2))] }
+
+/// `gaps` are the Short's silences, `parts` each recording's dropouts.
+pub fn check_silence(gaps: Vec<Stretch>, parts: Vec<Part>) -> Item {
+    let long = gaps.filter { g => g.s >= 0.3 }
+    if !long.is_empty() {
+        let g = longest(long)
+        let more = if long.len() > 1 { " (and ${long.len() - 1} more)" } else { "" }
+        return item("silence", "The sound drops out", "fail", rounded(g.s, 2), "under 0.3 s", "silent for ${filming.py.fx(g.s, 1)} s at ${clock(g.t)}$more",
+            Fix { text: "Render it again; if it's still there, the Take has a gap: record it again", kind: "render", extra: at(g.t) })
+    }
+    for p in parts {
+        let n = p.spans.len()
+        if n > 0 {
+            let g = p.spans[0]
+            return item("silence", "A cut in the ${p.name}", "fail", .Int(n.to_i64()), "0",
+                "$n dropout${filming.py.plural(n)} in the ${p.name}, the first ${filming.py.fx(1000.0 * g.s, 0)} ms at ${clock(g.t)} (an xrun while recording)",
+                Fix { text: "Record the Take again", kind: "refilm", extra: at(g.t) })
+        }
+    }
+    for g in gaps {
+        if g.s >= 0.1 {
+            return item("silence", "A short silence", "warn", rounded(g.s, 2), "under 0.1 s", "${filming.py.fx(1000.0 * g.s, 0)} ms of silence at ${clock(g.t)}: a stop in the song, or a gap", Fix {})
+        }
+    }
+    item("silence", "No gaps", "ok", .Int(0), "under 0.1 s", "no silence or dropout", Fix {})
+}
+
+/// The DI's level in the Short's last moments, just after it and just before it, under its loud level.
+pub fn check_edges(tail: Option<f64>, after: Option<f64>, head: Option<f64>) -> Item {
+    let lim = "under -10 dB"
+    let edge = -10.0
+    if tail is .Some(t) && t > edge && (after ?? -1000.0) > edge {
+        return item("edges", "The last note is cut off", "warn", rounded(t, 1), lim, "the guitar is still ringing when the Short ends",
+            to_do("In STUDIO, move the Section's end to after the note, then render again", "studio"))
+    }
+    if head is .Some(h) && h > edge {
+        return item("edges", "Starts mid-note", "warn", rounded(h, 1), lim, "a note is already ringing when the Short starts",
+            to_do("In STUDIO, move the Section's first note earlier, then render again", "studio"))
+    }
+    item("edges", "Start and end", "ok", .Null, lim, if tail is .None && head is .None { "no DI to check them" } else { "starts on the first note, the last note isn't cut" }, Fix {})
+}
+
+priv fn of_camera(name: str, t: Option<f64>) -> Vec<filming.py.Pair> {
+    let out: Vec<filming.py.Pair> = [filming.py.pair("angle", filming.py.text(name))]
+    if t is .Some(x) { out.push(filming.py.pair("at", rounded(x, 2))) }
+    out
+}
+
+priv fn not_shown(what: str, name: str, label: str) -> Item {
+    item("$what:$name", label, "ok", .Null, "", "not shown in the Short", Fix { extra: of_camera(name, .None) })
+}
+
+/// A shot's own sync: how far its sound lags the Take's, and how sure that is.
+@derive(Copy, std.Json)
+pub struct Drift { t: f64, lag: f64, conf: f64 }
+
+@derive(std.Json)
+pub struct Camera { name: str, shown: f64 = 1.0, others: u64 = 0 }
+
+pub fn check_sync(cam: Camera, method: str, confidence: Option<f64>, drifts: Vec<Drift>) -> Item {
+    let name = cam.name.clone()
+    let label = "${filming.py.title(name)} camera"
+    if cam.shown == 0.0 { return not_shown("sync", name, "$label sync") }
+    let id = "sync:$name"
+    let kind = if cam.others > 0 { "render_without" } else { "refilm" }
+    let fix = if cam.others > 0 { "Render again without the $label" } else { "Record again with the camera's mic on and closer to the amp or headphones" }
+    let value = filming.py.opt_num(confidence)
+    let sure = filming.py.fx(confidence ?? 0.0, 0)
+    if method == "clock" {
+        let how = if (confidence ?? 0.0) != 0.0 { " (confidence ${sure}σ)" } else { "" }
+        return item(id, "$label may be out of sync", "fail", value, "8σ",
+            "its sound didn't match the Take$how: placed by its recorder's clock, maybe frames off (fingers and picking won't match the sound)",
+            Fix { text: fix, kind, extra: of_camera(name, .None) })
+    }
+    let worst: Option<Drift> = .None
+    for d in drifts {
+        if d.conf >= filming.render.SYNC_MIN_CONF {
+            let more = match worst { .Some(w) => d.lag.abs() > w.lag.abs(), .None => true }
+            if more { worst = .Some(d) }
+        }
+    }
+    let off = match worst { .Some(w) => w.lag.abs(), .None => 0.0 }
+    let when = match worst { .Some(w) => w.t, .None => 0.0 }
+    let lag: filming.py.Val = match worst { .Some(w) => rounded(1000.0 * w.lag, 1), .None => .Null }
+    let far = "${filming.py.fx(1000.0 * off, 0)} ms off at ${clock(when)}"
+    if off >= 2.0 / 60.0 {
+        return item(id, "$label drifts out of sync", "fail", lag, "33 ms", "$far (${filming.py.fx(off * FPS, 1)} frames): its clock drifts from the rig's",
+            Fix { text: fix, kind, extra: of_camera(name, .Some(when)) })
+    }
+    if confidence is .Some(c) && c < 20.0 {
+        return item(id, "$label sync is weak", "warn", value, "20σ", "its sound matched the Take only weakly (${sure}σ): check that fingers and picking match the sound",
+            Fix { text: fix, kind, extra: of_camera(name, .None) })
+    }
+    if off >= 1.0 / 60.0 { return item(id, "$label drifts a frame", "warn", lag, "33 ms", far, Fix { text: fix, kind, extra: of_camera(name, .Some(when)) }) }
+    let within = if worst is .Some(_) { ", within ${filming.py.fx(1000.0 * off, 0)} ms on every shot" } else { "" }
+    item(id, "$label sync", "ok", value, "20σ", if confidence is .Some(_) { "synced by its sound (${sure}σ)$within" } else { "synced$within" }, Fix { extra: of_camera(name, .None) })
+}
+
+priv fn refilm(cam: Camera, label: str, when: f64) -> Fix {
+    if cam.others > 0 { Fix { text: "Record again, or render again without the $label", kind: "render_without", extra: of_camera(cam.name, .Some(when)) } } else {
+        Fix { text: "Record the Take again", kind: "refilm", extra: of_camera(cam.name, .Some(when)) }
+    }
+}
+
+priv fn times(n: u64) -> str { if n > 1 { " ($n times)" } else { "" } }
+
+pub fn check_frozen(cam: Camera, spans: Vec<Stretch>) -> Item {
+    let label = "${filming.py.title(cam.name)} camera"
+    if cam.shown == 0.0 { return not_shown("frozen", cam.name, "$label picture") }
+    let id = "frozen:${cam.name}"
+    let g = if spans.is_empty() { Stretch { t: 0.0, s: 0.0 } } else { longest(spans) }
+    if g.s < 0.5 { return item(id, "$label picture", "ok", .Int(0), "under 0.5 s", "never freezes", Fix { extra: of_camera(cam.name, .None) }) }
+    item(id, "$label froze", if g.s >= 1.0 { "fail" } else { "warn" }, rounded(g.s, 2), "under 0.5 s",
+        "froze for ${filming.py.fx(g.s, 1)} s at ${clock(g.t)}${times(spans.len())}", refilm(cam, label, g.t))
+}
+
+pub fn check_black(cam: Camera, spans: Vec<Stretch>) -> Item {
+    let label = "${filming.py.title(cam.name)} camera"
+    if cam.shown == 0.0 { return not_shown("black", cam.name, "$label black frames") }
+    let id = "black:${cam.name}"
+    if spans.is_empty() { return item(id, "$label black frames", "ok", .Int(0), "none", "no black frames", Fix { extra: of_camera(cam.name, .None) }) }
+    let g = longest(spans)
+    item(id, "$label goes black", if g.s >= 0.1 { "fail" } else { "warn" }, rounded(g.s, 2), "none",
+        "black for ${filming.py.fx(g.s, 2)} s at ${clock(g.t)}${times(spans.len())}", refilm(cam, label, g.t))
+}
+
+/// A hole in an Angle's timestamps, and how many frames it swallowed.
+@derive(Copy, std.Json)
+pub struct Hole { t: f64, s: f64, missing: u64 }
+
+pub fn check_dropped(cam: Camera, holes: Option<Vec<Hole>>, frames: u64) -> Item {
+    let label = "${filming.py.title(cam.name)} camera"
+    if cam.shown == 0.0 { return not_shown("dropped", cam.name, "$label frames") }
+    let id = "dropped:${cam.name}"
+    let plain = of_camera(cam.name, .None)
+    let .Some(gaps) = holes else { return item(id, "$label frames", "ok", .Null, "", "its timestamps couldn't be read", Fix { extra: plain }) }
+    let missing: u64 = 0
+    let worst = Hole { t: 0.0, s: -1.0, missing: 0 }
+    for g in gaps {
+        missing += g.missing
+        if g.s > worst.s { worst = g }
+    }
+    let share = missing.to_f64() / std.num.max(1, frames + missing).to_f64()
+    let lim = "under 100 ms"
+    let fix = if cam.others > 0 { "Record again (or render again without the $label)" } else { "Record the Take again" }
+    let kind = if cam.others > 0 { "render_without" } else { "refilm" }
+    let hole = "${filming.py.fx(1000.0 * worst.s, 0)} ms at ${clock(worst.t)}"
+    if worst.s >= 0.25 {
+        return item(id, "$label dropped frames", "fail", rounded(worst.s, 3), lim, "$missing frames never arrived; the longest hole is $hole (a visible stutter)",
+            Fix { text: fix, kind, extra: of_camera(cam.name, .Some(worst.t)) })
+    }
+    if worst.s >= 0.1 || share >= 0.01 {
+        let some = !gaps.is_empty()
+        let extra = of_camera(cam.name, if some { .Some(worst.t) } else { .None })
+        if !some { extra.push(filming.py.pair("at", .Null)) }
+        return item(id, "$label dropped frames", "warn", if some { rounded(worst.s, 3) } else { .Int(0) }, lim,
+            "$missing frames never arrived (${filming.py.fx(100.0 * share, 1)} %)${if some { ", the longest hole $hole" } else { "" }}", Fix { text: fix, kind, extra })
+    }
+    item(id, "$label frames", "ok", .Int(missing.to_i64()), lim, if missing == 0 { "every frame arrived" } else { "$missing frames missing, none long" }, Fix { extra: plain })
+}
+
+// ---------------------------------------------------------------- the hook and the loop
+
+/// How the Short was cut: "hook" or "plain", and which hook.
+@derive(std.Json)
+pub struct Made { kind: str = "plain", rank: i64 = 0 }
+
+priv fn render_with(cut: str, rank: i64, button: str, text: str) -> Fix {
+    let set: filming.py.Val = .Obj([filming.py.pair("cut", filming.py.text(cut)), filming.py.pair("hook_rank", .Int(rank))])
+    Fix { text: text.clone(), kind: "render_with", extra: [filming.py.pair("set", set), filming.py.pair("button", filming.py.text(button))] }
+}
+
+priv fn other_cut(m: Made) -> Fix {
+    if m.kind == "hook" { render_with("hook", m.rank + 1, "TRY ANOTHER HOOK", "Render it again opening on the next best hook") } else {
+        render_with("hook", 0, "RENDER HOOK-FIRST", "Render it again opening on the Take's best 1-2 s")
+    }
+}
+
+pub fn check_hook_sound(first: Option<f64>, m: Made) -> Item {
+    let lim = "under 0.25 s"
+    let swipe = "viewers swipe away in the first second"
+    let .Some(s) = first else { return item("hook_sound", "It starts silent", "fail", .Null, lim, "no sound at all: $swipe", other_cut(m)) }
+    let two = filming.py.fx(s, 2)
+    if s >= 0.5 { return item("hook_sound", "It starts silent", "fail", rounded(s, 2), lim, "$two s of near-silence before the first sound: $swipe", other_cut(m)) }
+    if s >= 0.25 { return item("hook_sound", "It starts quietly", "warn", rounded(s, 2), lim, "$two s before the sound comes in", other_cut(m)) }
+    item("hook_sound", "Sound from the start", "ok", rounded(s, 2), lim, "sound at $two s", Fix {})
+}
+
+/// When the guitar is first heard and a close camera first shown; `has_close` says the Take has one.
+pub fn check_hook_guitar(heard: Option<f64>, close: Option<f64>, has_close: bool, m: Made) -> Item {
+    let lim = "by 2 s"
+    let late = match heard { .Some(h) => h > 2.0, .None => true }
+    if late {
+        let when = match heard { .Some(h) => "until ${filming.py.fx(h, 1)} s", .None => "at all" }
+        let value: filming.py.Val = match heard { .Some(h) => rounded(h, 2), .None => .Null }
+        return item("hook_guitar", "No guitar in the first 2 s", "fail", value, lim, "the guitar isn't heard $when: a guitar Short has to show the playing straight away", other_cut(m))
+    }
+    let hands = match close { .Some(c) => c > 2.0, .None => true }
+    if has_close && hands {
+        let value: filming.py.Val = match close { .Some(c) => rounded(c, 2), .None => .Null }
+        let when = match close { .Some(c) => "; the hands come at ${filming.py.fx(c, 1)} s", .None => "" }
+        return item("hook_guitar", "The hands come late", "warn", value, lim, "the first 2 s show only the wide shot$when", if m.kind == "hook" { Fix {} } else { other_cut(m) })
+    }
+    let h = heard ?? 0.0
+    let shown = match close { .Some(c) => ", the hands on screen at ${filming.py.fx(c, 1)} s", .None => "" }
+    item("hook_guitar", "Guitar from the start", "ok", rounded(h, 2), lim, "the guitar plays at ${filming.py.fx(h, 2)} s$shown", Fix {})
+}
+
+pub fn check_count_in(clicks: Vec<f64>, m: Made) -> Item {
+    if clicks.is_empty() { return item("count_in", "No count-in", "ok", .Int(0), "none", "nothing clicks before the guitar", Fix {}) }
+    let fix = other_cut(m)
+    fix.extra.push(filming.py.pair("at", .Num(clicks[0])))
+    let n = clicks.len()
+    item("count_in", "A count-in is heard", if n < 3 { "warn" } else { "fail" }, .Int(n.to_i64()), "none",
+        "$n clicks before the guitar comes in (from ${clock(clicks[0])}): the count-in made it into the Short", fix)
+}
+
+/// The level's jump where the Short starts again, and its excess over the jumps at the Short's own downbeats.
+@derive(Copy, std.Json)
+pub struct Jump { seam_db: f64, excess_db: f64 }
+
+pub fn check_loop_seam(jump: Option<Jump>, beat_ms: Option<f64>, beat_conf: f64, m: Made) -> Item {
+    let lim = "under 3 dB, 30 ms"
+    if m.kind != "hook" { return item("loop_seam", "Loop", "ok", .Null, lim, "a straight cut: it doesn't loop back to its start", Fix {}) }
+    let excess = match jump { .Some(j) => j.excess_db.abs(), .None => 0.0 }
+    let beat = if beat_conf >= 1.5 { beat_ms ?? 0.0 } else { 0.0 }
+    let level = if excess >= 6.0 || beat >= 60.0 { "fail" } else if excess >= 3.0 || beat >= 30.0 { "warn" } else { "ok" }
+    let words: Vec<str> = []
+    if jump is .Some(j) {
+        words.push("the level ${if j.seam_db >= 0.0 { "jumps" } else { "drops" }} ${filming.py.fx(j.seam_db.abs(), 1)} dB where it starts again (${filming.py.signed(j.excess_db, 1)} dB against its other downbeats)")
+    }
+    if beat_ms is .Some(b) {
+        if beat_conf >= 1.5 { words.push("the beat ${if b < 30.0 { "stays" } else { "jumps" }} within ${filming.py.fx(b, 0)} ms") } else {
+            words.push("the beat couldn't be read clearly at the seam")
+        }
+    }
+    let told = std.text.join(words, "; ")
+    let value: filming.py.Val = rounded(excess, 1)
+    if level == "ok" { return item("loop_seam", "Loops cleanly", "ok", value, lim, "replays without a bump: $told", Fix {}) }
+    item("loop_seam", "The loop bumps", level, value, lim, told, other_cut(m))
+}
+
+@derive(Copy, std.Json)
+pub struct Tab { bars: i64 = 0, verified: i64 = 0, events: i64 = 0 }
+
+pub fn check_tab(tab: Option<Tab>) -> Item {
+    let .Some(t) = tab else { return item("tab", "Tab", "ok", .Null, "", "no tab on screen", Fix {}) }
+    let seen = "${t.verified}/${t.bars}"
+    if t.bars != 0 && t.verified < t.bars {
+        let off: filming.py.Val = .Obj([filming.py.pair("tab", filming.py.text("off"))])
+        return item("tab", "The tab isn't all checked", "warn", filming.py.text(seen), "${t.bars}/${t.bars}",
+            "${t.bars - t.verified} of its ${t.bars} bars aren't checked by ear in NOTES: the tab on screen may have wrong notes",
+            Fix { text: "Check the bars in NOTES (VERIFIED), then render again; or render without the tab", kind: "render_with", extra: [filming.py.pair("set", off), filming.py.pair("button", filming.py.text("RENDER WITHOUT THE TAB"))] })
+    }
+    item("tab", "Tab", "ok", filming.py.text(seen), "", "every bar checked by ear, ${t.events} notes on screen", Fix {})
+}
+
+// ---------------------------------------------------------------- what the pictures measure
+
+/// A shot of the Short and the Angle on screen.
+@derive(std.Json)
+pub struct Shown { a: f64, b: f64, angle: str }
+
+priv fn add_to(mut out: Vec<Part>, name: str, s: Stretch) {
+    for i in 0..out.len() {
+        if out[i].name == name {
+            out[i].spans.push(s)
+            return
+        }
+    }
+    out.push(Part { name: name.clone(), spans: [s] })
+}
+
+/// Runs of at least `min_frames` marked frames, split at the cuts, by the Angle on screen.
+pub fn per_angle_spans(mask: Vec<bool>, cuts: Vec<Shown>, fps: f64, min_frames: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for c in cuts {
+        let to = std.num.min(mask.len(), filming.py.whole(c.b * fps).to_u64())
+        let i = filming.py.whole(c.a * fps).to_u64()
+        while i < to {
+            let from = i
+            while i < to && mask[i] { i += 1 }
+            if i > from && i - from >= min_frames { add_to(mut out, c.angle, Stretch { t: from.to_f64() / fps, s: (i - from).to_f64() / fps }) }
+            if i == from { i += 1 }
+        }
+    }
+    out
+}
+
+/// Pictures that stand still for `min_s` or more: frames that repeat the one before, black ones apart.
+pub fn frozen_spans(diff: Vec<f64>, black: Vec<bool>, cuts: Vec<Shown>, fps: f64, min_s: f64) -> Vec<Part> {
+    let same: Vec<bool> = []
+    for i in 0..diff.len() { same.push(diff[i] < 0.08 && !(i < black.len() && black[i])) }
+    let out = per_angle_spans(same, cuts, fps, std.num.max(1, filming.py.whole(min_s * fps) - 1).to_u64())
+    for p in mut out {
+        for s in mut p.spans {
+            s.t = std.f64.max(0.0, s.t - 1.0 / fps)
+            s.s += 1.0 / fps
+        }
+    }
+    out
+}
+
+@derive(Copy, std.Json)
+pub struct Window { from: f64, to: f64, at: f64 }
+
+pub struct Holes { holes: Vec<Hole>, shown: u64 }
+
+/// The holes in an Angle's timestamps inside the windows it's shown in, and how many frames those hold.
+pub fn frame_gaps(times: Vec<f64>, windows: Vec<Window>) -> Holes {
+    let dt = filming.py.diffs(times)
+    let out = Holes { holes: [], shown: 0 }
+    let step = if dt.is_empty() { 0.0 } else { filming.py.median(dt) }
+    if step <= 0.0 { return out }
+    for w in windows {
+        for i in 0..times.len() {
+            let inside = times[i] >= w.from && times[i] <= w.to
+            if inside { out.shown += 1 }
+            if inside && i + 1 < times.len() && times[i + 1] >= w.from && times[i + 1] <= w.to && dt[i] > 1.5 * step {
+                out.holes.push(Hole { t: w.at + (times[i] - w.from), s: filming.py.round_to(dt[i] - step, 4), missing: (filming.py.whole(dt[i] / step) - 1).to_u64() })
+            }
+        }
+    }
+    out
+}
+
+/// One line for a notification: `problems` are the failed checks' labels.
+pub fn summary(ok: bool, warnings: u64, problems: Vec<str>) -> str {
+    if ok { return if warnings > 0 { "ready ($warnings to look at)" } else { "ready" } }
+    "${problems.len()} problem${filming.py.plural(problems.len())}: ${std.text.join(problems, "; ")}"
+}
+
+/// Every check as qc.json keeps them: the fails first, then the warnings, then the rest.
+pub fn verdict(items: Vec<Item>) -> filming.py.Val {
+    let fails: Vec<str> = []
+    let warns: Vec<str> = []
+    let first: Vec<filming.py.Val> = []
+    let next: Vec<filming.py.Val> = []
+    let rest: Vec<filming.py.Val> = []
+    for it in items {
+        if it.level == "fail" {
+            fails.push(it.label.clone())
+            first.push(it.to_val())
+        } else if it.level == "warn" {
+            warns.push(it.label.clone())
+            next.push(it.to_val())
+        } else { rest.push(it.to_val()) }
+    }
+    for v in next { first.push(v.clone()) }
+    for v in rest { first.push(v.clone()) }
+    .Obj([
+        filming.py.pair("ok", .Bool(fails.is_empty())), filming.py.pair("rule", .Int(2)), filming.py.pair("problems", filming.py.texts(fails)),
+        filming.py.pair("warnings", filming.py.texts(warns)), filming.py.pair("checks", .List(first)),
+    ])
+}

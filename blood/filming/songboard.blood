@@ -1,0 +1,108 @@
+/// The PIPELINE screen (`pipeline_bridge.py`) without its drawing: the board, read again every few seconds, with each
+/// song's cover, and where its two buttons go.
+namespace filming.songboard
+
+pub struct State {
+    data: filming.py.Val = blank()
+    open: bool = false
+    read: bool = false
+    looking: bool = false
+    tried: Vec<str> = []
+    message: str = ""
+}
+
+/// A song's cover (its URL, or "") and whether its tags have been read.
+pub struct Art { record: str, cover: str, tagged: bool }
+
+pub enum Msg {
+    Refresh
+    /// `board` is `filming.board.snapshot`'s.
+    Read { board: filming.py.Val, art: Vec<Art>, error: str }
+    Looked
+    SetOpen { open: bool }
+    Film { song: str }
+    OpenShort { dir: str }
+}
+
+pub enum Do {
+    ReadBoard
+    /// Reads these songs' tags and covers, off the screen's thread.
+    Look { records: Vec<str> }
+    EverySeconds { s: u64 }
+    FilmIt { song: str }
+    OpenShort { dir: str }
+}
+
+priv fn blank() -> filming.py.Val {
+    let lanes: Vec<filming.py.Val> = []
+    for n in filming.pipeline.stage_names() { lanes.push(.Obj([filming.py.pair("key", filming.py.text(n.0)), filming.py.pair("title", filming.py.text(n.1)), filming.py.pair("count", .Int(0))])) }
+    .Obj([
+        filming.py.pair("songs", .List([])), filming.py.pair("lanes", .List(lanes)), filming.py.pair("next", .Null),
+        filming.py.pair("counts", .Obj([filming.py.pair("songs", .Int(0)), filming.py.pair("public", .Int(0)), filming.py.pair("ready", .Int(0))])),
+    ])
+}
+
+/// The phone's list: each song, its stage and what to do next.
+pub fn brief(data: filming.py.Val, limit: u64) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    if data.at("songs") is .Some(.List(xs)) {
+        for c in xs {
+            if out.len() == limit { break }
+            let next = c.at("next") ?? .Null
+            out.push(.Obj([
+                filming.py.pair("id", c.at("id") ?? .Null), filming.py.pair("title", c.at("title") ?? .Null), filming.py.pair("stage", c.at("stage_title") ?? .Null), filming.py.pair("next", next.at("label") ?? .Null),
+                filming.py.pair("why", next.at("why") ?? .Null), filming.py.pair("enabled", next.at("enabled") ?? .Null), filming.py.pair("lane", c.at("lane") ?? .Null),
+            ]))
+        }
+    }
+    .List(out)
+}
+
+pub fn on(mut s: State, m: Msg) -> Vec<Do> {
+    match m {
+        .Refresh => [.ReadBoard],
+        .Read { board, art, error } => {
+            if !error.is_empty() {
+                s.message = "Pipeline: $error"
+                return []
+            }
+            s.read = true
+            let songs: Vec<filming.py.Val> = []
+            let todo: Vec<str> = []
+            if board.at("songs") is .Some(.List(xs)) {
+                for c in xs {
+                    let record = c.text_at("record")
+                    let cover = ""
+                    let whole = true
+                    for a in art {
+                        if a.record == record {
+                            cover = a.cover.clone()
+                            whole = a.tagged && !cover.is_empty()
+                        }
+                    }
+                    if !whole && !s.tried.contains(record) { todo.push(record) }
+                    let ps = filming.py.fields(c)
+                    filming.py.put(mut ps, "cover", filming.py.text(cover))
+                    songs.push(.Obj(ps))
+                }
+            }
+            let all = filming.py.fields(board)
+            filming.py.put(mut all, "songs", .List(songs))
+            s.data = .Obj(all)
+            if todo.is_empty() || s.looking { return [] }
+            s.looking = true
+            for r in todo { s.tried.push(r.clone()) }
+            [.Look { records: todo }]
+        },
+        .Looked => {
+            s.looking = false
+            [.ReadBoard]
+        },
+        .SetOpen { open } => {
+            s.open = open
+            if open { [.EverySeconds { s: 3 }, .ReadBoard] } else { [.EverySeconds { s: 20 }] }
+        },
+        .Film { song } => [.FilmIt { song: song.clone() }],
+        .OpenShort { dir } => [.OpenShort { dir: dir.clone() }],
+    }
+}

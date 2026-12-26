@@ -1,0 +1,112 @@
+namespace app
+
+priv fn asked(acts: Vec<Act>) -> str {
+    let out: Vec<str> = []
+    for a in acts {
+        out.push(match a {
+            .Read { key, path } => "read $key $path",
+            .Write { key, text, .. } => "write $key $text",
+            .Wire { key, socket, first } => "wire $key $socket $first",
+            .End { key } => "end $key",
+            .After { key, ms } => "after $key $ms",
+            .Forget { key } => "forget $key",
+            .Go(_) => "go",
+            .Say(x) => "say $x",
+            .NotYet(x) => "not yet $x",
+            _ => "other",
+        })
+    }
+    std.text.join(out, "; ")
+}
+
+test "the tuner listens while it's shown, reads the ears, keeps A4 beside other settings, and tries again when the rig goes" {
+    let h = Here { config: "/c", state: "/s.json", now: 10.0 }
+    let r = TunerRoom {}
+    assert asked(r.hear(.Shown(true), h)) == "read a4 /c/tuner.json; read state /s.json"
+    assert r.page.r.strings.len() == 7
+    assert asked(r.hear(.Text { key: "a4", text: "{\"other\": 1, \"a4\": 442.0}", error: "" }, h)) == ""
+    assert asked(r.hear(.Text { key: "state", text: "{\"ears\": \"/run/ears.sock\"}", error: "" }, h)) == "wire ears1 /run/ears.sock tuner\n"
+    for _ in 0..7u64 {
+        h.now += 0.1
+        assert asked(r.hear(.Line { key: "ears1", text: "{\"hz\": 110.5, \"db\": -20.0}" }, h)) == ""
+    }
+    assert r.page.r.pitched && r.page.r.note == "A" && r.page.r.cents.abs() < 0.5 && r.page.r.held
+    // a line from an older listening isn't heard
+    h.now += 0.1
+    let _ = r.hear(.Line { key: "ears0", text: "{\"hz\": 82.4, \"db\": -20.0}" }, h)
+    assert r.page.r.note == "A"
+    assert asked(r.on(.SetA4 { hz: 440.0 }, h)) == "write a4 {\"other\": 1, \"a4\": 440.0}\n"
+    assert asked(r.hear(.Ended { key: "ears1", code: 0, err: "" }, h)) == "after again 1000"
+    assert r.page.error == "The guitar input stopped"
+    assert asked(r.hear(.Fired { key: "again" }, h)) == "read state /s.json"
+    assert asked(r.hear(.Text { key: "state", text: "", error: "gone" }, h)) == "after again 1000"
+    assert asked(r.hear(.Shown(false), h)) == "forget again; end ears1"
+    assert asked(r.hear(.Fired { key: "again" }, h)) == ""
+}
+
+test "every live screen has a name of its own, and only one shows at a time" {
+    for r in ROOMS { assert room_named(room_name(r.0)) is .Some(x) && x == r.0 }
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.rooms.made_up()
+    for p in [("gig", Room.Gig), ("tone", Room.Tone), ("film", Room.Filming)] {
+        let _ = on(mut s, .Mode { mode: p.0.clone() })
+        assert s.room is .Some(x) && x == p.1
+    }
+    let _ = on(mut s, .Mode { mode: "play" })
+    assert s.room is .None
+}
+
+test "the integrated chip is asked only when there is another one to leave out" {
+    assert without_nvidia(["nvidia_icd.json", "intel_icd.json", "intel_hasvk_icd.json"]) == "/usr/share/vulkan/icd.d/intel_hasvk_icd.json:/usr/share/vulkan/icd.d/intel_icd.json"
+    assert without_nvidia(["intel_icd.json"]) == ""
+    assert without_nvidia(["nvidia_icd.json", "lvp_icd.json"]) == ""
+}
+
+test "each panel opens by its name, and Esc leaves it" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play", tone_view: true })
+    s.rooms.made_up()
+    for p in [("vibe", Room.Vibe), ("guitars", Room.Guitars), ("fcb", Room.Pedal), ("search", Room.Find), ("pitch", Room.Pitch), ("setlist", Room.Setlist), ("drops", Room.Dropouts), ("section", Room.Section), ("keys", Room.Keys), ("band", Room.Band), ("phone", Room.Phone)] {
+        let _ = on(mut s, .Nav { msg: .Open { name: p.0.clone() } })
+        assert s.room is .Some(x) && x == p.1
+        let _ = on(mut s, .Nav { msg: .Key { key: "Escape" } })
+        assert !(s.room is .Some(x) && x == p.1)
+    }
+    let _ = on(mut s, .Mode { mode: "learn" })
+    assert s.room is .Some(.Home)
+}
+
+/// Presses SW10 `times` times, half a second apart: does the day's end start counting?
+priv fn day_ends(mut s: Screen, times: u64, line: str) -> bool {
+    for i in 0..times {
+        s.here.now += 0.5
+        let _ = s.router_said(line)
+    }
+    // one of the two ends it, never both: Filming while it films, else Learn
+    assert !(s.rooms.filming.arming && s.rooms.learn.recap() == "arming")
+    s.rooms.filming.arming || s.rooms.learn.recap() == "arming"
+}
+
+test "the tuner's switch three times ends the day from every screen, and only when it is the tuner's" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.rooms.made_up()
+    s.here.desk = .Some(provide { std.sys.Host } { read_desk(Options { board: "golden/applogic/view.json", presets: "golden/applogic/presets.json" })? })
+    let tuner = "event 1,10|cc 0 28 127"
+    for p in ["", "gig", "games", "tone", "gear", "studio", "notes", "film", "takes", "pipeline", "cameras", "vibe", "guitars", "fcb", "search", "pitch", "setlist", "drops", "section", "keys", "band", "phone", "history", "doctor", "setup"] {
+        if p != "" { let _ = s.open_at(p) }
+        assert !day_ends(mut s, 2, tuner)
+        assert day_ends(mut s, 1, tuner)
+        // any other switch keeps the rig on
+        let _ = s.router_said("event 1,2|pc 0 1")
+        assert !s.rooms.filming.arming && s.rooms.learn.recap() == "idle"
+        s.here.now += 5.0
+    }
+    s.rooms.filming.running = true
+    assert day_ends(mut s, 3, tuner) && s.rooms.filming.arming
+    let _ = s.router_said("event 1,2|pc 0 1")
+    assert !s.rooms.filming.arming
+    s.rooms.filming.running = false
+    s.here.now += 5.0
+    assert !day_ends(mut s, 3, "event 1,8|cc 0 26 127")
+    // in a game SW10 is the game's
+    assert !day_ends(mut s, 3, "event 8,10|games press quit")
+}

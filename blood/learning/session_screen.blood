@@ -1,0 +1,220 @@
+/// "Done for today": the rig stops, the queue finishes with its progress on screen, then what was practiced today. Playing
+/// again brings the rig back. A port of `session_bridge.py`. The app owns the clock, the timers, the rig and the files.
+namespace learning.session_screen
+
+/// Seconds the pedal's gesture counts down before the rig stops.
+const ARM_S: u64 = 5
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Idle
+    /// The tuner was tapped three times: any other press cancels.
+    Arming
+    /// The rig is closing.
+    Stopping
+    /// The rig is off and the queue's jobs run.
+    Finishing
+    /// Every job is done.
+    Recap
+    /// The rig is coming back.
+    Starting
+}
+
+/// Now, as the machine's own seconds and as seconds since 1970.
+@derive(Copy)
+pub struct Now { at: f64, wall: f64 }
+
+/// What was practiced today, or why it can't be told.
+@derive(Eq)
+pub enum Recap { Today { head: str, practice: applogic.session.Recap }, Failed(str) }
+
+pub enum Msg {
+    /// SW10 toggled the tuner.
+    TunerTap
+    /// Any press on the pedal.
+    Pressed
+    /// A second of the countdown, while `counting`.
+    Count
+    /// KEEP PLAYING.
+    Cancel
+    /// STOP NOW, or the button.
+    Stop
+    /// The answer to `Effect.StopRig`.
+    Stopped
+    /// The queue, every `poll_ms`: the jobs that could be read, and `learning.queue.broken`'s words on the rest.
+    Jobs { jobs: Vec<applogic.session.Job>, broken: Vec<str> }
+    /// The answer to `Effect.MakeRecap`.
+    Recapped(Recap)
+    PlayAgain
+    /// A switch pressed while the rig is off.
+    Woke { bank: u64, sw: u64 }
+    /// The rig's engine changed: "live", "demo", "error" and so on.
+    Engine { engine: str, detail: str }
+    Quit
+}
+
+@derive(Eq)
+pub enum Effect {
+    /// The app's own part first: the tuner off, a calibration cancelled.
+    BeforeStop
+    StopRig
+    /// Let a waiting worker look now, and start one if jobs wait with none alive. Nothing when the queue can't be read.
+    WakeQueue
+    /// Read the pedal's port, which nothing else does while the rig is off, until a press.
+    WatchPedal
+    Unwatch
+    /// Read the queue and answer with `Msg.Jobs`.
+    ReadJobs
+    MakeRecap
+    /// Bring the rig back, then press this bank and switch once it's live.
+    StartRig(Option<(u64, u64)>)
+}
+
+pub struct State {
+    phase: Phase = .Idle
+    countdown: u64 = 0
+    jobs: Vec<applogic.session.JobRow> = []
+    active: u64 = 0
+    progress: f64 = 1.0
+    recap: Option<Recap> = .None
+    /// Seconds from the stop to the last job's end.
+    finished_s: Option<f64> = .None
+    message: str = ""
+    /// The queue's files that can't be read. While there's one, nobody knows whether the queue is finished.
+    broken: Vec<str> = []
+    /// The pedal stopped it, not the button.
+    by_pedal: bool = false
+
+    priv view_only: bool
+    priv quit: bool = false
+    priv since: f64 = 0.0
+    priv stopped_at: f64 = 0.0
+    priv gesture: applogic.session.Gesture
+}
+
+/// `view_only`: the app runs without the rig, so the pedal is left alone.
+pub fn State.new(view_only: bool) -> State { State { view_only, gesture: applogic.session.Gesture.new() } }
+
+/// The app sends `Msg.Count` each second.
+pub fn State.counting(s: State) -> bool { s.phase == .Arming }
+
+/// Why the queue can't say it's finished, or none.
+pub fn State.problem(s: State) -> Option<str> {
+    if s.broken.is_empty() { return .None }
+    .Some("The queue can't tell whether it's finished. ${std.text.join(s.broken, ". ")}")
+}
+
+/// How often the app reads the queue, or none when it needn't.
+pub fn State.poll_ms(s: State) -> Option<u64> {
+    if s.quit { return .None }
+    if s.phase == .Finishing { .Some(1000) } else if s.phase == .Recap { .Some(3000) } else { .None }
+}
+
+/// The recap's first line. `planned` is today's plan's minutes, when a plan ran.
+pub fn head(r: applogic.session.Recap, planned: f64) -> str {
+    if r.passes == 0 { return "No scored pass today" }
+    let minutes = learning.num.round_int(std.f64.max(r.minutes, planned))
+    "$minutes min played · ${r.passes} ${if r.passes == 1 { "pass" } else { "passes" }} · ${r.clean} clean"
+}
+
+pub fn on(mut s: State, m: Msg, now: Now) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    match m {
+        .TunerTap => {
+            if s.phase == .Idle && s.gesture.tap(now.at) {
+                s.phase = .Arming
+                s.countdown = ARM_S
+                s.by_pedal = true
+                s.message = ""
+            }
+        },
+        .Pressed => { if s.phase == .Arming { cancel(mut s) } },
+        .Cancel => cancel(mut s),
+        .Count => {
+            if s.phase == .Arming {
+                if s.countdown <= 1 { stop(mut s, true, now, mut out) } else { s.countdown -= 1 }
+            }
+        },
+        .Stop => stop(mut s, false, now, mut out),
+        .Stopped => {
+            s.phase = .Finishing
+            s.message = ""
+            out.push(.WakeQueue)
+            if !s.view_only { out.push(.WatchPedal) }
+            out.push(.MakeRecap)
+            out.push(.ReadJobs)
+        },
+        .Jobs { jobs, broken } => {
+            s.broken = broken.clone()
+            queue(mut s, applogic.session.jobs_view(jobs, s.since), now, mut out)
+        },
+        .Recapped(r) => {
+            if s.phase == .Finishing || s.phase == .Recap {
+                if s.finished_s.is_some() { s.phase = .Recap }
+                s.recap = .Some(r.clone())
+            }
+        },
+        .PlayAgain => again(mut s, .None, mut out),
+        .Woke { bank, sw } => {
+            // LEARN's and FILM's bottom rows aren't sounds, and neither are the top rows
+            let sound = sw <= 5 && bank != learning.panel.LEARN_BANK && bank != learning.panel.FILM_BANK
+            again(mut s, if sound { .Some((bank, sw)) } else { .None }, mut out)
+        },
+        .Engine { engine, detail } => {
+            if s.phase != .Starting { return out }
+            if engine == "live" || engine == "demo" {
+                s.phase = .Idle
+                s.message = ""
+            } else if engine == "error" { s.message = if detail.is_empty() { "The rig didn't start" } else { detail.clone() } }
+        },
+        .Quit => {
+            s.quit = true
+            out.push(.Unwatch)
+        },
+    }
+    out
+}
+
+priv fn cancel(mut s: State) {
+    s.gesture.reset()
+    if s.phase != .Arming { return }
+    s.phase = .Idle
+    s.countdown = 0
+    s.message = ""
+}
+
+priv fn stop(mut s: State, by_pedal: bool, now: Now, mut out: Vec<Effect>) {
+    if s.phase != .Idle && s.phase != .Arming { return }
+    s.stopped_at = now.at
+    s.since = now.wall
+    s.phase = .Stopping
+    s.finished_s = .None
+    s.countdown = 0
+    s.recap = .None
+    s.by_pedal = by_pedal
+    s.message = "Closing the rig…"
+    out.push(.BeforeStop)
+    out.push(.StopRig)
+}
+
+priv fn queue(mut s: State, q: applogic.session.Queue, now: Now, mut out: Vec<Effect>) {
+    s.jobs = q.jobs.clone()
+    s.active = q.active
+    s.progress = q.progress
+    if s.phase == .Finishing && q.active == 0 && s.broken.is_empty() && s.finished_s.is_none() {
+        s.finished_s = .Some(learning.num.round_to(now.at - s.stopped_at, 2))
+        out.push(.MakeRecap)
+    } else if s.phase == .Recap && q.active > 0 {
+        // a render asked for from the recap: its progress
+        s.phase = .Finishing
+        s.finished_s = .None
+    }
+}
+
+priv fn again(mut s: State, press: Option<(u64, u64)>, mut out: Vec<Effect>) {
+    if s.phase != .Finishing && s.phase != .Recap { return }
+    s.phase = .Starting
+    s.message = "The rig is starting: the queue pauses while you play"
+    out.push(.Unwatch)
+    out.push(.StartRig(press))
+}

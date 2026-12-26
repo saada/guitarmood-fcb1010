@@ -1,0 +1,1129 @@
+/// What the filming screens ask for, done to the files. The window runs each as a program beside it (`guitarmood-film PLACE.json
+/// VERB ...`), so a long render or a stuck camera never holds it, and closing it ends them all. Every answer is one line of JSON.
+///
+/// Whatever touches a camera, the rig's sound or YouTube is a program or a file `Place` names. Unnamed, it isn't there: no
+/// camera is opened, nothing is recorded, and nothing can leave this laptop.
+namespace filming.hands
+
+/// Where things are. A test names a scratch folder and stand-ins.
+@derive(std.Json)
+pub struct Place {
+    shorts: str
+    records: str
+    /// Pictures of the cameras.
+    cache: str
+    /// The desktop's trash (~/.local/share/Trash).
+    trash: str
+    /// What records a camera and takes a picture of it, given ffmpeg's arguments. "" for no camera.
+    camera: str = ""
+    /// Plays a Section and records the rig: called with the Take's folder and its seconds, it ends by itself at the Section's end.
+    rig: Vec<str> = []
+    /// Plays a file, given its path. [] for none.
+    player: Vec<str> = []
+    /// A JSON file with the USB cameras there are.
+    found: str = ""
+    /// A folder of made-up clips, one a camera (fretboard.ts), to show as its picture. "" shows none: no camera is opened for it.
+    clips: str = ""
+    /// The YouTube channel of a stand-in, and the file it writes what it would have sent to.
+    channel: str = ""
+    outbox: str = ""
+    wide: u64 = 1080
+    high: u64 = 1920
+    kind: str = "vaapi"
+    pause: f64 = 8.0
+    /// A rigd that says it's --silent belongs to a test, and doesn't hold work up.
+    silent_ok: bool = false
+}
+
+pub fn Place.studio(p: Place) -> filming.files.Studio { filming.files.Studio { records: p.records.clone(), shorts: p.shorts.clone() } }
+
+/// The owner's own folders, with no camera, no rig and no YouTube.
+pub fn Place.home(home: str) -> Place {
+    Place { shorts: "$home/Music/fcb-rig/shorts", records: "$home/Projects/shorts/records", cache: "$home/.cache/guitarmood", trash: "$home/.local/share/Trash" }
+}
+
+/// The file a running session reads its next word from: "stop", "next" or "redo".
+pub fn Place.word(p: Place) -> str { "${p.shorts}/film/.word" }
+
+layer Near(silent_ok: bool): filming.child.Rig needs { std.sys.Fs } {
+    fn live() -> bool {
+        if !silent_ok { return filming.child.named("qtractor|rigd") }
+        let r: Option<Vec<str>> = try { filming.child.running("qtractor|rigd")? }
+        let .Some(lines) = r else { return true }
+        lines.any({ l => !l.contains(" --silent") })
+    }
+}
+
+layer Alone: filming.child.Watch { fn on(_done: f64, _note: str) -> bool { true } }
+
+/// A render's progress goes into its job; a job that's gone cancels it.
+layer Queued(shorts: str, id: str): filming.child.Watch needs { std.sys.Fs, std.sys.Clock } {
+    fn on(done: f64, note: str) -> bool {
+        filming.files.progress(filming.files.Studio { records: "", shorts: shorts.clone() }, id, done, note, wall()) catch { std.sys.IoError { .. } => true }
+    }
+}
+
+fn wall() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1.0e9 }
+priv fn secs() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e9 }
+
+/// The local time, as `date` writes it.
+priv fn stamp(form: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(["date", "+$form"])
+    cmd.stdout = .Capture
+    std.sys.Process.run_status(cmd)?.stdout.trim().clone()
+}
+
+priv fn t(s: str) -> filming.py.Val { filming.py.text(s) }
+priv fn p(k: str, move v: filming.py.Val) -> filming.py.Pair { filming.py.pair(k, move v) }
+
+priv fn tell(ps: Vec<filming.py.Pair>) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("${filming.py.dumps(.Obj(ps.clone()))}\n") ?? ()
+}
+
+priv fn real(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) ?? path }
+
+// ---------------------------------------------------------------- Takes
+
+/// A camera's picture on the screen: its size, and how many a second.
+const SHOWN_W: i64 = 108
+const SHOWN_H: i64 = 192
+const SHOWN_FPS: i64 = 3
+
+pub struct No { why: str }
+
+pub fn job_id(dir: str) -> str { "render--${std.path.file_name(std.path.parent(dir) ?? "") ?? ""}--${std.path.file_name(dir) ?? ""}" }
+
+priv fn is_take(dir: str) needs { std.sys.Fs } fails { No } { if !(std.sys.Fs.exists("$dir/take.json") ?? false) { fail No { why: "not a Take (no take.json): $dir" } } }
+
+/// The Take `keeper` points at in a Section's folder, or "".
+priv fn keeper_of(folder: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_link("$folder/keeper") catch { std.sys.IoError { .. } => "" } }
+
+priv fn point(folder: str, take: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if take == "" {
+        if keeper_of(folder) != "" { std.sys.Fs.remove("$folder/keeper")? }
+        return
+    }
+    let tmp = "$folder/.keeper.tmp"
+    if (try std.sys.Fs.read_link(tmp)) is .Ok(_) { std.sys.Fs.remove(tmp)? }
+    std.sys.Fs.symlink(take, tmp)?
+    std.sys.Fs.rename(tmp, "$folder/keeper")?
+}
+
+/// A WAV's length from its header, or none.
+priv fn wav_seconds(path: str) -> Option<f64> needs { std.sys.Fs } {
+    let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    if b.len() < 12 { return .None }
+    let at: u64 = 12
+    let each: u64 = 0
+    while at + 8 <= b.len() {
+        let n = b[at + 4].to_u64() + b[at + 5].to_u64() * 256 + b[at + 6].to_u64() * 65536 + b[at + 7].to_u64() * 16777216
+        if b[at] == 'f' && b[at + 1] == 'm' && b[at + 2] == 't' && at + 22 <= b.len() {
+            let rate = b[at + 12].to_u64() + b[at + 13].to_u64() * 256 + b[at + 14].to_u64() * 65536
+            each = rate * (b[at + 20].to_u64() + b[at + 21].to_u64() * 256)
+        }
+        if b[at] == 'd' && b[at + 1] == 'a' && b[at + 2] == 't' && b[at + 3] == 'a' {
+            if each == 0 { return .None }
+            if n == 0 || n == 4294967295 { n = b.len() - at - 8 }
+            return .Some(n.to_f64() / each.to_f64())
+        }
+        at += 8 + n + n % 2
+    }
+    .None
+}
+
+priv fn there(dir: str, name: str) -> filming.py.Val needs { std.sys.Fs } { if std.sys.Fs.exists("$dir/$name") ?? false { t("$dir/$name") } else { .Null } }
+
+/// A Take as `render.takes` finds it.
+priv fn found(at: filming.files.Studio, dir: str, worker: bool) -> filming.py.Val needs { std.sys.Fs } fails { filming.files.Broken } {
+    let info = filming.files.read_object("$dir/take.json")?
+    let s = info.at("section") ?? .Null
+    let folder = std.path.file_name(std.path.parent(dir) ?? "") ?? ""
+    let w = filming.short.wavs(dir, info)
+    let long: filming.py.Val = .Null
+    for f in [w.rig.clone(), w.record.clone(), w.di.clone()] { if long is .Null && f != "" && wav_seconds(f) is .Some(x) { long = .Num(filming.py.round_to(x, 2)) } }
+    if long is .Null && s.num_at("end") is .Some(b) && s.num_at("cue") is .Some(a) { long = .Num(filming.py.round_to(b - a, 2)) }
+    let cams: Vec<filming.py.Pair> = []
+    for x in filming.py.fields(info.at("angles") ?? .Null) { cams.push(p(x.key, if x.val is .Str(f) && f != "" && (std.sys.Fs.exists("$dir/$f") ?? false) { t("$dir/$f") } else { .Null })) }
+    .Obj([
+        p("section", t(if s.text_at("id") == "" { folder } else { s.text_at("id") })), p("name", t(if s.text_at("name") == "" { folder } else { s.text_at("name") })), p("dir", t(dir)),
+        p("take", info.at("take") ?? .Null), p("recorded", t(info.text_at("recorded"))), p("keeper", .Bool(info.truth_at("keeper"))), p("is_current_keeper", .Bool(keeper_of(std.path.parent(dir) ?? "") == (std.path.file_name(dir) ?? ""))),
+        p("angles", .Obj(cams)), p("dropped", info.at("dropped") ?? .List([])), p("short", there(dir, "short.mp4")), p("thumb", there(dir, "thumb.jpg")), p("report", filming.files.read_json("$dir/short.json") ?? .Null),
+        p("job", filming.files.job(at, job_id(dir), worker) ?? .Null), p("seconds", long),
+    ])
+}
+
+/// Every Take, newest first, or one Section's.
+priv fn all(at: filming.files.Studio, section: str, worker: bool) -> Vec<filming.py.Val> needs { std.sys.Fs } {
+    let out: Vec<filming.py.Val> = []
+    for f in filming.board.takes(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }) {
+        let v = found(at, f.take.dir, worker) catch { filming.files.Broken { .. } => continue }
+        if section != "" && section != v.text_at("section") && section != f.take.folder { continue }
+        out.push(v)
+    }
+    out.sort_by { a, b =>
+        let x = std.text.cmp(b.text_at("recorded"), a.text_at("recorded"))
+        if x == .Equal { std.text.cmp(std.path.file_name(b.text_at("dir")) ?? "", std.path.file_name(a.text_at("dir")) ?? "") } else { x }
+    }
+    out
+}
+
+pub fn keep(dir: str) needs { std.sys.Fs } fails { No, filming.files.Broken, std.sys.IoError } {
+    is_take(dir)?
+    let ps = filming.py.fields(filming.files.read_object("$dir/take.json")?)
+    filming.py.put(mut ps, "keeper", .Bool(true))
+    write(dir, .Obj(ps))?
+    point(std.path.parent(dir) ?? "", std.path.file_name(dir) ?? "")?
+}
+
+priv fn write(dir: str, info: filming.py.Val) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("$dir/take.json", std.bytes.of_str("${filming.py.pretty(info)}\n"))? }
+
+/// Moves a Take to the trash. -> what `restore` needs to put it back.
+pub fn delete(at: Place, dir: str, now: str) -> filming.py.Val needs { std.sys.Fs } fails { No, std.sys.IoError } {
+    is_take(dir)?
+    if real(std.path.parent(std.path.parent(dir) ?? "") ?? "") != real("${at.shorts}/takes") { fail No { why: "not a Take under ${at.shorts}/takes: $dir" } }
+    let folder = std.path.parent(dir) ?? ""
+    let name = std.path.file_name(dir) ?? ""
+    let was = keeper_of(folder) == name
+    std.sys.Fs.make_dir_all("${at.trash}/files")?
+    std.sys.Fs.make_dir_all("${at.trash}/info")?
+    let as_ = "${std.path.file_name(folder) ?? ""}-$name"
+    let to = as_.clone()
+    let n: u64 = 2
+    while (std.sys.Fs.exists("${at.trash}/files/$to") ?? true) || (std.sys.Fs.exists("${at.trash}/info/$to.trashinfo") ?? true) {
+        to = "$as_-$n"
+        n += 1
+    }
+    std.sys.Fs.write("${at.trash}/info/$to.trashinfo", std.bytes.of_str("[Trash Info]\nPath=${escaped(dir)}\nDeletionDate=$now\n")) catch { std.sys.IoError { path, kind } => {
+        std.sys.Fs.remove("${at.trash}/info/$to.trashinfo") ?? ()
+        fail std.sys.IoError { path, kind }
+    } }
+    // Another disk's trash can't be renamed into: then nothing is deleted, and it says so.
+    std.sys.Fs.rename(dir, "${at.trash}/files/$to") catch { std.sys.IoError { path, kind } => {
+        std.sys.Fs.remove("${at.trash}/info/$to.trashinfo") ?? ()
+        fail std.sys.IoError { path, kind }
+    } }
+    let job = "${at.shorts}/backing-queue/${job_id(dir)}.json"
+    let queued = std.sys.Fs.read_text(job) ?? ""
+    if queued != "" { std.sys.Fs.remove(job)? }
+    if was {
+        let next = ""
+        for x in all(at.studio(), "", false) { if next == "" && x.truth_at("keeper") && (std.path.parent(x.text_at("dir")) ?? "") == folder { next = std.path.file_name(x.text_at("dir")) ?? "" } }
+        point(folder, next)?
+    }
+    .Obj([p("dir", t(dir)), p("trash", t(to)), p("keeper", .Bool(was)), p("job", t(queued))])
+}
+
+/// Puts a deleted Take back: its folder, its place as the keeper, and its render.
+pub fn restore(at: Place, gone: filming.py.Val) needs { std.sys.Fs } fails { No, std.sys.IoError } {
+    let dir = gone.text_at("dir")
+    let from = "${at.trash}/files/${gone.text_at("trash")}"
+    if !std.sys.Fs.exists(from)? { fail No { why: "it isn't in the trash any more" } }
+    if std.sys.Fs.exists(dir)? { fail No { why: "there's another Take in its place" } }
+    std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "")?
+    std.sys.Fs.rename(from, dir)?
+    std.sys.Fs.remove("${at.trash}/info/${gone.text_at("trash")}.trashinfo") ?? ()
+    if gone.truth_at("keeper") { point(std.path.parent(dir) ?? "", std.path.file_name(dir) ?? "")? }
+    if gone.text_at("job") != "" { std.sys.Fs.write_atomic("${at.shorts}/backing-queue/${job_id(dir)}.json", std.bytes.of_str(gone.text_at("job")))? }
+}
+
+/// A path as the trash's info has it.
+priv fn escaped(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s) {
+        let plain = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '.' || b == '~' || b == '/'
+        let i = (b >> 4).to_u64()
+        let k = (b & 15).to_u64()
+        out.push(if plain { std.text.from_utf8_slice([b]) ?? "" } else { "%${"0123456789ABCDEF"[i..i + 1]}${"0123456789ABCDEF"[k..k + 1]}" })
+    }
+    out
+}
+
+pub fn queue(at: filming.files.Studio, dir: str, now: f64) needs { std.sys.Fs } fails { No, filming.files.Broken, std.sys.IoError } {
+    is_take(dir)?
+    let s = filming.files.read_object("$dir/take.json")?.at("section") ?? .Null
+    let name = if s.at("name") is .Some(.Str(n)) { n.clone() } else { std.path.file_name(std.path.parent(dir) ?? "") ?? "" }
+    let _ = filming.files.queue_job(at, job_id(dir), "render", [p("take", t(dir)), p("name", t("$name · ${std.path.file_name(dir) ?? ""}"))], false, now)?
+}
+
+/// An edit to the words a Short goes up with, over the ones there are.
+pub fn write_meta(dir: str, key: str, value: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ps = filming.py.fields(filming.files.read_json("$dir/upload.json") ?? .Null)
+    filming.py.put(mut ps, key, t(value))
+    std.sys.Fs.write_atomic("$dir/upload.json", std.bytes.of_str("${filming.py.pretty_plain(.Obj(ps))}\n"))?
+}
+
+/// The Record's tags, as ffprobe reads them.
+priv fn tags_of(record: str) -> filming.py.Val needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", record.clone()])
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 30000000000
+    let r = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .Null }
+    let v = filming.py.parse(r.stdout) ?? .Null
+    let f = v.at("format") ?? .Null
+    f.at("tags") ?? .Null
+}
+
+pub fn view(at: filming.files.Studio, dir: str, worker: bool) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { filming.files.Broken } {
+    let info = filming.files.read_object("$dir/take.json")?
+    filming.shortview.short_view(dir, filming.files.job(at, job_id(dir), worker), tags_of((info.at("section") ?? .Null).text_at("record")))?
+}
+
+// ---------------------------------------------------------------- the renders
+
+priv fn lock(at: Place) -> str { "${at.shorts}/backing-queue/.worker.lock" }
+
+/// Whether a render worker runs, this one or the Python's: they take the same lock.
+priv fn working(at: Place) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if !(std.sys.Fs.exists(lock(at)) ?? false) { return false }
+    let r = std.sys.Process.run_status(std.sys.argv_command(["flock", "-n", "-E", "9", lock(at), "true"])) catch { std.sys.IoError { .. } => return false }
+    r.status == (.Code { code: 9 })
+}
+
+/// Becomes the one worker, or leaves it to the one there is.
+priv fn work(at: Place, place: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/backing-queue")?
+    let me = std.sys.Fs.resolve("/proc/self/exe")?
+    wait(["flock", "-n", "-E", "0", "-F", lock(at), me, place.clone(), "renders-now"])?
+}
+
+/// Runs a program to its end. It ends with this one.
+priv fn wait(argv: Vec<str>) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let c = filming.child.beside(argv)?
+    while (c.try_wait() ?? .None) is .None { std.sys.Clock.sleep(std.time.millis(100)) }
+    let _ = filming.child.end(move c)
+}
+
+/// How a Take's render is.
+priv fn job_brief(at: Place, dir: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
+    let j = filming.files.job(at.studio(), job_id(dir), working(at)) ?? .Null
+    let short = std.sys.Fs.exists("$dir/short.mp4") ?? false
+    let state = if j.text_at("state") != "" { j.text_at("state") } else if short { "done" } else { "" }
+    .Obj([p("state", t(state)), p("progress", .Num(j.num_at("progress") ?? 0.0)), p("note", t(j.text_at("note"))), p("error", t(j.text_at("error"))), p("short", .Bool(short))])
+}
+
+/// Renders and checks what's queued, oldest first, one at a time and never beside the rig.
+priv fn renders(at: Place) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let st = at.studio()
+    // one that a stop or a full disk left halfway
+    settle(at, false) ?? ()
+    loop {
+        let next: Option<filming.py.Val> = .None
+        for j in filming.files.jobs(st, false) { if next is .None && j.text_at("state") == "waiting" && j.text_at("kind") == "render" { next = .Some(j.clone()) } }
+        let .Some(j) = next else { return }
+        let id = j.text_at("id")
+        let dir = j.text_at("take")
+        let _ = filming.files.write_job(st, id, [p("state", t("running")), p("progress", .Num(0.0)), p("note", t("")), p("error", t("")), p("started", .Num(wall()))], wall())?
+        let done = provide { Near(at.silent_ok), Queued(at.shorts, id) } {
+            try { Option<filming.py.Val>.Some(rendered(at, dir)?) } catch {
+                filming.child.Cancelled { .. } => .None,
+                filming.make.Failed { why } | filming.media.Unreadable { why } | filming.files.Broken { why } => .Some(t(why)),
+                filming.py.NotWhole { why } => .Some(t(why)),
+                std.sys.IoError { path, kind } => .Some(t("$path: $kind")),
+            }
+        }
+        if !(std.sys.Fs.exists("${at.shorts}/backing-queue/$id.json") ?? false) { continue }
+        match done {
+            .None => continue,
+            .Some(.Str(why)) => { let _ = filming.files.write_job(st, id, [p("state", t("failed")), p("error", t(filming.py.last_chars(why, 400)))], wall())? },
+            .Some(made) => { let _ = filming.files.write_job(st, id, [p("state", t("done")), p("progress", .Num(1.0)), p("note", t("")), p("finished", .Num(wall())), p("made", made.clone())], wall())? },
+        }
+        tell([p("rendered", t(dir))])
+        settle(at, false) ?? ()
+    }
+}
+
+priv fn cameras_of(at: Place) -> Vec<filming.py.Val> needs { std.sys.Fs } { if filming.files.read_json("${at.shorts}/angles.json") is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+priv fn rendered(at: Place, dir: str) -> filming.py.Val needs { filming.child.Machine }
+    fails { filming.make.Failed, filming.media.Unreadable, filming.files.Broken, filming.child.Cancelled, filming.py.NotWhole, std.sys.IoError } {
+    let report = filming.short.render(dir, filming.short.Desk { at: at.studio(), specs: cameras_of(at), width: at.wide, height: at.high, kind: at.kind.clone() })?
+    // The check knows by this time whether it looked at this render or an older one.
+    let ps: Vec<filming.py.Pair> = []
+    for x in filming.py.fields(report) {
+        ps.push(x.clone())
+        if x.key == "report" { ps.push(p("rendered", t(stamp("%Y-%m-%d %H:%M:%S")?))) }
+    }
+    std.sys.Fs.write_atomic("$dir/short.json", std.bytes.of_str("${filming.py.pretty(.Obj(ps))}\n"))?
+    let q = filming.lookover.check(dir, at.studio(), at.wide, at.high)?
+    .Obj([p("short", report.at("short") ?? .Null), p("report", report.at("report") ?? .Null), p("warnings", report.at("warnings") ?? .List([])), p("qc", .Obj([p("ok", .Bool(q.truth_at("ok"))), p("problems", q.at("problems") ?? .List([]))]))])
+}
+
+// ---------------------------------------------------------------- the cameras
+
+/// A picture of each camera, one after another. -> [{"name", "ok", "why", "thumb"}]
+priv fn pictures(at: Place, specs: Vec<filming.py.Val>, folder: str) -> Vec<filming.py.Val> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<filming.py.Val> = []
+    for v in specs {
+        let name = if v.text_at("name") == "" { "angle" } else { v.text_at("name") }
+        let to = "${at.cache}/$folder/$name.jpg"
+        let why = if at.camera == "" { "the cameras aren't connected" } else {
+            try { filming.recorder.snapshot(at.camera, filming.angles.spec_of(v)?, to, 3.0)? } catch {
+                filming.py.NotWhole { why } => why,
+                std.sys.IoError { path, kind } => "$path: $kind",
+            }
+        }
+        out.push(.Obj([p("name", t(name)), p("ok", .Bool(why == "")), p("why", t(why)), p("thumb", t(if why == "" { to } else { "" }))]))
+    }
+    out
+}
+
+/// A picture as 18x32 grays.
+priv fn grays(path: str) -> Vec<filming.py.Val> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(["ffmpeg", "-v", "error", "-nostdin", "-i", path.clone(), "-vf", "scale=$GRAY_W:$GRAY_H,format=gray", "-f", "rawvideo", "-"])
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { std.sys.IoError { .. } => return [] }
+    let got = std.bytes.Bytes.new()
+    loop { if (child.read_stdout_within(mut got, 10000000000) ?? 0) == 0 { break } }
+    child.abort()
+    let b = got.into_vec()
+    if b.len() != GRAY_W * GRAY_H { return [] }
+    b.map { x => filming.py.Val.Int(x.to_i64()) }
+}
+const GRAY_W: u64 = 18
+const GRAY_H: u64 = 32
+
+/// The readings the checks before filming need.
+priv fn preflight(at: Place, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let began = secs()
+    let out: Vec<filming.py.Pair> = [p("id", t(id))]
+    match section_of(at, id) {
+        .Ok(s) => {
+            out.push(p("name", t(s.text_at("name"))))
+            let cue = s.num_at("cue") ?? 0.0
+            let end = s.num_at("end") ?? 0.0
+            out.push(p("seconds", .Num(end - (s.num_at("first_note") ?? cue))))
+            out.push(p("whole", .Num(end - cue)))
+        },
+        .Err(e) => out.push(p("error", t(e.why))),
+    }
+    let specs: Vec<filming.py.Val> = []
+    let path = "${at.shorts}/angles.json"
+    if std.sys.Fs.exists(path) ?? false { match filming.files.read_json(path) { .Some(.List(xs)) => { specs = xs.clone() }, _ => out.push(p("specs_error", t("it can't be read"))) } }
+    let shots: Vec<filming.py.Val> = []
+    let before = newest_keeper(at)
+    for x in pictures(at, specs, "film") {
+        let ps = filming.py.fields(x)
+        ps.push(p("gray", .List(if x.truth_at("ok") { grays(x.text_at("thumb")) } else { [] })))
+        let old = "$before/framing/${x.text_at("name")}.jpg"
+        ps.push(p("before", .List(if before != "" && (std.sys.Fs.exists(old) ?? false) { grays(old) } else { [] })))
+        shots.push(.Obj(ps))
+    }
+    out.push(p("specs", .List(specs)))
+    out.push(p("shots", .List(shots)))
+    if free_bytes(at.shorts) is .Some(n) { out.push(p("free", .Num(n))) }
+    out.push(p("ms", .Int(filming.py.whole((secs() - began) * 1000.0))))
+    tell(out)
+}
+
+priv fn free_bytes(dir: str) -> Option<f64> needs { std.sys.Process } {
+    let r = std.sys.Process.run_status(std.sys.argv_command(["df", "-B1", "--output=avail", dir.clone()])) catch { std.sys.IoError { .. } => return .None }
+    (try std.num.parse_f64(filming.py.last_line(r.stdout.trim()).trim())).ok()
+}
+
+/// The last keeper that has its cameras' pictures, or "".
+priv fn newest_keeper(at: Place) -> str needs { std.sys.Fs } {
+    let best = ""
+    for f in filming.board.takes(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }) {
+        let kept = (filming.files.read_json("${f.take.dir}/take.json") ?? .Null).truth_at("keeper")
+        if kept && (std.sys.Fs.exists("${f.take.dir}/framing") ?? false) && (best == "" || std.text.cmp(f.take.name, std.path.file_name(best) ?? "") == .Greater) { best = f.take.dir.clone() }
+    }
+    best
+}
+
+/// A Section of the library, or why it can't be filmed.
+priv fn section_of(at: Place, id: str) -> Result<filming.py.Val, No> needs { std.sys.Fs } {
+    let path = "${at.shorts}/sections/$id.json"
+    if !(std.sys.Fs.exists(path) ?? false) { return .Err(No { why: "no Section yet ($path)" }) }
+    let raw = filming.files.read_json(path) ?? .Null
+    let record = raw.text_at("record")
+    if !(std.sys.Fs.exists(record) ?? false) { return .Err(No { why: "the Record isn't there: $record" }) }
+    let .Some(cue) = raw.num_at("cue") else { return .Err(No { why: "$path has no 'cue'" }) }
+    let .Some(end) = raw.num_at("end") else { return .Err(No { why: "$path has no 'end'" }) }
+    if !(cue >= 0.0 && cue < end) { return .Err(No { why: "the cue (${filming.py.repr(cue)} s) must come before the end (${filming.py.repr(end)} s)" }) }
+    let out: Vec<filming.py.Pair> = [p("name", t(raw.text_at("name"))), p("record", t(record)), p("cue", .Num(cue)), p("end", .Num(end)), p("id", t(id))]
+    if raw.num_at("first_note") is .Some(x) { out.push(p("first_note", .Num(x))) }
+    let backing = raw.text_at("backing_record")
+    if backing != "" && (std.sys.Fs.exists(backing) ?? false) { out.push(p("backing_record", t(backing))) }
+    if raw.at("sound") is .Some(.Obj(ps)) && raw.at("sound") is .Some(x) && x.at("bank") is .Some(b) && !(b is .Null) {
+        out.push(p("sound", .Obj(ps.filter { q => q.key == "bank" || q.key == "switch" || q.key == "pc" || q.key == "name" })))
+    }
+    if raw.int_at("pitch_st") is .Some(n) { out.push(p("pitch_st", .Int(n))) }
+    .Ok(.Obj(out))
+}
+
+/// The library's Sections, as the filming screen lists them.
+priv fn library(at: Place) -> Vec<filming.py.Val> needs { std.sys.Fs } {
+    let out: Vec<filming.py.Val> = []
+    for l in filming.board.library(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }) {
+        let .Ok(s) = section_of(at, l.id) else { continue }
+        out.push(.Obj([p("id", t(l.id)), p("name", t(l.name)), p("record", t(l.record)), p("seconds", .Num(filming.py.round_to((s.num_at("end") ?? 0.0) - (s.num_at("first_note") ?? s.num_at("cue") ?? 0.0), 1))), p("keeper", .Bool(keeper_of("${at.shorts}/takes/${folder_of(l.name)}") != ""))]))
+    }
+    out
+}
+
+/// practice.py's name for a Section's folder.
+priv fn folder_of(name: str) -> str { if filming.py.lower(name).trim() == "" { "section" } else { filming.studio.slug(name) } }
+
+// ---------------------------------------------------------------- the session
+
+struct Cam { name: str, rec: Option<filming.recorder.Recording>, lost: bool = false }
+
+struct Rolled { dir: str, dropped: Vec<str>, whole: bool, then: str, failed: bool = false }
+
+/// The word a press left, once.
+priv fn heard(at: Place) -> str needs { std.sys.Fs } {
+    let w = (std.sys.Fs.read_text(at.word()) catch { _ => return "" }).trim().clone()
+    std.sys.Fs.remove(at.word()) ?? ()
+    w
+}
+
+priv fn show(s: filming.session.Session) needs { std.sys.Clock, std.sys.Stdio } { tell([p("session", s.status(wall()))]) }
+
+priv fn save(at: Place, s: filming.session.Session) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/film")?
+    std.sys.Fs.write_atomic("${at.shorts}/film/${(s.started ?? "session").replace(":", "").replace("-", "")}.json", std.bytes.of_str(s.record()))?
+}
+
+/// A word while something runs: what the session says to it, and whether a Take must end ("keep", "discard") or the pause.
+priv fn press(at: Place, mut s: filming.session.Session, recording: bool) -> filming.session.Ask needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let w = heard(at)
+    let r = match w {
+        "stop" => s.press("practice", recording, ""),
+        "next" => s.press("record", false, ""),
+        "redo" => s.press("discard", recording, ""),
+        _ => return .Nothing,
+    }
+    if r.text != "" { s.say(r.text) }
+    if r.ask == .Remove {
+        let i = s.takes.len()
+        while i > 0 {
+            i -= 1
+            if s.takes[i].state == "discarded" {
+                if s.takes[i].dir != "" { let _ = delete(at, s.takes[i].dir, stamp("%Y-%m-%dT%H:%M:%S")?) catch { _ => .Null } }
+                break
+            }
+        }
+        save(at, s)?
+    }
+    show(s)
+    r.ask
+}
+
+priv fn camera_on(at: Place, v: filming.py.Val, dir: str, mut why: str) -> Option<filming.recorder.Recording> needs { std.sys.Process, std.sys.Clock } {
+    if at.camera == "" {
+        why = "the cameras aren't connected"
+        return .None
+    }
+    try { Option<filming.recorder.Recording>.Some(filming.recorder.start(at.camera, filming.angles.spec_of(v)?, dir, secs())?) } catch {
+        filming.py.NotWhole { why: w } => {
+            why = w.clone()
+            .None
+        },
+        std.sys.IoError { path, kind } => {
+            why = "$path: $kind"
+            .None
+        },
+    }
+}
+
+/// Ends every camera. -> their files, a name each; one without any is lost.
+priv fn put_down(move cams: Vec<Cam>, mut lost: Vec<str>) -> Vec<filming.py.Pair> needs { std.sys.Fs, std.sys.Process } {
+    let files: Vec<filming.py.Pair> = []
+    for c in move cams {
+        let Cam { name, rec, .. } = move c
+        let file: Option<str> = .None
+        if move rec is .Some(r) { file = filming.recorder.stop(move r) }
+        match file {
+            .Some(f) => files.push(p(name, t(std.path.file_name(f) ?? f))),
+            .None => {
+                files.push(p(name, .Null))
+                if !lost.contains(name) { lost.push(name.clone()) }
+            },
+        }
+    }
+    files
+}
+
+/// Records one Take: every camera, then the rig's sound until the Section ends, a press ends it, or it fails.
+priv fn described(number: u64, section: filming.py.Val, recorded: str, audio: Vec<str>, angles: Vec<filming.py.Pair>, lost: Vec<str>) -> filming.py.Val {
+    .Obj([
+        p("take", .Int(number.to_i64())), p("section", section.clone()), p("recorded", t(recorded)), p("audio", filming.py.texts(audio)), p("angles", .Obj(angles.clone())),
+        p("dropped", filming.py.texts(lost)), p("keeper", .Bool(false)),
+    ])
+}
+
+priv fn take(at: Place, mut s: filming.session.Session, n: u64, section: filming.py.Val) -> Rolled needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let folder = "${at.shorts}/takes/${folder_of(section.text_at("name"))}"
+    let number: u64 = 1
+    for e in std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => [] } { if std.sys.Fs.exists("$folder/${e.name}/take.json") ?? false { if e.name != "keeper" { number += 1 } } }
+    let dir = "$folder/${stamp("%Y%m%d-%H%M%S")?}"
+    if std.sys.Fs.exists(dir)? { dir = "$dir-$number" }
+    std.sys.Fs.make_dir_all(dir)?
+    let recorded = stamp("%Y-%m-%d %H:%M:%S")?
+    s.take_started(n, dir, number)
+    // written first: were everything to stop now, what the cameras got is still a Take in Takes
+    let early: Vec<filming.py.Pair> = []
+    for v in cameras_of(at) { early.push(p(v.text_at("name"), t("${v.text_at("name")}${if v.text_at("kind") == "v4l2" { ".mkv" } else { ".ts" }}"))) }
+    write(dir, described(number, section, recorded, [], early, []))?
+    let cams: Vec<Cam> = []
+    let lost: Vec<str> = []
+    for v in cameras_of(at) {
+        let name = v.text_at("name")
+        let why = ""
+        let rec = camera_on(at, v, dir, mut why)
+        if why != "" {
+            lost.push(name.clone())
+            s.say("Take $number: the $name Angle didn't start ($why)")
+        }
+        cams.push(Cam { name, rec: move rec, lost: why != "" })
+    }
+    show(s)
+    let argv = at.rig.clone()
+    argv.push(dir.clone())
+    argv.push(filming.py.repr((section.num_at("end") ?? 0.0) - (section.num_at("cue") ?? 0.0)))
+    let song = filming.child.beside(argv) catch { std.sys.IoError { path, kind } => {
+        let _ = put_down(move cams, mut lost)
+        fail std.sys.IoError { path, kind }
+    } }
+    let then = ""
+    let whole = false
+    let failed = false
+    loop {
+        std.sys.Clock.sleep(std.time.millis(100))
+        for c in mut cams {
+            if c.lost { continue }
+            let held = std.mem.replace(mut c.rec, .None)
+            let gone = false
+            if move held is .Some(r) {
+                gone = r.dropped(secs())
+                let none = std.mem.replace(mut c.rec, .Some(move r))
+                if move none is .Some(x) { let _ = filming.recorder.stop(move x) }
+            }
+            if gone {
+                c.lost = true
+                lost.push(c.name.clone())
+                s.say("Take $number: the ${c.name} Angle dropped (FILM SW2 records it again; the Short can do without it)")
+                show(s)
+            }
+        }
+        if (song.try_wait() ?? .None) is .Some(e) {
+            whole = e == (.Code { code: 0 })
+            failed = !whole
+            break
+        }
+        match press(at, mut s, true) catch { std.sys.IoError { .. } => .Nothing } {
+            .StopTake => {
+                then = "keep"
+                break
+            },
+            .DiscardTake => {
+                then = "discard"
+                break
+            },
+            _ => {},
+        }
+    }
+    let files = put_down(move cams, mut lost)
+    let _ = filming.child.end(move song)
+    lost.sort()
+    write(dir, described(number, section, recorded, filming.files.names_in(dir, [".wav"]), files, lost))?
+    // the owner didn't want it, or the rig stopped: it can still come back from the trash
+    if failed || then == "discard" { let _ = delete(at, dir, stamp("%Y-%m-%dT%H:%M:%S")?) catch { _ => .Null } }
+    Rolled { dir, dropped: lost, whole, then, failed }
+}
+
+/// Three Takes of a Section, the best one kept and its render queued (`filming.Session._run`). There is no scorer here yet, so
+/// a Take is judged by its cameras, and the later of two equal ones wins.
+/// The pass file, as Practice keeps it: `Pass` for the judge, beside the owner's latency.
+priv fn judged(at: Place, dir: str) -> learning.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { No, filming.files.Broken, tabs.Error, std.sys.IoError, std.json.Bad } {
+    let info = filming.files.read_object("$dir/take.json")?
+    let x = info.at("section") ?? .Null
+    let di = filming.short.wavs(dir, info).di
+    if di == "" { fail No { why: "di" } }
+    let song = listen.stem_name(x.text_at("record"))
+    let state = learning.practice_state.load("${at.shorts}/section.json")
+    let pinned = state.number_at("latency_ms")
+    let hints = learning.pass_log.numbers_at(state, "latency_hints")
+    hints.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let cue = x.num_at("cue") ?? 0.0
+    let r = listen.score(listen.Pass {
+        di, speed: 1.0, stem: .Some("${at.records}/stems/$song/guitar.flac"), latency_ms: pinned, detail: .Some(true),
+        hint_ms: if pinned is .None && !hints.is_empty() { .Some(filming.py.round_to(hints[hints.len() / 2], 1)) } else { .None },
+        section: listen.Section { cue, end: x.num_at("end") ?? 0.0, first_note: .Some(x.num_at("first_note") ?? cue), record: x.text_at("record") },
+    })?
+    learning.json.parse(std.json.encode(r))?
+}
+
+/// The Take that just ended, judged by the coach like any pass at full speed, at the lowest priority and never while a Take runs.
+/// It's logged for Progress, and its score goes into the Take. Whatever goes wrong, the Take still counts.
+priv fn scored(at: Place, from: str, mut s: filming.session.Session) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let i = s.takes.len() - 1
+    let dir = s.takes[i].dir.clone()
+    try {
+        let cmd = std.sys.argv_command(["nice", "-n", "19", std.sys.Fs.resolve("/proc/self/exe")?, from.clone(), "score", dir.clone()])
+        cmd.stdout = .Capture
+        cmd.timeout_ns = 120000000000
+        let said = learning.json.parse(filming.py.last_line(std.sys.Process.run_status(cmd)?.stdout.trim()))?
+        if said.text_at("error") is .Some(why) {
+            s.unscored(why)
+            return
+        }
+        let r = if said.get("score") is .Some(x) { x.to_owned() } else { learning.json.dict() }
+        let info = filming.files.read_object("$dir/take.json")?
+        let x = info.at("section") ?? .Null
+        let now = learning.practice_state.Now {
+            key: learning.sections.key_of(x.text_at("record"), x.num_at("cue") ?? 0.0, x.num_at("end") ?? 0.0), loop_bars: .None, speed: 1.0, live: false,
+        }
+        let when = stamp("%Y-%m-%dT%H:%M:%S")?
+        let best = learning.pass_log.log_pass("${at.shorts}/practice-log.jsonl", learning.pass_log.entry(when, .Some(s.section.clone()), "", x.text_at("name"), now, r, "film")) catch { std.sys.IoError { .. } => "" }
+        let all = filming.py.parse(r.dumps()) ?? .Null
+        let tm = all.at("timing") ?? .Null
+        s.scored(all.num_at("score"), all.truth_at("clean"), filming.preflight.Timing { within_25ms: tm.num_at("within_25ms"), abs_ms: tm.num_at("abs_ms") }, best)
+        s.takes[i].measured = tm.clone()
+        let ps = filming.py.fields(info)
+        ps.push(p("film", .Obj([
+            p("session", t(s.started ?? "")), p("n", .Int(s.takes[i].n.to_i64())), p("score", all.at("score") ?? .Null), p("clean", .Bool(all.truth_at("clean"))), p("timing", tm.clone()),
+        ])))
+        write(dir, .Obj(ps)) ?? ()
+    } catch {
+        std.sys.IoError { path, kind } => s.unscored("$path: $kind"),
+        filming.files.Broken { why } => s.unscored(why),
+        std.json.Bad { .. } => s.unscored("the judge stopped"),
+    }
+}
+
+// ---------------------------------------------------------------- the Takes that lost
+
+priv fn save_session(file: str, ps: Vec<filming.py.Pair>) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))? }
+
+/// The Takes a session sent to the trash.
+priv fn sent_away(rec: filming.py.Val) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list(rec, "trashed") { if x is .Str(d) { out.push(d.clone()) } }
+    out
+}
+
+/// Sessions whose Short has rendered and passed its check: their other Takes go to the trash, but for one kept by hand. Each is named in
+/// the session's file before it moves, so whatever stops this halfway, it's either still in Takes or in the trash with a way back.
+pub fn settle(at: Place, worker: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    for name in filming.files.names_in("${at.shorts}/film", [".json"]) {
+        let file = "${at.shorts}/film/$name"
+        let rec = filming.files.read_object(file) catch { filming.files.Broken { .. } => continue }
+        let keeper = rec.text_at("keeper")
+        if rec.text_at("state") != "rendering" || keeper == "" { continue }
+        let ps = filming.py.fields(rec)
+        // the keeper is gone by hand: the rest stay
+        if !std.sys.Fs.exists("$keeper/take.json")? {
+            filming.py.put(mut ps, "state", t("abandoned"))
+            std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
+            continue
+        }
+        let job = filming.files.job(at.studio(), job_id(keeper), worker) ?? .Null
+        if !std.sys.Fs.exists("$keeper/short.mp4")? || job.text_at("state") != "" && job.text_at("state") != "done" { continue }
+        let stays = if passed(at, keeper, worker) { "" } else { "the Short hasn't passed its check" }
+        let sent = sent_away(rec)
+        // `moving` names the one on its way, so a stop between the move and the note still knows it
+        let m = rec.text_at("moving")
+        if m != "" && !std.sys.Fs.exists(m)? && !sent.any({ d => d == m }) { sent.push(m.clone()) }
+        for x in if stays == "" { list(rec, "others") } else { [] } {
+            let .Str(dir) = x else { continue }
+            let info = filming.files.read_object("$dir/take.json") catch { filming.files.Broken { .. } => continue }
+            // kept by hand, or brought back from the trash: it stays
+            if info.truth_at("keeper") || sent.any({ d => d == dir }) { continue }
+            filming.py.put(mut ps, "moving", t(dir))
+            save_session(file, ps)?
+            let went = try {
+                let _ = delete(at, dir, stamp("%Y-%m-%dT%H:%M:%S")?)?
+                true
+            } catch {
+                No { why } => {
+                    if stays == "" { stays = why.clone() }
+                    false
+                }
+                std.sys.IoError { .. } => {
+                    if stays == "" { stays = "the trash can't be used" }
+                    false
+                }
+            }
+            ps.retain { p => p.key != "moving" }
+            if went {
+                sent.push(dir.clone())
+                filming.py.put(mut ps, "trashed", filming.py.texts(sent))
+            }
+            save_session(file, ps)?
+        }
+        ps.retain { p => p.key != "moving" }
+        // they stay, the session says why, and the next look tries again (experiments D140)
+        if stays != "" {
+            if rec.text_at("stays") != stays {
+                filming.py.put(mut ps, "stays", t(stays))
+                save_session(file, ps)?
+            }
+            continue
+        }
+        if !sent.is_empty() { filming.py.put(mut ps, "trashed", filming.py.texts(sent)) }
+        ps.retain { p => p.key != "stays" }
+        filming.py.put(mut ps, "state", t("settled"))
+        filming.py.put(mut ps, "settled", t(stamp("%Y-%m-%dT%H:%M:%S")?))
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
+    }
+}
+
+priv fn list(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+/// Whether the Take has a Short that is whole, isn't being made again, and that its own check found no fault in.
+priv fn passed(at: Place, dir: str, worker: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if !(std.sys.Fs.exists("$dir/short.mp4") ?? false) { return false }
+    let j = filming.files.job(at.studio(), job_id(dir), worker) ?? .Null
+    if j.text_at("state") != "" && j.text_at("state") != "done" { return false }
+    let q = (view(at.studio(), dir, worker) catch { _ => return false }).at("qc") ?? .Null
+    q.truth_at("ok") && !q.truth_at("stale")
+}
+
+/// Where in the trash a Take is, or "".
+priv fn in_trash(at: Place, dir: str) -> str needs { std.sys.Fs } {
+    let newest = ""
+    let when = ""
+    for f in filming.files.names_in("${at.trash}/info", [".trashinfo"]) {
+        let text = std.sys.Fs.read_text("${at.trash}/info/$f") ?? ""
+        let date = ""
+        let mine = false
+        for l in text.split("\n") {
+            if l == "Path=${escaped(dir)}" { mine = true }
+            if l.starts_with("DeletionDate=") { date = l[13..l.len()].clone() }
+        }
+        let name = f[0..f.len() - 10].clone()
+        if mine && (newest == "" || std.text.cmp(date, when) == .Greater) && (std.sys.Fs.exists("${at.trash}/files/$name") ?? false) {
+            newest = name
+            when = date
+        }
+    }
+    newest
+}
+
+/// The last session that sent Takes to the trash and still has some there: its file, and which.
+priv fn resting(at: Place) -> Option<(str, Vec<str>)> needs { std.sys.Fs } {
+    let out: Option<(str, Vec<str>)> = .None
+    for name in filming.files.names_in("${at.shorts}/film", [".json"]) {
+        let rec = filming.files.read_object("${at.shorts}/film/$name") catch { filming.files.Broken { .. } => continue }
+        let there: Vec<str> = []
+        let sent = sent_away(rec)
+        let moving = rec.text_at("moving")
+        if moving != "" && !sent.any({ d => d == moving }) { sent.push(moving) }
+        for d in sent { if !(std.sys.Fs.exists(d) ?? true) && in_trash(at, d) != "" { there.push(d.clone()) } }
+        if !there.is_empty() { out = .Some((name.clone(), there)) }
+    }
+    out
+}
+
+/// Puts back what the last session sent away.
+priv fn unsettle(at: Place) needs { std.sys.Fs } fails { No, std.sys.IoError } {
+    let .Some(r) = resting(at) else { fail No { why: "they aren't in the trash any more" } }
+    for d in r.1 { restore(at, .Obj([p("dir", t(d)), p("trash", t(in_trash(at, d)))]))? }
+}
+
+// ---------------------------------------------------------------- pictures
+
+/// The one ffmpeg that shows every camera's made-up clip, side by side, three pictures a second, or [] when there's none to show.
+priv fn preview(at: Place, specs: Vec<filming.py.Val>) -> filming.py.Val needs { std.sys.Fs } {
+    let argv: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin"]
+    let names: Vec<str> = []
+    let each = ""
+    let row = ""
+    if at.clips != "" {
+        for x in specs {
+            let name = x.text_at("name")
+            for f in filming.files.names_in(at.clips, [".ts", ".mkv"]) {
+                if filming.files.stem(f) != name || names.any({ n => n == name }) { continue }
+                for a in ["-re", "-stream_loop", "-1", "-i", "${at.clips}/$f"] { argv.push(a.clone()) }
+                let i = names.len()
+                each.push("[$i:v]fps=$SHOWN_FPS,scale=$SHOWN_W:$SHOWN_H:force_original_aspect_ratio=increase,crop=$SHOWN_W:$SHOWN_H[p$i];")
+                row.push("[p$i]")
+                names.push(name.clone())
+            }
+        }
+    }
+    if names.is_empty() { return .Obj([p("argv", .List([])), p("names", .List([]))]) }
+    let last = if names.len() == 1 { "${row}null" } else { "${row}hstack=${names.len()}" }
+    for a in ["-filter_complex", "$each$last", "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { argv.push(a.clone()) }
+    .Obj([p("argv", filming.py.texts(argv)), p("names", filming.py.texts(names)), p("wide", .Int(SHOWN_W)), p("high", .Int(SHOWN_H))])
+}
+
+priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let _ = heard(at)
+    let s = filming.session.Session { section: id.clone(), name: id.clone(), pause: at.pause }
+    let section = match section_of(at, id) {
+        .Ok(x) => x.clone(),
+        .Err(e) => {
+            s.state = "failed"
+            s.say("FILM IT stopped: ${e.why}")
+            show(s)
+            return
+        },
+    }
+    s.name = section.text_at("name")
+    let r = s.start(stamp("%Y-%m-%dT%H:%M:%S")?)
+    s.say(r.text)
+    show(s)
+    save(at, s)?
+    let paused = false
+    loop {
+        match s.next(paused) {
+            .Take { n } => {
+                paused = false
+                let got = take(at, mut s, n, section)?
+                if got.failed {
+                    s.not_recorded()
+                    show(s)
+                    save(at, s)?
+                    return
+                }
+                s.take_done(got.dir, got.dropped, got.whole, got.then)
+                if s.took() {
+                    show(s)
+                    scored(at, from, mut s)
+                }
+                show(s)
+                save(at, s)?
+            },
+            .Between { n } => {
+                s.between(n, wall())
+                show(s)
+                let until = secs() + s.pause
+                let shown = secs()
+                while secs() < until {
+                    if press(at, mut s, false)? == .Go { break }
+                    if secs() - shown >= 0.5 {
+                        shown = secs()
+                        show(s)
+                    }
+                    std.sys.Clock.sleep(std.time.millis(50))
+                }
+                s.wait_until = .None
+                paused = true
+            },
+            .Decide => {
+                let best = s.choose()
+                if best is .Some(i) {
+                    let trouble = ""
+                    let dir = s.takes[i].dir.clone()
+                    try {
+                        keep(dir)?
+                        queue(at.studio(), dir, wall())?
+                    } catch {
+                        No { why } | filming.files.Broken { why } => { trouble = why },
+                        std.sys.IoError { path, kind } => { trouble = "$path: $kind" },
+                    }
+                    s.kept(i, stamp("%Y-%m-%dT%H:%M:%S")?, trouble)
+                }
+                save(at, s)?
+                show(s)
+                return
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------- publishing, to a stand-in
+
+/// Writes down what would have gone to YouTube. It has no way to reach it: the order never says send.
+layer NoOne: filming.youtube.Api { fn send(_r: filming.youtube.Request) -> filming.youtube.Reply fails { filming.youtube.Down } { fail filming.youtube.Down { why: "nothing is sent from here" } } }
+layer Quiet: filming.youtube.Desk {
+    fn stage(_name: str, _part: Option<f64>) {}
+    fn wait(_s: f64) {}
+    fn clock() -> f64 { 0.0 }
+    fn now() -> str { "" }
+    fn notify(_title: str, _body: str) {}
+}
+
+priv fn publish(at: Place, dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { No, std.sys.IoError } {
+    if at.channel == "" || at.outbox == "" { fail No { why: "YouTube isn't connected in Blood yet" } }
+    let info = filming.files.read_json("$dir/take.json") ?? .Null
+    let long: Option<f64> = provide { Near(at.silent_ok), Alone } { (try filming.media.probe("$dir/short.mp4")).ok().map({ move x => x.duration }) }
+    let v = provide { NoOne, Quiet } {
+        filming.youtube.publish(dir, filming.youtube.Order { send: false }, tags_of((info.at("section") ?? .Null).text_at("record")), long, filming.youtube.CHUNK) catch {
+            filming.youtube.Refused { why } => fail No { why },
+            filming.youtube.Failed { why, .. } => fail No { why },
+            _ => ?,
+        }
+    }
+    std.sys.Fs.write_atomic(at.outbox, std.bytes.of_str("${filming.py.pretty_plain(v)}\n"))?
+    "Test mode: nothing was uploaded"
+}
+
+// ---------------------------------------------------------------- the command
+
+priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { No, filming.files.Broken, filming.angles.Bad, filming.py.NotWhole, filming.make.Failed, filming.media.Unreadable, filming.child.Cancelled, std.sys.IoError } {
+    let x = if a.is_empty() { "" } else { a[0].clone() }
+    let st = at.studio()
+    match verb {
+        "list" => .Obj([
+            p("takes", .List(all(st, x, working(at)).map { v => filming.shortview.describe(v) })),
+            p("resting", .Int(match resting(at) { .Some(r) => r.1.len().to_i64(), .None => 0 })),
+        ]),
+        "settle" => {
+            settle(at, working(at))?
+            .Obj([])
+        },
+        "unsettle" => {
+            unsettle(at)?
+            .Obj([])
+        },
+        "preview" => preview(at, list(filming.py.parse("{\"specs\": $x}") ?? .Null, "specs")),
+        "sections" => .Obj([p("sections", .List(library(at))), p("rig", .Bool(!at.rig.is_empty())), p("word", t(at.word()))]),
+        "view" | "upload" | "upload-anyway" => .Obj([p("view", view(st, x, working(at))?)]),
+        "keep" => {
+            keep(x)?
+            .Obj([])
+        },
+        "delete" => .Obj([p("gone", delete(at, x, stamp("%Y-%m-%dT%H:%M:%S")?)?)]),
+        "restore" => {
+            restore(at, filming.py.parse(x) ?? .Null)?
+            .Obj([])
+        },
+        "queue" => {
+            queue(st, x, wall())?
+            .Obj([])
+        },
+        "read" => .Obj([p("info", filming.files.read_object("$x/take.json")?)]),
+        "write" => {
+            is_take(x)?
+            write(x, filming.py.parse(a[1]) ?? fail No { why: "that isn't a take.json" })?
+            .Obj([])
+        },
+        "meta" => {
+            write_meta(x, a[1], a[2])?
+            .Obj([])
+        },
+        "forget" => {
+            if std.sys.Fs.exists("$x/upload.json")? { std.sys.Fs.remove("$x/upload.json")? }
+            .Obj([])
+        },
+        "mix" => .Obj([p("wav", t(provide { Near(at.silent_ok), Alone } { filming.short.preview(x, filming.short.Desk { at: st.clone(), kind: at.kind.clone() })? }))]),
+        "check" => {
+            let q = provide { Near(at.silent_ok), Alone } { filming.lookover.check(x, st, at.wide, at.high)? }
+            .Obj([p("told", t(filming.shortview.qc_brief(.Some(q.clone())).text_at("line"))), p("ok", .Bool(q.truth_at("ok")))])
+        },
+        "account" => .Obj([p("said", t(if at.channel == "" { "" } else { "Signed in: ${at.channel}" }))]),
+        "publish" => .Obj([p("told", t(publish(at, x)?))]),
+        "framing" => {
+            std.sys.Fs.make_dir_all("$x/framing")?
+            for name in a.slice(1, a.len()) { if (try std.sys.Fs.read("${at.cache}/film/$name.jpg")) is .Ok(b) { std.sys.Fs.write("$x/framing/$name.jpg", b)? } }
+            .Obj([])
+        },
+        "job" => .Obj([p("job", job_brief(at, x))]),
+        "last" => .Obj([p("status", last(at))]),
+        "angles" => .Obj([p("specs", .List(cameras_of(at)))]),
+        "save-angles" => .Obj([p("specs", .List(filming.angles.save("${at.shorts}/angles.json", if filming.py.parse(x) is .Some(.List(xs)) { xs.clone() } else { [] })?))]),
+        "found" => .Obj([p("devices", if at.found == "" { .List([]) } else { filming.files.read_json(at.found) ?? .List([]) })]),
+        "pictures" => .Obj([p("shots", .List(pictures(at, if filming.py.parse(x) is .Some(.List(xs)) { xs.clone() } else { [] }, "cameras")))]),
+        "songs" => .Obj([p("board", filming.board.snapshot(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }, names(at)?, [], filming.pipeline.Plan {}, true))]),
+        _ => fail No { why: "$verb?" },
+    }
+}
+
+/// The songs' own names: each file's tags are read once and kept. One without a name goes by its file's, as a title.
+priv fn names(at: Place) -> Vec<filming.board.Tags> needs { std.sys.Fs, std.sys.Process } fails { No, std.sys.IoError } {
+    let file = "${at.cache}/song-names.json"
+    let ps = filming.py.fields(filming.files.read_json(file) ?? .Null)
+    let had = ps.len()
+    let out: Vec<filming.board.Tags> = []
+    for f in filming.files.names_in(at.records, filming.files.audio()) {
+        let id = listen.stem_name(f)
+        let known: Option<filming.py.Val> = .None
+        for x in ps { if x.key == id { known = .Some(x.val.clone()) } }
+        let v = known ?? {
+            let read = filming.songs.tags("${at.records}/$f") catch { _ => continue }
+            filming.py.put(mut ps, id, read.clone())
+            read
+        }
+        let title = v.text_at("title")
+        if title == "" || title == id { title = titled(id) }
+        out.push(filming.board.Tags { id, title, artist: v.text_at("artist") })
+    }
+    if ps.len() > had {
+        std.sys.Fs.make_dir_all(at.cache)?
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps))}\n"))?
+    }
+    out
+}
+
+/// "paper-lanterns" -> "Paper Lanterns".
+priv fn titled(id: str) -> str {
+    let out = ""
+    let start = true
+    for c in id.replace("-", " ").replace("_", " ").chars() {
+        let letter = ""
+        std.text.push_scalar(mut letter, c)
+        out = "$out${if start { letter.upper() } else { letter.clone() }}"
+        start = letter == " "
+    }
+    out
+}
+
+/// The newest session on disk, as the screen shows it once nothing films.
+priv fn last(at: Place) -> filming.py.Val needs { std.sys.Fs } {
+    let names = filming.files.names_in("${at.shorts}/film", [".json"])
+    if names.is_empty() { return .Null }
+    let r = filming.files.read_json("${at.shorts}/film/${names[names.len() - 1]}") ?? .Null
+    let was = r.text_at("state")
+    let state = match was { "rendering" | "settled" => "done", "filming" | "recording" | "between" | "scoring" | "starting" => "stopped", _ => was.clone() }
+    let takes: Vec<filming.py.Val> = []
+    let keeper: filming.py.Val = .Null
+    if r.at("takes") is .Some(.List(xs)) {
+        for x in xs {
+            let ps: Vec<filming.py.Pair> = []
+            for k in ["n", "state", "score", "clean", "dropped", "dir", "take"] { ps.push(p(k, x.at(k) ?? .Null)) }
+            if x.text_at("dir") == r.text_at("keeper") && r.truth_at("keeper") { keeper = .Obj(ps.filter { q => q.key != "state" }) }
+            takes.push(.Obj(ps))
+        }
+    }
+    .Obj([p("state", t(state)), p("section", r.at("section") ?? .Null), p("name", r.at("name") ?? .Null), p("of", r.at("of") ?? .Int(3)), p("n", .Null), p("takes", .List(takes)), p("left_s", .Null), p("keeper", keeper.clone()),
+        p("message", t(if keeper is .Null { "No whole Take: nothing kept" } else { "Kept take ${keeper.int_at("n") ?? 0}${if was != "settled" && r.text_at("stays") != "" { ". The other Takes stay, because ${r.text_at("stays")}" } else { "" }}" })), p("started", r.at("started") ?? .Null), p("live", .Bool(false))])
+}
+
+/// "home:FOLDER" is that home's own folders, unless its film-place.json says otherwise.
+priv fn place(from: str) -> Place needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !from.starts_with("home:") { return std.json.decode<Place>(std.sys.Fs.read_text(from)?)? }
+    let home = from[5..from.len()].clone()
+    let own = "$home/.config/guitarmood/film-place.json"
+    if std.sys.Fs.exists(own)? { std.json.decode<Place>(std.sys.Fs.read_text(own)?)? } else { Place.home(home) }
+}
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("guitarmood-film PLACE.json VERB ...")
+        return 2
+    }
+    let why = try {
+        let at = place(args[0])?
+        let rest = args.slice(2, args.len()).clone()
+        match args[1] {
+            "session" => session(at, args[0], if rest.is_empty() { "" } else { rest[0].clone() })?,
+            "renders" => work(at, args[0])?,
+            "renders-now" => renders(at)?,
+            "preflight" => preflight(at, if rest.is_empty() { "" } else { rest[0].clone() }),
+            "score" => {
+                let r = judged(at, rest[0]) catch {
+                    tabs.Error.NotATab(why) => fail No { why },
+                    tabs.Error.NoNotes | tabs.Error.NoTrack { .. } => fail No { why: "no notes to judge by" },
+                    std.json.Bad { .. } => fail No { why: "the judge's answer can't be read" },
+                    No { why } => fail No { why },
+                    filming.files.Broken { why } => fail No { why },
+                    std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+                }
+                std.sys.Stdio.write_out("{\"score\": ${r.dumps()}}\n")?
+            },
+            "play" => { if at.player.is_empty() { fail No { why: "no player here" } }; let argv = at.player.clone(); argv.push(rest[0].clone()); wait(argv)? },
+            _ => tell(filming.py.fields(made(at, args[1], rest)?)),
+        }
+        ""
+    } catch {
+        No { why } | filming.files.Broken { why } | filming.angles.Bad { why } | filming.py.NotWhole { why } | filming.make.Failed { why } | filming.media.Unreadable { why } => why,
+        filming.child.Cancelled { .. } => "stopped",
+        std.sys.IoError { path, kind } => "$path: $kind",
+        _ => "${args[0]} can't be read",
+    }
+    if why != "" { tell([p("error", t(why))]) }
+    if why == "" { 0 } else { 1 }
+}

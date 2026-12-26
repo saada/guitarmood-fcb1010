@@ -1,0 +1,366 @@
+/// TONE's worker: tone_bridge.py's ToneCore and its thread's jobs. A word becomes tone.csv's cells, HISTORY's entry, the live preset
+/// files and the messages that make the rig play them. The files come in as text and every write goes out as a step, so
+/// nothing here touches the disk or the rig. tone_screen says which job is next.
+namespace applogic.tone_work
+
+/// What the words read: tone.csv now and as committed (none outside a checkout), the presets' JSON, the vocabulary, and the
+/// captures of the reverbs that echoes hold.
+pub struct Files { csv: str, head: Option<str>, rigs: Vec<presets.RigFile>, vocab: presets.Vocab, reverbs: Vec<presets.Capture> }
+
+/// Why a word can't be made, in a few words.
+pub struct Cant { why: str }
+
+/// A column a change moved, in words: "8 kHz shelf +0 dB → +1.5 dB".
+pub struct Change { col: str, text: str, now: Vec<Option<f64>> }
+
+/// Cells to write in one row of tone.csv. `old` is what they replace, for HISTORY.
+pub struct Plan { word: str, stem: str, cells: Vec<presets.CellEdit>, old: Vec<applogic.turns.KeptCell>, names: Vec<str>, notes: Vec<str>, csv: str, diff: Vec<Change> }
+
+const ORDER: [str; 12] = ["in_db", "eq_100", "eq_250", "eq_650", "eq_1k6", "eq_3k5", "eq_8k", "hicut_hz", "verb_db", "gate_hold", "gate_release", "out_db"]
+
+/// Every column some word moves, by name.
+pub fn word_columns(vocab: presets.Vocab) -> Vec<str> {
+    let cols = presets.columns()
+    let out: Vec<str> = []
+    for w in vocab.words { for m in w.moves { if !out.contains(cols[m.col].name) { out.push(cols[m.col].name.clone()) } } }
+    out.sort()
+    out
+}
+
+/// The faders, left to right: into the amp, the tone low to high, then the room, the gate and the level.
+pub fn fader_columns(vocab: presets.Vocab) -> Vec<str> {
+    let cols = word_columns(vocab)
+    let out: Vec<str> = []
+    for c in ORDER { if cols.contains(c) { out.push(c.clone()) } }
+    for c in cols { if !out.contains(c) { out.push(c.clone()) } }
+    out
+}
+
+/// Every preset as a tone.csv has it, and which one is `stem`.
+priv struct Resolved { j: pyjson.Json, rigs: Vec<u64>, rig: u64, sheet: presets.Sheet }
+
+priv fn resolve(f: Files, csv: str, stem: str) -> Resolved fails { Cant } {
+    let sheet = presets.tone_sheet(csv, [presets.stem_of(r.name) for r in f.rigs], "tone.csv")
+    let j = pyjson.Json.new()
+    let rigs = presets.load_rigs(mut j, f.rigs, sheet, { x, b, level => presets.echo_scale(x, b, level, f.reverbs) }) catch {
+        presets.ToneError { errors } => fail Cant { why: applogic.tone_screen.plain_error(errors[0]) },
+        std.json.Bad { .. } => fail Cant { why: "a preset's JSON doesn't read" },
+    }
+    for r in rigs { if presets.rig_stem(j, r) == .Some(stem.clone()) { return Resolved { j, rig: r, rigs: rigs.clone(), sheet } } }
+    fail Cant { why: "no preset $stem" }
+}
+
+/// A preset's settings by column: one number, one a side where the sides differ, or none.
+priv struct Setting { col: str, values: Vec<Option<f64>> }
+
+priv fn settings(mut r: Resolved) -> Vec<Setting> {
+    let all = presets.tone_settings(mut r.j, r.rig)
+    let keys = r.j.keys(all)
+    let kids = r.j.kids(all)
+    let out: Vec<Setting> = []
+    for i in 0..keys.len() {
+        let list: Vec<u64> = if r.j.is_list(kids[i]) { r.j.kids(kids[i]) } else { [kids[i]] }
+        out.push(Setting { col: keys[i].clone(), values: [number(r.j, x) for x in list] })
+    }
+    out
+}
+
+priv fn number(j: pyjson.Json, at: u64) -> Option<f64> { if j.is_num(at) { .Some(j.n(at).f()) } else { .None } }
+
+priv fn setting(all: Vec<Setting>, col: str) -> Vec<Option<f64>> {
+    for s in all { if s.col == col { return s.values.clone() } }
+    [.None]
+}
+
+priv fn changes(before: Vec<Setting>, after: Vec<Setting>) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for s in after {
+        let was = setting(before, s.col)
+        if was == s.values { continue }
+        out.push(Change {
+            col: s.col.clone(), now: s.values.clone()
+            text: "${applogic.tone_screen.col_name(s.col)} ${applogic.tone_screen.say_value(s.col, was)} → ${applogic.tone_screen.say_value(s.col, s.values)}"
+        })
+    }
+    out
+}
+
+priv fn edited(csv: str, stem: str, cells: Vec<presets.CellEdit>) -> str fails { Cant } {
+    presets.cells_text(csv, stem, cells) catch { presets.NoColumn { name } => fail Cant { why: "tone.csv has no column $name" } }
+}
+
+/// What a word would write on this preset, with nothing written.
+pub fn plan(f: Files, stem: str, word: str) -> Plan fails { Cant } {
+    let t = presets.tune_cells(stem, word, 1, f.csv, f.rigs, f.vocab, { x, b, level => presets.echo_scale(x, b, level, f.reverbs) }) catch {
+        presets.TuneError { why } => fail Cant { why: why.clone() },
+        presets.ToneError { errors } => fail Cant { why: applogic.tone_screen.plain_error(errors[0]) },
+        std.json.Bad { .. } => fail Cant { why: "a preset's JSON doesn't read" },
+        std.Malformed { .. } => fail Cant { why: "a cell of tone.csv isn't a number" },
+    }
+    if t.cells.is_empty() { fail Cant { why: if t.notes.is_empty() { "nothing to move here" } else { std.text.join(t.notes, "; ") } } }
+    let csv = edited(f.csv, t.key, t.cells)?
+    let before = resolve(f, f.csv, stem)?
+    let after = resolve(f, csv, stem)?
+    let diff = changes(settings(mut before), settings(mut after))
+    if diff.is_empty() { fail Cant { why: "changes nothing on this sound" } }
+    let at = presets.vocab_word(word, f.vocab) catch { presets.TuneError { why } => fail Cant { why: why.clone() } }
+    Plan {
+        word: f.vocab.words[at].name.clone(), stem: t.key.clone(), cells: t.cells.clone(), old: [applogic.turns.kept_cell(f.csv, t.key, c.col) for c in t.cells],
+        names: t.names.clone(), notes: t.notes.clone(), csv, diff
+    }
+}
+
+/// Word `i` of the vocabulary as its button. The caller asks tone_screen.State.tap_waits between two, so a tap never waits for the list.
+pub fn word_row(f: Files, stem: str, i: u64) -> applogic.tone_screen.Word {
+    let w = f.vocab.words[i].clone()
+    let cols = presets.columns()
+    let moving = word_columns(f.vocab)
+    let does = std.text.join([applogic.tone_screen.say_step(cols[m.col].name, m.step) for m in w.moves], " · ")
+    let out = applogic.tone_screen.Word { word: w.name.clone(), why: w.why.clone(), does }
+    let p = plan(f, stem, w.name) catch {
+        Cant { why } => {
+            out.ok = false
+            out.reason = if why == "" { "not here" } else { why.split("\n")[0].clone() }
+            return out
+        },
+    }
+    for d in p.diff {
+        out.diff.push(d.text.clone())
+        if moving.contains(d.col) { out.to.push(applogic.tone_screen.Goal { col: d.col.clone(), at: applogic.tone_screen.fader(d.col, d.now) }) }
+    }
+    out
+}
+
+/// A preset's cells for every word column, as `csv` has them.
+pub fn word_cells(f: Files, csv: str, stem: str) -> Vec<presets.CellEdit> { [presets.CellEdit { col: c.clone(), text: presets.cell_text(csv, stem, c) } for c in word_columns(f.vocab)] }
+
+/// Whether every word's cell is as committed. None outside a checkout.
+pub fn as_shipped(f: Files, stem: str) -> Option<bool> {
+    let .Some(head) = f.head else { return .None }
+    for c in word_columns(f.vocab) { if presets.cell_text(head, stem, c) != presets.cell_text(f.csv, stem, c) { return .Some(false) } }
+    .Some(true)
+}
+
+/// The sound as faders: now, before this sitting's words (`base`), and as shipped. Empty when it can't be read, as a picture of the sound
+/// never stops a word.
+pub fn shape(f: Files, stem: str, base: Option<Vec<presets.CellEdit>>) -> Vec<applogic.tone_screen.Fader> {
+    let .Some(now) = settings_at(f, f.csv, stem) else { return [] }
+    let a = now.clone()
+    if base is .Some(cells) {
+        let .Some(text) = (try edited(f.csv, stem, cells)).ok() else { return [] }
+        let .Some(old) = settings_at(f, text, stem) else { return [] }
+        a = old
+    }
+    let shipped: Vec<Setting> = []
+    if f.head is .Some(head) {
+        if (try edited(f.csv, stem, word_cells(f, head, stem))).ok() is .Some(text) && settings_at(f, text, stem) is .Some(s) { shipped = s.clone() }
+    }
+    let out: Vec<applogic.tone_screen.Fader> = []
+    for c in fader_columns(f.vocab) {
+        let values = setting(now, c)
+        let .Some(at) = applogic.tone_screen.fader(c, values) else { continue }
+        out.push(applogic.tone_screen.Fader {
+            col: c.clone(), label: applogic.tone_screen.col_short(c), name: applogic.tone_screen.col_name(c), at, a: applogic.tone_screen.fader(c, setting(a, c))
+            shipped: applogic.tone_screen.fader(c, setting(shipped, c)), text: applogic.tone_screen.say_value(c, values)
+        })
+    }
+    out
+}
+
+priv fn settings_at(f: Files, csv: str, stem: str) -> Option<Vec<Setting>> {
+    let r = (try resolve(f, csv, stem)).ok()?
+    .Some(settings(mut r))
+}
+
+/// The cells that put every word's column back as committed. None when they already are.
+pub fn reset_plan(f: Files, stem: str) -> Option<Plan> fails { Cant } {
+    let .Some(head) = f.head else { fail Cant { why: "no shipped version to go back to (not a git checkout)" } }
+    let cells: Vec<presets.CellEdit> = []
+    for c in word_cells(f, head, stem) { if c.text != presets.cell_text(f.csv, stem, c.col) { cells.push(c.clone()) } }
+    if cells.is_empty() { return .None }
+    let csv = edited(f.csv, stem, cells)?
+    let before = resolve(f, f.csv, stem)?
+    let after = resolve(f, csv, stem)?
+    let names = presets.affected(after.j, after.rigs, after.sheet, stem)
+    .Some(Plan {
+        word: "reset", stem: stem.clone(), old: [applogic.turns.kept_cell(f.csv, stem, c.col) for c in cells], cells: cells.clone(), names, notes: [], csv
+        diff: changes(settings(mut before), settings(mut after))
+    })
+}
+
+// ---------------------------------------------------------------- a job, step by step
+
+/// What the rig has now, as a job starts: the switches flipped since the preset loaded, the effects playing, and rigd's tails. `port` is
+/// false when the rig isn't answering, and `rigd` is false under Qtractor.
+pub struct Rig { pc: Option<i64>, toggles: Vec<i64>, fx: Option<presets.Lamps>, tails: Vec<applogic.turns.Tails>, port: bool, rigd: bool }
+
+/// For HISTORY, kept before the cells change.
+@derive(Eq, std.Json)
+pub struct Entry { title: str, stem: str, word: str, pc: Option<i64> = .None, cells: Vec<applogic.turns.KeptCell>, diff: Vec<str> }
+
+/// A built preset: whether it has a live file, and whether that file is another.
+@derive(Eq, std.Json)
+pub struct Built { name: str, there: bool, changed: bool }
+
+/// What the host does, in order. Build is answered with `Worker.built`, WaitLoaded with `Worker.loaded`, and Finish goes to tone_screen.
+pub enum Step {
+    Keep(Entry)
+    /// Writes tone.csv.
+    Write(str)
+    /// Names the preset whose live file is A's, so a crash never leaves it behind.
+    MarkA(str)
+    ClearA
+    /// Builds what this tone.csv makes of a preset and the ones that follow it, and compares them with the live files.
+    Build { stem: str, csv: str }
+    /// Writes the presets just built over their live files.
+    PutLive(Vec<str>)
+    /// The board shows this preset as tone.csv has it now.
+    Show(str)
+    Send(Vec<presets.Midi>)
+    /// Waits up to WAIT_MS for TONE3000 to log a loaded preset, counted from before the last Send.
+    WaitLoaded
+    Finish(applogic.tone_screen.Msg)
+}
+
+pub const WAIT_MS: u64 = 2500
+
+/// One preset's A: its cells before this sitting's first word.
+pub struct Base { stem: str, cells: Vec<presets.CellEdit> }
+
+priv struct Task { job: applogic.tone_screen.Job, on: applogic.tone_screen.Playing, csv: str, is_a: bool, heard: applogic.tone_screen.Heard, kept: bool, after: Vec<presets.Midi> }
+
+pub struct Worker { bases: Vec<Base> = [], task: Option<Task> = .None }
+
+pub fn Worker.base(w: Worker, stem: str) -> Option<Vec<presets.CellEdit>> {
+    for b in w.bases { if b.stem == stem { return .Some(b.cells.clone()) } }
+    .None
+}
+
+priv fn Worker.keep_base(mut w: Worker, f: Files, stem: str) { if w.base(stem).is_none() { w.bases.push(Base { stem: stem.clone(), cells: word_cells(f, f.csv, stem) }) } }
+
+priv fn title_of(on: applogic.tone_screen.Playing, what: str, diff: Vec<Change>) -> str {
+    "${if on.name == "" { on.stem.clone() } else { on.name.clone() }}: $what (${std.text.join([d.text.clone() for d in diff], ", ")})"
+}
+
+/// Starts a word, a reset, an A/B or a replay. `.Words` isn't one: see word_row.
+pub fn Worker.start(mut w: Worker, f: Files, r: Rig, job: applogic.tone_screen.Job) -> Vec<Step> {
+    let out = begin(mut w, f, r, job) catch { Cant { why } => return [.Finish(.Failed { job: job.clone(), why: why.clone() })] }
+    out
+}
+
+priv fn begin(mut w: Worker, f: Files, r: Rig, job: applogic.tone_screen.Job) -> Vec<Step> fails { Cant } {
+    match job {
+        .Words(_) => [],
+        .Say { on, word } => write(mut w, f, r, job, on, plan(f, on.stem, word)?, ""),
+        .Reset(on) => {
+            let .Some(p) = reset_plan(f, on.stem)? else {
+                let same = applogic.tone_screen.Heard { word: "reset", say: "Already as shipped" }
+                return [.Finish(.Done { job: job.clone(), heard: same, shape: [], based: w.base(on.stem).is_some(), kept: false })]
+            }
+            write(mut w, f, r, job, on, p, "tone words reset")
+        },
+        .Replay(on) => hear(mut w, job, on, f.csv, false, applogic.tone_screen.Heard { word: "undo" }),
+        .Hear { on, side, .. } => {
+            if side is .B { return hear(mut w, job, on, f.csv, false, applogic.tone_screen.Heard { word: "B · now" }) }
+            let out: Vec<Step> = [.MarkA(on.stem.clone())]
+            let csv = edited(f.csv, on.stem, w.base(on.stem) ?? [])?
+            out.append_move(hear(mut w, job, on, csv, true, applogic.tone_screen.Heard { word: "A · before" }))
+            out
+        },
+    }
+}
+
+priv fn write(mut w: Worker, f: Files, r: Rig, job: applogic.tone_screen.Job, on: applogic.tone_screen.Playing, p: Plan, what: str) -> Vec<Step> {
+    w.keep_base(f, on.stem)
+    let diff: Vec<str> = [d.text.clone() for d in p.diff]
+    let entry = Entry { title: title_of(on, if what == "" { p.word } else { what }, p.diff), stem: p.stem.clone(), word: p.word.clone(), pc: r.pc, cells: p.old.clone(), diff: diff.clone() }
+    let out: Vec<Step> = [.Keep(entry), .Write(p.csv.clone())]
+    out.append_move(hear(mut w, job, on, p.csv, false, applogic.tone_screen.Heard { word: p.word.clone(), diff, notes: p.notes.clone() }))
+    out
+}
+
+priv fn hear(mut w: Worker, job: applogic.tone_screen.Job, on: applogic.tone_screen.Playing, csv: str, is_a: bool, heard: applogic.tone_screen.Heard) -> Vec<Step> {
+    w.task = .Some(Task { job: job.clone(), on: on.clone(), csv: csv.clone(), is_a, heard: heard.clone(), kept: job is .Say { .. } | .Reset(_), after: [] })
+    [.Build { stem: on.stem.clone(), csv: csv.clone() }]
+}
+
+/// The presets are built: their live files, then what makes the rig play them. `f.csv` is what tone.csv has now.
+pub fn Worker.built(mut w: Worker, f: Files, r: Rig, files: Vec<Built>) -> Vec<Step> {
+    let .Some(t) = w.task.clone() else { return [] }
+    let s = resolve(f, t.csv, t.on.stem) catch {
+        Cant { why } => {
+            w.task = .None
+            return [.Finish(.Failed { job: t.job.clone(), why: why.clone() })]
+        },
+    }
+    let out: Vec<Step> = []
+    let put: Vec<str> = []
+    let missing: Vec<str> = []
+    for b in files { if !b.there { missing.push(b.name.clone()) } else if b.changed { put.push(b.name.clone()) } }
+    if !put.is_empty() { out.push(.PutLive(put.clone())) }
+    if !t.is_a {
+        out.push(.ClearA)
+        out.push(.Show(t.on.stem.clone()))
+    }
+    let notes: Vec<str> = []
+    if !missing.is_empty() { notes.push("not built yet: ${std.text.join(missing, ", ")} (the next rig start builds it)") }
+    let how = "saved"
+    let after: Vec<presets.Midi> = []
+    let wait = false
+    if r.pc is .Some(pc) {
+        if r.port {
+            let now = sounding(mut s, t.on.channel.to_u64(), r)
+            wait = put.contains(s.j.text(s.rig, "name"))
+            how = if wait { "reload" } else { "cc" }
+            if wait {
+                // a Program Change puts TONE3000's own switches back as the preset has them, so the flipped ones wait for the load
+                let burst: Vec<presets.Midi> = [.Pc { ch: t.on.channel, a: pc }]
+                for m in now { burst.push(m) }
+                out.push(.Send(burst))
+                for cc in r.toggles { after.push(.Cc { ch: 0, a: cc, b: 127 }) }
+                if r.rigd && r.fx is .Some(on) { for m in presets.restore_messages(on) { after.push(m) } }
+                out.push(.WaitLoaded)
+            } else if !now.is_empty() { out.push(.Send(now)) }
+        } else { notes.push("the rig isn't answering: it plays when the preset next loads") }
+    }
+    // a word's own notes give way to what playing it said
+    t.heard.notes = notes
+    t.heard.how = how
+    t.after = after
+    w.task = .Some(t)
+    if !wait { out.append_move(finish(mut w, f)) }
+    out
+}
+
+/// The High Cut, the tails' mixes and the effects as the preset has them. They are absolute, so sending them again is harmless.
+priv fn sounding(mut s: Resolved, channel: u64, r: Rig) -> Vec<presets.Midi> {
+    let out = applogic.turns.cc_messages(mut s.j, s.rig, "hicut.freq", channel, presets.Lamps {})
+    let tails: Vec<presets.Midi> = []
+    if r.rigd {
+        for knob in ["room.mix", "delay.mix", "delay2.mix"] {
+            for m in applogic.turns.tail_messages(s.j, s.rig, knob, channel, r.tails) { if !tails.contains(m) { tails.push(m) } }
+        }
+    }
+    for m in tails { out.push(m) }
+    if r.rigd && r.fx is .Some(on) { for m in applogic.turns.fx_messages(mut s.j, s.rig, on) { out.push(m) } }
+    out
+}
+
+/// TONE3000 logged the preset, or didn't in time.
+pub fn Worker.loaded(mut w: Worker, f: Files, yes: bool) -> Vec<Step> {
+    let .Some(t) = w.task.clone() else { return [] }
+    let out: Vec<Step> = []
+    if !yes {
+        t.heard.notes.push("TONE3000 logged no reload in 2.5 s")
+        w.task = .Some(t.clone())
+    }
+    if !t.after.is_empty() { out.push(.Send(t.after.clone())) }
+    out.append_move(finish(mut w, f))
+    out
+}
+
+priv fn finish(mut w: Worker, f: Files) -> Vec<Step> {
+    let .Some(t) = w.task.take() else { return [] }
+    let faders = if t.kept { shape(f, t.on.stem, w.base(t.on.stem)) } else { [] }
+    [.Finish(.Done { job: t.job.clone(), heard: t.heard.clone(), shape: faders, based: w.base(t.on.stem).is_some(), kept: t.kept })]
+}

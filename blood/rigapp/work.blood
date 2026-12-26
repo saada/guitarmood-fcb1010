@@ -1,0 +1,461 @@
+/// The engine's long jobs (`engine.py`: start, stop, retune, a knob's turn), as steps. A job asks for one thing at a time;
+/// the caller does it and gives the answer back to `next`. So nothing here waits, writes or sends, and a test can answer.
+/// The tuning is one for the whole rig: a retune names no preset, and no other job here carries a tuning.
+namespace rigapp.work
+
+/// What a job asks of its caller, and says on the screen.
+@derive(Eq)
+pub enum Do {
+    /// The engine's line on the screen.
+    Say { state: str, detail: str }
+    Warn(str)
+    PitchSays { st: i64, phase: str, detail: str }
+    KnobSays { phase: str, detail: str }
+    /// The board starts from a fresh state.
+    Restarted
+    RetunedLive
+    /// The turned preset as it is now, for the board.
+    ShowKnobRig
+    StopHelper
+    StopListening
+    StopRouter
+    /// The plugins that are on and the effects that play, for the board and the router. Answered with whether it's tuning.
+    ReadToggles
+    /// What the router should think was played: the first song.
+    Played(u64)
+    BuildPresets
+    /// Builds the session and starts the host. Answered with an error or nothing.
+    StartHost
+    /// Answered with the rig's port, or empty.
+    FindPort
+    SendSong(u64)
+    TunerOff
+    StopHost
+    KillHost
+    /// Writes the tuning to tone.csv and every preset, or puts both back and answers why not.
+    WriteTuning(i64)
+    /// The live retune (D89), which rigd plays within a cycle or two.
+    Midi(Vec<u8>)
+    /// The tuning rigd says it plays. Answered with a number, or nothing.
+    ReadPitch
+    /// Which instances of the saved session aren't at their tuning. Answered with `Mismatches`.
+    CheckSession
+    /// tone.csv, HISTORY and the live preset for a knob. Answered with `Wrote`.
+    WriteKnobs
+    /// The knobs' CCs, in one burst.
+    SendKnobCcs
+    /// The mix of blocks that run in the host. Answered with how many knobs had none to send.
+    SendTails
+    MarkLog
+    LoadPreset { ch: u64, pc: u64 }
+    /// Has TONE3000 logged a load since the mark?
+    AskLoaded
+    PressAgain(u64)
+    RestoreEffects
+    Wait(f64)
+}
+
+/// The caller's answer. `Ok` for a step that has nothing to say.
+@derive(Eq)
+pub enum Answer {
+    Ok
+    Yes(bool)
+    Count(u64)
+    Number(Option<i64>)
+    Text(str)
+    Failed(str)
+    /// Not saved, or the instances that play another tuning.
+    Mismatches(Option<Vec<str>>)
+    /// How many knobs were written, whether one of them plays inside TONE3000, and whether one plays in the host.
+    Wrote { inside: bool, moved: bool }
+}
+
+/// How the rig is as a job starts.
+@derive(Copy)
+pub struct Now { pub host: pedal.Host, pub runs: bool, pub tuning: bool, pub quantum: u64, pub skip_build: bool = false }
+
+/// What a job left behind for the ones after it.
+@derive(Copy, Eq)
+pub enum Outcome { Running, Done, Failed }
+
+/// Where a start is.
+@derive(Copy, Eq)
+priv enum Up { Begin, Joining, ReadToggles, JoinPort, Joined, Presets, Build, Host, Ports(u64), Song, Played, Live, End }
+
+pub struct Start {
+    now: Now
+    /// The song the session starts on, when one has settings of its own.
+    first: Option<u64>
+    at: Up = .Begin
+    port: str = ""
+    pub why: str = ""
+    pub outcome: Outcome = .Running
+}
+
+pub fn Start.new(now: Now, first: Option<u64>) -> Start { Start { now, first } }
+
+priv fn say(state: str, detail: str) -> Do { .Say { state: state.clone(), detail: detail.clone() } }
+
+/// The next thing to do, none once it's over.
+pub fn Start.next(mut s: Start, answer: Answer) -> Option<Do> {
+    match s.at {
+        .Begin => {
+            if s.now.runs {
+                s.at = .Joining
+                return .Some(.StopHelper)
+            }
+            s.at = if s.now.skip_build { .Host } else { .Presets }
+            if s.now.skip_build { return .Some(s.starting()) }
+            .Some(say("starting", "Installing the presets from rigs/…"))
+        },
+        .Joining => {
+            s.at = .ReadToggles
+            .Some(say("starting", "Joining the running rig…"))
+        },
+        .ReadToggles => {
+            s.at = .JoinPort
+            .Some(.ReadToggles)
+        },
+        .JoinPort => {
+            if answer is .Yes(on) { s.now.tuning = on }
+            s.at = .Joined
+            .Some(.FindPort)
+        },
+        .Joined => {
+            if answer is .Text(p) { s.port = p.clone() }
+            s.at = .End
+            s.outcome = .Done
+            .Some(say("live", "Joined the running rig"))
+        },
+        .Presets => {
+            s.at = .Build
+            .Some(.BuildPresets)
+        },
+        .Build => {
+            s.at = .Host
+            if answer is .Failed(why) {
+                s.at = .Build
+                return .Some(.Warn("presets not rebuilt ($why): starting on the installed ones"))
+            }
+            .Some(s.starting())
+        },
+        .Host => {
+            s.at = .Ports(0)
+            .Some(.StartHost)
+        },
+        .Ports(tries) => s.find_port(tries, answer),
+        .Song => {
+            s.at = .Played
+            if s.first is .Some(pc) { if !s.port.is_empty() { return .Some(.SendSong(pc)) } }
+            s.next(.Ok)
+        },
+        .Played => {
+            s.at = .Live
+            if answer is .Failed(why) { return s.fail_with(why) }
+            if s.first is .Some(pc) { return .Some(.Played(pc)) }
+            s.next(.Ok)
+        },
+        .Live => {
+            s.at = .End
+            s.outcome = .Done
+            .Some(say("live", "${s.now.host.name()} up · quantum ${s.now.quantum}"))
+        },
+        .End => .None,
+    }
+}
+
+priv fn Start.starting(s: Start) -> Do { say("starting", "Building the session and starting ${s.now.host.name()}…") }
+
+priv fn Start.fail_with(mut s: Start, why: str) -> Option<Do> {
+    s.at = .End
+    s.why = why.clone()
+    s.outcome = .Failed
+    .None
+}
+
+/// Forty looks for the port, a quarter of a second apart. Odd steps are the waits.
+priv fn Start.find_port(mut s: Start, tries: u64, answer: Answer) -> Option<Do> {
+    if answer is .Failed(why) { return s.fail_with(why) }
+    if answer is .Text(p) { if !p.is_empty() {
+        s.port = p.clone()
+        s.at = .Song
+        return s.next(.Ok)
+    } }
+    if tries >= 80 {
+        s.at = .Song
+        return s.next(.Ok)
+    }
+    s.at = .Ports(tries + 1)
+    .Some(if tries % 2 == 0 { .FindPort } else { .Wait(0.25) })
+}
+
+/// What closing the rig asks for, in order. The host's stop is answered with an error or nothing: `after_stop` says what
+/// an error needs.
+pub fn stop(now: Now, display_only: bool) -> Vec<Do> {
+    let out: Vec<Do> = [.StopListening, .StopRouter]
+    if display_only { return out }
+    out.push(say("stopping", if now.host == .Rigd { "Stopping rigd…" } else { "Saving the session and closing ${now.host.name()}…" }))
+    if now.tuning { out.push(.TunerOff) }
+    out.push(.StopHelper)
+    out.push(.StopHost)
+    out
+}
+
+/// The host didn't stop: say so, and never leave half of it running.
+pub fn after_stop(why: str, still_runs: bool) -> Vec<Do> {
+    let out: Vec<Do> = [say("error", why)]
+    if still_runs { out.push(.KillHost) }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum Tune { Begin, Send, Asking(u64), Write, Verdict, Fresh, Restart, Tuner, Down, Up, Check, Checked, Announce, End }
+
+/// A retune of the whole rig. rigd takes it live; Qtractor's instances read theirs as they start, so the rig restarts.
+pub struct Retune {
+    st: i64
+    now: Now
+    live: bool
+    at: Tune = .Begin
+    got: Option<i64> = .None
+    start: Start
+    pub why: str = ""
+    pub outcome: Outcome = .Running
+}
+
+/// `live` says that there's a port and that rigd's state names a tuning: an older one's doesn't, and restarts.
+pub fn Retune.new(st: i64, now: Now, live: bool, first: Option<u64>) -> Retune {
+    Retune { st, now, live: live && now.host == .Rigd, start: Start.new(Now { runs: false, ..now }, first) }
+}
+
+priv fn Retune.says(r: Retune, phase: str, detail: str) -> Option<Do> { .Some(.PitchSays { st: r.st, phase: phase.clone(), detail: detail.clone() }) }
+
+priv fn Retune.stopped(mut r: Retune, why: str) -> Option<Do> {
+    r.at = .End
+    r.why = why.clone()
+    r.outcome = .Failed
+    .None
+}
+
+/// Looks at rigd's answer for two seconds, 20 ms apart.
+const LOOKS: u64 = 100
+
+pub fn Retune.next(mut r: Retune, answer: Answer) -> Option<Do> {
+    if answer is .Failed(why) { if r.at != .Up && r.at != .End { return r.stopped(why) } }
+    match r.at {
+        .Begin => {
+            r.at = if r.live { .Send } else { .Restart }
+            let name = applogic.retune.name(r.st)
+            r.says("applying", if r.live { "retuning to $name…" } else { "retuning to $name: restarting the rig…" })
+        },
+        .Send => {
+            r.at = .Asking(0)
+            .Some(.Midi([0xF0, 0x7D, 0x01, (r.st + 64).to_u8(), 0xF7]))
+        },
+        .Asking(n) => {
+            if answer is .Number(got) { r.got = got }
+            if (n > 0 && r.got == .Some(r.st)) || n > 2 * LOOKS {
+                r.at = .Verdict
+                return .Some(.WriteTuning(r.st))
+            }
+            r.at = .Asking(n + 1)
+            .Some(if n % 2 == 0 { .ReadPitch } else { .Wait(0.02) })
+        },
+        .Verdict => {
+            r.at = .Fresh
+            if r.got == .Some(r.st) { return r.says("live", "") }
+            if r.got is .Some(at) { return r.says("error", "rigd didn't take it (at ${if at < 0 { "" } else { "+" }}$at st): it applies at the next start") }
+            r.says("error", "rigd didn't answer: it applies at the next start")
+        },
+        .Fresh => {
+            r.at = .End
+            r.outcome = .Done
+            .Some(.RetunedLive)
+        },
+        .Restart => {
+            r.at = .Write
+            .Some(.WriteTuning(r.st))
+        },
+        .Write => {
+            r.at = .Tuner
+            .Some(say("starting", "Retuning to ${applogic.retune.name(r.st)}: restarting the rig…"))
+        },
+        .Tuner => {
+            r.at = .Down
+            if r.now.tuning {
+                r.now.tuning = false
+                return .Some(.TunerOff)
+            }
+            r.next(.Ok)
+        },
+        .Down => {
+            r.at = .Up
+            .Some(.StopHost)
+        },
+        .Up => r.restarting(answer),
+        .Check => {
+            r.at = .Checked
+            .Some(.CheckSession)
+        },
+        .Checked => {
+            r.at = .Announce
+            let .Mismatches(found) = answer else { return r.says("saved", "restarted, but Qtractor didn't save its session to confirm") }
+            let .Some(bad) = found else { return r.says("saved", "restarted, but Qtractor didn't save its session to confirm") }
+            if bad.is_empty() { r.says("live", "") } else { r.says("error", "not live on ${std.text.join(bad, "; ")}") }
+        },
+        .Announce => {
+            r.at = .End
+            r.outcome = .Done
+            .Some(.Restarted)
+        },
+        .End => .None,
+    }
+}
+
+/// The start inside a retune: its own steps, then the check. A rig that doesn't come back says why.
+priv fn Retune.restarting(mut r: Retune, answer: Answer) -> Option<Do> {
+    if r.start.at == .Begin { if answer is .Failed(why) { r.start.why = why.clone() } }
+    let step: Option<Do> = if r.start.why.is_empty() { r.start.next(answer) } else { .None }
+    if step is .Some(_) { return step }
+    if r.start.outcome == .Done {
+        r.at = .Check
+        return r.next(.Ok)
+    }
+    let failed = if r.start.why.is_empty() { "the rig did not restart" } else { r.start.why.clone() }
+    let _ = r.stopped(failed)
+    .Some(say("error", failed))
+}
+
+/// How a knob change came about: a turn or a reset is written, an undo has its cells back already.
+@derive(Copy, Eq)
+pub enum Mode { Turn, Reset, Undo }
+
+/// A knob's change. `pc` is none when an undone preset isn't the one playing: its files only.
+pub struct Knobs {
+    pub names: Vec<str>
+    pub mode: Mode
+    pub channel: u64
+    pub pc: Option<u64>
+    /// The TONE3000 switches flipped since the preset loaded: a reload resets them.
+    pub flipped: Vec<u64>
+    /// Whether the effects section's scene is known.
+    pub effects_known: bool
+}
+
+@derive(Copy, Eq)
+priv enum Turn { Begin, Write, Show, Ccs, Mark, Load, Asking(u64), Press(u64), Tails, Verdict, End }
+
+pub struct Turning {
+    k: Knobs
+    host: pedal.Host
+    at: Turn = .Begin
+    inside: bool = false
+    moved: bool = false
+    notes: Vec<str> = []
+    pub why: str = ""
+    pub outcome: Outcome = .Running
+}
+
+pub fn Turning.new(move k: Knobs, host: pedal.Host) -> Turning { Turning { k: move k, host } }
+
+/// How long a reload may take to be logged: 2.5 s, 30 ms apart.
+const LOG_LOOKS: u64 = 84
+
+priv fn Turning.note(mut t: Turning, text: str) { if !t.notes.contains(text) { t.notes.push(text.clone()) } }
+
+pub fn Turning.next(mut t: Turning, answer: Answer) -> Option<Do> {
+    if answer is .Failed(why) {
+        t.at = .End
+        t.why = why.clone()
+        t.outcome = .Failed
+        return .None
+    }
+    match t.at {
+        .Begin => {
+            t.at = .Write
+            let reload = t.k.names.any({ k => applogic.turns.how(k) == .Some("reload") })
+            .Some(.KnobSays { phase: "applying", detail: if reload && t.k.pc.is_some() { "reloading the preset…" } else { "" } })
+        },
+        .Write => {
+            t.at = .Show
+            .Some(.WriteKnobs)
+        },
+        .Show => {
+            if answer is .Wrote { inside, moved } {
+                t.inside = inside
+                t.moved = moved
+            }
+            t.at = .Ccs
+            .Some(.ShowKnobRig)
+        },
+        .Ccs => {
+            if t.k.pc.is_none() {
+                t.at = .End
+                t.outcome = .Done
+                return .Some(.KnobSays { phase: "saved", detail: "it plays when the preset next loads" })
+            }
+            t.at = .Mark
+            let knows = t.k.effects_known && t.host == .Rigd
+            let any = false
+            for i in 0..t.k.names.len() {
+                let k = t.k.names[i].clone()
+                if applogic.turns.how(k) != .Some("cc") { continue }
+                any = true
+                if applogic.turns.is_fx(k) && !knows { t.note("the effects play in rigd: it applies when rigd next starts") }
+            }
+            if any { .Some(.SendKnobCcs) } else { t.next(.Ok) }
+        },
+        .Mark => {
+            t.at = if t.inside { .Load } else { .Tails }
+            if t.inside { .Some(.MarkLog) } else { t.next(.Ok) }
+        },
+        .Load => {
+            t.at = .Asking(0)
+            .Some(.LoadPreset { ch: t.k.channel, pc: t.k.pc ?? 0 })
+        },
+        .Asking(n) => {
+            let loaded = answer == .Yes(true)
+            if loaded || n >= 2 * LOG_LOOKS {
+                if !loaded { t.note("TONE3000 logged no reload in 2.5 s") }
+                t.at = .Press(0)
+                return t.next(.Ok)
+            }
+            t.at = .Asking(n + 1)
+            .Some(if n % 2 == 0 { .Wait(0.03) } else { .AskLoaded })
+        },
+        .Press(i) => {
+            if i < t.k.flipped.len() {
+                t.at = .Press(i + 1)
+                return .Some(.PressAgain(t.k.flipped[i]))
+            }
+            t.at = .Tails
+            if t.k.effects_known && t.host == .Rigd { .Some(.RestoreEffects) } else { t.next(.Ok) }
+        },
+        .Tails => {
+            t.at = .Verdict
+            if !t.moved { return t.next(.Count(0)) }
+            if t.host == .Rigd { .Some(.SendTails) } else { t.next(.Count(1)) }
+        },
+        .Verdict => {
+            if answer is .Count(silent) { if silent > 0 { t.note("its reverb runs in the DAW: it applies at the next start") } }
+            t.at = .End
+            t.outcome = .Done
+            .Some(.KnobSays { phase: if t.notes.is_empty() { "live" } else { "saved" }, detail: std.text.join(t.notes, "; ") })
+        },
+        .End => .None,
+    }
+}
+
+/// A knob change's line in HISTORY: "Van Halen I: Delay MIX 12% → 20%", or what a reset puts back. None when a reset
+/// changes nothing. `was` and `to` are the values of the names, in order.
+pub fn history_title(place: str, names: Vec<str>, mode: Mode, was: Vec<Option<f64>>, to: Vec<Option<f64>>, differs: Vec<bool>) -> Option<str> {
+    if mode == .Undo { return .None }
+    let moves: Vec<str> = []
+    for i in 0..names.len() {
+        if mode == .Reset && !differs[i] { continue }
+        let label = applogic.turns.label(names[i])
+        moves.push("${if label.is_empty() { names[i].clone() } else { label }} ${applogic.turns.say(names[i], was[i])} → ${applogic.turns.say(names[i], to[i])}")
+    }
+    if moves.is_empty() { return .None }
+    .Some("$place: ${if mode == .Reset { "reset " } else { "" }}${std.text.join(moves, ", ")}")
+}

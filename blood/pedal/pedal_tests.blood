@@ -1,0 +1,41 @@
+namespace pedal
+
+test "a dump reads back as the configuration it came from" {
+    let f = universal()
+    f.calibration = [3, 120, 5, 110]
+    let data = f.to_sysex()
+    assert data.len() == DUMP_LEN
+    let .Some(back) = Fcb.from_sysex(data) else {
+        assert false
+        return
+    }
+    assert back.calibration == f.calibration
+    assert back.to_sysex() == data
+    assert messages(back, 9, 10) == [address(9, 10)]
+}
+
+test "bytes that aren't a dump are refused" {
+    let data = universal().to_sysex()
+    data[6] = 14
+    assert Fcb.from_sysex(data).is_none()
+    assert Fcb.from_sysex(data.view_of()[0..100]).is_none()
+}
+
+test "a switch with a stray Program Change fails the universal check" {
+    let f = universal()
+    f.presets[0].pc[1].on = true
+    let said = try { verify_universal(f)?; "" } catch { Wrong { what } => what.clone() }
+    assert said == "bank 0 SW1: sends [('pc', 15, 0), ('pc', 15, 0)]"
+}
+
+test "halves round to even unless the decimal is really above or below them" {
+    assert round1(0.25) == 0.2 && round1(0.35) == 0.3 && round1(0.15) == 0.1
+    assert round2(2.675) == 2.67 && signed1(-0.75) == "-0.8"
+}
+
+test "a calibrated guitar's file is read, its own calibration and its voice's" {
+    let j = pyjson.Json.read("{\"id\":\"a\",\"voice\":\"v\",\"calibration\":{\"mode\":\"level\"},\"voices\":[{\"id\":\"v\",\"match\":{\"gain_db\":-3.0,\"eq_db\":[0,0,0,0,0,0]},\"calibration\":{\"quality\":\"good\",\"warnings\":[]}}]}")?
+    let g = resolve(guitar_of(j)?)?
+    assert g.match_ is .Some(m) && m.gain_db == -3.0
+    assert g.calibration is .Some(c) && c.contains("good")
+}

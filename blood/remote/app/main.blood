@@ -32,6 +32,8 @@ struct Conn {
     id: u64 = 0
     /// Bytes still to come that belong to a request already answered.
     skip: u64 = 0
+    /// The cookie its request came in with, "" for a token.
+    key: str = ""
     /// Bytes of the action's body to wait for.
     need: u64 = 0
     keep: bool = false
@@ -51,6 +53,8 @@ struct Hub {
     /// Who waits for which answer.
     asked: Map<u64, i32>
     token: str = ""
+    /// Codes and cookies in place of the token, once GuitarMood says `pair`.
+    pairing: Option<remote.Pairing> = .None
     /// The snapshot as a JSON object without its last brace: each message adds the time.
     state: str = "{"
     version: u64 = 0
@@ -81,6 +85,7 @@ priv fn reason(code: u64) -> str {
     match code {
         200 => "OK",
         206 => "Partial Content",
+        303 => "See Other",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -154,8 +159,57 @@ priv fn get(mut h: Hub, mut c: Conn, fd: i32, path: str) needs { std.sys.Clock, 
     }
 }
 
+/// 128 bits from the system, or "" when it gives none.
+priv fn secret() -> str needs { std.sys.Random } {
+    let out = ""
+    let bytes: Vec<u8> = std.sys.Random.bytes(16) ?? []
+    for b in bytes { for d in [b / 16, b % 16] { out.push_byte(std.enc.hex_digit_lower(d.to_u64())) } }
+    if out.len() == 32 { out } else { "" }
+}
+
+/// A code for the QR, when the last one was used or is too old.
+priv fn offer(mut h: Hub) needs { std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let .Some(was) = h.pairing else { return }
+    let now = ms()
+    if !was.wants_code(now) { return }
+    let code = secret()
+    if code.is_empty() { return }
+    let p = was.clone()
+    p.set_code(code, now)
+    h.pairing = .Some(p)
+    say("code $code")
+}
+
+/// Where a paired phone goes. The page takes an address without a `t` for an old link, so it gets a word that opens nothing.
+const PAIRED: str = "/?t=paired"
+
+/// The phone opened the QR's address: it gets a cookie and an address without the code, so neither its history nor a bookmark holds a secret.
+priv fn pair(mut h: Hub, mut c: Conn, r: remote.Request) -> bool needs { std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let code = remote.in_query(r, "c")
+    if code.is_empty() || r.method != "GET" || r.path != "/" || r.ahead { return false }
+    let .Some(was) = h.pairing else { return false }
+    let p = was.clone()
+    let key = secret()
+    if key.is_empty() || !p.trade(code, key, ms()) { return false }
+    let age = p.life_ms / 1000
+    h.pairing = .Some(p)
+    answer(mut c, 303, "text/plain", "Location: $PAIRED\r\nSet-Cookie: ${remote.COOKIE}=$key; Path=/; HttpOnly; SameSite=Lax; Max-Age=$age\r\n", std.bytes.of_str("").view_of())
+    offer(mut h)
+    true
+}
+
+/// This cookie is a paired phone's, which was here now.
+priv fn phone(mut h: Hub, key: str) -> bool needs { std.sys.Clock } {
+    if key.is_empty() { return false }
+    let .Some(was) = h.pairing else { return false }
+    let p = was.clone()
+    let yes = p.lets_in(key, ms())
+    h.pairing = .Some(p)
+    yes
+}
+
 /// A whole head has come. Nothing past the token's check runs without it.
-priv fn request(mut h: Hub, mut c: Conn, fd: i32, head: str) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+priv fn request(mut h: Hub, mut c: Conn, fd: i32, head: str) needs { std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     c.keep = false
     c.head_only = false
     c.range = .None
@@ -169,7 +223,19 @@ priv fn request(mut h: Hub, mut c: Conn, fd: i32, head: str) needs { std.sys.Clo
     let length = remote.body_length(r.length)
     c.skip = length ?? 0
     c.keep = r.keep && !r.chunked && length.is_some() && c.skip <= MAX_SKIP
-    if !remote.allowed(h.token, remote.given_token(r)) {
+    c.key = ""
+    let known = remote.allowed(h.token, remote.given_token(r))
+    if !known && phone(mut h, r.cookie) {
+        known = true
+        c.key = r.cookie.clone()
+        // a code that was used before, on a phone that is still in
+        if r.path == "/" && !remote.in_query(r, "c").is_empty() {
+            answer(mut c, 303, "text/plain", "Location: $PAIRED\r\n", std.bytes.of_str("").view_of())
+            return
+        }
+    }
+    if !known && pair(mut h, mut c, r) { return }
+    if !known {
         answer_text(mut c, 403, "text/plain; charset=utf-8", EXPIRED)
         return
     }
@@ -290,7 +356,7 @@ priv fn close_file(mut c: Conn) needs { std.sys.Fs } {
 }
 
 /// Goes as far as this connection can now. False when it's over.
-priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     loop {
         let sent: u64 = 0
         while sent < c.outbox.len() {
@@ -375,7 +441,7 @@ priv fn close_socket(fd: i32) needs { std.sys.Net } {
 
 /// Drives `fd` and then watches it for what it waits for, or closes it.
 priv fn go_on(mut h: Hub, mut p: std.sys.Poller, fd: i32, move held: Conn)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     let c = held
     let open = drive(mut h, mut c, fd)
     if open {
@@ -422,7 +488,7 @@ priv fn make_room(mut h: Hub, mut p: std.sys.Poller) -> bool needs { std.sys.Pol
 }
 
 priv fn accept_all(mut h: Hub, mut p: std.sys.Poller, listener: i32)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     loop {
         let l = std.os.from_raw(listener)
         let next: Option<i32> = try { .Some(std.os.into_raw(std.sys.Net.accept_nonblocking(l)?)) } catch { std.sys.IoError { .. } => .None }
@@ -437,7 +503,7 @@ priv fn accept_all(mut h: Hub, mut p: std.sys.Poller, listener: i32)
 }
 
 priv fn on_phone(mut h: Hub, mut p: std.sys.Poller, ev: std.sys.PollEvent)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     let fd = (ev.token.raw - 1).to_i32()
     let held = h.conns.remove(fd)
     let .Some(conn) = held else { return }
@@ -472,10 +538,24 @@ priv fn who_asked(mut h: Hub, id: str) -> Option<(i32, Conn)> {
 }
 
 /// One line from GuitarMood. False ends the server.
-priv fn obey(mut h: Hub, mut p: std.sys.Poller, listener: i32, line: str) -> bool
-    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+priv fn obey(mut h: Hub, mut poller: std.sys.Poller, listener: i32, line: str) -> bool
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     let gap = std.text.find(line, " ") ?? line.len()
     let word = line[0..gap].clone()
+    if word == "pair" {
+        // three times in ms, for the checks: a code's, a quiet phone's, a phone's
+        let n = line.split(" ")
+        let p = remote.Pairing {}
+        if n.len() == 4 {
+            p.code_ms = std.text.parse_u64(n[1]) ?? p.code_ms
+            p.idle_ms = std.text.parse_u64(n[2]) ?? p.idle_ms
+            p.life_ms = std.text.parse_u64(n[3]) ?? p.life_ms
+        }
+        h.pairing = .Some(p)
+        offer(mut h)
+        tick(mut h, mut poller)
+        return true
+    }
     if word == "stop" || gap == line.len() { return word != "stop" }
     let rest = line[gap + 1..line.len()].clone()
     if word == "token" {
@@ -487,12 +567,12 @@ priv fn obey(mut h: Hub, mut p: std.sys.Poller, listener: i32, line: str) -> boo
         h.state = rest[0..rest.len() - 1].clone()
         h.version += 1
         if !h.open {
-            h.open = watch(mut p, listener, LISTENER, std.sys.Interest.of(.Readable))
+            h.open = watch(mut poller, listener, LISTENER, std.sys.Interest.of(.Readable))
             return h.open
         }
         let streams: Vec<i32> = []
         for fd in h.conns.keys() { if h.conns.get_view(fd) is .Some(c) { if c.phase == .Streaming { streams.push(fd) } } }
-        for fd in streams { if h.conns.remove(fd) is .Some(c) { go_on(mut h, mut p, fd, move c) } }
+        for fd in streams { if h.conns.remove(fd) is .Some(c) { go_on(mut h, mut poller, fd, move c) } }
         return true
     }
     let cut = std.text.find(rest, " ") ?? rest.len()
@@ -502,15 +582,22 @@ priv fn obey(mut h: Hub, mut p: std.sys.Poller, listener: i32, line: str) -> boo
         let (fd, conn) = found
         let c = conn
         if word == "answer" { answer_text(mut c, 200, "application/json", said) } else { media(mut c, said) }
-        go_on(mut h, mut p, fd, move c)
+        go_on(mut h, mut poller, fd, move c)
     }
     true
 }
 
 /// Pings the quiet streams, answers what GuitarMood didn't, and lets go of who doesn't finish.
-priv fn tick(mut h: Hub, mut p: std.sys.Poller) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+priv fn tick(mut h: Hub, mut p: std.sys.Poller) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     let now = ms()
+    offer(mut h)
     let due: Vec<i32> = []
+    let out: Vec<i32> = []
+    let streams: Vec<(i32, str)> = []
+    for fd in h.conns.keys() { if h.conns.get_view(fd) is .Some(c) { if c.phase == .Streaming && !c.key.is_empty() { streams.push((fd, c.key.clone())) } } }
+    for s in streams { if !phone(mut h, s.1) { out.push(s.0) } }
+    // its time is over: the page asks again, and says to scan the new code
+    for fd in out { if h.conns.remove(fd) is .Some(c) { hang_up(mut h, mut p, fd, move c) } }
     for fd in h.conns.keys() {
         let .Some(c) = h.conns.get_view(fd) else { continue }
         let limit = match c.phase {
@@ -560,7 +647,7 @@ priv fn whole_lines(mut pending: std.bytes.Bytes, looked: u64) -> Vec<str> {
     out
 }
 
-priv fn serve(listener: i32, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn serve(listener: i32, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     let p = poller
     if !watch(mut p, 0, SCREEN, std.sys.Interest.of(.Readable)) { fail std.sys.IoError { kind: .Invalid, path: "stdin" } }
@@ -589,7 +676,7 @@ priv fn serve(listener: i32, page: str) needs { std.sys.Poll, std.sys.Net, std.s
     }
 }
 
-priv fn run(host: str, port: u16, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
+priv fn run(host: str, port: u16, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed } {
     let l = std.sys.Net.listen(std.sys.SocketAddr.parse_ip(host, port)?, std.sys.ListenOptions {})?
     let ready: Option<u16> = try {
@@ -602,8 +689,10 @@ priv fn run(host: str, port: u16, page: str) needs { std.sys.Poll, std.sys.Net, 
     serve(raw, page)?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
-    let args = std.os.args()
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } { command(std.os.args()) }
+
+/// HOST PORT PAGE: also `guitarmood phone`.
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
     let port = if args.len() == 3 { std.text.parse_u64(args[1]) ?? 65536 } else { 65536 }
     if port > 65535 {
         std.sys.Stdio.eprintln("usage: remote HOST PORT PAGE    (a numeric address; port 0 is any free one)")

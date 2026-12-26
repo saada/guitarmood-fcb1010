@@ -1,0 +1,5 @@
+Package {
+    name: "tabs.cli"
+    entry: "tabs.cli.main"
+    deps: [Dep { name: "tabs" }]
+}

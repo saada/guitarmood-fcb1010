@@ -1,0 +1,129 @@
+/// The doctor's fixes that change something on the computer: linking the rig, opening the guitar input, setting the buffer.
+/// A port of the fixes in `doctor_bridge.py`, command for command. Each runs only for `doctor_screen.Effect.Run` or
+/// `SetBuffer`, which only a press of the fix's button gives: nothing here may run on its own.
+namespace learning.doctor_fix
+
+const COMMAND_S: u64 = 5
+const DUMP_S: u64 = 10
+const SPLIT_NAME: str = "api.alsa.split.name"
+
+/// The rig's names on the audio graph.
+@derive(std.Json)
+pub struct Rig {
+    guitar_in: str
+    /// Where else the guitar goes: rigd's bus, which records it dry.
+    also: Vec<str> = []
+    /// The rig's two outputs.
+    out: Vec<str>
+    /// The interface as the graph names it.
+    input: str
+    output: str
+    /// RIG_GUITAR=split: only the split source, never the raw capture port.
+    split_only: bool = false
+    /// The silence watch's own programs, whose links don't count.
+    watch: str = "guitarmood-silence"
+}
+
+/// Runs one program. A program that isn't there, or takes too long, has failed.
+priv fn ran(program: str, args: Vec<str>, seconds: u64) -> (bool, str) needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = seconds * 1000000000
+    let out = std.sys.Process.run_status(cmd) catch { _ => return (false, "$program can't be run") }
+    (out.status == (.Code { code: 0 }), "${out.stdout}${out.stderr}")
+}
+
+priv fn link(from: str, to: str) -> bool needs { std.sys.Process } { ran("pw-link", [from.clone(), to.clone()], COMMAND_S).0 }
+
+/// Makes the links the rig makes as it starts: the guitar to the rig, and the rig to the interface. Nothing is unlinked.
+/// Gives the words to show.
+pub fn relink(rig: Rig) -> str needs { std.sys.Process } {
+    let have = rigapp.silence.links(ran("pw-link", ["-l"], COMMAND_S).1)
+    let made: Vec<str> = []
+    let failed: Vec<str> = []
+    if !have.any({ x => x.to == rig.guitar_in && !x.from.starts_with(rig.watch) }) {
+        let linked = false
+        let into: Vec<str> = [rig.guitar_in.clone()]
+        for x in rig.also { into.push(x.clone()) }
+        let ports = guitar_ports(rig)
+        for port in ports {
+            if linked { continue }
+            for to in into { if link(port, to) { linked = true } }
+        }
+        if linked { made.push("guitar → rig") } else { failed.push("the guitar's port isn't there") }
+    }
+    for i in 0..std.num.min(rig.out.len(), 2) {
+        let to = "${rig.output}:${if i == 0 { "playback_FL" } else { "playback_FR" }}"
+        if have.any({ x => x.from == rig.out[i] && x.to == to }) { continue }
+        if link(rig.out[i], to) { made.push("rig → headphones") } else { failed.push("$to isn't there") }
+    }
+    learning.doctor_screen.relinked(made, failed)
+}
+
+/// Unmutes the guitar input and sets it to 100 %. Gives the words to show.
+pub fn open_input(rig: Rig) -> str needs { std.sys.Process } {
+    let .Some(id) = input_of(graph(), rig.input) else { return learning.doctor_screen.input_opened(false, false) }
+    let muted = ran("wpctl", ["set-mute", "$id", "0"], COMMAND_S).0
+    let volume = ran("wpctl", ["set-volume", "$id", "1.0"], COMMAND_S).0
+    learning.doctor_screen.input_opened(true, muted && volume)
+}
+
+/// Makes every program use blocks of `samples`. Gives why it couldn't, for `Msg.BufferSet`.
+pub fn set_buffer(samples: i64) -> Option<str> needs { std.sys.Process } {
+    let (ok, text) = ran("pw-metadata", ["-n", "settings", "0", "clock.force-quantum", "$samples"], COMMAND_S)
+    if ok { .None } else { .Some(text) }
+}
+
+// ---- the graph, from pw-dump
+
+/// PipeWire's objects, none when it can't be asked.
+priv fn graph() -> Vec<learning.json.Value> needs { std.sys.Process } {
+    let cmd = std.sys.command("pw-dump")
+    cmd.timeout_ns = DUMP_S * 1000000000
+    let out = std.sys.Process.run_status(cmd) catch { _ => return [] }
+    match (try learning.json.parse(out.stdout)) { .Ok(.List(xs)) => xs.clone(), _ => [] }
+}
+
+priv fn props(o: learning.json.Value) -> learning.json.Value {
+    if o.get("info") is .Some(info) && info.get("props") is .Some(p) { p.to_owned() } else { learning.json.dict() }
+}
+
+priv fn is_kind(o: learning.json.Value, kind: str) -> bool { o.text_at("type") == .Some("PipeWire:Interface:$kind") }
+
+priv fn is_input(o: learning.json.Value, name: str) -> bool {
+    let p = props(o)
+    is_kind(o, "Node") && p.text_at("node.description") == .Some(name.clone()) && p.text_at("media.class") == .Some("Audio/Source")
+}
+
+priv fn input_of(objects: Vec<learning.json.Value>, name: str) -> Option<i64> {
+    for o in objects { if is_input(o, name) { return o.int_at("id") } }
+    .None
+}
+
+/// The guitar's ports to try, best first: the interface's raw capture channel, then the split source PipeWire shows.
+priv fn guitar_ports(rig: Rig) -> Vec<str> needs { std.sys.Process } {
+    let split = "${rig.input}:capture_MONO"
+    if rig.split_only { return [split] }
+    if raw_port(graph(), rig.input) is .Some(raw) { [raw, split] } else { [split] }
+}
+
+/// The capture device's own port for the channel the input is split from.
+pub fn raw_port(objects: Vec<learning.json.Value>, input: str) -> Option<str> {
+    let .Some(i) = objects.find_index({ o => is_input(o, input) }) else { return .None }
+    let source = props(objects[i])
+    let .Some(parent_name) = source.text_at(SPLIT_NAME) else { return .None }
+    let place = source.text_at("api.alsa.split.position") ?? ""
+    let channel = place.replace("[", "").replace("]", "").trim().clone()
+    if parent_name.is_empty() || channel.is_empty() || channel.contains(",") { return .None }
+    let .Some(k) = objects.find_index({ o => is_kind(o, "Node") && props(o).text_at("node.name") == .Some(parent_name.clone()) }) else { return .None }
+    let .Some(described) = props(objects[k]).text_at("node.description") else { return .None }
+    let id = objects[k].int_at("id")
+    for o in objects {
+        let p = props(o)
+        if is_kind(o, "Port") && p.int_at("node.id") == id && p.text_at("port.direction") == .Some("out") && p.text_at("audio.channel") == .Some(channel.clone()) {
+            if p.text_at("port.name") is .Some(port) && !port.is_empty() && !described.is_empty() { return .Some("$described:$port") }
+            return .None
+        }
+    }
+    .None
+}

@@ -1,0 +1,185 @@
+/// `rig helper`: the pedal's side of a rig that plays without GuitarMood, as the unit `up` starts (qtractor_rig.py's `helper`).
+/// It runs the router, which sends all the rig hears of a press, and does what isn't MIDI: the tuner on the screen and LEARN's
+/// Practice. When the router ends, so does this, and systemd starts both again.
+namespace app
+
+const FRETWISE: str = "io.github.waynekruger.fretwise"
+const CHROMATIC: str = "io.github.nate_xyz.Chromatic"
+const CHROMATIC_IN: str = "ALSA plug-in [chromatic]:input_MONO"
+
+/// Whole lines from a program that keeps running.
+struct Spoken { rest: std.bytes.Bytes }
+
+priv fn Spoken.lines(mut h: Spoken) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    let n = h.rest.len()
+    for i in 0..n {
+        if h.rest.view_of()[i] == '\n' {
+            out.push(std.text.from_utf8_lossy(h.rest.view_of()[at..i]))
+            at = i + 1
+        }
+    }
+    let left = std.bytes.Bytes.new()
+    left.push_bytes(h.rest.view_of()[at..n])
+    h.rest = move left
+    out
+}
+
+priv fn kept(argv: Vec<str>, repo: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let c = std.sys.argv_command(argv)
+    let all: Vec<str> = []
+    for v in std.sys.Env.vars() { if v.0 != "RIG_REPO" { all.push("${v.0}=${v.1}") } }
+    all.push("RIG_REPO=$repo")
+    c.env = .Some(all)
+    std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
+}
+
+/// The tuner's own window, Fretwise or else Chromatic. The router mutes the rig.
+priv fn Place.show_tuner(r: Place, on: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let fretwise = (std.sys.Fs.exists("${r.p.home}/.config/omarchy/plugins/$FRETWISE") ?? false) && std.sys.which("omarchy-shell", .AllowScripts).is_some()
+    if !on {
+        if fretwise { let _ = ran(["omarchy-shell", "-q", "shell", "hide", FRETWISE.clone()]) }
+        let _ = ran(["flatpak", "kill", CHROMATIC.clone()])
+        return
+    }
+    if !fretwise && ran(["flatpak", "info", CHROMATIC.clone()]).0 != 0 {
+        let _ = ran(["notify-send", "FCB tuner", "install one: omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable"])
+        return
+    }
+    let input = ""
+    for block in ran(["pactl", "list", "sources"]).1.split("\n\n") {
+        if !input.is_empty() || !block.contains("Description: $GUITAR_CLIENT") { continue }
+        for l in block.lines() { if input.is_empty() && l.trim().starts_with("Name: ") { input = l.trim()[6..].clone() } }
+    }
+    if input.is_empty() {
+        say("guitar input not found")
+        return
+    }
+    if fretwise {
+        let _ = ran(["omarchy-bar", "set", FRETWISE.clone(), "captureSource", input])
+        let _ = ran(["omarchy-shell", "-q", "shell", "summon", FRETWISE.clone(), "{}"])
+        return
+    }
+    let _ = ran(["flatpak", "kill", CHROMATIC.clone()])
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let shown = std.sys.spawn_io(std.sys.argv_command(["flatpak", "run", CHROMATIC.clone()]), opts) catch { std.sys.IoError { .. } => return }
+    match move shown.detach() {
+        .Ok(_) => {}
+        .Err(std.sys.IoDetachError { child: stuck, error: _ }) => stuck.abort(),
+    }
+    for _ in 0..60u64 {
+        if ran(["pw-link", "-i"]).1.lines().contains(CHROMATIC_IN) {
+            // its own link to the microphone lands first, then goes
+            doze(300)
+            only_link("$input:$SPLIT_PORT")
+            return
+        }
+        doze(200)
+    }
+}
+
+/// Links the guitar into Chromatic and takes out whatever else goes in.
+priv fn only_link(source: str) needs { std.sys.Process, std.sys.Env } {
+    let there = false
+    for l in ran(["pw-link", "-l"]).1.lines() {
+        if l.trim() == CHROMATIC_IN {
+            there = true
+            continue
+        }
+        if !there { continue }
+        if !l.starts_with("  |<- ") { break }
+        let other = l[6..].trim().clone()
+        if other != source { let _ = ran(["pw-link", "-d", other, CHROMATIC_IN.clone()]) }
+    }
+    let _ = ran(["pw-link", source.clone(), CHROMATIC_IN.clone()])
+}
+
+/// The events of a router's line, and none of its other lines.
+priv fn events_of(line: str) -> Vec<str> {
+    if !line.starts_with("event ") { return [] }
+    let cut = line.split_once("|") ?? return []
+    cut.after.split(";")
+}
+
+/// Until the router ends. `more`: the router's own options, for a try on ports of its own.
+fn Place.help(r: Place, me: str, more: Vec<str>) needs { std.sys.Host } fails { Broken } {
+    let argv: Vec<str> = [me.clone(), "router", "run", "--hooks", "--repo", r.repo.clone(), "--program", me.clone(), "--rig", r.host.name()]
+    if r.host == .Rigd { for x in ["--state", "${r.dir()}/rigd/state.json"] { argv.push(x.clone()) } }
+    for x in more { argv.push(x.clone()) }
+    let rig = r.host.name()
+    for i in 1..more.len() { if more[i - 1] == "--rig" { rig = more[i].clone() } }
+    let router = kept(argv, r.repo) catch { std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" } }
+    // Practice, from its first press on: one or none
+    let desk: Vec<std.sys.IoChild> = []
+    let said = Spoken { rest: std.bytes.Bytes.new() }
+    let told = Spoken { rest: std.bytes.Bytes.new() }
+    let tuning = false
+    let greeted = false
+    let look: u64 = 0
+    let why = "the router ended"
+    loop {
+        // the session starts on the first scene bank, as soon as the rig is there
+        if !greeted && std.sys.Clock.now() >= look {
+            look = std.sys.Clock.now() + 1_000_000_000
+            if port_named(rig) is .Some(port) {
+                greeted = true
+                plainly(.Greet { place: r.clone(), what: "send-song", port }) catch { Broken { what } => say(what) }
+            }
+        }
+        let open = true
+        try {
+            if router.read_stdout_within(mut said.rest, if desk.is_empty() { 250_000_000 } else { 20_000_000 })? == 0 { open = false }
+        } catch { std.sys.IoError { path, kind } => {
+            if !(kind is .TimedOut | .WouldBlock) {
+                why = "$path: $kind"
+                open = false
+            }
+        } }
+        for line in said.lines() {
+            // a press, and the router's own news; a moving pedal says a line 250 times a second
+            if !line.starts_with("event -") { say(line) }
+            for e in events_of(line) {
+                let w = e.split(" ")
+                if w.len() == 4 && w[0] == "cc" && w[1] == "0" && w[2] == "28" && (std.text.parse_u64(w[3]) ?? 0) > 63 {
+                    tuning = !tuning
+                    r.show_tuner(tuning)
+                    say("tuner ${if tuning { "on" } else { "off" }}")
+                }
+                if !e.starts_with("shorts press ") { continue }
+                let what = e[13..].clone()
+                if !"play slower faster drill-cycle next".split(" ").contains(what) {
+                    say("filming needs GuitarMood's window")
+                    continue
+                }
+                if desk.is_empty() {
+                    let sock = "${r.dir()}/rigd/fcb-practice.sock"
+                    if (try kept([me.clone(), "practice", r.repo.clone(), "serve", r.quantum.clone(), sock], r.repo)).ok() is .Some(d) { desk.push(move d) } else { say("Practice didn't start") }
+                }
+                if !desk.is_empty() { desk[0].write_all(std.bytes.of_str("$what\n")) ?? () }
+            }
+        }
+        if !open { break }
+        if desk.is_empty() { continue }
+        // what Practice says, and the preset its Section wants
+        let ended = false
+        try {
+            if desk[0].read_stdout_within(mut told.rest, 1_000_000)? == 0 { ended = true }
+        } catch { std.sys.IoError { kind, .. } => { if !(kind is .TimedOut | .WouldBlock) { ended = true } } }
+        for line in told.lines() {
+            let t = std.json.decode<practice.Told>(line) catch { _ => continue }
+            if t.say is .Some(words) { say("shorts: $words") }
+            if t.sound is .Some(sound) { router.write_all(std.bytes.of_str("sound ${preset_only(sound)}\n")) ?? () }
+        }
+        if ended { if (try desk.pop()).ok() is .Some(d) { d.abort() } }
+    }
+    for d in move desk { d.abort() }
+    router.abort()
+    fail Broken { what: why }
+}
+
+/// Its arguments go on to the router. It never ends well: a router that ended is started again by systemd.
+fn helper_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    try { place()?.help(own_program(), args)? } catch { Broken { what } => { std.sys.Stdio.eprintln(what) } }
+    1
+}

@@ -1,0 +1,133 @@
+/// The bolder highway's numbers. The idea: the forge. Notes are steel plates that heat as they reach the anvil, a hit strikes sparks, and
+/// a combo takes the metal from cold iron to white hot.
+/// The road runs away to the right, so what's next is big and near, and the tab still reads left to right with the high string on top.
+namespace drawing
+
+/// How small the road's far end gets, and how fast: a second out is never under 0.89, however short the road.
+pub const FAR: f64 = 0.66
+priv const SHRINK: f64 = 0.124
+
+@derive(Copy)
+pub struct Forge {
+    ui: Tokens
+    strings: f64
+    hud_h: f64
+    /// The lanes at the anvil: their top, height and one lane.
+    top: f64, high: f64, lane_h: f64
+    /// The row of chips and buttons at the bottom.
+    tools_y: f64
+    hit_x: f64, right: f64
+    /// Where the lanes run to.
+    eye_y: f64
+    ahead: f64
+    /// How much smaller things get with each second, and at the far end.
+    shrink: f64, far: f64
+}
+
+/// A place on the road: across, and how big things are there (1 at the anvil).
+@derive(Copy)
+pub struct Spot { x: f64, k: f64 }
+
+pub fn Forge.new(w: f64, h: f64, song: Song, zoom: f64) -> Forge {
+    let ui = Tokens.new(w, h)
+    let hud_h = round(max(ui.touch, min(ui.stage * 1.5, h * 0.17)))
+    let top = hud_h + ui.gap_m
+    let tools_y = h - ui.gap_s - ui.touch
+    let high = tools_y - top - round(ui.label * 2.4)
+    let lane_h = high / song.strings.to_f64()
+    let ahead = (if zoom > 0.0 { zoom } else { 2.0 }) * song.bar_s
+    let shrink = min((1.0 / FAR - 1.0) / ahead, SHRINK)
+    Forge { ui: ui, strings: song.strings.to_f64(), hud_h: hud_h, top: top, high: high, tools_y: tools_y, lane_h: lane_h, hit_x: round(lane_h * 2.1), right: w, eye_y: top + high * 0.44,
+        ahead: ahead, shrink: shrink, far: 1.0 / (1.0 + shrink * ahead) }
+}
+
+/// The song `ahead` seconds from now. Behind the anvil it goes on at the anvil's pace, so nothing swells past the edge.
+pub fn Forge.spot(f: Forge, ahead: f64) -> Spot {
+    let c = f.shrink
+    if ahead < 0.0 { return Spot { x: f.hit_x + ahead * (f.right - f.hit_x) * c / (1.0 - f.far), k: 1.0 } }
+    let k = 1.0 / (1.0 + c * ahead)
+    Spot { x: f.hit_x + (f.right - f.hit_x) * (1.0 - k) / (1.0 - f.far), k: k }
+}
+
+/// Down the window: string `s` (1 on top; 0.5 is the road's upper edge) where things are `k` big.
+pub fn Forge.y(f: Forge, s: f64, k: f64) -> f64 { f.eye_y + (f.top + f.lane_h * (s - 0.5) - f.eye_y) * k }
+
+/// `frame` is its edge in the string's color; `thick` is more of it below.
+@derive(Copy)
+pub struct Plate { w: f64, h: f64, px: f64, radius: f64, frame: f64, thick: f64, small: bool }
+
+/// A note's plate, `gap` pixels from the next one on its string.
+pub fn Forge.plate(f: Forge, g: Gem, k: f64, gap: f64) -> Plate {
+    let small = g.rep || !g.req
+    let size = f.lane_h * 0.92 * k * (if small { 0.76 } else { 1.0 })
+    let n = if g.f >= 10 { 2.0 } else { 1.0 }
+    let w = max(n * 0.62 * MIN_FONT + 4.0, min(size * 1.04, gap * 0.94))
+    Plate { w: w, h: size, px: fret_px(n, w, size), radius: max(3.0, size * 0.13), frame: max(2.0, size * 0.055), thick: max(3.0, size * 0.07), small: small }
+}
+
+/// How hot a plate is on its way in: cold until 0.6 s before the anvil, all the way at it.
+pub fn warmth(ahead: f64) -> f64 {
+    let u = 1.0 - part(ahead, 0.6)
+    u * u
+}
+
+/// What's left of a struck plate `age` seconds on: gone in `fade`, and sooner when the next note on its string (`room` seconds later) is close.
+pub fn leaving(age: f64, room: f64, fade: f64) -> f64 {
+    let long = min(fade, room * 0.55)
+    if long <= 0.0 { 0.0 } else { 1.0 - part(age, long) }
+}
+
+/// A combo's heat, 0 to 1: 10 in a row is warm, 50 hot, 120 white.
+pub fn heat(streak: i64) -> f64 { 1.0 - std.f64.exp(-(max(0.0, streak.to_f64())) / 32.0) }
+/// What's left of `was` when it broke `age` seconds ago.
+pub fn cooling(was: f64, age: f64) -> f64 { was * std.f64.exp(-max(0.0, age) * 3.5) }
+/// The heat in words, so it's never only a color.
+pub fn heat_word(h: f64) -> str { if h >= 0.95 { "White hot" } else if h >= 0.75 { "Hot" } else if h >= 0.5 { "Glowing" } else if h >= 0.25 { "Warm" } else { "Cold" } }
+
+/// A plate's face and its number's color. The face is its string's color, with a little steel in it far out and none at the anvil: heat
+/// shows as the light behind a plate, never on it. A small plate starts dark and fills.
+pub fn Palette.face(p: Palette, hue: Rgba, warm: f64, small: bool) -> (Rgba, Rgba) {
+    let w = clamp(warm, 0.0, 1.0)
+    let full = blend(rgb(0xd4d9e2), hue, 0.72 + 0.16 * w)
+    let face = if small { blend(hue.alpha(0.16).on(p.background), full, w) } else { full }
+    (face, if contrast(p.ink, face) >= contrast(p.bright, face) { p.ink } else { p.bright })
+}
+
+/// A spring let go at `by`: it swings past its rest twice and is still within half a second.
+pub fn spring(age: f64, by: f64) -> f64 { if age < 0.0 { 0.0 } else { by * std.f64.exp(-9.0 * age) * std.f64.cos(26.0 * age) } }
+
+@derive(Copy)
+pub struct Spark { x: f64, y: f64, dx: f64, dy: f64, alpha: f64 }
+
+/// A number from 0 to 1 that is always the same for the same `n`.
+pub fn chance(n: u64) -> f64 {
+    let x = (n + 1) * 2654435761 % 4294967296
+    ((x ^ (x >> 15)) * 2246822519 % 4294967296).to_f64() / 4294967296.0
+}
+
+/// How many sparks a hit strikes with `live` already flying: never more than 40 in all.
+pub const SPARKS: u64 = 40
+pub fn strikes(clean: bool, live: u64) -> u64 { std.num.min(if clean { 10u64 } else { 4 }, SPARKS - std.num.min(live, SPARKS)) }
+
+/// Spark `i` of hit `n`, `age` seconds on: where it is from the anvil, its streak, how bright. They fly up and back, away from the notes to come.
+pub fn spark(n: u64, i: u64, age: f64) -> Spark {
+    let long = 0.22 + 0.3 * chance(n * 64 + i * 3)
+    if age < 0.0 || age >= long { return Spark { x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, alpha: 0.0 } }
+    let angle = 1.75 + 1.5 * chance(n * 64 + i * 3 + 1)  // from straight up round to the left
+    let speed = 260.0 + 520.0 * chance(n * 64 + i * 3 + 2)
+    let vx = std.f64.cos(angle) * speed
+    let vy = -std.f64.sin(angle) * speed
+    let fall = 1500.0
+    Spark { x: vx * age, y: vy * age + fall * age * age / 2.0, dx: vx * 0.022, dy: (vy + fall * age) * 0.022, alpha: 1.0 - age / long }
+}
+
+/// At most this many, so a dense passage draws under 10 % more shapes with them (24 were up to 7 %).
+pub const EMBERS: u64 = 16
+/// Ember `i` rising off the anvil at `now`: from its foot (0) to its top (1), and how bright. Only heat makes them.
+pub fn ember(i: u64, now: f64, hot: f64) -> Spark {
+    let long = 1.4 + 1.6 * chance(i * 5)
+    let u = now / long + chance(i * 5 + 1)
+    let up = u - u.floor()
+    let on = if chance(i * 5 + 2) < hot { 1.0 } else { 0.0 }
+    Spark { x: (chance(i * 5 + 3) - 0.6) * 90.0 - 26.0 * up + 6.0 * std.f64.sin(now * 3.0 + i.to_f64()), y: up, dx: 0.0, dy: 0.0, alpha: on * hot * 4.0 * up * (1.0 - up) }
+}

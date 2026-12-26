@@ -1,0 +1,251 @@
+/// What the screen shows of the rig: the bank's switches, the foot strip, the expression pedals, the banks around it and
+/// the signal path. The snapshot half of `state.py`, as typed values.
+namespace applogic.rig
+
+/// A footswitch as the screen draws it. `known` is false when the rig can't tell, and the light must not guess.
+@derive(Eq, std.Json)
+pub struct Cell { sw: u64, kind: str, key: str = "", label: str = "", detail: str = "", on: bool = false, known: bool = true, last: bool = false, cover: str = "" }
+
+/// An expression pedal: how far it is down (none until it moves), and whether it does anything now.
+@derive(Eq, std.Json)
+pub struct Treadle { cc: u64, label: str, value: Option<f64> = .None, live: bool, readout: str = "", whammy: bool = false }
+
+/// The pedal's mode: a preset bank, LEARN's bank, FILM's, or LEARN's while GIG has it.
+@derive(Copy, Eq)
+pub enum Mode { Play, Learn, Film, Gig }
+
+pub fn Mode.name(m: Mode) -> str { match m { .Play => "play", .Learn => "learn", .Film => "film", .Gig => "gig" } }
+
+/// The foot strip: what the ten switches do under the player's feet now. `bank` is the pedal's, `preset_bank` the one
+/// whose sounds play.
+@derive(Eq)
+pub struct Foot { mode: Mode, bank: u64, preset_bank: u64, cells: Vec<Cell> }
+
+@derive(Eq, std.Json)
+pub struct BankCard { number: u64, title: str, subtitle: str, name: str, tagline: str, current: bool, kind: str, cover: str }
+
+/// GIG's side of the pedal while it has it.
+@derive(std.Json)
+pub struct GigFoot { phase: str, speed: i64 = 100, next_speed: i64 = 90, level: i64 = 0 }
+
+/// The mini-games' switches while their page is up, SW1 first. A job with no label of its own takes Practice's words.
+@derive(std.Json)
+pub struct GameJob { job: str = "", label: str = "", detail: str = "" }
+
+/// What the snapshot needs besides the rig: the guitar plugged in, and what Practice, GIG and the games are doing.
+@derive(std.Json)
+pub struct Desk {
+    guitar: pedal.Guitar
+    practice: applogic.state.Practice = applogic.state.Practice {}
+    gig: Option<GigFoot> = .None
+    games: Vec<GameJob> = []
+    shipped: Vec<applogic.turns.Shipped> = []
+    on_screen: bool = false
+}
+
+pub struct Snapshot {
+    foot: Foot
+    bank: BankCard
+    facts: Vec<str>
+    playing: str
+    synced: bool
+    switches: Vec<Cell>
+    exp_a: Treadle
+    exp_b: Treadle
+    tuning: bool
+    chain: Vec<Stage>
+    cover: str
+    reference: str
+    presses: u64
+    last_sw: u64
+    last: str
+    up: Option<u64>
+    down: Option<u64>
+    banks: Vec<BankCard>
+}
+
+pub fn Rig.mode(r: Rig, d: Desk) -> Mode {
+    if r.pedal_bank == .Some(applogic.state.LEARN_BANK) { return if d.gig.is_some() { .Gig } else { .Learn } }
+    if r.pedal_bank == .Some(applogic.state.FILM_BANK) { .Film } else { .Play }
+}
+
+/// The heel's dive on the preset playing now, in semitones.
+pub fn Rig.whammy_dive(r: Rig) -> f64 { r.dive ?? pedal.DIVE_ST }
+
+pub fn Rig.whammy_readout(r: Rig) -> str {
+    if r.bend_st.abs() < 0.005 { "rest" } else { "${applogic.num.one_decimal(r.bend_st, true)} st" }
+}
+
+/// The expression pedals alone: they stream, so the screen updates them without the rest.
+pub fn Rig.treadles(r: Rig) -> (Treadle, Treadle) {
+    let a = if r.whammy {
+        let value: Option<f64> = match r.whammy_raw { .Some(x) => .Some(x.to_f64() / 127.0), .None => .None }
+        Treadle { cc: CC_WAH_SWEEP, label: "Whammy", value, live: r.armed, readout: r.whammy_readout(), whammy: true }
+    } else { Treadle { cc: CC_WAH_SWEEP, label: "Wah sweep", value: r.exp_a, live: r.daw.wah } }
+    (a, Treadle { cc: CC_VOLUME, label: "Volume", value: r.exp_b, live: true, readout: applogic.state.volume_readout(r.volume_db) })
+}
+
+priv fn cover_at(b: Board, pc: Option<u64>) -> str {
+    if pc is .Some(p) && preset_at(b, p) is .Some(i) { b.presets[i].cover.clone() } else { "" }
+}
+
+/// The cover of what a song or scene switch plays.
+priv fn cover_of(b: Board, bank: Bank, s: Switch) -> str {
+    if s.kind == "song" { return cover_at(b, (try std.num.parse_u64(s.key)).ok()) }
+    if s.kind != "scene" { return "" }
+    cover_at(b, match s.key { "clean" => bank.clean, "acoustic" => bank.acoustic, _ => bank.heavy })
+}
+
+/// A key's short name: "E natural minor (Rime ...)" gives "E minor".
+pub fn key_name(note: str, scale: str) -> str {
+    let low = applogic.text.lower(note)
+    if low.len() > 0 && low.byte(0) >= 'a' && low.byte(0) <= 'g' {
+        let at: u64 = if low.len() > 1 && (low.byte(1) == '#' || low.byte(1) == 'b') { 2 } else { 1 }
+        let rest = low[at..]
+        if rest.starts_with(" natural ") { rest = rest[8..] }
+        for m in ["major", "minor", "dorian", "mixolydian", "phrygian"] {
+            if rest.starts_with(" $m") { return "${note[..at]} $m" }
+        }
+    }
+    scale.replace("Major", "major").replace("Minor", "minor")
+}
+
+priv fn card(b: Board, i: u64, current: u64) -> BankCard {
+    let x = b.banks[i]
+    let cover = ""
+    for sw in 1..=5u64 {
+        for s in x.switches { if s.sw == sw && cover == "" { cover = cover_of(b, x, s) } }
+    }
+    BankCard {
+        number: x.number, title: x.title, subtitle: x.subtitle, name: x.name, tagline: x.tagline, current: x.number == current,
+        kind: if x.scenes { "scenes" } else { "songs" }, cover,
+    }
+}
+
+priv fn Rig.cells(r: Rig, b: Board) -> Vec<Cell> {
+    let bank = b.banks[bank_at(b, r.bank)].clone()
+    let row = r.row(b)
+    let out: Vec<Cell> = []
+    for sw in 1..=10u64 {
+        let cell = Cell { sw, kind: "empty", label: "—" }
+        for s in row { if s.sw == sw { cell = r.cell(b, bank, s) } }
+        out.push(cell)
+    }
+    out
+}
+
+priv fn Rig.cell(r: Rig, b: Board, bank: Bank, s: Switch) -> Cell {
+    let c = Cell { sw: s.sw, kind: s.kind.clone(), key: s.key.clone(), label: s.label.clone(), detail: s.detail.clone(), last: r.last_sw == .Some(s.sw), cover: cover_of(b, bank, s) }
+    match s.kind {
+        "scene" => {
+            c.on = r.synced && s.key == r.scene
+            c.known = r.synced
+        },
+        "song" => {
+            c.on = r.synced && r.song_sw == .Some(s.sw)
+            c.known = r.synced
+        },
+        "toggle" => {
+            let state = r.toggle_on(b, s.key)
+            c.on = state ?? false
+            c.known = state.is_some()
+            if (s.key == "boost" || s.key == "drive") && s.detail == "" {
+                let p = preset_at(b, r.heavy_pc)
+                if p is .Some(i) { c.detail = if s.key == "drive" { b.presets[i].drive_label.clone() } else { b.presets[i].boost_label.clone() } }
+                let own: Option<bool> = if p is .Some(i) { if s.key == "drive" { b.presets[i].drive } else { b.presets[i].boost } } else { .None }
+                if own.is_none() && r.blocks_known { // the switch does nothing in this preset
+                    c.known = true
+                    c.detail = "empty slot in this preset"
+                }
+            }
+        },
+        _ => {},
+    }
+    if s.key == "wah" && r.whammy {
+        c.key = "whammy"
+        c.label = "Whammy"
+        c.on = r.armed
+        c.known = true
+        let st = r.whammy_dive()
+        c.detail = "EXP A dives ${if st < 0.0 { "" } else { "+" }}${applogic.num.general(st)} st"
+    }
+    c
+}
+
+/// The foot strip over the bank's own switches.
+pub fn Rig.foot(r: Rig, switches: Vec<Cell>, d: Desk) -> Foot {
+    let mode = r.mode(d)
+    let bank = if mode is .Play { r.bank } else { r.pedal_bank ?? r.bank }
+    let cells: Vec<Cell> = []
+    for s in switches {
+        if mode is .Play || s.sw > 5 {
+            let c = s.clone()
+            c.cover = ""
+            cells.push(c)
+            continue
+        }
+        let last = r.job_sw == .Some(s.sw)
+        let cell = Cell { sw: s.sw, kind: "empty", label: "—", last }
+        if d.gig is .Some(g) && mode is .Gig {
+            let job = applogic.gig.switch_job(g.phase, s.sw)
+            if job != "" {
+                let w = applogic.gig.job_words(job, applogic.gig.FootState { speed: g.speed, next_speed: g.next_speed, level: g.level })
+                cell = Cell { sw: s.sw, kind: "job", key: "gig:$job", label: w.label, detail: w.detail, on: job == "pause", last }
+            }
+        } else {
+            let job = applogic.state.pedal_job(bank, s.sw) ?? ""
+            let own: Option<applogic.gig.Words> = .None
+            if mode is .Learn && !d.games.is_empty() {
+                job = ""
+                if s.sw <= d.games.len() {
+                    let g = d.games[s.sw - 1]
+                    job = g.job.clone()
+                    if g.label != "" { own = .Some(applogic.gig.Words { label: g.label, detail: g.detail }) }
+                }
+            }
+            if job != "" {
+                let w = own ?? applogic.state.job_words(job, d.practice)
+                cell = Cell { sw: s.sw, kind: "job", key: job, label: w.label, detail: w.detail, on: applogic.state.job_on(job, d.practice), last }
+            }
+        }
+        cells.push(cell)
+    }
+    Foot { mode, bank, preset_bank: r.bank, cells }
+}
+
+/// Everything the board's screen shows. `rigs` holds the resolved presets that `roots` lists, for the signal path.
+pub fn Rig.snapshot(r: Rig, b: Board, mut rigs: pyjson.Json, roots: Vec<u64>, d: Desk) -> Snapshot fails { pedal.BadBands } {
+    let at = bank_at(b, r.bank)
+    let bank = b.banks[at].clone()
+    let switches = r.cells(b)
+    let facts: Vec<str> = []
+    if bank.scenes {
+        let key = key_name(bank.scale_note, bank.scale)
+        if key != "" { facts.push("Key $key") }
+        if bank.tempo != "" { facts.push("${bank.tempo} BPM") }
+    }
+    let playing = ""
+    let by_scene = bank.scenes && r.scene != "" && r.synced
+    for s in bank.switches {
+        if if by_scene { s.key == r.scene } else { r.song_sw == .Some(s.sw) } { playing = s.label.clone() }
+    }
+    let banks: Vec<BankCard> = []
+    let up: Option<u64> = .None
+    let down: Option<u64> = .None
+    for i in 0..b.banks.len() {
+        let n = b.banks[i].number
+        banks.push(card(b, i, r.bank))
+        if n > r.bank && n < (up ?? 1000) { up = .Some(n) }
+        if n < r.bank && (down.is_none() || n > (down ?? 0)) { down = .Some(n) }
+    }
+    banks.sort_by { x, y => applogic.num.by_value(x.number.to_f64(), y.number.to_f64()) }
+    let pc = r.playing_pc()
+    let reference = ""
+    if r.synced && pc is .Some(p) && preset_at(b, p) is .Some(i) { reference = applogic.text.short(b.presets[i].reference, 90) }
+    let (exp_a, exp_b) = r.treadles()
+    Snapshot {
+        foot: r.foot(switches, d), bank: card(b, at, r.bank), facts, playing, synced: r.synced, switches, exp_a, exp_b, tuning: r.tuning,
+        chain: r.chain(b, mut rigs, roots, d)?, cover: if r.synced { cover_at(b, pc) } else { "" }, reference, presses: r.presses,
+        last_sw: r.last_sw ?? 0, last: "${r.last}${if d.on_screen { " · on screen" } else { "" }}", up, down, banks,
+    }
+}

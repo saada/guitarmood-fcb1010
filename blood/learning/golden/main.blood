@@ -1,0 +1,361 @@
+/// Runs the golden cases (blood/golden/learning/make*.py) through the port, prints every mismatch and counts them.
+/// Every number must be equal, floats too.
+///
+///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json golden/learning/bridges.json golden/learning/doctor.json golden/learning/notes_screen.json golden/learning/player.json SCRATCH
+///
+/// SCRATCH is a folder it may write in and empty.
+namespace learning.golden
+
+@derive(std.Json)
+struct NoteIn { id: str, t: f64, midi: Option<i64> = .None, di: Option<i64> = .None, string: i64 = 0, fret: Option<i64> = .None }
+
+/// Either kind of event, as the Python gives it.
+@derive(std.Json, Eq)
+struct EventOut {
+    kind: str
+    id: str = ""
+    t: f64
+    string: i64 = 0
+    fret: i64 = 0
+    midi: Option<f64> = .None
+    verdict: str = ""
+    dt_ms: Option<f64> = .None
+    cents: Option<f64> = .None
+    played_midi: Option<i64> = .None
+    at: f64
+    pluck_at: Option<f64> = .None
+    pitch_judged: bool = false
+    string_guess: u64 = 0
+    level_db: Option<f64> = .None
+}
+
+@derive(std.Json)
+struct Step {
+    op: str
+    song_t: f64 = 0.0
+    at: f64 = 0.0
+    midi: Option<f64> = .None
+    pluck: Option<f64> = .None
+    level_db: Option<f64> = .None
+    waiting: Option<u64> = .None
+    wait_from: Option<f64> = .None
+    events: Vec<EventOut>
+    next: Option<u64>
+}
+
+@derive(std.Json, Eq)
+struct StatsOut {
+    hit: u64
+    early: u64
+    late: u64
+    wrong: u64
+    miss: u64
+    streak: u64
+    best_streak: u64
+    notes: u64
+    judged: u64
+    accuracy_pct: f64
+    score: f64
+    mean_ms: Option<f64>
+    extra: i64
+}
+
+@derive(std.Json)
+struct JudgeCase {
+    tab: Vec<NoteIn>
+    lo: f64
+    hi: f64
+    wait: bool
+    shift: i64
+    judge_pitch: bool
+    tuning: Vec<i64>
+    steps: Vec<Step>
+    stats: StatsOut
+    complete: bool
+}
+
+@derive(std.Json)
+struct OnsetIn { t: f64, midi: Option<f64> }
+
+@derive(std.Json)
+struct LatencyAt { latency: f64, fit: f64, centre: f64 }
+
+@derive(std.Json)
+struct LatencyCase { tab: Vec<NoteIn>, shift: i64, onsets: Vec<OnsetIn>, at: Vec<LatencyAt> }
+
+@derive(std.Json)
+struct ClockStep {
+    op: str
+    at: f64
+    x: Option<f64>
+    new: Option<bool>
+    ask: f64
+    position: Option<f64>
+    stretch: Option<u64>
+    arrival: f64
+    index: i64
+    time: f64
+}
+
+@derive(std.Json)
+struct ClockCase { speed: f64, keep: u64, steps: Vec<ClockStep> }
+
+@derive(std.Json)
+struct TabIn { t: f64, midi: Option<i64> }
+
+@derive(std.Json)
+struct CountsOut { hit: u64, early: u64, late: u64, wrong: u64, missed: u64 }
+
+@derive(std.Json)
+struct BarOut { bar: i64, notes: u64, bad: u64, missed: u64, early: u64, late: u64, wrong: u64, share: f64 }
+
+@derive(std.Json)
+struct MarksCase {
+    record: learning.pass_marks.Record
+    tab: Vec<TabIn>
+    marks: Vec<str>
+    tab_marks: Vec<str>
+    bars: Vec<BarOut>
+    feedback: Vec<str>
+    feedback_no_tab: Vec<str>
+    counts: CountsOut
+    right: Option<f64>
+    abs_ms: Option<f64>
+}
+
+@derive(std.Json)
+struct SkippedOut { pass: str, why: str }
+
+@derive(std.Json)
+struct BarSpotOut { bar: i64, notes: u64, passes: u64, ready: bool, miss: f64, abs_ms: Option<f64>, wrong: Option<f64>, trouble: f64 }
+
+@derive(std.Json)
+struct NoteSpotOut {
+    t: f64
+    bar: Option<i64>
+    passes: u64
+    beat: Option<f64>
+    miss: f64
+    trouble: f64
+    abs_ms: Option<f64>
+    wrong: Option<f64>
+}
+
+@derive(std.Json)
+struct DrillOut { first: i64, last: i64, speed: f64, clean_at: Option<f64>, played_at: Option<f64> }
+
+@derive(std.Json)
+struct SpotsCase {
+    records: Vec<learning.pass_marks.Record>
+    starts: Vec<f64>
+    end: Option<f64>
+    beats: Vec<f64>
+    passes: u64
+    skipped: Vec<SkippedOut>
+    bars: Vec<BarSpotOut>
+    notes: Vec<NoteSpotOut>
+    top: Vec<i64>
+    levels: Vec<u64>
+    drill: Option<DrillOut>
+    marked: Vec<f64>
+}
+
+@derive(std.Json)
+struct RoundCase { x: f64, to: Vec<f64>, int: i64, fixed: str }
+
+@derive(std.Json)
+struct Golden {
+    judge: Vec<JudgeCase>
+    latency: Vec<LatencyCase>
+    clocks: Vec<ClockCase>
+    marks: Vec<MarksCase>
+    spots: Vec<SpotsCase>
+    rounds: Vec<RoundCase>
+}
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if !same {
+        t.wrong += 1
+        std.sys.Stdio.write_out("MISMATCH $what\n")?
+    }
+}
+
+priv fn tab_of(tab: Vec<NoteIn>) -> Vec<learning.live_judge.Note> {
+    let out: Vec<learning.live_judge.Note> = []
+    for n in tab {
+        out.push(learning.live_judge.Note { id: n.id.clone(), t: n.t, midi: n.midi, di: n.di, string: n.string, fret: n.fret })
+    }
+    out
+}
+
+priv fn event_out(e: learning.live_judge.Event) -> EventOut {
+    match e {
+        .NoteJudged(n) => EventOut {
+            kind: "noteJudged", id: n.id.clone(), t: n.t, string: n.string, fret: n.fret
+            midi: n.midi.map({ move m => m.to_f64() }), verdict: n.verdict.name(), dt_ms: n.dt_ms, cents: n.cents
+            played_midi: n.played_midi, at: n.at, pluck_at: n.pluck_at, pitch_judged: n.pitch_judged
+        },
+        .Heard(h) => EventOut { kind: "heard", t: h.t, midi: h.midi, string_guess: h.string_guess, level_db: h.level_db, at: h.at },
+    }
+}
+
+priv fn run_judge(c: JudgeCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let options = learning.live_judge.Options { wait: c.wait, shift: c.shift, judge_pitch: c.judge_pitch, tuning: c.tuning.clone() }
+    let j = learning.live_judge.Judge.new(tab_of(c.tab), c.lo, c.hi, move options)
+    for i in 0..c.steps.len() {
+        let s = c.steps[i]
+        let events: Vec<learning.live_judge.Event> = []
+        if s.op == "advance" {
+            events = j.advance(s.song_t, s.at)
+        } else if s.op == "finish" {
+            events = j.finish(s.at)
+        } else if s.op == "wait" {
+            j.waiting = s.waiting
+            j.wait_from = s.wait_from
+        } else {
+            events = j.onset(learning.live_judge.Onset { song_t: s.song_t, midi: s.midi, at: s.at, level_db: s.level_db, pluck: s.pluck })
+        }
+        let got: Vec<EventOut> = []
+        for e in events { got.push(event_out(e)) }
+        check(mut t, got == s.events, "$name step $i (${s.op}): events")?
+        // the maker asks from the step's song time on every other step
+        let from: Option<f64> = if i % 2 == 1 && (s.op == "advance" || s.op == "onset") { .Some(s.song_t) } else { .None }
+        check(mut t, j.next_attack(from) == s.next, "$name step $i: next attack")?
+    }
+    let g = j.stats()
+    let w = c.stats
+    let counts = g.counts.hit == w.hit && g.counts.early == w.early && g.counts.late == w.late && g.counts.wrong == w.wrong && g.counts.miss == w.miss
+    check(mut t, counts && g.streak == w.streak && g.best_streak == w.best_streak, "$name: counts")?
+    check(mut t, g.notes == w.notes && g.judged == w.judged && g.extra == w.extra, "$name: totals")?
+    check(mut t, g.accuracy_pct == w.accuracy_pct && g.score == w.score && g.mean_ms == w.mean_ms, "$name: score ${g.score}, not ${w.score}")?
+    check(mut t, j.complete() == c.complete, "$name: complete")?
+}
+
+priv fn run_latency(c: LatencyCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let tab = tab_of(c.tab)
+    let onsets: Vec<learning.live_judge.Onset> = []
+    for o in c.onsets { onsets.push(learning.live_judge.Onset { song_t: o.t, midi: o.midi, at: 0.0 }) }
+    for a in c.at {
+        let fit = learning.live_judge.latency_fit(tab, onsets, a.latency, c.shift)
+        let centre = learning.live_judge.centre(tab, onsets, a.latency, c.shift)
+        check(mut t, fit == a.fit, "$name at ${a.latency}: fit $fit, not ${a.fit}")?
+        check(mut t, centre == a.centre, "$name at ${a.latency}: centre $centre, not ${a.centre}")?
+    }
+}
+
+priv fn run_clocks(c: ClockCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let song = learning.live_judge.SongClock.new(c.speed, c.keep)
+    let samples = learning.live_judge.SampleClock.new(48000.0, 2.0)
+    for i in 0..c.steps.len() {
+        let s = c.steps[i]
+        let new: Option<bool> = .None
+        if s.op == "speed" {
+            song.set_speed(s.x ?? 0.0, s.at)
+        } else if s.op == "pause" {
+            song.pause(s.x ?? 0.0, s.at)
+        } else if s.op == "resume" {
+            song.resume(s.at)
+        } else {
+            new = .Some(song.poll(s.at, s.x))
+        }
+        samples.add(s.arrival, s.index)
+        check(mut t, new == s.new, "$name step $i (${s.op}): new stretch")?
+        check(mut t, song.position(s.ask) == s.position, "$name step $i (${s.op}): position")?
+        if s.stretch is .Some(k) { check(mut t, song.stretch_of(s.ask) == k, "$name step $i: stretch")? }
+        check(mut t, samples.time_of(s.index - 500) == .Some(s.time), "$name step $i: sample time")?
+    }
+}
+
+priv fn run_marks(c: MarksCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let tab: Vec<learning.pass_marks.TabNote> = []
+    for x in c.tab { tab.push(learning.pass_marks.TabNote { t: x.t, midi: x.midi }) }
+    let marks: Vec<str> = []
+    for m in learning.pass_marks.marks(c.record) { marks.push(m.name()) }
+    check(mut t, marks == c.marks, "$name: marks")?
+    let on_tab: Vec<str> = []
+    for m in learning.pass_marks.tab_marks(tab, c.record) { on_tab.push(if m is .Some(x) { x.name() } else { "" }) }
+    check(mut t, on_tab == c.tab_marks, "$name: tab marks")?
+    let bars = learning.pass_marks.bars(c.record)
+    check(mut t, bars.len() == c.bars.len(), "$name: number of bars")?
+    for i in 0..std.num.min(bars.len(), c.bars.len()) {
+        let g = bars[i]
+        let w = c.bars[i]
+        let n = g.counts
+        let same = n.missed == w.missed && n.early == w.early && n.late == w.late && n.wrong == w.wrong
+        check(mut t, same && g.bar == w.bar && n.total() == w.notes && n.bad() == w.bad && g.share == w.share, "$name: bar ${w.bar}")?
+    }
+    check(mut t, learning.pass_marks.feedback(c.record, tab) == c.feedback, "$name: feedback")?
+    check(mut t, learning.pass_marks.feedback(c.record, []) == c.feedback_no_tab, "$name: feedback with no tab")?
+    let s = learning.pass_marks.summary(c.record)
+    let n = s.counts
+    let w = c.counts
+    check(mut t, n.hit == w.hit && n.early == w.early && n.late == w.late && n.wrong == w.wrong && n.missed == w.missed, "$name: counts")?
+    check(mut t, s.right == c.right && s.abs_ms == c.abs_ms, "$name: summary")?
+}
+
+priv fn run_spots(c: SpotsCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let now = learning.weak_spots.Bars { starts: c.starts.clone(), end: c.end, beats: c.beats.clone() }
+    let got = learning.weak_spots.aggregate(c.records, now, learning.weak_spots.Folding {})
+    check(mut t, got.passes == c.passes && got.skipped.len() == c.skipped.len(), "$name: passes used")?
+    for i in 0..std.num.min(got.skipped.len(), c.skipped.len()) {
+        check(mut t, got.skipped[i].pass == c.skipped[i].pass && got.skipped[i].why == c.skipped[i].why, "$name: skipped pass $i")?
+    }
+    check(mut t, got.notes.len() == c.notes.len() && got.bars.len() == c.bars.len(), "$name: number of notes and bars")?
+    for i in 0..std.num.min(got.notes.len(), c.notes.len()) {
+        let g = got.notes[i]
+        let w = c.notes[i]
+        check(mut t, g.t == w.t && g.bar == w.bar && g.beat == w.beat && g.passes == w.passes, "$name: note $i's place")?
+        check(mut t, g.miss == w.miss && g.trouble == w.trouble && g.abs_ms == w.abs_ms && g.wrong == w.wrong, "$name: note $i's trouble")?
+    }
+    let levels: Vec<u64> = []
+    for b in got.bars { levels.push(learning.weak_spots.level(b.miss)) }
+    check(mut t, levels == c.levels, "$name: levels")?
+    for i in 0..std.num.min(got.bars.len(), c.bars.len()) {
+        let g = got.bars[i]
+        let w = c.bars[i]
+        check(mut t, g.bar == w.bar && g.notes == w.notes && g.passes == w.passes && g.ready == w.ready, "$name: bar ${w.bar}'s passes")?
+        check(mut t, g.miss == w.miss && g.trouble == w.trouble && g.abs_ms == w.abs_ms && g.wrong == w.wrong, "$name: bar ${w.bar}'s trouble")?
+    }
+    let top: Vec<i64> = []
+    for b in learning.weak_spots.ranked(got.bars, 3) { top.push(b.bar) }
+    check(mut t, top == c.top, "$name: worst bars")?
+    let marked: Vec<f64> = []
+    for n in learning.weak_spots.marked(got.notes) { marked.push(n.t) }
+    check(mut t, marked == c.marked, "$name: marked notes")?
+    let drill = learning.weak_spots.drill(c.records, got.bars, now)
+    let same = if drill is .Some(g) && c.drill is .Some(w) {
+        g.first == w.first && g.last == w.last && g.speed == w.speed && g.clean_at == w.clean_at && g.played_at == w.played_at
+    } else { drill.is_none() && c.drill.is_none() }
+    check(mut t, same, "$name: drill")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
+    let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    let scratch = std.os.args()[11].clone()
+    for r in golden.rounds {
+        for d in 0..r.to.len() { check(mut t, learning.num.round_to(r.x, d) == r.to[d], "round ${r.x} to $d")? }
+        check(mut t, learning.num.round_int(r.x) == r.int && learning.num.fixed(r.x, 1) == r.fixed, "round ${r.x}")?
+    }
+    for i in 0..golden.judge.len() { run_judge(golden.judge[i], "judge $i", mut t)? }
+    for i in 0..golden.latency.len() { run_latency(golden.latency[i], "latency $i", mut t)? }
+    for i in 0..golden.clocks.len() { run_clocks(golden.clocks[i], "clocks $i", mut t)? }
+    for i in 0..golden.marks.len() { run_marks(golden.marks[i], "marks $i", mut t)? }
+    for i in 0..golden.spots.len() { run_spots(golden.spots[i], "spots $i", mut t)? }
+    run_progress_file(std.sys.Fs.read_text(std.os.args()[1])?, mut t)?
+    run_plan_file(std.sys.Fs.read_text(std.os.args()[2])?, mut t)?
+    run_files_file(std.sys.Fs.read_text(std.os.args()[3])?, scratch, mut t)?
+    run_today_file(std.sys.Fs.read_text(std.os.args()[4])?, scratch, mut t)?
+    run_bridges_file(std.sys.Fs.read_text(std.os.args()[6])?, scratch, mut t)?
+    run_doctor_file(std.sys.Fs.read_text(std.os.args()[7])?, mut t)?
+    run_notes_file(std.sys.Fs.read_text(std.os.args()[8])?, mut t)?
+    run_player_file(std.sys.Fs.read_text(std.os.args()[9])?, mut t)?
+    run_drawn_file(std.sys.Fs.read_text(std.os.args()[10])?, mut t)?
+    run_screens_file(std.sys.Fs.read_text(std.os.args()[5])?, scratch, mut t)?
+    run_screens_file(std.sys.Fs.read_text(std.os.args()[12])?, scratch, mut t)?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,360 @@
+/// NOTES: a Section's part as a tab like Guitar Pro's, its corrections, and a tab file's import. `learning.notes_screen` decides
+/// everything; this draws it and turns clicks and keys into its messages. What it asks for waits in `asks` for the app.
+namespace screens.songs
+
+/// What the tab is and how it's tuned, in words the app has ready.
+pub struct About {
+    file: str = "", track: str = ""
+    error_ms: Option<f64> = .None, found: Option<f64> = .None
+    tuning: str = "E standard"
+    /// The record's tuning isn't the owner's, and which way it's shown.
+    differs: bool = false, mode: str = "recorded"
+    /// How far the record is from the owner's tuning, and what the Section has saved of it, in semitones: a note, never a command.
+    shift: i64 = 0, pitch: i64 = 0
+}
+
+pub enum Ask {
+    Do { e: learning.notes_screen.Effect }
+    /// Send `NotesMsg.Settle` in 0.7 s.
+    SettleSoon
+    /// Take back the last correction (HISTORY's).
+    Undo
+    /// Open the rig's own pitch shift. Nothing here moves it (experiments D124).
+    Pitch
+}
+
+pub struct Notes {
+    s: learning.notes_screen.State
+    about: About = About {}
+    /// What to draw, from `show`: the sheet, and its bars and string names beside it, read on every frame.
+    sheet: Option<learning.drawn.Sheet> = .None
+    bars: Vec<tabs.DrawnBar> = []
+    names: Vec<str> = []
+    zoom: f64 = 1.0
+    /// The note being corrected, or where a new one would go.
+    picked: str = ""
+    spot: Option<(f64, i64)> = .None
+    typed: str = ""
+    more: bool = false
+    /// The box for a pasted path is open, and what's in it.
+    adding: bool = false, path: str = ""
+    closed: bool = false
+    asks: Vec<Ask> = []
+}
+
+pub enum NotesMsg {
+    Do { m: learning.notes_screen.Msg }
+    Back, Fewer, More, Details, PickFile, Undo
+    Path { s: str }, Take
+    Pick { id: str }
+    Spot { t: f64, string: i64 }
+    Digit { n: i64 }
+    Settle
+    Step { by: i64 }
+    Pitch { by: i64 }, String { by: i64 }
+    Tech, Delete, Hear, Check
+    /// The rig's pitch shift, elsewhere.
+    Rig
+}
+
+priv const TECHS: [str; 11] = ["", "h", "p", "b", "b½", "b1½", "r", "/", "\\", "~", "pm"]
+pub const TUNINGS: [str; 8] = ["E standard", "Eb standard", "D standard", "C# standard", "C standard", "B standard (7)", "Drop D", "Drop C"]
+
+/// The app worked out what to draw, after `Effect.Load`.
+pub fn Notes.show(mut s: Notes, move sheet: learning.drawn.Sheet) {
+    s.bars = sheet.bars.clone()
+    s.names = sheet.labels.clone()
+    s.sheet = .Some(move sheet)
+}
+
+/// Nothing to draw: the song has no notes yet.
+pub fn Notes.clear(mut s: Notes) {
+    s.bars = []
+    s.names = []
+    s.sheet = .None
+}
+
+pub fn Notes.update(mut s: Notes, move m: NotesMsg) {
+    match move m {
+        .Do { m } => s.send(m),
+        .Back => if s.adding { s.adding = false } else if s.editing() { s.unpick() } else {
+            s.closed = true
+            s.send(.Close)
+        },
+        .Fewer => s.zoom = drawing.clamp(s.zoom * drawing.ZOOM_STEP, drawing.ZOOM_MIN, drawing.ZOOM_MAX),
+        .More => s.zoom = drawing.clamp(s.zoom / drawing.ZOOM_STEP, drawing.ZOOM_MIN, drawing.ZOOM_MAX),
+        .Details => s.more = !s.more,
+        .PickFile => {
+            s.unpick()
+            s.adding = !s.adding
+        }
+        .Path { s: x } => { s.path = x.clone() }
+        .Take => {
+            for p in kit.paths(s.path) { s.send(.File { url: p.clone() }) }
+            s.path = ""
+            s.adding = false
+        }
+        .Undo => s.asks.push(.Undo),
+        .Rig => s.asks.push(.Pitch),
+        .Pick { id } => {
+            let again = s.picked == id
+            s.unpick()
+            if !again { s.picked = id.clone() }
+        },
+        .Spot { t, string } => {
+            s.unpick()
+            s.spot = .Some((t, string))
+        },
+        .Digit { n } => s.digit(n),
+        .Settle => s.typed = "",
+        .Step { by } => s.step(by),
+        .Pitch { by } => s.send(.MovePitch { id: s.picked.clone(), by }),
+        .String { by } => s.send(.MoveString { id: s.picked.clone(), by }),
+        .Tech => {
+            let .Some(n) = s.note() else { return }
+            let k: u64 = 0
+            for i in 0..TECHS.len() { if TECHS[i] == n.tech { k = i } }
+            s.send(.SetTech { id: n.id.clone(), tech: TECHS[(k + 1) % TECHS.len()].clone() })
+        },
+        .Delete => {
+            let id = s.picked.clone()
+            s.step(1)
+            if s.picked == id { s.unpick() }
+            s.send(.Delete(id))
+        },
+        .Hear => if s.bar_here() is .Some(b) { s.send(.Listen(b)) },
+        .Check => if s.bar_here() is .Some(b) { s.send(.ToggleVerified(b)) },
+    }
+}
+
+pub fn Notes.editing(s: Notes) -> bool { s.picked != "" || s.spot.is_some() }
+priv fn Notes.unpick(mut s: Notes) {
+    s.picked = ""
+    s.spot = .None
+    s.typed = ""
+}
+priv fn Notes.send(mut s: Notes, m: learning.notes_screen.Msg) {
+    for e in learning.notes_screen.on(mut s.s, m) { s.asks.push(.Do { e: e.clone() }) }
+    // a note just added is the one picked, so a second digit makes its fret two digits long
+    if s.spot.is_some() && s.s.added != "" {
+        s.picked = s.s.added.clone()
+        s.spot = .None
+    }
+}
+pub fn Notes.list(s: Notes) -> Vec<tabs.TabNote> { if s.s.view is .Some(v) { v.notes.clone() ?? [] } else { [] } }
+priv fn Notes.note(s: Notes) -> Option<tabs.TabNote> {
+    for n in s.list() { if n.id == s.picked { return .Some(n.clone()) } }
+    .None
+}
+/// A fret, one or two digits typed quickly.
+priv fn Notes.digit(mut s: Notes, n: i64) {
+    let typed = "${s.typed}$n"
+    let f = if s.typed == "" { n } else { 10 * (std.num.parse_i64(s.typed) catch { _ => 0 }) + n }
+    if f <= tabs.FRETS {
+        s.typed = if typed.len() >= 2 || f > 2 { "" } else { typed }
+        if s.spot is .Some(p) {
+            s.send(.Add { t: p.0, string: p.1, fret: f })
+        } else if s.note() is .Some(x) && x.string > 0 { s.send(.SetNote { id: x.id.clone(), string: x.string, fret: f }) }
+    }
+    s.asks.push(.SettleSoon)
+}
+priv fn Notes.step(mut s: Notes, by: i64) {
+    let all = s.list()
+    let k: i64 = -1
+    for i in 0..all.len() { if all[i].id == s.picked { k = i.to_i64() } }
+    if k < 0 { return }
+    let j = k + by
+    while j >= 0 && j < all.len().to_i64() && all[j.to_u64()].string <= 0 { j += by }
+    if j >= 0 && j < all.len().to_i64() {
+        s.picked = all[j.to_u64()].id.clone()
+        s.typed = ""
+    }
+}
+/// Practice's bar with the picked note or place in it.
+priv fn Notes.bar_here(s: Notes) -> Option<i64> {
+    let t = if s.spot is .Some(p) { p.0 } else if s.note() is .Some(n) { n.t } else { return .None }
+    let out: Option<i64> = .None
+    if s.s.view is .Some(v) { for i in 0..v.bars.len() { if v.bars[i] <= t + 0.001 { out = .Some(i.to_i64()) } } }
+    out
+}
+/// The drawn bar that's playing.
+pub fn Notes.playing(s: Notes) -> Option<u64> {
+    for i in 0..s.bars.len() { if s.s.position >= s.bars[i].t0 - 0.001 && s.s.position < s.bars[i].t1 { return .Some(i) } }
+    .None
+}
+
+priv fn signed(n: i64) -> str { if n > 0 { "+$n" } else if n < 0 { "−${-n}" } else { "0" } }
+
+/// The one line at the bottom: the picked note and its keys, else what just happened.
+pub fn Notes.words(s: Notes, real: bool, narrow: bool) -> str {
+    let keys = if narrow { "Type a fret, ↑↓ pitch, Shift+↑↓ string, T technique, Del, L listen, V check, Esc" } else { "Type a fret, ↑↓ a semitone, Shift+↑↓ another string, ←→ next note, T technique, Del deletes, L listens, V checks the bar, Ctrl+Z undoes, Esc ends" }
+    if s.spot is .Some(p) { return "New note on the ${s.name(p.1)} string: type its fret, or Esc" }
+    if s.note() is .Some(n) { return "${s.name(n.string)} string, fret ${n.fret}${if n.tech == "" { "" } else { " ${n.tech}" }}. $keys" }
+    if s.s.message != "" { s.s.message.clone() } else if s.s.importing { "Reading the tab…" } else { if real { "Pick a note to correct it, or an empty place on a string to add one." } else { "Import a Guitar Pro or MusicXML file for the real tab. Pick a note to correct it." } }
+}
+pub fn Notes.first(s: Notes) -> i64 { if s.s.view is .Some(v) { v.first } else { 1 } }
+priv fn Notes.name(s: Notes, string: i64) -> str {
+    let k = string - s.first()
+    if k >= 0 && k < s.names.len().to_i64() { s.names[k.to_u64()].clone() } else { "?" }
+}
+
+priv fn tell(m: learning.notes_screen.Msg) -> NotesMsg { .Do { m: m.clone() } }
+priv fn choice(mut to: Vec<kit.Choice<NotesMsg>>, label: str, look: kit.Btn, m: NotesMsg) { to.push(kit.Choice { label: label.clone(), look: look, msg: m.clone() }) }
+
+pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let real = if s.s.view is .Some(x) { x.from_tab } else { false }
+    let live = s.playing().is_some()
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.page(mut v, t, "Tab", if s.s.view is .Some(x) { x.name.clone() } else { "" }, .Back, { mut v =>
+            keys(s, mut v)
+            if s.adding { kit.file_box(mut v, t, "file", "Paste the path of a tab: Guitar Pro 3 to 8, or MusicXML", s.path, "Read it", w, { move x => .Path { s: move x } }, .Take) }
+            s.tools(t, w, real, mut v)
+            if !live { s.source(t, w, real, mut v) }
+            if s.bars.is_empty() {
+                kit.panel(mut v, t, "none", "", .None) { mut v =>
+                    kit.say(mut v, t, "words", if s.s.status != "" { s.s.status.clone() } else if s.s.importing { "Reading the tab…" } else { "No notes here" }, .Body, t.c.light)
+                }
+            } else {
+                s.tab(t, w, mut v)
+                s.pass(t, mut v)
+            }
+        }, { mut v =>
+            // how the tab lies on the record is said once, in the box over it
+            let told = !s.editing() && real && off(s.about) && s.s.message.starts_with("Tab: ") && s.s.message.contains("aligned")
+            kit.say(mut v, t, "words", if told { "Pick a note to correct it, or an empty place on a string to add one." } else { s.words(real, kit.narrow(t)) }, .Label, if s.editing() { t.c.bright } else { t.c.light })
+            let all: Vec<kit.Choice<NotesMsg>> = []
+            choice(mut all, if real { "Another tab…" } else { "Import a tab…" }, kit.Btn { primary: !real, on: s.adding }, .PickFile)
+            if real { choice(mut all, "Use the guess", kit.Btn {}, tell(.RemoveTab)) }
+            kit.buttons(mut v, t, "foot", all, w)
+        })
+        if s.s.picker is .Some(p) { s.tracks(t, p, mut v) }
+    }
+}
+
+/// The keys that correct the picked note, and the zoom's.
+priv fn keys(s: Notes, mut v: ui.View<NotesMsg>) {
+    v.key(.Char { ch: 45 }, ui.Mods { cmd: true }, .More)
+    v.key(.Char { ch: 61 }, ui.Mods { cmd: true }, .Fewer)
+    v.key(.Char { ch: 122 }, ui.Mods { cmd: true }, .Undo)
+    if !s.editing() { return }
+    for n in 0u32..10 { v.key(.Char { ch: 48 + n }, ui.Mods {}, .Digit { n: n.to_i64() }) }
+    if s.picked == "" { return }
+    v.key(.Up, ui.Mods {}, .Pitch { by: 1 })
+    v.key(.Down, ui.Mods {}, .Pitch { by: -1 })
+    v.key(.Up, ui.Mods { shift: true }, .String { by: -1 })
+    v.key(.Down, ui.Mods { shift: true }, .String { by: 1 })
+    v.key(.Left, ui.Mods {}, .Step { by: -1 })
+    v.key(.Right, ui.Mods {}, .Step { by: 1 })
+    v.key(.Delete, ui.Mods {}, .Delete)
+    v.key(.Backspace, ui.Mods {}, .Delete)
+    v.key(.Char { ch: 116 }, ui.Mods {}, .Tech)
+    v.key(.Char { ch: 108 }, ui.Mods {}, .Hear)
+    v.key(.Char { ch: 118 }, ui.Mods {}, .Check)
+}
+
+/// What the tab is, how far the checking is and the loop, in a line; then what's shown, the bar to hear and check, and how many bars fit.
+priv fn Notes.tools(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.View<NotesMsg>) {
+    let .Some(x) = s.s.view.clone() else { return }
+    let a = s.about
+    let done: u64 = 0
+    for ok in x.verified { if ok { done += 1 } }
+    let facts: Vec<str> = [if real { "In ${a.tuning}" } else { "Guessed, in ${a.tuning}" }]
+    if !x.bars.is_empty() { facts.push(if done == x.bars.len() { "every bar checked" } else { "$done of ${x.bars.len()} bars checked" }) }
+    if x.loop_bars is .Some(l) { facts.push(if l.first == l.last { "looping bar ${s.number(l.first)}" } else { "looping bars ${s.number(l.first)} to ${s.number(l.last)}" }) }
+    if a.differs && a.shift != 0 { facts.push(drawing.record_words(a.shift).replace("The", "the")) }
+    if s.playing().is_some() { facts.push("${drawing.round(100.0 * x.speed).to_i64()} % speed") }
+    kit.row(mut v, "facts", t.ui.gap_s) { mut v =>
+        kit.mark(mut v, t, "mark", if real { .Good } else { .Warn }, t.ui.body)
+        kit.say(mut v, t, "words", "${std.text.join(facts, ", ")}.", .Body, t.c.light)
+    }
+    let all: Vec<kit.Choice<NotesMsg>> = []
+    if s.at_bar() is .Some(k) {
+        let n = s.number(k)
+        let ok = k.to_u64() < x.verified.len() && x.verified[k.to_u64()]
+        if s.s.listening.is_some() { choice(mut all, "Stop listening", kit.Btn { on: true, tone: .Good }, tell(.StopListening)) } else { choice(mut all, "Listen to bar $n", kit.Btn {}, tell(.Listen(k))) }
+        choice(mut all, if ok { "Bar $n checked" } else { "Check bar $n" }, kit.Btn { on: ok, tone: if ok { .Good } else { .Calm } }, tell(.ToggleVerified(k)))
+    }
+    if x.loop_bars.is_some() { choice(mut all, "Loop it all", kit.Btn {}, tell(.LoopAll)) }
+    if !x.from_tab {
+        choice(mut all, "All notes", kit.Btn { on: s.s.part == "all", tone: .Info }, tell(.Part("all")))
+        choice(mut all, "Top line", kit.Btn { on: s.s.part == "top", tone: .Info }, tell(.Part("top")))
+    }
+    if a.differs {
+        choice(mut all, "As recorded", kit.Btn { on: a.mode == "recorded", tone: .Info }, tell(.Mode("recorded")))
+        choice(mut all, "My tuning", kit.Btn { on: a.mode == "mine", tone: .Info }, tell(.Mode("mine")))
+        if a.mode == "recorded" && a.shift != 0 { choice(mut all, "Pitch shift", kit.Btn {}, .Rig) }
+    }
+    choice(mut all, "Fewer bars", kit.Btn { off: s.zoom >= drawing.ZOOM_MAX }, .Fewer)
+    choice(mut all, "More bars", kit.Btn { off: s.zoom <= drawing.ZOOM_MIN }, .More)
+    choice(mut all, if real { "Details" } else { "Tuning" }, kit.Btn { on: s.more, tone: .Info }, .Details)
+    kit.buttons(mut v, t, "tools", all, w)
+}
+/// The bar Listen and Check are for: the picked note's, else the loop's first, else the first.
+priv fn Notes.at_bar(s: Notes) -> Option<i64> {
+    let .Some(x) = s.s.view else { return .None }
+    if x.bars.is_empty() { return .None }
+    if s.bar_here() is .Some(k) { return .Some(k) }
+    if x.loop_bars is .Some(l) { .Some(l.first) } else { .Some(0) }
+}
+/// A Practice bar's number on the tab.
+priv fn Notes.number(s: Notes, cb: i64) -> str {
+    for b in s.bars { if b.cb == cb { return "${b.n}" } }
+    "${cb + 1}"
+}
+
+/// So few of the tab's notes are on the record that it may be another song's, or another track.
+priv fn off(a: About) -> bool { (a.found ?? 1.0) < 0.6 }
+
+/// How a real tab lies on the record, and its place; or the record's tuning, for a guess. Shown when asked for, or when the tab fits badly.
+priv fn Notes.source(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.View<NotesMsg>) {
+    let a = s.about
+    let off = real && off(a)
+    if s.s.view.is_none() || !(s.more || off) { return }
+    kit.panel(mut v, t, "source", if real { "Where this tab is from" } else { "The record's tuning" }, if off { .Some(.Warn) } else { .None }) { mut v =>
+        let all: Vec<kit.Choice<NotesMsg>> = []
+        if real {
+            let lies = if a.error_ms is .Some(e) { "On the record ±${drawing.round(e).to_i64()} ms, with ${drawing.round(100.0 * (a.found ?? 0.0)).to_i64()} % of its notes heard." } else { "Not laid on the record yet." }
+            kit.say(mut v, t, "file", "${a.file}, ${a.track}", .Body, t.c.light)
+            kit.say(mut v, t, "lies", if off { "Only ${drawing.round(100.0 * (a.found ?? 0.0)).to_i64()} % of these notes were heard on the record. Is it the right track?" } else { lies }, .Body, if off { t.c.yellow } else { t.c.light })
+            choice(mut all, "10 ms earlier", kit.Btn {}, tell(.Nudge(-10)))
+            choice(mut all, "10 ms later", kit.Btn {}, tell(.Nudge(10)))
+        } else { for name in TUNINGS { choice(mut all, name, kit.Btn { on: a.tuning == name, tone: .Info }, tell(.Tuning(name.clone()))) } }
+        kit.buttons(mut v, t, "all", all, w - 2.0 * t.ui.gap_l)
+    }
+}
+
+/// The last pass in words, under the tab, with what the marks' letters mean.
+priv fn Notes.pass(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
+    let .Some(x) = s.sheet else { return }
+    let .Some(p) = x.pass else { return }
+    let n = p.summary.counts
+    let score = if p.score is .Some(k) { ": ${drawing.round(k).to_i64()} %" } else { "" }
+    kit.panel(mut v, t, "pass", "The last pass${if p.when == "" { "" } else { " at ${p.when}" }}$score", .None) { mut v =>
+        kit.say(mut v, t, "counts", "${n.hit} right, ${n.early} early (E), ${n.late} late (L), ${n.wrong} wrong (W), ${n.missed} missed (M). Dots under a number are the passes before. A pass hears a chord as one stroke, not string by string, so a chord has one mark, on its left.", .Label, t.c.light)
+        for i in 0..p.lines.len() { kit.say(mut v, t, "line$i", p.lines[i], .Body, t.c.bright) }
+    }
+}
+
+/// Which track of a dropped file is the part.
+priv fn Notes.tracks(s: Notes, t: drawing.Theme, p: learning.notes_screen.Picker, mut v: ui.View<NotesMsg>) {
+    kit.dialog(mut v, t, "tracks", "Which track of “${p.title}” is the part?", 560.0, tell(.CancelImport)) { mut v =>
+        let shown: Vec<learning.notes_screen.Track> = []
+        for x in p.tracks { if x.notes > 0 { shown.push(x.clone()) } }
+        let row = t.ui.body * kit.LINE + 2.0 * t.ui.gap_s + 4.0
+        let high = std.f64.min(t.ui.h * 0.5, shown.len().to_f64() * (row + t.ui.gap_s))
+        v.scroll("list", ui.Box { w: .Fill, h: kit.pt(high), gap: t.ui.gap_s.to_f32() }) { mut v =>
+            for i in 0..shown.len() {
+                let x = shown[i]
+                kit.item(mut v, t, "track", i, x.index == p.pick) { mut v =>
+                    v.on_click(tell(.PickTrack(x.index)))
+                    kit.say(mut v, t, "name", if x.name == "" { "Track ${x.index + 1}" } else { x.name.clone() }, .Body, t.c.bright, true)
+                    if x.index == p.pick { kit.word(mut v, t, "best", "Best guess", .Label, t.c.accent, true) }
+                    kit.word(mut v, t, "notes", "${x.notes} notes", .Label, t.c.light)
+                }
+            }
+        }
+        v.row("answers", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => kit.button(mut v, t, "cancel", "Cancel", kit.Btn {}, tell(.CancelImport)) }
+    }
+}

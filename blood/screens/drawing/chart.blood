@@ -1,0 +1,30 @@
+/// ProgressChart.qml's numbers: where each day stands, which days are named, and a round number for the top.
+namespace drawing
+
+/// A round number at or above `v`.
+pub fn nice_top(v: f64) -> f64 {
+    let steps: [f64; 13] = [5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 60.0, 90.0, 120.0, 180.0, 240.0, 360.0, 480.0]
+    for s in steps { if v <= s { return s } }
+    (v / 120.0).ceil() * 120.0
+}
+
+@derive(Copy)
+pub struct Chart { left: f64, right: f64, head: f64, base: f64, slot: f64, top: f64, n: u64, every: u64 }
+
+/// `char` is a character's width, `longest` the most characters under a day, `unit` how many the unit has.
+pub fn Chart.new(w: f64, h: f64, n: u64, top: f64, char: f64, longest: u64, unit: u64, line: f64, two: bool, gap: f64) -> Chart {
+    let digits: f64 = if top >= 100.0 { 3.0 } else { 4.0 }  // "12.5" half way
+    let left = (digits + (if unit > 0 { unit.to_f64() + 1.0 } else { 0.0 })) * char + gap
+    let wide = longest.to_f64() * char
+    let right = w - max(gap, wide / 2.0 + 2.0)
+    let slot = (right - left) / max(1.0, n.to_f64())
+    Chart { left: left, right: right, head: line / 2.0 + 2.0, base: h - 8.0 - line * (if two { 2.0 } else { 1.0 }), slot: slot, top: top, n: n,
+        every: max(1.0, ((wide + gap) / slot).ceil()).to_u64() }
+}
+pub fn Chart.x(c: Chart, i: u64) -> f64 { c.left + c.slot * (i.to_f64() + 0.5) }
+pub fn Chart.y(c: Chart, v: f64) -> f64 { c.head + (c.base - c.head) * (1.0 - clamp(v / c.top, 0.0, 1.0)) }
+/// The newest day always has its name, then every so many back.
+pub fn Chart.named(c: Chart, i: u64) -> bool { (c.n - 1 - i) % c.every == 0 }
+
+/// How many columns at least `least` wide fit, up to `most`.
+pub fn columns(room: f64, least: f64, gap: f64, most: u64) -> u64 { std.num.clamp(((room + gap) / (least + gap)).floor().to_u64(), 1, most) }

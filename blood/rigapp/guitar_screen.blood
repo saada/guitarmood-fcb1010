@@ -1,0 +1,190 @@
+/// The GUITARS sheet (`app.py`'s guitar part): picking a guitar or a voice, calibrating one against the reference, and
+/// measuring its noise for the Guitar Gate. What was heard so far stays JSON, as the listeners report it.
+namespace rigapp.guitar_screen
+
+pub struct State {
+    /// What the calibration shows: its phase and numbers, or nothing.
+    pub calibration: Option<pyjson.Json> = .None
+    pub noise: Option<pyjson.Json> = .None
+    /// The guitar of the running or last calibration.
+    pub measured: str = ""
+    /// The window is closing: nothing new starts.
+    pub closing: bool = false
+    listening: bool = false
+    quiet: bool = false
+    /// The last take was analyzed.
+    analyzed: bool = false
+}
+
+pub enum Msg {
+    Select(str)
+    Voice { guitar: str, voice: str }
+    Delete(str)
+    /// The guitar's id, or empty for the active one, which `active` names.
+    Calibrate { guitar: str, active: str }
+    Finish
+    CancelCalibration
+    /// "level" or "tone", into the measured guitar or a new one with this name.
+    Keep { mode: str, name: str }
+    KeepAnswer(Option<str>)
+    MeasureNoise { guitar: str, active: str }
+    CancelNoise
+    SaveToneReference
+    /// A listener's news. `CalibrationOver` and `NoiseOver` say that it ended.
+    Calibration(pyjson.Json)
+    Noise(pyjson.Json)
+    CalibrationOver { analyzed: bool }
+    NoiseOver
+    /// The gate's answer: none when it was saved.
+    GateAnswer(Option<str>)
+}
+
+@derive(Eq)
+pub enum Effect {
+    /// Each of these three makes the guitar's match follow live, or warns why it can't.
+    Select(str)
+    Voice { guitar: str, voice: str }
+    Delete(str)
+    Listen(str)
+    StopListening
+    CancelListening
+    /// Answered with `KeepAnswer`: none when it's saved and plugged in.
+    Keep { guitar: str, mode: str, name: str }
+    ListenQuiet(str)
+    CancelQuiet
+    /// Answered with `GateAnswer`.
+    SaveGate(str)
+    SaveToneReference
+    Warn(str)
+}
+
+priv fn listening(guitar: str, target: f64, more: Vec<str>) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    j.put("phase", pyjson.Json.of_text("listening"))
+    j.put("guitar", pyjson.Json.of_text(guitar))
+    j.put("target", pyjson.Json.of_float(target))
+    j.put("level_db", pyjson.Json.of_float(-120.0))
+    for key in more { j.put(key, if key == "note" { pyjson.Json.of_text("") } else { pyjson.Json.of_float(if key == "peak_db" { -120.0 } else { 0.0 }) }) }
+    j
+}
+
+priv fn merged(old: pyjson.Json, patch: pyjson.Json) -> pyjson.Json {
+    let j = old.clone()
+    for m in patch.members() { j.put(m.key, m.value) }
+    j
+}
+
+priv fn failed(j: pyjson.Json, why: str) -> pyjson.Json {
+    let out = j.clone()
+    out.put("phase", pyjson.Json.of_text("error"))
+    out.put("detail", pyjson.Json.of_text(why))
+    out
+}
+
+priv fn summary(m: pyjson.Json) -> str fails { pedal.BadBands } {
+    let gains = pedal.Match { gain_db: m.at("gain_db").as_f64(), eq_db: [x.as_f64() for x in m.at("eq_db").items()] }
+    pedal.summary(pedal.Guitar { id: "", voice: .None, match_: .Some(gains), setting: .None, gate: .None, calibration: .None, exp_a: .None })?
+}
+
+/// A finished calibration with the words for its two matches.
+priv fn described(patch: pyjson.Json, reference: bool) -> pyjson.Json fails { pedal.BadBands } {
+    let matches = patch.at("result").at("matches")
+    let j = patch.clone()
+    j.put("summaryLevel", pyjson.Json.of_text(summary(matches.at("level"))?))
+    j.put("summaryTone", pyjson.Json.of_text(if matches.holds("tone") { summary(matches.at("tone"))? } else { "" }))
+    j.put("toneEq", if matches.holds("tone") { matches.at("tone").at("eq_db") } else { pyjson.Json.of_list([]) })
+    j.put("isReference", pyjson.Json.of_bool(reference))
+    j
+}
+
+priv fn State.has_result(s: State) -> bool { if s.calibration is .Some(c) { c.at("phase").is_text("done") } else { false } }
+
+pub fn State.on(mut s: State, m: Msg) -> Vec<Effect> fails { pedal.BadBands } {
+    match m {
+        .Select(id) => [.Select(id.clone())],
+        .Voice { guitar, voice } => [.Voice { guitar: guitar.clone(), voice: voice.clone() }],
+        .Delete(id) => [.Delete(id.clone())],
+        .Calibrate { guitar, active } => {
+            if s.closing || s.listening { return [] }
+            s.measured = if guitar.is_empty() { active.clone() } else { guitar.clone() }
+            s.calibration = .Some(listening(s.measured, 30.0, ["played", "peak_db", "note"]))
+            s.listening = true
+            s.analyzed = false
+            [.Listen(s.measured.clone())]
+        },
+        .Finish => if s.measured.is_empty() { [] } else { [.StopListening] },
+        .CancelCalibration => {
+            if s.listening { return [.CancelListening] }
+            s.calibration = .None
+            []
+        },
+        .Keep { mode, name } => {
+            if s.measured.is_empty() || !s.has_result() { return [] }
+            [.Keep { guitar: s.measured.clone(), mode: mode.clone(), name: name.trim().clone() }]
+        },
+        .KeepAnswer(why) => {
+            if why is .Some(w) { return [.Warn("saving the guitar: $w")] }
+            s.calibration = .None
+            []
+        },
+        .MeasureNoise { guitar, active } => {
+            if s.closing || s.quiet || s.listening { return [] }
+            let id = if guitar.is_empty() { active.clone() } else { guitar.clone() }
+            s.noise = .Some(listening(id, 3.0, ["elapsed"]))
+            s.quiet = true
+            [.ListenQuiet(id)]
+        },
+        .CancelNoise => {
+            if s.quiet { return [.CancelQuiet] }
+            s.noise = .None
+            []
+        },
+        .SaveToneReference => {
+            if !s.analyzed || s.measured != "jp70" { return [] }
+            if s.calibration is .Some(c) {
+                let j = c.clone()
+                j.put("toneSaved", pyjson.Json.of_bool(true))
+                s.calibration = .Some(j)
+            }
+            [.SaveToneReference]
+        },
+        .Calibration(patch) => {
+            let .Some(old) = s.calibration.clone() else { return [] }
+            if patch.at("phase").is_text("cancelled") {
+                s.calibration = .None
+                return []
+            }
+            s.calibration = .Some(merged(old, if patch.at("phase").is_text("done") { described(patch, s.measured == "jp70")? } else { patch.clone() }))
+            []
+        },
+        .Noise(patch) => {
+            let .Some(old) = s.noise.clone() else { return [] }
+            if patch.at("phase").is_text("cancelled") {
+                s.noise = .None
+                return []
+            }
+            let now = merged(old, patch)
+            let done = patch.at("phase").is_text("done")
+            let works = patch.at("result").at("ok").is_set()
+            s.noise = .Some(if done && !works { failed(now, patch.at("result").at("warning").as_text()) } else { now.clone() })
+            if done && works { [.SaveGate(now.at("guitar").as_text())] } else { [] }
+        },
+        .GateAnswer(why) => {
+            let .Some(old) = s.noise.clone() else { return [] }
+            if why is .Some(w) { s.noise = .Some(failed(old, "saving the gate: $w")) } else {
+                old.put("phase", pyjson.Json.of_text("saved"))
+                s.noise = .Some(old)
+            }
+            []
+        },
+        .CalibrationOver { analyzed } => {
+            s.listening = false
+            s.analyzed = analyzed
+            []
+        },
+        .NoiseOver => {
+            s.quiet = false
+            []
+        },
+    }
+}

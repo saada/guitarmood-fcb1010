@@ -1,0 +1,5 @@
+Package {
+    name: "presets.cli"
+    entry: "presets.cli.main"
+    deps: [Dep { name: "pyjson" }, Dep { name: "presets" }]
+}

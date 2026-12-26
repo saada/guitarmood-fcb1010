@@ -1,0 +1,168 @@
+/// PipelinePanel.qml: every song from imported to a public Short. The next thing to do is the one big card; each other song has how far it
+/// is, in ten steps, and its own next step. The board is `filming.board`'s, read by `filming.songboard`.
+namespace screens.film
+
+pub struct Songs {
+    board: filming.songboard.State
+    /// A stage picked: only its songs.
+    lane: str = ""
+}
+
+pub enum SongsMsg {
+    Do(filming.songboard.Msg)
+    Lane { key: str }
+    /// A song's next step, as `filming.pipeline.next_action` gives it.
+    Go { next: filming.py.Val }
+}
+
+pub enum SongsDo {
+    Board(filming.songboard.Do)
+    /// Steps that are another screen's: plan, practice, studio, backing, render, url.
+    Go { next: filming.py.Val }
+}
+
+pub fn Songs.on(mut s: Songs, m: SongsMsg) -> Vec<SongsDo> {
+    match m {
+        .Do(x) => filming.songboard.on(mut s.board, x).map { d => SongsDo.Board(d.clone()) },
+        .Lane { key } => {
+            s.lane = if s.lane == key { "" } else { key.clone() }
+            []
+        },
+        .Go { next } => match next.text_at("kind") {
+            "film" => filming.songboard.on(mut s.board, .Film { song: next.text_at("song") }).map { d => SongsDo.Board(d.clone()) },
+            "preview" => filming.songboard.on(mut s.board, .OpenShort { dir: next.text_at("take") }).map { d => SongsDo.Board(d.clone()) },
+            "wait" => [],
+            _ => [.Go { next: next.clone() }],
+        },
+    }
+}
+
+/// The letters on a song's cover.
+pub fn initials(title: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for w in title.split(" ") {
+        if w == "" || n == 2 { continue }
+        out = "$out${filming.py.upper(filming.py.first_chars(w, 1))}"
+        n += 1
+    }
+    out
+}
+
+/// The songs under the big card: the picked stage's, or all but the one on it.
+pub fn Songs.listed(s: Songs) -> Vec<filming.py.Val> {
+    let next = match part(s.board.data, "next") { .Some(n) => n.text_at("song"), .None => "" }
+    list_of(s.board.data, "songs").filter { x => if s.lane != "" { x.text_at("stage") == s.lane } else { next == "" || x.text_at("id") != next } }
+}
+
+fn cover(mut v: ui.View<SongsMsg>, t: drawing.Theme, n: f64, title: str) {
+    v.stack("cover", ui.Box { w: kit.pt(n), h: kit.pt(n) }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, n, n), t.c.selection, t.ui.radius_s)
+        kit.text(mut v, initials(title), kit.at(0.0, 0.0, n, n), kit.Ink { px: n * 0.36, color: t.c.light, bold: true, align: .Center })
+    }
+}
+
+/// Ten steps: reached, where it is now (taller), not yet. The words beside them say which.
+fn steps(mut v: ui.View<SongsMsg>, t: drawing.Theme, song: filming.py.Val, w: f64) {
+    let all = list_of(song, "stages")
+    if all.is_empty() { return }
+    let lane = song.int_at("lane") ?? 0
+    let gap = 3.0
+    let each = ((w - gap * (all.len() - 1).to_f64()) / all.len().to_f64()).floor()
+    let h = std.f64.max(8.0, t.ui.dp(10.0))
+    kit.say(mut v, t, "stage", "${plain(song.text_at("stage_title"))} (step ${lane + 1} of ${all.len()})", .Label, t.c.light, true)
+    v.stack("steps", ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
+        for i in 0..all.len() {
+            let here = i.to_i64() == lane
+            let tall = if here { h } else { drawing.round(h / 2.0) }
+            kit.fill(mut v, kit.at(i.to_f64() * (each + gap), (h - tall) / 2.0, each, tall), if here { t.c.accent } else if all[i].truth_at("done") { t.c.green } else { t.c.dim }, 2.0)
+        }
+    }
+}
+
+pub fn Songs.draw(s: Songs, t: drawing.Theme, mut v: ui.View<SongsMsg>) {
+    let c = t.c
+    let u = t.ui
+    let w = kit.inner(t)
+    let songs = list_of(s.board.data, "songs")
+    kit.page(mut v, t, "Songs", "", .Do(.SetOpen { open: false }), { mut v =>
+        if songs.is_empty() {
+            kit.panel(mut v, t, "none", "", .None) { mut v =>
+                kit.say(mut v, t, "title", "No songs yet", .Title, c.bright, true)
+                kit.say(mut v, t, "words", "Add a song and this page takes it step by step to a public Short.", .Large, c.light)
+                kit.button(mut v, t, "add", "Add a song", kit.Btn { primary: true }, .Go { next: .Obj([filming.py.pair("kind", filming.py.text("studio")), filming.py.pair("song", filming.py.text("")), filming.py.pair("enabled", .Bool(true))]) })
+            }
+        }
+        if part(s.board.data, "next") is .Some(n) { s.big(n, songs, t, mut v, w) }
+        s.stages(t, mut v, w)
+        let shown = s.listed()
+        let (n, wide) = split(w, u.dp(430.0), u.gap_m, 2)
+        kit.grid(mut v, "songs", shown.len(), n, u.gap_m) { mut v, i => card(shown[i], t, mut v, wide) }
+    }, { mut v => kit.say(mut v, t, "message", said(s.board.message), .Body, c.bright, true) })
+}
+
+/// The stages that have songs.
+fn Songs.stages(s: Songs, t: drawing.Theme, mut v: ui.View<SongsMsg>, w: f64) {
+    let labels: Vec<str> = ["All"]
+    let keys: Vec<str> = [""]
+    let picked: u64 = 0
+    for l in list_of(s.board.data, "lanes") {
+        let key = l.text_at("key")
+        let n = l.int_at("count") ?? 0
+        if n == 0 && key != s.lane { continue }
+        if key == s.lane { picked = keys.len() }
+        labels.push("${plain(l.text_at("title"))} ($n)")
+        keys.push(key)
+    }
+    if keys.len() > 2 || s.lane != "" { kit.tabs(mut v, t, "stages", labels.view_of(), picked, w) { i => SongsMsg.Lane { key: keys[i].clone() } } }
+}
+
+/// The one thing to do now.
+fn Songs.big(s: Songs, n: filming.py.Val, songs: Vec<filming.py.Val>, t: drawing.Theme, mut v: ui.View<SongsMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let _ = s
+    kit.panel(mut v, t, "next", "", .Some(.Info)) { mut v =>
+        let side = u.dp(if kit.narrow(t) { 64.0 } else { 104.0 })
+        v.row("song", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32() }) { mut v =>
+            cover(mut v, t, side, n.text_at("title"))
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+                kit.say(mut v, t, "now", "Do this next", .Label, c.light, true)
+                kit.say(mut v, t, "title", n.text_at("title"), .Headline, c.bright, true)
+                for x in songs { if x.text_at("id") == n.text_at("song") { steps(mut v, t, x, w - side - 3.0 * u.gap_l - 2.0) } }
+                kit.say(mut v, t, "why", said(n.text_at("why")), .Large, c.light)
+            }
+        }
+        kit.buttons(mut v, t, "do", [kit.Choice { label: plain(n.text_at("label")), look: kit.Btn { primary: true, off: !n.truth_at("enabled") }, msg: SongsMsg.Go { next: n.clone() } }], w - 2.0 * u.gap_l - 2.0)
+    }
+}
+
+fn card(x: filming.py.Val, t: drawing.Theme, mut v: ui.View<SongsMsg>, wide: f64) {
+    let c = t.c
+    let u = t.ui
+    kit.panel(mut v, t, "song", "", .None) { mut v =>
+        let side = u.dp(64.0)
+        let next = x.at("next") ?? .Null
+        v.row("row", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+            cover(mut v, t, side, x.text_at("title"))
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                kit.say(mut v, t, "title", x.text_at("title"), .Large, c.bright, true)
+                kit.say(mut v, t, "artist", artist(x.text_at("artist")), .Body, c.light)
+                steps(mut v, t, x, wide - side - u.gap_m - 2.0 * u.gap_l - 2.0)
+                kit.say(mut v, t, "why", said(next.text_at("why")), .Body, c.light)
+            }
+        }
+        // Its buttons send what `next` says, with the song it's for.
+        if next.truth_at("enabled") {
+            let ps = filming.py.fields(next)
+            if !next.truth_at("song") { ps.push(filming.py.pair("song", filming.py.text(x.text_at("id")))) }
+            kit.buttons(mut v, t, "do", [kit.Choice { label: plain(next.text_at("label")), look: kit.Btn {}, msg: SongsMsg.Go { next: .Obj(ps) } }], wide - 2.0 * u.gap_l - 2.0)
+        }
+    }
+}
+
+/// "Vesper Lane - Topic" is Vesper Lane.
+fn artist(a: str) -> str {
+    for tail in [" - Topic", " – Topic"] { if a.ends_with(tail) { return a[0..a.len() - tail.len()].clone() } }
+    a.clone()
+}

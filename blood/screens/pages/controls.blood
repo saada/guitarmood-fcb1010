@@ -1,0 +1,88 @@
+/// Every control in the kit on one page, to look at and to test.
+namespace screens.pages
+
+pub enum ControlsMsg { Press, Tab { i: u64 }, Type { s: str }, Level { v: f64 }, Flip, Pick { i: u64 }, Turn { v: f64, done: bool }, File { s: str }, Ask { on: bool }, Close }
+
+pub struct Controls { tab: u64 = 0, name: str = "Midnight riff", level: f64 = 65.0, on: bool = true, picked: u64 = 1, delay: f64 = 380.0, kept: f64 = 380.0, file: str = "", asking: bool = false, presses: u64 = 0, toast: str = "", closed: bool = false }
+
+pub fn Controls.update(mut s: Controls, move m: ControlsMsg) {
+    match move m {
+        .Press => s.presses += 1,
+        .Tab { i } => s.tab = i,
+        .Type { s: words } => s.name = move words,
+        .Level { v } => s.level = v,
+        .Flip => s.on = !s.on,
+        .Pick { i } => s.picked = i,
+        .Turn { v, done } => {
+            s.delay = v
+            if done { s.kept = v }
+        },
+        .File { s: words } => {
+            let all = kit.paths(words)
+            s.file = if all.is_empty() { "" } else { all[0].clone() }
+        },
+        .Ask { on } => s.asking = on,
+        .Close => s.closed = true,
+    }
+}
+
+pub fn Controls.draw(s: Controls, t: drawing.Theme, mut v: ui.View<ControlsMsg>) {
+    let c = t.c
+    let u = t.ui
+    let w = kit.inner(t)
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.page(mut v, t, "Controls", "Every piece of the kit", .Close, { mut v =>
+            let tabs: [str] = ["Practice", "Record", "Finish", "Settings"]
+            kit.tabs(mut v, t, "tabs", tabs, s.tab, w) { i => .Tab { i: i } }
+            kit.panel(mut v, t, "buttons", "Buttons", .None) { mut v =>
+                let all: Vec<kit.Choice<ControlsMsg>> = []
+                all.push(kit.Choice { label: "Primary", look: kit.Btn { primary: true }, msg: ControlsMsg.Press })
+                all.push(kit.Choice { label: "Plain", look: kit.Btn {}, msg: ControlsMsg.Press })
+                all.push(kit.Choice { label: "Picked", look: kit.Btn { on: true, tone: .Info }, msg: ControlsMsg.Press })
+                all.push(kit.Choice { label: "Delete the Take", look: kit.Btn { tone: .Bad }, msg: ControlsMsg.Ask { on: true } })
+                all.push(kit.Choice { label: "Not now", look: kit.Btn { off: true }, msg: ControlsMsg.Press })
+                kit.buttons(mut v, t, "all", all, w - 2.0 * u.gap_l)
+            }
+            kit.panel(mut v, t, "inputs", "Field, slider and toggle", .None) { mut v =>
+                kit.say(mut v, t, "name label", "Section name", .Label, c.light)
+                kit.field(mut v, t, "name", "Section name", s.name) { move x => .Type { s: move x } }
+                kit.say(mut v, t, "level label", "Backing volume, ${drawing.round(s.level).to_i64()} %", .Label, c.light)
+                kit.slider(mut v, t, "level", "Backing volume", s.level, 0.0, 100.0, 5.0, std.f64.min(420.0, w - 2.0 * u.gap_l)) { x => .Level { v: x } }
+                kit.toggle(mut v, t, "count", "Count me in", s.on, .Flip)
+            }
+            kit.panel(mut v, t, "more", "Dial, stars and a file", .None) { mut v =>
+                v.row("knobs", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32(), align: .Center }) { mut v =>
+                    kit.dial(mut v, t, "delay", "Delay time", s.delay, 20.0, 1200.0, 10.0, u.dp(72.0), .Some(300.0)) { x, done => .Turn { v: x, done: done } }
+                    v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        kit.say(mut v, t, "now", "Delay time, ${drawing.round(s.delay).to_i64()} ms", .Body, c.bright, true)
+                        kit.say(mut v, t, "was", "Shipped at 300 ms", .Label, c.quiet)
+                    }
+                }
+                kit.stars(mut v, t, "stars", 3, u.headline)
+                kit.file_box(mut v, t, "file", "Paste a file's path", s.file, "Choose a file", std.f64.min(620.0, w - 2.0 * u.gap_l), { move x => .File { s: move x } }, .Press)
+            }
+            kit.panel(mut v, t, "list", "List", .None) { mut v =>
+                for i in 0..3u64 {
+                    let names: [str; 3] = ["Verse, bars 1 to 8", "Chorus, bars 9 to 16", "Solo, bars 33 to 40"]
+                    let marks: [drawing.Tone; 3] = [.Good, .Warn, .Calm]
+                    let words: [str; 3] = ["Clean at 100 %", "Clean at 85 %", "Not started"]
+                    kit.card(mut v, t, "item", i, s.picked == i, names[i], .Hug, .Pick { i: i }) { mut v =>
+                        kit.mark(mut v, t, "mark", marks[i], u.title)
+                        kit.say(mut v, t, "name", names[i], .Body, c.bright, true)
+                        kit.word(mut v, t, "words", words[i], .Label, c.light)
+                    }
+                }
+            }
+        }, { mut _v => })
+        if s.asking {
+            kit.dialog(mut v, t, "ask", "Delete this Take?", 460.0, .Ask { on: false }) { mut v =>
+                kit.say(mut v, t, "words", "Its video and sound go to the trash. You can take it back from History.", .Body, c.light)
+                v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), justify: .End }) { mut v =>
+                    kit.button(mut v, t, "no", "Keep it", kit.Btn {}, .Ask { on: false })
+                    kit.button(mut v, t, "yes", "Delete the Take", kit.Btn { primary: true, tone: .Bad }, .Press)
+                }
+            }
+        }
+        kit.toast(mut v, t, "toast", s.toast, .Good)
+    }
+}

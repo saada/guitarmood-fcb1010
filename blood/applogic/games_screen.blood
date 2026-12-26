@@ -1,0 +1,449 @@
+/// The mini-games' page without the drawing: pick a game, the countdown, the round, the end card. minigames_bridge.py's
+/// logic as a message in, the state moved, and effects out. The ear, the click's player, timers and the saved file are
+/// the host's.
+namespace applogic.games_screen
+
+@derive(Copy, Eq)
+pub enum Phase { Pick, Card, Count, Round, End }
+
+pub fn Phase.name(p: Phase) -> str { match p { .Pick => "pick", .Card => "card", .Count => "count", .Round => "round", .End => "end" } }
+
+@derive(Copy, Eq)
+pub enum Game { Hunt, Pocket, Shapes }
+
+const COUNTDOWN_S: i64 = 3
+
+pub fn Game.id(g: Game) -> str { match g { .Hunt => "hunt", .Pocket => "pocket", .Shapes => "shapes" } }
+
+pub fn Game.from_id(id: str) -> Option<Game> { .Some(match id { "hunt" => .Hunt, "pocket" => .Pocket, "shapes" => .Shapes, _ => return .None }) }
+
+pub fn Game.name(g: Game) -> str { match g { .Hunt => "Note Hunt", .Pocket => "Pocket", .Shapes => "Shape Shifter" } }
+
+pub fn Game.rule(g: Game) -> str {
+    match g {
+        .Hunt => "A note name appears: play it anywhere on the neck before its timer runs out.",
+        .Pocket => "Pick or strum on every click. The click speeds up; stay in the pocket.",
+        .Shapes => "Play the chord's notes one at a time, low to high, in any octave.",
+    }
+}
+
+pub fn Game.short(g: Game) -> str {
+    match g {
+        .Hunt => "find the note anywhere on the neck",
+        .Pocket => "on the beat as the click speeds up",
+        .Shapes => "a chord's notes, one at a time, in order",
+    }
+}
+
+pub fn Game.seconds(g: Game) -> f64 { if g is .Hunt { 60.0 } else { 75.0 } }
+
+priv fn Game.moved(g: Game, by: i64) -> Game {
+    let at: i64 = match g { .Hunt => 0, .Pocket => 1, .Shapes => 2 }
+    match (at + by + 3) % 3 { 0 => .Hunt, 1 => .Pocket, _ => .Shapes }
+}
+
+/// How the ear reads a note's pitch. Hunt takes only a sure reading, Shapes the new partials too, and Pocket wants
+/// every stroke at once.
+@derive(Copy, Eq)
+pub enum Pitch { Sure, New, Off }
+
+pub enum Play {
+    None
+    Hunt(applogic.arcade.Hunt)
+    Pocket(applogic.arcade.Pocket)
+    Shapes(applogic.arcade.Shapes)
+}
+
+/// The best score under a game's key. Hunt on a string keeps its own.
+@derive(std.Json)
+pub struct Best { key: str, score: i64 }
+
+pub struct End { game: Game, result: applogic.arcade.Result, before: i64, new_best: bool, latency_ms: Option<i64>, lines: Vec<str> }
+
+/// The host sends its clock and a random number with what may move a round. `click` is where Pocket's click track is.
+@derive(Copy)
+pub struct Now { mono: f64, click: Option<f64> = .None, random: u64 = 0 }
+
+pub enum Msg {
+    Shown(bool)
+    Pick(Game)
+    Next
+    Prev
+    OnString(bool)
+    /// START, or AGAIN on the end card.
+    Go
+    /// The guitar is heard: the countdown or the click starts.
+    Listening
+    ListenFailed(str)
+    ClickFailed(str)
+    /// Pocket's click plays.
+    ClickReady(Now)
+    /// A second of the countdown.
+    Count(Now)
+    /// A note. For Pocket `note.t` is its place on the click track, latency taken off.
+    Heard { note: applogic.arcade.Heard, now: Now }
+    /// The deadline came.
+    Tick(Now)
+    Stop(Now)
+    Back(Now)
+    /// A switch by its job, "game-go" and so on.
+    Press { job: str, now: Now }
+}
+
+pub enum Effect {
+    /// Hear the guitar. Answer with Listening or ListenFailed.
+    Listen(Pitch)
+    StopListening
+    /// Play this round's click. Answer with ClickReady or ClickFailed.
+    PlayClick { beats: Vec<applogic.arcade.Beat> }
+    StopClick
+    /// Send Count every second.
+    StartCount
+    StopCount
+    /// Send Tick after this many ms, in place of a Tick still to come. To the ms: a beat's miss is due then.
+    TickIn(i64)
+    StopTick
+    /// For the flash on screen.
+    Flash(applogic.arcade.Verdict)
+    /// A headphone cue, silent when cues are off.
+    Cue(str)
+    SaveOption { key: str, value: str }
+    SaveRound { key: str, result: applogic.arcade.Result, best: bool }
+    SaveSync(Vec<f64>)
+    LeavePage
+}
+
+pub struct State {
+    shown: bool = false
+    phase: Phase = .Pick
+    game: Game = .Hunt
+    on_string: bool = false
+    /// The guitar's open strings, 1 the highest.
+    strings: Vec<applogic.arcade.OpenString> = []
+    play: Play = .None
+    count: i64 = 0
+    end: Option<End> = .None
+    error: str = ""
+    listening: bool = false
+    /// Between GO and the countdown or the click.
+    opening: bool = false
+    bests: Vec<Best> = []
+    sync: Vec<f64> = []
+    priv latencies: Vec<f64> = []
+    priv round_on_string: bool = false
+}
+
+pub fn State.new(game: Game, on_string: bool, move strings: Vec<applogic.arcade.OpenString>, move bests: Vec<Best>, move sync: Vec<f64>) -> State {
+    State { game, on_string, strings, bests, sync }
+}
+
+/// A round is on, or about to be: nothing else starts.
+pub fn State.playing(s: State) -> bool { s.opening || s.phase is .Count | .Round }
+
+priv fn key_for(g: Game, on_string: bool) -> str { if g is .Hunt && on_string { "hunt:string" } else { g.id() } }
+
+pub fn State.best_key(s: State, g: Game) -> str { key_for(g, s.on_string) }
+
+pub fn State.best(s: State, key: str) -> i64 {
+    for b in s.bests { if b.key == key { return b.score } }
+    0
+}
+
+/// The game's switches on LEARN's bank, SW1 first, in the words of the moment. None while the page is away.
+pub fn State.foot(s: State) -> Vec<applogic.rig.GameJob> {
+    let out: Vec<applogic.rig.GameJob> = []
+    if !s.shown { return out }
+    for job in ["game-go", "game-prev", "game-next", "game-stop", "game-quit"] {
+        let w = s.words(job)
+        out.push(applogic.rig.GameJob { job: job.clone(), label: w.label, detail: w.detail })
+    }
+    out
+}
+
+pub fn State.words(s: State, job: str) -> applogic.gig.Words {
+    let (label, detail) = match job {
+        "game-go" => match s.phase { .End => ("AGAIN", "the same game again"), .Count | .Round => ("—", "playing"), _ => ("START", "start the round") },
+        "game-prev" => ("PREV GAME", "the game before"),
+        "game-next" => ("NEXT GAME", "the next game"),
+        "game-stop" => if s.playing() { ("STOP", "end the round now") } else { ("—", "no round running") },
+        _ => ("QUIT", "back to LEARN"),
+    }
+    applogic.gig.Words { label: label.clone(), detail: detail.clone() }
+}
+
+/// Moves the state by one message.
+pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
+    match m {
+        .Shown(yes) => shown(mut s, yes),
+        .Pick(g) => {
+            if s.playing() { return [] }
+            s.game = g
+            s.phase = .Card
+            s.end = .None
+            [.SaveOption { key: "game", value: g.id() }]
+        },
+        .Next => step(mut s, 1),
+        .Prev => step(mut s, -1),
+        .OnString(yes) => {
+            s.on_string = yes
+            [.SaveOption { key: "hunt_string", value: if yes { "true" } else { "false" } }]
+        },
+        .Go => go(mut s),
+        .Listening => listening(mut s),
+        .ListenFailed(why) => {
+            s.opening = false
+            s.error = "Can't hear the guitar: $why"
+            s.phase = .Card
+            []
+        },
+        .ClickFailed(why) => {
+            s.error = "The click didn't start: $why"
+            s.phase = .Card
+            s.opening = false
+            quiet(mut s)
+        },
+        .ClickReady(now) => {
+            if !s.opening { return [.StopClick] } // left while it started
+            s.opening = false
+            s.play = played(s.play, .Begin, now).play
+            s.phase = .Round
+            arm(s, now)
+        },
+        .Count(now) => count(mut s, now),
+        .Heard { note, now } => {
+            if !(s.phase is .Round) || over(s) { return [] }
+            if s.game is .Pocket && note.t.is_none() { return [] }
+            let after = played(s.play, .Note(note), now)
+            s.play = after.play
+            let seen = after.seen
+            if note.pluck_at is .Some(p) { for v in seen { if v.latency_ms.is_some() { s.latencies.push(now.mono - p) } } }
+            if seen.is_empty() && !over(s) { return [] } // the deadline stands
+            settle(mut s, seen, now)
+        },
+        .Tick(now) => {
+            if !(s.phase is .Round) { return [] }
+            let after = played(s.play, .Tick, now)
+            s.play = after.play
+            settle(mut s, after.seen, now)
+        },
+        .Stop(now) => stop(mut s, now),
+        .Back(now) => {
+            if s.playing() { return stop(mut s, now) }
+            if s.phase is .Pick { return [.LeavePage] }
+            s.phase = .Pick
+            s.end = .None
+            []
+        },
+        .Press { job, now } => match job {
+            "game-go" => go(mut s),
+            "game-next" => step(mut s, 1),
+            "game-prev" => step(mut s, -1),
+            "game-stop" => stop(mut s, now),
+            "game-quit" => {
+                let out = stop(mut s, now)
+                out.push(.LeavePage)
+                out
+            },
+            _ => [],
+        },
+    }
+}
+
+priv fn shown(mut s: State, yes: bool) -> Vec<Effect> {
+    if yes == s.shown { return [] }
+    s.shown = yes
+    if yes { return [] }
+    if s.playing() { return abandon(mut s) }
+    if s.phase is .End { s.phase = .Card }
+    []
+}
+
+priv fn step(mut s: State, by: i64) -> Vec<Effect> {
+    if s.playing() { return [] }
+    s.game = s.game.moved(by)
+    if s.phase is .End {
+        s.phase = .Card
+        s.end = .None
+    }
+    [.SaveOption { key: "game", value: s.game.id() }]
+}
+
+priv fn go(mut s: State) -> Vec<Effect> {
+    if s.playing() { return [] }
+    s.end = .None
+    s.error = ""
+    s.latencies = []
+    s.opening = true
+    s.round_on_string = s.on_string && s.game is .Hunt
+    let seconds = s.game.seconds()
+    s.play = match s.game {
+        .Hunt => .Hunt(applogic.arcade.Hunt.new(seconds, if s.on_string { s.strings.clone() } else { [] })),
+        .Pocket => .Pocket(applogic.arcade.Pocket.new(seconds, applogic.arcade.sync_of(s.sync))),
+        .Shapes => .Shapes(applogic.arcade.Shapes.new(seconds)),
+    }
+    [.Listen(match s.game { .Hunt => .Sure, .Pocket => .Off, .Shapes => .New })]
+}
+
+priv fn listening(mut s: State) -> Vec<Effect> {
+    if !s.opening { return [.StopListening] } // left while the ear opened
+    s.listening = true
+    if s.play is .Pocket(p) { return [.PlayClick { beats: p.beats.clone() }] }
+    s.opening = false
+    s.phase = .Count
+    s.count = COUNTDOWN_S
+    [.StartCount, .Cue("game-count")]
+}
+
+priv fn count(mut s: State, now: Now) -> Vec<Effect> {
+    if !(s.phase is .Count) { return [.StopCount] }
+    s.count -= 1
+    if s.count > 0 { return [] }
+    s.play = played(s.play, .Begin, now).play
+    s.phase = .Round
+    let out: Vec<Effect> = [.StopCount, .Cue("game-go")]
+    out.append_move(arm(s, now))
+    out
+}
+
+priv enum Act { Begin, Note(applogic.arcade.Heard), Tick, Stop }
+
+priv struct Played { play: Play, seen: Vec<applogic.arcade.Verdict> }
+
+/// The round after one thing happened to it, and what to show.
+priv fn played(play: Play, act: Act, now: Now) -> Played {
+    match play {
+        .Hunt(h) => {
+            let g = h.clone()
+            let seen: Vec<applogic.arcade.Verdict> = match act {
+                .Begin => { g.begin(now.mono, now.random); [] },
+                .Note(n) => g.onset(n, now.mono, now.random),
+                .Tick => g.tick(now.mono, now.random),
+                .Stop => { g.round.stop(now.mono); [] },
+            }
+            Played { play: .Hunt(g), seen }
+        },
+        .Pocket(p) => {
+            let g = p.clone()
+            let seen: Vec<applogic.arcade.Verdict> = match act {
+                .Begin => { g.begin(now.mono); [] },
+                .Note(n) => g.onset(n, now.mono),
+                .Tick => g.tick(applogic.arcade.Clock { mono: now.mono, pos: now.click }, now.mono),
+                .Stop => { g.round.stop(now.mono); [] },
+            }
+            Played { play: .Pocket(g), seen }
+        },
+        .Shapes(x) => {
+            let g = x.clone()
+            let seen: Vec<applogic.arcade.Verdict> = match act {
+                .Begin => { g.begin(now.mono, now.random); [] },
+                .Note(n) => g.onset(n, now.mono, now.random),
+                .Tick => g.tick(now.mono),
+                .Stop => { g.round.stop(now.mono); [] },
+            }
+            Played { play: .Shapes(g), seen }
+        },
+        .None => Played { play: .None, seen: [] },
+    }
+}
+
+priv fn over(s: State) -> bool { match s.play { .Hunt(h) => h.round.over, .Pocket(p) => p.round.over, .Shapes(x) => x.round.over, .None => true } }
+
+/// The round's next deadline: a target that times out, a beat that is missed, or the end.
+priv fn arm(s: State, now: Now) -> Vec<Effect> {
+    let due: Option<f64> = match s.play {
+        .Hunt(h) => h.next_deadline(),
+        .Pocket(p) => p.next_deadline(applogic.arcade.Clock { mono: now.mono, pos: now.click }),
+        .Shapes(x) => x.next_deadline(),
+        .None => .None,
+    }
+    [match due { .Some(at) => .TickIn(std.num.max(1, (1000.0 * (at - now.mono) + 1.0).to_i64())), .None => .StopTick }]
+}
+
+/// Shows what a note or a deadline did, then ends the round or waits for the next one.
+priv fn settle(mut s: State, seen: Vec<applogic.arcade.Verdict>, now: Now) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    for v in seen { if v.kind != "over" { out.push(.Flash(v.clone())) } }
+    if over(s) { out.append_move(finish(mut s)) } else { out.append_move(arm(s, now)) }
+    out
+}
+
+/// STOP: the round is scored as it stands. In the countdown nothing is kept.
+priv fn stop(mut s: State, now: Now) -> Vec<Effect> {
+    if s.opening || s.phase is .Count { return abandon(mut s) }
+    if !(s.phase is .Round) { return [] }
+    s.play = played(s.play, .Stop, now).play
+    finish(mut s)
+}
+
+priv fn abandon(mut s: State) -> Vec<Effect> {
+    s.phase = .Card
+    s.opening = false
+    let out: Vec<Effect> = [.StopCount, .StopTick]
+    out.append_move(quiet(mut s))
+    s.play = .None
+    out
+}
+
+/// Stops the ear, and Pocket's click.
+priv fn quiet(mut s: State) -> Vec<Effect> {
+    let out: Vec<Effect> = if s.listening { [.StopListening] } else { [] }
+    s.listening = false
+    if s.play is .Pocket(_) { out.push(.StopClick) }
+    out
+}
+
+priv fn finish(mut s: State) -> Vec<Effect> {
+    let result = match s.play { .Hunt(h) => h.result(), .Pocket(p) => p.result(), .Shapes(x) => x.result(), .None => return [] }
+    let key = key_for(s.game, s.round_on_string)
+    let before = s.best(key)
+    let best = result.score > before
+    if best { keep_best(mut s.bests, key, result.score) }
+    let out: Vec<Effect> = [.StopTick]
+    out.append_move(quiet(mut s))
+    out.push(.SaveRound { key, result: result.clone(), best })
+    if s.play is .Pocket(p) && p.sync_sample() is .Some(x) {
+        applogic.arcade.add_sync(mut s.sync, x)
+        out.push(.SaveSync(s.sync.clone()))
+    }
+    s.latencies.sort_by { a, b => applogic.num.by_value(a, b) }
+    let latency_ms: Option<i64> = if s.latencies.is_empty() { .None } else { .Some(applogic.num.whole(1000.0 * s.latencies[s.latencies.len() / 2])) }
+    s.end = .Some(End { game: s.game, before, new_best: best, latency_ms, lines: end_lines(s.play, result), result })
+    s.phase = .End
+    out.push(.Cue(if best { "new-best" } else { "game-over" }))
+    out
+}
+
+priv fn keep_best(mut bests: Vec<Best>, key: str, score: i64) {
+    for i in 0..bests.len() {
+        if bests[i].key == key {
+            bests[i].score = score
+            return
+        }
+    }
+    bests.push(Best { key: key.clone(), score })
+}
+
+/// The end card's facts, a line each.
+pub fn end_lines(p: Play, r: applogic.arcade.Result) -> Vec<str> {
+    let out: Vec<str> = []
+    match p {
+        .Hunt(h) => {
+            out.push("${r.hits} found · ${r.misses} timed out · ${r.wrong} wrong")
+            let ms = h.reaction_ms() ?? 0
+            if ms != 0 { out.push("found in ${applogic.num.one_decimal(ms.to_f64() / 1000.0, false)} s (median)") }
+        },
+        .Pocket(q) => {
+            let x = q.steadiness()
+            out.push("${r.hits} of ${x.beats} beats · ${x.tight} tight · ${r.misses} missed")
+            if x.median_ms is .Some(ms) {
+                let lean = if ms.abs() < 5.0 { "on the beat" } else { "${applogic.num.whole(ms.abs())} ms ${if ms > 0.0 { "late" } else { "early" }}" }
+                out.push("you sit $lean · spread ${applogic.num.whole(x.spread_ms ?? 0.0)} ms")
+            }
+            if x.top_bpm is .Some(bpm) { out.push("held it up to $bpm BPM") }
+        },
+        .Shapes(x) => { out.push("${x.completed} chords · ${r.wrong} wrong notes") },
+        .None => {},
+    }
+    out.push("best combo ${r.best_combo}")
+    out
+}

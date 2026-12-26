@@ -1,0 +1,49 @@
+/// FIND: any song or sound on the board by a few words.
+namespace app
+
+pub struct FindRoom {
+    pub page: Option<screens.rig.Find> = .None
+    /// It has the board's own sounds, not made-up ones.
+    live: bool = false
+    error: str = ""
+}
+
+@derive(std.Json)
+struct Sounds { found: Vec<rigapp.board.Found> }
+
+pub fn FindRoom.hear(mut r: FindRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    if h is .Shown(true) { return [rig_work(here, "sounds", [])] }
+    let a = work_said(h) ?? return []
+    let error = a.error.clone()
+    let all: Vec<rigapp.board.Found> = []
+    if error == "" { if (try std.json.decode<Sounds>(a.text)).ok() is .Some(x) { all = x.found.clone() } else { error = "its answer can't be understood" } }
+    if error != "" {
+        r.error = "Your sounds can't be read: $error"
+        return if r.page.is_some() { [.Say(r.error.clone())] } else { [] }
+    }
+    r.live = true
+    r.error = ""
+    let held = std.mem.replace(mut r.page, .None)
+    // what's typed already stays
+    if move held is .Some(x) {
+        x.all = move all
+        r.page = .Some(move x)
+    } else { r.page = .Some(screens.rig.Find { all: move all }) }
+    []
+}
+
+pub fn FindRoom.on(mut r: FindRoom, move m: screens.rig.FindMsg, _here: Here) -> Vec<Act> {
+    if m is .Close { return [.Go(.Close { sheet: .Search })] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        if x.on(m) is .Some(at) { out.push(.Press { bank: .Some(at.0), sw: at.1 }) }
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn FindRoom.draw(r: FindRoom, t: drawing.Theme, mut v: ui.View<screens.rig.FindMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn FindRoom.missing(r: FindRoom) -> str { if r.page.is_some() { "" } else if r.error != "" { r.error.clone() } else { "Reading your sounds" } }

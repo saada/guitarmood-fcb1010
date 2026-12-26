@@ -1,0 +1,136 @@
+/// The recorders that listen to the guitar: a calibration's, the noise measure's behind the gate, and the tuner's
+/// (calibrate.py, tuner.py and `app.py`'s Bridge around them). What the GUITARS sheet shows and keeps is
+/// `rigapp.guitar_screen`: its Listen, StopListening, CancelListening, ListenQuiet and CancelQuiet are `Start`, `Finish` and
+/// `Cancel` here, and `Over` is its CalibrationOver or NoiseOver.
+namespace shell.listen
+
+pub const PLAY_S: f64 = 30.0
+pub const MAX_S: f64 = 120.0
+pub const NOISE_S: f64 = 3.0
+pub const NOTHING: str = "no audio came in from the guitar input"
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Who { Calibration, Noise, Tuner }
+
+/// `Cancelling`: its recorder is asked to end, and what it heard is thrown away.
+@derive(std.Eq, std.Show, Copy)
+pub enum Phase { Off, Listening, Finishing, Cancelling, Analysing }
+
+pub struct Listen {
+    pub calibration: Phase = .Off
+    pub noise: Phase = .Off
+    pub tuner: bool = false
+    pub closing: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    /// For the tuner this is SW10, as the board has it.
+    Start(Who)
+    Finish(Who)
+    Cancel(Who)
+    /// How long it has listened, and how much of that was playing.
+    Heard { who: Who, elapsed: f64, played: f64 }
+    /// Its recorder has ended. `any`: some sound came in.
+    RecorderEnded { who: Who, any: bool }
+    Analysed(Who)
+    /// The tuning reference. The tuner's readings are `rigapp.tuner`.
+    SetA4(f64)
+    /// DONE FOR TODAY.
+    Rest
+    Closing
+}
+
+@derive(std.Eq, std.Show)
+pub enum Do {
+    /// Starts a recorder on the guitar's dry input. -> Heard, RecorderEnded
+    Record(Who)
+    /// -> RecorderEnded
+    StopRecord(Who)
+    /// What was recorded, on another thread. -> Analysed, after its result went to the sheet
+    Analyse(Who)
+    /// To the sheet. `why` is "" when it was analyzed, "cancelled", or what went wrong.
+    Over { who: Who, why: str }
+    /// To the tuner that runs, or to its file for the next one.
+    SetA4 { hz: f64, running: bool }
+}
+
+priv fn Listen.phase(l: Listen, who: Who) -> Phase { if who == .Noise { l.noise } else { l.calibration } }
+
+priv fn Listen.set(mut l: Listen, who: Who, p: Phase) { if who == .Noise { l.noise = p } else { l.calibration = p } }
+
+/// Its recorder is asked to end. An analysis can't be stopped: its result comes, as today.
+priv fn Listen.stop(mut l: Listen, who: Who, next: Phase) -> Vec<Do> {
+    if who == .Tuner {
+        let was = l.tuner
+        l.tuner = false
+        return if was { [.StopRecord(who)] } else { [] }
+    }
+    let p = l.phase(who)
+    if p == .Listening {
+        l.set(who, next)
+        return [.StopRecord(who)]
+    }
+    if p == .Finishing && next == .Cancelling { l.set(who, next) }
+    []
+}
+
+priv fn Listen.silence(mut l: Listen) -> Vec<Do> {
+    let out: Vec<Do> = []
+    for who in [Who.Calibration, .Noise, .Tuner] { for d in l.stop(who, .Cancelling) { out.push(d.clone()) } }
+    out
+}
+
+pub fn on(mut l: Listen, m: Msg) -> Vec<Do> {
+    match m {
+        .Start(who) => {
+            if l.closing { return [] }
+            if who == .Tuner {
+                if l.tuner { return [] }
+                l.tuner = true
+                return [.Record(who)]
+            }
+            // a calibration may start beside a noise measure, but not the other way, as today
+            if l.phase(who) != .Off || (who == .Noise && l.calibration != .Off) { return [] }
+            l.set(who, .Listening)
+            [.Record(who)]
+        }
+        .Finish(who) => l.stop(who, .Finishing),
+        .Cancel(who) => l.stop(who, .Cancelling),
+        .Heard { who, elapsed, played } => {
+            let enough = match who {
+                .Calibration => played >= PLAY_S || elapsed >= MAX_S,
+                .Noise => elapsed >= NOISE_S,
+                .Tuner => false,
+            }
+            if enough { l.stop(who, .Finishing) } else { [] }
+        }
+        .RecorderEnded { who, any } => {
+            if who == .Tuner {
+                // it ended by itself: the next press of SW10 starts it again
+                l.tuner = false
+                return []
+            }
+            let p = l.phase(who)
+            if p == .Off || p == .Analysing { return [] }
+            if p != .Cancelling && any {
+                l.set(who, .Analysing)
+                return [.Analyse(who)]
+            }
+            l.set(who, .Off)
+            [.Over { who, why: if p == .Cancelling { "cancelled" } else { NOTHING } }]
+        }
+        .Analysed(who) => {
+            if l.phase(who) != .Analysing { return [] }
+            l.set(who, .Off)
+            [.Over { who, why: "" }]
+        }
+        .SetA4(hz) => [.SetA4 { hz: std.num.clamp(hz, 425.0, 455.0), running: l.tuner }],
+        .Rest => l.silence(),
+        .Closing => {
+            if l.closing { return [] }
+            l.closing = true
+            l.silence()
+        }
+    }
+}

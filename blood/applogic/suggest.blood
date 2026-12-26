@@ -1,0 +1,327 @@
+/// "Ask Claude" for a Section by name: suggest.py's reading of what the job proposes, and what its folder says of it.
+/// A job comes back as the command to run and the files to write. rigapp.vibe.event_lines reads its log.
+namespace applogic.suggest
+
+@derive(Eq, std.Json)
+pub struct Proposal { name: str, first_note: f64, end: f64, bpm: f64, remove: str, confidence: str, why: str, sources: Vec<str> }
+
+const WHY_LIMIT: u64 = 800
+const SOURCES_KEPT: u64 = 6
+
+/// A JSON object in the job's last message, for a job that couldn't write its file: the first fenced one that reads,
+/// else everything from the first brace to the last.
+pub fn object_in(message: str) -> Option<str> {
+    let blocks = fenced(message)
+    if blocks.is_empty() {
+        if (try message.find("{")).ok() is .Some(a) {
+            let b = a
+            for i in a..message.len() { if message.byte(i) == '}' { b = i } }
+            if b > a { blocks.push(message[a..b + 1].clone()) }
+        }
+    }
+    for x in blocks {
+        let j = pyjson.Json.new()
+        if (try j.parse(x)).ok().is_some() { return .Some(x.clone()) }
+    }
+    .None
+}
+
+priv fn space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+priv fn skip_space(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && space(s.byte(i)) { i += 1 }
+    i
+}
+
+/// The objects between code fences, each from its brace to the first brace that a fence follows.
+priv fn fenced(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i + 3 <= s.len() {
+        if !s[i..].starts_with("```") {
+            i += 1
+            while i < s.len() && s.byte(i) != '`' { i += 1 }
+            continue
+        }
+        let at = i + 3
+        if s[at..].starts_with("json") { at += 4 }
+        let open = skip_space(s, at)
+        let end: u64 = 0
+        if open < s.len() && s.byte(open) == '{' {
+            for k in open..s.len() {
+                if s.byte(k) == '}' {
+                    let after = skip_space(s, k + 1)
+                    if after < s.len() && s[after..].starts_with("```") {
+                        out.push(s[open..k + 1].clone())
+                        end = after + 3
+                        break
+                    }
+                }
+            }
+        }
+        i = if end > 0 { end } else { i + 1 }
+    }
+    out
+}
+
+/// A number, or text that reads as one.
+priv fn float(j: pyjson.Json, at: u64) -> Option<f64> {
+    if j.is_num(at) { return .Some(j.n(at).f()) }
+    if !j.is_str(at) { return .None }
+    (try std.num.parse_f64(j.cells[at].s.trim())).ok()
+}
+
+priv fn said(j: pyjson.Json, root: u64, key: str) -> str { if j.get(root, key) is .Some(x) { spoken(j, x) } else { "" } }
+
+priv fn spoken(j: pyjson.Json, at: u64) -> str { if j.is_str(at) { j.cells[at].s.clone() } else { j.py(at) } }
+
+priv fn first_chars(s: str, limit: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == limit { break }
+        std.text.push_scalar(mut out, c)
+        n += 1
+    }
+    out
+}
+
+/// The proposal in the job's JSON, or none when it isn't a Section: numbers where numbers belong, and the first note
+/// before the end.
+pub fn proposal(text: str) -> Option<Proposal> {
+    let j = pyjson.Json.new()
+    let root = (try j.parse(text)).ok()?
+    if !j.is_obj(root) { return .None }
+    let first_note = float(j, j.get(root, "first_note")?)?
+    let end = float(j, j.get(root, "end")?)?
+    let bpm = if j.truthy(root, "bpm") { float(j, j.get(root, "bpm")?)? } else { 0.0 }
+    if !(0.0 <= first_note && first_note < end) { return .None }
+    let words: Vec<str> = []
+    for w in said(j, root, "name").replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") { if w != "" { words.push(w.clone()) } }
+    let sources: Vec<str> = []
+    if j.truthy(root, "sources") && j.get(root, "sources") is .Some(list) {
+        if !j.is_list(list) { return .None }
+        for u in j.kids(list) { if sources.len() < SOURCES_KEPT { sources.push(spoken(j, u)) } }
+    }
+    .Some(Proposal {
+        name: std.text.join(words, " "), first_note, end, bpm, remove: if j.text(root, "remove") == "guitar+vocals" { "guitar+vocals" } else { "guitar" },
+        confidence: said(j, root, "confidence"), why: first_chars(said(j, root, "why"), WHY_LIMIT), sources,
+    })
+}
+
+/// "running", "done", "cancelled" or "failed". A job that proposed something is done, even one cancelled late.
+pub fn job_state(alive: bool, proposed: bool, cancelled: bool) -> str {
+    if alive { "running" } else if proposed { "done" } else if cancelled { "cancelled" } else { "failed" }
+}
+
+/// Why a job failed: its own last words, or what is missing. `started` says it wrote any events.
+pub fn failure(stderr: str, started: bool) -> str {
+    let n: u64 = 0
+    for _ in stderr.chars() { n += 1 }
+    let tail = ""
+    let i: u64 = 0
+    for c in stderr.chars() {
+        if i + 300 >= n { std.text.push_scalar(mut tail, c) }
+        i += 1
+    }
+    let words = tail.trim()
+    if words != "" { words.clone() } else if started { "result.json is missing or not a Section" } else { "it didn't start" }
+}
+
+// ---------------------------------------------------------------- the job
+// Claude Code finds the part on its own, in a folder of its own. It reads and measures, and writes only its result there.
+
+const ALLOWED: [str; 17] = [
+    "Read", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Bash(uv run:*)", "Bash(nice:*)", "Bash(ffprobe:*)",
+    "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(python3:*)", "Bash(jq:*)",
+]
+const DENIED: [str; 20] = [
+    "Bash(uv run tone3000.py build:*)", "Bash(nice -n 19 uv run tone3000.py build:*)", "Bash(uv run qtractor_rig.py:*)",
+    "Bash(nice -n 19 uv run qtractor_rig.py:*)", "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(gh pr merge:*)",
+    "Bash(rm -rf:*)", "Bash(aseqsend:*)", "Bash(pw-play:*)", "Bash(pw-record:*)", "Bash(pkill:*)", "Bash(kill:*)",
+    "Bash(systemctl:*)", "Bash(git:*)", "Bash(gh:*)", "Bash(mpv:*)", "Bash(ffplay:*)", "Bash(paplay:*)", "Bash(aplay:*)",
+]
+
+/// A song of the studio, and the Sections already saved from it.
+@derive(std.Json)
+pub struct Song { id: str, title: str, artist: str = "", seconds: f64, record: str, sections: Vec<Saved> = [] }
+
+@derive(std.Json)
+pub struct Saved { name: str, first_note: f64, end: f64 }
+
+/// The folder of the jobs, the repo, and the model that does the work.
+@derive(std.Json)
+pub struct Places { jobs: str, repo: str, model: str }
+
+/// A new job. Make `folder`, then run `args` in it, in a session of its own, with its output in events.jsonl and its errors in stderr.log.
+/// Then write job_json as job.json.
+@derive(Eq, std.Json)
+pub struct Start { id: str, folder: str, song: str, part: str, args: Vec<str> }
+
+/// Why a job can't start.
+pub struct Refused { why: str }
+
+/// "3:05.2".
+pub fn clock(seconds: f64) -> str {
+    let minutes = (seconds / 60.0).floor()
+    let rest = applogic.num.one_decimal(seconds - minutes * 60.0, false)
+    "${minutes.to_i64()}:${if rest.len() < 4 { "0" } else { "" }}$rest"
+}
+
+priv fn slug(text: str, limit: u64) -> str {
+    let out = ""
+    let gap = false
+    let low = applogic.text.lower(text)
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap && out != "" { out.push("-") }
+            gap = false
+            out.push(low[i..i + 1])
+        } else { gap = true }
+    }
+    if out.len() > limit { out = out[..limit].clone() }
+    while out.ends_with("-") { out = out[..out.len() - 1].clone() }
+    if out == "" { "vibe" } else { out }
+}
+
+/// A job for one part of a song, in the player's words. `at` is the local time, 20261226-001500.
+pub fn start(s: Song, part: str, at: str, p: Places, claude_there: bool) -> Start fails { Refused } {
+    let words = std.text.join([w.clone() for w in part.split_whitespace()], " ")
+    if words == "" { fail Refused { why: "name the part: \"the solo\", \"the unison, part 1\"..." } }
+    if !claude_there { fail Refused { why: "Claude Code (`claude`) is not installed or not on PATH" } }
+    let id = "$at-${slug("${s.id}-$words", 40)}"
+    let folder = "${p.jobs}/$id"
+    let args: Vec<str> = [
+        "claude", "-p", "Find \"$words\" in ${s.title}.", "--model", p.model.clone(), "--output-format", "stream-json", "--verbose",
+        "--permission-mode", "acceptEdits", "--append-system-prompt", orders(s, words.replace("\"", "'"), folder, p), "--allowedTools",
+    ]
+    for t in ALLOWED { args.push(t.clone()) }
+    args.push("--disallowedTools")
+    for t in DENIED { args.push(t.clone()) }
+    Start { id, folder, song: s.id.clone(), part: words, args }
+}
+
+priv fn orders(s: Song, asked: str, folder: str, p: Places) -> str {
+    let artist = if s.artist == "" { "artist unknown" } else { s.artist.clone() }
+    let known = ""
+    if !s.sections.is_empty() {
+        known = "Sections already saved from this song (\"part 2\" may mean the one after these):\n"
+        for x in s.sections { known.push("  ${x.name}: first note ${clock(x.first_note)}, end ${clock(x.end)}\n") }
+    }
+    let text = """
+    You find one Section of a song for the owner's YouTube Shorts practice (GuitarMood's song studio).
+    The owner plays guitar along with it, slowed down, and films a Short of it.
+
+    The song: ${s.title} by $artist (${clock(s.seconds)}), studio id `${s.id}`, file ${s.record}.
+    The part they asked for, in their words: "$asked"
+    $known
+    1. Research the song's structure: what this part is (a riff, a solo, a unison with the keys...), roughly
+       when it comes and how long it lasts. Tabs, Songsterr, Wikipedia, fan breakdowns with timestamps.
+       Timestamps online are often for another edit: they tell you what to look for, the audio says where.
+    2. Measure: `nice -n 19 uv run ${p.repo}/studio_analysis.py overview ${s.id}` (tempo, bars, segments,
+       the song's and its guitar/vocals/drums stems' levels), then `... bars ${s.id} FROM TO` around the
+       candidates. In unisons Demucs may put the keys in the guitar stem; trust the structure and the drums.
+    3. first_note = the bar start where the part's first note lands; end = the bar start just after its
+       last note (let a final chord ring a bar). If it runs past 55 s, a Short can't hold it: propose its
+       first half that ends on a phrase, and say where the rest would start.
+    4. remove: "guitar+vocals" when the vocals stem sings inside the window (louder than about -30 dB),
+       else "guitar".
+    5. Write $folder/result.json as JSON, then stop:
+       {"name": "<song> <part>", "first_note": seconds, "end": seconds, "bpm": number,
+         "remove": "guitar" or "guitar+vocals", "confidence": "high" | "medium" | "low",
+         "why": "two to four sentences for the owner: what is in the window and how you know",
+         "sources": ["url", ...]}
+    Never play audio and never touch the rig, the repo or the owner's files: you only read, measure and
+    write that one file. Be quick: this is a few minutes' job, not a research project.
+    """
+    "$text\n"
+}
+
+/// job.json for a job just started.
+pub fn job_json(s: Start, model: str, created: f64, pid: u64) -> str {
+    let j = pyjson.Json.of_object()
+    j.put("id", pyjson.Json.of_text(s.id))
+    j.put("song", pyjson.Json.of_text(s.song))
+    j.put("part", pyjson.Json.of_text(s.part))
+    j.put("created", pyjson.Json.of_float(created))
+    j.put("pid", pyjson.Json.of_digits("$pid"))
+    j.put("model", pyjson.Json.of_text(model))
+    j.to_text(1)
+}
+
+/// What a job's folder has. `alive` says whether its process still runs: see still_runs.
+@derive(std.Json)
+pub struct Folder { job: str, result: Option<str> = .None, events: Option<str> = .None, stderr: Option<str> = .None, alive: bool = false }
+
+/// The proposal: result.json's, or the one in the job's last message when it couldn't write the file.
+pub fn proposed(f: Folder) -> Option<Proposal> {
+    if f.result is .Some(text) {
+        let j = pyjson.Json.new()
+        if (try j.parse(text)).ok().is_some() { return proposal(text) }
+    }
+    proposal(object_in(last_message(f.events ?? ""))?)
+}
+
+/// The text of the log's last result line. A result line that doesn't read spoils the log.
+priv fn last_message(events: str) -> str {
+    let last = ""
+    for line in events.split("\n") {
+        if !line.replace(" ", "").contains("\"type\":\"result\"") { continue }
+        let j = pyjson.Json.new()
+        let .Some(root) = (try j.parse(line)).ok() else { return "" }
+        last = j.text(root, "result")
+    }
+    last
+}
+
+/// A job as the studio shows it. `elapsed` is in whole seconds, while it runs.
+@derive(Eq, std.Json)
+pub struct Status { id: str, song: str, part: str, state: str, result: Option<Proposal> = .None, error: str = "", elapsed: Option<i64> = .None }
+
+/// None when job.json doesn't read.
+pub fn status(f: Folder, now: f64) -> Option<Status> {
+    let j = pyjson.Json.new()
+    let root = (try j.parse(f.job)).ok()?
+    let result = proposed(f)
+    let state = job_state(f.alive, result.is_some(), j.truthy(root, "cancelled"))
+    .Some(Status {
+        id: j.text(root, "id"), song: j.text(root, "song"), part: j.text(root, "part"), result, state: state.clone()
+        error: if state == "failed" { failure(f.stderr ?? "", f.events.is_some()) } else { "" }
+        elapsed: if state == "running" { .Some(applogic.num.whole(now - j.number(root, "created", .I(0)).f())) } else { .None }
+    })
+}
+
+/// A job's folder by name, and its job.json.
+@derive(std.Json)
+pub struct Listed { id: str, job: str }
+
+/// The newest job for a song: its proposal stays until the next one.
+pub fn latest(jobs: Vec<Listed>, song: str) -> Option<str> {
+    let best: Option<str> = .None
+    for x in jobs {
+        let j = pyjson.Json.new()
+        let .Some(root) = (try j.parse(x.job)).ok() else { continue }
+        if j.text(root, "song") == song && (best.is_none() || x.id.cmp(best ?? "") is .Greater) { best = .Some(x.id.clone()) }
+    }
+    best
+}
+
+/// Whether a process runs, by /proc/PID/stat (none when it's gone). One that ended and wasn't collected has stopped.
+pub fn still_runs(stat: Option<str>) -> bool {
+    let .Some(s) = stat else { return false }
+    let words = [w.clone() for w in s.split_whitespace()]
+    words.len() > 2 && words[2] != "Z"
+}
+
+/// Ends a job: `stop` is the process group to send SIGTERM, and `job` the job.json to write.
+@derive(Eq, std.Json)
+pub struct Cancel { stop: Option<i64> = .None, job: str }
+
+pub fn cancel(f: Folder) -> Option<Cancel> {
+    let j = (try pyjson.Json.read(f.job)).ok()?
+    let stop: Option<i64> = if f.alive && j.at("pid").is_set() { .Some(j.at("pid").as_f64().to_i64()) } else { .None }
+    j.put("cancelled", pyjson.Json.of_bool(true))
+    .Some(Cancel { stop, job: j.to_text(1) })
+}

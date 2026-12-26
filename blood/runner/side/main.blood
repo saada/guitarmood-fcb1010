@@ -1,0 +1,88 @@
+/// A GuitarMood with no window, for `life.py`: the runner with programs that stand in for the real ones.
+///
+///     runner.side FOLDER REPO PYTHON GUARD ROUTER OWN PEDAL RIG LAYOUT [guard-live]
+///
+/// It does the lines that are added to FOLDER/asks (rest, play, close, restart PLACE, keep ID ARGS, raw ID ARGS, camera ID ARGS, pause ID on|off, tell ID TEXT, end ID,
+/// router LINE, after ID MS), and adds what happens to FOLDER/news.
+namespace runner.side
+
+priv fn ask(line: str) -> Option<runner.Ask> {
+    let w = line.split(" ")
+    let rest = if w.len() > 2 { line[w[0].len() + w[1].len() + 2..line.len()].clone() } else { "" }
+    let id = if w.len() > 1 { w[1].clone() } else { "" }
+    match w[0] {
+        "rest" => .Some(.Rig(.Rest)),
+        "play" => .Some(.Rig(.PlayAgain)),
+        "close" => .Some(.Rig(.Close)),
+        "restart" => .Some(.Rig(.Restart { press: id, pull: false })),
+        "keep" => .Some(.Keep { id, argv: rest.split(" ") }),
+        "raw" => .Some(.KeepAs { id, argv: rest.split(" "), how: runner.How { raw: true } }),
+        "camera" => .Some(.KeepAs { id, argv: rest.split(" "), how: runner.How { cwd: "/dev/shm", quiet: true, stop: .Interrupt, grace_ms: 1000 } }),
+        "pause" => .Some(.Pause { id, on: rest == "on" }),
+        "tell" => .Some(.Tell { id, text: "$rest\n" }),
+        "end" => .Some(.End { id }),
+        "after" => .Some(.After { id, ms: std.text.parse_u64(rest) ?? 0 }),
+        "router" => .Some(.Router(line[7..line.len()].clone())),
+        _ => .None,
+    }
+}
+
+priv fn note(path: str, line: str) needs { std.sys.Fs } {
+    try {
+        let f = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move f)
+        std.sys.Fs.write_all(f, line)?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn window(folder: str, asks: std.sync.Channel<runner.Ask>, news: std.sync.Channel<runner.News>) needs { std.sys.Fs, std.sys.Clock } {
+    let _ = asks.send(.Rig(.Start))
+    let done: u64 = 0
+    loop {
+        if news.recv_timeout(20_000_000) is .Ok(n) {
+            if n is .Bytes { id, bytes } {
+                let sum: u64 = 0
+                for b in bytes { sum += b.to_u64() }
+                note("$folder/news", "Bytes $id ${bytes.len()} $sum\n")
+            } else { note("$folder/news", "${std.text.show(n)}\n") }
+            if n is .Bye { return }
+        }
+        let said = std.sys.Fs.read_text("$folder/asks") catch { _ => continue }
+        let lines = said.split("\n")
+        while done + 1 < lines.len() {
+            if ask(lines[done]) is .Some(a) { let _ = asks.send(a.clone()) }
+            done += 1
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Signals, std.sys.Poll, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 9 {
+        std.sys.Stdio.eprintln("usage: see runner/side/main.blood")
+        return 2
+    }
+    let folder = args[0].clone()
+    let stand_ins = "${args[1]}/blood/runner/side/stand_ins.py"
+    let tools = runner.Tools.rigd(args[1], folder, args[2], args[3], args[4], 128)
+    tools.presets = [args[2].clone(), stand_ins.clone(), "presets"]
+    tools.session = [[args[2].clone(), stand_ins.clone(), "session"]]
+    tools.host = ["rigd", "run", "config.json"]
+    tools.state = "$folder/state.json"
+    tools.router = [args[4].clone(), "--hooks", "--layout", args[8].clone(), "--pedal", args[6].clone()]
+    tools.own = args[5].clone()
+    tools.client = args[7].clone()
+    tools.first_song = [["B0", "50", "40"]]
+    tools.guitar = [["B0", "51", "41"], ["B0", "52", "42"]]
+    let rig = shell.rig.Rig { guard_live: args.len() > 9 && args[9] == "guard-live" }
+    provide { std.tasks.PoolTasks, runner.System, std.sys.ProcSys } {
+        let bye = runner.beside(tools, rig, { asks, news => window(folder, asks, news) }) catch {
+            std.sys.IoError { .. } => return 1
+        }
+        let again: Vec<str> = ["/proc/self/exe"]
+        for a in args { again.push(a.clone()) }
+        std.sys.Fs.remove("$folder/asks") ?? ()
+        runner.finish(bye, again) catch { _ => return 1 }
+        bye.code
+    }
+}

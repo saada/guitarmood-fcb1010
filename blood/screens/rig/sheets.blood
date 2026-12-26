@@ -1,0 +1,205 @@
+/// The small sheets: the rig's tuning, the setlist, the dropouts, the phone page, the keys and the band's levels (Main.qml's pitch sheet and
+/// setlist, DropsPanel, RemoteCard, SettingsPage, StemMixer).
+namespace screens.rig
+
+pub enum SheetMsg {
+    /// The rig's pitch, in semitones: a step, or back to none.
+    Shift { by: i64 }, NoShift
+    Bank { number: u64 }
+    /// An incident, to read whole.
+    Read { id: str }, ClearLog, Doctor
+    /// Another panel: "pitch", "history", "doctor", "setup".
+    Open { panel: str }
+    Phone { on: bool }
+    /// A part of the record, in percent: heard once `done`.
+    Part { part: str, level: i64, done: bool }, ResetBand
+    Close
+}
+
+// ---- the rig's tuning
+
+/// `instant`: rigd retunes as you press.
+pub struct Pitch { st: i64 = 0, lowest: i64 = -12, highest: i64 = 12, instant: bool = true, busy: bool = false, error: str = "" }
+pub fn pitch_words(st: i64) -> str {
+    if st == 0 { return "No shift" }
+    let n = st.abs()
+    "${if st < 0 { "Down" } else { "Up" }} $n semitone${if n == 1 { "" } else { "s" }}${match st { -1 => " (E flat)", -2 => " (D standard)", -4 => " (C standard)", _ => "" }}"
+}
+pub fn Pitch.draw(s: Pitch, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    let w = kit.inner(t)
+    kit.page(mut v, t, "Pitch shift", "", .Close, { mut v =>
+        kit.big(mut v, t, "now", pitch_words(s.st), w, t.ui.stage * 2.0, if s.st == 0 { t.c.bright } else { t.c.yellow })
+        let all: Vec<kit.Choice<SheetMsg>> = [
+            kit.Choice { label: "Down a semitone", look: kit.Btn { off: s.busy || s.st <= s.lowest }, msg: SheetMsg.Shift { by: -1 } },
+            kit.Choice { label: "Up a semitone", look: kit.Btn { off: s.busy || s.st >= s.highest }, msg: SheetMsg.Shift { by: 1 } },
+        ]
+        if s.st != 0 { all.push(kit.Choice { label: "Back to no shift", look: kit.Btn { primary: true, off: s.busy }, msg: SheetMsg.NoShift }) }
+        kit.buttons(mut v, t, "steps", all, w)
+        kit.say(mut v, t, "why", "Your guitar stays in standard tuning and the rig plays it lower or higher. Down 1 semitone plays along with an E flat record.", .Large, t.c.light)
+        kit.say(mut v, t, "how", if s.error != "" { s.error } else if s.instant { "The rig retunes as you press, with no restart." } else { "The rig restarts once, when the presses settle." }, .Body, if s.error != "" { t.c.yellow } else { t.c.light })
+    }, { mut _v => })
+}
+
+// ---- over every page
+
+pub enum BannerMsg { Fix { action: str }, Doctor, Hide }
+/// What stops the sound and how to fix it, across the top of whatever page is up. `busy` while its fix runs. `Hide` lasts until the cause changes.
+pub fn draw_banner(f: applogic.doctor.Finding, busy: bool, t: drawing.Theme, mut v: ui.View<BannerMsg>) {
+    let c = t.c
+    let face = c.red.alpha(0.24).on(c.background)
+    v.col("banner", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), pad: kit.pad(kit.margin(t), t.ui.gap_m), style: v.style(ui.Style { bg: .Some(kit.color(face)) }) }) { mut v =>
+        kit.row(mut v, "head", t.ui.gap_m) { mut v =>
+            kit.mark(mut v, t, "mark", .Bad, t.ui.headline)
+            kit.say(mut v, t, "headline", f.headline, .Headline, c.bright, true)
+        }
+        kit.say(mut v, t, "fix", f.fix, .Large, c.bright)
+        let all: Vec<kit.Choice<BannerMsg>> = []
+        if f.action != "" { all.push(kit.Choice { label: if busy { "Working" } else { drawing.calm(f.action_label) }, look: kit.Btn { primary: true, tone: .Bad, off: busy }, msg: BannerMsg.Fix { action: f.action.clone() } }) }
+        all.push(kit.Choice { label: "Open the doctor", look: kit.Btn {}, msg: BannerMsg.Doctor })
+        all.push(kit.Choice { label: "Hide", look: kit.Btn {}, msg: BannerMsg.Hide })
+        kit.buttons(mut v, t, "acts", all, kit.inner(t))
+    }
+}
+
+// ---- the setlist
+
+pub fn draw_setlist(all: Vec<applogic.rig.BankCard>, now: u64, covers: Vec<Cover>, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    let w = kit.inner(t)
+    let u = t.ui
+    kit.page(mut v, t, "Setlist", "", .Close, { mut v =>
+        kit.grid(mut v, "banks", all.len(), drawing.columns(w, 420.0, u.gap_s, 2), u.gap_s) { mut v, i =>
+            let b = all[i]
+            kit.card(mut v, t, "bank", 0, b.number == now, "Bank ${b.number}, ${b.name}", .Hug, .Bank { number: b.number }) { mut v =>
+                let art = ui.ImageId.none()
+                for x in covers { if x.name == b.cover { art = x.image } }
+                let size = u.dp(48.0)
+                kit.word(mut v, t, "n", "${b.number}", .Title, if b.number == now { t.c.accent } else { t.c.light }, true)
+                kit.say(mut v, t, "name", if b.name != "" { b.name } else { b.title }, .Large, t.c.bright, true)
+                if b.number == now { kit.word(mut v, t, "on", "On", .Label, t.c.accent, true) }
+                v.stack("cover", ui.Box { w: kit.pt(if art.is_none() { 1.0 } else { size }), h: kit.pt(size) }) { mut v => if !art.is_none() { kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) } }
+            }
+        }
+    }, { mut _v => })
+}
+
+// ---- dropouts
+
+/// `log` is `applogic.drops`'; `top` the doctor's word on now.
+pub struct Dropouts { log: Vec<applogic.drops.Entry>, top: applogic.doctor.Finding, now: f64, open: str = "" }
+priv fn kind_tone(kind: str) -> drawing.Tone { match kind { "cut" | "silence" => .Bad, "drop" | "usb" => .Warn, _ => .Calm } }
+pub fn Dropouts.draw(s: Dropouts, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    let c = t.c
+    let w = kit.inner(t)
+    kit.page(mut v, t, "Dropouts", "", .Close, { mut v =>
+        let tone: drawing.Tone = match s.top.level { "ok" => .Good, "warn" => .Warn, _ => .Bad }
+        kit.panel(mut v, t, "now", "Right now", .Some(tone)) { mut v =>
+            kit.row(mut v, "words", t.ui.gap_s) { mut v =>
+                kit.mark(mut v, t, "mark", tone, t.ui.headline)
+                kit.say(mut v, t, "headline", s.top.headline, .Title, c.bright, true)
+            }
+            kit.button(mut v, t, "doctor", "Open the doctor", kit.Btn { primary: tone != .Good }, .Doctor)
+        }
+        if s.log.is_empty() {
+            kit.say(mut v, t, "none", "No dropouts", .Headline, c.bright, true)
+            kit.say(mut v, t, "why", "A click, a crackle or a silence shows up here with its likely cause.", .Large, c.light)
+        }
+        for k in 0..s.log.len() {
+            let x = s.log[k]
+            let e = x.event
+            let open = s.open == x.id
+            kit.card(mut v, t, "event", k, open, e.title, .Hug, .Read { id: if open { "" } else { x.id.clone() } }) { mut v =>
+                kit.mark(mut v, t, "mark", kind_tone(e.kind), t.ui.title)
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    kit.say(mut v, t, "title", "${e.title}${if e.count > 1 && e.kind != "cut" { ", ${e.count} times" } else { "" }}", .Large, c.bright, true)
+                    if !e.clues.is_empty() { kit.say(mut v, t, "clue", if e.clues[0].starts_with("no clear cause") { "No clear cause" } else { "Likely ${e.clues[0]}" }, .Body, c.light) }
+                    if open {
+                        for i in 1..e.clues.len() { kit.say(mut v, t, "or$i", "Or ${e.clues[i]}", .Body, c.light) }
+                        for i in 0..x.parts.len() { kit.say(mut v, t, "part$i", x.parts[i], .Body, c.light) }
+                        if e.detail != "" { kit.say(mut v, t, "detail", e.detail, .Body, c.light) }
+                    }
+                }
+                let ago = std.f64.max(0.0, s.now - x.last)
+                kit.word(mut v, t, "ago", if ago < 90.0 { "just now" } else if ago < 5400.0 { "${(ago / 60.0).to_i64()} min ago" } else { "${(ago / 3600.0).to_i64()} h ago" }, .Label, c.light)
+            }
+        }
+    }, { mut v => if !s.log.is_empty() { kit.buttons(mut v, t, "acts", [kit.Choice { label: "Clear the log", look: kit.Btn {}, msg: SheetMsg.ClearLog }], w) } })
+}
+
+// ---- the phone page
+
+/// `qr` has a row of "0" and "1" a line. Its address has a token in it: never log or save it.
+pub struct Phone { on: bool = false, clients: u64 = 0, url: str = "", qr: Vec<str> = [], error: str = "", laptop_only: bool = false }
+pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    let w = kit.inner(t)
+    let c = t.c
+    kit.page(mut v, t, "Phone remote", if !s.on { "Off" } else if s.clients == 0 { "On, no phone yet" } else if s.clients == 1 { "1 phone connected" } else { "${s.clients} phones connected" }, .Close, { mut v =>
+        if !s.on {
+            kit.say(mut v, t, "what", if s.laptop_only { "Start, stop and slow down practice from another screen. For now the page opens only on this laptop, and Takes aren't on it yet." } else { "Start, stop and slow down practice from your phone, and hear, keep or delete your Takes. It works on this Wi-Fi only." }, .Title, c.bright)
+        } else {
+            let n = s.qr.len()
+            if n > 0 {
+                let cell = std.f64.max(2.0, (std.f64.min(t.ui.dp(320.0), t.ui.h * 0.5) / (n + 8).to_f64()).floor())
+                let side = cell * (n + 8).to_f64()
+                v.stack("code", ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v =>
+                    kit.fill(mut v, kit.at(0.0, 0.0, side, side), drawing.rgb(0xffffff))
+                    for y in 0..n {
+                        let b = std.bytes.of_str(s.qr[y])
+                        let x: u64 = 0
+                        while x < b.len() {
+                            let from = x
+                            while x < b.len() && b[x] == '1' { x += 1 }
+                            if x > from { kit.fill(mut v, kit.at((from + 4).to_f64() * cell, (y + 4).to_f64() * cell, (x - from).to_f64() * cell, cell), drawing.rgb(0x000000)) }
+                            x += 1
+                        }
+                    }
+                }
+            }
+            kit.say(mut v, t, "scan", if s.laptop_only { "Open this address in a browser on this laptop." } else { "Scan it with the phone's camera, on the same Wi-Fi." }, .Title, c.bright, true)
+            kit.say(mut v, t, "url", s.url, .Body, c.light)
+            kit.say(mut v, t, "who", "The code works once, within 10 minutes. That ${if s.laptop_only { "browser" } else { "phone" }} can then run practice for 12 hours, or until it has been away for 30 minutes. Turning this off ends it.", .Body, c.light)
+        }
+        if s.error != "" { kit.say(mut v, t, "error", s.error, .Large, c.red) }
+    }, { mut v => kit.buttons(mut v, t, "acts", [kit.Choice { label: if s.on { "Turn off" } else { "Turn on" }, look: kit.Btn { primary: !s.on }, msg: SheetMsg.Phone { on: !s.on } }], w) })
+}
+
+// ---- the keys
+
+const KEYS: [(str, str); 22] = [
+    ("1 to 0", "switches"), ("↑ ↓", "look at a bank"), ("Ctrl+1 to 5", "modes"), ("Esc", "back"), ("/", "find"), ("T", "tuner"), ("S", "practice options"), ("N", "tab"),
+    ("G", "guitars"), ("[ ]", "pitch shift"), ("V", "tone"), ("L", "setlist"), ("P", "progress"), ("I", "songs"), ("Shift+S", "studio"), ("D", "doctor"), ("H", "history"),
+    ("Ctrl+Z", "undo"), ("F", "pedal setup"), ("?", "get started"), ("Ctrl+,", "setup"), ("Close", "stops the rig"),
+]
+pub fn draw_keys(t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    let u = t.ui
+    kit.page(mut v, t, "Keys", "", .Close, { mut v =>
+        kit.grid(mut v, "keys", 22, drawing.columns(kit.inner(t), 300.0, u.gap_m, 3), u.gap_s) { mut v, i =>
+            v.row("key", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+                v.col("press", ui.Box { w: kit.pt(u.dp(130.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", KEYS[i].0, .Large, t.c.bright, true) }
+                kit.say(mut v, t, "does", KEYS[i].1, .Large, t.c.light)
+            }
+        }
+    }, { mut v => kit.buttons(mut v, t, "acts", [
+        kit.Choice { label: "Pitch shift", look: kit.Btn {}, msg: SheetMsg.Open { panel: "pitch" } }, kit.Choice { label: "History", look: kit.Btn {}, msg: SheetMsg.Open { panel: "history" } },
+        kit.Choice { label: "Doctor", look: kit.Btn {}, msg: SheetMsg.Open { panel: "doctor" } }, kit.Choice { label: "Set up the rig", look: kit.Btn {}, msg: SheetMsg.Open { panel: "setup" } },
+    ], kit.inner(t)) })
+}
+
+// ---- the band
+
+pub struct Part { part: str, label: str, level: i64 }
+/// The record's parts, each at its own level. `why` says why there's nothing to turn.
+pub struct Band { parts: Vec<Part>, on: bool = true, custom: bool = false, why: str = "" }
+/// On a page of its own, or in Practice through `faders`.
+pub fn Band.draw(s: Band, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
+    kit.page(mut v, t, "The band", "", .Close, { mut v => s.faders(t, mut v, kit.inner(t)) }, { mut v => if s.custom { kit.buttons(mut v, t, "acts", [kit.Choice { label: "Reset", look: kit.Btn {}, msg: SheetMsg.ResetBand }], kit.inner(t)) } })
+}
+pub fn Band.faders(s: Band, t: drawing.Theme, mut v: ui.View<SheetMsg>, w: f64) {
+    if !s.on { kit.say(mut v, t, "why", s.why, .Large, t.c.light) }
+    for i in 0..s.parts.len() {
+        let p = s.parts[i]
+        v.col_at("part", i, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            kit.say(mut v, t, "name", "${p.label}, ${p.level} %", .Large, if s.on { t.c.bright } else { t.c.quiet }, true)
+            if s.on { kit.slider_held(mut v, t, "level", p.label, p.level.to_f64(), 0.0, 100.0, 5.0, std.f64.min(w, t.ui.dp(700.0))) { x, done => .Part { part: p.part.clone(), level: drawing.round(x).to_i64(), done: done } } }
+        }
+    }
+}

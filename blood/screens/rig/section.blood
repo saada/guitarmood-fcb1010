@@ -1,0 +1,292 @@
+/// A Section's editor (StudioView.qml's markers, sound and save): where the pass starts, its first note and its end, on the song's waveform.
+/// `filming.desk` keeps and saves it; the draft lives here until Save.
+namespace screens.rig
+
+@derive(Copy, Eq)
+pub enum Marker { Cue, First, End }
+pub struct Section {
+    s: filming.desk.State
+    /// "" for a new one.
+    id: str = ""
+    name: str = ""
+    cue: f64 = -1.0
+    first: f64 = -1.0
+    end: f64 = -1.0
+    bpm: f64 = 0.0
+    remove: str = "guitar"
+    /// The seconds of the song on screen; the whole song when `to` is 0.
+    from: f64 = 0.0
+    to: f64 = 0.0
+    held: Option<Marker> = .None
+    /// The preset that plays now, as `filming.desk` takes it: name, bank, switch.
+    playing: filming.py.Val = .Null
+    /// Practice it once it's saved.
+    practice: bool = false
+}
+pub enum SectionMsg {
+    /// A saved one by its id, or "" for a new one.
+    Load { id: str }
+    Name(str)
+    /// Put a marker at a time. `free` keeps it there; else it goes to a steady beat near it.
+    Put { which: Marker, t: f64, free: bool }
+    /// A press, a move or a release on the waveform, `reach` seconds being close enough to take a marker.
+    Wave { t: f64, reach: f64, phase: u8 }
+    Whole, Zoom, Remove { what: str }
+    /// Claude's answer, onto the markers.
+    Use
+    Save { practice: bool }
+    Do(filming.desk.Msg), Delete, Close
+    /// The rig's own pitch shift, the one place that moves it.
+    Pitch
+}
+pub enum SectionDo { Do(filming.desk.Do), Practice, Pitch, Close }
+
+/// The nearest of the song's steady beats when it's within half a beat and 0.3 s, else `t` itself (studio_analysis.snap_to_beat).
+pub fn snap(t: f64, beats: Vec<(f64, bool)>) -> f64 {
+    let i: u64 = 0
+    while i < beats.len() && beats[i].0 < t { i += 1 }
+    if beats.is_empty() { return t }
+    let k = if i == 0 { 0u64 } else if i == beats.len() { i - 1 } else if (beats[i - 1].0 - t).abs() <= (beats[i].0 - t).abs() { i - 1 } else { i }
+    let beat = if k + 1 < beats.len() { beats[k + 1].0 - beats[k].0 } else if k > 0 { beats[k].0 - beats[k - 1].0 } else { 0.0 }
+    if !beats[k].1 || beat <= 0.0 || (beats[k].0 - t).abs() > std.f64.min(0.3, 0.5 * beat) { t } else { beats[k].0 }
+}
+priv fn list(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+priv fn number(v: filming.py.Val) -> f64 { match v { .Int(i) => i.to_f64(), .Num(x) => x, _ => 0.0 } }
+pub fn Section.beats(s: Section) -> Vec<(f64, bool)> {
+    let out: Vec<(f64, bool)> = []
+    if s.s.grid.text_at("state") != "ready" { return out }
+    for b in list(s.s.grid, "beats") { if b is .List(x) { if x.len() == 2 { out.push((number(x[0]), if x[1] is .Bool(y) { y } else { number(x[1]) != 0.0 })) } } }
+    out
+}
+pub fn Section.long(s: Section) -> f64 { std.f64.max(1.0, s.s.wave.num_at("duration") ?? s.s.song.num_at("duration") ?? 1.0) }
+pub fn Section.drafted(s: Section) -> bool { s.first >= 0.0 && s.end > s.first }
+priv fn Section.seen(s: Section) -> (f64, f64) { if s.to > s.from { (s.from, s.to) } else { (0.0, s.long()) } }
+priv fn Section.time(s: Section, m: Marker) -> f64 { match m { .Cue => s.cue, .First => s.first, .End => s.end } }
+priv fn Section.saved(s: Section) -> Option<filming.py.Val> {
+    for x in list(s.s.song, "sections") { if s.id != "" && x.text_at("id") == s.id { return .Some(x.clone()) } }
+    .None
+}
+/// Two bars before the first note, or 4 seconds.
+priv fn Section.run_in(s: Section) -> f64 { if s.bpm > 0.0 { 480.0 / s.bpm } else { 4.0 } }
+
+pub fn Section.put(mut s: Section, which: Marker, at: f64, free: bool) {
+    let long = s.long()
+    let beats = s.beats()
+    let t = drawing.clamp(at, 0.0, long)
+    if !free { t = snap(t, beats) }
+    match which {
+        .Cue => { s.cue = if s.first >= 0.0 { std.f64.min(t, s.first) } else { t } },
+        .First => {
+            s.first = t
+            if s.cue < 0.0 || s.cue > t { s.cue = snap(std.f64.max(0.0, t - s.run_in()), beats) }
+            if s.end >= 0.0 && s.end <= t { s.end = std.f64.min(long, t + 1.0) }
+        },
+        .End => { s.end = if s.first >= 0.0 { std.f64.max(t, s.first + 0.5) } else { t } },
+    }
+}
+priv fn Section.zoom(mut s: Section) {
+    if !s.drafted() { return }
+    let a = if s.cue >= 0.0 { s.cue } else { s.first }
+    let pad = (s.end - a) * 0.12 + 2.0
+    s.from = std.f64.max(0.0, a - pad)
+    s.to = std.f64.min(s.long(), std.f64.max(s.from + 3.0, s.end + pad))
+}
+priv fn Section.fill(mut s: Section, x: filming.py.Val) {
+    s.name = x.text_at("name")
+    s.cue = x.num_at("cue") ?? -1.0
+    s.first = x.num_at("first_note") ?? -1.0
+    s.end = x.num_at("end") ?? -1.0
+    s.bpm = x.num_at("bpm") ?? 0.0
+    s.remove = if x.text_at("remove") == "" { "guitar" } else { x.text_at("remove") }
+}
+pub fn Section.on(mut s: Section, m: SectionMsg) -> Vec<SectionDo> {
+    match m {
+        .Load { id } => {
+            s.id = id.clone()
+            s.fill(s.saved() ?? .Obj([]))
+            s.from = 0.0
+            s.to = 0.0
+            s.zoom()
+            []
+        },
+        .Name(x) => { s.name = x.clone(); [] },
+        .Put { which, t, free } => { s.put(which, t, free); [] },
+        .Wave { t, reach, phase } => {
+            if phase == 0 {
+                s.held = .None
+                let near = reach
+                for w in [Marker.Cue, Marker.First, Marker.End] { if s.time(w) >= 0.0 && (s.time(w) - t).abs() <= near { near = (s.time(w) - t).abs(); s.held = .Some(w) } }
+                return if s.held is .None { s.on(.Do(.Play { from: t, to: 0.0 })) } else { [] }
+            }
+            if s.held is .Some(w) { s.put(w, t, false) }
+            if phase == 2 { s.held = .None }
+            []
+        },
+        .Whole => { s.from = 0.0; s.to = 0.0; [] },
+        .Zoom => { s.zoom(); [] },
+        .Remove { what } => { s.remove = what.clone(); [] },
+        .Use => {
+            let r = s.s.ask.at("result") ?? .Obj([])
+            let beats = s.beats()
+            s.id = ""
+            s.fill(r)
+            s.first = snap(s.first, beats)
+            s.end = snap(s.end, beats)
+            s.cue = snap(std.f64.max(0.0, s.first - s.run_in()), beats)
+            s.zoom()
+            []
+        },
+        .Save { practice } => {
+            if !s.drafted() || s.name.trim().is_empty() { return [] }
+            s.practice = practice
+            let edit: filming.py.Val = .Obj([filming.py.pair("id", filming.py.text(s.id)), filming.py.pair("name", filming.py.text(s.name)), filming.py.pair("cue", .Num(s.cue)), filming.py.pair("first_note", .Num(s.first)), filming.py.pair("end", .Num(s.end)),
+                filming.py.pair("remove", filming.py.text(s.remove)), filming.py.pair("bpm", .Num(s.bpm))])
+            s.on(.Do(.Save { edit: edit }))
+        },
+        .Do(x) => {
+            let wants = false
+            if x is .Saved { section, error } {
+                if error == "" { s.id = section.text_at("id") }
+                wants = s.practice && error == ""
+                s.practice = false
+            }
+            let out = [SectionDo.Do(d.clone()) for d in filming.desk.on(mut s.s, x)]
+            if wants { out.push(.Practice) }
+            out
+        },
+        .Delete => {
+            let id = s.id.clone()
+            let _ = s.on(.Load { id: "" })
+            if id == "" { [] } else { s.on(.Do(.Delete { section: id })) }
+        },
+        .Pitch => [.Pitch],
+        .Close => [.Close],
+    }
+}
+
+pub fn Section.draw(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let long = s.end - s.first
+    kit.page(mut v, t, "Sections", s.s.song.text_at("title"), .Close, { mut v =>
+        let which: Vec<kit.Choice<SectionMsg>> = []
+        for x in list(s.s.song, "sections") { which.push(kit.Choice { label: x.text_at("name"), look: kit.Btn { on: x.text_at("id") == s.id }, msg: SectionMsg.Load { id: x.text_at("id") } }) }
+        which.push(kit.Choice { label: "New Section", look: kit.Btn { on: s.id == "" }, msg: SectionMsg.Load { id: "" } })
+        kit.buttons(mut v, t, "which", which, w)
+        s.wave(t, mut v, w)
+        let at = s.s.play.num_at("pos") ?? 0.0
+        kit.buttons(mut v, t, "hear", [
+            kit.Choice { label: if s.s.play.truth_at("playing") { "Pause" } else { "Play" }, look: kit.Btn { primary: true, tone: .Good }, msg: SectionMsg.Do(.Toggle) },
+            kit.Choice { label: "From the cue", look: kit.Btn { off: !s.drafted() }, msg: SectionMsg.Do(.Play { from: if s.cue >= 0.0 { s.cue } else { s.first }, to: s.end }) },
+            kit.Choice { label: "Last 4 s", look: kit.Btn { off: !s.drafted() }, msg: SectionMsg.Do(.Play { from: std.f64.max(s.first, s.end - 4.0), to: s.end + 1.5 }) },
+            kit.Choice { label: "Whole song", look: kit.Btn { on: s.to <= s.from }, msg: SectionMsg.Whole }, kit.Choice { label: "Zoom in", look: kit.Btn { off: !s.drafted(), on: s.to > s.from }, msg: SectionMsg.Zoom },
+        ], w)
+        let beats = s.beats()
+        kit.grid(mut v, "markers", 3, drawing.columns(w, 300.0, u.gap_m, 3), u.gap_m) { mut v, i =>
+            let m = match i { 0 => Marker.Cue, 1 => Marker.First, _ => Marker.End }
+            let x = s.time(m)
+            v.col("marker", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                kit.say(mut v, t, "what", match i { 0 => "Cue: where each pass starts", 1 => "First note: where the Short starts", _ => "End: where it loops back" }, .Body, c.light)
+                let on_beat = false
+                for b in beats { on_beat = on_beat || (b.1 && (b.0 - x).abs() <= 0.005) }
+                kit.say(mut v, t, "time", "${if x < 0.0 { "Not set" } else { filming.studio.fmt(x) }}${if on_beat { ", on the beat" } else { "" }}", .Title, c.bright, true)
+                v.row("move", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                    kit.button(mut v, t, "less", "−0.1 s", kit.Btn { small: true, off: x < 0.0 }, .Put { which: m, t: x - 0.1, free: true })
+                    kit.button(mut v, t, "more", "+0.1 s", kit.Btn { small: true, off: x < 0.0 }, .Put { which: m, t: x + 0.1, free: true })
+                    kit.button(mut v, t, "here", "Set here", kit.Btn { small: true }, .Put { which: m, t: at, free: false })
+                }
+            }
+        }
+        if s.s.ask.text_at("state") == "done" { kit.buttons(mut v, t, "claude", [kit.Choice { label: "Use Claude's markers", look: kit.Btn {}, msg: SectionMsg.Use }], w) }
+        s.sound(t, mut v, w)
+        kit.say(mut v, t, "removes", "The Backing leaves out", .Body, c.light)
+        kit.buttons(mut v, t, "remove", [kit.Choice { label: "The guitar", look: kit.Btn { on: s.remove == "guitar" }, msg: SectionMsg.Remove { what: "guitar" } }, kit.Choice { label: "The guitar and vocals", look: kit.Btn { on: s.remove == "guitar+vocals" }, msg: SectionMsg.Remove { what: "guitar+vocals" } }], w)
+    }, { mut v =>
+        kit.say(mut v, t, "said", if s.s.message != "" { s.s.message } else if !s.drafted() { "Play it and set the markers, or drag them on the waveform." } else if long > 55.0 { "Over 55 s from the first note: too long for a Short" } else { "${filming.studio.fmt(long)} from the first note" }, .Body, if s.drafted() && long > 55.0 && s.s.message == "" { c.yellow } else { c.light })
+        kit.field(mut v, t, "name", "Name this Section", s.name) { move x => .Name(move x) }
+        let off = !s.drafted() || s.name.trim().is_empty()
+        let all: Vec<kit.Choice<SectionMsg>> = [kit.Choice { label: "Save and practice", look: kit.Btn { primary: true, off: off }, msg: SectionMsg.Save { practice: true } }, kit.Choice { label: "Save", look: kit.Btn { off: off }, msg: SectionMsg.Save { practice: false } }]
+        if s.id != "" { all.push(kit.Choice { label: "Delete", look: kit.Btn { tone: .Bad }, msg: SectionMsg.Delete }) }
+        kit.buttons(mut v, t, "acts", all, w)
+    })
+}
+
+/// The preset that practice and filming start it on, and the record's tuning as a note.
+priv fn Section.sound(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>, w: f64) {
+    let c = t.c
+    let sug = s.s.song.at("suggested") ?? .Null
+    let kept = s.saved()
+    let snd = if kept is .Some(x) { x.at("sound") ?? .Null } else { sug.clone() }
+    let st = if kept is .Some(x) { if x.truth_at("hasPitch") { x.int_at("pitch_st") ?? 0 } else { 0 } } else { 0 }
+    kit.heading(mut v, t, "sound", "The sound it starts on")
+    let name = snd.text_at("name")
+    let what = if name == "" { "No preset, so it plays on whatever is on" } else { "$name, bank ${snd.int_at("bank") ?? 0}, SW${snd.int_at("switch") ?? 0}${if kept is .None { ", suggested. Save the Section to keep it" } else { "" }}" }
+    kit.say(mut v, t, "what", what, .Body, c.light)
+    if st != 0 {
+        kit.say(mut v, t, "record", "${drawing.record_words(st)}. The rig keeps your pitch shift until you change it.", .Body, c.light)
+        kit.button(mut v, t, "pitch", "Pitch shift", kit.Btn {}, .Pitch)
+    }
+    if kept is .None { return }
+    let id = s.id.clone()
+    let all: Vec<kit.Choice<SectionMsg>> = [kit.Choice { label: "Use what's playing", look: kit.Btn {}, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Playing { now: s.playing.clone() } }) }]
+    if sug.text_at("name") != "" { all.push(kit.Choice { label: "Use the suggested one", look: kit.Btn {}, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Suggested }) }) }
+    all.push(kit.Choice { label: "No preset", look: kit.Btn { off: name == "" }, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Whatever }) })
+    kit.buttons(mut v, t, "sounds", all, w)
+}
+
+/// The song and its guitar, the draft over it, and its three markers, each with its name. A tap plays from there; a marker drags.
+priv fn Section.wave(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let line = drawing.round(u.label * kit.LINE)
+    let high = drawing.clamp(u.h * 0.28, 120.0, 320.0)
+    let peaks = [number(x).to_i64() for x in list(s.s.wave, "peaks")]
+    if peaks.is_empty() {
+        kit.say(mut v, t, "wave", if s.s.wave.text_at("error") == "" { "Reading the waveform…" } else { s.s.wave.text_at("error") }, .Large, c.light)
+        return
+    }
+    let seen = s.seen()
+    let span = seen.1 - seen.0
+    let rate = s.s.wave.num_at("rate") ?? 20.0
+    let n = (w / 3.0).floor().to_u64()
+    let song = drawing.wave_bars(peaks, rate, seen.0, seen.1, n)
+    let guitar = drawing.wave_bars([number(x).to_i64() for x in list(s.s.wave, "guitar")], rate, seen.0, seen.1, n)
+    let mid = high / 2.0
+    let reach = mid - line - 2.0
+    v.stack("wave", ui.Box { w: kit.pt(w), h: kit.pt(high) }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, w, high), c.darker, u.radius_s)
+        if s.drafted() {
+            let a = drawing.clamp((s.first - seen.0) / span, 0.0, 1.0) * w
+            let b = drawing.clamp((s.end - seen.0) / span, 0.0, 1.0) * w
+            kit.fill(mut v, kit.at(a, 0.0, b - a, high), c.accent.alpha(0.2).on(c.darker))
+        }
+        for i in 0..n {
+            let a = std.f64.max(1.0, song[i] * reach)
+            kit.fill(mut v, kit.at(i.to_f64() * 3.0, mid - a, 2.0, 2.0 * a), c.dim)
+            if guitar[i] > 0.02 { kit.fill(mut v, kit.at(i.to_f64() * 3.0, mid - guitar[i] * reach, 2.0, 2.0 * guitar[i] * reach), c.accent) }
+        }
+        let now = s.s.play.num_at("pos") ?? 0.0
+        if now >= seen.0 && now <= seen.1 { kit.fill(mut v, kit.at((now - seen.0) / span * (w - 2.0), 0.0, 2.0, high), c.bright) }
+        for m in [Marker.Cue, Marker.First, Marker.End] {
+            let x = s.time(m)
+            if x >= seen.0 && x <= seen.1 { kit.fill(mut v, kit.at((x - seen.0) / span * (w - 3.0), 0.0, 3.0, high), c.yellow) }
+        }
+        // the cue's name at the foot, the first note's right of its line and the end's left of it, so they never meet
+        for m in [Marker.Cue, Marker.First, Marker.End] {
+            let x = s.time(m)
+            if x < seen.0 || x > seen.1 { continue }
+            let name = match m { .Cue => "Cue", .First => "First note", .End => "End" }
+            let wide = kit.ink_width(name, u.label) + 4.0
+            let line_x = (x - seen.0) / span * (w - 3.0)
+            let left = drawing.clamp(if m is .End { line_x - wide - 2.0 } else { line_x + 7.0 }, 4.0, w - wide - 4.0)
+            kit.text(mut v, name, kit.at(left, if m is .Cue { high - line - 4.0 } else { 4.0 }, wide, line), kit.Ink { px: u.label, color: c.yellow, bold: true })
+        }
+        let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(kit.color(c.bright)), radius: u.radius_s.to_f32() })
+        v.stack("area", ui.Box { w: .Fill, h: .Fill, style: none }) { mut v =>
+            v.on_click(.Do(.Toggle))
+            v.describe(0u8, "The song's waveform: tap to play from there, drag a marker to move it")
+            v.on_drag { ev => .Some(.Wave { t: seen.0 + drawing.clamp((ev.x - ev.rect.x).to_f64() / w, 0.0, 1.0) * span, reach: 14.0 / w * span, phase: if ev.kind is .Start { 0u8 } else if ev.kind is .End || ev.kind is .Cancel { 2 } else { 1 } }) }
+        }
+    }
+}

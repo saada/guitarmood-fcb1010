@@ -1,0 +1,6 @@
+Package {
+    name: "runner.side"
+    entry: "runner.side.main"
+    deps: [Dep { name: "runner", allow_ffi: true }, Dep { name: "shell" }]
+    ffi: Ffi { symbols: ["execve"] }
+}

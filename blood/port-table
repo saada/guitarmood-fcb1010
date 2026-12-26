@@ -1,0 +1,58 @@
+#!/bin/bash
+# blood/port-table          writes the table of old files into docs/blood-port.md, from the files as they are and port-map.txt
+# blood/port-table --check  1 if the table is stale, a file has no line in the map, or a line names something that isn't there
+set -u
+cd "$(dirname "$(realpath "$0")")/.." || exit 1
+doc=docs/blood-port.md bad=0
+say() { echo "port-table: $*" >&2; bad=1; }
+lines() { cat "$@" 2>/dev/null | wc -l; }
+
+declare -A known total count
+rows=
+while IFS='|' read -r file modules proof wired missing; do
+    [[ $file = '' || $file = '#'* ]] && continue
+    known[$file]=1
+    ported=1 n=0
+    for m in $modules; do
+        if [ -f "blood/$m" ]; then n=$((n + $(lines "blood/$m"))); else say "$file: no blood/$m"; ported=0; fi
+    done
+    [ -z "$modules" ] && ported=0
+    for p in $proof; do [ -e "blood/$p" ] || { say "$file: no blood/$p"; proof=; }; done
+    if [ -n "$wired" ] && ! grep -qsF "${wired#*:}" "${wired%%:*}"; then say "$file: ${wired%%:*} doesn't call it"; wired=; fi
+    state="not started"
+    [ $ported = 1 ] && state=ported
+    [ $ported = 1 ] && [ -n "$proof" ] && state=proven
+    [ "$state" = proven ] && [ -n "$wired" ] && state="wired in"
+    [ "$state" != "not started" ] && [ -n "$missing" ] && state="partly $state"
+    old=$(lines "$file")
+    [ -f "$file" ] || { state=deleted; missing=; }
+    total[$state]=$((${total[$state]:-0} + old)) count[$state]=$((${count[$state]:-0} + 1))
+    where=$(for m in $modules; do printf '%s, ' "$m"; done)
+    rows+="| \`$file\` | $old | $state | ${where%, } | $missing |"$'\n'
+done <blood/port-map.txt
+
+while read -r f; do
+    [ -n "${known[$f]:-}" ] || say "$f has no line in blood/port-map.txt"
+done < <(git ls-files '*.py' '*.rs' bootstrap.sh | grep -vE '^(blood|experiments)/|/tests/|/tools/|/audit/|__init__.py$|/tests.rs$|^biasfx2.py$')
+
+table=$(
+    echo "| State | Files | Lines |"
+    echo "|---|---|---|"
+    for s in "not started" "partly ported" "partly proven" "partly wired in" ported proven "wired in" deleted; do [ -n "${count[$s]:-}" ] && echo "| $s | ${count[$s]} | ${total[$s]} |"; done
+    qml=()
+    while read -r f; do [ -n "${known[$f]:-}" ] || qml+=("$f"); done < <(git ls-files 'guitarmood/src/*.qml')
+    echo "| QML, not started | ${#qml[@]} | $(lines "${qml[@]}") |"
+    echo
+    echo "| File | Lines | State | In \`blood/\` | Missing |"
+    echo "|---|---|---|---|---|"
+    printf '%s' "$rows"
+)
+new=$(awk -v t="$table" '/^<!-- port-table -->$/ { print; print t; skip = 1; next } /^<!-- end port-table -->$/ { skip = 0 } !skip' "$doc" 2>/dev/null)
+grep -q '^<!-- port-table -->$' "$doc" || { say "$doc has no port-table marks"; exit 1; }
+if [ "${1:-}" = --check ]; then
+    [ "$new" = "$(cat "$doc")" ] || say "$doc is stale: run blood/port-table"
+else
+    printf '%s\n' "$new" >"$doc"
+fi
+[ $bad = 0 ] && echo "$((${#known[@]})) files in the table"
+exit $bad

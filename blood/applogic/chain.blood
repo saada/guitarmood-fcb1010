@@ -1,0 +1,156 @@
+/// The signal path: what the guitar goes through right now, in order, each piece lit or not.
+namespace applogic.rig
+
+/// One piece of gear. `on` is none when the rig can't tell. `sw` is the footswitch that toggles it here, or 0.
+@derive(Eq, std.Json)
+pub struct Stage {
+    role: str
+    name: str
+    label: str = ""
+    detail: str = ""
+    on: Option<bool> = .None
+    daw: bool = true
+    side: str = ""
+    sw: u64 = 0
+    gear: applogic.gear.Face
+}
+
+/// The clean instance's own chorus where a preset doesn't set it.
+const CHORUS: (f64, f64, f64) = (0.6, 4.0, 0.5)
+
+priv fn stage(role: str, name: str, on: Option<bool>, sw: u64, gear: applogic.gear.Face) -> Stage {
+    Stage { role: role.clone(), name: name.clone(), on, sw, gear: gear.clone() }
+}
+
+priv fn block_name(role: str) -> str {
+    match role {
+        "boost" => "Boost", "drive" => "Drive", "amp" => "Amp", "cab" => "Cab", "echo" => "Delay", "echo2" => "Delay", "ambience" => "Room",
+        _ => applogic.text.title(role),
+    }
+}
+
+/// The footswitch that toggles `key` here, or 0.
+priv fn sw_of(row: Vec<Switch>, key: str) -> u64 {
+    for s in row { if s.kind == "toggle" && s.key == key { return s.sw } }
+    0
+}
+
+/// The chain for the preset playing now.
+pub fn Rig.chain(r: Rig, b: Board, mut rigs: pyjson.Json, roots: Vec<u64>, d: Desk) -> Vec<Stage> fails { pedal.BadBands } {
+    let row = r.row(b)
+    let clean = r.select > 63
+    let pc = r.playing_pc()
+    let rig: Option<u64> = .None
+    if pc is .Some(p) { for x in roots { if rigs.number(x, "pc", .I(-1)).f() == p.to_f64() { rig = .Some(x) } } }
+    let out: Vec<Stage> = []
+
+    let plugged = d.guitar.name.replace("Strandberg ", "").replace("Sterling ", "")
+    let match_text = if d.guitar.id == "jp70" { "reference" } else { pedal.summary(d.guitar)? }
+    let guitar = stage("guitar", "Guitar", .Some(true), 0, applogic.gear.jack(plugged, match_text))
+    guitar.label = plugged
+    guitar.detail = match_text
+    out.push(guitar)
+    if sw_of(row, "tuner") != 0 {
+        let t = stage("tuner", "Tuner", .Some(r.tuning), sw_of(row, "tuner"), applogic.gear.tuner())
+        t.label = "mutes the rig"
+        out.push(t)
+    }
+    let threshold = pedal.gate_threshold(d.guitar)
+    let measured = d.guitar.gate.is_some()
+    let gate = stage("gate", "Gate", .Some(true), 0, applogic.gear.gate(threshold, measured))
+    gate.label = if measured { "measured" } else { "default" }
+    gate.detail = "${applogic.num.general(threshold)} dB"
+    out.push(gate)
+    if sw_of(row, "wah") != 0 {
+        let role = if r.whammy { "whammy" } else { "wah" }
+        let w = stage(role, if r.whammy { "Whammy" } else { "Wah" }, .Some(if r.whammy { r.armed } else { r.daw.wah }), sw_of(row, "wah"), applogic.gear.plain(role))
+        w.label = "EXP A"
+        out.push(w)
+    }
+    if sw_of(row, "vibe") != 0 {
+        let set: Option<Sweep> = if preset_at(b, r.heavy_pc) is .Some(i) { b.presets[i].vibe } else { .None }
+        let face = if set is .Some(v) { applogic.gear.vibe(v.rate_hz, v.depth, v.mix) } else { applogic.gear.plain("vibe") }
+        let v = stage("vibe", "Vibe", .Some(r.daw.vibe), sw_of(row, "vibe"), face)
+        v.label = "Uni-Vibe-style"
+        out.push(v)
+    }
+    if rig is .Some(root) {
+        for side in ["left", "right"] {
+            let .Some(list) = rigs.get(root, side) else { continue }
+            let blocks = rigs.kids(list)
+            for i in 0..blocks.len() {
+                if r.block_stage(b, rigs, root, blocks[i], i, side == "right", clean) is .Some(s) { out.push(s) }
+            }
+        }
+    }
+    if sw_of(row, "octaver") != 0 { out.push(stage("octaver", "Octaver", .Some(r.daw.octaver), sw_of(row, "octaver"), applogic.gear.plain("octaver"))) }
+    if sw_of(row, "harmony") != 0 { out.push(stage("harmony", "Harmony", .Some(r.daw.harmony), sw_of(row, "harmony"), applogic.gear.plain("harmony"))) }
+    if rig is .Some(root) {
+        let mark = rigs.cells.len() // the scenes worked out here are dropped again: this runs at every press
+        if rigs.get(root, "fx") is .Some(fx) {
+            let both = presets.scenes(mut rigs, fx)
+            let scene = if r.fx.lead { both.lead } else { both.rhythm }
+            for role in ["lead", "double", "mod", "delay", "reverb"] {
+                if role != "lead" && !rigs.has(fx, role) { continue }
+                let on = match role { "lead" => r.fx.lead, "delay" => r.fx.delay, "mod" => r.fx.mod, _ => rigs.truthy(scene, "$role.on") }
+                let known = r.toggle_on(b, "lead").is_some()
+                let s = stage("fx-$role", applogic.gear.fx_name(role), if known { .Some(on) } else { .None }, sw_of(row, role),
+                    applogic.gear.fx_pedal(mut rigs, root, role, scene, r.fx.lead))
+                if role == "delay" { s.detail = "${applogic.num.general(presets.times_ms(rigs, scene)[0])} ms" }
+                out.push(s)
+            }
+        }
+        if clean && rigs.get(root, "chorus") is .Some(c) {
+            let c1 = rigs.number(c, "rate_hz", .F(CHORUS.0)).f()
+            let c2 = rigs.number(c, "depth_ms", .F(CHORUS.1)).f()
+            let c3 = rigs.number(c, "mix", .F(CHORUS.2)).f()
+            let s = stage("chorus", "Chorus", .Some(true), 0, applogic.gear.chorus(c1, c2, c3))
+            s.label = "clean"
+            out.push(s)
+        }
+        let hz = presets.knob_value(mut rigs, root, "hicut.freq") ?? 7000.0
+        let s = stage("hicut", "High Cut", .Some(true), 0, applogic.gear.high_cut(hz))
+        s.detail = "${applogic.num.general(hz / 1000.0)} kHz"
+        out.push(s)
+        rigs.cells.truncate(mark)
+    }
+    for i in 0..out.len() {
+        for k in 0..out[i].gear.knobs.len() {
+            if out[i].gear.knobs[k].live is .Some(l) {
+                let live = l.clone()
+                for x in d.shipped { if x.knob == live.knob { live.shipped = .Some(x.v) } }
+                out[i].gear.knobs[k].live = .Some(live)
+            }
+        }
+    }
+    out
+}
+
+/// One of the preset's blocks. None for an empty slot, and for the right side's effects, which mirror the left's.
+priv fn Rig.block_stage(r: Rig, b: Board, rigs: pyjson.Json, root: u64, block: u64, i: u64, right: bool, clean: bool) -> Option<Stage> {
+    if rigs.text(block, "type") == "insert" { return .None }
+    let role = if rigs.has(block, "role") { rigs.text(block, "role") } else { rigs.text(block, "type") }
+    if right && role != "amp" && role != "cab" { return .None }
+    let own = !rigs.has(block, "enabled") || rigs.truthy(block, "enabled")
+    let on: Option<bool> = .Some(own)
+    let sw: u64 = 0
+    if !clean && !right && i < 2 {
+        let key = if i == 0 { "boost" } else { "drive" }
+        let by_key = switch_for(r, b, key)
+        let lead = switch_for(r, b, "lead")
+        let lead_pedal = false
+        if i == 0 && lead.is_some() && preset_at(b, r.heavy_pc) is .Some(p) { lead_pedal = b.presets[p].lead_pedal }
+        if by_key.is_some() || lead_pedal {
+            let odd = (if i == 0 { r.boost_presses } else { r.drive_presses }) % 2 == 1
+            on = if r.blocks_known { .Some(own != odd) } else { .None }
+            if by_key is .Some(s) { sw = s.sw } else if lead is .Some(s) { sw = s.sw }
+        }
+    }
+    let label = applogic.text.short(rigs.text(block, "label"), 26)
+    let s = stage(role, "${if right { "R " } else { "" }}${block_name(role)}", on, sw, applogic.gear.block(rigs, root, block, label))
+    if rigs.text(block, "type") == "echo" && rigs.truthy(block, "delay_ms") { s.detail = "${rigs.number(block, "delay_ms", .I(0)).repr()} ms" }
+    s.label = label
+    s.daw = false
+    s.side = if right { "R" } else { "" }
+    .Some(s)
+}

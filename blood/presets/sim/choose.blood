@@ -1,0 +1,173 @@
+/// Which presets to render, what they sounded like before, and the name each sound has in the cache.
+namespace presets.sim
+
+/// Resolved presets in one table, and a line that says where they're from.
+pub struct Set { label: str, rigs: Vec<u64> }
+
+/// The presets a selector names: "*", "@tag", a stem, name or PC (`names`, tune's own rule), else a file, a kind or part of a name.
+pub fn matching(j: pyjson.Json, rigs: Vec<u64>, selector: str, names: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let kind = selector.lower()
+    while kind.starts_with("@") { kind = kind[1..].clone() }
+    let kinds = "heavy clean acoustic harmony".split(" ")
+    if !kinds.contains(kind) { while kind.ends_with("s") { kind = kind[..kind.len() - 1].clone() } }
+    let parts = selector.split("/")
+    let file = parts[parts.len() - 1].clone()
+    let number = !selector.is_empty()
+    for c in std.bytes.of_str(selector) { number = number && c >= '0' && c <= '9' }
+    for r in rigs {
+        let hit = if !names.is_empty() { names.contains(j.text(r, "name")) }
+            else if selector == "*" { true }
+            else if file.ends_with(".json") && file.len() > 5 { j.text(r, "_file") == file }
+            else if number { presets.pc_of(j, r) == (std.num.parse_i64(selector) catch { _ => -1 }) }
+            else { j.has(r, "scene") && j.text(r, "scene") == kind || j.text(r, "name").lower().contains(selector.lower()) }
+        if hit { out.push(r) }
+    }
+    out
+}
+
+/// Presets of these files under this sheet's text; without one, the files alone.
+pub fn rigs_from(mut j: pyjson.Json, p: presets.cli.Places, files: Vec<presets.RigFile>, csv: Option<str>, name: str) -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+    let sheet = if csv is .Some(text) { presets.tone_sheet(text, presets.cli.stems_of(presets.cli.rig_files(p)?), name) } else { presets.Sheet.empty() }
+    if !sheet.errors.is_empty() { fail presets.cli.Quit { text: std.text.join(sheet.errors, "; ") } }
+    let hall = presets.cli.reverbs(p, files)?
+    presets.load_rigs(mut j, files, sheet, { x, b, level => presets.echo_scale(x, b, level, hall) }) catch {
+        presets.ToneError { errors } => fail presets.cli.Quit { text: std.text.join(errors, "\n") }
+        _ => ?
+    }
+}
+
+/// The presets to compare with. "undo" is the sheet before the last tune, "worktree" the files as they are, "auto" the one
+/// before the last tune when there is one and else HEAD; anything else is a git revision. None when git doesn't know it.
+pub fn before(mut j: pyjson.Json, p: presets.cli.Places, asked: str) -> Set needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+    let past = "${p.rigs}/.tune-history"
+    let history: Vec<u64> = []
+    if std.sys.Fs.exists(past)? {
+        let read = j.parse(std.sys.Fs.read_text(past)?)?
+        history = j.kids(read)
+    }
+    let spec = asked.clone()
+    if spec == "auto" {
+        spec = "HEAD"
+        if !history.is_empty() && std.sys.Fs.exists(p.csv())? && j.text(history[history.len() - 1], "csv") != presets.cli.read_lines(p.csv())? { spec = "undo" }
+    }
+    let files = presets.cli.rig_files(p)?
+    if spec == "worktree" { return Set { label: "rigs/ as on disk", rigs: presets.cli.resolved(mut j, p, files, presets.cli.read_lines(p.csv())?)? } }
+    if spec == "undo" {
+        if history.is_empty() { fail presets.cli.Quit { text: "--before undo: no tune history" } }
+        let last = history[history.len() - 1]
+        let label = "before `tune ${j.text(last, "target")} ${j.text(last, "word")} x${j.number(last, "times", .I(1)).repr()}`"
+        return Set { label, rigs: rigs_from(mut j, p, files, .Some(j.text(last, "csv")), "sheet.csv")? }
+    }
+    let old: Vec<presets.RigFile> = []
+    let csv: Option<str> = .None
+    try {
+        for f in committed(p, spec)? { if f.name == "tone.csv" { csv = .Some(f.text.clone()) } else { old.push(f.clone()) } }
+    } catch {
+        NoRevision { .. } => {
+            std.sys.Stdio.eprintln("(no git revision $spec: no before)")
+            return Set { label: "None", rigs: [] }
+        }
+        _ => ?
+    }
+    Set { label: "rigs/ at $spec", rigs: rigs_from(mut j, p, old, csv, "sheet.csv")? }
+}
+
+struct NoRevision {}
+
+/// rigs/*.json and rigs/tone.csv as a revision has them, from one git process.
+priv fn committed(p: presets.cli.Places, spec: str) -> Vec<presets.RigFile> needs { std.sys.Process } fails { std.sys.IoError, NoRevision } {
+    let repo = std.path.parent(p.rigs) ?? "."
+    let c = std.sys.command("git")
+    c.args = ["-C", repo.clone(), "ls-tree", "--name-only", spec.clone(), "rigs/"]
+    let names: Vec<str> = []
+    let listing = std.sys.Process.run(c) catch {
+        std.sys.Nonzero { .. } => fail NoRevision {},
+        _ => ?
+    }
+    for n in listing.stdout.lines() { if n.ends_with(".json") || n == "rigs/tone.csv" { names.push(n.clone()) } }
+    let ask = ""
+    for n in names { ask.push("$spec:$n\n") }
+    let g = std.sys.command("git")
+    g.args = ["-C", repo, "cat-file", "--batch"]
+    let child = std.sys.spawn_stdin(g)?
+    std.sys.PipeChild.write_all(mut child, std.bytes.of_str(ask)) catch { std.sys.IoError { .. } => {} }
+    std.sys.PipeChild.close_stdin(mut child)
+    let got = std.sys.PipeChild.close(move child)?
+    if !(got.status is .Code(0)) { fail NoRevision {} }
+    // each answer is a line "ID blob SIZE", the file, and a newline
+    let at: u64 = 0
+    let out: Vec<presets.RigFile> = []
+    for n in names {
+        let end = at + (got.stdout[at..].find("\n") catch { NotFound { .. } => fail NoRevision {} })
+        let head = presets.words(got.stdout[at..end])
+        if head.len() != 3 { fail NoRevision {} }
+        let size = std.num.parse_u64(head[2]) catch { _ => fail NoRevision {} }
+        out.push(presets.RigFile { name: n[5..].clone(), text: got.stdout[end + 1..end + 1 + size].clone() })
+        at = end + 2 + size
+    }
+    out
+}
+
+/// Every local file's path in full, as the cache's names have them.
+pub fn absolute(mut j: pyjson.Json, rig: u64, p: presets.cli.Places) {
+    for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) {
+        if j.truthy(b, "file") { j.set_str(b, "file", presets.cli.expand(p, j.text(b, "file"))) }
+    } }
+}
+
+/// rigsim.py's digest: twenty digits of the SHA-1 of the JSON.
+priv fn digest(j: pyjson.Json, parts: u64) -> str { presets.cli.hex(std.crypto.sha1(std.bytes.of_str(j.dumps(parts, pyjson.Style { sort_keys: true }))))[0..20].clone() }
+
+/// A file's path, time and size: the time changes when it does.
+priv fn stamp(mut j: pyjson.Json, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
+    let parts: Vec<u64> = [j.str(path), j.num(.I(st.modified.ns)), j.num(.I(st.len.to_i64()))]
+    j.list(parts)
+}
+
+/// What every preset of a run shares: the take, the plugin, the builder's code.
+pub struct Shared { mode: u64, take: str, base: str, plugin: u64, builder: str, tails: bool }
+
+pub fn shared(mut j: pyjson.Json, p: presets.cli.Places, mode: u64, di: Vec<f64>, base: [u8], tails: bool) -> Shared needs { std.sys.Fs } fails { std.sys.IoError } {
+    let plugin = stamp(mut j, "${p.home}/.vst3/TONE3000.vst3/Contents/x86_64-linux/TONE3000.so")?
+    // rigsim.py names a sound by the code that builds it too, so both programs find each other's renders
+    let builder = presets.cli.hex(std.crypto.sha256(std.sys.Fs.read("${std.path.parent(p.rigs) ?? "."}/tone3000.py")?))
+    Shared { mode, take: presets.cli.hex(std.crypto.sha1(f32_bytes(di))), base: presets.cli.hex(std.crypto.sha1(base)), plugin, builder, tails }
+}
+
+/// A sound's name: everything a build reads, so one sound has one name however its preset was written.
+pub fn rig_key(mut j: pyjson.Json, rig: u64, s: Shared) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parts: Vec<u64> = [j.num(.I(6)), j.str(s.builder), j.bool(s.tails), j.float(std.f64.pow(10.0, -79.0 / 20.0))]
+    let files: Vec<u64> = []
+    for side in ["left", "right"] {
+        let blocks: Vec<u64> = []
+        for b in presets.chain_of(j, rig, side) {
+            let o = j.obj()
+            let keys = j.keys(b)
+            let kids = j.kids(b)
+            for i in 0..keys.len() { if keys[i] != "label" { j.set(o, keys[i], floated(mut j, kids[i])) } }
+            blocks.push(o)
+            if j.truthy(b, "file") { files.push(stamp(mut j, j.text(b, "file"))?) }
+        }
+        parts.push(j.list(blocks))
+    }
+    let nothing = j.null()
+    parts.push(j.get(rig, "split_after") ?? nothing)
+    parts.push(j.get(rig, "daw") ?? nothing)
+    let params = presets.preset_params(mut j, rig)
+    let keys = j.keys(params)
+    let kids = j.kids(params)
+    let plain = j.obj()
+    for i in 0..keys.len() { j.set_num(plain, keys[i], .F(j.n(kids[i]).f())) }
+    parts.push(plain)
+    parts.push(j.list(files))
+    parts.push(s.mode)
+    parts.push(j.str(s.take))
+    parts.push(j.str(s.base))
+    parts.push(s.plugin)
+    let all = j.list(parts)
+    digest(j, all)
+}
+
+priv fn floated(mut j: pyjson.Json, v: u64) -> u64 { if j.is_num(v) && !j.is_bool(v) { j.float(j.n(v).f()) } else { v } }

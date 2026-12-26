@@ -1,0 +1,1 @@
+Package { name: "pedal", entry: "pedal.golden.main", deps: [Dep { name: "router" }, Dep { name: "presets" }] }

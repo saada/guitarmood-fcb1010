@@ -1,0 +1,403 @@
+/// The live screens: what each one gets and gives. A screen is one file here (`tuner.blood` is the example, docs/blood-screens.md
+/// "A live screen" says how), and the lists below are all there is to it elsewhere.
+///
+/// A screen's file has a struct with four functions:
+///   hear(mut x, h: Heard, here: Here) -> Vec<Act>   what happened: it's on the screen, a file came, a program said a line
+///   on(mut x, move m: ITS OWN MESSAGE, here: Here) -> Vec<Act>   the owner's hand
+///   draw(x, t: drawing.Theme, mut v: ui.View<ITS OWN MESSAGE>)
+///   missing(x) -> str   why it can't be drawn, in plain words, or ""
+/// None of them touches a file, a program or a clock.
+namespace app
+
+/// What a screen wants done. `key` is the screen's own word: the answer comes back with it, and no other screen sees it.
+pub enum Act {
+    /// -> Text
+    Read { key: str, path: str }
+    /// The old file stands until the new one is whole. -> Saved
+    Write { key: str, path: str, text: str }
+    /// -> Saved
+    Remove { key: str, path: str }
+    /// A program that ends by itself: a Line for each it prints, then Ended. A `limit_ms` of 0 is no limit.
+    Run { key: str, argv: Vec<str>, folder: str, limit_ms: u64 }
+    /// One question to a local socket, and all it answers until it closes. -> Text
+    Question { key: str, socket: str, text: str, limit_ms: u64 }
+    /// A program that stays: Started, a Line for each it prints (or Bytes with `how.raw`), then Ended. Use a new key for each start.
+    Keep { key: str, argv: Vec<str>, how: runner.How }
+    /// A local socket that stays open: `first` is sent at once, then as Keep.
+    Wire { key: str, socket: str, first: str }
+    /// To the stdin of a Keep, or into a Wire.
+    Tell { key: str, text: str }
+    /// Ends a Keep or a Wire. -> Ended
+    End { key: str }
+    /// Heavy work stands still while the rig plays.
+    Pause { key: str, on: bool }
+    /// -> Fired
+    After { key: str, ms: u64 }
+    Forget { key: str }
+    /// A line for the router (router/README.md, "Commands").
+    Router(str)
+    /// Presses a switch, in the bank on the screen or another; and looks at a bank.
+    Press { bank: Option<u64>, sw: u64 }
+    Bank { number: u64 }
+    /// The preset that plays is this one now, resolved, as JSON: the board draws it. And its knobs' values as shipped.
+    Plays(str)
+    Shipped(Vec<applogic.turns.Shipped>)
+    /// History's undo of one entry.
+    UndoEntry(str)
+    /// Shows raw RGBA in place of the last picture with this key. -> Pictured
+    Picture { key: str, wide: u64, high: u64, rgba: Vec<u8> }
+    /// The rig stops and the window stays: done for today.
+    Rest
+    /// Closes a screen that has no place in the shell: the Section editor, the keys, the band.
+    Leave
+    /// Somewhere else, as the shell's keys and buttons do it.
+    Go(shell.nav.Msg)
+    /// The one call for "practice this now": the library's Section `section`, from the bar `bars.0` to `bars.1` (from 0) or the whole
+    /// of it. It opens Practice's page and starts the loop, at the speed kept for that Section.
+    Practice { section: str, bars: Option<(i64, i64)> }
+    /// One of Practice's own presses, as the shell sends them: "plan" and "start".
+    Shorts { action: str, arg: str }
+    /// Something else plays now.
+    StopPractice
+    /// A Short in Takes: its preview, or the question before an upload over it.
+    Short { dir: str, ask: bool }
+    /// The rig rests, or plays again.
+    Rig(shell.rig.Msg)
+    CloseApp
+    /// Words over the page for four seconds.
+    Say(str)
+    /// For what only the Python GuitarMood does so far: says so.
+    NotYet(str)
+}
+
+/// What a screen hears.
+pub enum Heard {
+    /// It comes on the screen, or leaves it. Start listening and reading at the first, stop at the second.
+    Shown(bool)
+    /// `here.snap` is another one: the pedal, the setlist or the rig moved. While it's on the screen.
+    Board
+    /// `dt` seconds later. Only while it's on the screen and `moving`.
+    Tick(f64)
+    /// `error` is "" when it went well.
+    Text { key: str, text: str, error: str }
+    Saved { key: str, error: str }
+    Line { key: str, text: str }
+    Bytes { key: str, bytes: Vec<u8> }
+    Started { key: str }
+    /// `code` is -1 when it was killed or never started. `err` is the end of what it said on stderr.
+    Ended { key: str, code: i64, err: str }
+    Fired { key: str }
+    /// History put a preset's tone.csv cells back: a "knob" entry's knobs, or a "tone" entry. Only Gear and Tone hear it.
+    Undone { kind: str, stem: str, knobs: Vec<str> }
+    Pictured { key: str, image: ui.ImageId }
+    /// SW10 turned the tuner on or off, whatever is on the screen: three times ends the day. Only Filming hears it.
+    TunerSwitch
+    /// A line of the router's news. Every screen hears these, shown or not.
+    Router(str)
+}
+
+/// What every screen may look at.
+pub struct Here {
+    pub home: str = ""
+    /// Where GuitarMood keeps its files.
+    pub config: str = ""
+    /// The repo, and the Python that runs its scripts.
+    pub repo: str = ""
+    pub python: str = "python3"
+    /// This program, to run a part of it beside the window.
+    pub me: str = "guitarmood"
+    /// The rig's cycle in samples: what records or plays beside it asks for the same.
+    pub quantum: u64 = 512
+    /// Its helper for the filming screens stands beside it (`blood/build-app`).
+    pub film: bool = true
+    /// rigd's state.json.
+    pub state: str = ""
+    /// The host's name on the ALSA sequencer, and History's folder.
+    pub client: str = "rigd"
+    pub store: str = ""
+    /// The rig is ours to use. Without it nothing may reach the rig.
+    pub rig: bool = false
+    /// What the runner says of the rig ("live", "starting", "error" ...) and of the pedal's router.
+    pub engine: str = ""
+    pub detail: str = ""
+    pub router_up: bool = false
+    pub router_why: str = ""
+    /// Seconds that never go back, and the time of day in ns since 1970.
+    pub now: f64 = 0.0
+    pub wall_ns: i64 = 0
+    /// The board, and what the pedal did to it.
+    pub desk: Option<Desk> = .None
+    pub snap: Option<applogic.rig.Snapshot> = .None
+    /// The page's size and look, for what must fit before it's drawn.
+    pub theme: Option<drawing.Theme> = .None
+    pub lights: kit.Lights = kit.Lights {}
+    /// ALSA's name for the pedal.
+    pub pedal: str = "USB Midi"
+}
+
+// ---- the lists. A new screen is a line in each
+
+@derive(Eq, Copy)
+pub enum Room { Tuner, Gig, Games, Gear, Tone, Studio, Notes, Filming, Takes, Songs, Cameras, Vibe, Guitars, Pedal, Find, Home, Section, Pitch, Setlist, Dropouts, Phone, Keys, Band, Banner, Practice, Plan, Day, Metronome }
+
+const ROOMS: [(Room, str); 28] = [(.Tuner, "tuner"), (.Gig, "gig"), (.Games, "games"), (.Gear, "gear"), (.Tone, "tone"), (.Studio, "studio"), (.Notes, "notes"), (.Filming, "filming"), (.Takes, "takes"), (.Songs, "songs"), (.Cameras, "cameras"), (.Vibe, "vibe"), (.Guitars, "guitars"), (.Pedal, "pedal"), (.Find, "find"), (.Home, "home"), (.Section, "section"), (.Pitch, "pitch"), (.Setlist, "setlist"), (.Dropouts, "dropouts"), (.Phone, "phone"), (.Keys, "keys"), (.Band, "band"), (.Banner, "banner"), (.Practice, "practice"), (.Plan, "plan"), (.Day, "day"), (.Metronome, "metronome")]
+
+/// The screen for a place of the shell's.
+fn room_at(place: str) -> Option<Room> {
+    .Some(match place {
+        "gig" => .Gig, "games" => .Games, "tone" => .Tone, "studio" => .Studio, "notes" => .Notes, "film" => .Filming, "takes" => .Takes, "pipeline" => .Songs, "cameras" => .Cameras,
+        "vibe" => .Vibe, "fcb" => .Pedal, "drops" => .Dropouts, "metronome" => .Metronome, "options" => .Practice,
+        // these have no place in the shell: they open over whatever is up
+        "gear" => .Gear, "section" => .Section, "keys" => .Keys, "band" => .Band,
+        _ => return .None,
+    })
+}
+
+pub struct Rooms {
+    pub tuner: TunerRoom = TunerRoom {}
+    pub gig: GigRoom = GigRoom {}
+    pub games: GamesRoom = GamesRoom {}
+    pub gear: GearRoom = GearRoom {}
+    pub tone: ToneRoom = ToneRoom {}
+    pub studio: StudioRoom = StudioRoom {}
+    pub notes: NotesRoom = NotesRoom {}
+    pub filming: FilmingRoom = FilmingRoom {}
+    pub takes: TakesRoom = TakesRoom {}
+    pub songs: SongsRoom = SongsRoom {}
+    pub cameras: CamerasRoom = CamerasRoom {}
+    pub vibe: VibeRoom = VibeRoom {}
+    pub guitars: GuitarsRoom = GuitarsRoom {}
+    pub pedal: PedalRoom = PedalRoom {}
+    pub find: FindRoom = FindRoom {}
+    pub home: HomeRoom = HomeRoom {}
+    pub section: SectionRoom = SectionRoom {}
+    pub pitch: PitchRoom = PitchRoom {}
+    pub setlist: SetlistRoom = SetlistRoom {}
+    pub dropouts: DropoutsRoom = DropoutsRoom {}
+    pub phone: PhoneRoom = PhoneRoom {}
+    pub keys: KeysRoom = KeysRoom {}
+    pub band: BandRoom = BandRoom {}
+    pub banner: BannerRoom = BannerRoom {}
+    /// Practice, the plan, the metronome and the end of the day.
+    pub learn: LearnRoom = LearnRoom {}
+}
+
+pub enum RoomMsg {
+    Tuner { m: screens.pages.Ask }
+    Gig { m: screens.play.GigMsg }
+    Games { m: screens.play.GamesMsg }
+    Gear { m: screens.play.GearMsg }
+    Tone { m: screens.pages.Ask }
+    Studio { m: screens.songs.StudioMsg }
+    Notes { m: screens.songs.NotesMsg }
+    Filming { m: screens.film.FilmingMsg }
+    Takes { m: screens.film.TakesMsg }
+    Songs { m: screens.film.SongsMsg }
+    Cameras { m: filming.cameras.Msg }
+    Vibe { m: screens.rig.VibeMsg }
+    Guitars { m: screens.rig.GuitarsMsg }
+    Pedal { m: screens.rig.PedalMsg }
+    Find { m: screens.rig.FindMsg }
+    Home { m: screens.rig.HomeMsg }
+    Section { m: screens.rig.SectionMsg }
+    Pitch { m: screens.rig.SheetMsg }
+    Setlist { m: screens.rig.SheetMsg }
+    Dropouts { m: screens.rig.SheetMsg }
+    Phone { m: screens.rig.SheetMsg }
+    Keys { m: screens.rig.SheetMsg }
+    Band { m: screens.rig.SheetMsg }
+    Banner { m: screens.rig.BannerMsg }
+    Practice { m: screens.learn.PracticeMsg }
+    Highway { m: screens.learn.LiveMsg }
+    Plan { m: screens.learn.PlanMsg }
+    Day { m: screens.learn.Ask }
+    Metronome { m: screens.pages.Ask }
+}
+
+fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
+    match room {
+        .Tuner => r.tuner.hear(h, here),
+        .Gig => r.gig.hear(h, here),
+        .Games => r.games.hear(h, here),
+        .Gear => r.gear.hear(h, here),
+        .Tone => r.tone.hear(h, here),
+        .Studio => r.studio.hear(h, here),
+        .Notes => r.notes.hear(h, here),
+        .Filming => r.filming.hear(h, here),
+        .Takes => r.takes.hear(h, here),
+        .Songs => r.songs.hear(h, here),
+        .Cameras => r.cameras.hear(h, here),
+        .Vibe => r.vibe.hear(h, here),
+        .Guitars => r.guitars.hear(h, here),
+        .Pedal => r.pedal.hear(h, here),
+        .Find => r.find.hear(h, here),
+        .Home => r.home.hear(h, here),
+        .Section => r.section.hear(h, here),
+        .Pitch => r.pitch.hear(h, here),
+        .Setlist => r.setlist.hear(h, here),
+        .Dropouts => r.dropouts.hear(h, here),
+        .Phone => r.phone.hear(h, r.learn, here),
+        .Keys => r.keys.hear(h, here),
+        .Band => r.band.hear(h, here),
+        .Banner => r.banner.hear(h, here),
+        // Gig has the pedal's Learn bank while its song is on, but a press always cancels the end of the day
+        .Practice => if h is .Router(line) && r.gig.has_pedal() { r.learn.stays_on(line, here) } else { r.learn.hear(h, here) },
+        .Plan | .Day | .Metronome => if h is .Shown(_) { r.learn.hear(h, here) } else { [] },
+    }
+}
+
+fn Rooms.on(mut r: Rooms, move m: RoomMsg, here: Here) -> (Room, Vec<Act>) {
+    match move m {
+        .Tuner { m } => (Room.Tuner, r.tuner.on(move m, here)),
+        .Gig { m } => (Room.Gig, r.gig.on(move m, here)),
+        .Games { m } => (Room.Games, r.games.on(move m, here)),
+        .Gear { m } => (Room.Gear, r.gear.on(move m, here)),
+        .Tone { m } => (Room.Tone, r.tone.on(move m, here)),
+        .Studio { m } => (Room.Studio, r.studio.on(move m, here)),
+        .Notes { m } => (Room.Notes, r.notes.on(move m, here)),
+        .Filming { m } => (Room.Filming, r.filming.on(move m, here)),
+        .Takes { m } => (Room.Takes, r.takes.on(move m, here)),
+        .Songs { m } => (Room.Songs, r.songs.on(move m, here)),
+        .Cameras { m } => (Room.Cameras, r.cameras.on(move m, here)),
+        .Vibe { m } => (Room.Vibe, r.vibe.on(move m, here)),
+        .Guitars { m } => (Room.Guitars, r.guitars.on(move m, here)),
+        .Pedal { m } => (Room.Pedal, r.pedal.on(move m, here)),
+        .Find { m } => (Room.Find, r.find.on(move m, here)),
+        .Home { m } => (Room.Home, r.home.on(move m, here)),
+        .Section { m } => (Room.Section, r.section.on(move m, here)),
+        .Pitch { m } => (Room.Pitch, r.pitch.on(move m, here)),
+        .Setlist { m } => (Room.Setlist, r.setlist.on(move m, here)),
+        .Dropouts { m } => (Room.Dropouts, r.dropouts.on(move m, here)),
+        .Phone { m } => (Room.Phone, r.phone.on(move m, here)),
+        .Keys { m } => (Room.Keys, r.keys.on(move m, here)),
+        .Band { m } => (Room.Band, r.band.on(move m, here)),
+        .Banner { m } => (Room.Banner, r.banner.on(move m, here)),
+        .Practice { m } => (Room.Practice, r.learn.on(move m, here)),
+        .Highway { m } => (Room.Practice, r.learn.on_live(move m, here)),
+        .Plan { m } => (Room.Practice, r.learn.on_plan(move m, here)),
+        .Day { m } => (Room.Practice, r.learn.ask(m, here)),
+        .Metronome { m } => (Room.Practice, r.learn.on_metronome(m, here)),
+    }
+}
+
+fn Rooms.missing(r: Rooms, room: Room) -> str {
+    match room {
+        .Tuner => r.tuner.missing(),
+        .Gig => r.gig.missing(),
+        .Games => r.games.missing(),
+        .Gear => r.gear.missing(),
+        .Tone => r.tone.missing(),
+        .Studio => r.studio.missing(),
+        .Notes => r.notes.missing(),
+        .Filming => r.filming.missing(),
+        .Takes => r.takes.missing(),
+        .Songs => r.songs.missing(),
+        .Cameras => r.cameras.missing(),
+        .Vibe => r.vibe.missing(),
+        .Guitars => r.guitars.missing(),
+        .Pedal => r.pedal.missing(),
+        .Find => r.find.missing(),
+        .Home => r.home.missing(),
+        .Section => r.section.missing(),
+        .Pitch => r.pitch.missing(),
+        .Setlist => r.setlist.missing(),
+        .Dropouts => r.dropouts.missing(),
+        .Phone => r.phone.missing(),
+        .Keys => r.keys.missing(),
+        .Band => r.band.missing(),
+        .Banner => r.banner.missing(),
+        .Practice => r.learn.missing(),
+        .Plan => if r.learn.plan.is_some() { "" } else { "Reading today's plan" },
+        .Day => "",
+        .Metronome => if r.learn.click_known() { "" } else { "Reading the metronome's choices" },
+    }
+}
+
+fn Rooms.draw(r: Rooms, room: Room, t: drawing.Theme, mut v: ui.View<RoomMsg>) {
+    match room {
+        .Tuner => v.scope("tuner", |move m: screens.pages.Ask| -> RoomMsg { .Tuner { m: move m } }) { mut v => r.tuner.draw(t, mut v) },
+        .Gig => v.scope("gig", |move m: screens.play.GigMsg| -> RoomMsg { .Gig { m: move m } }) { mut v => r.gig.draw(t, mut v) },
+        .Games => v.scope("games", |move m: screens.play.GamesMsg| -> RoomMsg { .Games { m: move m } }) { mut v => r.games.draw(t, mut v) },
+        .Gear => v.scope("gear", |move m: screens.play.GearMsg| -> RoomMsg { .Gear { m: move m } }) { mut v => r.gear.draw(t, mut v) },
+        .Tone => v.scope("tone", |move m: screens.pages.Ask| -> RoomMsg { .Tone { m: move m } }) { mut v => r.tone.draw(t, mut v) },
+        .Studio => v.scope("studio", |move m: screens.songs.StudioMsg| -> RoomMsg { .Studio { m: move m } }) { mut v => r.studio.draw(t, mut v) },
+        .Notes => v.scope("notes", |move m: screens.songs.NotesMsg| -> RoomMsg { .Notes { m: move m } }) { mut v => r.notes.draw(t, mut v) },
+        .Filming => v.scope("filming", |move m: screens.film.FilmingMsg| -> RoomMsg { .Filming { m: move m } }) { mut v => r.filming.draw(t, mut v) },
+        .Takes => v.scope("takes", |move m: screens.film.TakesMsg| -> RoomMsg { .Takes { m: move m } }) { mut v => r.takes.draw(t, mut v) },
+        .Songs => v.scope("songs", |move m: screens.film.SongsMsg| -> RoomMsg { .Songs { m: move m } }) { mut v => r.songs.draw(t, mut v) },
+        .Cameras => v.scope("cameras", |move m: filming.cameras.Msg| -> RoomMsg { .Cameras { m: move m } }) { mut v => r.cameras.draw(t, mut v) },
+        .Vibe => v.scope("vibe", |move m: screens.rig.VibeMsg| -> RoomMsg { .Vibe { m: move m } }) { mut v => r.vibe.draw(t, mut v) },
+        .Guitars => v.scope("guitars", |move m: screens.rig.GuitarsMsg| -> RoomMsg { .Guitars { m: move m } }) { mut v => r.guitars.draw(t, mut v) },
+        .Pedal => v.scope("pedal", |move m: screens.rig.PedalMsg| -> RoomMsg { .Pedal { m: move m } }) { mut v => r.pedal.draw(t, mut v) },
+        .Find => v.scope("find", |move m: screens.rig.FindMsg| -> RoomMsg { .Find { m: move m } }) { mut v => r.find.draw(t, mut v) },
+        .Home => v.scope("home", |move m: screens.rig.HomeMsg| -> RoomMsg { .Home { m: move m } }) { mut v => r.home.draw(t, mut v) },
+        .Section => v.scope("section", |move m: screens.rig.SectionMsg| -> RoomMsg { .Section { m: move m } }) { mut v => r.section.draw(t, mut v) },
+        .Pitch => v.scope("pitch", |move m: screens.rig.SheetMsg| -> RoomMsg { .Pitch { m: move m } }) { mut v => r.pitch.draw(t, mut v) },
+        .Setlist => v.scope("setlist", |move m: screens.rig.SheetMsg| -> RoomMsg { .Setlist { m: move m } }) { mut v => r.setlist.draw(t, mut v) },
+        .Dropouts => v.scope("dropouts", |move m: screens.rig.SheetMsg| -> RoomMsg { .Dropouts { m: move m } }) { mut v => r.dropouts.draw(t, mut v) },
+        .Phone => v.scope("phone", |move m: screens.rig.SheetMsg| -> RoomMsg { .Phone { m: move m } }) { mut v => r.phone.draw(t, mut v) },
+        .Keys => v.scope("keys", |move m: screens.rig.SheetMsg| -> RoomMsg { .Keys { m: move m } }) { mut v => r.keys.draw(t, mut v) },
+        .Band => v.scope("band", |move m: screens.rig.SheetMsg| -> RoomMsg { .Band { m: move m } }) { mut v => r.band.draw(t, mut v) },
+        .Banner => v.scope("banner", |move m: screens.rig.BannerMsg| -> RoomMsg { .Banner { m: move m } }) { mut v => r.banner.draw(t, mut v) },
+        .Practice => if r.learn.rolls() { v.scope("live", |move m: screens.learn.LiveMsg| -> RoomMsg { .Highway { m: move m } }) { mut v => if r.learn.live is .Some(x) { x.draw(t, mut v) } } } else { v.scope("practice", |move m: screens.learn.PracticeMsg| -> RoomMsg { .Practice { m: move m } }) { mut v => r.learn.draw(t, mut v) } },
+        .Plan => v.scope("plan", |move m: screens.learn.PlanMsg| -> RoomMsg { .Plan { m: move m } }) { mut v => if r.learn.plan is .Some(x) { x.draw(t, mut v) } },
+        .Day => v.scope("day", |move m: screens.learn.Ask| -> RoomMsg { .Day { m: move m } }) { mut v => r.learn.draw_day(t, mut v) },
+        .Metronome => v.scope("metronome", |move m: screens.pages.Ask| -> RoomMsg { .Metronome { m: move m } }) { mut v => r.learn.draw_metronome(t, mut v) },
+    }
+}
+
+/// The screens that move by themselves: these get a Tick for each picture while they're shown.
+fn Rooms.moving(r: Rooms, room: Room) -> bool {
+    match room {
+        .Tuner => r.tuner.moving(),
+        .Gig => r.gig.moving(),
+        .Games => r.games.moving(),
+        .Practice => r.learn.rolls(),
+        _ => false,
+    }
+}
+
+/// Made-up content, in the screens that have some. Nothing in it is anyone's.
+fn Rooms.made_up(mut r: Rooms) {
+    r.gig.page = .Some(screens.play.made_gig())
+    r.games.page = .Some(screens.play.made_games(.Hunt))
+    r.gear.page = .Some(screens.play.made_gear())
+    r.tone.page = .Some(screens.pages.made_tone("tone"))
+    r.studio.page = .Some(screens.songs.made_studio(0))
+    r.notes.page = .Some(screens.songs.made_notes(true))
+    r.filming.page = .Some(screens.film.made_filming("ready"))
+    r.takes.page = .Some(screens.film.made_takes(""))
+    r.songs.page = .Some(screens.film.made_songs(""))
+    r.cameras.page = .Some(screens.film.made_cameras(""))
+    r.vibe.page = .Some(screens.rig.made_vibe("vibe"))
+    r.guitars.page = .Some(screens.rig.made_guitars("guitars"))
+    r.pedal.page = .Some(screens.rig.made_pedal("test"))
+    r.find.page = .Some(screens.rig.made_find(""))
+    r.home.page = .Some(screens.rig.made_home(""))
+    r.section.page = .Some(screens.rig.made_section(""))
+    r.pitch.page = .Some(screens.rig.Pitch {})
+    r.learn.made_up()
+    r.phone.page = .Some(screens.rig.Phone {})
+    r.band.page = .Some(screens.rig.Band { parts: [screens.rig.Part { part: "guitar", label: "Guitar", level: 20 }, screens.rig.Part { part: "drums", label: "Drums", level: 100 }] })
+}
+
+fn room_name(r: Room) -> str {
+    for x in ROOMS { if x.0 == r { return x.1.clone() } }
+    ""
+}
+
+fn room_named(name: str) -> Option<Room> {
+    for x in ROOMS { if x.1 == name { return .Some(x.0) } }
+    .None
+}
+
+/// What the small sheets' messages come to. `what` names the thing only the Python GuitarMood does.
+fn sheet_acts(m: screens.rig.SheetMsg, mine: shell.nav.Sheet, what: str) -> Vec<Act> {
+    match m {
+        .Close => [if mine == .Search { .Go(.Back) } else { .Go(.Close { sheet: mine }) }],
+        .Open { panel } => [.Go(.Open { name: panel.clone() })],
+        .Doctor => [.Go(.Open { name: "doctor" })],
+        .Bank { number } => [.Bank { number }],
+        _ => [.NotYet(what.clone())],
+    }
+}

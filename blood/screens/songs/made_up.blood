@@ -1,0 +1,199 @@
+/// Made-up songs for the pictures and the tests. None of it is anyone's.
+namespace screens.songs
+
+/// One beat from a few words: "8 3/5" an eighth on string 3 fret 5; "4. r" a dotted quarter's rest; "16 2/7h 3/7" two notes, the first hammered;
+/// "8t" an eighth of a triplet. A last word in [] is on every note of it: [pm], [~].
+priv fn beat(words: str, q: f64) -> tabs.Beat {
+    let parts = words.split(" ")
+    let len = parts[0].clone()
+    let trip = len.ends_with("t")
+    let dot = len.ends_with(".")
+    let value = std.num.parse_i64(if trip || dot { len[0..len.len() - 1].clone() } else { len.clone() }) catch { _ => 4 }
+    let dur = 4.0 / value.to_f64() * (if dot { 1.5 } else { 1.0 }) * (if trip { 2.0 / 3.0 } else { 1.0 })
+    let out = tabs.Beat { q, dur, value, dots: if dot { 1 } else { 0 }, tup: if trip { .Some([3, 2]) } else { .None }, rest: false, grace: false, techs: [], notes: [] }
+    for i in 1..parts.len() {
+        let p = parts[i].clone()
+        if p == "r" { out.rest = true } else if p.starts_with("[") { for n in mut out.notes { n.techs.push(p[1..p.len() - 1].clone()) } } else {
+            let s = p.byte(0).to_i64() - 48
+            let k: u64 = 2
+            while k < p.len() && p.byte(k) >= '0' && p.byte(k) <= '9' { k += 1 }
+            let tech = p[k..p.len()].clone()
+            let f = std.num.parse_i64(p[2..k]) catch { _ => 0 }
+            out.notes.push(tabs.Note { s, f, tie: false, techs: if tech.replace("b", "") == "" { [] } else { [tech.replace("b", "")] }, bend: if tech.contains("b") { 2.0 } else { 0.0 }, midi: .Some(tabs.owner()[(s - 1).to_u64()] + f) })
+        }
+    }
+    out
+}
+
+/// Eight bars of a riff and a lead line made up for this, on a seven-string.
+priv const RIFF: [str; 8] = [
+    "8 7/0 [pm]|8 7/0 [pm]|4 5/2 6/2 7/0|16 7/0 [pm]|16 7/0 [pm]|8 7/3|4 5/5 6/5 7/3",
+    "8 7/0 [pm]|8 7/0 [pm]|4 5/2 6/2 7/0|8. 4/5h|16 4/7|4 r",
+    "8 7/0 [pm]|8 7/0 [pm]|4 5/2 6/2 7/0|16 7/0 [pm]|16 7/0 [pm]|8 7/3|4 5/5 6/5 7/3",
+    "8t 3/7|8t 3/9|8t 2/7|8t 2/8|8t 2/10|8t 1/7|2 1/10 [~]",
+    "8 2/12/|8 2/15|4 2/15b|8 2/12|8 3/14p|8 3/12|8 r",
+    "4. 1/12|8 1/15|2 2/15 [~]",
+    "16 3/12h|16 3/14|16 2/12h|16 2/15|8 1/12|8 1/15|16 1/12p|16 1/10|8 2/12|4 3/14b",
+    "2 5/2 6/2 7/0|2 r",
+]
+
+/// Everything a tab can have, close together: signatures after repeats, bends beside harmonics, words over words, a bar of 32nds.
+priv const CROWD: [(i64, str); 6] = [
+    (5, "16 3/22 [pm]|16 5/11/ [AH]|16 3/19h [TH]|16 5/12 [~]|8 6/17 [tp]|8 2/15b [~]|8 2/12b [AH]|8 2/15b [~]|4 6/0 3/12 2/13 [lr]|4 1/8 [pm]|4 1/15b [acc]"),
+    (4, "4 2/15b 4/12h 6/0/ [~]|4 2/15bh [SH]|8 1/12 2/13 3/14 [PH]|8 1/12 2/13h 3/14/ [~]|4 2/20b 4/9h 5/7/ [acc]"),
+    (3, "8 1/24b [SH]|8 1/22b [tp]|8t 2/19h [lr]|8t 2/20/ [lr]|8t 2/22b [AH]|16 5/11 [pm]|16 5/19 [pm]|16 3/19 [~]|16 4/22 [T]"),
+    (4, "32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 2/12|32 2/15|32 2/17|32 2/12b|32 2/15b|32 2/17b|32 2/12b|32 2/15b|32 3/17 [AH]|32 3/12 [TH]|32 3/15 [SH]|32 3/17 [~]|32 3/12 [tp]|32 3/15 [acc]|32 3/17 [AH]|32 3/12 [~]"),
+    (12, "4 6/0|4 6/0|4 6/0|4 6/0|2 1/22b|2 1/22b|4 6/0|4 6/0|4 6/0|4 6/0"),
+    (4, "1 1/12 2/13 3/14 4/14 5/12 6/0 [~]"),
+]
+
+pub fn riff() -> tabs.Tab {
+    let bars: Vec<tabs.Bar> = []
+    for i in 0..RIFF.len() { bars.push(bar_of([4, 4], RIFF[i], i == 0, if i == 3 { 2 } else { 0 }, if i == 0 { "Riff" } else if i == 4 { "Lead" } else { "" })) }
+    tab_of(bars)
+}
+pub fn crowd() -> tabs.Tab {
+    let bars: Vec<tabs.Bar> = []
+    for i in 0..CROWD.len() {
+        let b = bar_of([CROWD[i].0, 4], CROWD[i].1, i % 2 == 1, if i % 2 == 1 { 3 } else { 0 }, if i == 2 { "Solo, the long one" } else if i == 3 { "Fast" } else { "" })
+        if i == 1 { b.alt = [1] }
+        bars.push(b)
+    }
+    tab_of(bars)
+}
+priv fn bar_of(ts: Vec<i64>, words: str, open: bool, close: i64, marker: str) -> tabs.Bar {
+    let beats: Vec<tabs.Beat> = []
+    let q: f64 = 0.0
+    for w in words.split("|") {
+        let b = beat(w, q)
+        q += b.dur
+        beats.push(b)
+    }
+    tabs.Bar { ts: ts.clone(), open, close, alt: [], marker: marker.clone(), beats, tempos: [] }
+}
+priv fn tab_of(bars: Vec<tabs.Bar>) -> tabs.Tab {
+    tabs.Tab { version: 1, source: "gp", file: "example-song.gp5", title: "Example Song", artist: "The Made Ups", tempo: 120.0, tracks: [], track: 1, track_name: "Lead guitar", filled: [], tuning: tabs.owner(), capo: 0, bars: bars.clone() }
+}
+
+/// The tab screen on the made-up song: `real`, a tab from a file; else a guess, with the last passes' marks on it.
+pub fn made_notes(real: bool) -> Notes { made_from(riff(), real) }
+
+pub fn made_from(tab: tabs.Tab, real: bool) -> Notes {
+    let laid: Vec<tabs.Laid> = []
+    let tl = tabs.timeline(tab)
+    for p in 0..tl.len() { laid.push(tabs.Laid { p, t0: 10.0 + tl[p].s0, t1: 10.0 + tl[p].s1, err_ms: .Some(9.0), found: .Some(0.9), n: 6 }) }
+    let al = tabs.Alignment { offset: 10.0, scale: 1.0, bars: laid, error_ms: .Some(11.4), found: .Some(0.86), method: "notes" }
+    let end = al.bars[al.bars.len() - 1].t1
+    let score = tabs.section_score(10.0, end, tab, al, false, tabs.owner())
+    let starts: Vec<f64> = []
+    for b in score.bars { starts.push(b.t0) }
+    let notes: Vec<tabs.TabNote> = []
+    for n in score.notes { notes.push(tabs.TabNote { id: n.id.clone(), t: n.t, d: n.d, midi: n.midi, amp: 0.7, string: n.string, fret: n.fret, tech: n.tech.clone(), techs: n.techs.clone(), edited: n.id == score.notes[3].id, added: false }) }
+    let passes: Vec<learning.pass_marks.Record> = []
+    if !real { for k in 0..5u64 {
+        let r = learning.pass_marks.Record { pass: "20260131-18${45 - 3 * k}02", score: .Some(78.0 - 6.0 * k.to_f64()), clean: .Some(false), speed: .Some(0.85), pitch_ok: .Some(1.0) }
+        for i in 0..notes.len() {
+            let bar: i64 = 0
+            for j in 0..starts.len() { if starts[j] <= notes[i].t + 0.001 { bar = j.to_i64() } }
+            r.t.push(notes[i].t)
+            r.bar.push(.Some(bar))
+            r.beat.push(.Some(0.0))
+            r.midi.push(.Some(notes[i].midi))
+            let slip = (i * 7 + k * 5) % 23
+            let hard = bar == 9 && i % 2 == 0
+            r.ms.push(if slip == 9 || hard { .None } else if slip == 4 { .Some(70.0) } else if slip == 7 { .Some(-65.0) } else { .Some(8.0) })
+            r.ok.push(.Some(slip != 10))
+            r.played.push(.Some(notes[i].midi + (if slip == 10 { 1 } else { 0 })))
+        }
+        passes.push(r)
+    } }
+    let verified: Vec<bool> = []
+    for i in 0..starts.len() { verified.push(i < 3) }
+    let s = learning.notes_screen.State.new()
+    let view = learning.notes_screen.View { song: "example-song", id: "example-riff", name: "Riff and lead", to: end, speed: 0.85, bars: starts.clone(), loop_bars: .Some(learning.progress.LoopBars { first: 2, last: 3 }), verified, notes: .Some(notes.clone()), shown: tabs.owner(), first: 1, has_tab: real, from_tab: real, stem: true, transcribed: true }
+    let _ = learning.notes_screen.on(mut s, .Open)
+    let _ = learning.notes_screen.on(mut s, .Loaded(view))
+    let out = Notes { s, about: if real { About { file: "example-song.gp5", track: "Lead guitar", error_ms: .Some(11.4), found: .Some(0.86), tuning: "Eb standard", differs: true, shift: -1 } } else { About {} } }
+    let sn = tabs.SectionNotes { from: 10.0, to: end, source: "file", mode: "recorded", tuning: tabs.song_tuning(.Some(tabs.owner()), "", .None), plan: score.plan.clone(), shown: tabs.owner(), first: 1, notes, bars: .Some(score.bars.clone()) }
+    let now = learning.weak_spots.Bars { starts: starts.clone(), end: .Some(end), beats: [] }
+    out.show(learning.drawn.sheet(sn, end, learning.drawn.Grid { bars: starts }, learning.notes_screen.marked_passes(passes), learning.notes_files.status(passes, now)))
+    out
+}
+/// A dropped file with more than one track.
+pub fn made_picker() -> Notes {
+    let s = made_notes(false)
+    let _ = learning.notes_screen.on(mut s.s, .File { url: "/tmp/example-song.gp5" })
+    let all: Vec<learning.notes_screen.Track> = []
+    for x in [(0i64, "Rhythm guitar, left and right", 412u64), (1, "Lead guitar", 268), (2, "Voice", 0), (3, "Acoustic", 96)] { all.push(learning.notes_screen.Track { index: x.0, name: x.1.clone(), notes: x.2 }) }
+    let _ = learning.notes_screen.on(mut s.s, .Tracks { song: "example-song", title: "Example Song", tracks: all, pick: 1, keep: .None })
+    s
+}
+
+priv fn a_song(id: str, title: str, artist: str, long: f64, job: str) -> str {
+    let ready = job == ""
+    "{\"id\": \"$id\", \"title\": \"$title\", \"artist\": \"$artist\", \"duration\": $long, \"record\": \"/songs/$id.flac\", \"backings\": {\"guitar\": $ready, \"guitar+vocals\": $ready}${if ready || job == "none" { "" } else { ", \"job\": $job" }}}"
+}
+/// Six songs, one in every state a Backing can be in; `pick` is the one shown.
+pub fn made_studio(pick: u64) -> Studio {
+    let all: Vec<str> = [
+        a_song("example-song", "Example Song", "The Made Ups", 214.0, ""),
+        a_song("second", "Second Example, a Longer Title Than Most Songs Have", "Nobody and the Placeholders", 187.5, "{\"state\": \"running\", \"progress\": 0.42}"),
+        a_song("third", "Third Example", "The Made Ups", 241.2, "{\"state\": \"paused\", \"progress\": 0.18}"),
+        a_song("fourth", "Fourth Example", "Sample Band", 156.0, "{\"state\": \"waiting\"}"),
+        a_song("fifth", "Fifth Example", "Sample Band", 201.0, "{\"state\": \"failed\", \"error\": \"Demucs failed (4): no memory left\"}"),
+        a_song("sixth", "Sixth Example", "", 99.0, "none"),
+    ]
+    let songs = filming.py.parse("[${std.text.join(all, ", ")}]") ?? .Null
+    let one = filming.py.parse(all[pick]) ?? .Null
+    let secs = filming.py.parse("[{\"id\": \"a\", \"name\": \"Riff and lead\", \"cue\": 21.0, \"first_note\": 25.0, \"end\": 47.0}, {\"id\": \"b\", \"name\": \"Bridge\", \"cue\": 98.0, \"first_note\": 102.0, \"end\": 121.0}, {\"id\": \"c\", \"name\": \"Solo\", \"cue\": 138.0, \"first_note\": 142.0, \"end\": 176.0}]") ?? .Null
+    let s = filming.desk.State {}
+    let _ = filming.desk.on(mut s, .Listed { songs, sections: .Null, ask: .Null, error: "" })
+    let id = one.text_at("id")
+    let _ = filming.desk.on(mut s, .Picked { song: one.clone(), sections: if pick == 0 { secs } else { .List([]) }, suggested: .Null, ask: .Null, error: "" })
+    let peaks: Vec<filming.py.Val> = []
+    let guitar: Vec<filming.py.Val> = []
+    let long = one.num_at("duration") ?? 0.0
+    for i in 0..(long * 20.0).to_u64() {
+        let x = i.to_f64() / 20.0
+        let part = (x / 17.0).floor() % 4.0
+        let hit = 0.55 + 0.45 * std.f64.sin(x * 9.0).abs()
+        peaks.push(.Int(drawing.round(std.f64.min(255.0, (120.0 + 34.0 * part) * hit)).to_i64()))
+        guitar.push(.Int(if part == 0.0 { 0 } else { drawing.round((40.0 + 40.0 * part) * (0.5 + 0.5 * std.f64.sin(x * 3.1).abs())).to_i64() }))
+    }
+    let wave: filming.py.Val = .Obj([filming.py.pair("rate", .Int(20)), filming.py.pair("duration", .Num(long)), filming.py.pair("peaks", .List(peaks)), filming.py.pair("guitar", .List(if pick == 0 { guitar } else { [] }))])
+    let _ = filming.desk.on(mut s, .Waved { song: id, wave, alone: false, failed: false })
+    let _ = filming.desk.on(mut s, .At { pos: 61.0 })
+    Studio { s }
+}
+
+/// The first song with a beat grid (120 a minute, steady but for its last bars) and Studio at work on a Section: "new" has none, "section" one
+/// loaded, "asking" Claude looking, "asked" his answer in the markers, "refused" an answer that failed, "file" a path being pasted.
+pub fn made_section(what: str) -> Studio {
+    let s = made_studio(0)
+    let beats: Vec<str> = []
+    let bars: Vec<str> = []
+    for i in 0..428u64 {
+        beats.push("[${i.to_f64() * 0.5}, ${i < 400}]")
+        if i % 4 == 0 { bars.push("${i.to_f64() * 0.5}") }
+    }
+    let grid = filming.py.parse("{\"beats\": [${std.text.join(beats, ", ")}], \"bars\": [${std.text.join(bars, ", ")}], \"beat\": 0.5}") ?? .Null
+    s.update(.Do { m: .Gridded { song: "example-song", grid: grid.clone(), error: "" } })
+    let song = filming.py.parse(a_song("example-song", "Example Song", "The Made Ups", 214.0, "")) ?? .Null
+    let secs = filming.py.parse("[{\"id\": \"a\", \"name\": \"Riff and lead\", \"cue\": 21.0, \"first_note\": 25.0, \"end\": 47.0, \"bpm\": 120.0, \"sound\": {\"bank\": 2, \"switch\": 3, \"name\": \"Example Lead\"}, \"pitch_st\": -1}, {\"id\": \"b\", \"name\": \"Bridge\", \"cue\": 98.0, \"first_note\": 102.0, \"end\": 121.0}]") ?? .Null
+    let hint = filming.py.parse("{\"bank\": 1, \"switch\": 4, \"name\": \"Example Crunch\", \"record_st\": -1}") ?? .Null
+    let state = match what { "asking" => "running", "asked" => "done", "refused" => "failed", _ => "" }
+    let ask = if state == "" { "{}" } else { "{\"id\": \"one\", \"part\": \"the solo\", \"state\": \"$state\", \"error\": \"${if what == "refused" { "it didn't start" } else { "" }}\", \"elapsed\": 74, \"result\": ${if what == "asked" { "{\"name\": \"Example Song solo\", \"first_note\": 141.88, \"end\": 176.09, \"bpm\": 120.0, \"remove\": \"guitar+vocals\", \"confidence\": \"high\", \"why\": \"The lead guitar starts on the bar after the second chorus and rings out over the drum fill.\"}" } else { "{}" }}, \"log\": [\"Reading the song's bars\"]}" }
+    s.s.song = .Obj([filming.py.pair("id", filming.py.text("example-song"))])
+    s.update(.Do { m: .Picked { song, sections: secs, suggested: hint, ask: filming.py.parse(ask) ?? .Null, error: "" } })
+    s.s.wave = made_studio(0).s.wave
+    s.update(.Do { m: .Gridded { song: "example-song", grid, error: "" } })
+    s.update(.Do { m: .At { pos: 61.0 } })
+    if what == "asking" || what == "asked" || what == "refused" { s.part = "the solo" }
+    if what == "section" { s.update(.Load { id: "a" }) }
+    if what == "file" {
+        s.update(.PickFile)
+        s.update(.Path { s: "/home/example/Music/Example Song.flac" })
+    }
+    s.asks = []
+    s
+}

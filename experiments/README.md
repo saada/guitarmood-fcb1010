@@ -3562,6 +3562,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The fixture's passes, Takes, QC results and uploads are **simulated** files, used only for the
     renders and `twelve.csv`. The phone list is checked through its snapshot and the page's source, not
     rendered in a browser.
+
 ## D76 — FILM IT: a pre-flight, 3 Takes back to back, the best kept and rendered by itself
 - **Question:** filming a Short takes a dozen steps: cameras up and framed, disk, rig, tuning, Practice at
   100 % with the trainer off, a Take, SW4 keep, again, pick the best, render, clean up. Each step can ruin
@@ -3698,6 +3699,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     set on the fixtures and the owner's 13 passes. Real lighting and a re-framed phone may need them
     moved.
   - **8 s between Takes** is a guess. SW4 skips it, and the owner may want it longer.
+
 ## D77 — SHORT QC: check the Short before it can leave the laptop, then one UPLOAD · PRIVATE
 - **Question:** a rendered Short (D58) went straight to PUBLISH. What in a Short would embarrass the owner
   on YouTube, can a machine find it in seconds right after the render, and can the preview say each
@@ -8280,6 +8282,29 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   - *After it*, rigd's own code is 0.80 million a cycle in Blood and 1.11 in Rust. The sound is the same: 0 of 819,200 samples differ with one amp and 0 of 573,440 with three.
 - **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
 
+## D136 — A slowed practice pass: Blood is inside Python's own spread
+
+*Code:* `blood/golden/learning/check_session.py` (`spread`; its rule was committed before the run). *Data:* `blood-slowed-pass.csv`.
+
+- **Question:** one live pass at 50 % came out 2 of 145 checks apart (65 and 63 extra sounds, one note 35 ms apart). Is that Blood, or two performances?
+- **Method:** six passes each of a made-up riff, Python and Blood in turn, on an audio server without devices. For each of five numbers, the gap between the two groups against all 924 ways to split the twelve; outside is p < 0.01.
+- **Result:** inside. Start of the recording p = 0.65, extra sounds 0.84, latency 0.74, score 0.27, the notes' lateness 0.35. Python's own passes differ by up to 21 ms in start, 6 extra sounds and 276 ms in latency.
+- **The note that was 35 ms apart** goes both ways on both sides (20.3 or -14.7 ms in Python, 20.3 or -14.5 in Blood). In both, it reads late when the recording starts at most 1956 ms before the first note, and early from 1961 ms: the 50 ms poll decides the cut, and the scorer then probably picks another onset.
+- **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
+- **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.
+
+## D137 — Loop, click, trainer and the chain while Practice plays: Blood does what Python does, except at a recording's first sound
+
+*Code:* `blood/learning/practicing.blood`, `blood/golden/learning/check_session.py` (`controls`, `edge`; both rules were committed before they ran).
+
+- **Question:** do presses during practice lead to the same session in Blood as in Python?
+- **Method:** a player who misses nothing, on an audio server without devices. Trainer on and bars 1 and 2 looped, three clean passes, the step from 90 to 95 %, the whole Section again with the click on. Then the chain from the last bar to the first.
+- **Result:** in two runs, 1 and then 2 of 82 checks failed, each on where the sounds sit in a recording. All the words, the saved state, and each pass's loop, speed, notes hit and clean are the same.
+- **The failures:** in the one looked at, Python's recording of the chain's first pass began 95 ms into the run-in's first note. The comparison counts from the first sound, so everything after it moved.
+- **Why, probably:** the test links each new player to the "guitar" after the player starts. Five starts each: 11, 32, 21, 7 and 21 ms of silence in Python, 0, 22, 22, 11 and 0 in Blood, so it happens on both sides. None came near 95 ms; the load was about 14 in that run and 5 here. The other two failures (load 5) weren't looked into.
+- **Deliberate break:** saving a press without starting the loop again fails 31 of 82.
+- **Not measured:** the drill, a speed change by hand during a pass, a real guitar, the click by ear, the rig itself.
+
 ## D138 — A Section or a GIG song with a saved pitch moved the whole rig's tuning, for good. Now it's only said
 
 - **Question:** the pitch shift is the owner's one setting for the whole rig (D124). Does anything else still move it?
@@ -8289,6 +8314,21 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **What still moves the pitch:** the owner's own presses: `[` and `]`, the pitch sheet, the tuner page's pitch buttons, and GIG's "Set pitch … for this record". Besides those, `tone3000.py tune --undo` puts a whole older tone.csv back, its `*` pitch included; it's a command nobody runs by itself, and it isn't changed here.
 - **Not changed:** a guessed tab's frets still fit the Section's saved number and not the rig's pitch when they differ (`notes.py`, D115).
 - **Not measured:** the live rig. The note was read as text, not on the screen.
+
+## D139 — D137's failures were the test's own, and hear first, the mixer, beats, the drill and speed by hand match too
+
+*Code:* `blood/golden/learning/check_session.py` (`late`, `edges`, `speeds`, `drill`, `mixing`, `beat`; each rule was committed before its first run).
+
+- **Question:** what put a sound at one recording's start and not the other's (D137)? And do the rest of Practice's controls match, live?
+- **The late link, proven:** with the player linked 0, 100 or 200 ms late on purpose, the silence at a recording's start follows: 9, 81, 192, 11, 85, 192 ms in Blood and 0, 75, 181, 11, 95, 187 in Python. With an ear that's there first, and which the player links to itself, it's 0 ms in all four starts.
+- **The poll, proven:** in eight passes of one loop on each side, a recording holds the end of the note before when it starts early enough, 3 of 8 in Python and 5 of 8 in Blood wherever the cut was more than about 140 ms early. One cut time splits all 16. The sides' starts don't differ (p = 0.78).
+- **D137 again,** with that ear and places counted from the first note due: 82 checks, 0 wrong.
+- **Speed by hand:** 32 changes in one pass (100 % to 50, to 120, to 90, with both ends pressed once too often) and ten at once in the next: 22 checks, 0 wrong. The changed pass took 7,360 and 7,358 ms, nothing was scored for it, and no note was lost.
+- **Hear first, the guide and the mixer:** each part a steady tone, so its level can be read in what was played. 12 mixes in the same order, each part within 0.5 dB: 44 checks, 0 wrong.
+- **Finding the beat** on made-up drums (Blood's `listen grid` beside `studio_analysis.py`): 12 checks, 0 wrong. **The drill:** 52 checks, 0 wrong.
+- **Repairs to the test on the way, its rules unchanged:** the test's Blood driver waited for the old step's place after a restart, so its presses came a second late (in D137 too, where it didn't show). The tones were read without a window, so the notes leaked in. Presses waited for the scorer, whose speed differs. And `beat` didn't notice a loop that never started again, until it was broken on purpose.
+- **Deliberate breaks:** the guide's level not sent 8 of 44 wrong, the speed not sent 11 of 22, the drill not looping 6 of 52, no new start once the beat is found 1 of 12.
+- **Not measured:** a real guitar or record, the sound by ear, the rig itself, and more than one or two runs of each. Other builds ran at the same time (load 5 to 13).
 
 ## D140 — The other Takes were really deleted, without a look at the Short's check. Now they go to the trash, after it passed
 
@@ -8301,6 +8341,23 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result:** no Take lost or doubled in 80 kills, 69 of them halfway through. On the full disk both stayed whole, and went once there was room. A move is a rename on the same disk, so it copies nothing.
 - **Known limits:** the trash frees no disk space until it is emptied. Sessions whose Short was never checked keep their Takes until it is.
 - **Not measured:** the owner's own Takes and trash, a power cut, Takes on a second disk (that way of the no-gio code has no test).
+
+## D141 — The metronome in Blood strikes every beat once through loops and new speeds, where the Python's rule doubles, delays or drops some
+
+- **Question.** Are the clicks the same sound, and does the click stay on the beat for five minutes, round a loop and at a new speed?
+- **Said before it ran.** Clicks: the same length, every 16-bit sample equal but for one step of rounding. Beats: each struck once and none without a
+  beat, the accent on beat 1 only, within 10 ms and 3 ms on average, under 1 ms of drift between the first and last minute, gaps within 15 ms.
+- **Method.** `golden/listen/check_clicks.py` compares the eight files with `metronome.py`'s. `learning.bench.main clicks` lets `learning.metronome`
+  follow a made-up player (a poll every 25 ms, up to 4 ms off, D116's lag) and gives its lines to `host.Clicker`, in blocks of 128 samples.
+- **Result.** 64,320 samples, 0 different. The port as it was kept to the limits only while nothing changed (d141/clicks.csv, `python`): with 59
+  changes of speed 12 beats were struck twice, 13 ms apart, and one came 27 ms late; a beat right on a loop's start was never struck (18 of 599, 23 of 435).
+  The follower didn't know that a hit is sent earlier than its beat by mpv's lag. Now that it does (`blood`): 2,685 beats, 0 lost, 0 double, 0 wrong accents, at most
+  3.6 ms off, drift at most 0.13 ms.
+- **The Section in the middle of a pass.** On an audio server of its own, against practice.py: the same words, state and logged passes (38 checks, 0
+  wrong), the next one plays 0.2 and 0.4 s after the press. It found that Blood kept a learned latency without saying so: fixed.
+- **Conclusion.** Blood's follower is on purpose not the Python's here. `State.as_python` keeps the old rule for the golden cases (43,582 checks, 0
+  wrong), and that rule fails this bench.
+- **Not measured.** The player is made up: the click beside real mpv, above all at a loop's seam, a sound card, and any of it by ear.
 
 ## D144 — The metronome left out the first beat of most rounds of a loop, and struck some beats twice at a new speed
 

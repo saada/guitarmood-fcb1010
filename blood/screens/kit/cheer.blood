@@ -1,0 +1,42 @@
+/// The effects of `drawing.cheer`, drawn. Lights go under the words and sparks over them, each in its own full-size group.
+namespace kit
+
+/// One burst: `count` sparks from (x, y), `age` seconds old.
+@derive(Copy)
+pub struct Burst { n: u64, x: f64, y: f64, age: f64, count: u64, reach: f64, hue: drawing.Rgba }
+
+/// The newest bursts first: past `drawing.CHEER` sparks the older ones get none. Nothing with less motion. -> how many it drew.
+pub fn sparks<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, all: [Burst]) -> u64 {
+    if !t.m.on { return 0 }
+    let live: Vec<(drawing.Spark, Burst)> = []
+    let left = drawing.CHEER
+    for b in all {
+        let n = std.num.min(left, b.count)
+        left -= n
+        for i in 0..n {
+            let p = drawing.flyer(b.n, i, b.age, b.reach)
+            let x = b.x + p.x
+            let y = b.y + p.y
+            if p.alpha > 0.04 && x > 6.0 && y > 6.0 && x < w - 6.0 && y < h - 6.0 { live.push((p, b)) }
+        }
+    }
+    if live.is_empty() { return 0 }
+    v.canvas(key, ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut c, _t =>
+        for q in live {
+            let (p, b) = q
+            let x = b.x + p.x
+            let y = b.y + p.y
+            let tail = ui.canvas.Pt.new(drawing.clamp(x - p.dx, 2.0, w - 2.0).to_f32(), drawing.clamp(y - p.dy, 2.0, h - 2.0).to_f32())
+            c.line(tail, ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.StrokeStyle { width: 3.4, ink: color(drawing.blend(b.hue, t.c.bright, 0.5 * p.alpha).alpha(p.alpha)) })
+        }
+    }
+    v.decorative()
+    live.len()
+}
+
+/// A round light round (x, y), cut to the group's left and top.
+pub fn shine<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, x: f64, y: f64, rx: f64, ry: f64, picture: ui.ImageId, alpha: f64) {
+    let w = std.f64.min(rx, x)
+    let h = std.f64.min(ry, y)
+    glow(mut v, name, ix, at(x - w, y - h, 2.0 * w, 2.0 * h), picture, alpha)
+}

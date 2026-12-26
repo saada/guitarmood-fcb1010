@@ -1,0 +1,280 @@
+/// What the pedal says and what the foot strip shows: the parts of `state.py` that need no board. The rig's own
+/// state (RigState) follows the board, the effects section and the router, so it waits for those ports.
+namespace applogic.state
+
+pub const LEARN_BANK: u64 = 9
+pub const FILM_BANK: u64 = 8
+
+@derive(Copy, Eq)
+pub enum Midi {
+    Program { ch: u64, program: u64 }
+    Control { ch: u64, cc: u64, value: u64 }
+}
+
+/// Reads one line of `aseqdump`, or none when it's another kind of event.
+pub fn parse(line: str) -> Option<Midi> {
+    for at in 0..line.len() {
+        let program = std.text.matches_at(line, at, "Program change")
+        if !program && !std.text.matches_at(line, at, "Control change") { continue }
+        if (try after_name(line, at + 14, program)).ok() is .Some(m) { return .Some(m) }
+    }
+    .None
+}
+
+priv struct NoMatch {}
+
+/// The next number and where it ends.
+priv fn number(line: str, from: u64) -> (u64, u64) fails { NoMatch } {
+    let end = from
+    let n: u64 = 0
+    while end < line.len() && line.byte(end) >= '0' && line.byte(end) <= '9' {
+        n = n * 10 + (line.byte(end) - '0').to_u64()
+        end += 1
+    }
+    if end == from { fail NoMatch {} }
+    (n, end)
+}
+
+priv fn past(line: str, from: u64, word: str) -> u64 fails { NoMatch } {
+    if !std.text.matches_at(line, from, word) { fail NoMatch {} }
+    from + word.len()
+}
+
+priv fn after_name(line: str, from: u64, program: bool) -> Midi fails { NoMatch } {
+    let at = from
+    while at < line.len() && (line.byte(at) == ' ' || line.byte(at) >= '\t' && line.byte(at) <= '\r') { at += 1 }
+    if at == from { fail NoMatch {} }
+    let ch = number(line, at)?
+    if program {
+        let p = number(line, past(line, ch.1, ", program ")?)?
+        return .Program { ch: ch.0, program: p.0 }
+    }
+    let cc = number(line, past(line, ch.1, ", controller ")?)?
+    let value = number(line, past(line, cc.1, ", value ")?)?
+    .Control { ch: ch.0, cc: cc.0, value: value.0 }
+}
+
+/// EXP B's readout: the Volume stage's gain, or none for mute.
+pub fn volume_readout(db: Option<f64>) -> str {
+    match db { .Some(x) => "${applogic.num.one_decimal(x, true)} dB", .None => "mute" }
+}
+
+/// The router's job for switch 1 to 5 of LEARN's or FILM's bank, or none on a preset bank.
+pub fn pedal_job(bank: u64, sw: u64) -> Option<str> {
+    if sw < 1 || sw > 5 { return .None }
+    let learn = ["play", "slower", "faster", "drill-cycle", "next"]
+    let film = ["film-go", "retake", "hear-last", "keep", "film-next"]
+    if bank == LEARN_BANK { .Some(learn[sw - 1].clone()) } else if bank == FILM_BANK { .Some(film[sw - 1].clone()) } else { .None }
+}
+
+/// What changes a switch's job right now: the day's plan, the drill, the film session, a Take waiting.
+@derive(std.Json)
+pub struct Practice {
+    plan: str = ""
+    drill: str = ""
+    film: str = ""
+    playing: bool = false
+    recording: bool = false
+    take: bool = false
+}
+
+pub fn Practice.filming(p: Practice) -> bool {
+    match p.film { "starting" => true, "recording" => true, "scoring" => true, "between" => true, "deciding" => true, _ => p.recording }
+}
+
+/// Whether a LEARN or FILM switch's light is on.
+pub fn job_on(job: str, p: Practice) -> bool {
+    match job {
+        "practice" => p.playing,
+        "play" => p.playing,
+        "record" => p.recording,
+        "film-go" => p.filming(),
+        "drill-cycle" => p.drill == "drill" || p.drill == "chain",
+        _ => false,
+    }
+}
+
+priv fn words(label: str, detail: str) -> applogic.gig.Words {
+    applogic.gig.Words { label: label.clone(), detail: detail.clone() }
+}
+
+/// A LEARN or FILM switch's label and the words under it.
+pub fn job_words(job: str, p: Practice) -> applogic.gig.Words {
+    match job {
+        "play" => if p.plan == "ready" && !p.playing { words("▶ TODAY", "today's plan") } else { loop_words(p) },
+        "practice" => loop_words(p),
+        "next" => if p.plan == "running" { words("NEXT STEP", "today's plan") } else { words("NEXT", "next Section") },
+        "drill-cycle" => match p.drill {
+            "drill" => words("CHAIN", "from the last bar back"),
+            "chain" => words("WHOLE", "the whole Section"),
+            _ => words("DRILL", "the weak spots"),
+        },
+        "film-go" => if p.filming() { words("■ STOP", "stop filming") }
+            else if p.film == "armed" { words("● ROLL", "film 3 Takes") }
+            else { words("START", "arm, then film 3 Takes") },
+        "discard" => if p.take { words("DISCARD", "the Take") }
+            else if p.plan == "running" { words("NEXT STEP", "today's plan") }
+            else { words("NEXT", "next Section · or discard a Take") },
+        "record" => if p.take { words("KEEP", "the Take") } else { words("TAKE", "record it, then keep") },
+        "slower" => words("− 5 %", "slower"),
+        "faster" => words("+ 5 %", "faster"),
+        "drill" => words("DRILL", "the weakest bars"),
+        "whole" => words("WHOLE", "the whole Section"),
+        "plan" => words("TODAY", "today's plan"),
+        "start" => words("START", "film 3 Takes"),
+        "stop" => words("STOP", "stop"),
+        "retake" => words("RETAKE", "again, this one goes"),
+        "hear" => words("HEAR LAST", "the last Take"),
+        "hear-last" => words("HEAR LAST", "the last Take"),
+        "keep" => words("KEEP", "stop and keep"),
+        "next_section" => words("NEXT", "next Section"),
+        "film-next" => words("NEXT", "next Section"),
+        _ => words(applogic.text.upper(job.replace("_", " ")), ""),
+    }
+}
+
+priv fn loop_words(p: Practice) -> applogic.gig.Words {
+    if p.plan == "running" { words("PAUSE", "today's plan") }
+    else if p.plan == "paused" { words("RESUME", "today's plan") }
+    else if p.playing { words("■ STOP", "the loop") }
+    else { words("▶ ■", "start / stop the loop") }
+}
+
+// ---------------------------------------------------------------- LEARN's practice stage
+
+@derive(std.Json)
+pub struct BarHit { hit: Option<f64> = .None }
+
+/// One pass of the loop, at `speed` (1.0 is the record's).
+@derive(std.Json)
+pub struct Pass {
+    clean: bool = false
+    speed: Option<f64> = .None
+    loop_bars: Option<Vec<i64>> = .None
+    score: Option<f64> = .None
+    best: str = ""
+    bars: Vec<BarHit> = []
+}
+
+/// Clean passes in a row at the last pass's speed and loop. The trainer's count starts again after each `need`.
+pub fn clean_run(passes: Vec<Pass>, need: u64, trainer: bool) -> u64 {
+    if passes.is_empty() { return 0 }
+    let last = passes[passes.len() - 1]
+    let n: u64 = 0
+    for back in 0..passes.len() {
+        let p = passes[passes.len() - 1 - back]
+        if !p.clean || p.speed != last.speed || p.loop_bars != last.loop_bars { break }
+        n += 1
+    }
+    if n > 0 && trainer { (n - 1) % need + 1 } else { std.num.min(n, need) }
+}
+
+/// A bar's share of missed notes over the last passes, `ready` once there are enough of them.
+@derive(std.Json)
+pub struct WeakBar { bar: u64, miss: f64 = 0.0, ready: bool = false }
+
+@derive(std.Json)
+pub struct PlanStep { title: str = "", mock: bool = false }
+
+/// The SHORTS map's numbers the stage reads: practice.py's coach_status and plan_status. `bars` is how many the Section has.
+@derive(std.Json)
+pub struct Shorts {
+    name: str = ""
+    hear: str = ""
+    text: str = ""
+    speed: Option<f64> = .None
+    loop_bars: Option<Vec<i64>> = .None
+    bars: u64 = 0
+    clean_run: u64 = 0
+    trainer: bool = false
+    passes: Vec<Pass> = []
+    weak: Vec<WeakBar> = []
+    plan: str = ""
+    step: i64 = 0
+    steps: Vec<PlanStep> = []
+    counting: bool = false
+}
+
+/// The practice stage. `heat` is each bar's missed share, -1 when it isn't known.
+@derive(Eq, std.Json)
+pub struct LearnView {
+    name: str
+    hear: str
+    speed: Option<i64> = .None
+    loop_bars: Option<Vec<i64>> = .None
+    where_words: str
+    bars: u64
+    heat: Vec<f64>
+    score: Option<i64> = .None
+    clean: bool
+    score_speed: Option<i64> = .None
+    best: str
+    clean_run: u64
+    clean_need: u64
+    trainer: bool
+    passes: u64
+    plan: str
+    step: str
+    rec: bool
+    step_no: i64
+    steps: u64
+    counting: bool
+    said: str
+}
+
+/// A speed as a whole percentage, none when it's unknown or 0.
+priv fn percent(speed: Option<f64>) -> Option<i64> {
+    let x = speed ?? 0.0
+    if x == 0.0 { .None } else { .Some(applogic.num.whole(x * 100.0)) }
+}
+
+priv fn heat_of(s: Shorts) -> Vec<f64> {
+    let heat = Vec.filled<f64>(s.bars, -1.0)
+    let ranked = false
+    for w in s.weak {
+        if w.ready {
+            ranked = true
+            if w.bar < s.bars { heat[w.bar] = applogic.num.round_to(w.miss, 3) }
+        }
+    }
+    if ranked || s.passes.is_empty() { return heat }
+    let last = s.passes[s.passes.len() - 1]
+    if last.bars.len() != s.bars { return heat }
+    for i in 0..s.bars { if last.bars[i].hit is .Some(hit) { heat[i] = applogic.num.round_to(1.0 - hit, 3) } }
+    heat
+}
+
+pub fn learn_view(s: Shorts) -> LearnView {
+    let need = if s.clean_run == 0 { 3 } else { s.clean_run }
+    let going = s.plan == "running" || s.plan == "paused"
+    let rec = false
+    let step = ""
+    if going && s.step >= 0 && s.step.to_u64() < s.steps.len() {
+        let on = s.steps[s.step.to_u64()]
+        rec = on.mock
+        step = if on.mock { "● REC · ${on.title}" } else { on.title.clone() }
+    }
+    let place = "whole Section"
+    let shown: Option<Vec<i64>> = .None
+    if s.loop_bars is .Some(l) {
+        if l.len() == 2 { place = if l[0] == l[1] { "bar ${l[0] + 1}" } else { "bars ${l[0] + 1}–${l[1] + 1}" } }
+        if !l.is_empty() { shown = .Some(l.clone()) }
+    }
+    let n = s.passes.len()
+    let score: Option<i64> = .None
+    let score_speed: Option<i64> = .None
+    let best = ""
+    if n > 0 {
+        let last = s.passes[n - 1]
+        if last.score is .Some(x) { score = .Some(applogic.num.whole(x)) }
+        score_speed = percent(last.speed)
+        best = last.best.clone()
+    }
+    LearnView {
+        name: s.name.clone(), hear: if s.hear.is_empty() { "song" } else { s.hear.clone() }, speed: percent(s.speed),
+        loop_bars: shown, where_words: place, bars: s.bars, heat: heat_of(s), score, clean: n > 0 && s.passes[n - 1].clean,
+        score_speed, best, clean_run: clean_run(s.passes, need, s.trainer), clean_need: need, trainer: s.trainer,
+        passes: n, plan: s.plan.clone(), step, rec, step_no: if going { s.step + 1 } else { 0 }, steps: s.steps.len(),
+        counting: s.counting, said: s.text.clone(),
+    }
+}

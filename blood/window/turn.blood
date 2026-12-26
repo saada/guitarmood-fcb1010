@@ -1,0 +1,272 @@
+/// One slot call as a bridge sees it, and the JSON and clock helpers the bridges share.
+namespace window
+
+/// Where Python would raise: a request or a file without something it must have.
+pub struct Broken { what: str }
+
+struct Answer { reply: str, state: str }
+
+/// The request, and what the slot answers. Only properties that were set are sent, and each one set fires its change signal.
+struct Turn {
+    slot: str
+    args: Vec<std.json.Value>
+    read: std.json.Value
+    now: std.json.Value
+    mono: f64
+    ns: u64
+    hex: str
+    props: std.json.ObjectBuilder
+    signals: Vec<std.json.Value>
+    effects: Vec<std.json.Value>
+    timers: std.json.ObjectBuilder
+    jobs: Vec<std.json.Value>
+    result: std.json.Value
+    state: str
+}
+
+fn Turn.new(q: std.json.Value, bridge: str) -> Turn fails { Broken } {
+    let .Some(now) = q.get_view("now") else { fail Broken { what: "$bridge: no now" } }
+    let ns = std.num.parse_u64(text(q, "ns")?) catch { _ => fail Broken { what: "ns isn't a number" } }
+    Turn {
+        slot: text(q, "slot")?, args: list_of(q, "args"), read: member(q, "read"), now: now.to_owned(), mono: number(q, "mono", 0.0),
+        ns: ns, hex: text(q, "hex")?, props: std.json.object(), signals: [], effects: [], timers: std.json.object(), jobs: [],
+        result: std.json.Value.Null, state: "",
+    }
+}
+
+fn Turn.arg(t: Turn, i: u64) -> std.json.Value { if i < t.args.len() { t.args[i].clone() } else { std.json.Value.Null } }
+fn Turn.arg_str(t: Turn, i: u64) -> str { t.arg(i).as_str() ?? "" }
+fn Turn.arg_f64(t: Turn, i: u64) -> f64 { t.arg(i).as_f64() ?? 0.0 }
+fn Turn.arg_int(t: Turn, i: u64) -> i64 { t.arg_f64(i).to_i64() }
+fn Turn.arg_bool(t: Turn, i: u64) -> bool { truth(t.arg(i)) }
+/// The time of the call, in seconds.
+fn Turn.time(t: Turn) -> f64 { t.now.as_f64() ?? 0.0 }
+
+fn Turn.set(mut t: Turn, name: str, value: std.json.Value) { t.props.push(name, value) }
+/// Emit a signal of this bridge.
+fn Turn.emit(mut t: Turn, name: str, args: Vec<std.json.Value>) { t.signals.push(call_of(name, args)) }
+/// Ask another object of the app: `path` is "object.slot".
+fn Turn.ask(mut t: Turn, path: str, args: Vec<std.json.Value>) { t.effects.push(call_of(path, args)) }
+/// Call `slot` of this bridge every `ms`, or no more when 0.
+fn Turn.every(mut t: Turn, slot: str, ms: i64) { t.timers.push(slot, std.json.Value.from_i64(ms)) }
+/// Run a job of this bridge on a thread of its own.
+fn Turn.start(mut t: Turn, job: str, args: Vec<std.json.Value>) {
+    let o = std.json.object()
+    o.push("job", string(job))
+    o.push("args", list(args))
+    t.jobs.push(o.finish())
+}
+
+priv fn call_of(name: str, args: Vec<std.json.Value>) -> std.json.Value {
+    let all: Vec<std.json.Value> = [string(name)]
+    for a in args { all.push(a.clone()) }
+    list(all)
+}
+
+fn Turn.answer(move t: Turn) -> Answer {
+    let o = std.json.object()
+    o.push("props", std.mem.replace(mut t.props, std.json.object()).finish())
+    o.push("signals", list(t.signals))
+    o.push("effects", list(t.effects))
+    o.push("timers", std.mem.replace(mut t.timers, std.json.object()).finish())
+    o.push("jobs", list(t.jobs))
+    o.push("result", t.result)
+    Answer { reply: o.finish().encode(), state: t.state.clone() }
+}
+
+// ---- JSON
+
+fn string(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+fn flag(b: bool) -> std.json.Value { std.json.Value.Bool { value: b } }
+fn int(n: i64) -> std.json.Value { std.json.Value.from_i64(n) }
+fn real(x: f64) -> std.json.Value { std.json.Value.from_f64(x) }
+
+fn list(xs: Vec<std.json.Value>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for x in xs { items.push(x.clone()) }
+    std.json.Value.List { items: items }
+}
+
+/// Any `@derive(std.Json)` value as a JSON value.
+fn of<T: std.Json>(x: T) -> std.json.Value { std.json.Value.parse(std.json.encode(x)) catch { std.json.Bad { .. } => std.json.Value.Null } }
+
+/// `v.get(key)`, null when it isn't there.
+fn member(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    std.json.Value.Null
+}
+
+fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+
+fn list_of(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(x) {
+        if x.is_array() { for i in 0..x.len() { if x.at_view(i) is .Some(e) { out.push(e.to_owned()) } } }
+    }
+    out
+}
+
+fn text(v: std.json.Value, key: str) -> str fails { Broken } {
+    let .Some(x) = v.get_view(key) else { fail Broken { what: "no $key" } }
+    x.as_str() ?? fail Broken { what: "$key isn't text" }
+}
+
+fn number(v: std.json.Value, key: str, or: f64) -> f64 { member(v, key).as_f64() ?? or }
+
+/// Python's truth of a value.
+fn truth(x: std.json.Value) -> bool {
+    match x {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { .. } => (x.as_f64() ?? 1.0) != 0.0,
+        .Str { value } => value.len() > 0,
+        .List { .. } => x.len() > 0,
+        .Object { .. } => x.len() > 0,
+    }
+}
+fn truthy(v: std.json.Value, key: str) -> bool { truth(member(v, key)) }
+
+/// `v` with `key` set, in place when it's there, else at the end, as a dict does. Anything but an object counts as empty.
+fn with(v: std.json.Value, key: str, to: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    let seen = false
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == key {
+                o.push(key, to)
+                seen = true
+            } else { o.push(keys[i], values[i]) }
+        }
+    }
+    if !seen { o.push(key, to) }
+    o.finish()
+}
+
+fn read_json(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    try { Option.Some(std.json.Value.parse(std.sys.Fs.read_text(path)?)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+}
+
+/// `json.dumps(v, indent=1)`.
+fn pretty(v: std.json.Value) -> str {
+    std.json.format_pretty_with(v.encode(), std.json.PrettyOptions { indent: 1, escape_non_ascii: true }) catch { std.json.Bad { .. } => v.encode() }
+}
+
+/// `json.dumps(v)`: one line, a space after each comma and colon, everything but ASCII escaped.
+fn dumps(v: std.json.Value) -> str {
+    let out = std.bytes.Bytes.new()
+    dump(v, mut out)
+    out.to_str() catch { std.Malformed { .. } => v.encode() }
+}
+
+priv fn dump(v: std.json.Value, mut out: std.bytes.Bytes) {
+    let how = std.json.PutStrOptions { escape_non_ascii: true }
+    match v {
+        .Str { value } => std.json.push_str_with(mut out, value, how),
+        .List { items } => {
+            out.push_str("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(", ") }
+                dump(items[i], mut out)
+            }
+            out.push_str("]")
+        },
+        .Object { keys, values } => {
+            out.push_str("{")
+            for i in 0..keys.len() {
+                if i > 0 { out.push_str(", ") }
+                std.json.push_str_with(mut out, keys[i], how)
+                out.push_str(": ")
+                dump(values[i], mut out)
+            }
+            out.push_str("}")
+        },
+        _ => out.push_str(v.encode()),
+    }
+}
+
+// ---- files and the clock
+
+@repr(C) @derive(Copy)
+struct Tm {
+    sec: i32 = 0
+    min: i32 = 0
+    hour: i32 = 0
+    mday: i32 = 0
+    mon: i32 = 0
+    year: i32 = 0
+    wday: i32 = 0
+    yday: i32 = 0
+    isdst: i32 = 0
+    pad: i32 = 0
+    gmtoff: i64 = 0
+    zone: u64 = 0
+}
+
+// each of these is safe on any thread (localtime_r, not localtime), and the app reads the history off the window's own
+pub shareable extern service Libc {
+    fn localtime_r(@ptr t: [i64], mut out: Tm) -> u64 = "localtime_r"
+    fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
+    fn getrlimit(what: i32, @ptr mut out: [u64]) -> i32 = "getrlimit"
+}
+
+/// Local clock parts of a Unix time.
+fn local(t: i64) -> Tm needs { Libc } {
+    let tm = Tm {}
+    let _ = Libc.localtime_r([t], mut tm)
+    tm
+}
+
+fn pad(mut out: str, n: i64, width: u64) {
+    let s = "$n"
+    for _ in s.len()..std.num.max(width, s.len()) { out.push("0") }
+    out.push(s)
+}
+
+/// `s` as C wants a path: ending in a zero byte.
+fn c_path(s: str) -> Vec<u8> {
+    let b = std.bytes.of_str(s)
+    b.push(0)
+    b
+}
+
+/// Text into a new or emptied file, with the mode Python's open() gives (0666 less the umask).
+fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+/// Write beside `path` and rename over it. The folder is made when it's missing.
+fn replace_file(path: str, tmp: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder(path))?
+    write_file(tmp, std.bytes.of_str(body))?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+fn folder(path: str) -> str { std.path.parent(path) catch { NotFound { .. } => "/" } }
+
+/// `path.with_name(name)`.
+fn beside(path: str, name: str) -> str { std.path.join(folder(path), name) }
+
+/// An environment variable as a path, or `or`, with a leading ~ filled in. `blank`: whether an empty variable counts.
+fn env_path(name: str, or: str, blank: bool) -> str needs { std.sys.Env } {
+    let v = std.sys.Env.var(name) ?? or
+    if v == "" && !blank { v = or.clone() }
+    if v == "~" || v.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${v[1..]}" } else { v }
+}
+
+/// OSError's words, for the commonest failures.
+fn words(e: std.sys.IoError) -> str {
+    let why = match e.kind {
+        .NotFound => "[Errno 2] No such file or directory",
+        .Denied => "[Errno 13] Permission denied",
+        .NotDir => "[Errno 20] Not a directory",
+        .IsDir => "[Errno 21] Is a directory",
+        _ => "the file system refused",
+    }
+    "$why: '${e.path}'"
+}

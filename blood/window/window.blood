@@ -1,0 +1,42 @@
+/// History and SETUP's checklist, as today's QML bridges answer: the app calls them directly, and golden/window/replay.sh through this
+/// library, text in and text out, to compare each answer with Python's. Turn (turn.blood) is what a bridge sees of a call.
+namespace window
+
+/// `text` into `out`. -> its length, or minus the length when `out` is too small (nothing is written then).
+priv fn put(text: str, mut out: [u8]) -> i64 {
+    let b = std.bytes.of_str(text)
+    if b.len() > out.len() { return -b.len().to_i64() }
+    for i in 0..b.len() { out[i] = b[i] }
+    b.len().to_i64()
+}
+
+/// Every bridge this library has. -> bytes written, negative if `out` is too small, 0 after a trap.
+@export("gm_describe")
+pub fn gm_describe(mut out: [u8]) -> i64 {
+    put("[${std.text.join([history.DESCRIBE, onboarding.DESCRIBE], ",")}]", mut out)
+}
+
+/// One slot call: the reply into `out`, the bridge's state for the next call into `state_out`, their lengths into `lens`.
+/// -> 1, or 0 after a trap or when a buffer is too small (its length is negative then). The caller keeps the old state after a 0.
+@export("gm_call")
+pub fn gm_call(request: [u8], state: [u8], mut out: [u8], mut state_out: [u8], mut lens: [i64]) -> i32 {
+    let answer = try { provide { std.sys.SystemFs, std.sys.SystemEnv, Libc } { route(request, state)? } } catch {
+        Broken { what } => Answer { reply: "{\"error\":${std.json.encode(what)}}", state: "" },
+    }
+    lens[0] = put(answer.reply, mut out)
+    lens[1] = put(answer.state, mut state_out)
+    if lens[0] < 0 || lens[1] < 0 { 0 } else { 1 }
+}
+
+priv fn route(request: [u8], state: [u8]) -> Answer needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let q = std.json.Value.parse_bytes(request) catch { std.json.Bad { .. } => fail Broken { what: "bad JSON" } }
+    let before = std.text.from_utf8_slice(state) catch { std.Malformed { .. } => fail Broken { what: "the state isn't text" } }
+    let bridge = text(q, "bridge")?
+    let t = Turn.new(q, bridge)?
+    match bridge {
+        "history" => history.turn(mut t, before)?,
+        "onboarding" => onboarding.turn(mut t, before)?,
+        _ => fail Broken { what: "no bridge $bridge" },
+    }
+    t.answer()
+}

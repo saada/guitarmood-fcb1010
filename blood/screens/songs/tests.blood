@@ -1,0 +1,407 @@
+/// Every button and key on Notes and Studio, without a window: what each one says, and that nothing is cut off.
+namespace screens.songs
+
+/// A message in a few words, to compare.
+priv fn heard(m: NotesMsg) -> str {
+    match m {
+        .Back => "back", .Fewer => "fewer", .More => "more", .Details => "details", .PickFile => "file", .Path { s } => "path $s", .Take => "take", .Undo => "undo", .Settle => "settle",
+        .Pick { id } => "pick $id", .Spot { string, .. } => "spot $string", .Digit { n } => "digit $n", .Step { by } => "step $by", .Pitch { by } => "pitch $by", .String { by } => "string $by",
+        .Tech => "tech", .Delete => "delete", .Hear => "hear", .Check => "check", .Rig => "the rig's pitch",
+        .Do { m } => match m {
+            .Part(p) => "part $p", .TapBar(k) => "bar $k", .LoopAll => "loop all", .ToggleVerified(k) => "check $k", .Listen(k) => "listen $k", .StopListening => "stop",
+            .Mode(x) => "mode $x", .Pitch(n) => "shift $n", .Nudge(n) => "nudge $n", .Tuning(x) => "tuning $x", .RemoveTab => "guess", .PickTrack(k) => "track $k", .CancelImport => "cancel", _ => "another",
+        },
+    }
+}
+priv fn heard_studio(m: StudioMsg) -> str {
+    match m {
+        .Back => "back", .PickFile => "file", .Load { id } => "load $id",
+        .Do { m } => match m {
+            .Select { song } => "song $song", .Queue { song } => "make $song", .Cancel { song } => "cancel $song", .Toggle => "toggle", .Source { name } => "hear $name",
+            .Play { from, to } => "play ${drawing.round(from).to_i64()} ${drawing.round(to).to_i64()}", _ => "another",
+        },
+        _ => "another",
+    }
+}
+
+/// Sends one input to the screen as drawn, and says what came back.
+priv fn notes_say(s: Notes, w: f64, h: f64, i: ui.Input) -> str {
+    let t = drawing.Theme.new(.Forge, w, h)
+    let said = Said { s: s.clone(), words: "" }
+    let scene = ui.Scene.open<NotesMsg>(4096, w.to_f32(), h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(said, mut sh, ui.OutlineText {}) { x, mut v => x.s.draw(t, mut v) }
+    scene.input_with(mut said, i, { x, mut v => x.s.draw(t, mut v) }, { mut x, move m, move c => {
+        x.words = heard(m)
+        move c
+    } })
+    said.words.clone()
+}
+priv struct Said { s: Notes, words: str }
+priv fn studio_say(s: Studio, w: f64, h: f64, i: ui.Input) -> str {
+    let t = drawing.Theme.new(.Plain, w, h)
+    let said = SaidStudio { s: s.clone(), words: "" }
+    let scene = ui.Scene.open<StudioMsg>(4096, w.to_f32(), h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(said, mut sh, ui.OutlineText {}) { x, mut v => x.s.draw(t, mut v) }
+    scene.input_with(mut said, i, { x, mut v => x.s.draw(t, mut v) }, { mut x, move m, move c => {
+        x.words = heard_studio(m)
+        move c
+    } })
+    said.words.clone()
+}
+priv struct SaidStudio { s: Studio, words: str }
+
+priv fn body() -> ui.Id { ui.key("root").child("page").child("body") }
+priv fn nth_of(parent: ui.Id, name: str, i: u64) -> ui.Id { parent.child(name).index(i) }
+priv fn nth(row: ui.Id, i: u64) -> ui.Id { nth_of(row, "spot", i).child("press") }
+priv fn press(s: Notes, id: ui.Id) -> str { notes_say(s, 1200.0, 700.0, .Activate { id }) }
+priv fn hit(s: Notes, key: ui.KeyIn, shift: bool = false, cmd: bool = false) -> str { notes_say(s, 1200.0, 700.0, .Key { key, mods: ui.Mods { shift, cmd } }) }
+priv fn letter(c: u8) -> ui.KeyIn { .Char { ch: c.to_u32() } }
+priv fn picked(bar: u64, beat: u64) -> Notes {
+    let s = made_notes(false)
+    s.update(.Pick { id: s.bars[bar].beats[beat].notes[0].id.clone() })
+    s.asks = []
+    s
+}
+priv fn last(s: Notes) -> str {
+    for i in 0..s.asks.len() { if s.asks[s.asks.len() - 1 - i] is .Do { e } && e is .Correct { title, .. } { return title.clone() } }
+    ""
+}
+
+test "every button over the tab says its own thing" {
+    let guess = made_notes(false)
+    let want: Vec<str> = ["listen 2", "check 2", "loop all", "part all", "part top", "fewer", "more", "details"]
+    for i in 0..want.len() { assert press(guess, nth(body().child("tools"), i)) == want[i] }
+    let real = made_notes(true)
+    let want: Vec<str> = ["listen 2", "check 2", "loop all", "mode recorded", "mode mine", "the rig's pitch", "fewer", "more", "details"]
+    for i in 0..want.len() { assert press(real, nth(body().child("tools"), i)) == want[i] }
+    let foot = ui.key("root").child("page").child("foot")
+    assert press(guess, nth(foot, 0)) == "file" && press(real, nth(foot, 0)) == "file" && press(real, nth(foot, 1)) == "guess"
+    assert press(real, ui.key("root").child("page").child("top").child("close")) == "back"
+}
+
+test "Details holds the nudges, and Tuning the tunings" {
+    let real = made_notes(true)
+    real.update(.Details)
+    let row = body().child("source").child("all")
+    assert press(real, nth(row, 0)) == "nudge -10" && press(real, nth(row, 1)) == "nudge 10"
+    let guess = made_notes(false)
+    guess.update(.Details)
+    for i in 0..TUNINGS.len() { assert press(guess, nth(row, i)) == "tuning ${TUNINGS[i]}" }
+}
+
+test "a bar's number loops it, and Enter on a line picks its first note" {
+    let s = made_notes(false)
+    let line = nth_of(body(), "line", 0)
+    for j in 0..3u64 { assert press(s, line.child("head$j").child("in").child("in").child("number")) == "bar $j" }
+    assert press(s, line.child("hit").child("in").child("area")) == "pick ${s.bars[0].beats[0].notes[0].id}"
+}
+
+test "every key corrects the picked note, and does nothing without one" {
+    let s = picked(1, 1)
+    let none = made_notes(false)
+    let keys: Vec<(ui.KeyIn, bool, str)> = [(.Up, false, "pitch 1"), (.Down, false, "pitch -1"), (.Up, true, "string -1"), (.Down, true, "string 1"), (.Left, false, "step -1"), (.Right, false, "step 1"),
+        (.Delete, false, "delete"), (.Backspace, false, "delete"), (letter('t'), false, "tech"), (letter('l'), false, "hear"), (letter('v'), false, "check"), (letter('0'), false, "digit 0"), (letter('9'), false, "digit 9")]
+    for k in keys {
+        assert hit(s, k.0, k.1) == k.2
+        assert hit(none, k.0, k.1) == ""
+    }
+    assert hit(s, .Escape) == "back" && hit(none, letter('-'), false, true) == "more" && hit(none, letter('='), false, true) == "fewer" && hit(none, letter('z'), false, true) == "undo"
+}
+
+test "a click picks the note under it, and an empty place on a string takes a new one" {
+    let s = made_notes(false)
+    let t = drawing.Theme.new(.Forge, 1200.0, 700.0)
+    let l = s.lines(t, kit.inner(t))[0].clone()
+    let b = l.bars[1]
+    let n = b.beats[3].notes[0]
+    let x = l.at.x[1] + l.places[1].at(b.beats[3].x)
+    assert s.under(l, x + 3.0, l.size.string(n.s - 1) + 4.0) is .Some(.Note { id }) && id == n.id
+    assert s.under(l, x, l.size.string(0)) is .Some(.Empty { t, string }) && string == 1 && (t - b.beats[3].t).abs() < 0.01
+    assert s.under(l, x, l.size.top - 2.0 * l.size.gap).is_none()
+}
+
+test "digits make a fret: 1 then 2 is 12, 3 is done at once, and 9 after a pause starts again" {
+    let s = picked(1, 0)
+    s.update(.Digit { n: 1 })
+    assert s.typed == "1" && last(s) != ""
+    s.asks = []
+    s.update(.Digit { n: 2 })
+    assert s.typed == "" && last(s).contains("12")
+    s.update(.Digit { n: 1 })
+    s.update(.Settle)
+    s.asks = []
+    s.update(.Digit { n: 9 })
+    assert !last(s).contains("19") && last(s).contains("9")
+}
+
+test "Escape lets go of the note first, then closes" {
+    let s = picked(0, 0)
+    s.update(.Back)
+    assert s.picked == "" && !s.closed
+    s.update(.Back)
+    assert s.closed
+}
+
+test "arrows walk the notes and stop at the ends" {
+    let s = made_notes(false)
+    let all = s.list()
+    s.update(.Pick { id: all[0].id.clone() })
+    s.update(.Step { by: -1 })
+    assert s.picked == all[0].id
+    s.update(.Step { by: 1 })
+    assert s.picked == all[1].id
+    let n = s.asks.len()
+    s.update(.Delete)
+    assert s.picked == all[2].id && s.asks.len() == n + 1
+}
+
+test "a dropped file asks which track, without the empty ones" {
+    let s = made_picker()
+    let card = ui.key("root").child("tracks").child("middle").child("card")
+    assert press(s, nth_of(card.child("list"), "track", 0)) == "track 0" && press(s, nth_of(card.child("list"), "track", 1)) == "track 1" && press(s, nth_of(card.child("list"), "track", 2)) == "track 3"
+    assert press(s, card.child("answers").child("cancel")) == "cancel" && hit(s, .Escape) == "cancel"
+}
+
+test "every button in Studio says its own thing" {
+    let s = made_studio(0)
+    let left = body().child("both").child("left")
+    let right = body().child("both").child("right")
+    let ids: Vec<str> = ["example-song", "second", "third", "fourth", "fifth", "sixth"]
+    for i in 0..ids.len() { assert studio_say(s, 1200.0, 700.0, .Activate { id: nth_of(left, "song", i) }) == "song ${ids[i]}" }
+    let want: Vec<str> = ["toggle", "hear song", "hear guitar", "hear guitar+vocals"]
+    for i in 0..want.len() { assert studio_say(s, 1200.0, 700.0, .Activate { id: nth(right.child("sound").child("play"), i) }) == want[i] }
+    assert studio_say(s, 1200.0, 700.0, .Activate { id: nth_of(right.child("sections"), "section", 1) }) == "load b"
+    assert studio_say(s, 1200.0, 700.0, .Key { key: .Space }) == "toggle" && studio_say(s, 1200.0, 700.0, .Key { key: .Escape }) == "back"
+    assert studio_say(s, 1200.0, 700.0, .Activate { id: nth(ui.key("root").child("page").child("foot"), 0) }) == "file"
+    let job = right.child("song").child("job")
+    for c in [(1u64, "cancel second"), (2, "cancel third"), (3, "cancel fourth"), (4, "make fifth"), (5, "make sixth")] { assert studio_say(made_studio(c.0), 1200.0, 700.0, .Activate { id: nth(job, 0) }) == c.1 }
+    // without a Backing, there's none to hear
+    assert studio_say(made_studio(5), 1200.0, 700.0, .Activate { id: nth(right.child("sound").child("play"), 2) }) == ""
+}
+
+test "nothing on the tab is cut off, at either size and any zoom" {
+    for skin in [drawing.Skin.Plain, .Forge] { for size in [(1200.0f64, 700.0f64), (600.0, 800.0)] { for zoom in [0.5f64, 1.0, 1.8, 2.5] {
+        let s = made_notes(false)
+        s.zoom = zoom
+        let t = drawing.Theme.new(skin, size.0, size.1)
+        let w = kit.inner(t)
+        for l in s.lines(t, w) {
+            assert l.at.end <= w && l.size.label > kit.ink_width("e", l.size.fret * 0.62)
+            for j in 0..l.at.x.len() {
+                let b = l.bars[j]
+                let sh = l.places[j]
+                let before: f64 = l.at.x[j]
+                for beat in b.beats { for n in beat.notes {
+                    let half = kit.ink_width(s.shown(n), s.digit_px(l.size, beat)) / 2.0
+                    let x = l.at.x[j] + sh.at(beat.x)
+                    assert x - half >= before - 0.5 && x + half <= l.at.x[j] + l.at.w[j]
+                    if n.id == beat.notes[beat.notes.len() - 1].id { before = x + half }
+                } }
+            }
+        }
+    } } }
+}
+
+test "no control leaves its place, at either size, in both looks" {
+    for skin in [drawing.Skin.Plain, .Forge] { for size in [(1200.0f64, 700.0f64), (600.0, 800.0)] {
+        let t = drawing.Theme.new(skin, size.0, size.1)
+        for k in 0..4u64 {
+            let s = if k == 3 { made_picker() } else { made_notes(k == 1) }
+            if k == 2 { s.more = true }
+            let w = ui.Scene.open<NotesMsg>(4096, size.0.to_f32(), size.1.to_f32())
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+            assert ui.lint_layout(w, ui.LayoutLintConfig.strict()).is_empty()
+            let seen: u64 = 0
+            let foot = ui.key("root").child("page").child("foot")
+            for i in 0..16 { for row in [body().child("tools"), body().child("source").child("all"), foot] { if w.rect_of(nth(row, i)) is .Some(r) {
+                assert r.x >= 0.0 && r.x.to_f64() + r.w.to_f64() <= size.0 - kit.margin(t) + 0.5
+                seen += 1
+            } } }
+            assert seen >= 8
+        }
+        for k in 0..6u64 {
+            let s = made_studio(k)
+            let w = ui.Scene.open<StudioMsg>(4096, size.0.to_f32(), size.1.to_f32())
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+            assert ui.lint_layout(w, ui.LayoutLintConfig.strict()).is_empty()
+            let side = if kit.narrow(t) { body() } else { body().child("both").child("right") }
+            let seen: u64 = 0
+            for i in 0..4 { for row in [side.child("sound").child("play"), side.child("song").child("job")] { if w.rect_of(nth(row, i)) is .Some(r) {
+                assert r.x >= 0.0 && r.x.to_f64() + r.w.to_f64() <= size.0 - kit.margin(t) + 0.5
+                seen += 1
+            } } }
+            assert seen >= 4
+        }
+    } }
+}
+
+test "while it plays, the line being played comes first" {
+    let s = made_notes(true)
+    s.update(.Do { m: .Position(.Some(s.bars[6].t0 + 0.5)) })
+    assert s.playing() == .Some(6)
+    let t = drawing.Theme.new(.Forge, 1200.0, 700.0)
+    let w = ui.Scene.open<NotesMsg>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+    let lines = s.lines(t, kit.inner(t))
+    let k: u64 = 0
+    for i in 0..lines.len() { if lines[i].bars[0].t0 <= s.bars[6].t0 + 0.5 { k = i } }
+    assert k > 0 && w.rect_of(nth_of(body(), "line", k)).is_some() && w.rect_of(nth_of(body(), "line", k - 1)).is_none()
+}
+
+test "marks, weak bars and the last pass come from learning's sheet" {
+    let s = made_notes(false)
+    assert s.sheet is .Some(y) && y.pass.is_some()
+    let .Some(x) = s.sheet else { return }
+    let .Some(p) = x.pass else { return }
+    assert p.when == "18:45" && x.weak.len() > 0 && s.weak(x.weak[0].bar).is_some() && s.weak(99).is_none()
+    // a pass is laid on the tab by time alone, as in pass_marks.py: a chord's notes share its first note's mark
+    let seen: Vec<str> = []
+    for bar in s.bars { for beat in bar.beats { for i in 0..beat.notes.len() {
+        let m = s.over(beat.notes[i], beat).marks
+        assert m.len() == 3 && m[0].is_some() && m == s.over(beat.notes[0], beat).marks
+        if m[0] is .Some(k) { seen.push(k.name()) }
+    } } }
+    let c = drawing.Palette.night()
+    for want in [("hit", "", learning.pass_marks.Mark.Hit), ("early", "E", .Early), ("late", "L", .Late), ("wrong", "W", .Wrong), ("missed", "M", .Missed)] { assert seen.contains(want.0) && mark_look(want.2, c).1 == want.1 }
+    assert made_notes(true).sheet is .Some(r) && r.pass.is_none()
+}
+
+/// Where the ink of a line's words, numbers and signatures is, and each bend's line.
+priv struct Ink { what: str, x: f64, y: f64, w: f64, h: f64 }
+priv fn inks(s: Notes, t: drawing.Theme, wide: f64, line: u64) -> Vec<Ink> {
+    let w = ui.Scene.open<NotesMsg>(16384, wide.to_f32(), 6000.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+    let out: Vec<Ink> = []
+    let .Some(at) = w.rect_of(nth_of(body(), "line", line)) else { return out }
+    let d = w.slab.v.decl
+    for p in d.paint_texts {
+        let box = w.slab.shown.presented[p.node.to_u64()]
+        if (box.y - at.y).abs() > 0.5 || (box.h - at.h).abs() > 0.5 { continue }
+        let from = p.byte_off.to_u64()
+        let words = std.text.from_utf8_slice(d.bytes.view_of()[from..from + p.byte_len.to_u64()]) ?? "?"
+        if words == "" || words == "‾" { continue }
+        let px = p.size_pt.to_f64()
+        let long = kit.ink_width(words, px)
+        let room = p.w.to_f64() - long
+        let x = p.x.to_f64() + (if p.align & 3 == 0 { 0.0 } else if p.align & 3 == 1 { room / 2.0 } else { room })
+        let mid = p.y.to_f64() + p.h.to_f64() / 2.0
+        out.push(Ink { what: words.clone(), x, y: mid - px * 0.39, w: long, h: px * 0.76 })
+    }
+    let l = s.lines(t, kit.inner(t))[line].clone()
+    for j in 0..l.bars.len() { for beat in l.bars[j].beats { 
+        let m = s.mark_on(beat)
+        if m.chord && m.look.is_some() {
+            let z = l.size
+            let y = z.string(m.top - l.first) - z.fret * 0.45
+            out.push(Ink { what: "a chord's mark", x: l.at.x[j] + l.places[j].at(beat.x) - m.half(z) - CHORD_BAR + 2.0, y, w: 3.0, h: z.string(m.foot - l.first) + z.fret * 0.45 - y })
+        }
+        for n in beat.notes { if n.bend > 0.0 {
+        let top = l.size.row_y(0) + l.size.lane
+        out.push(Ink { what: "a bend's line", x: l.at.x[j] + l.places[j].at(beat.x) + s.bend_at(l.size, beat, n) - 1.0, y: top, w: 2.0, h: l.size.string(n.s - l.first) - top })
+    } } } }
+    out
+}
+
+test "nothing on a crowded tab touches anything else, at 700, 1000 and 1200, in both looks and at any zoom" {
+    let bad: Vec<str> = []
+    let seen: u64 = 0
+    let strokes: u64 = 0
+    for skin in [drawing.Skin.Plain, .Forge] { for wide in [700.0f64, 1000.0, 1200.0] { for zoom in [0.5f64, 1.0, 2.0] { for real in [true, false] {
+        let s = made_from(crowd(), real)
+        s.zoom = zoom
+        let t = drawing.Theme.new(skin, wide, 700.0)
+        let room = kit.inner(t)
+        let lines = s.lines(t, room)
+        for i in 0..lines.len() {
+            let all = inks(s, t, wide, i)
+            assert all.len() > 3
+            seen += all.len()
+            // slurs and slides, a point every hundredth of the way
+            for j in 0..lines[i].bars.len() { for q in s.strokes(t, lines[i], j) {
+                strokes += 1
+                for x in all {
+                    for k in 0..=100u64 {
+                        let (dx, y) = q.at(k.to_f64() / 100.0)
+                        let at = lines[i].at.x[j] + dx
+                        if at > x.x + 0.5 && at < x.x + x.w - 0.5 && y > x.y + 0.5 && y < x.y + x.h - 0.5 {
+                            bad.push("$wide $zoom line $i: a ${if q.slur { "slur" } else { "slide" }} on “${x.what}” at ${at.to_i64()}, ${y.to_i64()}")
+                            break
+                        }
+                    }
+                }
+            } }
+            for a in 0..all.len() {
+                let x = all[a]
+                if x.x < -0.5 || x.x + x.w > room + 0.5 { bad.push("$wide $zoom: “${x.what}” leaves the page") }
+                for b in a + 1..all.len() {
+                    let y = all[b]
+                    if x.x + x.w > y.x + 0.5 && y.x + y.w > x.x + 0.5 && x.y + x.h > y.y + 0.5 && y.y + y.h > x.y + 0.5 { bad.push("$wide $zoom line $i: “${x.what}” on “${y.what}” at ${y.x.to_i64()}, ${y.y.to_i64()}") }
+                }
+            }
+        }
+    } } } }
+    if bad.len() > 12 { bad = bad.slice(0, 12) }
+    assert std.text.join(bad, "; ") == ""
+    assert seen > 3000 && strokes > 200
+}
+
+test "a crowded bar is cut in two, and all its notes are drawn once, in order" {
+    let s = made_from(crowd(), true)
+    let t = drawing.Theme.new(.Plain, 700.0, 700.0)
+    let want: Vec<str> = []
+    for b in s.bars { for x in b.beats { for n in x.notes { want.push(n.id.clone()) } } }
+    let got: Vec<str> = []
+    let parts: u64 = 0
+    for l in s.lines(t, kit.inner(t)) { for j in 0..l.bars.len() {
+        if l.more[j] { parts += 1 }
+        for x in l.bars[j].beats { for n in x.notes { got.push(n.id.clone()) } }
+    } }
+    assert got == want && parts > 0
+}
+
+test "a pass hears a chord as one stroke: one mark for it, and none on a string" {
+    let s = made_notes(false)
+    let chords: u64 = 0
+    for bar in s.bars { for b in bar.beats {
+        let m = s.mark_on(b)
+        if b.notes.is_empty() { continue }
+        assert m.chord == (b.notes.len() > 1) && m.look.is_some()
+        if m.chord { chords += 1 }
+    } }
+    assert chords > 3
+    // the page's own letters: as many as strokes that weren't right, so a chord never has two
+    let t = drawing.Theme.new(.Plain, 1200.0, 700.0)
+    let l = s.lines(t, kit.inner(t))[0].clone()
+    let strokes: u64 = 0
+    for b in l.bars { for x in b.beats { if s.mark_on(x).letter != "" { strokes += 1 } } }
+    let letters: u64 = 0
+    for x in inks(s, t, 1200.0, 0) { if (x.what == "E" || x.what == "L" || x.what == "W" || x.what == "M") && x.x > l.size.label { letters += 1 } }
+    assert letters == strokes && strokes > 0
+}
+
+test "a tab that fits badly says so once" {
+    let s = made_notes(true)
+    s.about.found = .Some(0.22)
+    let _ = learning.notes_screen.on(mut s.s, .Said("Tab: Gtr. 1, F# standard, 7 bars · aligned ±2 ms, 22 % of its notes heard"))
+    let t = drawing.Theme.new(.Plain, 1200.0, 700.0)
+    let w = ui.Scene.open<NotesMsg>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+    let d = w.slab.v.decl
+    let said: u64 = 0
+    let warned: u64 = 0
+    for i in 0..d.len() {
+        if d.text_len[i] == 0 { continue }
+        let from = d.text_at[i].to_u64()
+        let words = std.text.from_utf8_slice(d.bytes.view_of()[from..from + d.text_len[i].to_u64()]) ?? ""
+        if words.contains("22 %") { said += 1 }
+        if words == "Only 22 % of these notes were heard on the record. Is it the right track?" { warned += 1 }
+    }
+    assert said == 1 && warned == 1
+}

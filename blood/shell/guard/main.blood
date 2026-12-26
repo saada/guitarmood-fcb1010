@@ -1,0 +1,37 @@
+/// Watches over a rig that is being started: `shell.guard PROGRAM ARGS...`, with its stdin held open by GuitarMood.
+/// "ok" on stdin: the rig is up, or stopped again, and there's nothing to do. If stdin ends without it, GuitarMood died in the
+/// middle of the start, and PROGRAM (the command that stops the rig) runs: at once, and twice more for a rig that was still
+/// on its way.
+namespace shell.guard
+
+const TIMES: u64 = 3
+const GAP_MS: i64 = 1000
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Signals } {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("usage: guard PROGRAM ARGS...    (what to run if stdin ends without \"ok\")")
+        return 2
+    }
+    // what ends a terminal's programs together must not end this one before its work
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { .. } => return 1 }
+    defer signals.close() ?? ()
+    let said = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut said) ?? 0
+        if n == 0 { break }
+        if (said.to_str() ?? "").starts_with("ok") { return 0 }
+    }
+    for i in 0..TIMES {
+        if i > 0 { std.sys.Clock.sleep(std.time.millis(GAP_MS)) }
+        let cmd = std.sys.command(args[0].clone())
+        cmd.args = args[1..args.len()].to_vec()
+        let _ = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("guard: ${args[0]} doesn't run")
+                continue
+            }
+        }
+    }
+    0
+}

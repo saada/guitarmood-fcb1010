@@ -1,0 +1,123 @@
+/// tabs.py's commands.
+///
+///     blood run tabs.cli.main -- tracks FILE
+///     blood run tabs.cli.main -- import SONG_ID FILE [--track N]
+///     blood run tabs.cli.main -- align SONG_ID
+///     blood run tabs.cli.main -- show SONG_ID [BAR [BARS]]
+namespace tabs.cli
+
+const USAGE: str = "  tabs tracks FILE                   the file's tracks (index, name, strings, tuning, notes)
+  tabs import SONG_ID FILE [--track N]
+  tabs align SONG_ID                 again, against the stem's notes and the beat grid
+  tabs show SONG_ID [BAR [BARS]]     the aligned tab as ASCII, with each bar's error
+"
+
+@derive(std.Json)
+struct Tracks { title: str, artist: str, tracks: Vec<tabs.TrackSummary>, pick: Option<u64> }
+
+@derive(std.Json)
+struct Imported {
+    ok: bool
+    song: str
+    track: u64
+    track_name: str
+    tuning: str
+    bars: u64
+    played: u64
+    error_ms: Option<f64>
+    found: Option<f64>
+    offset: f64
+    scale: f64
+}
+
+@derive(std.Json)
+struct Aligned { offset: f64, scale: f64, error_ms: Option<f64>, found: Option<f64>, method: str }
+
+/// JSON as Python's json.dumps writes it: a space after each comma and colon, and only ASCII.
+priv fn spaced(json: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let quoted = false
+    let escaped = false
+    for c in json.chars() {
+        if c < 128 { out.push_byte(c.to_u8()) } else if c < 0x10000 { push_escape(mut out, c.to_u64()) } else {
+            let v = c.to_u64() - 0x10000
+            push_escape(mut out, 0xD800 + v / 1024)
+            push_escape(mut out, 0xDC00 + v % 1024)
+        }
+        if !quoted && (c == ',' || c == ':') { out.push_byte(' ') }
+        if c == '"' && !escaped { quoted = !quoted }
+        escaped = c == '\\' && !escaped
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_escape(mut out: std.bytes.Bytes, unit: u64) {
+    out.push_str("\\u")
+    let digits = "0123456789abcdef"
+    for at in [4096u64, 256, 16, 1] { out.push_byte(digits.byte(unit / at % 16)) }
+}
+
+priv fn count_of(s: str) -> i64 fails { tabs.Error } {
+    std.num.parse_i64(s) catch { _ => fail tabs.Error.NotATab("'$s' isn't a whole number") }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let n = args.len()
+    let verb = if n > 0 { args[0].clone() } else { "" }
+    if verb == "tracks" && n == 2 {
+        let score = tabs.read(tabs.file_name(args[1]), std.sys.Fs.read(args[1])?)?
+        let ts = tabs.summary(score)
+        let any = false
+        for t in ts { any = any || t.notes > 0 }
+        let pick: Option<u64> = if any { .Some(tabs.pick_track(score, .None, "")?) } else { .None }
+        let shown = Tracks { title: score.title.clone(), artist: score.artist.clone(), tracks: ts, pick }
+        std.sys.Stdio.write_out("${spaced(std.json.encode(shown))}\n")?
+        return 0
+    }
+    if verb == "import" && n >= 3 {
+        let track: Option<i64> = .None
+        for i in 3..n { if args[i] == "--track" && i + 1 < n { track = .Some(count_of(args[i + 1])?) } }
+        let x = tabs.import_file(args[1], args[2], track)?
+        let .Some(a) = x.align else { return 1 }
+        let shown = Imported { ok: true, song: args[1].clone(), track: x.tab.track, track_name: x.tab.track_name.clone(),
+            tuning: tabs.tuning_name(x.tab.tuning), bars: x.tab.bars.len(), played: a.bars.len(), error_ms: a.error_ms, found: a.found,
+            offset: a.offset, scale: a.scale }
+        std.sys.Stdio.write_out("${spaced(std.json.encode(shown))}\n")?
+        return 0
+    }
+    if verb == "align" && n == 2 {
+        let x = tabs.realign(args[1])?
+        let .Some(a) = x.align else { return 1 }
+        let shown = Aligned { offset: a.offset, scale: a.scale, error_ms: a.error_ms, found: a.found, method: a.method.clone() }
+        std.sys.Stdio.write_out("${spaced(std.json.encode(shown))}\n")?
+        return 0
+    }
+    if verb == "show" && n >= 2 {
+        let .Some(x) = tabs.load(args[1]) else {
+            std.sys.Stdio.eprintln("${args[1]} has no tab: tabs import ${args[1]} FILE")
+            return 1
+        }
+        let first = if n > 2 { std.num.max(1, count_of(args[2])?) - 1 } else { 0 }
+        let count = if n > 3 { std.num.max(0, count_of(args[3])?) } else { 8 }
+        std.sys.Stdio.write_out("${tabs.ascii_tab(x.tab, x.align, first.to_u64(), count.to_u64())}\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out(USAGE)?
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args()) }
+
+/// The command line without the program's name.
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let why = ""
+    let code: u8 = 1
+    try { code = run(args)? } catch {
+        tabs.Error.NotATab(w) => { why = w.clone() },
+        tabs.Error.NoTrack { track, of } => { why = "no track $track: the file has $of" },
+        tabs.Error.NoNotes => { why = "no track with notes in this file" },
+        std.sys.IoError { path, .. } => { why = "can't read or write $path" },
+    }
+    if !why.is_empty() { std.sys.Stdio.eprintln("tabs: $why") }
+    code
+}
