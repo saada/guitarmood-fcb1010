@@ -152,7 +152,7 @@ TOUR = [
     (("click", "Doctor"), "at doctor |", "doctor"),
     (("click", "Tone"), "at tone |", "gear"),
     (("click", "Gig"), "at gig |", "gig"),
-    (("click", "Film"), "at film |", "film-not-drawn"),
+    (("click", "Film"), "at film |", "filming"),
     (("click", "Learn"), "at learn |", "learn-not-drawn"),
     (("click", "Setup"), "at learn/setup |", "setup"),
     (("key", "Escape"), "at learn |", ""),
@@ -162,7 +162,7 @@ TOUR = [
     (("click", "Learn"), "at learn |", ""),
     (("key", "n"), "at learn/notes |", "notes"),
     (("click", "Learn"), "at learn |", ""),
-    (("key", "i"), "at learn/pipeline |", "pipeline-not-drawn"),
+    (("key", "i"), "at learn/pipeline |", "songs"),
     (("key", "ctrl", "2"), "at learn |", ""),
     (("key", "s"), "at learn/options |", ""),
     (("key", "ctrl", "1"), "at play |", ""),
@@ -204,6 +204,47 @@ def undo(desk, m):
     desk.key("ctrl", "shift", "z")
     time.sleep(0.6)
     ok("Ctrl+Shift+Z takes that back", f.read_text() == "after")
+
+
+def quiet(m):
+    """No program of its own, no camera, no sound device, no network: what it was asked for went nowhere."""
+    pid = m.p.pid
+    kids = [k for t in Path(f"/proc/{pid}/task").iterdir() for k in (t / "children").read_text().split()]
+    fds = [os.readlink(f) for f in Path(f"/proc/{pid}/fd").iterdir()]
+    inet = {x.split()[9] for n in ("tcp", "tcp6", "udp", "udp6") for x in Path(f"/proc/{pid}/net/{n}").read_text().splitlines()[1:]}
+    bad = [f for f in fds if f.startswith(("/dev/video", "/dev/snd")) or (f.startswith("socket:[") and f[8:-1] in inet)]
+    ok("no camera, sound, network or program", not kids and not bad, (kids, bad))
+
+
+def asked(desk, m):
+    """What could reach outside is asked for by a click, and must reach nothing."""
+    desk.click(BAR["Film"], 18)
+    m.until("at film |")
+    time.sleep(0.4)
+    desk.click(143, 669)
+    ok("Start filming says it isn't connected", m.until("says Filming", 2), m.at())
+    quiet(m)
+    desk.key("i")
+    m.until("pipeline |")
+    time.sleep(0.4)
+    desk.click(133, 487)
+    ok("Upload says it isn't connected", m.until("says That song's next step", 2), m.at())
+    quiet(m)
+
+
+# reached by a name: no key or button leads there from the bar
+PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |")]
+
+
+def places(desk):
+    for name, where in PLACES:
+        m = Mood(desk, name, "look=plain", f"open={name}")
+        ok(f"open={name}", m.until(where), m.at())
+        time.sleep(0.8)
+        desk.picture(name)
+        quiet(m)
+        m.p.terminate()
+        ok(f"{name} ends", m.ends(5) != "killed")
 
 
 def left(case):
@@ -265,6 +306,7 @@ def main():
             if look == "plain":
                 tour(desk, m)
                 undo(desk, m)
+                asked(desk, m)
                 at = m.cpu()
                 time.sleep(3)
                 result["idle, % of a core"] = round((m.cpu() - at) / 3 * 100, 1)
@@ -273,6 +315,7 @@ def main():
                 desk.picture("board-forge")
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
+        places(desk)
         rig(desk, result)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

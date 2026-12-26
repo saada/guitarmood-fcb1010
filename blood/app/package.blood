@@ -17,6 +17,8 @@ Package {
         Dep { name: "screens.pages", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.play", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }
         Dep { name: "screens.songs", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "screens.film", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "filming", caps: [.Fs] }
         Dep { name: "applogic" }
         Dep { name: "rigapp" }
         Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }

@@ -58,7 +58,7 @@ guitarmood/src/guitarmood/gig_bridge.py|applogic/gig_screen.blood|golden/applogi
 guitarmood/src/guitarmood/health.py|rigapp/health.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/highway.py|applogic/highway.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/highway_bridge.py|window/highway.blood|golden/window/make_highway.py||
-guitarmood/src/guitarmood/history_bridge.py|window/history.blood app/history.blood|golden/window/make_history.py||undoing a tone.csv edit and an installed tone
+guitarmood/src/guitarmood/history_bridge.py|window/history.blood screens/pages/history.blood|golden/window/make_history.py||undoing a tone.csv edit and an installed tone
 guitarmood/src/guitarmood/install.py||||all of it
 guitarmood/src/guitarmood/live_bridge.py|learning/live_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/metronome_bridge.py|learning/metronome.blood|golden/learning/make_bridges.py||its drawing, and doing what it asks
@@ -105,3 +105,37 @@ rig-host/src/fx/library.rs||||goes with the last of the Rust
 rig-host/src/fx/modulation.rs|rigfx/modulation.blood|../experiments/d126/parity.py|rig-host/src/fx/library.rs:fx_apply|
 rig-host/src/fx/params.rs|presets/fx.blood|golden/presets/make.py||reading a preset inside rigd
 rig-host/src/fx/reverb.rs|rigfx/reverb.blood|../experiments/d130/reverb.py|rig-host/src/fx/library.rs:fx_room|
+guitarmood/src/guitarmood/qml/Main.qml|app/screen.blood app/window.blood shell/nav.blood|||the pages that aren't drawn yet, and doing what most screens ask
+guitarmood/src/guitarmood/qml/ModeBar.qml|app/screen.blood|||the bank and the rig's buttons
+guitarmood/src/guitarmood/qml/HighwayView.qml|screens/highway/state.blood screens/highway/today.blood screens/highway/forge.blood|||the live judge
+guitarmood/src/guitarmood/qml/NotesPanel.qml|screens/songs/notes.blood screens/songs/score.blood|||its file picker, and doing what it asks
+guitarmood/src/guitarmood/qml/StudioView.qml|screens/songs/studio.blood screens/play/ask.blood|||its file picker, and doing what it asks
+guitarmood/src/guitarmood/qml/Pedalboard.qml|screens/play/gear.blood|||the pictures of the gear, and turning a knob for real
+guitarmood/src/guitarmood/qml/FootStrip.qml|screens/pages/board.blood|||pressing a switch on the screen
+guitarmood/src/guitarmood/qml/GigView.qml|screens/play/gig.blood|||playing the song
+guitarmood/src/guitarmood/qml/GigEnd.qml|screens/play/gig.blood|||
+guitarmood/src/guitarmood/qml/GigSongRow.qml|screens/play/gig.blood|||
+guitarmood/src/guitarmood/qml/GigButton.qml|screens/play/gig.blood|||
+guitarmood/src/guitarmood/qml/GigStars.qml|screens/play/gig.blood|||
+guitarmood/src/guitarmood/qml/MiniGamesView.qml|screens/play/games.blood|||hearing the guitar
+guitarmood/src/guitarmood/qml/MiniGameCard.qml|screens/play/games.blood|||
+guitarmood/src/guitarmood/qml/FilmItPanel.qml|screens/film/filming.blood|||the cameras and the recorder
+guitarmood/src/guitarmood/qml/TakesPanel.qml|screens/film/takes.blood|||doing what it asks
+guitarmood/src/guitarmood/qml/ShortPreview.qml|screens/film/short.blood|||playing it, and the upload
+guitarmood/src/guitarmood/qml/CamerasPanel.qml|screens/film/cameras.blood|||finding cameras
+guitarmood/src/guitarmood/qml/PipelinePanel.qml|screens/film/songs.blood|||doing what it asks
+guitarmood/src/guitarmood/qml/SetupView.qml|screens/pages/start.blood|||
+guitarmood/src/guitarmood/qml/GetStartedPanel.qml|screens/pages/start.blood|||
+guitarmood/src/guitarmood/qml/DoctorView.qml|screens/pages/doctor.blood|||reading the facts, and running the fixes
+guitarmood/src/guitarmood/qml/DoctorSheet.qml|screens/pages/doctor.blood|||
+guitarmood/src/guitarmood/qml/ProgressPanel.qml|screens/pages/progress.blood|||reading the owner's passes
+guitarmood/src/guitarmood/qml/ProgressChart.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/HistoryPanel.qml|screens/pages/history.blood|||
+guitarmood/src/guitarmood/qml/UiButton.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/UiModal.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/UiScroll.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/UiList.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/UiGrid.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/UiRow.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/UiText.qml|screens/kit/controls.blood|||
+guitarmood/src/guitarmood/qml/Ui.qml|screens/drawing/theme.blood|||

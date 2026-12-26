@@ -16,6 +16,11 @@ pub enum Msg {
     Gear { msg: screens.play.GearMsg }
     Studio { msg: screens.songs.StudioMsg }
     Notes { msg: screens.songs.NotesMsg }
+    // the filming screens. Nothing they ask for leaves this program yet: no camera, no recording, no upload
+    Filming { msg: screens.film.FilmingMsg }
+    Takes { msg: screens.film.TakesMsg }
+    Songs { msg: screens.film.SongsMsg }
+    Cameras { msg: filming.cameras.Msg }
     /// A mode's button in the bar: that mode, with nothing over it.
     Mode { mode: str }
     /// The window's close button.
@@ -52,6 +57,10 @@ pub struct Screen {
     pub gear: Option<screens.play.Gear> = .None
     pub studio: Option<screens.songs.Studio> = .None
     pub notes: Option<screens.songs.Notes> = .None
+    pub filming: Option<screens.film.Filming> = .None
+    pub takes: Option<screens.film.Takes> = .None
+    pub songs: Option<screens.film.Songs> = .None
+    pub cameras: Option<filming.cameras.State> = .None
     /// What the rig says of itself.
     pub engine: str = ""
     pub detail: str = ""
@@ -251,7 +260,8 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
             }
             return []
         }
-        .FocusSearch | .RecapCancel | .FilmClose => return [],
+        .FilmSection if s.filming is .Some(_) => return [],
+        .RefreshPipeline | .FocusSearch | .RecapCancel | .FilmClose => return [],
         _ => {}
     }
     [s.not_yet(match d {
@@ -386,6 +396,52 @@ pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
                 if asked { out = [s.not_yet("That part of Notes")] }
             }
         }
+        .Filming { msg } => {
+            if msg is .Do(.Close) { return on(mut s, .Nav { msg: .Go { mode: "play", page: "" } }) }
+            let held = std.mem.replace(mut s.filming, .None)
+            if move held is .Some(x) {
+                let does = x.on(msg, screens.film.made_world())
+                s.filming = .Some(move x)
+                for d in does {
+                    match d {
+                        .OpenTakes { .. } => return on(mut s, .Nav { msg: .Go { mode: "film", page: "takes" } }),
+                        _ => { out = [s.not_yet("Filming")] }
+                    }
+                }
+            }
+        }
+        .Takes { msg } => {
+            if msg is .Do(.Close) { return on(mut s, .Nav { msg: .Back }) }
+            let held = std.mem.replace(mut s.takes, .None)
+            if move held is .Some(x) {
+                let does = x.on(msg)
+                s.takes = .Some(move x)
+                for d in does {
+                    match d {
+                        .FilmIt { .. } => return on(mut s, .Nav { msg: .Go { mode: "film", page: "" } }),
+                        _ => { out = [s.not_yet("That part of Takes")] }
+                    }
+                }
+            }
+        }
+        .Songs { msg } => {
+            if msg is .Do(.SetOpen { open: false }) { return on(mut s, .Nav { msg: .Back }) }
+            let held = std.mem.replace(mut s.songs, .None)
+            if move held is .Some(x) {
+                let does = x.on(msg)
+                s.songs = .Some(move x)
+                if !does.is_empty() { out = [s.not_yet("That song's next step")] }
+            }
+        }
+        .Cameras { msg } => {
+            if msg is .Close { return on(mut s, .Nav { msg: .Back }) }
+            let held = std.mem.replace(mut s.cameras, .None)
+            if move held is .Some(x) {
+                let does = filming.cameras.on(mut x, msg)
+                s.cameras = .Some(move x)
+                if !does.is_empty() { out = [s.not_yet("Finding cameras")] }
+            }
+        }
         .Quit => { s.closing = true }
     }
     out
@@ -395,7 +451,7 @@ pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
 
 priv fn nothing(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>, words: str) {
     v.col("nothing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: t.ui.gap_m.to_f32(), pad: kit.pad(t.ui.gap_l, 0.0) }) { mut v =>
-        kit.say(mut v, t, "words", words, .Large, t.c.foreground)
+        kit.word(mut v, t, "words", words, .Large, t.c.foreground)
         kit.word(mut v, t, "where", "The Python GuitarMood still has it", .Body, t.c.quiet)
     }
 }
@@ -403,8 +459,8 @@ priv fn nothing(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>, words: str) {
 /// What a place is called on the screen.
 priv fn title(place: str) -> str {
     match place {
-        "learn" => "Learn's home", "film" => "Film", "tone" => "Tone", "play" => "The board", "gig" => "Gig", "options" => "Practice options", "takes" => "Takes", "vibe" => "Vibe", "cameras" => "Cameras",
-        "drops" => "Dropouts", "fcb" => "Pedal setup", "pipeline" => "Pipeline", _ => place.clone(),
+        "learn" => "Learn's home", "tone" => "Tone", "play" => "The board", "gig" => "Gig", "options" => "Practice options", "vibe" => "Vibe",
+        "drops" => "Dropouts", "fcb" => "Pedal setup", _ => place.clone(),
     }
 }
 
@@ -460,6 +516,10 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
         "games" => { if s.games is .Some(g) { v.scope("games", |move m: screens.play.GamesMsg| -> Msg { .Games { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "The mini-games can't hear the guitar in Blood yet") }
         "tone" => { if s.gear is .Some(g) { v.scope("gear", |move m: screens.play.GearMsg| -> Msg { .Gear { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "Tone isn't connected in Blood yet") }
         "studio" => { if s.studio is .Some(x) { v.scope("studio", |move m: screens.songs.StudioMsg| -> Msg { .Studio { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Studio isn't connected to your songs in Blood yet") }
+        "film" => { if s.filming is .Some(x) { v.scope("filming", |move m: screens.film.FilmingMsg| -> Msg { .Filming { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Filming isn't connected to your cameras in Blood yet") }
+        "takes" => { if s.takes is .Some(x) { v.scope("takes", |move m: screens.film.TakesMsg| -> Msg { .Takes { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Takes isn't connected to your recordings in Blood yet") }
+        "pipeline" => { if s.songs is .Some(x) { v.scope("songs", |move m: screens.film.SongsMsg| -> Msg { .Songs { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Songs isn't connected to yours in Blood yet") }
+        "cameras" => { if s.cameras is .Some(x) { v.scope("cameras", |move m: filming.cameras.Msg| -> Msg { .Cameras { msg: move m } }) { mut v => screens.film.draw_cameras(x, t, mut v) }; return }; nothing(s, t, mut v, "Cameras aren't connected in Blood yet") }
         "notes" => { if s.notes is .Some(x) { v.scope("notes", |move m: screens.songs.NotesMsg| -> Msg { .Notes { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Notes isn't connected to your songs in Blood yet") }
         _ => {
             if s.nav.highway_wide() && s.highway is .Some(h) {

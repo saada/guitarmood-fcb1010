@@ -5,6 +5,8 @@ namespace app
 
 struct Options {
     look: drawing.Skin = .Plain, w: f64 = 1200.0, h: f64 = 700.0, store: str = "", song: str = "", board: str = "", presets: str = "", still: bool = false
+    /// The place it opens on, by the name the shell knows it by (GUITARMOOD_PANEL).
+    open: str = ""
     /// Say on stderr where the window is and what plays, for the checks.
     log: bool = false
     /// Made-up songs, passes, gear and a made-up doctor's look, for the screens that can't read the owner's yet.
@@ -14,7 +16,7 @@ struct Options {
     repo: str = "", python: str = "python3", guard: str = "", stand_ins: str = "", layout: str = "", own: str = "", pedal: str = "", client: str = ""
 }
 
-const WINDOW_USAGE: str = "guitarmood window [look=plain|forge] [board=BOARD.json presets=PRESETS.json] [song=VIEW.json] [history=FOLDER] [made-up=1] [width=1200] [height=700] [still=1] [rig=1 repo=FOLDER python= guard= ...]"
+const WINDOW_USAGE: str = "guitarmood window [look=plain|forge] [board=BOARD.json presets=PRESETS.json] [song=VIEW.json] [history=FOLDER] [made-up=1] [open=PLACE] [width=1200] [height=700] [still=1] [rig=1 repo=FOLDER python= guard= ...]"
 
 priv fn options(args: Vec<str>) -> Option<Options> {
     let o = Options {}
@@ -30,6 +32,7 @@ priv fn options(args: Vec<str>) -> Option<Options> {
             "board" => { o.board = x }
             "presets" => { o.presets = x }
             "still" => { o.still = x == "1" }
+            "open" => { o.open = x }
             "log" => { o.log = x == "1" }
             "made-up" => { o.made_up = x == "1" }
             "rig" => { o.rig = x == "1" }
@@ -179,6 +182,7 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
         s.look()
     }
     if o.made_up { s.made_up() }
+    if o.open != "" { let _ = on(mut s, .Nav { msg: .Open { name: o.open.clone() } }) }
     let a = App { s: move s }
     let code: u8 = 0
     if o.rig {
@@ -214,4 +218,8 @@ fn Screen.made_up(mut s: Screen) {
     s.gear = .Some(screens.play.made_gear())
     s.studio = .Some(screens.songs.made_studio(0))
     s.notes = .Some(screens.songs.made_notes(true))
+    s.filming = .Some(screens.film.made_filming("ready"))
+    s.takes = .Some(screens.film.made_takes(""))
+    s.songs = .Some(screens.film.made_songs(""))
+    s.cameras = .Some(screens.film.made_cameras(""))
 }
