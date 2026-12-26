@@ -31,7 +31,7 @@ the last bar until it's done. Said before it ran:
                their places (5 blocks: D136 found that much lost on both sides)
   not compared a note's lateness, the extra sounds, scores past 5 points: two performances (D136)
 
-    python check_session.py song|old|new|again|compare|spread|controls|edge   (see check_session.sh)
+    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat   (see check_session.sh)
 """
 import json
 import os
@@ -87,22 +87,23 @@ def song():
     stem.unlink()
 
 
-def fresh(side, record="made-up-song", **state):
+def fresh(side, record="made-up-song", more=None, plain=None, beat=True, **state):
     """A folder with the Section, open and in the library, and its beat."""
     import practice_coach as pc
     home = DIR / side
-    s = {"name": "The riff", "record": str(DIR / f"records/{record}.wav"), "cue": CUE, "end": END, "first_note": FIRST}
+    s = {"name": "The riff", "record": str(DIR / f"records/{record}.wav"), "cue": CUE, "end": END, "first_note": FIRST, **(more or {})}
     (home / "sections").mkdir(parents=True)
     (home / "section.json").write_text(json.dumps(s, indent=1) + "\n")
     (home / "sections/riff.json").write_text(json.dumps({**s, "id": "riff"}, indent=1) + "\n")
     beats = [round(.5 * k, 3) for k in range(18)]
     grid = pc._grid_file(s, home / "grids")
     grid.parent.mkdir()
-    grid.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": FIRST, "steady": True}))
-    if state:
+    if beat:
+        grid.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": FIRST, "steady": True}))
+    if state or plain:
         import practice
         key = practice.section_key(s)
-        (home / "practice-state.json").write_text(json.dumps({k: {key: v} for k, v in state.items()}, indent=1))
+        (home / "practice-state.json").write_text(json.dumps({**(plain or {}), **{k: {key: v} for k, v in state.items()}}, indent=1))
     return home
 
 
@@ -204,27 +205,40 @@ PRESSED = [{"scored": 0, "past": CUE, "presses": ["trainer on", "loop 0-1"]}, {"
 CHAINED = [{"scored": 3, "past": HALF}]
 
 
-def pressed_old(name, steps, **state):
-    """-> the words said."""
+def runner(cmd, **kw):
+    """Python's beat finder, with coach.py's libraries in place of `uv run`."""
+    cmd = [str(c) for c in cmd]
+    i = cmd.index("uv")
+    return subprocess.run(cmd[:i] + [os.environ["COACH_PYTHON"]] + cmd[i + 3:], **kw)
+
+
+def pressed_old(name, steps, record="clean", ao=None, more=None, plain=None, beat=True, **state):
+    """-> the words said. A step's "again" says its presses start the player again."""
     import practice
     import practice_coach as pc
-    home, said = fresh(name, "clean", **state), []
+    home, said = DIR / name, []
+    if not home.exists():
+        fresh(name, record, more, plain, beat, **state)
     worker = pc.ScoreWorker(cmd=[os.environ["COACH_PYTHON"], str(Path(practice.__file__).with_name("coach_worker.py"))])
-    p = practice.Practice(section=home / "section.json", notify=said.append, ao=AO, scorer=worker.score, angles=[], cues=lambda *n: None)
+    p = practice.Practice(section=home / "section.json", notify=said.append, ao=ao or AO, scorer=worker.score, angles=[], cues=lambda *n: None, grid_runner=runner)
+    had = len(lines(home))
     p.press("practice")
     until = time.monotonic() + 100
     for step in steps:
         while time.monotonic() < until:
             at = p.player.position() if p.player is not None and p.passes is not None else None
-            if len(lines(home)) >= step["scored"] and p._scoring.acquire(blocking=False):
+            if len(lines(home)) - had >= step["scored"] and p._scoring.acquire(blocking=False):
                 p._scoring.release()
                 if at is not None and at >= step["past"]:
                     break
             time.sleep(.05)
         else:
             print(f"{name}: gave up waiting")
+        was = p.player
         for w in step.get("presses", []):
             said.append(p.press(*(w.split(" ") + [""])[:2]))
+        while step.get("again") and (p.player is was or p.player is None or p.passes is None) and time.monotonic() < until:
+            time.sleep(.01)
     p.press("practice")
     time.sleep(1)
     p.close()
@@ -232,9 +246,13 @@ def pressed_old(name, steps, **state):
     return said
 
 
-def pressed_new(name, steps, **state):
-    home = fresh(name, "clean", **state)
-    run = subprocess.run([os.environ["BENCH"], "practice", case(home, "it", steps=steps)], check=False, stderr=subprocess.PIPE, text=True, timeout=100)
+def pressed_new(name, steps, record="clean", ao=None, more=None, plain=None, beat=True, **state):
+    home = DIR / name
+    if not home.exists():
+        fresh(name, record, more, plain, beat, **state)
+    steps = [{k: v for k, v in x.items() if k != "again"} for x in steps]
+    extra = {"stems": str(DIR / "records/stems"), "beats": [os.environ["LISTEN"]], **({"args": ao[0]} if ao else {})}
+    run = subprocess.run([os.environ["BENCH"], "practice", case(home, "it", steps=steps, **extra)], check=False, stderr=subprocess.PIPE, text=True, timeout=110)
     return run.stderr.splitlines()
 
 
@@ -278,6 +296,269 @@ def edge():
             late[side].append(round(int(np.argmax(x > 200)) / SR * 1000))
     print("silence at the start, ms:", late)
     return 0
+
+
+# ---- the ear that's always there: players link to it by themselves
+OPEN = ([a.replace("Nowhere", "(Nowhere:playback_FL|Always:input_1)") for a in AO[0]], AO[1])
+
+
+def always_heard():
+    """Practice's guitar is what the open ear hears from now on. -> a function that gives what it heard since."""
+    raw = DIR / "always.raw"
+    os.environ["SHORTS_CAPTURE"] = f"tail -c 0 -f {raw}"
+    start = raw.stat().st_size
+
+    def since():
+        time.sleep(.3)
+        with raw.open("rb") as f:
+            f.seek(start)
+            b = f.read()
+        return np.frombuffer(b[:len(b) // 4 * 4], "<f4").astype(float)
+    return since
+
+
+def sound_of(home, p):
+    with wave.open(str(home / "passes/the-riff" / f"{p['pass']}.wav")) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float)
+
+
+def late():
+    """Is the silence at the start of a recording the test's own late link? Said before it ran, 14 first passes of the chain:
+      A  the test links the player 0, 100 or 200 ms after its port shows, twice each on each side; the link's real delay is logged.
+      B  the ear is there first and the player links to it as it starts, twice on each side: no late link is possible.
+    It's the link if every start in B has at most 22 ms of silence (two blocks) and in A the silence grows with the logged delay
+    on both sides: Spearman's rank correlation at least 0.8 over each side's six. It's ruled out if B has 30 ms or more anywhere."""
+    capture = os.environ["SHORTS_CAPTURE"]
+    steps, state = [{"scored": 1, "past": 0}], dict(speeds=1.0, chain={"from": 2, "bars": 3}, loops=[2, 2])
+    got = {}
+    for k in range(8):
+        for side, play in (("old", pressed_old), ("new", pressed_new)):
+            open_ear = k >= 6
+            if open_ear:
+                always_heard()
+            else:
+                os.environ["SHORTS_CAPTURE"], os.environ["LINK_LATE"] = capture, str((0, .1, .2)[k % 3])
+            name = f"late-{side}-{k}"
+            play(name, steps, ao=OPEN if open_ear else None, **state)
+            quiet = round(int(np.argmax(np.abs(sound_of(DIR / name, lines(DIR / name)[0])) > 200)) / SR * 1000)
+            lag = None if open_ear else round(1000 * -np.subtract(*map(float, (DIR / "links").read_text().splitlines()[-1].split())))
+            got.setdefault((side, "B" if open_ear else "A"), []).append((lag, quiet))
+    rank = lambda x: np.argsort(np.argsort(x)).astype(float)
+    for (side, kind), v in sorted(got.items()):
+        r = "" if kind == "B" else f", rank correlation {np.corrcoef(rank([a for a, _ in v]), rank([b for _, b in v]))[0, 1]:.2f}"
+        print(f"late: {side} {kind}: link delay and silence, ms: {v}{r}")
+    return 0
+
+
+def edges():
+    """`controls` found a sound at the very start of one side's recording and not the other's, twice. A recording is cut where a 50 ms
+    poll puts the loop's start (D136), so it can catch the end of the note before. Said before it ran: eight passes of the same loop on
+    each side with the open ear. How early each recording starts (its first expected note's place, off its true one), and whether
+    there's sound in its first 60 ms. It's the poll if both sides' starts overlap (p at least 0.01 over 5,000 shuffles, as D136) and,
+    over both sides together, one start time splits the recordings with a sound from those without, at most 1 of 16 on the wrong side."""
+    rng, rows = np.random.default_rng(7), {}
+    for side, play in (("old", pressed_old), ("new", pressed_new)):
+        always_heard()
+        play(f"edges-{side}", [{"scored": 8, "past": 0}], ao=OPEN, speeds=.95, loops=[0, 1])
+        for p in lines(DIR / f"edges-{side}")[:8]:
+            x = np.abs(sound_of(DIR / f"edges-{side}", p))
+            due = int((FIRST - CUE) / .95 * SR)
+            first = due - 9600 + int(np.argmax(x[due - 9600:due + 9600] > 700))
+            rows.setdefault(side, []).append((round((first - due) / SR * 1000, 1), bool((x[:2880] > 700).any())))
+        print(f"edges: {side}: start and edge sound: {rows[side]}")
+    a, b = ([v for v, _ in rows[k]] for k in ("old", "new"))
+    both, gap = np.array(a + b), abs(np.mean(a) - np.mean(b))
+    p = np.mean([abs(np.mean((q := rng.permutation(both))[:len(a)]) - np.mean(q[len(a):])) >= gap - 1e-9 for _ in range(5000)])
+    rest = sorted(rows["old"] + rows["new"])
+    wrong = min(min(sum(e for _, e in rest[:i]) + sum(not e for _, e in rest[i:]), sum(not e for _, e in rest[:i]) + sum(e for _, e in rest[i:])) for i in range(len(rest) + 1))
+    print(f"edges: p = {p:.3f}, {wrong} of {len(rest)} on the wrong side, {sum(e for _, e in rest)} with a sound")
+    return 0
+
+
+def same(what, a, b, home_a, home_b, plain):
+    """The words, the state and the log of two sessions."""
+    ok(plain(a) == plain(b), f"{what}: the words {plain(a)} NOT {plain(b)}")
+    print(f"{what}: {b}")
+    x, y = lines(home_a), lines(home_b)
+    ok(len(x) == len(y), f"{what}: {len(x)} and {len(y)} passes")
+    for k, (p, q) in enumerate(zip(x, y)):
+        for key in ("speed", "loop", "expected", "hit", "missed", "clean", "rule"):
+            ok(p[key] == q[key], f"{what}, pass {k + 1}: {key} {p[key]} NOT {q[key]}")
+        ok(near(p["score"], q["score"], 5) and near(p["seconds"], q["seconds"], .15), f"{what}, pass {k + 1}: score {p['score']} {q['score']}, seconds {p['seconds']} {q['seconds']}")
+        print(f"{what}, pass {k + 1}: speed {p['speed']} {q['speed']}, loop {p['loop']} {q['loop']}, {p['hit']} {q['hit']} of {p['expected']}, score {p['score']} {q['score']}")
+    s, t = (json.loads((h / "practice-state.json").read_text()) for h in (home_a, home_b))
+    for h in (s, t):
+        h.pop("latency_hints", None), h.pop("latency_ms", None)
+    ok(s == t, f"{what}: the state {s} NOT {t}")
+
+
+def words(all_):
+    import re
+    return [re.sub(r"^Pass · [0-9.]+", "Pass", re.sub(r" · New best.*", "", w)) for w in all_]
+
+
+def onsets(x):
+    r = np.sqrt(np.convolve(x ** 2, np.ones(240) / 240, "same"))[::48]
+    up = [i for i in range(10, len(r)) if r[i] > .05 and r[i - 10] < .02]
+    return [i for k, i in enumerate(up) if k == 0 or i - up[k - 1] > 100]
+
+
+CHANGES = ["slower"] * 11 + ["faster"] * 15 + ["slower"] * 6  # 100 % down to 50, once more, up to 120, once more, back to 90
+MANY = [{"scored": 0, "past": round(1.1 + .16 * k, 2), "presses": [w]} for k, w in enumerate(CHANGES)] + [
+    {"scored": 1, "past": 3.0, "presses": ["faster", "faster", "slower", "faster", "slower", "slower", "faster", "slower", "slower", "slower"]}, {"scored": 2, "past": HALF}]
+
+
+def speeds():
+    """32 speed changes by hand during one pass, both ends of the range pressed once too often, then a whole pass; ten at once in the
+    next, then a whole pass. Said before it ran: the words, the state and the log as in `controls`, with nothing scored for a pass
+    whose speed changed; the first pass's length within 300 ms; as many notes heard in the session, give or take one at its end; and
+    no silence inside it longer than the longest between two of Python's notes, plus 100 ms."""
+    heard = {}
+    for side, play in (("old", pressed_old), ("new", pressed_new)):
+        since = always_heard()
+        said = play(f"speeds-{side}", MANY, ao=OPEN, speeds=1.0)
+        x = since()
+        heard[side] = (said, onsets(x))
+    (a, m), (b, n) = heard["old"], heard["new"]
+    same("speeds", a, b, DIR / "speeds-old", DIR / "speeds-new", words)
+    ok(abs(len(m) - len(n)) <= 1, f"speeds: {len(m)} and {len(n)} notes heard")
+    ok(near(m[10] - m[0], n[10] - n[0], 300), f"speeds: the changed pass took {m[10] - m[0]} and {n[10] - n[0]} ms")
+    ok(max(np.diff(n)) <= max(np.diff(m)) + 100, f"speeds: the longest gap {max(np.diff(m))} and {max(np.diff(n))} ms")
+    print(f"speeds: {len(CHANGES)} changes in one pass; {len(m)} {len(n)} notes, {m[10] - m[0]} {n[10] - n[0]} ms, longest gap {max(np.diff(m))} {max(np.diff(n))} ms")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
+
+
+def drill():
+    """The drill, live: five passes with a note missed in bar 1 and one wrong in bar 2 are on disk, the whole Section plays, and "drill"
+    is pressed. Said before it ran: the words, the state and the log as in `controls`, after one pass of the drill's loop."""
+    always_heard()
+    pressed_old("drill-made", [{"scored": 1, "past": 0}], record="made-up-song", ao=OPEN, speeds=1.0)
+    made = DIR / "drill-made"
+    one = lines(made)[0]
+    said = {}
+    for side, play in (("old", pressed_old), ("new", pressed_new)):
+        home = fresh(f"drill-{side}", speeds=1.0, record="made-up-song")
+        (home / "passes/the-riff").mkdir(parents=True)
+        for k in range(5):
+            stamp = f"20261201-10000{k}"
+            notes = json.loads((made / "passes/the-riff" / f"{one['pass']}.notes.json").read_text())
+            (home / "passes/the-riff" / f"{stamp}.notes.json").write_text(json.dumps({**notes, "pass": stamp}))
+            with (home / "practice-log.jsonl").open("a") as f:
+                f.write(json.dumps({**one, "pass": stamp, "t": f"2026-12-01T10:00:0{k}"}) + "\n")
+        said[side] = play(f"drill-{side}", [{"scored": 0, "past": 1.5, "presses": ["drill"], "again": True}, {"scored": 1 if side == "old" else 1, "past": 0}], ao=OPEN)
+    same("drill", said["old"], said["new"], DIR / "drill-old", DIR / "drill-new", words)
+    ok(any("Drill: bar" in w for w in said["new"]), "drill: it never looped")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
+
+
+TONES = {"backing": 3000, "guitar": 5000, "drums": 6000, "vocals": 7000}
+MIXED = [{"scored": 1, "past": 3.0, "presses": ["hearfirst off"], "again": True}, {"scored": 1, "past": 2.0, "presses": ["mix drums=50"], "again": True}, {"scored": 1, "past": 2.0, "presses": ["mix drums=20"]},
+         {"scored": 1, "past": 3.0, "presses": ["mix bass=60"], "again": True}, {"scored": 1, "past": 2.0, "presses": ["guide 60"]}, {"scored": 1, "past": 3.0, "presses": ["mix vocals=0"]}, {"scored": 1, "past": 4.0, "presses": ["mix reset"], "again": True},
+         {"scored": 1, "past": 2.0, "presses": ["mix flute=3", "mix drums=x"]}, {"scored": 1, "past": 2.5, "presses": ["hear song"], "again": True}, {"scored": 1, "past": 2.0}]
+
+
+def levels(x):
+    """What each part's tone does in what was heard: its level (dB) over every 50 ms, then the stretches of 0.4 s or more at one mix."""
+    n = 2400
+    t = np.arange(n) / SR
+    k = np.stack([np.exp(-2j * np.pi * f * t) for f in TONES.values()])
+    r = 20 * np.log10(np.abs(k @ x[:len(x) // n * n].reshape(-1, n).T).T / n * 2 + 1e-4)
+    out, i = [], 0
+    while i < len(r):
+        j = i + 1
+        while j < len(r) and np.all(np.abs(r[j] - r[i]) < 1.0):
+            j += 1
+        if j - i >= 8:
+            m = np.median(r[i:j], 0)
+            if out and np.all(np.abs(out[-1][0] - m) < 1.0):
+                out[-1][1] += j - i
+            elif m.max() > -70:
+                out.append([m, j - i])
+        i = j
+    return out
+
+
+def mixing():
+    """Hear it first, the guide and the stem mixer, on a Backing and stems that are each a steady tone, so each part's level can be read
+    in what the graph played. A heard pass, a played one, then the presses. Said before it ran: the words, the state and the log as in
+    `controls`; the same mixes in the same order, each part within 0.5 dB (inaudible parts under -60 dB count as the same), and each
+    mix as long within 350 ms, but for the last."""
+    t = np.arange(9 * SR) / SR
+    tone = lambda f: .03 * np.sin(2 * np.pi * f * t)
+    notes = [(FIRST + .5 * k, m) for k, m in enumerate(KEYS)]
+    records = DIR / "records"
+    for path, x in ((records / "tones.wav", plucked(notes, 9)), (records / "tones-no-guitar.wav", plucked(notes, 9) + tone(3000)),
+                    *((records / f"stems/tones/{p}.wav", tone(TONES[p])) for p in ("guitar", "drums", "vocals"))):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as w:
+            w.setparams((2, 2, SR, 0, "NONE", ""))
+            w.writeframes((np.stack([x, x], 1) * 32767).astype("<i2").tobytes())
+        if "stems" in str(path):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), str(path.with_suffix(".flac"))], check=True)
+            path.unlink()
+    heard = {}
+    for side, play in (("old", pressed_old), ("new", pressed_new)):
+        since = always_heard()
+        said = play(f"mixing-{side}", MIXED, record="tones", ao=OPEN, more={"backing_record": str(records / "tones-no-guitar.wav")}, plain={"hear": "backing", "guide": 25, "hear_first": True}, speeds=1.0)
+        heard[side] = (said, levels(since()))
+    (a, m), (b, n) = heard["old"], heard["new"]
+    same("mixing", a, b, DIR / "mixing-old", DIR / "mixing-new", words)
+    ok(len(m) == len(n), f"mixing: {len(m)} and {len(n)} mixes heard")
+    for k in range(max(len(m), len(n))):
+        row = [f"{np.round(v[k][0], 1).tolist()} {v[k][1] * 50} ms" if k < len(v) else "nothing" for v in (m, n)]
+        good = k < min(len(m), len(n)) and all(abs(p - q) <= .5 or max(p, q) < -60 for p, q in zip(m[k][0], n[k][0]))
+        ok(good, f"mixing, mix {k + 1}: {row}")
+        ok(k >= min(len(m), len(n)) - 1 or abs(m[k][1] - n[k][1]) * 50 <= 350, f"mixing, mix {k + 1}: how long, {row}")
+        print(f"mixing, mix {k + 1} ({', '.join(TONES)}; dB): {row[0]} | {row[1]}")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
+
+
+def beat():
+    """Beat finding from Practice: no beat is known, the click is turned on, and the loop starts again once the beat is found. The song
+    is 24 s of made-up drums at 118 BPM, each hit up to 8 ms off. Said before it ran: the words and the state as in `controls`; the kept
+    beats and bar lines within 1 ms, steady and the rest the same."""
+    r = np.random.default_rng(5)
+    x, noise = np.zeros(24 * SR), r.standard_normal(SR)
+    gap = 60 / 118
+    for k in range(int(23 / gap)):
+        i, n = int((.5 + k * gap + r.uniform(-.008, .008)) * SR), int(.18 * SR)
+        s = np.arange(n) / SR
+        hit = .8 * np.sin(2 * np.pi * 55 * s) * np.exp(-18 * s) if k % 4 == 0 else .35 * noise[:n] * np.exp(-30 * s) if k % 2 else .3 * np.sin(2 * np.pi * 70 * s) * np.exp(-20 * s)
+        x[i:i + n] += hit
+    records = DIR / "records"
+    (records / "stems/drummed").mkdir(parents=True)
+    full = x + plucked([(FIRST + gap * k, m) for k, m in enumerate(KEYS)], 24) * .5
+    for path, y in ((records / "drummed.wav", full), (records / "stems/drummed/drums.wav", x)):
+        with wave.open(str(path), "wb") as w:
+            w.setparams((1, 2, SR, 0, "NONE", ""))
+            w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
+    d = records / "stems/drummed/drums.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(d), str(d.with_suffix(".flac"))], check=True)
+    d.unlink()
+    said, grids = {}, {}
+    for side, play in (("old", pressed_old), ("new", pressed_new)):
+        os.environ["XDG_CACHE_HOME"] = str(DIR / f"cache-{side}")
+        always_heard()
+        said[side] = play(f"beat-{side}", [{"scored": 0, "past": 1.2, "presses": ["click on"], "again": True}, {"scored": 4, "past": 2.0}], record="drummed", ao=OPEN, more={"end": 6.0}, beat=False, speeds=1.0)
+        files = list((DIR / f"beat-{side}/grids").glob("*.json"))
+        grids[side] = json.loads(files[0].read_text()) if files else {}
+    tell = lambda all_: [w for w in words(all_) if not w.startswith("Pass")]
+    ok(tell(said["old"]) == tell(said["new"]), f"beat: the words {tell(said['old'])} NOT {tell(said['new'])}")
+    a, b = grids["old"], grids["new"]
+    ok(bool(a) and a.keys() == b.keys(), f"beat: {sorted(a)} NOT {sorted(b)}")
+    for k in a:
+        if isinstance(a[k], list):
+            ok(len(a[k]) == len(b.get(k, [])) and all(near(p, q, .001) for p, q in zip(a[k], b[k])), f"beat: {k} {a[k]} NOT {b.get(k)}")
+        else:
+            ok(a[k] == b.get(k) or isinstance(a[k], float) and near(a[k], b.get(k), .001), f"beat: {k} {a[k]} NOT {b.get(k)}")
+    s, t = (json.loads((DIR / f"beat-{h}/practice-state.json").read_text()) for h in ("old", "new"))
+    ok(s.get("click") == t.get("click") == "on", "beat: the click")
+    print(f"beat: {tell(said['new'])}; {len(b.get('beats', []))} beats, bars {a.get('downbeats')} {b.get('downbeats')}, steady {a.get('steady')} {b.get('steady')}, first pass after it: {len(lines(DIR / 'beat-old'))} {len(lines(DIR / 'beat-new'))}")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
 
 
 def first_note(home, p):

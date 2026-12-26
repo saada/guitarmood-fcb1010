@@ -32,7 +32,7 @@ test "the same keys work over the highway" {
 }
 
 test "the speed stays within what Practice plays" {
-    assert stepped(50, -5) == 50 && stepped(100, 5) == 100 && stepped(75, 5) == 80
+    assert stepped(50, -5) == 50 && stepped(100, 5) == 105 && stepped(120, 5) == 120 && stepped(75, 5) == 80
     let s = made_live(look(), 3, false)?
     assert s.update(.Road(.Speed { by: -1 })) == [Ask.Speed { pct: 70 }]
     assert s.update(.Road(.Tab)) == [Ask.Open { panel: "notes" }] && s.update(.Road(.Zoom { by: 1 })).is_empty()

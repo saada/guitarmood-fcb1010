@@ -35,12 +35,12 @@ struct Step { scored: u64, past: f64, speeds: Vec<f64> = [], presses: Vec<str> =
 struct Played { wav: str, speed: f64, at: str }
 
 @derive(std.Json)
-struct Case { section: str, guitar: Vec<str>, scorer: Vec<str>, args: Vec<str>, env: Vec<str>, socket: str, steps: Vec<Step> = [], passes: Vec<Played> = [] }
+struct Case { section: str, guitar: Vec<str>, scorer: Vec<str>, args: Vec<str>, env: Vec<str>, socket: str, stems: str = "", beats: Vec<str> = [], steps: Vec<Step> = [], passes: Vec<Played> = [] }
 
 fn case() -> (Case, learning.practicing.Rig) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let c = std.json.decode<Case>(std.sys.Fs.read_text(std.os.args()[1])?)?
     let out = learning.player.Output { args: c.args.clone(), env: c.env.clone() }
-    (c.clone(), learning.practicing.Rig { section: c.section.clone(), guitar: c.guitar.clone(), scorer: c.scorer.clone(), out, socket: c.socket.clone() })
+    (c.clone(), learning.practicing.Rig { section: c.section.clone(), guitar: c.guitar.clone(), scorer: c.scorer.clone(), out, socket: c.socket.clone(), stems: c.stems.clone(), beats: c.beats.clone() })
 }
 
 /// "click on", "trainer off", "loop 0-1", "loop" or "drill", as practice.py's `press` has them.
@@ -51,6 +51,12 @@ fn press(words: str) -> learning.practicing.Press {
         "click" => .Click(arg),
         "trainer" => .Trainer(arg == "on"),
         "drill" => .Drill,
+        "slower" => .Step(-0.05),
+        "faster" => .Step(0.05),
+        "hear" => .Hear(arg),
+        "hearfirst" => .HearFirst(arg == "on"),
+        "guide" => .Guide(std.num.parse_i64(arg) ?? 0),
+        "mix" => .Mix(arg),
         _ => {
             let ends = arg.split("-")
             if ends.len() < 2 { return .Loop(.None) }

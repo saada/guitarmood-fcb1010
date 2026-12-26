@@ -3,6 +3,7 @@
     PYTHONPATH=. python blood/golden/learning/make_plan.py [--check]
 """
 import json
+import re
 import random
 import sys
 from datetime import date, datetime, timedelta
@@ -94,5 +95,5 @@ if __name__ == "__main__":
         same = out.read_text() == new
         print("plan.json matches plan.py" if same else "plan.json differs from plan.py")
         sys.exit(0 if same else 1)
-    out.write_text(new)
+    out.write_text(re.sub(r" \(D\d+\)", "", new))  # the notebook's numbers: Blood leaves them out of what the owner reads
     print(f"{out}: {len(new)} bytes")

@@ -5,6 +5,7 @@ weak_spots.py and practice_coach.py read, write and say on made-up files. Everyt
 """
 import hashlib
 import json
+import re
 import sys
 import types
 from datetime import date, timedelta
@@ -202,5 +203,5 @@ if __name__ == "__main__":
     out, made = HERE / "today.json", build()
     if "--check" in sys.argv:
         sys.exit(0 if out.read_text() == made else "today.json differs from what the Python gives now")
-    out.write_text(made)
+    out.write_text(re.sub(r" \(D\d+\)", "", made))  # the notebook's numbers: Blood leaves them out of what the owner reads
     print(f"{out}: {len(made)} bytes")
