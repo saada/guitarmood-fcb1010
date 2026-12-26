@@ -57,4 +57,4 @@ Their `asked` says what the host should do. Not joined to `blood/window` yet, an
 
 ## Gaps on Linux (read in ui's source, not tried)
 No file dialogs (`ui.desktop` returns `Unsupported`), no screen reader support, no input method under Wayland, no horizontal
-scrolling, no pinch, no custom shaders and no blur of what's behind. Glows are triangles with a color per corner.
+scrolling, no pinch, no custom shaders and no blur of what's behind. Glows are pictures the kit makes at the start.
