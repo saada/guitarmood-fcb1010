@@ -1,0 +1,79 @@
+/// The real tools on made-up clips: Blood runs the render's commands and its results are decoded and compared with the
+/// Python's, frame for frame and sample for sample (an MD5 of what ffmpeg decodes).
+namespace filming.golden
+
+/// The rig for these runs: one that may be playing. A rigd started with --silent is some other test's.
+layer Loud: filming.child.Rig needs { std.sys.Process } {
+    fn live() -> bool {
+        let r = std.sys.Process.run_status(std.sys.argv_command(["pgrep", "-ax", "qtractor|rigd"])) catch { std.sys.IoError { .. } => return true }
+        for line in r.stdout.lines() { if !line.contains(" --silent") && (line.contains(" run ") || line.contains("qtractor")) { return true } }
+        r.status != (.Code { code: 1 }) && r.status != (.Code { code: 0 })
+    }
+}
+
+layer Going: filming.child.Watch { fn on(_done: f64, _note: str) -> bool { true } }
+
+priv fn words_in(v: filming.py.Val) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List(xs) { for x in xs { if x is .Str(s) { out.push(s.clone()) } } }
+    out
+}
+
+/// The MD5 of a file's decoded pictures ("v") or sound ("a").
+priv fn decoded(path: str, which: str) -> filming.py.Val needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError } {
+    let r = filming.child.run(filming.child.Job { argv: ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", path.clone(), "-map", "0:$which:0", "-f", "md5", "-"] })?
+    filming.py.text(std.text.from_utf8_lossy(r.out).trim())
+}
+
+priv fn of_run(f: str, v: filming.py.Val) -> filming.py.Val needs { filming.child.Machine } fails { filming.child.Cancelled, std.sys.IoError, std.json.Bad } {
+    let work = "$ROOT/take/.render"
+    if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+    std.sys.Fs.make_dir_all(work)?
+    for argv in list_of(v, "make") { let _ = filming.child.run(filming.child.Job { argv: words_in(argv) })? }
+    for p in filming.py.fields(at_of(v, "files")) { std.sys.Fs.write("$ROOT/take/${p.key}", std.bytes.of_str(if p.val is .Str(s) { s } else { filming.py.dumps(p.val) }))? }
+    let got = made_by(f, v, work) catch { filming.make.Failed { why } => filming.py.text(why), filming.media.Unreadable { why } => filming.py.text(why), filming.files.Broken { why } => filming.py.text(why), _ => ? }
+    // Nothing half-written may stay, whatever happened.
+    let left: Vec<str> = []
+    for e in std.sys.Fs.list(work)? { if e.name.starts_with(".part-") || e.name.ends_with(".f32") { left.push(e.name.clone()) } }
+    std.sys.Fs.remove_tree(ROOT)?
+    if left.is_empty() { got } else { filming.py.text("left behind: ${std.text.join(left, ", ")}") }
+}
+
+priv fn made_by(f: str, v: filming.py.Val, work: str) -> filming.py.Val needs { filming.child.Machine }
+    fails { filming.make.Failed, filming.media.Unreadable, filming.files.Broken, filming.child.Cancelled, std.sys.IoError, std.json.Bad } {
+    let path = v.text_at("path")
+    match f {
+        "run.encode" => {
+            let text = filming.py.dumps(at_of(v, "encode"))
+            let r = filming.make.encode("$ROOT/take", std.json.Cursor.new(std.bytes.of_str(text)).decode<filming.render.Encode>()?)?
+            let p = filming.media.probe(r.0)?
+            .List([filming.py.text(r.1), .Num(p.duration), decoded(r.0, "v")?, decoded(r.0, "a")?])
+        },
+        "run.master" => {
+            let m = filming.make.master(filming.media.decode(path, 0.0, .None, 2, 48000)?, work, "master.wav")?
+            filming.make.preview(m.path, "$work/preview.wav")?
+            .List([.Num(m.lufs), .Num(std.f64.max(m.peak, -999.0)), .Num(filming.py.round_to(m.gain, 6)), decoded(m.path, "a")?, decoded("$work/preview.wav", "a")?])
+        },
+        "run.index" => {
+            let to = filming.make.index(path, work)?
+            let p = filming.media.probe(to)?
+            .List([filming.py.text(to), .Num(p.duration), decoded(to, "v")?])
+        },
+        "run.thumb" => {
+            let args = words_in(at_of(v, "args"))
+            filming.make.thumbnail(filming.media.Thumb { time: 0.0, angle: "", args }, "$work/thumb.jpg")?
+            decoded("$work/thumb.jpg", "v")?
+        },
+        "run.chimes" => {
+            let out: Vec<filming.py.Val> = []
+            for n in filming.make.chimes("$ROOT/cues", work)? { out.push(.List([filming.py.text(n), .Num(filming.make.peak_db("$ROOT/cues/$n.flac")?), decoded("$ROOT/cues/$n.flac", "a")?])) }
+            .List(out)
+        },
+        _ => {
+            let r = filming.lookover.look("$ROOT/take")?
+            let checks: Vec<filming.py.Val> = []
+            if filming.qc.verdict(r.items).at("checks") is .Some(.List(xs)) { for x in xs { checks.push(x.clone()) } }
+            .List([.List(checks), .List(r.shots)])
+        },
+    }
+}
