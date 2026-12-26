@@ -156,7 +156,7 @@ pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
             }
             kit.say(mut v, t, "scan", "Scan it with the phone's camera, on the same Wi-Fi.", .Title, c.bright, true)
             kit.say(mut v, t, "url", s.url, .Body, c.light)
-            kit.say(mut v, t, "who", "Anyone with this code can run practice. Turning it off ends the code.", .Body, c.light)
+            kit.say(mut v, t, "who", "The code works once, within 10 minutes. That phone can then run practice for 12 hours, or until it has been away for 30 minutes. Turning this off ends it.", .Body, c.light)
         }
         if s.error != "" { kit.say(mut v, t, "error", s.error, .Large, c.red) }
     }, { mut v => kit.buttons(mut v, t, "acts", [kit.Choice { label: if s.on { "Turn off" } else { "Turn on" }, look: kit.Btn { primary: !s.on }, msg: SheetMsg.Phone { on: !s.on } }], w) })

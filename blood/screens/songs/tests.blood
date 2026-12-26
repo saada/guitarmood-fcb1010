@@ -6,7 +6,7 @@ priv fn heard(m: NotesMsg) -> str {
     match m {
         .Back => "back", .Fewer => "fewer", .More => "more", .Details => "details", .PickFile => "file", .Undo => "undo", .Settle => "settle",
         .Pick { id } => "pick $id", .Spot { string, .. } => "spot $string", .Digit { n } => "digit $n", .Step { by } => "step $by", .Pitch { by } => "pitch $by", .String { by } => "string $by",
-        .Tech => "tech", .Delete => "delete", .Hear => "hear", .Check => "check",
+        .Tech => "tech", .Delete => "delete", .Hear => "hear", .Check => "check", .Rig => "the rig's pitch",
         .Do { m } => match m {
             .Part(p) => "part $p", .TapBar(k) => "bar $k", .LoopAll => "loop all", .ToggleVerified(k) => "check $k", .Listen(k) => "listen $k", .StopListening => "stop",
             .Mode(x) => "mode $x", .Pitch(n) => "shift $n", .Nudge(n) => "nudge $n", .Tuning(x) => "tuning $x", .RemoveTab => "guess", .PickTrack(k) => "track $k", .CancelImport => "cancel", _ => "another",
@@ -73,7 +73,7 @@ test "every button over the tab says its own thing" {
     let want: Vec<str> = ["listen 2", "check 2", "loop all", "part all", "part top", "fewer", "more", "details"]
     for i in 0..want.len() { assert press(guess, nth(body().child("tools"), i)) == want[i] }
     let real = made_notes(true)
-    let want: Vec<str> = ["listen 2", "check 2", "loop all", "mode recorded", "mode mine", "shift -1", "fewer", "more", "details"]
+    let want: Vec<str> = ["listen 2", "check 2", "loop all", "mode recorded", "mode mine", "the rig's pitch", "fewer", "more", "details"]
     for i in 0..want.len() { assert press(real, nth(body().child("tools"), i)) == want[i] }
     let foot = ui.key("root").child("page").child("foot")
     assert press(guess, nth(foot, 0)) == "file" && press(real, nth(foot, 0)) == "file" && press(real, nth(foot, 1)) == "guess"

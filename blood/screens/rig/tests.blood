@@ -26,6 +26,22 @@ priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Li
     out
 }
 
+/// What every button in the Section editor says: Tab to each on a tall window, and Enter.
+priv fn every(s: Section, stops: u64) -> Vec<SectionMsg> {
+    let w = ui.Scene.open<SectionMsg>(4096, 1200.0, 3000.0)
+    let sh = ui.FakeShell {}
+    let said = Told { s: s.clone(), all: [] }
+    let _ = w.step_with(said, mut sh, ui.OutlineText {}) { x, mut v => x.s.draw(drawing.Theme.new(.Plain, 1200.0, 3000.0), mut v) }
+    for _ in 0..stops { for key in [ui.KeyIn.Tab, ui.KeyIn.Enter] {
+        w.input_with(mut said, .Key { key: key }, { x, mut v => x.s.draw(drawing.Theme.new(.Plain, 1200.0, 3000.0), mut v) }, { mut x, move m, move c => {
+            x.all.push(m.clone())
+            move c
+        } })
+    } }
+    said.all.clone()
+}
+priv struct Told { s: Section, all: Vec<SectionMsg> }
+
 test "nothing is cut, and every Tab stop has the bright edge: Vibe and Guitars" {
     let none: Vec<str> = []
     for k in ["vibe", "vibe-new"] { assert faults<Vibe, VibeMsg>(k, made_vibe(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
@@ -161,4 +177,19 @@ test "Learn's home says where today stands" {
     s.plan.state = "none"
     assert s.today() == "21 min on Night Study, intro"
     assert made_home("home-new").today() == "Add a song and mark a Section to practice"
+}
+
+test "a Section's saved pitch is a note: the page opens the rig's own shift, and no button sets one" {
+    assert drawing.record_words(-1) == "The record is 1 semitone down" && drawing.record_words(2) == "The record is 2 semitones up" && drawing.record_words(0) == ""
+    let s = made_section("section")
+    let out = s.on(.Pitch)
+    assert out.len() == 1 && out[0] is .Pitch
+    // every button on the page, pressed: none asks for a pitch
+    let saw = false
+    let all = every(s, 24)
+    for m in all {
+        if m is .Pitch { saw = true }
+        if m is .Do(d) { if d is .SetPitch { .. } { assert false } }
+    }
+    assert saw
 }

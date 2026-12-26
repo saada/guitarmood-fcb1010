@@ -36,8 +36,10 @@ pub enum SectionMsg {
     Use
     Save { practice: bool }
     Do(filming.desk.Msg), Delete, Close
+    /// The rig's own pitch shift, the one place that moves it.
+    Pitch
 }
-pub enum SectionDo { Do(filming.desk.Do), Practice, Close }
+pub enum SectionDo { Do(filming.desk.Do), Practice, Pitch, Close }
 
 /// The nearest of the song's steady beats when it's within half a beat and 0.3 s, else `t` itself (studio_analysis.snap_to_beat).
 pub fn snap(t: f64, beats: Vec<(f64, bool)>) -> f64 {
@@ -157,6 +159,7 @@ pub fn Section.on(mut s: Section, m: SectionMsg) -> Vec<SectionDo> {
             let _ = s.on(.Load { id: "" })
             if id == "" { [] } else { s.on(.Do(.Delete { section: id })) }
         },
+        .Pitch => [.Pitch],
         .Close => [.Close],
     }
 }
@@ -209,7 +212,7 @@ pub fn Section.draw(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>) {
     })
 }
 
-/// The preset and the pitch that practice and filming start it on.
+/// The preset that practice and filming start it on, and the record's tuning as a note.
 priv fn Section.sound(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>, w: f64) {
     let c = t.c
     let sug = s.s.song.at("suggested") ?? .Null
@@ -219,15 +222,16 @@ priv fn Section.sound(s: Section, t: drawing.Theme, mut v: ui.View<SectionMsg>, 
     kit.heading(mut v, t, "sound", "The sound it starts on")
     let name = snd.text_at("name")
     let what = if name == "" { "No preset, so it plays on whatever is on" } else { "$name, bank ${snd.int_at("bank") ?? 0}, SW${snd.int_at("switch") ?? 0}${if kept is .None { ", suggested. Save the Section to keep it" } else { "" }}" }
-    kit.say(mut v, t, "what", "$what${if st != 0 { ". Pitch: ${pitch_words(st).replace("Down", "down").replace("Up", "up")}" } else { "" }}", .Body, c.light)
+    kit.say(mut v, t, "what", what, .Body, c.light)
+    if st != 0 {
+        kit.say(mut v, t, "record", "${drawing.record_words(st)}. The rig keeps your pitch shift until you change it.", .Body, c.light)
+        kit.button(mut v, t, "pitch", "Pitch shift", kit.Btn {}, .Pitch)
+    }
     if kept is .None { return }
     let id = s.id.clone()
     let all: Vec<kit.Choice<SectionMsg>> = [kit.Choice { label: "Use what's playing", look: kit.Btn {}, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Playing { now: s.playing.clone() } }) }]
     if sug.text_at("name") != "" { all.push(kit.Choice { label: "Use the suggested one", look: kit.Btn {}, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Suggested }) }) }
     all.push(kit.Choice { label: "No preset", look: kit.Btn { off: name == "" }, msg: SectionMsg.Do(.SetSound { section: id.clone(), sound: .Whatever }) })
-    all.push(kit.Choice { label: "Pitch down", look: kit.Btn {}, msg: SectionMsg.Do(.SetPitch { section: id.clone(), semitones: .Some(st - 1) }) })
-    all.push(kit.Choice { label: "Pitch up", look: kit.Btn {}, msg: SectionMsg.Do(.SetPitch { section: id.clone(), semitones: .Some(st + 1) }) })
-    all.push(kit.Choice { label: "Pitch as in the tuning", look: kit.Btn { off: st == 0 }, msg: SectionMsg.Do(.SetPitch { section: id.clone(), semitones: .None }) })
     kit.buttons(mut v, t, "sounds", all, w)
 }
 

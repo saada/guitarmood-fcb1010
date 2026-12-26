@@ -9,7 +9,7 @@ pub struct About {
     tuning: str = "E standard"
     /// The record's tuning isn't the owner's, and which way it's shown.
     differs: bool = false, mode: str = "recorded"
-    /// The pitch shift this way needs, and the Section's own, in semitones.
+    /// How far the record is from the owner's tuning, and what the Section has saved of it, in semitones: a note, never a command.
     shift: i64 = 0, pitch: i64 = 0
 }
 
@@ -21,6 +21,8 @@ pub enum Ask {
     PickFile
     /// Take back the last correction (HISTORY's).
     Undo
+    /// Open the rig's own pitch shift. Nothing here moves it (experiments D124).
+    Pitch
 }
 
 pub struct Notes {
@@ -50,6 +52,8 @@ pub enum NotesMsg {
     Step { by: i64 }
     Pitch { by: i64 }, String { by: i64 }
     Tech, Delete, Hear, Check
+    /// The rig's pitch shift, elsewhere.
+    Rig
 }
 
 priv const TECHS: [str; 11] = ["", "h", "p", "b", "b½", "b1½", "r", "/", "\\", "~", "pm"]
@@ -74,6 +78,7 @@ pub fn Notes.update(mut s: Notes, move m: NotesMsg) {
         .Details => s.more = !s.more,
         .PickFile => s.asks.push(.PickFile),
         .Undo => s.asks.push(.Undo),
+        .Rig => s.asks.push(.Pitch),
         .Pick { id } => {
             let again = s.picked == id
             s.unpick()
@@ -238,6 +243,7 @@ priv fn Notes.tools(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.Vi
     let facts: Vec<str> = [if real { "In ${a.tuning}" } else { "Guessed, in ${a.tuning}" }]
     if !x.bars.is_empty() { facts.push(if done == x.bars.len() { "every bar checked" } else { "$done of ${x.bars.len()} bars checked" }) }
     if x.loop_bars is .Some(l) { facts.push(if l.first == l.last { "looping bar ${s.number(l.first)}" } else { "looping bars ${s.number(l.first)} to ${s.number(l.last)}" }) }
+    if a.differs && a.shift != 0 { facts.push(drawing.record_words(a.shift).replace("The", "the")) }
     if s.playing().is_some() { facts.push("${drawing.round(100.0 * x.speed).to_i64()} % speed") }
     kit.row(mut v, "facts", t.ui.gap_s) { mut v =>
         kit.mark(mut v, t, "mark", if real { .Good } else { .Warn }, t.ui.body)
@@ -258,8 +264,7 @@ priv fn Notes.tools(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.Vi
     if a.differs {
         choice(mut all, "As recorded", kit.Btn { on: a.mode == "recorded", tone: .Info }, tell(.Mode("recorded")))
         choice(mut all, "My tuning", kit.Btn { on: a.mode == "mine", tone: .Info }, tell(.Mode("mine")))
-        let want = if a.mode == "recorded" { a.shift } else { 0 }
-        if want != a.pitch { choice(mut all, if want == 0 { "Pitch off" } else { "Set pitch ${signed(want)} st" }, kit.Btn { tone: .Warn }, tell(.Pitch(want))) }
+        if a.mode == "recorded" && a.shift != 0 { choice(mut all, "Pitch shift", kit.Btn {}, .Rig) }
     }
     choice(mut all, "Fewer bars", kit.Btn { off: s.zoom >= drawing.ZOOM_MAX }, .Fewer)
     choice(mut all, "More bars", kit.Btn { off: s.zoom <= drawing.ZOOM_MIN }, .More)
