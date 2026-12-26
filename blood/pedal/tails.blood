@@ -188,33 +188,33 @@ priv fn in_series(mut t: InstanceTails) {
 
 /// tails.json, which the app and the router read.
 pub fn tails_json(tails: Vec<InstanceTails>) -> str {
-    let out = Json.Object([])
+    let out = pyjson.Json.of_object()
     for t in tails {
-        let convolvers: Vec<Json> = []
+        let convolvers: Vec<pyjson.Json> = []
         for c in t.convolvers {
-            let j = Json.Object([])
-            j.set("key", Json.text(c.key))
-            j.set("file", Json.text(c.file))
-            j.set("mix", Json.float(c.mix))
-            let labels: Vec<Json> = []
-            for l in c.labels { labels.push(Json.text(l)) }
-            j.set("labels", .List(move labels))
-            j.set("seconds", Json.float(c.seconds))
-            j.set("enabled", .Bool(c.enabled))
+            let j = pyjson.Json.of_object()
+            j.put("key", pyjson.Json.of_text(c.key))
+            j.put("file", pyjson.Json.of_text(c.file))
+            j.put("mix", pyjson.Json.of_float(c.mix))
+            let labels: Vec<pyjson.Json> = []
+            for l in c.labels { labels.push(pyjson.Json.of_text(l)) }
+            j.put("labels", pyjson.Json.of_list(labels))
+            j.put("seconds", pyjson.Json.of_float(c.seconds))
+            j.put("enabled", pyjson.Json.of_bool(c.enabled))
             convolvers.push(move j)
         }
-        let pcs = Json.Object([])
+        let pcs = pyjson.Json.of_object()
         for u in t.pcs {
-            let at: Vec<Json> = []
-            for i in u.at { at.push(.Number("$i")) }
-            pcs.set("${u.pc}", .List(move at))
+            let at: Vec<pyjson.Json> = []
+            for i in u.at { at.push(pyjson.Json.of_digits("$i")) }
+            pcs.put("${u.pc}", pyjson.Json.of_list(at))
         }
-        let one_instance = Json.Object([])
-        one_instance.set("convolvers", .List(move convolvers))
-        one_instance.set("pcs", move pcs)
-        out.set("${t.channel}", move one_instance)
+        let one_instance = pyjson.Json.of_object()
+        one_instance.put("convolvers", pyjson.Json.of_list(convolvers))
+        one_instance.put("pcs", pcs)
+        out.put("${t.channel}", one_instance)
     }
-    out.dumps(1)
+    out.to_text(1)
 }
 
 /// Writes the WAVs that aren't there yet, and tails.json.
@@ -229,7 +229,7 @@ pub fn write_tails(tails: Vec<InstanceTails>, dir: str) needs { std.sys.Fs } fai
 pub struct SongSetting { pub pc: u64, pub echo_ms: str, pub scale: str }
 
 /// Every heavy preset's settings, from the preset files.
-pub fn song_settings(rigs: Vec<Json>) -> Vec<SongSetting> {
+pub fn song_settings(rigs: Vec<pyjson.Json>) -> Vec<SongSetting> {
     let out: Vec<SongSetting> = []
     for r in rigs {
         if !r.at("scene").is_text("heavy") { continue }
@@ -238,8 +238,8 @@ pub fn song_settings(rigs: Vec<Json>) -> Vec<SongSetting> {
         if !ms.is_set() { for b in r.at("left").items() { if !ms.is_set() && b.at("role").is_text("echo") { ms = b.at("delay_ms") } } }
         out.push(SongSetting {
             pc: r.at("pc").as_f64().to_u64()
-            echo_ms: if ms.is_set() { ms.dumps(0) } else { "380" }
-            scale: if song.has("harmony_scale") { song.at("harmony_scale").as_text() } else { "G Major" }
+            echo_ms: if ms.is_set() { ms.to_text(0) } else { "380" }
+            scale: if song.holds("harmony_scale") { song.at("harmony_scale").as_text() } else { "G Major" }
         })
     }
     out

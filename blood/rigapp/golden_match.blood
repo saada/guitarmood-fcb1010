@@ -75,11 +75,11 @@ fn play(t: Take) -> Vec<f64> {
     x
 }
 
-fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.parse(std.json.encode(v))? }
+fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Json.read(std.json.encode(v))? }
 
-fn number(j: pedal.Json) -> Option<f64> { if j is .Null { .None } else { .Some(j.as_f64()) } }
+fn number(j: pyjson.Json) -> Option<f64> { if j.is_null() { .None } else { .Some(j.as_f64()) } }
 
-fn print_of(j: pedal.Json) -> rigapp.match_.Fingerprint {
+fn print_of(j: pyjson.Json) -> rigapp.match_.Fingerprint {
     let notes: Vec<rigapp.match_.Note> = []
     for m in j.at("notes").members() {
         let v = m.value.clone()
@@ -113,11 +113,11 @@ fn all_near(mut t: Tally, a: Vec<Option<f64>>, b: Vec<Option<f64>>, step: f64) -
     same
 }
 
-fn numbers(j: pedal.Json) -> Vec<Option<f64>> { [number(x) for x in j.items()] }
+fn numbers(j: pyjson.Json) -> Vec<Option<f64>> { [number(x) for x in j.items()] }
 
-fn texts(j: pedal.Json) -> Vec<str> { [x.as_text() for x in j.items()] }
+fn texts(j: pyjson.Json) -> Vec<str> { [x.as_text() for x in j.items()] }
 
-fn same_match(mut t: Tally, m: pedal.Match, w: pedal.Json) -> bool {
+fn same_match(mut t: Tally, m: pedal.Match, w: pyjson.Json) -> bool {
     let gains: Vec<Option<f64>> = [.Some(g) for g in m.eq_db]
     let level = near(mut t, .Some(m.gain_db), number(w.at("gain_db")), 0.1)
     all_near(mut t, gains, numbers(w.at("eq_db")), 0.1) && level
@@ -151,7 +151,7 @@ fn takes(c: Cases, mut t: Tally) -> Vec<rigapp.match_.Fingerprint> needs { std.s
     wanted
 }
 
-fn same_compared(mut t: Tally, g: rigapp.match_.Compared, w: pedal.Json) -> bool {
+fn same_compared(mut t: Tally, g: rigapp.match_.Compared, w: pyjson.Json) -> bool {
     let plays = same_match(mut t, g.match_, w.at("match"))
     let bands = all_near(mut t, g.measured_db, numbers(w.at("measured_db")), 0.01)
     let more: Vec<Option<f64>> = [g.residual_db, .Some(g.level_db), .Some(g.eq_level_db)]
@@ -193,8 +193,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     for i in 0..c.gates.len() {
         let got = rigapp.match_.noise_gate(play(c.gates[i].take))
         let w = json_of(c.gates[i].says)?
-        let a: Vec<Option<f64>> = if w.has("floor_db") { [.Some(got.floor_db), .Some(got.threshold_db), .Some(got.quiet_db), .Some(got.max_db)] } else { [] }
-        let b: Vec<Option<f64>> = if w.has("floor_db") { [number(w.at("floor_db")), number(w.at("threshold_db")), number(w.at("quiet_db")), number(w.at("max_db"))] } else { [] }
+        let a: Vec<Option<f64>> = if w.holds("floor_db") { [.Some(got.floor_db), .Some(got.threshold_db), .Some(got.quiet_db), .Some(got.max_db)] } else { [] }
+        let b: Vec<Option<f64>> = if w.holds("floor_db") { [number(w.at("floor_db")), number(w.at("threshold_db")), number(w.at("quiet_db")), number(w.at("max_db"))] } else { [] }
         check(mut t, all_near(mut t, a, b, 0.1) && got.seconds == w.at("seconds").as_f64() && w.at("warning").is_text(got.warning), "gate $i: ${got.warning} not ${w.at("warning").as_text()}")?
     }
     for n in c.names { check(mut t, rigapp.match_.note_name(n.n) == n.name, "note name")? }

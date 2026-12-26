@@ -22,5 +22,5 @@ sed -i -e 's/Some(true)); \/\/ offline it always.*/if std::env::var_os("GOLDEN_L
     -e 's/^\( *\)let mut later = midi.*/&\n\1let mut loads = false;/' "$1/gen/src/main.rs"
 cp "$here/golden.rs" "$here/plugins.rs" "$1/gen/src/"
 cd "$1/gen"
-CARGO_NET_OFFLINE=true CARGO_PROFILE_DEV_DEBUG=0 nice -n 19 "${CARGO:-$HOME/.cargo/bin/cargo}" build --offline --quiet -j 4 ${RELEASE:+--release}
+CARGO_NET_OFFLINE=true CARGO_PROFILE_DEV_DEBUG=0 nice -n 19 "${CARGO:-$HOME/.cargo/bin/cargo}" build --offline --quiet -j 2 ${RELEASE:+--release}
 "$1/gen/target/$([ -n "${RELEASE-}" ] && echo release || echo debug)/rigd" "$2" ${3+"$3"}

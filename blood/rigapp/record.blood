@@ -1,0 +1,138 @@
+/// Recording the guitar input to calibrate it or to measure its noise (`calibrate.py`: _listen, _listen_for), without a thread. The
+/// recorder writes 32-bit floats at 48 kHz to its stdout; the caller hands over the bytes as they come, in any pieces.
+namespace rigapp.record
+
+/// A tenth of a second.
+const BLOCK: u64 = 4800
+const RATE: f64 = 48000.0
+/// How much of the take's end a note is read from.
+const NOTE_BLOCKS: u64 = 25
+const NOTE_SAMPLES: u64 = 8192
+
+pub enum Do {
+    /// Ask the recorder to end, and kill it 2 s later.
+    StopRecorder
+    Report(pyjson.Json)
+    /// The take is complete: `match_`'s work, off this thread.
+    Analyse(Vec<f64>)
+    Cancelled
+    Failed(str)
+}
+
+pub enum Msg {
+    /// `at`: seconds since the start.
+    Bytes { bytes: Vec<u8>, at: f64 }
+    /// The recorder is gone.
+    Ended
+    /// DONE: work with what was played.
+    Finish
+    Cancel
+}
+
+pub enum What { Take(rigapp.calibrate.Listening), Noise { seconds: f64 } }
+
+pub struct Recorder {
+    what: What
+    /// Bytes of a block that isn't whole.
+    held: Vec<u8> = []
+    take: Vec<f64> = []
+    /// Where each block of the take begins.
+    starts: Vec<u64> = []
+    over: bool = false
+}
+
+pub fn Recorder.new(move what: What) -> Recorder { Recorder { what } }
+
+/// Moves the recording by one message.
+pub fn on(mut r: Recorder, m: Msg) -> Vec<Do> {
+    if r.over { return [] }
+    match m {
+        .Bytes { bytes, at } => {
+            for b in bytes { r.held.push(b) }
+            let out: Vec<Do> = []
+            let from = 0u64
+            while !r.over && r.held.len() - from >= BLOCK * 4 {
+                let block = r.held.slice(from, from + BLOCK * 4)
+                from += BLOCK * 4
+                if r.hear(block, at, mut out) { r.end(mut out) }
+            }
+            r.held = r.held.slice(from, r.held.len())
+            out
+        },
+        .Ended => {
+            let out: Vec<Do> = []
+            let rest = std.mem.take(mut r.held)
+            // less than a sample is no sound
+            if rest.len() >= 4 { let _ = r.hear(rest, (r.take.len() + rest.len() / 4).to_f64() / RATE, mut out) }
+            r.end(mut out)
+            out
+        },
+        .Finish => {
+            let out: Vec<Do> = []
+            r.end(mut out)
+            out
+        },
+        .Cancel => {
+            r.over = true
+            [.StopRecorder, .Cancelled]
+        },
+    }
+}
+
+/// Takes a block. True when that's enough.
+priv fn Recorder.hear(mut r: Recorder, bytes: Vec<u8>, at: f64, mut out: Vec<Do>) -> bool {
+    let x = samples(bytes)
+    r.starts.push(r.take.len())
+    for s in x { r.take.push(s) }
+    let level = rigapp.calibrate.loudness(x)
+    match r.what {
+        .Take(before) => {
+            let l = before.clone()
+            let read: Option<str> = if l.wants_note(level) { note_at_end(r.tail()) } else { .None }
+            let h = l.hear(level, x.len(), at, read)
+            r.what = .Take(l)
+            if h.report is .Some(report) { out.push(.Report(report.clone())) }
+            h.enough
+        },
+        .Noise { seconds } => {
+            let (elapsed, db) = rigapp.match_.noise_progress(r.take.len(), x)
+            let j = pyjson.Json.of_object()
+            j.put("phase", pyjson.Json.of_text("listening"))
+            j.put("elapsed", pyjson.Json.of_float(elapsed))
+            j.put("target", pyjson.Json.of_float(seconds))
+            j.put("level_db", pyjson.Json.of_float(db))
+            out.push(.Report(j))
+            r.take.len().to_f64() >= seconds * RATE
+        },
+    }
+}
+
+priv fn Recorder.tail(r: Recorder) -> Vec<f64> {
+    let n = r.starts.len()
+    r.take.slice(r.starts[if n > NOTE_BLOCKS { n - NOTE_BLOCKS } else { 0 }], r.take.len())
+}
+
+priv fn Recorder.end(mut r: Recorder, mut out: Vec<Do>) {
+    r.over = true
+    if r.what is .Take(l) { if l.last() is .Some(report) { out.push(.Report(report)) } }
+    out.push(.StopRecorder)
+    if r.take.is_empty() {
+        out.push(.Failed("RuntimeError: no audio came in from the guitar input"))
+        return
+    }
+    let take = std.mem.take(mut r.take)
+    if r.what is .Noise { seconds } { take.truncate((seconds * RATE).to_u64()) }
+    out.push(.Analyse(take))
+}
+
+/// The note under the fingers, "" for none. Nothing is said of a sound that's too short to tell.
+priv fn note_at_end(x: Vec<f64>) -> Option<str> {
+    if x.len() < NOTE_SAMPLES { return .None }
+    let hz = rigapp.spectrum.pitch(rigapp.spectrum.Fourier.new(2 * NOTE_SAMPLES), x.slice(x.len() - NOTE_SAMPLES, x.len()), RATE)
+    .Some(if hz > 0.0 { rigapp.match_.note_name(rigapp.match_.midi(hz)) } else { "" })
+}
+
+/// Little-endian 32-bit floats. Bytes after the last whole one are left out.
+priv fn samples(bytes: Vec<u8>) -> Vec<f64> {
+    [std.f32.from_bits(bytes[4 * i].to_u32() | (bytes[4 * i + 1].to_u32() << 8) | (bytes[4 * i + 2].to_u32() << 16) | (bytes[4 * i + 3].to_u32() << 24)).to_f64() for i in 0..bytes.len() / 4]
+}

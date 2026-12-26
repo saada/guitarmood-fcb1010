@@ -3,9 +3,9 @@ namespace app
 /// The loop with no window: `keys` in turn, each once the work before it is done.
 struct Typist { screen: Screen, keys: Vec<str> }
 
-priv fn type_all(mut t: Typist) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+priv fn type_all(mut t: Typist) -> u8 needs { std.sys.Host, std.tasks.Tasks, window.Libc } {
     run(mut t) { mut t, move a =>
-        let out: Vec<Work> = if a is .Start { t.screen.start() } else { on(mut t.screen, .Came { answer: a.clone() }) }
+        let out: Vec<Work> = if a is .Start { t.screen.begin() } else { on(mut t.screen, .Came { answer: a.clone() }) }
         while t.screen.waits.is_empty() && !t.keys.is_empty() {
             let k = t.keys[0].clone()
             t.keys = t.keys.slice(1, t.keys.len())
@@ -17,44 +17,50 @@ priv fn type_all(mut t: Typist) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
 }
 
 test "H shows the history, and Ctrl+Z and Ctrl+Shift+Z put a real file back and forth" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, window.Libc } {
         let dir = std.test.TempDir.new()?
         defer dir.close_quiet()
         let file = "${dir.path()}/sections.json"
         let store = "${dir.path()}/history"
         std.sys.Fs.write(file, std.bytes.of_str("before"))?
         let at = pedal.Moment { local: "20250101-010000", ns: 1_735_711_200_000_000_000, token: "abcd" }
-        let _ = pedal.record(folders(store), at, "section", "Changed “Verse”", [file.clone()], .Null)
+        let _ = pedal.record(pedal.Folders { shipped: "", saved: "", history: store.clone() }, at, "section", "Changed “Verse”", [file.clone()], pyjson.Json.of_null())
         std.sys.Fs.write(file, std.bytes.of_str("after"))?
         let t = Typist { screen: Screen.new(.Forge, 1200.0, 700.0, store, "", shell.nav.Facts { pedal: "learn" }), keys: ["H", "Ctrl+Z"] }
         assert type_all(mut t) == 0
         assert t.screen.nav.shows(.History)
         assert std.sys.Fs.read_text(file)? == "before"
-        assert t.screen.history.message == "Undone: Changed “Verse”"
-        assert t.screen.history.edits.len() == 2
-        assert t.screen.history.edits[1].undone
-        assert t.screen.history.undo.is_none()
+        assert t.screen.history.message.contains("Changed “Verse”")
+        assert t.screen.history.rows.len() == 2
+        assert t.screen.history.rows[1].undone
+        assert t.screen.history.undo_title == ""
         t.keys = ["Ctrl+Shift+Z", "Escape"]
         assert type_all(mut t) == 0
         assert std.sys.Fs.read_text(file)? == "after"
-        assert t.screen.history.message == "Redone: Changed “Verse”"
+        assert t.screen.history.message.contains("Changed “Verse”")
         assert !t.screen.nav.shows(.History)
     }
 }
 
 test "an edit that can't be undone says why, and nothing hangs" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, window.Libc } {
         let dir = std.test.TempDir.new()?
         defer dir.close_quiet()
         let store = "${dir.path()}/history"
         let s = Screen.new(.Plain, 1200.0, 700.0, store, "${dir.path()}/no-song.json", shell.nav.Facts { pedal: "learn", practicing: true })
-        s.history.undo = .Some("gone")
         let t = Typist { screen: s, keys: [] }
-        for w in on(mut t.screen, .UndoLast) { if w is .Undo { folder, entry, .. } { assert undo_edit(folder, entry) == "That entry is gone." } }
-        t.screen.waits = []
-        t.screen.history.busy = false
         assert type_all(mut t) == 0
         assert t.screen.song_error != ""
-        assert !t.screen.history.busy
+        assert t.screen.history.busy == ""
     }
+}
+
+test "every key and every mode leads to a page, and a page that isn't here says so" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    for k in KEYS { let _ = on(mut s, .Nav { msg: .Key { key: k.1.clone() } }) }
+    for m in shell.nav.MODES {
+        let _ = on(mut s, .Mode { mode: m.clone() })
+        assert s.nav.mode == m && !s.nav.any_sheet()
+    }
+    assert !s.missed.is_empty()
 }

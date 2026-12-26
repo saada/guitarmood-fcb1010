@@ -10,9 +10,9 @@ struct Step { op: str, text: str, more: str, patch: Option<std.json.Value>, fail
 @derive(std.Json)
 struct Cases { runs: Vec<Vec<Step>> }
 
-fn json_of(v: Option<std.json.Value>) -> pedal.Json fails { std.json.Bad } { if v is .Some(x) { pedal.Json.parse(std.json.encode(x))? } else { .Null } }
+fn json_of(v: Option<std.json.Value>) -> pyjson.Json fails { std.json.Bad } { if v is .Some(x) { pyjson.Json.read(std.json.encode(x))? } else { pyjson.Json.of_null() } }
 
-fn same(got: Option<pedal.Json>, want: pedal.Json) -> bool { if got is .Some(g) { rigapp.golden_app.same(g, want) } else { want.is_null() } }
+fn same(got: Option<pyjson.Json>, want: pyjson.Json) -> bool { if got is .Some(g) { rigapp.golden_app.same(g, want) } else { want.is_null() } }
 
 fn message(x: Step) -> Option<rigapp.guitar_screen.Msg> fails { std.json.Bad } {
     match x.op {
@@ -72,7 +72,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
             checked += 1
             if log == x.log && same(s.calibration, json_of(x.calibration)?) && same(s.noise, json_of(x.noise)?) { continue }
             wrong += 1
-            if wrong <= 5 { std.sys.Stdio.write_out("run $k step $i ${x.op}: ${std.json.encode(log)} not ${std.json.encode(x.log)}; ${(s.calibration ?? pedal.Json.Null).dumps(0)} not ${json_of(x.calibration)?.dumps(0)}\n")? }
+            if wrong <= 5 { std.sys.Stdio.write_out("run $k step $i ${x.op}: ${std.json.encode(log)} not ${std.json.encode(x.log)}; ${(s.calibration ?? pyjson.Json.of_null()).to_text(0)} not ${json_of(x.calibration)?.to_text(0)}\n")? }
         }
     }
     std.sys.Stdio.write_out("$checked checks, $wrong wrong\n")?

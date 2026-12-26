@@ -373,7 +373,50 @@ pub fn Work.run(w: Work) needs { std.Unsafe, C, Run, AtLv2 } {
 
 pub fn Slot.work(s: Slot, mut to: Vec<Work>) { for i in s.instances { if i.worker is .Some(worker) { to.push(Work { worker, handle: i.handle }) } } }
 
+/// In samples: 16 times what the bad value needs.
+pub const RUN_IN: u64 = 8192
+pub const OCTAVER: str = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+/// +24 dBFS. The rig's sound stays far below it, between its plugins too.
+priv const WILD: f32 = 16.0
+
+/// Silences a block that holds NaN, infinity or a level no guitar makes, and says whether it did; any other block keeps
+/// every bit. A plugin's fault (D134) must not reach the speakers, or ring on in the echoes after it.
+pub fn mute_if_wild(mut l: [f32], mut r: [f32]) -> bool {
+    let tame = true // NaN is never below
+    for i in 0..l.len() { if !(size_of(l[i]) < WILD) { tame = false } }
+    for i in 0..r.len() { if !(size_of(r[i]) < WILD) { tame = false } }
+    if tame { return false }
+    for i in 0..l.len() { l[i] = 0.0 }
+    for i in 0..r.len() { r[i] = 0.0 }
+    true
+}
+
+/// A plugin, ready to play. The main thread's: it may take a few milliseconds.
 pub fn World.slot(w: World, cfg: host.SlotCfg, rate: f64) -> Slot needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
+    let s = w.load(cfg, rate)?
+    if cfg.uri == OCTAVER { s.run_in() }
+    s
+}
+
+/// gx_detune never sets one of its values, and until it has played 511 samples that value is in its sound: whatever the
+/// memory held (D134). So it plays silence first, for nobody, and goes back to how the config wants it.
+priv fn Slot.run_in(mut s: Slot) needs { std.Unsafe, C, Run, AtLv2 } {
+    let on = s.active
+    let work: Vec<Work> = []
+    s.work(mut work)
+    s.active = true
+    for _ in 0..(RUN_IN + s.most - 1) / s.most {
+        let l: Vec<f32> = Vec.filled(s.most, 0.0)
+        let r: Vec<f32> = Vec.filled(s.most, 0.0)
+        s.process(mut l, mut r)
+        for x in work { x.run() }
+    }
+    s.active = on
+    s.reset = true
+    s.errors = 0
+}
+
+pub fn World.load(w: World, cfg: host.SlotCfg, rate: f64) -> Slot needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
     let uri = node(w, cfg.uri)
     defer Lilv.node_free(uri)
     let plugin = Lilv.find(Lilv.all_plugins(w.world), uri)
@@ -576,6 +619,7 @@ pub fn Slot.process(mut s: Slot, mut l: [f32], mut r: [f32]) needs { std.Unsafe,
     for k in 0..s.instances.len() { s.run_one(s.instances[k], k, n) }
     get_samples(s.buffers + 8 * s.most, mut l, n)
     get_samples(s.buffers + 12 * s.most, mut r, n)
+    if mute_if_wild(mut l, mut r) { s.errors += 1 }
 }
 
 pub fn Slot.close(move s: Slot) needs { std.Unsafe, C, Lilv, Run } {

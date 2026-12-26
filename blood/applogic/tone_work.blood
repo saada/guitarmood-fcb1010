@@ -37,11 +37,11 @@ pub fn fader_columns(vocab: presets.Vocab) -> Vec<str> {
 }
 
 /// Every preset as a tone.csv has it, and which one is `stem`.
-priv struct Resolved { j: presets.Json, rigs: Vec<u64>, rig: u64, sheet: presets.Sheet }
+priv struct Resolved { j: pyjson.Json, rigs: Vec<u64>, rig: u64, sheet: presets.Sheet }
 
 priv fn resolve(f: Files, csv: str, stem: str) -> Resolved fails { Cant } {
     let sheet = presets.tone_sheet(csv, [presets.stem_of(r.name) for r in f.rigs], "tone.csv")
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let rigs = presets.load_rigs(mut j, f.rigs, sheet, { x, b, level => presets.echo_scale(x, b, level, f.reverbs) }) catch {
         presets.ToneError { errors } => fail Cant { why: applogic.tone_screen.plain_error(errors[0]) },
         std.json.Bad { .. } => fail Cant { why: "a preset's JSON doesn't read" },
@@ -65,7 +65,7 @@ priv fn settings(mut r: Resolved) -> Vec<Setting> {
     out
 }
 
-priv fn number(j: presets.Json, at: u64) -> Option<f64> { if j.is_num(at) { .Some(j.n(at).f()) } else { .None } }
+priv fn number(j: pyjson.Json, at: u64) -> Option<f64> { if j.is_num(at) { .Some(j.n(at).f()) } else { .None } }
 
 priv fn setting(all: Vec<Setting>, col: str) -> Vec<Option<f64>> {
     for s in all { if s.col == col { return s.values.clone() } }

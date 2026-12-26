@@ -89,8 +89,7 @@ priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Li
         let w = ui.Scene.open<Msg>(4096, z.0.to_f32(), z.1.to_f32())
         let sh = ui.FakeShell {}
         let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
-        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("$at: ${f.rule.slug()} ${f.detail}") }
-        for c in kit.cuts(w, z.0, z.1) { out.push("$at: ${c.words} ${c.why}") }
+        for f in kit.faults(w, z.0, z.1) { out.push("$at: $f") }
         let bright = kit.color(one.t.c.bright)
         for n in 0..16u64 {
             w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
@@ -147,4 +146,89 @@ test "the sound's name is the biggest thing on the board, whatever it's called" 
         }
         assert big >= 1.4 * other && big >= z.1 * 0.07
     } }
+}
+
+// ---- the kit
+
+/// In a window so tall that nothing scrolls: `ui` gives the keyboard only to what's on screen.
+priv fn act(mut s: Controls, inputs: Vec<ui.Input>) {
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    for i in inputs {
+        w.input_with(mut s, i.clone(), { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    }
+}
+priv fn part_of(name: str) -> ui.Id { ui.key("root").child("page").child("body").child(name) }
+priv fn middle(s: Controls, id: ui.Id) -> (f32, f32) {
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let .Some(r) = w.rect_of(id) else { return (-1.0, -1.0) }
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+test "a dial turns with the hand, and says when it's let go; a key lets go at once" {
+    let s = Controls {}
+    let id = part_of("more").child("knobs").child("delay").child("knob")
+    let (x, y) = middle(s, id)
+    act(mut s, [.Down { x: x, y: y - 30.0 }, .Move { x: x + 30.0, y: y }])
+    assert s.delay == 1000.0 && s.kept == 380.0   // a quarter turn from the top: 5/6 of the way
+    act(mut s, [.Down { x: x, y: y - 30.0 }, .Move { x: x + 30.0, y: y }, .Up { x: x + 30.0, y: y }])
+    assert s.kept == 1000.0
+    act(mut s, [.Focus { id: id }, .Key { key: .Left }])
+    assert s.delay == 990.0 && s.kept == 990.0
+    act(mut s, [.Focus { id: id }, .Key { key: .Home }])
+    assert s.kept == 20.0
+}
+
+test "a card takes the keyboard" {
+    for key in [ui.KeyIn.Enter, ui.KeyIn.Space] {
+        let s = Controls {}
+        act(mut s, [.Focus { id: part_of("list").child("item").index(2).child("press") }, .Key { key: key }])
+        assert s.picked == 2
+    }
+}
+
+test "a page scrolls to what's asked for, once" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 500.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let page = w.rect_of(ui.key("root").child("page").child("body")) ?? ui.Rect.zero()
+    let last = part_of("list").child("item").index(2)
+    let first = part_of("tabs")
+    for id in [last, first] {
+        assert kit.show(mut w, id)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+        let r = w.rect_of(id) ?? ui.Rect.zero()
+        assert r.h > 0.0 && r.y >= page.y - 0.5 && r.y + r.h <= page.y + page.h + 0.5
+        assert !kit.show(mut w, id)
+    }
+    assert !kit.show(mut w, ui.key("nothing"))
+}
+
+test "a pasted file is its path" {
+    assert kit.paths("file:///home/me/My%20song%C3%A9.wav\r\n# a note\nfile://desk/tmp/a.wav\n") == ["/home/me/My song\u{e9}.wav", "/tmp/a.wav"]
+    assert kit.paths(" /tmp/100%.wav ") == ["/tmp/100%.wav"] && kit.paths("file:///a%2") == ["/a%2"] && kit.paths("").is_empty()
+}
+
+test "Tab goes over the fold and back" {
+    let s = Controls {}
+    let w = ui.Scene.open<ControlsMsg>(1024, 1200.0, 500.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+    let ends: [ui.Id; 2] = [part_of("list").child("item").index(2).child("press"), part_of("tabs").child("tab").index(0).child("face").child("press")]
+    for k in 0..2u64 {
+        let presses = 0u64
+        while w.eph.focus != ends[k] && presses < 40 {
+            presses += 1
+            let next = kit.tab(mut w, k == 1)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
+            let i: ui.Input = if next is .Some(id) { .Focus { id: id } } else { .Key { key: .Tab, mods: ui.Mods { shift: k == 1 } } }
+            w.input_with(mut s, i, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
+        }
+        assert presses > 8 && presses < 40
+    }
 }

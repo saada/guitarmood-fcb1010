@@ -5,7 +5,7 @@ const RECORD_KINDS: str = "pedal, wah, preamp, amp, power, cab, rack, fx, studio
 const RECORD_SURE: str = "documented, reported, inferred"
 
 /// The names in an object that aren't among `known`, sorted.
-priv fn extra(j: Json, obj: u64, known: str) -> Vec<str> {
+priv fn extra(j: pyjson.Json, obj: u64, known: str) -> Vec<str> {
     let out: Vec<str> = []
     for k in j.keys(obj) { if !known.split(" ").contains(k) { out.push(k.clone()) } }
     out.sort()
@@ -14,19 +14,19 @@ priv fn extra(j: Json, obj: u64, known: str) -> Vec<str> {
 
 priv fn listed(names: Vec<str>) -> str {
     let parts: Vec<str> = []
-    for n in names { parts.push(quoted(n)) }
+    for n in names { parts.push(pyjson.quoted(n)) }
     "[${std.text.join(parts, ", ")}]"
 }
 
-priv fn shown(j: Json, v: Option<u64>) -> str { match v { .Some(x) => j.py(x), .None => "None" } }
+priv fn shown(j: pyjson.Json, v: Option<u64>) -> str { match v { .Some(x) => j.py(x), .None => "None" } }
 
-priv fn is_text(j: Json, obj: u64, key: str) -> bool { if j.get(obj, key) is .Some(v) { j.is_str(v) } else { false } }
+priv fn is_text(j: pyjson.Json, obj: u64, key: str) -> bool { if j.get(obj, key) is .Some(v) { j.is_str(v) } else { false } }
 
 /// Mistakes in a preset's `record`: its shape, its kinds, how sure each item is, and names too long for a chip.
-pub fn validate_record(j: Json, record: u64) -> Vec<str> {
+pub fn validate_record(j: pyjson.Json, record: u64) -> Vec<str> {
     if !j.is_obj(record) { return ["record must be an object"] }
     let errs: Vec<str> = []
-    for k in extra(j, record, "guitar chain right note") { errs.push("record: unknown key ${quoted(k)}") }
+    for k in extra(j, record, "guitar chain right note") { errs.push("record: unknown key ${pyjson.quoted(k)}") }
     if !is_text(j, record, "note") { errs.push("record.note must be a string (\"\" for none)") }
     let lanes: Vec<u64> = [record]
     if j.get(record, "right") is .Some(r) {
@@ -34,7 +34,7 @@ pub fn validate_record(j: Json, record: u64) -> Vec<str> {
             errs.push("record.right must be an object")
             return errs
         }
-        for k in extra(j, r, "guitar chain") { errs.push("record.right: unknown key ${quoted(k)}") }
+        for k in extra(j, r, "guitar chain") { errs.push("record.right: unknown key ${pyjson.quoted(k)}") }
         lanes.push(r)
     }
     for n in 0..lanes.len() {
@@ -48,7 +48,7 @@ pub fn validate_record(j: Json, record: u64) -> Vec<str> {
     errs
 }
 
-priv fn check_item(j: Json, item: u64, at: str, mut errs: Vec<str>) {
+priv fn check_item(j: pyjson.Json, item: u64, at: str, mut errs: Vec<str>) {
     if !j.is_obj(item) {
         errs.push("$at must be an object")
         return
@@ -70,18 +70,18 @@ priv fn check_item(j: Json, item: u64, at: str, mut errs: Vec<str>) {
 priv fn check_length(s: str, most: u64, at: str, mut errs: Vec<str>) {
     let n: u64 = 0
     for _ in s.chars() { n += 1 }
-    if n > most { errs.push("$at is $n chars (max $most): ${quoted(s)}") }
+    if n > most { errs.push("$at is $n chars (max $most): ${pyjson.quoted(s)}") }
 }
 
 /// A `record` as one line of prose: the guitar, then the chain, what isn't documented marked.
-pub fn record_line(j: Json, record: u64) -> str {
+pub fn record_line(j: pyjson.Json, record: u64) -> str {
     let out = record_lane(j, record)
     if j.truthy(record, "right") { out.push("; right: ${record_lane(j, j.get(record, "right") ?? 0)}") }
     if j.truthy(record, "note") { out.push(". ${j.text(record, "note")}") }
     out
 }
 
-priv fn record_lane(j: Json, lane: u64) -> str {
+priv fn record_lane(j: pyjson.Json, lane: u64) -> str {
     let parts: Vec<str> = []
     if j.truthy(lane, "guitar") { parts.push(j.text(lane, "guitar")) }
     for x in chain_of(j, lane, "chain") {
@@ -94,7 +94,7 @@ priv fn record_lane(j: Json, lane: u64) -> str {
 }
 
 /// Mistakes in a preset, so footswitch slots line up across presets. `has_file` says whether a local file is there.
-pub fn validate(mut j: Json, rig: u64, home: str, has_file: str -> bool) -> Vec<str> {
+pub fn validate(mut j: pyjson.Json, rig: u64, home: str, has_file: str -> bool) -> Vec<str> {
     let errs: Vec<str> = []
     if j.get(rig, "record") is .Some(r) { errs = validate_record(j, r) }
     for side in ["left", "right"] {
@@ -156,7 +156,7 @@ pub fn validate(mut j: Json, rig: u64, home: str, has_file: str -> bool) -> Vec<
 }
 
 /// The settings of the session's chorus or vibe, each in its plugin's range.
-priv fn check_limits(j: Json, rig: u64, block: str, limits: str, mut errs: Vec<str>) {
+priv fn check_limits(j: pyjson.Json, rig: u64, block: str, limits: str, mut errs: Vec<str>) {
     let .Some(b) = j.get(rig, block) else { return }
     let names: Vec<str> = []
     let ranges: Vec<str> = []

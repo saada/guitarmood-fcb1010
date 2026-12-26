@@ -49,7 +49,7 @@ pub struct Tuner {
     pub tuning: str
     pub a4: f64 = 440.0
     history: Vec<f64> = []
-    last: Option<(f64, pedal.Json)> = .None
+    last: Option<(f64, pyjson.Json)> = .None
     in_tune_since: Option<f64> = .None
     tuned: Vec<u64> = []
 }
@@ -65,12 +65,12 @@ priv fn median(xs: Vec<f64>) -> f64 {
     if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 }
 }
 
-priv fn tenth(x: f64) -> pedal.Json { pedal.Json.float(pedal.round1(x)) }
+priv fn tenth(x: f64) -> pyjson.Json { pyjson.Json.of_float(pedal.round1(x)) }
 
-priv fn whole(n: i64) -> pedal.Json { .Number("$n") }
+priv fn whole(n: i64) -> pyjson.Json { pyjson.Json.of_digits("$n") }
 
 /// One reading for the display, from a pitch in Hz (0 for none) and a level in dBFS.
-pub fn Tuner.reading(mut t: Tuner, pitch: f64, level: f64, now: f64) -> pedal.Json {
+pub fn Tuner.reading(mut t: Tuner, pitch: f64, level: f64, now: f64) -> pyjson.Json {
     let strings = string_targets(t.tuning, t.a4)
     let hz = pitch
     if hz > 0.0 {
@@ -84,18 +84,18 @@ pub fn Tuner.reading(mut t: Tuner, pitch: f64, level: f64, now: f64) -> pedal.Js
         if t.last is .Some(l) {
             if now - l.0 < HOLD_S {
                 let held = l.1.clone()
-                held.set("live", .Bool(false))
-                held.set("level_db", tenth(level))
+                held.put("live", pyjson.Json.of_bool(false))
+                held.put("level_db", tenth(level))
                 return held
             }
         }
         t.in_tune_since = .None
-        let r = pedal.Json.Object([])
-        r.set("live", .Bool(false))
-        r.set("pitched", .Bool(false))
-        r.set("level_db", tenth(level))
-        r.set("a4", pedal.Json.float(t.a4))
-        r.set("strings", strings_json(strings, t.tuned, .None))
+        let r = pyjson.Json.of_object()
+        r.put("live", pyjson.Json.of_bool(false))
+        r.put("pitched", pyjson.Json.of_bool(false))
+        r.put("level_db", tenth(level))
+        r.put("a4", pyjson.Json.of_float(t.a4))
+        r.put("strings", strings_json(strings, t.tuned, .None))
         return r
     }
     let note = note_of(hz, t.a4)
@@ -113,49 +113,49 @@ pub fn Tuner.reading(mut t: Tuner, pitch: f64, level: f64, now: f64) -> pedal.Js
         held = now - since >= 0.4
         if held && near && off.abs() <= IN_TUNE_CENTS && !t.tuned.contains(nearest) { t.tuned.push(nearest) }
     } else { t.in_tune_since = .None }
-    let r = pedal.Json.Object([])
-    r.set("live", .Bool(true))
-    r.set("pitched", .Bool(true))
-    r.set("hz", pedal.Json.float(pedal.round2(hz)))
-    r.set("note", pedal.Json.text(NOTES[note.midi.rem_floor(12).to_u64()]))
-    r.set("octave", whole(note.midi.div_floor(12) - 1))
-    r.set("cents", tenth(note.cents))
-    r.set("inTune", .Bool(in_tune))
-    r.set("held", .Bool(held))
-    r.set("level_db", tenth(level))
-    r.set("a4", pedal.Json.float(t.a4))
-    r.set("string", if near { whole(nearest.to_i64()) } else { whole(-1) })
-    r.set("stringCents", if near { tenth(off) } else { .Null })
-    r.set("strings", strings_json(strings, t.tuned, if near { .Some((nearest, off)) } else { .None }))
+    let r = pyjson.Json.of_object()
+    r.put("live", pyjson.Json.of_bool(true))
+    r.put("pitched", pyjson.Json.of_bool(true))
+    r.put("hz", pyjson.Json.of_float(pedal.round2(hz)))
+    r.put("note", pyjson.Json.of_text(NOTES[note.midi.rem_floor(12).to_u64()]))
+    r.put("octave", whole(note.midi.div_floor(12) - 1))
+    r.put("cents", tenth(note.cents))
+    r.put("inTune", pyjson.Json.of_bool(in_tune))
+    r.put("held", pyjson.Json.of_bool(held))
+    r.put("level_db", tenth(level))
+    r.put("a4", pyjson.Json.of_float(t.a4))
+    r.put("string", if near { whole(nearest.to_i64()) } else { whole(-1) })
+    r.put("stringCents", if near { tenth(off) } else { pyjson.Json.of_null() })
+    r.put("strings", strings_json(strings, t.tuned, if near { .Some((nearest, off)) } else { .None }))
     t.last = .Some((now, r.clone()))
     r
 }
 
-priv fn strings_json(strings: Vec<GuitarString>, tuned: Vec<u64>, near: Option<(u64, f64)>) -> pedal.Json {
-    let out: Vec<pedal.Json> = []
+priv fn strings_json(strings: Vec<GuitarString>, tuned: Vec<u64>, near: Option<(u64, f64)>) -> pyjson.Json {
+    let out: Vec<pyjson.Json> = []
     for i in 0..strings.len() {
-        let j = pedal.Json.Object([])
-        j.set("name", pedal.Json.text(strings[i].name))
-        j.set("midi", whole(strings[i].midi))
-        j.set("hz", pedal.Json.float(strings[i].hz))
-        let cents: pedal.Json = .Null
+        let j = pyjson.Json.of_object()
+        j.put("name", pyjson.Json.of_text(strings[i].name))
+        j.put("midi", whole(strings[i].midi))
+        j.put("hz", pyjson.Json.of_float(strings[i].hz))
+        let cents = pyjson.Json.of_null()
         if near is .Some(n) { if n.0 == i { cents = tenth(n.1) } }
         let here = !cents.is_null()
-        j.set("cents", move cents)
-        j.set("tuned", .Bool(tuned.contains(i)))
-        j.set("near", .Bool(here))
+        j.put("cents", cents)
+        j.put("tuned", pyjson.Json.of_bool(tuned.contains(i)))
+        j.put("near", pyjson.Json.of_bool(here))
         out.push(move j)
     }
-    .List(move out)
+    pyjson.Json.of_list(out)
 }
 
 /// When to draw: a new note at once, the rest 30 times a second. What waits is drawn if the input ends.
-pub struct Pace { drawn_at: f64 = 0.0, shown: Option<str> = .None, waiting: Option<pedal.Json> = .None }
+pub struct Pace { drawn_at: f64 = 0.0, shown: Option<str> = .None, waiting: Option<pyjson.Json> = .None }
 
 /// The reading, when it's to be drawn now.
-pub fn Pace.next(mut p: Pace, r: pedal.Json, now: f64) -> bool {
+pub fn Pace.next(mut p: Pace, r: pyjson.Json, now: f64) -> bool {
     let what = ""
-    for key in ["pitched", "note", "octave", "held"] { what.push("${r.at(key).dumps(0)} ") }
+    for key in ["pitched", "note", "octave", "held"] { what.push("${r.at(key).to_text(0)} ") }
     if p.shown != .Some(what.clone()) || now - p.drawn_at >= 1.0 / 30.0 {
         p.drawn_at = now
         p.shown = .Some(what)
@@ -167,4 +167,4 @@ pub fn Pace.next(mut p: Pace, r: pedal.Json, now: f64) -> bool {
 }
 
 /// The reading that still waits when the input ends.
-pub fn Pace.last(p: Pace) -> Option<pedal.Json> { p.waiting.clone() }
+pub fn Pace.last(p: Pace) -> Option<pyjson.Json> { p.waiting.clone() }

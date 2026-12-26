@@ -1,5 +1,5 @@
 /// GuitarMood in Blood. The command line of the tools it holds, the loop (work.blood) and the window's screens on it
-/// (screen.blood). The window itself isn't opened yet: `shot` draws it to a picture.
+/// (screen.blood). `window` opens it (window.blood), and `shot` draws it to a picture.
 namespace app
 
 const USAGE: str = """
@@ -10,6 +10,7 @@ const USAGE: str = """
     guitarmood knobs STEM [knob=value ...]
     guitarmood tabs tracks|import|align|show ...
     guitarmood router [run|table|volume] ...
+    guitarmood window ...                  the window: today only for trying it out
     guitarmood shot OUT.png ...            a picture of the window, without opening one
     """
 
@@ -37,7 +38,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "knobs" => presets.cli.command(args),
         "tabs" => tabs.cli.command(rest),
         "router" => provide { std.tasks.PoolTasks, router.alsa.Alsa } { router.app.from_args(rest) },
-        "shot" => provide { std.tasks.PoolTasks, ui.WindowHost } { shot(rest) },
+        "shot" => provide { std.tasks.PoolTasks, ui.WindowHost, window.Libc } { shot(rest) },
+        "window" => provide { std.tasks.PoolTasks, ui.WindowHost, window.Libc, runner.System, std.sys.ProcSys } { window_command(rest) },
         "help" | "--help" | "-h" => {
             std.sys.Stdio.write_out(USAGE) ?? ()
             0

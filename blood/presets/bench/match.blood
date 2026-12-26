@@ -176,7 +176,7 @@ priv struct NoteFrames { midi: i64, rows: Vec<Vec<f64>>, hits: Vec<f64> }
 
 /// A guitar's fingerprint: per note played, the median level of each harmonic, then the picking level and the long-term
 /// spectrum. A JSON object in `j`.
-pub fn fingerprint(mut j: presets.Json, move x: Vec<f64>) -> u64 {
+pub fn fingerprint(mut j: pyjson.Json, move x: Vec<f64>) -> u64 {
     let len = x.len()
     let raw = x.clone()
     while x.len() < N { x.push(0.0) }
@@ -240,7 +240,7 @@ pub fn fingerprint(mut j: presets.Json, move x: Vec<f64>) -> u64 {
     let o = j.obj()
     j.set_num(o, "version", .I(2))
     j.set_num(o, "rate", .I(48000))
-    j.set_num(o, "seconds", .F(presets.round_to(len.to_f64() / RATE, 1)))
+    j.set_num(o, "seconds", .F(pyjson.round_to(len.to_f64() / RATE, 1)))
     j.set_num(o, "live_seconds", .F(numpy_round((lively.len() * HOP).to_f64() / RATE, 10.0)))
     let pitched: i64 = 0
     let per = Vec.filled<i64>(5, 0)
@@ -278,18 +278,18 @@ pub fn fingerprint(mut j: presets.Json, move x: Vec<f64>) -> u64 {
     }
     let base = mean(middle)
     let shape: Vec<u64> = []
-    for v in ltas { shape.push(j.num(.F(presets.round_to(v - base, 2)))) }
+    for v in ltas { shape.push(j.num(.F(pyjson.round_to(v - base, 2)))) }
     let ltas_at = j.list(shape)
     j.set(o, "ltas", ltas_at)
     j.set_num(o, "attacks", .I(levels.len().to_i64()))
     let none = j.null()
-    if levels.is_empty() { j.set(o, "attack_db", none) } else { j.set_num(o, "attack_db", .F(presets.round_to(median(levels), 2))) }
-    if levels.len() > 3 { j.set_num(o, "attack_spread_db", .F(presets.round_to(percentile(levels, 75.0) - percentile(levels, 25.0), 2))) }
+    if levels.is_empty() { j.set(o, "attack_db", none) } else { j.set_num(o, "attack_db", .F(pyjson.round_to(median(levels), 2))) }
+    if levels.len() > 3 { j.set_num(o, "attack_spread_db", .F(pyjson.round_to(percentile(levels, 75.0) - percentile(levels, 25.0), 2))) }
     else { j.set(o, "attack_spread_db", none) }
-    j.set_num(o, "loud_db", .F(presets.round_to(if lively.is_empty() { GATE_DB } else { percentile(lively, 95.0) }, 2)))
+    j.set_num(o, "loud_db", .F(pyjson.round_to(if lively.is_empty() { GATE_DB } else { percentile(lively, 95.0) }, 2)))
     let peak = 0.0
     for v in raw { peak = std.f64.max(peak, std.f64.abs(v)) }
-    j.set_num(o, "peak_dbfs", .F(presets.round_to(level_db(peak + 1e-12), 2)))
+    j.set_num(o, "peak_dbfs", .F(pyjson.round_to(level_db(peak + 1e-12), 2)))
     o
 }
 
@@ -299,7 +299,7 @@ priv fn note_at(mut notes: Vec<NoteFrames>, n: i64) -> u64 {
     notes.len() - 1
 }
 
-priv fn note_json(mut j: presets.Json, n: NoteFrames) -> u64 {
+priv fn note_json(mut j: pyjson.Json, n: NoteFrames) -> u64 {
     let width: u64 = 0
     for r in n.rows { width = std.num.max(width, r.len()) }
     let mid: Vec<f64> = []
@@ -318,14 +318,14 @@ priv fn note_json(mut j: presets.Json, n: NoteFrames) -> u64 {
     for k in 0..width {
         // so far under the strongest is mostly noise
         if !mid[k].is_finite() || mid[k] < top - FLOOR_DB { counts[k] = 0 }
-        h.push(if counts[k] < 2 { none } else { j.num(.F(presets.round_to(mid[k], 2))) })
+        h.push(if counts[k] < 2 { none } else { j.num(.F(pyjson.round_to(mid[k], 2))) })
         c.push(j.num(.I(counts[k])))
     }
     let o = j.obj()
     j.set_num(o, "midi", .I(n.midi))
     j.set_num(o, "frames", .I(n.rows.len().to_i64()))
     j.set_num(o, "attacks", .I(n.hits.len().to_i64()))
-    if n.hits.is_empty() { j.set(o, "attack_db", none) } else { j.set_num(o, "attack_db", .F(presets.round_to(median(n.hits), 2))) }
+    if n.hits.is_empty() { j.set(o, "attack_db", none) } else { j.set_num(o, "attack_db", .F(pyjson.round_to(median(n.hits), 2))) }
     let hs = j.list(h)
     let cs = j.list(c)
     j.set(o, "h", hs)
@@ -398,7 +398,7 @@ pub fn clean_match(m: Match) -> Match {
 
 priv fn tenth(v: f64, limit: f64) -> f64 {
     let a = if v < limit { v } else { limit }
-    presets.round_to(if a > -limit { a } else { -limit }, 1)
+    pyjson.round_to(if a > -limit { a } else { -limit }, 1)
 }
 
 /// A match on a take, as the stage changes its levels.
@@ -482,7 +482,7 @@ pub struct Pair { group: u64, f: f64, diff: f64, weight: f64 }
 
 priv struct Note { name: str, midi: i64, frames: i64, attacks: i64, level: Option<f64>, h: Vec<Option<f64>>, n: Vec<f64> }
 
-priv fn notes_of(j: presets.Json, fp: u64) -> Vec<Note> {
+priv fn notes_of(j: pyjson.Json, fp: u64) -> Vec<Note> {
     let out: Vec<Note> = []
     let table = j.get(fp, "notes") ?? fp
     for name in j.keys(table) {
@@ -496,9 +496,9 @@ priv fn notes_of(j: presets.Json, fp: u64) -> Vec<Note> {
     out
 }
 
-priv fn whole(j: presets.Json, o: u64, key: str) -> i64 { j.number(o, key, .I(0)).f().to_i64() }
+priv fn whole(j: pyjson.Json, o: u64, key: str) -> i64 { j.number(o, key, .I(0)).f().to_i64() }
 
-priv fn real(j: presets.Json, o: u64, key: str) -> Option<f64> {
+priv fn real(j: pyjson.Json, o: u64, key: str) -> Option<f64> {
     if j.get(o, key) is .Some(v) && j.is_num(v) { .Some(j.n(v).f()) } else { .None }
 }
 
@@ -619,7 +619,7 @@ priv fn note_level(new: Vec<Note>, reference: Vec<Note>) -> NoteLevel {
 }
 
 /// What the EQ does to the level of a guitar with this spectrum.
-priv fn eq_level(j: presets.Json, new: u64, eq: Vec<f64>) -> f64 {
+priv fn eq_level(j: pyjson.Json, new: u64, eq: Vec<f64>) -> f64 {
     let c = centers()
     let all = 0.0
     let turned = 0.0
@@ -640,7 +640,7 @@ priv fn signed(x: f64, places: u64) -> str {
 
 priv fn plainly(x: f64, places: u64) -> str { std.text.fmt_f64_fixed_ties_even(x, places) }
 
-priv fn match_json(mut j: presets.Json, m: Match) -> u64 {
+priv fn match_json(mut j: pyjson.Json, m: Match) -> u64 {
     let o = j.obj()
     j.set_num(o, "gain_db", .F(m.gain))
     let eq: Vec<u64> = []
@@ -650,14 +650,14 @@ priv fn match_json(mut j: presets.Json, m: Match) -> u64 {
     o
 }
 
-priv fn words_json(mut j: presets.Json, all: Vec<str>) -> u64 {
+priv fn words_json(mut j: pyjson.Json, all: Vec<str>) -> u64 {
     let out: Vec<u64> = []
     for w in all { out.push(j.str(w)) }
     j.list(out)
 }
 
 /// The match that makes `new` reach the rig like `reference`, both fingerprints in `j`, and how sure that is. `at` is the time.
-pub fn compare(mut j: presets.Json, new: u64, reference: u64, at: str) -> u64 {
+pub fn compare(mut j: pyjson.Json, new: u64, reference: u64, at: str) -> u64 {
     let a = notes_of(j, new)
     let b = notes_of(j, reference)
     let rows = pairs(a, b)
@@ -684,7 +684,7 @@ pub fn compare(mut j: presets.Json, new: u64, reference: u64, at: str) -> u64 {
                 sum += fit.centered[i] * rows[i].weight
                 weight += rows[i].weight
             } }
-            measured.push(if n >= 3 { j.num(.F(presets.round_to(sum / weight, 2))) } else { none })
+            measured.push(if n >= 3 { j.num(.F(pyjson.round_to(sum / weight, 2))) } else { none })
         }
     } else {
         for _ in 0..BAND_COUNT { measured.push(none) }
@@ -727,13 +727,13 @@ pub fn compare(mut j: presets.Json, new: u64, reference: u64, at: str) -> u64 {
     j.set(o, "match", m)
     let bands = j.list(measured)
     j.set(o, "measured_db", bands)
-    if residual is .Some(r) { j.set_num(o, "residual_db", .F(presets.round_to(r, 2))) } else { j.set(o, "residual_db", none) }
+    if residual is .Some(r) { j.set_num(o, "residual_db", .F(pyjson.round_to(r, 2))) } else { j.set(o, "residual_db", none) }
     let share = words_json(mut j, names)
     j.set(o, "notes_shared", share)
     j.set_num(o, "note_pairs", .I(groups))
-    j.set_num(o, "level_db", .F(presets.round_to(level, 2)))
+    j.set_num(o, "level_db", .F(pyjson.round_to(level, 2)))
     j.set_num(o, "level_notes", .I(by_note.notes))
-    j.set_num(o, "eq_level_db", .F(presets.round_to(moved, 2)))
+    j.set_num(o, "eq_level_db", .F(pyjson.round_to(moved, 2)))
     j.set_str(o, "quality", quality)
     let warned = words_json(mut j, warnings)
     j.set(o, "warnings", warned)
@@ -747,12 +747,12 @@ pub fn compare(mut j: presets.Json, new: u64, reference: u64, at: str) -> u64 {
 }
 
 /// The bands given, and the gain that puts the new guitar's attacks after them where the reference's are.
-pub fn match_for(j: presets.Json, new: u64, level: f64, eq: Vec<f64>) -> Match {
+pub fn match_for(j: pyjson.Json, new: u64, level: f64, eq: Vec<f64>) -> Match {
     clean_match(Match { gain: -level - eq_level(j, new, eq), eq: eq.clone() })
 }
 
 /// GuitarMood's calibration: the level from `reference`, and the tone only from a take of the same phrase.
-pub fn calibrate(mut j: presets.Json, new: u64, reference: u64, phrase: Option<u64>, at: str) -> u64 {
+pub fn calibrate(mut j: pyjson.Json, new: u64, reference: u64, phrase: Option<u64>, at: str) -> u64 {
     let c = compare(mut j, new, reference, at)
     let o = j.obj()
     let none = j.null()
@@ -787,12 +787,12 @@ pub fn calibrate(mut j: presets.Json, new: u64, reference: u64, phrase: Option<u
     j.set_str(o, "quality", quality)
     j.set(o, "matches", matches)
     j.set(o, "tone", tone)
-    j.set_num(o, "level_db", .F(presets.round_to(level, 2)))
+    j.set_num(o, "level_db", .F(pyjson.round_to(level, 2)))
     o
 }
 
 /// The Guitar Gate's threshold from a take with the strings muted, or why to measure again.
-pub fn noise_gate(mut j: presets.Json, x: Vec<f64>) -> u64 {
+pub fn noise_gate(mut j: pyjson.Json, x: Vec<f64>) -> u64 {
     let db: Vec<f64> = []
     for i in 0..x.len() / 2400 {
         let s = 0.0
@@ -804,7 +804,7 @@ pub fn noise_gate(mut j: presets.Json, x: Vec<f64>) -> u64 {
     if db.is_empty() {
         j.set_bool(o, "ok", false)
         j.set_str(o, "warning", "no audio came in")
-        j.set_num(o, "seconds", .F(presets.round_to(seconds, 1)))
+        j.set_num(o, "seconds", .F(pyjson.round_to(seconds, 1)))
         return o
     }
     let low = percentile(db, 5.0)
@@ -819,7 +819,7 @@ pub fn noise_gate(mut j: presets.Json, x: Vec<f64>) -> u64 {
     for v in db { if v > floor + 12.0 { rang += 1.0 } }
     rang = rang / db.len().to_f64()
     let threshold = std.f64.max(-90.0, std.f64.min(-36.0, floor + 10.0))
-    for p in [("floor_db", floor), ("threshold_db", threshold), ("quiet_db", low), ("max_db", top), ("seconds", seconds)] { j.set_num(o, p.0, .F(presets.round_to(p.1, 1))) }
+    for p in [("floor_db", floor), ("threshold_db", threshold), ("quiet_db", low), ("max_db", top), ("seconds", seconds)] { j.set_num(o, p.0, .F(pyjson.round_to(p.1, 1))) }
     let warning = ""
     if seconds < 1.5 { warning = "only ${plainly(seconds, 1)} s: hold the strings quiet a little longer" }
     else if rang > 0.1 { warning = "a string rang (${plainly(rang * 100.0, 0)}% of the time, up to ${plainly(top, 0)} dBFS): rest your hand on the strings and measure again" }

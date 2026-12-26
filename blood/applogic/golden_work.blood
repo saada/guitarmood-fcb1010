@@ -48,7 +48,7 @@ struct TurnsCases { rigs: Vec<NamedText>, csv: str, head: str, tails: str, faces
 
 priv fn files_of(rigs: Vec<NamedText>) -> Vec<presets.RigFile> { [presets.RigFile { name: x.name.clone(), text: x.text.clone() } for x in rigs] }
 
-priv fn no_reverb(j: presets.Json, b: u64, level: f64) -> Option<f64> { .None }
+priv fn no_reverb(j: pyjson.Json, b: u64, level: f64) -> Option<f64> { .None }
 
 priv fn unhex(s: str) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -62,7 +62,7 @@ priv fn check_turns(mut r: Report, c: TurnsCases) needs { std.sys.Stdio } fails 
     let rigs = files_of(c.rigs)
     let tails = applogic.turns.read_tails(c.tails)
     check(mut r, applogic.turns.read_tails("").is_empty() && applogic.turns.read_tails("[").is_empty(), "tails before a build")?
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let sheet = presets.tone_sheet(c.csv, [presets.stem_of(x.name) for x in rigs], "tone.csv")
     let roots: Vec<u64> = presets.load_rigs(mut j, rigs, sheet, { a, b, l => no_reverb(a, b, l) }) catch { presets.ToneError { .. } => [], _ => ? }
     check(mut r, roots.len() == 5, "turns: ${roots.len()} presets")?
@@ -110,7 +110,7 @@ priv fn check_turns(mut r: Report, c: TurnsCases) needs { std.sys.Stdio } fails 
     check(mut r, asked == [true, true, true, true, true], "the shelf of defaults")?
 }
 
-priv fn root_of(j: presets.Json, roots: Vec<u64>, pc: i64) -> u64 {
+priv fn root_of(j: pyjson.Json, roots: Vec<u64>, pc: i64) -> u64 {
     for x in roots { if presets.pc_of(j, x) == pc { return x } }
     0
 }
@@ -120,7 +120,7 @@ priv fn check_turn(mut r: Report, c: TurnsCases, i: u64, rigs: Vec<presets.RigFi
     let f = applogic.turns.Files { csv: c.csv.clone(), rigs: rigs.clone(), live: unhex(x.live) }
     let at = "turn $i ${x.op} ${x.stem} ${std.json.encode(x.names)} ${x.v}"
     check(mut r, applogic.turns.cells_before(c.csv, x.stem, x.names) == x.cells, "$at: cells before")?
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let error = ""
     let csv = ""
     let after: Vec<u8> = []
@@ -492,7 +492,7 @@ priv fn check_gig_songs(mut r: Report, c: GigSongs) needs { std.sys.Stdio } fail
         tell(mut s, mut h, c.files, .Shown(true))
         tell(mut s, mut h, c.files, .Start)
         h.arm(c.files, run)
-        let want = presets.Json.new()
+        let want = pyjson.Json.new()
         let screen = want.obj()
         let next: u64 = 0
         for i in 0..run.ticks {
@@ -512,12 +512,12 @@ priv fn check_gig_songs(mut r: Report, c: GigSongs) needs { std.sys.Stdio } fail
                 next += 1
             }
             let seen = scene_of(s, mut h)
-            let got = presets.Json.new()
+            let got = pyjson.Json.new()
             let root = got.parse(std.json.encode(seen))?
             let keys = want.keys(screen)
             for q in keys {
-                let a = if got.get(root, q) is .Some(x) { got.dumps(x, presets.Style {}) } else { "null" }
-                let b = want.dumps(want.get(screen, q) ?? 0, presets.Style {})
+                let a = if got.get(root, q) is .Some(x) { got.dumps(x, pyjson.Style {}) } else { "null" }
+                let b = want.dumps(want.get(screen, q) ?? 0, pyjson.Style {})
                 check(mut r, a == b, "gig song $k tick $i $q: $a, not $b")?
             }
         }

@@ -197,7 +197,12 @@ pub fn Bus.midi(mut b: Bus, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
 }
 
 pub fn Bus.process(mut b: Bus, mut l: [f32], mut r: [f32], key: [f32]) needs { std.Unsafe, C, Run, Fx } {
-    if b.fx.is_empty() { return b.stage.process(mut l, mut r) }
+    let _ = mute_if_wild(mut l, mut r) // what TONE3000 and the tails made, before it can ring in the echoes
+    if b.fx.is_empty() { b.stage.process(mut l, mut r) } else { b.with_effects(mut l, mut r, key) }
+    let _ = mute_if_wild(mut l, mut r) // the last thing before the speakers
+}
+
+priv fn Bus.with_effects(mut b: Bus, mut l: [f32], mut r: [f32], key: [f32]) needs { std.Unsafe, C, Run, Fx } {
     for x in mut b.fx { x.front(mut l, mut r) }
     let at = b.volume
     let n = b.stage.slots.len()

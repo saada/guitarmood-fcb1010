@@ -3,11 +3,11 @@
 namespace filming.golden
 
 /// The rig for these runs: one that may be playing. A rigd started with --silent is some other test's.
-layer Loud: filming.child.Rig needs { std.sys.Process } {
+layer Loud: filming.child.Rig needs { std.sys.Fs } {
     fn live() -> bool {
-        let r = std.sys.Process.run_status(std.sys.argv_command(["pgrep", "-ax", "qtractor|rigd"])) catch { std.sys.IoError { .. } => return true }
-        for line in r.stdout.lines() { if !line.contains(" --silent") && (line.contains(" run ") || line.contains("qtractor")) { return true } }
-        r.status != (.Code { code: 1 }) && r.status != (.Code { code: 0 })
+        let r: Option<Vec<str>> = try { filming.child.running("qtractor|rigd|bfrig")? }
+        let .Some(lines) = r else { return true }
+        lines.any({ l => !l.contains(" --silent") && (l.contains(" run ") || l.contains("qtractor") || l.contains("bfrig")) })
     }
 }
 
@@ -34,7 +34,7 @@ priv fn of_run(f: str, v: filming.py.Val) -> filming.py.Val needs { filming.chil
     let got = made_by(f, v, work) catch { filming.make.Failed { why } => filming.py.text(why), filming.media.Unreadable { why } => filming.py.text(why), filming.files.Broken { why } => filming.py.text(why), _ => ? }
     // Nothing half-written may stay, whatever happened.
     let left: Vec<str> = []
-    for e in std.sys.Fs.list(work)? { if e.name.starts_with(".part-") || e.name.ends_with(".f32") { left.push(e.name.clone()) } }
+    for e in if std.sys.Fs.exists(work)? { std.sys.Fs.list(work)? } else { [] } { if e.name.starts_with(".part-") || e.name.ends_with(".f32") { left.push(e.name.clone()) } }
     std.sys.Fs.remove_tree(ROOT)?
     if left.is_empty() { got } else { filming.py.text("left behind: ${std.text.join(left, ", ")}") }
 }
@@ -64,15 +64,30 @@ priv fn made_by(f: str, v: filming.py.Val, work: str) -> filming.py.Val needs { 
             filming.make.thumbnail(filming.media.Thumb { time: 0.0, angle: "", args }, "$work/thumb.jpg")?
             decoded("$work/thumb.jpg", "v")?
         },
+        "short.whole" => {
+            let at = filming.files.Studio { records: "$ROOT/records", shorts: ROOT }
+            let report = filming.short.render("$ROOT/take", filming.short.Desk { at: at.clone(), specs: list_of(v, "specs"), width: 108, height: 192, kind: "x264" })?
+            for argv in list_of(v, "after") { let _ = filming.child.run(filming.child.Job { argv: words_in(argv) })? }
+            let q = filming.lookover.check("$ROOT/take", at, 108, 192)?
+            let out: Vec<filming.py.Val> = [report, decoded("$ROOT/take/short.mp4", "v")?, decoded("$ROOT/take/short.mp4", "a")?, decoded("$ROOT/take/preview.wav", "a")?, decoded("$ROOT/take/thumb.jpg", "v")?]
+            for k in ["ok", "problems", "warnings", "checks", "shots"] { out.push(q.at(k) ?? .Null) }
+            .List(out)
+        },
         "run.chimes" => {
             let out: Vec<filming.py.Val> = []
             for n in filming.make.chimes("$ROOT/cues", work)? { out.push(.List([filming.py.text(n), .Num(filming.make.peak_db("$ROOT/cues/$n.flac")?), decoded("$ROOT/cues/$n.flac", "a")?])) }
             .List(out)
         },
         _ => {
-            let r = filming.lookover.look("$ROOT/take")?
+            let r = filming.lookover.look("$ROOT/take", filming.files.Studio { records: "$ROOT/records", shorts: ROOT })?
             let checks: Vec<filming.py.Val> = []
-            if filming.qc.verdict(r.items).at("checks") is .Some(.List(xs)) { for x in xs { checks.push(x.clone()) } }
+            // These cases were made for the checks that look; the ones that listen are in short.jsonl.
+            if filming.qc.verdict(r.items).at("checks") is .Some(.List(xs)) {
+                for x in xs {
+                    let id = x.text_at("id")
+                    if ["format", "duration", "loudness", "true_peak", "picture"].any({ k => k == id }) || ["dropped:", "frozen:", "black:"].any({ k => id.starts_with(k) }) { checks.push(x.clone()) }
+                }
+            }
             .List([.List(checks), .List(r.shots)])
         },
     }

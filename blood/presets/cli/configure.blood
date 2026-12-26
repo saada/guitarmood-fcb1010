@@ -97,7 +97,7 @@ priv fn escaped(s: str) -> str {
 }
 
 /// The interface's output in PipeWire: its id, as pw-dump lists it.
-pub fn sink_of(j: presets.Json, dump: u64) -> Option<str> {
+pub fn sink_of(j: pyjson.Json, dump: u64) -> Option<str> {
     for o in j.kids(dump) {
         if !j.truthy(o, "info") { continue }
         let .Some(props) = j.get(j.get(o, "info") ?? o, "props") else { continue }
@@ -130,7 +130,7 @@ pub fn configure(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.
     })?
     say("input mode: left; NAM input calibration on at 12.5 dBu; oversampling 2x off")?
     // the interface's output at unity, so its knob is the only volume, and a flat guitar input
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let dump = j.parse(heard("pw-dump", [])?)?
     let sink = sink_of(j, dump)
     if sink is .Some(s) { set_hardware("wpctl", ["set-volume", s.clone(), "1.0"])? }

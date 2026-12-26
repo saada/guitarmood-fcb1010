@@ -5,7 +5,7 @@ namespace presets.sim
 pub struct Set { label: str, rigs: Vec<u64> }
 
 /// The presets a selector names: "*", "@tag", a stem, name or PC (`names`, tune's own rule), else a file, a kind or part of a name.
-pub fn matching(j: presets.Json, rigs: Vec<u64>, selector: str, names: Vec<str>) -> Vec<u64> {
+pub fn matching(j: pyjson.Json, rigs: Vec<u64>, selector: str, names: Vec<str>) -> Vec<u64> {
     let out: Vec<u64> = []
     let kind = selector.lower()
     while kind.starts_with("@") { kind = kind[1..].clone() }
@@ -27,7 +27,7 @@ pub fn matching(j: presets.Json, rigs: Vec<u64>, selector: str, names: Vec<str>)
 }
 
 /// Presets of these files under this sheet's text; without one, the files alone.
-pub fn rigs_from(mut j: presets.Json, p: presets.cli.Places, files: Vec<presets.RigFile>, csv: Option<str>, name: str) -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+pub fn rigs_from(mut j: pyjson.Json, p: presets.cli.Places, files: Vec<presets.RigFile>, csv: Option<str>, name: str) -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
     let sheet = if csv is .Some(text) { presets.tone_sheet(text, presets.cli.stems_of(presets.cli.rig_files(p)?), name) } else { presets.Sheet.empty() }
     if !sheet.errors.is_empty() { fail presets.cli.Quit { text: std.text.join(sheet.errors, "; ") } }
     let hall = presets.cli.reverbs(p, files)?
@@ -39,7 +39,7 @@ pub fn rigs_from(mut j: presets.Json, p: presets.cli.Places, files: Vec<presets.
 
 /// The presets to compare with. "undo" is the sheet before the last tune, "worktree" the files as they are, "auto" the one
 /// before the last tune when there is one and else HEAD; anything else is a git revision. None when git doesn't know it.
-pub fn before(mut j: presets.Json, p: presets.cli.Places, asked: str) -> Set needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
+pub fn before(mut j: pyjson.Json, p: presets.cli.Places, asked: str) -> Set needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit } {
     let past = "${p.rigs}/.tune-history"
     let history: Vec<u64> = []
     if std.sys.Fs.exists(past)? {
@@ -110,17 +110,17 @@ priv fn committed(p: presets.cli.Places, spec: str) -> Vec<presets.RigFile> need
 }
 
 /// Every local file's path in full, as the cache's names have them.
-pub fn absolute(mut j: presets.Json, rig: u64, p: presets.cli.Places) {
+pub fn absolute(mut j: pyjson.Json, rig: u64, p: presets.cli.Places) {
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) {
         if j.truthy(b, "file") { j.set_str(b, "file", presets.cli.expand(p, j.text(b, "file"))) }
     } }
 }
 
 /// rigsim.py's digest: twenty digits of the SHA-1 of the JSON.
-priv fn digest(j: presets.Json, parts: u64) -> str { presets.cli.hex(std.crypto.sha1(std.bytes.of_str(j.dumps(parts, presets.Style { sort_keys: true }))))[0..20].clone() }
+priv fn digest(j: pyjson.Json, parts: u64) -> str { presets.cli.hex(std.crypto.sha1(std.bytes.of_str(j.dumps(parts, pyjson.Style { sort_keys: true }))))[0..20].clone() }
 
 /// A file's path, time and size: the time changes when it does.
-priv fn stamp(mut j: presets.Json, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn stamp(mut j: pyjson.Json, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let st = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
     let parts: Vec<u64> = [j.str(path), j.num(.I(st.modified.ns)), j.num(.I(st.len.to_i64()))]
     j.list(parts)
@@ -129,7 +129,7 @@ priv fn stamp(mut j: presets.Json, path: str) -> u64 needs { std.sys.Fs } fails 
 /// What every preset of a run shares: the take, the plugin, the builder's code.
 pub struct Shared { mode: u64, take: str, base: str, plugin: u64, builder: str, tails: bool }
 
-pub fn shared(mut j: presets.Json, p: presets.cli.Places, mode: u64, di: Vec<f64>, base: [u8], tails: bool) -> Shared needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn shared(mut j: pyjson.Json, p: presets.cli.Places, mode: u64, di: Vec<f64>, base: [u8], tails: bool) -> Shared needs { std.sys.Fs } fails { std.sys.IoError } {
     let plugin = stamp(mut j, "${p.home}/.vst3/TONE3000.vst3/Contents/x86_64-linux/TONE3000.so")?
     // rigsim.py names a sound by the code that builds it too, so both programs find each other's renders
     let builder = presets.cli.hex(std.crypto.sha256(std.sys.Fs.read("${std.path.parent(p.rigs) ?? "."}/tone3000.py")?))
@@ -137,7 +137,7 @@ pub fn shared(mut j: presets.Json, p: presets.cli.Places, mode: u64, di: Vec<f64
 }
 
 /// A sound's name: everything a build reads, so one sound has one name however its preset was written.
-pub fn rig_key(mut j: presets.Json, rig: u64, s: Shared) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn rig_key(mut j: pyjson.Json, rig: u64, s: Shared) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let parts: Vec<u64> = [j.num(.I(6)), j.str(s.builder), j.bool(s.tails), j.float(std.f64.pow(10.0, -79.0 / 20.0))]
     let files: Vec<u64> = []
     for side in ["left", "right"] {
@@ -170,4 +170,4 @@ pub fn rig_key(mut j: presets.Json, rig: u64, s: Shared) -> str needs { std.sys.
     digest(j, all)
 }
 
-priv fn floated(mut j: presets.Json, v: u64) -> u64 { if j.is_num(v) && !j.is_bool(v) { j.float(j.n(v).f()) } else { v } }
+priv fn floated(mut j: pyjson.Json, v: u64) -> u64 { if j.is_num(v) && !j.is_bool(v) { j.float(j.n(v).f()) } else { v } }

@@ -12,20 +12,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let f = pedal.Folders { shipped: "", saved: "", history: args[1].clone() }
     let who = args[0].clone()
     if who == "start" {
-        let _ = pedal.record(f, pedal.Moment { local: "20260101-000000", ns: 1, token: "0000" }, "tab", "Shared", [], .Null)
+        let _ = pedal.record(f, pedal.Moment { local: "20260101-000000", ns: 1, token: "0000" }, "tab", "Shared", [], pyjson.Json.of_null())
         return 0
     }
     let count = std.num.parse_u64(args[2])?
     if who == "check" {
         let marks = 0u64
-        for m in (pedal.get_entry(f, SHARED) ?? .Null).members() { if m.key.starts_with("mark ") { marks += 1 } }
+        for m in (pedal.get_entry(f, SHARED) ?? pyjson.Json.of_null()).members() { if m.key.starts_with("mark ") { marks += 1 } }
         let entries = pedal.entries(f, 1000).len() - 1
         std.sys.Stdio.write_out("$marks marks and $entries entries of $count\n")?
         return if marks == count && entries == count { 0 } else { 1 }
     }
     for n in 0..count {
-        pedal.mark(f, SHARED, "mark $who $n", .Bool(true))?
-        let _ = pedal.record(f, pedal.Moment { local: "20260102-000000", ns: 1000 + n, token: "000$who" }, "tab", "Entry $n", [], .Null)
+        pedal.mark(f, SHARED, "mark $who $n", pyjson.Json.of_bool(true))?
+        let _ = pedal.record(f, pedal.Moment { local: "20260102-000000", ns: 1000 + n, token: "000$who" }, "tab", "Entry $n", [], pyjson.Json.of_null())
     }
     0
 }

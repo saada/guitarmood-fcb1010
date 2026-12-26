@@ -134,7 +134,7 @@ pub fn volume_headroom(y: Stereo, db: f64) -> Headroom {
         if cut > 0.5 { over += 1 }
         most = std.f64.max(most, cut)
     }
-    Headroom { percent: presets.round_to(over.to_f64() / g.len().to_f64() * 100.0, 2), deepest: presets.round_to(most, 2) }
+    Headroom { percent: pyjson.round_to(over.to_f64() / g.len().to_f64() * 100.0, 2), deepest: pyjson.round_to(most, 2) }
 }
 
 /// BS.1770's weighting at 48 kHz.
@@ -220,13 +220,13 @@ pub fn measure(y: Stereo) -> Measure {
     }
     total += 1e-30
     let bands: Vec<f64> = []
-    for s in share { bands.push(presets.round_to(power_db(s / total + 1e-30), 2)) }
+    for s in share { bands.push(pyjson.round_to(power_db(s / total + 1e-30), 2)) }
     let rms = std.f64.sqrt(sum / (2 * len).to_f64())
     Measure {
-        lufs: presets.round_to(lufs(both), 2), peak: presets.round_to(level_db(peak + 1e-20), 2),
-        left: presets.round_to(lufs(l), 2), right: presets.round_to(lufs(r), 2),
-        crest: presets.round_to(level_db((peak + 1e-20) / (rms + 1e-20)), 2),
-        centroid: presets.round_to(turned / total, 0).to_i64(), bands,
+        lufs: pyjson.round_to(lufs(both), 2), peak: pyjson.round_to(level_db(peak + 1e-20), 2),
+        left: pyjson.round_to(lufs(l), 2), right: pyjson.round_to(lufs(r), 2),
+        crest: pyjson.round_to(level_db((peak + 1e-20) / (rms + 1e-20)), 2),
+        centroid: pyjson.round_to(turned / total, 0).to_i64(), bands,
     }
 }
 

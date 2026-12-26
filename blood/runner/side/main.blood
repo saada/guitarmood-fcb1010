@@ -2,7 +2,7 @@
 ///
 ///     runner.side FOLDER REPO PYTHON GUARD ROUTER OWN PEDAL RIG LAYOUT [guard-live]
 ///
-/// It does the lines that are added to FOLDER/asks (rest, play, close, restart PLACE, keep ID ARGS, tell ID TEXT, end ID,
+/// It does the lines that are added to FOLDER/asks (rest, play, close, restart PLACE, keep ID ARGS, raw ID ARGS, camera ID ARGS, pause ID on|off, tell ID TEXT, end ID,
 /// router LINE, after ID MS), and adds what happens to FOLDER/news.
 namespace runner.side
 
@@ -16,6 +16,9 @@ priv fn ask(line: str) -> Option<runner.Ask> {
         "close" => .Some(.Rig(.Close)),
         "restart" => .Some(.Rig(.Restart { press: id, pull: false })),
         "keep" => .Some(.Keep { id, argv: rest.split(" ") }),
+        "raw" => .Some(.KeepAs { id, argv: rest.split(" "), how: runner.How { raw: true } }),
+        "camera" => .Some(.KeepAs { id, argv: rest.split(" "), how: runner.How { cwd: "/dev/shm", quiet: true, stop: .Interrupt, grace_ms: 1000 } }),
+        "pause" => .Some(.Pause { id, on: rest == "on" }),
         "tell" => .Some(.Tell { id, text: "$rest\n" }),
         "end" => .Some(.End { id }),
         "after" => .Some(.After { id, ms: std.text.parse_u64(rest) ?? 0 }),
@@ -37,7 +40,11 @@ priv fn window(folder: str, asks: std.sync.Channel<runner.Ask>, news: std.sync.C
     let done: u64 = 0
     loop {
         if news.recv_timeout(20_000_000) is .Ok(n) {
-            note("$folder/news", "${std.text.show(n)}\n")
+            if n is .Bytes { id, bytes } {
+                let sum: u64 = 0
+                for b in bytes { sum += b.to_u64() }
+                note("$folder/news", "Bytes $id ${bytes.len()} $sum\n")
+            } else { note("$folder/news", "${std.text.show(n)}\n") }
             if n is .Bye { return }
         }
         let said = std.sys.Fs.read_text("$folder/asks") catch { _ => continue }

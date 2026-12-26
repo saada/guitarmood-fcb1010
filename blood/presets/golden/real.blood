@@ -3,7 +3,7 @@ namespace presets.golden
 
 priv fn capture(folder: str, tone: i64, model: i64) -> Option<presets.Capture> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let record = std.sys.Fs.read_text("$folder/tone-$tone.json")?
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let root = j.parse(record)?
     for m in members(j, root, "models") {
         if j.number(m, "id", .I(-1)).f().to_i64() != model { continue }
@@ -23,11 +23,11 @@ pub fn real_presets(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         files.push(presets.RigFile { name: e.name.clone(), text: std.sys.Fs.read_text("${a[0]}/${e.name}")? })
         stems.push(presets.stem_of(e.name))
     }
-    let g = presets.Json.new()
+    let g = pyjson.Json.new()
     let layout = g.parse(std.sys.Fs.read_text(a[3])?)?
     let board = board_of(g, layout).0.clone()
     let sheet = presets.tone_sheet(std.sys.Fs.read_text("${a[0]}/tone.csv")?, stems, "tone.csv")
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let rigs: Vec<u64> = []
     let wrong = ""
     try { rigs = presets.load_rigs(mut j, files, sheet, no_echo)? } catch {

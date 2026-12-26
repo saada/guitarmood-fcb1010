@@ -2,13 +2,13 @@
 namespace app
 
 /// One of a preset's own effect blocks over its defaults.
-priv fn sweep(j: presets.Json, rig: u64, key: str, depth: str, base: pedal.Sweep) -> pedal.Sweep {
+priv fn sweep(j: pyjson.Json, rig: u64, key: str, depth: str, base: pedal.Sweep) -> pedal.Sweep {
     let .Some(b) = j.get(rig, key) else { return base }
     pedal.Sweep { rate_hz: j.number(b, "rate_hz", .F(base.rate_hz)).f(), depth: j.number(b, depth, .F(base.depth)).f(), mix: j.number(b, "mix", .F(base.mix)).f() }
 }
 
 /// What the DAW needs after each preset's Program Change on each of the three channels.
-priv fn after_presets(j: presets.Json, rigs: Vec<u64>, tails: pedal.Json) -> Vec<pedal.AfterPc> {
+priv fn after_presets(j: pyjson.Json, rigs: Vec<u64>, tails: pyjson.Json) -> Vec<pedal.AfterPc> {
     let chorus = pedal.Sweep { rate_hz: 0.6, depth: 4.0, mix: 0.5 }
     let vibe = pedal.Sweep { rate_hz: 1.5, depth: 1.0, mix: 1.0 }
     let out: Vec<pedal.AfterPc> = []
@@ -37,7 +37,7 @@ priv fn after_presets(j: presets.Json, rigs: Vec<u64>, tails: pedal.Json) -> Vec
 }
 
 /// Each preset's lamps for SW7 to SW9 (fx.py `pedal_presets`).
-priv fn lamps(mut j: presets.Json, rigs: Vec<u64>) -> std.json.Value fails { std.json.Bad } {
+priv fn lamps(mut j: pyjson.Json, rigs: Vec<u64>) -> std.json.Value fails { std.json.Bad } {
     let rows: Vec<str> = []
     for p in presets.pedal_presets(mut j, rigs, presets.layout_board(), 24) {
         let scenes: Vec<str> = []
@@ -61,8 +61,8 @@ pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
             if args[i - 1] == "--tails" { tail_file = args[i].clone() }
         }
         // no file is no tails: the session has none before its first build
-        let tails = pedal.Json.parse(std.sys.Fs.read_text(tail_file) ?? "{}") ?? pedal.Json.Object([])
-        let j = presets.Json.new()
+        let tails = pyjson.Json.read(std.sys.Fs.read_text(tail_file) ?? "{}") ?? pyjson.Json.of_object()
+        let j = pyjson.Json.new()
         let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
         let g = active_guitar(p, folder)?
         let facts = pedal.cli.Facts { after: after_presets(j, rigs, tails), exp_a: if pedal.plays_whammy(g) { "whammy" } else { "wah" }, fx: lamps(mut j, rigs)? }

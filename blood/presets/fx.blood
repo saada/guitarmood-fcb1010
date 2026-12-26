@@ -98,7 +98,7 @@ pub fn fx_param(name: str) -> Option<FxParam> {
 }
 
 /// Sets what a type or mode brings. False when the name is no type or mode.
-priv fn character(mut j: Json, scene: u64, field: str, name: str, write: bool) -> bool {
+priv fn character(mut j: pyjson.Json, scene: u64, field: str, name: str, write: bool) -> bool {
     for line in CHARACTERS.lines() {
         let w = line.trim().split(" ")
         if w.len() < 3 || w[0] != field || w[1] != name { continue }
@@ -117,7 +117,7 @@ priv fn is_block(name: str) -> bool { BLOCKS.split(", ").contains(name) }
 
 /// Lays one `fx` object over a scene. A lead scene (`inherit`) keeps the rhythm's character when it doesn't change
 /// the type or mode.
-priv fn lay(mut j: Json, scene: u64, obj: u64, inherit: bool) {
+priv fn lay(mut j: pyjson.Json, scene: u64, obj: u64, inherit: bool) {
     let blocks = j.keys(obj)
     let values = j.kids(obj)
     for b in 0..blocks.len() {
@@ -150,7 +150,7 @@ priv fn lay(mut j: Json, scene: u64, obj: u64, inherit: bool) {
 pub struct Scenes { rhythm: u64, lead: u64 }
 
 /// Every parameter's value in both scenes, as rigd resolves them. `delay.time` is a [left, right] pair.
-pub fn scenes(mut j: Json, fx: u64) -> Scenes {
+pub fn scenes(mut j: pyjson.Json, fx: u64) -> Scenes {
     let rhythm = j.obj()
     for p in fx_params() {
         match p.kind {
@@ -193,7 +193,7 @@ priv fn beats_of(t: str) -> Option<f64> {
 }
 
 /// The two sides' delay times in ms.
-pub fn times_ms(j: Json, scene: u64) -> Vec<f64> {
+pub fn times_ms(j: pyjson.Json, scene: u64) -> Vec<f64> {
     let out: Vec<f64> = []
     let .Some(pair) = j.get(scene, "delay.time") else { return out }
     for t in j.kids(pair) {
@@ -203,7 +203,7 @@ pub fn times_ms(j: Json, scene: u64) -> Vec<f64> {
 }
 
 /// A delay's time as one number: the left side's, the right keeping its ratio to it.
-pub fn set_time(mut j: Json, delay: u64, ms: N) {
+pub fn set_time(mut j: pyjson.Json, delay: u64, ms: pyjson.N) {
     let new = j.num(ms)
     if j.get(delay, "time") is .Some(t) && j.is_list(t) {
         let at = j.kids(t)
@@ -212,7 +212,7 @@ pub fn set_time(mut j: Json, delay: u64, ms: N) {
         if plain && !j.n(at[0]).is_zero() {
             let l = j.n(at[0]).f()
             let r = j.n(at[1]).f()
-            let right = if l != r { j.num(most(.F(20.0), least(.F(2700.0), .F(ms.f() * r / l))).round(1)) } else { new }
+            let right = if l != r { j.num(pyjson.most(.F(20.0), pyjson.least(.F(2700.0), .F(ms.f() * r / l))).round(1)) } else { new }
             let pair = j.list([new, right])
             j.set(delay, "time", pair)
             return
@@ -222,7 +222,7 @@ pub fn set_time(mut j: Json, delay: u64, ms: N) {
 }
 
 /// Mistakes in a preset's `fx` object, each naming its field.
-pub fn validate_fx(mut j: Json, fx: u64) -> Vec<str> {
+pub fn validate_fx(mut j: pyjson.Json, fx: u64) -> Vec<str> {
     let errs: Vec<str> = []
     let lead = match j.get(fx, "lead") { .Some(o) => o, .None => j.obj() }
     let table = fx_params()
@@ -250,7 +250,7 @@ pub fn validate_fx(mut j: Json, fx: u64) -> Vec<str> {
     errs
 }
 
-priv fn check_field(j: Json, table: Vec<FxParam>, mut errs: Vec<str>, whole: str, name: str, x: u64) {
+priv fn check_field(j: pyjson.Json, table: Vec<FxParam>, mut errs: Vec<str>, whole: str, name: str, x: u64) {
     if name == "delay.time" {
         let times: Vec<u64> = if j.is_list(x) { j.kids(x) } else { [x] }
         for t in times {
@@ -269,7 +269,7 @@ priv fn check_field(j: Json, table: Vec<FxParam>, mut errs: Vec<str>, whole: str
             .Ir => if !(j.is_obj(x) && (j.truthy(x, "file") || j.truthy(x, "tone_id") && j.truthy(x, "model_id"))) {
                 errs.push("$whole.$name: {tone_id, model_id} or {file}")
             },
-            _ => if !(j.is_num(x) && p.min <= v && v <= p.max) { errs.push("$whole.$name = ${j.py(x)}: outside ${general(p.min)}..${general(p.max)}") },
+            _ => if !(j.is_num(x) && p.min <= v && v <= p.max) { errs.push("$whole.$name = ${j.py(x)}: outside ${pyjson.general(p.min)}..${pyjson.general(p.max)}") },
         }
         return
     }
@@ -283,7 +283,7 @@ pub enum Midi { Cc { ch: i64, a: i64, b: i64 }, Pc { ch: i64, a: i64 } }
 priv fn cc(a: i64, b: i64) -> Midi { .Cc { ch: CHANNEL, a, b } }
 
 /// The MIDI that sets one parameter live: the fine half first, then the controller.
-pub fn messages(j: Json, name: str, value: u64) -> Vec<Midi> {
+pub fn messages(j: pyjson.Json, name: str, value: u64) -> Vec<Midi> {
     let .Some(p) = fx_param(name) else { return [] }
     match p.kind {
         .Switch => [cc(p.cc, if j.truth(value) { 127 } else { 0 })],
@@ -319,7 +319,7 @@ pub fn restore_messages(s: Lamps) -> Vec<Midi> {
 pub struct FieldScenes { rhythm: bool, lead: bool, name: str }
 
 /// Which scenes a preset's field sets. A rhythm value the lead doesn't override is the lead's too.
-pub fn scenes_of(j: Json, fx: u64, field: str) -> FieldScenes {
+pub fn scenes_of(j: pyjson.Json, fx: u64, field: str) -> FieldScenes {
     if field.starts_with("lead.") { return FieldScenes { rhythm: false, lead: true, name: field[5..].clone() } }
     let parts = field.split(".")
     let own = false
@@ -329,7 +329,7 @@ pub fn scenes_of(j: Json, fx: u64, field: str) -> FieldScenes {
 
 /// One field of a preset, already changed in `fx`, set in the running rigd and kept in its copy of the preset. The
 /// scene playing now comes last.
-pub fn set_messages(mut j: Json, fx: u64, field: str, state: Lamps) -> Vec<Midi> {
+pub fn set_messages(mut j: pyjson.Json, fx: u64, field: str, state: Lamps) -> Vec<Midi> {
     let want = scenes_of(j, fx, field)
     let both = scenes(mut j, fx)
     let out: Vec<Midi> = []
@@ -360,7 +360,7 @@ priv fn time_messages(ms: Vec<f64>) -> Vec<Midi> {
 }
 
 /// A field still turning: its value alone, heard now, nothing kept. None when the scene that plays has its own.
-pub fn preview_messages(mut j: Json, fx: u64, field: str, value: N, state: Lamps) -> Vec<Midi> {
+pub fn preview_messages(mut j: pyjson.Json, fx: u64, field: str, value: pyjson.N, state: Lamps) -> Vec<Midi> {
     let want = scenes_of(j, fx, field)
     if if state.lead { !want.lead } else { !want.rhythm } { return [] }
     if want.name != "delay.time" {
@@ -382,7 +382,7 @@ pub fn preview_messages(mut j: Json, fx: u64, field: str, value: N, state: Lamps
 }
 
 /// The lamps after a preset change, and after SW8: [rhythm, lead].
-pub fn switch_state(mut j: Json, fx: u64) -> Vec<Lamps> {
+pub fn switch_state(mut j: pyjson.Json, fx: u64) -> Vec<Lamps> {
     let both = scenes(mut j, fx)
     let out: Vec<Lamps> = []
     for s in [both.rhythm, both.lead] {
@@ -391,14 +391,14 @@ pub fn switch_state(mut j: Json, fx: u64) -> Vec<Lamps> {
     out
 }
 
-priv fn signed(x: f64) -> str { if x < 0.0 || x.to_bits() >> 63 == 1 { general(x) } else { "+${general(x)}" } }
+priv fn signed(x: f64) -> str { if x < 0.0 || x.to_bits() >> 63 == 1 { pyjson.general(x) } else { "+${pyjson.general(x)}" } }
 
-priv fn say_time(j: Json, t: u64) -> str { if j.is_str(t) { j.cells[t].s.clone() } else { "${general(j.n(t).f())} ms" } }
+priv fn say_time(j: pyjson.Json, t: u64) -> str { if j.is_str(t) { j.cells[t].s.clone() } else { "${pyjson.general(j.n(t).f())} ms" } }
 
-priv fn amount_of(j: Json, s: u64, key: str) -> str { general(j.number(s, key, .I(0)).f()) }
+priv fn amount_of(j: pyjson.Json, s: u64, key: str) -> str { pyjson.general(j.number(s, key, .I(0)).f()) }
 
 /// One scene in words.
-pub fn describe(j: Json, s: u64) -> str {
+pub fn describe(j: pyjson.Json, s: u64) -> str {
     let out: Vec<str> = []
     if j.truthy(s, "level.db") || j.truthy(s, "level.mid_db") {
         let mids = if j.truthy(s, "level.mid_db") {
@@ -423,7 +423,7 @@ pub fn describe(j: Json, s: u64) -> str {
 }
 
 /// What a rigd that was already running plays (its state's "fx"), as the messages that lead there.
-pub fn adopted(j: Json, section: u64) -> Vec<Midi> {
+pub fn adopted(j: pyjson.Json, section: u64) -> Vec<Midi> {
     let none: Vec<Midi> = []
     let .Some(p) = j.get(section, "preset") else { return none }
     if !j.is_num(p) { return none }
@@ -445,7 +445,7 @@ pub struct Legacy { lead: i64, delay: i64, modulation: i64 }
 /// What the pedal needs to know of a preset: both scenes' lamps, whether LEAD brings a boost, or its old toggles.
 pub struct PedalPreset { pc: i64, scenes: Vec<Lamps>, boost: bool, legacy: Option<Legacy> }
 
-pub fn pedal_presets(mut j: Json, rigs: Vec<u64>, board: Board, delay_cc: i64) -> Vec<PedalPreset> {
+pub fn pedal_presets(mut j: pyjson.Json, rigs: Vec<u64>, board: Board, delay_cc: i64) -> Vec<PedalPreset> {
     let out: Vec<PedalPreset> = []
     for r in rigs {
         let pc = pc_of(j, r)

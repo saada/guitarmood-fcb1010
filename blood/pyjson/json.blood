@@ -1,15 +1,17 @@
 /// JSON as Python sees it: whole numbers stay whole, objects keep their order, and text comes out as `json.dumps`
 /// writes it. Every value sits in one table and is named by its place in it, so a preset's block can be changed
-/// where it lies, from any path that reaches it.
-namespace presets
+/// where it lies, from any path that reaches it. value.blood holds one value as a whole.
+namespace pyjson
 
+/// `Big` is a whole number an i64 can't hold, kept as its digits in `s`.
 @derive(Copy)
-pub enum Kind { Null, Bool, Int, Num, Str, List, Obj }
+pub enum Kind { Null, Bool, Int, Big, Num, Str, List, Obj }
 
 /// One value. Only the fields of its kind count.
 pub struct Cell { kind: Kind, i: i64 = 0, f: f64 = 0.0, s: str = "", keys: Vec<str>, kids: Vec<u64> }
 
-pub struct Json { cells: Vec<Cell> }
+/// `root` is the place of the whole value, for a Json that is one (value.blood).
+pub struct Json { cells: Vec<Cell>, root: u64 = 0 }
 
 /// A Python number: an int or a float.
 @derive(Copy)
@@ -121,6 +123,13 @@ pub fn Json.num(mut j: Json, n: N) -> u64 {
     }
 }
 
+/// A whole number by its digits, written back exactly as given.
+pub fn Json.digits(mut j: Json, text: str) -> u64 {
+    let small: Option<i64> = try std.num.parse_i64(text)
+    if small is .Some(i) && "$i" == text { return j.num(.I(i)) }
+    j.push(Cell { kind: .Big, s: text.clone(), keys: [], kids: [] })
+}
+
 pub fn Json.float(mut j: Json, f: f64) -> u64 { j.num(.F(f)) }
 
 pub fn Json.str(mut j: Json, s: str) -> u64 { j.push(Cell { kind: .Str, s: s.clone(), keys: [], kids: [] }) }
@@ -138,14 +147,20 @@ pub fn Json.is_str(j: Json, v: u64) -> bool { j.cells[v].kind is .Str }
 pub fn Json.is_bool(j: Json, v: u64) -> bool { j.cells[v].kind is .Bool }
 
 /// Python's `isinstance(v, (int, float))`, so true for a bool.
-pub fn Json.is_num(j: Json, v: u64) -> bool { j.cells[v].kind is .Int | .Num | .Bool }
+pub fn Json.is_num(j: Json, v: u64) -> bool { j.cells[v].kind is .Int | .Big | .Num | .Bool }
 
 pub fn Json.kids(j: Json, v: u64) -> Vec<u64> { j.cells[v].kids.clone() }
 
 pub fn Json.keys(j: Json, v: u64) -> Vec<str> { j.cells[v].keys.clone() }
 
 /// The number a value holds; a bool is 0 or 1, and anything else is 0.
-pub fn Json.n(j: Json, v: u64) -> N { if j.cells[v].kind is .Num { .F(j.cells[v].f) } else { .I(j.cells[v].i) } }
+pub fn Json.n(j: Json, v: u64) -> N {
+    match j.cells[v].kind {
+        .Num => .F(j.cells[v].f),
+        .Big => .F(std.num.parse_f64(j.cells[v].s) ?? 0.0),
+        _ => .I(j.cells[v].i),
+    }
+}
 
 /// An object's member, or none.
 pub fn Json.get(j: Json, v: u64, key: str) -> Option<u64> {
@@ -177,7 +192,7 @@ pub fn Json.truth(j: Json, x: u64) -> bool {
     match j.cells[x].kind {
         .Null => false,
         .Bool | .Int => j.cells[x].i != 0,
-        .Num => j.cells[x].f != 0.0,
+        .Num | .Big => !j.n(x).is_zero(),
         .Str => !j.cells[x].s.is_empty(),
         .List | .Obj => !j.cells[x].kids.is_empty(),
     }
@@ -215,32 +230,48 @@ pub fn Json.shallow(mut j: Json, v: u64) -> u64 {
     j.push(move c)
 }
 
-pub fn Json.parse(mut j: Json, text: str) -> u64 fails { std.json.Bad } { j.take(std.json.Value.parse(text)?) }
+pub fn Json.parse(mut j: Json, text: str) -> u64 fails { std.json.Bad } { j.take(std.json.Value.parse(text)?, false) }
 
-priv fn Json.take(mut j: Json, v: std.json.Value) -> u64 {
+/// Reads a text. A whole number keeps its digits, however long.
+pub fn Json.read(text: str) -> Json fails { std.json.Bad } {
+    let j = Json.new()
+    j.root = j.take(std.json.Value.parse(text)?, true)
+    j
+}
+
+/// `whole` keeps the digits of a whole number past i64 (the pedal's files); without it that number becomes a float.
+priv fn Json.take(mut j: Json, v: std.json.Value, whole: bool) -> u64 {
     match v {
         .Null => j.null(),
         .Bool(b) => j.bool(b),
         .Str(s) => j.str(s),
         .Number(_) => {
             let t = v.encode()
-            if t.contains(".") || t.contains("e") || t.contains("E") { return j.float(v.as_f64() ?? 0.0) }
+            if t.contains(".") || t.contains("e") || t.contains("E") { return j.float(if whole { std.num.parse_f64(t) ?? 0.0 } else { v.as_f64() ?? 0.0 }) }
+            if whole { return j.digits(if t == "-0" { "0" } else { t }) }
             match v.as_i64() { .Some(i) => j.num(.I(i)), .None => j.float(v.as_f64() ?? 0.0) }
         }
         .List { items } => {
             let out: Vec<u64> = []
-            for i in 0..items.len() { out.push(j.take(items[i])) }
+            for i in 0..items.len() { out.push(j.take(items[i], whole)) }
             j.list(out)
         }
         .Object { keys, values } => {
             let o = j.obj()
             for i in 0..keys.len() {
-                let x = j.take(values[i])
+                let x = j.take(values[i], whole)
                 j.set(o, keys[i], x)
             }
             o
         }
     }
+}
+
+/// Copies another table's value in, with everything under it.
+pub fn Json.add(mut j: Json, from: Json, v: u64) -> u64 {
+    let c = from.cells[v].clone()
+    for kid in mut c.kids { kid = j.add(from, kid) }
+    j.push(move c)
 }
 
 /// How `json.dumps` is asked to write.
@@ -258,6 +289,7 @@ priv fn Json.write(j: Json, mut s: str, v: u64, style: Style, depth: u64) {
         .Null => s.push("null"),
         .Bool => s.push(if j.cells[v].i != 0 { "true" } else { "false" }),
         .Int => s.push("${j.cells[v].i}"),
+        .Big => s.push(j.cells[v].s),
         .Num => s.push(json_float(j.cells[v].f)),
         .Str => push_quoted(mut s, j.cells[v].s),
         .List | .Obj => {
@@ -318,7 +350,7 @@ priv fn push_char(mut s: str, c: u32) {
     s.push(std.text.from_utf8_lossy(one))
 }
 
-const HEX: str = "0123456789abcdef"
+pub const HEX: str = "0123456789abcdef"
 
 priv fn push_unit(mut s: str, c: u32) {
     s.push("\\u")
@@ -334,6 +366,7 @@ pub fn Json.py(j: Json, v: u64) -> str {
         .Null => "None",
         .Bool => if j.cells[v].i != 0 { "True" } else { "False" },
         .Int | .Num => j.n(v).repr(),
+        .Big => j.cells[v].s.clone(),
         .Str => quoted(j.cells[v].s),
         .List => {
             let parts: Vec<str> = []

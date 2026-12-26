@@ -4,22 +4,22 @@ namespace presets.cli
 priv fn percent(x: f64) -> str { "${std.text.fmt_f64_fixed_ties_even(x * 100.0, 0)}%" }
 
 /// An object's value as `str()` prints it, or `fallback`.
-priv fn printed(j: presets.Json, o: u64, key: str, fallback: str) -> str {
+priv fn printed(j: pyjson.Json, o: u64, key: str, fallback: str) -> str {
     let .Some(v) = j.get(o, key) else { return fallback.clone() }
     if j.is_str(v) { j.cells[v].s.clone() } else { j.py(v) }
 }
 
 /// A capture's name: its label, or its model's in the catalog's record.
-priv fn capture_name(j: presets.Json, spec: u64, r: presets.Json, tone: u64) -> str fails { Quit } {
+priv fn capture_name(j: pyjson.Json, spec: u64, r: pyjson.Json, tone: u64) -> str fails { Quit } {
     if j.truthy(spec, "label") { return j.text(spec, "label") }
     r.text(model_in(r, tone, j.number(spec, "model_id", .I(0)).f().to_i64())?, "name")
 }
 
-priv fn record_of(mut r: presets.Json, p: Places, j: presets.Json, spec: u64) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn record_of(mut r: pyjson.Json, p: Places, j: pyjson.Json, spec: u64) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     r.parse(tone_text(p, j.number(spec, "tone_id", .I(0)).f().to_i64())?)?
 }
 
-priv fn is_on(j: presets.Json, b: u64) -> bool { !j.has(b, "enabled") || j.truthy(b, "enabled") }
+priv fn is_on(j: pyjson.Json, b: u64) -> bool { !j.has(b, "enabled") || j.truthy(b, "enabled") }
 
 priv fn file_name(path: str) -> str {
     let parts = path.split("/")
@@ -28,7 +28,7 @@ priv fn file_name(path: str) -> str {
 
 /// map: every preset's blocks, then TONE3000's MIDI map.
 pub fn show_map(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     for r in resolved(mut j, p, rig_files(p)?, read_lines(p.csv())?)? {
         say("PC ${pad("${presets.pc_of(j, r)}", 3)} ${j.text(r, "name")}  — ${j.text(r, "reference")}")?
         for side in ["left", "right"] {
@@ -41,7 +41,7 @@ pub fn show_map(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
                     if kind == "echo" { what = "echo ${printed(j, b, "delay_ms", "")} ms" }
                     else if j.truthy(b, "label") { what = j.text(b, "label") }
                     else {
-                        let t = presets.Json.new()
+                        let t = pyjson.Json.new()
                         let tone = record_of(mut t, p, j, b)?
                         what = capture_name(j, b, t, tone)?
                     }
@@ -56,7 +56,7 @@ pub fn show_map(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
 }
 
 /// One block's row of a preset's table.
-priv fn block_row(p: Places, j: presets.Json, b: u64, slot: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn block_row(p: Places, j: pyjson.Json, b: u64, slot: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let what = ""
     let file = j.text(b, "file")
     if j.text(b, "type") == "echo" {
@@ -64,7 +64,7 @@ priv fn block_row(p: Places, j: presets.Json, b: u64, slot: str) -> str needs { 
     } else if !file.is_empty() && !j.truthy(b, "tone_id") {
         what = "${if j.truthy(b, "label") { j.text(b, "label") } else { presets.stem_of(file_name(file)) }} — local file `$file`"
     } else {
-        let t = presets.Json.new()
+        let t = pyjson.Json.new()
         let tone = record_of(mut t, p, j, b)?
         what = "[${t.text(tone, "title")}](https://www.tone3000.com/tones/${printed(j, b, "tone_id", "")}) — ${capture_name(j, b, t, tone)?}"
         if !file.is_empty() { what.push(" (replaced by local file `$file`)") }
@@ -75,7 +75,7 @@ priv fn block_row(p: Places, j: presets.Json, b: u64, slot: str) -> str needs { 
 }
 
 /// The lines on a preset's effects: both scenes, then what's off until a switch turns it on.
-priv fn effects(mut j: presets.Json, fx: u64, mut out: Vec<str>) {
+priv fn effects(mut j: pyjson.Json, fx: u64, mut out: Vec<str>) {
     let both = presets.scenes(mut j, fx)
     out.push("")
     out.push("*Effects (rigd, `fx`; dB against the dry guitar):*")
@@ -110,7 +110,7 @@ priv fn anchor(name: str) -> str {
 
 /// docs: rigs/RIGS.md, every preset with its chain, capture links and sources.
 pub fn docs(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let rigs = resolved(mut j, p, rig_files(p)?, read_lines(p.csv())?)?
     let out: Vec<str> = DOCS_HEAD.split("\n")
     for r in rigs { out.push("| ${presets.pc_of(j, r)} | [${j.text(r, "name")}](#${anchor(j.text(r, "name"))}) | ${j.text(r, "reference")} |") }
@@ -156,10 +156,10 @@ pub fn docs(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
     say("wrote ${p.rigs}/RIGS.md (${rigs.len()} presets)")?
 }
 
-priv fn why(j: presets.Json, o: u64) -> str { if j.truthy(o, "note") { " — ${j.text(o, "note")}" } else { "" } }
+priv fn why(j: pyjson.Json, o: u64) -> str { if j.truthy(o, "note") { " — ${j.text(o, "note")}" } else { "" } }
 
 /// The banks with all four scenes.
-priv fn scene_banks(j: presets.Json, rigs: Vec<u64>, mut out: Vec<str>) {
+priv fn scene_banks(j: pyjson.Json, rigs: Vec<u64>, mut out: Vec<str>) {
     for bank in 0..100i64 {
         let of = Vec.filled<Option<u64>>(4, .None)
         let kinds: Vec<str> = ["heavy", "clean", "acoustic", "harmony"]

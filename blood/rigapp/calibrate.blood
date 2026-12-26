@@ -28,14 +28,14 @@ pub struct Listening {
     peak_hold: f64 = -120.0
     note: str = ""
     told_at: f64 = 0.0
-    untold: Option<pedal.Json> = .None
+    untold: Option<pyjson.Json> = .None
 }
 
 /// Whether the next block, at this level, should have its note read: one playing block in three.
 pub fn Listening.wants_note(l: Listening, now: Loudness) -> bool { now.rms > PLAYING_DB && (l.blocks + 1) % 3 == 0 }
 
 /// What a block of the take changes: the words for the screen, when it's time for them, and whether to stop.
-pub struct Heard { pub report: Option<pedal.Json>, pub enough: bool }
+pub struct Heard { pub report: Option<pyjson.Json>, pub enough: bool }
 
 /// Takes a block of `samples` samples, `elapsed` seconds in. `note` is what was read when `wants_note` asked.
 pub fn Listening.hear(mut l: Listening, level: Loudness, samples: u64, elapsed: f64, note: Option<str>) -> Heard {
@@ -43,14 +43,14 @@ pub fn Listening.hear(mut l: Listening, level: Loudness, samples: u64, elapsed: 
     l.peak_hold = std.f64.max(level.peak, l.peak_hold - 1.5)
     if level.rms > PLAYING_DB { l.played += samples.to_f64() / RATE }
     if note is .Some(n) { l.note = n.clone() }
-    let r = pedal.Json.Object([])
-    r.set("phase", pedal.Json.text("listening"))
-    r.set("played", pedal.Json.float(pedal.round1(l.played)))
-    r.set("target", pedal.Json.float(l.target))
-    r.set("elapsed", pedal.Json.float(pedal.round1(elapsed)))
-    r.set("level_db", pedal.Json.float(pedal.round1(level.rms)))
-    r.set("peak_db", pedal.Json.float(pedal.round1(l.peak_hold)))
-    r.set("note", pedal.Json.text(l.note))
+    let r = pyjson.Json.of_object()
+    r.put("phase", pyjson.Json.of_text("listening"))
+    r.put("played", pyjson.Json.of_float(pedal.round1(l.played)))
+    r.put("target", pyjson.Json.of_float(l.target))
+    r.put("elapsed", pyjson.Json.of_float(pedal.round1(elapsed)))
+    r.put("level_db", pyjson.Json.of_float(pedal.round1(level.rms)))
+    r.put("peak_db", pyjson.Json.of_float(pedal.round1(l.peak_hold)))
+    r.put("note", pyjson.Json.of_text(l.note))
     let enough = l.played >= l.target || elapsed >= l.longest
     if elapsed - l.told_at >= 0.1 || l.played >= l.target {
         l.told_at = elapsed
@@ -62,43 +62,43 @@ pub fn Listening.hear(mut l: Listening, level: Loudness, samples: u64, elapsed: 
 }
 
 /// The last block's words, when the take ended before they were due.
-pub fn Listening.last(l: Listening) -> Option<pedal.Json> { l.untold.clone() }
+pub fn Listening.last(l: Listening) -> Option<pyjson.Json> { l.untold.clone() }
 
 /// Why a measurement can't be used.
 pub struct Unusable { pub why: str }
 
 /// The guitar with a noise measurement as its gate.
-pub fn with_gate(guitar: pedal.Json, result: pedal.Json) -> pedal.Json fails { Unusable } {
+pub fn with_gate(guitar: pyjson.Json, result: pyjson.Json) -> pyjson.Json fails { Unusable } {
     if !result.at("ok").is_set() {
         let why = result.at("warning").as_text()
         fail Unusable { why: if why.is_empty() { "the measurement didn't work" } else { why } }
     }
-    let gate = pedal.Json.Object([])
-    for key in ["threshold_db", "floor_db", "at"] { gate.set(key, result.at(key)) }
+    let gate = pyjson.Json.of_object()
+    for key in ["threshold_db", "floor_db", "at"] { gate.put(key, result.at(key)) }
     let g = guitar.clone()
-    g.set("gate", move gate)
+    g.put("gate", gate)
     g
 }
 
 /// The guitar with a calibration in it. `tone` matches its tone too, when the take allowed that. A `name` makes a new
 /// guitar with these strings, whose id isn't one of `taken`.
-pub fn with_match(guitar: pedal.Json, result: pedal.Json, mode: str, name: str, taken: Vec<str>) -> pedal.Json {
+pub fn with_match(guitar: pyjson.Json, result: pyjson.Json, mode: str, name: str, taken: Vec<str>) -> pyjson.Json {
     let matches = result.at("matches")
-    let known = matches.has(mode)
+    let known = matches.holds(mode)
     let g = guitar.clone()
     if !name.is_empty() {
-        g = .Object([])
-        for m in guitar.members() { if m.key == "strings" || m.key == "tuning" || m.key == "scale" { g.set(m.key, m.value.clone()) } }
-        g.set("id", pedal.Json.text(pedal.new_id(name, taken)))
-        g.set("name", pedal.Json.text(name))
-        g.set("setting", pedal.Json.text(""))
-        g.set("notes", pedal.Json.text("Made in GuitarMood."))
+        g = pyjson.Json.of_object()
+        for m in guitar.members() { if m.key == "strings" || m.key == "tuning" || m.key == "scale" { g.put(m.key, m.value) } }
+        g.put("id", pyjson.Json.of_text(pedal.new_id(name, taken)))
+        g.put("name", pyjson.Json.of_text(name))
+        g.put("setting", pyjson.Json.of_text(""))
+        g.put("notes", pyjson.Json.of_text("Made in GuitarMood."))
     }
-    g.set("match", matches.at(if known && matches.at(mode).is_set() { mode } else { "level" }))
-    let c = pedal.Json.Object([])
-    for key in ["at", "level_db", "level_notes", "quality", "seconds", "attacks", "peak_dbfs", "warnings"] { c.set(key, result.at(key)) }
-    c.set("mode", pedal.Json.text(if known { mode } else { "level" }))
-    if result.at("tone").is_set() { c.set("tone", result.at("tone")) }
-    g.set("calibration", move c)
+    g.put("match", matches.at(if known && matches.at(mode).is_set() { mode } else { "level" }))
+    let c = pyjson.Json.of_object()
+    for key in ["at", "level_db", "level_notes", "quality", "seconds", "attacks", "peak_dbfs", "warnings"] { c.put(key, result.at(key)) }
+    c.put("mode", pyjson.Json.of_text(if known { mode } else { "level" }))
+    if result.at("tone").is_set() { c.put("tone", result.at("tone")) }
+    g.put("calibration", c)
     g
 }

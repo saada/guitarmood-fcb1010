@@ -20,7 +20,7 @@ pub fn object_in(message: str) -> Option<str> {
         }
     }
     for x in blocks {
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         if (try j.parse(x)).ok().is_some() { return .Some(x.clone()) }
     }
     .None
@@ -66,15 +66,15 @@ priv fn fenced(s: str) -> Vec<str> {
 }
 
 /// A number, or text that reads as one.
-priv fn float(j: presets.Json, at: u64) -> Option<f64> {
+priv fn float(j: pyjson.Json, at: u64) -> Option<f64> {
     if j.is_num(at) { return .Some(j.n(at).f()) }
     if !j.is_str(at) { return .None }
     (try std.num.parse_f64(j.cells[at].s.trim())).ok()
 }
 
-priv fn said(j: presets.Json, root: u64, key: str) -> str { if j.get(root, key) is .Some(x) { spoken(j, x) } else { "" } }
+priv fn said(j: pyjson.Json, root: u64, key: str) -> str { if j.get(root, key) is .Some(x) { spoken(j, x) } else { "" } }
 
-priv fn spoken(j: presets.Json, at: u64) -> str { if j.is_str(at) { j.cells[at].s.clone() } else { j.py(at) } }
+priv fn spoken(j: pyjson.Json, at: u64) -> str { if j.is_str(at) { j.cells[at].s.clone() } else { j.py(at) } }
 
 priv fn first_chars(s: str, limit: u64) -> str {
     let out = ""
@@ -90,7 +90,7 @@ priv fn first_chars(s: str, limit: u64) -> str {
 /// The proposal in the job's JSON, or none when it isn't a Section: numbers where numbers belong, and the first note
 /// before the end.
 pub fn proposal(text: str) -> Option<Proposal> {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let root = (try j.parse(text)).ok()?
     if !j.is_obj(root) { return .None }
     let first_note = float(j, j.get(root, "first_note")?)?
@@ -163,7 +163,7 @@ pub struct Start { id: str, folder: str, song: str, part: str, args: Vec<str> }
 pub struct Refused { why: str }
 
 /// "3:05.2".
-priv fn clock(seconds: f64) -> str {
+pub fn clock(seconds: f64) -> str {
     let minutes = (seconds / 60.0).floor()
     let rest = applogic.num.one_decimal(seconds - minutes * 60.0, false)
     "${minutes.to_i64()}:${if rest.len() < 4 { "0" } else { "" }}$rest"
@@ -241,14 +241,14 @@ priv fn orders(s: Song, asked: str, folder: str, p: Places) -> str {
 
 /// job.json for a job just started.
 pub fn job_json(s: Start, model: str, created: f64, pid: u64) -> str {
-    let j = pedal.Json.Object([])
-    j.set("id", pedal.Json.text(s.id))
-    j.set("song", pedal.Json.text(s.song))
-    j.set("part", pedal.Json.text(s.part))
-    j.set("created", pedal.Json.float(created))
-    j.set("pid", .Number("$pid"))
-    j.set("model", pedal.Json.text(model))
-    j.dumps(1)
+    let j = pyjson.Json.of_object()
+    j.put("id", pyjson.Json.of_text(s.id))
+    j.put("song", pyjson.Json.of_text(s.song))
+    j.put("part", pyjson.Json.of_text(s.part))
+    j.put("created", pyjson.Json.of_float(created))
+    j.put("pid", pyjson.Json.of_digits("$pid"))
+    j.put("model", pyjson.Json.of_text(model))
+    j.to_text(1)
 }
 
 /// What a job's folder has. `alive` says whether its process still runs: see still_runs.
@@ -258,7 +258,7 @@ pub struct Folder { job: str, result: Option<str> = .None, events: Option<str> =
 /// The proposal: result.json's, or the one in the job's last message when it couldn't write the file.
 pub fn proposed(f: Folder) -> Option<Proposal> {
     if f.result is .Some(text) {
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         if (try j.parse(text)).ok().is_some() { return proposal(text) }
     }
     proposal(object_in(last_message(f.events ?? ""))?)
@@ -269,7 +269,7 @@ priv fn last_message(events: str) -> str {
     let last = ""
     for line in events.split("\n") {
         if !line.replace(" ", "").contains("\"type\":\"result\"") { continue }
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let .Some(root) = (try j.parse(line)).ok() else { return "" }
         last = j.text(root, "result")
     }
@@ -282,7 +282,7 @@ pub struct Status { id: str, song: str, part: str, state: str, result: Option<Pr
 
 /// None when job.json doesn't read.
 pub fn status(f: Folder, now: f64) -> Option<Status> {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let root = (try j.parse(f.job)).ok()?
     let result = proposed(f)
     let state = job_state(f.alive, result.is_some(), j.truthy(root, "cancelled"))
@@ -301,7 +301,7 @@ pub struct Listed { id: str, job: str }
 pub fn latest(jobs: Vec<Listed>, song: str) -> Option<str> {
     let best: Option<str> = .None
     for x in jobs {
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let .Some(root) = (try j.parse(x.job)).ok() else { continue }
         if j.text(root, "song") == song && (best.is_none() || x.id.cmp(best ?? "") is .Greater) { best = .Some(x.id.clone()) }
     }
@@ -320,8 +320,8 @@ pub fn still_runs(stat: Option<str>) -> bool {
 pub struct Cancel { stop: Option<i64> = .None, job: str }
 
 pub fn cancel(f: Folder) -> Option<Cancel> {
-    let j = (try pedal.Json.parse(f.job)).ok()?
+    let j = (try pyjson.Json.read(f.job)).ok()?
     let stop: Option<i64> = if f.alive && j.at("pid").is_set() { .Some(j.at("pid").as_f64().to_i64()) } else { .None }
-    j.set("cancelled", .Bool(true))
-    .Some(Cancel { stop, job: j.dumps(1) })
+    j.put("cancelled", pyjson.Json.of_bool(true))
+    .Some(Cancel { stop, job: j.to_text(1) })
 }

@@ -39,7 +39,8 @@ table=$(
     echo "| State | Files | Lines |"
     echo "|---|---|---|"
     for s in "not started" "partly ported" "partly proven" "partly wired in" ported proven "wired in" deleted; do [ -n "${count[$s]:-}" ] && echo "| $s | ${count[$s]} | ${total[$s]} |"; done
-    mapfile -t qml < <(git ls-files 'guitarmood/src/*.qml')
+    qml=()
+    while read -r f; do [ -n "${known[$f]:-}" ] || qml+=("$f"); done < <(git ls-files 'guitarmood/src/*.qml')
     echo "| QML, not started | ${#qml[@]} | $(lines "${qml[@]}") |"
     echo
     echo "| File | Lines | State | In \`blood/\` | Missing |"
