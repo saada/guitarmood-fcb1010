@@ -165,6 +165,24 @@ pub fn beside(argv: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails
     std.sys.spawn_io(bound(argv, "INT", false), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
 }
 
+/// As `beside`, and what it says on stderr can be read once it has ended.
+pub fn heard(argv: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(bound(argv, "INT", false), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true })?
+}
+
+/// Ends one of `heard`'s, which gets `limit_ns` to finish its files. -> its exit code, none when it was killed, and its last words.
+pub fn told(move child: std.sys.IoChild, limit_ns: u64) -> (Option<i64>, str) needs { std.sys.Process } {
+    if (child.try_wait() ?? .None) is .None {
+        let _ = signal(child.pid().to_u64(), SIGINT)
+        if (child.wait_within(limit_ns) ?? .None) is .None {
+            child.abort()
+            return (.None, "")
+        }
+    }
+    let end = child.close() catch { std.sys.IoError { .. } => return (.None, "") }
+    (if end.status is .Code(c) { .Some(c.to_i64()) } else { .None }, if end.stderr.trim().is_empty() { "" } else { filming.py.last_line(end.stderr.trim()) })
+}
+
 /// SIGINT lets ffmpeg close its file; after 3 s it's killed. Whether it ended by itself.
 pub fn end(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
     if (child.try_wait() ?? .None) is .None {

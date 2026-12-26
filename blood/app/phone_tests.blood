@@ -186,7 +186,7 @@ test "Record and Discard on the phone: one Take in Film's own program, kept or t
     assert by_phone(mut s, 1, "record", "").contains("stop it there first")
     s.rooms.filming.running = false
     s.rooms.filming.rig = false
-    assert by_phone(mut s, 1, "record", "").contains("by itself yet")
+    assert by_phone(mut s, 1, "record", "").contains("its own program is missing")
 }
 
 test "Record starts, ends and throws away with the words Film's program reads" {
