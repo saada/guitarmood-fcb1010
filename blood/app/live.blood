@@ -1,0 +1,217 @@
+/// The live screens: what each one gets and gives. A screen is one file here (`tuner.blood` is the example, docs/blood-screens.md
+/// "A live screen" says how), and the lists below are all there is to it elsewhere.
+///
+/// A screen's file has a struct with four functions:
+///   hear(mut x, h: Heard, here: Here) -> Vec<Act>   what happened: it's on the screen, a file came, a program said a line
+///   on(mut x, move m: ITS OWN MESSAGE, here: Here) -> Vec<Act>   the owner's hand
+///   draw(x, t: drawing.Theme, mut v: ui.View<ITS OWN MESSAGE>)
+///   missing(x) -> str   why it can't be drawn, in plain words, or ""
+/// None of them touches a file, a program or a clock.
+namespace app
+
+/// What a screen wants done. `key` is the screen's own word: the answer comes back with it, and no other screen sees it.
+pub enum Act {
+    /// -> Text
+    Read { key: str, path: str }
+    /// The old file stands until the new one is whole. -> Saved
+    Write { key: str, path: str, text: str }
+    /// -> Saved
+    Remove { key: str, path: str }
+    /// A program that ends by itself: a Line for each it prints, then Ended. A `limit_ms` of 0 is no limit.
+    Run { key: str, argv: Vec<str>, folder: str, limit_ms: u64 }
+    /// One question to a local socket, and all it answers until it closes. -> Text
+    Question { key: str, socket: str, text: str, limit_ms: u64 }
+    /// A program that stays: Started, a Line for each it prints (or Bytes with `how.raw`), then Ended. Use a new key for each start.
+    Keep { key: str, argv: Vec<str>, how: runner.How }
+    /// A local socket that stays open: `first` is sent at once, then as Keep.
+    Wire { key: str, socket: str, first: str }
+    /// To the stdin of a Keep, or into a Wire.
+    Tell { key: str, text: str }
+    /// Ends a Keep or a Wire. -> Ended
+    End { key: str }
+    /// Heavy work stands still while the rig plays.
+    Pause { key: str, on: bool }
+    /// -> Fired
+    After { key: str, ms: u64 }
+    Forget { key: str }
+    /// A line for the router (router/README.md, "Commands").
+    Router(str)
+    /// Somewhere else, as the shell's keys and buttons do it.
+    Go(shell.nav.Msg)
+    /// Words over the page for four seconds.
+    Say(str)
+    /// For what only the Python GuitarMood does so far: says so.
+    NotYet(str)
+}
+
+/// What a screen hears.
+pub enum Heard {
+    /// It comes on the screen, or leaves it. Start listening and reading at the first, stop at the second.
+    Shown(bool)
+    /// `dt` seconds later. Only while it's on the screen and `moving`.
+    Tick(f64)
+    /// `error` is "" when it went well.
+    Text { key: str, text: str, error: str }
+    Saved { key: str, error: str }
+    Line { key: str, text: str }
+    Bytes { key: str, bytes: Vec<u8> }
+    Started { key: str }
+    /// `code` is -1 when it was killed or never started. `err` is the end of what it said on stderr.
+    Ended { key: str, code: i64, err: str }
+    Fired { key: str }
+    /// A line of the router's news. Every screen hears these, shown or not.
+    Router(str)
+}
+
+/// What every screen may look at.
+pub struct Here {
+    pub home: str = ""
+    /// Where GuitarMood keeps its files.
+    pub config: str = ""
+    /// The repo, and the Python that runs its scripts.
+    pub repo: str = ""
+    pub python: str = "python3"
+    /// This program, to run a part of it beside the window.
+    pub me: str = "guitarmood"
+    /// rigd's state.json.
+    pub state: str = ""
+    /// The rig is ours to use. Without it nothing may reach the rig.
+    pub rig: bool = false
+    /// Seconds that never go back, and the time of day in ns since 1970.
+    pub now: f64 = 0.0
+    pub wall_ns: i64 = 0
+    /// The board, and what the pedal did to it.
+    pub desk: Option<Desk> = .None
+}
+
+// ---- the lists. A new screen is a line in each
+
+@derive(Eq, Copy)
+pub enum Room { Tuner, Gig, Games, Gear, Studio, Notes, Filming, Takes, Songs, Cameras }
+
+const ROOMS: [(Room, str); 10] = [(.Tuner, "tuner"), (.Gig, "gig"), (.Games, "games"), (.Gear, "gear"), (.Studio, "studio"), (.Notes, "notes"), (.Filming, "filming"), (.Takes, "takes"), (.Songs, "songs"), (.Cameras, "cameras")]
+
+/// The screen for a place of the shell's.
+fn room_at(place: str) -> Option<Room> {
+    .Some(match place {
+        "gig" => .Gig, "games" => .Games, "tone" => .Gear, "studio" => .Studio, "notes" => .Notes, "film" => .Filming, "takes" => .Takes, "pipeline" => .Songs, "cameras" => .Cameras,
+        _ => return .None,
+    })
+}
+
+pub struct Rooms {
+    pub tuner: TunerRoom = TunerRoom {}
+    pub gig: GigRoom = GigRoom {}
+    pub games: GamesRoom = GamesRoom {}
+    pub gear: GearRoom = GearRoom {}
+    pub studio: StudioRoom = StudioRoom {}
+    pub notes: NotesRoom = NotesRoom {}
+    pub filming: FilmingRoom = FilmingRoom {}
+    pub takes: TakesRoom = TakesRoom {}
+    pub songs: SongsRoom = SongsRoom {}
+    pub cameras: CamerasRoom = CamerasRoom {}
+}
+
+pub enum RoomMsg {
+    Tuner { m: screens.pages.Ask }
+    Gig { m: screens.play.GigMsg }
+    Games { m: screens.play.GamesMsg }
+    Gear { m: screens.play.GearMsg }
+    Studio { m: screens.songs.StudioMsg }
+    Notes { m: screens.songs.NotesMsg }
+    Filming { m: screens.film.FilmingMsg }
+    Takes { m: screens.film.TakesMsg }
+    Songs { m: screens.film.SongsMsg }
+    Cameras { m: filming.cameras.Msg }
+}
+
+fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
+    match room {
+        .Tuner => r.tuner.hear(h, here),
+        .Gig => r.gig.hear(h, here),
+        .Games => r.games.hear(h, here),
+        .Gear => r.gear.hear(h, here),
+        .Studio => r.studio.hear(h, here),
+        .Notes => r.notes.hear(h, here),
+        .Filming => r.filming.hear(h, here),
+        .Takes => r.takes.hear(h, here),
+        .Songs => r.songs.hear(h, here),
+        .Cameras => r.cameras.hear(h, here),
+    }
+}
+
+fn Rooms.on(mut r: Rooms, move m: RoomMsg, here: Here) -> (Room, Vec<Act>) {
+    match move m {
+        .Tuner { m } => (Room.Tuner, r.tuner.on(move m, here)),
+        .Gig { m } => (Room.Gig, r.gig.on(move m, here)),
+        .Games { m } => (Room.Games, r.games.on(move m, here)),
+        .Gear { m } => (Room.Gear, r.gear.on(move m, here)),
+        .Studio { m } => (Room.Studio, r.studio.on(move m, here)),
+        .Notes { m } => (Room.Notes, r.notes.on(move m, here)),
+        .Filming { m } => (Room.Filming, r.filming.on(move m, here)),
+        .Takes { m } => (Room.Takes, r.takes.on(move m, here)),
+        .Songs { m } => (Room.Songs, r.songs.on(move m, here)),
+        .Cameras { m } => (Room.Cameras, r.cameras.on(move m, here)),
+    }
+}
+
+fn Rooms.missing(r: Rooms, room: Room) -> str {
+    match room {
+        .Tuner => r.tuner.missing(),
+        .Gig => r.gig.missing(),
+        .Games => r.games.missing(),
+        .Gear => r.gear.missing(),
+        .Studio => r.studio.missing(),
+        .Notes => r.notes.missing(),
+        .Filming => r.filming.missing(),
+        .Takes => r.takes.missing(),
+        .Songs => r.songs.missing(),
+        .Cameras => r.cameras.missing(),
+    }
+}
+
+fn Rooms.draw(r: Rooms, room: Room, t: drawing.Theme, mut v: ui.View<RoomMsg>) {
+    match room {
+        .Tuner => v.scope("tuner", |move m: screens.pages.Ask| -> RoomMsg { .Tuner { m: move m } }) { mut v => r.tuner.draw(t, mut v) },
+        .Gig => v.scope("gig", |move m: screens.play.GigMsg| -> RoomMsg { .Gig { m: move m } }) { mut v => r.gig.draw(t, mut v) },
+        .Games => v.scope("games", |move m: screens.play.GamesMsg| -> RoomMsg { .Games { m: move m } }) { mut v => r.games.draw(t, mut v) },
+        .Gear => v.scope("gear", |move m: screens.play.GearMsg| -> RoomMsg { .Gear { m: move m } }) { mut v => r.gear.draw(t, mut v) },
+        .Studio => v.scope("studio", |move m: screens.songs.StudioMsg| -> RoomMsg { .Studio { m: move m } }) { mut v => r.studio.draw(t, mut v) },
+        .Notes => v.scope("notes", |move m: screens.songs.NotesMsg| -> RoomMsg { .Notes { m: move m } }) { mut v => r.notes.draw(t, mut v) },
+        .Filming => v.scope("filming", |move m: screens.film.FilmingMsg| -> RoomMsg { .Filming { m: move m } }) { mut v => r.filming.draw(t, mut v) },
+        .Takes => v.scope("takes", |move m: screens.film.TakesMsg| -> RoomMsg { .Takes { m: move m } }) { mut v => r.takes.draw(t, mut v) },
+        .Songs => v.scope("songs", |move m: screens.film.SongsMsg| -> RoomMsg { .Songs { m: move m } }) { mut v => r.songs.draw(t, mut v) },
+        .Cameras => v.scope("cameras", |move m: filming.cameras.Msg| -> RoomMsg { .Cameras { m: move m } }) { mut v => r.cameras.draw(t, mut v) },
+    }
+}
+
+/// The screens that move by themselves: these get a Tick for each picture while they're shown.
+fn Rooms.moving(r: Rooms, room: Room) -> bool {
+    match room {
+        .Tuner => r.tuner.moving(),
+        _ => false,
+    }
+}
+
+/// Made-up content, in the screens that have some. Nothing in it is anyone's.
+fn Rooms.made_up(mut r: Rooms) {
+    r.gig.page = .Some(screens.play.made_gig())
+    r.games.page = .Some(screens.play.made_games(.Hunt))
+    r.gear.page = .Some(screens.play.made_gear())
+    r.studio.page = .Some(screens.songs.made_studio(0))
+    r.notes.page = .Some(screens.songs.made_notes(true))
+    r.filming.page = .Some(screens.film.made_filming("ready"))
+    r.takes.page = .Some(screens.film.made_takes(""))
+    r.songs.page = .Some(screens.film.made_songs(""))
+    r.cameras.page = .Some(screens.film.made_cameras(""))
+}
+
+fn room_name(r: Room) -> str {
+    for x in ROOMS { if x.0 == r { return x.1.clone() } }
+    ""
+}
+
+fn room_named(name: str) -> Option<Room> {
+    for x in ROOMS { if x.1 == name { return .Some(x.0) } }
+    .None
+}

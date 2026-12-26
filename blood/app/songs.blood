@@ -1,0 +1,28 @@
+/// SONGS: where each song is on its way to a Short.
+namespace app
+
+pub struct SongsRoom { pub page: Option<screens.film.Songs> = .None }
+
+pub fn SongsRoom.hear(mut _r: SongsRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn SongsRoom.on(mut r: SongsRoom, move m: screens.film.SongsMsg, _here: Here) -> Vec<Act> {
+    if m is .Do(.SetOpen { open: false }) { return [.Go(.Back)] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        let does = x.on(m)
+        r.page = .Some(move x)
+        for d in does {
+            match d {
+                _ => { out = [.NotYet("That song's next step")] }
+            }
+        }
+    }
+    out
+}
+
+pub fn SongsRoom.draw(r: SongsRoom, t: drawing.Theme, mut v: ui.View<screens.film.SongsMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn SongsRoom.missing(r: SongsRoom) -> str { if r.page.is_some() { "" } else { "Songs isn't connected to yours in Blood yet" } }

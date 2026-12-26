@@ -79,6 +79,27 @@ Set `since` to the seconds since the last press while it's under half a second, 
 `covers` are the loaded pictures by the snapshot's paths, and `record` is `applogic.rig.Rig.record`. `made_up.blood` shows how each state
 is built. Give `HoldBefore` and the time to a `Hold`: it answers with `Before` or `Now`.
 
+## A live screen
+A drawn screen comes alive in one file of its own, `blood/app/NAME.blood`. **`tuner.blood` is the example**: read it first, then the contract
+at the top of `live.blood`. Gig, the mini games, gear, Studio, Notes, Filming, Takes, Songs and Cameras have their files and their lines in the
+lists already, and today only say "isn't connected in Blood yet". So wiring one touches only its own file.
+
+| Its struct has | |
+|---|---|
+| `hear(mut r, h: Heard, here) -> Vec<Act>` | What happened. `Shown(true)`: start reading and listening. `Shown(false)`: stop. Then its answers, a `Tick` while it moves, and every line of the router's news |
+| `on(mut r, move m, here) -> Vec<Act>` | The owner's hand: hand `m` to the ported state, and turn each of its `Do`s into an `Act` |
+| `draw(r, t, mut v)` | The drawing in `screens` |
+| `missing(r) -> str` | Why it can't be drawn yet, in the owner's words, or "" |
+
+- **Nothing here touches a file, a program or a clock.** Ask with an `Act`: `Read`, `Write`, `Run` (ends by itself), `Keep` (stays), `Wire` (a
+  socket that stays), `Tell`, `End`, `After`, `Router`, `Go`, `Say`. The answer is a `Heard` with the `key` you gave. Keys are your own: no other
+  screen sees them. Give each new `Keep` and `Wire` a new key, so the end of the last one isn't taken for this one's.
+- **`here`** has the paths, the time, the board (`here.desk`) and `here.rig`. While `here.rig` is false nothing may reach the rig, a camera or the network.
+- **Made-up content** (`guitarmood window made-up=1`) goes in `Rooms.made_up`; the real one comes with `Shown(true)`.
+- **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
+- **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
+  `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
+
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:
 - **Tab:** call `kit.tab(mut w, back)` before giving `ui` a Tab. When it returns an id, draw a frame and send `.Focus { id }` instead.

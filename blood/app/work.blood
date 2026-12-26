@@ -21,6 +21,8 @@ pub enum Work {
     After { id: u64, ms: u64 }
     /// Forgets the timers with this id.
     Forget { id: u64 }
+    /// For the runner beside the window (window.blood). A loop without one drops it.
+    Runner { ask: runner.Ask }
     /// Ends the loop. Files already asked for are still done; processes are killed.
     Quit { code: u8 }
 }
@@ -214,6 +216,7 @@ pub fn Lanes.ask(mut l: Lanes, w: Work, files: std.sync.Channel<Work>, beside: s
         .Run { .. } | .Ask { .. } => { let _ = beside.send(w.clone()) }
         .After { id, ms } => l.timers.push(Timer { id, at: std.sys.Clock.now() + ms * 1_000_000 }),
         .Forget { id } => l.timers.retain { t => t.id != id },
+        .Runner { .. } => {}
         .Quit { code } => { l.quit = .Some(code) }
     }
 }

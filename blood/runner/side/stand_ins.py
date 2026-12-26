@@ -105,6 +105,33 @@ def pgrep(_args):
     sys.exit(0 if p else 1)
 
 
+def ears():
+    """rigd's ears for a tuner: an A string, 5 cents flat, every 1024 samples."""
+    import socket
+    import threading
+    path = DIR / "ears.sock"
+    path.unlink(missing_ok=True)
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(path))
+    s.listen()
+
+    def one(c):
+        try:
+            if c.makefile().readline() == "tuner\n":
+                note("a tuner listens")
+                while True:
+                    c.sendall(b'{"hz": 109.6827, "db": -20.0}\n')
+                    time.sleep(1024 / 48000)
+        except OSError:
+            note("the tuner left")
+
+    def serve():
+        while True:
+            threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return str(path)
+
+
 def rigd():
     from alsa_midi import EventType, PortCaps, SequencerClient
     if fault("rigd-fails"):
@@ -123,7 +150,7 @@ def rigd():
     port = client.create_port("FCB", PortCaps.WRITE | PortCaps.SUBS_WRITE)
     time.sleep(0.3)
     if not fault("half"):  # up as a process, and never ready
-        (DIR / "state.json").write_text(json.dumps({"pid": os.getpid(), "plugins": {"Tuner Mute": False}}))
+        (DIR / "state.json").write_text(json.dumps({"pid": os.getpid(), "plugins": {"Tuner Mute": False}, "ears": ears()}))
     while going:
         if plugin.poll() is not None:  # rigd starts a plugin's process again
             note("tone3000 again")

@@ -11,16 +11,8 @@ pub enum Msg {
     Page { ask: screens.pages.Ask }
     Start { msg: screens.pages.StartMsg }
     Progress { msg: screens.pages.ProgressMsg }
-    Gig { msg: screens.play.GigMsg }
-    Games { msg: screens.play.GamesMsg }
-    Gear { msg: screens.play.GearMsg }
-    Studio { msg: screens.songs.StudioMsg }
-    Notes { msg: screens.songs.NotesMsg }
-    // the filming screens. Nothing they ask for leaves this program yet: no camera, no recording, no upload
-    Filming { msg: screens.film.FilmingMsg }
-    Takes { msg: screens.film.TakesMsg }
-    Songs { msg: screens.film.SongsMsg }
-    Cameras { msg: filming.cameras.Msg }
+    /// A live screen's own message (live.blood).
+    Room { msg: RoomMsg }
     /// A mode's button in the bar: that mode, with nothing over it.
     Mode { mode: str }
     /// The window's close button.
@@ -29,6 +21,9 @@ pub enum Msg {
 
 /// The board and what the pedal did to it, kept by `applogic.rig` as the router's lines come in.
 pub struct Desk { board: applogic.rig.Board, rig: applogic.rig.Rig, rigs: pyjson.Json, roots: Vec<u64>, guitar: pedal.Guitar, peek: Option<u64> = .None }
+
+/// An answer that a live screen waits for.
+struct Owed { id: u64, room: Room, key: str, timer: bool }
 
 pub struct Screen {
     /// The look. This is the one place that says it: every color, and which highway is drawn, follow from it.
@@ -47,20 +42,15 @@ pub struct Screen {
     pub song: str = ""
     pub highway: Option<screens.highway.State> = .None
     pub song_error: str = ""
-    pub desk: Option<Desk> = .None
     pub board: Option<screens.pages.Board> = .None
     pub start: screens.pages.Start = screens.pages.Start { data: onboarding.Shown {} }
     pub doctor: Option<screens.pages.Doctor> = .None
     pub progress: Option<screens.pages.Progress> = .None
-    pub gig: Option<screens.play.Gig> = .None
-    pub games: Option<screens.play.Games> = .None
-    pub gear: Option<screens.play.Gear> = .None
-    pub studio: Option<screens.songs.Studio> = .None
-    pub notes: Option<screens.songs.Notes> = .None
-    pub filming: Option<screens.film.Filming> = .None
-    pub takes: Option<screens.film.Takes> = .None
-    pub songs: Option<screens.film.Songs> = .None
-    pub cameras: Option<filming.cameras.State> = .None
+    /// The live screens, which of them is on the window, and what they may look at.
+    pub rooms: Rooms = Rooms {}
+    room: Option<Room> = .None
+    pub here: Here = Here {}
+    owed: Vec<Owed> = []
     /// What the rig says of itself.
     pub engine: str = ""
     pub detail: str = ""
@@ -143,11 +133,25 @@ priv fn read_song(text: str, w: f64, h: f64) -> screens.highway.State fails { st
 }
 
 priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
+    if a is .Line { id, text } {
+        let x = s.owes(id) ?? return []
+        return s.tell(x.0, .Line { key: x.1.clone(), text: text.clone() })
+    }
     let of: u64 = match a {
         .Text { id, .. } | .Saved { id, .. } | .History { id, .. } | .Setup { id, .. } | .Ended { id, .. } | .Fired { id } => id,
         _ => return [],
     }
     s.waits.retain { w => w != of }
+    if s.owes(of) is .Some(x) {
+        s.owed.retain { w => w.id != of }
+        let key = x.1.clone()
+        return s.tell(x.0, match a {
+            .Text { text, error, .. } => .Text { key, text: text.clone(), error: error.clone() },
+            .Saved { error, .. } => .Saved { key, error: error.clone() },
+            .Ended { code, err, error, .. } => .Ended { key, code, err: if error != "" { error.clone() } else { err.clone() } },
+            _ => .Fired { key },
+        })
+    }
     match a {
         .History { panel, effects, error, .. } => {
             s.history = panel.clone()
@@ -187,11 +191,103 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
     }
 }
 
+// ---- the live screens
+
+/// A live screen hears `h`, and what it asks for is on its way.
+fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
+    let acts = s.rooms.hear(room, h, s.here)
+    s.act(room, acts)
+}
+
+/// Who waits for the answer with this id, and by what word.
+priv fn Screen.owes(s: Screen, id: u64) -> Option<(Room, str)> {
+    for x in s.owed { if x.id == id { return .Some((x.room, x.key.clone())) } }
+    .None
+}
+
+priv fn Screen.owe(mut s: Screen, room: Room, key: str, timer: bool) -> u64 {
+    let id = s.id()
+    if timer { s.waits.retain { w => w != id } }
+    s.owed.push(Owed { id, room, key: key.clone(), timer })
+    id
+}
+
+priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
+    let out: Vec<Work> = []
+    let name = room_name(room)
+    for a in acts {
+        match a {
+            .Read { key, path } => out.push(.Read { id: s.owe(room, key, false), path: path.clone() }),
+            .Write { key, path, text } => out.push(.Write { id: s.owe(room, key, false), path: path.clone(), text: text.clone() }),
+            .Remove { key, path } => out.push(.Remove { id: s.owe(room, key, false), path: path.clone() }),
+            .Run { key, argv, folder, limit_ms } => out.push(.Run { id: s.owe(room, key, false), program: argv[0].clone(), args: argv.slice(1, argv.len()), folder: folder.clone(), limit_ms }),
+            .Question { key, socket, text, limit_ms } => out.push(.Ask { id: s.owe(room, key, false), socket: socket.clone(), text: text.clone(), limit_ms }),
+            .Keep { key, argv, how } => out.push(.Runner { ask: .KeepAs { id: "$name/$key", argv: argv.clone(), how: how.clone() } }),
+            .Wire { key, socket, first } => {
+                out.push(.Runner { ask: .Keep { id: "$name/$key", argv: [s.here.me.clone(), "wire", socket.clone()] } })
+                out.push(.Runner { ask: .Tell { id: "$name/$key", text: first.clone() } })
+            }
+            .Tell { key, text } => out.push(.Runner { ask: .Tell { id: "$name/$key", text: text.clone() } }),
+            .End { key } => out.push(.Runner { ask: .End { id: "$name/$key" } }),
+            .Pause { key, on } => out.push(.Runner { ask: .Pause { id: "$name/$key", on } }),
+            .After { key, ms } => out.push(.After { id: s.owe(room, key, true), ms }),
+            .Forget { key } => {
+                for x in s.owed { if x.timer && x.room == room && x.key == key { out.push(.Forget { id: x.id }) } }
+                s.owed.retain { x => !(x.timer && x.room == room && x.key == key) }
+            }
+            .Router(line) => out.push(.Runner { ask: .Router(line.clone()) }),
+            .Go(msg) => for w in turn(mut s, .Nav { msg: msg.clone() }) { out.push(w.clone()) },
+            .Say(words) => out.push(s.say(words)),
+            .NotYet(what) => out.push(s.not_yet(what)),
+        }
+    }
+    out
+}
+
+/// News of a program or socket that a live screen keeps: `id` is "screen/key".
+fn Screen.kept(mut s: Screen, id: str, make: (str) -> Heard) -> Vec<Work> {
+    let cut = id.split_once("/") ?? return []
+    let room = room_named(cut.before) ?? return []
+    let out = s.tell(room, make(cut.after.clone()))
+    for w in s.settle() { out.push(w.clone()) }
+    out
+}
+
+/// The live screen on the window now, if any.
+priv fn Screen.room_now(s: Screen) -> Option<Room> {
+    if s.nav.doctor || s.nav.shows(.History) || sheet(s) != "" { return .None }
+    if s.here.desk is .Some(d) && d.rig.tuning { return .Some(.Tuner) }
+    let page = s.nav.page()
+    room_at(if page == "" { s.nav.mode } else { page })
+}
+
+/// Tells the live screens who came and who left.
+priv fn Screen.settle(mut s: Screen) -> Vec<Work> {
+    let out: Vec<Work> = []
+    for _ in 0..4u64 {
+        let now = s.room_now()
+        if now == s.room { break }
+        let was = s.room
+        s.room = now
+        if was is .Some(r) { for w in s.tell(r, .Shown(false)) { out.push(w.clone()) } }
+        if now is .Some(r) { for w in s.tell(r, .Shown(true)) { out.push(w.clone()) } }
+    }
+    out
+}
+
+/// `dt` seconds later, for a live screen that moves. False when there is none.
+pub fn Screen.tick(mut s: Screen, dt: f64, mut out: Vec<Work>) -> bool {
+    let .Some(r) = s.room else { return false }
+    if !s.rooms.moving(r) { return false }
+    for w in s.tell(r, .Tick(dt)) { out.push(w.clone()) }
+    true
+}
+
 // ---- the board
 
 /// The snapshot again, after the pedal or the setlist moved.
 fn Screen.look(mut s: Screen) {
-    let held = std.mem.replace(mut s.desk, .None)
+    let held = std.mem.replace(mut s.here.desk, .None)
     if move held is .Some(d) {
         let on_desk = applogic.rig.Desk { guitar: d.guitar.clone(), on_screen: true }
         try {
@@ -201,7 +297,7 @@ fn Screen.look(mut s: Screen) {
             if d.peek is .Some(b) && rigapp.peek.peek(d.rig, b, d.board, mut d.rigs, d.roots, on_desk)? is .Some(other) { snap = other.clone() }
             s.board = .Some(screens.pages.Board { snap: move snap })
         } catch { pedal.BadBands { .. } => {} }
-        s.desk = .Some(move d)
+        s.here.desk = .Some(move d)
     }
 }
 
@@ -209,7 +305,7 @@ fn Screen.look(mut s: Screen) {
 pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
     if !line.starts_with("event ") { return [] }
     let cut = line[6..].split_once("|") ?? return []
-    let held = std.mem.replace(mut s.desk, .None)
+    let held = std.mem.replace(mut s.here.desk, .None)
     let mode: Option<str> = .None
     if move held is .Some(d) {
         let was = d.rig.pedal_bank
@@ -226,15 +322,18 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
             if w[0] == "cc" && n.len() == 3 { let _ = d.rig.feed(d.board, .Control { ch: n[0], cc: n[1], value: n[2] }) }
         }
         if d.rig.pedal_bank != was { mode = .Some(d.rig.mode(applogic.rig.Desk { guitar: d.guitar.clone() }).name()) }
-        s.desk = .Some(move d)
+        s.here.desk = .Some(move d)
     }
     s.look()
+    let more: Vec<Work> = []
+    for r in ROOMS { for w in s.tell(r.0, .Router(line.clone())) { more.push(w.clone()) } }
     if mode is .Some(m) {
         let f = s.nav.facts.clone()
         f.pedal = m.clone()
-        return on(mut s, .Nav { msg: .Facts { facts: f } })
+        for w in turn(mut s, .Nav { msg: .Facts { facts: f } }) { more.push(w.clone()) }
     }
-    []
+    for w in s.settle() { more.push(w.clone()) }
+    more
 }
 
 // ---- what comes in
@@ -244,23 +343,16 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         .Undo => return s.undo(.UndoLast),
         .Redo => return s.undo(.RedoLast),
         .LoadBank { bank } => {
-            let held = std.mem.replace(mut s.desk, .None)
+            let held = std.mem.replace(mut s.here.desk, .None)
             if move held is .Some(x) {
                 x.peek = .Some(bank.to_u64())
-                s.desk = .Some(move x)
+                s.here.desk = .Some(move x)
             }
             s.look()
             return []
         }
-        .GigShown { on } => {
-            let held = std.mem.replace(mut s.gig, .None)
-            if move held is .Some(g) {
-                let _ = g.update(.Do(.Shown(on)))
-                s.gig = .Some(move g)
-            }
-            return []
-        }
-        .FilmSection if s.filming is .Some(_) => return [],
+        .GigShown { .. } => return [],
+        .FilmSection if s.rooms.filming.missing() == "" => return [],
         .RefreshPipeline | .FocusSearch | .RecapCancel | .FilmClose => return [],
         _ => {}
     }
@@ -279,8 +371,8 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
 
 priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
     match a {
-        .Close => on(mut s, .Nav { msg: .Back }),
-        .Open { panel } => on(mut s, .Nav { msg: .Open { name: panel.clone() } }),
+        .Close => turn(mut s, .Nav { msg: .Back }),
+        .Open { panel } => turn(mut s, .Nav { msg: .Open { name: panel.clone() } }),
         .Undo { id } => s.undo(.Undo { id: id.clone() }),
         .UndoLast => s.undo(.UndoLast),
         .RedoLast => s.undo(.RedoLast),
@@ -292,10 +384,18 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Press { .. } | .Job { .. } => [s.not_yet("Pressing a switch on the screen")],
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
         .NewSong { .. } => [s.not_yet("Vibe")],
+        _ => [s.not_yet("That")],
     }
 }
 
+/// What happened, and then: does another live screen show now?
 pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
+    let out = turn(mut s, move m)
+    for w in s.settle() { out.push(w.clone()) }
+    out
+}
+
+priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
     let out: Vec<Work> = []
     match move m {
         .Nav { msg } => {
@@ -309,7 +409,7 @@ pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
             s.nav.doctor = false
             for i in 1..7u64 { s.nav.sheets[i] = false }
             if !s.nav.facts.listening { s.nav.sheets[0] = false }
-            return on(mut s, .Nav { msg: .PickMode { mode: mode.clone() } })
+            return turn(mut s, .Nav { msg: .PickMode { mode: mode.clone() } })
         }
         .Highway { msg } => s.play(msg),
         .SongAt { t } => s.play(.SongAt { t }),
@@ -324,123 +424,9 @@ pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
                 for a in asks { for w in s.asked(a) { out.push(w.clone()) } }
             }
         }
-        .Gig { msg } => {
-            let held = std.mem.replace(mut s.gig, .None)
-            if move held is .Some(g) {
-                let does = g.update(move msg)
-                s.gig = .Some(move g)
-                for d in does {
-                    match d {
-                        .Leave => return on(mut s, .Nav { msg: .Go { mode: "play", page: "" } }),
-                        .OpenGame(_) => return on(mut s, .Nav { msg: .Go { mode: "learn", page: "games" } }),
-                        .OpenPitch => return on(mut s, .Nav { msg: .Open { name: "pitch" } }),
-                        .Host(.SavePrefs { .. }) | .Host(.StopLearn) | .Host(.ReadSongs { .. }) | .Host(.Cue(_)) => {}
-                        .Host(_) => { out = [s.not_yet("Playing a song in Gig")] }
-                        .AskForTab => { out = [s.not_yet("Adding a tab file")] }
-                        .SetPitch(_) => { out = [s.not_yet("Retuning")] }
-                    }
-                }
-            }
-        }
-        .Games { msg } => {
-            let held = std.mem.replace(mut s.games, .None)
-            if move held is .Some(g) {
-                let does = g.update(move msg)
-                s.games = .Some(move g)
-                for d in does {
-                    match d {
-                        .LeavePage => return on(mut s, .Nav { msg: .Back }),
-                        .Listen(_) | .PlayClick { .. } => { out = [s.not_yet("Hearing the guitar for a game")] }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        .Gear { msg } => {
-            let held = std.mem.replace(mut s.gear, .None)
-            if move held is .Some(g) {
-                let does = g.update(move msg)
-                s.gear = .Some(move g)
-                for d in does {
-                    match d {
-                        .Close => return on(mut s, .Nav { msg: .Go { mode: "play", page: "" } }),
-                        .Preview { .. } => { out = [s.not_yet("Turning a knob for real")] }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        .Studio { msg } => {
-            let held = std.mem.replace(mut s.studio, .None)
-            if move held is .Some(x) {
-                x.update(move msg)
-                let closed = x.closed
-                let asked = !x.asks.is_empty()
-                x.closed = false
-                x.asks = []
-                s.studio = .Some(move x)
-                if closed { return on(mut s, .Nav { msg: .Back }) }
-                if asked { out = [s.not_yet("That part of Studio")] }
-            }
-        }
-        .Notes { msg } => {
-            let held = std.mem.replace(mut s.notes, .None)
-            if move held is .Some(x) {
-                x.update(move msg)
-                let closed = x.closed
-                let asked = !x.asks.is_empty()
-                x.closed = false
-                x.asks = []
-                s.notes = .Some(move x)
-                if closed { return on(mut s, .Nav { msg: .Back }) }
-                if asked { out = [s.not_yet("That part of Notes")] }
-            }
-        }
-        .Filming { msg } => {
-            if msg is .Do(.Close) { return on(mut s, .Nav { msg: .Go { mode: "play", page: "" } }) }
-            let held = std.mem.replace(mut s.filming, .None)
-            if move held is .Some(x) {
-                let does = x.on(msg, screens.film.made_world())
-                s.filming = .Some(move x)
-                for d in does {
-                    match d {
-                        .OpenTakes { .. } => return on(mut s, .Nav { msg: .Go { mode: "film", page: "takes" } }),
-                        _ => { out = [s.not_yet("Filming")] }
-                    }
-                }
-            }
-        }
-        .Takes { msg } => {
-            if msg is .Do(.Close) { return on(mut s, .Nav { msg: .Back }) }
-            let held = std.mem.replace(mut s.takes, .None)
-            if move held is .Some(x) {
-                let does = x.on(msg)
-                s.takes = .Some(move x)
-                for d in does {
-                    match d {
-                        .FilmIt { .. } => return on(mut s, .Nav { msg: .Go { mode: "film", page: "" } }),
-                        _ => { out = [s.not_yet("That part of Takes")] }
-                    }
-                }
-            }
-        }
-        .Songs { msg } => {
-            if msg is .Do(.SetOpen { open: false }) { return on(mut s, .Nav { msg: .Back }) }
-            let held = std.mem.replace(mut s.songs, .None)
-            if move held is .Some(x) {
-                let does = x.on(msg)
-                s.songs = .Some(move x)
-                if !does.is_empty() { out = [s.not_yet("That song's next step")] }
-            }
-        }
-        .Cameras { msg } => {
-            if msg is .Close { return on(mut s, .Nav { msg: .Back }) }
-            let held = std.mem.replace(mut s.cameras, .None)
-            if move held is .Some(x) {
-                let does = filming.cameras.on(mut x, msg)
-                s.cameras = .Some(move x)
-                if !does.is_empty() { out = [s.not_yet("Finding cameras")] }
-            }
+        .Room { msg } => {
+            let (room, acts) = s.rooms.on(move msg, s.here)
+            return s.act(room, acts)
         }
         .Quit => { s.closing = true }
     }
@@ -507,20 +493,16 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
         nothing(s, t, mut v, if up.starts_with("Guitars") { "Guitars aren't drawn in Blood yet" } else { "$up isn't drawn in Blood yet" })
         return
     }
+    if s.room is .Some(room) {
+        let why = s.rooms.missing(room)
+        if why != "" { nothing(s, t, mut v, why) } else { v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(room, t, mut v) } }
+        return
+    }
     let page = s.nav.page()
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => v.scope("setup", |move m: screens.pages.StartMsg| -> Msg { .Start { msg: move m } }) { mut v => s.start.draw(t, mut v) },
         "play" => { if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) }; return }; nothing(s, t, mut v, "The board needs board= and presets= so far") }
         "progress" => { if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) }; return }; nothing(s, t, mut v, "Progress isn't connected to your passes in Blood yet") }
-        "gig" => { if s.gig is .Some(g) { v.scope("gig", |move m: screens.play.GigMsg| -> Msg { .Gig { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "Gig isn't connected to your songs in Blood yet") }
-        "games" => { if s.games is .Some(g) { v.scope("games", |move m: screens.play.GamesMsg| -> Msg { .Games { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "The mini-games can't hear the guitar in Blood yet") }
-        "tone" => { if s.gear is .Some(g) { v.scope("gear", |move m: screens.play.GearMsg| -> Msg { .Gear { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "Tone isn't connected in Blood yet") }
-        "studio" => { if s.studio is .Some(x) { v.scope("studio", |move m: screens.songs.StudioMsg| -> Msg { .Studio { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Studio isn't connected to your songs in Blood yet") }
-        "film" => { if s.filming is .Some(x) { v.scope("filming", |move m: screens.film.FilmingMsg| -> Msg { .Filming { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Filming isn't connected to your cameras in Blood yet") }
-        "takes" => { if s.takes is .Some(x) { v.scope("takes", |move m: screens.film.TakesMsg| -> Msg { .Takes { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Takes isn't connected to your recordings in Blood yet") }
-        "pipeline" => { if s.songs is .Some(x) { v.scope("songs", |move m: screens.film.SongsMsg| -> Msg { .Songs { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Songs isn't connected to yours in Blood yet") }
-        "cameras" => { if s.cameras is .Some(x) { v.scope("cameras", |move m: filming.cameras.Msg| -> Msg { .Cameras { msg: move m } }) { mut v => screens.film.draw_cameras(x, t, mut v) }; return }; nothing(s, t, mut v, "Cameras aren't connected in Blood yet") }
-        "notes" => { if s.notes is .Some(x) { v.scope("notes", |move m: screens.songs.NotesMsg| -> Msg { .Notes { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Notes isn't connected to your songs in Blood yet") }
         _ => {
             if s.nav.highway_wide() && s.highway is .Some(h) {
                 v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
@@ -550,6 +532,7 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
 
 /// Where the owner is, for the checks: "learn", "learn/studio", "history", "doctor".
 pub fn Screen.place(s: Screen) -> str {
+    if s.room is .Some(.Tuner) { return "tuner" }
     if s.nav.doctor { return "doctor" }
     if s.nav.shows(.History) { return "history" }
     let up = sheet(s)
