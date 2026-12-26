@@ -1,0 +1,13 @@
+Package {
+    name: "rigd"
+    entry: "rigd.main"
+    deps: [
+        Dep { name: "audio", allow_ffi: true }
+        Dep { name: "dsp", allow_ffi: true }
+        Dep { name: "host", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["jack_*", "dsp_*", "rigd_*", "calloc", "free", "poll", "recv", "send", "close", "accept", "sched_setscheduler", "clock_gettime"]
+        linux: Link { libs: ["jack"] }
+    }
+}

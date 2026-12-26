@@ -8221,3 +8221,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the hang:** rigd said the callback was stuck for 1 s and aborted. The second start loaded neither library, was still up 4 s after it was ready, and stopped with code 0. No third start. The machine was busy (load 33), so the start times mean nothing.
 - **Result, the xrun callback:** three 60 ms naps in a player gave 2 calls, and none before the naps. PipeWire's libjack keeps the first xrun to itself. PipeWire's null sink never reports a late cycle, so `late.c` adds the report a sound card's driver makes.
 - **Not measured:** a sound card's own xrun, TONE3000 beside a hanging shifter, anything on the live rig, the sound by ear.
+
+## D133 — rigd in Blood: the ears and the metronome give what the Rust ones give, and an audio thread can own Blood values
+
+*Code:* `blood/rigd/`, its checks in `blood/rigd/check/`.
+
+- **Question:** can a Blood program take over rigd's commands one by one without GuitarMood noticing? And how does an audio thread get at a plugin chain made of vectors?
+- **Method:** the Rust and the Blood program got the same input. Ears: 12 s of made-up notes on stdin, with three judges and a tuner on the socket. Metronome: both on an audio server without devices, struck by the same lines, and recorded side by side by the Rust rigd's bus.
+- **Result, ears:** 0 of 1,768 judge lines and 0 of 562 tuner lines differ, clocks aside. A tuner's Hz may be 1e-6 off.
+- **Result, metronome:** 0 of 207,360 stereo frames differ, 62,072 of them with sound: overlapping hits, too many at once, late ones, sounds changed while they ring. The same five error lines, the same exit code.
+- **Result, the audio thread:** as libjack's process thread, one Blood function played 66 silent blocks while a task made its state, then 170 blocks with it. `jack_deactivate` hung until the function left its loop first.
+- **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
+- **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.

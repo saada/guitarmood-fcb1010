@@ -27,6 +27,8 @@ Workspace {
         "tabs/golden",
         "tabs/cli",
         "audio",
+        "rigd",
+        "rigd/check",
         "presets/cli",
         "app",
         "screens/first",

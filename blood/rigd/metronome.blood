@@ -1,0 +1,183 @@
+/// `rigd metronome OUT_L OUT_R` (rig-host/src/metronome.rs, experiments D116): GuitarMood's clicks, an audio client of its own
+/// that takes its lines from stdin. The strikes are host's `Clicker` again, in a flat record that a callback can own.
+namespace rigd
+
+priv const HITS: u64 = 64
+priv const VOICES: u64 = 8
+/// A hit this late (s) is dropped.
+priv const LATE_S: f64 = 0.030
+
+@repr(C) @derive(Copy)
+pub struct Hit { on: u64, t: f64, kind: u64, gain: f64 }
+
+/// `at` is the next sample of its sound.
+@repr(C) @derive(Copy)
+pub struct Voice { on: u64, at: u64, kind: u64, gain: f64 }
+
+@repr(C) @derive(Copy)
+pub struct Metronome {
+    out: [u64; 2]
+    client: u64
+    /// Four words a command (`CLICK_...`), and the sounds to free, coming back.
+    commands: u64
+    freed: u64
+    /// The two sounds' samples, and how many.
+    sound: [u64; 2]
+    length: [u64; 2]
+    hits: [Hit; 64]
+    voices: [Voice; 8]
+}
+
+priv const CLICK_HIT: u64 = 1
+priv const CLICK_CLEAR: u64 = 2
+/// Two addresses, and the two lengths in one word.
+priv const CLICK_SOUND: u64 = 3
+
+shareable extern service Time {
+    fn cycle(client: u64, mut frames: u32, mut now_us: u64, mut next_us: u64, mut period_us: f32) -> i32 = "jack_get_cycle_times"
+    fn latency(port: u64, way: i32, @ptr mut range: [u32]) = "jack_port_get_latency_range"
+}
+
+priv fn obey(mut m: Metronome, w: [u64; 4]) needs { audio.Rings, std.Unsafe } {
+    if w[0] == CLICK_CLEAR { for i in 0..HITS { m.hits[i].on = 0 } }
+    if w[0] == CLICK_HIT {
+        for i in 0..HITS {
+            if m.hits[i].on == 0 {
+                m.hits[i] = Hit { on: 1, t: std.f64.from_bits(w[1]), kind: w[2], gain: std.f64.from_bits(w[3]) }
+                return
+            }
+        }
+    }
+    if w[0] == CLICK_SOUND {
+        for i in 0..VOICES { m.voices[i].on = 0 } // a ring-out of the old sound would read the new one's samples
+        for k in 0..2u64 {
+            if m.sound[k] != 0 { audio.say(audio.ring_at(m.freed), m.sound[k]) }
+            m.sound[k] = w[1 + k]
+        }
+        m.length = [w[3] & 0xFFFFFFFF, w[3] >> 32]
+    }
+}
+
+priv fn strike(m: Metronome, mut v: Voice, from: u64, mut out: [f32]) needs { std.Unsafe } {
+    if v.on == 0 { return }
+    let sound = std.ffi.MutPtr.from_raw<f32>(m.sound[v.kind])
+    let n = std.num.min(m.length[v.kind] - v.at, out.len() - from)
+    for i in 0..n { out[from + i] += sound.read_at(v.at + i) * v.gain.to_f32() }
+    v.at += n
+    if v.at >= m.length[v.kind] { v.on = 0 }
+}
+
+/// One cycle whose first sample is heard at `t0` (s).
+priv fn clicks(mut m: Metronome, t0: f64, sr: f64, mut out: [f32]) needs { std.Unsafe } {
+    std.slice.fill(mut out, 0.0)
+    if m.sound[0] == 0 { return }
+    for i in 0..VOICES {
+        let v = m.voices[i]
+        strike(m, mut v, 0, mut out)
+        m.voices[i] = v
+    }
+    for i in 0..HITS {
+        let h = m.hits[i]
+        if h.on == 0 { continue }
+        let at = std.f64.round((h.t - t0) * sr)
+        if at >= out.len().to_f64() { continue }
+        m.hits[i].on = 0
+        if at < -LATE_S * sr { continue }
+        let v = Voice { on: 1, at: 0, kind: h.kind, gain: h.gain }
+        strike(m, mut v, if at > 0.0 { at.to_u64() } else { 0 }, mut out)
+        if v.on == 0 { continue }
+        for k in 0..VOICES {
+            if m.voices[k].on == 0 {
+                m.voices[k] = v
+                break
+            }
+        }
+    }
+}
+
+@c_fn("rigd_click")
+pub fn click(frames: u32, mut m: Metronome) -> i32 {
+    provide { audio.Rings, audio.Buffers, Time, Sys, std.Unsafe } {
+        let commands = audio.ring_at(m.commands)
+        while audio.Rings.waiting(commands) >= 32 {
+            let w: [u64; 4] = [0; 4]
+            let _ = audio.Rings.take_words(commands, mut w, 32)
+            obey(mut m, w)
+        }
+        // the cycle's start on the monotonic clock, plus the way to the interface's output
+        let (count, now, next, period) = (0u32, 0u64, 0u64, 0.0f32)
+        let known = Time.cycle(m.client, mut count, mut now, mut next, mut period) == 0 && now > 0
+        let start = if known { now.to_f64() * 1e-6 } else { ns(MONOTONIC).to_f64() * 1e-9 }
+        let way: [u32; 2] = [0; 2]
+        Time.latency(m.out[0], 1, mut way)
+        let block = [0.0f32; 8192]
+        let n = std.num.min(frames.to_u64(), 8192)
+        clicks(mut m, start + way[1].to_f64() / 48000.0, 48000.0, mut block[0..n])
+        for side in m.out {
+            let to = audio.Buffers.of(audio.port_at(side), frames)
+            for i in 0..n { to.write_at(i, block[i]) }
+        }
+    }
+    0
+}
+
+/// A sound's first channel, in memory the audio thread can read. -> its address and length.
+priv fn load(path: str) -> (u64, u64) needs { Dsp, std.Unsafe, std.sys.Fs } fails { Stopped } {
+    let .Some(b) = (try std.sys.Fs.read(path)).ok() else { fail Stopped { why: "reading $path" } }
+    let wav = try { host.read_wav(b)? } catch { host.NoWav { why } => { fail Stopped { why: "$path: $why" } } }
+    if wav.rate != 48000 || wav.channels.is_empty() { fail Stopped { why: "$path: want 48 kHz, got ${wav.rate}" } }
+    let n = wav.channels[0].len()
+    let at = Dsp.memory(n + 1, 4)
+    if at == 0 { fail Stopped { why: "no memory" } }
+    let to = std.ffi.MutPtr.from_raw<f32>(at)
+    for i in 0..n { to.write_at(i, wav.channels[0][i]) }
+    (at, n)
+}
+
+/// A line's command, or none to stop.
+priv fn command(line: str) -> Option<[u64; 4]> needs { Dsp, std.Unsafe, std.sys.Fs } fails { Stopped, host.NoLine } {
+    match host.parse_line(line)? {
+        .Sound { plain, accent } => {
+            let a = load(plain)?
+            let b = load(accent)?
+            .Some([CLICK_SOUND, a.0, b.0, a.1 | b.1 << 32])
+        }
+        .Hit { t, kind, gain } => .Some([CLICK_HIT, std.f64.to_bits(t), std.num.min(kind.to_u64(), 1), std.f64.to_bits(gain.to_f64())]),
+        .Clear => .Some([CLICK_CLEAR, 0, 0, 0]),
+        .Quit => .None,
+    }
+}
+
+priv fn metronome(left: str, right: str)
+    needs { audio.Rings, audio.Jack, Live, Dsp, std.Unsafe, std.sys.Host } fails { Stopped, std.sys.IoError, std.Malformed, std.io.TooLong } {
+    let c = client(c"GuitarMood-Metronome")?
+    let commands = ring(256 * 32 + 1)?
+    let freed = ring(33 * 8)?
+    let at = Dsp.memory(1, std.mem.size_of<Metronome>())
+    if at == 0 { fail Stopped { why: "no memory" } }
+    let m = std.ffi.MutPtr.from_raw<Metronome>(at)
+    let none = Hit { on: 0, t: 0.0, kind: 0, gain: 0.0 }
+    m.write(Metronome {
+        out: [port(c, c"out_l", audio.OUTPUT)?, port(c, c"out_r", audio.OUTPUT)?], client: c.raw(), commands, freed
+        sound: [0; 2], length: [0; 2], hits: [none; 64], voices: [Voice { on: 0, at: 0, kind: 0, gain: 0.0 }; 8]
+    })
+    if Live.on_click(c, Live.click(), m) != 0 || audio.Jack.activate(c) != 0 { fail Stopped { why: "the metronome's client" } }
+    let me = Live.own_name(c).to_str() ?? "GuitarMood-Metronome" // the server may have changed it: another one runs
+    link(c, "$me:out_l", left)
+    link(c, "$me:out_r", right)
+    std.sys.Stdio.write_out("ready\n")?
+    let lines = std.io.StdinLineReader.new(std.io.Options {})
+    while lines.next_line()? is .Some(line) {
+        try {
+            let .Some(w) = command(line)? else { break }
+            // a full ring drops a click, never blocks
+            if audio.Rings.space(audio.ring_at(commands)) >= 32 { let _ = audio.Rings.put_words(audio.ring_at(commands), w, 32) }
+        } catch {
+            Stopped { why } => std.sys.Stdio.eprintln(why),
+            host.NoLine { why } => std.sys.Stdio.eprintln(why),
+        }
+        while audio.hear(audio.ring_at(freed)) is .Some(old) { Dsp.forget(old) }
+    }
+    let _ = audio.Jack.deactivate(c)
+    let _ = audio.Jack.close(c)
+}
