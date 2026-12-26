@@ -25,7 +25,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `studio.py`, `tabs.py`, `notes.py` | Songs, Backings, tabs, corrections | `guitarmood songs` (golden/songwork/check.py), `tabs/`, `listen/` | Nothing but the two models below | done |
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
 | `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
-| `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the doctor's room (`app/doctor.blood`) | A real laptop's faults | done |
+| `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the doctor's room with the journals, the silence watch and `drops.jsonl` (`golden/app/window.py only doctor`) | A real laptop's faults. The silence watch's two taps beside `rigd`: they have D64's settings, but only stand-ins so far | done |
 | `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | Connect has only met a made-up TONE3000 (golden/app/window.py connect) | done |
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its Send is a dry run on purpose: `guitarmood rig send --port` writes to a pedal | owner |
 | `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room (golden/app/phone_acts.py, golden/app/window.py phone) | A real phone on the Wi-Fi | owner |
@@ -72,9 +72,8 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 ## What's left before the Python can go, in order
 
 1. **Publishing a Short** (here): `filming/youtube.blood` over `curl`, as the sign-in is, then `publish` and `finish` as commands.
-2. **The doctor's ears on the real rig:** it follows the kernel's and PipeWire's journals (USB cuts), listens for a silence while the guitar plays, and
-   writes `drops.jsonl`, which both GuitarMoods read (`golden/app/window.py only doctor`). All of it against stand-ins: the two taps have D64's settings,
-   but they haven't run beside `rigd` yet. One evening's `pw-top` with and without `GUITARMOOD_SILENCE=0` settles that.
+2. **The doctor:** it doesn't read the kernel's or PipeWire's journal yet (USB cuts), doesn't watch for silence while the guitar plays,
+   and doesn't write the drop log itself. "Isn't connected" is only left on made-up pages.
 3. **The phone page** on a real phone: every check keeps it on 127.0.0.1.
 4. **Covers** that aren't on the disk: the downloads, against a stand-in.
 5. **Commands:** `studio_analysis.py`'s old words, `tune` without `rigsim.py`, and `bootstrap.sh`, which calls three Python scripts and cargo.
