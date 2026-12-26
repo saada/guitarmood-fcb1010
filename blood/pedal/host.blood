@@ -136,3 +136,11 @@ pub fn Host.round_trip(h: Host, objects: std.json.Value, quantum: u64, rate: f64
     let dsp_ms = round1(samples * 1000.0 / rate)
     .Some(RoundTrip { ms: round1(capture_ms + dsp_ms + playback_ms + CONVERTERS_MS), capture_ms, dsp_ms, playback_ms, converters_ms: CONVERTERS_MS })
 }
+
+/// The socket where the running rigd streams the guitar's onsets and tuning, from its state. None when Qtractor is the host,
+/// when RIG_EARS is 0, or when the socket is gone.
+pub fn Host.ears(h: Host, env: str, state: Json) -> Option<str> needs { std.sys.Fs } {
+    if h != .Rigd || env == "0" { return .None }
+    let path = state.at("ears").as_text()
+    if !path.is_empty() && exists(path) { .Some(path) } else { .None }
+}

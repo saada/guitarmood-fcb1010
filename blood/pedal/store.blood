@@ -93,8 +93,7 @@ priv fn write_meta(f: Folders, id: str, meta: Json) needs { std.sys.Fs } fails {
     write_replacing(path, "$path.tmp", "${meta.dumps(1)}\n")?
 }
 
-/// Keeps each file as it is now, before a change. None when the store can't be written, as no edit fails for that.
-pub fn record(f: Folders, at: Moment, kind: str, title: str, paths: Vec<str>, extra: Json) -> Option<str> needs { std.sys.Fs } {
+priv fn record_held(f: Folders, at: Moment, kind: str, title: str, paths: Vec<str>, extra: Json) -> Option<str> needs { std.sys.Fs } {
     try {
         let meta = new_entry(f, at, kind, title)?
         let files: Vec<Json> = []
@@ -113,8 +112,7 @@ pub fn record(f: Folders, at: Moment, kind: str, title: str, paths: Vec<str>, ex
     } catch { std.sys.IoError { .. } => .None }
 }
 
-/// Notes a VIBE install, which is undone by reverting its PR.
-pub fn record_install(f: Folders, at: Moment, title: str, pr: u64, sha: str, job: str) -> Option<str> needs { std.sys.Fs } {
+priv fn install_held(f: Folders, at: Moment, title: str, pr: u64, sha: str, job: str) -> Option<str> needs { std.sys.Fs } {
     try {
         let meta = new_entry(f, at, "tone", title)?
         meta.set("files", .List([]))
@@ -150,7 +148,7 @@ pub fn edit_of(m: Json) -> Edit {
     }
 }
 
-pub fn mark(f: Folders, id: str, key: str, move value: Json) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn mark_held(f: Folders, id: str, key: str, move value: Json) needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(m) = get_entry(f, id) else { return }
     m.set(key, move value)
     write_meta(f, id, m)?
@@ -176,14 +174,13 @@ priv fn undo_marks(id: str, is_undo: bool) -> Json {
 
 priv fn id_or_null(id: Option<str>) -> Json { if id is .Some(s) { Json.text(s) } else { .Null } }
 
-/// Puts an entry's files back, after recording them as they are now. Gives the new entry's id.
-pub fn undo_files(f: Folders, at: Moment, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+priv fn undo_files_held(f: Folders, at: Moment, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
     let plan = undo_plan(f, id)?
     let m = plan.0.clone()
     if m.has("cells") { fail Refused { what: "$id holds cells: undo_cells takes those" } }
     let paths: Vec<str> = []
     for x in m.at("files").items() { paths.push(x.at("path").as_text()) }
-    let new = record(f, at, m.at("kind").as_text(), plan.1, paths, undo_marks(id, plan.2))
+    let new = record_held(f, at, m.at("kind").as_text(), plan.1, paths, undo_marks(id, plan.2))
     for x in m.at("files").items() {
         let path = x.at("path").as_text()
         if x.at("saved").is_set() {
@@ -192,15 +189,14 @@ pub fn undo_files(f: Folders, at: Moment, id: str) -> Option<str> needs { std.sy
             std.sys.Fs.rename("$path.undo-tmp", path)?
         } else if exists(path) { std.sys.Fs.remove(path)? }
     }
-    mark(f, id, "undone_by", id_or_null(new))?
+    mark_held(f, id, "undone_by", id_or_null(new))?
     new
 }
 
 /// One row of a tone sheet to write back: its cells, by column.
 pub struct RowWrite { pub path: str, pub row: str, pub cells: Json }
 
-/// Records an entry's cells as they are now (`now`, one per cell) and gives the rows the caller must write back.
-pub fn undo_cells(f: Folders, at: Moment, id: str, now: Vec<Json>) -> Vec<RowWrite> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+priv fn undo_cells_held(f: Folders, at: Moment, id: str, now: Vec<Json>) -> Vec<RowWrite> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
     let plan = undo_plan(f, id)?
     let m = plan.0.clone()
     let cells = m.at("cells").items()
@@ -222,9 +218,43 @@ pub fn undo_cells(f: Folders, at: Moment, id: str, now: Vec<Json>) -> Vec<RowWri
     extra.set("cells", .List(move current))
     for x in undo_marks(id, plan.2).members() { extra.set(x.key, x.value.clone()) }
     for key in ["stem", "knobs", "pc", "word", "diff"] { if m.has(key) { extra.set(key, m.at(key)) } }
-    let new = record(f, at, m.at("kind").as_text(), plan.1, [], extra)
-    mark(f, id, "undone_by", id_or_null(new))?
+    let new = record_held(f, at, m.at("kind").as_text(), plan.1, [], extra)
+    mark_held(f, id, "undone_by", id_or_null(new))?
     writes
+}
+
+// The board and the command line write history at the same time, so a lock in one program isn't enough: each change holds
+// a lock file beside the history folder from its first read to its last write. The Python takes no such lock, so only one of
+// the two may write while both exist.
+
+priv fn hold<R>(f: Folders, change: () -> R fails E) -> R needs { std.sys.Fs } fails { std.sys.IoError, E } {
+    std.sys.Fs.make_dir_all(f.history)?
+    std.sys.Fs.with_lock("${f.history}.lock", .Exclusive, change)?
+}
+
+/// Keeps each file as it is now, before a change. None when the store can't be written, as no edit fails for that.
+pub fn record(f: Folders, at: Moment, kind: str, title: str, paths: Vec<str>, extra: Json) -> Option<str> needs { std.sys.Fs } {
+    try { hold(f, { => record_held(f, at, kind, title, paths, extra) })? } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Notes a VIBE install, which is undone by reverting its PR.
+pub fn record_install(f: Folders, at: Moment, title: str, pr: u64, sha: str, job: str) -> Option<str> needs { std.sys.Fs } {
+    try { hold(f, { => install_held(f, at, title, pr, sha, job) })? } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Sets one member of an entry.
+pub fn mark(f: Folders, id: str, key: str, value: Json) needs { std.sys.Fs } fails { std.sys.IoError } {
+    hold(f, { => mark_held(f, id, key, value.clone())? })?
+}
+
+/// Puts an entry's files back, after recording them as they are now. Gives the new entry's id.
+pub fn undo_files(f: Folders, at: Moment, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    hold(f, { => undo_files_held(f, at, id)? })?
+}
+
+/// Records an entry's cells as they are now (`now`, one per cell) and gives the rows the caller must write back.
+pub fn undo_cells(f: Folders, at: Moment, id: str, now: Vec<Json>) -> Vec<RowWrite> needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    hold(f, { => undo_cells_held(f, at, id, now)? })?
 }
 
 // Guitars
