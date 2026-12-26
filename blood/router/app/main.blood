@@ -1,0 +1,210 @@
+/// The FCB router as a program. See blood/router/README.md for the lines it speaks with GuitarMood.
+namespace router.app
+
+const USAGE: str = """
+    router [run]    play: the pedal's addresses in, the layout's messages out
+    router table    print every address and what it sends now
+    router volume   print the EXP B volume taper
+
+    --hooks              take commands on stdin and tell what happens on stdout (GuitarMood); the end of stdin stops it
+    --repo DIR           the checkout whose rig.py makes the layout (default: here)
+    --python PROGRAM     what runs rig.py (default: python3)
+    --layout FILE        read the layout from a file instead
+    --own NAME           this ALSA client's name (default: FCB Router)
+    --pedal NAME         the pedal's ALSA client (default: USB Midi)
+    --rig NAME           the host's ALSA client (default: rigd; Qtractor for the fallback host)
+    --rig-port NAME      its port (default: FCB)
+    """
+
+struct Options {
+    command: str = "run"
+    hooks: bool = false
+    repo: str = "."
+    python: str = "python3"
+    layout: str = ""
+    own: str = "FCB Router"
+    pedal: str = "USB Midi"
+    rig: str = "rigd"
+    rig_port: str = "FCB"
+}
+
+struct BadUsage {}
+
+priv fn read_options(args: Vec<str>) -> Options fails { BadUsage } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "run" || a == "table" || a == "volume" {
+            o.command = a
+            continue
+        }
+        if a == "--hooks" {
+            o.hooks = true
+            continue
+        }
+        if i >= args.len() { fail BadUsage {} }
+        let v = args[i].clone()
+        i += 1
+        match a {
+            "--repo" => { o.repo = v }
+            "--python" => { o.python = v }
+            "--layout" => { o.layout = v }
+            "--own" => { o.own = v }
+            "--pedal" => { o.pedal = v }
+            "--rig" => { o.rig = v }
+            "--rig-port" => { o.rig_port = v }
+            _ => fail BadUsage {},
+        }
+    }
+    o
+}
+
+/// Lines for whoever watches. One that stdout can't take at once is dropped: the pedal never waits for a reader.
+priv fn say(line: str) needs { std.sys.Stdio, router.alsa.Alsa } {
+    if router.alsa.stdout_ready() { std.sys.Stdio.write_out_no_sigpipe("$line\n") ?? () }
+}
+
+priv fn say_links(l: router.alsa.Links) needs { std.sys.Stdio, router.alsa.Alsa } {
+    say("status links ${if l.pedal { "1" } else { "0" }} ${if l.rig { "1" } else { "0" }}")
+}
+
+/// One line from the screen. False ends the router.
+priv fn obey(mut c: router.alsa.Client, line: str) -> bool needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails { router.alsa.AlsaError } {
+    if line.trim().is_empty() { return true }
+    let command = try { router.parse_command(line)? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            say("status warning not a command: ${line.trim()}")
+            return true
+        }
+    }
+    if command is .Stop { return false }
+    let r = c.apply(command)?
+    if !r.burst.events.is_empty() || r.burst.at.is_some() { say("event ${r.burst.text()}") }
+    for n in r.news { say(n) }
+    true
+}
+
+/// Takes the whole lines out of `pending`.
+priv fn whole_lines(mut pending: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    let n = pending.len()
+    let rest = std.bytes.Bytes.new()
+    for i in 0..n {
+        if pending.view_of()[i] == '\n' {
+            out.push(std.text.from_utf8_lossy(pending.view_of()[at..i]))
+            at = i + 1
+        }
+    }
+    rest.push_bytes(pending.view_of()[at..n])
+    pending = rest
+    out
+}
+
+/// Reads what stdin has and does its whole lines. False at its end, or when a line says stop.
+priv fn listen(mut c: router.alsa.Client, mut pending: std.bytes.Bytes) -> bool
+    needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+    if std.sys.Stdio.read_in(mut pending)? == 0 { return false }
+    for line in whole_lines(mut pending) { if !obey(mut c, line)? { return false } }
+    true
+}
+
+priv fn play(mut c: router.alsa.Client, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
+    needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError } {
+    let pending = std.bytes.Bytes.new()
+    // What a router before this one left (GuitarMood's lines) comes before the first press.
+    if hooks && router.alsa.stdin_ready() && !listen(mut c, mut pending)? { return }
+    let links = c.connect()?
+    say_links(links)
+    let check_at = router.alsa.seconds() + 1.0
+    loop {
+        if std.sys.Signals.try_recv(signals)?.is_some() { return }
+        for b in c.step(hooks)? { say("event ${b.text()}") }
+        if news.try_recv() is .Ok(item) {
+            match item {
+                .Layout(l) => {
+                    let whammy = l.whammy
+                    let n = l.len()
+                    c.translator.reload(l.clone())
+                    if whammy != c.translator.whammy.mode { obey(mut c, if whammy { "exp_a whammy" } else { "exp_a wah" })? }
+                    say("status layout $n")
+                }
+                .Warning(why) => say("status warning layout reload failed, keeping the last one: $why"),
+            }
+        }
+        if hooks && router.alsa.stdin_ready() && !listen(mut c, mut pending)? { return }
+        if router.alsa.seconds() >= check_at {
+            let now = c.connect()?
+            if now != links { say_links(now) }
+            links = now
+            check_at = router.alsa.seconds() + 1.0
+        }
+    }
+}
+
+priv fn run(o: Options, source: Source) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, router.alsa.Alsa
+} fails { LoadError, std.sys.IoError, router.alsa.AlsaError, router.alsa.AlreadyRunning } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let paths = source.paths()
+    let first = stamp(paths)
+    let layout = source.load()?
+    let n = layout.len()
+    let names = router.alsa.Names { own: o.own.clone(), pedal: o.pedal.clone(), rig: o.rig.clone(), rig_port: o.rig_port.clone() }
+    let c = router.alsa.Client.open(names, layout)?
+    defer c.close()
+    say("status ready $n")
+    let news: std.sync.Channel<News> = std.sync.Channel.new(4)
+    defer news.release()
+    let stop = std.sync.WaitFlag.new()
+    defer stop.close()
+    scope {
+        let watcher = fork { watch(source, paths, first, news, stop) }
+        defer watcher.join_ok()
+        defer stop.notify_all()
+        play(mut c, o.hooks, news, signals)?
+    }
+    say("status stopped")
+}
+
+priv fn command(o: Options) -> u8 needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, router.alsa.Alsa
+} fails { LoadError, std.sys.IoError, router.alsa.AlsaError, router.alsa.AlreadyRunning } {
+    let source: Source = if o.layout.is_empty() { .Rig { repo: o.repo.clone(), python: o.python.clone() } } else { .File(o.layout.clone()) }
+    match o.command {
+        "table" => std.sys.Stdio.write_out(source.load()?.table())?,
+        "volume" => std.sys.Stdio.write_out(router.volume_table())?,
+        _ => run(o, source)?,
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } {
+    provide { std.tasks.PoolTasks, router.alsa.Alsa } {
+        try { command(read_options(std.os.args())?)? } catch {
+            BadUsage {} => {
+                std.sys.Stdio.eprintln(USAGE)
+                2
+            }
+            LoadError { why } => {
+                std.sys.Stdio.eprintln("no layout: $why")
+                1
+            }
+            router.alsa.AlreadyRunning { name } => {
+                std.sys.Stdio.eprintln("another '$name' is already running (one owner only)")
+                1
+            }
+            router.alsa.AlsaError { call, code } => {
+                std.sys.Stdio.eprintln("ALSA $call failed: $code")
+                1
+            }
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("$path: $kind")
+                1
+            }
+        }
+    }
+}

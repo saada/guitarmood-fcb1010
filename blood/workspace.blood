@@ -16,6 +16,12 @@ Workspace {
         "filming",
         "filming/golden",
         "window",
+        "router",
+        "router/golden",
+        "router/alsa",
+        "router/alsa/bench",
+        "router/app",
+        "router/side",
     ]
     toolchain: "0.0.23"
 }
