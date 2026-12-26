@@ -132,7 +132,6 @@ impl Library {
         }
     }
 
-    #[cfg(test)]
     pub fn dead(&self) -> bool {
         self.dead
     }
