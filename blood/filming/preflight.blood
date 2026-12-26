@@ -103,16 +103,9 @@ pub fn framing_change(a: Vec<f64>, b: Vec<f64>) -> Option<f64> {
     }
     ma /= n
     mb /= n
-    // Python's sum of floats carries the lost digits along (Neumaier), so this one does too
-    let sum = 0.0
-    let lost = 0.0
-    for i in 0..a.len() {
-        let x = ((a[i] - ma) - (b[i] - mb)).abs()
-        let t = sum + x
-        lost += if sum.abs() >= x { (sum - t) + x } else { (x - t) + sum }
-        sum = t
-    }
-    .Some((sum + lost) / (255.0 * n))
+    let apart: Vec<f64> = []
+    for i in 0..a.len() { apart.push(((a[i] - ma) - (b[i] - mb)).abs()) }
+    .Some(filming.py.sum(apart) / (255.0 * n))
 }
 
 priv fn camera_fix(spec: filming.angles.Spec, why: str) -> str {

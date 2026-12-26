@@ -1,0 +1,350 @@
+/// Where a song stands on its way to a public Short (`pipeline.py`): the gate its Sections have to pass, the stages it
+/// has reached, and the one thing to do next.
+namespace filming.pipeline
+
+const GATE_CLEAN: u64 = 3
+
+@derive(std.Json)
+pub struct Section { id: str, name: str }
+
+/// A pass at a Section. `loop` is set when only part of it was played.
+@derive(std.Json)
+pub struct Pass { section: str, part: Option<str> = .None, current: bool, clean: bool, speed: f64, score: f64 }
+
+@derive(std.Json)
+pub struct Job { state: str, note: str = "", progress: f64 = 0.0, error: str = "" }
+
+@derive(std.Json)
+pub struct Verdict { ok: bool, problems: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct Video { privacy: str, url: str }
+
+@derive(std.Json)
+pub struct Take {
+    name: str
+    dir: str
+    folder: str
+    section: str
+    section_name: str
+    recorded: str = ""
+    kept: bool = false
+    short: str = ""
+    qc: Option<Verdict> = .None
+    youtube: Option<Video> = .None
+    job: Option<Job> = .None
+}
+
+/// Today's plan: its main Section and its state.
+@derive(std.Json)
+pub struct Plan { main: str = "", state: str = "" }
+
+/// One Section's way toward the gate.
+pub struct Row {
+    id: str
+    name: str
+    short: str
+    passes: u64
+    clean_full: u64
+    best_clean: Option<f64>
+    best: Option<(f64, f64)>
+    old_full: u64
+    slowest: Option<f64>
+    met: bool
+    progress: f64
+    words: str
+}
+
+pub struct Gate { met: bool, rows: Vec<Row>, progress: f64, done: u64 }
+
+pub struct Card { id: str, gate: Gate, backing_ready: bool, backing_job: Option<Job>, take: Option<Take> }
+
+priv fn pct(x: f64) -> str { "${filming.py.whole(x * 100.0)} %" }
+
+/// A Section's name without its song's title in front.
+pub fn short_name(name: str, title: str) -> str {
+    if title.is_empty() || name.len() <= title.len() || !std.text.lower(name).starts_with(std.text.lower(title)) { return name.clone() }
+    let rest = name[title.len()..name.len()].clone()
+    let i: u64 = 0
+    while i < rest.len() {
+        let c = rest.byte(i)
+        if c == ' ' || c == '-' || c == ':' || c == ',' { i += 1 } else if rest[i..rest.len()].starts_with("–") { i += 3 } else if rest[i..rest.len()].starts_with("·") { i += 2 } else { break }
+    }
+    if i == rest.len() { name.clone() } else { rest[i..rest.len()].clone() }
+}
+
+priv fn row(s: Section, all: Vec<Pass>, title: str) -> Row {
+    let r = Row {
+        id: s.id.clone(), name: s.name.clone(), short: short_name(s.name, title), passes: 0, clean_full: 0, best_clean: .None, best: .None,
+        old_full: 0, slowest: .None, met: false, progress: 0.0, words: "",
+    }
+    for p in all {
+        if p.section != s.id { continue }
+        r.passes += 1
+        if p.part is .Some(_) { continue }
+        let full = p.speed >= 1.0 - 1e-6
+        r.slowest = .Some(std.f64.min(r.slowest ?? p.speed, p.speed))
+        if !p.current {
+            if full { r.old_full += 1 }
+            continue
+        }
+        let top = match r.best { .Some(b) => p.score > b.0 || (p.score == b.0 && p.speed > b.1), .None => true }
+        if top { r.best = .Some((p.score, p.speed)) }
+        if p.clean {
+            if full { r.clean_full += 1 }
+            r.best_clean = .Some(std.f64.max(r.best_clean ?? p.speed, p.speed))
+        }
+    }
+    r.met = r.clean_full >= GATE_CLEAN
+    r.progress = if r.met { 1.0 } else {
+        filming.py.round_to(0.5 * (r.best_clean ?? 0.0) + 0.5 * r.clean_full.to_f64() / GATE_CLEAN.to_f64(), 4)
+    }
+    r.words = words(r)
+    r
+}
+
+/// What a Section still needs.
+priv fn words(r: Row) -> str {
+    if r.met { return "${r.short}: 3 of 3 clean at 100 %" }
+    if r.passes == 0 { return "${r.short}: not played yet" }
+    let s = "${r.short}: ${r.clean_full} of 3 clean at 100 %"
+    if r.best_clean is .Some(b) { return "$s; best clean ${pct(b)}" }
+    if r.best is .Some(b) { return "$s; no clean pass yet (best score ${filming.py.general(b.0)} at ${pct(b.1)})" }
+    "$s; no pass scored under today's rule yet"
+}
+
+/// Met when every Section has three clean whole passes at full speed.
+pub fn gate(sections: Vec<Section>, passes: Vec<Pass>, title: str) -> Gate {
+    let g = Gate { met: !sections.is_empty(), rows: [], progress: 0.0, done: 0 }
+    let each: Vec<f64> = []
+    for s in sections {
+        let r = row(s, passes, title)
+        each.push(r.progress)
+        if r.met { g.done += 1 } else { g.met = false }
+        g.rows.push(r)
+    }
+    if !each.is_empty() { g.progress = filming.py.round_to(filming.py.sum(each) / each.len().to_f64(), 4) }
+    g
+}
+
+/// The Section to practice next: the least far along, one already begun before one that isn't.
+pub fn bottleneck(g: Gate) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..g.rows.len() {
+        let r = g.rows[i].clone()
+        if r.met { continue }
+        let nearer = match best {
+            .Some(b) => r.progress < g.rows[b].progress || (r.progress == g.rows[b].progress && r.passes > 0 && g.rows[b].passes == 0),
+            .None => true,
+        }
+        if nearer { best = .Some(i) }
+    }
+    best
+}
+
+/// The speed that Section's practice starts at.
+pub fn practice_speed(r: Row) -> f64 {
+    if r.best_clean is .Some(b) { return b }
+    if r.slowest is .Some(s) { return filming.py.round_to(std.f64.max(0.5, s - 0.1), 2) }
+    0.5
+}
+
+/// How far a Take got: 5 public, 4 uploaded, 3 checked, 2 rendered, 1 kept, 0 none of them.
+pub fn take_rank(t: Take) -> u64 {
+    if t.youtube is .Some(y) { return if y.privacy == "public" { 5 } else { 4 } }
+    if !t.short.is_empty() { return if passed(t) { 3 } else { 2 } }
+    if t.kept { 1 } else { 0 }
+}
+
+priv fn passed(t: Take) -> bool { match t.qc { .Some(q) => q.ok, .None => false } }
+
+/// A song's Short: the Take furthest along, then the newest.
+pub fn song_take(ts: Vec<Take>) -> Option<Take> {
+    let best: Option<Take> = .None
+    for t in ts {
+        if take_rank(t) == 0 { continue }
+        let wins = match best {
+            .Some(b) => if take_rank(t) != take_rank(b) { take_rank(t) > take_rank(b) } else if t.recorded != b.recorded { std.text.cmp(t.recorded, b.recorded) == .Greater } else { std.text.cmp(t.name, b.name) == .Greater },
+            .None => true,
+        }
+        if wins { best = .Some(t.clone()) }
+    }
+    best
+}
+
+pub fn job_words(j: Job, what: str) -> str {
+    let done = filming.py.whole(100.0 * j.progress)
+    match j.state {
+        "waiting" => if j.note.is_empty() { "$what queued: it runs while the rig is closed" } else { "$what queued: ${j.note}" },
+        "paused" => "$what paused while the rig plays ($done %)",
+        "running" => "$what rendering, $done %",
+        "failed" => "$what failed: ${if j.error.is_empty() { "see STUDIO" } else { j.error.clone() }}",
+        _ => "",
+    }
+}
+
+priv fn active(j: Option<Job>) -> bool { match j { .Some(x) => x.state == "waiting" || x.state == "running" || x.state == "paused", .None => false } }
+
+priv fn state_of(j: Option<Job>) -> str { match j { .Some(x) => x.state.clone(), .None => "" } }
+
+priv fn said(j: Option<Job>, what: str) -> str { match j { .Some(x) => job_words(x, what), .None => "" } }
+
+priv fn action(kind: str, label: str, why: str, enabled: bool, targets: Vec<(str, str)>) -> Vec<filming.py.Pair> {
+    let out: Vec<filming.py.Pair> = [
+        filming.py.pair("kind", filming.py.text(kind)), filming.py.pair("label", filming.py.text(label)), filming.py.pair("why", filming.py.text(why)), filming.py.pair("enabled", .Bool(enabled)),
+    ]
+    for t in targets { out.push(filming.py.pair(t.0, filming.py.text(t.1))) }
+    out
+}
+
+priv fn backing_step(c: Card) -> Vec<filming.py.Pair> {
+    let song: Vec<(str, str)> = [("song", c.id.clone())]
+    let told = said(c.backing_job, "The Backing")
+    if active(c.backing_job) {
+        let how = if state_of(c.backing_job) == "running" { "RENDERING" } else { "QUEUED" }
+        return action("wait", "BACKING $how", "$told. Nothing to do: it's automatic.", false, song)
+    }
+    if state_of(c.backing_job) == "failed" { return action("backing", "MAKE THE BACKING AGAIN", "$told.", true, song) }
+    action("backing", "MAKE THE BACKING", "Demucs takes the guitar out (about five minutes, only while the rig is closed).", true, song)
+}
+
+priv fn first_chars(s: str, n: u64) -> str {
+    let i: u64 = 0
+    let seen: u64 = 0
+    while i < s.len() {
+        if s.is_char_boundary(i) {
+            if seen == n { return s[0..i].clone() }
+            seen += 1
+        }
+        i += 1
+    }
+    s.clone()
+}
+
+/// After filming: the Short, its check, its upload, then public.
+priv fn after_filming(c: Card, t: Take) -> Vec<filming.py.Pair> {
+    let take: Vec<(str, str)> = [("take", t.dir.clone())]
+    let seen: Vec<(str, str)> = [("take", t.dir.clone()), ("section", t.section.clone()), ("folder", t.folder.clone())]
+    if t.youtube is .Some(y) {
+        let at: Vec<(str, str)> = [("url", y.url.clone()), ("take", t.dir.clone())]
+        if y.privacy == "public" { return action("url", "WATCH IT", "It's public. Done.", true, at) }
+        return action("url", "MAKE IT PUBLIC IN THE YOUTUBE APP", "Uploaded as private. Open it in the YouTube app and make it public there.", true, at)
+    }
+    if !t.short.is_empty() {
+        let .Some(q) = t.qc.clone() else {
+            return action("preview", "CHECK THE SHORT", "Rendered. Watch it once; the check looks for problems before upload.", true, seen)
+        }
+        if q.ok { return action("preview", "UPLOAD (PRIVATE)", "Checked. Upload it as a private Short, then make it public in the app.", true, seen) }
+        let found: Vec<str> = if q.problems.is_empty() { ["the check failed"] } else { q.problems.clone() }
+        return action("preview", "FIX: ${first_chars(std.text.upper(found[0]), 48)}", "The check found: ${std.text.join(found, "; ")}.", true, seen)
+    }
+    if !c.backing_ready { return backing_step(c) }
+    let told = said(t.job, "The Short")
+    if active(t.job) {
+        let how = if state_of(t.job) == "running" { "RENDERING" } else { "QUEUED" }
+        return action("wait", "SHORT $how", "$told. Nothing to do: it's automatic.", false, take)
+    }
+    if state_of(t.job) == "failed" { return action("render", "RENDER THE SHORT AGAIN", "$told.", true, take) }
+    action("render", "RENDER THE SHORT", "Filmed and kept: render it into a Short (made while the rig is closed).", true, take)
+}
+
+/// The one thing to do next for a song.
+pub fn next_action(c: Card, plan: Plan) -> filming.py.Val {
+    if c.take is .Some(t) { return .Obj(after_filming(c, t)) }
+    let g = c.gate.clone()
+    let total = g.rows.len()
+    if total == 0 {
+        let waiting = active(c.backing_job)
+        if !c.backing_ready && !waiting { return .Obj(backing_step(c)) }
+        return .Obj(action("studio", "MARK SECTIONS", "Mark the bars you want to film in STUDIO${if waiting { " while the Backing renders." } else { "." }}", true, [("song", c.id.clone())]))
+    }
+    if bottleneck(g) is .Some(i) {
+        let r = g.rows[i].clone()
+        let through = "${g.done} of $total Section${filming.py.plural(total)} through the gate (3 clean at 100 % each)."
+        let label = match plan.state { "ready" => "START TODAY'S PLAN", "running" => "BACK TO TODAY'S PLAN", "paused" => "RESUME TODAY'S PLAN", _ => "" }
+        for x in g.rows {
+            if x.id == plan.main && !label.is_empty() {
+                return .Obj(action("plan", label, "Today's plan centres on ${x.short}. $through", true, [("song", c.id.clone()), ("section", x.id.clone()), ("state", plan.state.clone())]))
+            }
+        }
+        let speed = practice_speed(r)
+        let out = action("practise", "PRACTICE ${std.text.upper(r.short)} AT ${pct(speed)}", "${r.words}. $through", true, [("song", c.id.clone()), ("section", r.id.clone())])
+        out.push(filming.py.pair("speed", .Num(speed)))
+        return .Obj(out)
+    }
+    if !c.backing_ready { return .Obj(backing_step(c)) }
+    .Obj(action("film", "FILM IT", "Every Section is clean 3 times at 100 %: film it.", true, [("song", c.id.clone()), ("section", g.rows[0].id.clone())]))
+}
+
+priv struct Stage { key: str, title: str, done: bool, note: str }
+
+/// Each stage reached or not, with a word about it.
+pub fn stages(c: Card) -> Vec<Stage> {
+    let total = c.gate.rows.len()
+    let passes: u64 = 0
+    for r in c.gate.rows { passes += r.passes }
+    let kept = false
+    let rendered = false
+    let checked = false
+    let uploaded = false
+    let public = false
+    let filmed = ""
+    let rendering = ""
+    let verdict = ""
+    if c.take is .Some(t) {
+        rendered = !t.short.is_empty()
+        checked = passed(t)
+        if t.youtube is .Some(y) {
+            uploaded = true
+            public = y.privacy == "public"
+        }
+        kept = t.kept || rendered || uploaded
+        filmed = t.section_name.clone()
+        rendering = said(t.job, "Short")
+        verdict = match t.qc { .Some(q) => if q.ok { "OK" } else { "problems: ${std.text.join(q.problems, "; ")}" }, .None => if rendered { "not checked yet" } else { "" } }
+    }
+    let backing = if c.backing_ready { "ready" } else if c.backing_job is .Some(j) { job_words(j, "Backing") } else { "not made" }
+    [
+        Stage { key: "imported", title: "IMPORTED", done: true, note: "" },
+        Stage { key: "backing", title: "BACKING READY", done: c.backing_ready, note: backing },
+        Stage { key: "sections", title: "SECTIONS MARKED", done: total > 0, note: if total > 0 { "$total Section${filming.py.plural(total)}" } else { "none yet" } },
+        Stage { key: "practicing", title: "PRACTICING", done: passes > 0, note: if passes > 0 { "$passes passes" } else { "not yet" } },
+        Stage { key: "ready", title: "READY TO FILM", done: c.gate.met, note: if total > 0 { "${c.gate.done} of $total Sections through the gate" } else { "" } },
+        Stage { key: "filmed", title: "FILMED", done: kept, note: if kept { filmed } else { "" } },
+        Stage { key: "rendered", title: "RENDERED", done: rendered, note: if rendered { "short.mp4" } else { rendering } },
+        Stage { key: "checked", title: "CHECKED", done: checked, note: verdict },
+        Stage { key: "uploaded", title: "UPLOADED", done: uploaded, note: if uploaded { "private" } else { "" } },
+        Stage { key: "public", title: "PUBLIC", done: public, note: if public { "public" } else if uploaded { "make it public in the YouTube app" } else { "" } },
+    ]
+}
+
+priv fn count(n: u64) -> filming.py.Val { .Int(n.to_i64()) }
+
+/// A song's card as the board and the phone read it.
+pub fn card_val(c: Card, plan: Plan) -> filming.py.Val {
+    let rows: Vec<filming.py.Val> = []
+    let missing: Vec<str> = []
+    for r in c.gate.rows {
+        let best: filming.py.Val = match r.best { .Some(b) => .Obj([filming.py.pair("score", .Num(b.0)), filming.py.pair("speed", .Num(b.1))]), .None => .Null }
+        rows.push(.Obj([
+            filming.py.pair("id", filming.py.text(r.id)), filming.py.pair("name", filming.py.text(r.name)), filming.py.pair("short", filming.py.text(r.short)),
+            filming.py.pair("passes", count(r.passes)), filming.py.pair("clean_full", count(r.clean_full)), filming.py.pair("best_clean", filming.py.opt_num(r.best_clean)),
+            filming.py.pair("best_score", best), filming.py.pair("old_full", count(r.old_full)), filming.py.pair("played", .Bool(r.passes > 0)),
+            filming.py.pair("slowest", filming.py.opt_num(r.slowest)), filming.py.pair("met", .Bool(r.met)), filming.py.pair("progress", .Num(r.progress)),
+            filming.py.pair("words", filming.py.text(r.words)),
+        ]))
+        if !r.met { missing.push(r.words.clone()) }
+    }
+    let gate_: filming.py.Val = .Obj([
+        filming.py.pair("met", .Bool(c.gate.met)), filming.py.pair("sections", .List(rows)), filming.py.pair("progress", .Num(c.gate.progress)),
+        filming.py.pair("missing", filming.py.texts(missing)), filming.py.pair("done", count(c.gate.done)), filming.py.pair("total", count(c.gate.rows.len())),
+    ])
+    let shown: Vec<filming.py.Val> = []
+    let lane: u64 = 0
+    let all = stages(c)
+    for i in 0..all.len() {
+        if all[i].done { lane = i }
+        shown.push(.Obj([filming.py.pair("key", filming.py.text(all[i].key)), filming.py.pair("title", filming.py.text(all[i].title)), filming.py.pair("done", .Bool(all[i].done)), filming.py.pair("note", filming.py.text(all[i].note))]))
+    }
+    .Obj([filming.py.pair("gate", gate_), filming.py.pair("stages", .List(shown)), filming.py.pair("lane", count(lane)), filming.py.pair("next", next_action(c, plan))])
+}

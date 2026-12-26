@@ -299,12 +299,47 @@ priv fn of_preflight(f: str, b: Before) -> filming.py.Val {
     c.to_val()
 }
 
+/// A song: its Sections and passes, its Takes, its Backing.
+@derive(std.Json)
+struct Song {
+    id: str
+    title: str
+    sections: Vec<filming.pipeline.Section>
+    passes: Vec<filming.pipeline.Pass>
+    takes: Vec<filming.pipeline.Take>
+    ready: bool
+    job: Option<filming.pipeline.Job>
+    plan: filming.pipeline.Plan
+}
+
+priv fn of_song(s: Song) -> filming.py.Val {
+    let card = filming.pipeline.Card {
+        id: s.id.clone(), gate: filming.pipeline.gate(s.sections, s.passes, s.title), backing_ready: s.ready, backing_job: s.job.clone(),
+        take: filming.pipeline.song_take(s.takes),
+    }
+    filming.pipeline.card_val(card, s.plan)
+}
+
+@derive(std.Json)
+struct Strip { notes: Vec<filming.tab.Note>, segments: Vec<filming.render.Segment>, duration: f64, caption: str, sub: str, w: u64, h: u64, looping: bool, bar: f64 }
+
 priv fn answer(f: str, c: std.json.Cursor) -> str fails { std.json.Bad } {
     if f == "render.encode" { return filming.py.dumps(filming.py.texts(filming.render.encode_args(c.decode<filming.render.Encode>()?))) }
     if f.starts_with("angles.") { return filming.py.dumps(of_angles(f, c)?) }
     if f.starts_with("qc.") { return filming.py.dumps(of_qc(f, c.decode<Measured>()?)) }
     if f.starts_with("pre.") { return filming.py.dumps(of_preflight(f, c.decode<Before>()?)) }
+    if f == "pipeline.card" { return filming.py.dumps(of_song(c.decode<Song>()?)) }
+    if f == "tab.script" {
+        let t = c.decode<Strip>()?
+        return filming.py.dumps(filming.py.text(filming.tab.script(t.notes, t.segments, t.duration, t.caption, t.sub, t.w, t.h, t.looping, t.bar)))
+    }
     let x = c.decode<In>()?
+    match f {
+        "studio.slug" => return filming.py.dumps(filming.py.text(filming.studio.slug(x.text))),
+        "studio.glob" => return filming.py.dumps(filming.py.text(filming.studio.glob_escape(x.text))),
+        "studio.fmt" => return filming.py.dumps(filming.py.text(filming.studio.fmt(x.x))),
+        _ => {},
+    }
     filming.py.dumps(if f.starts_with("cues.") { of_cues(f, x) } else { of_render(f, x) })
 }
 

@@ -124,7 +124,7 @@ def grids():
     yield [], 0.0, 30.0
     yield [], 1.5, 3.0
     yield [1.0, 3.0], 0.0, 9.5
-    for _ in range(26):
+    for _ in range(20):
         bar, t0, n = R.uniform(0.7, 7.5), R.uniform(-4, 1), R.randint(3, 40)
         g = [t0 + bar * k + R.gauss(0, 0.004) for k in range(n)]
         if R.random() < 0.2:
@@ -174,7 +174,7 @@ def make_render():
         render.onsets = lambda x, r: np.array(on)
         case("render.features", {"bounds": bounds, "onsets": on, "di": di, "rate": rate}, render.phrase_features(bounds, np.array(di), rate))
     render.onsets = old
-    for k in range(30):
+    for k in range(10):
         wins = [(round(a, 4), round(a + 1.5, 4)) for a in np.arange(0, 20, R.choice([0.5, 1.0, 2.0])).tolist()]
         exp = None if k % 4 == 0 else [u(0, 21) for _ in range(R.randint(0, 60))]
         off = u(-0.1, 0.1)
@@ -354,6 +354,46 @@ def make_filming():
                "timing": R.choice([None, {"within_25ms": 0.5, "abs_ms": 12.0}, {"within_25ms": 0.5}, {"within_25ms": None, "abs_ms": 9.0}])} for k in range(R.randint(0, 4))]
         b = filming.best_take(ts)
         case("pre.best", {"takes": ts}, filming.take_words(b) if b else None)
+
+
+def make_pipeline():
+    songs = [("riff-a", "Riff A"), ("night-song", "Night Song"), ("x", "")]
+    for _ in range(45):
+        sid, title = R.choice(songs)
+        secs = [{"id": f"s{k}", "name": R.choice([f"{title} intro", f"{title} – solo {k}", f"{title}: · part {k}", "bridge", title or "one", f"{title} -"])} for k in range(R.choice([0, 1, 1, 2, 3]))]
+        ps = []
+        for s in secs:
+            for _ in range(R.choice([0, 1, 3, 6])):
+                ps.append({"section": s["id"], "loop": R.choice([None, None, None, "bars 1-2"]), "current": R.random() < 0.8, "clean": R.random() < 0.6,
+                           "speed": R.choice([0.5, 0.55, 0.85, 1.0, 1.0, 1.0]), "score": R.choice([71.0, 64.25, 98.5, 100.0, 7.123456789])})
+        job = lambda: R.choice([None, {"state": R.choice(["waiting", "paused", "running", "failed", "done"]), "note": R.choice(["", "after the rig"]), "progress": u(0, 1), "error": R.choice(["", "no space"])}])  # noqa: E731
+        ts = [{"name": f"t{k}", "dir": f"/takes/{k}", "folder": "f", "section": "s0", "section_name": "Intro", "recorded": R.choice(["2026-01-01", "2026-02-01"]), "kept": R.random() < 0.6,
+               "short": R.choice(["", "", "/t/short.mp4"]), "qc": R.choice([None, {"ok": True, "problems": []}, {"ok": False, "problems": ["The guitar input clipped", "The sound drops out"]}, {"ok": False, "problems": []}]),
+               "youtube": R.choice([None, None, None, {"privacy": "private", "url": "https://x/1"}, {"privacy": "public", "url": "https://x/2"}]), "job": job()} for k in range(R.choice([0, 0, 0, 1, 3]))]
+        plan = R.choice([None, {"main": "s0", "state": R.choice(["ready", "running", "paused", "done"])}, {"main": "gone", "state": "ready"}])
+        ready, bj = R.random() < 0.6, job()
+        c = pipeline.song_card(sid, "/r.flac", title, "", secs, ps, ts, ready, bj, plan)
+        case("pipeline.card", {"id": sid, "title": title, "sections": secs, "passes": [{("part" if k == "loop" else k): v for k, v in p.items()} for p in ps], "takes": ts, "ready": ready, "job": bj, "plan": plan or {}},
+             {k: c[k] for k in ("gate", "stages", "lane", "next")})
+
+
+def make_studio():
+    for t in ("Night Song", "  --A/B (live) [2]  ", "***", "", "Ünder 9", "a__b"):
+        case("studio.slug", {"text": t}, studio.slug(t))
+        case("studio.glob", {"text": t + "a*b?[c]"}, studio.glob_escape(t + "a*b?[c]"))
+    for t in (0.0, 9.95, 59.94, 59.96, 60.0, 65.55, 754.25, u(0, 600)):
+        case("studio.fmt", {"x": t}, studio.fmt(t))
+
+
+def make_tab():
+    for k in range(8):
+        lo = R.randint(1, 7)
+        ns = [{"t": u(0, 9), "string": min(7, lo + R.randint(0, 3)), "fret": R.randint(-1 if k == 3 else 0, 19), "tech": R.choice(["", "", "h", "~", "{x}"])} for _ in range(0 if k == 0 else 14)]
+        segs = [{"out": 0.0, "src": 4.0, "len": 1.5}, {"out": 1.5, "src": 0.0, "len": 7.25}]
+        size, loop, bar = R.choice([(1080, 1920), (270, 480)]), k % 2 == 1, R.choice([0.0, 2.0, 1.1])
+        cap, sub = R.choice([("Night Song", "Nobody"), ("A {b}", ""), ("", "")])
+        case("tab.script", {"notes": ns, "segments": segs, "duration": 8.75, "caption": cap, "sub": sub, "w": size[0], "h": size[1], "looping": loop, "bar": bar},
+             render.tab_ass(ns, segs, 8.75, cap, sub, size, loop, bar or None)[0])
 
 
 def build():

@@ -163,6 +163,18 @@ priv fn pairwise(xs: Vec<f64>, from: u64, n: u64) -> f64 {
     pairwise(xs, from, half) + pairwise(xs, from + half, n - half)
 }
 
+/// Python's `sum` of floats, which carries the lost digits along (Neumaier).
+pub fn sum(xs: Vec<f64>) -> f64 {
+    let total = 0.0
+    let lost = 0.0
+    for x in xs {
+        let t = total + x
+        lost += if total.abs() >= x.abs() { (total - t) + x } else { (x - t) + total }
+        total = t
+    }
+    total + lost
+}
+
 pub fn mean(xs: Vec<f64>) -> f64 { pairwise(xs, 0, xs.len()) / xs.len().to_f64() }
 
 pub fn std_dev(xs: Vec<f64>) -> f64 {
