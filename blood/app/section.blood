@@ -8,11 +8,11 @@ pub struct SectionRoom {
     room: StudioRoom = StudioRoom { desk: SongDesk { name: "section" } }
 }
 
-pub fn SectionRoom.hear(mut r: SectionRoom, h: Heard, current: str, here: Here) -> Vec<Act> {
+pub fn SectionRoom.hear(mut r: SectionRoom, h: Heard, here: Here) -> Vec<Act> {
     if r.page.is_some() { return [] }
     if h is .Shown(true) {
         r.room.live = true
-        r.room.first = current.clone()
+        r.room.current = true
         if r.room.section.is_none() { r.room.section = .Some(screens.rig.Section { s: filming.desk.State {} }) }
     }
     r.room.hear(h, here)

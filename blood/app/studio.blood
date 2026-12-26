@@ -19,7 +19,8 @@ pub struct StudioRoom {
     picked: bool = false
     /// The Section editor in Studio's place (section.blood): the same work, answers and player.
     section: Option<screens.rig.Section> = .None
-    /// The Section to open first there, "" for the first song's.
+    /// It opens on Practice's Section: whether that is still to be asked, and its id until its song is in.
+    current: bool = false
     first: str = ""
 }
 
@@ -222,7 +223,7 @@ priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut o
     match d {
         .List { song } => {
             let more: Vec<filming.py.Pair> = [word("song", song)]
-            if r.first != "" { more.push(word("first", r.first)) }
+            if r.current { more.push(filming.py.pair("current", .Bool(true))) }
             out.push(r.desk.quick("list", more))
         }
         .PickFirst => { r.picked = false }
@@ -270,6 +271,8 @@ priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut 
             if !r.picked && error == "" {
                 r.picked = true
                 let song = a.text_at("of")
+                r.first = if song == "" { "" } else { a.text_at("section") }
+                r.current = false
                 r.tell(if song == "" { .PickFirst } else { .Select { song } }, here, mut out)
             }
             return
@@ -460,22 +463,22 @@ test "the Section editor opens on Practice's Section, saves through the same wor
         let r = SectionRoom {}
         let news: Vec<Heard> = [
             .Shown(true),
-            .Line { key: "section1", text: "{\"do\":\"list\",\"songs\":[$A_SONG],\"sections\":[],\"ask\":null,\"of\":\"a\",\"error\":\"\"}" },
+            .Line { key: "section1", text: "{\"do\":\"list\",\"songs\":[$A_SONG],\"sections\":[],\"ask\":null,\"of\":\"a\",\"section\":\"a-riff\",\"error\":\"\"}" },
             .Line { key: "section1", text: "{\"do\":\"read\",\"song\":$A_SONG,\"sections\":[$A_SECTION],\"suggested\":null,\"ask\":null,\"error\":\"\"}" },
         ]
-        for x in news { for a in acts_said(r.hear(x, "a-riff", h)) { all.push(a.clone()) } }
-        assert std.text.join(all.slice(0, 4), "; ") == "keep section1 gm songs serve /repo; after list 2000; section1 {\"do\":\"list\",\"song\":\"\",\"first\":\"a-riff\"}; section1 {\"do\":\"read\",\"song\":\"a\"}"
+        for x in news { for a in acts_said(r.hear(x, h)) { all.push(a.clone()) } }
+        assert std.text.join(all.slice(0, 4), "; ") == "keep section1 gm songs serve /repo; after list 2000; section1 {\"do\":\"list\",\"song\":\"\",\"current\":true}; section1 {\"do\":\"read\",\"song\":\"a\"}"
         assert r.room.section is .Some(x) && x.id == "a-riff" && x.name == "Riff" && x.first == 4.0
         for m in [screens.rig.SectionMsg.Do(.Play { from: 2.0, to: 12.0 }), .Put { which: .End, t: 10.0, free: true }, .Zoom] { for a in acts_said(r.on(m.clone(), h)) { all.push(a.clone()) } }
         assert r.room.section is .Some(x) && x.end == 10.0
         let save = acts_said(r.on(.Save { practice: true }, h))
         assert save.len() == 1 && save[0].starts_with("section1 {\"do\":\"save\",\"song\":\"a\"") && save[0].contains("\"end\":10")
         // practiced only once it's saved
-        assert acts_said(r.hear(line("section1", "{\"do\":\"save\",\"error\":\"The disk is full\"}"), "", h)).is_empty()
+        assert acts_said(r.hear(.Line { key: "section1", text: "{\"do\":\"save\",\"error\":\"The disk is full\"}" }, h)).is_empty()
         let _ = r.on(.Save { practice: true }, h)
-        let then = acts_said(r.hear(line("section1", "{\"do\":\"save\",\"section\":$A_SECTION,\"error\":\"\"}"), "", h))
+        let then = acts_said(r.hear(.Line { key: "section1", text: "{\"do\":\"save\",\"section\":$A_SECTION,\"error\":\"\"}" }, h))
         assert then.contains("practice a-riff")
-        for x in acts_said(r.hear(.Shown(false), "", h)) { all.push(x.clone()) }
+        for x in acts_said(r.hear(.Shown(false), h)) { all.push(x.clone()) }
         assert all[all.len() - 1] == "end section1"
         assert std.text.join(moves_the_rig(all), "; ") == ""
     }

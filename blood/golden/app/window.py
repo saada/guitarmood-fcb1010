@@ -37,6 +37,8 @@ import pitch as files  # noqa: E402
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
 PHONE_ON = (90, 669)
+VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
+SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
 checks, wrong = 0, []
 
 
@@ -493,6 +495,130 @@ def phone(desk):
         c.close()
 
 
+def program(case, name, text):
+    """A stand-in on the case's PATH, before the real one."""
+    f = case.dir / "bin" / name
+    f.write_text("#!/bin/sh\n" + text)
+    f.chmod(0o755)
+
+
+# Claude, git and gh of a made-up kind: they write down what they're asked, and an agent ends when the case says so
+CLAUDE = """echo "claude $TONE3000_NO_LIVE $PWD" >>"$LIFE_DIR/said"
+echo $$ >"$LIFE_DIR/agent"
+while [ "$1" != --add-dir ]; do shift; done
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Listening to the record."}]}}'
+while [ ! -e "$LIFE_DIR/enough" ]; do sleep 0.1; done
+echo '{"summary":"A glassy clean","pr_url":"https://example.com/pull/7","pr_number":7,"bank":3,"switch":5}' >"$2/result.json"
+echo '{"type":"result","is_error":false,"duration_ms":61000,"total_cost_usd":1.25}'
+"""
+GIT = """echo "git $*" >>"$LIFE_DIR/said"
+case "$1 $2" in
+  "rev-parse --git-common-dir") echo "$LIFE_DIR/repo/.git";;
+  "worktree add") mkdir -p "$6";;
+  "worktree remove") rm -r "$4";;
+esac
+"""
+GH = """echo "gh $*" >>"$LIFE_DIR/said"
+[ "$2" = view ] && echo 0123456789abcdef
+exit 0
+"""
+
+
+def vibe(desk):
+    """A build from its words to the PR, with stand-ins for Claude, git and gh. It outlives the window."""
+    c = life.Case("vibe")
+    plug(c)
+    try:
+        (c.dir / "repo/.git").mkdir(parents=True)
+        for name, text in (("claude", CLAUDE), ("git", GIT), ("gh", GH)):
+            program(c, name, text)
+
+        def said():
+            f = c.dir / "said"
+            return f.read_text() if f.exists() else ""
+
+        m = Mood(desk, "vibe", "open=vibe", case=c, made_up=False)
+        ok("Vibe opens beside a live rig", m.until("rig live", 15) and m.until("at tone/vibe |", 3), m.at())
+        time.sleep(0.5)
+        desk.picture("vibe-empty")
+        desk.click(*VIBE_FIELD)
+        time.sleep(0.2)
+        subprocess.run(["wtype", "-s", "80", "-d", "15", "a glassy clean for the verse"], env=desk.env, check=True)
+        time.sleep(0.3)
+        desk.key("ctrl", "Return")
+        c.wait("the agent starts", lambda: (c.dir / "agent").exists(), 8)
+        agent = int((c.dir / "agent").read_text())
+        time.sleep(1.8)
+        desk.picture("vibe-building")
+        ok("its worktree comes off origin/main", "git fetch -q origin main\n" in said() and "origin/main" in said())
+        ok("the agent works in it, and can't reach the live rig", f"claude 1 {c.dir}/repo/.claude/worktrees/vibe-" in said(), said())
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
+        ok("the build goes on", Path(f"/proc/{agent}").exists())
+        (c.dir / "enough").touch()
+        c.wait("the build ends", lambda: not Path(f"/proc/{agent}").exists(), 5)
+        m = Mood(desk, "vibe-after", "open=vibe", case=c, made_up=False)
+        ok("the next window finds it", m.until("rig live", 15) and m.until("at tone/vibe |", 3))
+        time.sleep(1.5)
+        desk.picture("vibe-done")
+        ok("nothing went in by itself", "gh " not in said(), said())
+        desk.click(*VIBE_INSTALL)
+        c.wait("one press merges its PR", lambda: "gh pr merge 7 --squash --delete-branch" in said(), 5)
+        c.wait("history has it", lambda: any("Installed: a glassy clean" in f.read_text() for f in c.dir.rglob("meta.json")), 5)
+        ok("it was merged once", said().count("gh pr merge") == 1)
+        time.sleep(1)
+        m.p.terminate()
+        m.ends(15)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def section(desk):
+    """The Section editor on a made-up song: it opens on Practice's Section, and a moved marker is in the file once it's saved."""
+    c = life.Case("section")
+    plug(c)
+    try:
+        wav = c.dir / "in.flac"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=196:duration=30,volume='0.2+0.8*mod(t,1)':eval=frame", "-metadata",
+                        "title=Made-up Song", "-metadata", "artist=Nobody", str(wav)], check=True)
+
+        def ask(do, **more):
+            r = subprocess.run([str(APP), "songs", "one", str(BLOOD.parent), json.dumps({"do": do, **more})], env=c.env | {"SHORTS_NO_WORKER": "1"}, capture_output=True, text=True, check=True)
+            r = json.loads(r.stdout)
+            assert not r["error"], r
+            return r
+
+        song = ask("add", path=str(wav))["song"]["id"]
+        for name, first, end in (("Intro", 2.0, 8.0), ("Riff", 12.0, 20.0)):
+            last = ask("save", song=song, edit={"id": "", "name": name, "cue": first - 1, "first_note": first, "end": end, "remove": "guitar", "bpm": 120})["section"]["id"]
+        ask("practice", section=last)
+        file = next(f for f in c.dir.rglob(f"sections/{last}.json"))
+        before = json.loads(file.read_text())
+        m = Mood(desk, "section", "open=section", case=c, made_up=False)
+        ok("the Section editor opens beside a live rig", m.until("rig live", 15) and m.until("at section |", 3), m.at())
+        time.sleep(2.5)
+        desk.picture("section-live")
+        desk.click(*SECTION_LATER)
+        time.sleep(0.2)
+        ok("a marker that moved isn't saved yet", json.loads(file.read_text()) == before)
+        desk.click(*SECTION_SAVE)
+        c.wait("Save writes it", lambda: json.loads(file.read_text()) != before, 5)
+        after = json.loads(file.read_text())
+        ok("the end is 0.1 s later, and nothing else moved", abs(after["end"] - before["end"] - 0.1) < 0.002 and after["name"] == "Riff" and after["cue"] == before["cue"], f"{before} {after}")
+        time.sleep(0.3)
+        desk.picture("section-saved")
+        ok("no pitch moved", " pitch " not in c.log())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -629,6 +755,8 @@ def main():
         pitch(desk)
         doctor(desk)
         phone(desk)
+        vibe(desk)
+        section(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")

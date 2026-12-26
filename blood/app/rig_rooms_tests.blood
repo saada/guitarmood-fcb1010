@@ -28,7 +28,7 @@ priv fn asks(acts: Vec<Act>) -> str {
 
 priv fn here(rig: bool) -> Here { Here { home: "/h", repo: "/r", config: "/h/.config/guitarmood", rig, wall_ns: 1000000000000 } }
 
-fn line(key: str, text: str) -> Heard { .Line { key: key.clone(), text: text.clone() } }
+priv fn line(key: str, text: str) -> Heard { .Line { key: key.clone(), text: text.clone() } }
 
 test "guitars: a pick and a voice go to its files, the pedal's treadle follows, and what needs its sound says so" {
     let h = here(true)
