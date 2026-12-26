@@ -136,7 +136,7 @@ it again only focuses the window, so there is never a second rig.
   back to steady only when all three match, and the footer says which one missed if not. While
   shifted, a yellow "−4 semitones · pitch shifted" chip sits next to the key: the shifter adds
   11–31 ms (rigd's own downshift adds none to a pick attack, D122). 0 turns it off. TUNING is the
-  whole rig's: no preset change moves it (D124).
+  whole rig's: no preset change moves it (D124), and no Section or song does (D138).
 - **Whammy (a guitar with no tremolo):** a guitar profile with `"exp_a": "whammy"` (both Boden
   profiles) turns EXP A into a pitch pedal and SW6 into its on/off, in every bank. Picking the
   guitar switches it live, and the board shows SW6 as WHAMMY and EXP A as the pitch ("-7.0 st").
@@ -376,14 +376,14 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
      ±0.1 s or set one at the playhead (◉ HERE). HEAR plays the song or a Backing. CUE (where each pass starts)
      follows FIRST NOTE with a two-bar run-in.
    - Pick what the Backing removes (guitar, or guitar + vocals) and **SAVE & PRACTICE**.
-   - **SOUND** (experiments D100): a Section remembers the preset and pitch shift it plays on. A new
+   - **SOUND** (experiments D100): a Section remembers the preset it plays on. A new
      Section gets the song's preset by itself when `rigs/songs.csv` knows the song, or its album
      (`rigs/albums/index.json`) or artist has one preset. **USE WHAT'S PLAYING** takes the preset
-     you're on, **NO PRESET** leaves whatever is on, **PITCH − / +** sets its shift (the record's
-     tuning is shown; it's opt-in, as the shifter adds 11–31 ms). Starting practice or filming on
-     the Section switches the rig there once, before the first note, never mid-pass. On rigd the
-     pitch moves live; on the Qtractor fallback GuitarMood only says it, since a retune restarts
-     the rig there.
+     you're on, **NO PRESET** leaves whatever is on. Starting practice or filming on the Section
+     loads that preset once, before the first note, never mid-pass. **RECORD'S TUNING − / +** keeps
+     how far the record is from your guitar's tuning. It's a number, not the rig's pitch: when the
+     rig is elsewhere as a Section or a GIG song starts, GuitarMood says "The record is 1 semitone
+     down: set it with the pitch buttons", and you press them or don't (experiments D138).
    - From a shell: `uv run studio.py songs | add FILE | queue ID`, and `uv run studio_analysis.py overview ID`.
 2. **Go UP to bank 9.** A Section with a SOUND loads its preset as it starts; one without plays
    whatever preset you picked (e.g. bank 0, SW3 TRAIN OF THOUGHT). Only the bottom row changes:
@@ -522,7 +522,8 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **SW1** stops the session, **SW4 KEEP** stops it now and keeps the best whole Take so far, and
    **SW2 RETAKE** discards the Take recording (or the one just recorded), which then goes again;
    **SW3 HEAR LAST** plays the last Take back. It keeps the best whole Take (clean first, then score, then timing), queues
-   its Short and opens TAKES on it. The other Takes are deleted only once that Short has rendered.
+   its Short and opens TAKES on it. The other Takes go to the desktop's trash, only
+   once that Short has rendered and passed its check. If the trash can't be used, they stay and it says so.
    `uv run filming.py sessions` lists them, and `uv run filming.py settle` runs that clean-up by hand.
 5. **The Short renders itself** (`render.py`, experiments D58). A kept Take becomes
    `<take>/short.mp4` (1080x1920, 60 fps, H.264 + AAC, about −14 LUFS), with `short.json` (the cuts,
@@ -542,7 +543,7 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
    **In GuitarMood:** SHORTS → **TAKES** lists every Take with its cameras (a dropped one in red).
    **HEAR** plays the Short's mastered sound in the headphones, **KEEP** makes the Take the Section's keeper,
    **RENDER** queues its Short (with progress, and "paused while the rig plays"), **WATCH** plays the
-   finished Short in a window, **SHORT ▸ CHECK & UPLOAD** opens its preview (below) and **DELETE**, pressed twice, removes the Take.
+   finished Short in a window, **SHORT ▸ CHECK & UPLOAD** opens its preview (below) and **DELETE**, pressed twice, moves the Take to the trash.
 6. **The Short checks itself** (`qc.py`, experiments D77). Right after a render, in the same quiet job,
    QC looks for whatever would embarrass you on YouTube and writes `<take>/qc.json`: the loudness and
    peaks, clipping on the guitar input, the guitar against the song, gaps and dropouts, the length
@@ -600,7 +601,7 @@ GuitarMood can serve Practice to your phone, so you don't have to walk back to t
    - **TAKES:** the last 30 Takes. **▶ PLAY** plays one on the phone: the Short if it's rendered,
      else its mastered sound, else the Rig Print mixed with the song as heard (a small AAC copy,
      made once as quiet background work), else the guitar alone. **KEEP** makes it the keeper, and **DELETE**,
-     tapped twice, removes it. A rendered Short shows its QC verdict and **UPLOAD · PRIVATE**; one that
+     tapped twice, moves it to the trash. A rendered Short shows its QC verdict and **UPLOAD · PRIVATE**; one that
      didn't pass asks "upload anyway?" first, as in the window.
    - The top line is Practice's last word, as in the SHORTS panel. The dot says LIVE, RECONNECTING or OFFLINE.
      The page follows the Omarchy theme.

@@ -522,7 +522,8 @@ class Notes(QObject):
 
     @Slot(int)
     def setPitch(self, st):
-        """The current Section's pitch shift (D100) to st semitones (0: none), undoable from HISTORY."""
+        """Keep how far the current Section's record is from the guitar's tuning, in semitones (0: nothing kept), undoable
+        from HISTORY. The rig's own pitch stays where the owner set it (D138)."""
         sec = self._state.get("section") or {}
         sid = sec.get("id")
         if not sid:
@@ -531,7 +532,7 @@ class Notes(QObject):
             studio.set_section_sound(sid, pitch_st=None if st == 0 else int(st))
         except studio.StudioError as e:
             return self._say(f"Pitch: {e}")
-        self._say(f"This Section plays pitch {st:+d} st" if st else "This Section plays unshifted")
+        self._say(f"Kept: the record is at {st:+d} st. The rig's pitch is yours to set" if st else "Kept: the record needs no pitch shift")
         self.refresh()
 
     @Slot(int)

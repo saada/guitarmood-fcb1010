@@ -876,7 +876,8 @@ class Practice:
         self._cue_out = cues
         self._cue_wait = []  # cues held for the loop's next run-in, so none lands on the notes
         # a Section's sound (D100): (sound, pitch_st, name) when practice or filming starts on it. The
-        # router sends the preset's switch (fcb_router.Router._sound); GuitarMood sets the pitch.
+        # router sends the preset's switch (fcb_router.Router._sound); GuitarMood says the record's pitch
+        # when the rig is elsewhere, and never moves it (D138).
         self.on_sound = on_sound or (lambda sound, pitch, name: None)
         self.hear_cmd = hear  # FILM's SW3 HEAR LAST: the player command (tests pass their own)
         self._hear_proc = None

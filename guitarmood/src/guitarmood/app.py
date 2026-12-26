@@ -107,7 +107,7 @@ def make_gig(bridge, live, learn_highway):
         if r is not None and r.practice is not None and r.practice.on:
             r.inject(("shorts", "stop"))
 
-    def sound(snd, pitch, name):
+    def sound(snd, pitch, name):  # (pitch is None: GIG says the record's itself)
         r = bridge.engine.router
         if r is not None:
             r.inject(("sound", snd, pitch, name))
@@ -764,16 +764,13 @@ class Bridge(QObject):
         rig = self.board.rigs.get(pc) or {}
         return {"bank": bank, "switch": sw, "pc": pc, "name": rig.get("name") or (s.label if s else "")}
 
-    def _section_pitch(self, st, name):
-        """A Section started with its own pitch shift (D100): rigd moves the shifter live (D89); the
-        Qtractor fallback would restart the rig mid-start, so there it's only said."""
-        pitch = self._statusv["pitch"]
-        if st == pitch["st"] or not retune.LOWEST <= st <= retune.HIGHEST:
-            return
-        if not pitch.get("instant"):
-            self._refresh_shorts(f"{name} plays at {retune.name(st)}: TUNING sets it (on Qtractor it restarts the rig)")
-            return
-        self.setTuning(st)
+    def _record_pitch(self, st, name):
+        """A Section started whose record is st semitones from the guitar's tuning: a note when the rig is elsewhere. It never
+        moves the rig's pitch, which is the owner's one setting (D124, D138)."""
+        note = retune.record_note(st, self.pitch_st())
+        if note:
+            said = self._shortsv.get("text", "")  # its preset isn't on the board: said just before, and kept
+            self._refresh_shorts(f"{said}. {note}" if said.startswith(f"{name}: its sound") else note)
 
     @Slot(int)
     def setTuning(self, st):
@@ -964,8 +961,8 @@ class Bridge(QObject):
             if self.games is not None and len(ev) == 3:
                 self.games.press(ev[2])
             return
-        if ev[0] == "sound":  # a Section started with its own pitch shift (D100): ("sound", st, name)
-            self._section_pitch(ev[1], ev[2])
+        if ev[0] == "sound":  # a Section started, and its record's pitch is known: ("sound", st, name)
+            self._record_pitch(ev[1], ev[2])
             return
         if ev[0] == "addr":  # the pedal pressed: the screen shows its bank again (D100)
             self._peek = None
