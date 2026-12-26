@@ -25,3 +25,23 @@ test "a reader gets the cycle up to the mark" {
     r.each(b, false) { m => n += m.len() }
     assert n == 2
 }
+
+priv fn why(path: str) -> str needs { std.sys.Fs } { try { let _ = Config.load(path)?; "" } catch { e => e.why } }
+
+test "a config that can't be loaded says which file and why" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/bad.json", "{\n  \"plugin\": 5}")?
+        std.sys.Fs.write("/bytes.json", [0xFFu8, 0xFE])?
+        assert why("/none.json") == "reading /none.json: No such file or directory (os error 2)"
+        assert why("/bytes.json") == "reading /bytes.json: stream did not contain valid UTF-8"
+        assert why("/bad.json") == "parsing /bad.json: invalid type: integer `5`, expected a string at line 2 column 13"
+    }
+}
+
+test "a config loads from its file" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/c.json", "{\"plugin\": \"p.clap\", \"guitar_port\": \"in\", \"out_ports\": [\"l\", \"r\"], \"ccs\": {\"control_channel\": 0, \"select\": 81, \"tuner_mute\": 29, \"harmony\": 25}, \"instances\": []}")?
+        let c = Config.load("/c.json")?
+        assert c.plugin == "p.clap" && c.guitar_candidates() == ["in"]
+    }
+}

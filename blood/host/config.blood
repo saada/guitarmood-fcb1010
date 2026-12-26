@@ -517,7 +517,11 @@ pub fn SlotCfg.parse(json: str) -> SlotCfg fails { Bad } {
 pub struct Unusable { why: str }
 
 pub fn Config.load(path: str) -> Config needs { std.sys.Fs } fails { Unusable } {
-    let json = try { std.sys.Fs.read_text(path)? } catch { _ => fail Unusable { why: "reading $path" } }
+    let json = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } if kind == .NotFound => fail Unusable { why: "reading $path: No such file or directory (os error 2)" },
+        std.Malformed { .. } => fail Unusable { why: "reading $path: stream did not contain valid UTF-8" },
+        _ => fail Unusable { why: "reading $path" }, // rigd gives the system's own reason here too
+    }
     try { Config.parse(json)? } catch { e => fail Unusable { why: "parsing $path: ${e.text()}" } }
 }
 

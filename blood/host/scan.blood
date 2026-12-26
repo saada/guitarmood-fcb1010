@@ -332,7 +332,8 @@ priv fn nothing(mut s: Scan) -> bool fails { Bad } {
     true
 }
 
-/// One of `names`, by its place.
+/// One of `names`, by its place. serde_json also reads `{"name": null}`, which export.py never writes: refused here, with
+/// serde_json's words for anything else that isn't a string.
 priv fn choice(mut s: Scan, names: Vec<str>) -> u64 fails { Bad } {
     if start(mut s)? != '"' { fail ahead(s, "expected value") }
     s.at += 1
@@ -363,7 +364,7 @@ priv fn open_dict(mut s: Scan, want: str) fails { Bad } {
 }
 
 /// A struct with `fields` fields. serde_json also reads one from a list in field order, which export.py never writes:
-/// here only the empty list gives serde_json's message.
+/// here every list is refused, and only the empty one with serde_json's message.
 priv fn open_struct(mut s: Scan, name: str, fields: u64) fails { Bad } {
     let want = "struct $name"
     if start(mut s)? == '[' {

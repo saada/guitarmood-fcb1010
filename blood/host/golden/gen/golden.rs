@@ -386,6 +386,9 @@ fn feeds() -> Vec<Value> {
 
 pub fn run() -> anyhow::Result<()> {
     let out = std::env::args().nth(1).expect("the file to write");
+    if out == "render" {
+        return crate::rigd_main(); // rigd itself: render CONFIG INSTANCE DI.wav OUT.wav
+    }
     if let Some(what) = std::env::args().nth(2) {
         return if out == "clap" { crate::plugins::clap(&what) } else { crate::plugins::lv2(&what) };
     }

@@ -132,7 +132,7 @@ priv fn le(b: [u8], at: u64, n: u64) -> u32 {
 }
 
 /// The samples as floats: 32-bit float, or 8, 16, 24 or 32-bit whole numbers scaled to 1. The messages for a broken file
-/// are this port's own.
+/// are this port's own: rigd shows the hound crate's, and nothing reads either.
 pub fn read_wav(b: [u8]) -> Wav fails { NoWav } {
     if b.len() < 12 || le(b, 0, 4) != 0x46464952 || le(b, 8, 4) != 0x45564157 { fail NoWav { why: "not a WAV file" } }
     let format: u32 = 0

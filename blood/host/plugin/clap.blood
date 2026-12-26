@@ -292,6 +292,9 @@ pub fn Plugin.close(move p: Plugin) needs { std.Unsafe, C, Call } {
     for at in p.owned { C.free(at) }
 }
 
+/// Lets this one thread be the audio thread for a while, for an offline render: the thread checks answer by it.
+pub fn Plugin.play_audio_thread(p: Plugin, on: bool) needs { std.Unsafe, C } { put64(p.shared + S_MAIN, if on { 0 } else { C.pthread_self() }) }
+
 // ---------------------------------------------------------------- the audio side
 
 /// The most ports a side that the plugin gets.
