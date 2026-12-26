@@ -1,0 +1,91 @@
+/// Python's and numpy's arithmetic where it differs from the plain operators, so the ports give the same digits.
+namespace learning.num
+
+const POW10: [u64; 7] = [1, 10, 100, 1000, 10000, 100000, 1000000]
+
+/// Python's `round(x, digits)` for up to 6 digits: the exact value of `x` rounded half to even. The product's
+/// rounding error (from `fma`) decides the cases that sit next to a half.
+pub fn round_to(x: f64, digits: u64) -> f64 {
+    let scale = POW10[digits].to_f64()
+    let a = x.abs()
+    let p = a * scale
+    if !(p < 4503599627370496.0) { return x }
+    let err = std.f64.fma(a, scale, -p)
+    let whole = std.f64.floor(p)
+    let over = p - whole - 0.5
+    let odd = whole.to_u64() % 2 == 1
+    let n = if over > -err || (over == -err && odd) { whole + 1.0 } else { whole }
+    std.f64.copysign(n / scale, x)
+}
+
+/// Python's `round(x)`: an integer, half to even.
+pub fn round_int(x: f64) -> i64 { std.f64.round_ties_even(x).to_i64() }
+
+/// Python 3.12's `sum` over floats: Neumaier's compensated sum.
+pub fn sum(xs: Vec<f64>) -> f64 {
+    let total = 0.0
+    let lost = 0.0
+    for x in xs {
+        let t = total + x
+        lost += if total.abs() >= x.abs() { total - t + x } else { x - t + total }
+        total = t
+    }
+    total + lost
+}
+
+pub fn mean(xs: Vec<f64>) -> f64 { sum(xs) / xs.len().to_f64() }
+
+/// numpy's pairwise sum of `xs[from..from + n]`.
+priv fn pairwise(xs: Vec<f64>, from: u64, n: u64) -> f64 {
+    if n < 8 {
+        let s = 0.0
+        for i in from..from + n { s += xs[i] }
+        return s
+    }
+    if n > 128 {
+        let half = n / 2 - n / 2 % 8
+        return pairwise(xs, from, half) + pairwise(xs, from + half, n - half)
+    }
+    let r = Vec.filled<f64>(8, 0.0)
+    let whole = n - n % 8
+    for i in 0..whole { r[i % 8] += xs[from + i] }
+    let s = r[0] + r[1] + (r[2] + r[3]) + (r[4] + r[5] + (r[6] + r[7]))
+    for i in whole..n { s += xs[from + i] }
+    s
+}
+
+/// `np.mean`.
+pub fn np_mean(xs: Vec<f64>) -> f64 { pairwise(xs, 0, xs.len()) / xs.len().to_f64() }
+
+pub fn compare(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+pub fn sorted(xs: Vec<f64>) -> Vec<f64> {
+    let out = xs.clone()
+    out.sort_by { a, b => compare(a, b) }
+    out
+}
+
+/// The middle value, or the mean of the middle two. `xs` isn't empty.
+pub fn median(xs: Vec<f64>) -> f64 {
+    let s = sorted(xs)
+    let k = s.len() / 2
+    if s.len() % 2 == 1 { s[k] } else { (s[k - 1] + s[k]) / 2.0 }
+}
+
+/// How many of the ascending `xs` are below `x` (`bisect_left`).
+pub fn below(xs: Vec<f64>, x: f64) -> u64 {
+    loop (lo: u64 = 0, hi: u64 = xs.len()) {
+        if lo >= hi { break lo }
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] < x { continue(mid + 1, hi) } else { continue(lo, mid) }
+    }
+}
+
+/// Python's `f"{x:.1f}"`.
+pub fn fixed1(x: f64) -> str {
+    let tenths = round_int(round_to(x.abs(), 1) * 10.0)
+    let sign = if std.f64.copysign(1.0, x) < 0.0 { "-" } else { "" }
+    "$sign${tenths / 10}.${tenths % 10}"
+}
