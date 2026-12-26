@@ -267,10 +267,11 @@ test "the doctor: what it reads, what it says, and that only a press fixes anyth
 test "the guitar's chip follows a pick, and a guitar with a whammy changes the treadle" {
     let s = Screen.new(.Plain, 1200.0, 700.0, "/none", "", shell.nav.Facts { pedal: "play" })
     s.here.repo = "/r"
+    s.here.desk = .Some(provide { std.sys.Host } { read_desk(Options { board: "golden/applogic/view.json", presets: "golden/applogic/presets.json" })? })
     let work = s.begin()
     let first: u64 = 0
     for w in work { if w is .Run { id, args, .. } && args.contains("guitars") { first = id } }
-    assert first != 0 && in_hand(s).name == ""
+    assert first != 0 && in_hand(s).name == "Sterling JP70"
     let files = "{\"active\": \"a\", \"items\": [{\"id\": \"a\", \"name\": \"Example Seven\", \"reference\": true}, {\"id\": \"b\", \"name\": \"Example Eight\", \"whammy\": true, \"voice\": \"v2\", \"voices\": [{\"id\": \"v1\", \"name\": \"Voice 1\"}, {\"id\": \"v2\", \"name\": \"Voice 2\"}]}]}"
     let _ = on(mut s, .Came { answer: .Line { id: first, text: files.clone() } })
     assert in_hand(s).name == "Example Seven" && in_hand(s).matched && !s.rooms.guitars.whammy()
@@ -280,6 +281,8 @@ test "the guitar's chip follows a pick, and a guitar with a whammy changes the t
     let _ = on(mut s, .Came { answer: .Line { id: picked, text: files.replace("\"active\": \"a\"", "\"active\": \"b\"") } })
     let b = in_hand(s)
     assert b.name == "Example Eight" && b.voice == "Voice 2" && !b.matched && s.rooms.guitars.whammy()
+    // the board on the screen says so too
+    assert s.here.snap is .Some(x) && x.exp_a.whammy
 }
 
 test "Start today's plan and Practice go to the program that practices" {

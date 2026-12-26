@@ -575,25 +575,31 @@ def vibe(desk):
         c.close()
 
 
+def library(c):
+    """A made-up song with two Sections in the case's home, Practice on the second. -> its id"""
+    wav = c.dir / "in.flac"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=196:duration=30,volume='0.2+0.8*mod(t,1)':eval=frame", "-metadata",
+                    "title=Made-up Song", "-metadata", "artist=Nobody", str(wav)], check=True)
+
+    def ask(do, **more):
+        r = subprocess.run([str(APP), "songs", "one", str(BLOOD.parent), json.dumps({"do": do, **more})], env=c.env | {"SHORTS_NO_WORKER": "1"}, capture_output=True, text=True, check=True)
+        r = json.loads(r.stdout)
+        assert not r["error"], r
+        return r
+
+    song = ask("add", path=str(wav))["song"]["id"]
+    for name, first, end in (("Intro", 2.0, 8.0), ("Riff", 12.0, 20.0)):
+        last = ask("save", song=song, edit={"id": "", "name": name, "cue": first - 1, "first_note": first, "end": end, "remove": "guitar", "bpm": 120})["section"]["id"]
+    ask("practice", section=last)
+    return last
+
+
 def section(desk):
     """The Section editor on a made-up song: it opens on Practice's Section, and a moved marker is in the file once it's saved."""
     c = life.Case("section")
     plug(c)
     try:
-        wav = c.dir / "in.flac"
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=196:duration=30,volume='0.2+0.8*mod(t,1)':eval=frame", "-metadata",
-                        "title=Made-up Song", "-metadata", "artist=Nobody", str(wav)], check=True)
-
-        def ask(do, **more):
-            r = subprocess.run([str(APP), "songs", "one", str(BLOOD.parent), json.dumps({"do": do, **more})], env=c.env | {"SHORTS_NO_WORKER": "1"}, capture_output=True, text=True, check=True)
-            r = json.loads(r.stdout)
-            assert not r["error"], r
-            return r
-
-        song = ask("add", path=str(wav))["song"]["id"]
-        for name, first, end in (("Intro", 2.0, 8.0), ("Riff", 12.0, 20.0)):
-            last = ask("save", song=song, edit={"id": "", "name": name, "cue": first - 1, "first_note": first, "end": end, "remove": "guitar", "bpm": 120})["section"]["id"]
-        ask("practice", section=last)
+        last = library(c)
         file = next(f for f in c.dir.rglob(f"sections/{last}.json"))
         before = json.loads(file.read_text())
         m = Mood(desk, "section", "open=section", case=c, made_up=False)
@@ -617,6 +623,31 @@ def section(desk):
             ok(w, False)
     finally:
         c.close()
+
+
+LIVE = ["", "learn", "learn-stage", "plan", "metronome", "studio", "notes", "section", "film", "takes", "pipeline", "cameras", "gig", "games", "tone", "gear", "vibe",
+        "guitars", "fcb", "search", "pitch", "setlist", "drops", "phone", "keys", "band", "history", "doctor", "setup"]
+
+
+def sheet(desk):
+    """Every live screen as the window draws it, a picture each, beside the stand-in rig and a made-up song: `only sheet`, or `only sheet_forge`."""
+    look = "forge" if MODE[-1:] == ["sheet_forge"] else "plain"
+    c = life.Case("sheet")
+    plug(c)
+    try:
+        library(c)
+        for name in LIVE:
+            m = Mood(desk, f"sheet-{name}", f"open={name or 'play'}", f"look={look}", case=c, made_up=False)
+            ok(f"{name or 'play'} opens beside a live rig", m.until("rig live", 15), m.at())
+            time.sleep(1.6)
+            desk.picture(f"sheet-{look}-{name or 'play'}")
+            m.p.terminate()
+            ok(f"{name or 'play'} ends", m.ends(15) != "killed")
+    finally:
+        c.close()
+
+
+sheet_forge = sheet
 
 
 def star(repo):
