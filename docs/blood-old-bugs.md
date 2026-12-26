@@ -201,6 +201,8 @@ The slow return after a dropout is the one that's left in Python.
   folder without a take.json, which no screen shows. When the rig dies in a Take, its WAVs say they're 0 long, and the DI can lack its last third of a
   second. On a full disk the same, and take.json isn't written. **Blood** writes take.json first, notes the recording on the disk, and
   finishes it from the note when Film opens, mends the WAVs' heads, and ends a Take while 200 MB are left (`app/take.blood`).
+- **`take.json` is written in place** (`practice.py`, `_finish` and `_settle`), so for a moment a screen reads it empty. Met in
+  `golden/app/take.py`. Blood replaces it whole.
 - **A Take right after another can get both's sound** (`_collect`): it takes every WAV written since a second before it began. Read from the
   code, not run. Blood takes those that weren't there before.
 
