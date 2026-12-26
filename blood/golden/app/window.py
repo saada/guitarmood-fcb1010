@@ -819,6 +819,7 @@ def published(desk):
         (shorts / "sections/night-song.json").write_text(json.dumps(riff))
         (take / "take.json").write_text(json.dumps({"take": 1, "section": riff, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160:r=5:d=2", str(take / "short.mp4")], check=True)
+        (take / "thumb.jpg").write_bytes(b"made-up picture")
         (c.dir / ".cache/guitarmood").mkdir(parents=True)
         note = c.dir / ".cache/guitarmood/open-next.json"
         note.write_text(json.dumps({"short": str(take)}))
@@ -831,7 +832,8 @@ def published(desk):
         base = f"http://127.0.0.1:{(c.dir / 'port').read_text()}"
         ask = lambda path, body=None: json.loads(urllib.request.urlopen(base + path, json.dumps(body).encode() if body is not None else None).read())  # noqa: E731
         busy = [503, {"error": {"errors": [{"reason": "backendError"}]}}]
-        ask("/script", {"upload": [busy], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
+        slow = [[200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}]] * 150
+        ask("/script", {"upload": [busy], "videos.list": [*slow, [200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
         calls = lambda: [x[0] for x in ask("/log")["log"] if x[0] != "channels.list"]  # noqa: E731
         c.env |= {"GUITARMOOD_YOUTUBE": str(account), "GUITARMOOD_YOUTUBE_STAND_IN": base}
         m = Mood(desk, "published", "open=takes", case=c, made_up=False)
@@ -846,12 +848,11 @@ def published(desk):
         desk.click(*YES_UPLOAD)
         time.sleep(0.8)
         desk.picture("publish-3")
-        if not calls():
-            desk.click(*UPLOAD_ANYWAY)
         c.wait("the yes sends it", lambda: "videos.insert" in calls(), 8)
         m.p.terminate()
         ok("SIGTERM ends the window", m.ends(15) != "killed")
-        c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("comment_id") == "C1", 8)
+        ok("while YouTube is still busy with it", "thumbnails.set" not in calls(), calls()[-3:])
+        c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
         ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
         ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
         c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
@@ -864,7 +865,7 @@ def published(desk):
         c.close()
 
 
-UPLOAD, YES_UPLOAD, UPLOAD_ANYWAY = (600, 600), (600, 400), (600, 400)
+UPLOAD, YES_UPLOAD = (135, 632), (463, 537)
 
 
 def library(c):
