@@ -4,17 +4,19 @@
 
 ## On and off
 
-On, with GuitarMood closed:
+With GuitarMood closed, in the checkout GuitarMood runs from:
 
 ```
-cd blood && blood build router.app.main -o router/app/fcb-router && cd ..
-FCB_ROUTER=blood uv run --project guitarmood guitarmood
+uv run qtractor_rig.py router blood     on: builds it, then writes ~/Music/fcb-rig/router
+uv run qtractor_rig.py router python    off
+uv run qtractor_rig.py router           which one it is
 ```
 
-Off: close GuitarMood and start it without `FCB_ROUTER`. Only the exact word `blood` turns it on. Build again after a change to
-`blood/router`.
+It works however GuitarMood is started: the launcher gives it no shell environment, so the choice is a file. It stays until it's
+changed, also after a reboot. `FCB_ROUTER=blood` or `=python` wins over the file for one start. Run `router blood` again after a
+change to `blood/router`.
 
-`blood_router.py` runs it for GuitarMood (and for the helper unit, if its environment has the switch). It starts the program again when it
+`blood_router.py` runs it for GuitarMood (and for the helper unit). It starts the program again when it
 ends by itself, with the preset, effects, volume and mini-games as they were. After three such ends in 60 s, or when it isn't
 built, the Python router takes over until GuitarMood restarts, and the board says so. A program that hangs without ending isn't noticed.
 

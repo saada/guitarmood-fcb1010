@@ -1,6 +1,6 @@
 /// What the rig is doing right now, rebuilt from the FCB1010's messages: the state half of `state.py` (its module doc
 /// has the rules). The layout, the presets and the effects section's parameters come in as `Board`, so this follows
-/// whatever the board, fx and router ports give it. Not here: the screen's snapshot, the signal path and the covers.
+/// whatever the board, fx and router ports give it. What the screen shows of it is in snapshot.blood and chain.blood.
 namespace applogic.rig
 
 const CC_VOLUME: u64 = 7
@@ -15,7 +15,7 @@ const RHYTHM_DRIVE: u64 = 63
 
 /// A footswitch's job: a scene, a song, a toggle or nothing ("empty"). `key` names the scene or the toggle.
 @derive(Eq, std.Json)
-pub struct Switch { sw: u64, kind: str, key: str = "", label: str = "" }
+pub struct Switch { sw: u64, kind: str, key: str = "", label: str = "", detail: str = "" }
 
 /// A bank of the pedal. The presets are what a scene bank loads on each instance.
 @derive(std.Json)
@@ -26,7 +26,14 @@ pub struct Bank {
     heavy: Option<u64> = .None
     clean: Option<u64> = .None
     harmony: Option<u64> = .None
+    acoustic: Option<u64> = .None
     switches: Vec<Switch>
+    subtitle: str = ""
+    name: str = ""
+    tagline: str = ""
+    tempo: str = ""
+    scale_note: str = ""
+    scale: str = ""
 }
 
 /// A song's preset: where it is, its own switches, and whether it has settings the rig's helper must load.
@@ -34,7 +41,8 @@ pub struct Bank {
 pub struct Song { pc: u64, bank: u64, sw: u64, switches: Vec<Switch>, settings: bool = false }
 
 /// A preset's blocks and effects. `boost` and `drive` are its own on or off, none for an empty slot.
-/// `rhythm` and `lead` say whether the delay and the modulation play in that scene.
+/// `rhythm` and `lead` say whether the delay and the modulation play in that scene. `legacy` is a preset without an `fx`
+/// section: the CCs of its toggles inside TONE3000.
 @derive(std.Json)
 pub struct Preset {
     pc: u64
@@ -44,7 +52,19 @@ pub struct Preset {
     rhythm: Lamps = Lamps {}
     lead: Lamps = Lamps {}
     lead_pedal: bool = false
+    legacy: Option<Legacy> = .None
+    boost_label: str = ""
+    drive_label: str = ""
+    cover: str = ""
+    reference: str = ""
+    vibe: Option<Sweep> = .None
 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Legacy { lead: u64, delay: u64, mod: u64 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Sweep { rate_hz: f64 = 0.0, depth: f64 = 0.0, mix: f64 = 0.0 }
 
 @derive(Copy, Eq, std.Json)
 pub struct Lamps { delay: bool = false, mod: bool = false }
@@ -105,7 +125,15 @@ pub struct Rig {
     presses: u64 = 0
     pedal_bank: Option<u64> = .None
     job_sw: Option<u64> = .None
+    /// EXP A and SW6 are the whammy with this guitar.
     whammy: bool = false
+    armed: bool = true
+    bend_st: f64 = 0.0
+    dive: Option<f64> = .None
+    whammy_raw: Option<i64> = .None
+    /// The preset the effects section is on, and whether a running rigd said so.
+    fx_pc: Option<u64> = .None
+    fx_adopted: bool = false
 }
 
 priv fn bank_at(b: Board, number: u64) -> u64 {
@@ -136,7 +164,7 @@ pub fn Rig.new(b: Board, whammy: bool) -> Rig {
     Rig {
         bank: b.start_bank, heavy_pc: heavy, clean_pc: b.banks[start].clean, harmony_pc: b.banks[start].harmony,
         scene: if b.banks[start].scenes { "rhythm" } else { "" }, fx: lamps(b, heavy, false),
-        volume_db: b.volume_db[b.volume_db.len() - 1], last: "Session start: ${b.banks[start].title}", whammy,
+        volume_db: b.volume_db[b.volume_db.len() - 1], last: "Session start: ${b.banks[start].title}", whammy, fx_pc: .Some(heavy),
     }
 }
 
@@ -191,6 +219,11 @@ pub fn Rig.feed(mut r: Rig, b: Board, m: applogic.state.Midi) -> Action {
             }
         },
         .Control { ch, cc, value } => {
+            if ch == 0 && value >= 64 && r.legacy(b) is .Some(old) {
+                if cc == old.lead { r.fx.lead = !r.fx.lead }
+                if cc == old.delay { r.fx.delay = !r.fx.delay }
+                if cc == old.mod { r.fx.mod = !r.fx.mod }
+            }
             if ch == FX_CHANNEL { effect(mut r, b, cc, value) }
             if ch == 0 { control(mut r, b, cc, value) } else { Action.None }
         },
@@ -200,6 +233,7 @@ pub fn Rig.feed(mut r: Rig, b: Board, m: applogic.state.Midi) -> Action {
 priv fn load(mut r: Rig, b: Board, pc: u64) -> Action {
     r.fx = lamps(b, pc, false)
     r.heavy_pc = pc
+    r.fx_pc = .Some(pc)
     r.boost_presses = 0
     r.drive_presses = 0
     r.blocks_known = true
@@ -229,7 +263,7 @@ priv fn effect(mut r: Rig, b: Board, cc: u64, value: u64) {
     let on = value >= 64
     let key = if cc == CC_LEAD { "lead" } else if cc == b.cc_delay { "delay" } else if cc == b.cc_mod { "mod" } else { return }
     match key {
-        "lead" => { r.fx = lamps(b, r.heavy_pc, on) },
+        "lead" => { r.fx = if r.fx_pc is .Some(pc) { lamps(b, pc, on) } else { Effects { lead: on } } },
         "delay" => { r.fx.delay = on },
         _ => { r.fx.mod = on },
     }
@@ -340,11 +374,102 @@ priv fn settle(mut r: Rig, b: Board) {
     }
 }
 
+/// What a running rigd says its effects section plays.
+@derive(Copy, std.Json)
+pub struct Playing { preset: u64, lead: bool = false, delay: bool = false, mod: bool = false }
+
 /// Joins a rig that was already running: its toggles are known, and what only a fresh press can tell isn't.
-pub fn Rig.adopt(mut r: Rig, daw: Toggles, tuning: bool) {
+pub fn Rig.adopt(mut r: Rig, daw: Toggles, tuning: bool, playing: Option<Playing>) {
     r.daw = daw
     r.tuning = tuning
+    if playing is .Some(p) {
+        r.fx_pc = .Some(p.preset)
+        r.fx = Effects { lead: p.lead, delay: p.delay, mod: p.mod }
+    }
+    r.fx_adopted = playing.is_some()
     r.blocks_known = false
     r.synced = false
     r.last = "Joined a running rig: press a scene switch to sync"
+}
+
+priv fn Rig.legacy(r: Rig, b: Board) -> Option<Legacy> { b.presets[preset_at(b, r.fx_pc?)?].legacy }
+
+/// The messages one stomp on "lead", "delay" or "mod" sends now. The state moves when they're fed.
+pub fn Rig.press_messages(r: Rig, b: Board, key: str) -> Vec<applogic.state.Midi> {
+    if r.legacy(b) is .Some(old) {
+        let cc = match key { "lead" => old.lead, "delay" => old.delay, _ => old.mod }
+        return [.Control { ch: 0, cc, value: 127 }]
+    }
+    let on = match key { "lead" => r.fx.lead, "delay" => r.fx.delay, _ => r.fx.mod }
+    let cc = match key { "lead" => CC_LEAD, "delay" => b.cc_delay, _ => b.cc_mod }
+    let out: Vec<applogic.state.Midi> = []
+    if key == "lead" && r.fx_pc is .Some(pc) && preset_at(b, pc) is .Some(i) && b.presets[i].lead_pedal {
+        out.push(.Control { ch: 0, cc: CC_BOOST, value: 127 })
+    }
+    out.push(.Control { ch: FX_CHANNEL, cc, value: if on { 0 } else { 127 } })
+    out
+}
+
+/// A stomp on an effects switch whose message isn't worked out yet: works it out and follows it.
+pub fn Rig.press(mut r: Rig, b: Board, key: str) {
+    for m in r.press_messages(b, key) { let _ = r.feed(b, m) }
+}
+
+/// The router's volume status: the pedal as it is, and the stage's gain (none is mute).
+pub fn Rig.volume(mut r: Rig, raw: u64, db: Option<f64>) {
+    r.exp_b = .Some(raw.to_f64() / 127.0)
+    r.volume_db = db
+}
+
+/// The router's whammy status.
+pub fn Rig.whammy_moved(mut r: Rig, b: Board, s: pedal.WhammyStatus) {
+    if s.armed != r.armed && r.whammy {
+        r.presses += 1
+        r.last_sw = if switch_for(r, b, "wah") is .Some(x) { .Some(x.sw) } else { .None }
+        r.last = "Whammy ${if s.armed { "armed" } else { "off" }}"
+    }
+    r.armed = s.armed
+    r.bend_st = s.st
+    r.dive = .Some(s.dive)
+    r.whammy_raw = .Some(s.raw)
+}
+
+/// The whammy's pitch bend on channel 1, when no status came with it.
+pub fn Rig.bent(mut r: Rig, value: u64) { r.bend_st = applogic.num.round_to(pedal.st_from_pitchbend(value), 2) }
+
+/// The router's Practice status, in its own words.
+pub fn Rig.practice_said(mut r: Rig, text: str) {
+    r.presses += 1
+    r.last = text.clone()
+}
+
+/// A Practice switch pressed while nothing answers it: says what it would do.
+pub fn Rig.practice_pressed(mut r: Rig, action: str, p: applogic.state.Practice) {
+    let w = applogic.state.job_words(action, p)
+    let bank = if r.pedal_bank is .Some(n) { "$n" } else { "None" }
+    let sw = if r.job_sw is .Some(n) { "$n" } else { "?" }
+    r.practice_said("Bank $bank SW$sw: ${if w.detail == "" { w.label } else { w.detail }}")
+}
+
+/// A switch pressed on screen: its bank is where the player is now.
+pub fn Rig.went_to(mut r: Rig, bank: u64) {
+    r.pedal_bank = .Some(bank)
+    r.job_sw = .None
+}
+
+/// The preset that plays: the clean instance's when CC 81 picked it.
+pub fn Rig.playing_pc(r: Rig) -> Option<u64> { if r.select > 63 { r.clean_pc } else { .Some(r.heavy_pc) } }
+
+/// A toggle's light, or none when the rig doesn't know (a joined rig) or the slot is empty.
+pub fn Rig.toggle_on(r: Rig, b: Board, key: str) -> Option<bool> {
+    let known = r.synced || r.fx_adopted
+    match key {
+        "wah" => .Some(r.daw.wah), "octaver" => .Some(r.daw.octaver), "harmony" => .Some(r.daw.harmony), "vibe" => .Some(r.daw.vibe),
+        "tuner" => .Some(r.tuning),
+        "lead" => if known { .Some(r.fx.lead) } else { .None },
+        "delay" => if known { .Some(r.fx.delay) } else { .None },
+        "mod" => if known { .Some(r.fx.mod) } else { .None },
+        "boost" => r.block_on(b, false), "drive" => r.block_on(b, true),
+        _ => .None,
+    }
 }

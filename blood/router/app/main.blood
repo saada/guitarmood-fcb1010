@@ -183,28 +183,31 @@ priv fn command(o: Options) -> u8 needs {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } {
-    provide { std.tasks.PoolTasks, router.alsa.Alsa } {
-        try { command(read_options(std.os.args())?)? } catch {
-            BadUsage {} => {
-                std.sys.Stdio.eprintln(USAGE)
-                2
-            }
-            LoadError { why } => {
-                std.sys.Stdio.eprintln("no layout: $why")
-                1
-            }
-            router.alsa.AlreadyRunning { name } => {
-                std.sys.Stdio.eprintln("another '$name' is already running (one owner only)")
-                1
-            }
-            router.alsa.AlsaError { call, code } => {
-                std.sys.Stdio.eprintln("ALSA $call failed: $code")
-                1
-            }
-            std.sys.IoError { path, kind } => {
-                std.sys.Stdio.eprintln("$path: $kind")
-                1
-            }
+    provide { std.tasks.PoolTasks, router.alsa.Alsa } { from_args(std.os.args()) }
+}
+
+/// The command line without the program's name.
+pub fn from_args(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.tasks.Tasks, router.alsa.Alsa } {
+    try { command(read_options(args)?)? } catch {
+        BadUsage {} => {
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        }
+        LoadError { why } => {
+            std.sys.Stdio.eprintln("no layout: $why")
+            1
+        }
+        router.alsa.AlreadyRunning { name } => {
+            std.sys.Stdio.eprintln("another '$name' is already running (one owner only)")
+            1
+        }
+        router.alsa.AlsaError { call, code } => {
+            std.sys.Stdio.eprintln("ALSA $call failed: $code")
+            1
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
         }
     }
 }

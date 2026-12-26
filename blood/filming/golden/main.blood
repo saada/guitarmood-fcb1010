@@ -631,7 +631,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
         } else if f.starts_with("media.") {
             let same = near(filming.py.parse(want) ?? .Null, of_media(f, c.field("in")?)?, if f == "media.balance" { 0.11 } else { 0.0 })
             if same { want.clone() } else { filming.py.dumps(of_media(f, c.field("in")?)?) }
-        } else if f == "board.snapshot" { filming.py.dumps(of_board(c.field("in")?.decode<Board>()?)?) } else if f == "session.run" { filming.py.dumps(of_film(c.field("in")?.decode<Film>()?)) } else { answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" } }
+        } else if f.starts_with("songs.") || f == "angles.save" || f == "angles.rotate" || f == "py.title" || f == "pipe.short" { filming.py.dumps(of_songs(f, c.field("in")?)?) } else if f == "takes.presses" { filming.py.dumps(of_takes(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)) } else if f == "board.snapshot" { filming.py.dumps(of_board(c.field("in")?.decode<Board>()?)?) } else if f == "session.run" { filming.py.dumps(of_film(c.field("in")?.decode<Film>()?)) } else { answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" } }
         all.checked += 1
         by.insert(f.clone(), (by.lookup(f) ?? 0) + 1)
         if got != want {

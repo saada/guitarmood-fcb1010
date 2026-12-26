@@ -106,10 +106,13 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
     2
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
+pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args()) }
+
+/// The command line without the program's name.
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let why = ""
     let code: u8 = 1
-    try { code = run(std.os.args())? } catch {
+    try { code = run(args)? } catch {
         tabs.Error.NotATab(w) => { why = w.clone() },
         tabs.Error.NoTrack { track, of } => { why = "no track $track: the file has $of" },
         tabs.Error.NoNotes => { why = "no track with notes in this file" },

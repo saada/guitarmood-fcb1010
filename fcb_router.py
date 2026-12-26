@@ -698,8 +698,8 @@ class Router:
 
 
 def router_class():
-    """The router to run: this file's, or with FCB_ROUTER=blood the Blood one under blood_router.py's care."""
-    if os.environ.get("FCB_ROUTER") == "blood":
+    """The router to run: this file's, or the Blood one when rig_host.router() says so, under blood_router.py's care."""
+    if rig_host.router() == "blood":
         import blood_router
         return blood_router.BloodRouter
     return Router

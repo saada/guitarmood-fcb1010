@@ -13,9 +13,42 @@ pub struct SongSpot { bank: i64, pc: i64 }
 /// TONE3000's MIDI map: what each controller works.
 const MIDI_MAP: str = "gateEnabled=20 spreadEnabled=21 block1Power=22 block2Power=23 block5Power=24 rightBlock3Power=24 block6Power=30 rightBlock4Power=30 block1Power=26 block5Power=26 rightBlock3Power=26 toneTreble=27"
 
+/// rig.py's banks and songs, as each bank's toggle controllers and each song's bank and PC. The golden check compares
+/// them with rig.py, so a changed layout shows there.
+const BANKS: str = "0:20,31,26,24,28 1:20,25,26,24,28 2:20,31,26,24,28 3:20,31,26,24,28 4:20,21,26,23,28 5:20,21,26,23,28 6:20,31,26,24,28 7:20,92,26,24,28 8:20,21,26,23,28 9:20,21,26,23,28"
+const SONG_SPOTS: str = "0:34 0:33 0:36 0:35 0:37 1:0 1:1 1:2 2:3 2:4 2:5 2:6 2:7 3:18 3:19 3:20 3:21 3:22 4:8 4:9 4:10 4:11 4:12 5:13 5:14 5:15 5:16 5:17 6:23 6:24 6:25 6:26 6:27 7:28 7:29 7:30 7:31 7:32"
+
+/// The controller of the pedal's delay switch.
+pub const DELAY_CC: i64 = 24
+
+pub fn layout_board() -> Board {
+    let out = Board { banks: [], songs: [] }
+    for row in BANKS.split(" ") {
+        let p = row.split(":")
+        let ccs: Vec<i64> = []
+        for c in p[1].split(",") { ccs.push(limit(c).f().to_i64()) }
+        out.banks.push(BankRow { bank: limit(p[0]).f().to_i64(), ccs })
+    }
+    for spot in SONG_SPOTS.split(" ") {
+        let p = spot.split(":")
+        out.songs.push(SongSpot { bank: limit(p[0]).f().to_i64(), pc: limit(p[1]).f().to_i64() })
+    }
+    out
+}
+
 pub fn Board.ccs(b: Board, bank: i64) -> Vec<i64> {
     for r in b.banks { if r.bank == bank { return r.ccs.clone() } }
     []
+}
+
+/// Each target and its controller, in order.
+pub fn midi_map() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for pair in MIDI_MAP.split(" ") {
+        let kv = pair.split("=")
+        out.push((kv[0].clone(), kv[1].clone()))
+    }
+    out
 }
 
 /// The TONE3000 targets a footswitch can work while this preset is loaded.

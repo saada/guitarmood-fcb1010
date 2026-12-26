@@ -1,6 +1,6 @@
 /// Weak spots: the bars of a Section the owner keeps missing, across passes. A port of the folding in
 /// `weak_spots.py`, whose module doc says how passes are weighted and why bars rank by misses.
-/// Reading and writing the notes files isn't here.
+/// `notes_files` reads and writes the passes.
 namespace learning.weak_spots
 
 pub const MIN_PASSES: u64 = 4
@@ -118,8 +118,8 @@ priv struct Fold {
     wrong: f64 = 0.0
 }
 
-priv fn fold(mut n: Fold, t: f64, bar: Option<i64>, ms: Option<f64>, ok: Option<bool>) {
-    let w = std.f64.pow(0.5, n.passes.to_f64() / HALF_LIFE)
+priv fn fold(mut n: Fold, t: f64, bar: Option<i64>, ms: Option<f64>, ok: Option<bool>, half_life: Option<f64>) {
+    let w = if half_life is .Some(h) { std.f64.pow(0.5, n.passes.to_f64() / h) } else { 1.0 }
     n.times.push(t)
     if n.bar.is_none() { n.bar = bar }
     n.weight += w
@@ -154,7 +154,7 @@ priv fn mean_to(xs: Vec<f64>, digits: u64) -> Option<f64> {
     if xs.is_empty() { .None } else { .Some(learning.num.round_to(learning.num.mean(xs), digits)) }
 }
 
-priv fn bar_spot(bar: i64, notes: Vec<NoteSpot>, seen: u64) -> BarSpot {
+priv fn bar_spot(bar: i64, notes: Vec<NoteSpot>, seen: u64, how: Folding) -> BarSpot {
     let miss: Vec<f64> = []
     let trouble: Vec<f64> = []
     let late: Vec<f64> = []
@@ -167,16 +167,20 @@ priv fn bar_spot(bar: i64, notes: Vec<NoteSpot>, seen: u64) -> BarSpot {
             if n.wrong is .Some(x) { wrong.push(x) }
         }
     }
-    let passes = std.num.min(seen, RECENT)
+    let passes = std.num.min(seen, how.recent)
     BarSpot {
-        bar, notes: miss.len(), passes, ready: passes >= MIN_PASSES, miss: mean_to(miss, 3) ?? 0.0
+        bar, notes: miss.len(), passes, ready: passes >= how.min_passes, miss: mean_to(miss, 3) ?? 0.0
         abs_ms: mean_to(late, 1), wrong: mean_to(wrong, 3), trouble: mean_to(trouble, 3) ?? 0.0
     }
 }
 
-/// Folds passes, newest first, into per-bar and per-note trouble. Each note counts its own 16 newest passes, and a
-/// bar is ready with 4 passes over it.
-pub fn aggregate(records: Vec<learning.pass_marks.Record>, now: Bars) -> Spots {
+/// How passes are folded: each note counts its own `recent` newest ones, a pass weighs half of the one `half_life`
+/// passes after it (none: all weigh the same), and a bar is ready with `min_passes` over it.
+@derive(Copy)
+pub struct Folding { half_life: Option<f64> = .Some(HALF_LIFE), min_passes: u64 = MIN_PASSES, recent: u64 = RECENT }
+
+/// Folds passes, newest first, into per-bar and per-note trouble.
+pub fn aggregate(records: Vec<learning.pass_marks.Record>, now: Bars, how: Folding) -> Spots {
     let used: Vec<u64> = []
     let skipped: Vec<Skipped> = []
     for i in 0..records.len() {
@@ -192,9 +196,9 @@ pub fn aggregate(records: Vec<learning.pass_marks.Record>, now: Bars) -> Spots {
             let r: view learning.pass_marks.Record = records[i]
             let id = learning.num.below(starts, r.t[k])
             if id == starts.len() || starts[id] > r.t[k] { id -= 1 }
-            if folds[id].passes < RECENT {
+            if folds[id].passes < how.recent {
                 let bar = bar_at(r, k, now)
-                fold(mut folds[id], r.t[k], bar, r.ms[k], r.ok[k])
+                fold(mut folds[id], r.t[k], bar, r.ms[k], r.ok[k], how.half_life)
                 if bar is .Some(b) { let _ = here.insert(b) }
             }
         }
@@ -209,7 +213,7 @@ pub fn aggregate(records: Vec<learning.pass_marks.Record>, now: Bars) -> Spots {
     }
     numbers.sort()
     let bars: Vec<BarSpot> = []
-    for b in numbers { bars.push(bar_spot(b, notes, seen.lookup(b) ?? 0)) }
+    for b in numbers { bars.push(bar_spot(b, notes, seen.lookup(b) ?? 0, how)) }
     Spots { passes: used.len(), skipped, bars, notes }
 }
 

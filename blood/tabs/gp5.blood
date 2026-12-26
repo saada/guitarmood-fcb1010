@@ -17,10 +17,6 @@ priv struct RawBeat {
     vibrato: bool
     tempo: i64
     notes: Vec<Note>
-    // what PyGuitarPro would compare to call two beats the same one (see `held_fret`)
-    marks: Vec<u8>
-    shown: u64
-    keys: Vec<str>
 }
 
 /// A bar's voice as read so far, and each string's last fret in the bars before.
@@ -154,8 +150,7 @@ pub fn read_gp345(d: [u8]) -> Score fails { Error } {
             let heard: u64 = if r.major == 5 { 2 } else { 1 }
             for v in 0..heard {
                 let line = Line { beats: [], last: lines_of[2 * t + v].last.clone() }
-                let first = if v == 1 { Option<Line>.Some(lines_of[2 * t].clone()) } else { Option<Line>.None }
-                r.voice(d, tracks[t].tuning.len(), mut line, first)?
+                r.voice(d, tracks[t].tuning.len(), mut line)?
                 for b in line.beats { if b.status != 0 { out.push(finished(b, v.to_i64() + 1)) } }
                 lines_of[2 * t + v] = move line
             }
@@ -260,25 +255,20 @@ priv fn Reader.rse_instrument(mut r: Reader, d: [u8]) fails { Error } { r.skip(d
 
 /// At a bar's end, what its notes leave ringing.
 priv fn Line.remember(mut l: Line) {
-    for b in l.beats { if b.status != 0 { for n in 0..b.notes.len() {
-        // of two notes on a string the first counts
-        let i = b.notes.len() - 1 - n
-        l.last.insert(b.notes[i].s, b.notes[i].f)
-    } } }
+    for b in l.beats { if b.status != 0 { for n in b.notes { l.last.insert(n.s, n.f) } } }
     l.beats = []
 }
 
-priv fn Reader.voice(mut r: Reader, d: [u8], strings: u64, mut line: Line, first: Option<Line>) fails { Error } {
+priv fn Reader.voice(mut r: Reader, d: [u8], strings: u64, mut line: Line) fails { Error } {
     let at: i64 = 0
-    for _ in 0..r.i32(d)? { at += r.beat(d, strings, at, mut line, first)? }
+    for _ in 0..r.i32(d)? { at += r.beat(d, strings, at, mut line)? }
 }
 
 /// Reads a beat into the one already at `at`, or a new one, and says how long it lasts. Only an empty beat, which
 /// lasts no time, is written over, so it is always the last.
-priv fn Reader.beat(mut r: Reader, d: [u8], strings: u64, at: i64, mut line: Line, first: Option<Line>) -> i64 fails { Error } {
+priv fn Reader.beat(mut r: Reader, d: [u8], strings: u64, at: i64, mut line: Line) -> i64 fails { Error } {
     let flags = r.u8(d)?
-    let b = RawBeat { at, status: 1, value: 4, dotted: false, tup: .None, tapped: false, vibrato: false, tempo: 0, notes: [],
-        marks: [], shown: 0, keys: [] }
+    let b = RawBeat { at, status: 1, value: 4, dotted: false, tup: .None, tapped: false, vibrato: false, tempo: 0, notes: [] }
     let n = line.beats.len()
     if n > 0 && line.beats[n - 1].at == at {
         b = line.beats[n - 1].clone()
@@ -302,7 +292,6 @@ priv fn Reader.beat(mut r: Reader, d: [u8], strings: u64, at: i64, mut line: Lin
             time = time * of / n
         }
     }
-    let from = r.at
     if bit(flags, 2) { r.chord(d)? }
     if bit(flags, 4) { let _ = r.text(d)? }
     let shared = Shared { vibrato: false, harmonic: "" }
@@ -312,50 +301,34 @@ priv fn Reader.beat(mut r: Reader, d: [u8], strings: u64, at: i64, mut line: Lin
         r.beat_effects(d, mut b, mut shared)?
     }
     if bit(flags, 16) { b.tempo = r.mix_table(d)? }
-    for i in from..r.at { b.marks.push(d[i]) }
     let on = r.u8(d)?
     for s in 1..=strings {
-        if s <= 7 && bit(on, 1i64 << (7 - s.to_i64())) { r.note(d, s.to_i64(), shared, mut b, line, first)? }
+        if s <= 7 && bit(on, 1i64 << (7 - s.to_i64())) { r.note(d, s.to_i64(), shared, mut b, line)? }
         b.value = value
         b.dotted = dotted
         b.tup = tup.clone()
     }
     if r.major == 5 {
-        b.shown = r.u(d, 2)?
-        if b.shown & 0x0800 != 0 { r.skip(d, 1)? }
+        let shown = r.u(d, 2)?
+        if shown & 0x0800 != 0 { r.skip(d, 1)? }
     }
     let empty = b.status == 0
     line.beats.push(move b)
     if empty { 0 } else { time }
 }
 
-priv fn same_beat(a: RawBeat, b: RawBeat, b_keys: Vec<str>) -> bool {
-    a.status == b.status && a.value == b.value && a.dotted == b.dotted && a.tup == b.tup && a.marks == b.marks && a.shown == b.shown
-        && a.keys == b_keys
-}
-
-/// The fret a tie holds: the last note's on its string. PyGuitarPro looks for the beat it is reading with a search by
-/// value, so an earlier beat of the bar that looks the same hides everything after it (docs/blood-old-bugs.md). The
-/// old app shows those frets, so we do too.
-priv fn held_fret(s: i64, key: str, b: RawBeat, line: Line, first: Option<Line>) -> i64 {
-    let keys = b.keys.clone()
-    keys.push(key.clone())
-    if first is .Some(one) && one.beats.len() == line.beats.len() + 1 {
-        let same = same_beat(one.beats[one.beats.len() - 1], b, keys)
-        for i in 0..line.beats.len() { same = same && same_beat(one.beats[i], line.beats[i], line.beats[i].keys) }
-        if same { return last_fret(s, b, keys, one) }
+/// The fret a tie holds, which the file doesn't say: the last note's on its string in the same voice, or 0 when there is
+/// none before it.
+priv fn held_fret(s: i64, line: Line) -> i64 {
+    let n = line.beats.len()
+    for i in 0..n {
+        let x = line.beats[n - 1 - i]
+        if x.status != 0 { for j in 0..x.notes.len() {
+            let y = x.notes[x.notes.len() - 1 - j]
+            if y.s == s { return y.f }
+        } }
     }
-    last_fret(s, b, keys, line)
-}
-
-priv fn last_fret(s: i64, b: RawBeat, keys: Vec<str>, line: Line) -> i64 {
-    let end = line.beats.len()
-    for i in 0..line.beats.len() { if end == line.beats.len() && same_beat(line.beats[i], b, keys) { end = i } }
-    for i in 0..end {
-        let x = line.beats[end - 1 - i]
-        if x.status != 0 { for n in x.notes { if n.s == s { return n.f } } }
-    }
-    line.last.lookup(s) ?? -1
+    line.last.lookup(s) ?? 0
 }
 
 priv fn Reader.chord(mut r: Reader, d: [u8]) fails { Error } {
@@ -428,25 +401,20 @@ priv fn Reader.bend(mut r: Reader, d: [u8]) -> Option<Bend> fails { Error } {
     .Some(Bend { most, kind, falls: v < most })
 }
 
-priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBeat, line: Line, first: Option<Line>) fails { Error } {
+priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBeat, line: Line) fails { Error } {
     let five = r.major == 5
     let flags = r.u8(d)?
     let kind: i64 = if bit(flags, 32) { r.u8(d)? } else { 0 }
     if !five && bit(flags, 1) { r.skip(d, 2)? }
-    let loud: i64 = if bit(flags, 16) { r.i8(d)? } else { 6 }
-    let marks = "$s $kind $loud ${flags & (if five { 0x46 } else { 0x44 })} ${shared.vibrato}${shared.harmonic}"
+    if bit(flags, 16) { r.skip(d, 1)? }
     let f: i64 = 0
     if bit(flags, 32) {
         f = r.i8(d)?
-        if kind == 2 { f = held_fret(s, "$marks 0", b, line, first) }
+        if kind == 2 { f = held_fret(s, line) }
         f = if five { if f >= 0 && f < 100 { f } else { 0 } } else { std.num.clamp(f, 0, 99) }
     }
-    let key = "$marks $f"
-    if bit(flags, 128) { for _ in 0..2 { key.push(" ${r.u8(d)?}") } }
-    if five {
-        if bit(flags, 1) { for _ in 0..8 { key.push(" ${r.u8(d)?}") } }
-        if bit(r.u8(d)?, 2) { key.push(" swapped") }
-    }
+    if bit(flags, 128) { r.skip(d, 2)? } // fingers
+    if five { r.skip(d, if bit(flags, 1) { 9 } else { 1 })? }
 
     let techs: Vec<str> = []
     let one: i64 = 0
@@ -456,7 +424,6 @@ priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBe
     let harmonic = shared.harmonic.clone()
     let bent: Option<Bend> = .None
     let slides: Vec<str> = []
-    let from = r.at
     if bit(flags, 8) {
         one = r.u8(d)?
         if r.major >= 4 { two = r.u8(d)? }
@@ -506,7 +473,5 @@ priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBe
     if bit(two, 4) { techs.push("tp") }
     if grace is .Some(g) { techs.push("g$g") }
     if kind == 3 { techs.push("x") }
-    if one != 0 || two != 0 { for i in from..r.at { key.push(" ${d[i]}") } }
-    b.keys.push(key)
     b.notes.push(Note { s, f, tie: kind == 2, techs, bend })
 }

@@ -16,7 +16,7 @@ const LOAD_RATIO: f64 = 1.5
 const LOAD_MIN_MIN: f64 = 60.0
 const DAY_RATIO: f64 = 2.0
 const DAY_MIN_MIN: f64 = 45.0
-const SLACK_S: i64 = 20
+pub const SLACK_S: i64 = 20
 
 @derive(std.Json)
 pub struct Section { id: str, name: str, seconds: Option<f64> = .None }
@@ -329,6 +329,14 @@ priv fn review_step(sections: Vec<Section>, st: Vec<Option<Known>>, used: Vec<u6
     out
 }
 
+/// The id of the Section being worked on, the plan's main one.
+pub fn main_of(sections: Vec<Section>, passes: Vec<learning.progress.Pass>, current: Option<str>, hints: Hints) -> Option<str> {
+    if sections.is_empty() { return .None }
+    let st: Vec<Option<Known>> = []
+    for s in sections { st.push(known(passes, s.id)) }
+    .Some(sections[pick_main(sections, st, current, hints)].id.clone())
+}
+
 /// Today's plan. `sections` is the library in order, `passes` oldest first. The same inputs give the same plan.
 pub fn build(day: str, sections: Vec<Section>, passes: Vec<learning.progress.Pass>, current: Option<str>, weak: Option<Weak>, hints: Hints) -> Plan fails { std.Malformed, std.Overflow } {
     if sections.is_empty() {
@@ -582,7 +590,7 @@ pub struct Recap {
 }
 
 /// A local stamp some seconds later.
-priv fn later(stamp: str, by: i64) -> str fails { std.Malformed, std.Overflow } {
+pub fn later(stamp: str, by: i64) -> str fails { std.Malformed, std.Overflow } {
     if stamp.len() < 19 { fail std.Malformed { at: stamp.len() } }
     let hour = std.num.parse_i64(stamp[11..13])?
     let minute = std.num.parse_i64(stamp[14..16])?

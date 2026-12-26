@@ -163,6 +163,16 @@ priv fn same(mut t: Tally, got: str, j: presets.Json, v: u64, what: str) needs {
     else { check(mut t, "crc ${std.hash.crc32(std.bytes.of_str(got))}", "crc ${j.cells[v].i}", what)? }
 }
 
+priv fn layout_text(b: presets.Board) -> str {
+    let out = ""
+    for r in b.banks {
+        out.push("${r.bank}:")
+        for c in r.ccs { out.push("$c,") }
+    }
+    for s in b.songs { out.push(" ${s.bank}:${s.pc}") }
+    out
+}
+
 /// The pedal's layout, and the delay switch's controller.
 priv fn board_of(g: presets.Json, root: u64) -> (presets.Board, i64) {
     let out = presets.Board { banks: [], songs: [] }
@@ -317,6 +327,7 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
             same(mut t, j.dumps(knobs, presets.Style {}), g, w[4], "$name knobs")?
         }
         let board = board_of(g, root)
+        check(mut t, "${layout_text(presets.layout_board())} ${presets.DELAY_CC}", "${layout_text(board.0)} ${board.1}", "the layout built in")?
         let pedal = presets.pedal_presets(mut j, rigs, board.0, board.1)
         let wp = members(g, c, "pedal")
         for i in 0..std.num.min(wp.len(), pedal.len()) {

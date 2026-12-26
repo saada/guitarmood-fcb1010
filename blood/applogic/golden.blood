@@ -544,8 +544,16 @@ struct RigStep {
     action: str = ""
     boost: Option<bool> = .None
     drive: Option<bool> = .None
+    raw: u64 = 0
+    db: Option<f64> = .None
+    key: str = ""
+    press: bool = false
+    status: Option<Whammied> = .None
     rig: applogic.rig.Rig
 }
+
+@derive(Copy, std.Json)
+struct Whammied { mode: bool, armed: bool, st: f64, dive: f64, raw: i64 }
 
 @derive(std.Json)
 struct RigRun { start_bank: u64, whammy: bool, first: applogic.rig.Rig, steps: Vec<RigStep> }
@@ -564,7 +572,14 @@ priv fn check_rig(mut r: Report, cases: RigCases) needs { std.sys.Stdio } fails 
             let s = c.steps[i]
             let action: applogic.rig.Action = .None
             match s.op {
-                "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: true, octaver: g.daw.octaver, harmony: g.daw.harmony }, false) },
+                "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: true, octaver: g.daw.octaver, harmony: g.daw.harmony }, false,
+                    if s.args.is_empty() { .None } else { .Some(applogic.rig.Playing { preset: s.args[0], lead: true, delay: true }) }) },
+                "volume" => { g.volume(s.raw, s.db) },
+                "whammy" => { if s.status is .Some(w) { g.whammy_moved(board, pedal.WhammyStatus { mode: w.mode, armed: w.armed, st: w.st, dive: w.dive, raw: w.raw }) } },
+                "pb" => { g.bent(s.raw) },
+                "fx" => { g.press(board, s.key) },
+                "went" => { g.went_to(s.raw) },
+                "shorts" => { if s.press { g.practice_pressed(s.key, applogic.state.Practice { playing: true }) } else { g.practice_said(s.key) } },
                 "addr" => { g.address(board, s.args[0], s.args[1]) },
                 "pc" => { action = g.feed(board, .Program { ch: s.args[0], program: s.args[1] }) },
                 _ => { action = g.feed(board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
@@ -577,7 +592,93 @@ priv fn check_rig(mut r: Report, cases: RigCases) needs { std.sys.Stdio } fails 
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+// ---------------------------------------------------------------- the screen
+
+@derive(std.Json)
+struct Want {
+    mode: str, foot: Vec<applogic.rig.Cell>, foot_bank: u64, preset_bank: u64, switches: Vec<applogic.rig.Cell>, facts: Vec<str>, playing: str
+    exp_a: applogic.rig.Treadle, exp_b: applogic.rig.Treadle, tuning: bool, chain: Vec<applogic.rig.Stage>, cover: str, reference: str
+    presses: u64, last_sw: u64, last: str, up: Option<u64> = .None, down: Option<u64> = .None, bank: u64, title: str, synced: bool
+    cards: Vec<applogic.rig.BankCard>
+}
+
+@derive(std.Json)
+struct ViewStep {
+    op: str, args: Vec<u64>, practice: applogic.state.Practice, gig: Option<applogic.rig.GigFoot> = .None, games: Vec<applogic.rig.GameJob>
+    on_screen: bool, want: Want
+}
+
+@derive(std.Json)
+struct ViewRun { guitar: pedal.Guitar, whammy: bool, steps: Vec<ViewStep> }
+
+@derive(std.Json)
+struct KnobCase { knob: str, v: f64, say: str, label: str, how: str }
+
+@derive(std.Json)
+struct TurnCase { pc: i64, knob: str, v: f64, channel: u64, lead: bool, delay: bool, mod: bool, cc: Vec<Vec<i64>>, preview: Vec<Vec<i64>> }
+
+@derive(std.Json)
+struct ViewCases { board: applogic.rig.Board, runs: Vec<ViewRun>, shipped: Vec<applogic.turns.Shipped>, knobs: Vec<KnobCase>, turned: Vec<TurnCase> }
+
+priv fn numbers(ms: Vec<presets.Midi>) -> Vec<Vec<i64>> {
+    let out: Vec<Vec<i64>> = []
+    for m in ms { out.push(match m { .Cc { ch, a, b } => [ch, a, b], .Pc { ch, a } => [ch, a] }) }
+    out
+}
+
+priv fn check_view(mut r: Report, cases: ViewCases, text: str) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, pedal.BadBands } {
+    let j = presets.Json.new()
+    let list = j.parse(text)?
+    let roots = j.kids(list)
+    let size = j.cells.len()
+    for k in 0..cases.runs.len() {
+        let c = cases.runs[k]
+        let g = applogic.rig.Rig.new(cases.board, c.whammy)
+        check(mut r, pedal.plays_whammy(c.guitar) == c.whammy, "view $k: whammy")?
+        for i in 0..c.steps.len() {
+            let s = c.steps[i]
+            let w = s.want
+            match s.op {
+                "adopt" => { g.adopt(applogic.rig.Toggles { wah: true, vibe: false, octaver: g.daw.octaver, harmony: g.daw.harmony }, false, .None) },
+                "addr" => { g.address(cases.board, s.args[0], s.args[1]) },
+                "pc" => { let _ = g.feed(cases.board, .Program { ch: s.args[0], program: s.args[1] }) },
+                _ => { let _ = g.feed(cases.board, .Control { ch: s.args[0], cc: s.args[1], value: s.args[2] }) },
+            }
+            let desk = applogic.rig.Desk { guitar: c.guitar.clone(), practice: s.practice.clone(), gig: s.gig.clone(), games: s.games.clone(), shipped: cases.shipped.clone(), on_screen: s.on_screen }
+            let got = g.snapshot(cases.board, mut j, roots, desk)?
+            let at = "view $k step $i"
+            check(mut r, got.foot.mode.name() == w.mode && got.foot.bank == w.foot_bank && got.foot.preset_bank == w.preset_bank, "$at: mode")?
+            check(mut r, got.foot.cells == w.foot, "$at foot ${std.json.encode(got.foot.cells)}\n want ${std.json.encode(w.foot)}")?
+            check(mut r, got.switches == w.switches, "$at switches ${std.json.encode(got.switches)}\n want ${std.json.encode(w.switches)}")?
+            check(mut r, got.facts == w.facts && got.playing == w.playing && got.cover == w.cover && got.reference == w.reference, "$at: words ${got.playing} ${got.cover} ${got.reference} ${std.json.encode(got.facts)}")?
+            check(mut r, got.exp_a == w.exp_a && got.exp_b == w.exp_b, "$at: treadles")?
+            check(mut r, got.tuning == w.tuning && got.presses == w.presses && got.last_sw == w.last_sw && got.last == w.last && got.synced == w.synced, "$at: last ${got.last}")?
+            check(mut r, got.up == w.up && got.down == w.down && got.bank.number == w.bank && got.bank.title == w.title, "$at: banks")?
+            if !w.cards.is_empty() { check(mut r, got.banks == w.cards, "$at: cards ${std.json.encode(got.banks)}")? }
+            check(mut r, got.chain.len() == w.chain.len(), "$at: ${got.chain.len()} stages, not ${w.chain.len()}")?
+            for n in 0..std.num.min(got.chain.len(), w.chain.len()) {
+                check(mut r, got.chain[n] == w.chain[n], "$at stage $n ${std.json.encode(got.chain[n])}\n want ${std.json.encode(w.chain[n])}")?
+            }
+            check(mut r, j.cells.len() == size, "$at: the presets grew")?
+        }
+    }
+    for c in cases.knobs {
+        check(mut r, applogic.turns.say(c.knob, .Some(c.v)) == c.say && applogic.turns.label(c.knob) == c.label && applogic.turns.how(c.knob) == .Some(c.how.clone()),
+            "${c.knob} ${c.v}: ${applogic.turns.say(c.knob, .Some(c.v))}, not ${c.say}")?
+    }
+    for c in cases.turned {
+        let on = presets.Lamps { lead: c.lead, delay: c.delay, modulation: c.mod }
+        for root in roots {
+            if j.number(root, "pc", .I(0)).f() != c.pc.to_f64() { continue }
+            let cc = numbers(applogic.turns.cc_messages(mut j, root, c.knob, c.channel, on))
+            check(mut r, cc == c.cc, "${c.pc} ${c.knob}: ${std.json.encode(cc)}, not ${std.json.encode(c.cc)}")?
+            let seen = numbers(applogic.turns.preview_messages(mut j, root, c.knob, c.v, c.channel, on))
+            check(mut r, seen == c.preview, "${c.pc} ${c.knob} preview: ${std.json.encode(seen)}, not ${std.json.encode(c.preview)}")?
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands } {
     let dir = std.os.args()[0]
     let r = Report {}
     check_gig(mut r, std.json.decode<GigCases>(std.sys.Fs.read_text("$dir/gig.json")?)?)?
@@ -589,6 +690,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     check_gear(mut r, std.json.decode<GearCases>(std.sys.Fs.read_text("$dir/gear.json")?)?)?
     check_setup(mut r, std.json.decode<SetupCases>(std.sys.Fs.read_text("$dir/setup.json")?)?)?
     check_rig(mut r, std.json.decode<RigCases>(std.sys.Fs.read_text("$dir/rig.json")?)?)?
+    check_view(mut r, std.json.decode<ViewCases>(std.sys.Fs.read_text("$dir/view.json")?)?, std.sys.Fs.read_text("$dir/presets.json")?)?
     std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
     if r.wrong == 0 { 0 } else { 1 }
 }

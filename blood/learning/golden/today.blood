@@ -1,0 +1,195 @@
+/// The golden cases of the plan of the day, the weak-spot files, the beat grids, the click and the panels' words
+/// (blood/golden/learning/make_today.py). They run as steps on files, as `files.blood` does. Everything is exact, the
+/// click's samples too, by their SHA-1.
+namespace learning.golden
+
+@derive(std.Json)
+struct TodayGolden { files: Vec<FileCase> }
+
+priv fn floats(xs: Vec<f64>) -> learning.json.Value {
+    let out: Vec<learning.json.Value> = []
+    for x in xs { out.push(.Float(x)) }
+    .List(out)
+}
+
+priv fn count_of(n: u64) -> learning.json.Value { learning.json.int_of(n.to_i64()) }
+
+priv fn number_or_null(n: Option<i64>) -> learning.json.Value { if n is .Some(x) { learning.json.int_of(x) } else { .Null } }
+
+/// A Dict of these members.
+priv fn dict_of(pairs: Vec<(str, learning.json.Value)>) -> learning.json.Value {
+    let out = learning.json.dict()
+    for p in pairs { out.set(p.0, p.1.clone()) }
+    out
+}
+
+priv fn section_of(path: str, id: str) -> learning.sections.Section needs { std.sys.Fs } fails { learning.sections.SectionError } {
+    let .Some(s) = learning.sections.from_library(id, path) else { fail learning.sections.SectionError { message: "no $id" } }
+    s.clone()
+}
+
+priv fn weak_words(st: learning.notes_files.Status) -> str {
+    let skipped: Vec<learning.json.Value> = []
+    for s in st.skipped { skipped.push(dict_of([("pass", .Str(s.pass.clone())), ("why", .Str(s.why.clone()))])) }
+    let bars: Vec<learning.json.Value> = []
+    for b in st.bars {
+        bars.push(dict_of([
+            ("bar", learning.json.int_of(b.bar)), ("miss", .Float(b.miss)), ("abs_ms", learning.json.float_or_null(b.abs_ms))
+            ("wrong", learning.json.float_or_null(b.wrong)), ("passes", count_of(b.passes)), ("ready", .Bool(b.ready))
+            ("level", count_of(learning.weak_spots.level(b.miss)))
+        ]))
+    }
+    let top: Vec<learning.json.Value> = []
+    for b in st.top { top.push(learning.json.int_of(b)) }
+    let marks: Vec<learning.json.Value> = []
+    for m in st.marks {
+        marks.push(dict_of([("t", .Float(m.t)), ("bar", number_or_null(m.bar)), ("beat", learning.json.float_or_null(m.beat)), ("miss", .Float(m.miss))]))
+    }
+    let drill: learning.json.Value = .Null
+    if st.drill is .Some(d) {
+        let looped: Vec<learning.json.Value> = []
+        for b in d.first..=d.last { looped.push(learning.json.int_of(b)) }
+        drill = dict_of([
+            ("loop", learning.json.pair_of(learning.progress.LoopBars { first: d.first, last: d.last })), ("speed", .Float(d.speed)), ("bars", .List(looped))
+            ("clean_at", learning.json.float_or_null(d.clean_at)), ("played_at", learning.json.float_or_null(d.played_at))
+        ])
+    }
+    learning.json.Value.List([count_of(st.passes), count_of(st.need), .List(skipped), .List(bars), .List(top), .List(marks), drill]).dumps()
+}
+
+priv fn hints_of(text: str) -> learning.plan.Hints fails { std.json.Bad } {
+    let v = learning.json.parse(text)?
+    let out = learning.plan.Hints {}
+    if v.get("priority") is .Some(p) && p is .Dict(all) { for m in all { out.priority.insert(m.key.clone(), m.value.as_number() ?? 0.0) } }
+    if v.get("filmed") is .Some(f) && f is .List(all) { for x in all { out.filmed.push(x.to_text()) } }
+    out
+}
+
+priv fn day_status(path: str, args: Vec<str>) -> learning.today.Status needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let playing: Option<learning.today.Live> = .None
+    if !args[3].is_empty() {
+        // a live run comes through the file's own reader
+        let v = learning.json.parse(args[3])?
+        let other = "$path.d/section.json"
+        if v.get("run") is .Some(run) { learning.files.replace(learning.plan_file.path_of(other), "$other.tmp", run.dumps())? }
+        let day = if v.get("run") is .Some(run) { run.text_at("day") ?? "" } else { "" }
+        if learning.plan_file.load(other, day) is .Some(r) {
+            playing = .Some(learning.today.Live { run: r.clone(), live: v.truthy_at("live"), playing: v.truthy_at("playing") })
+        }
+        std.sys.Fs.remove_tree("$path.d")?
+    }
+    learning.today.status(path, args[0], std.num.parse_f64(args[1])?, hints_of(args[2])?, playing)?
+}
+
+priv fn status_words(st: learning.today.Status) -> str {
+    let states: Vec<learning.json.Value> = []
+    for s in st.states { states.push(.Str(s.clone())) }
+    dict_of([
+        ("state", .Str(st.state.clone())), ("plan", learning.plan_file.plan_json(st.plan))
+        ("step", if st.step is .Some(i) { count_of(i) } else { learning.json.int_of(-1) }), ("states", .List(states)), ("left_s", number_or_null(st.left_s))
+        ("ends_at", learning.json.float_or_null(st.ends_at)), ("counting", .Bool(st.counting)), ("up", .Bool(st.up)), ("take", learning.json.text_or_null(st.take))
+        ("played", .Float(st.minutes_played)), ("started", learning.json.text_or_null(st.started))
+    ]).dumps()
+}
+
+priv fn stems_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in text.split(",") { if !s.is_empty() { out.push(s.clone()) } }
+    out
+}
+
+priv fn rows_of(row: Vec<learning.panel.Switch>) -> learning.json.Value {
+    let out: Vec<learning.json.Value> = []
+    for s in row { out.push(dict_of([("sw", count_of(s.sw)), ("label", .Str(s.label.clone())), ("detail", .Str(s.detail.clone()))])) }
+    .List(out)
+}
+
+priv fn click_words(args: Vec<str>) -> str fails { std.Malformed, std.Overflow, std.json.Bad } {
+    let mode: learning.click.Mode = if args[3] == "on" { .On } else { .CountIn }
+    let x = learning.click.track(
+        learning.grid.of_json(learning.json.parse(args[0])?), std.num.parse_f64(args[1])?, std.num.parse_f64(args[2])?, mode
+        std.num.parse_u64(args[4])?, std.num.parse_f64(args[5])?,
+    )
+    let raw = std.bytes.Bytes.new()
+    for v in x { raw.push_u16_le((if v < 0 { v.to_i64() + 65536 } else { v.to_i64() }).to_u16()) }
+    let hex = "0123456789abcdef"
+    let digest = ""
+    for d in std.crypto.sha1(raw.view_of()) {
+        digest.push(hex[(d / 16).to_u64()..(d / 16).to_u64() + 1])
+        digest.push(hex[(d % 16).to_u64()..(d % 16).to_u64() + 1])
+    }
+    learning.json.Value.List([count_of(x.len()), .Str(digest)]).dumps()
+}
+
+/// The steps of today.json, or none for another file's step.
+priv fn look(path: str, op: str, args: Vec<str>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
+    let folder = learning.grid.folder_of(path)
+    if op == "grid" {
+        let g = learning.grid.keep(section_of(path, args[0])?, folder, std.num.parse_i64(args[1])?, args[2], args[3]) catch {
+            learning.grid.NoGrid { why } => return .Some("error: $why"),
+            _ => ?,
+        }
+        return .Some(learning.json.Value.List([floats(g.beats), floats(g.downbeats), learning.json.float_or_null(g.first_note)]).dumps())
+    }
+    if op == "notes" {
+        let grid: Option<learning.grid.Grid> = .None
+        let span: Option<learning.practice.Span> = .None
+        if !args[2].is_empty() {
+            let s = section_of(path, args[2])?
+            grid = learning.grid.cached(s, folder)
+            span = .Some(s.span())
+        }
+        let record = learning.notes_files.pass_notes(learning.json.parse(args[1])?, grid, span, learning.json.parse(args[3])?)
+        return .Some(learning.notes_files.save(args[0], record)?)
+    }
+    if op == "weak" {
+        let s = section_of(path, args[0])?
+        let grid: Option<learning.grid.Grid> = if args[1] == "true" { learning.grid.cached(s, folder) } else { .None }
+        return .Some(weak_words(learning.notes_files.of_section(s, grid, path)))
+    }
+    if op == "status" { return .Some(status_words(day_status(path, args)?)) }
+    if op == "put_run" {
+        std.sys.write_text(learning.plan_file.path_of(path), learning.json.parse(args[0])?.indented())?
+        return .Some("")
+    }
+    if op == "click" { return .Some(click_words(args)?) }
+    let state = learning.practice_state.load(path)
+    if op == "rows" {
+        let key: Option<str> = .None
+        if (try learning.sections.load(path)).ok() is .Some(s) { key = .Some(s.key()) }
+        let p = learning.panel.pedal(state, key)
+        return .Some(dict_of([
+            ("learnBank", count_of(learning.panel.LEARN_BANK)), ("filmBank", count_of(learning.panel.FILM_BANK)), ("learn", rows_of(p.learn))
+            ("film", rows_of(p.film)), ("drill", .Str(p.drill.clone())), ("cues", .Bool(p.cues))
+        ]).dumps())
+    }
+    if op == "mixer" {
+        let m = learning.panel.mixer(state, section_of(path, args[0])?, stems_of(args[1]), args[2])
+        let parts: Vec<learning.json.Value> = []
+        for f in m.parts { parts.push(dict_of([("part", .Str(f.part.clone())), ("label", .Str(f.label.clone())), ("level", learning.json.int_of(f.level))])) }
+        return .Some(dict_of([
+            ("ok", .Bool(m.ok)), ("on", .Bool(m.on)), ("why", .Str(m.why.clone())), ("custom", .Bool(m.custom)), ("parts", .List(parts))
+        ]).dumps())
+    }
+    if op == "press" {
+        let p = learning.panel.mix_press(mut state, section_of(path, args[0])?, stems_of(args[1]), args[2], args[3])
+        if p.saved { learning.practice_state.save(path, state)? }
+        return .Some(p.said)
+    }
+    if op == "drill_words" {
+        let s = section_of(path, args[0])?
+        let status: Option<learning.notes_files.Status> = .None
+        if learning.grid.cached(s, folder) is .Some(g) { status = .Some(learning.notes_files.of_section(s, .Some(g.clone()), path)) }
+        if status is .Some(st) && st.drill is .Some(d) {
+            learning.practice_state.start_drill(mut state, s.key(), d)
+            learning.practice_state.save(path, state)?
+        }
+        return .Some(learning.panel.drill_words(s.name, status))
+    }
+    .None
+}
+
+fn run_today_file(text: str, scratch: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
+    let golden = std.json.decode<TodayGolden>(text)?
+    for i in 0..golden.files.len() { run_files(golden.files[i], "today $i", std.path.join(scratch, "today$i"), mut t)? }
+}

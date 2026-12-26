@@ -831,6 +831,7 @@ def make_media():
         case("media.balance", {"a": g, "b": b, "shift": shift}, list(qc.measure_balance(master, back)))
     make_clips()
     make_thumbs()
+    make_songs()
 
 
 def make_clips():
@@ -879,6 +880,73 @@ def make_clips():
     sh.rmtree(ROOT, ignore_errors=True)
 
 
+def make_songs():
+    """angles.json, songs added to the library, a song's preset, and words whose capitals change length."""
+    import shutil as sh
+
+    import rig
+    f = Path(ROOT) / "shorts/angles.json"
+    bases = [{"name": "Wide ", "kind": "srt", "port": 9000}, {"name": "neck", "kind": "v4l2", "device": "/dev/video0"}, {"kind": "srt", "name": "é"}]
+    for _ in range(70):
+        specs = []
+        for b in R.sample(bases, R.choice([1, 2, 2, 2])):
+            s = dict(b)
+            for _ in range(R.choice([0, 1, 2, 3])):
+                key, vals = R.choice([("rotate", ["90", 90, 90.0, "x", 45, None, "", " 180 ", 0, True, []]), ("port", ["9001", 80, None, "abc", 9002.5, 70000, True]), ("fps", [60, "30", "fast"]), ("latency_ms", ["100", 80, "slow", ""]),
+                                      ("name", ["wide", "a b", 5, None, "-x", "NECK", "o'neil"]), ("kind", ["usb", None]), ("audio", ["hw:é", ""]), ("role", ["wide", 3]), ("extra", [{"a": [1, "ß"]}])])
+                s[key] = R.choice(vals)
+            specs.append(s)
+        try:
+            got = [angles.save(f, specs), f.read_text()]
+        except (ValueError, TypeError) as e:
+            got = str(e)
+        case("angles.save", {"specs": specs}, got)
+    for v in ("90", 90, " 270", 0, "", None, "0", 180.0):
+        spec = {"name": "a", "kind": "srt", "rotate": v}
+        case("angles.rotate", {"specs": [spec]}, angles.vertical_filter(spec))
+    for t in ("ß", "straße ßig", "ŉ", "ﬁne ﬁsh", "İzmir gece", "ΐ", "aİb"):
+        case("py.title", {"text": t}, [t.title(), t.capitalize()])
+    # a name that is only "İzmir" makes title_from raise IndexError (its lowercase is longer): not a case
+    for name, title in (("İzmir gece intro", "İzmir gece"), ("Straße solo", "straße"), ("iİ – x", "iİ")):
+        case("pipe.short", {"text": name, "title": title}, [pipeline.short_name(name, title), pipeline.title_from(title.lower().replace(" ", "-"), [name])])
+    # songs added: the same file again, another song with the same name, a file that isn't sound
+    recs, seen, ops = Path(ROOT) / "records", {}, []
+    sh.rmtree(ROOT, ignore_errors=True)
+    old = studio.RECORDS, studio.meta, studio.queue_backing, studio.song
+    studio.RECORDS, studio.meta, studio.song = recs, lambda p: {"title": seen["title"]}, lambda i: {"id": i}
+    studio.queue_backing = lambda i, spawn=None: seen.update(queued=True)
+    want = []
+    for name, size, title in (("a.FLAC", 10, "Night Song"), ("a.FLAC", 10, "Night Song"), ("b.flac", 11, "Night song!"), ("c.flac", 12, "Night Song"), ("b.flac", 11, "Night Song"), ("d.txt", 3, "x"), ("***.mp3", 4, "***"), ("ready.mp3", 5, "ready")):
+        src = Path(ROOT) / "in" / name
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("x" * size)
+        if name.startswith("ready"):
+            (recs / "backing").mkdir()
+            for k in ("no-guitar", "no-guitar-no-vocals"):
+                (recs / f"backing/ready.{k}.flac").touch()
+        seen.update(title=title, queued=False)
+        ops.append({"name": name, "size": size, "title": title})
+        try:
+            want.append([studio.add_song(src)["id"], seen["queued"]])
+        except studio.StudioError as e:
+            want.append(str(e))
+    case("songs.add", {"songs": ops}, [want, tree()])
+    studio.RECORDS, studio.meta, studio.queue_backing, studio.song = old
+    sh.rmtree(ROOT, ignore_errors=True)
+    board = [{"bank": b, "switch": s, "pc": p, "name": n, "clean": p in rig.CLEAN_SONGS} for b, s, p, n in rig.SONGS]
+    index = json.loads((HERE.parents[2] / "rigs/albums/index.json").read_text())
+    albums = [{"name": k, "artist": v.get("artist") or "", "album": v.get("album") or ""} for k, v in index.items() if isinstance(v, dict)]
+    rows = [{k: r[k] for k in ("song", "artist", "preset", "bank", "switch", "pc", "record_st")} for r in rig.recipes()]
+    asks = [("nothing", "nobody", "")]
+    for r in R.sample(rows, 8):
+        asks += [(R.choice(["The ", ""]) + r["song"].upper() + R.choice([" (Remastered 2015)", " - Live", " [x]", ""]), R.choice(["", r["artist"], "Someone"]), "")]
+    for a in R.sample(albums, 12):
+        asks += [("zz top secret", a["artist"] + R.choice(["", " - Topic"]), R.choice([a["album"], a["album"] + " (Deluxe)", "no such", ""]))]
+    case("songs.suggest", {"recipes": rows, "albums": albums, "board": board, "asks": [list(a) for a in asks]}, [rig.suggest_sound(*a) for a in asks])
+    odd = ["The The", "a - b - c", "x-y", "x -y", "(a) b (c", "[q] The  end", "a ( b\n) c", "- a", "a -", "Ünder (x) [y] - z", "the"]
+    case("songs.plain", {"texts": odd}, [rig._norm(t) for t in odd])
+
+
 def make_thumbs():
     import shutil as sh
     old = subprocess.run, render.decode
@@ -900,6 +968,108 @@ def make_thumbs():
     sh.rmtree(ROOT, ignore_errors=True)
 
 
+def make_desk():
+    """The TAKES screen: random presses on today's bridge, its files and programs answered from a script."""
+    import shutil as sh
+    import threading
+    os.environ["QT_QPA_PLATFORM"], os.environ["GUITARMOOD_YOUTUBE"] = "offscreen", f"{ROOT}/yt"
+    os.environ.pop("GUITARMOOD_YOUTUBE_STATUS", None)
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication.instance() or QCoreApplication([])
+    from guitarmood import takes_bridge as tb
+    ans, log = {}, []
+
+    def told(key, err=OSError):
+        if ans.get(key):
+            raise err(ans[key])
+
+    def act(what, *a, fail=""):
+        log.append([what, *a])
+        told(fail)
+
+    class Proc:
+        def __init__(self, cmd, **_):
+            if cmd[0] == "mpv":
+                log.append(["film", next(c for c in cmd if c.startswith("--title="))[8:], cmd[-1]])
+                told("play_error")
+                self.poll = lambda: 0
+                return
+            log.append(["publish", cmd[-1]])
+            self.stdout, self.stderr, self.returncode = iter(x + "\n" for x in ans["lines"]), SimpleNamespace(read=lambda: ans["err"]), ans["code"]
+
+        def wait(self, *_):
+            return 0
+
+    def run(cmd, **_):
+        what = next((c for c in cmd if c in ("preview", "check", "status", "auth")), "?")
+        if what != "status":
+            log.append([what] if what == "auth" else [what, cmd[-1]])
+        return SimpleNamespace(returncode=0 if what == "status" else ans["code"], stdout=ans["status"] if what == "status" else ans["out"], stderr=ans["err"])
+
+    def view(d):
+        told("view_error")
+        return {"dir": str(d), **json.loads(json.dumps(ans["view"]))}
+    held = [False]
+    mods = [(render, "takes", lambda sec: told("list_error") or [{"section": sec}]), (render, "keep", lambda d: act("keep", d, fail="keep_error")), (render, "delete", lambda d: act("delete", d, fail="delete_error")),
+            (render, "queue_render", lambda d, spawn=None: act("queue", str(d), fail="queue_error")), (render, "_take_dir", Path), (render, "_info", lambda d: told("read_error") or json.loads(json.dumps(ans["info"]))),
+            (render, "_write_info", lambda d, info: act("write", str(d), info, fail="write_error")), (render, "wav_seconds", lambda w: 1.0),
+            (tb.practice, "Mpv", lambda w, *a, **k: act("play", w, fail="play_error") or SimpleNamespace(close=lambda: None, alive=lambda: True)),
+            (tb, "describe", lambda t: t), (tb, "short_view", view), (tb, "ao", lambda: ([], {})), (subprocess, "Popen", Proc), (subprocess, "run", run),
+            (threading, "Thread", lambda target=None, **k: SimpleNamespace(start=(lambda: log.append(["held"])) if ans["held"] else target)), (os, "killpg", lambda *a: None)]
+    was = [(m, n, getattr(m, n)) for m, n, _ in mods]
+    sh.rmtree(ROOT, ignore_errors=True)
+    for d in ("t1", "t2/cuts", "t3"):
+        Path(ROOT, d).mkdir(parents=True)
+    for d in ("t1", "t2"):
+        for f in ("take.json", "short.mp4", "preview.wav"):
+            Path(ROOT, d, f).touch()
+    Path(ROOT, "t2/cuts/hook.mp4").touch(), Path(ROOT, "t2/cuts/hook.txt").touch()
+    for m, n, v in mods:
+        setattr(m, n, v)
+    try:
+        for _ in range(44):
+            log.clear()
+            ans.update(held=False)
+            desk, ops, want = tb.Takes(stop_practice=lambda: log.append(["stop_practice"])), [], []
+            desk.openRequested.connect(lambda: log.append(["show"]))
+            for _ in range(22):
+                d = f"{ROOT}/" + R.choice(["t1", "t1", "t2", "t3"])
+                bad = lambda p=0.15: R.choice(["disk full", "no é"]) if R.random() < p else ""  # noqa: E731
+                ans.clear()
+                ans.update(list_error=bad(0.05), keep_error=bad(), delete_error=bad(), queue_error=bad(), read_error=bad(0.1), write_error=bad(0.1), play_error=bad(), view_error=bad(0.05), code=R.choice([0, 0, 1]),
+                           err=R.choice(["", "one\ntwo é\n", "  \n"]), out=R.choice(["", "x\nOK ready\nmore", "NOT OK 2\n", "fine"]), status=R.choice(["Signed in: Nobody \n", "Signed in: A", "", "not signed in"]),
+                           lines=R.choice([[], ["upload 10 %", "", "uploads x", "playlist"], ["  thumbnail set ", "odd"]]),
+                           info=R.choice([{"angles": {"wide": "w", "neck": "n", "pick": None}, "short": {"cut": "hook"}}, {"angles": {"wide": "w"}, "skip": ["neck"]}, {"angles": {"wide": "w", "neck": "n"}, "dropped": ["wide"], "skip": None, "z": 1}]),
+                           view={"short": R.choice(["/s.mp4", "/s.mp4", "/s.mp4", ""]), "youtube": R.choice([None, None, None, None, {"url": "https://x/1"}]), "meta_error": R.choice(["", "", "", "too long"]), "meta": {"title": "T", "description": "D"},
+                                 "qc": R.choice([None, {"ok": True, "stale": False, "problems": []}, {"ok": True, "stale": False, "problems": []}, {"ok": False, "stale": False, "problems": ["Peaks"]}, {"ok": False, "stale": False, "problems": ["Peaks", "Black"]}, {"ok": True, "stale": True, "problems": []}])})
+                op = R.choice(["open", "open", "close", "show", "refresh", "hear", "watch", "watchFile", "stop", "keep", "remove", "remove", "remove", "cancelConfirm", "renderShort", "openShort", "openShort", "openShort", "closeShort", "setMeta", "resetMeta", "upload", "upload", "upload", "upload", "cancelUpload", "recheck", "recheck", "renderWith", "renderWithout", "signIn", "publish"])
+                ans["held"] = op == "recheck" and R.random() < 0.4
+                arg = {"open": [R.choice(["", "s1"])], "show": ["s2"], "watchFile": [R.choice([f"{ROOT}/t2/cuts/{x}" for x in ("hook.mp4", "hook.txt", "no.mp4")] + [f"{ROOT}/t1/short.mp4"])], "setMeta": [R.choice(["title", "tags", "other"]), R.choice(["T", "Né"])],
+                       "upload": [d, R.random() < 0.4], "renderWith": [d, json.dumps(R.choice([{"cut": "plain"}, {"cut": "hook", "hook_rank": 1}, {"tab": "off"}, {"tab": "auto", "cuts": True}, {"cuts": False, "odd": 1}, {"tab": False}]))],
+                       "renderWithout": [d, R.choice(["wide", "neck", ""]), R.random() < 0.7]}.get(op, [d] if op in ("hear", "watch", "keep", "remove", "renderShort", "openShort", "recheck", "publish") else [])
+                notes_ = Path(desk._short_dir or f"{ROOT}/t3") / "upload.json"
+                notes_.write_text("{}") if op == "resetMeta" else notes_.unlink(missing_ok=True)
+                there = {"wav": Path(d, "preview.wav").is_file(), "take": Path(d, "take.json").is_file(), "file": Path(arg[0]).is_file() if op == "watchFile" else Path(d, "short.mp4").is_file()}
+                if op == "publish":
+                    ans["was_signed"] = True
+                getattr(desk, op)(*arg)
+                if op == "setMeta" and notes_.exists():
+                    log.append(["meta", *json.loads(notes_.read_text()).popitem()])
+                if op == "resetMeta" and not notes_.exists():
+                    log.append(["forget"])
+                st = desk._state
+                ops.append({"op": op, "args": arg, "dir": d, **{k: v for k, v in ans.items() if k != "was_signed"}, **there})
+                want.append([list(map(list, log)), {k: st[k] for k in ("takes", "section", "playing", "busy", "message", "youtube", "confirm", "upload_confirm")}, [st["short"].get("dir", ""), st["short"].get("checking", False), st["short"].get("uploading", "")], desk._poll.isActive()])
+                log.clear()
+            desk._poll.stop(), desk._clock.stop()
+            case("takes.presses", {"ops": ops}, want)
+    finally:
+        for m, n, v in was:
+            setattr(m, n, v)
+        sh.rmtree(ROOT, ignore_errors=True)
+    del app, held
+
+
 def build():
     old, subprocess.run = subprocess.run, record
     make_cues()
@@ -908,14 +1078,14 @@ def build():
     make_render()
     for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk"):
         if name in globals():
-            if name in ("make_reach", "make_media"):
+            if name in ("make_reach", "make_media", "make_desk"):
                 SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
     build()
-    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:]}
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:]}
     if "--check" in sys.argv:
         same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
         print("the cases match the Python" if same else "the cases differ from the Python")

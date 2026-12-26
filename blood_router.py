@@ -1,4 +1,4 @@
-"""The Blood router (blood/router) in place of fcb_router.Router, behind one switch: FCB_ROUTER=blood.
+"""The Blood router (blood/router) in place of fcb_router.Router, behind one switch: `qtractor_rig.py router blood`.
 
 BloodRouter is a Router whose run() starts the Blood program, hands it what GuitarMood asks (blood/router/README.md, "GuitarMood's
 lines"), answers its GIG and practice presses, and tells the board what it sent. It keeps `translator` in step with what the
@@ -8,7 +8,7 @@ A program that ends by itself is started again at once. After CRASHES ends withi
 the Python router takes over in the same object until GuitarMood restarts. One router at a time: the next one starts only
 after the last process is gone (reaped, so its ALSA client is too), and both refuse to start beside a client of their name.
 
-Build it with: cd blood && blood build router.app.main -o router/app/fcb-router
+`qtractor_rig.py router blood` builds it (build() here); after a change to blood/router, run it again.
 """
 
 import collections
@@ -26,11 +26,24 @@ import fcb_router
 import fx as fx_mod
 
 BINARY = Path(os.environ.get("FCB_ROUTER_BINARY") or fcb_router.REPO / "blood/router/app/fcb-router")
+COMPILER = Path(os.environ.get("BLOOD") or Path.home() / ".local/opt/blood-0.0.23/blood")
 CRASHES, CRASH_WINDOW = 3, 60.0
 STOP_WAIT = 1.0  # s for a clean end (the pedal linked back to the rig) before it's killed; GuitarMood waits 2 in all
 
 _ends = []  # when the program ended by itself, over every BloodRouter of this process
 _gave_up = False
+
+
+def build():
+    """Builds BINARY and tries it. Raises RuntimeError with what went wrong."""
+    env = {"BLOOD_CACHE_MAX_GB": "2", **os.environ}
+    for cmd in ([str(COMPILER), "build", "router.app.main", "-o", str(BINARY)], [str(BINARY), "volume"]):
+        try:
+            out = subprocess.run(cmd, cwd=fcb_router.REPO / "blood", env=env, capture_output=True, text=True, timeout=300)
+        except OSError as e:
+            raise RuntimeError(f"{cmd[0]}: {e.strerror}") from e
+        if out.returncode:
+            raise RuntimeError((out.stderr.strip() or out.stdout.strip() or f"{cmd[0]} failed")[-600:])
 
 
 def message(e):

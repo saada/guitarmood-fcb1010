@@ -21,6 +21,8 @@ mod pitch;
 mod shift;
 #[path = "../../../../rig-host/src/detect.rs"]
 mod detect;
+#[path = "../../../../rig-host/src/recorder.rs"]
+mod recorder;
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::time::Instant;
@@ -206,7 +208,31 @@ fn golden() {
     println!("onsets: {:?}", detect::onsets(&x, SR, 1.0, 512));
 }
 
+/// `dsp-parity take DIR`: 50,000 made-up frames through rigd's recorder, for `audio take DIR` to match byte for byte.
+fn take(dir: &str) {
+    use std::sync::atomic::Ordering::Acquire;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let shared = std::sync::Arc::new(recorder::Shared::default());
+    let mut tap = recorder::spawn(dir.into(), 48000, rx, shared.clone()).unwrap();
+    [recorder::RECORD, recorder::PLAY].map(|c| tx.send(c).unwrap());
+    let nap = || std::thread::sleep(std::time::Duration::from_millis(5));
+    while !shared.rolling.load(Acquire) {
+        nap();
+    }
+    let x: Vec<Vec<f32>> = (0..5).map(|c| (0..50_000).map(|k| ((k * 37 + c * 11) % 1001) as f32 / 1001.0 - 0.5).collect()).collect();
+    for at in (0..50_000).step_by(500) {
+        tap.write(std::array::from_fn(|c| &x[c][at..at + 500]));
+    }
+    tx.send(recorder::STOP).unwrap();
+    while shared.writing.load(Acquire) {
+        nap();
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("take") {
+        return take(&std::env::args().nth(2).expect("a folder"));
+    }
     if std::env::args().nth(1).as_deref() == Some("golden") {
         return golden();
     }
