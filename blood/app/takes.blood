@@ -1,29 +1,188 @@
-/// TAKES: what was filmed.
+/// TAKES: what was filmed, watched and heard, kept or thrown away, rendered, checked and, after a yes, handed to whoever publishes.
+/// The logic is `filming.takes`.
 namespace app
 
-pub struct TakesRoom { pub page: Option<screens.film.Takes> = .None }
-
-pub fn TakesRoom.hear(mut _r: TakesRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct TakesRoom {
+    pub page: Option<screens.film.Takes> = .None
+    /// It shows the owner's Takes, not made-up ones.
+    live: bool = false
+    shown: bool = false
+    /// Each thing played has a number, so the end of the last one doesn't stop the next.
+    turn: u64 = 0
+    /// What puts the Take deleted last back.
+    gone: str = ""
+    /// The change to a Take that's being read, and what to say once it's written.
+    change: Option<filming.takes.Change> = .None
+    then: str = ""
 }
 
-pub fn TakesRoom.on(mut r: TakesRoom, move m: screens.film.TakesMsg, _here: Here) -> Vec<Act> {
-    if m is .Do(.Close) { return [.Go(.Back)] }
-    let out: Vec<Act> = []
+priv fn TakesRoom.key(r: TakesRoom) -> str { "play${r.turn}" }
+
+priv fn TakesRoom.turned(mut r: TakesRoom, m: screens.film.TakesMsg, here: Here) -> Vec<Act> {
     let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
     if move held is .Some(x) {
         let does = x.on(m)
         r.page = .Some(move x)
-        for d in does {
-            match d {
-                .FilmIt { .. } => return [.Go(.Go { mode: "film", page: "" })],
-                _ => { out = [.NotYet("That part of Takes")] }
-            }
-        }
+        for d in does { for a in r.act(d, here) { out.push(a.clone()) } }
     }
     out
 }
 
+priv fn TakesRoom.play(mut r: TakesRoom, what: str, file: str, clear: bool, here: Here) -> Vec<Act> {
+    r.turn += 1
+    let out: Vec<Act> = [hands_on(here, r.key(), "play", [file.clone()])]
+    for a in r.turned(.Do(.Playing { what: what.clone(), error: "", clear }), here) { out.push(a.clone()) }
+    out
+}
+
+priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> Vec<Act> {
+    match d {
+        .Open { .. } => [.NotYet("Opening YouTube")],
+        .FilmIt { .. } => [.Go(.Go { mode: "film", page: "" })],
+        .DoneForToday => [hands(here, "renders", [])],
+        .Undo => if r.gone == "" { [] } else { [hands(here, "restore", [r.gone.clone()])] },
+        .Desk(x) => match x {
+            .List { section } => [hands(here, "list", [section.clone()], section)],
+            .ReadShort { dir } => [hands(here, "view", [dir.clone()], dir)],
+            .Say { text } => r.turned(.Do(.Say { text: text.clone() }), here),
+            .ShowTakes | .StopPractice => [],
+            .StopPlaying => if r.turn == 0 { [] } else { [.End { key: r.key() }] },
+            .Mix { dir } => [hands(here, "mix", [dir.clone()], dir)],
+            .Play { dir, wav } => r.play(dir, wav, true, here),
+            .Film { what, file, .. } => r.play(what, file, false, here),
+            .KeepTake { dir } => [hands(here, "keep", [dir.clone()])],
+            .DeleteTake { dir } => [hands(here, "delete", [dir.clone()])],
+            .QueueRender { dir } => [hands(here, "queue", [dir.clone()])],
+            .ReadTake { dir, change } => {
+                r.change = .Some(change.clone())
+                [hands(here, "read", [dir.clone()], dir)]
+            },
+            .WriteTake { dir, info, then } => {
+                r.then = then.clone()
+                [hands(here, "write", [dir.clone(), filming.py.dumps(info)], dir)]
+            },
+            .WriteMeta { dir, key, value } => [hands(here, "meta", [dir.clone(), key.clone(), value.clone()])],
+            .ForgetMeta { dir } => [hands(here, "forget", [dir.clone()])],
+            .ReadUpload { dir, anyway } => [hands(here, if anyway { "upload-anyway" } else { "upload" }, [dir.clone()], dir)],
+            .Check { dir } => [hands(here, "check", [dir.clone()], dir)],
+            .AskYoutube => [hands(here, "account", [])],
+            .OpenSignIn => r.turned(.Do(.SignedIn { ok: false, out: "", err: "Signing in to YouTube isn't connected in Blood yet" }), here),
+            .Publish { dir } => [hands(here, "publish", [dir.clone()], dir)],
+        },
+    }
+}
+
+pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    match h {
+        .Shown(true) => {
+            r.live = true
+            r.shown = true
+            if r.page.is_none() { r.page = .Some(screens.film.Takes { desk: filming.takes.State {} }) }
+            let out: Vec<Act> = [.Forget { key: "poll" }, .Read { key: "note", path: note_path(here) }, hands(here, "sections", []), .After { key: "poll", ms: 2000 }]
+            for a in r.turned(.Do(.Open { section: "" }), here) { out.push(a.clone()) }
+            return out
+        }
+        .Shown(false) => {
+            r.shown = false
+            let out = r.turned(.Do(.Close), here)
+            out.push(.Forget { key: "poll" })
+            return out
+        }
+        .Text { key: "note", text, error } => {
+            let dir = if error == "" { (filming.py.parse(text) ?? .Null).text_at("short") } else { "" }
+            if dir == "" { return [] }
+            let out: Vec<Act> = [.Remove { key: "note", path: note_path(here) }]
+            for a in r.turned(.Do(.OpenShort { dir, is_take: true }), here) { out.push(a.clone()) }
+            return out
+        }
+        .Fired { key: "poll" } => {
+            if !r.shown { return [] }
+            let out: Vec<Act> = [.After { key: "poll", ms: 2000 }]
+            for a in r.turned(.Do(.Poll), here) { out.push(a.clone()) }
+            return out
+        }
+        .Line { key, text } if key == r.key() => {
+            let why = (filming.py.parse(text) ?? .Null).text_at("error")
+            return if why == "" { [] } else { r.turned(.Do(.Playing { what: "", error: why, clear: false }), here) }
+        }
+        .Ended { key, .. } if key == r.key() => {
+            return if r.page is .Some(p) && p.desk.playing != "" { r.turned(.Do(.Stop), here) } else { [] }
+        }
+        _ => {}
+    }
+    let a = told(h) ?? return []
+    let error = a.error.clone()
+    let dir = a.about.clone()
+    let m: filming.takes.Msg = match a.verb {
+        "sections" => {
+            let named = vals(a.v, "sections").map { x => screens.film.Named { id: x.text_at("id"), name: x.text_at("name") } }
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                x.sections = named
+                r.page = .Some(move x)
+            }
+            return []
+        }
+        // one that was asked for before another Section was chosen
+        "list" => {
+            if r.page is .Some(p) && p.desk.section != a.about { return [] }
+            .Listed { takes: .List(vals(a.v, "takes")), error }
+        }
+        "view" => {
+            if r.page is .Some(p) && p.desk.short_dir != a.about { return [] }
+            .ShortRead { view: a.v.at("view") ?? .Null, error }
+        }
+        "upload" => .UploadRead { view: a.v.at("view") ?? .Null, anyway: false, error },
+        "upload-anyway" => .UploadRead { view: a.v.at("view") ?? .Null, anyway: true, error },
+        "mix" => .Mixed { dir, wav: a.v.text_at("wav"), error },
+        "keep" => .Kept { error },
+        "delete" => {
+            if error == "" { r.gone = filming.py.dumps(a.v.at("gone") ?? .Null) }
+            r.offer(error == "")
+            .Removed { error }
+        }
+        "restore" => {
+            r.gone = ""
+            let out = r.turned(.Do(.Say { text: if error == "" { "It's back" } else { "Undo: $error" } }), here)
+            for b in r.turned(.Do(.Poll), here) { out.push(b.clone()) }
+            return out
+        }
+        "queue" => {
+            let out = r.turned(.Do(.Queued { error }), here)
+            if a.error == "" { out.push(hands(here, "renders", [])) }
+            return out
+        }
+        "read" => {
+            let .Some(change) = r.change.clone() else { return [] }
+            r.change = .None
+            .TakeRead { dir, change, info: a.v.at("info") ?? .Null, error }
+        }
+        "write" => .TakeWritten { dir, then: r.then.clone(), error },
+        "check" => .Checked { dir, out: if error == "" { "${if a.v.truth_at("ok") { "OK" } else { "NOT OK" }}: ${a.v.text_at("told")}" } else { "" }, err: error },
+        "account" => .YoutubeSaid { out: a.v.text_at("said"), err: error, secret: false },
+        "publish" => .Uploaded { dir, ok: false, last: a.v.text_at("told"), err: error },
+        "renders" => return if error != "" { [.Say("Render: $error")] } else { r.turned(.Do(.Poll), here) },
+        _ => return if error != "" { [.Say(error)] } else { [] },
+    }
+    r.turned(.Do(m), here)
+}
+
+priv fn TakesRoom.offer(mut r: TakesRoom, undo: bool) {
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        x.undo = undo
+        r.page = .Some(move x)
+    }
+}
+
+pub fn TakesRoom.on(mut r: TakesRoom, move m: screens.film.TakesMsg, here: Here) -> Vec<Act> {
+    if m is .Do(.Close) { return [.Go(.Back)] }
+    if !r.live { return if m is .FilmIt { [.Go(.Go { mode: "film", page: "" })] } else { [.NotYet("That part of Takes")] } }
+    r.turned(m, here)
+}
+
 pub fn TakesRoom.draw(r: TakesRoom, t: drawing.Theme, mut v: ui.View<screens.film.TakesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn TakesRoom.missing(r: TakesRoom) -> str { if r.page.is_some() { "" } else { "Takes isn't connected to your recordings in Blood yet" } }
+pub fn TakesRoom.missing(r: TakesRoom) -> str { if r.page.is_some() { "" } else { "Takes hasn't opened yet" } }

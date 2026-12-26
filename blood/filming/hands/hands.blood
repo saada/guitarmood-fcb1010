@@ -1,4 +1,4 @@
-/// What the filming screens ask for, done to the files. The window runs each as this program again (`guitarmood film PLACE.json
+/// What the filming screens ask for, done to the files. The window runs each as a program beside it (`guitarmood-film PLACE.json
 /// VERB ...`), so a long render or a stuck camera never holds it, and closing it ends them all. Every answer is one line of JSON.
 ///
 /// Whatever touches a camera, the rig's sound or YouTube is a program or a file `Place` names. Unnamed, it isn't there: no
@@ -268,7 +268,7 @@ priv fn working(at: Place) -> bool needs { std.sys.Fs, std.sys.Process } {
 priv fn work(at: Place, place: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("${at.shorts}/backing-queue")?
     let me = std.sys.Fs.resolve("/proc/self/exe")?
-    wait(["flock", "-n", "-E", "0", "-F", lock(at), me, "film", place.clone(), "renders-now"])?
+    wait(["flock", "-n", "-E", "0", "-F", lock(at), me, place.clone(), "renders-now"])?
 }
 
 /// Runs a program to its end. It ends with this one.
@@ -716,7 +716,7 @@ priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sy
     match verb {
         "list" => .Obj([p("takes", .List(all(st, x, working(at)).map { v => filming.shortview.describe(v) }))]),
         "sections" => .Obj([p("sections", .List(library(at))), p("rig", .Bool(!at.rig.is_empty())), p("word", t(at.word()))]),
-        "view" => .Obj([p("view", view(st, x, working(at))?)]),
+        "view" | "upload" | "upload-anyway" => .Obj([p("view", view(st, x, working(at))?)]),
         "keep" => {
             keep(x)?
             .Obj([])
@@ -798,7 +798,7 @@ priv fn place(from: str) -> Place needs { std.sys.Fs } fails { std.sys.IoError, 
 
 pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     if args.len() < 2 {
-        std.sys.Stdio.eprintln("guitarmood film PLACE.json VERB ...")
+        std.sys.Stdio.eprintln("guitarmood-film PLACE.json VERB ...")
         return 2
     }
     let why = try {

@@ -1,0 +1,4 @@
+/// The program beside the window: `guitarmood-film PLACE.json VERB ...`, or `home:FOLDER` for a home's own folders.
+namespace filming.hands
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env } { command(std.os.args()) }
