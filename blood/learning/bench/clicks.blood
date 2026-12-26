@@ -14,6 +14,7 @@ namespace learning.bench
 const SR: f64 = 48000.0
 const BLOCK: u64 = 128
 const LONG: f64 = 300.0
+const BUFFER_S: f64 = 0.2
 
 /// From `at` on (s) it plays at `speed`.
 @derive(Copy)
@@ -56,6 +57,8 @@ fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64, as
             r = (r * 1103515245 + 12345) % 2147483648
             let off = (r.to_f64() / 2147483648.0 - 0.5) * 0.008
             let said = pos - (learning.metronome.position_lag(speed) + off) * speed
+            // as mpv: it stands at the start until that's heard, and is back there 0.2 s before the end is
+            if loops.is_some() && to - pos < BUFFER_S * speed || said < from { said = from }
             let m: learning.metronome.Msg = .Tick(.Some(learning.metronome.Playing { track: track.clone(), speed, position: .Some(said) }))
             let asked = learning.metronome.on(mut s, m, t)
             for e in asked.clone() {

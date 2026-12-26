@@ -14,6 +14,7 @@ const SETTLE_POLLS: u64 = 3
 const HELD_POLLS: u64 = 4
 /// mpv says it's back at a loop's start up to this long before the loop's end is heard.
 const WRAP_S: f64 = 0.45
+const LATE_S: f64 = 0.005
 const POLLS_KEPT: u64 = 400
 const TRY_AGAIN_S: f64 = 2.0
 /// A choice made here stands this long before the kept one is read again.
@@ -84,6 +85,13 @@ pub fn Follower.moved(mut f: Follower, speed: f64, at: f64) {
     forget(mut f, at)
 }
 
+/// The player's position moves again after it stood at a lap's start: only polls from here on say where it is. What was asked for stands.
+priv fn Follower.set_off(mut f: Follower, at: f64) {
+    f.clock.set_speed(f.clock.speed, at)
+    f.moving = true
+    f.polls = 0
+}
+
 /// The hits not struck yet are asked for again. The ones just struck aren't.
 priv fn forget(mut f: Follower, at: f64) {
     let kept: Vec<Hit> = []
@@ -102,7 +110,12 @@ pub fn Follower.poll(mut f: Follower, at: f64, pos: Option<f64>, beats: Vec<f64>
     if jumped && loops is .Some(l) && was is .Some(w) && pos is .Some(p) && p < w && l.1 - w < WRAP_S * speed {
         // round the loop: its last beats are still to be heard, on the line it was on
         f.polls = 0
-        return (false, ask(mut f, at, w, speed, between(beats, w - 0.005, l.1 - 1e-6)))
+        let hits = ask(mut f, at, w, speed, between(beats, w - 0.005, l.1 - 1e-6))
+        if f.behind > 0.0 {
+            // and the next lap's first ones too: the player says nothing useful until that lap is heard
+            for h in ask(mut f, at, w - (l.1 - l.0), speed, between(beats, l.0 - 1e-6, l.0 + AHEAD_S * speed)) { hits.push(h) }
+        }
+        return (false, hits)
     }
     if jumped { forget(mut f, at) }
     if pos.is_none() || beats.is_empty() { return (jumped, []) }
@@ -219,6 +232,8 @@ pub struct State {
     priv follower: Follower
     priv held: Option<f64> = .None
     priv still: u64 = 0
+    /// Since when the player stands at a lap's start. mpv does, for the 0.2 s its buffer still plays the lap before, and as it starts: that's no pause.
+    priv resting: Option<f64> = .None
     /// Follow the player as the Python does, for its golden cases.
     as_python: bool = false
 }
@@ -329,6 +344,16 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         s.speed = .Some(p.speed)
         s.held = .None
         s.still = 0
+        if new && !s.as_python { s.resting = .Some(at) }
+    }
+    if s.resting is .Some(since) && at - since < WRAP_S {
+        if p.position.is_none() { return }
+        if s.held.is_none() || s.held == p.position {
+            s.held = p.position
+            return
+        }
+        s.resting = .None
+        s.follower.set_off(at)
     }
     if p.position.is_some() && s.held == p.position {
         s.still += 1
@@ -339,6 +364,7 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         }
         return
     }
+    if !s.as_python && s.beats.loops is .Some(l) && s.held is .Some(was) && p.position is .Some(now) && now < was && l.1 - was < 2.0 * WRAP_S * p.speed { s.resting = .Some(at) }
     s.held = p.position
     s.still = 0
     let lag = s.lag
@@ -346,7 +372,11 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
     if jumped { out.push(.Tell("clear")) }
     let behind = position_lag(p.speed)
     let gain = std.f64.pow(10.0, listen.level_db(s.level.to_i64()) / 20.0)
-    for h in hits { out.push(.Tell(hit_line(h.t - behind, s.beats.ones.contains(learning.num.round_to(h.beat, 3)), gain))) }
+    for h in hits {
+        // one that can only come late, as the very first beat of all, would sound beside the record's
+        if !s.as_python && h.t - behind < at - LATE_S { continue }
+        out.push(.Tell(hit_line(h.t - behind, s.beats.ones.contains(learning.num.round_to(h.beat, 3)), gain)))
+    }
 }
 
 priv fn follow(mut s: State, track: Track) {

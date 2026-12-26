@@ -758,8 +758,9 @@ def seam():
     each is less than 5 ms from its tick; the last minute's mean is less than 1 ms from the first's."""
     import metronome
     import practice_coach as pc
+    # SEAM_RULE=python follows as metronome_bridge.py does. SEAM_BEATS: a shorter loop has more seams.
     seconds, speed = float(os.environ.get("SEAM_S", 300)), float(os.environ.get("SEAM_SPEED", 1.0))
-    beat, first, end = .4137, 4, 100
+    beat, first, end = .4137, 4, int(os.environ.get("SEAM_BEATS", 100))
     beats = [round(beat * k, 4) for k in range(end + 9)]
     y = np.zeros((int((beats[-1] + 1) * SR), 2))
     t = np.arange(len(y)) / SR
@@ -787,8 +788,17 @@ def seam():
     time.sleep(1)
     serve = subprocess.Popen([os.environ["APP"], "practice", str(Path(__file__).resolve().parents[3]), "serve", "512", str(DIR / "seam.sock"), str(home / "audio.json")],
                              env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    follow = subprocess.Popen([os.environ["BENCH"], "follow", sounds[1], sounds[2]], stdin=serve.stdout, stdout=subprocess.PIPE)
-    click = subprocess.Popen([os.environ["RIGD"], "metronome", "Both:input_2", "Nowhere:playback_FR"], stdin=follow.stdout, stdout=subprocess.DEVNULL, env={**os.environ, "PIPEWIRE_QUANTUM": "512/48000"})
+    follow = subprocess.Popen([os.environ["BENCH"], "follow", sounds[1], sounds[2], *os.environ.get("SEAM_RULE", "").split()], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    click = subprocess.Popen([os.environ["RIGD"], "metronome", "Both:input_2", "Nowhere:playback_FR"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env={**os.environ, "PIPEWIRE_QUANTUM": "512/48000"})
+    def pass_on(a, b, name):
+        with (home / name).open("wb") as f:
+            for line in a:
+                f.write(b"%.6f " % time.monotonic() + line)
+                b.write(line), b.flush()
+        b.close()
+    import threading
+    for a, b, name in ((serve.stdout, follow.stdin, "news.txt"), (follow.stdout, click.stdin, "lines.txt")):
+        threading.Thread(target=pass_on, args=(a, b, name), daemon=True).start()
     serve.stdin.write(b"go\n"), serve.stdin.flush()
     load = []
     until = time.monotonic() + seconds + 4
@@ -829,6 +839,7 @@ def seam():
     gaps = np.flatnonzero(np.abs(np.diff(a) * speed - beat) > .003)
     print(f"seam: {len(d)} ticks over {at[-1]:.0f} s at {speed}, {len(gaps)} places where the record's own gap is over 3 ms off, load {min(load):.1f} to {max(load):.1f}")
     print(f"seam: off {d.mean():+.2f} ms on average, {np.abs(d).max():.2f} at most, 95 % within {np.quantile(np.abs(d), .95):.2f}; drift {drift:+.3f} ms; {lost} lost, {alone} alone, {accents} accents wrong")
+    print("seam: without a click, s:", [round(float(x - a[pairs][0]), 2) for x in a[keep & (np.abs(off) > 100)]][:12])
     print("seam: the farthest, s and ms:", [(round(float(at[i]), 1), round(float(d[i]), 2)) for i in np.argsort(-np.abs(d))[:8]])
     ok(at[-1] > seconds - 15, f"seam: only {at[-1]:.0f} s")
     ok(lost == alone == 0, "seam: a tick without its click, or a click without a tick")

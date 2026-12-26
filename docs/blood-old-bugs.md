@@ -140,6 +140,20 @@ The port copies the old behavior unless a line here says otherwise. The old code
 | `tone_bridge.py` `write` | A cell someone else changes between the plan and the write is overwritten, and undo brings back the value before theirs | Their value stays, and the tap says so | Fixed in Blood. An edit of any other cell is kept by both |
 | `calibrate.py` `_listen` | A take whose last read is 1 to 3 bytes is lost (`ValueError: zero-size array`) | The take without them | Fixed in Blood (`rigapp/record.blood`) |
 
+## `metronome_bridge.py`, the click beside a record
+
+One cause for the first two: `Follower` doesn't know that a hit is sent earlier than its beat, by how far mpv's position runs behind what's heard
+(`position_lag`: 15 ms at 100 %, 50 ms at 50 %). They are in today's app. Counted on a made-up player over five minutes (experiments D141):
+`blood run learning.bench.main -- clicks python` from `blood/` shows them, and `-- clicks` shows Blood's answer.
+
+| Where | What the owner hears, and how to see it | How often | The port |
+|---|---|---|---|
+| `Follower._forget` | A beat clicks twice, about 13 ms apart, like a flam. Metronome on, and change the speed (SW2, SW3) just as a beat sounds: it counts as not struck yet and is asked for again | 12 of 59 changes of speed | Differs on purpose: the lag is taken off first (`learning.metronome`, `Follower.behind`) |
+| `Follower.poll`, `reach` | One click comes up to 32 ms late just after a change of speed, or after the loop goes round, at 60 % and under. It looks 37 ms ahead there, less than the 36 to 50 ms a click has to be early | Some loops at 60 % | Differs on purpose: it looks ahead by the lag too |
+| `Follower.poll`, a loop | The first click of the count-in is missing each time round, when the loop starts right on a beat, as a loop of whole bars does. Loop bars with the metronome on and count: "2, 3, 4". The first time through can miss it too | Every round: 18 of 18 and 23 of 23 | Differs on purpose: the next round's first beats are asked for before the loop ends |
+
+The third is the one the owner would notice. The repair in Python is the same few lines in `Follower`, with `position_lag` handed to it.
+
 ## `rigsim.py`
 
 - **Every render has the gate at -60 dB, whatever tone.csv's `gate_db` says.** `state_for` loads the preset, then writes
