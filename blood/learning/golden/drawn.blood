@@ -1,0 +1,74 @@
+/// The golden cases of what NOTES draws (blood/golden/learning/make_drawn.py). Everything is exact.
+namespace learning.golden
+
+@derive(std.Json)
+struct Over { marks: Vec<str>, missed: bool, edited: bool, added: bool, t: f64 }
+
+@derive(std.Json)
+struct WantStrip { when: str, lines: Vec<str>, bars: Vec<learning.notes_screen.PassBar>, score: Option<f64>, clean: Option<bool>, speed: Option<f64>, right: Option<f64>, abs_ms: Option<f64>, counts: Vec<u64> }
+
+@derive(std.Json)
+struct WantSheet {
+    bars: Vec<tabs.DrawnBar>
+    over: Vec<Over>
+    strings: u64
+    labels: Vec<str>
+    first: i64
+    source: str
+    tuning: Vec<i64>
+    guessed_grid: bool
+    weak: Vec<learning.drawn.WeakBar>
+    pass: Option<WantStrip>
+}
+
+@derive(std.Json)
+struct DrawnCase { sn: tabs.SectionNotes, end: f64, bars: Vec<f64>, beats: Vec<f64>, records: Vec<learning.pass_marks.Record>, want: WantSheet }
+
+@derive(std.Json)
+struct DrawnGolden { drawn: Vec<DrawnCase> }
+
+fn run_drawn(c: DrawnCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let now = learning.weak_spots.Bars { starts: c.bars.clone(), end: .Some(c.end), beats: c.beats.clone() }
+    let grid = learning.drawn.Grid { bars: c.bars.clone(), beats: c.beats.clone() }
+    let got = learning.drawn.sheet(c.sn, c.end, grid, learning.notes_screen.marked_passes(c.records), learning.notes_files.status(c.records, now))
+    let w = c.want
+    check(mut t, got.labels == w.labels && got.labels.len() == w.strings && got.tuning == w.tuning && got.first == w.first, "$name: strings")?
+    check(mut t, got.source == w.source && got.guessed_grid == w.guessed_grid, "$name: source")?
+    check(mut t, got.weak == w.weak, "$name: weak bars ${std.json.encode(got.weak)} NOT ${std.json.encode(w.weak)}")?
+    check(mut t, got.bars.len() == w.bars.len(), "$name: ${got.bars.len()} bars NOT ${w.bars.len()}")?
+    let k: u64 = 0
+    for i in 0..std.num.min(got.bars.len(), w.bars.len()) {
+        // what's laid over a note is compared beside the bar
+        let bare = got.bars[i].clone()
+        for b in mut bare.beats { for n in mut b.notes {
+            n.edited = .None
+            n.added = .None
+        } }
+        let a = std.json.encode(bare)
+        let b = std.json.encode(w.bars[i])
+        check(mut t, a == b, "$name: bar $i $a NOT $b")?
+        for beat in got.bars[i].beats { for n in beat.notes {
+            if k >= w.over.len() { continue }
+            let m = got.mark_of(n, beat)
+            let marks: Vec<str> = []
+            for x in m.marks { marks.push(if x is .Some(y) { y.name() } else { "" }) }
+            let o = w.over[k]
+            k += 1
+            check(mut t, marks == o.marks && m.missed == o.missed && m.edited == o.edited && m.added == o.added && m.t == o.t, "$name: over note ${n.id} at ${m.t}: ${std.json.encode(marks)} ${m.missed} ${m.edited} ${m.added} NOT ${std.json.encode(o)}")?
+        } }
+    }
+    check(mut t, k == w.over.len(), "$name: $k notes drawn NOT ${w.over.len()}")?
+    check(mut t, got.pass.is_some() == w.pass.is_some(), "$name: a pass to show")?
+    if got.pass is .Some(p) && w.pass is .Some(q) {
+        let s = p.summary
+        let n = s.counts
+        check(mut t, p.when == q.when && p.lines == q.lines && p.bars == q.bars, "$name: the pass's words")?
+        check(mut t, p.score == q.score && p.clean == q.clean && p.speed == q.speed, "$name: the pass's score")?
+        check(mut t, s.right == q.right && s.abs_ms == q.abs_ms && [n.hit, n.early, n.late, n.wrong, n.missed] == q.counts, "$name: the pass's numbers")?
+    }
+}
+
+fn run_drawn_file(text: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let golden = std.json.decode<DrawnGolden>(text)?
+    for i in 0..golden.drawn.len() { run_drawn(golden.drawn[i], "drawn $i", mut t)? }
+}

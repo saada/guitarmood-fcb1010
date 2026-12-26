@@ -14,6 +14,7 @@ Workspace {
         "learning",
         "learning/golden",
         "learning/play",
+        "learning/bench",
         "applogic",
         "filming",
         "filming/golden",

@@ -41,10 +41,8 @@ pub enum Msg {
     Stop
     /// The answer to `Effect.StopRig`.
     Stopped
-    /// The queue, every `poll_ms`.
-    Jobs(Vec<applogic.session.Job>)
-    /// The queue's file couldn't be read.
-    NoJobs(str)
+    /// The queue, every `poll_ms`: the jobs that could be read, and `learning.queue.broken`'s words on the rest.
+    Jobs { jobs: Vec<applogic.session.Job>, broken: Vec<str> }
     /// The answer to `Effect.MakeRecap`.
     Recapped(Recap)
     PlayAgain
@@ -65,7 +63,7 @@ pub enum Effect {
     /// Read the pedal's port, which nothing else does while the rig is off, until a press.
     WatchPedal
     Unwatch
-    /// Read the queue and answer with `Msg.Jobs` or `Msg.NoJobs`.
+    /// Read the queue and answer with `Msg.Jobs`.
     ReadJobs
     MakeRecap
     /// Bring the rig back, then press this bank and switch once it's live.
@@ -82,6 +80,8 @@ pub struct State {
     /// Seconds from the stop to the last job's end.
     finished_s: Option<f64> = .None
     message: str = ""
+    /// The queue's files that can't be read. While there's one, nobody knows whether the queue is finished.
+    broken: Vec<str> = []
     /// The pedal stopped it, not the button.
     by_pedal: bool = false
 
@@ -97,6 +97,12 @@ pub fn State.new(view_only: bool) -> State { State { view_only, gesture: applogi
 
 /// The app sends `Msg.Count` each second.
 pub fn State.counting(s: State) -> bool { s.phase == .Arming }
+
+/// Why the queue can't say it's finished, or none.
+pub fn State.problem(s: State) -> Option<str> {
+    if s.broken.is_empty() { return .None }
+    .Some("The queue can't tell whether it's finished. ${std.text.join(s.broken, ". ")}")
+}
 
 /// How often the app reads the queue, or none when it needn't.
 pub fn State.poll_ms(s: State) -> Option<u64> {
@@ -138,10 +144,9 @@ pub fn on(mut s: State, m: Msg, now: Now) -> Vec<Effect> {
             out.push(.MakeRecap)
             out.push(.ReadJobs)
         },
-        .Jobs(jobs) => queue(mut s, applogic.session.jobs_view(jobs, s.since), now, mut out),
-        .NoJobs(why) => {
-            s.message = "Queue: $why"
-            queue(mut s, applogic.session.Queue { jobs: [], active: 0, progress: 1.0 }, now, mut out)
+        .Jobs { jobs, broken } => {
+            s.broken = broken.clone()
+            queue(mut s, applogic.session.jobs_view(jobs, s.since), now, mut out)
         },
         .Recapped(r) => {
             if s.phase == .Finishing || s.phase == .Recap {
@@ -196,7 +201,7 @@ priv fn queue(mut s: State, q: applogic.session.Queue, now: Now, mut out: Vec<Ef
     s.jobs = q.jobs.clone()
     s.active = q.active
     s.progress = q.progress
-    if s.phase == .Finishing && q.active == 0 && s.finished_s.is_none() {
+    if s.phase == .Finishing && q.active == 0 && s.broken.is_empty() && s.finished_s.is_none() {
         s.finished_s = .Some(learning.num.round_to(now.at - s.stopped_at, 2))
         out.push(.MakeRecap)
     } else if s.phase == .Recap && q.active > 0 {
