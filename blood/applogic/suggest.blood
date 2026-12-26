@@ -163,7 +163,7 @@ pub struct Start { id: str, folder: str, song: str, part: str, args: Vec<str> }
 pub struct Refused { why: str }
 
 /// "3:05.2".
-priv fn clock(seconds: f64) -> str {
+pub fn clock(seconds: f64) -> str {
     let minutes = (seconds / 60.0).floor()
     let rest = applogic.num.one_decimal(seconds - minutes * 60.0, false)
     "${minutes.to_i64()}:${if rest.len() < 4 { "0" } else { "" }}$rest"

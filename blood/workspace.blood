@@ -63,6 +63,7 @@ Workspace {
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",
+        "screens/play",
     ]
     toolchain: "0.0.23"
 }
