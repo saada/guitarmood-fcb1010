@@ -1,0 +1,19 @@
+/// A board that can't be right is refused with its line, so the router keeps the last good one and says why.
+namespace presets
+
+fn refusal(more: str) -> str {
+    try {
+        let _ = board_rows("bank,switch,kind,number,name\n2,,title,,80s\n2,1,preset,3,Van Halen I\n2,7,effect,31,\"Chorus, the song's\"\n$more")?
+        ""
+    } catch { NoBoard { why } => why.clone() }
+}
+
+test "a board's rows, and what's refused" {
+    assert refusal("") == "" && refusal("\npreset 3,7,effect,92,Phase 90\nother,6,effect,20,Wah\n") == ""
+    for x in [("2,1,preset,9,Again", "there twice"), ("2,6,preset,9,Up", "SW1 to SW5"), ("2,3,effect,9,Down", "SW6 to SW10"), ("12,3,preset,9,Far", "a bank"),
+        ("2,3,preset,200,High", "a PC"), ("2,3,preset,9,One, two", "6 cells"), ("2,3,song,9,Odd", "isn't title"), ("other,3,preset,9,Any", "of a bank"), ("2,x,preset,9,Odd", "a switch")] {
+        let got = refusal(x.0)
+        assert got.contains(x.1) && got.contains("line 5")
+    }
+    assert (try board_rows("songs\n")).ok().is_none()
+}

@@ -129,8 +129,8 @@ priv fn stamp(mut j: pyjson.Json, path: str) -> u64 needs { std.sys.Fs } fails {
 /// What every preset of a run shares: the take, the plugin, the builder's code.
 pub struct Shared { mode: u64, take: str, base: str, plugin: u64, builder: str, tails: bool }
 
-pub fn shared(mut j: pyjson.Json, p: presets.cli.Places, mode: u64, di: Vec<f64>, base: [u8], tails: bool) -> Shared needs { std.sys.Fs } fails { std.sys.IoError } {
-    let plugin = stamp(mut j, "${p.home}/.vst3/TONE3000.vst3/Contents/x86_64-linux/TONE3000.so")?
+pub fn shared(mut j: pyjson.Json, p: presets.cli.Places, plugin_file: str, mode: u64, di: Vec<f64>, base: [u8], tails: bool) -> Shared needs { std.sys.Fs } fails { std.sys.IoError } {
+    let plugin = stamp(mut j, plugin_file)?
     // rigsim.py names a sound by the code that builds it too, so both programs find each other's renders
     let builder = presets.cli.hex(std.crypto.sha256(std.sys.Fs.read("${std.path.parent(p.rigs) ?? "."}/tone3000.py")?))
     Shared { mode, take: presets.cli.hex(std.crypto.sha1(f32_bytes(di))), base: presets.cli.hex(std.crypto.sha1(base)), plugin, builder, tails }

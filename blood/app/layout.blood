@@ -37,9 +37,9 @@ priv fn after_presets(j: pyjson.Json, rigs: Vec<u64>, tails: pyjson.Json) -> Vec
 }
 
 /// Each preset's lamps for SW7 to SW9 (fx.py `pedal_presets`).
-priv fn lamps(mut j: pyjson.Json, rigs: Vec<u64>) -> std.json.Value fails { std.json.Bad } {
+priv fn lamps(mut j: pyjson.Json, rigs: Vec<u64>, board: presets.Board) -> std.json.Value fails { std.json.Bad } {
     let rows: Vec<str> = []
-    for p in presets.pedal_presets(mut j, rigs, presets.layout_board(), 24) {
+    for p in presets.pedal_presets(mut j, rigs, board, 24) {
         let scenes: Vec<str> = []
         for s in p.scenes { scenes.push("{\"delay\": ${s.delay}, \"mod\": ${s.modulation}}") }
         let rest = if p.legacy is .Some(l) { "\"legacy\": {\"lead\": ${l.lead}, \"delay\": ${l.delay}, \"mod\": ${l.modulation}}" } else { "\"boost\": ${p.boost}" }
@@ -82,12 +82,10 @@ pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         let j = pyjson.Json.new()
         let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
         let g = active_guitar(p, folder)?
-        let facts = pedal.cli.Facts { after: after_presets(j, rigs, tails), exp_a: if pedal.plays_whammy(g) { "whammy" } else { "wah" }, fx: lamps(mut j, rigs)? }
+        let facts = pedal.cli.Facts { after: after_presets(j, rigs, tails), exp_a: if pedal.plays_whammy(g) { "whammy" } else { "wah" }, fx: lamps(mut j, rigs, presets.layout_board(presets.cli.board_file(p)?.0))? }
         let repo = std.path.parent(p.rigs) ?? "."
         let infos = pedal.cli.read_rigs(repo)?
-        let songs: Vec<pedal.Song> = []
-        for s in pedal.SONGS { songs.push(s.clone()) }
-        let b = pedal.Board.new(move songs, infos, [])?
+        let b = pedal.Board.new(pedal.cli.read_tables(repo)?, infos, [])?
         let line = pedal.cli.layout_line(b, infos, facts)?
         // rig.py's own line has none of what the router tells a rig that starts: the songs, the guitar and the pitch come last, for who asks
         if args.contains("--songs") {

@@ -73,8 +73,8 @@ pub fn fraction(told: str, seconds: f64) -> f64 {
 }
 
 /// `argv` ending when we do (`with`: the signal), at the lowest priority.
-priv fn bound(argv: Vec<str>, with: str, quiet: bool) -> std.sys.Command {
-    let all: Vec<str> = ["setpriv", "--pdeathsig", with.clone(), "--"]
+priv fn bound(argv: Vec<str>, with: str, quiet: bool) -> std.sys.Command needs { std.sys.Process } {
+    let all = lifeline.tied(with, std.sys.Process.pid())
     if quiet { for a in ["nice", "-n", "19"] { all.push(a.clone()) } }
     for a in argv { all.push(a.clone()) }
     std.sys.argv_command(all)

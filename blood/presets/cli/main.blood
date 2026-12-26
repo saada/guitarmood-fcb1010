@@ -401,8 +401,8 @@ priv fn is_times(a: str) -> bool {
     true
 }
 
-/// tune: a word into tone.csv, or --undo; then what changed, and rigsim.py's render of it.
-priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+/// tune: a word into tone.csv, or --undo; then what changed, and rigsim's render of it.
+priv fn tune(p: Places, all: Vec<str>, sim: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let args: Vec<str> = []
     for a in all { if a != "--apply" && a != "--no-sim" && a != "--count-ids" { args.push(a.clone()) } }
     if all.contains("--apply") { refuse_live("tune --apply")? }
@@ -482,12 +482,11 @@ priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.
     if all.contains("--apply") { apply(mut j, second, names, p, works(p, all.contains("--count-ids"))?)? }
     if all.contains("--no-sim") || names.is_empty() { return }
     let sheet = if undo { "is back as it was" } else { "has the change" }
-    let c = std.sys.command(std.sys.which("uv", .AllowScripts) ?? "")
-    if c.program.is_empty() {
-        say("Not run: the render that checks how it sounds (rigsim.py), because uv isn't here. tone.csv $sheet. `--no-sim` leaves the render out.")?
+    if sim.is_empty() {
+        say("Not run: the render that checks how it sounds, which only `guitarmood tone3000 tune` can. tone.csv $sheet. `--no-sim` leaves the render out.")?
         return
     }
-    c.args = ["run", "--quiet", "${std.path.parent(p.rigs) ?? "."}/rigsim.py"]
+    let c = std.sys.argv_command(sim)
     for n in names { c.args.push(n.clone()) }
     c.args.push("--before")
     c.args.push(if undo { "last" } else { "undo" })
@@ -495,7 +494,7 @@ priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.
     c.stderr = .Inherit
     // the tune is made whatever the render says
     let _ = std.sys.Process.run(c) catch { _ => {
-        say("Not finished: the render that checks how it sounds (rigsim.py). tone.csv $sheet.")?
+        say("Not finished: the render that checks how it sounds (rigsim). tone.csv $sheet.")?
         return
     } }
 }
@@ -534,10 +533,10 @@ priv fn write_history(mut h: pyjson.Json, path: str, items: Vec<u64>) needs { st
     replace_text(path, h.dumps(all, pyjson.Style { indent: 1 }))?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } { command(std.os.args()) }
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } { command(std.os.args(), []) }
 
-/// The command line without the program's name.
-pub fn command(all: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
+/// The command line without the program's name. `sim`: the words that run rigsim, for `tune` (the app's own; none here).
+pub fn command(all: Vec<str>, sim: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
     try {
         let cmd = if all.is_empty() { "map" } else { all[0].clone() }
         let args = if all.is_empty() { all.clone() } else { all.slice(1, all.len()) }
@@ -558,7 +557,7 @@ pub fn command(all: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Std
         else if cmd == "docs" { docs(p)? }
         else if cmd == "map" { show_map(p)? }
         else if cmd == "csv" { csv(p, args)? }
-        else if cmd == "tune" { tune(p, args)? }
+        else if cmd == "tune" { tune(p, args, sim)? }
         else { knobs(p, args)? }
         0
     } catch {

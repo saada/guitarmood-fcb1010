@@ -22,8 +22,8 @@ struct Place {
 fn Place.dir(r: Place) -> str { "${r.p.home}/Music/fcb-rig" }
 priv fn Place.session(r: Place) -> str { "${r.dir()}/rig.qtr" }
 priv fn Place.conf(r: Place) -> str { "${r.p.home}/.config/rncbc.org/Qtractor.conf" }
-priv fn Place.rust(r: Place) -> str { "${r.repo}/rig-host/target/release/rigd" }
-priv fn Place.blood(r: Place) -> str { "${r.repo}/rig-host/target/blood/rigd" }
+fn Place.rust(r: Place) -> str { "${r.repo}/rig-host/target/release/rigd" }
+fn Place.blood(r: Place) -> str { "${r.repo}/rig-host/target/blood/rigd" }
 priv fn Place.guitars(r: Place) -> str needs { std.sys.Env } {
     let said = presets.cli.env("GUITARMOOD_GUITARS")
     if said.is_empty() { "${r.p.home}/.config/guitarmood/guitars" } else { said }
@@ -237,7 +237,7 @@ priv fn unit_alive() -> bool needs { std.sys.Process, std.sys.Env } {
     said == "active" || said == "activating"
 }
 
-priv fn state_pid(r: Place) -> Option<u64> needs { std.sys.Fs } {
+fn state_pid(r: Place) -> Option<u64> needs { std.sys.Fs } {
     let text = (try std.sys.Fs.read_text("${r.dir()}/rigd/state.json")).ok() ?? return .None
     let v = (try std.json.Value.parse(text)).ok() ?? return .None
     let .Some(n) = v.get_view("pid") else { return .None }

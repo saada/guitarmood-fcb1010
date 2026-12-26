@@ -56,11 +56,12 @@ fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Jso
 
 fn row(xs: Vec<rigapp.board.Switch>) -> str { std.text.join(["${s.sw} ${s.kind} ${s.key} ${s.label} (${s.detail})" for s in xs], "; ") }
 
-fn run_board(c: BoardCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong } {
-    let songs: Vec<pedal.Song> = [pedal.Song { bank: s.bank, switch: s.sw, pc: s.pc, name: s.name.clone() } for s in c.songs]
+fn run_board(c: BoardCases, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, presets.NoBoard } {
+    let tables = pedal.Tables.new(presets.board_rows(std.sys.Fs.read_text("pedal/golden/board.csv")?)?)?
+    tables.songs = [pedal.Song { bank: s.bank, switch: s.sw, pc: s.pc, name: s.name.clone() } for s in c.songs]
     let rigs: Vec<pyjson.Json> = []
     for r in c.rigs { rigs.push(json_of(r)?) }
-    let b = rigapp.board.Board.new(pedal.Board.new(move songs, c.infos, c.scene_banks)?, move rigs, c.titles, json_of(c.names)?)
+    let b = rigapp.board.Board.new(pedal.Board.new(tables, c.infos, c.scene_banks)?, move rigs, c.titles, json_of(c.names)?)
     check(mut t, b.banks.len() == c.banks.len(), "banks")?
     for i in 0..b.banks.len() {
         let w = c.banks[i].clone()
@@ -257,7 +258,7 @@ fn run_engine(c: EngineCases, mut t: Tally) needs { std.sys.Stdio } fails { std.
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands, presets.NoBoard } {
     let dir = std.os.args()[0].clone()
     let t = Tally {}
     for c in std.json.decode<Vec<BoardCases>>(std.sys.Fs.read_text("$dir/board.json")?)? { run_board(c, mut t)? }

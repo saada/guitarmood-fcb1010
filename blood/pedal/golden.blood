@@ -249,10 +249,10 @@ priv fn verdict(b: pedal.Board, f: pedal.Fcb, universal: bool) -> str {
     } catch { pedal.Wrong { what } => what.clone() }
 }
 
-priv fn run_board(c: BoardCase, after: Vec<pedal.AfterPc>, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.Wrong } {
-    let songs: Vec<pedal.Song> = []
-    for s in pedal.SONGS { if c.without_songs_of != .Some(s.bank) { songs.push(s.clone()) } }
-    let b = pedal.Board.new(move songs, c.rigs, c.scene_banks)?
+priv fn run_board(whole: pedal.Tables, c: BoardCase, after: Vec<pedal.AfterPc>, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.Wrong } {
+    let tables = whole.clone()
+    tables.songs = [s.clone() for s in whole.songs if c.without_songs_of != .Some(s.bank)]
+    let b = pedal.Board.new(tables, c.rigs, c.scene_banks)?
     let f = b.build()
     check(mut t, b.show() == c.show, "${c.name}: show")?
     check(mut t, hex(flat(f)) == c.config, "${c.name}: build")?
@@ -419,20 +419,21 @@ priv fn run_host(c: HostCases, mut t: Tally) needs { std.sys.Stdio } fails { std
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
-    fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands } {
+    fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands, presets.NoBoard } {
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
     let t = Tally {}
     run_sysex(golden.sysex, mut t)?
-    for b in golden.boards { run_board(b, golden.after, mut t)? }
+    // the board of the day the old program answered, not today's
+    let tables = pedal.Tables.new(presets.board_rows(std.sys.Fs.read_text("pedal/golden/board.csv")?)?)?
+    let first = pedal.Board.new(tables, golden.boards[0].rigs, [])?
+    for b in golden.boards { run_board(tables, b, golden.after, mut t)? }
     check(mut t, hex(flat(pedal.universal())) == golden.universal, "the universal map")?
     check(mut t, hex(pedal.verify_universal(pedal.universal())?) == golden.universal_dump, "the universal map's dump")?
     run_addresses(golden.addresses, mut t)?
-    check(mut t, pedal.song_toggles_json() == golden.song_toggles, "the songs' own switches")?
+    check(mut t, first.song_toggles_json() == golden.song_toggles, "the songs' own switches")?
     run_whammy(golden.whammy, mut t)?
     run_guitars(golden.guitars, mut t)?
-    let songs: Vec<pedal.Song> = []
-    for s in pedal.SONGS { songs.push(s.clone()) }
-    run_titles(golden.titles, pedal.Board.new(move songs, golden.boards[0].rigs, [])?, mut t)?
+    run_titles(golden.titles, first, mut t)?
     for i in 0..golden.undo.len() {
         let u = golden.undo[i]
         check(mut t, pedal.last_undoable(u.entries) == u.undo && pedal.last_redoable(u.entries) == u.redo, "undo $i")?

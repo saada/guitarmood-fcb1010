@@ -72,7 +72,7 @@ pub fn state_for(mut j: pyjson.Json, rig: u64, base: [u8], root: presets.Node) -
 pub struct NoRender { why: str }
 
 /// A run's settings: the host program, its patience, and where its files go.
-pub struct Studio { host: str, folder: str, base: Vec<u8>, load_timeout: str, works: presets.cli.Works }
+pub struct Studio { host: Vec<str>, folder: str, base: Vec<u8>, load_timeout: str, works: presets.cli.Works }
 
 /// A preset ready for the host: the command that plays it, and what the rig adds afterwards.
 pub struct Job { rig: u64, at: str, play: std.sys.Command, stages: Vec<presets.Stage>, t_build: f64 }
@@ -84,10 +84,10 @@ pub fn Studio.input(s: Studio) -> str needs { std.sys.Process } { "${s.folder}/h
 
 /// Builds a preset and writes its state for the host.
 ///
-/// The host is a program: `HOST STATE IN OUT BLOCKS SETTLE TIMEOUT`. It loads TONE3000 with the T3KB file STATE, waits up to
+/// The host is a program, rigd's `play` unless RIGSIM_HOST names another: `HOST STATE IN OUT BLOCKS SETTLE TIMEOUT`. It loads TONE3000 with the T3KB file STATE, waits up to
 /// TIMEOUT seconds for BLOCKS models and IRs, plays SETTLE samples of silence, then the mono 32-bit floats of IN to both
 /// inputs in blocks of 256, and writes both outputs, interleaved, to OUT. It prints {"loaded": true, "load_errors": []}.
-/// Several run at once, so each keeps its own log and settings folder.
+/// Several run at once, each in a HOME of its own, so TONE3000 never sees the owner's settings or writes there.
 pub fn prepare(mut j: pyjson.Json, rig: u64, p: presets.cli.Places, s: Studio, exact: bool, n: u64) -> Job needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
     let t0 = std.sys.Clock.now()
     let made = presets.cli.made(mut j, rig, p, s.works)?
@@ -97,8 +97,16 @@ pub fn prepare(mut j: pyjson.Json, rig: u64, p: presets.cli.Places, s: Studio, e
     for st in made.stages { blocks -= std.num.min(blocks, st.labels.len()) }
     let at = "${s.folder}/host-${std.sys.Process.pid()}-$n"
     std.sys.Fs.write("$at.state", state)?
+    std.sys.Fs.make_dir_all("$at.home/.config")?
     let c = std.sys.command("nice")
-    c.args = ["-n", "19", s.host.clone(), "$at.state", s.input(), "$at.out", "$blocks", if exact { "24000" } else { "0" }, s.load_timeout.clone()]
+    c.args = ["-n", "19"]
+    for w in s.host { c.args.push(w.clone()) }
+    for w in ["$at.state", s.input(), "$at.out", "$blocks", if exact { "24000" } else { "0" }, s.load_timeout.clone()] { c.args.push(w.clone()) }
+    let all: Vec<str> = []
+    for v in std.sys.Env.vars() { if v.0 != "HOME" && v.0 != "XDG_CONFIG_HOME" { all.push("${v.0}=${v.1}") } }
+    all.push("HOME=$at.home")
+    all.push("XDG_CONFIG_HOME=$at.home/.config")
+    c.env = .Some(all)
     Job { rig, at, play: c, stages: made.stages, t_build: seconds(t0, std.sys.Clock.now()) }
 }
 
@@ -108,6 +116,7 @@ pub fn finish(mut j: pyjson.Json, job: Job, out: std.sys.Output, take: Take, wav
     let raw: Vec<u8> = []
     if out.status is .Code(0) { raw = std.sys.Fs.read("${job.at}.out") catch { std.sys.IoError { .. } => [] } }
     for end in ["state", "out"] { if std.sys.Fs.exists("${job.at}.$end")? { std.sys.Fs.remove("${job.at}.$end")? } }
+    if std.sys.Fs.exists("${job.at}.home")? { std.sys.Fs.remove_tree("${job.at}.home")? }
     if raw.len() != take.x.len() * 8 { fail NoRender { why: "the host gave no sound: ${out.stderr.trim()}" } }
     let said = j.parse(out.stdout)?
     let t2 = std.sys.Clock.now()

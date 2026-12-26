@@ -9,11 +9,11 @@ priv fn said_switches(all: Vec<rigapp.board.Switch>) -> Vec<applogic.rig.Switch>
 /// The records with a cover in rigs/albums/index.json: a preset's cover goes by its name.
 priv fn cover_of(repo: str, names: Vec<str>, name: str) -> str { if repo != "" && names.contains(name) { "cover:$name" } else { "" } }
 
-priv fn board_of(mut j: pyjson.Json, rigs: Vec<u64>, repo: str, made: rigapp.board.Board) -> applogic.rig.Board needs { std.sys.Fs } fails { std.json.Bad, Broken } {
+priv fn board_of(mut j: pyjson.Json, rigs: Vec<u64>, repo: str, made: rigapp.board.Board, switches: presets.Board) -> applogic.rig.Board needs { std.sys.Fs } fails { std.json.Bad, Broken } {
     let presets_: Vec<applogic.rig.Preset> = []
     let boosts: Map<u64, bool> = Map.new()
     let covers: Vec<str> = [x.0.clone() for x in albums_of(repo)]
-    let lamps = presets.pedal_presets(mut j, rigs, presets.layout_board(), 24)
+    let lamps = presets.pedal_presets(mut j, rigs, switches, 24)
     let start: Option<u64> = .None
     let vibe = pedal.Sweep { rate_hz: 1.5, depth: 1.0, mix: 1.0 }
     let whole: Vec<pyjson.Json> = []
@@ -83,16 +83,16 @@ fn own_desk(p: presets.cli.Places) -> Desk needs { std.sys.Env, std.sys.Fs, std.
         let repo = std.path.parent(p.rigs) ?? "."
         let j = pyjson.Json.new()
         let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
-        let songs: Vec<pedal.Song> = [s.clone() for s in pedal.SONGS]
-        let titles: Vec<str> = [t.clone() for t in rigwork.TITLES]
+        let tables = pedal.cli.read_tables(repo)?
         let whole: Vec<pyjson.Json> = [j.value(r) for r in rigs]
         let names = pyjson.Json.read(std.sys.Fs.read_text("$repo/guitarmood/src/guitarmood/bank_names.json") ?? "") ?? pyjson.Json.of_object()
-        let made = rigapp.board.Board.new(pedal.Board.new(move songs, pedal.cli.read_rigs(repo)?, [])?, move whole, titles, names)
+        let songs = tables.songs.clone()
+        let made = rigapp.board.Board.new(pedal.Board.new(tables, pedal.cli.read_rigs(repo)?, [])?, move whole, tables.titles, names)
         let folder = presets.cli.env("GUITARMOOD_GUITARS")
         let guitar = active_guitar(p, if folder.is_empty() { "${p.home}/.config/guitarmood/guitars" } else { folder })?
-        let board = board_of(mut j, rigs, repo, made)?
+        let board = board_of(mut j, rigs, repo, made, presets.layout_board(presets.cli.board_file(p)?.0))?
         let rig = applogic.rig.Rig.new(board, pedal.plays_whammy(guitar))
-        Desk { rig, board: move board, rigs: move j, roots: move rigs, guitar }
+        Desk { rig, board: move board, rigs: move j, roots: move rigs, guitar, songs: move songs }
     } catch {
         std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" }
         std.Malformed { at } => fail Broken { what: "a file that can't be read, at byte $at" }

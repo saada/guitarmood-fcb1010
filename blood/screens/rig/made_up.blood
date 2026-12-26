@@ -103,6 +103,11 @@ pub fn made_stop() -> applogic.doctor.Finding {
     applogic.doctor.Finding { cause: "usb", level: "stop", headline: "The interface isn't plugged in", fix: "Plug the Example 2i2 into a USB port on the laptop, not into the hub.", action: "restart", action_label: "Restart the rig" }
 }
 
+/// The sound still comes: today's host in place of the Blood one.
+pub fn made_warning() -> applogic.doctor.Finding {
+    applogic.doctor.Finding { cause: "host_fallback", level: "warn", headline: "The Blood host died: today's plays", fix: "Play on: it's the rig you know. To stay with it, run in its folder: uv run qtractor_rig.py host rigd.", action: "", action_label: "" }
+}
+
 priv fn step(i: u64, title: str) -> learning.plan.Step { learning.plan.Step { i: i, kind: "loop", title: title.clone(), section: "a", name: "Night Study, intro", speed: 0.8, minutes: 4.0, why: "" } }
 pub fn made_home(which: str) -> Home {
     let empty = learning.plan.Plan { day: "2026-01-02", kind: "none", note: "" }

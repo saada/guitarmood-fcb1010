@@ -47,7 +47,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             else if name.starts_with("find") { shoot<Find, FindMsg>(o, t, made_find(name)) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } }
             else if name.starts_with("home") { shoot<Home, HomeMsg>(o, t, made_home(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("section") { shoot<Section, SectionMsg>(o, t, made_section(name)) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name == "banner" { shoot<applogic.doctor.Finding, BannerMsg>(o, t, made_stop()) { x, mut v => draw_banner(x.s, false, x.t, mut v) } }
+            else if name.starts_with("banner") { shoot<applogic.doctor.Finding, BannerMsg>(o, t, if name == "banner" { made_stop() } else { made_warning() }) { x, mut v => draw_banner(x.s, false, x.t, mut v) } }
             else { shoot<str, SheetMsg>(o, t, name.clone()) { x, mut v => made_sheet(x.s, x.art, x.t, mut v) } }
         let .Some(all) = found else {
             say("couldn't save ${o.out}")?

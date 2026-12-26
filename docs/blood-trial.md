@@ -37,7 +37,7 @@ uv run qtractor_rig.py router blood
 - **It's on when** `pgrep -a fcb-router` prints a line while GuitarMood is open.
 - **Play:** every switch in two banks, bank up and down, SW6 to SW9 on and off in the middle of a riff, the tuner. Rock EXP A and EXP B slowly, then fast. Go from song to song in Gig.
 - **Wrong would be:** a press that does nothing or comes late, the board showing another sound than you hear, an effect left on after a song change, a volume
-  that jumps or steps. "The Python router plays" on the board means that it stopped three times.
+  that jumps or steps. "The Blood router stopped three times: today's plays" on the board means just that.
 
 Back:
 ```sh
@@ -50,7 +50,7 @@ Look first: turn the interface down. From here on step 1 no longer matters, beca
 ```sh
 uv run qtractor_rig.py host blood
 ```
-- **It's on when** `pgrep -a rigd` names `target/blood/rigd` while GuitarMood is open. `target/release/rigd` is today's: the last run of the new one died.
+- **It's on when** `pgrep -a rigd` names `target/blood/rigd` while GuitarMood is open. If the new one died, the board says "The Blood host died: today's plays", and what to do.
 - **Play:** the sounds you know best, clean and heavy, each a minute, then SW7, SW8 and SW9 on them. Palm mutes on the low B. Change sounds fast. Then a half
   hour without stopping, and one Take, and listen to it.
 - **Wrong would be:** any click or crackle, a sound that's duller, thinner or louder than you know it, a hole between two sounds, a delay under your fingers.

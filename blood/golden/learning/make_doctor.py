@@ -82,6 +82,8 @@ def case(seed):
             return out
         if rig_running:
             out["links"] = {"guitar_in": r.random() > .1, "out": r.random() > .1}
+            if len(steps) % 9 == 4:  # the Blood host has died
+                out["fallback"] = ["host died"]
             if full:
                 out["capture"] = {"found": True, "id": 7, "muted": r.random() < .2, "volume": 1.0}
         if engine == "error" or (engine == "live" and not rig_running):

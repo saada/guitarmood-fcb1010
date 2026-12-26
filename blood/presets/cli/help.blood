@@ -21,7 +21,7 @@ Usage:
   uv run tone3000.py csv --init [--force]   write rigs/tone.csv from the JSONs
   uv run tone3000.py tune <@tag|preset|*> <word> [xN] [--apply] [--no-sim]
                                 one rigs/vocab.csv move into tone.csv, then a before/after
-                                render of the touched presets (rigsim.py, ~3 s); --apply
+                                render of the touched presets (rigsim, ~3 s); --apply
                                 makes them live on the next stomp
   uv run tone3000.py tune --undo [--apply]               revert the last tune
 

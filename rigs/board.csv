@@ -1,0 +1,92 @@
+bank,switch,kind,number,name
+0,,title,,Dream Theater
+0,1,preset,34,Images and Words
+0,2,preset,33,I&W Clean
+0,3,preset,36,Train of Thought
+0,4,preset,35,ToT Clean
+0,5,preset,37,Octavarium
+0,6,effect,20,Wah on/off
+0,7,effect,31,Chorus (the song's own)
+0,8,effect,26,"Lead (the album's lead pedal, +3 dB, mids, its solo delay)"
+0,9,effect,24,Delay (the solo delay)
+0,10,effect,28,Tuner (mutes the rig)
+1,,title,,Maiden
+1,1,preset,0,Maiden Heavy
+1,2,preset,1,Maiden Clean
+1,3,preset,2,Maiden Acoustic
+1,6,effect,20,Wah on/off
+1,7,effect,25,Harmony (twin lead)
+1,8,effect,26,"Lead (Gers' GE-7 mid boost, +3 dB, mids)"
+1,9,effect,24,"Delay (The Evil That Men Do, 375 ms)"
+1,10,effect,28,Tuner (mutes the rig)
+2,,title,,80s
+2,1,preset,3,Van Halen I
+2,2,preset,4,Van Halen 1984
+2,3,preset,5,Def Leppard Pyromania
+2,4,preset,6,Def Leppard Hysteria
+2,5,preset,7,U2 Streets
+2,6,effect,20,Wah on/off
+2,7,effect,31,Chorus (the song's own)
+2,8,effect,26,"Lead (the song's boost, +3 dB, mids, its solo delay)"
+2,9,effect,24,Delay (the song's echo)
+2,10,effect,28,Tuner (mutes the rig)
+3,,title,,80s Clean
+3,1,preset,18,Is This Love
+3,2,preset,19,Rule the World
+3,3,preset,20,Every Breath You Take
+3,4,preset,21,Hysteria Clean
+3,5,preset,22,This Charming Man
+3,6,effect,20,Wah on/off
+3,7,effect,31,Chorus (the song's own)
+3,8,effect,26,"Lead (the song's boost, +3 dB, mids, its solo delay)"
+3,9,effect,24,Delay (the song's echo)
+3,10,effect,28,Tuner (mutes the rig)
+4,,title,,Variety
+4,1,preset,8,Comfortably Numb
+4,2,preset,9,Radiohead
+4,3,preset,10,Nirvana
+4,4,preset,11,Djent
+4,5,preset,12,Purple Rain
+5,,title,,Modern
+5,1,preset,13,Satan Full Rig
+5,2,preset,14,Satan 50 Modern
+5,3,preset,15,Satan 50 Low Tuned
+5,4,preset,16,Satan 50 Lead
+5,5,preset,17,Stormblade
+6,,title,,80s Leads
+6,1,preset,23,Who's Crying Now
+6,2,preset,24,Sweet Child O' Mine
+6,3,preset,25,Crazy Train
+6,4,preset,26,Master of Puppets
+6,5,preset,27,Eruption
+6,6,effect,20,Wah on/off
+6,7,effect,31,Chorus (the song's own)
+6,8,effect,26,"Lead (the song's boost, +3 dB, mids, its solo delay)"
+6,9,effect,24,Delay (the song's echo)
+6,10,effect,28,Tuner (mutes the rig)
+7,,title,,Legends
+7,1,preset,28,Pride and Joy
+7,2,preset,29,Voodoo Child
+7,3,preset,30,Bohemian Rhapsody
+7,4,preset,31,Whole Lotta Love
+7,5,preset,32,Back in Black
+7,6,effect,20,Wah on/off
+7,7,effect,92,"Vibe (Uni-Vibe-style phaser, the song's rate/depth/mix)"
+7,8,effect,26,"Lead (the song's boost, +3 dB, mids)"
+7,9,effect,24,Delay (the song's echo)
+7,10,effect,28,Tuner (mutes the rig)
+other,6,effect,20,Wah on/off
+other,7,effect,21,Octaver
+other,8,effect,26,"Lead (the song's lead scene: its boost, +3 dB, mids, delay)"
+other,9,effect,23,Drive
+other,10,effect,28,Tuner (mutes the rig)
+scenes,6,effect,20,Wah on/off
+scenes,7,effect,25,Harmony (twin lead)
+scenes,8,effect,24,"Evil delay (The Evil That Men Do, 375 ms)"
+scenes,9,effect,30,"Madness delay (Can I Play with Madness, 415 ms)"
+scenes,10,effect,28,Tuner (mutes the rig)
+preset 3,7,effect,92,Phase 90 (Ain't Talkin' 'bout Love)
+preset 4,7,effect,92,Phase 90 (Drop Dead Legs)
+preset 27,7,effect,92,Phase 90
+preset 10,7,effect,31,Small Clone (the clean verses)
+preset 12,7,effect,31,Chorus

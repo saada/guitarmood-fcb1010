@@ -13,7 +13,7 @@ ourselves is in experiments D125, D126 and D128 to D131.
 
 ## What's still open
 
-Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D150) and the code. What an older section says against this list is
+Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D153) and the code. What an older section says against this list is
 out of date, and so is much of the "Missing" column below. "Shows" is what the owner would notice.
 
 **Only stand-ins so far.** It passed on made-up things and has never met the real one:
@@ -33,12 +33,10 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 
 **Known to be so:**
 
-- Nothing in the app says that the Blood host died and the Rust one plays. Shows: only `pgrep -a rigd`, which then names `target/release/rigd`.
 - A part of the host that hangs costs the sound for about 6 s. Shows: silence, then the rig is back.
 - A mistake in an audio block (a trap) makes the rest of that block silent. Shows: one click or a short hole.
 - A Take's beginning can make one cycle late: seen twice in the benches (D146, D147), cause unknown. Shows: a click just as a Take starts.
 - With the Rust host or Qtractor, a Take whose programs both died records on until the app opens. Shows: the disk fills, and a very long Take.
-- A camera's recorder that's cut off in the millisecond it starts can stay (D150). Shows: a camera whose light stays on after closing.
 - With Qtractor as the host there's no live scoring and no highway that hears. Shows: "live scoring needs rigd".
 - Knobs turned on a preset other than the one playing reach the rig at its next start, when the rig came back by itself. Shows: after a crash, a turned sound is back as it was.
 - `ui` can't take a file dropped on the window. Shows: a tab or a song has to be pasted as a path or picked with the button.
@@ -53,6 +51,8 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 **Fixed since it was written down:**
 
 - ~~Practice plays on when Studio or Takes plays~~: one thing plays at a time, and what starts last is heard; only a Take that records isn't cut (`app/one_plays.blood`).
+- ~~Nothing in the app says that the Blood host died~~: the doctor's banner says when today's host or router plays instead, and what to do. It goes when the Blood one is back.
+- ~~A camera's recorder that's cut off in the millisecond it starts can stay~~: D153, `lifeline/`.
 - ~~No JACK or CLAP host in Blood~~: `rigd run` (D135).
 - ~~The `libjack` client beside TONE3000 never tried~~: three amps at 512, 0 late cycles (D146, D147).
 - ~~FILM IT opens no camera~~: `filming/devices.blood`, `golden/filming/live/cameras.py`.
@@ -242,13 +242,13 @@ the retired `biasfx2.py` aren't listed.
 | State | Files | Lines |
 |---|---|---|
 | not started | 8 | 2036 |
-| partly ported | 17 | 9508 |
-| partly proven | 39 | 23070 |
+| partly ported | 17 | 9507 |
+| partly proven | 39 | 23117 |
 | partly wired in | 2 | 1328 |
 | ported | 18 | 1734 |
 | proven | 50 | 22541 |
 | wired in | 6 | 1772 |
-| QML, not started | 38 | 5093 |
+| QML, not started | 38 | 5096 |
 
 | File | Lines | State | In `blood/` | Missing |
 |---|---|---|---|---|
@@ -299,8 +299,8 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/calibrate.py` | 206 | proven | rigapp/calibrate.blood, rigapp/match.blood, rigapp/record.blood |  |
 | `guitarmood/src/guitarmood/cameras_bridge.py` | 193 | partly proven | filming/cameras.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/covers.py` | 203 | partly proven | rigapp/covers.blood | the downloads |
-| `guitarmood/src/guitarmood/doctor.py` | 475 | partly proven | applogic/doctor.blood | reading the system |
-| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
+| `guitarmood/src/guitarmood/doctor.py` | 504 | partly proven | applogic/doctor.blood | reading the system |
+| `guitarmood/src/guitarmood/doctor_bridge.py` | 442 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
 | `guitarmood/src/guitarmood/drops.py` | 407 | partly proven | applogic/drops.blood | a real cut on USB: the journals only had stand-ins |
 | `guitarmood/src/guitarmood/engine.py` | 606 | proven | rigapp/engine.blood, rigapp/work.blood, rigapp/listen.blood, runner/runner.blood |  |
 | `guitarmood/src/guitarmood/fcb_setup.py` | 242 | partly proven | rigapp/setup.blood | the MIDI port |
@@ -358,7 +358,7 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/src/fx/modulation.rs` | 274 | wired in | rigfx/modulation.blood |  |
 | `rig-host/src/fx/params.rs` | 347 | partly proven | presets/fx.blood | reading a preset inside rigd |
 | `rig-host/src/fx/reverb.rs` | 265 | wired in | rigfx/reverb.blood |  |
-| `guitarmood/src/guitarmood/qml/Main.qml` | 1276 | partly ported | app/screen.blood, app/window.blood, shell/nav.blood | the pages that aren't drawn yet, and doing what most screens ask |
+| `guitarmood/src/guitarmood/qml/Main.qml` | 1275 | partly ported | app/screen.blood, app/window.blood, shell/nav.blood | the pages that aren't drawn yet, and doing what most screens ask |
 | `guitarmood/src/guitarmood/qml/ModeBar.qml` | 269 | partly ported | app/screen.blood | the bank and the rig's buttons |
 | `guitarmood/src/guitarmood/qml/HighwayView.qml` | 1213 | partly ported | screens/highway/state.blood, screens/highway/today.blood, screens/highway/forge.blood | the live judge |
 | `guitarmood/src/guitarmood/qml/NotesPanel.qml` | 1102 | partly ported | screens/songs/notes.blood, screens/songs/score.blood | its file picker, and doing what it asks |
@@ -429,7 +429,6 @@ Whammy and the pedal's addresses are the router's now, and `presets` owns TONE30
 - Python's rounding and number formats: `applogic/num`, `learning/num`, `pedal/numbers`, `filming/py`, `presets/text`, `router`'s `round2`.
 - History's store: `window/history` (the app's) and `pedal/store` (the command line's).
 - FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
-- The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
 - `pedal.cli layout REPO FACTS` is the stand-in; `guitarmood rig layout` makes the same from rigs/.
 
 ### Waiting: TONE3000 inside rigsim

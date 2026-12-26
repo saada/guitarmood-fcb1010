@@ -24,6 +24,8 @@ pub struct Slow {
     /// None when this read left it out.
     capture: Option<applogic.doctor.Capture> = .None
     journal: Option<str> = .None
+    /// As `applogic.doctor.Facts` has it.
+    fallback: Vec<str> = []
     /// The interface and the hubs above it, by port: what a line of the kernel's is about.
     usb: Vec<applogic.drops.Device> = []
     hubs: Vec<applogic.drops.Device> = []
@@ -91,7 +93,7 @@ pub fn State.new(usual_buffer: i64, can_fix: bool) -> State {
 }
 
 /// A stage banner on whatever page is up: something stops the sound, and it isn't hidden.
-pub fn State.banner(s: State) -> bool { s.verdict.top.level == "stop" && s.verdict.top.cause != s.hidden }
+pub fn State.banner(s: State) -> bool { applogic.doctor.shows_banner(s.verdict.top) && s.verdict.top.cause != s.hidden }
 
 /// Whole seconds the current cause has been named.
 pub fn State.since(s: State, at: f64) -> i64 { if s.cause_at is .Some(t) { (at - t).to_i64() } else { 0 } }
@@ -107,6 +109,7 @@ pub fn State.facts(s: State) -> applogic.doctor.Facts {
         f.links = if x.links is .Some(l) { l.clone() } else { applogic.doctor.Links {} }
         f.capture = x.capture.clone()
         f.journal = x.journal.clone()
+        f.fallback = x.fallback.clone()
     }
     f.asked = s.open
     f

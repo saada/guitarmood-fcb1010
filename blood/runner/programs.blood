@@ -34,7 +34,7 @@ struct Over { id: str, ours: bool, started: bool, code: i64, out: str, err: str 
 /// `lives_on`: the guard, which has work to do when this program is gone. Any other dies with it.
 fn start(id: str, ours: bool, argv: Vec<str>, lives_on: bool, how: How) -> Program needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let all: Vec<str> = if how.quiet { ["nice", "-n", "19"] } else { [] }
-    if !lives_on { for a in ["setpriv", "--pdeathsig", if how.stop == .Interrupt { "INT" } else { "TERM" }, "--"] { all.push(a.clone()) } }
+    if !lives_on { for a in lifeline.tied(if how.stop == .Interrupt { "INT" } else { "TERM" }, std.sys.Process.pid()) { all.push(a.clone()) } }
     for a in argv { all.push(a.clone()) }
     let cmd = std.sys.argv_command(all)
     cmd.cwd = how.cwd.clone()
@@ -72,17 +72,17 @@ const SIGSTOP: i32 = 19
 
 /// True once, when the program itself runs, or has run. `code`: it has ended. `spoke`: something came on its output, where the
 /// launchers before it never write; one that's done by then, but not yet over, has no name in /proc any more.
-fn Program.came_up(mut p: Program, code: Option<i64>, spoke: bool) -> bool needs { std.sys.Fs } {
+fn Program.came_up(mut p: Program, code: Option<i64>, spoke: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
     if p.started { return false }
     if spoke {
         p.started = true
     } else if code is .Some(c) {
         let last = last_line(std.text.from_utf8_lossy(p.err.view_of()))
-        p.started = !((c == 126 || c == 127) && last.starts_with("setpriv: "))
+        p.started = !((c == 126 || c == 127) && lifeline.no_program(last, std.sys.Process.pid()))
     } else {
         // /proc names a copy of this program first, then the launcher, until the program itself has taken its place
         let line = read("/proc/${p.child.pid()}/cmdline").replace("\0", " ")
-        p.started = !line.is_empty() && line != read("/proc/self/cmdline").replace("\0", " ") && !line.starts_with("setpriv --pdeathsig ") && !line.starts_with("nice -n 19 setpriv ")
+        p.started = !line.is_empty() && line != read("/proc/self/cmdline").replace("\0", " ") && !lifeline.starting(line) && !line.starts_with("nice -n 19 setpriv ")
     }
     p.started
 }

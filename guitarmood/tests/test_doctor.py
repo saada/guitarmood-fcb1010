@@ -299,3 +299,45 @@ def test_pw_dump_runs_only_every_full_read_while_closed(qapp):
     d.recheck()
     assert spin(qapp, lambda: len(fulls) == 3)
     assert fulls[-1] is True, "CHECK AGAIN reads everything"
+
+
+# ---------------------------------------------------------------- today's part in place of the Blood one
+def test_the_board_says_when_the_blood_host_or_router_fell_back(qapp):
+    d, state, _ = make(qapp)
+    assert spin(qapp, lambda: not d._slow_busy) is not False and not d.banner
+    state["slow"]["fallback"] = ["host died"]
+    d.recheck()
+    spin(qapp, lambda: d.cause == "host_fallback")
+    assert d.banner and d.level == "warn" and "host blood" in d.fix and "host rigd" in d.fix
+    del state["slow"]["fallback"]  # the Blood one plays again
+    d.recheck()
+    spin(qapp, lambda: not d.cause)
+    assert d.cause == "" and not d.banner
+    for words, say in (("the Blood router stopped 3 times: the Python router plays", "open it"), ("the Blood router isn't built: the Python router plays", "router blood")):
+        d.bridge.status["routerWarning"] = words
+        d.refresh()
+        assert d.cause == "router_fallback" and d.banner and say in d.fix
+    d.hideBanner()
+    assert not d.banner
+
+
+def test_the_host_that_plays_is_told_from_its_own_command_line(tmp_path):
+    from types import SimpleNamespace as N
+    from guitarmood.doctor_bridge import host_fallback
+    rust, blood = tmp_path / "release/rigd", tmp_path / "blood/rigd"
+    (tmp_path / "7").mkdir()
+    runs = tmp_path / "7/cmdline"
+    qr = N(rig_host=N(HOST="blood"), rigd_state=lambda: {"pid": 7}, RIGD_BIN=rust, BLOOD_RIGD_BIN=blood)
+    runs.write_bytes(f"{rust}\0run\0c.json\0".encode())
+    assert host_fallback(qr, tmp_path) == "host missing"
+    blood.parent.mkdir()
+    blood.write_text("")
+    blood.chmod(0o755)
+    assert host_fallback(qr, tmp_path) == "host died"
+    qr.rig_host.HOST = "rigd"  # today's was chosen
+    assert host_fallback(qr, tmp_path) == ""
+    qr.rig_host.HOST = "blood"
+    runs.write_bytes(f"{blood}\0run\0c.json\0".encode())
+    assert host_fallback(qr, tmp_path) == ""
+    qr.rigd_state = lambda: None
+    assert host_fallback(qr, tmp_path) == ""

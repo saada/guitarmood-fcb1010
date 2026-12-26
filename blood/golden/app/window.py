@@ -653,6 +653,49 @@ def doctor(desk):
         c.close()
 
 
+def fallback(desk):
+    """The Blood host was chosen. While today's plays instead, the board says so and what to do; it goes when the Blood one is back."""
+    import shutil
+    c = life.Case("fallback")
+    plug(c)
+    repo, at = c.dir / "repo", c.dir / "Music/fcb-rig"
+    shutil.copytree(BLOOD.parent / "rigs", repo / "rigs", dirs_exist_ok=True)
+    (at / "rigd").mkdir(parents=True, exist_ok=True)
+    (at / "host").write_text("blood\n")
+    hosts = []
+
+    def plays(kind):
+        """A host by that name: only a sleep, which the state file points to."""
+        f = repo / f"rig-host/target/{kind}/rigd"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("never run")
+        f.chmod(0o755)
+        hosts.append(subprocess.Popen([str(f), "600"], executable="/usr/bin/sleep"))
+        (at / "rigd/state.json").write_text(json.dumps({"pid": hosts[-1].pid}))
+
+    c.env |= {"RIG_REPO": str(repo)}
+    try:
+        plays("blood")
+        m = Mood(desk, "fallback", "open=play", case=c, made_up=False)
+        ok("the Blood host plays: all good", m.until("rig live", 15) and m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        plays("release")
+        ok("today's plays instead: the board says that the Blood one died", m.until("light warn The Blood host died: today's plays", 9) and "banner yes" in m.at(), m.at())
+        time.sleep(0.4)
+        desk.picture("banner-fallback")
+        plays("blood")
+        ok("the Blood one is back: it's gone", m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        for h in hosts:
+            h.kill()
+            h.wait()
+        c.close()
+
+
 def scan(desk, size=(1200, 700)):
     """Reads the QR code on the screen, as a phone's camera does. -> its text, or "" without one"""
     raw = desk.pixels(f"0,0 {size[0]}x{size[1]}")
@@ -1315,6 +1358,50 @@ def section(desk):
         c.close()
 
 
+SAVE_PRACTICE, START_RIG = (300, 1369), (129, 173)
+
+
+def rig_off(desk):
+    """Save and practice while the rig is off: the Section is Practice's, its page says why nothing plays, and "Start the rig" there starts it."""
+    c = life.Case("rig-off")
+    plug(c)
+    try:
+        last = library(c)
+        file = next(f for f in c.dir.rglob("shorts/section.json") if f.is_file())
+        file.unlink()
+        fault = c.dir / "faults"
+        fault.mkdir(exist_ok=True)
+        (fault / "rigd-fails").touch()
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x1700")
+        m = Mood(desk, "rig-off", "open=studio", "look=forge", case=c, made_up=False)
+        ok("the rig didn't start", m.until("rig error", 25), m.at())
+        time.sleep(2)
+        click = lambda x, y: desk.click(x, round(y * 700 / 1700))
+        click(400, 153)  # the banner's Hide
+        time.sleep(0.4)
+        click(800, 560)  # the Section's row
+        time.sleep(1)
+        desk.picture("rig-off-studio")
+        click(*SAVE_PRACTICE)
+        c.wait("Save and practice makes it Practice's Section with the rig off", file.exists, 5)
+        ok("and opens the practice stage", m.until("at learn stage |", 3), m.at())
+        time.sleep(1.5)
+        desk.picture("rig-off-stage")
+        seen = len(c.log())
+        click(*START_RIG)
+        ok("Start the rig starts it", m.until("rig live", 25), m.at())
+        ok("the host was started once more", c.log()[seen:].count("systemd-run --user") == 1, c.log()[seen:])
+        time.sleep(1.5)
+        desk.picture("rig-off-started")
+        m.p.poll() is None and m.p.terminate()
+        c.gone(15)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x700")
+        c.close()
+
+
 LIVE = ["", "learn", "learn-stage", "plan", "metronome", "studio", "notes", "section", "film", "takes", "pipeline", "cameras", "gig", "games", "tone", "gear", "vibe",
         "guitars", "fcb", "search", "pitch", "setlist", "drops", "phone", "keys", "band", "history", "doctor", "setup"]
 
@@ -1865,11 +1952,13 @@ def main():
             installed(desk)
             taken_back(desk)
             doctor(desk)
+            fallback(desk)
             phone(desk)
             vibe(desk)
             connect(desk)
             repair(desk)
             section(desk)
+            rig_off(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")

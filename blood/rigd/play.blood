@@ -1,0 +1,120 @@
+/// `rigd play CLAP STATE IN OUT BLOCKS SETTLE TIMEOUT`: TONE3000 plays a take with nothing else of the rig around it, faster than it lasts. It's
+/// how `guitarmood rigsim` hears a preset; presets/sim/render.blood says what the words are. TONE3000 keeps its log and settings under HOME, which
+/// the caller points at a folder of this program's own.
+namespace rigd
+
+priv const PLAYED: u64 = 256
+priv const NOT_LOADED: str = "Failed|Error|Load failed|Load dropped|Local model file missing"
+
+/// TONE3000's log since `from`: blocks waiting to load, blocks loaded, and what failed.
+priv struct Loads { queued: u64, done: u64, failed: Vec<str> }
+
+fn loads(log: str) -> Loads {
+    let l = Loads { queued: 0, done: 0, failed: [] }
+    for line in log.split("\n") {
+        if line.contains("queued for load") { l.queued += 1 }
+        if line.contains("] NAM model prepared") || line.contains("] IR prepared") { l.done += 1 }
+        for who in ["[ModelLoader] ", "[Background] "] {
+            let parts = line.split_once(who) catch { NotFound { .. } => continue }
+            for f in NOT_LOADED.split("|") { if parts.after.starts_with(f) { l.failed.push("$who${parts.after}") } }
+        }
+    }
+    l
+}
+
+test "TONE3000's log says what loaded" {
+    let l = loads("[1] [ModelLoader] a queued for load\n[2] NAM model prepared: a\n[2] [ModelLoader] Failed to read b\n[3] IR prepared\n[4] [Background] Loading")
+    assert l.queued == 1 && l.done == 2
+    assert l.failed == ["[ModelLoader] Failed to read b"]
+}
+
+
+/// Plays `x` into both inputs. -> both outputs, interleaved.
+priv fn through(p: host.plugin.Plugin, mut a: host.plugin.Processor, x: [f32]) -> Vec<f32> needs { std.Unsafe, Plugins } {
+    let out: Vec<f32> = []
+    let l: Vec<f32> = Vec.filled(PLAYED, 0.0)
+    let r: Vec<f32> = Vec.filled(PLAYED, 0.0)
+    let mode = host.plugin.Mode.new()
+    let at: u64 = 0
+    while at < x.len() {
+        let n = std.num.min(PLAYED, x.len() - at)
+        mode.sound()
+        p.play_audio_thread(true)
+        a.process(x[at..at + n], x[at..at + n], mut l[0..n], mut r[0..n])
+        p.play_audio_thread(false)
+        mode.main()
+        for i in 0..n {
+            out.push(l[i])
+            out.push(r[i])
+        }
+        p.idle()
+        at += n
+    }
+    mode.close()
+    out
+}
+
+fn play_take(args: Vec<str>) needs { std.Unsafe, Plugins, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { Stopped, host.plugin.NoPlugin, std.sys.IoError } {
+    let blocks = std.num.parse_u64(args[4]) ?? 0
+    let settle = std.num.parse_u64(args[5]) ?? 0
+    let patience = std.num.parse_f64(args[6]) ?? 20.0
+    let raw = std.sys.Fs.read(args[2])?
+    let x: Vec<f32> = []
+    for i in 0..raw.len() / 4 {
+        let u: u32 = 0
+        for k in 0..4u64 { u = u | raw[i * 4 + k].to_u32() << (8 * k.to_u32()) }
+        x.push(std.f32.from_bits(u))
+    }
+    let loudest: u64 = 0
+    for i in 0..x.len() { if x[i].abs() > x[loudest].abs() { loudest = i } }
+    let from = loudest / PLAYED * PLAYED
+    let probe = x[from..std.num.min(x.len(), from + 4 * PLAYED)].to_vec()
+
+    let log = "${std.sys.Env.var("HOME") ?? ""}/.config/TONE3000/TONE3000.log"
+    let p = host.plugin.Plugin.load(args[0], "rigsim", false)?
+    p.activate(48000.0, PLAYED.to_u32())?
+    let a = p.processor(PLAYED)
+    let quiet: Vec<f32> = Vec.filled(PLAYED, 0.0)
+    let _ = through(p, mut a, quiet)
+    let mark: u64 = if std.sys.Fs.exists(log)? { std.sys.Fs.read(log)?.len() } else { 0 }
+    p.load_state(std.sys.Fs.read(args[1])?)?
+
+    // The models load on the plugin's own threads. Every block it queued has to be there, and the mute it holds meanwhile has to lift. Sound
+    // alone proves nothing: on a busy laptop the mute lifts with blocks still missing.
+    let loaded = false
+    let failed: Vec<str> = []
+    let t0 = std.sys.Clock.now()
+    while (std.sys.Clock.now() - t0).to_f64() / 1e9 < patience {
+        p.idle()
+        let text = if std.sys.Fs.exists(log)? { std.sys.Fs.read(log)? } else { [] }
+        let l = loads(std.text.from_utf8_lossy(text[std.num.min(mark, text.len())..]))
+        failed = l.failed.clone()
+        if l.done + failed.len() >= std.num.max(l.queued, blocks) {
+            std.sys.Clock.sleep(std.time.millis(20))
+            p.idle()
+            let peak: f32 = 0.0
+            for v in through(p, mut a, probe) { if v.abs() > peak { peak = v.abs() } }
+            if peak > 0.0001 {
+                loaded = failed.is_empty()
+                break
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let rest: Vec<f32> = Vec.filled(settle, 0.0)
+    let _ = through(p, mut a, rest)
+    let out: Vec<u8> = []
+    for v in through(p, mut a, x) {
+        let u = std.f32.to_bits(v)
+        for k in 0..4u32 { out.push(((u >> (8 * k)) & 255).to_u8()) }
+    }
+    std.sys.Fs.write(args[3], out)?
+    p.play_audio_thread(true)
+    a.stop()
+    p.play_audio_thread(false)
+    a.close()
+    p.close()
+    let said: Vec<str> = []
+    for f in failed { if said.len() < 3 { said.push(host.quote(f)) } }
+    std.sys.Stdio.write_out("{\"loaded\": $loaded, \"load_errors\": [${std.text.join(said, ", ")}]}\n")?
+}
