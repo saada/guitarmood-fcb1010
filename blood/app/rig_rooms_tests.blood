@@ -130,7 +130,7 @@ test "learn's home shows what rigwork read, the song to do next first, and picks
     let _ = r.hear(line("learn", page), h)
     assert r.page is .Some(x) && x.songs.len() == 2 && x.songs[0].id == "two" && x.sections[0].clean == .Some(85) && x.week_minutes == 12.5
     assert asks(r.on(.Pick { id: "s" }, h)) == "run section: rigwork /h /r section s"
-    assert asks(r.on(.Plan { what: "start" }, h)) == "not yet Today's plan"
+    assert asks(r.on(.Plan { what: "start" }, h)) == "say The plan has no Section to practice"
 }
 
 test "made-up pages stay made up" {
@@ -206,10 +206,10 @@ test "only the owner's press moves the pitch: keys and buttons settle into one r
 }
 
 /// A second goes by, with rigd running or not.
-priv fn second(mut r: BannerRoom, h: Here, rows: [str], alive: bool) {
+priv fn second(mut r: BannerRoom, mut h: Here, rows: [str], alive: bool) {
     h.now += 1.0
     h.wall_ns += 1000000000
-    for x in rows { let _ = r.hear(line(r.top(), x), h) }
+    for x in rows { let _ = r.hear(line("top${r.turn}", x), h) }
     let _ = r.hear(.Fired { key: "tick" }, h)
     let _ = r.hear(.Text { key: "state", text: "{\"pid\": 77}", error: "" }, h)
     let _ = r.hear(.Text { key: "process", text: if alive { "77 (rigd) S 1" } else { "" }, error: if alive { "" } else { "gone" } }, h)
@@ -228,16 +228,16 @@ test "the doctor: what it reads, what it says, and that only a press fixes anyth
     let slow = "{\"interface\": {\"present\": true, \"name\": \"Example USB\", \"known\": false}, \"links\": {\"guitar_in\": true, \"out\": true}, \"capture\": null, \"journal\": null}"
     let _ = r.hear(line("slow", slow), h)
     let quiet: [str; 2] = ["R 60 512 48000 90us 45us 0.01 0.01 0 S32LE 2 48000 alsa_output.example", "R 70 512 48000 90us 900us 0.01 0.12 0 F32P 1 48000 + rigd-front"]
-    for _ in 0..3u64 { second(mut r, h, quiet, true) }
+    for _ in 0..3u64 { second(mut r, mut h, quiet, true) }
     assert r.doctor is .Some(a) && a.verdict.top.level == "ok" && a.verdict.top.headline.starts_with("All good") && r.page.is_none()
     // late samples are a warning, not a banner
-    second(mut r, h, [quiet[0], "R 70 512 48000 90us 900us 0.01 0.12 4 F32P 1 48000 + rigd-front"], true)
+    second(mut r, mut h, [quiet[0], "R 70 512 48000 90us 900us 0.01 0.12 4 F32P 1 48000 + rigd-front"], true)
     assert r.doctor is .Some(b) && b.verdict.top.level == "warn" && b.verdict.top.headline.starts_with("Crackles: 4") && r.page.is_none()
     // unplugged, and the name is remembered
     let _ = r.hear(line("slow", "{\"interface\": {\"present\": false, \"name\": \"\", \"known\": false}, \"links\": null, \"capture\": null, \"journal\": null}"), h)
     assert r.page is .Some(c) && c.headline == "The Example is unplugged"
     let _ = r.on(.Hide, h)
-    second(mut r, h, quiet, true)
+    second(mut r, mut h, quiet, true)
     assert r.page.is_none() && r.doctor is .Some(d) && d.verdict.top.level == "stop"
     let _ = r.hear(line("slow", slow), h)
     // a link is lost: the button runs the fix, once
@@ -247,8 +247,8 @@ test "the doctor: what it reads, what it says, and that only a press fixes anyth
     assert asks(r.on(.Fix { action: "relink" }, h)) == ""
     assert asks(r.hear(line("fix", "Linked: guitar → rig"), h)) == "after look again 1500"
     // the rig is down
-    second(mut r, h, [], false)
-    second(mut r, h, [], false)
+    second(mut r, mut h, [], false)
+    second(mut r, mut h, [], false)
     assert r.page is .Some(f) && f.cause == "rig_down" && f.action == "restart"
     // a window that only looks: no button
     let g = here(false)
@@ -266,7 +266,7 @@ test "the guitar's chip follows a pick, and a guitar with a whammy changes the t
     for w in work { if w is .Run { id, args, .. } && args.contains("guitars") { first = id } }
     assert first != 0 && in_hand(s).name == ""
     let files = "{\"active\": \"a\", \"items\": [{\"id\": \"a\", \"name\": \"Example Seven\", \"reference\": true}, {\"id\": \"b\", \"name\": \"Example Eight\", \"whammy\": true, \"voice\": \"v2\", \"voices\": [{\"id\": \"v1\", \"name\": \"Voice 1\"}, {\"id\": \"v2\", \"name\": \"Voice 2\"}]}]}"
-    let _ = on(mut s, .Came { answer: .Line { id: first, text: files } })
+    let _ = on(mut s, .Came { answer: .Line { id: first, text: files.clone() } })
     assert in_hand(s).name == "Example Seven" && in_hand(s).matched && !s.rooms.guitars.whammy()
     let picked: u64 = 0
     for w in on(mut s, .Room { msg: .Guitars { m: .Do(.Select("b")) } }) { if w is .Run { id, args, .. } && args.contains("guitar") { picked = id } }
