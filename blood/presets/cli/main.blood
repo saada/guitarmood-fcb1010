@@ -1,0 +1,385 @@
+/// The presets' command line: what tone3000.py and knobs.py do from a terminal, with the same words and exit codes.
+///
+///     blood build presets.cli.main -o presets     then, in the repo (or with RIG_REPO naming it):
+///     presets check | build --to DIR | docs | csv | map | tune ... | knobs ...
+///
+/// It never writes ~/.config/TONE3000: `build` needs a folder of its own, and `tune --apply` is refused.
+namespace presets.cli
+
+pub fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+
+/// Refused where the owner's agents run: whatever writes the live presets stops here.
+priv fn refuse_live(what: str) needs { std.sys.Env } fails { Quit } {
+    if !env("TONE3000_NO_LIVE").is_empty() {
+        fail Quit { text: "tone3000.py $what: refused (TONE3000_NO_LIVE): the live rig is the owner's; change the repo and let INSTALL build it" }
+    }
+}
+
+/// Is a TONE3000 running? If that can't be told, it counts as running.
+priv fn running() -> bool needs { std.sys.Process } {
+    let c = std.sys.command("pgrep")
+    c.args = ["-x", "TONE3000"]
+    try { !std.sys.Process.run(c)?.stdout.is_empty() } catch {
+        std.sys.Nonzero { output } => !(output.status is .Code(1)),
+        std.sys.IoError { .. } => true,
+    }
+}
+
+priv fn missing_files(j: presets.Json, rig: u64, p: Places) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for f in local_files(j, rig) { if !std.sys.Fs.exists(expand(p, f))? { out.push(f.clone()) } }
+    out
+}
+
+priv fn mistakes(mut j: presets.Json, rig: u64, p: Places) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let gone = missing_files(j, rig, p)?
+    presets.validate(mut j, rig, p.home, { f => !gone.contains(f) })
+}
+
+/// check: every preset's structure, its row of the sheet, and a build in memory.
+priv fn check(p: Places, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+    let files = rig_files(p)?
+    let sheet = presets.tone_sheet(read_lines(p.csv())?, stems_of(files), "tone.csv")
+    let vocab = presets.read_vocab(read_lines("${p.rigs}/vocab.csv")?, "vocab.csv")
+    for e in sheet.errors { say(e)? }
+    for e in vocab.errors { say(e)? }
+    let ok = sheet.errors.is_empty() && vocab.errors.is_empty()
+    if ok { say("tone.csv: ok (${sheet.rows.len()} preset rows, ${sheet.tag_rows.len()} tag rows, ${presets.columns().len()} columns); vocab.csv: ok (${vocab.words.len()} words)")? }
+    // a build asks the pedal's layout, which reads every preset: one bad row stops all but a scene's own channels
+    let all = presets.Json.new()
+    let layout = ""
+    let _ = resolved(mut all, p, files, read_lines(p.csv())?) catch {
+        Quit { text, .. } => {
+            layout = "ToneError: $text"
+            let none: Vec<u64> = []
+            none
+        }
+        _ => ?
+    }
+    if !args.is_empty() {
+        files.clear()
+        for a in args {
+            let parts = a.split("/")
+            files.push(presets.RigFile { name: parts[parts.len() - 1].clone(), text: std.sys.Fs.read_text(a)? })
+        }
+    }
+    let hall = reverbs(p, files)?
+    let w = works(p, false)?
+    for f in files {
+        let j = presets.Json.new()
+        let rig = j.parse(f.text)?
+        j.set_str(rig, "_file", f.name)
+        let errs = mistakes(mut j, rig, p)?
+        try { presets.apply_tone(mut j, rig, sheet, { x, b, level => presets.echo_scale(x, b, level, hall) })? } catch {
+            presets.ToneError { errors } => { for e in errors { errs.push(e.clone()) } }
+        }
+        let size: u64 = 0
+        let own = "clean acoustic harmony".split(" ").contains(j.text(rig, "scene"))
+        if errs.is_empty() && !own && !layout.is_empty() { errs.push(layout.clone()) }
+        if errs.is_empty() {
+            try { size = preset_bytes(mut j, rig, p, w)?.len() } catch {
+                Quit { text, .. } => { errs.push(text.clone()) }
+                _ => ?
+            }
+        }
+        ok = ok && errs.is_empty()
+        say("${f.name}: ${if errs.is_empty() { "ok (${std.text.fmt_f64_fixed_ties_even(size.to_f64() / 1000000.0, 1)} MB)" } else { std.text.join(errs, "; ") }}")?
+    }
+    if ok { 0 } else { 1 }
+}
+
+/// build --to DIR: every preset in PC order, and order.json. The MIDI map is TONE3000's own settings file, so it stays
+/// with tone3000.py.
+priv fn build(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit, presets.BadPreset } {
+    refuse_live("build")?
+    if running() { fail Quit { text: "TONE3000 is running — quit it first." } }
+    let to = ""
+    for i in 0..args.len() { if args[i] == "--to" && i + 1 < args.len() { to = args[i + 1].clone() } }
+    if to.is_empty() { fail Quit { text: "build --to DIR: this program doesn't write the live presets yet (uv run tone3000.py build does)" } }
+    to = std.sys.Fs.resolve(to)?
+    let live = std.sys.Fs.resolve("${p.home}/.config/TONE3000") catch { std.sys.IoError { .. } => "${p.home}/.config/TONE3000" }
+    if to == live || to.starts_with("$live/") { fail Quit { text: "build --to $to: refused, that's the live TONE3000 folder" } }
+    std.sys.Fs.make_dir_all(to)?
+    let j = presets.Json.new()
+    let rigs = resolved(mut j, p, rig_files(p)?, read_lines(p.csv())?)?
+    let pcs: Vec<str> = []
+    let gaps = false
+    for i in 0..rigs.len() {
+        let errs = mistakes(mut j, rigs[i], p)?
+        if !errs.is_empty() { fail Quit { text: "${j.text(rigs[i], "_file")}: ${std.text.join(errs, "; ")}" } }
+        pcs.push("${presets.pc_of(j, rigs[i])}")
+        gaps = gaps || presets.pc_of(j, rigs[i]) != i.to_i64()
+    }
+    if gaps { fail Quit { text: "pc numbers must run 0..${rigs.len() - 1} without gaps: [${std.text.join(pcs, ", ")}]" } }
+    let w = works(p, args.contains("--count-ids"))?
+    let ids: Vec<str> = []
+    for r in rigs {
+        let name = j.text(r, "name")
+        let id = presets.preset_id(name)
+        std.sys.Fs.write_atomic("$to/$id.t3kpreset", preset_bytes(mut j, r, p, w)?)?
+        ids.push("user:$id")
+        say("PC ${pad("${presets.pc_of(j, r)}", 3)} $name")?
+    }
+    // saving over a rig preset in the app makes a second file with the same id, which would shift every PC after it
+    for e in std.sys.Fs.list(to)? {
+        if !e.name.ends_with(".t3kpreset") { continue }
+        let stem = presets.stem_of(e.name)
+        if ids.contains("user:$stem") || !ids.contains("user:${presets.preset_header(std.sys.Fs.read("$to/${e.name}")?, stem)?.id}") { continue }
+        std.sys.Fs.remove("$to/${e.name}")?
+        say("removed ${e.name}: an app-saved copy of a rig preset (rebuilt from rigs/)")?
+    }
+    let rest: Vec<str> = []
+    if std.sys.Fs.exists("$to/order.json")? {
+        let o = presets.Json.new()
+        let old = o.parse(std.sys.Fs.read_text("$to/order.json")?)?
+        for x in o.kids(old) { rest.push(o.cells[x].s.clone()) }
+    }
+    if std.sys.Fs.exists("$to/Factory")? {
+        for e in std.sys.Fs.list("$to/Factory")? {
+            if e.name.ends_with(".t3kpreset") { rest.push("factory:${presets.preset_header(std.sys.Fs.read("$to/Factory/${e.name}")?, presets.stem_of(e.name))?.id}") }
+        }
+    }
+    let count = ids.len()
+    for x in rest { if !ids.contains(x) { ids.push(x.clone()) } }
+    let o = presets.Json.new()
+    let items: Vec<u64> = []
+    for x in ids { items.push(o.str(x)) }
+    let all = o.list(items)
+    replace_text("$to/order.json", o.dumps(all, presets.Style { indent: 2 }))?
+    say("\n$count presets written in PC order. Start TONE3000 and stomp away.")?
+}
+
+/// Pads with spaces to a width in characters.
+pub fn pad(s: str, width: u64) -> str {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    let out = s.clone()
+    while n < width {
+        out.push(" ")
+        n += 1
+    }
+    out
+}
+
+/// A setting as a table shows it: "-" for none, and both sides where they differ.
+priv fn show_value(j: presets.Json, v: u64) -> str {
+    if j.is_list(v) {
+        let parts: Vec<str> = []
+        for x in j.kids(v) { parts.push(presets.format_number(j.n(x))) }
+        return std.text.join(parts, "/")
+    }
+    if j.is_num(v) { presets.format_number(j.n(v)) } else { "-" }
+}
+
+priv fn same_value(j: presets.Json, a: u64, b: u64) -> bool {
+    if j.is_num(a) && j.is_num(b) { return j.n(a).f() == j.n(b).f() }
+    let x = j.kids(a)
+    let y = j.kids(b)
+    if j.is_num(a) || j.is_num(b) || j.is_list(a) != j.is_list(b) || x.len() != y.len() { return false }
+    for i in 0..x.len() { if !same_value(j, x[i], y[i]) { return false } }
+    true
+}
+
+/// csv: what every preset resolves to.
+priv fn csv(p: Places, args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+    if args.contains("--init") { fail Quit { text: "csv --init isn't in this program: uv run tone3000.py csv --init" } }
+    let j = presets.Json.new()
+    let head: Vec<str> = ["preset"]
+    for c in presets.columns() { head.push(c.name.clone()) }
+    let rows: Vec<Vec<str>> = [head]
+    for r in resolved(mut j, p, rig_files(p)?, read_lines(p.csv())?)? {
+        let row: Vec<str> = [presets.rig_stem(j, r) ?? j.text(r, "name")]
+        let settings = presets.tone_settings(mut j, r)
+        for v in j.kids(settings) { row.push(show_value(j, v)) }
+        rows.push(row)
+    }
+    let widths = Vec.filled<u64>(rows[0].len(), 0)
+    for r in rows { for i in 0..r.len() { widths[i] = std.num.max(widths[i], length(r[i])) } }
+    for r in rows {
+        let cells: Vec<str> = []
+        for i in 0..r.len() { cells.push(pad(r[i], widths[i])) }
+        say(right_trim(std.text.join(cells, "  ")))?
+    }
+}
+
+priv fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+priv fn right_trim(s: str) -> str {
+    let n = s.len()
+    while n > 0 && s.byte(n - 1) == ' ' { n -= 1 }
+    s[0..n].clone()
+}
+
+/// Every preset's settings by name, in one table so two of them can be compared.
+priv struct Snapshot { names: Vec<str>, settings: Vec<u64> }
+
+priv fn snapshot(mut j: presets.Json, rigs: Vec<u64>) -> Snapshot {
+    let out = Snapshot { names: [], settings: [] }
+    for r in rigs {
+        out.names.push(j.text(r, "name"))
+        out.settings.push(presets.tone_settings(mut j, r))
+    }
+    out
+}
+
+priv fn is_times(a: str) -> bool {
+    if a.len() < 2 || !a.starts_with("x") { return false }
+    for c in std.bytes.of_str(a[1..]) { if c < '0' || c > '9' { return false } }
+    true
+}
+
+/// tune: a word into tone.csv, or --undo; then what changed, and rigsim.py's render of it.
+priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+    let args: Vec<str> = []
+    for a in all { if a != "--apply" && a != "--no-sim" { args.push(a.clone()) } }
+    if all.contains("--apply") {
+        refuse_live("tune --apply")?
+        fail Quit { text: "tune --apply writes the live presets, which this program doesn't yet: uv run tone3000.py tune ... --apply" }
+    }
+    let files = rig_files(p)?
+    let old = read_lines(p.csv())?
+    let vocab = presets.read_vocab(read_lines("${p.rigs}/vocab.csv")?, "vocab.csv")
+    let h = presets.Json.new()
+    let past = "${p.rigs}/.tune-history"
+    let history: Vec<u64> = []
+    if std.sys.Fs.exists(past)? {
+        let read = h.parse(std.sys.Fs.read_text(past)?)?
+        history = h.kids(read)
+    }
+    let j = presets.Json.new()
+    let first = resolved(mut j, p, files, old)?
+    let before = snapshot(mut j, first)
+    let undo = !args.is_empty() && args[0] == "--undo"
+    let csv = ""
+    let names: Vec<str> = []
+    let target = ""
+    if undo {
+        if history.is_empty() { fail Quit { text: "nothing to undo" } }
+        let last = history.pop() catch { NotFound { .. } => 0 }
+        csv = h.text(last, "csv")
+        target = h.text(last, "target")
+        replace_text(p.csv(), csv)?
+        write_history(mut h, past, history)?
+        say("undid: tune $target ${h.text(last, "word")} x${h.number(last, "times", .I(1)).repr()}")?
+    } else {
+        let times: Option<str> = .None
+        let words: Vec<str> = []
+        for i in 1..std.num.max(1, args.len()) {
+            if !is_times(args[i]) { words.push(args[i].clone()) } else if times.is_none() { times = .Some(args[i][1..].clone()) }
+        }
+        let word = std.text.join(words, " ")
+        if args.is_empty() || word.is_empty() {
+            let known: Vec<str> = []
+            for w in vocab.words { known.push(w.name.clone()) }
+            fail Quit { text: "usage: tone3000.py tune <@tag|preset|*> <word> [xN] | tune --undo\nwords: ${std.text.join(known, ", ")}" }
+        }
+        let n = std.num.parse_i64(times ?? "1") catch { _ => fail Quit { text: "x${times ?? ""}: too many times" } }
+        target = args[0].clone()
+        let t = worked_out(p, target, word, n, old, files, vocab)?
+        for note in t.notes { say("  $note")? }
+        csv = presets.tuned_text(old, t)
+        let trial = presets.Json.new()
+        let _ = resolved(mut trial, p, files, csv) catch {
+            Quit { text, .. } => fail Quit { text: "tune left tone.csv unchanged:\n$text" }
+            _ => ?
+        }
+        names = t.names.clone()
+        replace_text(p.csv(), csv)?
+        let entry = h.obj()
+        h.set_str(entry, "target", target)
+        h.set_str(entry, "word", word)
+        h.set_num(entry, "times", .I(n))
+        h.set_str(entry, "csv", old)
+        history.push(entry)
+        write_history(mut h, past, history)?
+        say("tune $target $word x$n: ${names.len()} preset(s) in reach")?
+    }
+    let second = resolved(mut j, p, files, csv)?
+    if undo { names = presets.affected(j, second, presets.tone_sheet(csv, stems_of(files), "tone.csv"), target) }
+    let after = snapshot(mut j, second)
+    let cols = presets.columns()
+    let changed: u64 = 0
+    for i in 0..after.names.len() {
+        let was = j.kids(before.settings[i])
+        let now = j.kids(after.settings[i])
+        let diffs: Vec<str> = []
+        for k in 0..now.len() { if !same_value(j, was[k], now[k]) { diffs.push("${cols[k].name} ${show_value(j, was[k])} -> ${show_value(j, now[k])}") } }
+        if diffs.is_empty() { continue }
+        changed += 1
+        say("  ${after.names[i]}: ${std.text.join(diffs, ", ")}")?
+    }
+    say("$changed preset(s) changed")?
+    if all.contains("--no-sim") || names.is_empty() { return }
+    let c = std.sys.command("uv")
+    c.args = ["run", "--quiet", "${std.path.parent(p.rigs) ?? "."}/rigsim.py"]
+    for n in names { c.args.push(n.clone()) }
+    c.args.push("--before")
+    c.args.push(if undo { "last" } else { "undo" })
+    c.stdout = .Inherit
+    c.stderr = .Inherit
+    // the tune is made whatever the render says
+    let _ = std.sys.Process.run(c) catch {
+        std.sys.Nonzero { .. } => return,
+        _ => ?
+    }
+}
+
+priv fn worked_out(p: Places, target: str, word: str, n: i64, old: str, files: Vec<presets.RigFile>, vocab: presets.Vocab) -> presets.Tuned needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+    let hall = reverbs(p, files)?
+    presets.tune_cells(target, word, n, old, files, vocab, { x, b, level => presets.echo_scale(x, b, level, hall) }) catch {
+        presets.TuneError { why } => fail Quit { text: why.clone() },
+        presets.ToneError { errors } => fail Quit { text: std.text.join(errors, "\n") },
+        _ => ?
+    }
+}
+
+priv fn write_history(mut h: presets.Json, path: str, items: Vec<u64>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = if items.len() > 30 { items.len() - 30 } else { 0 }
+    let all = h.list(items.slice(from, items.len()))
+    replace_text(path, h.dumps(all, presets.Style { indent: 1 }))?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    try {
+        let all = std.os.args()
+        let cmd = if all.is_empty() { "map" } else { all[0].clone() }
+        let args = if all.is_empty() { all.clone() } else { all.slice(1, all.len()) }
+        if cmd == "configure" { refuse_live("configure")? }
+        if "configure search models cached auth".split(" ").contains(cmd) { fail Quit { text: "$cmd isn't in this program: uv run tone3000.py $cmd", code: 2 } }
+        if !"map build check docs csv tune knobs".split(" ").contains(cmd) { fail Quit { text: PRESETS_HELP } }
+        let p = find_places()?
+        if cmd == "check" { return check(p, args)? }
+        if cmd == "build" { build(p, args)? }
+        else if cmd == "docs" { docs(p)? }
+        else if cmd == "map" { show_map(p)? }
+        else if cmd == "csv" { csv(p, args)? }
+        else if cmd == "tune" { tune(p, args)? }
+        else { knobs(p, args)? }
+        0
+    } catch {
+        Quit { text, code } => {
+            std.sys.Stdio.eprintln(text)
+            code
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        std.Malformed { at } => {
+            std.sys.Stdio.eprintln("a file or a number that can't be read, at byte $at")
+            1
+        }
+        presets.BadPreset { at, why } => {
+            std.sys.Stdio.eprintln("a preset file that can't be read, at byte $at: $why")
+            1
+        }
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("a JSON file that can't be read")
+            1
+        }
+    }
+}
