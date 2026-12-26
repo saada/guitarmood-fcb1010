@@ -98,7 +98,7 @@ class Desk:
         subprocess.run(["grim", str(SCRATCH / f"{name}.png")], env=self.env, check=True)
 
     def pixels(self, where):
-        return subprocess.run(["grim", "-t", "ppm", "-g", where, "-"], env=self.env, capture_output=True, check=True).stdout[15:]
+        return subprocess.run(["grim", "-t", "ppm", "-g", where, "-"], env=self.env, capture_output=True, check=True).stdout.split(b"\n", 3)[3]
 
     def __exit__(self, *_):
         self.mouse.stdin.close()
@@ -466,6 +466,49 @@ def foot(desk, sw):
 CLICKS = [("clicked", foot)]
 
 
+def covers(desk):
+    """Made-up pictures in the covers' folder: the board shows the one of what plays, and the setlist a bank's. Nothing is fetched."""
+    import re as rx
+    c = life.Case("covers")
+    try:
+        folder = c.dir / ".config/guitarmood/covers"
+        folder.mkdir(parents=True)
+        albums = {k: v for k, v in json.loads((BLOOD.parent / "rigs/albums/index.json").read_text()).items() if not k.startswith("_")}
+        slug = lambda r: rx.sub(r"[^a-z0-9]+", "-", f"{r['artist']} {r['album']}".lower()).strip("-")
+        name = "Van Halen I Brown"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0xff00ff:s=500x480", "-frames:v", "1", str(folder / f"{slug(albums[name])}.png")], check=True)
+        other = next(slug(r) for r in albums.values() if slug(r) != slug(albums[name]))
+        (folder / f"{other}.jpg").write_text("not a picture")
+        pink = lambda: (lambda px: sum(px[i] > 200 and px[i + 1] < 60 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)))(desk.pixels("0,0 1200x700"))
+        m = Mood(desk, "covers", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        time.sleep(1.5)
+        layout = json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"]
+        pcs = {x["pc"]: x.get("cover") for x in json.loads((BLOOD / "golden/applogic/view.json").read_text())["board"]["presets"]}
+        at = lambda good: next((b, s) for b, s, ev in layout if s <= 5 and any(e[:2] == ["pc", 0] and good(pcs.get(e[2])) for e in ev))
+        press = lambda at: (c.client.event_output(ProgramChangeEvent(channel=15, value=at[0] * 10 + at[1] - 1), port=c.port), c.client.drain_output(), time.sleep(1.2))
+        press(at(lambda x: x not in (None, f"cover:{name}")))
+        desk.picture("cover-none")
+        bare = pink()
+        press(at(lambda x: x == f"cover:{name}"))
+        desk.picture("cover")
+        ok("the board shows the record's cover", pink() > bare + 5000, (bare, pink()))
+        press((at(lambda x: x == f"cover:{name}")[0], 6))
+        ok("and keeps it at the next press", pink() > bare + 5000, pink())
+        desk.key("l")
+        m.until("at setlist |", 2)
+        time.sleep(0.8)
+        desk.picture("cover-setlist")
+        ok("the setlist has it at its bank", 1000 < pink() < 4000, pink())
+        ok("no picture is no harm", m.p.poll() is None)
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -579,6 +622,8 @@ def main():
         ok("the display has no screen", [o["name"] for o in json.loads(desk.tell("-t", "get_outputs"))] == ["HEADLESS-1"])
         if MODE[:1] == ["own"]:
             own(desk)
+        if MODE[:1] == ["covers"]:
+            covers(desk)
         if MODE[:1] == ["clicks"]:
             clicks(desk)
         for look in () if MODE else ("plain", "forge"):
@@ -605,6 +650,7 @@ def main():
             rig(desk, result)
             pitch(desk)
             clicks(desk)
+            covers(desk)
             own(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

@@ -204,3 +204,24 @@ test "only the owner's press moves the pitch: keys and buttons settle into one r
     let _ = on(mut s, .Nav { msg: .Key { key: "]" } })
     assert s.nav.pending is .None
 }
+
+test "the covers come as a line and then pictures, in any pieces, and a record's goes to each of its presets" {
+    let r = SetlistRoom {}
+    let all: Vec<u8> = std.bytes.of_str("{\"size\":2,\"all\":[{\"key\":\"a\",\"presets\":[\"One\",\"Two\"]},{\"key\":\"b\",\"presets\":[\"Three\"]}]}\n")
+    for i in 0..32u64 { all.push(i.to_u8()) }
+    let keys: Vec<str> = []
+    let at: u64 = 0
+    while at < all.len() {
+        let to = std.num.min(at + 7, all.len())
+        for a in r.hear(.Bytes { key: "covers", bytes: all.view_of()[at..to].to_vec() }, Here {}) {
+            if a is .Picture { key, wide, rgba, .. } {
+                assert wide == 2 && rgba.len() == 16
+                keys.push(key.clone())
+            }
+        }
+        at = to
+    }
+    assert keys == ["a", "b"]
+    let _ = r.hear(.Pictured { key: "a", image: ui.ImageId.none() }, Here {})
+    assert [c.name.clone() for c in r.covers] == ["cover:One", "cover:Two"]
+}

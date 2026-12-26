@@ -11,7 +11,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 
 | Runs today | What it does | In Blood | Missing | Who |
 |---|---|---|---|---|
-| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py) ; `guitarmood install` and `uninstall` write it, the icon and Hyprland's rules (golden/app/installed.py, in made-up homes) | The window it starts has no board of its own yet (`board=`), so nobody runs `install` before the switch | here |
+| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py); `guitarmood install` and `uninstall` write it, the icon and Hyprland's rules (golden/app/installed.py, in made-up homes) | The window it starts has no board of its own yet (`board=`), so nobody runs `install` before the switch | here |
 | `app.py`, QML, bridges | The window | `app/`, `screens/`, one room a screen | What each room still says isn't connected | the screens' branches |
 | `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap); a song's echo and harmony at each preset change, and SW10's mute, from the router itself (golden/app/effects.py); a click on the board is the router's `press`, as the pedal's own (golden/app/window.py clicks, effects.py), and a crashed rig is told what played (effects.py) | The real rig hasn't been tried | here |
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
@@ -30,7 +30,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its buttons aren't joined to the commands below | here |
 | `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py) | Nothing in the app starts it; its actions and the Takes' phone copies | blood-live-rig |
 | `history.py` | Undo | files and cells (pedal/golden/make_files.py) | Taking an installed tone back; the app says "isn't connected" | here |
-| `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood` | The downloads, and a song's own cover from its file | here |
+| `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; the board and the setlist show what's on the disk (golden/app/window.py covers) | The downloads, and a song's own cover from its file | here |
 | `theme.py` | The desktop's colors, followed live | `shell/theme.blood` (golden/shell/make_shell.py) | Nothing reads it: the window has its own two palettes | owner |
 
 ## What's typed or run by an agent
@@ -73,6 +73,6 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 1. Done: the live build, `up`, `down`, `host`, `router`, `status`; the app's own start without Python. `helper` too. Left: `record`, `stop`, `map`.
 2. Done against stand-in ports: `syx`, `ports`, `send`, `monitor`, `pull`.
 3. YouTube's sign-in, against a stand-in.
-4. `install` and `uninstall`; album covers, against a stand-in.
+4. Done in made-up homes: `install`, `uninstall`, the covers already on the disk. Left: fetching covers, against a stand-in.
 5. Taking an installed tone back.
-6. One command for the terminal tools, then `bootstrap.sh`.
+6. Done: one command for the terminal tools. Left: `bootstrap.sh`.

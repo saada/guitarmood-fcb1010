@@ -106,8 +106,63 @@ fn albums_of(repo: str) -> Vec<(str, rigapp.covers.Record)> needs { std.sys.Fs }
     out
 }
 
-/// What's here and what isn't. It downloads nothing yet.
+/// The pictures of `covers pictures`, `size` pixels a side: one a record, for all its presets.
+@derive(std.Json)
+struct Sleeve { key: str, presets: Vec<str> }
+@derive(std.Json)
+struct Sleeves { size: u64, all: Vec<Sleeve> }
+
+/// The covers on this disk for the window: a line of JSON (Sleeves), then each picture's RGBA. ffmpeg reads the files, and one it can't
+/// read is left out.
+priv fn sleeves(repo: str, size: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    let folder = covers_folder()
+    let out = Sleeves { size, all: [] }
+    let files: Vec<str> = []
+    for x in albums_of(repo) {
+        let slug = rigapp.covers.slug(x.1)
+        let at: Option<u64> = .None
+        for i in 0..out.all.len() { if out.all[i].key == slug { at = .Some(i) } }
+        if at is .Some(i) {
+            out.all[i].presets.push(x.0.clone())
+            continue
+        }
+        for end in ["jpg", "png"] {
+            let f = "$folder/$slug.$end"
+            if std.sys.Fs.exists(f)? {
+                files.push(f)
+                out.all.push(Sleeve { key: slug.clone(), presets: [x.0.clone()] })
+                break
+            }
+        }
+    }
+    let good = Sleeves { size, all: [] }
+    let whole = size * size * 4
+    let pictures: Vec<u8> = []
+    for i in 0..files.len() {
+        let c = std.sys.command("ffmpeg")  // argv_command's output goes nowhere
+        c.args = ["-v", "error", "-nostdin", "-i", files[i].clone(), "-frames:v", "1", "-vf", "scale=$size:$size:force_original_aspect_ratio=increase,crop=$size:$size", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+        c.timeout_ns = 10_000_000_000
+        let got = std.sys.run_bytes(c, whole + 1) catch { std.sys.IoError { .. } => continue }
+        if got.stdout.len() != whole { continue }
+        pictures.append_copy(got.stdout)
+        good.all.push(out.all[i].clone())
+    }
+    std.sys.Stdio.write_out("${std.json.encode(good)}\n")?
+    std.sys.Stdio.write_out(pictures)?
+}
+
+/// What's here and what isn't. It downloads nothing yet. `pictures REPO SIZE` is the window's.
 fn covers_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let size = if args.len() == 3 && args[0] == "pictures" { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
+    if size > 0 && size <= 512 {
+        try {
+            sleeves(args[1], size)?
+            return 0
+        } catch { std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            return 1
+        } }
+    }
     if !no_more(args, "covers") { return 2 }
     let r = place() catch { Broken { what } => {
         std.sys.Stdio.eprintln(what)

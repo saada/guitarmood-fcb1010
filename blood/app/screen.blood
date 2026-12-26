@@ -123,6 +123,7 @@ pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
     if s.song != "" { out.push(.Read { id: s.id(), path: s.song.clone() }) }
     let pitch = s.rooms.pitch.start(s.here)
     for w in s.act(.Pitch, pitch) { out.push(w.clone()) }
+    for w in s.act(.Setlist, s.rooms.setlist.start(s.here)) { out.push(w.clone()) }
     out
 }
 
@@ -426,6 +427,9 @@ pub fn Screen.tick(mut s: Screen, dt: f64, mut out: Vec<Work>) -> bool {
 
 // ---- the board
 
+/// The records' covers have come: the board has them from now on.
+fn Screen.covered(mut s: Screen) { if s.board is .Some(b) { s.board = .Some(b.with(s.rooms.setlist.covers)) } }
+
 /// The snapshot again, after the pedal or the setlist moved.
 fn Screen.look(mut s: Screen) {
     let held = std.mem.replace(mut s.here.desk, .None)
@@ -437,7 +441,7 @@ fn Screen.look(mut s: Screen) {
             s.nav.facts.down = if snap.down is .Some(n) { n.to_i64() } else { -1 }
             if d.peek is .Some(b) && rigapp.peek.peek(d.rig, b, d.board, mut d.rigs, d.roots, on_desk)? is .Some(other) { snap = other.clone() }
             s.here.snap = .Some(snap.clone())
-            s.board = .Some(screens.pages.Board { snap: move snap })
+            s.board = .Some(screens.pages.Board { snap: move snap, covers: s.rooms.setlist.covers.clone() })
         } catch { pedal.BadBands { .. } => {} }
         s.here.desk = .Some(move d)
     }

@@ -1,9 +1,64 @@
 /// The banks. It has the real ones: the board says them.
 namespace app
 
-pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0 }
+pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, held: Vec<u8> = [], due: Option<Sleeves> = .None, names: Vec<(str, Vec<str>)> = [], pub covers: Vec<screens.pages.Cover> = [] }
+
+/// What a preset's picture is called on the board (applogic's `cover`).
+priv fn sleeve_name(preset: str) -> str { "cover:$preset" }
+
+/// The albums' covers, from the files already here (install.blood): once, when the window opens.
+fn SetlistRoom.start(_r: SetlistRoom, here: Here) -> Vec<Act> {
+    if here.repo == "" { return [] }
+    [.Keep { key: "covers", argv: [here.me.clone(), "covers", "pictures", here.repo.clone(), "$SLEEVE"], how: runner.How { raw: true, quiet: true } }]
+}
+
+const SLEEVE: u64 = 256
+
+/// The line that says what comes, then a picture at a time.
+priv fn SetlistRoom.bytes(mut r: SetlistRoom, more: Vec<u8>) -> Vec<Act> {
+    r.held.append_copy(more)
+    if r.due is .None {
+        let end: Option<u64> = .None
+        for i in 0..r.held.len() { if r.held[i] == '\n' {
+            end = .Some(i)
+            break
+        } }
+        let n = end ?? return []
+        r.due = .Some(std.json.decode<Sleeves>(std.text.from_utf8_lossy(r.held.view_of()[0..n])) catch { _ => Sleeves { size: 0, all: [] } })
+        r.held = r.held.view_of()[n + 1..r.held.len()].to_vec()
+    }
+    let out: Vec<Act> = []
+    let left = r.due.clone() ?? return []
+    let whole = left.size * left.size * 4
+    let at: u64 = 0
+    let k: u64 = 0
+    while whole > 0 && k < left.all.len() && at + whole <= r.held.len() {
+        out.push(.Picture { key: left.all[k].key.clone(), wide: left.size, high: left.size, rgba: r.held.view_of()[at..at + whole].to_vec() })
+        r.names.push((left.all[k].key.clone(), left.all[k].presets.clone()))
+        at += whole
+        k += 1
+    }
+    r.held = r.held.view_of()[at..r.held.len()].to_vec()
+    r.due = .Some(Sleeves { size: left.size, all: left.all.slice(k, left.all.len()) })
+    out
+}
+
+/// The window has one: it goes to every preset after that record.
+priv fn SetlistRoom.pictured(mut r: SetlistRoom, key: str, image: ui.ImageId) {
+    for x in r.names { if x.0 == key {
+        for p in x.1 {
+            r.covers.retain { c => c.name != sleeve_name(p) }
+            r.covers.push(screens.pages.Cover { name: sleeve_name(p), image })
+        }
+    } }
+}
 
 pub fn SetlistRoom.hear(mut r: SetlistRoom, h: Heard, here: Here) -> Vec<Act> {
+    match h {
+        .Bytes { bytes, .. } => return r.bytes(bytes),
+        .Pictured { key, image } => r.pictured(key, image),
+        _ => {}
+    }
     if h is .Shown(true) | .Board { if here.snap is .Some(s) {
         r.page = .Some(s.banks.clone())
         r.now = s.bank.number
@@ -15,6 +70,6 @@ pub fn SetlistRoom.on(mut _r: SetlistRoom, move m: screens.rig.SheetMsg, _here: 
     sheet_acts(m, .Setlist, "That")
 }
 
-pub fn SetlistRoom.draw(r: SetlistRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { screens.rig.draw_setlist(x, r.now, [], t, mut v) } }
+pub fn SetlistRoom.draw(r: SetlistRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { screens.rig.draw_setlist(x, r.now, [screens.rig.Cover { name: c.name.clone(), image: c.image } for c in r.covers], t, mut v) } }
 
 pub fn SetlistRoom.missing(r: SetlistRoom) -> str { if r.page.is_some() { "" } else { "The setlist needs the board" } }
