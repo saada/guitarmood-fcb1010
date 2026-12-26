@@ -67,20 +67,28 @@ def gp_song(version, bars=5):
     return song
 
 
-def ties(version, voice=0):
-    """One bar on a string: open, held, fret 5, held. The last beat looks like the second while it is read."""
+def ties(version):
+    """Held notes on one and on two strings, over the bar line, with an empty beat at the same time, and in both voices of
+    GP5. The last beat of a bar looks like an earlier one while it is read, so PyGuitarPro alone gives it the older fret."""
+    N, T, E = gp.NoteType.normal, gp.NoteType.tie, None
+    bars = [([{1: (0, N)}, {1: (0, T)}, {1: (5, N)}, {1: (0, T)}], [{6: (3, N)}, {6: (0, T)}, {6: (8, N)}, {6: (0, T)}]),
+            ([{1: (0, T), 2: (4, N)}, {1: (7, N), 2: (0, T)}, E, {1: (9, N), 2: (6, N)}, {1: (7, N), 2: (0, T)}], [{6: (0, T)}, {1: (2, N)}, {6: (0, T)}, {1: (0, T)}])]
     song = gp.Song(title="Ties", tracks=[], measureHeaders=[])
-    h = gp.MeasureHeader(number=1, start=960)
-    song.addMeasureHeader(h)
     t = gp.Track(song, name="Guitar", strings=[gp.GuitarString(s + 1, m) for s, m in enumerate([64, 59, 55, 50, 45, 40])], measures=[])
     t.channel = gp.MidiChannel(channel=0, effectChannel=1)
     song.tracks.append(t)
-    m = gp.Measure(t, h)
-    t.measures.append(m)
-    for i, (fret, kind) in enumerate([(0, gp.NoteType.normal), (0, gp.NoteType.tie), (5, gp.NoteType.normal), (5, gp.NoteType.tie)]):
-        b = gp.Beat(m.voices[0], duration=gp.Duration(value=4), start=960 * (i + 1), status=gp.BeatStatus.normal)
-        b.notes.append(gp.Note(b, value=fret, string=1, type=kind))
-        m.voices[0].beats.append(b)
+    for k, voices in enumerate(bars):
+        h = gp.MeasureHeader(number=k + 1, start=960 + 3840 * k)
+        song.addMeasureHeader(h)
+        m = gp.Measure(t, h)
+        t.measures.append(m)
+        for v, beats in enumerate(voices[:2 if version[0] == 5 else 1]):
+            at = h.start
+            for notes in beats:
+                b = gp.Beat(m.voices[v], duration=gp.Duration(value=4), start=at, status=gp.BeatStatus.empty if notes is None else gp.BeatStatus.normal)
+                at += 0 if notes is None else 960
+                b.notes += [gp.Note(b, value=f, string=s, type=kind) for s, (f, kind) in (notes or {}).items()]
+                m.voices[v].beats.append(b)
     return song
 
 

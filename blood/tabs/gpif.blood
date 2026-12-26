@@ -109,9 +109,9 @@ pub fn read_gpif(data: [u8]) -> Score fails { Error } {
     }
     let tracks: Vec<Track> = []
     let staff: u64 = 0
-    let capo: i64 = 0 // as tabs.py: a track that names no capo has the last one named before it
     for tr in t.all(0, "Tracks/Track") {
         let tuning: Option<Vec<i64>> = .None
+        let capo: i64 = 0
         for path in ["Properties/Property", "Staves/Staff/Properties/Property"] {
             for p in t.all(tr, path) {
                 let name = t.attr(p, "name") ?? ""
