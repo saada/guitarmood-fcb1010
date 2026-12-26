@@ -24,7 +24,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `youtube.py` | Sign-in, status, upload | `filming/youtube.blood` against a stand-in (golden/filming/youtube_fake.py) | Real requests, and all of `auth` and `setup-help` | sign-in: here |
 | `studio.py`, `tabs.py`, `notes.py` | Songs, Backings, tabs, corrections | `guitarmood songs` (golden/songwork/check.py), `tabs/`, `listen/` | Nothing but the two models below | done |
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
-| `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py) | The recorders in the rooms | blood-all, blood-live-rig |
+| `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
 | `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py) | Reading the system, doing the fixes | blood-live-rig |
 | `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py) | The rooms | blood-live-rig |
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its buttons aren't joined to the commands below | here |

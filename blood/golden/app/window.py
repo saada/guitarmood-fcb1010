@@ -494,6 +494,50 @@ def pitch(desk):
         c.close()
 
 
+def guitar(desk):
+    """A guitar calibrated live: its sound is a made-up take from a stand-in recorder, and the match reaches the stand-in rig."""
+    import numpy as np
+    sys.path[:0] = [str(BLOOD.parent), str(BLOOD / "golden/rigapp")]
+    import make_match as made
+    c = life.Case("guitar")
+    try:
+        repo = files.copy(c.dir)
+        take = made.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6)
+        (c.dir / "take.f32").write_bytes(made.play(take).astype("<f4").tobytes())
+        hush = {"seconds": 4.0, "hiss": 0.001, "seed": 9, "plucks": []}
+        (c.dir / "hush.f32").write_bytes(made.play(hush).astype("<f4").tobytes())
+        # the first listening hears the take, the second the muted strings
+        (c.dir / "recorder").write_text(f"#!/bin/sh\nif [ -e {c.dir}/heard ]; then cat {c.dir}/hush.f32; else touch {c.dir}/heard; cat {c.dir}/take.f32; fi\n")
+        (c.dir / "recorder").chmod(0o755)
+        c.env["GUITARMOOD_CAPTURE_SOURCE"] = str(c.dir / "recorder")
+        home = Path(c.env["HOME"]) / ".config/guitarmood/guitars"
+        m = Mood(desk, "guitar", "look=plain", "open=guitars", case=c, made_up=False, repo=repo)
+        ok("Guitars opens on the rig", m.until("at guitars |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        time.sleep(0.8)
+        desk.picture("guitar-before")
+        desk.click(128, 669)  # Match this guitar
+        time.sleep(1.5)
+        desk.picture("guitar-measured")
+        before = c.log()
+        desk.click(100, 671)  # Use level
+        time.sleep(1.2)
+        desk.picture("guitar-kept")
+        kept = json.loads((home / "jp70.json").read_text()) if (home / "jp70.json").exists() else {}
+        ok("the match is kept", kept.get("calibration", {}).get("quality") == "good", kept)
+        ok("and the rig has it", c.log()[len(before):].count(" midi ") >= 7 or "aseqsend" in c.log()[len(before):], c.log()[-300:])
+        desk.click(702, 345)  # Measure noise
+        time.sleep(1.0)
+        desk.picture("guitar-noise")
+        ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(12) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def try_it(desk):
     """The owner's command to look around, with this app: it opens, and takes its home folder with it when it's closed."""
     tmp = SCRATCH / "try"
@@ -570,6 +614,7 @@ def main():
             try_it(desk)
             rig(desk, result)
             pitch(desk)
+            guitar(desk)
             own(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

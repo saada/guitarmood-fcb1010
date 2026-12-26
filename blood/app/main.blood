@@ -21,6 +21,7 @@ const USAGE: str = """
     guitarmood practice REPO serve|look|road   LEARN's Practice and today's plan, for the window
     guitarmood listen ...                  the scorer and the beat finder, as programs of their own
     guitarmood tone serve REPO LIVE ...     what Gear and Tone ask for: knobs and words, kept and heard
+    guitarmood guitar listen|noise|send HOME REPO ...   what Guitars asks for: its match and its hum, measured, and sent to the rig
     guitarmood ear sure|new QUANTUM        what the guitar plays, read again where one look isn't enough, for the mini-games
     guitarmood shot OUT.png ...            a picture of the window, without opening one
     """
@@ -61,6 +62,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "practice" => practice.command(rest, std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"),
         "listen" => listen.cli.command(rest),
         "tone" => provide { window.Libc } { tone_work(rest) },
+        "guitar" => guitar_work(rest),
         "ear" => provide { dsp.M } { ear.command(rest) },
         "help" | "--help" | "-h" => {
             std.sys.Stdio.write_out(USAGE) ?? ()
