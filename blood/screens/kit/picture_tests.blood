@@ -1,0 +1,15 @@
+namespace kit
+
+test "every icon draws within its square, and a button's icon has its room" {
+    let all: [Icon; 33] = [.Guitar, .Note, .Camera, .Sliders, .Mic, .Search, .Gear, .Bolt, .Clock, .Menu, .Phone, .Pedal, .Lock, .Metronome, .Trophy, .Flame, .Play, .Pause, .Stop, .Record, .Restart, .Close, .Check, .Warn, .Plus, .Minus, .ZoomIn, .ZoomOut, .Back, .Left, .Right, .Up, .Down]
+    let t = drawing.Theme.new(.Plain, 1200.0, 700.0)
+    for what in all {
+        let w = ui.Scene.open<u8>(1024, 200.0, 200.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(0u8, mut sh, ui.OutlineText {}) { _s, mut v => icon(mut v, "i", what, 48.0, t.c.bright) }
+        let none: Vec<str> = []
+        assert faults(w, 200.0, 200.0) == none
+    }
+    assert icon_for("Start filming (SW1)") == .Some(.Record) && icon_for("Watch it") == .Some(.Play) && icon_for("Stop the click") == .Some(.Stop) && icon_for("Close") is .None
+    assert button_width(t, "Play") > button_width(t, "Plan")
+}

@@ -38,9 +38,10 @@ priv fn games(move g: Games, inputs: [ui.Input]) -> Rig<Games, applogic.games_sc
     r
 }
 
+/// In a window so tall that nothing scrolls: `ui` gives the keyboard only to what's on screen.
 priv fn gear(move g: Gear, inputs: [ui.Input]) -> Rig<Gear, GearDo> {
     let r = Rig<Gear, GearDo> { s: move g, t: look() }
-    let w = ui.Scene.open<GearMsg>(1024, 1200.0, 700.0)
+    let w = ui.Scene.open<GearMsg>(1024, 1200.0, 2400.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
     for e in inputs {

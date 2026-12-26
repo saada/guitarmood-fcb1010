@@ -2,7 +2,7 @@
 /// `rigapp.board`'s index.
 namespace screens.rig
 
-pub struct Cover { name: str, image: ui.ImageId }
+pub struct Cover { name: str, image: kit.Pic }
 pub struct Find { all: Vec<rigapp.board.Found>, text: str = "", pick: u64 = 0, covers: Vec<Cover> = [] }
 pub enum FindMsg { Type(str), Step { by: i64 }, Go { i: u64 }, GoPicked, Close }
 /// How many show: more words narrow it down faster than scrolling.
@@ -59,10 +59,10 @@ pub fn Find.draw(s: Find, t: drawing.Theme, mut v: ui.View<FindMsg>) {
         for i in 0..std.num.min(SHOWN, hits.len()) {
             let e = hits[i]
             kit.card(mut v, t, "hit", i, i == s.pick, "${e.label}, bank ${e.bank}, switch ${e.sw}", .Hug, .Go { i: i }) { mut v =>
-                let art = ui.ImageId.none()
+                let art = kit.Pic {}
                 for x in s.covers { if x.name == e.cover { art = x.image } }
                 let size = u.dp(52.0)
-                v.stack("cover", ui.Box { w: kit.pt(size), h: kit.pt(size) }) { mut v => kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) }
+                v.stack("cover", ui.Box { w: kit.pt(size), h: kit.pt(size) }) { mut v => if art.is_none() { kit.icon_at(mut v, "note", .Note, size * 0.22, size * 0.22, size * 0.56, c.quiet) } else { kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) } }
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     kit.say(mut v, t, "name", e.label, .Large, c.bright, true)
                     kit.say(mut v, t, "from", from_words(e), .Body, c.light)

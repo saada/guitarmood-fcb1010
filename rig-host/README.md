@@ -43,6 +43,8 @@ ears. The unit runs `blood-host.sh`, which leaves a note before each start. rigd
 the last run crashed, hung or never started, and the Rust rigd plays from then on, until a new Blood build or `host blood`
 again. `up` says which of the two came up.
 
+A stop that isn't done after 3 s says in the log where it stood and ends by itself (D151), so systemd's 8 s are only the outer limit.
+
 Proven at the rig's 512 frames, on an audio server without a sound card: the same samples as Rust, and five minutes with no late
 cycle (D135). Not proven yet: a sound card, the pedal, the real systemd unit, GuitarMood with it, and anyone's ears.
 `qtractor_rig.py up/down/record/stop`, GuitarMood and the FCB router use the chosen host. `up` builds the

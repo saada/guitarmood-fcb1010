@@ -28,6 +28,13 @@ priv fn GearRoom.look(mut r: GearRoom, here: Here) {
     let name = if playing_now(here) is .Some(a) { a.name.clone() } else { "" }
     if name == "" && here.snap is .Some(s) { name = s.playing.clone() }
     if g.turned.is_none() || g.turned == r.kept || name != g.sound { let _ = g.update(.Sound { name, pieces: faces(here) }) }
+    if here.snap is .Some(s) {
+        let on: Vec<Option<bool>> = []
+        for x in s.chain { if x.gear.kind != "jack" { on.push(x.on) } }
+        g.on = on
+        g.exp = s.exp_a.value
+        g.readout = s.exp_a.readout.clone()
+    }
     r.page = .Some(move g)
 }
 

@@ -1,7 +1,7 @@
 """No recorder outlives the program that started it. A recorder that nothing is linked to writes nothing, so a closed pipe never ends it:
 experiments D148. Each program that listens is started on a stand-in that stays silent, then asked to end, or killed outright.
 The same for APP-film's cameras and phone relays, whose stand-in hangs: it hears no SIGINT, as ffmpeg doesn't while its camera is stuck (D150).
-`early`: it's killed before `setpriv` has asked the kernel for its signal, which a slow stand-in for `setpriv` makes long enough to hit (D151).
+`early`: it's killed before `setpriv` has asked the kernel for its signal, which a slow stand-in for `setpriv` makes long enough to hit (D152).
 
     python golden/app/recorders.py APP   (under a minute; no camera, phone, network, rig, sound server or home folder is used)
 """

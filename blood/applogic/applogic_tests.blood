@@ -52,3 +52,42 @@ test "a record in another tuning is only said, as retune.record_note says it" {
     assert applogic.gig_screen.record_note(-1, 0) == "The record is 1 semitone down: set it with the pitch buttons"
     assert applogic.gig_screen.record_note(2, -1) == "The record is 2 semitones up: set it with the pitch buttons"
 }
+
+namespace applogic.tone_screen
+
+/// Whether a line names this move: its place, its size and its direction.
+priv fn tells(line: str, col: str, step: f64) -> bool {
+    let (at, up, down) = match col {
+        "in_db" => ("the amp", "harder", "softer"), "out_db" => ("dB", "louder", "quieter"), "verb_db" => ("room", "louder", "quieter"), "hicut_hz" => ("High Cut", "higher", "lower"),
+        "gate_hold" => ("gate holds", "longer", "shorter"), "gate_release" => ("gate lets go", "slower", "faster"),
+        "eq_100" => ("100 Hz", "up", "down"), "eq_250" => ("250 Hz", "up", "down"), "eq_650" => ("650 Hz", "up", "down"), "eq_1k6" => ("1.6 kHz", "up", "down"), "eq_3k5" => ("3.5 kHz", "up", "down"), "eq_8k" => ("8 kHz", "up", "down"),
+        _ => return false,
+    }
+    let size = if col == "hicut_hz" { "${g(step.abs() / 1000.0)} kHz" } else { g(step.abs()) }
+    line.contains(at) && line.contains(" ${if step > 0.0 { up } else { down }}") && !line.contains(" ${if step > 0.0 { down } else { up }}") && line.contains(size)
+}
+
+test "the line under every word of rigs/vocab.csv names its first move, the right way" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("../rigs/vocab.csv")? }
+    let vocab = presets.read_vocab(text, "vocab.csv")
+    let cols = presets.columns()
+    assert vocab.errors.is_empty() && vocab.words.len() >= 18
+    let raw = text.split("\n")
+    for i in 0..vocab.words.len() {
+        let w = vocab.words[i]
+        let first = w.moves[0]
+        let col = cols[first.col].name.clone()
+        // the file's own first move, read apart from the vocabulary's reader
+        assert raw[i + 1].starts_with("${w.name},$col ")
+        let x = Word { word: w.name.clone(), does: applogic.tone_work.does(w), to: [Goal { col: cols[m.col].name.clone() } for m in w.moves] }
+        assert tells(lead(x, []), col, first.step)
+        // a sound where that move does nothing never gets another one's words
+        let without = Word { to: [], ..x }
+        assert lead(without, []).contains("here") || lead(without, []).contains("not on this sound")
+        assert lead(without, [Fader { col: col.clone(), at: 0.5 }]).ends_with("its two sides differ")
+        for m in w.moves { assert tells(plain_step(cols[m.col].name, m.step), cols[m.col].name, m.step) }
+    }
+    assert plain_step("in_db", 3.0) == "drives the amp 3 dB harder" && plain_step("eq_3k5", 1.5) == "3.5 kHz up 1.5 dB" && plain_step("hicut_hz", -1000.0) == "High Cut 1 kHz lower"
+    // what the page said before: a make-up move, or the wrong way
+    assert !tells("level +5.2 dB → +4.2 dB", "in_db", 3.0) && !tells("drives the amp 1 dB softer", "eq_3k5", 1.5) && !tells("3.5 kHz down 1.5 dB", "eq_3k5", 1.5)
+}

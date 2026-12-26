@@ -94,10 +94,14 @@ def main():
             time.sleep(4)
             desk.picture("tone-undone")
             desk.click(310, 632)  # Knobs
+            time.sleep(1)
+            desk.mouse.stdin.write("wheel 600 400 4000\n")  # to the end, where the Lead pedal's Level is
+            desk.mouse.stdin.flush()
+            desk.mouse.stdout.readline()
             time.sleep(1.5)
             desk.picture("gear-live")
             ok("Undo left the sheet as shipped", sheet.read_bytes() == shipped)
-            desk.click(560, 620)  # the Lead pedal's Level
+            desk.click(560, 165)  # the Lead pedal's Level
             ok("a knob goes into tone.csv", changed(), m.at())
             time.sleep(1)
             row = [(a, b) for a, b in zip(shipped.decode().splitlines(), sheet.read_text().splitlines()) if a != b]
@@ -108,7 +112,7 @@ def main():
             time.sleep(1.5)
             desk.picture("gear-history")
             told = heard()
-            desk.click(1107, 128)  # its Undo
+            desk.click(1107, 148)  # its Undo
             ok("History takes the knob back", back(), m.at())
             time.sleep(1.5)
             ok("and the rig hears it", heard() > told and c.log().count("aseqsend") == start, c.log()[-300:])

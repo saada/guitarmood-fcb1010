@@ -348,3 +348,165 @@ test "the pedal's strip: from 900 high both rows or one while playing, from 600 
         for sw in 1..6u64 { assert r.cell(sw).y >= 0.0 && r.cell(sw).y + r.cell(sw).h <= h }
     } }
 }
+
+/// What the pedal's switches are called at most: the shipped presets, and the pedal's own jobs.
+const SWITCHES: [str; 14] = ["I&W Clean", "ToT Clean", "Images and Words", "Train of Thought", "Octavarium", "Every Breath You Take", "Def Leppard Pyromania", "Def Leppard Hysteria", "Satan 50 Low Tuned", "Bohemian Rhapsody", "Sweet Child O' Mine", "This Charming Man", "Who's Crying Now", "Whole Lotta Love"]
+
+test "no switch's name is cut on the pedal at 1200, not on its switch and not on the strip" {
+    provide { std.sys.Host } {
+    let u = Tokens.new(1200.0, 700.0)
+    let r = BoardRoom.new(1200.0, 700.0, 1.32).cell(1)
+    let line = u.label * 1.32
+    let slim = line_cells(u)[0]
+    let left = slim.w - u.gap_s - slim_from(u, 1)
+    for n in SWITCHES {
+        let f = fitted(n, r.w - 2.0 * u.gap_s, r.h - 2.0 * line - 2.0 * u.gap_xs, u.stage * 1.1, u.label, 0.6, 1.32)
+        assert !std.text.join(f.lines, " ").contains("…")
+        let s = slim_name(n, left, slim.h - 2.0, u.label, 0.6)
+        if std.text.join(s.lines, " ") != n { std.sys.Stdio.eprintln("$n: $left") }
+        assert std.text.join(s.lines, " ") == n && s.px >= MIN_FONT && s.lines.len().to_f64() * s.px * SLIM_LINE <= slim.h
+    }
+    // a size that fits the words exactly keeps their last letter
+    let w: f64 = 60.0
+    while w < 400.0 {
+        for n in SWITCHES {
+            let f = fitted(n, w, 200.0, 60.0, 4.0, 0.6, 1.32)
+            if f.px > 4.0 { assert !std.text.join(f.lines, " ").contains("…") }
+        }
+        w += 0.37
+    }
+    }
+}
+
+test "lines of bars show whole" {
+    let high: Vec<f64> = [200.0, 200.0, 210.0, 150.0]
+    assert whole_lines(high, 390.0, 10.0) == 2 && whole_lines(high, 389.0, 10.0) == 1 && whole_lines(high, 900.0, 0.0) == 4
+    assert folds(high, 390.0, 10.0) == [0.0, 0.0, 0.0, 0.0]
+    let f = folds(high, 300.0, 10.0)
+    assert f == [100.0, 100.0, 90.0, 0.0]
+    // every line that starts on a page ends on it
+    for room in [250.0f64, 420.0, 500.0] {
+        let f = folds(high, room, 0.0)
+        let y: f64 = 0.0
+        for i in 0..high.len() {
+            assert (y / room).floor() == ((y + high[i] - 0.01) / room).floor()
+            y += high[i] + f[i]
+        }
+    }
+}
+
+test "a piece's parts stay inside it and never touch, whatever is on it, and a finger finds every knob" {
+    let shapes: [Shape; 9] = [.Jack, .Guitar, .Box, .Pad, .Plate, .Meter, .Treadle, .Amp, .Cab]
+    for s in [0.875f64, 1.0, 1.15, 1.6, 2.1, 2.55] { for shape in shapes { for n in 0..6u64 { for widest in [3u64, 7] {
+        if n > 0 && !(shape == .Amp || shape == .Box || shape == .Pad || shape == .Plate) { continue }
+        let q = gear_places(shape, n, widest, 14, s, 0.6)
+        // a name of 14 letters is whole, at the smallest size or larger
+        if shape != .Amp && shape != .Guitar { assert 14.0 * MIN_FONT * 0.6 <= q.name.w }
+        let all: Vec<Rect> = []
+        if shape != .Amp { all.push(q.foot) }
+        for r in [q.led, q.name, q.sub] { if r.w > 0.0 { all.push(r) } }
+        let line = q.label * GEAR_LINE
+        for k in q.knobs {
+            assert k.w >= MIN_TOUCH && widest.to_f64() * q.label * 0.6 <= k.w && q.cap <= k.h
+            all.push(k)
+            all.push(Rect { x: k.x, y: q.names, w: k.w, h: line })
+            if q.values > 0.0 { all.push(Rect { x: k.x, y: q.values, w: k.w, h: line }) }
+        }
+        for i in 0..all.len() {
+            let a = all[i]
+            assert a.x >= 0.0 && a.x + a.w <= q.w + 0.01 && a.y >= q.body.y && a.y + a.h <= q.body.y + q.body.h + 0.01
+            for j in i + 1..all.len() { let b = all[j]; assert a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01 }
+        }
+        assert q.w >= 60.0 * s && (n == 0 || q.label >= MIN_FONT) && (shape == .Jack || q.name.h >= MIN_FONT)
+    } } } }
+}
+
+test "the chain shows whole pieces inside its room, all of them reachable, and one that's asked for is in sight" {
+    let widths: Vec<f64> = [70.0, 100.0, 100.0, 90.0, 120.0, 130.0, 260.0, 110.0, 120.0, 120.0, 110.0, 100.0, 70.0]
+    for room in [385.0f64, 520.0, 900.0, 1800.0, 2600.0] {
+        let seen: Vec<bool> = [false; 13].to_vec()
+        for from in 0..20u64 {
+            let r = gear_row(widths, from, .None, room, 15.0, 60.0)
+            assert r.n >= 1 && r.first <= r.most && r.first == std.num.min(from, r.most) && r.way >= 15.0
+            let end = 0.0f64
+            for i in 0..r.n {
+                assert r.at[i] >= end - 0.01 && (i > 0 || r.first == 0 || r.at[0] >= 60.0)
+                end = r.at[i] + widths[r.first + i]
+                seen[r.first + i] = true
+            }
+            assert end <= room - (if r.first + r.n < 13 { 60.0 } else { 0.0 }) + 0.01
+        }
+        for x in seen { assert x }
+        for k in 0..13u64 { for from in 0..13u64 {
+            let r = gear_row(widths, from, .Some(k), room, 15.0, 60.0)
+            assert k >= r.first && k < r.first + r.n
+        } }
+    }
+    let all = gear_row(widths, 5, .None, 2600.0, 15.0, 60.0)
+    assert all.first == 0 && all.n == 13 && all.most == 0
+}
+
+test "the cable goes through what's on and under what's off, in one piece" {
+    let widths: Vec<f64> = [100.0, 100.0, 100.0, 100.0]
+    let row = gear_row(widths, 0, .None, 600.0, 15.0, 60.0)
+    let s = 1.0f64
+    let all = gear_cable(row, widths, [true, false, true, true], s)
+    let body = Rect { x: row.at[1], y: GEAR_TOP * s, w: 100.0, h: GEAR_HIGH * s }
+    for w in all { let a = w.at; assert a.x + a.w <= body.x + 1.5 || a.x >= body.x + body.w - 1.5 || a.y >= body.y + body.h }
+    let middle = (GEAR_TOP + GEAR_HIGH / 2.0) * s
+    for i in [0u64, 2, 3] {
+        let met = 0u64
+        for w in all { let a = w.at; if a.y <= middle && a.y + a.h >= middle && (a.x + a.w >= row.at[i] && a.x < row.at[i] || a.x <= row.at[i] + 100.0 && a.x + a.w > row.at[i] + 100.0) { met += 1 } }
+        assert met >= 1
+    }
+    // every length meets the one before it
+    for i in 1..all.len() { let a = all[i - 1].at; let b = all[i].at; if all[i].to == all[i - 1].to { assert a.x <= b.x + b.w + 0.01 && b.x <= a.x + a.w + 0.01 && a.y <= b.y + b.h + 0.01 && b.y <= a.y + a.h + 0.01 } }
+    for w in all { assert w.at.y + w.at.h <= GEAR_SPAN * s }
+}
+
+test "words on gear read on its own color, on and off" {
+    let bodies = ["#3c8d4f", "#e5c32f", "#e46d2a", "#e9e9e4", "#262626", "#cfcfcf", "#b8292d", "#e2c93b", "#8b8b86", "#2f4f7f", "#5f3a86", "#c9a04a", "#7c3b22", "#4b9ec4", "#8c8f94", "#c9c2a8"]
+    let inks = ["#f2f2e6", "#1d1d1d", "#b3262c", "#d8b25a", "#ffffff"]
+    for b in bodies { for i in inks { for back in [Palette.night().background, Palette.forge().background] {
+        let .Some(face) = hue_of(b) else { assert false; return }
+        let .Some(ink) = hue_of(i) else { assert false; return }
+        for f in [face, asleep(face, back)] { assert contrast(ink_over(ink, f), f) >= 4.0 }
+        assert asleep(face, back).luminance() < face.luminance() + 0.01
+    } } }
+    assert hue_of("#3c8d4f") is .Some(c) && (c.g - 141.0 / 255.0).abs() < 1.0e-9
+    assert hue_of("") is .None && hue_of("#12345g") is .None && hue_of("3c8d4f0") is .None
+    assert treadle_ends(1.0).0 < treadle_ends(1.0).1 && treadle_ends(0.0).0 > treadle_ends(0.0).1
+    assert streak(0.625) > 0.99 && streak(0.375) < 0.4
+}
+
+test "a small picture is the mean of the large one, with no dark edge round a cut-out" {
+    // half white, half see-through black
+    let px: Vec<u8> = []
+    for _ in 0..8u64 { for x in 0..8u64 { for c in 0..4u64 { px.push(if x < 4 { 255u8 } else { 0 }) } } }
+    let p = Pixels { w: 8, h: 8, px }
+    let s = p.smaller(3, 3)
+    assert s.w == 3 && s.px.len() == 36
+    assert s.px[0] == 255 && s.px[3] == 255 && s.px[11] == 0
+    // the middle one is half there, and as white as the rest
+    assert s.px[4] == 255 && s.px[7] > 120 && s.px[7] < 136
+    let b = p.bled()
+    assert b.px[4 * 4] == 255 && b.px[4 * 4 + 3] == 0 && b.px[6 * 4] == 0
+    assert picture_widths(448) == [448, 204, 93] && picture_widths(1000) == [1000, 455, 207, 94]
+    let kept: [f64; 4] = [448.0, 204.0, 93.0, 0.0]
+    assert picture_size(kept, 390.0) == 0 && picture_size(kept, 200.0) == 1 && picture_size(kept, 74.0) == 2 && picture_size(kept, 900.0) == 0
+}
+
+test "the two drawn guitars are two shapes, inside their picture and see-through round it" {
+    let finish: [Rgba; 3] = [rgb(0x5a7f99), rgb(0x27455c), rgb(0x101c26)]
+    let sums: Vec<u64> = []
+    for headless in [false, true] {
+        let p = guitar_picture(headless, finish, rgb(0xc9ccd1), 250, 100)
+        assert p.px.len() == 100000
+        let n: u64 = 0
+        for i in 0..25000u64 { if p.px[i * 4 + 3] > 127 { n += 1 } }
+        // a guitar is a third of its box, and the corners have nothing
+        assert n > 4000 && n < 12000 && p.px[3] == 0 && p.px[99999] == 0
+        sums.push(n)
+    }
+    assert sums[0] != sums[1]
+}
