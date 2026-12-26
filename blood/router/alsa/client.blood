@@ -1,0 +1,96 @@
+namespace router.alsa
+
+/// Whose ports to join, by client name. The rig's port has a name too; the pedal's first port does.
+pub struct Names { own: str, pedal: str, rig: str, rig_port: str }
+
+@derive(Copy, Eq, Show)
+pub struct Links { pedal: bool = false, rig: bool = false }
+
+/// Pedal -> translator -> rig (`fcb_router.Router`). It makes and keeps its own links, so a pedal plugged in again or
+/// a rig started again is found at the next `connect`.
+pub linear struct Client { seq: Seq, input: Port, output: Port, names: Names, translator: router.Translator, links: Links }
+
+pub struct AlreadyRunning { name: str }
+
+/// Only one router at a time may own the pedal.
+pub fn Client.open(move names: Names, move layout: router.Layout) -> Client needs { Alsa } fails { AlsaError, AlreadyRunning } {
+    let seq = Seq.open("${names.own} probe")?
+    let ports = try seq.ports()
+    seq.close()
+    for p in ports? { if p.client == names.own { fail AlreadyRunning { name: p.client.clone() } } }
+    let own = Seq.open(names.own)?
+    let made = try open_ports(own)
+    match made {
+        .Ok((input, output)) => Client { seq: own, input, output, names, translator: router.Translator.new(layout), links: Links {} },
+        .Err(e) => {
+            own.close()
+            fail e
+        }
+    }
+}
+
+priv fn open_ports(s: Seq) -> (Port, Port) needs { Alsa } fails { AlsaError } { (s.input("from FCB")?, s.output("to rig")?) }
+
+priv fn find(ports: Vec<Named>, client: str, port: Option<str>) -> Option<Port> {
+    for p in ports {
+        if p.client == client && (if port is .Some(name) { p.port == name } else { true }) { return .Some(p.at) }
+    }
+    .None
+}
+
+/// Joins whatever is there and isn't joined, and takes out a direct pedal-to-rig link, which would double everything.
+pub fn Client.connect(mut c: Client) -> Links needs { Alsa } fails { AlsaError } {
+    let ports = c.seq.ports()?
+    let rig = find(ports, c.names.rig, .Some(c.names.rig_port.clone()))
+    let links = Links {}
+    if find(ports, c.names.pedal, .None) is .Some(pedal) {
+        let heard = c.seq.listeners(pedal)?
+        if !heard.contains(c.input) { c.seq.link(pedal, c.input, true)? }
+        if rig is .Some(r) && heard.contains(r) { c.seq.link(pedal, r, false)? }
+        links.pedal = true
+    }
+    if rig is .Some(r) {
+        if !c.seq.listeners(c.output)?.contains(r) { c.seq.link(c.output, r, true)? }
+        links.rig = true
+    }
+    c.links = links
+    links
+}
+
+/// Handles one message, waiting up to 250 ms, or 4 ms while something glides, then moves the glides on.
+/// -> each burst, already sent, for whoever shows it.
+pub fn Client.step(mut c: Client) -> Vec<router.Burst> needs { Alsa, std.sys.Clock } fails { AlsaError } {
+    let out: Vec<router.Burst> = []
+    match c.seq.receive(if c.translator.gliding() { 4 } else { 250 })? {
+        .Some(.Message(m)) => {
+            let b = c.translator.translate(m, seconds())
+            c.seq.send(c.output, b.events)?
+            out.push(b)
+        }
+        .Some(.Other(raw)) => {
+            c.seq.send_raw(c.output, raw.clone())?
+            c.seq.flush()?
+        }
+        _ => {}
+    }
+    let glide = c.translator.tick(seconds())
+    if !glide.is_empty() {
+        c.seq.send(c.output, glide)?
+        out.push(router.Burst { events: glide })
+    }
+    out
+}
+
+pub fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1000000000.0 }
+
+/// Hands the pedal straight back to the rig, as it was without a router, and leaves.
+pub fn Client.close(move c: Client) needs { Alsa } {
+    let Client { seq, names, .. } = c
+    if (try seq.ports()).ok() is .Some(ports) {
+        if find(ports, names.pedal, .None) is .Some(pedal) && find(ports, names.rig, .Some(names.rig_port.clone())) is .Some(rig) {
+            let heard = seq.listeners(pedal) ?? []
+            if !heard.contains(rig) { seq.link(pedal, rig, true) ?? () }
+        }
+    }
+    seq.close()
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "router.alsa"
+    caps: []
+    deps: [Dep { name: "router" }]
+    ffi: Ffi { symbols: ["snd_seq_*", "poll", "memcpy"], linux: Link { libs: ["asound"] } }
+}

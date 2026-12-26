@@ -1,0 +1,289 @@
+/// The ALSA sequencer, through libasound: a client with ports, who else is there, who listens to whom, and events.
+namespace router.alsa
+
+/// Pointers to libasound's own structs are plain addresses here. Only this file makes or frees them.
+pub extern service Alsa {
+    fn open(mut seq: u64, name: std.ffi.CStr, streams: i32, mode: i32) -> i32 = "snd_seq_open";
+    fn close(seq: u64) -> i32 = "snd_seq_close";
+    fn set_client_name(seq: u64, name: std.ffi.CStr) -> i32 = "snd_seq_set_client_name";
+    fn client_id(seq: u64) -> i32 = "snd_seq_client_id";
+    fn create_port(seq: u64, name: std.ffi.CStr, caps: u32, kind: u32) -> i32 = "snd_seq_create_simple_port";
+    fn event_input(seq: u64, mut ev: u64) -> i32 = "snd_seq_event_input";
+    fn event_output(seq: u64, @ptr ev: [u8]) -> i32 = "snd_seq_event_output";
+    fn drain_output(seq: u64) -> i32 = "snd_seq_drain_output";
+    fn poll_descriptors(seq: u64, @ptr mut fds: [u8], space: u32, events: i16) -> i32 = "snd_seq_poll_descriptors";
+    fn poll(@ptr mut fds: [u8], n: u64, timeout_ms: i32) -> i32 = "poll";
+    /// Reads libasound's own memory.
+    fn copy(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
+    fn client_info_malloc(mut info: u64) -> i32 = "snd_seq_client_info_malloc";
+    fn client_info_free(info: u64) = "snd_seq_client_info_free";
+    fn client_info_set_client(info: u64, client: i32) = "snd_seq_client_info_set_client";
+    fn client_info_get_client(info: u64) -> i32 = "snd_seq_client_info_get_client";
+    fn client_info_get_name(info: u64) -> std.ffi.CStr = "snd_seq_client_info_get_name";
+    fn query_next_client(seq: u64, info: u64) -> i32 = "snd_seq_query_next_client";
+    fn port_info_malloc(mut info: u64) -> i32 = "snd_seq_port_info_malloc";
+    fn port_info_free(info: u64) = "snd_seq_port_info_free";
+    fn port_info_set_client(info: u64, client: i32) = "snd_seq_port_info_set_client";
+    fn port_info_set_port(info: u64, port: i32) = "snd_seq_port_info_set_port";
+    fn port_info_get_port(info: u64) -> i32 = "snd_seq_port_info_get_port";
+    fn port_info_get_name(info: u64) -> std.ffi.CStr = "snd_seq_port_info_get_name";
+    fn query_next_port(seq: u64, info: u64) -> i32 = "snd_seq_query_next_port";
+    fn subs_malloc(mut q: u64) -> i32 = "snd_seq_query_subscribe_malloc";
+    fn subs_free(q: u64) = "snd_seq_query_subscribe_free";
+    fn subs_set_root(q: u64, @ptr addr: [u8]) = "snd_seq_query_subscribe_set_root";
+    fn subs_set_type(q: u64, kind: i32) = "snd_seq_query_subscribe_set_type";
+    fn subs_set_index(q: u64, i: i32) = "snd_seq_query_subscribe_set_index";
+    fn subs_get_addr(q: u64) -> u64 = "snd_seq_query_subscribe_get_addr";
+    fn query_subscribers(seq: u64, q: u64) -> i32 = "snd_seq_query_port_subscribers";
+    fn sub_malloc(mut s: u64) -> i32 = "snd_seq_port_subscribe_malloc";
+    fn sub_free(s: u64) = "snd_seq_port_subscribe_free";
+    fn sub_set_sender(s: u64, @ptr addr: [u8]) = "snd_seq_port_subscribe_set_sender";
+    fn sub_set_dest(s: u64, @ptr addr: [u8]) = "snd_seq_port_subscribe_set_dest";
+    fn subscribe(seq: u64, s: u64) -> i32 = "snd_seq_subscribe_port";
+    fn unsubscribe(seq: u64, s: u64) -> i32 = "snd_seq_unsubscribe_port";
+}
+
+const DUPLEX: i32 = 3
+const NONBLOCK: i32 = 1
+const POLLIN: i16 = 1
+const EAGAIN: i32 = -11
+const ENOSPC: i32 = -28
+/// Capability bits: readable or writable, and open to subscriptions.
+const CAN_READ: u32 = 1 + 32
+const CAN_WRITE: u32 = 2 + 64
+const GENERIC_APPLICATION: u32 = 2 + 1048576
+/// Send at once, to every subscriber.
+const QUEUE_DIRECT: u8 = 253
+const TO_SUBSCRIBERS: u8 = 254
+const ANY_PORT: u8 = 253
+const EVENT_SIZE: u64 = 28
+
+const CONTROLLER: u8 = 10
+const PROGRAM: u8 = 11
+const PITCH_BEND: u8 = 13
+const CONTROL14: u8 = 14
+const SUBSCRIBED: u8 = 66
+const UNSUBSCRIBED: u8 = 67
+
+/// libasound said no: which call, and its negative errno.
+pub struct AlsaError { call: str, code: i32 }
+
+priv fn ok(call: str, code: i32) -> i32 fails { AlsaError } {
+    if code < 0 { fail AlsaError { call: call.clone(), code } }
+    code
+}
+
+@derive(Copy, Eq, Show)
+pub struct Port { client: u8, port: u8 }
+
+pub struct Named { at: Port, client: str, port: str }
+
+/// A sequencer client. Close it.
+pub linear struct Seq { priv raw: u64, client: u8 }
+
+pub fn Seq.open(name: str) -> Seq needs { Alsa } fails { AlsaError } {
+    let raw: u64 = 0
+    ok("open", Alsa.open(mut raw, c"default", DUPLEX, NONBLOCK))?
+    let named = with_cstr(name) { c => Alsa.set_client_name(raw, c) }
+    let id = Alsa.client_id(raw)
+    if named < 0 || id < 0 {
+        Alsa.close(raw)
+        fail AlsaError { call: "set_client_name", code: std.num.min(named, id) }
+    }
+    Seq { raw, client: id.to_u8() }
+}
+
+/// The name others see.
+pub fn Seq.rename(s: Seq, name: str) needs { Alsa } fails { AlsaError } {
+    let _ = ok("set_client_name", with_cstr(name) { c => Alsa.set_client_name(s.raw, c) })?
+}
+
+pub fn Seq.close(move s: Seq) needs { Alsa } {
+    let Seq { raw, .. } = s
+    let _ = Alsa.close(raw)
+}
+
+const EINVAL: i32 = -22
+
+/// Runs `f` on a name as C text. A name with a NUL in it is an invalid argument.
+priv fn with_cstr(name: str, f: std.ffi.CStr -> i32) -> i32 {
+    provide { std.mem.Arena } {
+        match (try std.ffi.CStr.from_str(name)).ok() {
+            .Some(c) => f(c),
+            .None => EINVAL,
+        }
+    }
+}
+
+priv fn Seq.port(s: Seq, name: str, caps: u32) -> Port needs { Alsa } fails { AlsaError } {
+    let id = with_cstr(name) { c => Alsa.create_port(s.raw, c, caps, GENERIC_APPLICATION) }
+    Port { client: s.client, port: ok("create_port", id)?.to_u8() }
+}
+
+/// A port others write to.
+pub fn Seq.input(s: Seq, name: str) -> Port needs { Alsa } fails { AlsaError } { s.port(name, CAN_WRITE)? }
+
+/// A port others listen to.
+pub fn Seq.output(s: Seq, name: str) -> Port needs { Alsa } fails { AlsaError } { s.port(name, CAN_READ)? }
+
+/// Every client's ports. A name that isn't UTF-8 comes back empty.
+pub fn Seq.ports(s: Seq) -> Vec<Named> needs { Alsa } fails { AlsaError } {
+    let ci: u64 = 0
+    let pi: u64 = 0
+    ok("client_info", Alsa.client_info_malloc(mut ci))?
+    defer Alsa.client_info_free(ci)
+    ok("port_info", Alsa.port_info_malloc(mut pi))?
+    defer Alsa.port_info_free(pi)
+    let out: Vec<Named> = []
+    Alsa.client_info_set_client(ci, -1)
+    while Alsa.query_next_client(s.raw, ci) >= 0 {
+        let id = Alsa.client_info_get_client(ci)
+        let client = Alsa.client_info_get_name(ci).to_str() ?? ""
+        Alsa.port_info_set_client(pi, id)
+        Alsa.port_info_set_port(pi, -1)
+        while Alsa.query_next_port(s.raw, pi) >= 0 {
+            out.push(Named {
+                at: Port { client: id.to_u8(), port: Alsa.port_info_get_port(pi).to_u8() }
+                client: client.clone()
+                port: (Alsa.port_info_get_name(pi).to_str() ?? "").trim()
+            })
+        }
+    }
+    out
+}
+
+/// Who listens to a port.
+pub fn Seq.listeners(s: Seq, of: Port) -> Vec<Port> needs { Alsa } fails { AlsaError } {
+    let q: u64 = 0
+    ok("query_subscribe", Alsa.subs_malloc(mut q))?
+    defer Alsa.subs_free(q)
+    Alsa.subs_set_root(q, [of.client, of.port])
+    Alsa.subs_set_type(q, 0)
+    let out: Vec<Port> = []
+    let i: i32 = 0
+    Alsa.subs_set_index(q, i)
+    while Alsa.query_subscribers(s.raw, q) >= 0 {
+        out.push(read_port(Alsa.subs_get_addr(q)))
+        i += 1
+        Alsa.subs_set_index(q, i)
+    }
+    out
+}
+
+/// libasound's address is two bytes inside the query, alive until it's freed.
+priv fn read_port(address: u64) -> Port needs { Alsa } {
+    let raw = [0u8; 2]
+    Alsa.copy(mut raw, address, 2)
+    Port { client: raw[0], port: raw[1] }
+}
+
+/// Links two ports, or unlinks them: also ones that belong to others.
+pub fn Seq.link(s: Seq, from: Port, to: Port, on: bool) needs { Alsa } fails { AlsaError } {
+    let sub: u64 = 0
+    ok("port_subscribe", Alsa.sub_malloc(mut sub))?
+    defer Alsa.sub_free(sub)
+    Alsa.sub_set_sender(sub, [from.client, from.port])
+    Alsa.sub_set_dest(sub, [to.client, to.port])
+    let _ = ok(if on { "subscribe" } else { "unsubscribe" }, if on { Alsa.subscribe(s.raw, sub) } else { Alsa.unsubscribe(s.raw, sub) })?
+}
+
+/// What came in: a message, an event to pass on as it is, or news of the port's own links.
+pub enum Incoming { Message(router.Event), Other(Vec<u8>), Link }
+
+/// Waits up to `timeout_ms` for an event.
+pub fn Seq.receive(s: Seq, timeout_ms: i32) -> Option<Incoming> needs { Alsa } fails { AlsaError } {
+    let ev: u64 = 0
+    let got = Alsa.event_input(s.raw, mut ev)
+    if got == EAGAIN {
+        let fds = [0u8; 8]
+        ok("poll_descriptors", Alsa.poll_descriptors(s.raw, mut fds, 1, POLLIN))?
+        if Alsa.poll(mut fds, 1, timeout_ms) <= 0 { return .None }
+        got = Alsa.event_input(s.raw, mut ev)
+        if got == EAGAIN { return .None }
+    }
+    if got == ENOSPC { return .None }
+    ok("event_input", got)?
+    .Some(decode_event(read_event(ev)))
+}
+
+/// Copies the event out: libasound reuses its buffer. A long one (SysEx) still points into that buffer,
+/// so it must be sent on before the next `receive`.
+priv fn read_event(address: u64) -> Vec<u8> needs { Alsa } {
+    let raw: Vec<u8> = Vec.filled(EVENT_SIZE, 0)
+    Alsa.copy(mut raw, address, EVENT_SIZE)
+    raw
+}
+
+priv fn word(raw: Vec<u8>, at: u64) -> u32 {
+    raw[at].to_u32() | raw[at + 1].to_u32() << 8 | raw[at + 2].to_u32() << 16 | raw[at + 3].to_u32() << 24
+}
+
+/// `struct snd_seq_event`: type, flags, tag, queue, time (8), source (2), dest (2), then the channel at 16,
+/// the controller at 20 and the value at 24.
+fn decode_event(move raw: Vec<u8>) -> Incoming {
+    let ch = raw[16].to_u64()
+    match raw[0] {
+        PROGRAM => .Message(.Pc { ch, program: word(raw, 24).to_u64() }),
+        CONTROLLER => .Message(.Cc { ch, cc: word(raw, 20).to_u64(), value: word(raw, 24).to_u64() }),
+        SUBSCRIBED | UNSUBSCRIBED => .Link,
+        _ => .Other(raw),
+    }
+}
+
+priv fn put_word(mut raw: Vec<u8>, at: u64, v: u32) {
+    for i in 0..4 { raw[at + i] = (v >> (8 * i).to_u32()).to_u8() }
+}
+
+/// A message for the rig as an ALSA event, or none for news and markers.
+fn encode_event(e: router.Event) -> Option<Vec<u8>> {
+    let raw: Vec<u8> = Vec.filled(EVENT_SIZE, 0)
+    match e {
+        .Pc { ch, program } => {
+            raw[0] = PROGRAM
+            raw[16] = ch.to_u8()
+            put_word(mut raw, 24, program.to_u32())
+        }
+        .Cc { ch, cc, value } => {
+            raw[0] = CONTROLLER
+            raw[16] = ch.to_u8()
+            put_word(mut raw, 20, cc.to_u32())
+            put_word(mut raw, 24, value.to_u32())
+        }
+        .Cc14 { ch, cc, value } => {
+            raw[0] = CONTROL14
+            raw[16] = ch.to_u8()
+            put_word(mut raw, 20, cc.to_u32())
+            put_word(mut raw, 24, value.to_u32())
+        }
+        // ALSA's bend is signed, with 0 in the middle.
+        .PitchBend { ch, value } => {
+            raw[0] = PITCH_BEND
+            raw[16] = ch.to_u8()
+            put_word(mut raw, 24, (value.to_i64() - 8192).to_i32().to_u32())
+        }
+        _ => { return .None }
+    }
+    .Some(raw)
+}
+
+/// Queues an event for everyone who listens to `from`. `flush` sends the queue.
+pub fn Seq.send_raw(s: Seq, from: Port, move raw: Vec<u8>) needs { Alsa } fails { AlsaError } {
+    raw[3] = QUEUE_DIRECT
+    raw[12] = from.client
+    raw[13] = from.port
+    raw[14] = TO_SUBSCRIBERS
+    raw[15] = ANY_PORT
+    let _ = ok("event_output", Alsa.event_output(s.raw, raw))?
+}
+
+pub fn Seq.flush(s: Seq) needs { Alsa } fails { AlsaError } {
+    let _ = ok("drain_output", Alsa.drain_output(s.raw))?
+}
+
+/// Sends a burst in one write.
+pub fn Seq.send(s: Seq, from: Port, burst: Vec<router.Event>) needs { Alsa } fails { AlsaError } {
+    for e in burst {
+        if encode_event(e) is .Some(raw) { s.send_raw(from, raw.clone())? }
+    }
+    s.flush()?
+}
