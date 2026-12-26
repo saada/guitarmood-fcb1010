@@ -1,0 +1,129 @@
+/// Each scored pass's notes, kept beside its recording as `<pass>.notes.json`, and what the panels show of them.
+/// A port of the file half of `weak_spots.py`.
+namespace learning.notes_files
+
+const VERSION: i64 = 1
+const KEPT: u64 = 200
+const LOADED: u64 = 64
+const SUFFIX: str = ".notes.json"
+
+pub fn path_of(wav: str) -> str { learning.files.with_suffix(wav, SUFFIX) }
+
+priv fn or_null(v: learning.json.Value, key: str) -> learning.json.Value {
+    if v.get(key) is .Some(x) { x.to_owned() } else { .Null }
+}
+
+/// The notes file of one pass from the scorer's result. Without the Section's grid no note has a bar. `meta` goes
+/// first.
+pub fn pass_notes(result: learning.json.Value, grid: Option<learning.grid.Grid>, s: Option<learning.practice.Span>, meta: learning.json.Value) -> learning.json.Value {
+    let starts: Vec<f64> = if grid is .Some(g) && s is .Some(span) { learning.practice.bars(g.downbeats, span) } else { [] }
+    let end = s.map({ move span => span.end })
+    let columns: Vec<Vec<learning.json.Value>> = [[], [], [], [], [], [], []]
+    if result.get("notes") is .Some(all) && all is .List(notes) {
+        for n in notes {
+            let t = n.number_at("t") ?? 0.0
+            let bar = learning.weak_spots.bar_of(t, starts, end)
+            let beat: Option<f64> = .None
+            if bar is .Some(b) && grid is .Some(g) { beat = learning.weak_spots.beat_of(t, g.beats, starts[b.to_u64()]) }
+            columns[0].push(or_null(n, "t"))
+            columns[1].push(if bar is .Some(b) { learning.json.int_of(b) } else { .Null })
+            columns[2].push(learning.json.float_or_null(beat))
+            columns[3].push(or_null(n, "midi"))
+            columns[4].push(or_null(n, "ms"))
+            columns[5].push(or_null(n, "ok"))
+            columns[6].push(or_null(n, "played_midi"))
+        }
+    }
+    let out = learning.json.dict()
+    out.set("v", learning.json.int_of(VERSION))
+    if meta is .Dict(all) { for m in all { out.set(m.key, m.value.clone()) } }
+    for k in ["speed", "score", "clean", "pitch_ok", "latency_ms", "latency_confidence"] { out.set(k, or_null(result, k)) }
+    let names = ["t", "bar", "beat", "midi", "ms", "ok", "played"]
+    for i in 0..names.len() { out.set(names[i], .List(columns[i].clone())) }
+    out
+}
+
+/// Writes a pass's notes beside its recording and keeps the Section's newest 200. Gives back the file.
+pub fn save(wav: str, record: learning.json.Value) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_of(wav)
+    learning.files.replace(path, "$path.tmp", record.compact())?
+    let folder = std.path.parent(path) ?? ""
+    let all = learning.files.names(folder, SUFFIX)
+    for i in 0..all.len() {
+        // one that's gone already is no reason to fail
+        if i + KEPT < all.len() { let _ = try std.sys.Fs.remove(std.path.join(folder, all[i])) }
+    }
+    path
+}
+
+priv fn list(v: learning.json.Value, key: str) -> Vec<learning.json.Value> {
+    if v.get(key) is .Some(x) && x is .List(xs) { xs.clone() } else { [] }
+}
+
+priv fn whole(v: learning.json.Value) -> Option<i64> { if v is .Null { .None } else { learning.sections.whole_number(v) } }
+
+priv fn yes_or_no(v: learning.json.Value) -> Option<bool> { if v is .Bool(b) { .Some(b) } else { .None } }
+
+priv fn record_of(v: learning.json.Value, file: str) -> learning.pass_marks.Record {
+    let r = learning.pass_marks.Record {}
+    r.pass = if v.truthy_at("pass") { or_null(v, "pass").to_text() } else { file.split(".")[0].clone() }
+    r.t = learning.pass_log.numbers_at(v, "t")
+    for x in list(v, "bar") { r.bar.push(whole(x)) }
+    for x in list(v, "beat") { r.beat.push(x.as_number()) }
+    for x in list(v, "midi") { r.midi.push(whole(x)) }
+    for x in list(v, "ms") { r.ms.push(x.as_number()) }
+    for x in list(v, "ok") { r.ok.push(yes_or_no(x)) }
+    for x in list(v, "played") { r.played.push(whole(x)) }
+    r.score = v.number_at("score")
+    r.clean = yes_or_no(or_null(v, "clean"))
+    r.speed = v.number_at("speed")
+    r.pitch_ok = v.number_at("pitch_ok")
+    r
+}
+
+/// A Section's passes, newest first: those of its 64 newest files that can be read.
+pub fn load(folder: str) -> Vec<learning.pass_marks.Record> needs { std.sys.Fs } {
+    let all = learning.files.names(folder, SUFFIX)
+    let out: Vec<learning.pass_marks.Record> = []
+    for back in 0..std.num.min(LOADED, all.len()) {
+        let name = all[all.len() - 1 - back].clone()
+        if learning.files.read_json(std.path.join(folder, name)) is .Some(v) && v.int_at("v") == .Some(VERSION) {
+            out.push(record_of(v, name))
+        }
+    }
+    out
+}
+
+/// What the panels show of a Section's weak spots. `need` is how many more passes the most played bar wants.
+pub struct Status {
+    passes: u64
+    need: u64
+    skipped: Vec<learning.weak_spots.Skipped>
+    bars: Vec<learning.weak_spots.BarSpot>
+    top: Vec<i64>
+    marks: Vec<learning.weak_spots.NoteSpot>
+    drill: Option<learning.weak_spots.Drill>
+}
+
+pub fn status(records: Vec<learning.pass_marks.Record>, now: learning.weak_spots.Bars) -> Status {
+    let a = learning.weak_spots.aggregate(records, now, learning.weak_spots.Folding {})
+    let top: Vec<i64> = []
+    for b in learning.weak_spots.ranked(a.bars, 3) { top.push(b.bar) }
+    let most: u64 = 0
+    for b in a.bars { most = std.num.max(most, b.passes) }
+    let min = learning.weak_spots.MIN_PASSES
+    Status {
+        passes: a.passes, need: if most < min { min - most } else { 0 }, skipped: a.skipped.clone(), bars: a.bars.clone(), top
+        marks: learning.weak_spots.marked(a.notes), drill: learning.weak_spots.drill(records, a.bars, now)
+    }
+}
+
+/// A Section's folder of passes.
+pub fn folder_of(section_path: str, name: str) -> str {
+    std.path.join(learning.files.beside(section_path, "passes"), learning.practice.slug(name))
+}
+
+/// A Section's weak spots now, on its bars when its grid is known.
+pub fn of_section(s: learning.sections.Section, grid: Option<learning.grid.Grid>, section_path: str) -> Status needs { std.sys.Fs } {
+    status(load(folder_of(section_path, s.name)), learning.grid.bars_now(s, grid))
+}
