@@ -22,7 +22,7 @@
 //!       loads run in real time, so offline they land late). delay.db=-12 sets an effects parameter.
 //!   rigd fx render CONFIG IN.wav OUT.wav [--key DI.wav] [MIDI...]
 //!       the effects section alone on an amp's sound that's already a WAV. MIDI as above.
-//!   rigd fx params | check CONFIG | midi NAME=VALUE... | bench [CONFIG]
+//!   rigd fx params | check CONFIG | midi NAME=VALUE... | bench [CONFIG] | pace CONFIG FRAMES SECONDS OUT.csv
 //!       the section's parameter table (JSON), a config's `fx` checked, the CC bytes that set a
 //!       parameter (for aseqsend), and each block's cost per 512-frame cycle.
 //!
@@ -130,6 +130,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["fx", "pace", cfg, frames, seconds, out] => fx::bench::pace(Path::new(cfg), frames.parse()?, seconds.parse()?, Path::new(out)),
         ["fx", "bench", rest @ ..] => fx::bench::run(rest.first().map(Path::new)),
         ["fx", "render", cfg, input, out, rest @ ..] => {
             let (key, midi) = match rest {

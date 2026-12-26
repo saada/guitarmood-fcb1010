@@ -1,0 +1,522 @@
+/// The reverb: a send into real rooms and plates, each with its own convolver, so a sound change only moves the send and the
+/// old room rings out by itself (rig-host/src/fx/reverb.rs and convolver.rs). The convolver is ours, and within -120 dBFS of
+/// Rust's. All else here is Rust's to the last bit.
+///
+/// The first 8192 samples of a response run in 512-frame parts, with no latency. The rest runs in 4096-frame parts, whose
+/// result isn't due until 4096 samples after their input is in: that time spreads the work over the cycles.
+namespace rigfx
+
+priv const ROOMS: u64 = 64
+/// Rooms still ringing beside the current one. An older one fades out.
+priv const RINGING: u64 = 2
+priv const PRE_JUMP: u32 = 960
+priv const PRE_MASK: u64 = 16383
+priv const B: u64 = 512
+priv const T: u64 = 4096
+priv const HEAD: u64 = 8192
+/// A spectrum's points, padded to whole registers. It takes twice that: the real parts, then the imaginary ones.
+priv const PB: u64 = 520
+priv const PT: u64 = 4104
+/// The way back costs about as much as this many products.
+priv const BACK: u64 = 12
+
+@repr(C)
+pub struct Room {
+    low: Cut
+    high: Cut
+    send: Lin
+    out: Lin
+    again: f32
+    age: u32
+    pre_fade: u32
+    pre_at: u64
+    pre_old: u64
+    /// Samples until everything that went in has come out.
+    left: u64
+    len: u64
+    routes: u64
+    segs: u64
+    parts: u64
+    /// Where its spectra are in rigd's two arrays: the response's, and the input's so far.
+    ir: u64
+    past: u64
+    // the short parts
+    seg: u64
+    heard: u64
+    fill: u64
+    // the long parts
+    part: u64
+    known: u64
+    full: u64
+    step: u64
+    flip: u64
+    pre: Head
+    pre_l: [f32; 16384]
+    pre_r: [f32; 16384]
+    in_l: [f32; 512]
+    in_r: [f32; 512]
+    over_l: [f32; 512]
+    over_r: [f32; 512]
+    ahead_l: [f32; 1040]
+    ahead_r: [f32; 1040]
+    long_l: [f32; 4096]
+    long_r: [f32; 4096]
+    rest_l: [f32; 4096]
+    rest_r: [f32; 4096]
+    /// Playing now and being made, by `flip`.
+    made_l: [f32; 8192]
+    made_r: [f32; 8192]
+    sum_l: [f32; 8208]
+    sum_r: [f32; 8208]
+}
+
+@repr(C)
+pub struct Reverb {
+    count: u64
+    cur: u64
+    from_delay: f32
+    used_ir: u64
+    used_past: u64
+    turns_b: [f32; 1536]
+    turns_t: [f32; 12288]
+    work: Work
+    now_l: [f32; 1040]
+    now_r: [f32; 1040]
+    frames: [f32; 16384]
+    dry_l: [f32; 8192]
+    dry_r: [f32; 8192]
+    wet_l: [f32; 8192]
+    wet_r: [f32; 8192]
+    got_l: [f32; 8192]
+    got_r: [f32; 8192]
+    rooms: [Room; 64]
+}
+
+priv fn reverb_init(mut v: Reverb) {
+    turns(mut v.turns_b, 2 * B)
+    turns(mut v.turns_t, 2 * T)
+}
+
+priv fn segments(len: u64) -> u64 { (std.num.min(len, HEAD) + B - 1) / B }
+
+priv fn partitions(len: u64) -> u64 { if len > HEAD { (len - HEAD + T - 1) / T } else { 0 } }
+
+/// What a room of `len` samples needs of each array, per route and per input.
+priv fn room_floats(len: u64) -> u64 { segments(len) * 2 * PB + partitions(len) * 2 * PT }
+
+/// One more room. `ir`: its channels one after the other, 1, 2 or 4 (LL LR RL RR). -> whether there was space.
+priv fn room_add(mut v: Reverb, mut spectra: [f32], past: u64, ir: [f32], channels: u64) -> bool {
+    if v.count == ROOMS || channels == 0 || ir.len() < channels { return false }
+    let len = ir.len() / channels
+    let routes: u64 = if channels == 4 { 4 } else { 2 }
+    let floats = room_floats(len)
+    if v.used_ir + routes * floats > spectra.len() || v.used_past + 2 * floats > past { return false }
+    let k = v.count
+    room_init(mut v.rooms[k], len, routes, v.used_ir, v.used_past)
+    let segs = segments(len)
+    let parts = partitions(len)
+    for route in 0..routes {
+        let c = std.num.min(route, channels - 1) * len
+        let at = v.used_ir + route * floats
+        for p in 0..segs {
+            let from = p * B
+            spectrum(mut v.work, v.turns_b, ir[c + from..c + std.num.min(len, from + B)], PB, mut spectra[at + p * 2 * PB..at + (p + 1) * 2 * PB])
+        }
+        at += segs * 2 * PB
+        for p in 0..parts {
+            let from = HEAD + p * T
+            spectrum(mut v.work, v.turns_t, ir[c + from..c + std.num.min(len, from + T)], PT, mut spectra[at + p * 2 * PT..at + (p + 1) * 2 * PT])
+        }
+    }
+    v.used_ir += routes * floats
+    v.used_past += 2 * floats
+    v.count += 1
+    true
+}
+
+priv fn room_init(mut r: Room, len: u64, routes: u64, ir: u64, past: u64) {
+    r.low = cut(false, false)
+    r.high = cut(true, false)
+    r.out = still(1.0)
+    r.len = len
+    r.routes = routes
+    r.segs = segments(len)
+    r.parts = partitions(len)
+    r.step = r.parts + 1
+    r.ir = ir
+    r.past = past
+}
+
+/// One part of a response, with the transforms' gain taken out.
+priv fn spectrum(mut w: Work, turns: [f32], x: [f32], pad: u64, mut out: [f32]) {
+    let n = turns.len() / 6 * 4
+    for i in 0..n {
+        w.ar[i] = if i < x.len() { x[i] / n.to_f32() } else { 0.0 }
+        w.ai[i] = 0.0
+    }
+    fft(turns, mut w.ar[0..n], mut w.ai[0..n], mut w.br[0..n], mut w.bi[0..n])
+    for k in 0..n / 2 + 1 {
+        out[k] = w.br[k]
+        out[pad + k] = if k == 0 || k == n / 2 { 0.0 } else { w.bi[k] }
+    }
+}
+
+priv fn reverb_set(mut v: Reverb, s: [f32]) needs { M } {
+    if v.count == 0 { return }
+    let old = v.cur
+    if s[REV_ON] < 0.5 {
+        // Off: the room rings out as it was, whatever this scene says about it.
+        aim(mut v.rooms[old].send, 0.0)
+        v.rooms[old].again = 0.0
+        return
+    }
+    let cur = std.num.min(s[REV_IR].to_u64(), v.count - 1)
+    let level = gain(s[REV_DB])
+    if cur != old {
+        for k in 0..v.count { v.rooms[k].age = if v.rooms[k].age < 4294967295 { v.rooms[k].age + 1 } else { v.rooms[k].age } }
+        aim(mut v.rooms[old].send, 0.0)
+        v.rooms[old].age = 0
+        v.rooms[old].again = 0.0
+        v.cur = cur
+    }
+    room_set(mut v.rooms[cur], s, level)
+}
+
+/// The scene, for the room that plays.
+priv fn room_set(mut r: Room, s: [f32], level: f32) {
+    let pre = (s[REV_PRE] * RATE / 1000.0).round().to_u64()
+    if r.left == 0 && at_rest(r.send, 0.0) {
+        start(mut r.low, s[REV_LC], 0)
+        start(mut r.high, s[REV_HC], 0)
+        r.pre_at = pre
+        r.pre_fade = 0
+        r.pre.filled = 0
+    }
+    set(mut r.low, s[REV_LC])
+    set(mut r.high, s[REV_HC])
+    if pre != r.pre_at {
+        r.pre_old = r.pre_at
+        r.pre_at = pre
+        r.pre_fade = PRE_JUMP
+    }
+    if r.out.to == 0.0 {
+        r.again = level // still fading out for another room: it starts clean after that
+    } else {
+        aim(mut r.send, level)
+    }
+}
+
+/// The whole block: `x` the dry guitar and `y` the delay, whose part goes in too. The rooms are added to `y`.
+priv fn reverb_run(mut v: Reverb, s: [f32], spectra: [f32], mut past: [f32], x: [f32], mut y: [f32]) {
+    let n = x.len() / 2
+    let from = v.from_delay
+    if s[REV_ON] > 0.5 { v.from_delay = s[REV_DLY] }
+    if v.count == 0 || n == 0 { return }
+    let slope = (v.from_delay - from) / n.to_f32()
+    crowd(mut v)
+    let any = false
+    for k in 0..v.count {
+        let fed = !at_rest(v.rooms[k].send, 0.0)
+        if !fed && v.rooms[k].left == 0 { continue }
+        if !any {
+            for i in 0..n {
+                v.wet_l[i] = y[2 * i]
+                v.wet_r[i] = y[2 * i + 1]
+            }
+            any = true
+        }
+        for i in 0..n {
+            let d = from + slope * i.to_f32()
+            v.frames[2 * i] = if fed { x[2 * i] + d * y[2 * i] } else { 0.0 }
+            v.frames[2 * i + 1] = if fed { x[2 * i + 1] + d * y[2 * i + 1] } else { 0.0 }
+        }
+        if room_in(mut v.rooms[k], fed, mut v.frames[0..2 * n], mut v.dry_l[0..n], mut v.dry_r[0..n]) {
+            v.rooms[k].left = v.rooms[k].len + std.num.max(v.rooms[k].pre_at, v.rooms[k].pre_old) + 960 + 3 * T + n
+        }
+        if v.rooms[k].left > 0 {
+            short_run(mut v.rooms[k], mut v.work, v.turns_b, mut v.now_l, mut v.now_r, spectra, mut past, v.dry_l[0..n], v.dry_r[0..n], mut v.got_l[0..n], mut v.got_r[0..n])
+            if v.rooms[k].parts > 0 { long_run(mut v.rooms[k], mut v.work, v.turns_t, spectra, mut past, v.dry_l[0..n], v.dry_r[0..n], mut v.got_l[0..n], mut v.got_r[0..n]) }
+            let out = v.rooms[k].out
+            for i in 0..n {
+                let o = next(mut out)
+                v.wet_l[i] += o * v.got_l[i]
+                v.wet_r[i] += o * v.got_r[i]
+            }
+            v.rooms[k].out = out
+            v.rooms[k].left = if v.rooms[k].left > n { v.rooms[k].left - n } else { 0 }
+        }
+        if at_rest(v.rooms[k].out, 0.0) {
+            room_clear(mut v.rooms[k])
+            aim(mut v.rooms[k].send, v.rooms[k].again)
+        }
+    }
+    if any {
+        for i in 0..n {
+            y[2 * i] = v.wet_l[i]
+            y[2 * i + 1] = v.wet_r[i]
+        }
+    }
+}
+
+/// Too many rooms at once: the one left longest ago fades out.
+priv fn crowd(mut v: Reverb) {
+    let ringing: u64 = 0
+    let oldest = v.cur
+    for k in 0..v.count {
+        if k == v.cur || v.rooms[k].left == 0 || v.rooms[k].out.to != 1.0 { continue }
+        ringing += 1
+        if oldest == v.cur || v.rooms[k].age >= v.rooms[oldest].age { oldest = k }
+    }
+    if ringing > RINGING { aim(mut v.rooms[oldest].out, 0.0) }
+}
+
+/// The send: cuts, level and predelay, from `x` into `l` and `r`. -> whether anything went in.
+@overflow(wrap)
+priv fn room_in(mut r: Room, fed: bool, mut x: [f32], mut l: [f32], mut rr: [f32]) -> bool {
+    if fed {
+        through(mut r.low, mut r.high, mut x)
+        let send = r.send
+        for i in 0..x.len() / 2 {
+            let g = next(mut send)
+            x[2 * i] *= g
+            x[2 * i + 1] *= g
+        }
+        r.send = send
+    } else {
+        for _ in 0..(x.len() + CHUNK - 1) / CHUNK {
+            settle(mut r.low)
+            settle(mut r.high)
+        }
+    }
+    let loud = false
+    let h = r.pre
+    let fade = r.pre_fade
+    for i in 0..l.len() {
+        let f = fade.to_f32() / PRE_JUMP.to_f32()
+        if fade > 0 { fade -= 1 }
+        let a = x[2 * i]
+        let b = x[2 * i + 1]
+        let other = h
+        push(mut other, mut r.pre_l, PRE_MASK, if a.abs() < TINY { 0.0 } else { a })
+        push(mut h, mut r.pre_r, PRE_MASK, if b.abs() < TINY { 0.0 } else { b })
+        l[i] = ago(h, r.pre_l, PRE_MASK, r.pre_at + 1)
+        rr[i] = ago(h, r.pre_r, PRE_MASK, r.pre_at + 1)
+        if f > 0.0 {
+            l[i] += f * (ago(h, r.pre_l, PRE_MASK, r.pre_old + 1) - l[i])
+            rr[i] += f * (ago(h, r.pre_r, PRE_MASK, r.pre_old + 1) - rr[i])
+        }
+        loud = loud || a.abs() >= TINY || b.abs() >= TINY
+    }
+    r.pre = h
+    r.pre_fade = fade
+    loud
+}
+
+/// The products of input part `p` and response part `q`, into both sides' sums.
+priv fn cross(r: Room, spectra: [f32], past: [f32], ir_at: u64, past_at: u64, pad: u64, p: u64, q: u64, mut l: [f32], mut rr: [f32]) {
+    let two = 2 * pad
+    let each = room_floats(r.len)
+    let a = past_at + p * two
+    let b = a + each
+    let h = ir_at + q * two
+    if r.routes == 2 {
+        blend(mut l, past[a..a + two], spectra[h..h + two], pad)
+        blend(mut rr, past[b..b + two], spectra[h + each..h + each + two], pad)
+    } else {
+        blend(mut l, past[a..a + two], spectra[h..h + two], pad)
+        blend(mut rr, past[a..a + two], spectra[h + each..h + each + two], pad)
+        blend(mut l, past[b..b + two], spectra[h + 2 * each..h + 2 * each + two], pad)
+        blend(mut rr, past[b..b + two], spectra[h + 3 * each..h + 3 * each + two], pad)
+    }
+}
+
+/// The response's first 8192 samples, with no latency: `l` and `rr` in, `out` overwritten.
+priv fn short_run(mut r: Room, mut w: Work, turns: [f32], mut now_l: [f32], mut now_r: [f32], spectra: [f32], mut past: [f32], l: [f32], rr: [f32], mut out_l: [f32], mut out_r: [f32]) {
+    let n = l.len()
+    let each = room_floats(r.len)
+    let i: u64 = 0
+    while i < n {
+        let f = r.fill
+        let go = std.num.min(n - i, B - f)
+        let fresh = f == 0
+        for k in 0..go {
+            r.in_l[f + k] = l[i + k]
+            r.in_r[f + k] = rr[i + k]
+        }
+        for k in 0..B {
+            w.ar[k] = if k < f + go { r.in_l[k] } else { 0.0 }
+            w.ai[k] = if k < f + go { r.in_r[k] } else { 0.0 }
+            w.ar[B + k] = 0.0
+            w.ai[B + k] = 0.0
+        }
+        fft(turns, mut w.ar[0..2 * B], mut w.ai[0..2 * B], mut w.br[0..2 * B], mut w.bi[0..2 * B])
+        let at = r.past + r.seg * 2 * PB
+        split(w.br[0..2 * B], w.bi[0..2 * B], PB, mut now_l, mut now_r)
+        for k in 0..2 * PB { past[at + k] = now_l[k] }
+        for k in 0..2 * PB { past[at + each + k] = now_r[k] }
+        if fresh {
+            for k in 0..2 * PB {
+                now_l[k] = 0.0
+                now_r[k] = 0.0
+            }
+            for q in 1..std.num.min(r.segs, r.heard + 1) { cross(r, spectra, past, r.ir, r.past, PB, (r.seg + q) % r.segs, q, mut now_l, mut now_r) }
+            for k in 0..2 * PB {
+                r.ahead_l[k] = now_l[k]
+                r.ahead_r[k] = now_r[k]
+            }
+        }
+        for k in 0..2 * PB {
+            now_l[k] = r.ahead_l[k]
+            now_r[k] = r.ahead_r[k]
+        }
+        cross(r, spectra, past, r.ir, r.past, PB, r.seg, 0, mut now_l, mut now_r)
+        join(now_l, now_r, PB, mut w.ar[0..2 * B], mut w.ai[0..2 * B])
+        fft(turns, mut w.ar[0..2 * B], mut w.ai[0..2 * B], mut w.br[0..2 * B], mut w.bi[0..2 * B])
+        for k in 0..go {
+            out_l[i + k] = w.bi[f + k] + r.over_l[f + k]
+            out_r[i + k] = w.br[f + k] + r.over_r[f + k]
+        }
+        r.fill = f + go
+        if r.fill == B {
+            for k in 0..B {
+                r.over_l[k] = w.bi[B + k]
+                r.over_r[k] = w.br[B + k]
+            }
+            r.fill = 0
+            r.seg = if r.seg > 0 { r.seg - 1 } else { r.segs - 1 }
+            r.heard = std.num.min(r.heard + 1, r.segs)
+        }
+        i += go
+    }
+}
+
+/// The rest of the response, added to `out`. What comes in is 4096 samples of work for the cycles that follow.
+priv fn long_run(mut r: Room, mut w: Work, turns: [f32], spectra: [f32], mut past: [f32], l: [f32], rr: [f32], mut out_l: [f32], mut out_r: [f32]) {
+    let n = l.len()
+    let i: u64 = 0
+    while i < n {
+        let f = r.full
+        let go = std.num.min(n - i, T - f)
+        let play = r.flip * T + f
+        for k in 0..go {
+            r.long_l[f + k] = l[i + k]
+            r.long_r[f + k] = rr[i + k]
+            out_l[i + k] += r.made_l[play + k]
+            out_r[i + k] += r.made_r[play + k]
+        }
+        r.full = f + go
+        i += go
+        // Evenly: by the time the part is full, the last one's work is done.
+        long_work(mut r, mut w, turns, spectra, past, (r.routes * r.parts + BACK) * r.full / T)
+        if r.full == T { long_turn(mut r, mut w, turns, mut past) }
+    }
+}
+
+/// Do this part's steps until `units` of its work are done: the products, then the way back.
+priv fn long_work(mut r: Room, mut w: Work, turns: [f32], spectra: [f32], past: [f32], units: u64) {
+    let each = 2 * PB * r.segs
+    while r.step < r.parts && r.step * r.routes < units {
+        if r.step < r.known {
+            let p = (r.part + r.parts - r.step) % r.parts
+            let q = r.step
+            long_cross(mut r, spectra, past, each, p, q)
+        }
+        r.step += 1
+    }
+    if r.step == r.parts && r.parts * r.routes < units {
+        join(r.sum_l, r.sum_r, PT, mut w.ar, mut w.ai)
+        fft(turns, mut w.ar, mut w.ai, mut w.br, mut w.bi)
+        let to = (1 - r.flip) * T
+        for k in 0..T {
+            r.made_l[to + k] = w.bi[k] + r.rest_l[k]
+            r.made_r[to + k] = w.br[k] + r.rest_r[k]
+            r.rest_l[k] = w.bi[T + k]
+            r.rest_r[k] = w.br[T + k]
+        }
+        for k in 0..2 * PT {
+            r.sum_l[k] = 0.0
+            r.sum_r[k] = 0.0
+        }
+        r.step += 1
+    }
+}
+
+/// `cross` for the long parts, whose sums are the room's own.
+priv fn long_cross(mut r: Room, spectra: [f32], past: [f32], skip: u64, p: u64, q: u64) {
+    let two = 2 * PT
+    let each = room_floats(r.len)
+    let a = r.past + skip + p * two
+    let b = a + each
+    let h = r.ir + skip + q * two
+    blend(mut r.sum_l, past[a..a + two], spectra[h..h + two], PT)
+    if r.routes == 2 {
+        blend(mut r.sum_r, past[b..b + two], spectra[h + each..h + each + two], PT)
+    } else {
+        blend(mut r.sum_r, past[a..a + two], spectra[h + each..h + each + two], PT)
+        blend(mut r.sum_l, past[b..b + two], spectra[h + 2 * each..h + 2 * each + two], PT)
+        blend(mut r.sum_r, past[b..b + two], spectra[h + 3 * each..h + 3 * each + two], PT)
+    }
+}
+
+/// A part is in: what was made plays next, and the new part becomes the work.
+priv fn long_turn(mut r: Room, mut w: Work, turns: [f32], mut past: [f32]) {
+    r.flip = 1 - r.flip
+    r.part = (r.part + 1) % r.parts
+    r.known = std.num.min(r.known + 1, r.parts)
+    for k in 0..T {
+        w.ar[k] = r.long_l[k]
+        w.ai[k] = r.long_r[k]
+        w.ar[T + k] = 0.0
+        w.ai[T + k] = 0.0
+    }
+    fft(turns, mut w.ar, mut w.ai, mut w.br, mut w.bi)
+    let two = 2 * PT
+    let at = r.past + r.segs * 2 * PB + r.part * two
+    let each = room_floats(r.len)
+    // The room's sums are 0 now and the right size: they carry the new spectra over.
+    split(w.br, w.bi, PT, mut r.sum_l, mut r.sum_r)
+    for k in 0..two { past[at + k] = r.sum_l[k] }
+    for k in 0..two { past[at + each + k] = r.sum_r[k] }
+    for k in 0..two {
+        r.sum_l[k] = 0.0
+        r.sum_r[k] = 0.0
+    }
+    r.full = 0
+    r.step = 0
+}
+
+priv fn room_clear(mut r: Room) {
+    r.seg = 0
+    r.heard = 0
+    r.fill = 0
+    r.known = 0
+    r.full = 0
+    r.step = r.parts + 1
+    r.pre.filled = 0
+    r.over_l = [0.0; 512]
+    r.over_r = [0.0; 512]
+    r.rest_l = [0.0; 4096]
+    r.rest_r = [0.0; 4096]
+    r.made_l = [0.0; 8192]
+    r.made_r = [0.0; 8192]
+    r.sum_l = [0.0; 8208]
+    r.sum_r = [0.0; 8208]
+    r.low.z = [0.0; 4]
+    r.high.z = [0.0; 4]
+    r.left = 0
+    r.out = still(1.0)
+    let to = r.send.to // what comes next fades in
+    r.send = still(0.0)
+    aim(mut r.send, to)
+}
+
+/// Empty one room (a little clearing), for a muted section. -> whether there was one.
+priv fn reverb_kill(mut v: Reverb) -> bool {
+    for k in 0..v.count {
+        if v.rooms[k].left > 0 {
+            room_clear(mut v.rooms[k])
+            return true
+        }
+    }
+    false
+}
